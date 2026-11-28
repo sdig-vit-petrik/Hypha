@@ -176,20 +176,24 @@ TEST(TfPort, AStepFindsAPublishedAndALatchedTransformAndAClearForgetsOnlyTheDyna
     const auto started = mapper.start(node);
     ASSERT_TRUE(started.has_value()) << started.error();
     EXPECT_THROW(static_cast<void>(mapper.tf.lookupLatest("map", "base")), std::logic_error);
-    auto publisher = hypha::Node().advertise<tf2_msgs::TFMessage>(hypha::Topic{topics().tf});
+    auto     publisher = hypha::Node().advertise<tf2_msgs::TFMessage>(hypha::Topic{topics().tf});
+    uint64_t published = 0;
     ASSERT_TRUE(hypha_test::runUntil(node, [&] {
-        static_cast<void>(publisher.publish(message(transform("map", "base", 2, 1.5))));
+        if (publisher.publish(message(transform("map", "base", 2, 1.5)))) {
+            ++published;
+        }
         return mapper.found(0) && mapper.found(1);
     }));
     EXPECT_EQ(mapper.answers[0]->header.stamp.secs, 2U);
     EXPECT_EQ(mapper.answers[0]->transform.translation.x, 1.5);
     EXPECT_EQ(mapper.answers[1]->header.stamp.secs, 0U) << "a static chain holds at time 0";
 
-    // Nothing is sent any more: once two steps ran, every sent transform arrived.
-    const int sent = mapper.steps;
+    // Nothing is sent any more. Count, not time (#372): the clear waits until the port's
+    // `/tf` input received every transform sent, so none arrives after it.
     ASSERT_TRUE(hypha_test::runUntil(node, [&] {
-        return mapper.steps >= sent + 2;
+        return mapper.tf.dynamicInput().received() >= published;
     }));
+    const int sent = mapper.steps;
     mapper.clearNext = true;
     ASSERT_TRUE(hypha_test::runUntil(node, [&] {
         return !mapper.clearNext && mapper.steps >= sent + 4;
