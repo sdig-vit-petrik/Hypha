@@ -238,7 +238,7 @@ static ROWS: &[Row] = rows! {
         assert_eq!(unsafe { hypha_cycle_image_alive(null(), 0, 0) }, INVALID);
     }
     hypha_cycle_image_clear => |_live| {
-        assert_eq!(unsafe { hypha_cycle_image_clear(null(), HYPHA_CYCLE_CLEAR_INPUT, 0) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_image_clear(null(), 0) }, INVALID);
     }
     hypha_cycle_image_set_ignored => |_live| {
         assert_eq!(unsafe { hypha_cycle_image_set_ignored(null(), 0, 0) }, INVALID);
@@ -298,22 +298,6 @@ static ROWS: &[Row] = rows! {
     }
     hypha_input_source_destroy => |_live| {
         assert_eq!(unsafe { hypha_input_source_destroy(null_mut()) }, INVALID);
-    }
-    hypha_cycle_bind_transforms => |_live| {
-        assert_eq!(
-            unsafe { hypha_cycle_bind_transforms(null_mut(), null_mut(), null_mut(), 1, &mut 0) },
-            INVALID
-        );
-    }
-    hypha_cycle_image_lookup_transform => |_live| {
-        assert_eq!(
-            unsafe {
-                hypha_cycle_image_lookup_transform(
-                    null(), 0, null(), 0, null(), 0, 0, 0, null_mut(), null_mut(),
-                )
-            },
-            INVALID
-        );
     }
     hypha_node_introspect => |live| {
         let mut length = 0_usize;
@@ -630,67 +614,6 @@ static ROWS: &[Row] = rows! {
         );
     }
     hypha_subscriber_destroy => |_live| { unsafe { hypha_subscriber_destroy(null_mut()) } }
-    hypha_transform_buffer_create => |live| {
-        let topic = "/preamble_tf";
-        let other = "/preamble_tf_static";
-        let qos = crate::common::test_qos();
-        let create = |node, qos, out| unsafe {
-            hypha_transform_buffer_create(
-                node,
-                topic.as_ptr().cast(),
-                topic.len(),
-                other.as_ptr().cast(),
-                other.len(),
-                qos,
-                1,
-                out,
-            )
-        };
-        let mut out = null_mut();
-        assert_eq!(create(null_mut(), &raw const qos, &raw mut out), INVALID);
-        assert!(out.is_null(), "a refused create writes null");
-        assert_eq!(create(live.node, null(), &raw mut out), INVALID);
-        assert_eq!(create(live.node, &raw const qos, null_mut()), INVALID);
-    }
-    hypha_transform_buffer_create_fed => |_live| {
-        let mut out = null_mut();
-        assert_eq!(unsafe { hypha_transform_buffer_create_fed(0, &raw mut out) }, INVALID);
-        assert!(out.is_null(), "a refused create writes null");
-        assert_eq!(unsafe { hypha_transform_buffer_create_fed(1, null_mut()) }, INVALID);
-    }
-    hypha_transform_buffer_feed => |_live| {
-        assert_eq!(unsafe { hypha_transform_buffer_feed(null(), [0_u8].as_ptr(), 1, 0) }, INVALID);
-    }
-    hypha_transform_buffer_lookup => |_live| {
-        let mut result = 9_u32;
-        let mut out = HyphaTransform::default();
-        assert_eq!(
-            unsafe {
-                hypha_transform_buffer_lookup(
-                    null(), "a".as_ptr().cast(), 1, "a".as_ptr().cast(), 1, 0, 1,
-                    &raw mut result, &raw mut out,
-                )
-            },
-            INVALID
-        );
-        assert_eq!(result, 9, "a refused lookup writes nothing");
-    }
-    hypha_transform_buffer_destroy => |_live| {
-        assert_eq!(unsafe { hypha_transform_buffer_destroy(null_mut()) }, HyphaStatus::Ok);
-    }
-    hypha_transform_check => |_live| {
-        let name = "a".as_ptr().cast();
-        let sent = HyphaSentTransform { rotation_xyzw: [0.0, 0.0, 0.0, 1.0], ..HyphaSentTransform::default() };
-        // SAFETY: a null parent with a length is refused before anything is read.
-        let no_parent = unsafe { hypha_transform_check(null(), 1, name, 1, &raw const sent, 0) };
-        assert_eq!(no_parent, INVALID);
-        // SAFETY: a null child with a length is refused before anything is read.
-        let no_child = unsafe { hypha_transform_check(name, 1, null(), 1, &raw const sent, 0) };
-        assert_eq!(no_child, INVALID);
-        // SAFETY: a null transform is refused before it is read.
-        let no_transform = unsafe { hypha_transform_check(name, 1, "b".as_ptr().cast(), 1, null(), 0) };
-        assert_eq!(no_transform, INVALID);
-    }
     hypha_service_server_create => |live| {
         // SAFETY: every field of a description accepts all-zero bits.
         let desc: HyphaServiceDesc = unsafe { std::mem::zeroed() };

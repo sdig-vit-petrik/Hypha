@@ -2,7 +2,6 @@
 // renamed call fails the build. The tests run the step tests of cpp-api section 5.4.
 
 #include "hypha/cycle_node.h"
-#include "hypha/cycle_transforms.h"
 #include "hypha/hypha.h"
 #include "hypha/testing.h"
 #include <hypha_test_srvs/String.h>
@@ -20,28 +19,6 @@
 #include <vector>
 
 namespace {
-
-// cpp-api 10.1: a TF lookup in a step.
-class Planner final : public hypha::CycleNode
-{
-  public:
-    Planner()
-    {
-        this->setRate(hypha::Hz(50.0));
-    }
-
-    hypha::Transforms tf{*this};  // 10 s of history per frame
-    double            baseX{0.0};
-
-    void step(const hypha::CycleTime&) override
-    {
-        // The latest time common to the chain.
-        const auto found = this->tf.lookupLatest("map", "base_link");
-        if (found) {
-            this->baseX = found->transform.translation.x;  // base_link in map
-        }
-    }
-};
 
 // Spec 4.4 and cpp-api 5.5: the level 2 cycle with a deque of ports.
 struct Relay

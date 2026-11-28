@@ -380,9 +380,7 @@ if(HYPHA_BUILD_TESTS)
     test/test_cycle_timer.cpp
     test/test_twist_mux_shape.cpp
     test/test_newest_only.cpp
-    test/test_transforms_port.cpp
     test/test_cycle_clear.cpp
-    test/test_transform_buffer.cpp
     test/test_subscriber_diagnostics.cpp
     test/test_cycle_sample_stamps.cpp
     test/test_clock_driver.cpp
@@ -419,6 +417,8 @@ if(HYPHA_BUILD_TESTS)
     test/test_sensor_msgs_companions.cpp
     test/test_camera_info.cpp
     companions/test/test_point_cloud2_unaligned.cpp
+    companions/test/test_tf_buffer_core.cpp
+    companions/test/test_tf_ports.cpp
   )
   # The services of test_services.cpp: the camera's typed setter, and a bounded echo; and
   # String and Vec1, for a takeoff sequence of service calls.
@@ -473,7 +473,10 @@ if(HYPHA_BUILD_TESTS)
   # its unit does.
   set(HYPHA_COMPANION_HEADERS
     sensor_msgs/point_cloud2_iterator.h sensor_msgs/point_field_conversion.h
-    sensor_msgs/image_encodings.h sensor_msgs/distortion_models.h)
+    sensor_msgs/image_encodings.h sensor_msgs/distortion_models.h
+    hypha/tf/transform_check.h hypha/tf/rigid.h hypha/tf/frame_tree.h hypha/tf/buffer_core.h
+    hypha/tf/transforms.h
+    hypha/tf/transform_buffer.h hypha/tf/broadcaster.h hypha/tf/testing.h)
   set(HYPHA_COMPANION_UNITS)
   foreach(header IN LISTS HYPHA_COMPANION_HEADERS)
     string(MAKE_C_IDENTIFIER "${header}" unit)

@@ -4,7 +4,7 @@
 ///   hypha_cloud_processor examples/sensor_pipeline/config/processor.toml
 
 #include <hypha/hypha.h>
-#include <hypha/transform_buffer.h>
+#include <hypha/tf/transform_buffer.h>
 
 #include "sensor_pipeline_qos.h"
 

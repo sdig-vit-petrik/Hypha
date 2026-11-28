@@ -44,7 +44,7 @@ Write the node as one class and start it with `runNode`; `main` is one line.
 
 ```cpp
 #include <hypha/hypha.h>
-#include <hypha/transform_buffer.h>
+#include <hypha/tf/transform_buffer.h>
 
 #include <geometry_msgs/PoseStamped.h>
 #include <sensor_msgs/PointCloud2.h>
@@ -363,7 +363,8 @@ The facts of [cpp-api.md](../cpp-api.md) §10 apply:
   `/tf_static`; a lookup never waits and may come from any thread, a worker included:
 
 ```cpp
-#include <hypha/transform_buffer.h>
+#include <hypha/tf/broadcaster.h>
+#include <hypha/tf/transform_buffer.h>
 
 // members of the application
 hypha::TransformBuffer            tf_;

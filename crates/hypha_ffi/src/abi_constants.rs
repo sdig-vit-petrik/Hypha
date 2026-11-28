@@ -10,49 +10,6 @@ macro_rules! same_as_node {
     };
 }
 
-/// The SDK default of `cache_nanos`: dynamic transform history per frame.
-pub const HYPHA_DEFAULT_TF_CACHE_NANOS: u64 = 10_000_000_000;
-same_as_node!(HYPHA_DEFAULT_TF_CACHE_NANOS, transforms);
-
-/// The transform was found and written.
-pub const HYPHA_TF_FOUND: u32 = 0;
-same_as_node!(HYPHA_TF_FOUND, transforms);
-
-/// A frame name is empty or only `/`.
-pub const HYPHA_TF_INVALID_FRAME: u32 = 1;
-same_as_node!(HYPHA_TF_INVALID_FRAME, transforms);
-
-/// No transform names one of the frames.
-pub const HYPHA_TF_UNKNOWN_FRAME: u32 = 2;
-same_as_node!(HYPHA_TF_UNKNOWN_FRAME, transforms);
-
-/// Both frames are known, but no chain of transforms connects them.
-pub const HYPHA_TF_NOT_CONNECTED: u32 = 3;
-same_as_node!(HYPHA_TF_NOT_CONNECTED, transforms);
-
-/// The time is older than a transform on the chain still holds.
-pub const HYPHA_TF_BEFORE_BUFFER: u32 = 4;
-same_as_node!(HYPHA_TF_BEFORE_BUFFER, transforms);
-
-/// The time is newer than the newest sample of a transform on the chain.
-pub const HYPHA_TF_AFTER_BUFFER: u32 = 5;
-same_as_node!(HYPHA_TF_AFTER_BUFFER, transforms);
-
-/// The lookup failed on a frame whose newest transform the buffer refused (not finite,
-/// not a unit quaternion, a stamp that is no time, a second parent): its producer is
-/// broken, not late. It replaces `UNKNOWN_FRAME`, `NOT_CONNECTED` and `AFTER_BUFFER`
-/// while that frame's newest transform is a refused one.
-pub const HYPHA_TF_REFUSED: u32 = 6;
-same_as_node!(HYPHA_TF_REFUSED, transforms);
-
-/// `hypha_cycle_image_clear`: `index` names an input binding.
-pub const HYPHA_CYCLE_CLEAR_INPUT: u32 = 0;
-same_as_node!(HYPHA_CYCLE_CLEAR_INPUT, cycle::types);
-
-/// `hypha_cycle_image_clear`: `index` names a TF input (`hypha_cycle_bind_transforms`).
-pub const HYPHA_CYCLE_CLEAR_TRANSFORMS: u32 = 1;
-same_as_node!(HYPHA_CYCLE_CLEAR_TRANSFORMS, cycle::types);
-
 /// Freshness verdict: no sample admitted since the binding was created.
 pub const HYPHA_CYCLE_VERDICT_NEVER_ARRIVED: u32 = 0;
 same_as_node!(HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, cycle::types);

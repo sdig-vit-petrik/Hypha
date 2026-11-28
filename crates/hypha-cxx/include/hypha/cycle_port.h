@@ -32,15 +32,13 @@ class McapReplay;
 
 namespace detail {
 
-/// @brief Where a testing::StepHarness step keeps what each output sends, and the
-///        transforms each Transforms port holds.
+/// @brief Where a testing::StepHarness step keeps what each output sends, and the clears
+///        it applies when the step returns.
 class CaptureStore
 {
   public:
     virtual void* storeFor(const Port& port, void* (*make)(), void (*destroy)(void*)) = 0;
-    virtual const HyphaTransformBuffer* transformsFor(const Port& port, int64_t cacheNanos) = 0;
-    /// Clear @p port when the step returns: @p forget drops an input's value; nullptr for a
-    /// Transforms port.
+    /// Clear @p port when the step returns: @p forget drops what the port holds.
     virtual void clearAfterStep(Port& port, void (*forget)(Port&)) = 0;
 
   protected:
@@ -67,7 +65,8 @@ struct StepFailure : std::runtime_error
 
 }  // namespace detail
 
-/// @brief The base of every cycle port: Latest, Arrivals, Output and Transforms.
+/// @brief The base of every cycle port: Latest, Arrivals, Output and the ports of a
+///        companion such as hypha::Transforms.
 ///
 /// A port registers with its cycle by address, so it is neither copied nor moved.
 class Port

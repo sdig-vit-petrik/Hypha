@@ -50,7 +50,7 @@ flowchart TD
     SDK --> NODE
 
     subgraph CORE_LAYER["Core Middleware Engine (memory-safe Rust, no backend)"]
-        RUNTIME["hypha_runtime<br/>schema cache, run admission, replay rules, TF buffer"]
+        RUNTIME["hypha_runtime<br/>schema cache, run admission, replay rules"]
         CYCLE["hypha_cycle<br/>cycle history, capture, input supervision"]
         CORE["hypha_core<br/>frame validation, message traits, dispatch limits,<br/>parameters, timers, introspection registry, port values"]
         MSGS["hypha_msgs<br/>canonical ROS 1 messages"]
@@ -154,7 +154,7 @@ down.
 | `hypha_core` | Message traits, frame validation, dispatch limits, parameter parsing, timers, the node introspection rows (typed facts, no text) and the registry that holds them, and the transport values and rules in `hypha_core::port` (topic specs, names, pattern matcher, errors). | the leaf crates (`hypha_time`, `hypha_wire`) and `toml` |
 | `hypha_cycle` | Bounded sample history, capture, the held sample, the input verdict, receive counts, input supervision, the queued-work budget, the oldest-first overflow discard, iteration order, output policy and replay fidelity. `#![forbid(unsafe_code)]`. | `log` |
 | `hypha_msgdef` | ROS 1 message definitions: the `.msg` and `.srv` parser, the dependency walk over a set of definitions, the definition-text reader and the MD5 identity rule. The only message parser in the workspace; `hypha_msggen`, the SDK and the tools use it. | `std` only |
-| `hypha_runtime` | Schema and identity caches with their lookup health, schema-serving state, the input port table rules, run admission, dispatch budget and execution counters. The replay rules: the upstream hold and its limits, the upstream progress reports, the progress wire contract. The TF buffer of a cycle's TF input (`tf_buffer`). Generic over the `SchemaTransport` and `RunDriver` traits. | `hypha_core`, `hypha_cycle`, `hypha_msgs`, `hypha_wire`, `log`, `transforms` (=2.3.0, MIT, `forbid(unsafe_code)`) |
+| `hypha_runtime` | Schema and identity caches with their lookup health, schema-serving state, the input port table rules, run admission, dispatch budget and execution counters. The replay rules: the upstream hold and its limits, the upstream progress reports, the progress wire contract. Generic over the `SchemaTransport` and `RunDriver` traits. | `hypha_core`, `hypha_cycle`, `hypha_msgs`, `hypha_wire`, `log` |
 | `hypha_sys` | The operating-system calls that need `unsafe`, behind safe functions: the SIGINT, SIGTERM and SIGBUS handlers and the process stop flag they set, a read-only file map (`map_read_only`, the player's recording), a child's parent-death signal (`set_parent_death_signal`, the launch supervisor). | `libc` |
 | `hypha_node` | The node runtime as safe Rust functions (`hypha_node::safe`): nodes, publishers, subscribers, the `WaitSet`, cycles, configuration, the publishers and subscribers of the replay progress topic, and the node state. The C types of the ABI, which its functions take; the C callbacks reach it as trait objects (`DeliveryHandler`, `IntervalHandler`, `CycleStepHandler`) that `hypha_ffi` builds. It names the backend once and implements `SchemaTransport` and `RunDriver` for it. `safe` also re-exports the items of the crates below that the Rust SDK names, such as the two `hypha_sys` calls a tool needs. | all of the above, `hypha_iceoryx2`, `hypha_sys` |
 | `hypha_sdk` | The Rust SDK of the tools, over `hypha_node::safe`: `BusNode`, raw publishers and subscribers, the `WaitSet` of a tool, `StreamFollower`, the service client, the schema identity cache, `clean`, and the re-exports a tool needs (`msgs`, `codec`, `sys`). `#![forbid(unsafe_code)]`. | `hypha_node` |
@@ -224,7 +224,7 @@ graph is safe Rust, and each relationship exists once:
 | A registration | the cycle it steps, by id only | `CycleId` (a `u64` from a per-`WaitSet` counter, never zero, never reused): the dispatcher resolves it against the `WaitSet`'s cycle list it holds for the run |
 | A C registration or cycle | the caller's callback and context, and for a cycle its C handle `HyphaCycle` | an `hypha_ffi` struct behind `Box<dyn DeliveryHandler>`, `Box<dyn IntervalHandler>` or `Box<dyn CycleStepHandler>`, built only once the attach or create can no longer be refused; its drop releases the context once, after `end_dispatch` for a subscription, and then frees the cycle's handle |
 | A cycle (`Cycle`) | its step state, a share of its snapshots | `step: RefCell<CycleStep>`, borrowed for one tick or one configuration call; `Arc<CycleSnapshots>` (name, period, `committed`, the health snapshots behind `Mutex`), shared once with the C handle, is what a step callback or another thread may read meanwhile |
-| `CycleStep` | the bound sources, the bound publishers, the TF inputs, the staged emissions | `Vec<Arc<CycleInputSource>>`, `Vec<CycleOutput>` with `Box<HyphaPublisher>` |
+| `CycleStep` | the bound sources, the bound publishers, the staged emissions | `Vec<Arc<CycleInputSource>>`, `Vec<CycleOutput>` with `Box<HyphaPublisher>` |
 | `CycleInputSource` | its receiver and its history | `Option<Arc<HyphaSubscriber>>` (the caller's owner, taken over at creation), `Option<Arc<Mutex<CycleHistory>>>` (the history is shared with every binding that reads the source) |
 
 One back-pointer remains, a C contract rather than Rust ownership: the C cycle handle
@@ -311,6 +311,20 @@ node uses a cycle.
 
 Rust has no cycle facade. The failure rules of a cycle are in the
 execution model, section 6.3.
+
+### 2.5 Three tiers
+
+1. Tier 1, the assessed core: `libhypha_ffi` and the C++ SDK over it. It holds only what cannot be
+   built outside: shared-memory transport and loans, the wire frame and CRC, the `WaitSet`, cycle
+   scheduling and capture, the replay cut times, the clock driver, `~/state`, logging, bounded memory.
+2. Tier 2, optional robotics companions: header-only C++ in `crates/hypha-cxx/companions/`, built on
+   the public SDK alone, with no C ABI symbol (section 7). The TF tools (`hypha/tf/`: the `Transforms`
+   port over two `Arrivals` inputs, `TransformBuffer`, the broadcasters; #332), `DiagnosticUpdater` and
+   the PointCloud2 helpers are tier 2. An application that uses one audits it.
+3. Tier 3, the application: domain algorithms, vendor SDK glue, application formats.
+
+A feature that a companion can build from public ports, subscribers and publishers is tier 2, never a
+new C ABI symbol.
 
 ---
 
@@ -538,10 +552,10 @@ Each ring tests only what it adds and trusts the inner rings to have tested thei
 
 | Ring | Crates | What its tests own | What it must not re-test |
 |---|---|---|---|
-| **1. Pure core** | `hypha_wire`, `hypha_time`, `hypha_msgdef`, `hypha_msggen`, `hypha_core`, `hypha_cycle`, `hypha_runtime`, `hypha_log` | All logic matrices, edge cases, state machines, and `proptest` invariants (codecs, clocks, TOML rules, supervision, triggers, replay cuts, TF math). | — |
+| **1. Pure core** | `hypha_wire`, `hypha_time`, `hypha_msgdef`, `hypha_msggen`, `hypha_core`, `hypha_cycle`, `hypha_runtime`, `hypha_log` | All logic matrices, edge cases, state machines, and `proptest` invariants (codecs, clocks, TOML rules, supervision, triggers, replay cuts). | — |
 | **2. Transport** | `hypha_iceoryx2` | IPC mechanics only: SHM loans, service open races, dead-node reclaim, QoS stamping, WaitSet wakes, crash/SIGKILL handling. | Wire/codec edge cases, cycle or TOML rules. |
 | **3. Node runtime** | `hypha_node`, `hypha_sdk` | Orchestration between core and transport: WaitSet loop, lockstep `/clock_progress`, stream discovery, rewind/shutdown lifecycle. | Pure state-machine permutations already proven in `hypha_cycle` / `hypha_runtime`. |
-| **4. C ABI** | `hypha_ffi` | FFI boundary contracts only: null/invalid args, buffer-too-small, status mapping, ownership/drop, 1 smoke call per symbol (`argument_preamble`). | Cycle, replay, or TF permutation matrices. |
+| **4. C ABI** | `hypha_ffi` | FFI boundary contracts only: null/invalid args, buffer-too-small, status mapping, ownership/drop, 1 smoke call per symbol (`argument_preamble`). | Cycle or replay permutation matrices. |
 | **5. C++ SDK** | `crates/hypha-cxx` | C++ facade only: RAII/move/drop, compile-time tags, exception/status mapping, `StepHarness` wiring, 1 happy + 1 error smoke test per API. | Re-testing Rust core or FFI matrices through C++. |
 | **6. Apps & E2E** | `apps/*`, `examples/` | CLI flags, exit codes, and a few real system scenarios (`hypha record`/`play`/`launch`, `examples/sensor_pipeline`). | Unit-level edge cases of core crates. |
 

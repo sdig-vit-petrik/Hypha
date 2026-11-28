@@ -60,7 +60,6 @@ PROD_RATCHET = {
     "apps/hypha_ros_bridge/src/automatic_runtime.rs": 844,
     "apps/hypha_tools/src/bin/hypha/top/state.rs": 840,
     "crates/hypha_node/src/subscriber.rs": 681,
-    "crates/hypha_cycle/src/runtime.rs": 614,
     "apps/hypha_tools/src/bin/hypha/top/graph_ui.rs": 670,
 }
 
@@ -68,7 +67,7 @@ PROD_RATCHET = {
 # Prefer topic splits (<suite>/<topic>.rs, docs/<doc>/<topic>.md) when adding to these.
 SOFT_RATCHET = {
     # tests (>600)
-    "crates/hypha-cxx/test/test_step_harness.cpp": 1350,
+    "crates/hypha-cxx/test/test_step_harness.cpp": 1206,
     "crates/hypha-cxx/test/test_cycle_node.cpp": 1375,
     "crates/hypha_ffi/tests/replay_fidelity.rs": 1215,
     "crates/hypha_ffi/tests/cycle_abi/trigger.rs": 1055,
@@ -81,7 +80,6 @@ SOFT_RATCHET = {
     "apps/hypha_tools/tests/play_flow_control.rs": 757,
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 753,
     "crates/hypha_msggen/tests/emit_cpp.rs": 715,
-    "crates/hypha_ffi/tests/transform_buffer.rs": 702,
     "crates/hypha_ffi/tests/argument_preamble.rs": 700,
     "crates/hypha-cxx/test/test_node.cpp": 691,
     "crates/hypha_ffi/tests/waitset_timer_control.rs": 683,

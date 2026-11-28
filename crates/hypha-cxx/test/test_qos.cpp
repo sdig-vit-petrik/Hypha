@@ -2,7 +2,6 @@
 // queue depth a reader asks for, and the payload bound of a publisher.
 
 #include "hypha/cycle_node.h"
-#include "hypha/cycle_transforms.h"
 #include "hypha/hypha.h"
 #include "hypha/raw_api.h"
 

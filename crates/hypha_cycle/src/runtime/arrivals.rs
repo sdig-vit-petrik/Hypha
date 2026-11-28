@@ -32,8 +32,8 @@ impl CycleRuntime {
         self.capacities.clear();
         for (index, (slot, capture)) in self.bindings.iter().zip(&self.captures).enumerate() {
             let capacity = match (&slot.history, slot.options.mode) {
-                // The trigger and exempt bindings take their samples outside the budget.
-                _ if self.triggers.contains(&index) || slot.exempt => 0,
+                // The trigger bindings take their samples outside the budget.
+                _ if self.triggers.contains(&index) => 0,
                 (Some(history), CaptureMode::Queued) => {
                     let history = crate::locked(history);
                     capture
@@ -104,11 +104,6 @@ impl CycleRuntime {
                 break;
             }
             remaining = remaining.saturating_sub(allocated);
-        }
-        for (slot, assigned) in self.bindings.iter().zip(&mut self.assignments) {
-            if slot.exempt {
-                *assigned = slot.options.max_samples_per_iteration;
-            }
         }
         self.arrival_rotation =
             start.checked_add(1).filter(|next| *next < binding_count).unwrap_or(0);

@@ -36,8 +36,6 @@ struct StepState<'a> {
     inputs: &'a [Arc<CycleInputSource>],
     input_options: &'a [super::HyphaCycleBindingOptions],
     supervision: &'a mut [RefCell<SupervisionCopy>],
-    transforms: &'a mut [super::transforms::TfInput],
-    cycle_name: &'a str,
     /// The cycle's outputs. A reserve takes its loan from the output's publisher.
     outputs: &'a [CycleOutput],
     outcome: &'a mut StepOutcome,
@@ -108,8 +106,6 @@ pub(crate) fn cycle_timer_tick(
         inputs,
         input_options,
         supervision,
-        transforms: &mut state.transforms,
-        cycle_name,
         outputs,
         outcome: &mut step_outcome,
         services: &mut state.services,
@@ -147,9 +143,6 @@ pub(crate) fn cycle_timer_tick(
         apply_rejections(cycle_name, inputs, &state.port_names, runtime, supervision);
         apply_supervision(&state.input_rows, &state.input_options, runtime, supervision);
         super::image::apply_clears(cycle_name, inputs, &state.port_names, runtime, supervision);
-        for input in &mut state.transforms {
-            input.apply_clear(cycle_name);
-        }
     }
     if let Some(duration_nanos) = step_outcome.duration_nanos {
         // An overrun is a host-time fact: under simulated time a slow step slows the clock.
@@ -193,12 +186,6 @@ fn run_step(
     budget: &mut EmissionBudget<'_>,
     state: &mut StepState<'_>,
 ) -> Result<(), i32> {
-    // The TF inputs take the transforms of this capture before the step looks them up.
-    for input in state.transforms.iter_mut() {
-        input
-            .ingest(state.cycle_name, captures, replay_losses(time, state.waitset))
-            .map_err(|status| status as i32)?;
-    }
     let mut emission =
         EmissionView::new(emissions, state.outputs, budget, state.services, &mut *state.lent);
     let image = ImageView::new(
@@ -206,7 +193,6 @@ fn run_step(
         state.inputs,
         state.input_options,
         state.supervision,
-        state.transforms,
         state.is_replay,
     );
     let abi_time = abi_time(time);

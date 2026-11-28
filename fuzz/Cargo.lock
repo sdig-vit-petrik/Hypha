@@ -965,7 +965,6 @@ dependencies = [
  "hypha_time",
  "hypha_wire",
  "log",
- "transforms",
 ]
 
 [[package]]
@@ -2621,19 +2620,6 @@ name = "toml_writer"
 version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
-
-[[package]]
-name = "transforms"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a4ee151c197e737b41195c573c69bfc6d280afc761191864b95fd1b862b2e0b"
-dependencies = [
- "approx",
- "hashbrown",
- "libm",
- "serde",
- "thiserror 2.0.21",
-]
 
 [[package]]
 name = "tungstenite"

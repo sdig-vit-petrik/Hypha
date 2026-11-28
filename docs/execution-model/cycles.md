@@ -251,8 +251,9 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
        upstream step has the same send time and is taken; a later one waits for a later
        step or a fallback. With two publishers, an earlier sample that arrives behind a
        later one waits with it. The verdict counts every arrived sample. A `Latest` input
-       and the TF input capture as on a host-time rate step: the newest kept sample, which
-       may be newer than the trigger.
+       captures as on a host-time rate step: the newest kept sample, which may be newer
+       than the trigger. The two inputs of a `Transforms` port (section 6.7) are queued
+       inputs and follow the rule above.
 3. Fallback: when no step ran for the shortest silence limit among the timed triggers,
    one step runs with no trigger sample, and again every shortest limit until a trigger
    comes. Untimed triggers count for no fallback. A cycle whose triggers are all untimed
@@ -319,59 +320,57 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
 
 ### 6.7 The TF input
 
-A cycle can hold a TF input (C++ `hypha::Transforms`, C ABI `hypha_cycle_bind_transforms`):
-a buffer of `/tf` and `/tf_static`, below the C ABI. A lookup returns an explicit result and
-never waits.
+A cycle reads TF with the tier-2 companion `hypha::Transforms` ([cpp-api/tf.md](../cpp-api/tf.md)):
+two ordinary queued inputs and a buffer in the C++ SDK. The C ABI has no TF symbol. A lookup returns
+an explicit result and never waits.
 
-1. Filled before the step, under the step's cut. The input is two queued optional
-   bindings. Before the step every captured `TFMessage` goes into the buffer (`/tf_static`
-   as static): on simulated time the samples sent strictly before a rate step's time, or at
-   or before a triggered step's time (section 6.6 item 2); on host time every kept sample. A
-   message that does not decode fails the step with `InvalidFrame`. Refused transforms are
-   left out: a rotation that is not a unit quaternion, a
-   non-finite value, a second parent, a cycle, a frame both static and dynamic, a stamp
-   whose `nsecs` reaches one second. They are logged at most once a second per TF input
-   with the count, and counted for good in the node metrics `tf.refused` and
-   `tf.undecodable`. The input keeps each frame's last refusal until a transform of that
-   frame is accepted again.
-2. Lookups name a target, a source and a time, or ask for the latest common time
-   (C ABI `latest`, C++ `lookupLatest`). Time 0 is a normal time. Unknown frame, not
-   connected, before the buffer and after the buffer are distinct results; an empty name is
-   refused and one leading `/` is dropped. A lookup that would fail as unknown, not
-   connected or after the buffer while a frame on its chain has a refused newest transform
-   answers `Refused` (#123): the producer is broken, not late. A fallback policy ("at the
-   stamp, else the newest") is the application's.
-3. A clock that goes back. On simulated time the run ends with `ClockRewound` and the
+1. Filled under the step's cut. The port is two advisory, unsupervised
+   `Arrivals<tf2_msgs::TFMessage>` inputs with no table, on `/tf` and `/tf_static`, so their
+   capture follows section 6.6 item 2 and section 11.1 as for any queued input: on simulated time the samples sent strictly before a rate step's time, or
+   at or before a triggered step's time; on host time every pending sample, and in a triggered step
+   those sent up to the trigger sample. Before the step's first lookup, and when the step returns, the
+   captured samples go into the buffer (`/tf_static` as static). A step's lookups depend only on the
+   samples delivered up to its cut, so a replay step answers as it did in the recording. A sample that
+   does not decode is left out by its input, as on any input (`hypha_cycle_image_reject_sample`),
+   and the step goes on.
+2. Refused transforms are left out: what `hypha::transformRefusal()` refuses (an empty frame name,
+   a stamp whose `nsecs` reaches one second, a non-finite value, a rotation that is not a unit
+   quaternion), a second parent, a cycle, a frame both static and dynamic. `Transforms::refused()`
+   counts them; the port's error line names the latest, at most once every 10 s with the count. The
+   port keeps each frame's last refusal until a transform of that frame is accepted again, and a
+   lookup that fails on such a frame answers `Refused` (#123).
+3. Lookups: [cpp-api/tf.md](../cpp-api/tf.md) section 10 gives the answers.
+4. A clock that goes back. On simulated time the run ends with `ClockRewound` and the
    process restarts with an empty buffer (section 11.1). A host wall-clock step does not end
    the run: a dynamic transform stamped more than the buffer length before its frame's
    newest one drops that frame's older transforms, so lookups answer from the new timeline
    at once. Descendants and static transforms keep theirs. Logged once per frame and step:
    `hypha: cycle '<cycle>' TF input: '<child>' in '<parent>' is stamped <d> s before its
    newest transform, more than the <c> s buffer: its older transforms are dropped`.
-4. Static transforms: `/tf_static` is read with depth 32, one latched sample per
+5. Static transforms: `/tf_static` is read with depth 32, one latched sample per
    publisher a topic can have, so a late cycle sees every static publisher.
-5. Losses: a `/tf` burst larger than the queue is a counted transport loss and, on
+6. Losses: a `/tf` burst larger than the queue is a counted transport loss and, on
    simulated time, fails the replay step with `SequenceGap`; lost samples are never
-   interpolated over. A replay step takes at most 32 samples per topic; more pending fails
-   with `SequenceGap` and logs the count.
-6. Loops: every `/tf` publisher is an upstream of the cycle. Two triggered cycles that
+   interpolated over. A step takes at most 32 samples per topic; more pending drops the oldest as
+   work-limit drops (`work_limit_drops` of the input's `bindingHealth()`, logged by the port), the
+   same in every run of a replay. The two inputs share the cycle's `arrival_budget` with the other
+   queued inputs; a cycle that sets one leaves room for TF.
+7. Loops: every `/tf` publisher is an upstream of the cycle. Two triggered cycles that
    feed each other through TF form the loop of section 6.6 item 6.
-7. Clear: `clear()` forgets the dynamic transforms and keeps the static ones (section 6.8).
+8. Clear: `clear()` forgets the dynamic transforms and keeps the static ones (section 6.8).
 
-A plain node uses the same buffer through a transform buffer (C ABI
-`hypha_transform_buffer_create`,
-[interface-specification.md](../interface-specification/calls.md#transform-buffer-of-a-plain-node)).
-The node's `WaitSet` ingests each `TFMessage` on the run thread as it arrives, with no cut,
-on either clock. A lookup may come from any thread; one lock guards the buffer per message
-or lookup, and no lookup waits on the transport. An undecodable message is counted and
-logged and fails nothing; a `/tf` loss is the subscriber's missing-sequence count.
+A plain node uses the same buffer through `hypha::TransformBuffer`, over two ordinary subscribers.
+The node's run puts each `TFMessage` into the buffer as it arrives, with no cut, on either clock. A
+lookup may come from any thread; one lock guards the buffer per message or lookup, and no lookup waits
+on the transport. An undecodable message is the subscriber's to count and fails nothing; a `/tf` loss
+is the subscriber's missing-sequence count.
 
 ### 6.8 Clearing an input or the TF input (a reset)
 
 A node that resets (robot_localization's `reset` and `set_pose`, an EKF restart, a tracker
-reset) forgets what it received. A step calls `clear()` on an input or on its `Transforms`
-port (C ABI `hypha_cycle_image_clear`). The rules are below the C ABI
-(`hypha_cycle::BindingCapture::clear`, the cycle's TF input).
+reset) forgets what it received. A step calls `clear()` on an input (C ABI
+`hypha_cycle_image_clear`) or on its `Transforms` port. The rules of an input are below the C ABI
+(`hypha_cycle::BindingCapture::clear`); the TF port's are the companion's (item 6).
 
 1. Applied when the step returns, like `setIgnored()` and the outputs. The rest of the
    step still reads what it captured (`*port`, `samples()`, every lookup). Two clears of one port in one step are one.
@@ -398,8 +397,8 @@ port (C ABI `hypha_cycle_image_clear`). The rules are below the C ABI
    `Buffer::clear()`, and keeps the static ones. A lookup through a forgotten frame answers
    `UnknownFrame` (or `Refused` if its newest transform was refused) until a new transform
    arrives, and an earlier stamp then starts a new history. Logged: `hypha: cycle '<cycle>'
-   TF input cleared: <n> dynamic frame(s) forgotten, static transforms kept`. The TF bindings take every admitted sample before the step, so no
-   `/tf` sample is left pending to drop.
+   TF input cleared: <n> dynamic frame(s) forgotten, static transforms kept`. The port's two
+   inputs are not cleared: the step already took what they admitted.
 7. Replay: a reset at step T forgets the samples stamped before T, and the step at
    T + period sees those stamped in [T, T + period). A `testing::StepHarness` step records
    the clear (`cleared(port)`) and applies it when the step returns: the input is

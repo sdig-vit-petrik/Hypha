@@ -130,7 +130,6 @@ struct Refused {
     node: *mut HyphaNode,
     pending: *mut HyphaCycle,
     running: *mut HyphaCycle,
-    source: *mut HyphaInputSource,
     unwired: *mut HyphaInputSource,
     output: *mut HyphaPublisher,
     timer: HyphaAttachmentId,
@@ -240,12 +239,6 @@ impl Refused {
             hypha_cycle_expect_participant(cycle, participant.as_ptr().cast(), participant.len())
         };
         assert_eq!(expected, invalid_state);
-        index = 9;
-        // SAFETY: as above.
-        let bound = unsafe {
-            hypha_cycle_bind_transforms(cycle, self.source, self.unwired, 1_000_000, &raw mut index)
-        };
-        assert_eq!((bound, index), (invalid_state, 0));
         let port = b"port";
         let request = HyphaInputSupervisionRequest {
             node: self.node,
@@ -345,7 +338,6 @@ fn another_thread_reads_cycle_snapshots_and_is_refused_every_other_call_during_a
         node,
         pending,
         running,
-        source,
         unwired,
         output: output_publisher,
         timer,

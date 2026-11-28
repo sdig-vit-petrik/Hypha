@@ -130,28 +130,9 @@ struct HandleRelease<HyphaInputSource>
     }
 };
 
-/// A destroy the library refuses (while the node's WaitSet runs on another thread) is
-/// logged; the handle then lives until the node is destroyed.
-template <>
-struct HandleRelease<HyphaTransformBuffer>
-{
-    static void release(HyphaTransformBuffer* handle)
-    {
-        const ::HyphaStatus status = hypha_transform_buffer_destroy(handle);
-        if (status != HYPHA_STATUS_OK) {
-            hypha::detail::error(
-                "a transform buffer could not be destroyed: status "
-                + std::to_string(static_cast<int>(status))
-                + "; destroy it on the node's thread while the node does not run"
-            );
-        }
-    }
-};
-
 using UniqueInputSource = UniqueHandle<HyphaInputSource>;
 using UniqueLoan = UniqueHandle<HyphaLoan>;
 using UniquePublisher = UniqueHandle<HyphaPublisher>;
 using UniqueSubscriber = UniqueHandle<HyphaSubscriber>;
-using UniqueTransformBuffer = UniqueHandle<HyphaTransformBuffer>;
 
 }  // namespace hypha::backend

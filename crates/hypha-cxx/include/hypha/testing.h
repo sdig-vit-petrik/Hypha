@@ -21,11 +21,9 @@
 ///  - the counters of an input: received() counts in the next step each sample given to
 ///    deliver() or set(), deliveredCount() each one that step takes as usable;
 ///    setNeverArrived() sets both to zero;
-///  - the answers of a Transforms port, from the transforms given to deliver() and
-///    deliverStatic(): the library code of a cycle's TF input looks them up;
 ///  - the bound of perStep() on the sends of a step;
 ///  - the service ports, whose peer is the test (hypha/testing/step_harness_services.h);
-///  - clear(): later steps find an input NeverArrived, and a Transforms port static-only;
+///  - clear(): later steps find an input NeverArrived;
 ///  - what a disabled port does: deliver(), set(), setStale() and setStagnant() on a
 ///    disabled input are refused, since a started cycle gives it no sample and never judges
 ///    it (setNeverArrived() is true of it and stays allowed); a disabled output counts the
@@ -55,7 +53,6 @@
 #include "hypha/cycle_node.h"
 #include "hypha/cycle_output.h"
 #include "hypha/cycle_runtime.h"
-#include "hypha/cycle_transforms.h"
 #include "hypha/testing/step_harness_services.h"
 
 #include <cstddef>
@@ -216,15 +213,6 @@ class StepHarness final
     template <typename M>
     void setNeverArrived(Arrivals<M>& port);
 
-    /// @brief The Transforms port receives @p transforms on `/tf`: each later step looks
-    ///        them up as a started cycle's TF input does, which keeps `cache` of history
-    ///        per frame. A transform that input refuses is left out, and a lookup on its
-    ///        frame answers TransformError::Refused.
-    void deliver(Transforms& port, std::vector<geometry_msgs::TransformStamped> transforms);
-
-    /// @brief As deliver(Transforms&), on `/tf_static`: transforms that hold at every time.
-    void deliverStatic(Transforms& port, std::vector<geometry_msgs::TransformStamped> transforms);
-
     /// @brief The port's alive value has (or has not) stopped changing.
     /// @throws std::logic_error when the port is disabled.
     template <typename M>
@@ -291,14 +279,6 @@ class StepHarness final
         uint64_t              accepted;
     };
 
-    /// The transforms a Transforms port holds, in a buffer the harness feeds.
-    struct FedTransforms
-    {
-        const Port*                       port;
-        backend::UniqueTransformBuffer    buffer;
-        std::vector<std::vector<uint8_t>> statics;
-    };
-
     struct NodeStep
     {
         CycleNode* node;
@@ -330,11 +310,8 @@ class StepHarness final
     void        wirePorts();
     static bool startWouldEnable(const detail::TopicSource& topic);
     void*       storeFor(const Port& port, void* (*make)(), void (*destroy)(void*)) override;
-    const HyphaTransformBuffer* transformsFor(const Port& port, int64_t cacheNanos) override;
-    void                        clearAfterStep(Port& port, void (*forget)(Port&)) override;
-    void                        applyClears();
-    void
-    feed(Transforms& port, std::vector<geometry_msgs::TransformStamped> transforms, bool isStatic);
+    void        clearAfterStep(Port& port, void (*forget)(Port&)) override;
+    void        applyClears();
     template <typename M>
     static void requireEnabled(const Input<M>& port, const char* call);
     template <typename M>
@@ -385,7 +362,6 @@ class StepHarness final
     std::vector<Pending>                           running_;
     std::vector<Delivery>                          deliveries_;
     std::vector<Intake>                            intakes_;
-    std::vector<FedTransforms>                     transforms_;
     std::vector<std::pair<Port*, void (*)(Port&)>> clears_;
 };
 

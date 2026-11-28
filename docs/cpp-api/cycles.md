@@ -334,18 +334,15 @@ Feeding inputs
 - `harness.deliver(port, samples, newestSentAt)` does the same for an `Arrivals` port: the samples go
   to the next step only, and each later step judges the port by `newestSentAt`, so a stopped publisher
   gives `Stale` steps. Samples whose newest is already stale in the taking step are not delivered.
-- `harness.deliver(port, transforms)` gives a `Transforms` port a
-  `std::vector<geometry_msgs::TransformStamped>` as from `/tf`; `deliverStatic` as from `/tf_static`.
-  Lookups answer as a started cycle's TF input does, from the same library code: interpolation between
-  stamps, static transforms at every time, the port's `cache` per frame, `UnknownFrame` for an
-  undelivered frame (`NotConnected`, `BeforeBuffer`, `AfterBuffer` as in a cycle), and `Refused` for a
-  frame whose transform the input refused (not finite, not a unit quaternion, a second parent). The
-  transforms stay for the harness's life.
+- A `Transforms` port of the TF companion gets its transforms through its two `Arrivals` inputs:
+  `hypha::testing::deliver(harness, node.tf, {...})` as from `/tf`, `deliverStatic` as from
+  `/tf_static` (`<hypha/tf/testing.h>`, [cpp-api/tf.md](tf.md) section 10.1). Lookups answer as in a
+  started cycle, from the same buffer, which keeps what earlier steps took.
 
 ```cpp
-harness.deliver(node.tf, {odomInMap});          // geometry_msgs::TransformStamped values
-harness.deliverStatic(node.tf, {lidarInBase});
-harness.step(node, time);                       // node.tf.lookup("map", "lidar", at) finds it
+hypha::testing::deliver(harness, node.tf, {odomInMap});  // geometry_msgs::TransformStamped values
+hypha::testing::deliverStatic(harness, node.tf, {lidarInBase});
+harness.step(node, time);                                // node.tf.lookup("map", "lidar", at) finds it
 ```
 
 Services: the test is the service peer (`hypha/testing/step_harness_services.h`); there is no
