@@ -151,7 +151,7 @@ impl ReplayFidelity {
         Some(format!(
             "{count} publishers on {topic} feed one replay input: the order of their samples, \
              and so what a step receives, depends on when the node had a turn; a deterministic \
-             replay needs one publisher per topic of a replay input"
+             replay needs one publisher per topic of a replay input (replay-flow-control.md 6.7)"
         ))
     }
 
