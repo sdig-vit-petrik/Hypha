@@ -100,47 +100,6 @@ inline ::HyphaStatus cycleBindInput(
     return hypha_cycle_bind_input(cycle, source, options, outIndex);
 }
 
-/// @brief Bind a TF input over two managed sources, which stay owned by the caller.
-inline ::HyphaStatus cycleBindTransforms(
-    HyphaCycle*       cycle,
-    HyphaInputSource* tf,
-    HyphaInputSource* tfStatic,
-    uint64_t          cacheNanos,
-    uint32_t*         outIndex
-)
-{
-    return hypha_cycle_bind_transforms(cycle, tf, tfStatic, cacheNanos, outIndex);
-}
-
-/// @brief Look up @p source in @p target in a step, at @p atNanos, or at the latest
-///        common time when it is empty.
-inline ::HyphaStatus cycleImageLookupTransform(
-    const HyphaCycleImage* image,
-    uint32_t               index,
-    std::string_view       target,
-    std::string_view       source,
-    std::optional<int64_t> atNanos,
-    uint32_t*              outResult,
-    HyphaTransform*        out
-)
-{
-    const char*    targetData = target.data() == nullptr ? "" : target.data();
-    const char*    sourceData = source.data() == nullptr ? "" : source.data();
-    const uint32_t latest = atNanos.has_value() ? 0U : 1U;
-    return hypha_cycle_image_lookup_transform(
-        image,
-        index,
-        targetData,
-        target.size(),
-        sourceData,
-        source.size(),
-        atNanos.value_or(0),
-        latest,
-        outResult,
-        out
-    );
-}
-
 /// @brief Bind a publisher as an output of @p cycle. The endpoint is taken in every
 ///        case: the cycle owns it on success, and a refused bind destroys it.
 inline ::HyphaStatus cycleBindOutput(
@@ -228,10 +187,10 @@ cycleBinding(const HyphaCycle* cycle, uint32_t bindingIndex, HyphaCycleBindingVi
     return hypha_cycle_binding(cycle, bindingIndex, out);
 }
 
-/// @brief Clear input or TF input @p index (@p kind: HYPHA_CYCLE_CLEAR_*) when the step returns.
-inline ::HyphaStatus cycleImageClear(const HyphaCycleImage* image, uint32_t kind, uint32_t index)
+/// @brief Clear input @p index when the step returns.
+inline ::HyphaStatus cycleImageClear(const HyphaCycleImage* image, uint32_t index)
 {
-    return hypha_cycle_image_clear(image, kind, index);
+    return hypha_cycle_image_clear(image, index);
 }
 
 inline ::HyphaStatus

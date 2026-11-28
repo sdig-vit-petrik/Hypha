@@ -1603,7 +1603,6 @@ dependencies = [
  "hypha_wire",
  "log",
  "proptest",
- "transforms",
 ]
 
 [[package]]
@@ -4433,19 +4432,6 @@ dependencies = [
  "tracing",
  "tracing-core",
  "tracing-log",
-]
-
-[[package]]
-name = "transforms"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a4ee151c197e737b41195c573c69bfc6d280afc761191864b95fd1b862b2e0b"
-dependencies = [
- "approx",
- "hashbrown",
- "libm",
- "serde",
- "thiserror 2.0.20",
 ]
 
 [[package]]

@@ -375,7 +375,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   so of a call and a run that start at once exactly one gets the `WaitSet` (#83); a
   call from a callback of the run is inside the run's claim. A thread other than the
   holder never forms `&HyphaWaitSet`. A Rust path that reaches a `WaitSet` without a C
-  entry (the transform buffer of a plain node, an input source's destroy) claims it
+  entry (an input source's destroy) claims it
   itself. The cycle snapshots are read
   through the C handle's `Arc<CycleSnapshots>` alone. A configuration call on the
   run's own thread checks `running` first, then `try_borrow_mut`, and reports

@@ -48,7 +48,6 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 | `InvalidState` | An attachment conflict, a topology change during a run, a destroy during a run. An emission reservation left open or committed with none open. |
 | `ResourceLimit` | A fixed resource limit, an allocation failure for an emission, or a publisher whose loan count is below an output's messages per step at bind. |
 | `TooLarge` | An emission above the maximum payload of its publisher. |
-| `InvalidFrame` | A TF input could not decode a transform (an input port's undecodable sample is reported with `hypha_cycle_image_reject_sample` instead and fails nothing; a plain node's transform buffer counts and logs one and fails nothing). |
 | `Panic` | A foreign callback threw. |
 
 ## Rules that apply to every call
@@ -170,52 +169,11 @@ process, not to one node:
   `InvalidState` when the process is asked to stop first.
   [replay-flow-control.md](../replay-flow-control.md) section 4.4 gives the protocol.
 
-## Transform buffer of a plain node
+## Transforms
 
-A node without a cycle looks transforms up through a `HyphaTransformBuffer`
-(`hypha_transform_buffer_create`, `_lookup`, `_destroy`). The buffer, its lookup
-semantics and its `HYPHA_TF_*` results are those of a cycle's TF input
-([execution-model.md](../execution-model.md), section 6.7); only the ingestion differs.
-
-- Create: `hypha_transform_buffer_create(node, tf, tf_len, tf_static,
-  tf_static_len, qos, cache_nanos, out)` subscribes both topics as `tf2_msgs/TFMessage`
-  with the policy `qos` (the C++ SDK passes `QosOf<tf2_msgs::TFMessage>`), at the
-  deepest queue it allows and without a no-publisher warning, and attaches both to the
-  node's default `WaitSet`. `InvalidArgument`: a null pointer, an empty topic, the same
-  topic twice, `cache_nanos` 0. `QosMismatch`: a topic of another policy.
-  `InvalidState`: the default `WaitSet` runs. A refused create writes null and leaves
-  nothing attached and nothing subscribed.
-- Ingestion: the run of the default `WaitSet` ingests each received message on its
-  thread, whatever the clock: no step, no cut. A latched `/tf_static` sample published
-  before the create arrives once the node runs. A message that does not decode, or a
-  transform the buffer refuses, is counted and logged at most once a second; a loss on
-  either topic is the subscriber's missing-sequence count. Neither fails the run.
-- Lookup: `hypha_transform_buffer_lookup` takes the arguments of
-  `hypha_cycle_image_lookup_transform` after the handle. Any thread may call it at any
-  time, concurrently with the run and with other lookups: one lock guards the buffer
-  for one message's ingestion or one lookup, and no lookup waits on the transport.
-- A buffer with no node (#248). `hypha_transform_buffer_create_fed(cache_nanos,
-  out)` makes a buffer that subscribes nothing; `hypha_transform_buffer_feed(buffer,
-  payload, payload_len, is_static)` ingests one encoded `tf2_msgs/TFMessage` into it as a
-  cycle's TF input ingests a captured sample: a refused transform is counted and logged,
-  a payload that does not decode is `InvalidFrame` and inserts nothing. A subscribed
-  buffer refuses a feed with `InvalidState`. Lookup and destroy are those of any buffer;
-  the destroy only frees the handle. `testing::StepHarness` feeds a `Transforms` port
-  through it.
-- Destroy: `hypha_transform_buffer_destroy` detaches both registrations, which
-  releases both subscribers; null does nothing. Create and destroy follow the attach
-  rules: on the configuring thread, not during a run from another thread
-  (`InvalidState`, the handle stays live); a destroy from a callback of the run defers
-  the detach to the end of the run. A destroy after `hypha_node_destroy` only frees the
-  handle, which names its node weakly.
-- Refusals and the sender's check (#123). Every refused transform counts in the
-  node metric `tf.refused` and keeps its frame's refusal until a transform of that frame
-  is kept again; a lookup that would answer `HYPHA_TF_UNKNOWN_FRAME`,
-  `HYPHA_TF_NOT_CONNECTED` or `HYPHA_TF_AFTER_BUFFER` answers `HYPHA_TF_REFUSED` while a
-  frame on its chain holds one. `hypha_transform_check(parent, parent_len, child,
-  child_len, transform, is_static)` applies the same check to one `HyphaSentTransform`
-  before a send, needs no node, and records the reason for `hypha_last_error` on a
-  refusal (`InvalidArgument`); the C++ broadcasters call it.
+The C ABI has no TF symbol (#332). TF is a tier-2 C++ companion built on the public SDK:
+ordinary subscribers, queued cycle inputs and publishers of `tf2_msgs/TFMessage`
+([cpp-api/tf.md](../cpp-api/tf.md), [execution-model.md](../execution-model.md) section 6.7).
 
 ## Services
 

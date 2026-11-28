@@ -275,8 +275,7 @@ The player and every node read it, so set it once for the whole launch.
 - Nodes: a node started with `HYPHA_USE_SIM_TIME=1` follows `/clock` outside the lockstep: it
   reports no progress, its plain callbacks run as their samples
   arrive with framework time the clock, and a replay cycle runs one step per deadline but holds no
-  deadline for an upstream node. A replay input that lost samples (a queue overflow, a TF input
-  that dropped samples) is counted and logged as a warning, `replay not faithful: N samples lost on
+  deadline for an upstream node. A replay input that lost samples (a queue overflow) is counted and logged as a warning, `replay not faithful: N samples lost on
   <topic> ...; outside the replay lockstep the run goes on`, instead of failing the run.
 - Rewind: a `/clock` that goes back still restarts every node (FSR-37, 4.4): it exits 75, and
   its supervisor starts it again. The player does not wait for it, so a restarted node misses the

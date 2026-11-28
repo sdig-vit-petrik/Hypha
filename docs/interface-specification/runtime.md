@@ -70,7 +70,6 @@ counted by `hypha_subscriber_missing_sequences`.
 |---|---|---|
 | Node execution | `node.callbacks_invoked`, `node.callback_failures`, `node.slow_callbacks`, `node.sweeps`, `node.last_sweep_end_nanos`, `node.last_callback_status`, `node.is_sim_time` | `hypha_node_metrics` with a node |
 | Transport (process-wide) | `transport.failed_notifications` | `hypha_node_metrics` with a node: sends of this process whose wake notification failed; their samples wait for the next notification of the topic |
-| Transforms | `tf.refused`, `tf.undecodable` | `hypha_node_metrics` with a node: transforms that a transform buffer or TF input of the node refused, and messages on their topics that did not decode, since the node began |
 | Schema | `schema.invalid_records`, `schema.unavailable_lookups`, `schema.resource_limit_failures` | `hypha_node_metrics` with a node |
 | Log (process-wide) | `log.lines_written`, `log.write_failures`, `log.rejected_lines` | `hypha_node_metrics`, with or without a node |
 | Subscriber | `integrity.invalid_frame`, `integrity.corrupt_payload`, `integrity.schema_mismatch`, `integrity.sequence_gap`, `integrity.invalid_timestamp`, `loan.budget`, `loan.held`, `loan.refused` | `RawSubscriber::metrics` (Rust SDK); `hypha_subscriber_counters` (C ABI, as a struct) |
@@ -414,7 +413,7 @@ and a call from one of its callbacks is inside that claim (#83). A run or a call
 another thread starts while one holds the claim returns `InvalidState` and changes
 nothing, so two threads never use one `WaitSet` at once undetected: a run started while
 another thread is inside a call is a refused run, not undefined behaviour. Any thread may also call
-`hypha_transform_buffer_lookup` and `hypha_subscriber_counters` while a run goes on.
+`hypha_subscriber_counters` while a run goes on.
 
 Attachments freeze for the duration of a run, with one exception. Create and attach
 every subscription and cycle before the run starts; attaching one during a run is

@@ -3,44 +3,11 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 22
+#define HYPHA_ABI_REVISION 23
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
-// The SDK default of `cache_nanos`: dynamic transform history per frame.
-#define HYPHA_DEFAULT_TF_CACHE_NANOS 10000000000
-
-// The transform was found and written.
-#define HYPHA_TF_FOUND 0
-
-// A frame name is empty or only `/`.
-#define HYPHA_TF_INVALID_FRAME 1
-
-// No transform names one of the frames.
-#define HYPHA_TF_UNKNOWN_FRAME 2
-
-// Both frames are known, but no chain of transforms connects them.
-#define HYPHA_TF_NOT_CONNECTED 3
-
-// The time is older than a transform on the chain still holds.
-#define HYPHA_TF_BEFORE_BUFFER 4
-
-// The time is newer than the newest sample of a transform on the chain.
-#define HYPHA_TF_AFTER_BUFFER 5
-
-// The lookup failed on a frame whose newest transform the buffer refused (not finite,
-// not a unit quaternion, a stamp that is no time, a second parent): its producer is
-// broken, not late. It replaces `UNKNOWN_FRAME`, `NOT_CONNECTED` and `AFTER_BUFFER`
-// while that frame's newest transform is a refused one.
-#define HYPHA_TF_REFUSED 6
-
-// `hypha_cycle_image_clear`: `index` names an input binding.
-#define HYPHA_CYCLE_CLEAR_INPUT 0
-
-// `hypha_cycle_image_clear`: `index` names a TF input (`hypha_cycle_bind_transforms`).
-#define HYPHA_CYCLE_CLEAR_TRANSFORMS 1
 
 // Freshness verdict: no sample admitted since the binding was created.
 #define HYPHA_CYCLE_VERDICT_NEVER_ARRIVED 0
@@ -439,11 +406,6 @@ typedef struct HyphaStepServices HyphaStepServices;
 // returns `InvalidOperation` and consumes no sample. A notification is a wake hint, never data.
 typedef struct HyphaSubscriber HyphaSubscriber;
 
-// The transform buffer of a plain node, or one its caller feeds. Opaque to the caller.
-//
-// Any thread may look up through a shared reference.
-typedef struct HyphaTransformBuffer HyphaTransformBuffer;
-
 // The `WaitSet` of one node, which owns it. Opaque to the caller.
 //
 // One thread at a time uses it: between runs any thread, during a run the thread that
@@ -723,17 +685,6 @@ typedef struct HyphaCycleBindingOptions {
   // Nonzero excludes the binding from node health. A disabled input is never judged.
   uint8_t optional;
 } HyphaCycleBindingOptions;
-
-// One looked-up transform: where `source` sits in `target`.
-typedef struct HyphaTransform {
-  // The source origin in the target frame.
-  double translation[3];
-  // The source orientation in the target frame, a unit quaternion `[x, y, z, w]`.
-  double rotation_xyzw[4];
-  // The time the transform holds for, in nanoseconds. A lookup of the latest
-  // common time gets that time; 0 for an all-static chain.
-  int64_t stamp_nanos;
-} HyphaTransform;
 
 // The identifier of a registered module.
 typedef uint32_t HyphaLogModule;
@@ -1097,19 +1048,6 @@ typedef struct HyphaDelivery {
   const struct HyphaDeliveryHolder *holder;
 } HyphaDelivery;
 
-// A transform a sender checks before it sends it: where the child sits in the parent,
-// at a ROS stamp.
-typedef struct HyphaSentTransform {
-  // The child origin in the parent frame.
-  double translation[3];
-  // The child orientation in the parent frame, `[x, y, z, w]`.
-  double rotation_xyzw[4];
-  // The header stamp, seconds part.
-  uint32_t stamp_secs;
-  // The header stamp, nanoseconds part; a time needs it below 1 000 000 000.
-  uint32_t stamp_nsecs;
-} HyphaSentTransform;
-
 // Called for each sample a subscription registration accepts.
 //
 // # Safety
@@ -1444,18 +1382,15 @@ HyphaStatus hypha_cycle_image_set_ignored(const struct HyphaCycleImage *image,
                                           uint32_t binding_index,
                                           uint8_t ignore);
 
-// Clear, when the step returns, the input binding `index` (`kind` is
-// `HYPHA_CYCLE_CLEAR_INPUT`) or the TF input `index` (`HYPHA_CYCLE_CLEAR_TRANSFORMS`).
-// An input forgets its held sample and the pending samples its capture admitted, counted
-// in `cleared_total`; a TF input forgets its dynamic transforms and keeps the static ones.
-// The rest of the step still reads what it captured; a repeat in one step clears once.
-// Valid only during the step callback. `InvalidArgument` for a null `image`, an unknown
-// `kind` or index, or a trigger port, whose pending samples are the cycle's steps.
+// Clear, when the step returns, the input binding `index`: it forgets its held sample and
+// the pending samples its capture admitted, counted in `cleared_total`. The rest of the
+// step still reads what it captured; a repeat in one step clears once. Valid only during
+// the step callback. `InvalidArgument` for a null `image`, an unknown index, or a trigger
+// port, whose pending samples are the cycle's steps.
 //
 // # Safety
 // `image` must be a callback-live pointer.
 HyphaStatus hypha_cycle_image_clear(const struct HyphaCycleImage *image,
-                                    uint32_t kind,
                                     uint32_t index);
 
 // Fill `out` with the health, held sample and supervision of binding `binding_index`
@@ -1647,41 +1582,6 @@ HyphaStatus hypha_input_source_create(struct HyphaWaitSet *waitset,
 // # Safety
 // `source` must be a live source handle.
 HyphaStatus hypha_input_source_destroy(struct HyphaInputSource *source);
-
-// Bind a TF input to an uncommitted cycle over two different managed
-// `tf2_msgs/TFMessage` sources of its `WaitSet`; the caller still destroys both handles.
-// `cache_nanos` > 0 is the history per frame. `*out_index` (0 on a refusal) counts TF
-// inputs from zero per cycle. `InvalidArgument`: null, zero cache, the same source
-// twice, an unwired or foreign source. `InvalidState`: committed cycle or running `WaitSet`.
-//
-// # Safety
-// `cycle`, `tf`, `tf_static` and `out_index` are null or live.
-HyphaStatus hypha_cycle_bind_transforms(struct HyphaCycle *cycle,
-                                        struct HyphaInputSource *tf,
-                                        struct HyphaInputSource *tf_static,
-                                        uint64_t cache_nanos,
-                                        uint32_t *out_index);
-
-// Look up, in a step, `source` in `target` at `at_nanos`, or with `latest` nonzero at the
-// latest time common to the chain (`at_nanos` must then be 0). Names are UTF-8 of the
-// given length and lose one leading `/`; equal names give the identity. On `Ok`,
-// `*out_result` is a `HYPHA_TF_*` value; `*out` is written only for `HYPHA_TF_FOUND`.
-// `InvalidArgument`: null, unknown index, non-UTF-8 names, `latest` with a nonzero
-// `at_nanos`. `InvalidState`: an overflow composing the chain.
-//
-// # Safety
-// `image` is null or the step's live image. `target` and `source` are null or hold
-// their byte lengths. `out_result` and `out` are null or writable.
-HyphaStatus hypha_cycle_image_lookup_transform(const struct HyphaCycleImage *image,
-                                               uint32_t index,
-                                               const char *target,
-                                               size_t target_len,
-                                               const char *source,
-                                               size_t source_len,
-                                               int64_t at_nanos,
-                                               uint32_t latest,
-                                               uint32_t *out_result,
-                                               struct HyphaTransform *out);
 
 // Copy a snapshot of `node`, taken now, into `out` as a ROS 1 serialized
 // `hypha_msgs/NodeIntrospection`.
@@ -2499,123 +2399,6 @@ HyphaStatus hypha_delivery_retain(const struct HyphaDelivery *delivery,
 // # Safety
 // `sample` is null or comes from `hypha_delivery_retain` and is not used afterwards.
 void hypha_received_sample_release(struct HyphaReceivedSample *sample);
-
-// Create a transform buffer of `node` over the topics `tf_topic` (dynamic) and
-// `tf_static_topic` (static), UTF-8 of the given lengths, borrowed for the call. Both
-// are subscribed as `tf2_msgs/TFMessage` with `qos` (read for the call; payload fields
-// ignored) and attached to the node's default `WaitSet`, whose runs ingest them.
-// `cache_nanos` > 0 is the dynamic history kept per frame. A message that does not
-// decode is counted and logged and fails nothing.
-//
-// `*out` (null on a refusal) is owned by the caller, released with
-// `hypha_transform_buffer_destroy`. `InvalidArgument`: null `node`, `qos` or `out`,
-// an empty or non-UTF-8 topic, zero `cache_nanos`, two names of one topic, an invalid
-// policy. `InvalidState`: the default `WaitSet` runs. `QosMismatch`: a topic exists
-// with another policy. A refused create leaves nothing attached. Call it on the thread
-// that configures the node.
-//
-// # Safety
-// Each pointer is null or valid: topics hold their byte lengths, `qos` is initialized
-// with `name_len` name bytes, `out` is one writable pointer.
-HyphaStatus hypha_transform_buffer_create(struct HyphaNode *node,
-                                          const char *tf_topic,
-                                          size_t tf_topic_len,
-                                          const char *tf_static_topic,
-                                          size_t tf_static_topic_len,
-                                          const struct HyphaQos *qos,
-                                          uint64_t cache_nanos,
-                                          struct HyphaTransformBuffer **out);
-
-// Create a transform buffer with no node and no subscriber, which
-// `hypha_transform_buffer_feed` fills: the TF input of a step test. `cache_nanos` > 0
-// is the dynamic history kept per frame. Look it up and destroy it as any buffer.
-//
-// `*out` (null on a refusal) is owned by the caller, released with
-// `hypha_transform_buffer_destroy`. `InvalidArgument`: null `out`, zero `cache_nanos`.
-//
-// # Safety
-// `out` is null or one writable pointer.
-HyphaStatus hypha_transform_buffer_create_fed(uint64_t cache_nanos,
-                                              struct HyphaTransformBuffer **out);
-
-// Insert into `buffer`, made by `hypha_transform_buffer_create_fed`, every transform of
-// the `tf2_msgs/TFMessage` in `payload` (ROS 1 wire bytes, `payload_len` of them,
-// borrowed for the call), as static transforms when `is_static` is nonzero, as a
-// cycle's TF input ingests a sample it captured. A transform that input refuses (an
-// empty frame name, a stamp that is no time, a value that is not finite, a rotation
-// that is not a unit quaternion, a second parent) is logged at a bounded rate and left
-// out, the others are kept, and a lookup on its frame answers `HYPHA_TF_REFUSED`.
-//
-// `InvalidArgument`: null `buffer` or `payload`. `InvalidState`: a buffer that
-// `hypha_transform_buffer_create` subscribed. `InvalidFrame`: `payload` does not
-// decode; nothing is inserted. Any thread may call it while the handle is live.
-//
-// # Safety
-// `buffer` is null or a live handle that no thread destroys during the call. `payload`
-// is null or holds `payload_len` bytes.
-HyphaStatus hypha_transform_buffer_feed(const struct HyphaTransformBuffer *buffer,
-                                        const uint8_t *payload,
-                                        size_t payload_len,
-                                        uint32_t is_static);
-
-// Look up, in `buffer`, `source` in `target` at `at_nanos`, or with `latest` nonzero at
-// the latest time common to the chain (`at_nanos` must then be 0). Names are UTF-8 of
-// the given length, borrowed for the call. On `Ok`, `*out_result` is a `HYPHA_TF_*`
-// value; `*out` is written only for `HYPHA_TF_FOUND`. Semantics are those of
-// `hypha_cycle_image_lookup_transform`.
-//
-// Any thread may call it while the handle is live, concurrently with ingestion and
-// other lookups. `InvalidArgument`: null `buffer`, `target`, `source`, `out_result` or
-// `out`, non-UTF-8 names, `latest` with a nonzero `at_nanos`; no output is written then.
-// `InvalidState`: an overflow composing the chain.
-//
-// # Safety
-// `buffer` is null or a live handle no thread destroys during the call. `target` and
-// `source` are null or hold their byte lengths. `out_result` and `out` are null or writable.
-HyphaStatus hypha_transform_buffer_lookup(const struct HyphaTransformBuffer *buffer,
-                                          const char *target,
-                                          size_t target_len,
-                                          const char *source,
-                                          size_t source_len,
-                                          int64_t at_nanos,
-                                          uint32_t latest,
-                                          uint32_t *out_result,
-                                          struct HyphaTransform *out);
-
-// Destroy `buffer`: detach both subscribers from the node's default `WaitSet` and free
-// the handle. Null does nothing. From a callback of the running `WaitSet` the detach is
-// deferred to the end of the run. After `hypha_node_destroy`, and for a buffer from
-// `hypha_transform_buffer_create_fed`, it only frees the handle.
-//
-// `InvalidState`: the `WaitSet` runs on another thread; nothing changes and the handle
-// stays live. Never call it during a lookup on the same handle.
-//
-// # Safety
-// `buffer` is null or a live handle from `hypha_transform_buffer_create` or
-// `hypha_transform_buffer_create_fed`, not used after an `Ok`.
-HyphaStatus hypha_transform_buffer_destroy(struct HyphaTransformBuffer *buffer);
-
-// Check one transform before it is sent with the check every transform buffer and TF
-// input applies on ingest: `child` in `parent`, UTF-8 of the given lengths, borrowed
-// for the call, with `*transform` read for the call; `is_static` nonzero for a
-// `/tf_static` transform, whose stamp is not read. Needs no node and keeps nothing.
-//
-// `Ok`: every buffer accepts it, unless it gives the child a second parent or closes a
-// cycle, which only a buffer that holds the other transforms can see.
-// `InvalidArgument`: a null pointer, non-UTF-8 text, an empty frame name, a stamp that
-// is no time (`stamp_nsecs` of 1 000 000 000 or more), a translation or rotation that is
-// not finite, or a rotation that is not a unit quaternion. The reason, naming both
-// frames, is then the calling thread's `hypha_last_error`; nothing is logged.
-//
-// # Safety
-// `parent` holds `parent_len` bytes and `child` holds `child_len` bytes, or each is
-// null; `transform` is null or points to one initialized `HyphaSentTransform`.
-HyphaStatus hypha_transform_check(const char *parent,
-                                  size_t parent_len,
-                                  const char *child,
-                                  size_t child_len,
-                                  const struct HyphaSentTransform *transform,
-                                  uint32_t is_static);
 
 // Return this node's `WaitSet`, creating it on first use.
 //

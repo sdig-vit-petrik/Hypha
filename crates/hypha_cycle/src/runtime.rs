@@ -134,8 +134,6 @@ struct BindingSlot {
     /// `None` for a disabled source, which has no history to read.
     history: Option<Arc<Mutex<CycleHistory>>>,
     options: BindingOptions,
-    /// Takes its own arrivals limit outside the cycle's arrival budget.
-    exempt: bool,
 }
 
 /// Owns the production capture and output-policy state for one cycle.
@@ -231,20 +229,6 @@ impl CycleRuntime {
         Ok(())
     }
 
-    /// Let queued binding `index` take up to its own arrivals limit outside the arrival
-    /// budget. A TF input needs every transform.
-    ///
-    /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` unless the binding exists and is queued.
-    pub fn exempt_from_budget(&mut self, index: usize) -> Result<(), i32> {
-        let slot = self.bindings.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
-        if slot.options.mode != super::CaptureMode::Queued {
-            return Err(STATUS_INVALID_ARGUMENT);
-        }
-        slot.exempt = true;
-        Ok(())
-    }
-
     /// Add a live source binding, starting its cursor at current retained data.
     ///
     /// # Errors
@@ -282,7 +266,7 @@ impl CycleRuntime {
         options: BindingOptions,
     ) -> Result<u32, i32> {
         let index = u32::try_from(self.bindings.len()).map_err(|_| STATUS_RESOURCE_LIMIT)?;
-        self.bindings.push(BindingSlot { history, options, exempt: false });
+        self.bindings.push(BindingSlot { history, options });
         self.captures.push(capture);
         Ok(index)
     }
@@ -479,8 +463,6 @@ impl CycleRuntime {
                     }
                 } else if other.options.mode == super::CaptureMode::Queued {
                     let assigned = self.assignments.get(index).copied().unwrap_or_default();
-                    // The transform input keeps every arrival: a lookup wants the newest.
-                    let sent_through = sent_through.filter(|_| !other.exempt);
                     capture.capture_arrivals(&guard, other.options, assigned, clock, sent_through);
                 } else if capture.host_clock() {
                     let steady_nanos = u64::try_from(time.capture_steady_nanos)

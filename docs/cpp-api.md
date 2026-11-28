@@ -7,10 +7,9 @@ public header (section 13 lists them). The run and its timing are in
 [engineering-traps.md](engineering-traps.md), the C ABI in
 [interface-specification.md](interface-specification.md).
 
-A node includes `<hypha/hypha.h>`. Opt-in headers: `<hypha/cycle_transforms.h>` for
-`hypha::Transforms` (section 10.1), `<hypha/transform_buffer.h>` for `hypha::TransformBuffer`
-and `hypha::StaticTransformBroadcaster` (section 10.2), `<hypha/testing.h>` for the step
-harness (section 5.4).
+A node includes `<hypha/hypha.h>`. Opt-in headers: `<hypha/testing.h>` for the step harness
+(section 5.4), and the tier-2 companions, such as the TF tools under `<hypha/tf/...>`
+(section 10).
 
 `hy` is a namespace alias of `hypha` (`hy::Node` is `hypha::Node`), declared in
 `hypha_base/short_namespace.h`. Types, lookup, specializations (`hypha::QosOf`) and compiler
@@ -160,8 +159,8 @@ the `main()` forms are for bounded probes and tools (section 2). SIGINT and SIGT
 The reference is the doc comments of the public headers; no build runs Doxygen (`docs/Doxyfile`
 renders them for a reader who has it). Every result type prints as a name: `Status::name()`, and
 `hypha::name()` of a `TransformError`, an `InputVerdict` or a `StopReason`; a value outside the enum
-reads `"Unknown"`. `<hypha/hypha.h>` includes all of them except `hypha/cycle_transforms.h`,
-`hypha/transform_buffer.h`, `hypha/testing.h` and the three `hypha/diagnostic_*.h`.
+reads `"Unknown"`. `<hypha/hypha.h>` includes all of them except `hypha/testing.h` and the
+companions: the three `hypha/diagnostic_*.h` and `hypha/tf/*.h`.
 
 | Header | Holds |
 |---|---|
@@ -175,7 +174,8 @@ reads `"Unknown"`. `<hypha/hypha.h>` includes all of them except `hypha/cycle_tr
 | `hypha/publisher.h`, `hypha/subscriber.h` | `Publisher<M>`, `Subscriber<M>`, `MessagePtr<M>` |
 | `hypha/cycle.h` | `Hz`, `CycleTime`, `InputVerdict`, `CycleHealth`, `BindingHealth` |
 | `hypha/cycle_node.h` | `CycleNode`; it includes `cycle_runtime.h` (`Cycle`), `cycle_latest.h`, `cycle_arrivals.h` (with `cycle_arrivals_merge.h`: `visitArrivalsInOrder`), `cycle_output.h`, `cycle_input.h` (with `cycle_sharing.h`: `sharing`), `cycle_supervision.h`, `cycle_port.h` |
-| `hypha/cycle_transforms.h`, `hypha/transform_buffer.h`, `hypha/transform_types.h`, `hypha/testing.h` | `Transforms`; `TransformBuffer`, `StaticTransformBroadcaster`; `TransformError`, `TransformTopics`; `testing::StepHarness` |
+| `hypha/testing.h` | `testing::StepHarness` |
+| `hypha/tf/transforms.h`, `hypha/tf/transform_buffer.h`, `hypha/tf/broadcaster.h`, `hypha/tf/transform_check.h`, `hypha/tf/buffer_core.h`, `hypha/tf/testing.h` | `Transforms`; `TransformBuffer`; `TransformBroadcaster`, `StaticTransformBroadcaster`; `TransformError`, `TransformTopics`, `transformRefusal`; `tf::BufferCore`; `testing::deliver`, `testing::deliverStatic` (section 10) |
 | `hypha/raw_api.h`, `hypha/raw.h` | Raw endpoints, `lookupDefinition`, `listNodes`; `RawSample`, `NodeInfo`, `Metric`, `SubscriberMetrics` |
 | `hypha/diagnostic_updater.h`, `hypha/diagnostic_status.h`, `hypha/diagnostic_functions.h` | `DiagnosticUpdater`, `DiagnosticTask` and its two kinds; `DiagnosticStatusWrapper`; `FrequencyStatus`, `TimeStampStatus`, `TopicDiagnostic`, `HeaderlessTopicDiagnostic` |
 | `hypha/status.h` | `Status`, `ConfigError`, `require` |

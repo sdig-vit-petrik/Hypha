@@ -88,8 +88,8 @@ The rules the headers give, and how the code follows them:
 - `publisher.h`: "Threading: publish() runs on one thread at a time." `setup()` creates
   the result publisher before the run, and `started()` moves it into the worker. The worker
   owns it; no other thread touches it, so it needs no lock.
-- `transform_buffer.h`: "lookup() and lookupLatest() may be called from any thread at any
-  time while the object lives". The buffer is created before the run and destroyed after
+- `tf/transform_buffer.h`: "lookup() and lookupLatest() may be called from any thread while
+  the object lives". The buffer is created before the run and destroyed after
   it, on the main thread, as the same comment requires.
 - `subscriber.h`: `missingSequences()` and `metrics()`: "Any thread may read". The
   Reporter reads them on the run() thread.

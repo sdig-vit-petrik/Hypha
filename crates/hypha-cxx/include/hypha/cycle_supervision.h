@@ -208,8 +208,7 @@ class InputSupervision
         if (this->image_ == nullptr) {
             throw std::logic_error("hypha: clear() outside step()");
         }
-        const ::HyphaStatus status =
-            backend::cycleImageClear(this->image_, HYPHA_CYCLE_CLEAR_INPUT, index);
+        const ::HyphaStatus status = backend::cycleImageClear(this->image_, index);
         if (status == HYPHA_STATUS_INVALID_ARGUMENT) {
             throw std::logic_error(
                 "hypha: clear() on a trigger port: its pending samples are the cycle's steps"

@@ -329,8 +329,9 @@ TEST(SpeedControllerStep, CommandsAfterAUsableSpeedArrived)
   - An `optionalTopic` input or output is enabled in the harness only when the test's TOML gives its
     table a non-empty `topic`. With no table, no `topic` or `topic = ""` it is disabled, and `deliver()`,
     `set()`, `setStale()` and `setStagnant()` on it throw.
-  - A `Transforms` port gets its transforms from `harness.deliver(node.tf, {...})` (`/tf`) and
-    `harness.deliverStatic(node.tf, {...})` (`/tf_static`), so a step that transforms from a sensor frame
+  - A `Transforms` port gets its transforms from `hypha::testing::deliver(harness, node.tf, {...})`
+    (`/tf`) and `deliverStatic(harness, node.tf, {...})` (`/tf_static`), both in `<hypha/tf/testing.h>`,
+    so a step that transforms from a sensor frame
     is tested with that frame's transform, not only with identity frames.
   - The harness moves no clock: the step reads the `CycleTime` it is given, for its decisions and its
     stamps. Ported code that still calls `hypha::now()` gets the process clock in a harness step; until

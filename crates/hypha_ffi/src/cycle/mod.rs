@@ -8,7 +8,6 @@ mod inspect;
 mod registration;
 mod source;
 mod tick;
-mod transforms;
 
 pub use driver::{hypha_cycle_expect_participant, hypha_cycle_set_clock_driver};
 pub use handle::HyphaCycle;
@@ -28,4 +27,3 @@ pub use registration::{
 };
 pub use source::{hypha_input_source_create, hypha_input_source_destroy};
 pub use tick::cycle_timer_tick;
-pub use transforms::{hypha_cycle_bind_transforms, hypha_cycle_image_lookup_transform};

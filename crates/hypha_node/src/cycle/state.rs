@@ -102,8 +102,6 @@ pub(crate) struct CycleStep {
     /// The port name of each input, in binding order, empty for a port without a table.
     pub(crate) port_names: Vec<String>,
     pub(crate) outputs: Vec<CycleOutput>,
-    /// The TF inputs, each over two of the input bindings, in bind order.
-    pub(crate) transforms: Vec<super::transforms::TfInput>,
     /// Per-tick emission staging, retained between timer firings. `None` is a dropped message.
     pub(crate) emissions: Vec<StagedMessage<Option<HyphaLoan>>>,
     /// The loans of the step's outputs, by token, retained between steps and empty there.

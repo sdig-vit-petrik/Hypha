@@ -77,14 +77,11 @@ extern "C" fn clearing_step(
     steps.seen.lock().unwrap().push(seen);
     if scheduled == CLEAR_AT {
         for binding in [0, 1] {
-            let status =
-                unsafe { hypha_cycle_image_clear(image, HYPHA_CYCLE_CLEAR_INPUT, binding) };
+            let status = unsafe { hypha_cycle_image_clear(image, binding) };
             assert_eq!(status, HyphaStatus::Ok);
         }
         let mut refusals = steps.refusals.lock().unwrap();
-        refusals.push(unsafe { hypha_cycle_image_clear(image, HYPHA_CYCLE_CLEAR_INPUT, 2) });
-        refusals.push(unsafe { hypha_cycle_image_clear(image, HYPHA_CYCLE_CLEAR_TRANSFORMS, 0) });
-        refusals.push(unsafe { hypha_cycle_image_clear(image, 7, 0) });
+        refusals.push(unsafe { hypha_cycle_image_clear(image, 2) });
     }
     HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
 }
@@ -188,5 +185,5 @@ fn a_replay_clear_forgets_what_its_step_admitted_in_every_run_and_chunking() {
     assert_eq!(health.cleared_total, 0, "{health:?}");
     assert_eq!(health.overrun_total, 0, "{health:?}");
     let refused = HyphaStatus::InvalidArgument;
-    assert_eq!(refusals, [refused, refused, refused], "an unknown binding, TF input and kind");
+    assert_eq!(refusals, [refused], "an unknown binding");
 }

@@ -202,25 +202,22 @@ pub unsafe extern "C" fn hypha_cycle_image_set_ignored(
     })
 }
 
-/// Clear, when the step returns, the input binding `index` (`kind` is
-/// `HYPHA_CYCLE_CLEAR_INPUT`) or the TF input `index` (`HYPHA_CYCLE_CLEAR_TRANSFORMS`).
-/// An input forgets its held sample and the pending samples its capture admitted, counted
-/// in `cleared_total`; a TF input forgets its dynamic transforms and keeps the static ones.
-/// The rest of the step still reads what it captured; a repeat in one step clears once.
-/// Valid only during the step callback. `InvalidArgument` for a null `image`, an unknown
-/// `kind` or index, or a trigger port, whose pending samples are the cycle's steps.
+/// Clear, when the step returns, the input binding `index`: it forgets its held sample and
+/// the pending samples its capture admitted, counted in `cleared_total`. The rest of the
+/// step still reads what it captured; a repeat in one step clears once. Valid only during
+/// the step callback. `InvalidArgument` for a null `image`, an unknown index, or a trigger
+/// port, whose pending samples are the cycle's steps.
 ///
 /// # Safety
 /// `image` must be a callback-live pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_image_clear(
     image: *const HyphaCycleImage,
-    kind: u32,
     index: u32,
 ) -> HyphaStatus {
     try_guard(|| {
         let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
-        Ok(image_clear(view, kind, index)?)
+        Ok(image_clear(view, index)?)
     })
 }
 

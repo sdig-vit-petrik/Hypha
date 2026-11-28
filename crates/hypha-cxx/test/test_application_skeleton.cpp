@@ -4,7 +4,6 @@
 // says the clock has a value. Each of these first failed to compile or to behave.
 
 #include "hypha/hypha.h"
-#include "hypha/transform_buffer.h"
 
 #include "test_types.h"
 
@@ -148,60 +147,6 @@ TEST(RosTimeFrom, AValueTheWireCannotCarryThrowsAsToRosTimeDoes)
     EXPECT_THROW(
         hypha::rosTimeFromSeconds(std::numeric_limits<double>::quiet_NaN()), std::invalid_argument
     );
-}
-
-namespace {
-
-/// Members as the guide's skeleton declares them: no optional.
-struct SkeletonMembers
-{
-    hypha::TransformBuffer            tf;
-    hypha::StaticTransformBroadcaster statics;
-    hypha::TransformBroadcaster       broadcaster;
-};
-
-}  // namespace
-
-TEST(DefaultTransforms, AMemberIsCreatedInSetupByAssignment)
-{
-    ASSERT_TRUE(hypha::disableSimTime());
-    hypha::Node     node("default_transforms_test");
-    SkeletonMembers members;
-    EXPECT_FALSE(members.tf.isValid());
-    members.tf = hypha::TransformBuffer(
-        node, hypha::TransformTopics{.tf = testTopic("/tf"), .tfStatic = testTopic("/tf_static")}
-    );
-    EXPECT_TRUE(members.tf.isValid());
-    const auto found = members.tf.lookupLatest("map", "base");
-    ASSERT_FALSE(found.has_value());
-    EXPECT_EQ(found.error(), hypha::TransformError::UnknownFrame);
-}
-
-TEST(DefaultTransforms, ALookupOnABufferThatWasNeverCreatedThrowsAndSaysSo)
-{
-    const hypha::TransformBuffer never;
-    EXPECT_FALSE(never.isValid());
-    try {
-        static_cast<void>(never.lookupLatest("map", "base"));
-        FAIL() << "a lookup on a default-constructed buffer must throw";
-    } catch (const std::runtime_error& error) {
-        EXPECT_NE(std::string(error.what()).find("never created"), std::string::npos)
-            << error.what();
-    }
-}
-
-TEST(DefaultTransforms, ABroadcasterThatWasNeverCreatedSendsNothingAndSaysWhy)
-{
-    hypha::StaticTransformBroadcaster statics;
-    hypha::TransformBroadcaster       broadcaster;
-    geometry_msgs::TransformStamped   transform{};
-    transform.header.frame_id = "map";
-    transform.child_frame_id = "base";
-    transform.transform.rotation.w = 1.0;
-    EXPECT_FALSE(statics.send(transform));
-    EXPECT_EQ(statics.lastPublishStatus(), hypha::Status::InvalidState);
-    EXPECT_FALSE(broadcaster.send(transform));
-    EXPECT_EQ(broadcaster.lastPublishStatus(), hypha::Status::InvalidState);
 }
 
 class PublishOrWarn : public ::testing::Test
