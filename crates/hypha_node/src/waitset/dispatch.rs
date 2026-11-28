@@ -443,7 +443,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
             return Progression::Stop;
         }
         // Only a node on simulated time has the `/clock` inputs.
-        let sim = self.node.uses_sim_time;
+        let sim = self.node.uses_sim_time();
         if sim && let Err(decision) = self.drain_sim_clock() {
             return decision;
         }

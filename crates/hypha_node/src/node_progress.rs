@@ -15,6 +15,46 @@ use crate::publisher::{HyphaPublisher, PublisherSettings, open_publisher, send_f
 use crate::qos::Declaration;
 use crate::status::HyphaStatus;
 
+/// What a node on its own simulated time holds (`HYPHA_USE_SIM_TIME`). A node on host
+/// time holds none (#284).
+pub(crate) struct SimSession {
+    /// The framework input on `/clock`.
+    pub(crate) clock: std::sync::Mutex<Box<crate::subscriber::HyphaSubscriber>>,
+    /// The replay lockstep; `None` in an open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`).
+    pub(crate) lockstep: Option<Lockstep>,
+}
+
+/// What a node in the replay lockstep holds besides its `/clock` input.
+pub(crate) struct Lockstep {
+    /// The framework input on `/clock_progress`: the reports of the other nodes.
+    pub(crate) reports: std::sync::Mutex<Box<crate::subscriber::HyphaSubscriber>>,
+    /// The newest replay progress each other node has reported.
+    pub(crate) upstream: std::sync::Mutex<hypha_runtime::upstream_reports::UpstreamReports>,
+}
+
+impl SimSession {
+    /// The inputs of a node on simulated time; with `lockstep`, also the reports of the
+    /// other nodes. Outside the lockstep no report is read: the node waits for no other.
+    pub(crate) fn create(
+        transport: &hypha_iceoryx2::Iox2Transport,
+        introspection: &std::sync::Arc<crate::introspection::IntrospectionRegistry>,
+        lockstep: bool,
+    ) -> Result<Self, crate::status::Error> {
+        let clock = crate::subscriber::create_sim_clock_subscriber(transport, introspection)?;
+        let lockstep = lockstep
+            .then(|| {
+                let reports =
+                    crate::subscriber::create_progress_subscriber(transport, introspection)?;
+                Ok::<_, crate::status::Error>(Lockstep {
+                    reports: std::sync::Mutex::new(reports),
+                    upstream: std::sync::Mutex::default(),
+                })
+            })
+            .transpose()?;
+        Ok(Self { clock: std::sync::Mutex::new(clock), lockstep })
+    }
+}
+
 /// The node's progress rules and state, and the progress publisher.
 #[derive(Default)]
 pub(crate) struct NodeProgress {
@@ -47,7 +87,7 @@ pub(crate) fn newest_read(node: &HyphaNode) -> Option<ClockRead> {
 /// Offer `read` as the progress of the `WaitSet` at `waitset`, and send the node's report
 /// if every offer now answers one sample. A failure is logged once, and the node keeps running.
 pub(crate) fn report_progress(node: &HyphaNode, waitset: usize, read: ClockRead) {
-    if node.open_loop {
+    if node.open_loop() {
         return;
     }
     let mut reporter = crate::locked(&node.progress);
@@ -58,7 +98,7 @@ pub(crate) fn report_progress(node: &HyphaNode, waitset: usize, read: ClockRead)
 
 /// Forget the `WaitSet` at `waitset`. The offers left may now all answer one sample.
 pub(crate) fn withdraw_progress(node: &HyphaNode, waitset: usize) {
-    if node.open_loop {
+    if node.open_loop() {
         return;
     }
     let mut reporter = crate::locked(&node.progress);
@@ -119,7 +159,7 @@ fn send_due(node: &HyphaNode, reporter: &mut NodeProgress) {
 /// to its downstream before its first report.
 /// A node in an open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`) opens none: it reports nothing.
 pub(crate) fn ensure_publisher(node: &HyphaNode) -> Result<(), HyphaStatus> {
-    if node.open_loop {
+    if node.open_loop() {
         return Ok(());
     }
     let is_open = crate::locked(&node.progress).publisher.is_some();
@@ -174,30 +214,31 @@ fn send_progress(
 /// does not decode fails the run.
 pub(crate) fn accept_report(
     node: &HyphaNode,
+    lockstep: &Lockstep,
     sample: &hypha_iceoryx2::Iox2Sample,
 ) -> Result<(), HyphaStatus> {
     let report =
         decode_report(&node.name, sample.payload()).map_err(|_| HyphaStatus::CorruptPayload)?;
     if let Some((name, report)) = report {
-        crate::locked(&node.upstream).store(name, report);
+        crate::locked(&lockstep.upstream).store(name, report);
     }
     Ok(())
 }
 
 /// Log an error when the progress input has missed reports since the last check: a
 /// downstream may wait for a clock it never receives.
-pub(crate) fn note_progress_gaps(node: &HyphaNode) {
-    let missing = match node.progress_subscriber.try_lock() {
-        Ok(guard) => guard.as_deref().map(crate::subscriber::HyphaSubscriber::missing_sequences),
-        Err(_) => None,
-    };
-    let Some(missing) = missing else {
+pub(crate) fn note_progress_gaps(lockstep: &Lockstep) {
+    let Ok(reports) = lockstep.reports.try_lock() else {
         return;
     };
-    crate::locked(&node.upstream).note_missing(missing);
+    let missing = reports.missing_sequences();
+    drop(reports);
+    crate::locked(&lockstep.upstream).note_missing(missing);
 }
 
-/// The clock node `name` reported for a sample sent at or after `epoch`, if it has.
+/// The clock node `name` reported for a sample sent at or after `epoch`, if it has. A
+/// node outside the lockstep has heard no report.
 pub(crate) fn valid_clock(node: &HyphaNode, name: &str, epoch: u64) -> Option<u64> {
-    crate::locked(&node.upstream).valid_clock(name, epoch)
+    let lockstep = node.lockstep()?;
+    crate::locked(&lockstep.upstream).valid_clock(name, epoch)
 }

@@ -21,8 +21,11 @@ impl CallbackDispatcher<'_> {
     /// tool follows the clock back.
     pub(super) fn drain_sim_clock(&mut self) -> Result<(), Progression> {
         let node = self.node;
+        let Some(sim) = node.sim.as_ref() else {
+            return Ok(());
+        };
         let refuses_rewind = !hypha_core::port::is_cli_node_name(&node.name);
-        self.drain_topic(&node.sim_clock_subscriber, |sample| {
+        self.drain_topic(&sim.clock, |sample| {
             let read = super::callbacks::read_sim_clock_sample(sample)?;
             if refuses_rewind
                 && let Some(newest) = node_progress::newest_read(node)
@@ -38,10 +41,13 @@ impl CallbackDispatcher<'_> {
             node_progress::record_clock_read(node, read);
             Ok(())
         })?;
-        self.drain_topic(&node.progress_subscriber, |sample| {
-            node_progress::accept_report(node, sample).map_err(Error::from_status)
+        let Some(lockstep) = sim.lockstep.as_ref() else {
+            return Ok(());
+        };
+        self.drain_topic(&lockstep.reports, |sample| {
+            node_progress::accept_report(node, lockstep, sample).map_err(Error::from_status)
         })?;
-        node_progress::note_progress_gaps(node);
+        node_progress::note_progress_gaps(lockstep);
         Ok(())
     }
 
@@ -49,13 +55,10 @@ impl CallbackDispatcher<'_> {
     /// that cannot be applied fails the run.
     pub(super) fn drain_topic<T>(
         &mut self,
-        subscriber_mutex: &std::sync::Mutex<Option<Box<HyphaSubscriber>>>,
+        subscriber_mutex: &std::sync::Mutex<Box<HyphaSubscriber>>,
         mut apply: impl FnMut(&hypha_iceoryx2::Iox2Sample) -> Result<T, Error>,
     ) -> Result<Option<T>, Progression> {
-        let Ok(mut guard) = subscriber_mutex.try_lock() else {
-            return Ok(None);
-        };
-        let Some(subscriber) = guard.as_deref_mut() else {
+        let Ok(subscriber) = subscriber_mutex.try_lock() else {
             return Ok(None);
         };
         let mut turn = BatchTurn::new(self.batch_size);
