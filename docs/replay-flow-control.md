@@ -503,6 +503,18 @@ wait out.
   each count, `<n> publishers on <topic> feed one replay input: the order of their samples ...
   depends on when the node had a turn`. The line is a warning of the dependence, not a fix,
   and it stands as long as the history is ordered by arrival.
+
+  What a regression test of such a node compares (#365):
+  - Replay against replay, to the bit. The order a replay delivers is fixed by the recording, so two
+    replays of one recording give the same outputs. A test that replays twice and compares catches a
+    change of the node's own logic.
+  - Replay against the live run, by the mission. The live run read the publishers in the order its
+    turns fell, which the recording does not hold, so some steps differ. In one measured stack (`/tf`
+    from three publishers, 1882 steps of `move_base` at 20 Hz), 33 commands differed and both goals
+    were reached as live. Compare what the node is for: goals reached, error bounds, the rate of
+    outputs. Do not compare its outputs step by step.
+  - To make the live run replay to the bit, give each replay input one publisher. For example, the
+    node reads `/tf` of one producer and the others publish on topics of their own.
 - A forward jump of `/clock` costs one step per period. It runs one step per period it covers (4.4),
   in slices of at most 1024 steps or 50 ms, so a jump across a long gap is slow, but a turn stays short.
 - Simulated time is process-global. With two sim-time nodes in one process, a backward seek can be
