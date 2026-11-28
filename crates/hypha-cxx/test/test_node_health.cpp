@@ -128,7 +128,11 @@ TEST(NodeStateCycles, OneRowPerCycleInCreationOrderCountsStepsAndMeasuresASlowSt
     ASSERT_TRUE(slow.start(node).has_value());
     ASSERT_TRUE(fast.start(node).has_value());
 
-    ASSERT_TRUE(node.runFor(100_ms).ok());
+    // Run until each cycle has counted five steps, however fast the host steps them (#344);
+    // the cap only ends a run that never steps.
+    for (int slice = 0; slice < 500 && (slow.steps < 5 || fast.steps < 5); ++slice) {
+        ASSERT_TRUE(node.runFor(10_ms).ok());
+    }
 
     const hypha_msgs::NodeState state = stateNow();
     ASSERT_EQ(state.cycles.size(), 2U);
@@ -139,7 +143,7 @@ TEST(NodeStateCycles, OneRowPerCycleInCreationOrderCountsStepsAndMeasuresASlowSt
     EXPECT_GE(row.max_step_nanos, 15'000'000U) << "the first step slept 15 ms";
     EXPECT_GE(row.max_step_nanos, row.last_step_nanos);
     EXPECT_GE(row.overruns, 1U) << "the 15 ms step is longer than the 10 ms period";
-    // The distribution of the step times (#232): one slow step among about ten.
+    // The distribution of the step times (#232): one slow step among at least five.
     EXPECT_GE(row.steps, 5U);
     EXPECT_LE(row.step_p50_nanos, row.step_p90_nanos);
     EXPECT_LE(row.step_p90_nanos, row.step_p99_nanos);
