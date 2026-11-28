@@ -2,11 +2,11 @@
 
 Read the relevant entry when changing transport, execution, schema, or tools. These are observed failure modes; `AGENTS.md` sets the active working rules.
 
-- **A publisher on wall time starves a simulated-time cycle.** Its samples are
+- A publisher on wall time starves a simulated-time cycle. Its samples are
   stamped far past every replay deadline, so no step admits them, and the cycle
   reports `NeverArrived` with no error. The node logs `replay time base mismatch`.
   Run the publisher on the same time base as the replay.
-- **A test that asserts how fast the host is fails on a loaded host.** Every test is
+- A test that asserts how fast the host is fails on a loaded host. Every test is
   deterministic: it asserts what the code computes or counts, never how soon the
   operating system answers. Assert the wait or deadline the code asks for (a cycle
   step's `scheduled_nanos`, its `missed_periods`), drive time with a simulated clock
@@ -15,7 +15,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   guard against a hang, in whole seconds; nextest ends a test after 180 s. A latency
   figure is a measurement (`examples/bench`), not a pass/fail test, and a flaky timing
   test is rewritten, never given a wider window or a per-platform one (#64).
-- **Every limit has one source: the domain `Config`, a service policy or `EventLimits`. Any other builder that calls a limit setter is a bug.**
+- Every limit has one source: the domain `Config`, a service policy or `EventLimits`. Any other builder that calls a limit setter is a bug.
   Publish-subscribe, event and RPC limits, safe overflow with `DiscardData`, the one-sample
   history and the expired-connection buffer live in `crates/hypha_iceoryx2/src/domain.rs` and follow
   `rmw_iceoryx2`. A publisher's allocation strategy and payload capacity are its own, not a
@@ -61,12 +61,12 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   subscribes first waits until `BusNode::list_topics` lists the topic. The creator's policy then
   binds every later endpoint: an endpoint that declares a different policy is refused with
   `QosMismatch`.
-- **macOS has no `/dev/shm`, and the transport still works.** iceoryx2 keeps
+- macOS has no `/dev/shm`, and the transport still works. iceoryx2 keeps
   every resource under `/tmp/iceoryx2` there and reaches shared memory through
   `shm_open`, which no directory exposes. Do not read the absent `/dev/shm` as
   a broken environment: bus-backed tests run normally. Look for stale
   `iox2*` under `/tmp/iceoryx2` on macOS, not `/dev/shm`.
-- **A node with a few dozen ports needs more than 256 open files.** iceoryx2 holds
+- A node with a few dozen ports needs more than 256 open files. iceoryx2 holds
   several descriptors per service (shared memory, static configuration, event
   sockets): the MRS `control_manager` holds about 320. A macOS terminal starts
   processes with a soft limit of 256, and past it every service creation fails with
@@ -77,7 +77,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   server or client then reports `OutOfDescriptors` with the open count and the limit
   (`service/mod.rs::explain_descriptors`), a topic still `InternalFailure`. A tmux
   server passes its own limits to every window.
-- **A domain prefix must not begin another.** iceoryx2 lists a domain's services by
+- A domain prefix must not begin another. iceoryx2 lists a domain's services by
   file-name prefix. With `iox2_<domain>_`, a default-domain tool (`iox2_`) listed every
   domain's services: long names warned `violates the naming rule.
   [ExceedsMaximumLength]`, short ones were read as its own; domain `t` listed `t_1`.
@@ -134,7 +134,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   like shared-memory corruption.
   `crates/hypha_iceoryx2/tests/event_service_creation_race.rs` holds it as a
   test.
-- **A wildcard subscription resolves its pattern once, at creation.** One
+- A wildcard subscription resolves its pattern once, at creation. One
   discovery pass calls `iceoryx2::Service::list`, which builds every service's
   node states while it enumerates, so the cost is O(services x nodes)
   file-lock probes and grows with the machine, not with the subscription:
@@ -160,7 +160,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   so a service never disappears from a scan while the subscription holds it.
   Do not add code that reaps a topic when its service vanishes: it cannot
   run.
-- **Several nodes reclaim one dead node at once.** Two nodes that start
+- Several nodes reclaim one dead node at once. Two nodes that start
   together can both reclaim the same dead node: two runs of a CLI tool, or any
   two starts and a dead CLI tool node. iceoryx2 lets one process clean it; the
   other waits up to `RECLAIM_TIMEOUT` (1 s) and then finds it clean. In one
@@ -170,18 +170,18 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   still holds the name's ports. A dead CLI tool node's failed reclaim is logged at
   `Error` with its name and pid, and the new node still starts. A reclaim that
   fails because another process reclaimed the node first is not a failure.
-- **An undeclared subscriber takes only the reserved observer slots.** A monitoring
+- An undeclared subscriber takes only the reserved observer slots. A monitoring
   tool that opens `**` cannot take the policy's slots of a declared subscriber:
   observers are counted by their port name's prefix (`hypha:observer:`), and a declared
   subscriber is refused only when the declared ones fill the policy (`qos::declared_slots`).
   A crashed publisher is not counted: `publisher_count` drops the ports of nodes the
   registry reports dead, and that listing runs only when a service has a publisher.
-- **Contention is not a `QosMismatch`.** Reporting a busy service as a settings
+- Contention is not a `QosMismatch`. Reporting a busy service as a settings
   mismatch sends the operator to inspect a `QoS` that was never wrong. When the
   attempts run out, `service_open.rs` reports `Backend(20)` for a contended
   service, and keeps `QosMismatch` for a service whose fixed settings genuinely
   do not admit the endpoint.
-- **Isolated containers share two mounts, not one.** Mount common writable
+- Isolated containers share two mounts, not one. Mount common writable
   storage at `/dev/shm` and `/tmp/iceoryx2`, and use the same numeric UID/GID.
   The deployment recipe is `docs/containerized-deployment.md`.
   The latter path holds metadata and notification Unix sockets. Shared PID,
@@ -219,14 +219,14 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   publisher whose pool is a megabyte or more logs it at start (`publisher pool: <n> samples
   of <b> bytes, <t> bytes`), and `hypha topic pool` gives the number before a node exists.
   The rule and worked numbers for an image or a cloud are in `docs/cpp-api.md` §7.1.
-- **A sample's slice is not its message.** Since `IOX7` the message is the first
+- A sample's slice is not its message. Since `IOX7` the message is the first
   `payload_len` bytes of the iceoryx2 slice; the slice keeps the size the publisher loaned,
   so a shrunk loan (`hypha_loan_shrink`) leaves bytes past the message (zeros, never an
   earlier frame's). A new reader, raw or zero-copy (recorder, bridge, probe), takes
   `Iox2Sample::payload()` after `receive_validated*`, never `sample.payload()` of iceoryx2
   or the slice's length. `payload()` before verify gives no bytes for a header whose
   `payload_len` exceeds the slice, but its bytes are not covered by any CRC yet.
-- **A subscriber has two borrowed samples, and a held one takes one of them.** iceoryx2
+- A subscriber has two borrowed samples, and a held one takes one of them. iceoryx2
   lets a subscriber borrow `MAX_BORROWED_SAMPLES` (2) samples at once, and a receive needs
   one free. A `WaitSet` subscriber's callbacks therefore keep at most one delivery
   (`hypha_delivery_retain`), and a cycle input reads at most one sample in place at a
@@ -237,7 +237,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   The bytes of a sample read in place move (`PinnedPayload::copy_out`, `release`) only in a
   drain, between steps: a C pointer from `hypha_cycle_image_sample` is valid in its step
   only, and the C++ `ViewPtr` of a step copies its bytes at the step's end when it is held.
-- **A number inside a received or loaned array is not aligned.** The ROS 1 encoding has no
+- A number inside a received or loaned array is not aligned. The ROS 1 encoding has no
   padding: `PointCloud2::data` starts after the header's strings and the `fields` array,
   at any byte offset, and a field may sit at an odd offset of a point. A cast pointer
   (`reinterpret_cast<const float*>(view->data.data())`) is undefined behaviour there, which
@@ -246,12 +246,12 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   port that uses them is safe; any other reader of `data` does the same, or calls
   `Loan::put`. `test_point_cloud2_unaligned.cpp` runs under UBSan
   (`-DHYPHA_TYPED_LOAN_SANITIZE=ON`, `test_typed_loan_sanitized`).
-- **The transport uses `iceoryx2::service::ipc_threadsafe::Service`, not `ipc`.**
+- The transport uses `iceoryx2::service::ipc_threadsafe::Service`, not `ipc`.
   `ipc` ports are `!Send`, and an executor worker serving an endpoint the
   application created on another thread would then be undefined behaviour.
   `crates/hypha_iceoryx2/src/lib.rs` asserts `Send` on the transport and its
   endpoints at compile time; do not switch the alias back to `ipc`.
-- **Nothing polls a listener: a sample wakes its reader only by its notification.**
+- Nothing polls a listener: a sample wakes its reader only by its notification.
   A `Trigger::Event` registration runs when its listener is notified, and the run
   loop otherwise waits for its timers, at most `IDLE_BACKSTOP` (1 s) for a signal
   (`tests/waitset_wake_cadence.rs`). A sample whose notification is lost or fails waits
@@ -262,7 +262,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   visible. Do not add a periodic read to recover a lost wake: a cycle input reports a
   silent topic as `Stale` after `silence_ms`. Application event ids and counts stay
   queued until their callbacks run, including across a stop.
-- **A `WaitSet` is built once per run loop.** Re-creating it per
+- A `WaitSet` is built once per run loop. Re-creating it per
   cycle measured 1.5 % of a core idle. Attach listeners again only when the set
   of subscriptions changes, and let a build failure refuse the subscription
   rather than retry in a loop nobody can see.
@@ -276,7 +276,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `InvalidState`. A second `Node` with another parameter file also throws
   `std::runtime_error` with status `InvalidState` (cpp-api §2). The engine
   creates no thread: a slow disk delays the thread that logs.
-- **`unsafe` is `forbid` workspace-wide.** Six crates set their own
+- `unsafe` is `forbid` workspace-wide. Six crates set their own
   `[lints]` table: `hypha_node` and `hypha_tools` repeat the workspace levels and forbid
   `unsafe` too; `hypha_ffi` (C ABI) and `hypha_sys` (operating-system calls) allow
   `unsafe`, and `hypha_testkit` denies it and allows it in `src/env.rs` alone (the
@@ -285,9 +285,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   SDK `hypha` calls the safe functions of `hypha_node::safe` and forbids `unsafe`
   itself. The per-crate table must repeat every other workspace lint — relaxing
   one must not relax the rest. Do not add another crate without a real reason.
-- **`clippy::rc_mutex` is denied.** `Rc<Mutex<_>>` is not a fix for
+- `clippy::rc_mutex` is denied: `Rc<Mutex<_>>` is not a fix for
   `arc_with_non_send_sync`; use a scoped `#[allow]` with a reason instead.
-- **Terminal tools in `apps/` must restore the terminal.** Node creation
+- Terminal tools in `apps/` must restore the terminal. Node creation
   installs hypha's SIGINT and SIGTERM handler
   (`crates/hypha_sys/src/signal.rs`): a signal turns `hypha_node_ok` false,
   and a handler installed *before* the node still runs after it. A handler
@@ -297,22 +297,22 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `hypha topic`. iceoryx2 installs no handler: every node and `WaitSet` that
   hypha builds sets `SignalHandlingMode::Disabled`. Keep it that way, or
   iceoryx2's handler replaces hypha's at the first wait.
-- **A data frame carries a schema hash, not a type identity.** `RawSample`'s
+- A data frame carries a schema hash, not a type identity. `RawSample`'s
   `data_type` and `md5` are empty on receive paths; the wire header holds only
   `schema_hash`. Resolve the hash through `BusNode::resolve_schema_hash` or
   `hypha::SchemaIdentityCache`. Never key deduplication,
   routing, or channel identity on `md5` from a received sample.
-- **A `.srv` half carries its own MD5, not the service's.** The request and response
+- A `.srv` half carries its own MD5, not the service's. The request and response
   types are identified by their own message text, as ROS 1 gives them; the service MD5
   hashes both texts together. A publisher checks its MD5 against its definition text,
   so a half given the service MD5 is refused as a topic. A recording of a half made
   before this change keeps the service MD5 and fails the same check on replay.
-- **`byte` is int8 and `char` is uint8, as in ROS 1.** The spelling is what the MD5
+- `byte` is int8 and `char` is uint8, as in ROS 1. The spelling is what the MD5
   hashes, so no hash changes. The generated C++ and Rust types and
   the reflective tools must agree on the sign: a `byte` of 200 reads as -56, a `char`
   of 200 as 200. A constant is checked against the same range when it is parsed:
   `byte X=200` is refused, so C++ cannot wrap it to -56 while Rust refuses to compile.
-- **A message constant is checked like a value, and the wire is little-endian.** A
+- A message constant is checked like a value, and the wire is little-endian. A
   constant that is not a value of its type fails generation with file and line
   (`line 2: constant value 200 is out of range for byte (-128 to 127)`). An integer is
   decimal or `0x` hexadecimal, a float a finite decimal, a `bool` one of `true`, `false`,
@@ -321,20 +321,20 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   message once and writes it once into the loan, and copies fixed-size numeric arrays
   (`float64[36]`) as one block, so the build refuses a big-endian target. The checked
   writer still throws `StreamOverrunException` on a buffer that is too small.
-- **A field or constant name is a ROS 1 name.** It is a letter followed by letters,
+- A field or constant name is a ROS 1 name. It is a letter followed by letters,
   digits or `_` (`[A-Za-z][A-Za-z0-9_]*`, genmsg's rule); any other name, such as `a-b`
   or `2x`, fails generation with file, line and the name. Text after a field name is
   refused, not folded into the name: a ROS 2 default value such as `float64 x 1.0` fails
   as unexpected text after field `x`, so a port must drop it (ROS 2 syntax is #45). The
   tools refuse such a definition from the bus the same way. Keywords are legal names;
   the emitters rename them (`class_`, `r#type`).
-- **A definition expands to at most 65 536 nested messages.** Shared types make a
+- A definition expands to at most 65 536 nested messages. Shared types make a
   definition a diamond: 64 levels of two fields are 2^63 paths. Resolution refuses a
   definition past `MAX_EXPANDED_MESSAGES` (the root, plus each message field's count
   times its type's instances; a variable array counts 1), the size walk is memoised
   per type, and a walker that does not resolve first (`msg_reflect`) calls `check_expansion`. A fixed size past `usize` is refused, not
   turned into a growable payload.
-- **A wire count reserves nothing it cannot back.** An array reserves room only when
+- A wire count reserves nothing it cannot back. An array reserves room only when
   its element has a known minimum wire width, so the bytes present bound the count. A
   message element has no width: the count is held to the element budget and the
   elements are added as their bytes are read.
@@ -344,7 +344,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   shared by a shallow path and a deep one is checked on the deep path. A recursive
   definition (`Root child`) reads no bytes per level, so only that limit stops a
   walker before the stack does.
-- **`crates/hypha_ffi/include/hypha/hypha_ffi.h` is generated, not hand-edited.**
+- `crates/hypha_ffi/include/hypha/hypha_ffi.h` is generated, not hand-edited.
   It comes from `crates/hypha_ffi/cbindgen.toml` via `./scripts/gen-ffi-header.sh`;
   `./check.sh` fails when the committed header is stale. If a Rust ABI change
   needs a header change, run the script and commit the result — do not edit the
@@ -382,7 +382,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `InvalidState` instead of panicking when a borrow is live. Do not add a field a
   run mutates outside a `RefCell`, and do not form `&mut HyphaWaitSet` anywhere
   but `Drop`.
-- **`backend/session.h` includes no adapter, and must not.** Seven adapters include
+- `backend/session.h` includes no adapter, and must not. Seven adapters include
   it. An umbrella that `session.h` includes re-enters an adapter that is still half
   declared, so the build fails with `unknown type name 'RawPublisherHandle'`. A public
   header includes each `backend/` adapter it uses.
@@ -390,7 +390,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 
 ---
 
-- **A cycle output's messages are loans held across the step.** `Output::send()`
+- A cycle output's messages are loans held across the step. `Output::send()`
   reserves a transport loan of the message's serialized length and writes the
   message into it, once. The loan stays with the step until the step returns. A
   successful step sends the loans in send-call order. A failed step releases them
@@ -407,7 +407,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
     chunk's shared state). hypha's staging and dispatch allocate nothing per message.
     A latched publisher keeps its last sample in the iceoryx2 service history, with
     no copy of its own.
-- **History sequence order does not imply timestamp order.** Accepted history
+- History sequence order does not imply timestamp order. Accepted history
   sequences are contiguous across wrap, so a queued cursor indexes the retained
   deque directly. Framework timestamps can descend after a rewind or when
   publishers interleave. Timestamp binary search is valid only while no descending
@@ -415,7 +415,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   path; unordered histories keep the per-sample replay admission rules. A sample
   stamped exactly at a replay cut belongs to the next step of a rate cycle, while a step
   of a triggered cycle admits it on every input ("replay through T", #231).
-- **One turn runs all the due deadlines of a cycle before the next cycle.** Two cycles of
+- One turn runs all the due deadlines of a cycle before the next cycle. Two cycles of
   one `WaitSet` that feed each other within a turn are therefore not ordered by time: with
   several deadlines per turn, the one registered first runs them all before the other runs
   its first, and what it reads depends on `--chunk`. The node-wide upstream hold cannot
@@ -426,44 +426,44 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   can run (#307). A triggered reader also reports no clock past the cycle that sends its
   topic, which may still send it a trigger. Two `WaitSet`s of one node are still not
   ordered.
-- **A service edge must not lift a triggered cycle's progress.** Requests and responses
+- A service edge must not lift a triggered cycle's progress. Requests and responses
   are cut strictly, so a triggered step at T needs its service peers at T − 1 ns; but they
   step no cycle, so they stay out of the clock the cycle reports. Counting them would make
   a triggered client and server raise each other's report one nanosecond per turn, and
   requiring T of them deadlocks the pair (`service_lockstep`).
-- **A wall clock that steps back inside one host turn makes a fresh trigger late.** The
+- A wall clock that steps back inside one host turn makes a fresh trigger late. The
   trigger schedule maps each pending stamp onto the monotonic clock by the turn's one
   wall reading, and a stamp from the future counts as sent now. When a port holds a
   sample stamped before a backward wall step and one stamped after it, the earlier one
   maps to now and the later-sent one before it, so the later-sent one is consumed as
   `Late` and counted although it is fresh. It happens only across a
   backward step of the wall clock.
-- **One subscriber does not read several publishers in send order.** iceoryx2 gives each
+- One subscriber does not read several publishers in send order. iceoryx2 gives each
   publisher its own queue, and a receive takes the first queue with data in the order of the
   subscriber's connection slots; a slot freed by a publisher that left is reused by the next
   one. Two samples of different publishers queued at one read come out in slot order, not in
   the order they were sent. A test must not infer causality from that order: compare what the
   samples carry, as `record_sync.rs` compares the send time a report answers (#92).
-- **A test stops a supervisor as an operator does.** `hypha launch unit` passes a SIGTERM on
+- A test stops a supervisor as an operator does. `hypha launch unit` passes a SIGTERM on
   to its node's process group and waits for it; a SIGKILL cannot be passed on, and on macOS
   the node keeps running with parent 1. A test ends a supervisor with SIGTERM and a wait, and
   sends SIGKILL only after the supervisor's own grace period (`play_restart.rs`, #92).
-- **A managed drain validates and copies each frame once.** Pass the parsed frame
+- A managed drain validates and copies each frame once. Pass the parsed frame
   into history while the transport sample is borrowed. Calling `sample.bytes()`
   again takes another transport shared-state lock. Reuse one host timestamp for
   the drain, refreshing it when a frame's send time exceeds it, before deciding
   whether to reject a future timestamp. Never skip integrity or sequence checks.
-- **Cycle callback scratch belongs to the committed cycle.** Output limits are
+- Cycle callback scratch belongs to the committed cycle. Output limits are
   fixed at commit, and supervision copies reuse their storage each step. Reset
   every supervision update before invoking the callback, and apply updates only
   if the callback ran; a capture failure must not replay an earlier update.
-- **Internal publication keeps its loan on the stack.** `publisher::send_frame_with`
+- Internal publication keeps its loan on the stack. `publisher::send_frame_with`
   writes directly into a loan, then seals its header and CRC through the same
   send path as the ABI. A write failure releases the loan unsent. A refused loan
   still consumes its sequence, as the owning ABI loan path does. iceoryx2's own
   loan allocation remains; avoiding the ABI wrapper removes hypha's loan box.
-- **A late subscriber gets a latched topic's last sample from iceoryx2 history.** A latched publisher uses `publisher_history_size = 1`, so a late subscriber receives the last sample through the service history. The transport sets `FLAG_LATCHED` in the header of every sample of a latched publisher; a subscriber drops a sample sent before it was created unless that flag is set (`crates/hypha_iceoryx2/src/latch.rs`). The check reads the header only. Keep the flag in the header that the CRC covers, and a changed history size must keep the rule.
-- **`/clock` is one topic for every process on the bus.** A test or tool that
+- A late subscriber gets a latched topic's last sample from iceoryx2 history. A latched publisher uses `publisher_history_size = 1`, so a late subscriber receives the last sample through the service history. The transport sets `FLAG_LATCHED` in the header of every sample of a latched publisher; a subscriber drops a sample sent before it was created unless that flag is set (`crates/hypha_iceoryx2/src/latch.rs`). The check reads the header only. Keep the flag in the header that the CRC covers, and a changed history size must keep the rule.
+- `/clock` is one topic for every process on the bus. A test or tool that
   publishes `/clock` moves the clock of every simulated-time cycle that is
   listening, in every process. `/clock_progress` is shared the same way. `.config/nextest.toml` therefore runs every test process through
   `scripts/private-domain.sh`, which gives it the domain
@@ -479,36 +479,36 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   variable on itself and name it `t_<pid>_...` after a process of its run: every
   test domain lies under the root `t_`, so a test leaves nothing in the domain of a
   system running on the host, and the clean keeps a domain whose run still lives.
-- **A node's zero clock is a placeholder, not a clock value.** The first sim node of
+- A node's zero clock is a placeholder, not a clock value. The first sim node of
   a process starts simulated time at zero before any `/clock` arrives; a later sim
   node keeps the clock the process has. A replay cycle takes
   its phase from the first real value. If the placeholder counted, the first `/clock`
   sample would look like a forward jump of the whole recording, and every replay
   would run one step per period from zero to the recording's start: a hang. The placeholder is `enable_sim_time_placeholder`.
-- **A replay progress report comes from the `WaitSet` that runs the replay cycles.**
+- A replay progress report comes from the `WaitSet` that runs the replay cycles.
   A node whose sim-time cycles sit on several `WaitSet`s can report a clock that a
   cycle on another `WaitSet` has not run yet. A callback that waits on simulated
   time stalls every replay until `hypha play --timeout` stops it. Limits in
   `replay-flow-control.md`, section 6.7.
-- **`/clock_progress` limits are uniform domain-wide.** Service limits come from the
+- `/clock_progress` limits are uniform domain-wide. Service limits come from the
   domain's iceoryx2 `Config`, not from the creator's builder, so whichever process starts
   first (player, recorder, or application node) creates the service with the same capacity.
   `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, recorder, and
   node start in any order without start-order refusals.
-- **Read the node registry with no input lock held.** The upstream hold reads the
+- Read the node registry with no input lock held. The upstream hold reads the
   publisher ids of `/clock_progress` under the input's lock, then resolves their names
   with `node_names`, which walks every node. It does so after the lock is released
   (`waitset/upstream.rs`, `settle`). The input drain only try-locks, so an input whose
   lock is held looks busy, and its reports are not read until the lock is free. Keep
   the same order in new code that resolves names for a held cycle. A stalled hold
   re-resolves names at a bounded rate (every 250 ms) to drop killed nodes.
-- **Judge a report by its send time first.** A clock value repeats in a later pass,
+- Judge a report by its send time first. A clock value repeats in a later pass,
   so a report from an earlier pass can carry a clock that looks current. The
   player accepts a report only when its send time is at or after the chunk's
   floor, and a process that a backward seek restarted counts one only when it
   answers a `/clock` sample sent at or after the one it rejoined on
   (`node_progress::epoch`). Only then is the clock value compared.
-- **Time going back restarts; nothing rewinds in place.** A timer or cycle that sees
+- Time going back restarts; nothing rewinds in place. A timer or cycle that sees
   simulated time go back, and a node on simulated time that reads a `/clock` lower than
   its last one, whatever it holds and in the open loop too (#130), end the run with
   `ClockRewound`, `runNode` exits 75, and `hypha launch` starts the process again. Do not add rewind handling: the old
@@ -517,7 +517,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   participant has left, or it can read a latched sample of the old timeline: it waits
   in node creation, and the player sends its `/clock` only once `/clock_progress`
   has no publisher left (`replay-flow-control.md` §4.4).
-- **A replay step with a lost input fails.** A step with a sequence gap or an
+- A replay step with a lost input fails. A step with a sequence gap or an
   evicted sample on a queued input fails its `WaitSet` run with `SequenceGap`. So does a
   `Latest` input under replay with a sequence gap, or with an evicted sample at a step
   that finds no retained sample before the deadline that no reader rejected. Until then
@@ -526,7 +526,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   that. Its signs are the `replay not faithful: N samples lost on <topic>` log line and
   `overrun_total`. In host time, a latest input neither fails nor counts a loss, because
   a value it did not read was superseded.
-- **A replay report follows a drain of every replay input.** Under simulated time a
+- A replay report follows a drain of every replay input. Under simulated time a
   `WaitSet` turn drains the inputs of each of its replay cycles after its steps and
   before it offers progress, on a turn that ran no step too, and a drain takes the
   queues of all publishers. Drain only at a due step, or only one queue's depth, and
@@ -548,7 +548,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   load-acquire after a store-release, x86 `lock xadd`), which is also why no test can show
   the fences are needed. The same-instant race is exercised by
   `a_subscriber_and_a_publisher_created_at_once_count_no_loss`.
-- **Benchmarks: a green test run misses a slowdown.** A hot-path change (dispatch,
+- Benchmarks: a green test run misses a slowdown. A hot-path change (dispatch,
   publish, receive, cycle tick, wire codec) reports its benchmark numbers before and
   after, in the commit message. `cargo bench -p hypha_wire --bench codec` measures the
   primitive codec on a 25-byte header and a 64 KiB `float32[]` message;
@@ -558,7 +558,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   benchmarks need `/dev/shm` and `/tmp/iceoryx2`. Compare medians run on the same idle
   machine; a difference within the reported spread is noise. They are not a CI gate:
   shared runners are too noisy.
-- **Miri runs the Rust that needs no transport, and no node.** `scripts/miri.sh`
+- Miri runs the Rust that needs no transport, and no node. `scripts/miri.sh`
   runs the tests of `hypha_time`, `hypha_wire`, `hypha_msgdef`, `hypha_cycle`,
   `hypha_core`, `hypha_runtime`, `hypha_log`, `hypha_msgs` and the node-free tests of
   `hypha_node` under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
@@ -572,7 +572,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   eleven minutes on 22 cores, bounded by the slowest tests (about seven minutes for
   `the_depth_and_expansion_limits_refuse_exactly_what_passes_them`); a new
   wall-clock bound or scale test needs the same `ignore`.
-- **Fuzzing covers the parsers, not the transport.** `scripts/fuzz.sh [seconds]`
+- Fuzzing covers the parsers, not the transport. `scripts/fuzz.sh [seconds]`
   runs each target of `fuzz/` (its own workspace and lock file, excluded from the
   root one) with `cargo fuzz`: the wire `Reader`, frame verification and the schema
   record, the definition parser and resolution, the configuration loader, two

@@ -8,9 +8,9 @@ detects, and an engineer who changes the frame checks.
 
 ## 1. Status
 
-- hypha is SIL 0 middleware. This document is not a safety manual in the sense of
-  IEC 61508 and claims no compliance with IEC 61784-3. It records the
-  engineering design so that a safety argument made elsewhere can cite facts.
+- hypha is SIL 0 middleware and claims no compliance with IEC 61784-3. This document records
+  the design, so that a safety argument made elsewhere can cite facts; how to use hypha in a
+  safety function is [failure-analysis.md](failure-analysis.md) §6.
 - The transport is treated as an untrusted channel inside a closed system: every
   process that can reach the shared memory is trusted (a black channel, see
   [requirements-specification.md](requirements-specification.md)). hypha detects
@@ -115,45 +115,42 @@ Notes:
 - The sequence is tracked for each publisher. The first frame of a publisher is
   accepted as it is. A publisher that restarts is a new publisher. A sequence half the
   range or more ahead is refused as not newer.
-- A publisher's first frame has sequence 1. A publisher whose port did not exist yet
-  when the subscriber was created owed it every frame it sent: a first frame of `n`
-  counts `n - 1` lost frames, on host time and on simulated time. The subscriber lists
-  the publisher ports of each stream right after its port on the stream exists. A port
-  that is not on that list, and is still registered at its first frame, registered
-  after the subscriber, and a publisher updates its connections before each send, so
-  none of its frames is from before the subscriber; a port that is not listed and no
-  longer registered may have left before the listing, and counts as one that may have
-  sent before (engineering-traps.md, the creation order). A publisher that was listed
-  may have sent before the subscriber existed: for it, a loss before its first frame
-  is not counted, and the frames before it are what a late joiner missed
-  (`sent_before_first`), not a loss. The two cases look alike in the queue, so a late
-  joiner is told apart only by that list. A subscriber that tracks more publishers
-  than its table holds (`MAX_TRACKED_PUBLISHERS`, 4096) forgets one, and from then on,
-  for the rest of its life, counts no first frame as lost: the publisher of one may be
-  the forgotten one. A subscription that outlives 4096 publishers, a node restarting
-  4096 times on its topic, loses this count and keeps every other.
+- A publisher's first frame has sequence 1. What a subscriber may count before it depends on
+  whether the publisher existed when the subscriber was created:
+  - Right after its port on a stream exists, the subscriber lists the stream's publisher ports.
+  - A port that is not on that list and is still registered at its first frame registered after
+    the subscriber. Publishers update their connections before each send, so none of its frames
+    predates the subscriber: it owed the subscriber every frame, and a first frame of `n` counts
+    `n - 1` lost frames, on host and on simulated time.
+  - A port that was listed may have sent before the subscriber existed. A loss before its first
+    frame is not counted; those frames are what a late joiner missed (`sent_before_first`). A port
+    that is not listed and no longer registered may have left before the listing, and counts as one
+    that may have sent before (engineering-traps.md, the creation order). In the queue the two cases
+    look alike; only the list tells them apart.
+  - A subscriber tracks at most `MAX_TRACKED_PUBLISHERS` (4096) publishers. Past that it forgets one
+    and, for the rest of its life, counts no first frame as lost, since the publisher of one may be
+    the forgotten one. A subscription that outlives 4096 publishers (a node restarting 4096 times on
+    its topic) loses this count and keeps every other.
 - Under simulated time (development only) a cycle input that loses a sample fails the
   run: a transport gap, or a history eviction of a sample the input still needed; for a
   `Latest` input, an evicted sample that a newer one supersedes is no loss. A
   replay that lost data is not faithful. A queued input's `perStep` drops the oldest
   samples of a step on purpose: counted in `work_limit_drops_total`, no failure.
-- In the replay lockstep a participant drains its cycle inputs before it acknowledges
-  each `/clock` ([replay-flow-control.md](replay-flow-control.md) §4.2, §6.7). A queue
-  of a topic that only the player publishes therefore does not overflow at an input of
-  a participant the player waits for: the player splits its chunks to fit the queue.
-  A topic that only a clock driver publishes holds the outputs of one driver step,
-  which nothing bounds: the queue does not overflow when they fit it. On those paths the
-  loss of a publisher's first frames is prevented. Elsewhere it is counted when the
-  publisher came after the subscriber (above), and fails the replay as any loss does;
-  for a publisher that existed before the subscriber it stays undetectable: on a topic
-  with another publisher, for that publisher's frames; at a participant the sender does
-  not wait for (a node with only plain callbacks, a node not yet heard in the first
-  chunk without `--nodes`, a `WaitSet` that has not reported yet, the open loop); at the
-  plain callback subscriptions of any node, which are not drained before its report;
-  for frames sent before the participant's first turn; and on host time. The player
-  opens its publishers when it starts, before the start barrier: a participant that
-  subscribed before the player started has the player's first frames counted, one that
-  started after the player has not.
+- In the replay lockstep a participant drains its cycle inputs before it acknowledges each
+  `/clock` ([replay-flow-control.md](replay-flow-control.md) §4.2, §6.7).
+  - A queue of a topic only the player publishes does not overflow at an input of a participant the
+    player waits for: the player splits its chunks to fit the queue. A topic only a clock driver
+    publishes holds the outputs of one driver step, which nothing bounds; it does not overflow while
+    they fit. On these paths the loss of a publisher's first frames cannot happen.
+  - Elsewhere such a loss is counted when the publisher came after the subscriber (above), and fails
+    the replay as any loss does.
+  - For a publisher that existed before the subscriber it stays undetectable: on a topic with another
+    publisher, for that publisher's frames; at a participant the sender does not wait for (a node with
+    only plain callbacks, a node not yet heard in the first chunk without `--nodes`, a `WaitSet` that
+    has not reported yet, the open loop); at any node's plain callback subscriptions, which are not
+    drained before its report; for frames sent before the participant's first turn; and on host time.
+  - The player opens its publishers at start, before the start barrier: a participant that subscribed
+    before the player started has the player's first frames counted, one that started after has not.
 - A frame is bound to its topic, not to its sender: a trusted process that publishes
   the right message type on a topic is accepted. The deployment's access control is
   the measure against that.

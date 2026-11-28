@@ -62,12 +62,12 @@ C++ API is in [cpp-api.md](cpp-api.md). The Rust SDK is documented in its crate:
 
 ## When something goes wrong
 
-**`hypha ABI revision mismatch: SDK expects N, library reports M`.** The binary and the
+`hypha ABI revision mismatch: SDK expects N, library reports M`. The binary and the
 library come from different builds, and no node starts. Rebuild the binary against the
 installed SDK and check that the loader finds that SDK's library ([cpp-api.md](cpp-api.md)
 §2.1).
 
-**`PortError::Backend(...)` after you change a transport capacity or a version.** Usually
+`PortError::Backend(...)` after you change a transport capacity or a version. Usually
 stale shared memory: an old segment keeps its old limits while anything uses it.
 
 - A starting node reclaims the dead runs of its own name and of every dead CLI tool node

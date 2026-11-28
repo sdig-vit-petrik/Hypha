@@ -5,23 +5,23 @@ hypha ships thirteen tools in one executable, `hypha <tool>`: `topic`, `top`, `n
 `hypha --help` lists them, and `--help` on a tool gives its exact options: the binary is the
 authority on its flags, and this page is a map.
 
-- **Short names.** `hy` is `hypha` (`hy play --input run.mcap`), and each tool has a link
+- Short names: `hy` is `hypha` (`hy play --input run.mcap`), and each tool has a link
   `hy<tool>`: `hytopic`, `hytop`, `hynode`, `hyservice`, `hyrecord`, `hyplay`, `hyconvert`,
   `hyintercept`, `hyfoxglove`, `hylaunch`, `hyparam`, `hyclean`, `hyload`. The install makes them;
   the old names `hypha_<tool>` are gone. Messages say `hypha play: ...` whatever name started the
   tool. In CMake, `hypha::<tool>` (`hypha::topic`, ...) runs a tool's link. `hypha_ros_bridge` and
   `hypha_msggen` are separate executables.
-- **Bus nodes.** The tools join the bus through the framework, never around it. `hypha convert` and
+- Bus nodes: the tools join the bus through the framework, never around it. `hypha convert` and
   `hypha param` work on files and do not join; `hypha clean` removes a domain's resources without
   joining.
-- **Names.** `hypha top`, `topic`, `node`, `service`, and `record` without `--sync` join as CLI tool
+- Names: `hypha top`, `topic`, `node`, `service`, and `record` without `--sync` join as CLI tool
   nodes, `_hyphacli_<tool>`: any number may run in one domain, `hypha top` does not list them, and
   the next node that starts reclaims a dead one. `hypha play`, `hypha record --sync`,
   `hypha intercept` and `hypha foxglove` use a name of their own, so a second one with the same name
   in a domain is refused.
-- **Build.** `./build.sh` puts `hypha` in `target/release/`; the build tree links `hy` and the
+- Build. `./build.sh` puts `hypha` in `target/release/`; the build tree links `hy` and the
   `hy<tool>` names to it in `build/apps/tool-links/`.
-- **Colours.** `hypha top`, the `hypha launch` tmux session and the `hypha play` progress line share
+- Colours: `hypha top`, the `hypha launch` tmux session and the `hypha play` progress line share
   one palette, Mycelium (`apps/hypha_tools/src/theme.rs`). It needs a truecolor terminal and no
   special font. State shows in form as well as colour (`✗`, `[PAUSED]`), so each view reads without
   colour.
@@ -44,13 +44,13 @@ hypha topic pool --payload <bytes> [--publishers <n>] [--subscribers <n>] [--dep
                                           what a publisher's pool reserves
 ```
 
-**`pool`** joins no bus. It prints the slots, slot size and shared memory of a publisher whose
+`pool` joins no bus. It prints the slots, slot size and shared memory of a publisher whose
 messages are at most `--payload` serialized bytes under a policy of these limits (an omitted limit is
 the `default` policy's: 8, 16, 32), from the rule the transport sizes with. `hypha topic pool
 --payload 5038896 --publishers 1 --subscribers 2 --depth 2` is a 5 MP mono8 camera on
 `hypha::imageQos`: 23 samples of 5039000 bytes, 115897000 bytes (cpp-api.md §7.1).
 
-**`list`** reads the transport's service listing once and returns; it listens to nothing.
+`list` reads the transport's service listing once and returns; it listens to nothing.
 
 - A topic is listed once a publisher, or a subscriber that declared its policy, opened it, sent or
   not, so a node with silent topics shows them.
@@ -67,7 +67,7 @@ the `default` policy's: 8, 16, 32), from the rule the transport sizes with. `hyp
 
 `hz` and `bw` cannot measure a topic that is not publishing now.
 
-**A topic of several streams.** A topic carries one stream per schema, and `echo`, `hz` and `bw` read
+A topic of several streams. A topic carries one stream per schema, and `echo`, `hz` and `bw` read
 all of them, each on its own. A stream that joins after the tool started (a second version during a
 migration) is followed once the tool hears the graph event of its publisher or subscriber ("Following
 streams" below), and the tool says on standard error how many samples it had already sent. A tool
@@ -86,7 +86,7 @@ whose publisher gave no definition matches none until a publisher with one joins
 matches, the tool lists the name's streams (one without a definition by its hash) and waits. One
 selected stream prints as a single-stream topic. The flags are the same on all three subcommands.
 
-**`echo -p`** prints one CSV row per message, as `rostopic echo -p` does.
+`echo -p` prints one CSV row per message, as `rostopic echo -p` does.
 
 - The first line is the header: `%time` and the column names, taken from the first message and not
   printed again.
@@ -105,7 +105,7 @@ selected stream prints as a single-stream topic. The flags are the same on all t
 To publish a debug string only while someone reads it, check the publisher's `subscriberCount()` first
 (C++, `docs/cpp-api.md` section 4).
 
-**Decoding.** `echo` resolves the frame's compact hash against the publisher's retained schema record
+Decoding: `echo` resolves the frame's compact hash against the publisher's retained schema record
 and prints named fields. The record can reach a new reader a moment after the first frame, so `echo`
 waits briefly and retries. Without a schema it says so instead of guessing, and a payload that does not
 match its schema ends with a line that says so. The decoders follow at most 64 levels of nested
@@ -118,10 +118,10 @@ Every tool that names a message type resolves the schema hash the same way
 bridge. There is no compiled-in fallback; a frame carries only the hash, so a tool that skips this step
 cannot report a type name, MD5 or definition.
 
-**`hz`** measures the cadence from the stamp each publisher wrote into the frame, not from when this
+`hz` measures the cadence from the stamp each publisher wrote into the frame, not from when this
 process read it, so a slow reader does not distort the rate.
 
-**`delay`: how long a node takes from an input to its output.** `hypha topic delay <input> <output>` is
+`delay`: how long a node takes from an input to its output. `hypha topic delay <input> <output>` is
 the `rostopic delay` of a node that has no header to compare. It follows both topics and, for each
 output frame, takes the time since the newest input frame sent at or before it. Both times are the host
 monotonic send stamps in the frame headers, so it needs nothing from the node, decodes no payload (a
@@ -160,63 +160,63 @@ outside <dir>`.
 An interactive terminal view of topic rates and bandwidth, a node registry, and a message inspector.
 It resolves frame hashes against each publisher's schema record before showing type and fields.
 
-- **Nodes.** A `/<node>/state` or `/<node>/introspection` topic makes a node entry only if its frames
+- Nodes: a `/<node>/state` or `/<node>/introspection` topic makes a node entry only if its frames
   carry that `hypha_msgs` type's hash; a same-named topic of another type is ignored. A recording made
   before `hypha_msgs/NodeState` gained its cycle and counter fields carries the old hash, so its replay
   shows nodes without a state. CLI tool nodes (`_hyphacli_*`), this monitor included, are not listed.
-- **Node details.** One line per cycle: steps, missed periods, step time in ms (median, 99th percentile
+- Node details: one line per cycle: steps, missed periods, step time in ms (median, 99th percentile
   and maximum since start and over the last 10 to 20 s), the last step, overruns, output drops. Then the
   log counters, and per input the words `STAGNANT` and `IGNORED` and the `DROP/REJ/UNDEC` counts.
-- **Application checks** (`hypha::DiagnosticUpdater`, `NodeState.checks`) show under the health line:
+- Application checks (`hypha::DiagnosticUpdater`, `NodeState.checks`) show under the health line:
   one `Check: <name>: <LEVEL> <message>` line per check that is not `OK`, `ERROR` and `STALE` first in
   red, `WARN` in yellow, and `... and n more` past four. All `OK` is one line, `Check: 3 OK`; a node that
   reports none shows no line. A node degraded by a check says so in its badge (`DEGRADED / FAILED
   CHECK`, or `STALE INPUTS, FAILED CHECK` when an input is also not usable), and the node list and Graph
   tab show it `DEGR` and `✖`. A `WARN` check changes neither.
-- **Streams.** A topic of several streams is one row per stream, each with its type and MD5 start
+- Streams: a topic of several streams is one row per stream, each with its type and MD5 start
   (`nav_msgs/Odometry (cd5e73d1)`); a stream that joins later is followed through the graph event. An
   input binding shows its type and MD5, is judged by its own stream, and shows in `OTHER SCHEMAS` what
   its node found of the topic's other versions: `not checked` before the node's first check (and for a
   node whose default `WaitSet` does not run), `none`, or each live version by type and MD5 start. A
   version that is published while the input has no publisher of its own is red, and the node list's
   `INPUTS` column adds `1 OTHER VERSION` to a waiting or stale count.
-- **Keys.** `1` to `5` select a view, `j`/`k` or the arrows move, `PgUp`/`PgDn` move a page, `Home`/`End`
+- Keys: `1` to `5` select a view, `j`/`k` or the arrows move, `PgUp`/`PgDn` move a page, `Home`/`End`
   jump to the ends, `Enter` opens the inspector, `/` searches, `s` changes the sort (name, then
   bandwidth, rate, messages), `Space` pauses, `q` quits. A long list scrolls to keep the selection
   visible.
-- **Exit.** 0 after a normal quit. When its loop fails (for example, the node registry cannot be
+- Exit: 0 after a normal quit. When its loop fails (for example, the node registry cannot be
   listed) it restores the terminal, prints `hypha top: <error>` on standard error and exits 1.
-- **CPU and memory.** The node list shows each process's CPU over the last second (100 % is one core, as
+- CPU and memory: the node list shows each process's CPU over the last second (100 % is one core, as
   in `htop`, to a tenth of a percent) and its resident memory. On Linux it reads the process CPU clock
   and `/proc`; elsewhere `ps`, whose CPU time counts in 10 ms steps. A process it cannot read shows `-`.
-- **Cost.** The monitor is one node (`_hyphacli_top`) and starts no thread. Topics and traffic appear at
+- Cost: the monitor is one node (`_hyphacli_top`) and starts no thread. Topics and traffic appear at
   once; schema identities fill in later, one lookup per render turn, which reads the record once and
   never waits. A missing record is asked for again after 100 ms, and the topic shows no type meanwhile.
 
-**The Intercept tab** (`3`) drives a running
+The Intercept tab (`3`) drives a running
 [`hypha intercept`](#hypha-intercept--rewrite-fields-between-a-producer-and-its-consumers). It finds the
 backend by its state topic, edits the backend's config file, and shows each field's In and Out values
 from traffic it already receives; it needs no type of the intercepted topic.
 
-- **Layout.** The left column holds the interceptions and the selected one's details (input and output
+- Layout: the left column holds the interceptions and the selected one's details (input and output
   with rates, message type, armed or bypass, relay state, frame counters, newest error). The right
   column holds the selected input's field tree above the override editor: dec/hex/bin and a tri-state
   bit grid for an integer, the value and its bit pattern for a float, a toggle for a bool, `\xNN`
   escapes for a string, `sec.nsec` for time. The tree's `ovr` column shows `V` for a value override,
   `B` for bits, `S` for an override below that row, and `–` for a path the output lacks.
 - Config files stay inside the intercept directory (above).
-- **Status bar.** `● ARMED` or `○ BYPASS`, the newest error, `◌ pending` until the backend applied the
+- Status bar: `● ARMED` or `○ BYPASS`, the newest error, `◌ pending` until the backend applied the
   written revision, `⚠ backend offline` when no state arrived for 2 s. The footer lists the focused
   pane's keys.
-- **Width.** From 110 columns both columns show; from 80 a one-row selector (with the input's type)
+- Width: from 110 columns both columns show; from 80 a one-row selector (with the input's type)
   replaces the left column; from 60 one pane shows at a time with a breadcrumb; below 60×12 the tab
   shows only the size it needs. A resize keeps the selection and any text being typed.
-- **New.** `n` opens the new-interception modal. Type input, output and name in that order; output
+- New: `n` opens the new-interception modal. Type input, output and name in that order; output
   (`<input>/intercepted`) and name (`/battery/raw` → `battery_raw`) follow the input until typed. Under
   a topic field the matching bus topics are listed with their type, prefix matches first: `↑↓`
   highlights one, `Enter` or `Tab` takes it. The input's type and rate show under it. `Enter` with no
   highlight adds the interception; `Esc` drops a highlight, then the modal.
-- **Delete.** `d` (or `Del`) asks in a modal: `y` deletes the interception with its overrides, any other
+- Delete. `d` (or `Del`) asks in a modal: `y` deletes the interception with its overrides, any other
   key keeps it.
 
 | Key | Interceptions | Fields | Override |
@@ -236,20 +236,20 @@ from traffic it already receives; it needs no type of the intercepted topic.
 In the Override pane every printable key is text, so `q` and the digits do not switch tabs; `Esc` leaves
 the pane.
 
-**The Graph tab** (`5`) draws who publishes to whom, left to right as `rqt_graph` does, from the latched
+The Graph tab (`5`) draws who publishes to whom, left to right as `rqt_graph` does, from the latched
 `/<node>/introspection` manifests.
 
-- **Health.** `●` ok, `▲` waiting for an input, `✖` degraded, `◌` silent (no `~/state` for 3 s), `○`
+- Health: `●` ok, `▲` waiting for an input, `✖` degraded, `◌` silent (no `~/state` for 3 s), `○`
   dead, `?` no state. `∅` marks a node without a manifest (Rust and Python nodes, tools such as `hypha
   play`), drawn without edges. CLI tool nodes are not drawn.
-- **Keys.** `g` switches between nodes only (one edge per node pair) and nodes with topics (rounded
+- Keys: `g` switches between nodes only (one edge per node pair) and nodes with topics (rounded
   boxes; a topic with no publisher or no subscriber is grey). `i` shows `/clock`, `/hypha/...` and the
   `~/state` and `~/introspection` topics, hidden by default. `/` keeps the matching nodes and topics and
   their direct neighbours. `↑↓` select, `←→` and `PgUp`/`PgDn` pan, `Enter` opens the selection in its
   tab, `e` writes `hypha_graph.dot` in the working directory for Graphviz.
 - A wildcard subscription is drawn to every bus topic it matches. The manifest is sent once, after
   setup, so an endpoint created later is not drawn.
-- **Loops.** Nodes that reach each other through topics form a loop: two nodes that feed each other, a
+- Loops: nodes that reach each other through topics form a loop: two nodes that feed each other, a
   longer ring, or a node that reads its own output (`↻`). A loop is a warning, not an error: it may be
   intended, but it can surprise. Loops are listed under the graph in the warning colour, and the edge
   that closes one points back (`◀`). A *feedback* loop passes through a rate cycle, so it runs at a
@@ -311,22 +311,22 @@ $ hypha service call /move_to 'goal.x = 1.0' 'goal.y = 2.0'
 | an array of messages | an array of inline tables, or `[[field]]` tables | `path = [{ x = 1.0 }, { x = 2.0 }]` |
 | `uint8[]`, `byte[]`, `char[]` | an array of integers, or a string of its bytes | `blob = [104, 105]`, `blob = "hi"` |
 
-- **Types are strict.** A TOML type other than the field's (`data = "true"`, `count = 1.5`) is refused,
+- Types are strict: a TOML type other than the field's (`data = "true"`, `count = 1.5`) is refused,
   naming the field: `data: expected true or false, found the string "true"`. `rosservice`'s YAML and
   JSON are not read: `"data: true"` is refused with the TOML reason and its line.
-- **Definitions.** The tool encodes with the definition the server registered when it started (a C++
+- Definitions: the tool encodes with the definition the server registered when it started (a C++
   server registers both halves of its `.srv`), so it calls types it was never built with. A request of
   no fields (`std_srvs/Trigger`, `std_srvs/Empty`) needs no body, and a response of no fields prints `#
   answered: <type> has no fields`. A half of no fields is registered as an empty definition, so it is not
   a server that registered none.
-- **Output.** The response and the template print as TOML in one form (nested messages as dotted keys,
+- Output: the response and the template print as TOML in one form (nested messages as dotted keys,
   arrays and arrays of messages inline, every element), so either is a valid request of its type again.
   Anything else goes to standard error with its reason.
-- **`--timeout <s>`** sets the wait (default: the service policy's, 1 s under `defaultService`): that
+- `--timeout <s>` sets the wait (default: the service policy's, 1 s under `defaultService`): that
   long for a server to appear, then that long for the answer.
-- **Slots.** The tool's client belongs to a CLI tool node, so it takes one of a service's three observer
+- Slots: the tool's client belongs to a CLI tool node, so it takes one of a service's three observer
   slots, never a declared client's; the server logs the call at INFO with the tool's name.
-- **`info` and `list`** read the transport's listing of the domain. `list` names the server's node and
+- `info` and `list` read the transport's listing of the domain. `list` names the server's node and
   pid (`dead` for one that crashed and is not reclaimed yet) and counts the clients other than the tool.
 
 | Exit | Outcome |
@@ -342,7 +342,7 @@ $ hypha service call /move_to 'goal.x = 1.0' 'goal.y = 2.0'
 Not yet: per-service counts of answered, refused and timed-out calls (they come with the `~/state` rows
 of stage 2), and a notice that a server on simulated time waits for a paused `/clock`.
 
-**The call log.** Each client publishes a `hypha_msgs/ServiceCall` on `<service>/calls` as each call
+The call log: each client publishes a `hypha_msgs/ServiceCall` on `<service>/calls` as each call
 ends: service, type and MD5, the client's node and port, the request's sequence, the outcome and reason,
 the sent and done stamps, and the request and response bytes.
 
@@ -367,27 +367,27 @@ subscribes. To follow a topic name through a migration they share one follower
 (`hypha_node::sdk::StreamFollower`): it opens one subscription per stream (a topic name and a schema hash)
 that matches its patterns and the `--type`/`--md5` filters, and one for each stream that joins later.
 
-- **Learning of streams.** The follower hears the graph event a node's housekeeping hears: every
+- Learning of streams: the follower hears the graph event a node's housekeeping hears: every
   publisher and subscriber that is created or dropped notifies it. The tool opens the event listener
   before its first listing, so no stream falls in between. A thread of the tool's own (the SDK creates
   none) sleeps until the event and then lists the streams: at most once per 100 ms, at most one fifth of
   its time (the next listing waits four times as long as the last took), and after 2 s with no event in
   case a notification was lost (the sender logs a failed one).
-- **Subscribing.** The tool's loop takes what the thread found and subscribes to new streams by schema
+- Subscribing: the tool's loop takes what the thread found and subscribes to new streams by schema
   hash, with no listing of its own, so a stream without a definition is read too. Its type is looked up
   only for a `--type` or `--md5` filter and for a label. A `--sync` recorder lists on its own thread
   before it answers a chunk, because it must have every stream.
-- **Cost** (release build, loaded machine at load average 15): a loop pass with nothing to learn takes 1
+- Cost (release build, loaded machine at load average 15): a loop pass with nothing to learn takes 1
   µs (4 to 13 µs in debug); a listing, which reads every service of the domain, takes 70 ms with one
   stream and 120 ms with 100, on the helper thread; the first listing that follows 100 streams, with
   their subscriptions, 170 ms. A 1 kHz topic recorded for 6 s on a quiet graph lost 165 to 168 samples to
   the backstop listings when the loop listed itself, and 0 with the helper thread (5 runs of 8; 7, 14 and
   124 in the others, with a build running beside).
-- **Slots.** Each followed stream takes one observer slot of its service per tool
+- Slots: each followed stream takes one observer slot of its service per tool
   (`RESERVED_OBSERVER_SUBSCRIBERS`, 3). A fourth tool on one stream is refused: `all 3 observer slots of
   '<stream>' are taken by other tools`.
 
-**What a late stream sent before it was followed.** A publisher's first frame has sequence 1, so the
+What a late stream sent before it was followed. A publisher's first frame has sequence 1, so the
 first sequence a subscriber accepts from it, less one, is the number of its frames the tool never saw.
 
 - The tools count them for publishers known to have come after them: every publisher of a stream that a
@@ -408,7 +408,7 @@ first sequence a subscriber accepts from it, less one, is the number of its fram
   named (`record_late_streams.rs`, loaded machine; before the count existed the same late streams began
   at 22 to 55 and at 1397, with no word).
 
-**Not followers.** `hypha topic list` lists the streams that exist when it runs, once. `hypha intercept`
+Not followers. `hypha topic list` lists the streams that exist when it runs, once. `hypha intercept`
 relays one named input of one type, subscribing to the streams that exist at its start; a type change is
 the configuration's. Neither follows a stream that joins later.
 
@@ -427,7 +427,7 @@ the rest; default `**`) and writes an MCAP file with chunk compression `lz4` (de
 Each topic's schema is recorded with the data, so a recording decodes later without the node that sent
 it.
 
-**Losses without `--sync`.** The recorder is an observer, and each topic is subscribed with depth 0,
+Losses without `--sync`: the recorder is an observer, and each topic is subscribed with depth 0,
 which the transport reads as the deepest queue the topic's policy admits (32 under `default`). When a
 topic overruns that queue, its oldest samples are lost; the subscriber counts the missed sequence numbers,
 so a loss is not a sample the recorder dropped.
@@ -441,7 +441,7 @@ so a loss is not a sample the recorder dropped.
   change the exit code.
 - To record a fast topic completely, run `hypha record --sync` beside `hypha play --clock`.
 
-**`--sync`** makes the recorder a participant of a `/clock` replay (`replay-flow-control.md` §6.3).
+`--sync` makes the recorder a participant of a `/clock` replay (`replay-flow-control.md` §6.3).
 
 - It reports under the node name `hypha_record` (the name `hypha play --nodes` takes), so one runs per
   domain. It holds each chunk until it is written, so the recording holds every output of the replay.
@@ -454,7 +454,7 @@ so a loss is not a sample the recorder dropped.
   named without a wildcard has a publisher, so any start order of player, recorder and nodes records every
   output.
 
-**Times.** MCAP `log_time` and `publish_time` are both the frame's framework send stamp, in nanoseconds
+Times: MCAP `log_time` and `publish_time` are both the frame's framework send stamp, in nanoseconds
 since 1970-01-01: the time its publisher gave it. On host time that is the sender's UTC (a cycle output
 carries its step's time, the wall time when the step started, not its trigger sample's stamp); in a
 simulated-time replay it is the replayed timeline. A vehicle recording replayed in simulation and
@@ -463,7 +463,7 @@ time, which differs from the vehicle's by the vehicle step's wake-up delay. A fr
 stamp is dropped and reported. A recording of a looping replay holds each pass with the same times, in
 receive order; replay one pass with `--start-utc`/`--end-utc`. Payload sensor stamps are unchanged.
 
-**One channel per stream.** The recorder follows streams, not names.
+One channel per stream. The recorder follows streams, not names.
 
 - A topic with two types, or two versions, is two MCAP channels of one topic, each with its stream's
   schema and its `md5sum` metadata. A stream that joins later (a second version during a migration) is
@@ -498,13 +498,13 @@ hypha play [--input <file.mcap>] [--rate <factor|max>] [--loop] [--clock]
 It replays in recorded timestamp order, paced on the recording's timeline scaled by `--rate` (a factor,
 or `max` for no pacing). Every replayed topic notifies, so a callback subscriber wakes per sample.
 
-- **Policies.** A topic the player opens first is created with `default` (`maxDepth` 32), so a node that
+- Policies: a topic the player opens first is created with `default` (`maxDepth` 32), so a node that
   starts later and declares another policy for it is refused with `QosMismatch`: start the nodes first, or
   map the type to `default` (cpp-api.md §7). The queue depth is independent of a node's per-step budget. A
   topic whose service a publisher opened keeps that service's queue (8 by default). A subscriber cannot
   create the service: it waits until the topic is published, and the player then publishes it with 8 and
   says so.
-- **Several streams.** Two channels of one topic (two types or versions) replay on two streams: one
+- Several streams: two channels of one topic (two types or versions) replay on two streams: one
   publisher per topic and MD5 (two channels of one MD5 share it), so a typed subscriber receives exactly
   its version's frames, in order. Under `--clock` chunk and queue rules count each stream alone: a chunk
   is split before the message that would overflow the smallest subscriber queue of its stream (`hypha
@@ -512,49 +512,49 @@ or `max` for no pacing). Every replayed topic notifies, so a callback subscriber
   name, on the cautious side: `--topics` selects every stream of a name; the recording's own `/clock` is
   skipped under `--clock` whatever its schema; `/clock` already published by any process, and a replayed
   name another process publishes in any schema, are refused or reported as below.
-- **Start checks.** A topic that cannot be published (a type with no resolvable MD5, a refused publisher)
+- Start checks. A topic that cannot be published (a type with no resolvable MD5, a refused publisher)
   refuses the start: each is listed on standard output as `'<topic>' cannot be published: <reason>`,
   nothing is published, and the player exits 1. A replayed topic another process already publishes is
   reported once on standard error, `hypha play: <topic> already has a live publisher; replayed data will
   mix with it`, and the replay goes on; this check runs once, at start.
-- **Read errors.** A read error stops the replay where it occurs and exits 1, naming the recording and,
+- Read errors. A read error stops the replay where it occurs and exits 1, naming the recording and,
   when the reader gives one, the file offset of the chunk it was reading. A recording that cannot be read
   in full does not open.
-- **Complete files only.** The player maps the file into memory, so never replay a recording `hypha
+- Complete files only: the player maps the file into memory, so never replay a recording `hypha
   record` is still writing, and let nothing change or truncate a file during a replay.
-- **No skipping.** Every message is published; a replay that cannot keep its schedule runs late, and the
+- No skipping. Every message is published; a replay that cannot keep its schedule runs late, and the
   effective-rate line says what set the rate (`replay-flow-control.md` §6.2). The player serves its
   executor while it waits, so the schema records (republished as hypha schema servers) answer through the
   replay, and late subscribers and the ROS 1 bridge resolve each frame.
 
-**`--clock`** also publishes `/clock`, so nodes started with `HYPHA_USE_SIM_TIME=1` follow the
+`--clock` also publishes `/clock`, so nodes started with `HYPHA_USE_SIM_TIME=1` follow the
 recording's time. One player per domain: it refuses to start while another process publishes `/clock`
 (a ROS clock bridged onto the bus counts).
 
-- **Chunks.** The player sends the recording in chunks of `--chunk <ms>` of data time (default 100): the
+- Chunks: the player sends the recording in chunks of `--chunk <ms>` of data time (default 100): the
   chunk's messages, then `/clock` for its end, then a wait until every participant reported on
   `/clock_progress` that it ran that chunk's deadlines. A participant is a node that publishes progress,
   or a `hypha record --sync` recorder.
-- **Start.** `--settle <s>` (default 2) starts the replay once no new node has reported for that long.
+- Start. `--settle <s>` (default 2) starts the replay once no new node has reported for that long.
   `--nodes <name>...` adds required nodes: the start waits for them too and fails after 30 s if one is
   missing. Unnamed nodes that report take part too. A wait over 1 s prints the awaited nodes.
-- **Stalls.** A participant whose clock does not rise for `--timeout <s>` (default 5), quiet or not, stops
+- Stalls: a participant whose clock does not rise for `--timeout <s>` (default 5), quiet or not, stops
   the replay with exit 1, and the error names every awaited node and what it did
   (`replay-flow-control.md` §6.1).
-- **Pacing.** `--rate` paces each message on the wall clock; `max` waits only for the participants. A
+- Pacing: `--rate` paces each message on the wall clock; `max` waits only for the participants. A
   report wakes the player at once (no fixed poll); an unanswered `/clock` is resent every 200 ms.
-- **Loop and restart.** `--loop` and the restart key start a pass again from the window's start, which
+- Loop and restart: `--loop` and the restart key start a pass again from the window's start, which
   sends `/clock` back and restarts the participants: no node rewinds in place. The player sends the first
   `/clock` value once, waits until every participant has left the bus (a C++ node on `hypha::runNode`
   exits 75 and its `hypha launch` supervisor restarts it), reopens its publishers, and waits for the same
   participants to rejoin before sending data. A `--sync` recorder stays through it. A participant still on
   the bus, or not rejoined after 30 s, stops the replay; a node with its own `main`, or a Rust node, does
   not restart itself (`replay-flow-control.md` §4.4).
-- **Effective rate.** At the end the player prints the data time over the wall time and the participant
+- Effective rate: at the end the player prints the data time over the wall time and the participant
   that set it: `effective rate 0.98x: 12.300 s of data in 12.550 s; set by '<node>' (last to answer
   ...)`, or says that `--rate` set it.
 
-**A time window.** To investigate a report at 12:00 UTC, select a surrounding window:
+A time window: to investigate a report at 12:00 UTC, select a surrounding window:
 
 ```sh
 hypha play --input incident.mcap --clock \
@@ -568,7 +568,7 @@ at each chunk boundary, and sets each message's UTC before publishing its payloa
 payloads are left out so they cannot replace that timeline. Select enough data before the incident to
 initialize application state, with the required input topics. Payload bytes are preserved.
 
-**Two modes, one rule.** For a system rerun, start the nodes with `HYPHA_USE_SIM_TIME=1`. Use the
+Two modes, one rule. For a system rerun, start the nodes with `HYPHA_USE_SIM_TIME=1`. Use the
 lockstep, the default; if the system cannot run in it, set `HYPHA_REPLAY_LOCKSTEP=0` for the whole launch.
 
 - `HYPHA_REPLAY_LOCKSTEP=0` (or `false`), set for the player and every node, is an open-loop playback
@@ -583,7 +583,7 @@ lockstep, the default; if the system cannot run in it, set `HYPHA_REPLAY_LOCKSTE
   (`replay-flow-control.md` §4.6).
 - Any value other than `1`, `true`, `0` or `false` refuses the start.
 
-**What a node sees.** Every frame carries its recorded time as its framework send stamp
+What a node sees. Every frame carries its recorded time as its framework send stamp
 (`framework_sent_nanos`), `/clock` included, so a subscriber sees the recording's time. `/clock = T`
 goes out only after every message stamped at or before T, and the player waits until every participant
 ran the deadlines up to T; the rule and its one exception (the first instant of a pass) are in
@@ -602,7 +602,7 @@ execution-model.md section 11.1.
 Observers, such as a recorder or the bridge, are not waited for: a message sent before one connects is
 lost to it.
 
-**Keys while playing:** pause (`<Space>`), step one chunk (`<s>`), speed up and slow down (`<+>`, `<->`),
+Keys while playing: pause (`<Space>`), step one chunk (`<s>`), speed up and slow down (`<+>`, `<->`),
 restart (`<r>`), quit (`<q>`). Keys and the progress line need a terminal on stdin and stdout in the
 foreground process group. As a background job or a `hypha launch` unit the player takes no keys and
 prints plain lines.
@@ -617,19 +617,19 @@ hypha convert run.db3 -o run.mcap --msg-path <dir>    # every topic it has a def
 hypha convert run.db3 -o run.mcap --topic /imu --topic /lidar/points --xyzirc /lidar/points
 ```
 
-- **Serialization.** Each topic's CDR messages become ROS 1 serialization through its type's ROS 1
+- Serialization: each topic's CDR messages become ROS 1 serialization through its type's ROS 1
   definition, which the recording carries with its MD5, as `hypha record` writes them. Bags recorded
   before rosbag2 embedded definitions hold none, so definitions come from the message paths: each
   `--msg-path` in order, then the SDK's `share/hypha/msg`. A path holds `<package>/<Name>.msg` or
   `<package>/msg/<Name>.msg`.
-- **ROS 2 types.** `std_msgs/Header` has no `seq` in ROS 2, so the converter writes the message's index
+- ROS 2 types: `std_msgs/Header` has no `seq` in ROS 2, so the converter writes the message's index
   on its topic. `builtin_interfaces/Time` becomes `time`, and a negative second fails the conversion
   (ROS 1 `time` is unsigned); `Duration` becomes `duration`.
-- **Times.** A message's log and publish time is the bag's receive time.
-- **Left out.** A topic with no definition for its type, or not CDR, is left out and listed with its
+- Times: a message's log and publish time is the bag's receive time.
+- Left out: a topic with no definition for its type, or not CDR, is left out and listed with its
   reason; one named with `--topic` fails the conversion instead. A message that does not decode fails it,
   naming topic and message.
-- **Point layouts.** `--xyzirc <topic>` rewrites an XYZI `sensor_msgs/PointCloud2` (four `float32`) into
+- Point layouts: `--xyzirc <topic>` rewrites an XYZI `sensor_msgs/PointCloud2` (four `float32`) into
   the XYZIRC Autoware 2.1.0 reads: `intensity` and `return_type` as `uint8`, `channel` as `uint16`, still
   16 bytes a point. Intensities are rounded and held to 0 to 255, return type and channel are 0, and
   `row_step` is recomputed. The tool reports the highest intensity seen; if every intensity rounds to 0,
@@ -650,13 +650,13 @@ place. An operator connects over SSH, runs `hypha launch attach fleet.toml`, and
 with `Ctrl-b n` and `Ctrl-b p`, or `Ctrl-b w` for a list. `Ctrl-b d` detaches and leaves the fleet
 running. `down` stops every unit and removes the session.
 
-- **Status line.** `hypha` and the session name on the left, host and time on the right, one entry per
+- Status line: `hypha` and the session name on the left, host and time on the right, one entry per
   unit, in the Mycelium palette. A unit whose process ended for good shows in the error colour with `✗`.
   These options apply to this session and its windows only; the user's tmux configuration is untouched.
-- **Session name.** The file name without its extension (`fleet.toml` gives `fleet`), or `--session`.
+- Session name: the file name without its extension (`fleet.toml` gives `fleet`), or `--session`.
   Names hold only ASCII letters, digits, `_` and `-`. `up` refuses a session that exists. `attach` and
   `down` use the file name only and do not read the file.
-- **At boot**, start the fleet from the target's init script: `hypha launch up /etc/hypha/fleet.toml`.
+- At boot, start the fleet from the target's init script: `hypha launch up /etc/hypha/fleet.toml`.
 - tmux 3.0 or newer is required; there is no mode without tmux.
 
 #### Units file
@@ -689,11 +689,11 @@ waits at a tmux barrier until its window has `remain-on-exit`, then runs the sup
 replacing a live pane's PTY on macOS and keeps even immediate failures visible. The node writes straight
 to the window, so its scrollback holds all runs.
 
-- **Exit lines.** On each exit the supervisor prints one line, for example `[hypha launch] 'planner'
+- Exit lines: on each exit the supervisor prints one line, for example `[hypha launch] 'planner'
   killed by SIGSEGV; restarting in 1.0 s (attempt 3)`. A unit that ends for good keeps its window, and
   tmux shows its exit status. A unit that cannot start reports exit code 127 and follows its restart
   policy.
-- **Back-off.** The delay starts at `restartDelaySeconds` and doubles per restart up to 30 s (a first
+- Back-off: the delay starts at `restartDelaySeconds` and doubles per restart up to 30 s (a first
   delay above 30 s stays). A run of at least 60 s (host monotonic time) resets delay and count. After 10
   restarts with no 60 s run the supervisor prints `[hypha launch] '<name>' gave up after 10 restarts with
   no 60 s run` and exits with the node's last exit code, so a node that keeps dying after 59 s is given up
@@ -711,7 +711,7 @@ The node's exit code decides before the restart policy does:
 A systemd unit that runs a node directly gets the same rules with `RestartPreventExitStatus=78` and
 `RestartForceExitStatus=75`.
 
-**Signals.** Each node runs in its own process group, so `Ctrl-c` in a window reaches only the
+Signals: each node runs in its own process group, so `Ctrl-c` in a window reaches only the
 supervisor, which stops that unit without a restart. SIGTERM, SIGINT and SIGHUP to the supervisor send one
 SIGTERM to the node's process group (the node and its children), then SIGKILL after 5 s. `down` sends
 SIGTERM to every supervisor, waits up to 10 s, SIGKILLs a supervisor still alive, then removes the
@@ -724,17 +724,17 @@ macOS has neither: a supervisor killed by SIGKILL leaves its node running.
 
 #### Limits
 
-- **The fleet depends on the tmux server.** If it stops, every window gets SIGHUP and every node stops.
+- The fleet depends on the tmux server. If it stops, every window gets SIGHUP and every node stops.
   `tmux kill-session` does the same, without `down`'s ordered stop.
-- **Log output can block a node.** A node writes to a terminal, and one tmux thread reads all windows. A
+- Log output can block a node. A node writes to a terminal, and one tmux thread reads all windows. A
   node that logs faster than tmux reads blocks in `write()`. A slow attached client does not cause this.
   Do not log at a high rate on a hot path.
-- **C and C++ stdio is line-buffered on a terminal**, so a `printf`-heavy node makes more write calls
+- C and C++ stdio is line-buffered on a terminal, so a `printf`-heavy node makes more write calls
   than with a pipe or file.
-- **Scrollback uses memory per window.** Set `historyLimit` for the target's RAM.
-- **A node that calls `setsid` or `setpgid`** leaves its process group, and the supervisor's group
+- Scrollback uses memory per window. Set `historyLimit` for the target's RAM.
+- A node that calls `setsid` or `setpgid` leaves its process group, and the supervisor's group
   signals miss it.
-- **A node does not own the terminal.** It runs in a background process group of its window and gets no
+- A node does not own the terminal. It runs in a background process group of its window and gets no
   keys: a terminal read stops it with SIGTTIN, or fails with `EIO` if it ignores or blocks that signal.
   Output is unaffected. `hypha play` as a unit takes no keys and prints plain lines.
 
@@ -788,12 +788,12 @@ services, node files, sockets and schema files under `/tmp/iceoryx2`. It matches
 per-node directories `nodes/<id>/`, which several domains share, and removes such a directory only once it
 is empty. It kills nothing.
 
-- **What keeps a domain.** A live node, as iceoryx2's node monitor reports it: the lock a live process
+- What keeps a domain. A live node, as iceoryx2's node monitor reports it: the lock a live process
   holds on its node's monitor file, which the kernel releases when the process ends. A node of another
   user, or one with inconsistent files, also keeps its domain. Under `--domain`, a domain is also kept
   while its run lives: the process whose id follows the prefix in the name, so a test domain `t_<pid>_<n>`
   stays between the tests of a running suite.
-- **Blind spots.** A process that holds a resource without a node of the domain is not seen. A node in the
+- Blind spots: a process that holds a resource without a node of the domain is not seen. A node in the
   middle of its start is not yet listed, so cleaning a starting domain can remove what that node just
   made.
 - `hypha clean` without `--domain` never touches another domain, even one whose name starts with this
@@ -832,7 +832,7 @@ is resolved from the producer at run time. Point the consumers at `output`, or t
 put the relay between them. The backend runs as node `hypha_intercept_<backend>`, with or without a
 connected `hypha top`; the Intercept tab is a frontend for it. Inputs wake the relay on each sample.
 
-**The config file** holds the desired state. The backend reloads it on change; `hypha top` writes it
+The config file holds the desired state. The backend reloads it on change; `hypha top` writes it
 atomically (temporary file, then rename). All values are text, parsed against the field type when
 applied, so the file does not depend on a schema:
 
@@ -859,7 +859,7 @@ armed  = true                      # false = bypass: forward unchanged (default 
   output, two interceptions writing one output, or an override that does not parse, is not applied: the
   previous one stays, and `config_error` says why.
 
-**The applied state** is a latched `std_msgs/String` on `/hypha/intercept/<backend>/state`, published on
+The applied state is a latched `std_msgs/String` on `/hypha/intercept/<backend>/state`, published on
 every change and at least every 500 ms. Its `data` is a TOML document:
 
 ```toml
@@ -904,13 +904,13 @@ the recorder and the pass limits. `hypha load` starts one worker per `[[process]
 hidden worker mode), leads them through the run, samples their memory, writes one JSON report and prints a
 short summary.
 
-- **Workers** are ordinary bus nodes, `load_<process>`, so the workload decides which publishers and
+- Workers are ordinary bus nodes, `load_<process>`, so the workload decides which publishers and
   subscribers share a process. They use the Rust SDK; the runtime below the C ABI is the one a C++ node
   uses, and the thin C++ layer is not in the measured path.
-- **Domain.** The run uses its own domain, `load_<pid>` (`<HYPHA_DOMAIN>_ld<pid>` if the caller set
+- Domain: the run uses its own domain, `load_<pid>` (`<HYPHA_DOMAIN>_ld<pid>` if the caller set
   one), so it cannot touch a running stack. It removes that domain's shared memory at the end and names a
   domain it had to keep.
-- **A killed coordinator.** SIGKILL to the coordinator ends no child. On Linux each worker and the
+- A killed coordinator: SIGKILL to the coordinator ends no child. On Linux each worker and the
   recorder get SIGTERM from the parent-death signal, and a worker also stops when its stdin closes; on
   macOS the recorder keeps running. Stop it by the pid the coordinator printed (`hypha load: the recorder
   runs as pid N`), then run `hypha clean --domain load_`.
@@ -973,28 +973,28 @@ Every key is optional; an absent key is not checked. A limit whose value was not
 
 #### How it measures
 
-- **Latency** is send call to callback entry. The publisher reads `CLOCK_MONOTONIC` just before its
+- Latency is send call to callback entry. The publisher reads `CLOCK_MONOTONIC` just before its
   publish call and writes it into the probe; the subscriber's `WaitSet` callback reads the same clock
   first. All processes of a host share that clock, and it never steps. A histogram of 3,776 fixed
   log-linear buckets (64 per power of two, at most 1/64 or about 1.6 % wide) keeps it; a quantile is its
   bucket's upper bound, clamped to the exact maximum, so it never reads low and at most about 1.6 % high.
   Each publisher also has a histogram of its publish call's duration.
-- **Loss** is the subscriber's missing-sequence count (`RawSubscriber::counters`), read at the window's
+- Loss is the subscriber's missing-sequence count (`RawSubscriber::counters`), read at the window's
   start and at the stop. Beside it the harness counts gaps in the probe's own sequence, and messages sent
   and received in the window by send stamp. A refused publish moves the probe's sequence like the
   framework's (the framework takes a sequence number for a publish its pool or send refused), so it is a
   gap for both.
-- **Missed periods.** A publisher keeps absolute deadlines `start + k * period`. When it gets to send, it
+- Missed periods: a publisher keeps absolute deadlines `start + k * period`. When it gets to send, it
   sends one message for the latest passed deadline and counts the earlier ones as missed, as a timer does;
   it does not catch up. A deadline counts when it lies in the window, whenever the publisher noticed it,
   including window deadlines never reached because publishing ended. A burst adds messages without
   deadlines of its own, but can make the next deadline late. A sleep that wakes a period late (a loaded
   host, macOS timer coalescing at 1 kHz) is a missed period of the host, not of the harness.
-- **Memory.** The coordinator reads each process every sample interval. Linux gives `VmRSS` and
+- Memory: the coordinator reads each process every sample interval. Linux gives `VmRSS` and
   `RssShmem` from `/proc/<pid>/status`, and the domain's written shared memory as the allocated blocks of
   its `/dev/shm` objects. macOS gives only the resident size from `ps`; the report marks shared-memory
   values `null` and says why under `not_measured`.
-- **The report** holds the host (name, OS, kernel, CPUs, build profile), the parsed workload and its MD5,
+- The report holds the host (name, OS, kernel, CPUs, build profile), the parsed workload and its MD5,
   the domain, each topic's publisher and subscriber results, each process's memory, the recorder's counts,
   a time series and every checked limit. The series keeps at most 512 points; when full, neighbouring
   points merge, keeping the larger values. Neither harness nor report grows with the run's length.
@@ -1084,11 +1084,11 @@ bridge, because ROS 1 sends no send time. Options, manifest format and limits:
 Serves the bus over a WebSocket in the Foxglove protocol, so topics appear as channels in Foxglove Studio.
 Run it, then connect Studio to the address it prints.
 
-- **Late clients.** It replays each channel's last value to a client that subscribes between publishes, so
+- Late clients: it replays each channel's last value to a client that subscribes between publishes, so
   a slow topic is visible before its next message. For `/tf_static` it keeps one message per set of
   (parent, child) frame pairs, so a late client gets every broadcaster's transforms and a re-stamped
   message replaces its predecessor.
-- **A display, not a recorder.** It drops data rather than fall behind. Each topic is read through a queue
+- A display, not a recorder. It drops data rather than fall behind. Each topic is read through a queue
   of 8 samples, so a fast topic is sampled, not carried whole. A sample that waits longer than
   `--max-latency` (500 ms by default) for a slow client is dropped, and a client whose socket is full is
   not disconnected.

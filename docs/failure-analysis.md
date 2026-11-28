@@ -8,20 +8,20 @@ Readers: an integrator who writes the safety case of a system that uses hypha.
 
 ## 1. Method and limits
 
-- **Item.** `libhypha_ffi`, the C ABI and the C++ SDK, on one Linux host. The tools,
+- Item: `libhypha_ffi`, the C ABI and the C++ SDK, on one Linux host. The tools,
   the ROS 1 bridge, simulated time and replay are outside the item; they appear below
   only as causes.
-- **Method.** A failure mode and effects analysis by function. The failure modes of
+- Method: a failure mode and effects analysis by function. The failure modes of
   communication are the errors of IEC 61784-3; the others come from the guide words
   no action, wrong action, too early, too late, wrong value, applied to each function
   of the item.
-- **No severity.** hypha has no hazard: the severity of "the receiver sees no data"
+- No severity. hypha has no hazard: the severity of "the receiver sees no data"
   depends on what the receiver controls. The analysis therefore classes each failure
   mode by what hypha does, and leaves severity and risk to the integrator's hazard
   analysis.
-- **Sources.** Each measure is taken from the specification documents and names its
+- Sources: each measure is taken from the specification documents and names its
   requirement and a test. A row marked *not analysed* is an open item of section 5.
-- **Systematic faults** of hypha itself, of the compiler and of the dependencies are
+- Systematic faults of hypha itself, of the compiler and of the dependencies are
   not failure modes of a function and are not analysed here. What hypha requires of
   its dependencies is in [dependency-assessment.md](dependency-assessment.md).
 

@@ -11,18 +11,18 @@ the question it answers and the code that uses it. `scripts/check-features.sh` (
 
 ## 1. Rules
 
-1. **One question, one answer.** A feature answers one user question ("is this input too
+1. One question, one answer. A feature answers one user question ("is this input too
    old?", "how do I run code at a rate?"). Two features may not answer the same question.
-2. **The one-sentence test.** If the difference between two features cannot be told in
+2. The one-sentence test: if the difference between two features cannot be told in
    one sentence that a user will remember, merge them or delete one. `maxAge` beside
    `silence_ms` failed this test and became one limit.
-3. **A change that adds public surface states three things** in its description: the
+3. A change that adds public surface states three things in its description: the
    question it answers, why no row below answers it, and what it removes or replaces.
    "Nothing" needs the owner's explicit approval. A public surface is a C ABI function, a
    public C++ header or type, a table key, a message field or a tool flag.
-4. **No second path.** A replacement deletes the old mechanism in the same change; there
+4. No second path. A replacement deletes the old mechanism in the same change; there
    are no compatibility paths (`AGENTS.md`).
-5. **Users decide.** A feature that no application, example or tool uses outside tests
+5. Users decide: a feature that no application, example or tool uses outside tests
    is a candidate for deletion. The low-level C++ APIs are listed in section 3.12;
    they get no new application users.
 

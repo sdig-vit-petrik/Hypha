@@ -1,9 +1,9 @@
-# Software Interface Specification (SIS) — C ABI
+# Software interface specification (SIS) — C ABI
 
-## 1. Scope and Standards Compliance
+## 1. Scope and standards compliance
 
 This specification defines the C Application Binary Interface (C ABI) for `hypha` according to:
-- **IEC 61508-3:2010 § 7.4.4** (Software Detailed Design, background reference)
+- IEC 61508-3:2010 § 7.4.4 (Software Detailed Design, background reference)
 
 This is the boundary of the shared library `libhypha_ffi.so`. All C++ and Rust client implementations access middleware functions exclusively through these entry points.
 
@@ -72,22 +72,22 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 
 ## Rules that apply to every call
 
-- **Pointers may be null.** Each function checks and returns
+- Pointers may be null. Each function checks and returns
   `InvalidArgument`, or does nothing when it returns no status; it does not
   dereference blindly. Only `Ok` means an output parameter was filled.
-- **Strings are pointer plus length**, UTF-8, not NUL-terminated, and borrowed for
+- Strings are pointer plus length, UTF-8, not NUL-terminated, and borrowed for
   the duration of the call only. A null pointer or text that is not UTF-8 is
   `InvalidArgument`. The header names the few calls that take NUL-terminated text,
   and the null pointers that mean "none".
-- **Text and byte outputs use one size-query protocol.** `out_len` receives the
+- Text and byte outputs use one size-query protocol. `out_len` receives the
   length. A `capacity` that is too small returns `TooLarge` and writes no byte, so the
   caller retries with `out_len` bytes; `out` may be null only with `capacity` 0. The
   output carries no terminating NUL. The caller owns the buffer.
-- **Handles are opaque and owned by the caller.** Every `_create`/`hypha_publish_with_qos`
+- Handles are opaque and owned by the caller. Every `_create`/`hypha_publish_with_qos`
   /`hypha_subscribe_typed` has exactly one matching `_destroy`. Destroying twice, or
   using a handle afterwards, is a caller fault the library cannot detect. The node's
   `WaitSet` and a cycle are borrowed handles that their owner destroys.
-- **A loan must be released.** `hypha_publisher_loan_frame` hands
+- A loan must be released. `hypha_publisher_loan_frame` hands
   out a buffer that is returned by either `hypha_loan_send` or
   `hypha_loan_drop`. Losing the pointer holds a transport buffer until the
   publisher is destroyed. `hypha_loan_shrink` shortens an unsent loan to its first bytes
@@ -96,7 +96,7 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   `hypha_publisher_reserve_frame` lends as `hypha_publisher_loan_frame` does, but a refusal
   takes no sequence number: it is for a caller that holds the loan to fill it and may ask
   again, and subscribers count no lost frame.
-- **A kept delivery must be released.** In a subscription callback,
+- A kept delivery must be released. In a subscription callback,
   `hypha_delivery_retain(delivery, &sample)` keeps the delivered sample past the call,
   without a copy: `delivery->payload` stays valid until `hypha_received_sample_release`,
   which any thread may call. A subscriber's callbacks keep at most its loan budget of
@@ -104,31 +104,31 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   delivery); past it `BorrowLimit`, counted in `loan_refused`, and the sample is released
   at the return as usual. `HyphaDelivery::holder` is null for a delivery that cannot be
   kept; a second keep of one sample is `InvalidState`.
-- **A cycle loan lives one step.** `hypha_cycle_emission_lend` lends a slot of an output
+- A cycle loan lives one step. `hypha_cycle_emission_lend` lends a slot of an output
   for a message the step fills in place, named by a token; `hypha_cycle_emission_send`
   stages it with its first `len` bytes, in the order of the step's sends and commits, and
   `hypha_cycle_emission_return` gives it back unsent. A step may hold several beside a
   reserve; the end of the step returns those it still holds. It counts against the
   output's per-step count from the lend, and a refused lend (`PoolExhausted`, `LoanLimit`)
   counts nothing and latches nothing.
-- **A cycle input reads a large message in place.** On host time, outside a replay, a
+- A cycle input reads a large message in place. On host time, outside a replay, a
   source keeps a message of 64 KiB or more in the subscriber's slot: the step's
   `HyphaCycleSampleView::payload` points there. A slot goes back once every queued binding
   took its sample and no `Latest` binding holds it as the newest; to receive while all of
   the subscriber's borrowed slots are held, the oldest is copied out (logged, counted).
   Under simulated time, in a replay, and for a smaller message, the source copies.
-- **A callback context moves only on success.** A successful attach or cycle
+- A callback context moves only on success. A successful attach or cycle
   creation takes the `context` and its `release`, and calls `release` exactly once,
   after no callback can run again. A refused call leaves the context to the caller.
-- **Counters wrap.** Every counter the ABI reports, in the metrics, a run report, a
+- Counters wrap: every counter the ABI reports, in the metrics, a run report, a
   cycle's health and a timer's missed count, is 64 bits wide and wraps to zero after
   its maximum value. It never stops at the maximum and never makes a call fail. A
   reader computes the difference of two readings modulo 2^64. Every `_nanos` field is
   a signed or unsigned 64-bit count of nanoseconds, and every `uint8_t` flag is zero
   or nonzero.
-- **Defaults come from the header.** An SDK passes the `HYPHA_DEFAULT_*` constants
+- Defaults come from the header. An SDK passes the `HYPHA_DEFAULT_*` constants
   instead of keeping values of its own.
-- **There are no event channels and no application RPC.** A wake-up or a request is
+- There are no event channels and no application RPC. A wake-up or a request is
   a small message on a topic; a reply is a message on a second topic that carries the
   request's identifier.
 
@@ -142,7 +142,7 @@ execution mechanism; its limits and dispatch order are in
 Simulated time, the logging configuration and the stop request belong to the
 process, not to one node:
 
-- **Simulated time.** The environment variable `HYPHA_USE_SIM_TIME` alone puts a node
+- Simulated time: the environment variable `HYPHA_USE_SIM_TIME` alone puts a node
   on simulated time; the parameter file has no switch for it. `1` or `true` is
   simulated time; `0`, `false` or unset is host time, and any other value fails node
   creation. `follow` is refused with a line that names `HYPHA_REPLAY_LOCKSTEP=0`.
@@ -157,14 +157,14 @@ process, not to one node:
   `simulated time is on (HYPHA_USE_SIM_TIME): this node follows /clock`. The first
   sim node starts the clock (at a placeholder zero until `/clock` arrives), a later sim
   node keeps its reading, and destroying a node never turns simulated time off.
-- **Stop signals.** SIGINT and SIGTERM ask every node of the process to stop
+- Stop signals. SIGINT and SIGTERM ask every node of the process to stop
   (`hypha_node_ok`). The first `hypha_node_create` of a process installs the handler
   for both signals (`crates/hypha_sys/src/signal.rs`), so every SDK and tool on
   the library shares one handler. It does one atomic store and nothing else, so it is
   async-signal-safe. A handler the process installed before still runs after hypha's,
   and without one a second signal ends the process with status 128 plus the signal
   number. A signal the process ignores stays ignored.
-- **Domain.** The environment variable `HYPHA_DOMAIN` selects the domain once per
+- Domain: the environment variable `HYPHA_DOMAIN` selects the domain once per
   process, before the first transport call. Every topic, service and node of the process
   lives in it, processes in another domain do not see them, and topic names do not
   change: two domains can each carry `/odom_speed`. The value is `[a-z][a-z0-9_]`, at
@@ -173,14 +173,14 @@ process, not to one node:
   domain. `hypha clean --domain <prefix>` removes the domains named `<prefix>*` that
   no live node uses, `hypha clean` the domain of `HYPHA_DOMAIN`; `./clean-shm.sh` in
   the repository wipes every domain of the host.
-- **Topic names.** A public topic name begins with `/`. `/hypha` and every name under
+- Topic names: a public topic name begins with `/`. `/hypha` and every name under
   `/hypha/` belong to the framework and are refused with `InvalidTopic`
   (`hypha_topic_validate_public_name` too), except `/hypha/intercept/`, where `hypha
   intercept` publishes its state. The transport keeps its own services under that
   prefix (`hypha/srv/` for request-response services, `hypha/hk/` for housekeeping), and
   a topic's bus name only drops the leading `/`: a topic `/hypha/srv/x` would otherwise
   be the server lock of service `/x`.
-- **Restart when time goes back.** A timer or cycle of a `WaitSet` that sees simulated
+- Restart when time goes back. A timer or cycle of a `WaitSet` that sees simulated
   time go back, and a `WaitSet` of a node on simulated time (lockstep or follow, not a CLI
   tool) that reads a `/clock` lower than the node's last one, end the run with `ClockRewound`; the process exits 75 (C++ `runNode`)
   and its supervisor starts it again, `hypha launch` with `HYPHA_REJOIN_AFTER_NANOS`
@@ -196,7 +196,7 @@ A node without a cycle looks transforms up through a `HyphaTransformBuffer`
 semantics and its `HYPHA_TF_*` results are those of a cycle's TF input
 ([execution-model.md](execution-model.md), section 6.7); only the ingestion differs.
 
-- **Create.** `hypha_transform_buffer_create(node, tf, tf_len, tf_static,
+- Create: `hypha_transform_buffer_create(node, tf, tf_len, tf_static,
   tf_static_len, qos, cache_nanos, out)` subscribes both topics as `tf2_msgs/TFMessage`
   with the policy `qos` (the C++ SDK passes `QosOf<tf2_msgs::TFMessage>`), at the
   deepest queue it allows and without a no-publisher warning, and attaches both to the
@@ -204,16 +204,16 @@ semantics and its `HYPHA_TF_*` results are those of a cycle's TF input
   topic twice, `cache_nanos` 0. `QosMismatch`: a topic of another policy.
   `InvalidState`: the default `WaitSet` runs. A refused create writes null and leaves
   nothing attached and nothing subscribed.
-- **Ingestion.** The run of the default `WaitSet` ingests each received message on its
+- Ingestion: the run of the default `WaitSet` ingests each received message on its
   thread, whatever the clock: no step, no cut. A latched `/tf_static` sample published
   before the create arrives once the node runs. A message that does not decode, or a
   transform the buffer refuses, is counted and logged at most once a second; a loss on
   either topic is the subscriber's missing-sequence count. Neither fails the run.
-- **Lookup.** `hypha_transform_buffer_lookup` takes the arguments of
+- Lookup: `hypha_transform_buffer_lookup` takes the arguments of
   `hypha_cycle_image_lookup_transform` after the handle. Any thread may call it at any
   time, concurrently with the run and with other lookups: one lock guards the buffer
   for one message's ingestion or one lookup, and no lookup waits on the transport.
-- **A buffer with no node (#248).** `hypha_transform_buffer_create_fed(cache_nanos,
+- A buffer with no node (#248). `hypha_transform_buffer_create_fed(cache_nanos,
   out)` makes a buffer that subscribes nothing; `hypha_transform_buffer_feed(buffer,
   payload, payload_len, is_static)` ingests one encoded `tf2_msgs/TFMessage` into it as a
   cycle's TF input ingests a captured sample: a refused transform is counted and logged,
@@ -221,13 +221,13 @@ semantics and its `HYPHA_TF_*` results are those of a cycle's TF input
   buffer refuses a feed with `InvalidState`. Lookup and destroy are those of any buffer;
   the destroy only frees the handle. `testing::StepHarness` feeds a `Transforms` port
   through it.
-- **Destroy.** `hypha_transform_buffer_destroy` detaches both registrations, which
+- Destroy: `hypha_transform_buffer_destroy` detaches both registrations, which
   releases both subscribers; null does nothing. Create and destroy follow the attach
   rules: on the configuring thread, not during a run from another thread
   (`InvalidState`, the handle stays live); a destroy from a callback of the run defers
   the detach to the end of the run. A destroy after `hypha_node_destroy` only frees the
   handle, which names its node weakly.
-- **Refusals and the sender's check (#123).** Every refused transform counts in the
+- Refusals and the sender's check (#123). Every refused transform counts in the
   node metric `tf.refused` and keeps its frame's refusal until a transform of that frame
   is kept again; a lookup that would answer `HYPHA_TF_UNKNOWN_FRAME`,
   `HYPHA_TF_NOT_CONNECTED` or `HYPHA_TF_AFTER_BUFFER` answers `HYPHA_TF_REFUSED` while a
@@ -270,7 +270,7 @@ every rule of a call decided below them, once.
 | `hypha_step_services_request(services, server, id, done, context)` | What became of a delivered request: `HYPHA_STEP_REQUEST_QUEUED`, `_DEFERRED`, `_REPLIED`, `_REFUSED`, `_FAILED`, with its bytes and stamp |
 | `hypha_step_services_calls(services, client, each, context)` | The calls the client sent after the last step, in call order |
 
-- **Declaration.** `HyphaServiceDesc` names a port (`literal` 0: the `service` key of
+- Declaration: `HyphaServiceDesc` names a port (`literal` 0: the `service` key of
   `[ports.servers.<port>]` or `[ports.clients.<port>]`) or the service (`literal` 1:
   absolute, relative or `~/`), the `.srv` type and MD5, a `HyphaServicePolicy`
   (`name_len` 0 and every field 0 for `defaultService`), a client's timeout
@@ -284,10 +284,10 @@ every rule of a call decided below them, once.
   `InvalidTopic`; a name a live node serves is `ResourceLimit` and the reason names the
   holder and its type; another policy on the stream is `QosMismatch`; a create during a
   run is `InvalidState`. A create writes null to `out` first.
-- **Contexts.** `context` and `release` pass to the library at the call, and `release`
+- Contexts: `context` and `release` pass to the library at the call, and `release`
   runs exactly once: when the server is destroyed, after `done` ran, or at once when the
   call is refused or no outcome follows (`Busy`, `TooLarge`, a destroyed client).
-- **Requests.** `serve` receives a `HyphaRequestView`, borrowed for the call: the
+- Requests: `serve` receives a `HyphaRequestView`, borrowed for the call: the
   request handle, the payload and the client's node name. The handler answers the
   request, defers it, or leaves it: a request left open when `serve` returns is refused
   (`the server's handler did not answer the request`), counted and logged once per
@@ -297,7 +297,7 @@ every rule of a call decided below them, once.
   deferred request may be answered and destroyed on any thread; once its server or its
   client is gone, its answer is `Disconnected`. A response above the bound is `TooLarge`,
   and the client reads `Refused` with the sizes.
-- **Calls.** `hypha_client_call` writes `HYPHA_CALL_SENT`, `HYPHA_CALL_BUSY` (the
+- Calls: `hypha_client_call` writes `HYPHA_CALL_SENT`, `HYPHA_CALL_BUSY` (the
   client's limit of calls in flight, calls the server still holds after they timed out
   included) or `HYPHA_CALL_TOO_LARGE` to `status`. After `SENT`, `done` runs exactly once
   with a `HyphaCallResult`, borrowed for the call: the outcome (`HYPHA_CALL_ANSWERED`,
@@ -309,13 +309,13 @@ every rule of a call decided below them, once.
   deadline probes the server's node, at most once a second per service: a dead node ends
   it `SERVER_LOST`, a live one `TIMEOUT`. Deadlines are on the scheduling clock: simulated
   time when the process is on it, else the host monotonic clock.
-- **Blocking clients (FSR-43).** A blocking client's `hypha_client_call` waits on the
+- Blocking clients (FSR-43): a blocking client's `hypha_client_call` waits on the
   calling thread, on the client's own response event, and calls `done` before it
   returns; `hypha_client_wait_for_server` polls the stream for a live server. Both are
   `InvalidState` on a thread that runs a `WaitSet` dispatch, with a reason that names
   what to use instead, and `hypha_client_wait_for_server` is `InvalidState` for a client
   of a `WaitSet`. A blocking client makes one call at a time; concurrent calls queue.
-- **Ports of a cycle.** A cycle's server and clients are created at bind, with the
+- Ports of a cycle. A cycle's server and clients are created at bind, with the
   declaration rules above (`desc.blocking` 0), and attached to nothing: the cycle's steps
   drive them. A server's table may set `per_step` (default 8, at most its slots); a
   client's `outstanding` defaults to 1. In a step, `hypha_cycle_requests` gives the step
@@ -341,7 +341,7 @@ every rule of a call decided below them, once.
   step after they came. Deadlines are counted from the step that staged the call, on its
   scheduling clock. The three take the step's emission handle; a null one is
   `InvalidArgument`.
-- **A step test's services.** `hypha_step_services_*` hold the servers and clients of a
+- A step test's services. `hypha_step_services_*` hold the servers and clients of a
   cycle that was not started, with the test as their peer (`testing::StepHarness`). The
   step's emission comes from `hypha_step_services_step`, and the step reads, answers and
   calls through the functions above, by the same rules, as a step on simulated time: the
@@ -405,12 +405,12 @@ thread may read it, also during a run that dispatches the subscriber.
 `integrity.sequence_gap` counts refused duplicate or reordered frames; a lost frame is
 counted by `hypha_subscriber_missing_sequences`.
 
-- **Node counters.** Every counter starts at node creation, and every `WaitSet` on
+- Node counters: every counter starts at node creation, and every `WaitSet` on
   the node adds to the same counters: the callbacks the executor called, the
   callbacks that reported a failure (a nonzero status or the fail action), the status
   of the last failure, the slow callbacks, and the framework time at which the last
   dispatch sweep ended. A fail action without a status is recorded as `Backend`.
-- **Values.** Each counter wraps. `node.last_callback_status` is the status of the
+- Values: each counter wraps. `node.last_callback_status` is the status of the
   last failed callback; a negative code is reported as `0`. `node.is_sim_time` is `1`
   while framework time is simulated, else `0`. `node.sweeps` counts the dispatch
   sweeps that ended, one per `WaitSet` turn; `node.last_sweep_end_nanos` is framework
@@ -535,7 +535,7 @@ or a subscription without an MD5) that meets data services of such a build warns
 process: `hypha: <n> topics of another hypha build are in this domain: they are not
 visible to this build`.
 
-**Other streams of a topic.** Each typed subscriber of one stream watches its topic in its
+Other streams of a topic. Each typed subscriber of one stream watches its topic in its
 node (`crates/hypha_node/src/topic_streams.rs`). The node's housekeeping refreshes the
 watched topics in rounds, after a turn of its default `WaitSet`'s run, never inside a step
 or a cycle's capture: after a graph event, at most once per 100 ms, and at least once a
@@ -686,7 +686,7 @@ what the code does. It is not a residual-risk argument.
 The engine behind `hypha_log_*` and the C++ `HYPHA_LOG_*` macros. It has no thread and
 no user-space buffer; each line is written on the thread that logs.
 
-- **`[log]` table.** Node creation applies it before the transport starts. It refuses
+- `[log]` table: node creation applies it before the transport starts. It refuses
   with `InvalidArgument`, and one line on standard error naming the file, table and
   key, an unknown table or key, a wrong type, an unknown level, a sink with no or an
   empty `path`, `rotation_mb` (1 to 1024), `rotation_count` (1 to 100) or
@@ -698,14 +698,14 @@ no user-space buffer; each line is written on the thread that logs.
   node applies its table use the default (console on at `trace`, level `debug`, no
   file) and are not routed again. A `[log.module.<name>]` entry for a name that never
   registers is not detected.
-- **`slow_callback_ms`.** A key of `[log]` that the node reads, not the engine: it is the
+- `slow_callback_ms`: a key of `[log]` that the node reads, not the engine: it is the
   budget of every callback of that node (0: no warning line), and two nodes of one process
   may differ in it though the rest of the table must be equal. execution-model.md §5.
-- **Modules.** `default` is registered at start as identifier 0. The engine keeps at
+- Modules: `default` is registered at start as identifier 0. The engine keeps at
   most 256 modules; past that a new name (from the C ABI, the Rust `log` facade or a
   framework report) writes under `default`, with no warning. A module's level is
   `log.module.<name>.level`, else `log.level`; `enabled = false` is `off`.
-- **Lines.** The prefix is `[<UTC wall time>]`, then under simulated time
+- Lines: the prefix is `[<UTC wall time>]`, then under simulated time
   `[sim <seconds>]` (the step's time on the thread of a running cycle step, else the
   clock; a replay that catches up shows each step's own deadline), `[<LEVEL>]`,
   `[<module>]`. Line breaks and carriage returns are kept; an entry has one prefix and
@@ -714,12 +714,12 @@ no user-space buffer; each line is written on the thread that logs.
   coloured. A rejected line (unknown module, invalid level or `off`, null text with a
   length above zero) counts in `log.rejected_lines`; `log.lines_written` counts lines
   that reached at least one target.
-- **Writes.** A line is rendered once and written to each target with one `write`
+- Writes: a line is rendered once and written to each target with one `write`
   call, without `fsync`, so a crash loses no written line. Each file sink is an append
   file behind its own mutex, locked through `<path>.lock`, which stays across
   rotations. A failed write counts in `log.write_failures` and writes nothing to
   standard error. Logging never stops a node.
-- **Rotation.** The line that takes a file above `rotation_mb` is written whole, then
+- Rotation: the line that takes a file above `rotation_mb` is written whole, then
   `<path>` renames to `<path>.1`, `.1` to `.2`, and `<path>.<rotation_count>` is
   dropped. A failed roll keeps writing the same file, counts once in
   `write_failures`, and is retried by the first line over the limit at least 10 s
@@ -727,7 +727,7 @@ no user-space buffer; each line is written on the thread that logs.
   `WARN` line, target `hypha`, to every other target: `hypha_log: cannot roll <path>:
   <error>; retrying every 10 s`. A roll that fails part way repeats the chain from the
   top, so a numbered file may be replaced one step early.
-- **Console.** On Linux a pipe or terminal on fd 2 is reopened through
+- Console: on Linux a pipe or terminal on fd 2 is reopened through
   `/proc/self/fd/2` with `O_NONBLOCK` (the parent's flags do not change) and a socket
   (journald) is written with `MSG_DONTWAIT`; a regular file is written as it is. A
   line not written whole is dropped and counted; once standard error is read again one
@@ -736,7 +736,7 @@ no user-space buffer; each line is written on the thread that logs.
   redirection is followed. If a pipe or terminal cannot be reopened, console lines are
   dropped and the file sinks get one warning. Off Linux a pipe or terminal is written
   as it is and can block.
-- **Rust.** The Rust SDK has no logging API: Rust lines go through the `log` crate,
+- Rust: the Rust SDK has no logging API: Rust lines go through the `log` crate,
   whose backend node creation installs, and the `[log]` table applies to them. The C++
   macros do not go through `log`.
   iceoryx2 writes to it at `Warn` and above, under the leading name of its origin

@@ -7,6 +7,44 @@ separate bridge processes ([apps/hypha_ros_bridge/README.md](../apps/hypha_ros_b
 
 IEC 61508-3:2010 and IEC 61784-3 are background references; hypha claims compliance with neither.
 
+## Start here
+
+| I want to | Read |
+|---|---|
+| Build hypha and use it from CMake | [getting-started.md](getting-started.md) |
+| Write a node | the decision below, then [cpp-api.md](cpp-api.md) §1 |
+| Port a ROS 1 node | [ros1-migration-guide.md](ros1-migration-guide.md) |
+| Know when my callback or step runs, and with which data | [execution-model.md](execution-model.md) |
+| Decide which inputs are optional, advisory or untimed | [cpp-api.md](cpp-api.md) §5.3 |
+| Size a queue or the shared memory of a large message | [cpp-api.md](cpp-api.md) §7, §7.1 |
+| Replay a recording, deterministically or not | [replay-flow-control.md](replay-flow-control.md), [tools.md](tools.md) (`hypha play`) |
+| See what runs on the bus | [tools.md](tools.md) (`hypha top`, `hypha topic`) |
+| Use hypha in a safety function | [failure-analysis.md](failure-analysis.md) §4, §6 |
+| Change the C ABI or the transport | [architecture.md](architecture.md), [interface-specification.md](interface-specification.md), [engineering-traps.md](engineering-traps.md) |
+| Fix a failure I do not understand | [engineering-traps.md](engineering-traps.md), [getting-started.md](getting-started.md) ("When something goes wrong") |
+
+Which kind of node to write:
+
+```text
+Does the program run until it is stopped?
+├─ no: a probe, a tool, a test client ──────────────────── hypha::Node with its own main() (cpp-api.md §2)
+└─ yes
+   ├─ Does it own threads, or wrap a vendor SDK that calls back on its own threads?
+   │  └─ yes ───────────────────────────────────────────── hypha::ApplicationNode (cpp-api.md §2.5, §2.6)
+   └─ no: its work is a step over its inputs
+      ├─ Are its ports known at compile time, in one class?
+      │  ├─ no: built from a parameter list, or two rates on one state ─ hypha::Cycle (cpp-api.md §5.5)
+      │  └─ yes ──────────────────────────────────────────── hypha::CycleNode (cpp-api.md §5.4)
+      └─ When does the step run?
+         ├─ at a fixed rate ──────────────────────────────── rate_hz in [cycle]
+         ├─ on each sample of some inputs ───────────────── setTrigger(port), once per input
+         └─ a second, slower rate inside the step ───────── hypha::CycleTimer
+```
+
+A cycle gives each input a verdict, holds its outputs until the step succeeds, and replays
+deterministically. An `ApplicationNode` gives none of that; choose it only for the threads
+([ros1-migration-guide.md](ros1-migration-guide.md) §10.1 compares the two).
+
 ## 1. Developer guides
 
 | Document | Topic |

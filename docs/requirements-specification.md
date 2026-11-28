@@ -1,8 +1,8 @@
-# Software Requirements Specification (SIL0 engineering requirements)
+# Software requirements specification (SIL0 engineering requirements)
 
 These requirements define tested framework behavior. They are not safety-integrity requirements and do not claim SIL certification.
 
-## 1. Scope and Engineering Context
+## 1. Scope and engineering context
 
 This specification defines the functional and non-functional requirements for `hypha`.
 
@@ -30,14 +30,14 @@ transport is a black channel that only trusted processes reach). A protection ag
 that boundary is not in scope when it costs complexity or data-path performance.
 
 The following standards are background references only. They do not define project compliance:
-- **IEC 61508-3:2010 § 7.2** (Software Safety Requirements Specification, background reference)
-- **IEC 61784-3** (Functional Safety Fieldbuses: communication errors and the black channel, background reference)
+- IEC 61508-3:2010 § 7.2 (Software Safety Requirements Specification, background reference)
+- IEC 61784-3 (Functional Safety Fieldbuses: communication errors and the black channel, background reference)
 
 The class column says whether an integrator's safety argument may rely on the
 requirement. It does not assign a Safety Integrity Level.
-- **S (safety-related)**: behaviour of the library, its C interface or the C++ SDK that
+- S (safety-related): behaviour of the library, its C interface or the C++ SDK that
   detects a fault, contains it, or defines what happens after it.
-- **N (not safety-related)**: a development or diagnosis function (the tools, the ROS 1
+- N (not safety-related): a development or diagnosis function (the tools, the ROS 1
   bridge, simulated time and replay), a performance target, or a convenience. No N
   function takes part in a safety function, and a deployment does not enable simulated
   time ([failure-analysis.md](failure-analysis.md), assumptions of use).
@@ -49,15 +49,15 @@ A requirement names a language, a library, a format or a protocol only where the
 of hypha depends on that choice itself: the C++ SDK, the one library, the ROS 1
 serialization, MCAP, the Foxglove protocol.
 
-### Verification Methods (V-Model)
-- **T (Test)**: an automated test that `./test.sh` runs.
-- **A (Analysis)**: a calculation or a static analysis.
-- **I (Inspection)**: reading the code, a schema or a generated file.
-- **D (Demonstration)**: a run of a real system by hand, such as an MRS flight of `examples/check.sh` or the bridge against a live ROS 1 graph.
+### Verification methods (V-Model)
+- T (Test): an automated test that `./test.sh` runs.
+- A (Analysis): a calculation or a static analysis.
+- I (Inspection): reading the code, a schema or a generated file.
+- D (Demonstration): a run of a real system by hand, such as an MRS flight of `examples/check.sh` or the bridge against a live ROS 1 graph.
 
 ---
 
-## 2. Functional Requirements (FSR)
+## 2. Functional requirements (FSR)
 
 ### 2.1 Communication
 
@@ -152,7 +152,7 @@ serialization, MCAP, the Foxglove protocol.
 
 ---
 
-## 3. Non-Functional Requirements (NFR)
+## 3. Non-functional requirements (NFR)
 
 | ID | Quality Requirement | Category | Class | Verify |
 |---|---|---|---|---|

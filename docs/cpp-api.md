@@ -142,7 +142,7 @@ the `main()` forms are for bounded probes and tools (section 2). SIGINT and SIGT
 
 ### 1.1 Messages
 
-**Include paths.** Standard ROS packages install at their ROS 1 path, `<package>/<Name>.h`
+Include paths: standard ROS packages install at their ROS 1 path, `<package>/<Name>.h`
 (`#include <sensor_msgs/Imu.h>`). hypha's own messages and `ros_time.h` are in `hypha_msgs/`.
 The SDK owns the directory of each standard package it ships; an application owns those of
 the packages it declares, and declaring a standard package again from its own directory stops
@@ -154,7 +154,7 @@ It is gone, with no forwarding header: drop `hypha_msgs/` from each include
 (`<hypha_msgs/hypha_msgs/NodeState.h>` becomes `<hypha_msgs/NodeState.h>`) and remove any
 include directory added to reach the short path.
 
-**`sensor_msgs` companions.** The SDK installs the header-only helpers ROS 1 ships beside the
+`sensor_msgs` companions: the SDK installs the header-only helpers ROS 1 ships beside the
 messages, at the same paths:
 
 - `<sensor_msgs/point_cloud2_iterator.h>`: `PointCloud2Modifier`, `PointCloud2Iterator<T>`,
@@ -185,7 +185,7 @@ service and a URL scheme): `hypha::readCameraInfo()` and `hypha::writeCameraInfo
 write the calibration in TOML (section 9, *Camera calibration*).
 `crates/hypha-cxx/test/test_sensor_msgs_companions.cpp` tests the companions.
 
-**Your own messages.** One `hypha_generate_messages()` call per package generates its `.msg`
+Your own messages: one `hypha_generate_messages()` call per package generates its `.msg`
 and `.srv` files into an INTERFACE library of the package's name; linking it brings the
 include path and build order (`examples/mrs/CMakeLists.txt`):
 
@@ -199,7 +199,7 @@ target_link_libraries(app PRIVATE hypha::sdk app_msgs)
 `DEPENDS` names a standard package or one an earlier call declared. Never copy or regenerate a
 standard package.
 
-**Adding to an SDK package.** A call that names an SDK package and gives definitions of its own
+Adding to an SDK package. A call that names an SDK package and gives definitions of its own
 adds to that package. It reads what the SDK ships, so a `.srv` can use `sensor_msgs/CameraInfo`
 without `DEPENDS`, and emits only the new definitions:
 
@@ -218,14 +218,14 @@ target_link_libraries(app PRIVATE hypha::sdk sensor_msgs_additions)
   the package names the SDK's definitions only; `hypha_generate_ros2_headers()` covers both.
 - `test/package_consumer` adds to `sensor_msgs` from an installed prefix.
 
-**What a message type gives.** Every message `M` has the pointer typedefs of both ROS
+What a message type gives. Every message `M` has the pointer typedefs of both ROS
 generations (`M::Ptr`, `M::ConstPtr`, `M::SharedPtr`, `M::ConstSharedPtr`, `M::UniquePtr`) and
 `M_<Allocator>` as in ROS 2. Each field `f` has `M::_f_type` and ROS 2's setter
 `M& set__f(const M::_f_type&)`. `==` compares field by field, `time` and `duration` included.
 Types, constants and the wire format follow ROS 1; engineering-traps.md lists the surprises
 (`byte` is signed, an out-of-range constant fails generation, no big-endian target).
 
-**ROS 2 names.** Code written for ROS 2 includes `<sensor_msgs/msg/point_cloud2.hpp>` and names
+ROS 2 names: code written for ROS 2 includes `<sensor_msgs/msg/point_cloud2.hpp>` and names
 `sensor_msgs::msg::PointCloud2`. One call generates those names for the packages you use;
 hypha-cxx installs none:
 
@@ -259,11 +259,11 @@ endpoints and calls `run()` or `runFor()` (`sensor_fusion/src/probe_main.cpp`). 
 `hypha/node.h` (`Node`, name rules), `hypha/raw.h` (`RunResult`), `hypha/application_node.h`,
 `hypha/topic.h` (`~/x`); the run is execution-model.md §4.
 
-- **Node report.** `runNode` publishes `hypha::introspect()` latched on `~/introspection` and
+- Node report: `runNode` publishes `hypha::introspect()` latched on `~/introspection` and
   `hypha::nodeState()` on `~/state` every second (section 9.1). A program with its own `main()`
   gets neither, nor the refusal of unread parameters: it publishes both itself and checks
   `config().unreadKeys()`.
-- **Input state.** The bindings of one topic give one input with the worst verdict. An
+- Input state: the bindings of one topic give one input with the worst verdict. An
   `Arrivals` input without a new sample is still usable, and `setIgnored(true)` makes an input
   ok, so `inputsOk()` and the state agree. Each change is logged (section 5.4, "Input
   supervision").
@@ -292,14 +292,14 @@ triggered cycle; every publisher notifies. Latch it for late starters.
 
 ### 2.3 Cleaning up
 
-- **One session.** Every `Node` of a process joins one session. The last one destroyed leaves
+- One session: every `Node` of a process joins one session. The last one destroyed leaves
   the bus and destroys every cycle of the session, whatever the creation order (#97). A
   default-constructed `Node` joins nothing and does not count (`hypha/node.h`).
-- **One name, one file.** A second `Node` keeps the first name and shares the process's parameter
+- One name, one file. A second `Node` keeps the first name and shares the process's parameter
   file (section 9): it names no file or the same one; another file throws, naming both (#208).
-- **After the session left**, `publish()` returns false with `lastPublishStatus()` `InvalidState`,
+- After the session left, `publish()` returns false with `lastPublishStatus()` `InvalidState`,
   as the C ABI's loan and send do once the node is destroyed.
-- **Errors.** A start-up error throws from `Node`, `advertise`, `subscribe` or `timer`, naming the
+- Errors: a start-up error throws from `Node`, `advertise`, `subscribe` or `timer`, naming the
   port or topic and status (`hypha: ports.outputs.command failed: NotAvailable`). Bad bus data is
   counted, logged at a bounded rate and dropped, never fatal. No exception crosses the C ABI;
   `hypha::require()` turns a `std::expected` into one (`hypha/status.h`).
@@ -407,9 +407,9 @@ while (auto item = queue.pop()) {               // the worker; ends at the node'
 rate low) are named checks, written as in ROS's `diagnostic_updater`: a status task with a name, a
 level and a message. A check declared once reaches two readers:
 
-- **`~/state`** gets one row per check (`NodeState.checks`); the node's state follows it (below)
+- `~/state` gets one row per check (`NodeState.checks`); the node's state follows it (below)
   and `hypha top` shows it.
-- **`/diagnostics`** gets the same checks as one `diagnostic_msgs/DiagnosticArray`, which a ROS
+- `/diagnostics` gets the same checks as one `diagnostic_msgs/DiagnosticArray`, which a ROS
   `diagnostic_aggregator` reads, when the updater has a sink.
 
 `hypha/diagnostic_updater.h` (the updater and tasks), `hypha/diagnostic_status.h` (the status a
@@ -512,12 +512,12 @@ class Driver final : public hypha::CycleNode
 };
 ```
 
-- **Sink.** An `Output<DiagnosticArray>` sends in the step that calls `update()`; a
+- Sink: an `Output<DiagnosticArray>` sends in the step that calls `update()`; a
   `Publisher<DiagnosticArray>` sends at once, and a refused publish throws `std::runtime_error`
   with the status. The topic is a line of the parameter file, as for every port. An
   `ApplicationNode` calls `forceUpdate()` from `node.timer(...)`, whose period is then the period.
   `DiagnosticUpdater updater;` has no sink and reports to `~/state` only.
-- **`~/state` rows.** Each update replaces the updater's rows in `NodeState.checks`: the task's
+- `~/state` rows: each update replaces the updater's rows in `NodeState.checks`: the task's
   name (without the node's, which `NodeState.node` has), its level (`OK`, `WARN`, `ERROR`,
   `STALE`) and its message. Key/value pairs stay on `/diagnostics`, so put a number that matters
   in the message. A message over 256 bytes is cut and ends in `...`. At most 64 checks per node,
@@ -526,37 +526,37 @@ class Driver final : public hypha::CycleNode
   as old as the last update: shorten the period for a fault that must not wait. A destroyed
   updater takes its rows away; `removeByName` drops a row at the next update. Without a `Node` (a
   test of a task) nothing is reported.
-- **Level to state.** `ERROR` and `STALE` make the node `DEGRADED`, as a failing required input
+- Level to state: `ERROR` and `STALE` make the node `DEGRADED`, as a failing required input
   does (`WAITING` still wins while an input never arrived). `WARN` and `OK` change nothing else. A
   check that cannot say is not one that passed, so `STALE` counts as `ERROR`.
-- **Failures are statuses.** A task that sets nothing reports ERROR "No message was set". A task
+- Failures are statuses: a task that sets nothing reports ERROR "No message was set". A task
   that throws reports ERROR "Exception in diagnostic task: <what>", without the values it added. A
   level outside OK, WARN, ERROR, STALE reports ERROR "invalid level n: ...". The other tasks still
   run. A task that reports STALE reports it as itself.
-- **Cost.** Tasks run in the thread that calls `update()` or `forceUpdate()` (the step, or the
+- Cost: tasks run in the thread that calls `update()` or `forceUpdate()` (the step, or the
   timer on the run thread), once a period. They read what a worker publishes and never wait on a
   device. The report is one call that copies at most 64 short rows under a lock the state reader
   holds as briefly. Nothing runs between two updates.
-- **Names.** Each status is named `<node name>: <task name>` and carries the `hardware_id`
+- Names: each status is named `<node name>: <task name>` and carries the `hardware_id`
   ("unspecified" until `setHardwareID`), as ROS writes them, so a `GenericAnalyzer` matches. The
   array's `header.stamp` is the update's framework time.
-- **Time.** `update()` runs the tasks when a period has passed (default 1 s). The first call only
+- Time: `update()` runs the tasks when a period has passed (default 1 s). The first call only
   starts the period, as ROS's timer does; `forceUpdate()` runs at once. `update(Time)` takes the
   time (`CycleTime::now`); `update()` reads `hypha::now()`, which in a step is the step's time, so
   replays and simulated clocks decide it. Time that goes back restarts the period.
-- **Tasks.** `add(name, function)`, `add(name, object, &Class::method)`, `add(task)` (a
+- Tasks: `add(name, function)`, `add(name, object, &Class::method)`, `add(task)` (a
   `DiagnosticTask`, `FunctionDiagnosticTask` or `CompositeDiagnosticTask`, which must outlive the
   updater), `removeByName`, `broadcast(level, message)`. `DiagnosticStatusWrapper` has `summary`,
   `summaryf`, `mergeSummary`, `clearSummary`, `add` (a bool reads `True` or `False`), `addf`,
   `clear`, and `now()`, the update's time.
-- **Rate and stamp checks.** `FrequencyStatus` (`tick()` per event; ERROR with no event in the
+- Rate and stamp checks. `FrequencyStatus` (`tick()` per event; ERROR with no event in the
   window, WARN outside `[min * (1 - tolerance), max * (1 + tolerance)]`); `TimeStampStatus`
   (`tick(stamp)`: each stamp's age since the last update); `TopicDiagnostic` and
   `HeaderlessTopicDiagnostic` (both, added to the updater: `scan.tick(msg.header.stamp)` before
   `send`). `FrequencyStatusParam` takes pointers to the limits, as ROS does, so a parameter may
   change them; they must outlive it. `DiagnosedPublisher` has no counterpart.
-- **Threads.** One thread calls the updater; a task's `tick()` may come from another.
-- **Policy.** `/diagnostics` has many publishers, so the type maps to `hypha::diagnosticsQos` (64
+- Threads: one thread calls the updater; a task's `tick()` may come from another.
+- Policy: `/diagnostics` has many publishers, so the type maps to `hypha::diagnosticsQos` (64
   publishers, 8 subscribers, depth 128, messages up to 64 KiB), as `/tf` does. An aggregator's
   input needs a `perStep` for the burst of all publishers (section 5.4).
 
@@ -570,10 +570,10 @@ Pace periodic work with a cycle (section 5.4) or `Node::timer()`; there is no bl
 `hypha_base/time.h`, `hypha_base/clock.h`, `hypha/message_stamp.h`, `hypha/cycle.h`
 (`CycleTime`, `Hz`); simulated time is execution-model.md §11.
 
-- **`/clock`.** The framework `/clock` subscriber wakes on every `/clock` publisher's
+- `/clock`: the framework `/clock` subscriber wakes on every `/clock` publisher's
   notification. `/clock` going back ends a cycle's or timer's run with `ClockRewound`, and
   `runNode` restarts the process.
-- **Timers.** `cancel()` stops calls until `reset()`; a canceled timer counts no missed period
+- Timers: `cancel()` stops calls until `reset()`; a canceled timer counts no missed period
   and costs no wake-up. `reset()` puts the next call one period ahead. `state()` returns a
   `TimerStatus`: `canceled`, `period`, and `untilDue` (empty while canceled), all on the timer's
   clock (framework time on simulated time, else host monotonic). A cancel or reset from a callback
@@ -581,14 +581,14 @@ Pace periodic work with a cycle (section 5.4) or `Node::timer()`; there is no bl
   during a run each returns `InvalidState`. A callback may create a timer on host time or on the
   node's own simulated clock; it joins before the run next waits. On a simulated clock the node
   does not own, `Node::timer()` throws. Reference: `hypha/node.h` (`Timer`, `TimerStatus`).
-- **Replay.** A plain subscription or timer takes no part in the lockstep: it runs as its sample
+- Replay: a plain subscription or timer takes no part in the lockstep: it runs as its sample
   arrives, `hypha::now()` is the clock, and a timer fires once per turn with its missed count
   (execution-model.md §11.2, #153). Only cycles are held, ordered and reported.
-- **Seconds as `double` must be finite.** `Duration::fromSeconds`, `Time::fromSeconds` and
+- Seconds as `double` must be finite. `Duration::fromSeconds`, `Time::fromSeconds` and
   `Duration * double` throw `std::invalid_argument` for NaN or infinity (a compile error in a
   constant expression), and clamp finite input outside the int64 nanosecond range. Where a throw is
   not allowed, such as a step, `Duration::tryFromSeconds` returns an empty `std::optional` (#126).
-- **Stamps.** There is no implicit `Time` to `RosTime` conversion. Never stamp with `steadyNow()`.
+- Stamps: there is no implicit `Time` to `RosTime` conversion. Never stamp with `steadyNow()`.
   Check a time computed from an input once, where it enters:
 
 ```cpp
@@ -610,23 +610,23 @@ may be `hypha::Node()` once a named `Node` exists (section 1); before that `adve
 `... InvalidState: no session exists`. Reference: `hypha/node.h`, `hypha/publisher.h`,
 `hypha/topic.h`, `hypha/options.h`.
 
-- **`publish()` is `[[nodiscard]]`**: a refused send is a result, never a silent loss.
+- `publish()` is `[[nodiscard]]`: a refused send is a result, never a silent loss.
   `publishOrWarn(msg)` is for a node with no reaction to a refusal: it returns the same `bool`
   and warns with the topic and status at most once a second per publisher (copies share one
   count; a disabled publisher is silent). A cycle `Output::send` needs neither.
-- **Size.** A fixed-size message is bounded to its encoded size. Any other is growable unless
+- Size. A fixed-size message is bounded to its encoded size. Any other is growable unless
   `hypha::maxPayloadDynamic(bytes)` or the policy (section 7) names its largest message; a larger
   one is `TooLarge`. A growable publisher reserves its pool at its first slot size, 4096 bytes per
   sample: give small messages the policy's `initialPayload` (a hint, not a bound) to keep the
   topic's shared memory small (engineering-traps.md). An image or cloud names its bound and a
   policy; section 7.1 sizes its pool, and `examples/large_payload` is the raw version.
-- **`subscriberCount()`** counts the subscribers of every node on the machine at that instant. It
+- `subscriberCount()` counts the subscribers of every node on the machine at that instant. It
   is not delivery. It returns `std::optional<size_t>`: empty means no count is available (a
   disabled publisher, or a transport that cannot count), `0` means no subscriber now. Skip costly
   work only on a counted `0`. ROS 1 mapping:
   [ros1-migration-guide.md](ros1-migration-guide.md#104-time-status-and-logging).
 
-**Writing a large message in place.** `loan(head, capacityBytes)` reserves a slot for `head`'s
+Writing a large message in place. `loan(head, capacityBytes)` reserves a slot for `head`'s
 small fields and returns a `Loan<M>` whose `data()` is the loaned field's bytes in shared memory
 (`hypha/loan.h`). The loaned field is the message's single top-level array of numbers, with only
 fixed-size numbers after it. The generator marks it (`hypha::message_traits::LoanedField`) in 15
@@ -665,7 +665,7 @@ loan->message().row_step = count * sizeof(CloudPoint);
 (void)points.publish(std::move(*loan), count * sizeof(CloudPoint));
 ```
 
-**In a cycle step** the same works on an output: `Output<M>::loan(head, capacityBytes)` reserves a
+In a cycle step the same works on an output: `Output<M>::loan(head, capacityBytes)` reserves a
 slot of this step, and `output.send(std::move(*loan), usedBytes)` registers it, shrunk. It goes out
 after a successful step, in send order, with the bytes `send(const M&)` would send
 (`hypha/cycle_output.h`). A step may hold several loans of several outputs and send other messages
@@ -699,7 +699,7 @@ ROS 1 node to an `ApplicationNode`:
 [ros1-migration-guide.md](ros1-migration-guide.md#103-literal-topic-or-port-name). Reference:
 `hypha/subscriber.h` (type check, patterns, the no-publisher warning), `hypha/node.h`.
 
-**Several types on one topic.** A topic carries one stream per message type and version (its MD5).
+Several types on one topic. A topic carries one stream per message type and version (its MD5).
 `subscribe<A>("/x")` and `subscribe<B>("/x")`, a `Latest<A>` and an `Arrivals<B>` on one port name,
 or two `Output`s of two types on one name are independent: each has its own stream, verdict,
 `silence_ms`, queue and policy, and a frame of the other type is neither delivered nor counted as a
@@ -801,10 +801,10 @@ sequence check. In a `StepHarness` sequence and publisher read zero; the send ti
 
 ### 5.2 Two ways to read a subscription
 
-- **Callback.** One call per delivered sample, on the run thread. The run drains each queue and
+- Callback: one call per delivered sample, on the run thread. The run drains each queue and
   calls back once per surviving sample, so the queue depth bounds the backlog. Use a named functor
   (`probe_main.cpp`). A slow callback is counted and warned about (execution-model.md §5).
-- **Cycle.** One frozen capture of every input per step, then the sent outputs. Use
+- Cycle: one frozen capture of every input per step, then the sent outputs. Use
   `hypha::CycleNode` (section 5.4) for a class, or `hypha::Cycle` (section 5.5) when ports are built
   at run time. Missing and stale inputs reach the step as verdicts, and the application decides.
   `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` is a software PLC of this kind.
@@ -921,7 +921,7 @@ silence_ms = 500
 topic = "/command"
 ```
 
-**Phases.** `runNode<App>(argc, argv, nodeName, constructorArguments...)` constructs
+Phases: `runNode<App>(argc, argv, nodeName, constructorArguments...)` constructs
 `App(constructorArguments...)` and runs, in order: the ABI check (section 2.1), *configuration
 loading*, *application construction* (read and validate `hypha::config()` here; no bus yet),
 *node creation*, *setup* (`setup(Node&)`: endpoints, rate or triggers), *cycle start*,
@@ -929,7 +929,7 @@ loading*, *application construction* (read and validate `hypha::config()` here; 
 (`started(Node&)`), *run*. Then the application is destroyed and the `Node` leaves the bus. A
 failure logs `node failed in <phase>: <what>`.
 
-**Exit codes** (0, 2, 70, 75, 78; `hypha/application_node.h`; restarts: tools.md, `hypha launch`):
+Exit codes (0, 2, 70, 75, 78; `hypha/application_node.h`; restarts: tools.md, `hypha launch`):
 
 - 78, a refused configuration: a `hypha::ConfigError` (a `ParameterError` among them) thrown from
   the constructor or `setup()`; a bad `node.name` or `[log]` table, refused when the file loads; and
@@ -945,20 +945,20 @@ Derive an application that owns worker threads or composes cycles
 (`examples/sensor_fusion/src/fusion_main.cpp`) from `ApplicationNode`, and one that steps at a rate
 or on its triggers from `CycleNode`.
 
-- **The rate has one source**: `rate_hz` under `[cycle]`, `setRate()` in `setup()`, or triggers
+- The rate has one source: `rate_hz` under `[cycle]`, `setRate()` in `setup()`, or triggers
   (`setTrigger(port)` once per trigger port). `rate_hz` with `setRate()` fails the start (`keep
   one`), and so does none (`neither a rate nor a trigger`).
-- **Port topics.** An input takes `{cycle, "name"}`, `{cycle, hypha::Topic{"/x"}}`,
+- Port topics. An input takes `{cycle, "name"}`, `{cycle, hypha::Topic{"/x"}}`,
   `{cycle, "name", hypha::Topic{"/x"}}` or `{cycle, ["name",] hypha::sharing(other)}`, then its
   options; an `Output` takes a port name only (`hypha/cycle_latest.h`).
-- **Start.** `start()` binds the ports in declaration order. A failure names cycle, port and status:
+- Start. `start()` binds the ports in declaration order. A failure names cycle, port and status:
   `hypha: cycle 'controller_node': input 'topic_speed': NotAvailable`.
-- **One `CycleNode` per process.** A second step is a composed `hypha::Cycle` (5.5); a second rate
+- One `CycleNode` per process. A second step is a composed `hypha::Cycle` (5.5); a second rate
   inside the step is a `CycleTimer` ("A second rate in a step").
-- **Wake-up.** On host time a rate step starts when the run wakes at its deadline: on Linux within
+- Wake-up: on host time a rate step starts when the run wakes at its deadline: on Linux within
   the kernel's wake-up latency, on macOS late by up to half the wait and at most about 10 ms
   (execution-model.md §11). `CycleTime::now` is the wall time at the step's start, not the deadline.
-- **Queues.** A `Latest` subscriber queues the policy's `maxDepth`, an `Arrivals` its `perStep`
+- Queues: a `Latest` subscriber queues the policy's `maxDepth`, an `Arrivals` its `perStep`
   (section 7). The cycle history is sized below the ABI (`buffer_size + 1` for `Latest`,
   `buffer_size + perStep` for `Arrivals`) and counts samples, not bytes.
 
@@ -1005,28 +1005,28 @@ runs one step per trigger sample instead of at a rate. Call it once per trigger 
 nothing and order does not matter. The rules are in execution-model.md §6.6;
 `examples/mrs/managers/estimation_manager.cpp` and `control_manager.cpp` are triggered cycles.
 
-- **Order.** Trigger samples step in send-stamp order, ties in port construction order. In a step
+- Order: trigger samples step in send-stamp order, ties in port construction order. In a step
   the port that fired holds its one sample and every other trigger holds none: the port whose
   `samples()` is not empty fired.
-- **Time.** `CycleTime::now`, and so every output's send stamp, is the trigger sample's send time T
+- Time: `CycleTime::now`, and so every output's send stamp, is the trigger sample's send time T
   on simulated time (a fallback's own time), and the wall time at the step's start on host time. On
   host time an output therefore does not carry the trigger's stamp: copy the sample's
   `header.stamp`, or read `port.sentAt(0)`, its host-monotonic send time (not a wall time)
   (execution-model.md §6.6 item 2).
-- **Limits and fallback.** Each trigger has its own `silence_ms`; `usable()` and `stale()` of every
+- Limits and fallback: each trigger has its own `silence_ms`; `usable()` and `stale()` of every
   trigger judge its newest sample against it in every step. After the shortest `silence_ms` with no
   step, a fallback step runs with every trigger empty, and each trigger past its own limit is
   `stale()`. An untimed trigger (`silence_ms = 0` or `unsupervised`) is never `stale()` and sets no
   fallback; a cycle whose triggers are all untimed runs no fallback and no step before its first
   trigger sample, as a ROS callback with no timeout.
-- **Other `Arrivals` ports** hold, in a trigger step, the samples sent up to the trigger sample,
+- Other `Arrivals` ports hold, in a trigger step, the samples sent up to the trigger sample,
   including those one upstream step sent with it; a later one is in a later step. On simulated time
   that is every sample stamped at or before T, on every port.
-- **Refused at `start()`**: a rate with a trigger ("a rate and a trigger exclude each other"), a
+- Refused at `start()`: a rate with a trigger ("a rate and a trigger exclude each other"), a
   `Latest` trigger ("the trigger must be an Arrivals port"), and two triggers on one topic through
   `sharing()`.
 
-**Newest only.** ROS's `queue_size` 1: `Arrivals<Twist> cmd{*this, "cmd", newestOnly}` steps on the
+Newest only: ROS's `queue_size` 1: `Arrivals<Twist> cmd{*this, "cmd", newestOnly}` steps on the
 newest pending sample and passes the older ones, as twist_mux's subscribers do.
 
 - On host time a `newestOnly` trigger steps once per turn on the newest of its pending samples, so a
@@ -1047,7 +1047,7 @@ To test a triggered step in a `StepHarness`, `deliver()` the sample of the port 
 `deliver(port, {}, sentAt)` each other trigger with the send time of its newest sample (or keep a
 delivery from an earlier step), so its `usable()` is judged as in the cycle.
 
-**Clock driver.** A rate cycle that drives `/clock` for a simulator: `setClockDriver(options)` with
+Clock driver: a rate cycle that drives `/clock` for a simulator: `setClockDriver(options)` with
 `setRate()`, before `start()` (`hypha/cycle_runtime.h`, `hypha/cycle_clock_driver.h`;
 `examples/mrs/simulator/mrs_simulator.cpp`). It shares its acknowledgement rules with `hypha play`
 (`replay-flow-control.md` §4.5). The start value goes out with no step; the first step runs at start
@@ -1160,7 +1160,7 @@ started cycle and what it leaves out. `send()` outside a step throws
 `std::logic_error("hypha: output '<port>': send() outside a step")`, so a `setup()` that sends fails
 start-up: send an initial message from the first step.
 
-**Which ports are enabled.** The harness predicts what a start would enable, from the parameter file
+Which ports are enabled. The harness predicts what a start would enable, from the parameter file
 a `Node` or `ConfigContext` holds when the harness is built.
 
 - An `optionalTopic` port is enabled when its table (`[ports.inputs.<name>]` or
@@ -1179,7 +1179,7 @@ a `Node` or `ConfigContext` holds when the harness is built.
 - The harness opens no endpoint and checks no table keys but `topic`, `silence_ms` and a service
   port's keys.
 
-**Feeding inputs.**
+Feeding inputs
 
 - `harness.deliver(port, value, sentAt)` gives a `Latest` port a value sent at `sentAt`. Each later
   `step(time)` judges it as a capture does: usable while `time.now - sentAt <= silence_ms` (read at
@@ -1209,7 +1209,7 @@ harness.deliverStatic(node.tf, {lidarInBase});
 harness.step(node, time);                       // node.tf.lookup("map", "lidar", at) finds it
 ```
 
-**Services.** The test is the service peer (`hypha/testing/step_harness_services.h`); there is no
+Services: the test is the service peer (`hypha/testing/step_harness_services.h`); there is no
 fake server or client.
 
 - `harness.request(port, request, {.client, .sentAt})` delivers a request to a `Requests` port, as
@@ -1248,13 +1248,13 @@ ASSERT_TRUE(takeoff.replied()) << takeoff.describe();
 EXPECT_EQ(takeoff.response().message, "could not activate the tracker (timeout after 1 s)");
 ```
 
-**Clock.** The harness moves no clock. In a started cycle `hypha::now()` returns `CycleTime::now`
+Clock: the harness moves no clock. In a started cycle `hypha::now()` returns `CycleTime::now`
 during the step; in a harness step it returns the process clock, so step code reads the `CycleTime`
 it is given. A test of code that still calls `hypha::now()` sets simulated time itself:
 `hypha::enableSimTime(time.now)` once, `hypha::setSimTime(time.now)` before each `step()`,
 `hypha::disableSimTime()` at the end. `steadyNow()` is real time and is never set.
 
-**Replaying a recording.** `hypha::testing::McapReplay` (`<hypha/testing/mcap_replay.h>`) replays an
+Replaying a recording: `hypha::testing::McapReplay` (`<hypha/testing/mcap_replay.h>`) replays an
 MCAP file of ROS 1 messages into a harness, so a golden-sample test is one gtest.
 
 - `feed(port)` takes the topic each `Latest` or `Arrivals` input resolves (a table topic needs a
@@ -1438,32 +1438,32 @@ struct hypha::QosOf<my_msgs::Image>
 };
 ```
 
-- **Every typed endpoint has a policy**: the port's `hypha::Qos` option, else `QosOf<M>::value`.
+- Every typed endpoint has a policy: the port's `hypha::Qos` option, else `QosOf<M>::value`.
   hypha maps four types itself, and an application cannot remap them: `tf2_msgs/TFMessage` to `tfQos`,
   `diagnostic_msgs/DiagnosticArray` to `diagnosticsQos`, and the node report types `NodeState`
   (`~/state`) and `NodeIntrospection` (`~/introspection`) to `reportQos` (2 publishers, 2 subscribers,
   depth 1, 1 KiB first slot; only tools read them, from the observer slots). For large messages
   `hypha::imageQos` and `hypha::cloudQos` are port options, mapped to no type (section 7.1).
-- **Node slots** are `max_publishers` plus the admitted subscribers, plus 2 kept for a node's refresh
+- Node slots are `max_publishers` plus the admitted subscribers, plus 2 kept for a node's refresh
   of the topic's other versions and the record check when an endpoint drops. Neither takes a slot an
   endpoint needs, and the 2 admit no extra endpoint
   ([interface-specification.md](interface-specification.md#streams)).
-- **Mismatch.** A later endpoint of the same definition (MD5) with another policy is refused with
+- Mismatch: a later endpoint of the same definition (MD5) with another policy is refused with
   `QosMismatch`, and the log names both policies: `advertise` and `subscribe` throw, a cycle fails
   `start()`. Another MD5 on the same name is its own stream and is not refused; two type names of one
   definition share a stream, so their `QosOf<M>` must agree.
-- **Start order.** A raw endpoint, player or bridge that opens a topic first creates it with
+- Start order. A raw endpoint, player or bridge that opens a topic first creates it with
   `default`, and a typed endpoint with another policy is then refused. Start the application nodes
   first, or map the type to `default`.
-- **Replay.** On simulated time a sample a queue drops fails the run (`SequenceGap`, "replay not
+- Replay: on simulated time a sample a queue drops fails the run (`SequenceGap`, "replay not
   faithful"). A node drains its inputs on every `/clock`, so under `hypha play` a queue holds one
   chunk, which the player splits to fit; an `Arrivals` port needs a `perStep()` of what the topic
   sends in one period of its cycle (`replay-flow-control.md` §6.7).
-- **Shared topics.** Ports that share a topic read one subscriber with the deepest `perStep` among
+- Shared topics: ports that share a topic read one subscriber with the deepest `perStep` among
   them; a port with a smaller `perStep` drops a step's older samples as work-limit drops.
-- **Latching.** A latched sample reaches only the subscriber that joined, so a join adds no
+- Latching: a latched sample reaches only the subscriber that joined, so a join adds no
   `integrity.sequence_gap` rejection at a connected subscriber.
-- **Subscriber counters.** `sub.missingSequences()` counts frames lost before they were read (a queue
+- Subscriber counters: `sub.missingSequences()` counts frames lost before they were read (a queue
   overflow adds to it; a loss before a publisher's first accepted frame counts only when the publisher
   came after the subscriber, `communication-integrity.md` §3). `sub.metrics()` returns a
   `hypha::SubscriberMetrics`: `sequenceGap` counts frames that arrived and were refused as not newer
@@ -1477,13 +1477,13 @@ struct hypha::QosOf<my_msgs::Image>
 An image or point cloud is megabytes, and a publisher's pool holds many of them, so the policy and
 payload bound decide the topic's shared memory. Three steps:
 
-1. **The message size** in serialized bytes: `hypha::serializedSize(head, n)` (`hypha/message_size.h`)
+1. The message size in serialized bytes: `hypha::serializedSize(head, n)` (`hypha/message_size.h`)
    is the size of a message whose single array holds `n` bytes, from a `head` that names the other
    fields (`frame_id`, `encoding`, a cloud's `fields`); `head`'s array is not read, so leave it empty.
    An `Image` is `37 + frame_id + encoding` bytes around its pixels (48 for `"camera"` and `"mono8"`);
    a `PointCloud2` is 100 to 200 bytes of field list around its points. For a cloud of varying size,
    `n` is the largest point count you accept times `point_step`; a larger cloud is `TooLarge`.
-2. **The pool** of one publisher:
+2. The pool of one publisher:
 
    ```text
    slots = (subscribers + 3) x (maxDepth + 2) + 1 + 2
@@ -1496,7 +1496,7 @@ payload bound decide the topic's shared memory. Three steps:
    policy (8 publishers, 16 subscribers, depth 32) gives 649. A slot is resident once written, and the
    pool is the most a publisher takes, reached when every subscriber's queue is full; with
    `publishers > 1` each running publisher takes that much.
-3. **The policy** is as small as the application: its subscribers are the readers that exist, its
+3. The policy is as small as the application: its subscribers are the readers that exist, its
    `maxDepth` the frames a reader may queue. `imageQos` (1 publisher, 2 subscribers, depth 2: 23 slots)
    and `cloudQos` (1, 2, depth 3: 28 slots) are such policies. Both ends name the policy as a port
    option, and each names its own topic, so two cameras need no header of their own:
@@ -1529,7 +1529,7 @@ slots, 90.7 MB for mono8. A publisher with no bound is growable: it reserves its
 slot size (4096 bytes, or the policy's `initialPayload`), and its later segments are never checked.
 Name the bound.
 
-**/dev/shm.** A domain's pools are files in `/dev/shm`, and a write past its free space stops the
+/dev/shm: a domain's pools are files in `/dev/shm`, and a write past its free space stops the
 process with SIGBUS. The sum of the pools of its topics must fit, with room for the rest of the system;
 in a container, `shm_size` is that sum and more. At start on Linux, a publisher whose pool exceeds the
 free space logs `may need <n> bytes of shared memory` (and refuses in a bounded deployment), and one
@@ -1548,7 +1548,7 @@ A service is a request and its answer between nodes, typed by a ROS 1 `.srv` (de
 of its type, and a call ends in exactly one outcome. Sections 8.1 to 8.3 cover plain nodes and
 `ApplicationNode`s; section 8.5 the cycle ports `Requests<Srv>` and `Calls<Srv>`.
 
-**Shipped services.** The SDK ships `std_srvs` (`Empty`, `Trigger`, `SetBool`) and the ROS 1 Noetic
+Shipped services: the SDK ships `std_srvs` (`Empty`, `Trigger`, `SetBool`) and the ROS 1 Noetic
 services of the packages whose messages it ships, each as `<package>/<Name>.h` with `Request`,
 `Response`, `TYPE_NAME` and `MD5`, and the `.srv` unchanged, so the MD5 is ROS's: `nav_msgs/GetMap`
 (`6cdd0a18...`), `GetPlan`, `LoadMap`, `SetMap`; `sensor_msgs/SetCameraInfo` (`bef1df59...`);
@@ -1579,17 +1579,17 @@ auto server = node.advertiseService<std_srvs::SetBool>(
 service = "~/set_enabled"          # /<node>/set_enabled
 ```
 
-- **The handler** runs on the run thread, between turns, like a subscription callback. It does one of
+- The handler runs on the run thread, between turns, like a subscription callback. It does one of
   three things: `reply(response)`, `refuse()` or `refuse("why")`, or `defer()`. A request left without
   any of them is refused when the handler returns (`the server's handler did not answer the request`),
   counted and logged once. A handler that throws answers its request as failed (the client reads
   `ServerLost`) and fails the run, as any throwing callback does.
-- **Names.** `hypha::Service{"/abs/name"}` instead of a port fixes the name in code. A port without a
+- Names: `hypha::Service{"/abs/name"}` instead of a port fixes the name in code. A port without a
   table is refused with `ConfigError` (exit 78), and the message prints the stanza to add. A second
   server of a name a live node serves is refused (`ResourceLimit`), naming the holder and its type.
 - Destroying the `ServiceServer` ends every request it holds: their clients read `ServerLost`.
 
-**Deferred answers.** `request.defer()` returns a `hypha::Deferred<Srv>`, a move-only handle any
+Deferred answers: `request.defer()` returns a `hypha::Deferred<Srv>`, a move-only handle any
 thread answers later with `reply()` or `refuse()`. Here the camera's handler hands the request to the
 worker that owns the device, which answers between two grabs:
 
@@ -1712,26 +1712,26 @@ class ControlManager final : public hypha::CycleNode {
 };
 ```
 
-- **Requests.** `requests()` gives the step at most `per_step` requests of the server's table (default
+- Requests: `requests()` gives the step at most `per_step` requests of the server's table (default
   8); a second call in the same step gives the same ones. Each is answered by `reply()`, `refuse()` or
   `defer()`, and the answer leaves after the step, with its outputs. A request read and left alone is
   refused after the step. A step that never calls `requests()` reads none: they wait for a later step,
   bounded by the client's timeout. A failed step sends no output and no answer: the requests it read
   end `ServerLost` (`server step failed`), since the step may have changed state.
-- **Deferred.** A `Deferred<Srv>` (from `defer()` in a step or from a plain server's handler) answered
+- Deferred: a `Deferred<Srv>` (from `defer()` in a step or from a plain server's handler) answered
   during a step of any cycle of the node leaves after that step, and `reply()` returns `Ok` at once. If
   that step then fails, the client reads `ServerLost` (`server step failed`) and the `Deferred` is used
   up. An answer that cannot leave after the step is logged. Answered on another thread or in a plain
   callback, it leaves at once. A chain of calls is a `hypha::Sequence` (section 8.6).
-- **Calls.** `call()` stages a call: `Sent`, `Busy` (the port has `outstanding` calls in flight,
+- Calls: `call()` stages a call: `Sent`, `Busy` (the port has `outstanding` calls in flight,
   default 1, this step's included) or `TooLarge`. A sent call leaves after the step, stamped with its
   time. A failed step sends none: each call it staged ends `NotSent`, which the next step reads.
-- **Outcomes.** `result()` gives the next outcome the step holds, `results()` all of them: the
+- Outcomes: `result()` gives the next outcome the step holds, `results()` all of them: the
   outcomes of earlier steps' calls. An outcome a successful step does not read is dropped after it,
   logged once and counted (`unreadResults()`), so fire-and-forget does not wedge the port; a failed step
   passes its unread outcomes to the next step. Timeouts count in framework time: a call of a step at S
   times out at the first step at or after S + timeout.
-- **Replay.** On simulated time a step at T holds the requests and outcomes stamped before T, requests
+- Replay: on simulated time a step at T holds the requests and outcomes stamped before T, requests
   ordered by stamp, client node, client port and sequence. A request is served at the server's first
   step after the client's, and its answer read at the client's first step after that, whatever
   `--chunk` or turn order, also for two cycles of one `WaitSet` (execution-model.md §6.6 item 5). Cycles
@@ -1739,7 +1739,7 @@ class ControlManager final : public hypha::CycleNode {
   triggered server reads a request at its next trigger after it, so a server triggered only by its
   client's topic serves the client's call of step `t` at the client's next trigger (the trigger at `t`
   and the request share a stamp, and requests are cut before it).
-- **Outside the replay.** A request from `hypha service call` or a plain node is served at the first
+- Outside the replay: a request from `hypha service call` or a plain node is served at the first
   step after it came, and the answer of a server that reports no progress is read at the first step
   after it came, whatever the stamps: not deterministic, logged once.
 - A step that fails on replay fidelity (a lost input) has already sent its answers and calls, as it
@@ -1858,33 +1858,33 @@ for (const auto sensor : settings.list("sensors")) {
 }
 ```
 
-- **Reads.** `required<T>()` refuses an absent or malformed value. `optional<T>()` gives `std::nullopt`
+- Reads: `required<T>()` refuses an absent or malformed value. `optional<T>()` gives `std::nullopt`
   or the fallback only for an absent key; a present value that does not read as `T` throws
   `ParameterError`. The fallback is validated too. Integers read by width and signedness; out of range
   throws. `constraints::range(min, max)` is inclusive: two integer bounds compare an integer exactly
   (`required<uint8_t>("channels", constraints::range(1, 8))`); a floating-point bound gives a
   floating-point range, which also refuses non-finite values. Relations between fields are the
   application's to check.
-- **Types.** A value keeps its TOML type: `"5"` is no number, `5` no text, `1` no `bool`. A whole number
+- Types: a value keeps its TOML type: `"5"` is no number, `5` no text, `1` no `bool`. A whole number
   reads as a floating-point type. `${NAME}` always gives text.
-- **One of a list.** `constraints::oneOf({4800, 9600, 19200})` accepts the listed values
+- One of a list. `constraints::oneOf({4800, 9600, 19200})` accepts the listed values
   (`required<uint32_t>("baud_rate", constraints::oneOf({4800, 9600, 19200}))`, or `oneOf({"fast",
   "slow"})`), numbers compared exactly whatever the width. It refuses with the list: `hypha: parameter
   'baud_rate' must be one of 4800, 9600, 19200`. `optional<T>(key, fallback, oneOf(...))` checks the
   fallback too.
-- **Lists.** An array is a list of scalars or of tables (`[[name]]`), never mixed and never a list of
+- Lists: an array is a list of scalars or of tables (`[[name]]`), never mixed and never a list of
   lists (a matrix is a flat list, below); an empty array has length zero. `list(name)` throws for a
   missing or scalar name, `at(index)` past the end. A scalar element reads with the key `""`, a table
   element by field, a nested table by dotted name (`limits.max`). Elements read as `bool`, `int64_t`,
   `double` or `std::string`. A list name may not equal a scalar name or be a dotted prefix of one
   (`InvalidArgument`). Errors name the entry: `sensors[2].topic`.
-- **Lists in a list entry.** An entry of a table list may hold arrays or `[[sensors.points]]` tables,
+- Lists in a list entry. An entry of a table list may hold arrays or `[[sensors.points]]` tables,
   read through the entry: `for (const auto sensor : cfg.list("sensors")) { auto w =
   sensor.requiredArray<double>("weights"); for (const auto point : sensor.list("points")) ... }`.
   Errors name them (`sensors[1].weights[2]`), and `unreadKeys()` lists them as `sensors[1].weights`. The
   C ABI reads them by entry name: `hypha_config_list_len(config, "sensors[1].weights")`, and
   `hypha_config_value` a scalar of an entry the same way.
-- **Arrays of scalars.** `cfg.requiredArray<T>(key)` returns `std::vector<T>`;
+- Arrays of scalars: `cfg.requiredArray<T>(key)` returns `std::vector<T>`;
   `cfg.requiredArray<T, N>(key)` returns `std::array<T, N>` and refuses another length.
   `optionalArray<T>` and `optionalArray<T, N>` return a `std::optional`, empty only when the key is
   absent. `T` is any type `required<T>` reads, with the same conversion and range check per element. A
@@ -1892,12 +1892,12 @@ for (const auto sensor : settings.list("sensors")) {
   in both forms, naming the key and the element's index (`hypha: parameter 'voxel_weights[2]': expected
   a number, found "x"`; `hypha: parameter 'extrinsic_t': expected 3 elements, found 4`). An empty array
   is an empty vector (a length error for N > 0). Reading an array marks it read.
-- **One value or a list.** `cfg.requiredScalarOrArray<T>(key)` returns a `std::vector<T>` for a key
+- One value or a list. `cfg.requiredScalarOrArray<T>(key)` returns a `std::vector<T>` for a key
   given as one value or an array (`topic = "/a"` or `topic = ["/a", "/b"]`), the ROS parameter that
   takes one or many; `optionalScalarOrArray<T>` is empty only when absent. An array reads as
   `requiredArray<T>()`; another type throws `ParameterError` naming the key. The manifest records the
   value as given.
-- **A matrix.** `cfg.requiredMatrix<double>("mixer", rows, cols)` reads the flat row-major list a ROS
+- A matrix: `cfg.requiredMatrix<double>("mixer", rows, cols)` reads the flat row-major list a ROS
   matrix parameter is (`mixer = [1, 0, 0, 1, 0.5, 0.5]`) into a `hypha::Matrix<T>` (`rows`, `cols`,
   `values`, `at(row, col)`; `<hypha/config_matrix.h>`, included by `config.h`). A 0 for `rows` or
   `cols` takes that size from the length: `requiredMatrix<double>("mixer", 0, 6)` is any number of rows
@@ -1906,7 +1906,7 @@ for (const auto sensor : settings.list("sensors")) {
   ROS does. With Eigen,
   `Eigen::Map<const Eigen::Matrix<double, -1, -1, Eigen::RowMajor>>(m.values.data(), m.rows, m.cols)`
   views it without a copy.
-- **Tables under a scope.** `cfg.tables()` is a `std::vector<ConfigView>`, one per table directly under
+- Tables under a scope. `cfg.tables()` is a `std::vector<ConfigView>`, one per table directly under
   the scope, sorted by name; `key()` is its name. Where ROS reads a parameter namespace, a node reads
   its tables: `for (const auto& input : hypha::config("ports.inputs").tables()) {
   priority[input.key()] = input.required<int>("priority"); }`, so the tables are the list and a test
@@ -1914,11 +1914,11 @@ for (const auto sensor : settings.list("sensors")) {
   table, and a table with no key is not there. It reads nothing: a key the node does not read stays
   unread. It works in a list entry too (`sensor.tables()`). C ABI: `hypha_config_table_names(config,
   prefix, ...)`, names joined by `'\n'` (`abi.revision` 14).
-- **Environment.** Any string value (list elements, `[log]` and `include` too) may hold `${NAME}`,
+- Environment: any string value (list elements, `[log]` and `include` too) may hold `${NAME}`,
   expanded when its file is read. An unset or empty variable fails node creation: ``could not load TOML
   configuration `<file>` at `<key>`: environment variable `<NAME>` is unset`` (or `is empty`). `$NAME`
   stays literal. An empty variable does not switch off an optional port: its topic is refused.
-- **Port tables.** A bare string names `[ports.inputs.<name>]` or `[ports.outputs.<name>]`, which hold
+- Port tables. A bare string names `[ports.inputs.<name>]` or `[ports.outputs.<name>]`, which hold
   `topic` (section 5.3); an input and an output may share a name. A plain entry `speed = "/odom_speed"`
   is `InvalidArgument`. A table may hold a key of the application's, such as each input's `priority`
   in a multiplexer; read it with `config("ports.inputs.<name>")`, so no second table names every input.
@@ -1927,15 +1927,15 @@ for (const auto sensor : settings.list("sensors")) {
   are never application keys: `silence_mss`, or `stagnation_ms` without `setAlive()`, is refused even
   when read. An output's table, or a subscriber's of an `ApplicationNode`, has no check at `start()`: a
   key never read there is an unread key (below).
-- **Reserved names.** `node`, `ports` and `log` are the framework's: `node.name` (section 2), the port
+- Reserved names: `node`, `ports` and `log` are the framework's: `node.name` (section 2), the port
   tables, and `[log]` (section 11), whose keys the parameter API does not return. The top-level keys
   `include` (below) and `unused` are not parameters either. Simulated time is `HYPHA_USE_SIM_TIME` only;
   a `use_sim_time` key is ordinary.
-- **Unread keys.** `unreadKeys()` lists, sorted, the keys under a view that nothing read (`node.name`
+- Unread keys: `unreadKeys()` lists, sorted, the keys under a view that nothing read (`node.name`
   excluded; a list field as `list[index].field`). `runNode` exits 78 if one remains after `setup()` and
   cycle start; a custom `main()` checks `hypha::config().unreadKeys()` itself. A value chosen in code
   goes into the manifest with `hypha::recordConfig(key, value)`.
-- **Keys set on purpose and not read (#119).** Two ways keep a key out of `unreadKeys()` without
+- Keys set on purpose and not read (#119). Two ways keep a key out of `unreadKeys()` without
   deleting it; a typo beside them is still refused. Each becomes a manifest row (`~/introspection`)
   with source `SOURCE_IGNORED` and the reason as value, and is logged once at info.
   - In code, `cfg.ignore(keyOrPrefix, reason)` marks a key, table or list entry as read by a branch the
@@ -1948,15 +1948,15 @@ for (const auto sensor : settings.list("sensors")) {
 
   The check is in the C ABI layer (`hypha_config_ignore`; `hypha_config_unread_keys` leaves ignored
   keys out), so every SDK has it.
-- **Another TOML file.** `hypha::ConfigFile file(path)` loads a TOML file with the parameter-file loader
+- Another TOML file: `hypha::ConfigFile file(path)` loads a TOML file with the parameter-file loader
   (`include`, `${NAME}`), apart from the node's configuration; `file.view(prefix)` reads it with every
   `ConfigView` reader. `path()` resolves against that file's directory, `unreadKeys()` lists its unread
   keys, and its reads are not node parameters (no manifest rows). A missing or non-TOML file throws
   `ConfigError` (the loader logs the reason and line). Views borrow the file. C ABI:
   `hypha_config_create` and the configuration readers.
-- **An optional file name.** `cfg.optionalPath(key)` is `path(key)`, or no value when `key` is not set;
+- An optional file name. `cfg.optionalPath(key)` is `path(key)`, or no value when `key` is not set;
   a set but empty key throws as `path()` does.
-- **Camera calibration (#265, #316).** `<hypha/camera_info.h>` reads a calibration into a
+- Camera calibration (#265, #316). `<hypha/camera_info.h>` reads a calibration into a
   `sensor_msgs::CameraInfo`, from a table of the parameter file or from its own file, both TOML with the
   keys of the ROS calibration file:
 
@@ -2003,9 +2003,9 @@ for (const auto sensor : settings.list("sensors")) {
     calibration YAML is not read: convert it once by hand
     ([ros1-migration-guide.md](ros1-migration-guide.md), the `camera_info_manager` row).
     `crates/hypha-cxx/test/test_camera_info.cpp` tests it.
-- **Porting.** A ROS 1 list parameter, with the fixed-size form:
+- Porting: a ROS 1 list parameter, with the fixed-size form:
   [ros1-migration-guide.md](ros1-migration-guide.md#108-a-list-of-scalars-in-the-parameter-file).
-- **Without a bus.** A `hypha::ConfigContext` serves `hypha::config()` in a test
+- Without a bus: a `hypha::ConfigContext` serves `hypha::config()` in a test
   (`examples/mrs/test/test_plugin_host.cpp`); `hypha param validate` checks a file.
 
 ### Composing files
@@ -2101,29 +2101,29 @@ hypha::StaticTransformBroadcaster statics{node};        // latched /tf_static
 const bool sent = statics.send(baseToLidar);            // keeps it, resends the whole set
 ```
 
-- **Threads.** `lookup()` and `lookupLatest()` are `const`, never wait, and may be called from any
+- Threads: `lookup()` and `lookupLatest()` are `const`, never wait, and may be called from any
   thread while the buffer lives, also while `node.run()` runs on another thread. Create and destroy the
   buffer on the thread that configures the node, not while the node runs elsewhere. Nothing is ingested
   unless the node runs. The cache (default 10 s) must be positive.
-- **No lookup waits for a transform, by design (#91).** The buffer fills only on the run thread, so a
+- No lookup waits for a transform, by design (#91). The buffer fills only on the run thread, so a
   callback that waited would block every other callback and, in a replay, the clock it waits for. A
   missing transform is an error the caller handles. ROS 2's `lookupTransform` with a timeout and
   `waitForTransform` have no counterpart: hold the message and retry in a later callback once `/tf`
   brought the transform (what `tf2_ros::MessageFilter` does), or drop it.
-- **Policy.** The buffer declares the `tf` policy on both topics, as `Transforms` does. A topic that a
+- Policy: the buffer declares the `tf` policy on both topics, as `Transforms` does. A topic that a
   raw endpoint or tool created first with `default` refuses it with `QosMismatch`, and the constructor
   throws `ConfigError`.
 - A `/tf_static` sample latched before the buffer existed is found once the node has run. A refused
   destroy (the node runs on another thread) is logged, not thrown, and the buffer stays attached until
   the node is destroyed.
-- **A refused transform (#123).** A lookup that fails on a frame whose newest transform the buffer
+- A refused transform (#123). A lookup that fails on a frame whose newest transform the buffer
   refused (not finite, not a unit quaternion, a stamp that is no time, a second parent) returns
   `TransformError::Refused` instead of `UnknownFrame`, `NotConnected` or `AfterBuffer`: the producer is
   broken, not late. The frame is the target, the source or a frame above either; a later accepted
   transform of that frame clears it. The buffer's error line, at most once a second, names the reason,
   and the node metrics `tf.refused` and `tf.undecodable` count every refused transform and undecodable
   message for good. `Transforms` answers the same.
-- **Both broadcasters check what they send**, with the check every buffer applies on ingest
+- Both broadcasters check what they send, with the check every buffer applies on ingest
   (`hypha_transform_check`, below the C ABI): an empty frame name, a stamp that is no time (`nsecs` of a
   second or more; not read for a static transform), a non-finite value, a non-unit quaternion. A refused
   send sends and keeps nothing of its message and returns false; `lastPublishStatus()` is
@@ -2131,7 +2131,7 @@ const bool sent = statics.send(baseToLidar);            // keeps it, resends the
   'base_link' in 'map': ...`). A second parent or a cycle needs the other transforms, so only a buffer
   refuses those. Any other false is the publish's, as for `Publisher::publish`, with `lastRefusal()`
   empty.
-- **Sending.** `TransformBroadcaster` publishes each `send()` (one `TransformStamped`, or a
+- Sending: `TransformBroadcaster` publishes each `send()` (one `TransformStamped`, or a
   `std::vector` as one message) on `/tf` with the `tf` policy; an empty vector sends nothing and returns
   true. `StaticTransformBroadcaster` keeps every transform sent through it by child frame (a later one
   replaces the earlier in place) and publishes one latched message with the whole set on each `send()`.

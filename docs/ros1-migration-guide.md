@@ -5,53 +5,46 @@ description: Migrate one ROS 1 (noetic) C++ node to a production-ready hypha nod
 
 # Migrate a ROS 1 node to a hypha node
 
-This guide is a procedure for a coding agent. Do the steps in sequence. Each
-step has a check. Do not start the next step before the check passes.
+This guide is a procedure for a coding agent. Do the steps in order. Each step has a check; do not
+start the next step before it passes.
 
 The result is a hypha node that:
 
-- runs its work in a **cycle node** (a class derived from `hypha::CycleNode`),
-- reads **every** topic name from the `[ports.inputs.<name>]` and `[ports.outputs.<name>]` tables and every tuning value
-  from one TOML file,
-- keeps the original logic, formatting, comments and tests,
-- reports missing and stale inputs explicitly, and
-- passes the checks in [section 9](#9-production-ready-checklist).
+- runs its work in a cycle node (a class derived from `hypha::CycleNode`);
+- reads every topic name from its `[ports.inputs.<name>]` and `[ports.outputs.<name>]` tables, and every
+  tuning value from one TOML file;
+- keeps the original logic, formatting, comments and tests;
+- reports missing and stale inputs explicitly;
+- passes the checks of [section 9](#9-production-ready-checklist).
 
-Read these before you start: [cpp-api.md](cpp-api.md) §2, §5.4 (cycle node), §9
-(parameters), §11 (logging), [execution-model.md](execution-model.md) §2 and
-§3. The reference for a cycle node is
-[examples/scan_cycle](../examples/scan_cycle/README.md): its entry point, the contract
-of each input, and a test at each of three levels. The reference for an `ApplicationNode` is
+Read first: [cpp-api.md](cpp-api.md) §2, §5.4 (cycle node), §9 (parameters), §11 (logging), and
+[execution-model.md](execution-model.md) §2 and §3. The reference cycle node is
+[examples/scan_cycle](../examples/scan_cycle/README.md): its entry point, the contract of each input,
+and a test at each of three levels. The reference `ApplicationNode` is
 [examples/sensor_pipeline](../examples/sensor_pipeline/README.md) (section 10).
 
-A node is a `hypha::CycleNode` with its ports as members, started by
-`hypha::runNode<App>()` (see [cpp-api.md](cpp-api.md) §5.4). A node whose ports
-are built at run time uses `hypha::Cycle` ([cpp-api.md](cpp-api.md) §5.5). A node that
-owns worker threads, or a shim of a ROS client library, is a
+A node is a `hypha::CycleNode` with its ports as members, started by `hypha::runNode<App>()`
+([cpp-api.md](cpp-api.md) §5.4). A node whose ports are built at run time uses `hypha::Cycle`
+([cpp-api.md](cpp-api.md) §5.5). A node that owns worker threads, or a shim of a ROS client library, is a
 `hypha::ApplicationNode`, started by the same call ([section 10.1](#101-which-target)).
-
----
 
 ## 1. When to use this guide
 
-Use it for one ROS 1 C++ node that subscribes, computes and publishes, with or
-without timers, parameters and services. The procedure ends in a `CycleNode`:
+Use it for one ROS 1 C++ node that subscribes, computes and publishes, with or without timers,
+parameters and services. The procedure ends in a `CycleNode`:
 
-- A node whose work runs from a timer becomes a **rate cycle** (`rate_hz`).
-- A node whose work runs on each sample of one or several inputs becomes a **triggered
-  cycle**: `setTrigger(port)` on the `Arrivals` port of each of those inputs, one step
-  per sample at the sample's time ([Step 2](#step-2-design-the-cycle)).
-- A `hypha::ApplicationNode` is only for a node that owns worker threads and a shim of a
-  ROS client library: see
-  [section 10](#10-porting-an-event-driven-node-an-applicationnode).
+- A node whose work runs from a timer becomes a rate cycle (`rate_hz`).
+- A node whose work runs on each sample of one or several inputs becomes a triggered cycle:
+  `setTrigger(port)` on the `Arrivals` port of each such input, one step per sample at the sample's time
+  ([Step 2](#step-2-design-the-cycle)).
+- A `hypha::ApplicationNode` is only for a node that owns worker threads and a shim of a ROS client
+  library ([section 10](#10-porting-an-event-driven-node-an-applicationnode)).
 
-Do not use it, and ask the user first, when the node needs one of the items in
-[section 7](#7-stop-and-ask). hypha has no equivalent for them.
+Do not use it, and ask the user first, when the node needs an item of [section 7](#7-stop-and-ask):
+hypha has no equivalent for them.
 
-Migrate one node at a time. The other nodes stay in ROS 1 and connect through
-`hypha_ros_bridge` (`apps/`) until they are migrated.
-
----
+Migrate one node at a time. The other nodes stay in ROS 1 and connect through `hypha_ros_bridge`
+(`apps/`) until they are migrated.
 
 ## 2. Rules
 
@@ -63,180 +56,160 @@ Sort every line of the ROS node into one of three classes:
 
 | Class | What it is | What you do |
 |---|---|---|
-| **Logic** | Computation, state, algorithms, checks, the classes that hold them. | Keep each line as it is. A check that decides whether an input may be used is supervision, not logic: see Step 2. |
-| **Glue** | `ros::init`, `NodeHandle`, `subscribe`, `advertise`, `publish`, `createTimer`, `param`, `spin`, `ROS_*` log macros, ROS includes, catkin. | Replace with the hypha equivalent. |
-| **Tests** | gtest, rostest, test data, launch files used by tests. | Keep each test case. Port only the harness. |
+| Logic | Computation, state, algorithms, checks, and the classes that hold them. | Keep each line as it is. A check that decides whether an input may be used is supervision, not logic (Step 2). |
+| Glue | `ros::init`, `NodeHandle`, `subscribe`, `advertise`, `publish`, `createTimer`, `param`, `spin`, `ROS_*` log macros, ROS includes, catkin. | Replace it with the hypha equivalent. |
+| Tests | gtest, rostest, test data, launch files used by tests. | Keep each test case. Port only the harness. |
 
-- **Do not reformat.** Do not run a formatter on a file you only touched. Do
-  not change indentation, brace style, line breaks, names or the sequence of
-  functions. Format only new files, and only the lines you changed in old files
-  (for example `git clang-format` on the changed lines), with the
-  configuration of the repository that owns the node.
-- **Keep every comment.** When the line under a comment changes, keep the
-  comment. Change its text only when it now states a false fact (for example it
-  names a ROS call that is gone). A comment on glue that is removed moves to the code
-  that replaces that glue, when that code does what the comment says (step 5 does this
-  for `speedCallback`). A comment that no remaining code matches goes with
-  its glue, and the change description lists it.
-- **Do not refactor the logic.** Do not rename, extract, inline or "clean up".
-  Change a logic line only when it does not compile against hypha types
-  ([section 5](#5-message-types-and-the-minimal-logic-edits)), and then change
-  only the token that fails.
-- **Do not delete a test.** If a test cannot run under hypha, keep it, and
-  report it to the user with the reason.
-- **Supervision or logic.** A check whose result decides whether an input may
-  be used (`now - stamp > timeout`, then ignore, hold or expire) is supervision.
-  Replace it with the port's `silence_ms`. A use of the source time as data
-  (interpolation, latency compensation, ordering of samples, a computed delay) is
-  logic. Keep it.
-- **Small, not smaller than correct.** The diff must still use the cycle, the
-  `[ports.inputs.<name>]` and `[ports.outputs.<name>]` tables, the ports' `silence_ms` limits and the `~/state` report that `runNode` publishes. A diff
-  that keeps a ROS-style timer and a hand-written age check to save lines is
-  not a migration.
+- Do not reformat. Do not run a formatter on a file you only touched, and do not change
+  indentation, brace style, line breaks, names or function order. Format only new files, and only the
+  changed lines of old files (for example `git clang-format` on them), with the configuration of the
+  repository that owns the node.
+- Keep every comment. When the line under a comment changes, keep the comment; change its text only
+  when it now states a false fact (it names a ROS call that is gone). A comment on removed glue moves to
+  the code that replaces that glue when that code does what the comment says (Step 5 does this for
+  `speedCallback`). A comment no remaining code matches goes with its glue, and the change description
+  lists it.
+- Do not refactor the logic. No renames, extractions, inlining or clean-up. Change a logic line only
+  when it does not compile against hypha types ([section 5](#5-message-types-and-the-minimal-logic-edits)),
+  and then change only the failing token.
+- Do not delete a test. If a test cannot run under hypha, keep it and report it to the user with the
+  reason.
+- Supervision or logic: a check whose result decides whether an input may be used (`now - stamp >
+  timeout`, then ignore, hold or expire) is supervision: replace it with the port's `silence_ms`. A use of
+  the source time as data (interpolation, latency compensation, sample ordering, a computed delay) is
+  logic: keep it.
+- Small, but not smaller than correct. The diff must still use the cycle, the port tables, the
+  ports' `silence_ms` limits and the `~/state` report that `runNode` publishes. A diff that keeps a
+  ROS-style timer and a hand-written age check to save lines is not a migration.
 
 ### 2.2 TOML is the one source of configuration
 
-- Every topic that the node reads is a `[ports.inputs.<name>]` table with a `topic` key, and every
-  topic that it writes is a `[ports.outputs.<name>]` table with a `topic` key. Code
-  reads it through the port: `hypha::Latest<T> speed{*this, "speed"}` reads
-  `[ports.inputs.speed]`. A port has **no code fallback**: a missing entry then
-  stops the cycle commit with a message.
-- Every tuning value is a top-level TOML key. Read it with
-  `hypha::config().required<T>("<key>")`. Use `hypha::config().optional<T>(key, fallback)`
-  only for a value whose fallback is safe in every deployment. The cycle rate is
-  `rate_hz` under the `[cycle]` table.
-- The node instance name is `[node].name`. Its own topics are `~/<name>`.
-- Logging is the `[log]` table. There is no other configuration file and no
-  environment variable for it.
-- `HYPHA_USE_SIM_TIME=1` in the node's environment replaces the ROS parameter
-  `use_sim_time`. It holds `1`, `true`, `0` or `false`; any other value stops node
-  creation. The parameter file has no such key: a `use_sim_time` key is an ordinary
-  key, which a C++ node refuses at start when no reader asks for it.
+- Every topic the node reads is a `[ports.inputs.<name>]` table with a `topic` key, and every topic it
+  writes a `[ports.outputs.<name>]` table. Code reads it through the port: `hypha::Latest<T>
+  speed{*this, "speed"}` reads `[ports.inputs.speed]`. A port has no code fallback: a missing entry stops
+  the cycle commit with a message.
+- Every tuning value is a top-level key, read with `hypha::config().required<T>("<key>")`. Use
+  `hypha::config().optional<T>(key, fallback)` only for a value whose fallback is safe in every
+  deployment. The cycle rate is `rate_hz` in `[cycle]`.
+- The node instance name is `[node].name`; its own topics are `~/<name>`.
+- Logging is the `[log]` table, with no other file and no environment variable.
+- `HYPHA_USE_SIM_TIME=1` in the node's environment replaces the ROS parameter `use_sim_time`. It holds
+  `1`, `true`, `0` or `false`; another value stops node creation. A `use_sim_time` key in the file is an
+  ordinary key, which a C++ node refuses at start when nothing reads it.
 
 ### 2.3 Fail restrictive
 
-- An input that is missing or stale reaches the step as an explicit verdict.
-  The step chooses the response. hypha never invents a safe output, and you
-  must not invent one either: ask the user which output is safe when the ROS
+- A missing or stale input reaches the step as an explicit verdict, and the step chooses the response.
+  hypha never invents a safe output, and neither may you: ask the user which output is safe when the ROS
   node had no rule for it.
-- A value that is out of range stops the node when the constructor or `setup()`
-  throws, or when `required<T>(key, constraint)` refuses it (`hypha::constraints::positive()`,
-  `finite()`, `range(a, b)`). `hypha::runNode()` logs it. A `hypha::ParameterError` or
-  `hypha::ConfigError` returns 78, the configuration code that a supervisor does not
-  restart; any other exception returns 70.
-- A parameter key that nothing read stops the node at start.
+- An out-of-range value stops the node: the constructor or `setup()` throws, or `required<T>(key,
+  constraint)` refuses it (`hypha::constraints::positive()`, `finite()`, `range(a, b)`).
+  `hypha::runNode()` logs it. A `hypha::ParameterError` or `hypha::ConfigError` returns 78, the
+  configuration code a supervisor does not restart; any other exception returns 70.
+- A parameter key nothing read stops the node at start.
 - More than one command-line argument stops the node.
 
 ### 2.4 Code style
 
-New C++ follows [AGENTS.md](../AGENTS.md) §5: explicit control flow, named
-complex conditions, `this->`, no `auto` where the type matters, named functors
-instead of stored lambdas. These rules apply to the code you write, not to the
-logic you keep.
-
----
+The C++ you write uses explicit control flow, named complex conditions, `this->` for members, no `auto`
+where the type matters, and named functors instead of stored lambdas. These rules apply to new code, not
+to the logic you keep.
 
 ## 3. Procedure
 
 ### Step 1: Make the inventory
 
-Read the ROS node, its launch files, its YAML parameter files and its tests.
-Write this table in your working notes. Do not write code yet.
+Read the ROS node, its launch files, its YAML parameter files and its tests. Write this table in your
+notes. Do not write code yet.
 
 | Item | Record |
 |---|---|
-| Subscriptions | Topic, type, queue size, callback, what the callback does: *stores the latest value* or *does work for each message*. |
+| Subscriptions | Topic, type, queue size, callback, and what the callback does: *stores the latest value* or *does work for each message*. |
 | Publications | Topic, type, where it is published (callback or timer), latched or not. |
 | Timers | Period, callback. |
-| Parameters | Name, type, default, where it is read. Values from launch and YAML files. |
+| Parameters | Name, type, default, where it is read; values from launch and YAML files. |
 | Remaps and namespaces | Every `<remap>`, `ns=`, relative topic name. |
 | Services | Name, type, server or client, timeout. |
-| Time | Use of `ros::Time::now()`, `header.stamp`, `ros::Duration`, `use_sim_time`. |
+| Time | Uses of `ros::Time::now()`, `header.stamp`, `ros::Duration`, `use_sim_time`. |
 | Own staleness checks | Every place the code compares a message time with now. |
 | Diagnostics | Each `diagnostic_updater` task and topic diagnostic: name, levels, values, period; the `/diagnostics` consumers (section 4). |
 | TF | Broadcaster, static broadcaster, listener. |
 | Tests | Each test file, its framework, and whether it needs a ROS master. |
 | Items of [section 7](#7-stop-and-ask) | Each one. |
 
-**Check:** every subscription, publication, timer and parameter has one row.
-If the table has an item of section 7, stop and ask.
+Check: every subscription, publication, timer and parameter has one row. If the table has an item of
+section 7, stop and ask.
 
 ### Step 2: Design the cycle
 
-Map the inventory to one cycle for each timer rate or for its event inputs. A node with
-one timer has one rate cycle. A node with no timer, whose work runs in the callbacks of
-one or several subscriptions, has one triggered cycle with those inputs as its
-triggers. A second timer whose callback works on the node's state (a slower loop, a
-status publish, a gains update) is a `hypha::CycleTimer` that the step polls first. One
-process has one `CycleNode`; a second step with inputs of its own is a composed
-`hypha::Cycle` with its own name.
+Map the inventory to one cycle per timer rate or per set of event inputs.
+
+- A node with one timer has one rate cycle.
+- A node with no timer, whose work runs in the callbacks of one or several subscriptions, has one
+  triggered cycle with those inputs as triggers.
+- A second timer whose callback works on the node's state (a slower loop, a status publish, a gains
+  update) is a `hypha::CycleTimer` the step polls first.
+- One process has one `CycleNode`. A second step with inputs of its own is a composed `hypha::Cycle` with
+  its own name.
 
 | ROS 1 | hypha cycle |
 |---|---|
-| Timer callback that computes and publishes | The `step()` method of the cycle node, at `rate_hz` under `[cycle]` in the TOML file. |
-| Each subscription whose callback computes and publishes, in a node with no timer | A `hypha::Arrivals<T>` member made a trigger with `setTrigger(port)` in `setup()`, one call per such subscription, and no `rate_hz`. `step()` runs once for each sample of any trigger: the port that fired holds that sample alone in `samples()`, and every other trigger holds none. The step calls the original callback of the port whose `samples()` is not empty. |
+| Timer callback that computes and publishes | The cycle node's `step()`, at `rate_hz` in `[cycle]`. |
+| Each subscription whose callback computes and publishes, in a node with no timer | A `hypha::Arrivals<T>` member made a trigger with `setTrigger(port)` in `setup()`, one call per such subscription, and no `rate_hz`. `step()` runs once per sample of any trigger: the port that fired holds that one sample in `samples()`, every other trigger none. The step calls the original callback of the port whose `samples()` is not empty. |
 | Subscription whose callback only stores the latest value | A `hypha::Latest<T>` member. |
-| Subscription whose callback does work for each message (counts, integrates, buffers, filters) | A `hypha::Arrivals<T>` member. The step calls the original callback once for each sample, in order. |
-| Publisher | A `hypha::Output<T>` member. Call `send(message)`. |
-| Member variables of the node class that the logic changes | Members of the cycle node. Use the original logic class as a member when one exists. |
-| Constant tuning (`gain`, limits) | Members of the cycle node, read from TOML in the constructor or `setup()`. |
-| Own staleness check (`now - stamp > timeout`) | Replace it with the port's `silence_ms` (carry the old timeout's value) and read `usable()` or `stale()`. Delete the timeout parameter. A use of the source time as data stays (logic). |
-| A timeout of 0.0 (no timeout: valid until replaced, `twist_mux`'s locks and inputs) | `silence_ms = 0` in the port's table: the input has no time limit, is `NeverArrived` before its first sample and `Usable` from it on, never stale. Declare the port as for any timeout; code that treated an expired input and a never-set untimed one differently reads `port.untimed()`, not `silence_ms`. An input that may never be published (a pause switch) is also `advisory`, so that `~/state` does not wait for it. A trigger with `silence_ms = 0` runs no fallback of its own. Leaving the key out is refused: there is no untimed input by omission. An input that has no limit in any deployment is tagged `unsupervised` instead. |
+| Subscription whose callback does work per message (counts, integrates, buffers, filters) | A `hypha::Arrivals<T>` member. The step calls the original callback once per sample, in order. |
+| Publisher | A `hypha::Output<T>` member; call `send(message)`. |
+| Member variables the logic changes | Members of the cycle node. Use the original logic class as a member when there is one. |
+| Constant tuning (`gain`, limits) | Members, read from TOML in the constructor or `setup()`. |
+| Own staleness check (`now - stamp > timeout`) | The port's `silence_ms` (carry the old timeout's value); read `usable()` or `stale()`. Delete the timeout parameter. A use of the source time as data stays (logic). |
+| A timeout of 0.0 (valid until replaced, as `twist_mux`'s locks and inputs) | `silence_ms = 0` in the port's table: no time limit; `NeverArrived` before the first sample, `Usable` after, never stale. Code that treated an expired input and a never-set untimed one differently reads `port.untimed()`, not `silence_ms`. An input that may never be published (a pause switch) is also `advisory`, so `~/state` does not wait for it. A trigger with `silence_ms = 0` runs no fallback of its own. Leaving the key out is refused: there is no untimed input by omission. An input with no limit in any deployment is tagged `unsupervised` instead. |
 | A store-then-take buffer between callback and timer (input image, slot, double buffer) | Delete it: the `Latest` port is the buffer. Read `*port` when `fresh()`; `lastKnown()` holds the old value. |
-| A second `ros::Timer` in the node (a 10 Hz status beside a 100 Hz loop, a gains timer) | A `hypha::CycleTimer` member at the timer's rate. The first lines of `step()` poll it: `if (const auto tick = timer.poll(time)) { onTimer(tick); }`, or `for (auto n = timer.poll(time).periods; n > 0; --n) { onTimer(); }` where the body must run once per period to equal upstream. The step then reads its ports ([cpp-api.md](cpp-api.md) §5.4, "A second rate in a step"). |
+| A second `ros::Timer` (a 10 Hz status beside a 100 Hz loop, a gains timer) | A `hypha::CycleTimer` member at that rate. The first lines of `step()` poll it: `if (const auto tick = timer.poll(time)) { onTimer(tick); }`, or `for (auto n = timer.poll(time).periods; n > 0; --n) { onTimer(); }` where the body must run once per period to match upstream. Then the step reads its ports ([cpp-api.md](cpp-api.md) §5.4, "A second rate in a step"). |
 | `timer.start()`, `timer.stop()`; `createTimer(..., autostart = false)` | `timer.start(time)`, `timer.stop()`; `stop()` in the constructor for `autostart = false`. |
 | `ros::TimerEvent` of that timer | `CycleTimer::Tick`: `expected` is `current_expected`; `elapsed` is `current_real - last_real`, empty for the first tick after a start; `missed()` counts the periods the poll covered beyond the first. |
 
-`silence_ms` judges the age from the time the sender sent the sample, not from
-`header.stamp`. When the old timeout and `silence_ms` differ, the old timeout
-decided the behaviour: carry its value. A node that needs the age of the
-measurement computes it from the payload, as logic.
+`silence_ms` judges age from the time the sender sent the sample, not from `header.stamp`. When the old
+timeout and `silence_ms` differ, the old timeout decided the behaviour: carry its value. A node that needs
+the measurement's age computes it from the payload, as logic.
 
-A `Latest` port gives the same value again in each step while it is usable.
-That is correct for a callback that only stores a value. A callback with an
-effect for each message (a counter, an integrator, a queue) must use an
-`Arrivals` port, or it runs too often.
+A `Latest` port gives the same value again in each step while it is usable. That is right for a callback
+that only stores a value. A callback with an effect per message (a counter, an integrator, a queue) must
+use an `Arrivals` port, or it runs too often.
 
-**A triggered cycle** ([execution-model.md](execution-model.md) §6.6,
-[cpp-api.md](cpp-api.md) §5.4, "Triggered cycles"). The reference is
+A triggered cycle ([execution-model.md](execution-model.md) §6.6, [cpp-api.md](cpp-api.md) §5.4,
+"Triggered cycles"). The reference is
 [examples/mrs/managers/estimation_manager.cpp](../examples/mrs/managers/estimation_manager.cpp):
 
-- The trigger port, `hypha::Arrivals<nav_msgs::Odometry> ground_truth`, is made the
-  trigger in `setup()` with `this->setTrigger(this->ground_truth)`. Its table in
-  `examples/mrs/config/estimation_manager.toml` has a `silence_ms` (100), and no
-  `[cycle]` table sets `rate_hz`: a rate and a trigger exclude each other.
-- Each trigger has its own `silence_ms`. Carry the old timeout of the input when the
-  node had one, else the longest gap the input may have; a timeout of 0.0 is
-  `silence_ms = 0`, a trigger with no limit, which runs no fallback of its own.
-- When no step ran for the shortest `silence_ms` of the triggers, one **fallback step**
-  runs with every trigger's `samples().empty()`, and each trigger past its own limit
-  `stale()`; it repeats every shortest `silence_ms`. Handle it in `step()`:
-  `estimation_manager` publishes no estimate and logs the input as stale.
-- In every step each trigger is judged by its newest sample against its own limit, so
-  `usable()` of a trigger that did not fire says whether its last sample is still
-  valid. A trigger that may be idle for long, such as a joystick, is `advisory`, so that
-  its silence does not degrade `~/state`.
-- On simulated time a step runs at the send time T of its trigger sample, sees every other
-  input cut before T, and its outputs carry T. On host time its time, and the stamp of its
-  outputs, is the wall time at the start of the step, later than the sample's own stamp
-  (execution-model.md §6.6 item 2). The other subscriptions become `Latest` or
-  `Arrivals` ports as in the table above, and a TF listener a `hypha::Transforms` port.
+- The trigger port, `hypha::Arrivals<nav_msgs::Odometry> ground_truth`, becomes the trigger in `setup()`
+  with `this->setTrigger(this->ground_truth)`. Its table in `examples/mrs/config/estimation_manager.toml`
+  has a `silence_ms` (100), and no `[cycle]` table sets `rate_hz`: a rate and a trigger exclude each other.
+- Each trigger has its own `silence_ms`. Carry the input's old timeout if it had one, else the longest gap
+  the input may have; a timeout of 0.0 is `silence_ms = 0`, a trigger with no limit and no fallback of its
+  own.
+- When no step ran for the shortest trigger `silence_ms`, a fallback step runs with every trigger's
+  `samples().empty()`, and each trigger past its own limit `stale()`; it repeats every shortest
+  `silence_ms`. Handle it in `step()`: `estimation_manager` publishes no estimate and logs the input as
+  stale.
+- In every step each trigger is judged by its newest sample against its own limit, so `usable()` of a
+  trigger that did not fire says whether its last sample is still valid. A trigger that may idle for long,
+  such as a joystick, is `advisory`, so its silence does not degrade `~/state`.
+- On simulated time a step runs at its trigger sample's send time T, sees every other input cut at T, and
+  its outputs carry T. On host time the step's time, and its outputs' stamp, is the wall time at the step's
+  start, later than the sample's own stamp (execution-model.md §6.6 item 2). The other subscriptions
+  become `Latest` or `Arrivals` ports as in the table, and a TF listener a `hypha::Transforms` port.
 
-A node with several inputs whose callbacks each publish is one triggered cycle with
-one trigger per input. Samples at one instant step in the construction order of the
-ports, so a node that chooses between its inputs, as `twist_mux` does by priority,
-decides with `usable()` of every trigger and forwards only the sample of the port that
-fired; its output is then the same in either order
+A node with several inputs whose callbacks each publish is one triggered cycle with one trigger per
+input. Samples at one instant step in port construction order, so a node that chooses between its inputs,
+as `twist_mux` does by priority, decides with `usable()` of every trigger and forwards only the sample of
+the port that fired; its output is then the same in either order
 (`crates/hypha-cxx/test/test_twist_mux_shape.cpp`).
 
-**Check:** each subscription has one input port, and each publication has one
-output port.
+Check: each subscription has one input port, and each publication one output port.
 
 ### Step 3: Write the TOML file
 
-Put the file beside the node, for example `config/<node>.toml`. Copy every
-scalar value from the ROS launch and YAML files. Use the TOML type of the value: a
-number is a number, not text. A YAML list maps to a TOML array, read with
+Put the file beside the node, for example `config/<node>.toml`. Copy every scalar from the ROS launch and
+YAML files, with its TOML type: a number is a number, not text. A YAML list maps to a TOML array, read with
 `hypha::config().list(name)` ([cpp-api.md section 9](cpp-api.md#9-parameters)).
 
 ```toml
@@ -270,35 +243,30 @@ rotation_mb = 5
 rotation_count = 3
 ```
 
-- A topic is absolute (`/odom_speed`) or private (`~/command`, which resolves
-  to `/<node name>/command`). A relative ROS name (`odom_speed`) is refused:
-  apply the ROS namespace and remaps by hand and write the full result.
-- An input that the deployment does not wire has an empty `topic` in
-  `[ports.inputs.setpoint]` (`topic = ""`), and the port is declared with
-  `optionalTopic`: `Latest<Float64> setpoint{*this, "setpoint", optionalTopic}`. The
-  input is then disabled. Any other port fails the start when its table or topic is
-  missing or empty. Add `advisory` when node health must not judge the input.
-- A relative log path resolves against the directory of the TOML file.
-- `${NAME}` in any string, `[log]` and `include` included, expands from the
-  environment. An unset or empty variable stops the node.
-- A value that belongs to one input, such as the priority of each input of a multiplexer
-  (`priority = 100` in `[ports.inputs.joystick]`), is a key of its table beside `topic` and
-  `silence_ms`. The node reads it with `hypha::config("ports.inputs.joystick")` in its
-  constructor or `setup()`, before the cycle starts; a key of an input table that nothing
-  has read by then fails `start()` as an unknown key, a typo of `silence_ms` included.
-  Do not repeat the input in a table of the node.
-- Port names are unique per direction. Each `[ports.inputs.<name>]` is one table, so two
-  inputs cannot share a name, and the same holds for `[ports.outputs.<name>]`. When an
-  upstream configuration uses one name for two inputs (a velocity input and a lock both
-  called `joystick`), rename one of them in its TOML table and in its port declaration,
-  for example `joystick_lock`.
+- A topic is absolute (`/odom_speed`) or private (`~/command`, which resolves to `/<node name>/command`).
+  A relative ROS name (`odom_speed`) is refused: apply the ROS namespace and remaps by hand and write the
+  full result.
+- An input the deployment does not wire has `topic = ""` and is declared `optionalTopic`:
+  `Latest<Float64> setpoint{*this, "setpoint", optionalTopic}`. The input is then disabled. Any other port
+  fails the start when its table or topic is missing or empty. Add `advisory` when node health must not
+  judge the input.
+- A relative log path resolves against the TOML file's directory.
+- `${NAME}` in any string (`[log]` and `include` too) expands from the environment; an unset or empty
+  variable stops the node.
+- A value that belongs to one input, such as a multiplexer's per-input priority (`priority = 100` in
+  `[ports.inputs.joystick]`), is a key of its table beside `topic` and `silence_ms`. Read it with
+  `hypha::config("ports.inputs.joystick")` in the constructor or `setup()`, before the cycle starts; an
+  input-table key nothing has read by then fails `start()` as unknown, a `silence_ms` typo included. Do
+  not repeat the input in a table of the node.
+- Port names are unique per direction: each `[ports.inputs.<name>]` is one table, and the same for
+  outputs. When an upstream configuration uses one name for two inputs (a velocity input and a lock both
+  called `joystick`), rename one in its TOML table and port declaration, for example `joystick_lock`.
 
-**Check:** every parameter and topic row of the inventory has one TOML entry.
+Check: every parameter and topic row of the inventory has one TOML entry.
 
 ### Step 4: Replace the build glue
 
-Replace `catkin` in `CMakeLists.txt`. Keep the target names, the source lists
-and the existing comments.
+Replace `catkin` in `CMakeLists.txt`. Keep the target names, the source lists and the existing comments.
 
 ```cmake
 find_package(hypha CONFIG REQUIRED)
@@ -316,22 +284,21 @@ install(TARGETS speed_controller RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(DIRECTORY config/ DESTINATION "${CMAKE_INSTALL_DATADIR}/speed_controller")
 ```
 
-- hypha's standard message packages (`std_msgs`, `geometry_msgs`,
-  `sensor_msgs`, `nav_msgs`, `tf2_msgs`, ...) come with the SDK. Do not copy
-  them into the node.
-- Set `INSTALL_RPATH` to the directory of `hypha::ffi` as the `scan_cycle`
-  example does, so the installed binary finds `libhypha_ffi.so`.
+- hypha's standard message packages (`std_msgs`, `geometry_msgs`, `sensor_msgs`, `nav_msgs`, `tf2_msgs`,
+  ...) come with the SDK. Do not copy them into the node.
+- The installed binary must find `libhypha_ffi`: set `INSTALL_RPATH` to the directory of `hypha::ffi`, as
+  the `scan_cycle` example does, or create the target with `hypha_add_node()`, which links `hypha::sdk` and
+  sets the RPATH ([getting-started.md](getting-started.md)).
 - Do not link the library statically.
 
-**Check:** `cmake -S . -B build -DCMAKE_PREFIX_PATH=<hypha prefix>` configures.
+Check: `cmake -S . -B build -DCMAKE_PREFIX_PATH=<hypha prefix>` configures.
 
 ### Step 5: Replace the node glue
 
-Change only the ROS node file (the file with `main` and the ROS node class).
-Logic files stay as they are, except the token edits of
-[section 5](#5-message-types-and-the-minimal-logic-edits).
+Change only the ROS node file (the file with `main` and the ROS node class). Logic files stay as they
+are, except the token edits of [section 5](#5-message-types-and-the-minimal-logic-edits).
 
-Example ROS node. `Controller` is ROS-free logic in `controller.h`:
+The ROS node. `Controller` is ROS-free logic in `controller.h`:
 
 ```cpp
 #include <ros/ros.h>
@@ -361,10 +328,9 @@ public:
 };
 ```
 
-The hypha node file. `controller.h` and `controller.cpp` do not change.
-Put the cycle node class in a header of the node (for example
-`speed_controller_node.h`) so that the tests can include it. This example shows
-it in one file:
+The hypha node file; `controller.h` and `controller.cpp` do not change. Put the cycle node class in a
+header of the node (for example `speed_controller_node.h`) so the tests can include it. Here it is in
+one file:
 
 ```cpp
 #include <hypha/hypha.h>
@@ -418,47 +384,41 @@ int main(int argc, char** argv)
 
 What changed and why:
 
-- The comment on `speedCallback` moved to the port that now carries the same
-  value. No comment was lost.
-- `speedCallback` was one line of glue around `controller_.addSpeed(...)`. The
-  loop calls the same logic once for each message, as ROS did.
-- An `Arrivals` port gives at most `perStep(n)` samples to one step (default 8).
-  Set it above
-  `input rate / rate_hz`. The port's queue is the service
-  maximum, so a burst of that size needs no setting.
-- `timerCallback` became `step()`. `cmd_pub_.publish(cmd)` became
-  `send(message)`. `controller_.update()` is the same call. The rate is `rate_hz`
-  in the `[cycle]` table, so the node reads and checks no rate.
-- The ROS node had no rule for missing speed. The stop output is an approved
-  behaviour change: ask the user for it, do not choose it yourself.
-- `hypha::runNode` loads the TOML file in `argv[1]` (optional), constructs the node
-  (`hypha::config()` works there; the process has not joined the bus), joins the bus, calls
-  `setup()`, starts its cycle, checks that every parameter key was read, reports the node
-  (manifest, `~/introspection`, `~/state`) and runs until a stop. It names the phase in the
-  error line `node failed in <phase>: <what>`. It returns 78 when the configuration is refused
-  before the run (the file, an unread key, a `hypha::ParameterError` or a QoS mismatch), 70
-  when the run fails or `failRun(reason)` is called (`failRun(ConfigError)`: 78), and 2 for more than one argument. Without the
-  file the node starts with no parameters and no `[log]` table, so the first required key
-  stops it.
+- The comment on `speedCallback` moved to the port that now carries the same value; no comment was lost.
+- `speedCallback` was one line of glue around `controller_.addSpeed(...)`. The loop calls the same logic
+  once per message, as ROS did.
+- An `Arrivals` port gives a step at most `perStep(n)` samples (default 8): set it above `input rate /
+  rate_hz`. The port's queue is the service maximum, so a burst of that size needs no setting.
+- `timerCallback` became `step()`, and `cmd_pub_.publish(cmd)` became `send(message)`;
+  `controller_.update()` is the same call. The rate is `rate_hz` in `[cycle]`, so the node reads and
+  checks no rate.
+- The ROS node had no rule for missing speed. The stop output is an approved behaviour change: ask the
+  user for it, do not choose it yourself.
+- `hypha::runNode` loads the TOML file of `argv[1]` (optional), constructs the node (`hypha::config()`
+  works there; the process has not joined the bus), joins the bus, calls `setup()`, starts the cycle,
+  checks that every parameter key was read, reports the node (manifest, `~/introspection`, `~/state`)
+  and runs until a stop. Its error line names the phase: `node failed in <phase>: <what>`. It returns 78
+  when the configuration is refused before the run (the file, an unread key, a
+  `hypha::ParameterError`, a QoS mismatch), 70 when the run fails or `failRun(reason)` is called
+  (`failRun(ConfigError)`: 78), and 2 for more than one argument. Without the file the node starts with
+  no parameters and no `[log]` table, so the first required key stops it.
 - `[node].name` overrides the name in code.
 
-Keep the original node class when the logic is in its methods and not in a
-separate class. Remove its ROS members (`ros::Subscriber`, `ros::Publisher`,
-`ros::Timer`, `NodeHandle`) and its constructor glue, derive it from
-`hypha::CycleNode`, and add the ports as members. Do not move method bodies.
+When the logic lives in the node class's methods rather than a separate class, keep that class: remove
+its ROS members (`ros::Subscriber`, `ros::Publisher`, `ros::Timer`, `NodeHandle`) and constructor glue,
+derive it from `hypha::CycleNode`, and add the ports as members. Do not move method bodies.
 
-**Check:** the node compiles with no ROS header and no `ros::` name.
+Check: the node compiles with no ROS header and no `ros::` name.
 
 ### Step 6: Port the tests
 
-- **gtest tests of logic** compile against hypha message types with the
-  include edits of section 5. Do not change their assertions or names.
-- **Tests of a callback or a timer** of a cycle node run its `step` through
-  `hypha::testing::StepHarness` (`hypha/testing.h`), without starting the node. A callback
-  of an `ApplicationNode` has no step, and `StepHarness` does not run it: test its logic as
-  in this step, and its start-up and bus as in [section 10.10](#1010-test-an-application).
-  Keep the test name and every assertion. Add one test for each verdict that the ROS test did not cover:
-  usable, stale, never arrived.
+- gtest tests of logic compile against hypha message types with the include edits of section 5. Do
+  not change their assertions or names.
+- Tests of a callback or a timer of a cycle node run its `step` through
+  `hypha::testing::StepHarness` (`hypha/testing.h`), without starting the node. An `ApplicationNode`'s
+  callback has no step and `StepHarness` does not run it: test its logic as here, and its start-up and
+  bus as in [section 10.10](#1010-test-an-application). Keep the test name and every assertion, and add
+  one test for each verdict the ROS test did not cover: usable, stale, never arrived.
 
 ```cpp
 #include <gtest/gtest.h>
@@ -478,25 +438,21 @@ TEST(SpeedControllerStep, CommandsAfterAUsableSpeedArrived)
 }
 ```
 
-  The harness setters (`set`, `setStale`, `setNeverArrived`, `setStagnant`) give a
-  port what a capture would give, for `Latest` and `Arrivals` ports alike; see
-  `docs/cpp-api.md`, "Test a step without a bus". An `optionalTopic` input or output is
-  enabled in the harness only when the test's TOML gives its table a non-empty `topic`
-  (below); with no table, no `topic` or `topic = ""` it is disabled, and `deliver()`,
-  `set()`, `setStale()` and `setStagnant()` on a disabled input throw. A `Transforms`
-  port gets its transforms from `harness.deliver(node.tf, {...})` (`/tf`) and
-  `harness.deliverStatic(node.tf, {...})` (`/tf_static`), so a step that transforms a
-  measurement from a sensor frame is tested with that frame's transform, not only with
-  identity frames. The harness moves
-  no clock: the
-  step reads the `CycleTime` it is given, for its decisions and for the stamps it
-  writes. Ported code that still calls `hypha::now()` gets the process clock in a
-  harness step; until it is changed, the test sets simulated time to the step's time
-  (`hypha::enableSimTime`, `hypha::setSimTime`). `steadyNow()` measures real elapsed
-  time and is never set.
+  - The setters (`set`, `setStale`, `setNeverArrived`, `setStagnant`) give a port what a capture would,
+    for `Latest` and `Arrivals` alike (cpp-api.md, "Test a step without a bus").
+  - An `optionalTopic` input or output is enabled in the harness only when the test's TOML gives its
+    table a non-empty `topic`. With no table, no `topic` or `topic = ""` it is disabled, and `deliver()`,
+    `set()`, `setStale()` and `setStagnant()` on it throw.
+  - A `Transforms` port gets its transforms from `harness.deliver(node.tf, {...})` (`/tf`) and
+    `harness.deliverStatic(node.tf, {...})` (`/tf_static`), so a step that transforms from a sensor frame
+    is tested with that frame's transform, not only with identity frames.
+  - The harness moves no clock: the step reads the `CycleTime` it is given, for its decisions and its
+    stamps. Ported code that still calls `hypha::now()` gets the process clock in a harness step; until
+    it is changed, the test sets simulated time to the step's time (`hypha::enableSimTime`,
+    `hypha::setSimTime`). `steadyNow()` is real time and is never set.
 
-  To test the branch behind an optional input, wire it in the TOML of the test. The wired
-  input needs a `silence_ms` as well, which `deliver()` reads:
+  To test the branch behind an optional input, wire it in the test's TOML. The wired input needs a
+  `silence_ms` too, which `deliver()` reads:
 
 ```toml
 [ports.inputs.mag]
@@ -520,23 +476,19 @@ TEST(ImuFilterStep, ReadsTheMagnetometerWhenItIsUsable)
 }
 ```
 
-  The `ConfigContext` (or a `Node` that holds the file) exists before the harness is
-  built, because the harness reads the `topic` then. Only one exists at a time, so the
-  branch for a port that is left out (`topic = ""` or no table) is a second fixture with
-  its own file and its own `ConfigContext`.
-- **Recorded regression tests** (golden fixtures of a ROS bag and the outputs of
-  the ROS node): convert each bag with `mcap convert`. Replay it through
-  `StepHarness` and through the bus (`hypha play --clock` with `hypha record
-  --sync`). Keep the ROS comparison rule unchanged. Report the agreement of each
-  fixture. The step replay is one gtest with `hypha::testing::McapReplay`
-  (`hypha/testing/mcap_replay.h`; link `hypha::testing_mcap`): it feeds the recorded
-  inputs into the harness step by step, on the deadlines and with the sample ages a
-  bus replay gives, and `read<M>()` returns the golden outputs decoded. An optional
-  input that only some recordings hold is fed with `feedIfPresent(port)`. A recording
-  whose publishers stop before its end is replayed through the silence with
-  `replay.endAt(time)`, so the test sees the stale steps and the cleared outputs. Python is
-  needed only to generate fixtures. See `docs/cpp-api.md`, "Test a step without a
-  bus".
+  The `ConfigContext` (or a `Node` that holds the file) must exist before the harness, which reads the
+  `topic` then. Only one exists at a time, so the branch for a port that is left out (`topic = ""` or no
+  table) is a second fixture with its own file and `ConfigContext`.
+- Recorded regression tests (golden fixtures of a ROS bag and the ROS node's outputs): convert each
+  ROS 1 bag with `mcap convert` (a ROS 2 bag with `hypha convert`). Replay it through `StepHarness` and
+  through the bus (`hypha play --clock` with `hypha record --sync`), keep the ROS comparison rule, and
+  report each fixture's agreement. The step replay is one gtest with `hypha::testing::McapReplay`
+  (`hypha/testing/mcap_replay.h`; link `hypha::testing_mcap`): it feeds the recorded inputs into the
+  harness step by step, on the deadlines and with the sample ages a bus replay gives, and `read<M>()`
+  returns the golden outputs decoded. Feed an optional input that only some recordings hold with
+  `feedIfPresent(port)`. Replay a recording whose publishers stop early through the silence with
+  `replay.endAt(time)`, so the test sees the stale steps and the cleared outputs. Python is needed only to
+  generate fixtures (cpp-api.md, "Test a step without a bus").
 
 ```cpp
 TEST(DetectorGolden, Fixture01MatchesTheRosNode)
@@ -556,61 +508,52 @@ TEST(DetectorGolden, Fixture01MatchesTheRosNode)
     }
 }
 ```
-- **An `ApplicationNode`** has no step, so `StepHarness` does not run it: see
-  [section 10.10](#1010-test-an-application).
-- **rostest tests** need a ROS master and do not run under hypha. Port the
-  harness to a test that starts the node with a test TOML and drives it with
-  `runFor()`, or to step tests. Keep every case. Report a case you cannot port.
-- Put tests in the test folder of the node, in files named for the behaviour
-  they test. Write positive and negative cases.
 
-**Check:** every test that existed before still exists and passes, and the
-step has a test for each verdict of each input.
+- An `ApplicationNode` has no step: see [section 10.10](#1010-test-an-application).
+- rostest tests need a ROS master and do not run under hypha. Port the harness to a test that starts
+  the node with a test TOML and drives it with `runFor()`, or to step tests. Keep every case; report a
+  case you cannot port.
+- Put tests in the node's test folder, in files named for the behaviour they test, with positive and
+  negative cases.
+
+Check: every test that existed before still exists and passes, and the step has a test for each
+verdict of each input.
 
 ### Step 7: Run and verify on the bus
 
 Reading the diff is not verification. Run the binary.
 
-1. Start the node with its TOML file in a shell with `HYPHA_DOMAIN=<name>`.
-   Use the same domain for every tool and peer below.
-2. Read the manifest on `~/introspection` (`hypha topic echo /<node>/introspection`,
-   or `hypha::introspect()`). Compare its configuration rows, endpoints and
-   cycle rows with the TOML file: the resolved topics and the rate.
-3. `hypha topic list` shows every topic of the inventory the node has opened, with its
-   type, whether or not a sample was sent (`-v` adds the publishers and subscribers of
-   each). A topic of the inventory that is missing has not been opened by anyone yet. Check the rate of a topic
-   with `hypha topic hz <topic>` (item 5) once traffic starts.
-4. With no input publisher, `hypha topic echo /<node>/state` (published by
-   `runNode`) shows `WAITING`, and the outputs follow the approved missing-input
-   response.
-5. Start the input (a peer node, `hypha play`, or `hypha_ros_bridge` from the
-   ROS system). `~/state` shows `INPUTS_USABLE`. `hypha topic hz` on each
-   output shows `rate_hz`, or the rate the step publishes at. `hypha topic delay
-   <input> <output>` is the `rostopic delay` of the node: the median, the p99 and the
-   worst time from an input to the output it causes, for a triggered node and for a
-   rate node, with no payload decoded. `~/state` (`hypha top`) shows the step time as
-   median, p99 and maximum, since the start and over the last 10 to 20 seconds.
-6. Stop the input. After its `silence_ms`, `~/state` shows `DEGRADED` and
-   the outputs follow the approved stale-input response.
-7. Compare the outputs with the ROS node for the same input. Record both
-   (`hypha record`), or run the ROS node through the bridge beside the hypha
-   node. A recorded input is replayed with `hypha play --topics <inputs>` and the
-   input topics only: golden outputs must never reach the live output topics.
-   For an `ApplicationNode`, `examples/sensor_pipeline/replay_check.sh` runs this replay and
-   compares two outputs by stamp ([section 10.9](#109-a-runnable-sensor-node-and-its-replay-check)).
-8. Negative start checks: remove a required `[ports.inputs.<name>]` table, write a number as
-   text, pass a second argument. Each one stops the node with a message and a
-   non-zero exit status.
+1. Start the node with its TOML file in a shell with `HYPHA_DOMAIN=<name>`, and use that domain for every
+   tool and peer below.
+2. Read the manifest on `~/introspection` (`hypha topic echo /<node>/introspection`, or
+   `hypha::introspect()`). Compare its configuration rows, endpoints and cycle rows with the TOML file:
+   the resolved topics and the rate.
+3. `hypha topic list` shows every inventory topic the node has opened, with its type, sent or not (`-v`
+   adds publishers and subscribers). A missing inventory topic has not been opened by anyone yet.
+4. With no input publisher, `hypha topic echo /<node>/state` (published by `runNode`) shows `WAITING`,
+   and the outputs follow the approved missing-input response.
+5. Start the input (a peer node, `hypha play`, or `hypha_ros_bridge` from the ROS system). `~/state`
+   shows `INPUTS_USABLE`, and `hypha topic hz` on each output shows `rate_hz`, or the rate the step
+   publishes at. `hypha topic delay <input> <output>` is the node's `rostopic delay`: median, p99 and worst
+   time from an input to the output it causes, with no payload decoded. `~/state` (`hypha top`) shows the
+   step time as median, p99 and maximum, since start and over the last 10 to 20 s.
+6. Stop the input. After its `silence_ms`, `~/state` shows `DEGRADED` and the outputs follow the approved
+   stale-input response.
+7. Compare the outputs with the ROS node for the same input: record both (`hypha record`), or run the ROS
+   node through the bridge beside the hypha node. Replay a recorded input with `hypha play --topics
+   <inputs>` and the input topics only: golden outputs must never reach the live output topics. For an
+   `ApplicationNode`, `examples/sensor_pipeline/replay_check.sh` runs this replay and compares two outputs
+   by stamp ([section 10.9](#109-a-runnable-sensor-node-and-its-replay-check)).
+8. Negative start checks: remove a required `[ports.inputs.<name>]` table, write a number as text, pass a
+   second argument. Each stops the node with a message and a non-zero exit status.
 9. `Ctrl-C` stops the node, and the process ends.
 
-**Check:** each item above gave the expected result. Write the results in the
-change description.
+Check: each item gave the expected result. Write the results in the change description.
 
 ### Step 8: Deploy
 
-Replace the ROS launch file with a `hypha launch` units file (see
-`docs/tools.md` in `apps/`). One unit for each node, with the TOML file as
-its only argument:
+Replace the ROS launch file with a `hypha launch` units file ([tools.md](tools.md)), one unit per node,
+with the TOML file as its only argument:
 
 ```toml
 [[units]]
@@ -624,11 +567,8 @@ restartDelaySeconds = 1.0
 HYPHA_DOMAIN = "robot"
 ```
 
-Two instances of one binary use two TOML files with two `[node].name` values
-and their own `[ports.inputs.<name>]` and `[ports.outputs.<name>]` tables. Every process of one system, tools
-included, uses the same `HYPHA_DOMAIN`.
-
----
+Two instances of one binary use two TOML files, with two `[node].name` values and their own port tables.
+Every process of one system, tools included, uses the same `HYPHA_DOMAIN`.
 
 ## 4. ROS 1 to hypha map
 
@@ -689,93 +629,87 @@ included, uses the same `HYPHA_DOMAIN`.
 | `FrequencyStatusParam`, `FrequencyStatus`, `TimeStampStatus`, `TopicDiagnostic`, `HeaderlessTopicDiagnostic` | The same names in `hypha::` (`<hypha/diagnostic_functions.h>`); `tick(msg.header.stamp)` takes the `RosTime` stamp |
 | `diagnostic_updater::DiagnosedPublisher` | An `Output` and a `TopicDiagnostic`: `diag.tick(stamp)` before `output.send(msg)` |
 | `use_sim_time` | `HYPHA_USE_SIM_TIME=1` in the node's environment; for `ros2 bag play`'s behaviour, outside the replay lockstep, `HYPHA_REPLAY_LOCKSTEP=0` for the player and every node of the launch |
-| rosbag record / play | `hypha record` / `hypha play` (`apps/`); a topic recorded with two versions of a message is two channels, replayed as two streams |
+| rosbag record / play | `hypha record` / `hypha play`; a topic recorded with two versions of a message is two channels, replayed as two streams |
 | `rosservice call /set_enabled "data: true"`, `rosservice call /move_to '{goal: {x: 1.0, y: 2.0}}'` (YAML) | `hypha service call /set_enabled 'data = true'`, `hypha service call /move_to 'goal = { x = 1.0, y = 2.0 }'` or `'goal.x = 1.0' 'goal.y = 2.0'` (TOML; tools.md, `hypha service`). Rewrite the request: `key: value` becomes `key = value`, `{a: 1}` becomes `{ a = 1 }`, text is quoted (`name = "left"`), `True` is `true`, a time is `{ secs = 1, nsecs = 0 }`. The response prints as TOML too. `rosservice list` / `info` are `hypha service list` / `info` |
 | roslaunch | `hypha launch` |
 | roscore | None. Nodes find each other through shared memory |
 | A second message type or MD5 on a topic: roscore refuses the connection (`md5sum mismatch`) | Each type and each version (MD5) is its own stream of the topic: both are delivered, each to its own subscribers, and two versions of a message can run side by side during a migration. A subscriber whose version nobody publishes gets nothing; its counters (`otherSchemas`) and its `~/state` row (`other_schemas`) name the version that is published, and after 5 s without a publisher of its own it logs `topic '<t>' has publishers, none of type <T> (<md5>): published are <T> (<other md5>)`. Its input is `NeverArrived` if it never had a publisher, else `Stale` after its `silence_ms`, or `Usable` on the last value when it has no limit (cpp-api.md §5) |
 
-**Diagnostics (`diagnostic_updater`):** a status task the application owns (the device is
-absent, a fix is lost, a rate is low) keeps its task and its name: the node publishes it with
-`hypha::DiagnosticUpdater` as above, and the system's `diagnostic_aggregator` reads
-`/diagnostics` as in ROS. The same task is in `~/state` and `hypha top`: an `ERROR` or
-`STALE` level makes the node `DEGRADED` (not ready, as a required input that is stale does),
-`WARN` does not. So a ported node whose device or fix is absent is no longer `INPUTS_USABLE`
-for lack of an input to degrade: choose the level by that rule (`ERROR` for the fact
-without which the node cannot do its job, `WARN` for the one that only needs a look). A
-node with no `diagnostic_aggregator` in its system still declares the tasks, with the updater
-that has no sink. An application counter that had nowhere to go (a queue's drops, grabs
-without an image) becomes a `WARN` task with the number in the message. Three kinds of
-diagnostic are not tasks:
+Diagnostics (`diagnostic_updater`): a status task the application owns (device absent, fix lost,
+rate low) keeps its task and its name. The node publishes it with `hypha::DiagnosticUpdater` as above,
+and the system's `diagnostic_aggregator` reads `/diagnostics` as in ROS. The same task is in `~/state`
+and `hypha top`: `ERROR` or `STALE` makes the node `DEGRADED` (not ready, as a stale required input
+does); `WARN` does not. So a ported node whose device or fix is absent is no longer `INPUTS_USABLE` for
+lack of an input to degrade. Choose the level by that rule: `ERROR` for a fact without which the node
+cannot do its job, `WARN` for one that only needs a look.
 
-- A check of the age of an input (`now - stamp > timeout`) is the port's `silence_ms`
-  (section 2.1); `~/state` shows it and `hypha top` reads it. Drop the task, unless the
-  system's aggregator configuration names that item: then keep it and say so in the report.
-- A task that only says "the node is running" is `~/state`; drop it.
-- A task that mirrors a rate of an output is `TopicDiagnostic`, or `FrequencyStatus`, with
-  `tick()` where the node sends.
+- A node with no `diagnostic_aggregator` in its system still declares the tasks, with the updater that
+  has no sink.
+- An application counter that had nowhere to go (a queue's drops, grabs without an image) becomes a
+  `WARN` task with the number in the message.
+- A task keeps its logic: the method that fills the `DiagnosticStatusWrapper` changes only its include and
+  namespace. The updater needs a node name, which a node under `hypha::runNode` has. A task that throws
+  or sets no summary is an ERROR status naming the reason: keep that, and do not catch it.
+- Test the tasks with `testing::StepHarness` (`harness.sent(node.diagnostics)`), like other outputs.
+- The aggregator is another node: its `/diagnostics` input needs a `silence_ms` of the longest
+  diagnostic period, and a `perStep` for the burst of all publishers.
 
-A task keeps its logic as it is: the method that fills the `DiagnosticStatusWrapper`
-changes only the include and the namespace. The updater needs a node name: a node under
-`hypha::runNode` has one. A task that throws, or sets no summary, is an ERROR status
-that names the reason: keep it that way and do not catch it. Test the tasks with
-`testing::StepHarness` (`harness.sent(node.diagnostics)`), as the other outputs.
-The aggregator is another node: its input on `/diagnostics` needs a `silence_ms` of
-the longest diagnostic period, and a `perStep` for the burst of all publishers.
+Three kinds of diagnostic are not tasks:
 
-**Queue sizing:** `queue_size` has no counterpart: there are no transport depths,
-history samples or history byte limits to tune. A `queue_size` of 1, "only the newest",
-is the reader's choice alone: `newestOnly` on an `Arrivals<T>` port (a trigger or not)
-keeps the queue of its `perStep()`, examines the newest pending sample and counts the
-older ones in `bindingHealth().work_limit_drops_total` and, for a required input, the
-`dropped` of its `~/state` row. The publishers and the topic's policy do not change, and a replay steps
-the same on every run (execution-model.md §6.6). A plain `subscribe` callback has no such
-option: a callback with `queue_size` 1 is ported as a triggered cycle. A topic's service policy (`hypha::Qos`,
-cpp-api.md §7) sets the deepest queue a subscriber may ask for, its `maxDepth`: 32 for
-the `default` policy of a type the stack maps to no other. A plain `Subscriber<T>`
-queues that many samples, and so does a `Latest<T>` cycle input. On an `Arrivals<T>`
-input, `perStep(n)` determines both the iteration's sample share and the queue; it is
-the ROS queue size of a node that processed every message. A `perStep` above the
-policy's `maxDepth` is refused when the port is constructed, so a queue deeper than 32
-needs a policy with a deeper `maxDepth` (at most 1024), mapped to the message type with
-`hypha::QosOf<M>` in a header that both ends of the topic include. Publishers do not
-configure a queue size. Variable-size messages are growable unless the publisher names
-its largest message with `maxPayloadDynamic(bytes)` (on `advertise` or an `Output`) or
-its policy does (`Qos::maxPayloadDynamic`), which bounds the publisher's shared memory.
-A fixed-size message is bounded to its own size whatever is named.
+- An input age check (`now - stamp > timeout`) is the port's `silence_ms` (section 2.1); `~/state` shows
+  it and `hypha top` reads it. Drop the task, unless the system's aggregator configuration names that
+  item: then keep it and say so in the report.
+- A task that only says "the node is running" is `~/state`: drop it.
+- A task that mirrors an output's rate is a `TopicDiagnostic` or `FrequencyStatus`, ticked where the node
+  sends.
 
-**An image or a point cloud** is megabytes, and the pool of its publisher holds a queue of it for
-every subscriber the policy admits, so a ROS node that published one with `queue_size` 1 needs
-two things the port names: a policy (`hypha::imageQos` or `hypha::cloudQos` as the option of the
-port on both ends, or one of your own) and the bound,
-`hypha::maxPayloadDynamic(hypha::serializedSize(head, maxPoints * pointStep))`; a cloud whose
-point count varies names the count it accepts, and a larger one is `TooLarge`. The `default`
-policy would reserve 649 slots of that bound, over a gigabyte for a 1.7 MB cloud. The pool formula, the
-worked numbers and `hypha topic pool` are in cpp-api.md §7.1.
+Queue sizing: `queue_size` has no counterpart, since there are no transport depths, history samples or
+history byte limits to tune.
 
-**`Header` in a new message type:** a ported ROS type keeps its `Header`; removing it
-changes the definition and its MD5. A message type written for hypha carries a `Header`
-only when it needs the time the data describes (a measurement time for TF lookup,
-interpolation or ordering by source time) or a `frame_id`. It needs none for freshness,
-loss or order: every frame carries the send time and a per-publisher sequence, and the
-receiver checks them ([communication-integrity.md](communication-integrity.md)).
+- `queue_size` 1, "only the newest", is the reader's choice alone: `newestOnly` on an `Arrivals<T>` port
+  (trigger or not) keeps the queue of its `perStep()`, examines the newest pending sample and counts the
+  older ones in `bindingHealth().work_limit_drops_total` and, for a required input, the `dropped` of its
+  `~/state` row. Publishers and the topic's policy do not change, and a replay steps the same on every run
+  (execution-model.md §6.6). A plain `subscribe` callback has no such option: port a `queue_size` 1
+  callback as a triggered cycle.
+- A topic's service policy (`hypha::Qos`, cpp-api.md §7) sets the deepest queue a subscriber may ask
+  for, its `maxDepth`: 32 for the `default` policy of a type mapped to no other. A plain `Subscriber<T>`
+  queues that many samples, and so does a `Latest<T>` cycle input.
+- On an `Arrivals<T>` input, `perStep(n)` sets both the step's share and the queue: it is the ROS queue
+  size of a node that processed every message. A `perStep` above the policy's `maxDepth` is refused at
+  construction, so a queue deeper than 32 needs a policy with a deeper `maxDepth` (at most 1024), mapped
+  to the type with `hypha::QosOf<M>` in a header both ends of the topic include.
+- Publishers set no queue size. A variable-size message is growable unless the publisher names its
+  largest message with `maxPayloadDynamic(bytes)` (on `advertise` or an `Output`) or its policy does
+  (`Qos::maxPayloadDynamic`), which bounds the publisher's shared memory. A fixed-size message is bounded
+  to its own size whatever is named.
 
-A step stamps its messages with `time.stamp`. Outside a step,
-`hypha::toRosTime(hypha::now())` converts the node's time; it throws only for a time
-no clock gives (negative, or after 2106).
+An image or a point cloud is megabytes, and its publisher's pool holds a queue of it for every
+subscriber the policy admits. A ROS node that published one with `queue_size` 1 therefore needs two things
+the port names: a policy (`hypha::imageQos` or `hypha::cloudQos` as the port option on both ends, or one
+of your own) and the bound, `hypha::maxPayloadDynamic(hypha::serializedSize(head, maxPoints *
+pointStep))`. A cloud of varying size names the count it accepts, and a larger one is `TooLarge`. The
+`default` policy would reserve 649 slots of that bound: over a gigabyte for a 1.7 MB cloud. The pool
+formula, worked numbers and `hypha topic pool`: cpp-api.md §7.1.
 
-A service name resolves from the ports tables: `[ports.servers.<port>]` and
-`[ports.clients.<port>]`, key `service` (cpp-api.md §8).
+A `Header` in a new message type: a ported ROS type keeps its `Header`; removing it changes the
+definition and its MD5. A type written for hypha carries a `Header` only when it needs the time the data
+describes (a measurement time for TF lookup, interpolation or ordering by source time) or a `frame_id`.
+It needs none for freshness, loss or order: every frame carries the send time and a per-publisher
+sequence, and the receiver checks them ([communication-integrity.md](communication-integrity.md)).
 
----
+A step stamps its messages with `time.stamp`. Outside a step, `hypha::toRosTime(hypha::now())` converts
+the node's time; it throws only for a time no clock gives (negative, or after 2106).
+
+A service name resolves from the port tables `[ports.servers.<port>]` and `[ports.clients.<port>]`, key
+`service` (cpp-api.md §8).
 
 ## 5. Message types and the minimal logic edits
 
-Generated hypha messages keep the ROS package namespace, the type name, the
-field names, and the `Ptr` and `ConstPtr` aliases. Logic that uses message
-types therefore compiles with few edits. The include line stays: hypha installs
-`<sensor_msgs/Imu.h>` at the ROS 1 path. The process then uses hypha's headers in place
-of ROS's own; it cannot include both. Make only these edits:
+Generated hypha messages keep the ROS package namespace, the type name, the field names, and the `Ptr`
+and `ConstPtr` aliases, so logic that uses message types compiles with few edits. The include line stays:
+hypha installs `<sensor_msgs/Imu.h>` at the ROS 1 path. The process then uses hypha's headers instead of
+ROS's own; it cannot include both. Make only these edits:
 
 | ROS 1 | hypha | Edit |
 |---|---|---|
@@ -799,140 +733,106 @@ of ROS's own; it cannot include both. Make only these edits:
 | `pub.publish(msg);` on a plain `Publisher` (`publish` is `[[nodiscard]]`, `hypha/publisher.h`) | `pub.publishOrWarn(msg);` | A refused message is logged as a warning with the topic and the status, at most once a second for each publisher, and the call returns `false`. Use `if (!pub.publish(msg)) { ... }` with `pub.lastPublishStatus()` when the node reacts to a refusal. `publish` stays `[[nodiscard]]`: a dropped result is a silent failure. A cycle `Output::send` returns nothing, so this row does not apply to it. |
 | `nh.subscribe("a", 1, &C::cb, this)` for several inputs of one class, where the callback must know which one (`boost::bind(&C::cb, this, _1, i)`) | `hypha::bind<&C::onInput>(*this, i)`: the arguments after the object are bound and come first in the call, as `std::bind_front` does: `void onInput(size_t i, const hypha::MessagePtr<M>& message)` | No named functor per input. A bound pointer must outlive the subscription. |
 
-The `tf2/LinearMath` row does not cover `tf2/convert.h` (`tf2::convert`): it uses
-`ros::Time`, so do not copy that header. Convert the fields by hand, one assignment for
-each field, and list them in the
-change description.
+The `tf2/LinearMath` row does not cover `tf2/convert.h` (`tf2::convert`): it uses `ros::Time`, so do not
+copy that header. Convert the fields by hand, one assignment per field, and list them in the change
+description.
 
-In glue, each `boost::` type becomes its `std::` equivalent, as the rows above say. A
-logic file keeps its `boost::` types (section 2.1), except a type that names a message
-field. The SDK ships no Boost, so the node's
-own build must provide the Boost headers that its logic includes.
+In glue, each `boost::` type becomes its `std::` equivalent, as the rows say. A logic file keeps its
+`boost::` types (section 2.1), except a type that names a message field. The SDK ships no Boost, so the
+node's own build provides the Boost headers its logic includes.
 
-A message type that hypha does not ship becomes a `.msg` file of the node and
-a `hypha_generate_messages()` call. Copy the `.msg` file without changes. A standard
-service that hypha ships (`nav_msgs/GetMap`, `sensor_msgs/SetCameraInfo`, ...) is not
-copied: it is used under its ROS name.
+A message type hypha does not ship becomes a `.msg` file of the node and a `hypha_generate_messages()`
+call; copy the `.msg` file unchanged. A standard service hypha ships (`nav_msgs/GetMap`,
+`sensor_msgs/SetCameraInfo`, ...) is not copied: use it under its ROS name.
 
-A `bool` field decodes as ROS 1 decodes it: a zero byte is `false`, and every
-other byte is `true`. Some ROS 1 producers send a nonzero byte other than 1
-for `true`, so a typed hypha consumer accepts it. hypha itself writes only 0
-or 1.
-
----
+A `bool` field decodes as in ROS 1: a zero byte is `false`, any other byte `true`. Some ROS 1 producers
+send a nonzero byte other than 1 for `true`, so a typed hypha consumer accepts it; hypha itself writes
+only 0 or 1.
 
 ## 6. Traps
 
-- **A relative topic is refused.** `odom_speed` is not a valid hypha topic.
-  Write `/odom_speed` or `~/odom_speed`.
-- **A topic fallback in code hides a missing TOML entry.** A port has none.
-  Give a plain subscriber or publisher no fallback for a required topic.
-- **A text value is not a number.** `gain = "0.5"` stops the node when it is
-  read as `double`. This is intended.
-- **A `Latest` port repeats its value.** Use `Arrivals` when the logic has an
-  effect for each message.
-- **The step must not block.** No sleep, no file or device read, no wait for a
-  reply in the step. A hardware driver that blocks runs on a
-  thread the application owns and hands its data over through a bounded queue.
-- **Do not keep a pointer to a sample of `Arrivals::samples()`.** Samples are
-  valid until the step returns. Copy what must outlive the step into a member.
-  A `Latest` port keeps its value between steps (`*port`).
-- **No `Node::timer` beside the cycle for the step's work.** Its callback runs
-  between steps, in an order the step cannot see. A second rate over the step's state
-  is a `hypha::CycleTimer`, polled first in the step.
-- **`INPUTS_USABLE` is not readiness.** It means only that the inputs are
-  fresh. Publish an application readiness topic when the system needs one.
-- **One `[log]` table for each process.** A second node in the same process
-  with a different table fails with `InvalidState`.
-- **Stale shared memory after a crash** can look like a code fault. Run
-  `hypha clean` with the domain stopped before you look for a bug.
-- **A backward seek or a loop of `hypha play --clock` restarts the node.** A node
-  that reads a `/clock` lower than its last one ends the run with `ClockRewound`, with
-  or without a timer and in the open loop too, as does a cycle that sees simulated time go
-  back; the process
-  exits 75 and its supervisor starts it again
-  ([execution-model.md](execution-model.md) §11.1). Every member is built anew, so
-  the node needs no reset code for this; do not write one. Only simulated time restarts
-  it: a step of the host wall clock does not ([execution-model.md](execution-model.md)
-  §6.7, §11). When the ROS node resets its state on a backward header stamp, that reset
-  is logic: keep it.
-- **`replay not faithful`, or `the input history is shorter than one replay chunk`,
-  under `hypha play --clock`** is a sizing fault of the replay, not of the step. The
-  input's history could not hold what the cycle had not read yet. Check in this order:
-  1. The line names the topic. Take its rate from the recording
-     (`hypha topic hz` during an open-loop `hypha play`).
-  2. For an `Arrivals` port, samples in one period of the cycle = rate x period.
-     Compare with `perStep(n)` (8 unless set), and give the port a larger `perStep`
-     ([cpp-api.md](cpp-api.md) section 7). A burst counts by its peak, not by the
-     mean rate.
-  3. For a `Latest` port, or when `perStep` suffices, look for a second publisher of
-     the topic, or one that stamps ahead of the clock: the player splits its own
-     chunks to fit the queue, but no other publisher's
-     ([replay-flow-control.md](replay-flow-control.md) §6.7). Give the topic a deeper
-     policy for them. A publisher that keeps sending while the node drains its inputs
-     can also leave samples queued after the node's report, and the next chunk then
-     overflows the queue.
-
----
+- A relative topic is refused. `odom_speed` is not a valid hypha topic: write `/odom_speed` or
+  `~/odom_speed`.
+- A topic fallback in code hides a missing TOML entry. A port has none; give a plain subscriber or
+  publisher no fallback for a required topic either.
+- A text value is not a number. `gain = "0.5"` stops the node when read as `double`, by design.
+- A `Latest` port repeats its value. Use `Arrivals` when the logic has an effect per message.
+- The step must not block. No sleep, no file or device read, no wait for a reply. A blocking hardware
+  driver runs on a thread the application owns and hands its data over through a bounded queue.
+- Do not keep a pointer to a sample of `Arrivals::samples()`. Samples live until the step returns;
+  copy what must outlive it into a member. A `Latest` port keeps its value between steps (`*port`).
+- No `Node::timer` beside the cycle for the step's work. Its callback runs between steps, in an order
+  the step cannot see. A second rate over the step's state is a `hypha::CycleTimer`, polled first.
+- `INPUTS_USABLE` is not readiness. It only means the inputs are fresh. Publish an application
+  readiness topic if the system needs one.
+- One `[log]` table per process. A second node in the process with a different table fails with
+  `InvalidState`.
+- Stale shared memory after a crash can look like a code fault. Run `hypha clean` with the domain
+  stopped before you hunt for a bug.
+- A backward seek or a loop of `hypha play --clock` restarts the node. A node that reads a lower
+  `/clock` ends its run with `ClockRewound` (with or without a timer, in the open loop too), as does a
+  cycle that sees simulated time go back. The process exits 75 and its supervisor restarts it
+  ([execution-model.md](execution-model.md) §11.1). Every member is built anew, so write no reset code for
+  this. Only simulated time restarts it, not a host wall-clock step ([execution-model.md](execution-model.md)
+  §6.7, §11). A ROS node's own reset on a backward header stamp is logic: keep it.
+- `replay not faithful`, or `the input history is shorter than one replay chunk`, under `hypha play
+  --clock`, is a sizing fault of the replay, not of the step: the input's history could not hold what
+  the cycle had not read yet. Check in order:
+  1. The line names the topic. Take its rate from the recording (`hypha topic hz` during an open-loop
+     `hypha play`).
+  2. For an `Arrivals` port, the samples in one cycle period are rate × period. Compare with `perStep(n)`
+     (8 unless set) and raise it ([cpp-api.md](cpp-api.md) section 7). A burst counts by its peak, not
+     the mean rate.
+  3. For a `Latest` port, or when `perStep` suffices, look for a second publisher of the topic, or one that
+     stamps ahead of the clock: the player splits only its own chunks to fit the queue
+     ([replay-flow-control.md](replay-flow-control.md) §6.7). Give the topic a deeper policy for them. A
+     publisher that keeps sending while the node drains its inputs can also leave samples queued after the
+     node's report, and the next chunk then overflows the queue.
 
 ## 7. Stop and ask
 
 hypha has no equivalent for these. Stop and ask the user before you continue:
 
-- A transform lookup that waits: `waitForTransform`, `lookupTransform` with a timeout,
-  or `canTransform` in a loop. `hypha::TransformBuffer` lookups never wait (§10.7;
-  [cpp-api.md](cpp-api.md) section 10.2): the node holds its message until a later
-  callback finds the transform, or drops it.
-- `dynamic_reconfigure`, or a parameter changed at run time. Parameters are
-  read once at start.
+- A transform lookup that waits: `waitForTransform`, `lookupTransform` with a timeout, or `canTransform`
+  in a loop. `hypha::TransformBuffer` lookups never wait (§10.7; [cpp-api.md](cpp-api.md) section 10.2):
+  the node holds its message until a later callback finds the transform, or drops it.
+- `dynamic_reconfigure`, or a parameter changed at run time. Parameters are read once at start.
 - `actionlib`.
-- `nodelet` and in-process zero-copy between nodes. hypha nodes are processes;
-  shared memory gives zero-copy between them.
-- A service whose caller blocks on the reply inside a callback. A plain node calls with
-  `call(request, onResult)`; a cycle with a `Calls` port, and the caller becomes a state
-  over steps.
-- Missing or stale input with no rule in the ROS node. Ask which output is
-  safe.
-- A per-message latency requirement that a triggered step does not meet on the
-  target. Measure it first.
-- A logic change that you think is necessary. Report it, do not make it.
+- `nodelet` and in-process zero-copy between nodes. hypha nodes are processes, and shared memory gives
+  zero-copy between them.
+- A service caller that blocks on the reply inside a callback and whose logic cannot become a chain of
+  steps. A plain node calls with `call(request, onResult)`, a cycle with a `Calls` port, and a chain of
+  calls is a `hypha::Sequence` (section 4).
+- Missing or stale input with no rule in the ROS node: ask which output is safe.
+- A per-message latency requirement a triggered step does not meet on the target. Measure it first.
+- A logic change you think is necessary. Report it; do not make it.
 
-Every item in this list is also a gap report: see section 8.
-
----
+Every item here is also a gap report (section 8).
 
 ## 8. Report hypha gaps and blockers
 
-A migration shows where hypha is missing a feature or has a defect. Flag each
-one and report it to the developer who gave you the task. The developer
-reports it to the hypha maintainers. Do not report it to the maintainers
-yourself.
+A migration shows where hypha lacks a feature or has a defect. Flag each one and report it to the
+developer who gave you the task; the developer reports it to the hypha maintainers. Do not report it to
+the maintainers yourself.
 
-Report these:
-
-- **Blocker:** the node cannot be migrated without the missing item. Example:
-  a lookup that must wait for its transform.
-- **Gap:** the migration is possible, but a hypha feature would make it
-  smaller or safer. Example: a service called from a cycle step, which needs the
-  request and reply topics until the cycle ports exist.
-- **Defect:** hypha does not do what its documentation says. Example: a
-  verdict, a status code or a rate that differs from the documented one.
-- **Documentation fault:** a page in `docs/` that describes an API that does
-  not exist, or a missing explanation that cost you time.
+- Blocker: the node cannot be migrated without the missing item, such as a lookup that must wait for
+  its transform.
+- Gap: the migration is possible, but a hypha feature would make it smaller or safer.
+- Defect: hypha does not do what its documentation says: a verdict, a status code or a rate that
+  differs from the documented one.
+- Documentation fault: a page in `docs/` describes an API that does not exist, or a missing
+  explanation cost you time.
 
 Rules:
 
-- **Do not work around a gap in the node.** Do not write a TF buffer, a second
-  age check, a parameter reloader or a copy of framework logic in the node to
-  fill a gap. Workarounds become second implementations that the framework
-  must later replace. Stop at the gap and report it.
-- **Continue where the gap does not block.** Finish the parts of the
-  migration that the gap does not touch, and mark the open part in the code
-  with one comment that names the report.
-- **Prove a defect.** Give the smallest command or test that shows it, the
-  output you saw and the output that the documentation states. Clear
-  stale shared memory with `hypha clean` (the domain stopped) first, so
-  that an environment fault is not reported as a defect.
+- Do not work around a gap in the node. No TF buffer, second age check, parameter reloader or copy of
+  framework logic in the node: a workaround becomes a second implementation the framework must later
+  replace. Stop at the gap and report it.
+- Continue where the gap does not block. Finish the parts it does not touch, and mark the open part in
+  the code with one comment naming the report.
+- Prove a defect. Give the smallest command or test that shows it, the output you saw and the output
+  the documentation states. Clear stale shared memory with `hypha clean` (domain stopped) first, so an
+  environment fault is not reported as a defect.
 
 Write each item in this form, in your report to the developer:
 
@@ -946,10 +846,8 @@ Evidence:    <command, test or output; for a DEFECT the expected and the actual 
 Proposal:    <optional: the feature or fix that would remove it>
 ```
 
-Put the list of reports at the top of the change description, before the
-checklist. A migration with an open blocker is not complete.
-
----
+Put the list at the top of the change description, before the checklist. A migration with an open
+blocker is not complete.
 
 ## 9. Production-ready checklist
 
@@ -958,36 +856,35 @@ Report each item in the change description, with the evidence.
 - [ ] Logic files have no diff, except the edits of section 5.
 - [ ] No file was reformatted. No comment was removed.
 - [ ] Every test that existed before exists and passes.
-- [ ] The step has tests for usable, stale and never-arrived inputs, positive
-      and negative.
+- [ ] The step has tests for usable, stale and never-arrived inputs, positive and negative.
 - [ ] No ROS header, `ros::` name or catkin call remains.
-- [ ] Every topic comes from `[ports.inputs.<name>]` or `[ports.outputs.<name>]`; required topics have no code
-      fallback.
-- [ ] Every tuning value comes from the TOML file; each value is checked for
-      range (`hypha::constraints`, or an exception in the constructor or `setup()`).
-- [ ] Every input port has a `silence_ms` chosen from the input rate.
-- [ ] No input has an age limit besides `silence_ms`.
+- [ ] Every topic comes from `[ports.inputs.<name>]` or `[ports.outputs.<name>]`; required topics have no
+      code fallback.
+- [ ] Every tuning value comes from the TOML file and is range-checked (`hypha::constraints`, or an
+      exception in the constructor or `setup()`).
+- [ ] Every input port has a `silence_ms` chosen from the input rate, and no other age limit.
 - [ ] The response to each missing or stale input is explicit and approved.
-- [ ] `main` only calls `hypha::runNode`, for a `CycleNode` and an `ApplicationNode` alike: one TOML file at most, a second argument stops the node with status 2.
-- [ ] Every `diagnostic_updater` task is a `DiagnosticUpdater` task, or is replaced by `silence_ms` or `~/state` with the reason reported (section 4).
+- [ ] `main` only calls `hypha::runNode`, for a `CycleNode` and an `ApplicationNode` alike: one TOML file
+      at most; a second argument stops the node with status 2.
+- [ ] Every `diagnostic_updater` task is a `DiagnosticUpdater` task, or is replaced by `silence_ms` or
+      `~/state` with the reason reported (section 4).
 - [ ] The logged snapshot shows the expected topics and period.
 - [ ] Step 7 was done on the bus, and its results are recorded.
 - [ ] A `hypha launch` unit and an installed TOML file exist.
-- [ ] Every blocker, gap, defect and documentation fault found is reported
-      to the developer in the form of section 8. No blocker is open.
-
----
+- [ ] Every blocker, gap, defect and documentation fault found is reported in the form of section 8. No
+      blocker is open.
 
 ## 10. Porting an event-driven node: an `ApplicationNode`
 
-Steps 1 to 8 end in a `CycleNode`. This section covers the other target: a
-`hypha::ApplicationNode` with typed subscriptions, publishers and timers, started by
-`hypha::runNode<App>()` like a `CycleNode`. Step 1 (inventory), Step 3 (TOML) and
-Step 4 (build), Step 7 (run on the bus) and Step 8 (deploy) apply unchanged, except
-the items of Step 7 on input verdicts. The rules of [section 2](#2-rules) apply, except
-the cycle items; of [section 9](#9-production-ready-checklist), the items on steps,
-`silence_ms` and verdicts do not apply, and the `main`, launch-unit and installed-file
-items do. The names below are in [cpp-api.md](cpp-api.md) §1, §3, §4, §5, §7 and §9.
+Steps 1 to 8 end in a `CycleNode`. This section covers the other target: a `hypha::ApplicationNode` with
+typed subscriptions, publishers and timers, started by `hypha::runNode<App>()` like a `CycleNode`.
+
+- Steps 1 (inventory), 3 (TOML), 4 (build), 7 (run on the bus, except its input-verdict items) and 8
+  (deploy) apply unchanged.
+- The rules of [section 2](#2-rules) apply, except the cycle items. Of
+  [section 9](#9-production-ready-checklist), the items on steps, `silence_ms` and verdicts do not apply;
+  the `main`, launch-unit and installed-file items do.
+- The names below are in [cpp-api.md](cpp-api.md) §1, §3, §4, §5, §7 and §9.
 
 ### 10.1 Which target
 
@@ -1002,21 +899,20 @@ What a triggered cycle adds over an `ApplicationNode`, and what it costs:
 
 | A triggered cycle adds | It costs |
 |---|---|
-| A verdict for each input (`stale()`, `usable()`), and the input rows of `~/state` | A `silence_ms` for each supervised input, every trigger's included |
+| A verdict per input (`stale()`, `usable()`), and the input rows of `~/state` | A `silence_ms` for each supervised input, every trigger's included |
 | Outputs held until the step succeeds: a failed step publishes nothing ([execution-model.md](execution-model.md) §6.1) | A fallback step to handle when every trigger is silent for the shortest `silence_ms` |
-| Replay order: under simulated time the step runs at the sample's time, with the other inputs cut before it, and waits for its upstream nodes ([execution-model.md](execution-model.md) §6.6) | One decode of each sample into its port before the step, and a payload copy in the input's history ([execution-model.md](execution-model.md) §6.2) |
+| Replay order: on simulated time the step runs at the sample's time, with the other inputs cut there, and waits for its upstream nodes ([execution-model.md](execution-model.md) §6.6) | One decode of each sample into its port before the step, and a payload copy in the input's history ([execution-model.md](execution-model.md) §6.2) |
 | | On host time, a trigger older than its port's `silence_ms` runs no step and counts in that port's `age_rejections_total` |
 
-`runNode` gives both targets `~/introspection`, `~/state`, the refusal of an unread
-parameter key and the exit codes of §10.2. An `ApplicationNode` has none of the first
-column: freshness is judged for cycle inputs only ([cpp-api.md](cpp-api.md) §5.1).
-`Node::run()` calls every callback on one thread, and each `publish()` goes out at
-once. The model is in [execution-model.md](execution-model.md) §3, §4 and §11.2. Write
-the reason for an `ApplicationNode` in the change description.
+`runNode` gives both targets `~/introspection`, `~/state`, the refusal of an unread parameter key and the
+exit codes of §10.2. An `ApplicationNode` has nothing of the first column: only cycle inputs judge
+freshness ([cpp-api.md](cpp-api.md) §5.1). `Node::run()` calls every callback on one thread, and each
+`publish()` goes out at once (the model: [execution-model.md](execution-model.md) §3, §4, §11.2). Write
+the reason for choosing an `ApplicationNode` in the change description.
 
 ### 10.2 The application
 
-Write the node as one class and start it with `runNode`. `main` is one line.
+Write the node as one class and start it with `runNode`; `main` is one line.
 
 ```cpp
 #include <hypha/hypha.h>
@@ -1074,11 +970,10 @@ int main(int argc, char** argv)
 }
 ```
 
-`runNode` loads the parameter file (`argv[1]`, optional), constructs the class, joins the
-bus, calls `setup()`, refuses an unread parameter key, publishes `~/introspection` and
-`~/state`, calls `started()` and runs until a stop. An exception ends the run with the
-line `node failed in <phase>: <what>`, `failRun()` with `application failed: <reason>`, a
-failed run with `node run failed`. It returns an exit code that a supervisor reads:
+`runNode` loads the parameter file (`argv[1]`, optional), constructs the class, joins the bus, calls
+`setup()`, refuses an unread parameter key, publishes `~/introspection` and `~/state`, calls `started()`
+and runs until a stop. An exception ends the run with `node failed in <phase>: <what>`, `failRun()` with
+`application failed: <reason>`, a failed run with `node run failed`. The exit code is for a supervisor:
 
 | Code | Constant | When | `hypha launch` |
 |---|---|---|---|
@@ -1088,29 +983,26 @@ failed run with `node run failed`. It returns an exit code that a supervisor rea
 | 75 | `kExitRewind` | simulated time went back (`Status::ClockRewound`) | always restarts |
 | 70 | `kExitRuntime` | anything else, and `failRun(reason)` | the unit's restart policy |
 
-- The constructor and `setup()` throw `hypha::ConfigError` or `hypha::ParameterError` for
-  a refused configuration (78); any other exception is 70. `subscribe` and `advertise` throw
-  `ConfigError` for a port whose table is missing or refused, so a missing
-  `[ports.inputs.<name>]` exits 78.
-- `started(hypha::Node&)` runs after every check, just before the run. Start worker
-  threads and send latched messages there. Throw to refuse the run (70).
+- The constructor and `setup()` throw `hypha::ConfigError` or `hypha::ParameterError` for a refused
+  configuration (78); any other exception is 70. `subscribe` and `advertise` throw `ConfigError` for a
+  missing or refused port table, so a missing `[ports.inputs.<name>]` exits 78.
+- `started(hypha::Node&)` runs after every check, just before the run: start worker threads and send
+  latched messages there. Throw to refuse the run (70).
 - `failRun("reason")` ends the run as failed from any thread (70). `failRun(hypha::ConfigError("reason"))`
-  does the same for a configuration fault found after start, such as a first frame larger than
-  the configured limit, and returns 78, which `hypha launch` does not restart. The first report
-  decides the code.
-- The destructor runs on every way out: its body first, then the members (the endpoints),
-  then the node. Stop and join every thread of the class in the body.
+  does the same for a configuration fault found after start (a first frame over the configured limit) and
+  returns 78, which `hypha launch` does not restart. The first report decides the code.
+- The destructor runs on every way out: its body, then the members (the endpoints), then the node. Stop
+  and join every thread of the class in the body.
 - A callback runs in the run, on one thread. It must not block.
 
-A custom `main()` that builds a `hypha::Node` is for a bounded probe or tool that ends
-by itself ([cpp-api.md](cpp-api.md) §2). It publishes no `~/state` and no
-`~/introspection`, refuses no unread key, and maps its own exit codes. A node that runs
-until stopped is never written that way.
+A custom `main()` that builds a `hypha::Node` is for a bounded probe or tool that ends by itself
+([cpp-api.md](cpp-api.md) §2). It publishes no `~/state` or `~/introspection`, refuses no unread key and
+maps its own exit codes. A node that runs until stopped is never written that way.
 
 ### 10.3 Literal topic or port name
 
-`hypha::Topic{...}` names a literal topic that code fixes. A bare string names a
-port table of the parameter file. ROS 1:
+`hypha::Topic{...}` names a literal topic fixed in code; a bare string names a port table of the
+parameter file. ROS 1:
 
 ```cpp
 std::string scanTopic;
@@ -1128,8 +1020,7 @@ this->pose_ = node.advertise<geometry_msgs::PoseStamped>("pose");  // [ports.out
 this->tfOut_ = node.advertise<tf2_msgs::TFMessage>(hypha::Topic{"/tf"});  // a literal topic
 ```
 
-Assign each endpoint to a member of the application, as in §10.2: an endpoint held by
-a local is destroyed when `setup()` returns.
+Assign each endpoint to a member, as in §10.2: an endpoint held by a local dies when `setup()` returns.
 
 ```toml
 [ports.inputs.scan]
@@ -1139,12 +1030,12 @@ topic = "/lidar/points"
 topic = "~/pose"
 ```
 
-- The `scan_topic` parameter is gone: the topic is the `topic` key of
-  `[ports.inputs.scan]`. A plain entry `scan = "/x"` is refused.
-- A topic is absolute (`/lidar/points`) or private (`~/pose`, which is
-  `/<node name>/pose`). A relative name is refused with `InvalidTopic`.
-- An input that a deployment may leave unwired takes `hypha::optionalTopic`. An
-  empty `topic = ""` then disables it, and `enabled()` is false:
+- The `scan_topic` parameter is gone: the topic is the `topic` key of `[ports.inputs.scan]`. A plain entry
+  `scan = "/x"` is refused.
+- A topic is absolute (`/lidar/points`) or private (`~/pose`, which is `/<node name>/pose`). A relative
+  name is refused with `InvalidTopic`.
+- An input a deployment may leave unwired takes `hypha::optionalTopic`; `topic = ""` then disables it, and
+  `enabled()` is false:
 
 ```cpp
 this->odom_ = node.subscribe<nav_msgs::Odometry>(
@@ -1158,17 +1049,17 @@ if (!this->odom_.enabled()) {
 
 | ROS 1 | hypha | Meaning |
 |---|---|---|
-| `msg.header.stamp.toSec()` | `hypha::fromRosTime(msg.header.stamp)` (`hypha/message_stamp.h`) | Returns `std::optional<hypha::Time>`. Empty when `nsecs` is one second or more. `Time::nanos()` gives integer nanoseconds. |
+| `msg.header.stamp.toSec()` | `hypha::fromRosTime(msg.header.stamp)` (`hypha/message_stamp.h`) | Returns `std::optional<hypha::Time>`, empty when `nsecs` is one second or more. `Time::nanos()` gives integer nanoseconds. |
 | `header.stamp = ros::Time::now()` | `header.stamp = hypha::toRosTime(hypha::now())` | Throws `std::out_of_range` for a time before the epoch or after 2106. |
-| `header.stamp = ros::Time(seconds)`, `ros::Time(sec, nsec)`, `ros::Time().fromNSec(n)` | `hypha::rosTimeFromSeconds(seconds)`, `hypha::rosTimeFromNanos(n)` (`hypha/message_stamp.h`) | The same checks as `toRosTime`. They are named by unit, not overloads of `toRosTime`: an integer is never taken for seconds. |
+| `header.stamp = ros::Time(seconds)`, `ros::Time(sec, nsec)`, `ros::Time().fromNSec(n)` | `hypha::rosTimeFromSeconds(seconds)`, `hypha::rosTimeFromNanos(n)` (`hypha/message_stamp.h`) | The same checks as `toRosTime`. Named by unit, not overloads of `toRosTime`, so an integer is never taken for seconds. |
 | `ros::spin()` | `hypha::runNode<App>(argc, argv, "name")` | Runs `node.run()` and returns the exit code of §10.2. |
-| `ros::shutdown()` from another thread | `hypha::requestStop()` | The one call that another thread may make on a running node. For a failure, `failRun(reason)` in the application. |
-| `pub.publish(msg)` (no result) | `publish(msg)` returns `bool` (`[[nodiscard]]`); `lastPublishStatus()` returns the `Status` of the last attempt; `publishOrWarn(msg)` logs a refusal | The status names the reason: a disabled publisher, a message that is too large, an exhausted pool, a transport failure. |
-| `ROS_WARN_THROTTLE(1, ...)` | `HYPHA_LOG_WARN_THROTTLE(1.0, "{}", x)` | The first call writes, later calls at most once per period. Host monotonic time. |
-| `ROS_WARN_ONCE`, `ROS_WARN_COND` | `HYPHA_LOG_WARN_WHEN(state, false, ...)` | Writes when `state` changes from false to true at that call site. |
-| `pub.getNumSubscribers()` | `pub.subscriberCount()` | `std::optional<size_t>`. Empty: the count is unavailable (the publisher is disabled, or the transport cannot count). `0`: counted, no subscriber now. |
+| `ros::shutdown()` from another thread | `hypha::requestStop()` | The one call another thread may make on a running node. For a failure, `failRun(reason)`. |
+| `pub.publish(msg)` (no result) | `publish(msg)` returns `bool` (`[[nodiscard]]`); `lastPublishStatus()` gives the `Status` of the last attempt; `publishOrWarn(msg)` logs a refusal | The status names the reason: a disabled publisher, a message too large, an exhausted pool, a transport failure. |
+| `ROS_WARN_THROTTLE(1, ...)` | `HYPHA_LOG_WARN_THROTTLE(1.0, "{}", x)` | The first call writes, later calls at most once per period, on host monotonic time. |
+| `ROS_WARN_ONCE`, `ROS_WARN_COND` | `HYPHA_LOG_WARN_WHEN(state, false, ...)` | Writes when `state` turns from false to true at that call site. |
+| `pub.getNumSubscribers()` | `pub.subscriberCount()` | `std::optional<size_t>`. Empty: no count available (a disabled publisher, or a transport that cannot count). `0`: counted, no subscriber now. |
 
-Do not gate optional work on an empty count. Skip it only for a counted zero:
+Skip optional work only on a counted zero, never on an empty count:
 
 ```cpp
 const std::optional<size_t> count = pub.subscriberCount();
@@ -1178,15 +1069,14 @@ if (!nobodyListens) {
 }
 ```
 
-The count is the subscribers of every node on the machine at that instant. It is
-not delivery. A cycle `Output::hasSubscribers()` treats an empty count as watched.
+The count is the subscribers of every node on the machine at that instant, not delivery. A cycle
+`Output::hasSubscribers()` treats an empty count as watched.
 
 ### 10.5 Queue depth
 
-A subscriber queues the `maxDepth` of its topic's policy. The limit of 32 belongs
-to the `default` policy. A topic that needs a deeper queue, such as a ROS IMU
-subscriber with `queue_size` 200, needs its own policy. Declare it once, in the
-policy header that every node of the stack includes, and map the message type to it:
+A subscriber queues the `maxDepth` of its topic's policy; 32 is the `default` policy's. A topic that
+needs a deeper queue, such as a ROS IMU subscriber with `queue_size` 200, needs a policy of its own.
+Declare it once, in the policy header every node of the stack includes, and map the type to it:
 
 ```cpp
 // my_stack/qos_policies.h: included by every node of the stack
@@ -1205,34 +1095,30 @@ struct hypha::QosOf<sensor_msgs::Imu>
 };
 ```
 
-- `maxDepth` is 1 to 1024. `publishers` and `subscribers` are 1 to 256. `name` is 1
-  to 32 letters, digits, `_`, `-` or `.`. A value outside is refused with
-  `InvalidArgument`.
-- Every typed endpoint of the topic declares the same name and limits (through
-  `QosOf<M>` or the `hypha::Qos` option). A different policy is refused with
-  `QosMismatch`: `advertise` and `subscribe` throw `hypha::ConfigError`.
-- The endpoint that opens a topic first creates it. A raw endpoint, a player
-  (`hypha play`) or a bridge declares no policy, so it creates the topic with
-  `default`, and a typed endpoint with the deeper policy is then refused. Start the
-  application nodes first, or map the type to `default`.
+- `maxDepth` is 1 to 1024; `publishers` and `subscribers` 1 to 256; `name` 1 to 32 letters, digits, `_`,
+  `-` or `.`. A value outside is refused with `InvalidArgument`.
+- Every typed endpoint of the topic declares the same name and limits (through `QosOf<M>` or the
+  `hypha::Qos` option). Another policy is refused with `QosMismatch`: `advertise` and `subscribe` throw
+  `hypha::ConfigError`.
+- The endpoint that opens a topic first creates it. A raw endpoint, `hypha play` or a bridge declares no
+  policy, so it creates the topic with `default`, and a typed endpoint with the deeper policy is then
+  refused. Start the application nodes first, or map the type to `default`.
 
 ### 10.6 Threads
 
-`Node::run()` runs every subscription and timer callback on one thread. The framework
-creates no thread. One endpoint belongs to one thread at a time. A worker thread that
-publishes therefore owns its publisher, or every access to that publisher is serialized
-by the application. Only `hypha::requestStop()` and `failRun()` may be called from another
-thread while the node runs.
+`Node::run()` runs every subscription and timer callback on one thread, and the framework creates no
+thread. An endpoint belongs to one thread at a time, so a worker that publishes owns its publisher, or the
+application serializes every access to it. Only `hypha::requestStop()` and `failRun()` may be called from
+another thread while the node runs.
 
-The application starts a worker in `started()` and joins it in its destructor. The
-node's stop is `this->stopToken()`, a `std::stop_token` that `runNode` stops when the run
-ends, before the destructor runs, whatever ended it (`requestStop()`, a signal,
-`failRun()`, a refused start-up). The worker takes it by copy and ends its waits on it:
-`hypha::sleepFor()` and `hypha::Rate` of `<hypha/worker.h>`
-([cpp-api.md](cpp-api.md#25-a-worker-thread-ends-at-the-nodes-stop)) return `false` at the
-stop, so a ten-second wait ends with the node. A blocking read in the loop takes a
-timeout that returns to the loop check: a read with no timeout never sees the stop, and
-the join then waits forever. A thread that fails calls `failRun()`:
+The application starts a worker in `started()` and joins it in its destructor. The node's stop is
+`this->stopToken()`, a `std::stop_token` that `runNode` stops when the run ends, before the destructor,
+whatever ended it (`requestStop()`, a signal, `failRun()`, a refused start-up). The worker takes it by
+copy and ends its waits on it: `hypha::sleepFor()` and `hypha::Rate` of `<hypha/worker.h>`
+([cpp-api.md](cpp-api.md#25-a-worker-thread-ends-at-the-nodes-stop)) return `false` at the stop, so a
+ten-second wait ends with the node. A blocking read in the loop takes a timeout that returns to the loop
+check; a read with no timeout never sees the stop, and the join waits forever. A failing thread calls
+`failRun()`:
 
 ```cpp
 #include <hypha/hypha.h>
@@ -1290,10 +1176,10 @@ class LidarNode final : public hypha::ApplicationNode
 };
 ```
 
-A vendor SDK that calls back on its own threads (a lidar's cloud, IMU and fault callbacks)
-may not publish from them: a publisher belongs to one thread. The callbacks push into a
-`hypha::Handover<Kinds...>` (`<hypha/handover.h>`), and the one worker above pops and
-publishes. It is ROS's callback queue, bounded, with the drops counted:
+A vendor SDK that calls back on its own threads (a lidar's cloud, IMU and fault callbacks) may not publish
+from them, since a publisher belongs to one thread. The callbacks push into a `hypha::Handover<Kinds...>`
+(`<hypha/handover.h>`), and the one worker pops and publishes: ROS's callback queue, bounded, with drops
+counted.
 
 ```cpp
 using Messages = hypha::Handover<sensor_msgs::PointCloud2, sensor_msgs::Imu, hesai::LossPacket>;
@@ -1312,30 +1198,28 @@ while (auto message = this->handover_.pop()) {
 HYPHA_LOG_INFO("hand-over: {} messages dropped", this->handover_.dropped());
 ```
 
-`popFor(timeout)` returns empty at the timeout too (`stopped()` tells the two apart), for a
-worker that also checks a state between messages. A subscriber callback that must not
-block (a write to a serial port) pushes the same way, and the device's thread pops. The
-count is in `dropped()` and `dropped<Kind>()`, and in the log; it is not yet in `~/state`.
-[examples/sensor_pipeline](../examples/sensor_pipeline/README.md) uses it for one kind.
+`popFor(timeout)` also returns empty at the timeout (`stopped()` tells the two apart), for a worker that
+checks a state between messages. A subscriber callback that must not block (a write to a serial port)
+pushes the same way, and the device's thread pops. The count is in `dropped()`, `dropped<Kind>()` and the
+log, not yet in `~/state`. [examples/sensor_pipeline](../examples/sensor_pipeline/README.md) uses it for
+one kind.
 
-A timer counts the periods it did not fire in, because a callback or the run loop
-ran longer than one period:
+A timer counts the periods it did not fire in, because a callback or the run loop ran longer than one
+period; read it where the node can log it:
 
 ```cpp
 const uint64_t missed = this->timer_.missedCount();   // periods never fired in
 ```
 
-Read `missedCount()` where the node can log it. A subscriber counts the samples it lost
-before it read them, and the frames it refused:
+A subscriber counts the samples it lost before reading them, and the frames it refused:
 
 ```cpp
 const uint64_t lost = this->scan_.missingSequences();      // frames lost before they were read
 const hypha::SubscriberMetrics m = this->scan_.metrics();  // m.sequenceGap, m.invalidFrame, ...
 ```
 
-`missingSequences()` grows on a queue overflow. `m.sequenceGap` counts frames that
-arrived and were refused because their sequence was not newer; a lost frame does not
-raise it. Both may be read from any thread while the node runs
+`missingSequences()` grows on a queue overflow. `m.sequenceGap` counts frames that arrived and were
+refused as not newer; a lost frame does not raise it. Both may be read from any thread while the node runs
 ([cpp-api.md](cpp-api.md) §7).
 
 ### 10.7 TF in an application
@@ -1343,13 +1227,12 @@ raise it. Both may be read from any thread while the node runs
 The facts of [cpp-api.md](cpp-api.md) §10 apply:
 
 - Dynamic transforms go to `/tf`: `node.advertise<tf2_msgs::TFMessage>(hypha::Topic{"/tf"})`.
-- A static broadcaster publishes on `/tf_static`, latched. A late subscriber gets only
-  the last message, so the broadcaster keeps every static transform it owns, keyed by
-  child frame, and sends the whole set each time. `hypha::StaticTransformBroadcaster`
-  does this: `statics.send(baseToLidar)` keeps the transform and publishes the set.
-- `hypha::TransformBuffer` looks a transform up at a message stamp. The run of the node
-  fills it from `/tf` and `/tf_static`; a lookup never waits and may come from any
-  thread, a worker thread too:
+- A static broadcaster publishes on a latched `/tf_static`. A late subscriber gets only the last message,
+  so the broadcaster keeps every static transform it owns, by child frame, and sends the whole set each
+  time. `hypha::StaticTransformBroadcaster` does this: `statics.send(baseToLidar)` keeps the transform
+  and publishes the set.
+- `hypha::TransformBuffer` looks a transform up at a message stamp. The node's run fills it from `/tf` and
+  `/tf_static`; a lookup never waits and may come from any thread, a worker included:
 
 ```cpp
 #include <hypha/transform_buffer.h>
@@ -1373,16 +1256,15 @@ if (stamp.has_value()) {
     const auto found = this->tf_.lookup("map", "lidar", *stamp);
     if (!found) {
         // found.error() is a hypha::TransformError: UnknownFrame, NotConnected,
-        // BeforeBuffer, AfterBuffer or InvalidFrame
+        // BeforeBuffer, AfterBuffer, InvalidFrame or Refused
     }
 }
 ```
 
-- The application creates the buffer in `setup()` and destroys it with itself, as the
-  header requires, and joins a worker thread before that. Nothing is ingested unless the
-  node runs. The buffer keeps 10 s of dynamic transforms per frame unless the constructor
-  gets another duration. `hypha::Transforms` is the port of a cycle; its lookup throws
-  `std::logic_error` outside a step.
+The application creates the buffer in `setup()` and destroys it with itself, as the header requires, and
+joins any worker before that. Nothing is ingested unless the node runs. The buffer keeps 10 s of dynamic
+transforms per frame unless the constructor gets another duration. `hypha::Transforms` is a cycle's port;
+its lookup throws `std::logic_error` outside a step.
 
 ### 10.8 A list of scalars in the parameter file
 
@@ -1394,57 +1276,49 @@ const std::array<double, 3> extrinsic = hypha::config().requiredArray<double, 3>
 const std::optional<std::vector<double>> offsets = hypha::config().optionalArray<double>("offsets");
 ```
 
-`requiredArray<T>` returns a `std::vector<T>`; `requiredArray<T, N>` returns a
-`std::array<T, N>` and throws `ParameterError` for any other length (`hypha: parameter
-'lidar_extrinsic': expected 3 elements, found 4`). `optionalArray` returns an empty
-`std::optional` only when the key is absent. Each element gets the conversion and the
-range check of `required<T>`, and an error names the element, for example
-`lidar_extrinsic[2]`. Check the range of the values in the application. `ConfigList`
-remains for a list of tables (`[[sensors]]`), whose entries may hold arrays and lists
-themselves. A parameter that ROS accepts as one value or as a list is read with
-`requiredScalarOrArray<T>(key)`; a flat list that is a matrix, with
-`requiredMatrix<T>(key, rows, cols)`; a list of lists (`[[1, 0], [0, 1]]`) is not read,
-write the flat list.
+- `requiredArray<T>` returns a `std::vector<T>`; `requiredArray<T, N>` a `std::array<T, N>`, and throws
+  `ParameterError` for another length (`hypha: parameter 'lidar_extrinsic': expected 3 elements, found
+  4`). `optionalArray` is empty only when the key is absent.
+- Each element gets the conversion and range check of `required<T>`, and an error names the element
+  (`lidar_extrinsic[2]`). Check the values' range in the application.
+- A list of tables (`[[sensors]]`) is a `ConfigList`, whose entries may hold arrays and lists themselves.
+- A parameter ROS accepts as one value or a list is `requiredScalarOrArray<T>(key)`; a flat list that is a
+  matrix is `requiredMatrix<T>(key, rows, cols)`. A list of lists (`[[1, 0], [0, 1]]`) is not read: write
+  the flat list.
 
 ### 10.9 A runnable sensor node and its replay check
 
-[examples/sensor_pipeline](../examples/sensor_pipeline/README.md) applies 10.2 to 10.8 in
-two `ApplicationNode`s: a 400 Hz IMU with `maxDepth = 200`, 10 Hz point clouds of 262144
-bytes of data, one timer, and one worker thread that owns the result publisher, looks the
-transform up at the cloud's stamp and publishes. Its replay recipe, `replay_check.sh`,
-runs the node on simulated time from a recorded fixture of 98296 bytes with `hypha play
---clock` and `hypha record --sync`, and makes three checks:
+[examples/sensor_pipeline](../examples/sensor_pipeline/README.md) applies 10.2 to 10.8 in two
+`ApplicationNode`s: a 400 Hz IMU with `maxDepth = 200`, 10 Hz point clouds of 262144 bytes of data, one
+timer, and one worker thread that owns the result publisher, looks the transform up at the cloud's stamp
+and publishes. Its replay recipe, `replay_check.sh`, runs the node on simulated time from a recorded
+fixture of 98296 bytes with `hypha play --clock` and `hypha record --sync`, and makes three checks:
 
-- **Loss.** The node prints `missingSequences()` and `metrics()` of each subscriber. A
-  replay at `--rate 1` reports `missing=0`; slow mode (`[slow] enabled = true`) shows a
-  growing count, live and in a replay, since nothing waits for an `ApplicationNode`.
-- **Timer misses.** The node prints `Timer::missedCount()`; the stalls of slow mode
-  show as misses.
-- **Comparison by stamp.** `sensor_pipeline_compare` reads two recordings with the test
-  MCAP reader and pairs the outputs by `header.stamp`: two runs of the node, or a run and
-  the ROS node's golden output.
+- Loss: the node prints each subscriber's `missingSequences()` and `metrics()`. A replay at `--rate 1`
+  reports `missing=0`; slow mode (`[slow] enabled = true`) shows a growing count, live and in a replay,
+  since nothing waits for an `ApplicationNode`.
+- Timer misses: the node prints `Timer::missedCount()`; slow mode's stalls show as misses.
+- Comparison by stamp: `sensor_pipeline_compare` reads two recordings with the test MCAP reader and
+  pairs the outputs by `header.stamp`: two runs of the node, or a run and the ROS node's golden output.
 
-An `ApplicationNode` on simulated time takes no part in the replay lockstep (#153): its
-callbacks run as their samples arrive, and the player does not wait for it
-([execution-model.md](execution-model.md) §11.2). Its replays are not identical from
-run to run; a node that needs a deterministic replay is built from cycles.
+An `ApplicationNode` on simulated time takes no part in the replay lockstep (#153): its callbacks run as
+samples arrive, and the player does not wait for it ([execution-model.md](execution-model.md) §11.2).
+Its replays differ from run to run; a node that needs a deterministic replay is built from cycles.
 
 ### 10.10 Test an application
 
-`StepHarness` runs cycle steps, and an `ApplicationNode` has none. Test it at three levels,
-as [examples/sensor_pipeline](../examples/sensor_pipeline/README.md) does for the bus:
+`StepHarness` runs cycle steps, and an `ApplicationNode` has none. Test it at three levels, as
+[examples/sensor_pipeline](../examples/sensor_pipeline/README.md) does for the bus:
 
-1. **Logic.** Keep the ROS node's logic in classes that need no `Node`, and test them
-   as in Step 6. A callback of the application then only calls them.
-2. **Start-up.** Run the binary with a missing parameter file, a malformed one and one
-   without its `[ports.*]` tables, and expect exit 78: `startup_exit_code.cmake`,
-   registered for each case in the example's `CMakeLists.txt` with `hypha_add_test`.
-   `startup_exit_code.cmake` is not installed with the SDK, but `hypha_add_test` is
-   (`hyphaTesting.cmake`). A port against the installed SDK copies
-   `examples/sensor_pipeline/startup_exit_code.cmake` from the hypha source tree into its
-   own test folder, and registers each case with `hypha_add_test` and `-P` on that copy, as
-   the example's `CMakeLists.txt` does. Installing the script beside `hyphaTesting.cmake`
-   is a follow-up.
-3. **The bus.** Replay a recorded input into the running node and compare its output
-   by stamp: `replay_check.sh`, registered as `sensor_pipeline_replay_check`. The
-   recipe, and the comparison with a ROS golden, are in the example's README.
+1. Logic: keep the ROS node's logic in classes that need no `Node`, and test them as in Step 6. A
+   callback then only calls them.
+2. Start-up: run the binary with a missing parameter file, a malformed one, and one without its
+   `[ports.*]` tables, and expect exit 78: `startup_exit_code.cmake`, registered per case in the example's
+   `CMakeLists.txt` with `hypha_add_test`. The script is not installed with the SDK, but `hypha_add_test`
+   is (`hyphaTesting.cmake`): a port against the installed SDK copies
+   `examples/sensor_pipeline/startup_exit_code.cmake` from the hypha source tree into its own test folder
+   and registers each case with `hypha_add_test` and `-P` on that copy, as the example does. Installing
+   the script beside `hyphaTesting.cmake` is a follow-up.
+3. The bus: replay a recorded input into the running node and compare its output by stamp:
+   `replay_check.sh`, registered as `sensor_pipeline_replay_check`. The recipe, and the comparison with a
+   ROS golden, are in the example's README.

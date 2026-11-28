@@ -50,16 +50,16 @@ run():
 
 What follows from this:
 
-- **Housekeeping needs a running `WaitSet`.** A late subscriber of a latched topic gets
+- Housekeeping needs a running `WaitSet`. A late subscriber of a latched topic gets
   the last sample when the publisher's `WaitSet` hears the graph event that a subscriber
   creation fires (`hypha/hk/graph/v1`), or when the publisher sends again. Schema records
   need no run: an endpoint writes its record when it opens.
-- **Attachments freeze during a run.** Create subscriptions and cycles before `run()`; one
+- Attachments freeze during a run. Create subscriptions and cycles before `run()`; one
   created during a run is refused with `InvalidState`. Timers are the exception: a
   callback may create a timer on host time or on the node's own simulated clock (not on a
   clock the node does not own), and may `cancel()` and `reset()` one
   ([cpp-api.md](cpp-api.md) §3).
-- **One thread per node.** A slow callback delays every other callback of the node. Work
+- One thread per node. A slow callback delays every other callback of the node. Work
   that must not wait goes to a thread you create, with your own locking, or to another
   process.
 
@@ -135,10 +135,10 @@ A callback runs on the thread that must deliver every other answer, so a call th
 for a round trip would stop the loop that completes it. Such calls are refused inside a
 dispatch with `InvalidState`:
 
-- **Schema lookups.** Resolve before the run (`hypha_schema_lookup`, Rust
+- Schema lookups: resolve before the run (`hypha_schema_lookup`, Rust
   `BusNode::resolve_schema_hash`). A later lookup of the same type answers from the cache,
   also inside a callback.
-- **Blocking service calls** (`callAndWait()`, `waitForServer()`, FSR-43). In a callback,
+- Blocking service calls (`callAndWait()`, `waitForServer()`, FSR-43). In a callback,
   call `call(request, onResult)`; `onResult` runs at a later turn, never inside `call()`
   ([cpp-api.md](cpp-api.md) §8). A server's handler also runs on the run thread; it answers
   there or defers the request to a thread that may wait.
@@ -166,11 +166,11 @@ takes its rate from `rate_hz` in `[cycle]` or from `setRate()` in `setup()`, and
 triggers from `setTrigger(port)`. The cycle has the node's name; a composed `hypha::Cycle`
 has its own and uses `setRate()`.
 
-**Timers first.** Each turn runs due timers and cycles, in registration order, before new
+Timers first: each turn runs due timers and cycles, in registration order, before new
 ingress. A step therefore reads data ingested in an earlier turn, and a slow earlier
 callback delays later cycles.
 
-**`CycleTime`.** `now` is the step's framework time, `stamp` the same as a ROS header
+`CycleTime`: `now` is the step's framework time, `stamp` the same as a ROS header
 stamp, `dt` the time since the previous step started (none on the first step), `missed` the
 missed periods. `hypha::now()` returns `time.now` while the step runs. On host time `dt` is
 monotonic, so a system-clock step never makes it negative; `now` and `stamp` follow the
@@ -178,20 +178,20 @@ system clock. A forward gap shows in `dt` and `missed`, with no catch-up burst. 
 time a clock that goes back ends the run with `ClockRewound` (section 11.1). A paused
 simulation stops cycles while ingress and housekeeping go on.
 
-**Capture.** A `Latest` input selects the newest accepted sample. A queued (`Arrivals`)
+Capture: a `Latest` input selects the newest accepted sample. A queued (`Arrivals`)
 input has its own cursor, examines up to its share per step (section 6.5) and keeps the
 rest for a later step. A step can see no new sample while its input is healthy: test
 `samples().empty()` for "nothing new", and the verdict for health (`Usable` within the
 limit, `Stale` after). Captured samples are consumed before the step runs, so a failed step
 does not see them again.
 
-**Decode.** The C++ SDK decodes samples into the ports before the step. A `Latest` port
+Decode: the C++ SDK decodes samples into the ports before the step. A `Latest` port
 decodes a value once, when it becomes the value. A sample that does not decode fails
 nothing: it is counted, logged at most once per 10 s per input, and the input is judged
 without it. A `Latest` port keeps its previous value (`lastKnown()`; `*port` reads only a
 usable value); an `Arrivals` port delivers the other samples.
 
-**Send.** `send(message)` serializes into a transport loan held until the step returns.
+Send: `send(message)` serializes into a transport loan held until the step returns.
 Each output has a per-step send limit (default 1, `perStep()`), and its publisher holds
 that many loans. After a successful step the loans go out in call order across outputs;
 after a failed step they are released unsent. Exceeding a send limit fails the step with
@@ -200,31 +200,31 @@ diagnostics; reading them does not move the capture.
 
 ### 6.2 Cycle timing limits
 
-- **No deadline guarantee.** Due cycles run in registration order, and a slow step delays
+- No deadline guarantee. Due cycles run in registration order, and a slow step delays
   the ones after it. The delay from a sample's arrival to the step that reads it depends on
   the work limits of section 5 and the other registrations: measure it on the target.
-- **`now` is read before the decode**, so it is not when the algorithm runs. Time real work
+- `now` is read before the decode, so it is not when the algorithm runs. Time real work
   with `hypha::steadyNow()`. A callback's duration includes decode, step and encode.
-- **On host time `now` is the wall time when the step starts**, not its deadline, so it
+- On host time `now` is the wall time when the step starts, not its deadline, so it
   varies with how late the run woke (section 11).
-- **`missed` is a per-step delta**, 0 when on time, never a total (`Cycle::health()` keeps
+- `missed` is a per-step delta, 0 when on time, never a total (`Cycle::health()` keeps
   the total). A host timer starts counting at the first run turn. A triggered step, a
   replay step and a rewind report 0; a forward jump of `/clock` runs one step per period
   instead. A system-clock step is not a gap. A cycle committed before the first simulated
   time arrives reports a large count at its first tick: start such a cycle after simulated
   time arrives.
-- **A managed source copies each payload** into its history below the C ABI and releases
+- A managed source copies each payload into its history below the C ABI and releases
   the transport loan at once, except a large `View` input read in place (cpp-api.md §5.0).
   The history limit counts samples, not bytes. Never reinterpret a serialized payload as a
   C++ message with vectors or strings.
-- **Rate-cycle inputs do not wake the `WaitSet`**; only triggers do (section 6.6). Each tick
+- Rate-cycle inputs do not wake the `WaitSet`; only triggers do (section 6.6). Each tick
   drains every bound source into its history before capture; cycles that share a source
   share its history. Size a source's queue for at least one period of arrivals: an
   overflow drops old samples, and a queued input counts the sequence gap in
   `overrun_total` after the next surviving sample (a `Latest` input does not).
-- **On simulated time the `/clock` subscriber is notified**, so the node wakes when time
+- On simulated time the `/clock` subscriber is notified, so the node wakes when time
   moves.
-- **Data time.** Every frame carries a framework send time: the framework clock of the
+- Data time: every frame carries a framework send time: the framework clock of the
   publisher, simulated time on a sim-time node, the recorded time from `hypha play`. The
   player publishes `/clock = T` only after every message stamped at or before T
   ([replay-flow-control.md](replay-flow-control.md) §4.3 gives the one exception), and
@@ -232,7 +232,7 @@ diagnostics; reading them does not move the capture.
   after the send floor and a `clock_nanos` at or beyond T. A participant that holds a
   deadline reports less. On simulated time a cycle judges its inputs in data time
   (section 11.1); on host time, by host transport time.
-- **Services** are the request and reply of `Requests` and `Calls` ports, or of a plain
+- Services are the request and reply of `Requests` and `Calls` ports, or of a plain
   node's server and client (cpp-api.md §8).
 
 ### 6.3 Cycle failure
@@ -247,15 +247,15 @@ diagnostics; reading them does not move the capture.
 | No free loan (`PoolExhausted`) | The message is dropped and the step goes on. The run fails at dispatch unless the output is `diagnostic` (C ABI `DropPoolExhausted`), which counts `output_pool_drops`. The dropped message takes its sequence number, so subscribers count the loss. |
 | `Disconnected`, `Backend`, or a send's `InvalidArgument` or `InvalidState` | The run fails. |
 
-- **The `WaitSet` is one failure domain.** A terminal failure stops the run and every
+- The `WaitSet` is one failure domain. A terminal failure stops the run and every
   cycle of the node. Work that must survive it belongs in another process.
-- **Sends are not atomic.** A later failure does not undo an earlier send or a state
+- Sends are not atomic. A later failure does not undo an earlier send or a state
   change. If the process dies between two sends of one step, consumers get the first and
   never the second, with no loss counted (the unsent frame took no sequence number); the
   second input turns `Stale` after its own limit. Outputs of one step carry one send
   stamp, so a consumer that needs both can compare stamps.
-- **A failed step never replays its captured samples.**
-- **The framework never calls `exit()` and never invents a safe output.** It cannot
+- A failed step never replays its captured samples.
+- The framework never calls `exit()` and never invents a safe output. It cannot
   promise that a stop command reaches the bus after a failure; a system watchdog covers
   that.
 - A failed send and a failed notification after a successful send differ: the second is
@@ -263,7 +263,7 @@ diagnostics; reading them does not move the capture.
 
 ### 6.4 Input supervision
 
-**Every enabled input has a silence limit, or says it has none.** `silence_ms = 0` in its
+Every enabled input has a silence limit, or says it has none. `silence_ms = 0` in its
 table (a ROS timeout of 0.0) or the tag `unsupervised` in code means no limit. Without
 either, the start is refused; an input never loses its limit because a key was left out
 (`hypha_runtime::port_limits`). An *untimed* input is `NeverArrived` before its first
@@ -286,7 +286,7 @@ two checks. Staleness uses one limit, `silence_ms`, for both the verdict (`Stale
    gives `Usable` steps with no new sample, a stopped one gives `Stale` steps.
 4. A port that has received nothing counts from its first evaluation. A sample stamped after
    the capture clock has not aged.
-5. **Stagnation needs a life sign**: an integer in the payload that the original source
+5. Stagnation needs a life sign: an integer in the payload that the original source
    advances, declared with `setAlive()`. It is for data that comes through a relay (a
    driver, the ROS bridge, a gateway), where the frame sequence only proves the relay ran.
    A topic a hypha cycle publishes needs none: its sequence advances only when the step ran,
@@ -297,7 +297,7 @@ two checks. Staleness uses one limit, `silence_ms`, for both the verdict (`Stale
    with no sample is stale, not stagnant. It runs on the step's deadline
    (`CycleTime::scheduled_nanos`: monotonic on host time, simulated time in a replay), not on
    the wall clock.
-7. **Disabled and ignored differ.** A disabled port (an `Optional` port whose `topic`
+7. Disabled and ignored differ. A disabled port (an `Optional` port whose `topic`
    is empty or unset) reads nothing and is never stale or stagnant. An ignored port
    (`setIgnored(true)`) hides its fault from `stale()` and `stagnant()`; `ignored()` shows
    the override.
@@ -306,7 +306,7 @@ The frame's checks each cover their own fault: the CRC corruption, the sequence 
 repeats and reordering, the send time delay and silence, the life sign a relayed source
 that stopped while its relay still sends.
 
-**Log lines** (module `hypha`), once per change, at the end of the step that saw it. There
+Log lines (module `hypha`), once per change, at the end of the step that saw it. There
 is no periodic summary, and the initial wait logs nothing; an untimed input never logs
 `never arrived`. `<in>` is `cycle '<cycle>' input '<port>' (<topic>)`, or `cycle '<cycle>'
 input (<topic>)` without a table. An advisory input's line ends in ` (advisory)` and logs
@@ -356,25 +356,25 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
 6.4, which has no fallback, is never stale and never late). Two triggers may not share one
 topic through `sharing()`, since each sample would step twice (`InvalidArgument`).
 
-1. **One step per trigger sample.** All trigger samples run in one order: framework send
+1. One step per trigger sample. All trigger samples run in one order: framework send
    stamp, then port (the binding index, which is construction order in C++), then arrival
    order. In a step the port that fired holds exactly its sample and every other trigger
    holds none; test `samples()` to see which fired. Two steps at one time give `dt = 0`. A
    turn runs every due trigger sample; the trigger's queue depth bounds them, and a queue
    overflow is a counted transport loss. The share, the cycle budget and the overflow
    discard do not apply to triggers, only to the other `Arrivals` inputs.
-2. **What the step sees.**
-   - **Its time.** `CycleTime::now` is the send stamp of every output of the step. Under
+2. What the step sees.
+   - Its time: `CycleTime::now` is the send stamp of every output of the step. Under
      simulated time it is the trigger sample's send time T (a fallback's own time). On
      host time it is the wall time when the step starts, as for a rate step, so outputs do
      not carry the trigger's stamp: a node that needs it copies the payload's
      `header.stamp` or reads `sentAt(index)` of the trigger port. (`scheduled_nanos` in
      the C ABI is T on simulated time, and the trigger's monotonic send time on host time.)
-   - **The trigger sample** is delivered without a second age check: the schedule judged it
+   - The trigger sample is delivered without a second age check: the schedule judged it
      once (item 3). The step is empty only if the sample does not decode. Each trigger port
      is judged by its newest sample against its own limit: on simulated time the samples
      sent at or before T, aged T − sent; on host time every kept sample.
-   - **The other queued inputs** follow one rule on both clocks: *a trigger step holds what
+   - The other queued inputs follow one rule on both clocks: *a trigger step holds what
      the upstream step that sent its trigger sample sent with it, and nothing a later
      upstream step sent.* One step stamps all its outputs with one send time, so a pair a
      driver publishes (an IMU and a magnetometer message) meets in one step, live and in a
@@ -394,7 +394,7 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
        later one waits with it. The verdict counts every arrived sample. A `Latest` input
        and the TF input capture as on a host-time rate step: the newest kept sample, which
        may be newer than the trigger.
-3. **Fallback.** When no step ran for the shortest silence limit among the timed triggers,
+3. Fallback: when no step ran for the shortest silence limit among the timed triggers,
    one step runs with no trigger sample, and again every shortest limit until a trigger
    comes. Untimed triggers count for no fallback. A cycle whose triggers are all untimed
    runs no fallback, and no step before its first trigger: `~/state` shows its required
@@ -412,12 +412,12 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
      so a wall-clock step moves no fallback. Fallbacks a late turn missed run as one step at
      the latest due time. On simulated time each fallback runs, at the last trigger stamp
      plus multiples of the limit, so replays repeat them.
-4. **Wake-up.** Each trigger wakes the `WaitSet` when its publisher notifies, and the
+4. Wake-up: each trigger wakes the `WaitSet` when its publisher notifies, and the
    `WaitSet` wakes at the next fallback deadline. A wildcard trigger has no listener: the
    cycle polls its triggers every tenth of its shortest limit, at least every millisecond
    (every millisecond if no trigger has a limit). On simulated time the wake follows a
    cycle timer (section 11.1).
-5. **Simulated time: the hold.** A step at T runs when the clock is at least T and every
+5. Simulated time: the hold. A step at T runs when the clock is at least T and every
    upstream of the cycle has reported at least T on `/clock_progress`, so no trigger
    stamped T can still come. (A grid cycle needs only T − 1 ns, since it cuts strictly
    before T.) A held step waits for as long as its upstream does not report; the player's
@@ -426,24 +426,24 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
      last step (from a publisher that reports no progress, or from several publishers whose
      samples arrive out of order) fails the run with `SequenceGap`, and the log names both
      times. A tie with a non-reporting publisher's samples runs in arrival order.
-   - **Service edges need one nanosecond less.** Requests (`hypha::Requests`) and responses
+   - Service edges need one nanosecond less. Requests (`hypha::Requests`) and responses
      (`hypha::Calls`) are cut strictly before T on both kinds of cycle, so a triggered
      step at T needs its service peers at T − 1 ns only. An upstream that also sends the
      cycle a topic still has to report T. Without this, a triggered client and a triggered
      server would wait for each other for good.
-   - **Within one `WaitSet`**, a client and its server hold each other the same way, and so
+   - Within one `WaitSet`, a client and its server hold each other the same way, and so
      do two cycles joined by a topic (section 11.1). Cycles of two `WaitSet`s of one node
      report as one node and are not held: their replay is not deterministic, and for
      services the cycle logs it. A peer that reports no progress (a tool, a plain node) is
      no upstream: its requests and answers are read at the first step after they came.
-6. **Progress and loops.** A triggered cycle reports at most the lowest clock its topic
+6. Progress and loops: a triggered cycle reports at most the lowest clock its topic
    upstreams reported (a cycle of its `WaitSet` that sends a topic it reads counts as one),
    and stays below its earliest pending trigger or fallback. Requests and responses step
    no cycle, so a service peer bounds which steps run, not the reported clock. A feedback
    loop made only of triggered cycles has no delay element and holds for good, until the
    player's `--timeout` ends it with an error naming the loop's nodes. Give a loop a delay
    element: a rate cycle or a clock driver.
-7. **Newest only.** A `newestOnly` trigger (C ABI `HYPHA_CYCLE_INPUT_MODE_NEWEST`; ROS's
+7. Newest only: a `newestOnly` trigger (C ABI `HYPHA_CYCLE_INPUT_MODE_NEWEST`; ROS's
    `queue_size` 1) steps on the newest of its samples due together and passes the older
    ones. Each passed sample is consumed with no step and counted as an overflow discard
    (section 6.5): `work_limit_drops` in its next step's report, `work_limit_drops_total`,
@@ -464,7 +464,7 @@ A cycle can hold a TF input (C++ `hypha::Transforms`, C ABI `hypha_cycle_bind_tr
 a buffer of `/tf` and `/tf_static`, below the C ABI. A lookup returns an explicit result and
 never waits.
 
-1. **Filled before the step, under the step's cut.** The input is two queued optional
+1. Filled before the step, under the step's cut. The input is two queued optional
    bindings. Before the step every captured `TFMessage` goes into the buffer (`/tf_static`
    as static): on simulated time the samples sent strictly before a rate step's time, or at
    or before a triggered step's time (section 6.6 item 2); on host time every kept sample. A
@@ -475,29 +475,29 @@ never waits.
    with the count, and counted for good in the node metrics `tf.refused` and
    `tf.undecodable`. The input keeps each frame's last refusal until a transform of that
    frame is accepted again.
-2. **Lookups** name a target, a source and a time, or ask for the latest common time
+2. Lookups name a target, a source and a time, or ask for the latest common time
    (C ABI `latest`, C++ `lookupLatest`). Time 0 is a normal time. Unknown frame, not
    connected, before the buffer and after the buffer are distinct results; an empty name is
    refused and one leading `/` is dropped. A lookup that would fail as unknown, not
    connected or after the buffer while a frame on its chain has a refused newest transform
    answers `Refused` (#123): the producer is broken, not late. A fallback policy ("at the
    stamp, else the newest") is the application's.
-3. **A clock that goes back.** On simulated time the run ends with `ClockRewound` and the
+3. A clock that goes back. On simulated time the run ends with `ClockRewound` and the
    process restarts with an empty buffer (section 11.1). A host wall-clock step does not end
    the run: a dynamic transform stamped more than the buffer length before its frame's
    newest one drops that frame's older transforms, so lookups answer from the new timeline
    at once. Descendants and static transforms keep theirs. Logged once per frame and step:
    `hypha: cycle '<cycle>' TF input: '<child>' in '<parent>' is stamped <d> s before its
    newest transform, more than the <c> s buffer: its older transforms are dropped`.
-4. **Static transforms.** `/tf_static` is read with depth 32, one latched sample per
+4. Static transforms: `/tf_static` is read with depth 32, one latched sample per
    publisher a topic can have, so a late cycle sees every static publisher.
-5. **Losses.** A `/tf` burst larger than the queue is a counted transport loss and, on
+5. Losses: a `/tf` burst larger than the queue is a counted transport loss and, on
    simulated time, fails the replay step with `SequenceGap`; lost samples are never
    interpolated over. A replay step takes at most 32 samples per topic; more pending fails
    with `SequenceGap` and logs the count.
-6. **Loops.** Every `/tf` publisher is an upstream of the cycle. Two triggered cycles that
+6. Loops: every `/tf` publisher is an upstream of the cycle. Two triggered cycles that
    feed each other through TF form the loop of section 6.6 item 6.
-7. **Clear.** `clear()` forgets the dynamic transforms and keeps the static ones (section 6.8).
+7. Clear: `clear()` forgets the dynamic transforms and keeps the static ones (section 6.8).
 
 A plain node uses the same buffer through a transform buffer (C ABI
 `hypha_transform_buffer_create`,
@@ -514,34 +514,34 @@ reset) forgets what it received. A step calls `clear()` on an input or on its `T
 port (C ABI `hypha_cycle_image_clear`). The rules are below the C ABI
 (`hypha_cycle::BindingCapture::clear`, the cycle's TF input).
 
-1. **Applied when the step returns**, like `setIgnored()` and the outputs. The rest of the
+1. Applied when the step returns, like `setIgnored()` and the outputs. The rest of the
    step still reads what it captured (`*port`, `samples()`, every lookup). Two clears of one port in one step are one.
-2. **What an input forgets:** its value (`has()` and `lastKnown()` of a `Latest` port turn
+2. What an input forgets: its value (`has()` and `lastKnown()` of a `Latest` port turn
    false and throw), and the samples the step's capture admitted and left pending. A rate
    step leaves none pending; a host-time triggered step can leave those sent after its
    trigger (section 6.6 item 2), and they are dropped. A sample the capture did not admit
    stays (on host time one that arrived after capture, on simulated time one sent at or
    after the step's time). So a clear at step T drops exactly what was pending at T, in
    every run and every `--chunk`.
-3. **A trigger port cannot be cleared**: its pending samples are planned steps. `clear()`
+3. A trigger port cannot be cleared: its pending samples are planned steps. `clear()`
    throws `std::logic_error` (C ABI `InvalidArgument`).
-4. **Supervision.** Until a sample after the clear arrives, the input has no value and is
+4. Supervision: until a sample after the clear arrives, the input has no value and is
    `NeverArrived`. Silence keeps counting from the newest sample before the clear: the input turns `Stale` on
    the schedule it had without the clear, so a clear never hides a stopped source and logs
    nothing for one that keeps sending. Stagnation keeps its
    value and timer; `received()` and `deliveredCount()` keep counting. The next usable
    sample logs `<in> is usable again`.
-5. **Counters and log.** Dropped samples count in `cleared_total` of `bindingHealth()`
+5. Counters and log: dropped samples count in `cleared_total` of `bindingHealth()`
    (cause 4 of section 6.5), in no loss counter, and not in `~/state`'s `dropped`: a clear
    is the application's choice. Each clear logs one INFO line: `hypha: <in> cleared: <n>
    pending sample(s) dropped`.
-6. **The TF input.** `Transforms::clear()` forgets every dynamic transform, like tf2's
+6. The TF input: `Transforms::clear()` forgets every dynamic transform, like tf2's
    `Buffer::clear()`, and keeps the static ones. A lookup through a forgotten frame answers
    `UnknownFrame` (or `Refused` if its newest transform was refused) until a new transform
    arrives, and an earlier stamp then starts a new history. Logged: `hypha: cycle '<cycle>'
    TF input cleared: <n> dynamic frame(s) forgotten, static transforms kept`. The TF bindings take every admitted sample before the step, so no
    `/tf` sample is left pending to drop.
-7. **Replay.** A reset at step T forgets the samples stamped before T, and the step at
+7. Replay: a reset at step T forgets the samples stamped before T, and the step at
    T + period sees those stamped in [T, T + period). A `testing::StepHarness` step records
    the clear (`cleared(port)`) and applies it when the step returns: the input is
    `NeverArrived` until the test gives it a value, and a Transforms port keeps only its
@@ -596,11 +596,11 @@ Two `WaitSet`s on two threads do, so state they share needs your own locking.
 It may publish, read a subscriber that no `WaitSet` drives, read the schema caches, and ask
 for a stop. It may **not**:
 
-- **Attach.** Attachments are frozen for the run (`InvalidState`). It may detach a
+- Attach: attachments are frozen for the run (`InvalidState`). It may detach a
   registration of its own `WaitSet`; that registration is never dispatched again, and is
   removed and its context released when the run returns. A detach from another thread
   during a run is refused.
-- **Block on a reply.** A service call is `call(request, onResult)`, answered at a later
+- Block on a reply. A service call is `call(request, onResult)`, answered at a later
   turn; a blocking call is refused (section 5.1).
 
 Detach a registration before you destroy the object its context points to. The endpoint
@@ -647,20 +647,20 @@ topic set, so a node that counts foreign traffic sees it.
 `std::runtime_error` if refused (Rust: `attach_timer` on a `WaitSet` you created). It is the
 one periodic registration; there is no timer thread.
 
-- **Clock.** On host time a timer is due on the monotonic clock, so a system-clock step
+- Clock: on host time a timer is due on the monotonic clock, so a system-clock step
   neither delays nor advances it. On Linux a `timerfd` ends the wait at the deadline
   (creating a `WaitSet` without `timerfd` fails with `Backend` code 42); on macOS the wait
   is `select`, which the kernel may defer by up to half the wait, at most about 10 ms. On
   simulated time a timer follows `/clock`.
-- **Thread.** It runs on the same thread as the subscription callbacks, never at the same
+- Thread: it runs on the same thread as the subscription callbacks, never at the same
   time.
-- **No burst.** If several periods passed since the last sweep, the callback runs once and
+- No burst. If several periods passed since the last sweep, the callback runs once and
   reports the missed periods; the next on-time call reports 0. This holds for plain timers
   and host-time cycles; a cycle on simulated time replays its deadlines (section 11.1).
-- **No rewind.** When `/clock` moves back, the timer fires nothing and its run ends with
+- No rewind. When `/clock` moves back, the timer fires nothing and its run ends with
   `ClockRewound`; `runNode` restarts the process (section 11.1). A host wall-clock step is
   not a rewind.
-- **A second rate inside a step is a `CycleTimer`**, not a timer ([cpp-api.md](cpp-api.md)
+- A second rate inside a step is a `CycleTimer`, not a timer ([cpp-api.md](cpp-api.md)
   §5.4). The step polls it with `CycleTime`; it ticks on a grid anchored at its first poll
   (or `start(time)`) on the step's time, so a replay repeats its ticks. A poll gives the
   grid instants passed since the last poll. It wakes nothing: a tick runs in the first step
@@ -671,41 +671,41 @@ one periodic registration; there is no timer thread.
 A cycle on simulated time is a replay cycle: it runs every period in data time, so results
 do not depend on how fast the clock moves or on the host.
 
-**A simulator can drive `/clock`.** A rate cycle marked `Cycle::setClockDriver` publishes its
+A simulator can drive `/clock`. A rate cycle marked `Cycle::setClockDriver` publishes its
 start value with no step, then steps only after every participant acknowledged the previous
 value, as `hypha play` waits for its chunks. Its first step is one period after the start.
 The start is 0 to, not including, 2^32 s (the range of `/clock` seconds); another value is
 refused (`hypha_cycle_set_clock_driver`, with the range in `hypha_last_error`). Rules:
 [replay-flow-control.md](replay-flow-control.md) §4.5.
 
-- **Deadlines are on the grid**: whole multiples of the period, the first strictly after the
+- Deadlines are on the grid: whole multiples of the period, the first strictly after the
   first clock value the cycle sees, so the phase does not depend on start time. A clock
   value is a `/clock` sample, `setSimTime`, `advanceSimTime`, or `enableSimTime` with a
   start. The initial zero is a placeholder that sets no phase; `hypha::isClockValid()` is
   false until a value arrives.
-- **One step per expired deadline.** When the clock passes `D1 < D2 < … ≤ now`, inputs are
+- One step per expired deadline. When the clock passes `D1 < D2 < … ≤ now`, inputs are
   drained once, then one step runs per deadline, each with `now = Di`, `missed = 0`, and
   outputs and header stamps of `Di`.
-- **Each step sees its deadline's data**: samples sent before `Di`. A queued input stops its
+- Each step sees its deadline's data: samples sent before `Di`. A queued input stops its
   cursor there; a `Latest` input takes the newest by arrival before it (with several
   publishers, which arrived last depends on host timing, replay-flow-control.md §6.7). A
   sample sent at `Di` belongs to the next step.
-- **Ages are data-time ages**: `Di − sent`, for silence and stagnation alike. A sample 600 ms
+- Ages are data-time ages: `Di − sent`, for silence and stagnation alike. A sample 600 ms
   old at the deadline is stale under a 500 ms limit, whatever the host speed.
-- **Wake-ups follow the clock**: the node wakes on each `/clock` event; timers do not poll.
-- **Progress is reported per `/clock` sample.** After each turn, a `WaitSet` with a replay or
+- Wake-ups follow the clock: the node wakes on each `/clock` event; timers do not poll.
+- Progress is reported per `/clock` sample. After each turn, a `WaitSet` with a replay or
   triggered cycle publishes `hypha_msgs/ReplayProgress` on `/clock_progress`: the node's
   name, a clock value and the send time of the sample it answers. First it drains the inputs
   of every replay cycle (not its plain subscriptions), so samples sent before that `/clock`
   are in the histories. The value is the sample's, lowered to 1 ns below the earliest
   deadline not yet run. Every new sample gets a report, even at a repeated value.
-- **A held deadline waits for upstream nodes**: those that publish the cycle's inputs and
+- A held deadline waits for upstream nodes: those that publish the cycle's inputs and
   `/clock_progress`, except itself. Before deadline `D` each must report at least `D − 1 ns`
   (`D` for a triggered cycle, section 6.6), for a `/clock` sample sent at or after the one a
   restarted process rejoined on. A feedback loop does not deadlock: each node needs only
   the other's deadlines before `D`. A held cycle still reports up to that deadline. Nothing
   in the node times out a hold; the player's `--timeout` names an upstream that stops.
-- **Cycles of one `WaitSet` hold each other as two nodes do.** A cycle that reads a topic
+- Cycles of one `WaitSet` hold each other as two nodes do. A cycle that reads a topic
   (same topic and stream) sent by another cycle of its `WaitSet` treats it as an upstream:
   deadline `D` waits until the other ran every deadline before `D`, a triggered step at T
   until the other ran T. A client and its server in one `WaitSet` do the same (section 6.6
@@ -715,10 +715,10 @@ refused (`hypha_cycle_set_clock_driver`, with the range in `hypha_last_error`). 
   the sender's steps (an `Arrivals` port's `perStep()`: 20 for a 100 Hz sender at `--chunk
   200`); a smaller queue fails the run with `SequenceGap`. Cycles in two `WaitSet`s of one
   node are not held.
-- **A time-base mismatch is reported.** A sample stamped more than 250 periods past a
+- A time-base mismatch is reported. A sample stamped more than 250 periods past a
   deadline can never be admitted, usually a wall-clock publisher feeding a replay. Logged as
   `replay time base mismatch`, at most once a second per topic.
-- **Forward jumps are stepped, in slices**: one step per expired deadline, none skipped. A
+- Forward jumps are stepped, in slices: one step per expired deadline, none skipped. A
   replay cycle runs at most 1024 steps per turn and starts none after 50 ms; the next turn
   follows at once, after checking stop and limit and reporting progress, so a bounded run
   ends and the player's `--timeout` holds. A triggered cycle admits at most 1024 events per
@@ -726,7 +726,7 @@ refused (`hypha_cycle_set_clock_driver`, with the range in `hypha_last_error`). 
   jump of /clock from <a> ns to <b> ns`. One replay run makes no jumps (the chunks are
   contiguous); a second `hypha play` against still-running nodes jumps the whole gap, so
   restart the nodes between runs.
-- **Nothing rewinds in place.** When simulated time goes back under a timer or cycle, the run
+- Nothing rewinds in place. When simulated time goes back under a timer or cycle, the run
   ends with `ClockRewound` and logs it; `runNode` exits 75 and `hypha launch` restarts it, and
   it rejoins on the next `/clock` (replay-flow-control.md §4.4). A node that follows `/clock`
   also checks `/clock` itself, whatever it holds and in the open loop too: a lower sample is
@@ -735,7 +735,7 @@ refused (`hypha_cycle_set_clock_driver`, with the range in `hypha_last_error`). 
   clock back. The new process anchors its grid on its first clock value, so a repeated pass
   runs on the same phase. A plain timer starts one period after that first value.
 
-**Faithfulness.** A replay is faithful when no sample it should have read was lost: no
+Faithfulness: a replay is faithful when no sample it should have read was lost: no
 transport overflow (a sequence gap) and no history eviction of an unread sample. A step with
 a new loss on any input fails, and its `WaitSet` run fails with `SequenceGap`; in the open
 loop (section 11.2) the loss is counted and warned of. The node logs `replay not faithful: N
@@ -765,13 +765,13 @@ history evicted a sample stamped before D, a `Latest` binding logs `all N retain
 <topic> are stamped at or after deadline D: the input history is shorter than one replay
 chunk`. An input whose first samples all come after D logs nothing.
 
-**Foreign clocks.** A topic relayed from another domain carries that domain's simulated clock,
+Foreign clocks: a topic relayed from another domain carries that domain's simulated clock,
 which this node's deadlines cannot cut. The `hostClock` option (C ABI
 `hypha_cycle_set_host_clock`, `Latest` inputs only) captures it as a host-time step does: the
 newest sample whatever its stamp, judged by host time (so on one host), with no replay loss or
 time-base check. The step then depends on arrival timing, so its replay is not deterministic.
 
-**Sizing.** `hypha play --clock` waits for the nodes and a node drains its replay inputs every
+Sizing: `hypha play --clock` waits for the nodes and a node drains its replay inputs every
 turn, so a queue holds one chunk, which the player splits to fit. A replay fails only when an
 input history is too short: a queued input needs a `perStep` of at least period × rate; a
 `Latest` input's history of its queue plus one always suffices for a topic only the player
@@ -783,22 +783,22 @@ host keeps up.
 The lockstep runs cycles only: rate cycles (section 11.1) and triggered cycles (section 6.6).
 A plain subscription or `Node::timer` takes no part (#153):
 
-- **When it runs.** As its sample arrives, with the clock as framework time. A plain timer is
+- When it runs: as its sample arrives, with the clock as framework time. A plain timer is
   due against `/clock`, fires once per turn and counts missed periods (section 11). It holds
   for no node, and the player does not wait for it.
-- **Progress.** It reports nothing. A node opens `/clock_progress` when it commits its first
+- Progress: it reports nothing. A node opens `/clock_progress` when it commits its first
   cycle, so a node with only plain callbacks is neither waited for nor anyone's upstream; its
   replay is not deterministic. Framework timers (the 1 s `~/state` timer of `runNode`) are
   plain timers too.
-- **Rewind.** A node on simulated time that reads a lower `/clock` ends its run with
+- Rewind: a node on simulated time that reads a lower `/clock` ends its run with
   `ClockRewound`, whatever its `WaitSet` holds (#130).
-- **Services.** A plain node's server and client are plain callbacks: requests are served and
+- Services: a plain node's server and client are plain callbacks: requests are served and
   outcomes delivered as they arrive, with no cut and no hold. A client's timeout counts on
   simulated time, so it does not expire while `/clock` is paused. A `Deferred` answered from a
   worker thread is outside any replay. The cycle ports (`Requests`, `Calls`, cpp-api.md §8.5)
   make calls part of the lockstep (section 6.6 item 5,
   [design/native-services.md](design/native-services.md) §4).
-- **Two modes, one switch.** The lockstep is the default. `HYPHA_REPLAY_LOCKSTEP=0`, set for
+- Two modes, one switch. The lockstep is the default. `HYPHA_REPLAY_LOCKSTEP=0`, set for
   the whole launch, is the open loop: every sim-time node follows `/clock` as a ROS node
   follows a bag, reports no progress, holds no deadline, and warns of a lost replay input
   instead of failing (replay-flow-control.md §4.6). `HYPHA_USE_SIM_TIME=follow` is refused:
@@ -851,21 +851,21 @@ destroyed.
 
 Check in order:
 
-1. **Is a `WaitSet` running?** Callbacks run only inside `run()` or `runFor()`.
-2. **Did you attach before running?** A subscription created during a run is refused with
+1. Is a `WaitSet` running? Callbacks run only inside `run()` or `runFor()`.
+2. Did you attach before running? A subscription created during a run is refused with
    `InvalidState`.
-3. **Is the subscriber alive?** When the `Subscriber` goes out of scope, so does its
+3. Is the subscriber alive? When the `Subscriber` goes out of scope, so does its
    registration.
-4. **Do the topic names match?** There is no master. A subscriber with no publisher logs one
+4. Do the topic names match? There is no master. A subscriber with no publisher logs one
    warning after 5 s, naming the topic and domain, or, if the topic has publishers of other
    schemas, its own type and MD5 and the published ones. It warns again when the published
    schemas change, and 5 s after its publisher left.
-5. **Callback or cycle input?** A cycle input is read at the tick, never on arrival (section 7).
-6. **Same message type on both sides?** A topic has one stream per type and MD5; a subscriber
+5. Callback or cycle input? A cycle input is read at the tick, never on arrival (section 7).
+6. Same message type on both sides? A topic has one stream per type and MD5; a subscriber
    of another MD5 receives nothing. The warning of item 4 names both.
-7. **Did the run fail?** Check `RunResult::reason()` and `status()`. A setup failure runs no
+7. Did the run fail? Check `RunResult::reason()` and `status()`. A setup failure runs no
    callback and names the attachment that refused.
-8. **Do you read a `WaitSet`-driven subscriber by hand?** Read it in its callback. At the C ABI
+8. Do you read a `WaitSet`-driven subscriber by hand? Read it in its callback. At the C ABI
    a receive or wait on an attached subscriber returns `InvalidOperation` (section 12).
 
 `hypha topic list`, `hypha topic echo <topic>` and `hypha topic hz <topic>` show what is on the
