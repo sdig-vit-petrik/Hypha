@@ -39,6 +39,10 @@ impl Dispatcher for TimerDispatcher {
         EventOutcome::Drained
     }
 
+    fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
+        Progression::Continue
+    }
+
     fn on_timers(&mut self) -> Progression {
         let due = steady_now() >= self.next_due;
         if due {
