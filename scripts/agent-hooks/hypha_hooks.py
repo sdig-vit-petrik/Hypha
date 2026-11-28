@@ -650,7 +650,11 @@ def option_value(args: list[str], names: tuple[str, ...]) -> str | None:
 
 def pr_body_rule(words: list[str], cwd: Path) -> str | None:
     """`gh pr create` / `gh pr edit`: the body comes from a file that follows the template."""
-    if Path(words[0]).name != "gh" or words[1:2] != ["pr"] or words[2:3] not in (["create"], ["edit"]):
+    if (
+        Path(words[0]).name != "gh"
+        or words[1:2] != ["pr"]
+        or words[2:3] not in (["create"], ["edit"])
+    ):
         return None
     args = words[3:]
     if "--web" in args or "-w" in args:
@@ -666,7 +670,9 @@ def pr_body_rule(words: list[str], cwd: Path) -> str | None:
     if body_file is None:
         if words[2] == "edit":
             return None  # a title, base or label edit leaves the body as it is
-        return "pass --body-file <file>, written in the sections of .github/PULL_REQUEST_TEMPLATE.md"
+        return (
+            "pass --body-file <file>, written in the sections of .github/PULL_REQUEST_TEMPLATE.md"
+        )
     if body_file in ("", "-"):
         return "pass --body-file <file>, a file, not standard input"
     try:

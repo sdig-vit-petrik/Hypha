@@ -134,7 +134,18 @@ fn null_out_pointer_is_refused_without_latching_abi() {
 
     let mut report =
         HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
-    assert_eq!(unsafe { hypha_waitset_run(waitset, 20_000_000, &raw mut report) }, HyphaStatus::Ok);
+    // Run until the step has run, however fast the host runs it (#361); the bound only ends a
+    // run that never steps.
+    let started = std::time::Instant::now();
+    while callback_context.first_status.load(Ordering::SeqCst) == 0
+        && started.elapsed() < POLL_BOUND
+    {
+        assert_eq!(
+            unsafe { hypha_waitset_run(waitset, 10_000_000, &raw mut report) },
+            HyphaStatus::Ok
+        );
+        assert_eq!(report.status, HyphaStatus::Ok as i32);
+    }
     assert_eq!(
         callback_context.first_status.load(Ordering::SeqCst),
         HyphaStatus::InvalidArgument as u32

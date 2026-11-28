@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 #include <std_msgs/Float64.h>
 
+#include <algorithm>
 #include <expected>
 #include <filesystem>
 #include <fstream>
@@ -469,6 +470,65 @@ TEST_F(ComposedCycleOptions, AnOutputReportsItsConnectedSubscribers)
     ASSERT_TRUE(count.has_value());
     EXPECT_TRUE(output.hasSubscribers());
     EXPECT_EQ(*count, 1U);
+}
+
+/// The step of an incremental stream (#358): the whole state to a subscriber that joined since
+/// the last step, else only what changed. 100 stands for a snapshot, 1 for a change.
+struct SnapshotOnJoin
+{
+    hypha::Output<Float64>* output;
+    size_t*                 known;
+
+    void operator()(const hypha::CycleTime&) const
+    {
+        const size_t now = this->output->subscriberCount().value_or(0U);
+        const bool   joined = now > *this->known;
+        *this->known = now;
+        Float64 message;
+        message.data = joined ? 100.0 : 1.0;
+        this->output->send(message);
+    }
+};
+
+struct CollectValues
+{
+    std::vector<double>* values;
+
+    void operator()(const hypha::Subscriber<Float64>::ConstPtr& message) const
+    {
+        this->values->push_back(message->data);
+    }
+};
+
+TEST_F(ComposedCycleOptions, AStepSendsASnapshotOnceTheSubscriberCountRises)
+{
+    const std::string topic = hypha_test::testTopic("/snapshot_on_join");
+    const auto        file = std::filesystem::temp_directory_path() / "hypha_snapshot_on_join.toml";
+    std::ofstream(file) << "[ports.outputs.grid]\ntopic='" << topic << "'\n";
+    this->node.reset();
+    this->node.emplace("snapshot_on_join_node", file.string());
+    hypha::Cycle           cycle("snapshot_on_join_cycle");
+    hypha::Output<Float64> output{cycle, "grid"};
+    size_t                 known = 0;
+    cycle.setRate(hypha::Hz(100.0));
+    ASSERT_TRUE(cycle.start(*this->node, SnapshotOnJoin{&output, &known}).has_value());
+    for (int step = 0; step < 3; ++step) {
+        hypha_test::advance(hypha::Duration::fromMillis(10));
+        ASSERT_TRUE(this->node->runFor(hypha::Duration::fromMillis(20)).ok());
+    }
+    ASSERT_EQ(known, 0U) << "no subscriber yet: every step sent a change";
+
+    std::vector<double> values;
+    auto viewer = hypha::Node().subscribe<Float64>(hypha::Topic{topic}, CollectValues{&values});
+    // Count steps, not time (#64): the cap only ends a run whose snapshot never arrives.
+    for (int step = 0; step < 200 && std::ranges::find(values, 100.0) == values.end(); ++step) {
+        hypha_test::advance(hypha::Duration::fromMillis(10));
+        ASSERT_TRUE(this->node->runFor(hypha::Duration::fromMillis(20)).ok());
+    }
+
+    std::filesystem::remove(file);
+    EXPECT_EQ(known, 1U);
+    EXPECT_EQ(std::ranges::count(values, 100.0), 1) << "one snapshot for the one join";
 }
 
 class SharedSourceRoles : public ::testing::Test

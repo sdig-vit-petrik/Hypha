@@ -293,6 +293,22 @@ the step returns, in `send()` order (execution-model.md §6.1, failures §6.3). 
 - A port's destructor releases its cycle. While the `WaitSet` runs, the destroy is refused: the cycle
   fails at its next tick with `InvalidState` without touching the freed ports, and the node keeps it
   until the `Node` is destroyed. A cycle that outlives its `Node` does nothing when destroyed.
+- A stream that sends only what changed (a costmap's update windows) sends its whole state to a
+  subscriber that joined (#358). A `latched` output keeps only the last message, which for such a
+  stream is a change, not the state. The step compares `subscriberCount()` with the count it saw at
+  its last step and sends a snapshot when the count rose:
+
+  ```cpp
+  const size_t now = this->grid.subscriberCount().value_or(0U);
+  if (now > this->seen) { this->grid.send(fullGrid()); } else { this->grid.send(changedWindow()); }
+  this->seen = now;
+  ```
+
+  The count is the transport's at that instant, so a subscriber that leaves and one that joins
+  within one period cancel out, and the newcomer waits for the next rise or a periodic snapshot. A
+  change sent before the step saw the join may reach the newcomer first, so a reader drops changes
+  until its first snapshot, as ROS costmap readers do. In a `StepHarness` the count is empty: a
+  step test calls the snapshot branch directly.
 
 Reference: `<hypha/cycle_latest.h>`, `<hypha/cycle_arrivals.h>`, `<hypha/cycle_output.h>`,
 `<hypha/cycle_input.h>`, `<hypha/cycle.h>`.
