@@ -193,7 +193,7 @@ fn upstream_of(
         .iter_mut()
         .find(|registration| registration.id == attachment)
         .and_then(|registration| match registration.target {
-            Target::Timer { cycle: Some(ref mut timer), .. } => Some(&mut timer.upstream),
+            Target::ReplayCycle { ref mut cycle, .. } => Some(&mut cycle.upstream),
             _ => None,
         })
         .ok_or(Error::InvalidState)
@@ -208,7 +208,7 @@ fn deferred_of(
         .iter_mut()
         .find(|registration| registration.id == attachment)
         .and_then(|registration| match registration.target {
-            Target::Timer { cycle: Some(ref mut timer), .. } => Some(&mut timer.deferred),
+            Target::ReplayCycle { ref mut cycle, .. } => Some(&mut cycle.deferred),
             _ => None,
         })
         .ok_or(Error::InvalidState)

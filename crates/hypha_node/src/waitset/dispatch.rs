@@ -5,9 +5,9 @@ use super::{
     AttachmentId, BatchStep, BatchTurn, CallbackWarnings, Dispatcher, Duration, EventOutcome,
     ExecutionHealth, HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP,
     HyphaCallbackResult, HyphaNode, HyphaStatus, HyphaWaitSet, Instant, Progression,
-    ReceiveFailure, Registration, Target, invoke_cycle, invoke_data, invoke_interval,
+    ReceiveFailure, Registration, Target, invoke_data,
 };
-use crate::cycle::{Cycle, CycleId, StepCall};
+use crate::cycle::{Cycle, CycleId};
 use crate::status::Error;
 use hypha_core::dispatch::{CallbackBudget, callback_budget};
 
@@ -17,8 +17,10 @@ use timer_due::{host_deadline, timer_due};
 /// One timer firing of the current turn, in registration order.
 #[derive(Clone, Copy)]
 pub(super) enum Due {
-    /// A timer in host time, with its count; a cycle's timer with the deadline its step runs for.
-    Timer { attachment: AttachmentId, cycle: Option<(CycleId, i64)>, missed: u64 },
+    /// A plain timer of the application, with its count.
+    Timer { attachment: AttachmentId, missed: u64 },
+    /// A rate cycle on host time, with its count and the deadline its step runs for.
+    Rate { attachment: AttachmentId, cycle: CycleId, deadline: i64, missed: u64 },
     /// A replay cycle with expired deadlines.
     Replay(ReplayDue),
     /// A triggered cycle, which decides its own steps.
@@ -63,6 +65,7 @@ impl Due {
     fn attachment(&self) -> AttachmentId {
         match *self {
             Self::Timer { attachment, .. }
+            | Self::Rate { attachment, .. }
             | Self::Triggered(attachment)
             | Self::Driver(attachment) => attachment,
             Self::Replay(ref replay) => replay.attachment,
@@ -113,12 +116,8 @@ impl CallbackDispatcher<'_> {
     /// Apply the resets a call made to plain timers since the dispatcher last looked.
     fn apply_timer_resets(&mut self) {
         for registration in self.registrations.iter_mut() {
-            if let Target::Timer {
-                ref mut timer,
-                ref mut run_anchored,
-                control: Some(ref control),
-                ..
-            } = registration.target
+            if let Target::Timer { ref mut timer, ref mut run_anchored, ref control, .. } =
+                registration.target
             {
                 // A reset that finds simulated time gone back stays pending, and the
                 // next due check ends the run for it (`fire_due_timers`).
@@ -134,7 +133,7 @@ impl CallbackDispatcher<'_> {
             registration.id == attachment
                 && matches!(
                     registration.target,
-                    Target::Timer { control: Some(ref control), .. } if control.holds_back_due_call()
+                    Target::Timer { ref control, .. } if control.holds_back_due_call()
                 )
         })
     }
@@ -186,8 +185,12 @@ impl CallbackDispatcher<'_> {
             let decision = match item {
                 // A callback earlier in this turn may have canceled or reset the timer.
                 Due::Timer { attachment, .. } if self.holds_back(attachment) => continue,
-                Due::Timer { attachment, cycle, missed } => {
-                    let result = self.invoke_periodic(attachment, cycle, missed);
+                Due::Timer { attachment, missed } => {
+                    let result = self.invoke_timer(attachment, missed);
+                    self.act(attachment, result)
+                }
+                Due::Rate { attachment, cycle, deadline, missed } => {
+                    let result = self.invoke_rate(attachment, cycle, deadline, missed);
                     self.act(attachment, result)
                 }
                 Due::Replay(replay) => self.run_replay(replay),
@@ -199,48 +202,6 @@ impl CallbackDispatcher<'_> {
             }
         }
         Progression::Continue
-    }
-
-    /// Run one periodic callback, or one step of `cycle` in host time, timed as a
-    /// subscription callback is.
-    fn invoke_periodic(
-        &mut self,
-        attachment: AttachmentId,
-        cycle: Option<(CycleId, i64)>,
-        missed: u64,
-    ) -> HyphaCallbackResult {
-        let configured = self.node.slow_callback_ms;
-        let warn_interval = self.warn_interval_nanos;
-        let health = self.health;
-        let set = self.set;
-        let owner = match cycle.map(|(id, deadline)| (find_cycle(self.cycles, id), deadline)) {
-            None => None,
-            Some((Ok(cycle), deadline)) => Some((cycle, deadline)),
-            Some((Err(status), _)) => return invalid(status),
-        };
-        let Some(registration) = self.find(attachment) else {
-            return invalid(Error::InvalidState);
-        };
-        let Registration { ref mut target, ref mut warnings, .. } = *registration;
-        let Target::Timer { ref timer, ref mut callback, .. } = *target else {
-            return invalid(Error::InvalidState);
-        };
-        let period = timer.period().nanos();
-        let budget = callback_budget(configured, Some(period.unsigned_abs()));
-        let (result, was_slow) = match owner {
-            Some((cycle, scheduled_nanos)) => {
-                let subject = Subject::Cycle(cycle.name());
-                let call = StepCall::Host { scheduled_nanos, missed_periods: missed };
-                timed(warnings, subject, budget, warn_interval, || {
-                    invoke_cycle(health, cycle, set, call)
-                })
-            }
-            None => timed(warnings, Subject::Timer(period), budget, warn_interval, || {
-                invoke_interval(health, callback, missed)
-            }),
-        };
-        self.count_slow(u64::from(was_slow));
-        result
     }
 
     pub(super) fn act(
@@ -403,6 +364,8 @@ impl Dispatcher for CallbackDispatcher<'_> {
                 // These are time-driven. A trigger wake only wakes the turn.
                 Target::SimClock
                 | Target::Timer { .. }
+                | Target::RateCycle { .. }
+                | Target::ReplayCycle { .. }
                 | Target::Triggered(_)
                 | Target::Driver(_)
                 | Target::TriggerWake
@@ -559,7 +522,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
         self.apply_timer_resets();
         // A replay cycle with deadlines its last slice did not reach goes on at once.
         let sliced = self.registrations.iter().any(|registration| match registration.target {
-            Target::Timer { cycle: Some(ref timer), .. } => timer.deferred.is_some(),
+            Target::ReplayCycle { ref cycle, .. } => cycle.deferred.is_some(),
             Target::Triggered(ref state) => state.schedule.capped(),
             _ => false,
         });
