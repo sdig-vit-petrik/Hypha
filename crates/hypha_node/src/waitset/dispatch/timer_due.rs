@@ -89,17 +89,16 @@ pub(super) fn timer_due(
     if fired == 0 {
         return Ok(None);
     }
-    // A cycle's step learns the deadline it runs for.
-    if let Some(cycle) = owner {
-        let deadline = callback_deadline(scheduled, missed_delta, timer.period().nanos())
-            .ok_or(HyphaStatus::InvalidState)?;
-        cycle.step_mut()?.scheduled_nanos = deadline;
-    }
-    Ok(Some(Due::Timer {
-        attachment: id,
-        cycle: owner.map(|cycle| cycle.id),
-        missed: missed_delta,
-    }))
+    // A cycle's step learns the deadline it runs for, as the argument of its call (#281).
+    let cycle = match owner {
+        Some(cycle) => Some((
+            cycle.id,
+            callback_deadline(scheduled, missed_delta, timer.period().nanos())
+                .ok_or(HyphaStatus::InvalidState)?,
+        )),
+        None => None,
+    };
+    Ok(Some(Due::Timer { attachment: id, cycle, missed: missed_delta }))
 }
 
 /// The replay call of the grid timer of a cycle at `now`, `None` when it has nothing to

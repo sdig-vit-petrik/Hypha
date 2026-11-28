@@ -47,3 +47,4 @@ pub(crate) use state::{Cycle, CycleStep, InputCounts};
 pub use state::{CycleId, CycleSnapshots, CycleStepHandler};
 pub use tick::cycle_tick;
 pub(crate) use tick::{cycle_timer_tick, report_time_base};
+pub(crate) use types::StepCall;

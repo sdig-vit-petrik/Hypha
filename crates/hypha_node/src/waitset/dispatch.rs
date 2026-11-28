@@ -7,7 +7,7 @@ use super::{
     HyphaCallbackResult, HyphaNode, HyphaStatus, HyphaWaitSet, Instant, Progression,
     ReceiveFailure, Registration, Target, invoke_cycle, invoke_data, invoke_interval,
 };
-use crate::cycle::{Cycle, CycleId};
+use crate::cycle::{Cycle, CycleId, StepCall};
 use crate::status::Error;
 use hypha_core::dispatch::{CallbackBudget, callback_budget};
 
@@ -17,8 +17,8 @@ use timer_due::{host_deadline, timer_due};
 /// One timer firing of the current turn, in registration order.
 #[derive(Clone, Copy)]
 pub(super) enum Due {
-    /// A timer in host time, with its count.
-    Timer { attachment: AttachmentId, cycle: Option<CycleId>, missed: u64 },
+    /// A timer in host time, with its count; a cycle's timer with the deadline its step runs for.
+    Timer { attachment: AttachmentId, cycle: Option<(CycleId, i64)>, missed: u64 },
     /// A replay cycle with expired deadlines.
     Replay(ReplayDue),
     /// A triggered cycle, which decides its own steps.
@@ -206,17 +206,17 @@ impl CallbackDispatcher<'_> {
     fn invoke_periodic(
         &mut self,
         attachment: AttachmentId,
-        cycle: Option<CycleId>,
+        cycle: Option<(CycleId, i64)>,
         missed: u64,
     ) -> HyphaCallbackResult {
         let configured = self.node.slow_callback_ms;
         let warn_interval = self.warn_interval_nanos;
         let health = self.health;
         let set = self.set;
-        let owner = match cycle.map(|id| find_cycle(self.cycles, id)) {
+        let owner = match cycle.map(|(id, deadline)| (find_cycle(self.cycles, id), deadline)) {
             None => None,
-            Some(Ok(cycle)) => Some(cycle),
-            Some(Err(status)) => return invalid(status),
+            Some((Ok(cycle), deadline)) => Some((cycle, deadline)),
+            Some((Err(status), _)) => return invalid(status),
         };
         let Some(registration) = self.find(attachment) else {
             return invalid(Error::InvalidState);
@@ -228,10 +228,11 @@ impl CallbackDispatcher<'_> {
         let period = timer.period().nanos();
         let budget = callback_budget(configured, Some(period.unsigned_abs()));
         let (result, was_slow) = match owner {
-            Some(cycle) => {
+            Some((cycle, scheduled_nanos)) => {
                 let subject = Subject::Cycle(cycle.name());
+                let call = StepCall::Host { scheduled_nanos, missed_periods: missed };
                 timed(warnings, subject, budget, warn_interval, || {
-                    invoke_cycle(health, cycle, set, missed)
+                    invoke_cycle(health, cycle, set, call)
                 })
             }
             None => timed(warnings, Subject::Timer(period), budget, warn_interval, || {

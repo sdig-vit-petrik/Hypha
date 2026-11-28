@@ -195,7 +195,7 @@ impl CallbackDispatcher<'_> {
                     continue;
                 }
             };
-            let result = step_triggered(cycle, set, health, time, trigger, sim)?;
+            let result = step_triggered(cycle, set, health, time, trigger, sim);
             self.steps_run = self.steps_run.wrapping_add(1);
             decision = record_action(node, &mut self.failure, attachment, result);
             if decision != Progression::Continue {
@@ -216,18 +216,7 @@ fn step_triggered(
     time: i64,
     trigger: TriggerStep,
     sim: bool,
-) -> Result<HyphaCallbackResult, Error> {
-    {
-        let mut step = cycle.step_mut()?;
-        step.scheduled_nanos = time;
-        step.input_cut = sim.then_some(time);
-        step.trigger_step = Some(trigger);
-    }
-    let result = invoke_cycle(health, cycle, set, 0);
-    // Clearing them keeps a step that never ran from leaking them.
-    if let Ok(mut step) = cycle.step_mut() {
-        step.input_cut = None;
-        step.trigger_step = None;
-    }
-    Ok(result)
+) -> HyphaCallbackResult {
+    let call = crate::cycle::StepCall::Triggered { time_nanos: time, trigger, cut: sim };
+    invoke_cycle(health, cycle, set, call)
 }

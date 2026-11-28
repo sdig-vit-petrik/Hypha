@@ -167,18 +167,9 @@ impl CallbackDispatcher<'_> {
         cycle: &Cycle,
         deadline: i64,
     ) -> Progression {
-        if let Err(status) = cycle.step_mut().map(|mut step| {
-            step.scheduled_nanos = deadline;
-            step.input_cut = Some(deadline);
-        }) {
-            return self.fail(attachment, HyphaStatus::from(status));
-        }
-        let result = invoke_cycle(self.health, cycle, self.set, 0);
+        let call = crate::cycle::StepCall::Replay { deadline_nanos: deadline };
+        let result = invoke_cycle(self.health, cycle, self.set, call);
         self.steps_run = self.steps_run.wrapping_add(1);
-        // Clearing it here keeps a step that never ran from leaking its cut.
-        if let Ok(mut step) = cycle.step_mut() {
-            step.input_cut = None;
-        }
         self.act(attachment, result)
     }
 }
