@@ -6,6 +6,7 @@
 
 #include "hypha/cycle_input.h"
 
+#include <algorithm>
 #include <expected>
 #include <string>
 
@@ -35,10 +36,10 @@ template <typename M>
         this->tableRefused_ = true;
         return static_cast<::HyphaStatus>(resolved.error());
     }
+    // Each topic queues at most maxDepth; a pattern's perStep may be larger (claimDepth).
+    const uint32_t                             queue = std::min(slot.depth, slot.policy.maxDepth);
     std::expected<detail::InputSource, Status> opened = detail::openSource<M>(
-        backend::defaultWaitSet(),
-        *resolved,
-        backend::declaredSubscriberOptions(slot.policy, slot.depth)
+        backend::defaultWaitSet(), *resolved, backend::declaredSubscriberOptions(slot.policy, queue)
     );
     if (!opened) {
         return static_cast<::HyphaStatus>(opened.error());

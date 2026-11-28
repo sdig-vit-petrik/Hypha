@@ -29,7 +29,8 @@ inline bool StepHarness::startWouldEnable(const detail::TopicSource& topic)
     if (switchedOff) {
         return false;
     }
-    if (validateTopicName(*name) != Status::Ok) {
+    // An input's pattern (`/*/state`) is the runtime's to check (#359).
+    if (!topic.namesPattern() && validateTopicName(*name) != Status::Ok) {
         throw ConfigError(detail::failureText(entry, Status::InvalidTopic));
     }
     return true;
