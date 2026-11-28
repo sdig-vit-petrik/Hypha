@@ -97,3 +97,19 @@ fn a_dropped_or_already_copied_sample_leaves_the_ledger() {
     assert_eq!(ledger.free_a_slot(None, readers(1, false, false)), 0);
     assert!(pins[1].in_place());
 }
+
+/// A payload equals another with the same bytes, in place or copied, and the same pin is
+/// equal without reading it; its debug form shows only its length (#193).
+#[test]
+fn payloads_compare_by_bytes_and_print_their_length() {
+    let pin = PinnedPayload::new(Box::new(Slot(vec![7, 8])));
+    let in_place = SamplePayload::pinned(Arc::clone(&pin));
+    assert_eq!(in_place, SamplePayload::pinned(pin));
+    let mut history = hypha_cycle::CycleHistory::new(1).expect("a history");
+    history.push(&[7, 8], 0, 0);
+    let copied = history.samples()[0].payload.clone();
+    assert_eq!(in_place, copied);
+    assert_ne!(copied, SamplePayload::default());
+    assert_eq!(SamplePayload::default().to_vec(), Vec::<u8>::new());
+    assert_eq!(format!("{in_place:?}"), "SamplePayload(2)");
+}
