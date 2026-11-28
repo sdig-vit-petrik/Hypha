@@ -104,7 +104,10 @@ int runSink(hypha::Node& node, uint64_t warmup, uint64_t expectedFrames)
         if (stopNow) {
             break;
         }
-        const hypha::RunResult turn = node.runFor(hypha::Duration::fromMillis(1));
+        // A frame ends no run, but it is taken as it arrives; the slice only bounds how
+        // late the loop sees the stop conditions. A short slice would set the wait set up
+        // again and again (cpp-api/nodes.md §2.3).
+        const hypha::RunResult turn = node.runFor(hypha::Duration::fromMillis(100));
         if (!turn.ok()) {
             HYPHA_LOG_ERROR(
                 "the executor failed with status {}", static_cast<int>(turn.status().asInt())
