@@ -78,6 +78,9 @@ class Port
     Port& operator=(Port&&) = delete;
     virtual ~Port();
 
+    /// @brief The name of the cycle that owns the port; empty before a CycleNode starts.
+    const std::string& cycleName() const;
+
   protected:
     explicit Port(Cycle& owner);
 

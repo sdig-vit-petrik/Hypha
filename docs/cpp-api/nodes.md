@@ -322,7 +322,10 @@ class Driver final : public hypha::CycleNode
   input needs a `perStep` for the burst of all publishers (section 5.4).
 
 Test with `testing::StepHarness`: `harness.sent(node.diagnostics)` holds the step's array, and
-`update(Time)` or a `CycleTime` drives the clock (`crates/hypha-cxx/test/test_diagnostic_updater.cpp`).
+`update(Time)` or a `CycleTime` drives the clock (`crates/hypha-cxx/companions/test/test_diagnostic_updater.cpp`).
+A harness runs no node, so an updater that names no node takes the name the harness gives the
+`CycleNode` (`StepHarness harness{node, "amcl"}`; `step_harness` by default) and prefixes it as a
+started node's name (#349).
 
 ## 3. Time and clock
 

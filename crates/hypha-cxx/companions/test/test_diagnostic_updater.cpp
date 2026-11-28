@@ -435,6 +435,40 @@ TEST(DiagnosticUpdater, ACycleNodeSendsTheArrayOnItsOutputInTheStepThatIsDue)
     EXPECT_TRUE(harness.sent(driver.diagnostics).empty()) << "one array per period";
 }
 
+/// The form cpp-api gives a cycle with a sink: no node name of its own (#349).
+class Unnamed final : public hypha::CycleNode
+{
+  public:
+    Output<DiagnosticArray> diagnostics{*this, "diagnostics"};
+    DiagnosticUpdater       updater{this->diagnostics};
+
+    Unnamed()
+    {
+        this->updater.add("Cycle", [](DiagnosticStatusWrapper& status) {
+            status.summary(DiagnosticStatus::OK, "stepping");
+        });
+    }
+
+    void step(const hypha::CycleTime& time) override
+    {
+        this->updater.update(time.now);
+    }
+};
+
+TEST(DiagnosticUpdater, InAStepHarnessAnUnnamedUpdaterTakesTheHarnessName)
+{
+    if (!hypha::nodeName().empty()) {
+        GTEST_SKIP() << "an earlier test of this process holds a node";
+    }
+    Unnamed                     driver;
+    hypha::testing::StepHarness harness{driver, "amcl"};
+    harness.step(driver, hypha::CycleTime{.now = at(50.0)});  // starts the period
+    harness.step(driver, hypha::CycleTime{.now = at(51.0)});
+    const std::vector<DiagnosticArray>& sent = harness.sent(driver.diagnostics);
+    ASSERT_EQ(sent.size(), 1U);
+    EXPECT_EQ(sent[0].status[0].name, "amcl: Cycle");
+}
+
 // What a diagnostic_aggregator subscribes: the array on the bus, as the ROS message.
 TEST(DiagnosticUpdater, AnAggregatorReceivesTheArrayOfAPublisherOnTheBus)
 {

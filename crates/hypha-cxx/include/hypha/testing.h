@@ -79,7 +79,9 @@ class StepHarness final
     /// @throws ConfigError when an optional port's table is a plain string, or its `topic`
     ///         is a name a start would refuse.
     /// @throws ParameterError when that `topic` is not text.
-    explicit StepHarness(Cycle& cycle) : cycle_(cycle)
+    /// @param nodeName The name of a CycleNode that has none yet, while the harness holds it
+    ///        (a start would give it the node's): what a DiagnosticUpdater prefixes (#349).
+    explicit StepHarness(Cycle& cycle, std::string nodeName = "step_harness") : cycle_(cycle)
     {
         const bool taken = cycle.started_ || cycle.harnessLive_;
         if (taken) {
@@ -87,6 +89,10 @@ class StepHarness final
                 "hypha: cycle '" + cycle.name()
                 + "': a StepHarness needs a cycle that was not started"
             );
+        }
+        this->namedCycle_ = cycle.name_.empty();
+        if (this->namedCycle_) {
+            cycle.name_ = std::move(nodeName);
         }
         this->wirePorts();
         this->bindServices(cycle.ports_, cycle.name());
@@ -107,6 +113,9 @@ class StepHarness final
             port->enabledByHarness_ = false;
         }
         this->cycle_.harnessLive_ = false;
+        if (this->namedCycle_) {
+            this->cycle_.name_.clear();
+        }
     }
 
     /// @brief The port receives @p value, sent at @p sentAt. Each later step() judges it as
@@ -357,6 +366,7 @@ class StepHarness final
     void endStep() noexcept;
 
     Cycle&                                         cycle_;
+    bool                                           namedCycle_{false};
     std::vector<Store>                             stores_;
     std::vector<Pending>                           pending_;
     std::vector<Pending>                           running_;
