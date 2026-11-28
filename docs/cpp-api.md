@@ -25,13 +25,13 @@ messages keep the name `hypha`. A program with its own global `hy` defines
 | Publish outside a cycle | [4](cpp-api/publish-subscribe.md) | `examples/sim_twin/src/sim_clock.cpp` |
 | Handle each message as it arrives | [5](cpp-api/publish-subscribe.md), [5.2](cpp-api/publish-subscribe.md) | `examples/sensor_fusion/src/probe_main.cpp` |
 | Optional and advisory inputs | [5.3](cpp-api/publish-subscribe.md) | `examples/scan_cycle` |
-| Triggered cycles, a `/clock` driver, latched outputs, `failRun()` | [5.4](cpp-api/cycles.md) | `examples/mrs` |
+| Triggered cycles, a `/clock` driver, latched outputs, `failRun()` | [5.4](cpp-api/cycles.md) | `crates/hypha-cxx/test/test_triggered_cycle.cpp`, `test_clock_driver.cpp` |
 | Ports built at run time | [5.5](cpp-api/cycles.md) | `examples/sensor_fusion` |
 | Raw bytes and loans | [6](cpp-api/publish-subscribe.md) | `examples/large_payload`, `examples/bench` |
 | A service policy for a topic | [7](cpp-api/qos.md) | `examples/large_payload/inc/large_frame_qos.h` |
-| Services | [8](cpp-api/services.md) | `examples/mrs/host/include/mrs_host/service.h` |
+| Services | [8](cpp-api/services.md) | `crates/hypha-cxx/test/test_cycle_services.cpp` |
 | Parameters and lists | [9](cpp-api/parameters.md) | `examples/sensor_fusion`, `examples/scan_cycle` |
-| Transforms | [10](cpp-api/tf.md) | `examples/mrs/managers/transform_manager.cpp`, `examples/mrs/host/include/mrs_lib/transformer.h` |
+| Transforms | [10](cpp-api/tf.md) | `crates/hypha-cxx/test/test_transforms_port.cpp` |
 | Logging | [11](cpp-api/logging.md) | `examples/speed`, `examples/scan_cycle` (`[log]` in `config/*.toml`) |
 | Large payloads and sensor pipelines | [12](cpp-api/pipelines.md) | `examples/large_payload`, `examples/bench` |
 

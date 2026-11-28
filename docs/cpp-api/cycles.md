@@ -90,8 +90,7 @@ or on its triggers from `CycleNode`.
 #### Sharing a topic
 
 `hypha::sharing(first)` makes a port a second view of another port's samples, with its own limit
-keys and cursor, in any cycle (`hypha/cycle_input.h`). In
-`examples/mrs/host/include/mrs_host/plugin_host.h` a second subscription shares the first.
+keys and cursor, in any cycle (`hypha/cycle_input.h`).
 
 #### Queued work, budget and overflow
 
@@ -128,7 +127,7 @@ with `arrival_budget` (a positive integer, read at commit) in `[cycle]`, beside 
 `setTrigger(port)` before `start()` adds an `Arrivals` port to the cycle's triggers; the cycle then
 runs one step per trigger sample instead of at a rate. Call it once per trigger port; a repeat adds
 nothing and order does not matter. The rules are in execution-model.md §6.6;
-`examples/mrs/managers/estimation_manager.cpp` and `control_manager.cpp` are triggered cycles.
+`crates/hypha-cxx/test/test_triggered_cycle.cpp` runs triggered cycles.
 
 - Order: trigger samples step in send-stamp order, ties in port construction order. In a step
   the port that fired holds its one sample and every other trigger holds none: the port whose
@@ -174,7 +173,7 @@ delivery from an earlier step), so its `usable()` is judged as in the cycle.
 
 Clock driver: a rate cycle that drives `/clock` for a simulator: `setClockDriver(options)` with
 `setRate()`, before `start()` (`hypha/cycle_runtime.h`, `hypha/cycle_clock_driver.h`;
-`examples/mrs/simulator/mrs_simulator.cpp`). It shares its acknowledgement rules with `hypha play`
+`crates/hypha-cxx/test/test_clock_driver.cpp`). It shares its acknowledgement rules with `hypha play`
 (`replay-flow-control.md` §4.5). The start value goes out with no step; the first step runs at start
 + period, once every name in `participants` acknowledged the start. So a ported simulator publishes
 its initial state in that first step, not at the start value as a ROS 1 simulator does with its first
@@ -416,8 +415,7 @@ through a relay (a device driver, the ROS bridge, a gateway), declare its life s
 `arbiter.setAlive(&VehMode::Life_Cnt_Arbiter)` before `start()`. An input from a hypha cycle needs
 none, and an unchanging payload is not stagnant
 ([communication-integrity.md](../communication-integrity.md)).
-`examples/sensor_fusion/config/fusion.toml` sets `silence_ms` and `ignored` per sensor; the mrs
-managers (`examples/mrs/managers/`) tag inputs with no age limit `unsupervised`.
+`examples/sensor_fusion/config/fusion.toml` sets `silence_ms` and `ignored` per sensor.
 
 ```toml
 [ports.inputs.arbiter]

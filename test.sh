@@ -2,7 +2,7 @@
 # usage: test.sh [--clean] [rust|cpp]
 #
 # Builds with build.sh, then runs the Rust suite (clippy, nextest, doctests), the
-# C++ suite (ctest, the installed SDK, the examples and the MRS flights against it,
+# C++ suite (ctest, the installed SDK, the examples against it,
 # hypha as a subproject), or both by default.
 set -euo pipefail
 
@@ -59,7 +59,7 @@ if [[ "$suite" == all || "$suite" == cpp ]]; then
   cmake --install build --prefix "$prefix"
   rm -rf "$stale_tree" "$stale_header"
   ./scripts/test-installed-sdk.sh "$prefix"
-  # Every example builds against the installed SDK; the MRS port flies all its scenarios.
+  # Every example builds against the installed SDK.
   examples/check.sh --prefix "$prefix" --build-dir "$prefix/examples-build"
 
   # How an application builds hypha: from source, in its own tree.

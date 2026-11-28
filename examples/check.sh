@@ -75,16 +75,4 @@ case "$clean_status" in
   *) exit "$clean_status" ;;
 esac
 
-echo -e "\n-> The MRS flights: unit checks, then every scenario"
-# Each flight in a test domain of its own, t_<pid of this gate>_<n>.
-flight=1
-HYPHA_DOMAIN="t_$$_${flight}" examples/mrs/run.sh "$BUILD_DIR/mrs" takeoff_goto --checks
-for scenario in estimation takeoff takeoff_via_uav_manager goto_outside_safety_area; do
-  flight=$((flight + 1))
-  HYPHA_DOMAIN="t_$$_${flight}" examples/mrs/run.sh "$BUILD_DIR/mrs" "$scenario"
-done
-
-echo -e "\n-> The Autoware port: the upstream unit tests, the shim, each node on the bus"
-ctest --test-dir "$BUILD_DIR/autoware" --output-on-failure
-
 echo -e "\nGate complete."

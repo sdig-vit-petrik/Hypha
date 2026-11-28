@@ -222,9 +222,7 @@ records).
 Options are tags in the declaration; the port table of the parameter file is the wiring (`topic`,
 `silence_ms`, `stagnation_ms`, `ignored`). There is no options struct and no setter. The parameter
 file is loaded before the application is constructed, so a member initializer can compute a port's
-options and even its name. `scan_cycle.h` declares an optional advisory input;
-`examples/mrs/managers/transform_manager.cpp` uses `latched` and `unsupervised`,
-`examples/mrs/managers/mission.cpp` `perStep(64)`.
+options and even its name. `scan_cycle.h` declares an optional advisory input.
 
 | Tag | `Latest` | `Arrivals` | `Output` | `advertise` | `subscribe` |
 |---|---|---|---|---|---|

@@ -7,7 +7,7 @@ Part of the [C++ API guide](../cpp-api.md) (sections 9). Section numbers are tho
 A node reads its one parameter file (the program argument of `runNode`, or the second argument of
 `Node`) through `hypha::config()`. `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` reads checked
 scalars, `examples/sensor_fusion/src/sensors_main.cpp` a `[[sensors]]` list, and
-`examples/mrs/config/mrs_simulator_teleop.toml` includes another file. The file is read once, at start:
+`examples/sensor_pipeline/config/processor_slow.toml` includes another file. The file is read once, at start:
 there is no parameter server and no mutation API.
 
 A process has one parameter file, whatever its `Node`s and `ConfigContext`s. The first one that names a
@@ -173,8 +173,8 @@ for (const auto sensor : settings.list("sensors")) {
     `crates/hypha-cxx/test/test_camera_info.cpp` tests it.
 - Porting: a ROS 1 list parameter, with the fixed-size form:
   [ros1-migration-guide.md](../ros1-migration-guide/application-node.md#108-a-list-of-scalars-in-the-parameter-file).
-- Without a bus: a `hypha::ConfigContext` serves `hypha::config()` in a test
-  (`examples/mrs/test/test_plugin_host.cpp`); `hypha param validate` checks a file.
+- Without a bus: a `hypha::ConfigContext` serves `hypha::config()` in a test;
+  `hypha param validate` checks a file.
 
 ### Composing files
 

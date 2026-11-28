@@ -68,7 +68,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `iox2*` under `/tmp/iceoryx2` on macOS, not `/dev/shm`.
 - A node with a few dozen ports needs more than 256 open files. iceoryx2 holds
   several descriptors per service (shared memory, static configuration, event
-  sockets): the MRS `control_manager` holds about 320. A macOS terminal starts
+  sockets): the `control_manager` of the MRS port held about 320. A macOS terminal starts
   processes with a soft limit of 256, and past it every service creation fails with
   `InternalFailure`, which names no cause. The first use of the domain therefore
   raises the soft limit to the hard limit, at most 10240 (macOS `OPEN_MAX`), in

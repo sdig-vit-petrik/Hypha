@@ -1,5 +1,5 @@
-# The vendored files: examples/autoware/tools/port.py vendor writes the hashes,
-# port.py verify checks them. README.md says why these files.
+# The vendored files: scripts/vendor.py vendor writes the hashes,
+# scripts/vendor.py verify checks them. README.md says why these files.
 url = "https://github.com/ros/common_msgs"
 ref = "1.13.2"
 commit = "1230f39a7068d1d73d1039eb0eb970c922b6bcf7"
