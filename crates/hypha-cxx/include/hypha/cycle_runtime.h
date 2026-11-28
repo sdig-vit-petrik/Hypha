@@ -368,6 +368,11 @@ inline void Port::refuseAfterStart(const char* call) const
     }
 }
 
+inline const std::string& Port::cycleName() const
+{
+    return this->owner_.name_;
+}
+
 inline HyphaCycle* Port::liveCycle() const
 {
     const bool live = this->owner_.cycle_ != nullptr && this->owner_.nodeOwnsCycle();

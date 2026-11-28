@@ -154,6 +154,11 @@ class DiagnosticUpdater
         })
         , nodeName_(std::move(nodeName))
     {
+        if constexpr (requires { sink.cycleName(); }) {  // an Output: its cycle's name (#349)
+            this->cycleName_ = [&sink] {
+                return sink.cycleName();
+            };
+        }
     }
 
     DiagnosticUpdater(const DiagnosticUpdater&) = delete;
@@ -305,6 +310,9 @@ class DiagnosticUpdater
         if (this->nodeName_.empty()) {
             this->nodeName_ = hypha::nodeName();
         }
+        if (this->nodeName_.empty() && this->cycleName_) {
+            this->nodeName_ = this->cycleName_();  // a StepHarness names a cycle with no node
+        }
         if (this->nodeName_.empty()) {
             throw std::logic_error(
                 "hypha: DiagnosticUpdater: the process has no node name; pass one to the updater"
@@ -382,6 +390,7 @@ class DiagnosticUpdater
 
     std::function<void(const diagnostic_msgs::DiagnosticArray&)> send_;
     std::string                                                  nodeName_;
+    std::function<std::string()>                                 cycleName_;
     std::string                                                  hardwareId_{"unspecified"};
     Duration            period_{Duration::fromSeconds(1.0)};
     std::optional<Time> next_;
