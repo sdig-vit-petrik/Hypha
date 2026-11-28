@@ -477,6 +477,9 @@ if(HYPHA_BUILD_TESTS)
     hypha/tf/transform_check.h hypha/tf/rigid.h hypha/tf/frame_tree.h hypha/tf/buffer_core.h
     hypha/tf/transforms.h
     hypha/tf/transform_buffer.h hypha/tf/broadcaster.h hypha/tf/testing.h)
+  if(HYPHA_BUILD_TESTING_MCAP)
+    list(APPEND HYPHA_COMPANION_HEADERS hypha/tf/replay.h)
+  endif()
   set(HYPHA_COMPANION_UNITS)
   foreach(header IN LISTS HYPHA_COMPANION_HEADERS)
     string(MAKE_C_IDENTIFIER "${header}" unit)
@@ -490,6 +493,9 @@ if(HYPHA_BUILD_TESTS)
   endforeach()
   add_library(test_hypha_companion_headers OBJECT ${HYPHA_COMPANION_UNITS})
   target_link_libraries(test_hypha_companion_headers PRIVATE hypha)
+  if(HYPHA_BUILD_TESTING_MCAP)
+    target_link_libraries(test_hypha_companion_headers PRIVATE hypha::testing_mcap)
+  endif()
   add_dependencies(test_hypha test_hypha_companion_headers)
 
   add_library(test_hypha_log_header_order OBJECT

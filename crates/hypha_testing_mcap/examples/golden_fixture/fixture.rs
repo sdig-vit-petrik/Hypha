@@ -5,7 +5,8 @@
 //! is a whole multiple of the 50 ms period the tests replay at. Each message's publish
 //! time is 3 ms before its log time, so a test can tell which of the two a replay uses.
 //! The payloads are ROS 1 serialized by hand: a `std_msgs/Float64` is its `f64` and a
-//! `std_msgs/UInt32` its `u32`, little-endian. The type names and MD5s are those the
+//! `std_msgs/UInt32` its `u32`, little-endian; a `tf2_msgs/TFMessage` holds one transform
+//! `map` -> `base` stamped at its log time. The type names and MD5s are those the
 //! generated C++ types carry.
 
 use std::collections::BTreeMap;
@@ -28,6 +29,9 @@ const FLOAT64_DEFINITION: &[u8] = b"float64 data";
 const UINT32: &str = "std_msgs/UInt32";
 const UINT32_MD5: &str = "304a39449588c7f8ce2df6e8001c5fce";
 const UINT32_DEFINITION: &[u8] = b"uint32 data";
+const TF_MESSAGE: &str = "tf2_msgs/TFMessage";
+const TF_MESSAGE_MD5: &str = "94810edda583a504dfda3829e70d7eec";
+const TF_MESSAGE_DEFINITION: &[u8] = b"geometry_msgs/TransformStamped[] transforms";
 
 /// One channel: topic, schema name, schema encoding, schema text, message encoding and
 /// the MD5 written to the channel metadata.
@@ -41,7 +45,7 @@ struct ChannelSpec {
 }
 
 /// The channels, in the order the file defines them.
-const CHANNELS: [ChannelSpec; 7] = [
+const CHANNELS: [ChannelSpec; 8] = [
     // 0: the Latest input of the tests.
     ChannelSpec {
         topic: "/position",
@@ -105,6 +109,15 @@ const CHANNELS: [ChannelSpec; 7] = [
         message_encoding: "ros1",
         md5: FLOAT64_MD5,
     },
+    // 7: the TF of a Transforms port (#364); no /tf_static.
+    ChannelSpec {
+        topic: "/tf",
+        type_name: TF_MESSAGE,
+        schema_encoding: "ros1msg",
+        definition: TF_MESSAGE_DEFINITION,
+        message_encoding: "ros1",
+        md5: TF_MESSAGE_MD5,
+    },
 ];
 
 /// A payload of the fixture.
@@ -112,23 +125,52 @@ enum Payload {
     Float64(f64),
     UInt32(u32),
     Bytes(&'static [u8]),
+    /// One transform `map` -> `base`, translated by `x` along x, stamped at the log time.
+    Transform {
+        x: f64,
+    },
 }
 
 impl Payload {
-    fn encode(&self) -> Vec<u8> {
+    fn encode(&self, log_time: u64) -> Vec<u8> {
         match self {
             Self::Float64(value) => value.to_le_bytes().to_vec(),
             Self::UInt32(value) => value.to_le_bytes().to_vec(),
             Self::Bytes(bytes) => bytes.to_vec(),
+            Self::Transform { x } => transform_message(log_time, *x),
         }
     }
 }
 
+/// A `tf2_msgs/TFMessage` of one `geometry_msgs/TransformStamped`, ROS 1 serialized: the
+/// array length, the header (seq, stamp, frame), the child frame, the translation and the
+/// rotation (x, y, z, w; the identity).
+fn transform_message(stamp_nanos: u64, x: f64) -> Vec<u8> {
+    let text = |bytes: &mut Vec<u8>, value: &str| {
+        bytes.extend_from_slice(&u32::try_from(value.len()).unwrap_or(0).to_le_bytes());
+        bytes.extend_from_slice(value.as_bytes());
+    };
+    let secs = u32::try_from(stamp_nanos / 1_000_000_000).unwrap_or(0);
+    let nsecs = u32::try_from(stamp_nanos % 1_000_000_000).unwrap_or(0);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&secs.to_le_bytes());
+    bytes.extend_from_slice(&nsecs.to_le_bytes());
+    text(&mut bytes, "map");
+    text(&mut bytes, "base");
+    for value in [x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0] {
+        bytes.extend_from_slice(&f64::to_le_bytes(value));
+    }
+    bytes
+}
+
 /// The messages: channel index, log time, payload. Written in this order, which is
 /// log-time order.
-const MESSAGES: [(usize, u64, Payload); 16] = [
+const MESSAGES: [(usize, u64, Payload); 18] = [
     (0, 100_010_000_000, Payload::Float64(1.0)),
     (1, 100_020_000_000, Payload::UInt32(1)),
+    (7, 100_020_000_000, Payload::Transform { x: 1.0 }),
     (5, 100_030_000_000, Payload::Bytes(&[1, 2, 3])),
     (4, 100_040_000_000, Payload::Float64(7.0)),
     (2, 100_050_000_000, Payload::Float64(10.0)),
@@ -138,6 +180,7 @@ const MESSAGES: [(usize, u64, Payload); 16] = [
     // Exactly on the deadline at 100.100 s.
     (0, 100_100_000_000, Payload::Float64(3.0)),
     (2, 100_100_000_000, Payload::Float64(20.0)),
+    (7, 100_120_000_000, Payload::Transform { x: 2.0 }),
     (2, 100_150_000_000, Payload::Float64(30.0)),
     (2, 100_200_000_000, Payload::Float64(30.0)),
     (1, 100_210_000_000, Payload::UInt32(4)),
@@ -193,7 +236,7 @@ fn write(options: WriteOptions) -> Result<Vec<u8>, String> {
         let publish_time =
             log_time.checked_sub(PUBLISH_LEAD_NANOS).ok_or("a log time before the lead")?;
         let header = MessageHeader { channel_id, sequence, log_time: *log_time, publish_time };
-        writer.write_to_known_channel(&header, &payload.encode()).map_err(failed)?;
+        writer.write_to_known_channel(&header, &payload.encode(*log_time)).map_err(failed)?;
     }
     writer.finish().map_err(failed)?;
     Ok(writer.into_inner().into_inner())
