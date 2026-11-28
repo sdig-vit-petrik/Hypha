@@ -441,15 +441,6 @@ pub trait SubscriptionHandler: Send {
     fn deliver(&mut self, delivery: &SampleDelivery<'_>, waitset: &HyphaWaitSet) -> CallbackAction;
 }
 
-impl<F> SubscriptionHandler for F
-where
-    F: FnMut(&SampleDelivery<'_>, &HyphaWaitSet) -> CallbackAction + Send,
-{
-    fn deliver(&mut self, delivery: &SampleDelivery<'_>, waitset: &HyphaWaitSet) -> CallbackAction {
-        self(delivery, waitset)
-    }
-}
-
 /// A C subscription callback and its context, owned by its registration until the
 /// detach or the destruction of the `WaitSet`. Its drop releases the context, once.
 pub trait DeliveryHandler: Send {

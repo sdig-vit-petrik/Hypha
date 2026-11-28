@@ -220,7 +220,29 @@ pub fn domain_label(domain: &str) -> String {
 mod tests {
     use super::{
         CleanOutcome, CleanReport, DomainSelection, KeepReason, KeptDomain, RemovedDomain,
+        domain_label,
     };
+
+    /// Why `hypha clean` keeps a domain, as its report line says it, and how it names the
+    /// domain (#193).
+    #[test]
+    fn a_kept_domain_says_why_and_the_domain_none_is_named() {
+        let cases = [
+            (
+                KeepReason::NodeAlive { name: "lidar".into(), pid: Some(7) },
+                "node lidar of pid 7 is alive",
+            ),
+            (KeepReason::NodeAlive { name: String::new(), pid: None }, "node a node is alive"),
+            (KeepReason::NodeInaccessible, "a node of another user, which this user cannot check"),
+            (KeepReason::NodeUndefined, "a node in an undefined state, which may still live"),
+        ];
+        for (reason, expected) in cases {
+            assert_eq!(reason.to_string(), expected);
+        }
+        assert!(KeepReason::RunAlive(42).to_string().contains("42"));
+        assert_eq!(domain_label("t_1_2"), "domain t_1_2");
+        assert_eq!(domain_label(""), "the domain \"none\"");
+    }
 
     #[test]
     fn a_prefix_covers_the_named_domains_that_start_with_it_and_never_the_domain_none() {
