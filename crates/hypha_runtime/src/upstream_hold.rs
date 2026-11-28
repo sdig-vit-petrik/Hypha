@@ -184,16 +184,16 @@ impl UpstreamHold {
         limit_over(&self.service_names, clocks)
     }
 
-    /// Merge `new` with the held deadlines, run what `limit` allows, and hold the rest.
+    /// Merge `incoming` with the held deadlines, run what `limit` allows, and hold the rest.
     ///
-    /// `new` must continue the held deadlines without a gap.
+    /// `incoming` must continue the held deadlines without a gap.
     ///
     /// # Errors
     /// Returns a [`HoldError`] for a period that is not positive, a window that does not
     /// follow the held one, or a value that is not representable.
     pub fn admit(
         &mut self,
-        new: Option<Window>,
+        incoming: Option<Window>,
         period: i64,
         limit: &Limit,
         now: Instant,
@@ -201,7 +201,7 @@ impl UpstreamHold {
         if period <= 0 {
             return Err(HoldError::InvalidPeriod);
         }
-        let Some(window) = self.merge(new, period)? else {
+        let Some(window) = self.merge(incoming, period)? else {
             self.counted_last = None;
             self.stalled_since = None;
             self.last_forced_resolve = None;

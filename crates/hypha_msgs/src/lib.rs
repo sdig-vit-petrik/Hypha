@@ -15,6 +15,10 @@
 //! ```
 
 #![no_std]
+#![expect(
+    clippy::similar_names,
+    reason = "generated fields keep their ROS names (geometry_msgs/Inertia: ixx, ixy, ixz)"
+)]
 
 extern crate alloc;
 

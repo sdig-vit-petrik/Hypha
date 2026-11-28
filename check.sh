@@ -23,8 +23,8 @@ git ls-files '*.sh' | xargs shellcheck --severity=warning --external-sources
 
 # One compiler everywhere (#131): the image installs the version rust-toolchain.toml
 # pins. rust-version (the MSRV) is the highest rust-version of the dependencies, no older
-# than they allow and no newer than needed; the image installs it too, and test.sh builds
-# the workspace with it, so what Cargo promises is what is tested.
+# than they allow and no newer than needed, and the pinned compiler is that version, so
+# what Cargo promises is what every build tests.
 toolchain="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
 if [[ ! "$toolchain" =~ ^([0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
   echo "rust-toolchain.toml channel is not an exact version (x.y.z): $toolchain" >&2
@@ -47,12 +47,8 @@ if [[ "$msrv" != "$dependencies_msrv" ]]; then
   echo "Cargo.toml rust-version ($msrv) is not the highest rust-version of the dependencies ($dependencies_msrv)" >&2
   exit 1
 fi
-if [[ "$(printf '%s\n%s\n' "$msrv" "$pinned" | sort -V | tail -n 1)" != "$pinned" ]]; then
-  echo "Cargo.toml rust-version ($msrv) is newer than rust-toolchain.toml ($pinned)" >&2
-  exit 1
-fi
-if ! grep -q "^ARG HYPHA_RUST_MSRV=${msrv}.0\$" docker/Dockerfile; then
-  echo "docker/Dockerfile HYPHA_RUST_MSRV differs from Cargo.toml rust-version ($msrv.0)" >&2
+if [[ "$msrv" != "$pinned" ]]; then
+  echo "Cargo.toml rust-version ($msrv) is not the major.minor of rust-toolchain.toml ($pinned)" >&2
   exit 1
 fi
 

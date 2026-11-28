@@ -208,7 +208,7 @@ fn record_one(
     let mut bytes = cdr::transcode(library.specs(), &plan.root, message.data, sequence)
         .map_err(|error| at(error.to_string()))?;
     if plan.xyzirc {
-        let (rewritten, highest) = rewrite_xyzirc(&bytes).map_err(&at)?;
+        let (rewritten, highest) = rewrite_xyzirc(&bytes).map_err(at)?;
         bytes = rewritten;
         let before = plan.highest_intensity.unwrap_or(0.0);
         plan.highest_intensity = Some(before.max(highest));

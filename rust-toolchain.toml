@@ -5,5 +5,5 @@
 # version (HYPHA_RUST_VERSION) and Cargo.toml's rust-version is its major.minor;
 # check.sh fails when the three differ.
 [toolchain]
-channel = "1.100.0"
+channel = "1.89.0"
 components = ["clippy", "rustfmt", "llvm-tools-preview"]

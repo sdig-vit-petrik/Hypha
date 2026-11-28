@@ -378,7 +378,7 @@ pub(crate) fn write_schema_file(spec: &TopicSpec) -> Result<(), PortError> {
     if recorded.is_ok_and(|length| length > 0 || frame.is_empty()) {
         return Ok(());
     }
-    atomic_write_file(&path, &frame).map_err(&fail)
+    atomic_write_file(&path, &frame).map_err(fail)
 }
 
 /// Synchronously look up a schema record for `topic` and `wanted`.
