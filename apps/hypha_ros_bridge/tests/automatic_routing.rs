@@ -50,8 +50,8 @@ fn only_tf_static_uses_the_ros_latched_topic_convention() {
 
 #[test]
 fn the_flags_of_one_stream_of_a_topic_do_not_hide_those_of_another() {
-    use hypha_node::sdk::StreamKey;
     use hypha_ros_bridge::automatic::topic_states;
+    use hypha_sdk::StreamKey;
     use std::collections::BTreeMap;
 
     let stream = |topic: &str, schema_hash: u64| StreamKey { topic: topic.to_owned(), schema_hash };

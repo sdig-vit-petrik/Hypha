@@ -1,15 +1,15 @@
 //! App state: topic/bus stats, sort/tab/filter state, and value formatting.
 
-use hypha_node::sdk::StreamKey;
+use hypha_sdk::StreamKey;
 use hypha_tools::approx_f64;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
 /// Whether a frame with `schema_hash` carries a message of type `M`: the frame's hash is
 /// the compact hash of `M`'s MD5. A zero hash names no schema, so it matches no type.
-fn carries<M: hypha_node::sdk::message::MessageIdentity>(schema_hash: u64) -> bool {
+fn carries<M: hypha_sdk::message::MessageIdentity>(schema_hash: u64) -> bool {
     let known: bool = schema_hash != 0;
-    let expected: Option<u64> = hypha_node::sdk::schema_hash_from_md5(M::SCHEMA_HASH);
+    let expected: Option<u64> = hypha_sdk::schema_hash_from_md5(M::SCHEMA_HASH);
     known && expected == Some(schema_hash)
 }
 
@@ -202,8 +202,8 @@ pub(crate) struct AppState {
 
     /// The newest `/clock` value in seconds, once one arrived.
     pub sim_clock_sec: Option<f64>,
-    pub node_states: BTreeMap<String, (hypha_node::sdk::msgs::hypha_msgs::NodeState, Instant)>,
-    pub node_introspections: BTreeMap<String, hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection>,
+    pub node_states: BTreeMap<String, (hypha_sdk::msgs::hypha_msgs::NodeState, Instant)>,
+    pub node_introspections: BTreeMap<String, hypha_sdk::msgs::hypha_msgs::NodeIntrospection>,
     /// The Intercept tab.
     pub intercept: crate::top::intercept::InterceptView,
     /// Scroll position of the topics table; it keeps the selected row in view.
@@ -216,7 +216,7 @@ pub(crate) struct AppState {
     pub graph: crate::top::graph_ui::GraphView,
     /// Every node seen in the registry since start, by name. A node that left the
     /// registry, as one that exits on Ctrl+C does, stays shown as dead.
-    seen_nodes: BTreeMap<String, hypha_node::sdk::NodeInfo>,
+    seen_nodes: BTreeMap<String, hypha_sdk::NodeInfo>,
 }
 
 impl AppState {
@@ -261,7 +261,7 @@ impl AppState {
     /// Whether `stream` has a live publisher according to the last listing. A stream the
     /// listing did not show, or has not been shown yet, has none.
     pub(crate) fn has_publisher(&self, topic: &str, md5: &str) -> bool {
-        let Some(schema_hash) = hypha_node::sdk::schema_hash_from_md5(md5) else { return false };
+        let Some(schema_hash) = hypha_sdk::schema_hash_from_md5(md5) else { return false };
         let key = StreamKey { topic: topic.to_owned(), schema_hash };
         self.live_publishers.get(&key).is_some_and(|publishers| *publishers > 0)
     }
@@ -272,11 +272,11 @@ impl AppState {
     /// `_hyphacli_<tool>` and this monitor among them, are not shown.
     pub(crate) fn track_nodes(
         &mut self,
-        registry: Vec<hypha_node::sdk::NodeInfo>,
-    ) -> Vec<hypha_node::sdk::NodeInfo> {
-        let mut listed: Vec<hypha_node::sdk::NodeInfo> = Vec::with_capacity(registry.len());
+        registry: Vec<hypha_sdk::NodeInfo>,
+    ) -> Vec<hypha_sdk::NodeInfo> {
+        let mut listed: Vec<hypha_sdk::NodeInfo> = Vec::with_capacity(registry.len());
         for node in registry {
-            if !hypha_node::sdk::is_cli_node_name(&node.name) {
+            if !hypha_sdk::is_cli_node_name(&node.name) {
                 listed.push(node);
             }
         }
@@ -284,7 +284,7 @@ impl AppState {
         for node in &listed {
             listed_names.insert(node.name.as_str());
         }
-        let mut shown: Vec<hypha_node::sdk::NodeInfo> = Vec::with_capacity(listed.len());
+        let mut shown: Vec<hypha_sdk::NodeInfo> = Vec::with_capacity(listed.len());
         for (name, node) in &self.seen_nodes {
             let left_registry = !listed_names.contains(name.as_str());
             if left_registry {
@@ -315,7 +315,7 @@ impl AppState {
         self.window_bus_messages = self.window_bus_messages.saturating_add(1);
 
         if topic == "/clock"
-            && let Some(time) = hypha_node::sdk::RosTime::decode_clock(payload)
+            && let Some(time) = hypha_sdk::RosTime::decode_clock(payload)
         {
             self.sim_clock_sec = Some(f64::from(time.secs) + f64::from(time.nsecs) / 1e9);
         }
@@ -323,20 +323,20 @@ impl AppState {
         // A topic's name is not its type: a `/<x>/state` of another type is no node. Each
         // decode is gated by the frame's schema hash, the identity of the message type.
         let is_intercept_state: bool = crate::top::intercept::is_state_topic(topic)
-            && carries::<hypha_node::sdk::msgs::std_msgs::String>(schema_hash);
+            && carries::<hypha_sdk::msgs::std_msgs::String>(schema_hash);
         let is_node_state: bool = topic.ends_with("/state")
             && !crate::top::intercept::is_state_topic(topic)
-            && carries::<hypha_node::sdk::msgs::hypha_msgs::NodeState>(schema_hash);
+            && carries::<hypha_sdk::msgs::hypha_msgs::NodeState>(schema_hash);
         let is_node_introspection: bool = topic.ends_with("/introspection")
-            && carries::<hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection>(schema_hash);
+            && carries::<hypha_sdk::msgs::hypha_msgs::NodeIntrospection>(schema_hash);
 
         if is_intercept_state {
             self.intercept.on_state(payload, Instant::now());
         } else if is_node_state
             && let Some(candidate) = topic.strip_prefix('/').and_then(|t| t.strip_suffix("/state"))
         {
-            use hypha_node::sdk::message::DecodeOwned as _;
-            if let Ok(st) = hypha_node::sdk::msgs::hypha_msgs::NodeState::decode_from(payload) {
+            use hypha_sdk::message::DecodeOwned as _;
+            if let Ok(st) = hypha_sdk::msgs::hypha_msgs::NodeState::decode_from(payload) {
                 let key = if st.node.is_empty() { candidate.to_string() } else { st.node.clone() };
                 self.node_states.insert(key, (st, Instant::now()));
             }
@@ -346,9 +346,9 @@ impl AppState {
             && let Some(candidate) =
                 topic.strip_prefix('/').and_then(|t| t.strip_suffix("/introspection"))
         {
-            use hypha_node::sdk::message::DecodeOwned as _;
+            use hypha_sdk::message::DecodeOwned as _;
             if let Ok(snapshot) =
-                hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection::decode_from(payload)
+                hypha_sdk::msgs::hypha_msgs::NodeIntrospection::decode_from(payload)
             {
                 let key = if snapshot.node.is_empty() {
                     candidate.to_string()
@@ -451,7 +451,7 @@ impl AppState {
     pub(crate) fn node_state(
         &self,
         node_name: &str,
-    ) -> Option<&(hypha_node::sdk::msgs::hypha_msgs::NodeState, Instant)> {
+    ) -> Option<&(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)> {
         self.node_states.get(node_name)
     }
 
@@ -459,7 +459,7 @@ impl AppState {
     pub(crate) fn node_introspection(
         &self,
         node_name: &str,
-    ) -> Option<&hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection> {
+    ) -> Option<&hypha_sdk::msgs::hypha_msgs::NodeIntrospection> {
         self.node_introspections.get(node_name)
     }
 
@@ -513,17 +513,12 @@ mod tests {
     use super::*;
 
     /// The frame hash of message type `M`, as the bus carries it.
-    fn identity_hash<M: hypha_node::sdk::message::MessageIdentity>() -> u64 {
-        hypha_node::sdk::schema_hash_from_md5(M::SCHEMA_HASH).expect("a valid MD5")
+    fn identity_hash<M: hypha_sdk::message::MessageIdentity>() -> u64 {
+        hypha_sdk::schema_hash_from_md5(M::SCHEMA_HASH).expect("a valid MD5")
     }
 
-    fn node(name: &str, pid: i32, is_alive: bool) -> hypha_node::sdk::NodeInfo {
-        hypha_node::sdk::NodeInfo {
-            name: name.to_string(),
-            executable: String::new(),
-            pid,
-            is_alive,
-        }
+    fn node(name: &str, pid: i32, is_alive: bool) -> hypha_sdk::NodeInfo {
+        hypha_sdk::NodeInfo { name: name.to_string(), executable: String::new(), pid, is_alive }
     }
 
     #[test]
@@ -541,7 +536,7 @@ mod tests {
 
         // `b` joins again in a new process: it is shown once, alive.
         let shown = state.track_nodes(vec![node("a", 1, true), node("b", 3, true)]);
-        let bs: Vec<&hypha_node::sdk::NodeInfo> = shown.iter().filter(|n| n.name == "b").collect();
+        let bs: Vec<&hypha_sdk::NodeInfo> = shown.iter().filter(|n| n.name == "b").collect();
         assert_eq!(bs.len(), 1);
         assert!(bs[0].is_alive);
         assert_eq!(bs[0].pid, 3);
@@ -586,8 +581,8 @@ mod tests {
 
     #[test]
     fn hypha_top_ignores_a_state_sample_of_another_layout() {
-        use hypha_node::sdk::message::EncodeInto as _;
-        use hypha_node::sdk::msgs::hypha_msgs::{NodeState, RequiredInput};
+        use hypha_sdk::message::EncodeInto as _;
+        use hypha_sdk::msgs::hypha_msgs::{NodeState, RequiredInput};
 
         let mut state = AppState::new();
         let node_st = NodeState { node: "old_layout".to_string(), ..NodeState::default() };
@@ -601,8 +596,8 @@ mod tests {
 
     #[test]
     fn on_sample_tracks_node_state() {
-        use hypha_node::sdk::message::EncodeInto as _;
-        use hypha_node::sdk::msgs::hypha_msgs::{NodeState, RequiredInput};
+        use hypha_sdk::message::EncodeInto as _;
+        use hypha_sdk::msgs::hypha_msgs::{NodeState, RequiredInput};
 
         let mut state = AppState::new();
         let node_st = NodeState {
@@ -637,8 +632,8 @@ mod tests {
 
     #[test]
     fn on_sample_tracks_node_introspection() {
-        use hypha_node::sdk::message::EncodeInto as _;
-        use hypha_node::sdk::msgs::hypha_msgs::{IntrospectedEndpoint, NodeIntrospection};
+        use hypha_sdk::message::EncodeInto as _;
+        use hypha_sdk::msgs::hypha_msgs::{IntrospectedEndpoint, NodeIntrospection};
 
         let mut state = AppState::new();
         let intro = NodeIntrospection {
@@ -749,15 +744,15 @@ mod tab_tests {
 #[allow(clippy::expect_used)]
 mod identity_tests {
     use super::*;
-    use hypha_node::sdk::msgs::hypha_msgs::{NodeIntrospection, NodeState};
-    use hypha_node::sdk::msgs::std_msgs::String as StdString;
+    use hypha_sdk::msgs::hypha_msgs::{NodeIntrospection, NodeState};
+    use hypha_sdk::msgs::std_msgs::String as StdString;
     use std::path::Path;
 
-    fn identity_hash<M: hypha_node::sdk::message::MessageIdentity>() -> u64 {
-        hypha_node::sdk::schema_hash_from_md5(M::SCHEMA_HASH).expect("a valid MD5")
+    fn identity_hash<M: hypha_sdk::message::MessageIdentity>() -> u64 {
+        hypha_sdk::schema_hash_from_md5(M::SCHEMA_HASH).expect("a valid MD5")
     }
 
-    fn encoded<M: hypha_node::sdk::message::EncodeInto>(message: &M) -> Vec<u8> {
+    fn encoded<M: hypha_sdk::message::EncodeInto>(message: &M) -> Vec<u8> {
         let mut buffer = vec![0_u8; message.encoded_len()];
         let length = message.encode_into(&mut buffer).expect("the message encodes");
         buffer.truncate(length);

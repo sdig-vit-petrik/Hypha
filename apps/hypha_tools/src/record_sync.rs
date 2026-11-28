@@ -5,12 +5,12 @@
 
 use std::time::Instant;
 
-use hypha_node::sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber};
+use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber};
 
 use crate::CLOCK_TOPIC;
 use crate::replay_bus;
 use crate::replay_sync::{self, PROGRESS_DATA_TYPE, PROGRESS_DEFINITION, PROGRESS_TOPIC, Progress};
-use hypha_node::sdk::clock_barrier::{self, PROGRESS_MAX_PAYLOAD_BYTES, Participants};
+use hypha_sdk::clock_barrier::{self, PROGRESS_MAX_PAYLOAD_BYTES, Participants};
 
 /// Samples of [`CLOCK_TOPIC`] the recorder keeps while it drains them.
 const CLOCK_DEPTH: usize = 8;
@@ -134,9 +134,9 @@ impl SyncParticipant {
         let clock = bus
             .subscribe_raw_with_schema(
                 CLOCK_TOPIC,
-                hypha_node::sdk::msgs::rosgraph_msgs::Clock::TYPE_NAME,
-                hypha_node::sdk::msgs::rosgraph_msgs::Clock::SCHEMA_HASH,
-                hypha_node::sdk::SubscriberOptions::default().keeping(CLOCK_DEPTH),
+                hypha_sdk::msgs::rosgraph_msgs::Clock::TYPE_NAME,
+                hypha_sdk::msgs::rosgraph_msgs::Clock::SCHEMA_HASH,
+                hypha_sdk::SubscriberOptions::default().keeping(CLOCK_DEPTH),
             )
             .map_err(|error| format!("cannot read {CLOCK_TOPIC}: {error}"))?;
         let progress_in = replay_bus::progress_subscriber(bus)
@@ -199,8 +199,8 @@ impl SyncParticipant {
         {
             let bytes =
                 received.bytes().ok_or_else(|| format!("a malformed sample on {CLOCK_TOPIC}"))?;
-            let nanos = hypha_node::sdk::RosTime::decode_clock(bytes)
-                .map(hypha_node::sdk::RosTime::as_nanos)
+            let nanos = hypha_sdk::RosTime::decode_clock(bytes)
+                .map(hypha_sdk::RosTime::as_nanos)
                 .ok_or_else(|| format!("{CLOCK_TOPIC}: not one ROS time under a second"))?;
             let sent = received
                 .identity()

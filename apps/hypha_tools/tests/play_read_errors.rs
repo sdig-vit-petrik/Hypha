@@ -43,8 +43,8 @@ fn write_chunked_recording(path: &Path, schema: bool) {
     let (schema_id, metadata) = if schema {
         let schema_id =
             writer.add_schema("std_msgs/UInt8", "ros1msg", b"uint8 data\n").expect("schema");
-        let md5 = hypha_node::sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n")
-            .expect("MD5");
+        let md5 =
+            hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
         (schema_id, BTreeMap::from([("md5sum".to_string(), md5)]))
     } else {
         (0, BTreeMap::new())

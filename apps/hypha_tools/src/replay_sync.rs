@@ -7,8 +7,8 @@
 
 use std::time::Duration;
 
-use hypha_node::sdk::codec::Reader;
-use hypha_node::sdk::message::EncodeInto;
+use hypha_sdk::codec::Reader;
+use hypha_sdk::message::EncodeInto;
 
 /// The topic on which each participant reports how far its replay has run.
 pub const PROGRESS_TOPIC: &str = "/clock_progress";
@@ -115,7 +115,7 @@ pub fn parse_chunk_nanos(text: &str) -> Result<u64, String> {
 }
 
 /// One node's report: the `/clock` sample it has run to, and that sample's send time.
-pub use hypha_node::sdk::msgs::hypha_msgs::ReplayProgress as Progress;
+pub use hypha_sdk::msgs::hypha_msgs::ReplayProgress as Progress;
 
 /// Decodes one `hypha_msgs/ReplayProgress` payload.
 ///
@@ -153,9 +153,7 @@ pub fn clock_payload(log_time_nanos: u64) -> Result<[u8; 8], String> {
     let out_of_range = || "UTC timestamp exceeds the ROS clock range".to_string();
     let secs = u32::try_from(log_time_nanos / NANOS_PER_SECOND).map_err(|_| out_of_range())?;
     let nsecs = u32::try_from(log_time_nanos % NANOS_PER_SECOND).map_err(|_| out_of_range())?;
-    let clock = hypha_node::sdk::msgs::rosgraph_msgs::Clock {
-        clock: hypha_node::sdk::RosTime { secs, nsecs },
-    };
+    let clock = hypha_sdk::msgs::rosgraph_msgs::Clock { clock: hypha_sdk::RosTime { secs, nsecs } };
     let mut bytes = [0; 8];
     clock.encode_into(&mut bytes).map_err(|_| out_of_range())?;
     Ok(bytes)

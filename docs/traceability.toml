@@ -18,7 +18,7 @@
 id = "FSR-01"
 tests = [
   "hypha_iceoryx2/conformance",
-  "hypha_node/framework_stamp_cross_language",
+  "hypha_sdk/framework_stamp_cross_language",
   "hypha_iceoryx2/domain_isolation",
 ]
 evidence = "`framework_stamp_cross_language` runs a C++ and a Rust process"
@@ -48,8 +48,9 @@ tests = [
   "hypha_core/frame_validation",
   "cxx:test_typed_schema_identity",
   "cxx:test_topic_overloading",
-  "hypha_node/client_facade_round_trip",
-  "hypha_node/topic_overloading",
+  "hypha_sdk/client_facade_round_trip",
+  "hypha_sdk/topic_overloading",
+  "hypha_node/schema_mismatch_frame",
   "hypha_ffi/subscriber_no_publisher_warning",
   "hypha_ffi/other_schemas",
 ]
@@ -69,7 +70,7 @@ tests = [
   "hypha_iceoryx2/latch_history",
   "hypha_iceoryx2/latch_publisher_lifetime",
   "hypha_iceoryx2/latch_raw_payload",
-  "hypha_node/latch_late_joiner_integrity",
+  "hypha_sdk/latch_late_joiner_integrity",
 ]
 
 [[requirement]]
@@ -85,7 +86,7 @@ id = "FSR-10"
 tests = [
   "hypha_core/frame_validation",
   "hypha_wire/sequence_validator",
-  "hypha_node/subscriber_integrity_stats",
+  "hypha_sdk/subscriber_integrity_stats",
   "hypha_ffi/delivery_transport_age",
   "hypha_cycle/trigger_capture",
 ]
@@ -150,7 +151,7 @@ evidence = "`scripts/check-deps.sh` (`check.sh`): only `hypha_node` depends on `
 
 [[requirement]]
 id = "FSR-20"
-tests = ["cxx:*", "hypha_node/*"]
+tests = ["cxx:*", "hypha_sdk/*"]
 
 [[requirement]]
 id = "FSR-21"
@@ -159,7 +160,7 @@ evidence = "the installed SDK flow (`scripts/test-installed-sdk.sh`)"
 
 [[requirement]]
 id = "FSR-22"
-tests = ["hypha_tools/echo_plot_cli", "hypha_node/stream_follower", "hypha_ffi/introspection_rows"]
+tests = ["hypha_tools/echo_plot_cli", "hypha_sdk/stream_follower", "hypha_ffi/introspection_rows"]
 
 [[requirement]]
 id = "FSR-23"
@@ -187,12 +188,12 @@ gap = "No test checks that a clean shutdown leaves no segment."
 
 [[requirement]]
 id = "FSR-27"
-tests = ["hypha_iceoryx2/stale_resource_reclaim", "hypha_node/peer_kill_isolation"]
+tests = ["hypha_iceoryx2/stale_resource_reclaim", "hypha_sdk/peer_kill_isolation"]
 evidence = "`peer_kill_isolation`: SIGKILL of a publisher, of a reader, of a reader that holds samples, of a publisher that holds an unsent loan and of a peer that reproduces a cycle between the two sends of one step, and a restarted publisher: no loss, no rejection, no refused publish for the survivors; a harness, by hand"
 
 [[requirement]]
 id = "FSR-40"
-tests = ["hypha_iceoryx2/domain_isolation", "hypha_node/domain"]
+tests = ["hypha_iceoryx2/domain_isolation", "hypha_sdk/domain"]
 
 [[requirement]]
 id = "FSR-28"
@@ -250,7 +251,7 @@ tests = ["hypha_ffi/introspection_snapshot", "cxx:test_node_introspection"]
 id = "FSR-42"
 tests = [
   "hypha_iceoryx2/service_transport",
-  "hypha_node/service_calls",
+  "hypha_sdk/service_calls",
   "hypha_tools/service_cli",
   "cxx:test_services",
   "cxx:test_cycle_services",
@@ -258,7 +259,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-43"
-tests = ["hypha_node/service_calls", "hypha_tools/service_cli", "cxx:test_services"]
+tests = ["hypha_sdk/service_calls", "hypha_tools/service_cli", "cxx:test_services"]
 
 [[requirement]]
 id = "FSR-44"
@@ -276,7 +277,7 @@ evidence = "Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses 
 [[requirement]]
 id = "NFR-02"
 tests = ["run:miri", "run:asan", "run:tsan"]
-evidence = "Rust core; `unsafe` forbidden by lint level outside `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; `hypha_node` and the tools forbid it; sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport and the node-free `hypha_node` tests); `scripts/sanitize.sh` (C++ tests)"
+evidence = "Rust core; `unsafe` forbidden by lint level outside `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; `hypha_node`, `hypha_sdk` and the tools forbid it; sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport and the node-free `hypha_node` and `hypha_sdk` tests); `scripts/sanitize.sh` (C++ tests)"
 gap = "Miri and the sanitizers are not in CI; Miri cannot run a node, `hypha_ffi` or `hypha_sys`."
 
 [[requirement]]
@@ -327,7 +328,7 @@ evidence = "`node_health`: a foreign callback status 7; abort: the release libra
 id = "NFR-10"
 tests = ["run:coverage"]
 evidence = "`scripts/coverage.sh` (`--fail-under-lines 80` per crate)"
-gap = "The coverage gate runs by hand; the apps, `hypha_node` and the C++ SDK have none (#15)."
+gap = "The coverage gate runs by hand; the apps, `hypha_node`, `hypha_sdk` and the C++ SDK have none (#15)."
 
 [[requirement]]
 id = "NFR-11"

@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hypha_node::sdk::codec::CodecError;
-use hypha_node::sdk::message::{DecodeOwned, MessageIdentity};
-use hypha_node::sdk::{BusNode, RawSubscriber, SubscriberOptions};
 use hypha_ros_bridge::{BridgeConfig, run};
+use hypha_sdk::codec::CodecError;
+use hypha_sdk::message::{DecodeOwned, MessageIdentity};
+use hypha_sdk::{BusNode, RawSubscriber, SubscriberOptions};
 use hypha_testkit::unique_name;
 use serde_xmlrpc::Value;
 
@@ -448,7 +448,7 @@ fn bridged_schema_reader_child() {
         return;
     };
     let reader = BusNode::new(&unique_name("bridged_schema_reader")).expect("reader node");
-    let schema_hash = hypha_node::sdk::schema_hash_from_md5(COUNTER_V1_MD5).expect("a valid MD5");
+    let schema_hash = hypha_sdk::schema_hash_from_md5(COUNTER_V1_MD5).expect("a valid MD5");
     let deadline = Instant::now().checked_add(RESOLVE_LIMIT).expect("deadline");
     let mut resolved = None;
     while resolved.is_none() && Instant::now() < deadline {

@@ -11,7 +11,7 @@ use crate::top::intercept::layout_for;
 use crate::top::intercept::tests::{DEFINITION, INPUT, ROOT, bench, payload};
 use crate::top::state::AppState;
 use crossterm::event::{KeyCode, KeyModifiers};
-use hypha_node::sdk::message::EncodeInto as _;
+use hypha_sdk::message::EncodeInto as _;
 use hypha_tools::intercept_doc::{BackendState, InterceptionState};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -231,8 +231,7 @@ fn status_bar_shows_armed_error_pending_offline() {
             ..InterceptionState::default()
         }],
     };
-    let message =
-        hypha_node::sdk::msgs::std_msgs::String { data: toml::to_string(&state).unwrap() };
+    let message = hypha_sdk::msgs::std_msgs::String { data: toml::to_string(&state).unwrap() };
     let mut doc = vec![0; message.encoded_len()];
     message.encode_into(&mut doc).unwrap();
     view.on_state(&doc, now);

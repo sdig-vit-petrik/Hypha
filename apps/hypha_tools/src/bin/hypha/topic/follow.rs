@@ -2,7 +2,7 @@
 //! `--type`/`--md5` selector lets through, including one that joins the name after the verb
 //! started, and the title that tells them apart when a name has several.
 
-use hypha_node::sdk::{
+use hypha_sdk::{
     BusNode, ReceivedSample, ResolvedSchema, StreamFollower, StreamKey, StreamSelector,
 };
 use hypha_tools::following::Following;

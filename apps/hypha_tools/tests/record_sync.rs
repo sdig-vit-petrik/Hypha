@@ -4,9 +4,9 @@
 mod common;
 
 use common::Responder;
-use hypha_node::sdk::clock_barrier::PROGRESS_DEPTH;
-use hypha_node::sdk::md5::md5_from_definition;
-use hypha_node::sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber, WaitSet};
+use hypha_sdk::clock_barrier::PROGRESS_DEPTH;
+use hypha_sdk::md5::md5_from_definition;
+use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber, WaitSet};
 use hypha_tools::replay_sync::{PROGRESS_TOPIC, Progress, decode_progress};
 use hypha_tools::utc_time::parse_utc_nanos;
 use mcap::records::MessageHeader;
@@ -553,16 +553,12 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
     let mut other = bus
         .publish_raw_configured(other_topic, OUTPUT_TYPE, &md5, OUTPUT_DEFINITION, output_options())
         .expect("another output");
-    let hash = hypha_node::sdk::schema_hash_from_md5(&md5).expect("hash");
+    let hash = hypha_sdk::schema_hash_from_md5(&md5).expect("hash");
     let tools = BusNode::new("rs_other_tools").expect("other tools");
-    let observers: Vec<_> = (0..hypha_node::sdk::UNDECLARED_SUBSCRIBER_SLOTS)
+    let observers: Vec<_> = (0..hypha_sdk::UNDECLARED_SUBSCRIBER_SLOTS)
         .map(|_| {
             tools
-                .subscribe_raw_stream(
-                    OUTPUT_TOPIC,
-                    hash,
-                    hypha_node::sdk::SubscriberOptions::default(),
-                )
+                .subscribe_raw_stream(OUTPUT_TOPIC, hash, hypha_sdk::SubscriberOptions::default())
                 .expect("an observer")
         })
         .collect();

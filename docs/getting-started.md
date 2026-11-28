@@ -55,7 +55,7 @@ hypha_add_test(my_flight COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/fly.sh" my_no
 
 Start a new node package from `examples/speed`; its `CMakeLists.txt` shows the wiring. The
 C++ API is in [cpp-api.md](cpp-api.md). The Rust SDK is documented in its crate:
-`cargo doc --open -p hypha_node`.
+`cargo doc --open -p hypha_sdk`.
 
 `examples/check.sh` builds the examples against an installed SDK and runs the MRS scenarios.
 `./test.sh cpp` runs it, so it needs Eigen 3 (in the `hypha-builder` image).

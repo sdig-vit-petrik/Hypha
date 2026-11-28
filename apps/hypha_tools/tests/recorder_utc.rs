@@ -1,7 +1,7 @@
 //! A recording carries the framework send stamp of each frame as its MCAP times.
 #![allow(clippy::expect_used)]
 
-use hypha_node::sdk::{BusNode, SampleIdentity};
+use hypha_sdk::{BusNode, SampleIdentity};
 use hypha_testkit::unique_name as unique;
 use hypha_tools::record_session::RecorderSession;
 use hypha_tools::recorder::Recorder;
@@ -24,7 +24,7 @@ fn sample(topic: &str, framework_sent_nanos: u64) -> SampleIdentity<'_> {
         topic,
         transport_sent_nanos: 5,
         framework_sent_nanos,
-        schema_hash: hypha_node::sdk::schema_hash_from_md5(BOOL_MD5).expect("a valid MD5"),
+        schema_hash: hypha_sdk::schema_hash_from_md5(BOOL_MD5).expect("a valid MD5"),
     }
 }
 
@@ -124,7 +124,7 @@ fn two_streams_of_one_topic_are_two_channels_each_with_its_own_schema() {
 
     session.on_sample(&sample(&topic, 100), &[1]);
     let other = SampleIdentity {
-        schema_hash: hypha_node::sdk::schema_hash_from_md5(uint8_md5).expect("a valid MD5"),
+        schema_hash: hypha_sdk::schema_hash_from_md5(uint8_md5).expect("a valid MD5"),
         ..sample(&topic, 200)
     };
     session.on_sample(&other, &[2]);

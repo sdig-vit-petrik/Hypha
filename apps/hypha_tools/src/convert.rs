@@ -11,9 +11,9 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use hypha_node::sdk::message::{DecodeOwned as _, EncodeInto as _};
-use hypha_node::sdk::msgdef::spec::TypeName;
-use hypha_node::sdk::msgs::sensor_msgs::PointCloud2;
+use hypha_sdk::message::{DecodeOwned as _, EncodeInto as _};
+use hypha_sdk::msgdef::spec::TypeName;
+use hypha_sdk::msgs::sensor_msgs::PointCloud2;
 
 use crate::cdr;
 use crate::msg_library::{MessageLibrary, Resolved, ros1_type_of};

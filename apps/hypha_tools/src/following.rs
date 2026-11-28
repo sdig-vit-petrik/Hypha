@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use hypha_node::sdk::{BusNode, FollowError, StreamFollower, StreamListings, TopicInfo};
+use hypha_sdk::{BusNode, FollowError, StreamFollower, StreamListings, TopicInfo};
 
 /// How long the helper thread waits for the graph before it looks at its stop flag.
 const STOP_CHECK: Duration = Duration::from_millis(200);

@@ -4,7 +4,7 @@
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;
 
-use hypha_node::sdk::BusNode;
+use hypha_sdk::BusNode;
 use hypha_tools::record_sync::SyncParticipant;
 use hypha_tools::replay_bus::progress_subscriber;
 

@@ -15,8 +15,8 @@
 //! rosbag2 records. Any other encapsulation, a message that ends early, or one with more
 //! than its trailing alignment left over is an error that names what was found.
 
-use hypha_node::sdk::msgdef::resolve::SpecSet;
-use hypha_node::sdk::msgdef::spec::{Field, FieldType, Multiplicity, TypeName};
+use hypha_sdk::msgdef::resolve::SpecSet;
+use hypha_sdk::msgdef::spec::{Field, FieldType, Multiplicity, TypeName};
 
 /// Bytes of the CDR encapsulation header in front of every message.
 const ENCAPSULATION: usize = 4;
@@ -282,14 +282,14 @@ impl Transcoder<'_> {
     reason = "a test whose setup fails is a failed test; its sizes are small and fixed"
 )]
 mod tests {
-    use hypha_node::sdk::message::EncodeInto;
-    use hypha_node::sdk::msgdef::resolve::SpecSet;
-    use hypha_node::sdk::msgdef::spec::TypeName;
-    use hypha_node::sdk::msgs::geometry_msgs::{Quaternion, Transform, TransformStamped, Vector3};
-    use hypha_node::sdk::msgs::sensor_msgs::{Imu, PointCloud2, PointField};
-    use hypha_node::sdk::msgs::std_msgs::{Duration, Header, String as Text};
-    use hypha_node::sdk::msgs::tf2_msgs::TFMessage;
-    use hypha_node::sdk::{RosDuration, RosTime};
+    use hypha_sdk::message::EncodeInto;
+    use hypha_sdk::msgdef::resolve::SpecSet;
+    use hypha_sdk::msgdef::spec::TypeName;
+    use hypha_sdk::msgs::geometry_msgs::{Quaternion, Transform, TransformStamped, Vector3};
+    use hypha_sdk::msgs::sensor_msgs::{Imu, PointCloud2, PointField};
+    use hypha_sdk::msgs::std_msgs::{Duration, Header, String as Text};
+    use hypha_sdk::msgs::tf2_msgs::TFMessage;
+    use hypha_sdk::{RosDuration, RosTime};
 
     use super::{CdrError, transcode};
     use crate::msg_library::MessageLibrary;

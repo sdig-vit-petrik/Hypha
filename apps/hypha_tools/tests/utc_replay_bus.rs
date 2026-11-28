@@ -5,7 +5,7 @@
 mod common;
 
 use common::Responder;
-use hypha_node::sdk::BusNode;
+use hypha_sdk::BusNode;
 use hypha_tools::utc_time::parse_utc_nanos;
 use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};
@@ -43,8 +43,8 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
     let bus = BusNode::new(PARTICIPANT).expect("observer");
     // The replay opens its topics when it starts; the observer opens this one first,
     // because a subscriber that declares no policy never creates its topic.
-    let incident_md5 = hypha_node::sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n")
-        .expect("data MD5");
+    let incident_md5 =
+        hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("data MD5");
     let _incident_opener = bus
         .publish_raw("/utc_incident", "std_msgs/UInt8", &incident_md5, "uint8 data\n")
         .expect("the incident topic's opener");
@@ -53,7 +53,7 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
             "/utc_incident",
             "std_msgs/UInt8",
             "",
-            hypha_node::sdk::SubscriberOptions::default().keeping(8),
+            hypha_sdk::SubscriberOptions::default().keeping(8),
         )
         .expect("data subscription");
     let mut responder = Responder::new(&bus, PARTICIPANT);
@@ -136,8 +136,7 @@ fn write_fixture(path: &Path, start: u64, [first, second, end]: [u64; 3]) {
     let schema = writer.add_schema("std_msgs/UInt8", "ros1msg", b"uint8 data\n").expect("schema");
     let metadata = BTreeMap::from([(
         "md5sum".to_string(),
-        hypha_node::sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n")
-            .expect("data MD5"),
+        hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("data MD5"),
     )]);
     let channel = writer.add_channel(schema, "/utc_incident", "ros1", &metadata).expect("channel");
     for (time, value) in
@@ -157,9 +156,8 @@ fn write_fixture(path: &Path, start: u64, [first, second, end]: [u64; 3]) {
     }
     let clock_schema =
         writer.add_schema("rosgraph_msgs/Clock", "ros1msg", b"time clock\n").expect("clock schema");
-    let clock_md5 =
-        hypha_node::sdk::md5::md5_from_definition("rosgraph_msgs/Clock", "time clock\n")
-            .expect("clock MD5");
+    let clock_md5 = hypha_sdk::md5::md5_from_definition("rosgraph_msgs/Clock", "time clock\n")
+        .expect("clock MD5");
     let clock_meta = BTreeMap::from([("md5sum".to_string(), clock_md5)]);
     let clock_channel =
         writer.add_channel(clock_schema, "/clock", "ros1", &clock_meta).expect("clock channel");

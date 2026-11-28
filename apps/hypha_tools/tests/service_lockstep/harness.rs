@@ -75,7 +75,7 @@ pub(crate) fn write_recording(path: &Path) {
     .expect("a writer");
     let definition = "uint32 data\n";
     let schema = writer.add_schema("std_msgs/UInt32", "ros1msg", definition.as_bytes()).unwrap();
-    let md5 = hypha_node::sdk::md5::md5_from_definition("std_msgs/UInt32", definition).unwrap();
+    let md5 = hypha_sdk::md5::md5_from_definition("std_msgs/UInt32", definition).unwrap();
     let metadata = BTreeMap::from([("md5sum".to_string(), md5)]);
     let channel = writer.add_channel(schema, TICK, "ros1", &metadata).expect("channel");
     for index in 0..TICKS {

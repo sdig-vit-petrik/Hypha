@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use hypha_node::sdk::{ResolvedSchema, StreamKey};
+use hypha_sdk::{ResolvedSchema, StreamKey};
 
 use crate::automatic::HyphaTopicState;
 
@@ -98,8 +98,8 @@ pub(crate) fn not_bridged_warning(
 mod tests {
     use super::{Admission, BridgedStreams, not_bridged_warning};
     use crate::automatic::HyphaTopicState;
-    use hypha_node::sdk::ResolvedSchema;
-    use hypha_node::sdk::StreamKey;
+    use hypha_sdk::ResolvedSchema;
+    use hypha_sdk::StreamKey;
     use std::collections::BTreeMap;
     use std::collections::BTreeSet;
 

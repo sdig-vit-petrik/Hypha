@@ -1,8 +1,8 @@
 //! A `NodeState` publisher's frame carries the compact hash of the message's MD5.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-use hypha_node::sdk::BusNode;
-use hypha_node::sdk::msgs::hypha_msgs::NodeState;
+use hypha_sdk::BusNode;
+use hypha_sdk::msgs::hypha_msgs::NodeState;
 use std::time::{Duration, Instant};
 
 const TOPIC: &str = "/identity_probe/state";
@@ -17,8 +17,7 @@ fn a_node_state_frame_carries_the_hash_of_its_md5() {
         .publish_raw(TOPIC, NodeState::TYPE_NAME, NodeState::SCHEMA_HASH, "")
         .expect("a NodeState publisher");
     let mut subscriber = listener_bus.subscribe_raw(TOPIC, 4).expect("a subscriber");
-    let expected =
-        hypha_node::sdk::schema_hash_from_md5(NodeState::SCHEMA_HASH).expect("a valid MD5");
+    let expected = hypha_sdk::schema_hash_from_md5(NodeState::SCHEMA_HASH).expect("a valid MD5");
 
     let began = Instant::now();
     loop {

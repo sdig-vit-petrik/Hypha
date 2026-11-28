@@ -2,8 +2,8 @@
 
 use crate::cli::{connect, parse_cli};
 use clap::{Parser, Subcommand};
-use hypha_node::sdk::NodeInfo;
-use hypha_node::sdk::{BusNode, domain};
+use hypha_sdk::NodeInfo;
+use hypha_sdk::{BusNode, domain};
 use std::process::ExitCode;
 
 /// Process introspection for the hypha bus: list and info.

@@ -1,6 +1,6 @@
 //! `hypha clean`'s command line: what it prints and its exit codes, on scratch domains
 //! of this test, `t_<pid of this test>_k..._`. The keep rules themselves are tested in
-//! `crates/hypha_node/tests/clean_domains.rs`.
+//! `crates/hypha_sdk/tests/clean_domains.rs`.
 
 #![allow(clippy::expect_used, reason = "a failed setup is a test failure")]
 

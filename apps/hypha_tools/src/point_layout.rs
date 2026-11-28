@@ -6,7 +6,7 @@
 //! `channel` as `uint16`, also 16 bytes a point
 //! (`autoware_point_types::PointXYZIRC`). [`xyzi_to_xyzirc`] rewrites one into the other.
 
-use hypha_node::sdk::msgs::sensor_msgs::{PointCloud2, PointField};
+use hypha_sdk::msgs::sensor_msgs::{PointCloud2, PointField};
 
 /// The bytes of one point in both layouts.
 const POINT_STEP: u32 = 16;
@@ -96,7 +96,7 @@ pub fn xyzi_to_xyzirc(cloud: &mut PointCloud2) -> Result<f32, String> {
 #[cfg(test)]
 #[expect(clippy::expect_used, reason = "a test whose setup fails is a failed test")]
 mod tests {
-    use hypha_node::sdk::msgs::sensor_msgs::{PointCloud2, PointField};
+    use hypha_sdk::msgs::sensor_msgs::{PointCloud2, PointField};
 
     use super::xyzi_to_xyzirc;
 

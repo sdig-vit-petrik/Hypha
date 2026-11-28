@@ -1,11 +1,11 @@
-//! Safe Rust node runtime and Rust SDK for hypha (`hypha_node::safe`, `hypha_node::sdk`).
+//! Safe Rust node runtime for hypha (`hypha_node::safe`).
 //!
 //! Only this crate depends on `hypha_iceoryx2` and `hypha_sys`. `hypha_ffi` wraps
-//! `hypha_node::safe` as the C ABI; Rust tools under `apps/` use `hypha_node::sdk` only.
+//! `hypha_node::safe` as the C ABI; the Rust SDK of the tools, the crate `hypha_sdk`,
+//! calls the same functions.
 //!
 //! # Module map
 //! - `safe`: safe Rust entrypoints wrapped by `hypha_ffi`
-//! - `sdk`: public safe Rust SDK for `apps/` (`BusNode`, `WaitSet`, `StreamFollower`, `clean`, `msgs`)
 //! - `node` / `domain` / `process_stop` / `clean`: session lifecycle, `HYPHA_DOMAIN`, `SIGINT`/`SIGTERM`, SHM cleanup
 //! - `publisher` / `subscriber` / `loan` / `sample` / `qos` / `topic_streams`: endpoints, loans, multi-MD5 stream tracking
 //! - `waitset`: single-threaded event loop, timers, subscriptions, lockstep progress
@@ -42,7 +42,6 @@ pub mod replay_restart;
 pub mod safe;
 pub mod sample;
 pub mod schema;
-pub mod sdk;
 pub mod service;
 pub mod status;
 pub mod subscriber;

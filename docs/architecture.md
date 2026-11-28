@@ -41,11 +41,13 @@ flowchart TD
     OS_CXX -->|dynamic link| FFI
 
     subgraph NODE_LAYER["Node Runtime (safe Rust)"]
-        NODE["hypha_node<br/>hypha_node::safe: nodes, publishers, subscribers, WaitSet,<br/>cycles, configuration, replay progress, node state<br/>hypha_node::sdk: the Rust SDK of tools, no unsafe"]
+        NODE["hypha_node<br/>hypha_node::safe: nodes, publishers, subscribers, WaitSet,<br/>cycles, configuration, replay progress, node state"]
+        SDK["hypha_sdk<br/>the Rust SDK of tools, over hypha_node::safe, no unsafe"]
     end
 
     FFI --> NODE
-    RS_APPS -->|"hypha_node::sdk, static link"| NODE
+    RS_APPS -->|"hypha_sdk, static link"| SDK
+    SDK --> NODE
 
     subgraph CORE_LAYER["Core Middleware Engine (memory-safe Rust, no backend)"]
         RUNTIME["hypha_runtime<br/>schema cache, run admission, replay rules, TF buffer"]
@@ -124,16 +126,17 @@ The [ROS 1 bridge](../apps/hypha_ros_bridge/README.md) in `apps/` owns ROS graph
 
 ### 2.1 The C ABI boundary (shared delivery artifact)
 - One deliverable: `libhypha_ffi` is the shared library every C and C++ consumer links. It is not a certified artifact.
-- No framework logic above the boundary. The C++ headers (`hypha-cxx`) and the Rust SDK (`hypha_node::sdk`) are thin. Neither repeats the executor, the integrity checks, the transport age, the timers or the parameter parsing.
-- Linking: C and C++ nodes link `libhypha_ffi` dynamically, so every node runs the same library. Rust tools link the runtime statically through `hypha_node::sdk`, so one process holds one runtime; never load both SDKs in one process.
+- No framework logic above the boundary. The C++ headers (`hypha-cxx`) and the Rust SDK (`hypha_sdk`) are thin. Neither repeats the executor, the integrity checks, the transport age, the timers or the parameter parsing.
+- Linking: C and C++ nodes link `libhypha_ffi` dynamically, so every node runs the same library. Rust tools link the runtime statically through `hypha_sdk`, so one process holds one runtime; never load both SDKs in one process.
 - Exact revision check: the root file `abi.revision` sets one ABI revision for the library and the SDKs, and the library file name carries it (`libhypha_ffi.so.<revision>`, `libhypha_ffi.<revision>.dylib`). The C++ SDK refuses a library of another revision at start; the Rust SDK is linked with its runtime and cannot mismatch ([cpp-api.md](cpp-api.md) §2.1).
 
 The generated C header is the declaration surface. `scripts/gen-ffi-header.sh` reads the
 handwritten root file `abi.revision` and writes the `HYPHA_ABI_REVISION` macro.
 
-The Rust SDK is the module `hypha_node::sdk`: it calls the safe functions
-(`hypha_node::safe`) of the same crate, not the C ABI. Its only hand-written items are the
-re-exports and integer constants in `crates/hypha_node/src/sdk/ffi.rs`.
+The Rust SDK is the crate `hypha_sdk`: it depends on `hypha_node` alone and calls its safe
+functions (`hypha_node::safe`), not the C ABI. It holds no runtime state, so no deployed node
+runs its code. Its only hand-written items over the runtime are the re-exports and integer
+constants in `crates/hypha_sdk/src/ffi.rs`.
 A C signature does not state buffer, ownership or destruction rules, so the
 C++ owners, the text readers and the null-handle tests are written by hand.
 Section 5.1 lists every generator.
@@ -153,7 +156,8 @@ down.
 | `hypha_msgdef` | ROS 1 message definitions: the `.msg` and `.srv` parser, the dependency walk over a set of definitions, the definition-text reader and the MD5 identity rule. The only message parser in the workspace; `hypha_msggen`, the SDK and the tools use it. | `std` only |
 | `hypha_runtime` | Schema and identity caches with their lookup health, schema-serving state, the input port table rules, run admission, dispatch budget and execution counters. The replay rules: the upstream hold and its limits, the upstream progress reports, the progress wire contract. The TF buffer of a cycle's TF input (`tf_buffer`). Generic over the `SchemaTransport` and `RunDriver` traits. | `hypha_core`, `hypha_cycle`, `hypha_msgs`, `hypha_wire`, `log`, `transforms` (=2.3.0, MIT, `forbid(unsafe_code)`) |
 | `hypha_sys` | The operating-system calls that need `unsafe`, behind safe functions: the SIGINT, SIGTERM and SIGBUS handlers and the process stop flag they set, a read-only file map (`map_read_only`, the player's recording), a child's parent-death signal (`set_parent_death_signal`, the launch supervisor). | `libc` |
-| `hypha_node` | The node runtime as safe Rust functions (`hypha_node::safe`): nodes, publishers, subscribers, the `WaitSet`, cycles, configuration, the publishers and subscribers of the replay progress topic, and the node state. The C types of the ABI, which its functions take; the C callbacks reach it as trait objects (`DeliveryHandler`, `IntervalHandler`, `CycleStepHandler`) that `hypha_ffi` builds. It names the backend once and implements `SchemaTransport` and `RunDriver` for it. Its SDK re-exports the two `hypha_sys` calls a tool needs (`hypha_node::sdk::sys`). | all of the above, `hypha_iceoryx2`, `hypha_sys` |
+| `hypha_node` | The node runtime as safe Rust functions (`hypha_node::safe`): nodes, publishers, subscribers, the `WaitSet`, cycles, configuration, the publishers and subscribers of the replay progress topic, and the node state. The C types of the ABI, which its functions take; the C callbacks reach it as trait objects (`DeliveryHandler`, `IntervalHandler`, `CycleStepHandler`) that `hypha_ffi` builds. It names the backend once and implements `SchemaTransport` and `RunDriver` for it. `safe` also re-exports the items of the crates below that the Rust SDK names, such as the two `hypha_sys` calls a tool needs. | all of the above, `hypha_iceoryx2`, `hypha_sys` |
+| `hypha_sdk` | The Rust SDK of the tools, over `hypha_node::safe`: `BusNode`, raw publishers and subscribers, the `WaitSet` of a tool, `StreamFollower`, the service client, the schema identity cache, `clean`, and the re-exports a tool needs (`msgs`, `codec`, `sys`). `#![forbid(unsafe_code)]`. | `hypha_node` |
 | `hypha_ffi` | The C ABI: one thin `extern "C"` wrapper over a `hypha_node` function for each exported function, the raw-pointer helpers (`boundary.rs`), the owners of the C callbacks (`callbacks.rs`), the cycle handle (`cycle/handle.rs`), the thread check of a `WaitSet` call (`waitset/access.rs`) and the `#define` constants of the header. Panic policy: a Rust panic aborts the process. The shared library `libhypha_ffi`. | `hypha_node`, `hypha_core`, `hypha_log`, `hypha_msgs` |
 | `hypha_testing_mcap` | Test only, not below the C ABI: the MCAP reader of the C++ testing component's golden-sample replay (`hypha::testing::McapReplay`). A safe `Reader` (whole file in memory, at most 1 GiB, every CRC checked; channels with type name, encodings and the recorder's `md5sum` metadata; selected topics in log-time order, ties in file order) and a thin C API `hypha_mcap_*` in `src/ffi.rs`, header `include/hypha/testing/mcap_reader.h` (cbindgen, `scripts/gen-mcap-reader-header.sh`). A static library; not in `libhypha_ffi`, and no workspace crate depends on it. | `mcap` (the version and features `hypha_tools` locks), no workspace crate |
 
@@ -167,13 +171,13 @@ down.
   module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader. The lint
   levels hold the policy: the workspace sets `unsafe_code = "forbid"`, `hypha_ffi`
   and `hypha_sys` allow it, `hypha_testkit` denies it and `src/env.rs` allows it,
-  `hypha_testing_mcap` denies it and `src/ffi.rs` allows it, and `hypha_node` and
-  `hypha_tools` forbid it.
+  `hypha_testing_mcap` denies it and `src/ffi.rs` allows it, and `hypha_node`,
+  `hypha_sdk` and `hypha_tools` forbid it.
 - `scripts/check-deps.sh` checks the dependency rules on `cargo metadata`: only
-  `hypha_node` depends on `hypha_iceoryx2` and on `hypha_sys`; only `hypha_ffi` and the apps
-  (`hypha_tools`, `hypha_ros_bridge`) on `hypha_node`; nothing on `hypha_ffi`;
-  `hypha_testing_mcap` on no workspace crate and nothing on it; and a package under `apps/`
-  uses `hypha_node` (its SDK) and `hypha_testkit` alone. `check.sh` runs it, and once more on a forbidden edge it must refuse.
+  `hypha_node` depends on `hypha_iceoryx2` and on `hypha_sys`; only `hypha_ffi` and `hypha_sdk` on
+  `hypha_node` (and a tool's test, as a dev-dependency); `hypha_sdk` on `hypha_node` alone;
+  nothing on `hypha_ffi`; `hypha_testing_mcap` on no workspace crate and nothing on it; and a
+  package under `apps/` uses `hypha_sdk` and `hypha_testkit` alone. `check.sh` runs it, and once more on a forbidden edge it must refuse.
 - A `WaitSet` co-owns its node (`Arc<HyphaNode>`), so the node outlives every
   `WaitSet` on it. `hypha_node_destroy` drops the node's default `WaitSet` first,
   because that `WaitSet` holds a share of the node that would otherwise keep it alive.
@@ -364,6 +368,7 @@ The build units:
 |---|---|---|
 | `crates/hypha_log` | Rust (Cargo) | Logging engine and backend of the `log` crate facade: validates the `[log]` table, renders lines, writes the console and rotating file sinks. Creates no thread. Rust crates log with `log` macros, and `hypha_iceoryx2`'s internal logs arrive at `Warn` and above. Depends on `hypha_time`, `toml`, `log` and `rustix`, has no `unsafe` and uses the file system, so it is not a leaf crate. `hypha_core` keeps the `[log]` table as plain TOML and depends on no logging code; node creation hands the table to the engine, and the framework's own diagnostics go through the same engine. |
 | `crates/hypha_node` | Rust (Cargo) | The node runtime as safe Rust functions; the C types of the ABI. |
+| `crates/hypha_sdk` | Rust (Cargo) | The Rust SDK of the tools over `hypha_node::safe`; no `unsafe`, and no deployed node runs it. |
 | `crates/hypha_ffi` | Rust (Cargo) | Exports the C ABI as wrappers over `hypha_node`. Produces the shared library, versioned by `abi.revision`: `libhypha_ffi.so.<revision>` on Linux and `libhypha_ffi.<revision>.dylib` on macOS. |
 | `crates/hypha_msggen` | Rust (Cargo) | Generates C++ and Rust types from ROS 1 `.msg` and `.srv` files. Installed with the SDK for consumer code generation. |
 | `crates/hypha_msgs` | `.msg` + CMake | Canonical ROS 1 message definitions. Generates their C++ headers into the build tree at `<package>/<Name>.h`; installs nothing itself. |
@@ -537,7 +542,7 @@ Each ring tests only what it adds and trusts the inner rings to have tested thei
 |---|---|---|---|
 | **1. Pure core** | `hypha_wire`, `hypha_time`, `hypha_msgdef`, `hypha_msggen`, `hypha_core`, `hypha_cycle`, `hypha_runtime`, `hypha_log` | All logic matrices, edge cases, state machines, and `proptest` invariants (codecs, clocks, TOML rules, supervision, triggers, replay cuts, TF math). | — |
 | **2. Transport** | `hypha_iceoryx2` | IPC mechanics only: SHM loans, service open races, dead-node reclaim, QoS stamping, WaitSet wakes, crash/SIGKILL handling. | Wire/codec edge cases, cycle or TOML rules. |
-| **3. Node runtime** | `hypha_node` | Orchestration between core and transport: WaitSet loop, lockstep `/clock_progress`, stream discovery, rewind/shutdown lifecycle. | Pure state-machine permutations already proven in `hypha_cycle` / `hypha_runtime`. |
+| **3. Node runtime** | `hypha_node`, `hypha_sdk` | Orchestration between core and transport: WaitSet loop, lockstep `/clock_progress`, stream discovery, rewind/shutdown lifecycle. | Pure state-machine permutations already proven in `hypha_cycle` / `hypha_runtime`. |
 | **4. C ABI** | `hypha_ffi` | FFI boundary contracts only: null/invalid args, buffer-too-small, status mapping, ownership/drop, 1 smoke call per symbol (`argument_preamble`). | Cycle, replay, or TF permutation matrices. |
 | **5. C++ SDK** | `crates/hypha-cxx` | C++ facade only: RAII/move/drop, compile-time tags, exception/status mapping, `StepHarness` wiring, 1 happy + 1 error smoke test per API. | Re-testing Rust core or FFI matrices through C++. |
 | **6. Apps & E2E** | `apps/*`, `examples/` | CLI flags, exit codes, and a few real system scenarios (`hypha record`/`play`/`launch`, `examples/mrs`, `examples/sensor_pipeline`). | Unit-level edge cases of core crates. |

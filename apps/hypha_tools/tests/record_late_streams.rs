@@ -6,8 +6,8 @@
 #[allow(dead_code)]
 mod common;
 
-use hypha_node::sdk::BusNode;
-use hypha_node::sdk::md5::md5_from_definition;
+use hypha_sdk::BusNode;
+use hypha_sdk::md5::md5_from_definition;
 use hypha_testkit::unique_name;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
@@ -36,7 +36,7 @@ fn first_recorded(path: &std::path::Path, md5: &str) -> u32 {
 
 /// Paces `rate` frames a second for `seconds`, the counter first.
 fn pace(
-    publisher: &mut hypha_node::sdk::RawPublisher,
+    publisher: &mut hypha_sdk::RawPublisher,
     rate: u32,
     seconds: u64,
     pad: bool,

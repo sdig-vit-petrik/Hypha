@@ -968,6 +968,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hypha_sdk"
+version = "0.3.0"
+dependencies = [
+ "hypha_node",
+]
+
+[[package]]
 name = "hypha_sys"
 version = "0.3.0"
 dependencies = [
@@ -987,7 +994,7 @@ version = "0.3.0"
 dependencies = [
  "clap",
  "crossterm",
- "hypha_node",
+ "hypha_sdk",
  "mcap",
  "nix 0.29.0",
  "ratatui",

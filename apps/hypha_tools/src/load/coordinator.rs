@@ -15,8 +15,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use hypha_node::sdk::clean::{DomainSelection, clean, domain_shared_memory};
-use hypha_node::sdk::clock::steady_now_nanos;
+use hypha_sdk::clean::{DomainSelection, clean, domain_shared_memory};
+use hypha_sdk::clock::steady_now_nanos;
 
 use crate::load::protocol::{
     FromWorker, PublisherPlan, PublisherResult, Stage, SubscriberPlan, SubscriberResult, Times,
@@ -98,7 +98,7 @@ pub fn run(paths: &Paths, stop: &AtomicBool) -> u8 {
         .unwrap_or(0);
     let config = Config {
         workload_path: paths.workload.display().to_string(),
-        workload_md5: hypha_node::sdk::md5::md5_hex(text.as_bytes()),
+        workload_md5: hypha_sdk::md5::md5_hex(text.as_bytes()),
         workload: workload.clone(),
         domain: domain.clone(),
         started_unix_ns,
@@ -369,7 +369,7 @@ impl<'a> Session<'a> {
         {
             // A worker ends with the coordinator, even one that misses its stdin closing.
             if let Err(error) =
-                hypha_node::sdk::sys::set_parent_death_signal(&mut command, nix::libc::SIGTERM)
+                hypha_sdk::sys::set_parent_death_signal(&mut command, nix::libc::SIGTERM)
             {
                 eprintln!("hypha load: no parent-death signal for a child: {error}");
             }
@@ -932,7 +932,7 @@ fn count_recorded(path: &Path) -> Result<BTreeMap<String, u64>, String> {
     let cannot =
         |cause: &dyn std::fmt::Display| format!("cannot read '{}': {cause}", path.display());
     let file = std::fs::File::open(path).map_err(|error| cannot(&error))?;
-    let map = hypha_node::sdk::sys::map_read_only(&file).map_err(|error| cannot(&error))?;
+    let map = hypha_sdk::sys::map_read_only(&file).map_err(|error| cannot(&error))?;
     let summary = mcap::Summary::read(&map)
         .map_err(|error| cannot(&error))?
         .ok_or_else(|| cannot(&"the recording has no summary"))?;

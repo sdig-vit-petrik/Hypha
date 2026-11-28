@@ -9,7 +9,7 @@ repository.workspace = true
 description = "Tools for hypha: introspection, recording, replay, launch orchestration, Foxglove bridge, and monitoring."
 
 [dependencies]
-hypha_node = { path = "../../crates/hypha_node" }
+hypha_sdk = { path = "../../crates/hypha_sdk" }
 
 clap = { workspace = true }
 mcap = { version = "0.25", features = ["lz4", "zstd"] }
@@ -26,12 +26,14 @@ rustix = { version = "1.1.4", default-features = false, features = ["std", "proc
 signal-hook = "0.3"
 
 [dev-dependencies]
+# tests/service_cli.rs serves a service through hypha_node::safe: the SDK has no server.
+hypha_node = { path = "../../crates/hypha_node" }
 hypha_testkit = { path = "../../crates/hypha_testkit" }
 proptest = { workspace = true }
 
 # This crate repeats the workspace lints; it forbids `unsafe`, as the workspace does.
 # Its two operating-system calls that need it (the recording's memory map and a
-# node's parent-death signal) are in hypha_sys, reached through hypha_node::sdk::sys.
+# node's parent-death signal) are in hypha_sys, reached through hypha_sdk::sys.
 [lints.rust]
 dead_code = "deny"
 unsafe_code = "forbid"

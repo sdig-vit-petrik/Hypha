@@ -1,8 +1,8 @@
 //! The bus rules of `hypha play --clock` that need the bus: one player per domain.
 
 use crate::replay_sync::{PROGRESS_TOPIC, Progress};
-use hypha_node::sdk::clock_barrier::PROGRESS_DEPTH;
-use hypha_node::sdk::{BusNode, RawSubscriber, SubscriberOptions};
+use hypha_sdk::clock_barrier::PROGRESS_DEPTH;
+use hypha_sdk::{BusNode, RawSubscriber, SubscriberOptions};
 
 /// The `/clock` topic of the replay.
 const CLOCK_TOPIC: &str = "/clock";

@@ -4,7 +4,7 @@
 mod common;
 
 use common::Responder;
-use hypha_node::sdk::{BusNode, RawSubscriber, StreamKey, SubscriberOptions};
+use hypha_sdk::{BusNode, RawSubscriber, StreamKey, SubscriberOptions};
 use hypha_tools::play_session::{channel_publisher_options, publish_channel};
 use hypha_tools::player::ChannelResolution;
 use hypha_tools::utc_time::parse_utc_nanos;
@@ -27,7 +27,7 @@ fn unique_topic(label: &str) -> String {
 fn a_node_with_subscriber_starts_after_the_player_publishes() {
     let bus = BusNode::new("play_queue_player_first").expect("node");
     let topic = unique_topic("player_first");
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
     let _player = bus
         .publish_raw_configured(
             &topic,
@@ -46,7 +46,7 @@ fn a_node_with_subscriber_starts_after_the_player_publishes() {
 fn a_topic_opened_before_its_subscriber_is_still_published() {
     let bus = BusNode::new("play_queue_opened_first").expect("node");
     let topic = unique_topic("opened_first");
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
     // A subscriber that declares no policy never creates its topic, so this test opens it.
     let _opener = bus.publish_raw(&topic, DATA_TYPE, &md5, DEFINITION).expect("the topic's opener");
     let _subscriber = bus
@@ -76,7 +76,7 @@ fn write_burst(path: &std::path::Path, topic: &str, start: u64) {
     )
     .expect("a writer");
     let schema = writer.add_schema(DATA_TYPE, "ros1msg", DEFINITION.as_bytes()).expect("schema");
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
     let metadata = BTreeMap::from([("md5sum".to_string(), md5)]);
     let channel = writer.add_channel(schema, topic, "ros1", &metadata).expect("channel");
     for value in 0..BURST {
@@ -111,7 +111,7 @@ fn a_chunk_is_split_so_a_small_subscriber_queue_keeps_every_sample() {
 
     let bus = BusNode::new("play_queue_split_participant").expect("node");
     // The test opens the topic first: a subscriber that declares no policy never creates it.
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
     let _opener = bus.publish_raw(&topic, DATA_TYPE, &md5, DEFINITION).expect("the topic's opener");
     let mut data = bus
         .subscribe_raw_with_schema(&topic, DATA_TYPE, "", SubscriberOptions::default().keeping(4))

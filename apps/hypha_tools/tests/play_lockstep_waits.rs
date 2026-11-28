@@ -3,7 +3,7 @@
 //! processes. Every assertion is on the player's lines and exit code, never on its speed.
 #![expect(clippy::expect_used, reason = "a refused setup step is a failed test")]
 
-use hypha_node::sdk::BusNode;
+use hypha_sdk::BusNode;
 use hypha_tools::utc_time::parse_utc_nanos;
 use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};
@@ -40,8 +40,7 @@ fn write_recording(path: &Path) {
     )
     .expect("a writer");
     let schema = writer.add_schema("std_msgs/UInt8", "ros1msg", b"uint8 data\n").expect("schema");
-    let md5 =
-        hypha_node::sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
+    let md5 = hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let metadata = BTreeMap::from([("md5sum".to_string(), md5)]);
     let channel = writer.add_channel(schema, "/waits_data", "ros1", &metadata).expect("channel");
     let time = start.checked_add(10_000_000).expect("a time in the window");

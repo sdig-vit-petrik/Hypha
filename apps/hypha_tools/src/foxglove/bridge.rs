@@ -4,8 +4,8 @@
 
 use super::server::{FoxgloveServer, ServerOptions, epoch_nanos_now};
 use crate::{CLOCK_TOPIC, lock};
-use hypha_node::sdk::SchemaIdentityCache;
-use hypha_node::sdk::{BusNode, SampleIdentity};
+use hypha_sdk::SchemaIdentityCache;
+use hypha_sdk::{BusNode, SampleIdentity};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -119,7 +119,7 @@ impl FoxgloveBridge {
                 .config
                 .topics
                 .iter()
-                .any(|pattern| hypha_node::sdk::topic_matches_pattern(pattern, topic))
+                .any(|pattern| hypha_sdk::topic_matches_pattern(pattern, topic))
     }
 
     /// Reports a schema failure once per topic.
@@ -139,7 +139,7 @@ impl FoxgloveBridge {
             return;
         }
         let Some(clock_ns) =
-            hypha_node::sdk::RosTime::decode_clock(bytes).map(hypha_node::sdk::RosTime::as_nanos)
+            hypha_sdk::RosTime::decode_clock(bytes).map(hypha_sdk::RosTime::as_nanos)
         else {
             return;
         };

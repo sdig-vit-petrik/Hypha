@@ -12,7 +12,7 @@ pub const PROBE_HEADER_BYTES: usize = 8 + 8 + 4;
 /// The MD5 of the probe definition, or `None` if it does not parse (a bug).
 #[must_use]
 pub fn probe_md5() -> Option<String> {
-    hypha_node::sdk::md5::md5_from_definition(PROBE_TYPE, PROBE_DEFINITION)
+    hypha_sdk::md5::md5_from_definition(PROBE_TYPE, PROBE_DEFINITION)
 }
 
 /// A probe message of `bytes` bytes with zero stamp and sequence, or `None` for a size
@@ -84,6 +84,6 @@ mod tests {
     #[test]
     fn the_probe_definition_has_an_md5() {
         let md5 = probe_md5().expect("the definition parses");
-        assert!(hypha_node::sdk::is_valid_md5(&md5), "{md5}");
+        assert!(hypha_sdk::is_valid_md5(&md5), "{md5}");
     }
 }

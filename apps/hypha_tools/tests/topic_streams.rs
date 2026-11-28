@@ -6,8 +6,8 @@
 #[allow(dead_code)]
 mod common;
 
-use hypha_node::sdk::md5::md5_from_definition;
-use hypha_node::sdk::{BusNode, RawPublisher};
+use hypha_sdk::md5::md5_from_definition;
+use hypha_sdk::{BusNode, RawPublisher};
 use hypha_testkit::unique_name;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
@@ -197,8 +197,7 @@ fn a_selector_that_matches_nothing_names_the_streams_the_name_has() {
         errors.contains(&label_of(VERSION_1)) && errors.contains(&label_of(VERSION_2)),
         "{errors}"
     );
-    let bare =
-        hypha_node::sdk::schema_hash_from_md5("00112233445566778899aabbccddeeff").expect("md5");
+    let bare = hypha_sdk::schema_hash_from_md5("00112233445566778899aabbccddeeff").expect("md5");
     assert!(
         errors.contains(&format!("? ({bare:016x})")),
         "the stream without a definition: {errors}"

@@ -67,8 +67,7 @@ fn write_fixture(path: &Path) {
     .expect("writer");
     let schema =
         writer.add_schema("std_msgs/String", "ros1msg", DEFINITION.as_bytes()).expect("schema");
-    let md5 =
-        hypha_node::sdk::md5::md5_from_definition("std_msgs/String", DEFINITION).expect("MD5");
+    let md5 = hypha_sdk::md5::md5_from_definition("std_msgs/String", DEFINITION).expect("MD5");
     let metadata = BTreeMap::from([("md5sum".to_string(), md5)]);
     let channel = writer.add_channel(schema, "/debug_state", "ros1", &metadata).expect("channel");
     let mut payload = u32::try_from(COLORED.len()).expect("length").to_le_bytes().to_vec();

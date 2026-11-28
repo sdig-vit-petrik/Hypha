@@ -2,8 +2,8 @@
 //! ends the current run, so a report wakes a wait at once instead of being found by a poll.
 
 use crate::lock;
-use hypha_node::sdk::waitset::Delivery;
-use hypha_node::sdk::{RawSubscriber, WaitSet};
+use hypha_sdk::waitset::Delivery;
+use hypha_sdk::{RawSubscriber, WaitSet};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -19,7 +19,7 @@ pub(super) struct ReportQueue {
 
 /// The most reports the queue holds between two drains: the player's input depth for
 /// each of the 32 publishers a framework topic admits.
-const QUEUE_LIMIT: usize = hypha_node::sdk::clock_barrier::PROGRESS_DEPTH * 32;
+const QUEUE_LIMIT: usize = hypha_sdk::clock_barrier::PROGRESS_DEPTH * 32;
 
 /// The attachment callback: queue each report, dropping (and counting) beyond the limit.
 struct QueueReports {

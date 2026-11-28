@@ -6,8 +6,8 @@
 mod common;
 
 use common::Responder;
-use hypha_node::sdk::md5::md5_from_definition;
-use hypha_node::sdk::{BusNode, RawSubscriber, SubscriberOptions};
+use hypha_sdk::md5::md5_from_definition;
+use hypha_sdk::{BusNode, RawSubscriber, SubscriberOptions};
 use hypha_tools::recorder::{RecordSample, Recorder};
 use hypha_tools::utc_time::parse_utc_nanos;
 use std::process::{Command, Stdio};

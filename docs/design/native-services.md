@@ -116,7 +116,7 @@ void        hypha_deferred_destroy(HyphaDeferred*);
 
 - **CLI (`hypha service`, Stage 1b):** `list`, `info <s>`, `call <s> [toml]` (TOML only: no body calls a request of no fields and prints the template of any other; uses the CLI observer slot; the server logs CLI calls at INFO with pid). Exit codes: 0 answered, 1 a tool failure, 2–6 refused, no server, not sent, server lost, timeout. Not built: per-outcome counts in `list` (Stage 2) and the paused-clock notice.
 - **Call log (Stage 1b, as built):** topic `<service>/calls` under policy `serviceCalls` (the service's clients and tools publish, depth 4); a record holds at most 2 KiB besides the first 16 KiB of the request and of the response (lower when the policy's bound is), with the original lengths and a `truncated` flag, its reason cut at 1 KiB.
-- **Rust SDK:** blocking `hypha_node::sdk::ServiceClient::call_and_wait` only (for tools).
+- **Rust SDK:** blocking `hypha_sdk::ServiceClient::call_and_wait` only (for tools).
 - **`StepHarness` (Stage 1c):** `request(port, req)`, `calls(port)`, `answer(port, resp)`, `outcome(port, ...)`.
 
 ## 7. Staging, requirements, and evidence

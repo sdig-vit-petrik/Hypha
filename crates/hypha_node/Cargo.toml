@@ -24,21 +24,6 @@ log = { workspace = true }
 [dev-dependencies]
 hypha_testkit = { path = "../hypha_testkit" }
 hypha_msggen = { path = "../hypha_msggen" }
-criterion = { workspace = true }
-
-[[bench]]
-name = "dispatch"
-harness = false
-
-[[bench]]
-name = "large_frame"
-harness = false
-
-# The peer process that tests/peer_kill_isolation.rs kills.
-[[bin]]
-name = "hypha_node_kill_peer"
-path = "tests/support/kill_peer.rs"
-test = false
 
 # This crate forbids `unsafe`, as the workspace does: the C boundary is in hypha_ffi
 # and the operating-system calls are in hypha_sys. Every lint the workspace sets is

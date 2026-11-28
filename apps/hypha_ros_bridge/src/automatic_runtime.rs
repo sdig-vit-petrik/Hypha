@@ -6,7 +6,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hypha_node::sdk::{
+use hypha_sdk::{
     BusNode, FollowError, PublisherOptions, RawPublisher, ReceivedSample, ResolvedSchema,
     StreamFollower, StreamKey, StreamListings, StreamSelector, TopicInfo,
 };
@@ -26,7 +26,7 @@ use crate::routing::{
     BridgeMsg, forward_from_ros, handoff_closed, is_latched_topic, publish_to_ros,
 };
 use crate::runtime::{BridgeConfig, schema_serving_waitset, serve_bus};
-use hypha_node::sdk::SchemaIdentityCache;
+use hypha_sdk::SchemaIdentityCache;
 
 const GRAPH_REFRESH: Duration = Duration::from_millis(500);
 const TOPIC_REFRESH: Duration = Duration::from_millis(500);

@@ -2,8 +2,8 @@
 
 use crate::cli::{connect, parse_cli};
 use clap::{Parser, Subcommand};
-use hypha_node::sdk::SchemaIdentityCache;
-use hypha_node::sdk::{BusNode, ResolvedSchema, StreamKey, TopicInfo};
+use hypha_sdk::SchemaIdentityCache;
+use hypha_sdk::{BusNode, ResolvedSchema, StreamKey, TopicInfo};
 use hypha_tools::delay::Delays;
 use hypha_tools::echo_args::EchoArgs;
 use hypha_tools::msg_plot::{plot_header, plot_row, plot_values};

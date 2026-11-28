@@ -22,13 +22,13 @@ CLI and Antigravity use these same rules.
 ## Architecture
 
 - `crates/hypha_node` alone depends on `hypha_iceoryx2`, and no Rust crate depends on `hypha_ffi`; `scripts/check-deps.sh` checks the rules. It holds the node runtime as safe Rust functions; `crates/hypha_ffi` holds only the C wrappers over them. Nodes, apps, tools, examples, and the C++ SDK must use framework APIs.
-- Rust tools depend on `hypha_node` alone and use its Rust SDK, `hypha_node::sdk` (message types through `hypha_node::sdk::msgs`), not core or transport crates. `hypha_msggen` is the message generation exception.
+- Rust tools depend on `hypha_sdk` alone and use its Rust SDK (message types through `hypha_sdk::msgs`), not `hypha_node`, core or transport crates; `hypha_sdk` depends on `hypha_node` alone and reaches it through `hypha_node::safe`. A tool's test may take `hypha_node` as a dev-dependency to stand up what the SDK lacks (a service server). `hypha_msggen` is the message generation exception.
 - Shared runtime logic belongs below the C ABI in Rust. Public C++ headers use the C ABI through `include/hypha/backend/`; C++ stays a thin facade. Keep the dynamic `libhypha_ffi` as the deliverable.
 - C++ SDK ergonomics and performance take priority. Keep existing Rust bindings correct when the ABI changes, but new capabilities need no matching Rust facade in the same change.
 - Replace old mechanisms rather than add compatibility paths. An ABI change updates the header, `abi.revision`, affected SDKs, and tests together.
 - One process uses one SDK: never load the C++ SDK's `libhypha_ffi` and link the Rust SDK in the same process. Each copy would hold its own simulated clock, log engine and signal handler.
 - Each installed include directory has one owner. Message headers sit at `<package>/<Name>.h`: `hypha-cxx` owns the directory of each standard package it ships (`std_msgs/`, ..., `hypha_msgs/`); an application owns the directories of the packages it declares with `hypha_generate_messages()`. An application adds to a package of the SDK with that call too (`<package>_additions`): its headers go to its own output directory, never into the SDK's.
-- Fail explicitly on invalid or stale data. Do not invent values or silently discard a fallible result. Rust code under `crates/` forbids unsafe: `unsafe` only in `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only module `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; the Rust SDK `hypha_node::sdk` calls its safe functions (`hypha_node::safe`) and forbids `unsafe`; shipped paths obey the workspace panic and arithmetic lints.
+- Fail explicitly on invalid or stale data. Do not invent values or silently discard a fallible result. Rust code under `crates/` forbids unsafe: `unsafe` only in `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only module `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; the Rust SDK `hypha_sdk` calls the safe functions of `hypha_node` (`hypha_node::safe`) and forbids `unsafe`; shipped paths obey the workspace panic and arithmetic lints.
 - For iceoryx2, use the thread-safe service, shared QoS builders and bounded service-open retry. Build a `WaitSet` once per run loop. Wildcard subscriptions resolve once at creation.
 
 ### Single-owner map
@@ -45,11 +45,12 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 | Schema cache, replay rules, TF buffer | `hypha_runtime` | `hypha_ffi`, `hypha-cxx`, `apps/` |
 | Logging engine | `hypha_log` | `hypha_ffi`, `apps/` |
 | iceoryx2 services, QoS, loans | `hypha_iceoryx2` | any other crate or `apps/` |
-| Node runtime, WaitSet, safe Rust API & SDK | `hypha_node` (`safe`, `sdk`) | `hypha_ffi` (C wrappers only) |
+| Node runtime, WaitSet, safe Rust API | `hypha_node` (`safe`) | `hypha_ffi` (C wrappers only) |
+| Rust SDK of the tools | `hypha_sdk` (over `hypha_node::safe` only) | `hypha_node`, `apps/` |
 | C ABI shims & raw-pointer conversion | `hypha_ffi` (thin wrappers, ≤300 lines/file) | policy, state machines, or retry loops |
 | C++23 ergonomics | `crates/hypha-cxx` (thin facade, ≤400 lines/header) | runtime logic or OS threads |
 | Robotics companions (tier 2: `DiagnosticUpdater`, PointCloud2 helpers) | `crates/hypha-cxx/companions/` (opt-in headers on the public SDK, no C ABI) | `hypha/backend/`, `hypha_ffi.h`, `hypha/hypha.h` |
-| CLI tools, loadgen, ROS bridge, OS threads | `apps/*` (via `hypha_node::sdk` only) | `crates/*/src/` (no `thread::spawn`) |
+| CLI tools, loadgen, ROS bridge, OS threads | `apps/*` (via `hypha_sdk` only) | `crates/*/src/` (no `thread::spawn`) |
 
 ## Rust style
 

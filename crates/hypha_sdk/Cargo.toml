@@ -1,0 +1,59 @@
+[package]
+name = "hypha_sdk"
+description = "The Rust SDK of hypha for the tools: a safe client API over hypha_node::safe."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+hypha_node = { path = "../hypha_node" }
+
+[dev-dependencies]
+hypha_testkit = { path = "../hypha_testkit" }
+criterion = { workspace = true }
+
+[[bench]]
+name = "dispatch"
+harness = false
+
+[[bench]]
+name = "large_frame"
+harness = false
+
+# The peer process that tests/peer_kill_isolation.rs and tests/clean_domains.rs kill.
+[[bin]]
+name = "hypha_node_kill_peer"
+path = "tests/support/kill_peer.rs"
+test = false
+
+# This crate forbids `unsafe`, as the workspace does: it reaches the runtime through
+# hypha_node::safe only. Every lint the workspace sets is repeated here, so relaxing one
+# does not relax the rest.
+[lints.rust]
+dead_code = "deny"
+unsafe_code = "forbid"
+missing_docs = "deny"
+unreachable_pub = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+exit = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+todo = "deny"
+unimplemented = "deny"
+missing_safety_doc = "deny"
+rc_buffer = "deny"
+rc_mutex = "deny"
+non_send_fields_in_send_ty = "deny"
+needless_pass_by_value = "allow"
+module_name_repetitions = "allow"
