@@ -176,8 +176,7 @@ impl Topics {
 /// filter/sort/pause toggles.
 pub(crate) struct AppState {
     pub topics: Topics,
-    /// What the last listing showed of the publishers of each stream: an input whose own stream
-    /// has none, while another version has, is a version mismatch.
+    /// The publishers of each stream at the last listing, which tell another version apart.
     live_publishers: BTreeMap<StreamKey, usize>,
     /// What the monitor has to say about the bus or itself, for the header: the screen is the
     /// terminal's, so nothing goes to standard error while it runs.
@@ -256,6 +255,13 @@ impl AppState {
     /// Records the publishers each followed stream had at the last listing.
     pub(crate) fn set_live_publishers(&mut self, live: BTreeMap<StreamKey, usize>) {
         self.live_publishers = live;
+    }
+
+    /// The other versions of `topic` beside its stream of MD5 `md5`, by the last listing.
+    pub(crate) fn other_schemas(&self, topic: &str, md5: &str) -> Vec<String> {
+        let known = |stream: &StreamKey| self.topics.0.get(stream).filter(|s| !s.md5.is_empty());
+        let schema_of = |stream: &StreamKey| known(stream).map(|s| (&*s.data_type, &*s.md5));
+        hypha_tools::stream::other_versions(&self.live_publishers, topic, md5, schema_of)
     }
 
     /// Whether `stream` has a live publisher according to the last listing. A stream the
@@ -642,7 +648,6 @@ mod tests {
             pid: 4321,
             created: "2026-11-04T12:00:00Z".to_string(),
             hypha: "0.1.0".to_string(),
-            configuration: Vec::new(),
             subscribers: vec![IntrospectedEndpoint {
                 id: 1,
                 topic: "/plan_request".to_string(),

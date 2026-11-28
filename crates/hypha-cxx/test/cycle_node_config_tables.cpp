@@ -150,12 +150,11 @@ class CycleNodeConfigTables : public ::testing::Test
     std::filesystem::path path;
 };
 
-TEST_F(CycleNodeConfigTables, TheArrivalBudgetAndTheQueuedInputReachTheSnapshot)
+TEST_F(CycleNodeConfigTables, AnArrivalBudgetIsAcceptedAndTheQueuedInputReachesTheSnapshot)
 {
     const int exitCode = this->run("arrival_budget = 3", "");
 
     EXPECT_EQ(exitCode, 0);
-    EXPECT_NE(observedSnapshot.find("cycle.arrival_budget"), std::string::npos) << observedSnapshot;
     // A queued input always drops its oldest work, so the snapshot names no policy.
     EXPECT_NE(observedSnapshot.find("queued=2"), std::string::npos) << observedSnapshot;
 }
@@ -168,7 +167,6 @@ TEST_F(CycleNodeConfigTables, TheRateComesFromTheCycleTable)
     const int exitCode = this->run<RateFromTableNode>("rate_hz = 50", "");
 
     EXPECT_EQ(exitCode, 0);
-    EXPECT_NE(observedSnapshot.find("cycle.rate_hz"), std::string::npos) << observedSnapshot;
     // The cycle has the name of its node and the period of 50 Hz.
     EXPECT_NE(observedSnapshot.find("cycle_table_node"), std::string::npos) << observedSnapshot;
     EXPECT_NE(observedSnapshot.find("50.0"), std::string::npos) << observedSnapshot;
@@ -221,8 +219,8 @@ TEST_F(CycleNodeConfigTables, AConfiguredPortNameSelectsItsOwnSupervisionTable)
 
     EXPECT_EQ(hypha::runNode<LateBoundPortNode>(2, arguments, "late_binding_node"), 0)
         << observedSnapshot;
-    EXPECT_NE(observedSnapshot.find("ports.inputs.actual.silence_ms"), std::string::npos)
-        << observedSnapshot;
+    // The binding takes the 5 s limit of [ports.inputs.actual].
+    EXPECT_NE(observedSnapshot.find("silence=5000000000"), std::string::npos) << observedSnapshot;
 }
 
 struct NoStep

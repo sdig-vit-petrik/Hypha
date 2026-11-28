@@ -9,7 +9,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <iterator>
 #include <optional>
 #include <stdexcept>
@@ -73,7 +72,6 @@ class ConfigView
             this->refuse(key, value.error());
         }
         this->validate(key, *value, constraint);
-        this->recordRequired(key, *value);
         return *value;
     }
 
@@ -91,7 +89,6 @@ class ConfigView
             this->refuse(key, value.error());
         }
         this->validate(key, *value, constraint);
-        this->recordRequired(key, *value);
         return *value;
     }
 
@@ -106,15 +103,9 @@ class ConfigView
                 this->refuse(key, value.error());
             }
             this->validate(key, defaultValue, constraint);
-            if (this->config_ == nullptr) {
-                detail::recordDefaultParameter(this->name(key), defaultValue);
-            }
             return defaultValue;
         }
         this->validate(key, *value, constraint);
-        if (this->config_ == nullptr) {
-            detail::recordParameter(this->name(key), *value, defaultValue);
-        }
         return *value;
     }
 
@@ -234,7 +225,6 @@ class ConfigView
         if (!value) {
             this->refuse(key, value.error());
         }
-        this->recordRequired(key, *value);
         return std::vector<T>{*value};
     }
 
@@ -254,8 +244,8 @@ class ConfigView
     }
 
     /// @brief Marks the key or table @p keyOrPrefix as read by a branch the code did not
-    ///        take: it leaves unreadKeys() and is an ignored manifest row with @p reason.
-    ///        An absent key is fine. @throws ParameterError for an empty key or reason.
+    ///        take, for @p reason: it leaves unreadKeys(), logged once at info. An
+    ///        absent key is fine. @throws ParameterError for an empty key or reason.
     void ignore(const std::string& keyOrPrefix, const std::string& reason) const
     {
         const std::string key = this->name(keyOrPrefix);
@@ -273,15 +263,6 @@ class ConfigView
     ConfigView(const HyphaConfig* config, std::string prefix, std::optional<size_t> index = {})
         : prefix_(std::move(prefix)), index_(index), config_(config)
     {
-    }
-
-    /// A read of a ConfigFile is no parameter of the node: it is not recorded.
-    template <typename T>
-    void recordRequired(const std::string& key, const T& value) const
-    {
-        if (this->config_ == nullptr) {
-            detail::recordRequiredParameter(this->name(key), value);
-        }
     }
 
     template <typename T>
@@ -315,9 +296,6 @@ class ConfigView
                 );
             }
             values.push_back(*element);
-        }
-        if (this->config_ == nullptr) {
-            detail::recordRequiredParameter(listName, detail::arrayText(values));
         }
         return values;
     }

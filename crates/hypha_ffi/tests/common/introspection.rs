@@ -6,8 +6,7 @@ use std::ptr;
 use hypha_core::message::DecodeOwned as _;
 use hypha_ffi::{HyphaNode, HyphaStatus, hypha_node_introspect};
 use hypha_msgs::hypha_msgs::{
-    IntrospectedConfig, IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput,
-    NodeIntrospection,
+    IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput, NodeIntrospection,
 };
 
 /// The snapshot of `node`, read with one size probe and one copy.
@@ -30,21 +29,6 @@ pub(crate) fn introspection_text(node: *const HyphaNode) -> String {
 
 fn cell(text: &str) -> String {
     if text.is_empty() { "-".to_owned() } else { text.to_owned() }
-}
-
-fn value_cell(text: &str) -> String {
-    if text.is_empty() { "\"\"".to_owned() } else { text.to_owned() }
-}
-
-fn source_text(source: u8) -> &'static str {
-    match source {
-        IntrospectedConfig::SOURCE_PARAMETER => "parameter",
-        IntrospectedConfig::SOURCE_APPLICATION => "application",
-        IntrospectedConfig::SOURCE_COMMAND_LINE => "command line",
-        IntrospectedConfig::SOURCE_DEFAULT => "default",
-        IntrospectedConfig::SOURCE_IGNORED => "ignored",
-        _ => "?",
-    }
 }
 
 fn push_section(out: &mut String, header: &str, rows: &[Vec<String>]) {
@@ -132,17 +116,6 @@ pub(crate) fn binding(
 
 pub(crate) fn dump(snapshot: &NodeIntrospection) -> String {
     let mut out = format!("hypha node {}\n", cell(&snapshot.node));
-    let mut configuration = Vec::new();
-    for row in &snapshot.configuration {
-        let default = if row.has_default { value_cell(&row.default_value) } else { "-".to_owned() };
-        configuration.push(vec![
-            cell(&row.key),
-            value_cell(&row.value),
-            default,
-            source_text(row.source).to_owned(),
-        ]);
-    }
-    push_section(&mut out, "configuration  value  default  source", &configuration);
     push_section(&mut out, "subscribers  type  facts", &endpoint_rows(&snapshot.subscribers));
     push_section(&mut out, "publishers  type  facts", &endpoint_rows(&snapshot.publishers));
     let mut cycles = Vec::new();

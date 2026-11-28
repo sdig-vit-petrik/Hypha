@@ -181,7 +181,7 @@ reads `"Unknown"`. `<hypha/hypha.h>` includes all of them except `hypha/cycle_tr
 | `hypha/status.h` | `Status`, `ConfigError`, `require` |
 | `hypha/config.h` | `config()`, `ConfigView`, `ParameterError`; it includes `config_file.h` (`ConfigContext`, `ConfigFile`), `config_list.h` (`ConfigList`), `config_matrix.h` (`Matrix`) and `constraints.h` (`constraints`) |
 | `hypha/camera_info.h` | `readCameraInfo`, `readCameraInfoIfPresent`, `writeCameraInfo`: the calibration in TOML as `sensor_msgs::CameraInfo` |
-| `hypha/introspection.h`, `hypha/metrics.h` | `introspect`, `nodeState`, `recordConfig`, `reportChecks`, `HealthCheck`; `metrics`, `metric` |
+| `hypha/introspection.h`, `hypha/metrics.h` | `introspect`, `nodeState`, `reportChecks`, `HealthCheck`; `metrics`, `metric` |
 | `hypha_base/time.h`, `hypha_base/clock.h`, `hypha/message_stamp.h` | `Duration`, `Time`, literals; `now`, `isClockValid`, `steadyNow`, simulated time; `toRosTime`, `rosTimeFromSeconds`, `rosTimeFromNanos`, `fromRosTime` |
 | `hypha_base/short_namespace.h` | the alias `hy` of `hypha`; `HYPHA_NO_SHORT_NAMESPACE` leaves it out |
 | `hypha_log/hypha_log.h` | The `HYPHA_LOG_*` macros |

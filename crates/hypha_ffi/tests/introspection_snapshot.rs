@@ -87,22 +87,3 @@ fn endpoints_created_concurrently_from_several_threads_all_appear() {
     }
     unsafe { hypha_node_destroy(node) };
 }
-
-#[test]
-fn a_large_configuration_is_read_back_whole_and_the_node_keeps_running() {
-    let node = create_node(&unique("introspection_big"));
-    let value = c_text(&"x".repeat(1000));
-    let row_count = 1_500;
-    for index in 0..row_count {
-        let key = c_text(&format!("row_{index}"));
-        let status =
-            unsafe { hypha_node_record_config(node, key.as_ptr(), value.as_ptr(), ptr::null(), 0) };
-        assert_eq!(status, HyphaStatus::Ok);
-    }
-
-    let snapshot = crate::common::introspection::snapshot(node);
-    assert_eq!(snapshot.configuration.len(), row_count);
-    assert_ne!(unsafe { hypha_node_ok(node) }, 0, "the node keeps running");
-
-    unsafe { hypha_node_destroy(node) };
-}

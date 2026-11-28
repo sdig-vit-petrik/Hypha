@@ -163,46 +163,6 @@ inline void destroyConfigFile(HyphaConfig* config)
     ::hypha_config_destroy(config);
 }
 
-/// Record one configuration row of the node introspection. InvalidState without a
-/// configuration.
-inline ::HyphaStatus recordConfigRow(
-    const std::string&                key,
-    const std::string&                valueText,
-    const std::optional<std::string>& defaultText,
-    uint32_t                          source
-)
-{
-    HyphaNode*  node = nodeHandle();
-    const char* defaultPointer = defaultText ? defaultText->c_str() : nullptr;
-    if (node != nullptr) {
-        return hypha_node_record_config(
-            node, key.c_str(), valueText.c_str(), defaultPointer, source
-        );
-    }
-    const HyphaConfig* config = configHandle();
-    return config == nullptr ? HYPHA_STATUS_INVALID_STATE
-                             : hypha_config_record_config(
-                                   config, key.c_str(), valueText.c_str(), defaultPointer, source
-                               );
-}
-
-/// Record a parameter read in the node introspection. A refused row is logged.
-inline void recordParameterRow(
-    const std::string&                name,
-    const std::string&                valueText,
-    const std::optional<std::string>& defaultText,
-    uint32_t                          source
-)
-{
-    const ::HyphaStatus status = recordConfigRow(name, valueText, defaultText, source);
-    if (status != HYPHA_STATUS_OK) {
-        hypha::detail::error(
-            "hypha: the node introspection refused parameter '" + name + "': status "
-            + std::to_string(static_cast<int>(status))
-        );
-    }
-}
-
 /// The topic of the port `name` in `ports.inputs.<name>`, or `ports.outputs.<name>` when
 /// @p output is set. Empty text is a disabled endpoint.
 inline std::expected<std::string, Status>

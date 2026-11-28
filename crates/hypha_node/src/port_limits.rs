@@ -77,7 +77,7 @@ pub(crate) fn supervise(
     read_limits: bool,
     ranges: &HyphaSupervisionRanges,
 ) -> Result<Supervision, Refusal> {
-    let port = Port { parameters: &node.parameters, introspection: &node.introspection, entry };
+    let port = Port { parameters: &node.parameters, entry };
     let found = runtime::supervise(
         port,
         declared,

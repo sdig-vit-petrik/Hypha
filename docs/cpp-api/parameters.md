@@ -63,8 +63,7 @@ for (const auto sensor : settings.list("sensors")) {
 - One value or a list. `cfg.requiredScalarOrArray<T>(key)` returns a `std::vector<T>` for a key
   given as one value or an array (`topic = "/a"` or `topic = ["/a", "/b"]`), the ROS parameter that
   takes one or many; `optionalScalarOrArray<T>` is empty only when absent. An array reads as
-  `requiredArray<T>()`; another type throws `ParameterError` naming the key. The manifest records the
-  value as given.
+  `requiredArray<T>()`; another type throws `ParameterError` naming the key.
 - A matrix: `cfg.requiredMatrix<double>("mixer", rows, cols)` reads the flat row-major list a ROS
   matrix parameter is (`mixer = [1, 0, 0, 1, 0.5, 0.5]`) into a `hypha::Matrix<T>` (`rows`, `cols`,
   `values`, `at(row, col)`; `<hypha/config_matrix.h>`, included by `config.h`). A 0 for `rows` or
@@ -101,11 +100,11 @@ for (const auto sensor : settings.list("sensors")) {
   a `use_sim_time` key is ordinary.
 - Unread keys: `unreadKeys()` lists, sorted, the keys under a view that nothing read (`node.name`
   excluded; a list field as `list[index].field`). `runNode` exits 78 if one remains after `setup()` and
-  cycle start; a custom `main()` checks `hypha::config().unreadKeys()` itself. A value chosen in code
-  goes into the manifest with `hypha::recordConfig(key, value)`.
+  cycle start; a custom `main()` checks `hypha::config().unreadKeys()` itself. The parameter file is
+  the node's configuration: `hypha param dump <file>` reads it, and `~/introspection` holds no copy
+  (#333).
 - Keys set on purpose and not read (#119). Two ways keep a key out of `unreadKeys()` without
-  deleting it; a typo beside them is still refused. Each becomes a manifest row (`~/introspection`)
-  with source `SOURCE_IGNORED` and the reason as value, and is logged once at info.
+  deleting it; a typo beside them is still refused. Each is logged once at info with its reason.
   - In code, `cfg.ignore(keyOrPrefix, reason)` marks a key, table or list entry as read by a branch the
     code did not take (`config().ignore("model_params", "no TensorRT in this build")`). A key the file
     does not set is fine. An empty key or reason throws `ParameterError`.
@@ -119,7 +118,7 @@ for (const auto sensor : settings.list("sensors")) {
 - Another TOML file: `hypha::ConfigFile file(path)` loads a TOML file with the parameter-file loader
   (`include`, `${NAME}`), apart from the node's configuration; `file.view(prefix)` reads it with every
   `ConfigView` reader. `path()` resolves against that file's directory, `unreadKeys()` lists its unread
-  keys, and its reads are not node parameters (no manifest rows). A missing or non-TOML file throws
+  keys, and its reads are not node parameters. A missing or non-TOML file throws
   `ConfigError` (the loader logs the reason and line). Views borrow the file. C ABI:
   `hypha_config_create` and the configuration readers.
 - An optional file name. `cfg.optionalPath(key)` is `path(key)`, or no value when `key` is not set;
@@ -195,8 +194,8 @@ Reference: `hypha/config.h`, `hypha/config_list.h` and `hypha/config_matrix.h`, 
 
 ### 9.1 Node introspection
 
-`hypha::introspect()` returns the node as a `hypha_msgs::NodeIntrospection`: its identity, the
-configuration rows, and every live endpoint, cycle and cycle input binding with its effective settings.
+`hypha::introspect()` returns the node as a `hypha_msgs::NodeIntrospection`: its identity and every
+live endpoint, cycle and cycle input binding with its effective settings.
 `hypha::nodeState()` returns the `hypha_msgs::NodeState` that `runNode` publishes on `~/state`. Its
 `state` is `WAITING` while a required input never arrived, else `DEGRADED` while one is not ok or an
 application check is at `ERROR` or `STALE` (`hypha::reportChecks`, section 2.7), else `INPUTS_USABLE`.

@@ -16,7 +16,6 @@ T hypha_config_destroy
 T hypha_config_ignore
 T hypha_config_list_len
 T hypha_config_list_value
-T hypha_config_record_config
 T hypha_config_resolve_key
 T hypha_config_table_names
 T hypha_config_unread_keys
@@ -68,7 +67,6 @@ T hypha_node_introspect
 T hypha_node_metrics
 T hypha_node_name
 T hypha_node_ok
-T hypha_node_record_config
 T hypha_node_set_checks
 T hypha_node_shutdown
 T hypha_node_state

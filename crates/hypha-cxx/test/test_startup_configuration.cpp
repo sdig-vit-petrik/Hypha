@@ -2,8 +2,6 @@
 #include <hypha_msgs/NodeIntrospection.h>
 #include <hypha_msgs/NodeState.h>
 
-#include "introspection_text.h"
-
 #include <gtest/gtest.h>
 #include <std_msgs/Float64.h>
 
@@ -57,21 +55,21 @@ class SharedConfigApp final : public hypha::ApplicationNode
         : constructorValue(hypha::config().required<int>("app.early") + offset)
     {
         defaultedValue = hypha::config().optional<int>("app.edefault", 3141);
-        hypha::recordConfig("build.label", label);
+        seenLabel = std::move(label);
         seenValue = this->constructorValue;
     }
 
     void setup(hypha::Node&) override
     {
-        static_cast<void>(hypha::config().required<int>("app.setup"));
-        snapshotText = test_support::introspectionText();
+        setupValue = hypha::config().required<int>("app.setup");
         hypha::requestStop();
     }
 
     int                       constructorValue;
     static inline int         seenValue{0};
+    static inline int         setupValue{0};
     static inline int         defaultedValue{0};
-    static inline std::string snapshotText;
+    static inline std::string seenLabel;
 };
 
 /// Ignores a subtree its build has no code for, in the constructor as a ported node does.
@@ -86,11 +84,8 @@ class IgnoringApp final : public hypha::ApplicationNode
     void setup(hypha::Node&) override
     {
         hypha::config("diagnostic_updater").ignore("period", "the period is the one code gives");
-        snapshotText = test_support::introspectionText();
         hypha::requestStop();
     }
-
-    static inline std::string snapshotText;
 };
 
 template <typename App, typename... Args>
@@ -101,18 +96,6 @@ int runWithConfig(const std::filesystem::path& file, const char* name, Args&&...
     return hypha::runNode<App>(2, arguments, name, std::forward<Args>(args)...);
 }
 
-std::string rowContaining(const std::string& text, const std::string& key)
-{
-    std::istringstream lines(text);
-    std::string        line;
-    while (std::getline(lines, line)) {
-        if (line.find(key) != std::string::npos) {
-            return line;
-        }
-    }
-    return {};
-}
-
 bool nodeIsOnTheBus(const std::string& name)
 {
     const auto nodes = hypha::listNodes();
@@ -121,30 +104,20 @@ bool nodeIsOnTheBus(const std::string& name)
     });
 }
 
-TEST(IgnoredParameters, KeysSetOnPurposePassTheCheckAndAreIgnoredRowsOfTheManifest)
+TEST(IgnoredParameters, KeysSetOnPurposeInTheFileAndInCodePassTheUnreadCheck)
 {
     const std::filesystem::path file = configFile(
         "unused = ['vendor.stale']\n[vendor]\nstale = 0.01\n"
         "[model_params]\nprecision = 'fp32'\nbatch_size = 32\n"
         "[diagnostic_updater]\nperiod = 0.5\n"
     );
-    IgnoringApp::snapshotText.clear();
     testing::internal::CaptureStderr();
 
     const int result = runWithConfig<IgnoringApp>(file, "ignoring_app");
 
     const std::string log = testing::internal::GetCapturedStderr();
     std::filesystem::remove(file);
-    ASSERT_EQ(result, 0) << log;
-    const std::string& text = IgnoringApp::snapshotText;
-    const std::string  modelRow = rowContaining(text, "model_params");
-    EXPECT_NE(modelRow.find("no TensorRT in this build"), std::string::npos) << text;
-    EXPECT_NE(modelRow.find("ignored"), std::string::npos) << text;
-    const std::string periodRow = rowContaining(text, "diagnostic_updater.period");
-    EXPECT_NE(periodRow.find("ignored"), std::string::npos) << text;
-    const std::string listedRow = rowContaining(text, "vendor.stale");
-    EXPECT_NE(listedRow.find("unused"), std::string::npos) << text;
-    EXPECT_NE(listedRow.find("ignored"), std::string::npos) << text;
+    EXPECT_EQ(result, 0) << log;
 }
 
 TEST(IgnoredParameters, AnUnreadKeyBesideIgnoredOnesStillRefusesTheStart)
@@ -215,22 +188,16 @@ TEST(ApplicationConstruction, AFailureHappensBeforeTheNodeJoinsTheBus)
 TEST(ApplicationConstruction, RunNodeForwardsItsArgumentsAndOneConfigServesEveryPhase)
 {
     const std::filesystem::path file = configFile("[app]\nearly = 4\nsetup = 9\n");
-    SharedConfigApp::snapshotText.clear();
+    SharedConfigApp::seenLabel.clear();
 
     const int result = runWithConfig<SharedConfigApp>(file, "shared_config", 38, "v1.2.3");
 
     std::filesystem::remove(file);
     EXPECT_EQ(result, 0);
     EXPECT_EQ(SharedConfigApp::seenValue, 42);
-    const std::string& text = SharedConfigApp::snapshotText;
-    // A read before the node exists is a row of the node's snapshot all the same.
-    EXPECT_NE(rowContaining(text, "app.early").find("4"), std::string::npos) << text;
-    const std::string defaultRow = rowContaining(text, "app.edefault");
-    EXPECT_NE(defaultRow.find("3141"), std::string::npos) << text;
-    EXPECT_NE(defaultRow.find("default"), std::string::npos) << text;
-    const std::string buildRow = rowContaining(text, "build.label");
-    EXPECT_NE(buildRow.find("v1.2.3"), std::string::npos) << text;
-    EXPECT_NE(buildRow.find("application"), std::string::npos) << text;
+    EXPECT_EQ(SharedConfigApp::seenLabel, "v1.2.3");
+    EXPECT_EQ(SharedConfigApp::defaultedValue, 3141);
+    EXPECT_EQ(SharedConfigApp::setupValue, 9);
 }
 
 TEST(ApplicationConstruction, AKeyNobodyReadsReturnsTheConfigurationCode)

@@ -1,75 +1,18 @@
-//! The introspection C ABI: configuration rows and the snapshot of one node.
+//! The introspection C ABI: the snapshot of one node.
 
 use hypha_core::introspection::{
-    ConfigRow, ConfigSource, CycleRow, EndpointRow, InputBindingRow, InputMode, InputRole,
-    OutputFailure, Snapshot,
+    CycleRow, EndpointRow, InputBindingRow, InputMode, InputRole, OutputFailure, Snapshot,
 };
 use hypha_msgs::hypha_msgs::{
-    IntrospectedConfig, IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput,
-    NodeIntrospection,
+    IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput, NodeIntrospection,
 };
 
-use crate::config::HyphaConfig;
-use crate::introspection::config_source;
 use crate::node::HyphaNode;
-use crate::status::Error;
-
-/// Records the configuration row `key` of `node`, in its configuration and in its
-/// introspection snapshot. `source` is a `HyphaConfigSource` value.
-///
-/// # Errors
-/// `InvalidArgument` for an empty key or an unknown source.
-pub fn node_record_config(
-    node: &HyphaNode,
-    key: &str,
-    value: &str,
-    default: Option<&str>,
-    source: u32,
-) -> Result<(), Error> {
-    let row = config_row(key, value, default, source)?;
-    node.parameters.record_introspection_row(row.clone());
-    node.introspection.record_config(row);
-    Ok(())
-}
-
-/// Records the configuration row `key` of a standalone `config`.
-///
-/// # Errors
-/// `InvalidArgument` for an empty key or an unknown source.
-pub fn config_record_config(
-    config: &HyphaConfig,
-    key: &str,
-    value: &str,
-    default: Option<&str>,
-    source: u32,
-) -> Result<(), Error> {
-    let row = config_row(key, value, default, source)?;
-    config.record_introspection_row(row);
-    Ok(())
-}
 
 /// The introspection snapshot of `node` as the message `~/introspection` carries.
 #[must_use]
 pub fn node_introspect(node: &HyphaNode) -> NodeIntrospection {
     to_message(&node.introspection.snapshot())
-}
-
-fn config_row(
-    key: &str,
-    value: &str,
-    default: Option<&str>,
-    source: u32,
-) -> Result<ConfigRow, Error> {
-    if key.is_empty() {
-        return Err(Error::InvalidArgument);
-    }
-    let source = config_source(source).ok_or(Error::InvalidArgument)?;
-    Ok(ConfigRow {
-        key: key.to_owned(),
-        value: value.to_owned(),
-        default: default.map(str::to_owned),
-        source,
-    })
 }
 
 fn to_message(snapshot: &Snapshot) -> NodeIntrospection {
@@ -79,28 +22,10 @@ fn to_message(snapshot: &Snapshot) -> NodeIntrospection {
         pid: snapshot.identity.pid,
         created: snapshot.identity.created.clone(),
         hypha: snapshot.identity.hypha.clone(),
-        configuration: snapshot.configuration.iter().map(config_message).collect(),
         subscribers: snapshot.subscribers.iter().map(endpoint_message).collect(),
         publishers: snapshot.publishers.iter().map(endpoint_message).collect(),
         cycles: snapshot.cycles.iter().map(cycle_message).collect(),
         input_bindings: snapshot.input_bindings.iter().map(input_message).collect(),
-    }
-}
-
-fn config_message(row: &ConfigRow) -> IntrospectedConfig {
-    let source = match row.source {
-        ConfigSource::Parameter => IntrospectedConfig::SOURCE_PARAMETER,
-        ConfigSource::Application => IntrospectedConfig::SOURCE_APPLICATION,
-        ConfigSource::CommandLine => IntrospectedConfig::SOURCE_COMMAND_LINE,
-        ConfigSource::Default => IntrospectedConfig::SOURCE_DEFAULT,
-        ConfigSource::Ignored => IntrospectedConfig::SOURCE_IGNORED,
-    };
-    IntrospectedConfig {
-        key: row.key.clone(),
-        value: row.value.clone(),
-        has_default: row.default.is_some(),
-        default_value: row.default.clone().unwrap_or_default(),
-        source,
     }
 }
 

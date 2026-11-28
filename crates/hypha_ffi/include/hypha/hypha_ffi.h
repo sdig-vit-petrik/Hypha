@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 21
+#define HYPHA_ABI_REVISION 22
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -61,18 +61,6 @@
 
 // The SDK default of `HyphaCycleBindingOptions::max_samples_per_iteration`.
 #define HYPHA_DEFAULT_ARRIVALS_PER_STEP 8
-
-// A configuration value that the parameter file holds.
-#define HYPHA_CONFIG_SOURCE_PARAMETER 0
-
-// A configuration value that application code set.
-#define HYPHA_CONFIG_SOURCE_APPLICATION 1
-
-// A configuration value that the command line gives.
-#define HYPHA_CONFIG_SOURCE_COMMAND_LINE 2
-
-// A configuration value taken from its default, because the file did not set it.
-#define HYPHA_CONFIG_SOURCE_DEFAULT 3
 
 // The port is a subscribing endpoint: its topic is in the `[ports.inputs.<name>]` table.
 #define HYPHA_PORT_INPUT 0
@@ -1295,11 +1283,10 @@ HyphaStatus hypha_config_table_names(const struct HyphaConfig *config,
                                      size_t *out_len);
 
 // Mark `key`, a key, a table or a list entry (`sensors[0].rate`), as set on purpose and
-// not read, for `reason`: it and every key under it leave `hypha_config_unread_keys`, and
-// it becomes a node manifest row with source `IntrospectedConfig::SOURCE_IGNORED` whose
-// value is `reason`, logged once at info. A key `config` does not set is accepted; a
-// second call for the same key keeps the first reason and returns `Ok`. Both texts are
-// UTF-8, read for the call only and copied; nothing is returned to free.
+// not read, for `reason`: it and every key under it leave `hypha_config_unread_keys`,
+// logged once at info. A key `config` does not set is accepted; a second call for the
+// same key keeps the first reason and returns `Ok`. Both texts are UTF-8, read for the
+// call only and copied; nothing is returned to free.
 //
 // `InvalidArgument`: a null `config`, a zero `key_len` or `reason_len`, a null text with
 // a nonzero length, or text that is not UTF-8.
@@ -1695,30 +1682,6 @@ HyphaStatus hypha_cycle_image_lookup_transform(const struct HyphaCycleImage *ima
                                                uint32_t latest,
                                                uint32_t *out_result,
                                                struct HyphaTransform *out);
-
-// Record one configuration row of `node`; a repeated `key` replaces its row. A null
-// `default_text` means no default. `source` is a `HYPHA_CONFIG_SOURCE_*` value.
-//
-// # Safety
-// `node` must be a live node. `key` and `value_text` must be NUL-terminated
-// strings. `default_text` must be null or a NUL-terminated string.
-HyphaStatus hypha_node_record_config(struct HyphaNode *node,
-                                     const char *key,
-                                     const char *value_text,
-                                     const char *default_text,
-                                     uint32_t source);
-
-// Record a configuration row before node creation, copied into each node created from
-// `config`. As `hypha_node_record_config` otherwise.
-//
-// # Safety
-// `config` must be live. `key`, `value_text` and a non-null `default_text` must
-// be NUL-terminated UTF-8 strings.
-HyphaStatus hypha_config_record_config(const struct HyphaConfig *config,
-                                       const char *key,
-                                       const char *value_text,
-                                       const char *default_text,
-                                       uint32_t source);
 
 // Copy a snapshot of `node`, taken now, into `out` as a ROS 1 serialized
 // `hypha_msgs/NodeIntrospection`.

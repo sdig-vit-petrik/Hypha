@@ -1,6 +1,8 @@
 //! A stream as the tools label it (topic name overloading, #209): by type and the start of
 //! its MD5, and the flags that choose among the streams of a name.
 
+use std::collections::BTreeMap;
+
 use clap::Args;
 use hypha_sdk::{BusNode, FollowError, ResolvedSchema, StreamFollower, StreamKey, StreamSelector};
 
@@ -62,6 +64,29 @@ pub fn stream_label(schema: Option<&ResolvedSchema>, schema_hash: u64) -> String
     )
 }
 
+/// The other versions of `topic` beside the stream of MD5 `md5` that a publisher sends,
+/// in schema hash order, from `live`, the publishers a listing showed on each stream: each
+/// as `type (md5 start)` when `schema_of` knows its type and MD5, else `? (schema hash)`. An
+/// MD5 that names no stream makes every published stream of the topic another.
+#[must_use]
+pub fn other_versions<'a>(
+    live: &BTreeMap<StreamKey, usize>,
+    topic: &str,
+    md5: &str,
+    schema_of: impl Fn(&StreamKey) -> Option<(&'a str, &'a str)>,
+) -> Vec<String> {
+    let own = hypha_sdk::schema_hash_from_md5(md5);
+    live.iter()
+        .filter(|(stream, publishers)| {
+            stream.topic == topic && Some(stream.schema_hash) != own && **publishers > 0
+        })
+        .map(|(stream, _)| match schema_of(stream) {
+            Some((data_type, md5)) => type_label(data_type, md5),
+            None => format!("? ({:016x})", stream.schema_hash),
+        })
+        .collect()
+}
+
 /// A stream under its topic name: the name alone, so that a topic of one stream reads as it
 /// always did, and `name [label]` when the name has `shared` it with other streams.
 #[must_use]
@@ -101,8 +126,8 @@ pub fn follow_error_text(bus: &BusNode, error: &FollowError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{fit_type_label, short_md5, stream_label, type_label};
-    use hypha_sdk::ResolvedSchema;
+    use super::{fit_type_label, other_versions, short_md5, stream_label, type_label};
+    use hypha_sdk::{ResolvedSchema, StreamKey};
 
     const V1: &str = "b3087778e93fcd34cc8d65bc54e850d1";
 
@@ -126,5 +151,35 @@ mod tests {
         assert_eq!(fit_type_label("nav_msgs/Odometry", md5, 20), "…Odometry (b3087778)");
         assert_eq!(fit_type_label("nav_msgs/Odometry", md5, 12), "(b3087778)");
         assert_eq!(fit_type_label("a/B", "", 2), "a/B");
+    }
+
+    #[test]
+    fn the_other_versions_of_a_topic_are_its_other_published_streams() {
+        /// A listing row: topic, schema hash, publishers.
+        type Listed<'a> = (&'a str, u64, usize);
+        const OTHER: &str = "f79835def461350458ead76f07016dd7";
+        let own = hypha_sdk::schema_hash_from_md5(V1).unwrap_or_default();
+        let other = hypha_sdk::schema_hash_from_md5(OTHER).unwrap_or_default();
+        let own_unknown = format!("? ({own:016x})");
+        // (case, listing, MD5 of the input, the versions shown)
+        let cases: [(&str, Vec<Listed<'_>>, &str, Vec<&str>); 7] = [
+            ("an empty listing", vec![], V1, vec![]),
+            ("only its own stream", vec![("/a", own, 1)], V1, vec![]),
+            ("a known version", vec![("/a", own, 1), ("/a", other, 2)], V1, vec!["t/R (f79835de)"]),
+            ("an unknown version", vec![("/a", 0x0102, 1)], V1, vec!["? (0000000000000102)"]),
+            ("a version without a publisher", vec![("/a", other, 0)], V1, vec![]),
+            ("another topic", vec![("/b", other, 1)], V1, vec![]),
+            ("an MD5 that names no stream", vec![("/a", own, 1)], "", vec![own_unknown.as_str()]),
+        ];
+        let known = |stream: &StreamKey| (stream.schema_hash == other).then_some(("t/R", OTHER));
+        for (case, listing, md5, expected) in cases {
+            let live = listing
+                .into_iter()
+                .map(|(topic, schema_hash, publishers)| {
+                    (StreamKey { topic: topic.to_owned(), schema_hash }, publishers)
+                })
+                .collect();
+            assert_eq!(other_versions(&live, "/a", md5, known), expected, "{case}");
+        }
     }
 }
