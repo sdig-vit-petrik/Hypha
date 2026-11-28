@@ -19,7 +19,7 @@ The vendors' payload field names are the likely place to need a fix.
 
 ## What the hooks do
 
-- **Before every tool call:**
+- Before every tool call:
   - Block any path outside the repository, unless it is built in or listed in
     `.agent-allowed-paths` (committed) or `.agent-allowed-paths.local` (personal,
     git-ignored).
@@ -45,31 +45,31 @@ The vendors' payload field names are the likely place to need a fix.
     (the main session frees the disk when it decides to); block `git commit`, `switch`, branch `checkout`, `merge`,
     `branch` (but listing), `tag`, `cherry-pick`, `revert`, and edits of the
     `hypha-audit-*` files. The main session may do these.
-- **After an edit of `Cargo.toml` or `clippy.toml`:** report any added line that
+- After an edit of `Cargo.toml` or `clippy.toml`: report any added line that
   sets a lint to `allow` or `warn`.
-- **After an edit of a `.rs` file:** run `rustfmt` on the file, then report any
+- After an edit of a `.rs` file: run `rustfmt` on the file, then report any
   added line with `#[allow]` without a reason, `unsafe {` without a
   `// SAFETY:` comment, `unwrap()`/`expect(` in shipped code, `thread::spawn` /
   `thread::Builder` or unapproved `env::var` in `crates/*/src/`, or a new
   `extern "C" fn` in `crates/hypha_ffi/src/` (owner approval + `docs/features.md`).
-- **When a subagent hands back** (Claude Code and Codex): refuse while
+- When a subagent hands back (Claude Code and Codex): refuse while
   `cargo clippy` is red on the crates changed in the working tree, three times
   at most.
 
 ## Limits
 
-- **Fail open:** a hook that fails on its own error lets the call through and
+- Fail open: a hook that fails on its own error lets the call through and
   prints a warning to stderr.
-- **Files, not the network:** the fence covers paths. `curl`, `git fetch` and the
+- Files, not the network: the fence covers paths. `curl`, `git fetch` and the
   web tools of an agent are not blocked, except a download piped into an interpreter.
-- **Accidents only:** the hooks catch accidents, not an agent that hides a path
+- Accidents only: the hooks catch accidents, not an agent that hides a path
   in a variable or `$(...)`. AGENTS.md stays the rule.
-- **Bus names are not paths:** an absolute word whose first component does not
+- Bus names are not paths: an absolute word whose first component does not
   exist under `/` (`/clock`, `/fusion/sensor/imu`) is a topic or node name.
-- **Data is not a command:** the command rules read the words of each simple
+- Data is not a command: the command rules read the words of each simple
   command (`bash -c '...'` is unpacked). Quoted arguments and heredoc bodies are
   data, so a commit message or a heredoc that mentions `git push` passes. A
   program inside a heredoc (a Python script that calls `git push`) is not checked.
-- **Copilot's cloud agent** reads hooks from the default branch only.
-- **Codex** runs a hook only after it has been trusted in `/hooks`.
-- **Antigravity's** allow-all/bypass mode switches hooks off: do not use it here.
+- Copilot's cloud agent reads hooks from the default branch only.
+- Codex runs a hook only after it has been trusted in `/hooks`.
+- Antigravity's allow-all/bypass mode switches hooks off: do not use it here.

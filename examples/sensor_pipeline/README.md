@@ -129,14 +129,14 @@ report t=<s> tf static_base_link_lidar=<found|error> lookup_failed invalid_frame
   run() thread's queue.
 - `static_base_link_lidar` is a `lookupLatest()` of the static transform each report.
 
-**Normal mode** (`processor.toml`). Every count except `received`, `processed` and
+Normal mode (`processor.toml`). Every count except `received`, `processed` and
 `published` stays at 0, and `published` equals the clouds received. In a run of 5.5 s:
 `imu received=2218 missing=0`, `cloud received=56 missing=0`, `timer_missed=0
 handover_dropped=0 processed=56 published=56`. The processor started 1 s after the
 source still reports `static_base_link_lidar=found`: `/tf_static` is latched, and the
 source sends both static transforms in one message (`StaticTransformBroadcaster`).
 
-**Slow mode** (`processor_slow.toml`, `[slow] enabled = true`). The worker waits
+Slow mode (`processor_slow.toml`, `[slow] enabled = true`). The worker waits
 `worker_delay_ms` (300 ms) per cloud, three cloud periods, and the timer callback blocks
 the run() thread for `stall_ms` (1500 ms). `imu missing`, `cloud missing`,
 `timer_missed` and `handover_dropped` grow; `published` stays below `cloud received`.
@@ -240,17 +240,17 @@ replay_check: passed
 
 What the lines show:
 
-- **Source stamps.** `t` is the replayed time, a time of the recording, and the compared
+- Source stamps: `t` is the replayed time, a time of the recording, and the compared
   stamps are those of the recorded clouds. A centroid carries its cloud's
   `header.stamp`, never the host time.
-- **Retained transforms.** The processor started after the fixture was recorded and
+- Retained transforms: the processor started after the fixture was recorded and
   still found `base_link` to `lidar`: the player replays the recorded `/tf_static` message
   and publishes that topic latched. Live, a processor started after the source finds it the
   same way. The first report of a replay is written at the first `/clock`, before any
   data, and shows `static_base_link_lidar=UnknownFrame`.
-- **Loss.** None on a quiet host at `--rate 1`: the processor keeps up. Nothing waits
+- Loss: none on a quiet host at `--rate 1`: the processor keeps up. Nothing waits
   for it, so a stalled processor loses samples as it does live.
-- **QoS mismatch.** The wrong start order of the previous section, with the fixture.
+- QoS mismatch: the wrong start order of the previous section, with the fixture.
 
 ### What the replay paces
 

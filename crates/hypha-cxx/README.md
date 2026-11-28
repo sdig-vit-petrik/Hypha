@@ -1,6 +1,6 @@
-# hypha
+# hypha-cxx
 
-The C++ client SDK: nodes, publishers, subscribers, parameters and timers, over
+The C++ SDK: nodes, publishers, subscribers, parameters and timers, over
 the C ABI exported by the hypha shared library.
 
 One include gives you the whole API:
@@ -8,6 +8,10 @@ One include gives you the whole API:
 ```cpp
 #include <hypha/hypha.h>
 ```
+
+The optional robotics companions (`DiagnosticUpdater`, the PointCloud2 helpers) are in
+`companions/`: built on the public SDK, with no C ABI of their own, and included one by one
+(`#include <hypha/diagnostic_updater.h>`).
 
 Documentation:
 

@@ -34,17 +34,17 @@ example for a node that computes at one rate over its inputs. For an event-drive
 | `speed` | `Latest`, required | the step needs the newest measurement, not every one | command 0.0 | command 0.0; the old value stays in `lastKnown()` and is not used | the first step with a usable sample commands again; nothing latches | `WAITING`, then `DEGRADED` while not usable |
 | `setpoint` | `Latest`, `optionalTopic`, `advisory` | a deployment may leave it unwired (`topic = ""`), and the node is healthy without it | the fallback setpoint | the fallback setpoint | the first step with a usable sample uses it | never degrades it |
 
-- **`optionalTopic` and `advisory` are two decisions.** `optionalTopic` is about wiring:
+- `optionalTopic` and `advisory` are two decisions. `optionalTopic` is about wiring:
   the port may have no topic. `advisory` is about health: the input does not count for
   `~/state`. A wired `optionalTopic` input still counts unless it is also `advisory`.
-- **`Latest` or `Arrivals`.** Both inputs are snapshots, so both are `Latest`. An input
+- `Latest` or `Arrivals`: both inputs are snapshots, so both are `Latest`. An input
   whose every message must be processed (a command, an event, a sensor sample that is
   integrated) is an `Arrivals` port with a `perStep(n)` bound.
-- **Stagnation is not judged here.** Neither message carries a life sign, and both
+- Stagnation is not judged here. Neither message carries a life sign, and both
   inputs come from a hypha cycle: a sender that stopped is reported by `silence_ms`. A
   value relayed from a device or a bridge needs `setAlive()` and `stagnation_ms`
   ([execution-model.md](../../docs/execution-model.md) §6).
-- **No time of its own.** The step keeps no timestamp of an input and no timeout
+- No time of its own. The step keeps no timestamp of an input and no timeout
   parameter: `silence_ms` is the one limit. A source time that is data (interpolation, a
   computed delay) is read from the payload and kept.
 
