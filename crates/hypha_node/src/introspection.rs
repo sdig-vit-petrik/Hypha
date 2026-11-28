@@ -1,18 +1,8 @@
-//! The node introspection: configuration rows and the rows of every endpoint
-//! and cycle the node holds. A row handle removes its row when it is dropped.
+//! The node introspection: the rows of every endpoint and cycle the node holds. A row handle removes its row when it is dropped.
 
-use hypha_core::introspection::{ConfigSource, Identity, InputMode, OutputFailure};
+use hypha_core::introspection::{Identity, InputMode, OutputFailure};
 
 use crate::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaCycleOutputFailure};
-
-/// A configuration value that the parameter file holds.
-pub const HYPHA_CONFIG_SOURCE_PARAMETER: u32 = 0;
-/// A configuration value that application code set.
-pub const HYPHA_CONFIG_SOURCE_APPLICATION: u32 = 1;
-/// A configuration value that the command line gives.
-pub const HYPHA_CONFIG_SOURCE_COMMAND_LINE: u32 = 2;
-/// A configuration value taken from its default, because the file did not set it.
-pub const HYPHA_CONFIG_SOURCE_DEFAULT: u32 = 3;
 
 pub(crate) use hypha_core::introspection::{IntrospectionRegistry, IntrospectionRow, Row};
 
@@ -44,15 +34,5 @@ pub(crate) fn identity(name: &str, created_wall_nanos: i64) -> Identity {
         pid: i32::try_from(std::process::id()).unwrap_or(i32::MAX),
         created: hypha_time::Time::from_nanos(created_wall_nanos).utc().to_string(),
         hypha: env!("CARGO_PKG_VERSION").to_owned(),
-    }
-}
-
-pub(crate) fn config_source(source: u32) -> Option<ConfigSource> {
-    match source {
-        HYPHA_CONFIG_SOURCE_PARAMETER => Some(ConfigSource::Parameter),
-        HYPHA_CONFIG_SOURCE_APPLICATION => Some(ConfigSource::Application),
-        HYPHA_CONFIG_SOURCE_COMMAND_LINE => Some(ConfigSource::CommandLine),
-        HYPHA_CONFIG_SOURCE_DEFAULT => Some(ConfigSource::Default),
-        _ => None,
     }
 }

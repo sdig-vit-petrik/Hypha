@@ -478,7 +478,6 @@ fn apply_cycle_config(
     registration: &mut CycleStep,
     node: &crate::node::HyphaNode,
 ) -> Result<(), Error> {
-    use hypha_core::introspection::ConfigSource;
     use hypha_core::parameters::ParamValue;
 
     for key in node.parameters.names() {
@@ -514,13 +513,6 @@ fn apply_cycle_config(
             return Err(refuse_cycle_key(key, value, "must be a positive whole number"));
         };
         registration.runtime.set_arrival_budget(Some(budget)).map_err(Error::from_code)?;
-        crate::param_topic::record_key_row(
-            node,
-            key.to_owned(),
-            value.to_string(),
-            None,
-            ConfigSource::Parameter,
-        );
     }
     Ok(())
 }

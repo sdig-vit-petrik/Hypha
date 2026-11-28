@@ -24,7 +24,7 @@ pub use crate::cycle::{
     input_source_create, input_source_destroy, input_source_in_place,
 };
 pub use crate::domain::domain;
-pub use crate::introspection_abi::{config_record_config, node_introspect, node_record_config};
+pub use crate::introspection_abi::node_introspect;
 pub use crate::last_error::last_error;
 pub use crate::loan::{
     HyphaLoan, loan_send, loan_shrink, publisher_loan_frame, publisher_reserve_frame,

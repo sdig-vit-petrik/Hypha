@@ -13,16 +13,13 @@
 //! inside their range. `ignored` defaults to false, and `true` on a port with no limit is
 //! refused.
 
-use hypha_core::introspection::{ConfigRow, ConfigSource, IntrospectionRegistry};
 use hypha_core::parameters::{ParamValue, Parameters};
 
-/// The port entry being read, the registry that records its keys, and its table name.
+/// The port entry being read and its table name.
 #[derive(Clone, Copy)]
 pub struct Port<'a> {
     /// The parameters that hold the table.
     pub parameters: &'a Parameters,
-    /// The introspection registry that records every key read.
-    pub introspection: &'a IntrospectionRegistry,
     /// The dotted name of the port table.
     pub entry: &'a str,
 }
@@ -165,17 +162,6 @@ fn is_allowed_port_key(key: &str, check_stagnation: bool, read_by_application: b
     }
 }
 
-/// Record a row of the port's table in the introspection registry.
-fn record(
-    port: Port<'_>,
-    key: String,
-    value: String,
-    default: Option<String>,
-    source: ConfigSource,
-) {
-    port.introspection.record_config(ConfigRow { key, value, default, source });
-}
-
 /// The first key of the port entry `prefix` that the checks do not allow, in sorted order.
 /// Marks every key it passes as read, and leaves the key it refuses unread.
 fn unknown_key(port: Port<'_>, prefix: &str, check_stagnation: bool) -> Option<String> {
@@ -208,7 +194,7 @@ fn read_silence(port: Port<'_>, ranges: &SupervisionRanges) -> Result<i64, PortE
     within("silence_ms", millis, ranges.silence_min_nanos, ranges.silence_max_nanos)
 }
 
-/// The integer millisecond key `key` of the port entry, recorded as it was read.
+/// The integer millisecond key `key` of the port entry.
 fn read_millis(port: Port<'_>, key: &str) -> Result<i64, PortError> {
     let full_name = format!("{}.{key}", port.entry);
     let millis = match port.parameters.value(&full_name) {
@@ -218,7 +204,6 @@ fn read_millis(port: Port<'_>, key: &str) -> Result<i64, PortError> {
             return Err(PortError::Invalid(format!("key '{key}' has another type")));
         }
     };
-    record(port, full_name, millis.to_string(), None, ConfigSource::Parameter);
     Ok(millis)
 }
 
@@ -232,21 +217,8 @@ fn within(key: &str, millis: i64, min: i64, max: i64) -> Result<i64, PortError> 
 fn read_ignored(port: Port<'_>) -> Result<bool, PortError> {
     let full_name = format!("{}.ignored", port.entry);
     match port.parameters.value(&full_name) {
-        None => {
-            record(
-                port,
-                full_name,
-                "false".to_owned(),
-                Some("false".to_owned()),
-                ConfigSource::Default,
-            );
-            Ok(false)
-        }
-        Some(ParamValue::Bool(flag)) => {
-            let value = flag.to_string();
-            record(port, full_name, value, Some("false".to_owned()), ConfigSource::Parameter);
-            Ok(*flag)
-        }
+        None => Ok(false),
+        Some(ParamValue::Bool(flag)) => Ok(*flag),
         Some(_) => Err(PortError::Invalid("key 'ignored' has another type".to_owned())),
     }
 }

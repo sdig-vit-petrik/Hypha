@@ -7,7 +7,6 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hypha_core::introspection::{Identity, IntrospectionRegistry};
 use hypha_core::parameters::Parameters;
 use hypha_runtime::port_limits::{
     Declared, Port, PortError, Supervision, SupervisionLimits, SupervisionRanges, supervise,
@@ -104,9 +103,8 @@ impl Call<'_> {
 
     fn run(self) -> Result<Supervision, PortError> {
         let parameters = parameters(self.source);
-        let introspection = IntrospectionRegistry::new(Identity::default());
         let entry = format!("ports.inputs.{}", self.name);
-        let port = Port { parameters: &parameters, introspection: &introspection, entry: &entry };
+        let port = Port { parameters: &parameters, entry: &entry };
         supervise(port, self.declared, self.takes_topic, self.read_limits, &self.ranges)
     }
 }
@@ -367,9 +365,8 @@ fn after_reads(
     for key in read {
         assert!(parameters.value(key).is_some(), "the fixture sets {key}");
     }
-    let introspection = IntrospectionRegistry::new(Identity::default());
     let entry = format!("ports.inputs.{name}");
-    let port = Port { parameters: &parameters, introspection: &introspection, entry: &entry };
+    let port = Port { parameters: &parameters, entry: &entry };
     let outcome = supervise(port, declared, true, read_limits, &RANGES);
     (outcome, parameters.unread_keys())
 }

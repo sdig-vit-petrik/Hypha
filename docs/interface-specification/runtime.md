@@ -224,9 +224,9 @@ The fact has three states: not checked (before the first refresh, for a subscrib
 single stream, and for a node whose default `WaitSet` does not run), none, or these. The
 subscriber counter `topic.other_schemas` (no metric carries it) is `HYPHA_NOT_CHECKED`
 (`UINT64_MAX`) or the count of other schemas with a live publisher, the Rust SDK's
-`RawSubscriber::other_schemas` an `Option`; `RequiredInput` has `other_schemas_checked` and
-`other_schemas`, one entry per live other version (schema hash, type and MD5, the last two
-empty for a stream without a definition).
+`RawSubscriber::other_schemas` an `Option`. `~/state` carries no list of them (#333): a
+tool names the other versions from its own listing of the topic's streams, as `hypha top`
+does.
 
 A subscriber of one stream checks its stream once a second, from the run that drives it:
 it warns after its no-publisher delay while its stream has no publisher, again when the

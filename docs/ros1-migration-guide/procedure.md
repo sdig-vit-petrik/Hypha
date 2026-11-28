@@ -412,8 +412,8 @@ Reading the diff is not verification. Run the binary.
 1. Start the node with its TOML file in a shell with `HYPHA_DOMAIN=<name>`, and use that domain for every
    tool and peer below.
 2. Read the manifest on `~/introspection` (`hypha topic echo /<node>/introspection`, or
-   `hypha::introspect()`). Compare its configuration rows, endpoints and cycle rows with the TOML file:
-   the resolved topics and the rate.
+   `hypha::introspect()`). Compare its endpoints and cycle rows with the TOML file: the resolved topics
+   and the rate.
 3. `hypha topic list` shows every inventory topic the node has opened, with its type, sent or not (`-v`
    adds publishers and subscribers). A missing inventory topic has not been opened by anyone yet.
 4. With no input publisher, `hypha topic echo /<node>/state` (published by `runNode`) shows `WAITING`,

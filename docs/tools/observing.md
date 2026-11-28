@@ -151,11 +151,12 @@ It resolves frame hashes against each publisher's schema record before showing t
   tab show it `DEGR` and `✖`. A `WARN` check changes neither.
 - Streams: a topic of several streams is one row per stream, each with its type and MD5 start
   (`nav_msgs/Odometry (cd5e73d1)`); a stream that joins later is followed through the graph event. An
-  input binding shows its type and MD5, is judged by its own stream, and shows in `OTHER SCHEMAS` what
-  its node found of the topic's other versions: `not checked` before the node's first check (and for a
-  node whose default `WaitSet` does not run), `none`, or each live version by type and MD5 start. A
-  version that is published while the input has no publisher of its own is red, and the node list's
-  `INPUTS` column adds `1 OTHER VERSION` to a waiting or stale count.
+  input binding shows its type and MD5, is judged by its own stream, and shows in `OTHER SCHEMAS` the
+  topic's other versions that a live publisher sends, as `hypha top`'s last listing of the bus found
+  them (#333): `none`, or each version by type and MD5 start (`? (<schema hash>)` until `hypha top`
+  has resolved its schema). A version that is published while the input has no publisher of its own is
+  red, one published beside it yellow (a migration), and the node list's `INPUTS` column adds `1 OTHER
+  VERSION` to the count.
 - Keys: `1` to `5` select a view, `j`/`k` or the arrows move, `PgUp`/`PgDn` move a page, `Home`/`End`
   jump to the ends, `Enter` opens the inspector, `/` searches, `s` changes the sort (name, then
   bandwidth, rate, messages), `Space` pauses, `q` quits. A long list scrolls to keep the selection

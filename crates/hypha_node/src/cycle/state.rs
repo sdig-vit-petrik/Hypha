@@ -46,9 +46,6 @@ pub struct CycleSnapshots {
     pub(crate) bindings: Mutex<Vec<HyphaCycleBindingView>>,
     /// The source counters of each input, in binding order, at the last step.
     pub(crate) input_counts: Mutex<Vec<InputCounts>>,
-    /// What each input reads about the other streams of its topic, in binding order; `None`
-    /// for an input without a subscriber of one stream.
-    pub(crate) watches: Mutex<Vec<Option<crate::topic_streams::Watch>>>,
 }
 
 impl CycleSnapshots {

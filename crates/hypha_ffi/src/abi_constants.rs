@@ -79,22 +79,6 @@ same_as_node!(HYPHA_FAULT_STAGNANT, cycle::types);
 pub const HYPHA_DEFAULT_ARRIVALS_PER_STEP: usize = 8;
 same_as_node!(HYPHA_DEFAULT_ARRIVALS_PER_STEP, cycle::types);
 
-/// A configuration value that the parameter file holds.
-pub const HYPHA_CONFIG_SOURCE_PARAMETER: u32 = 0;
-same_as_node!(HYPHA_CONFIG_SOURCE_PARAMETER, introspection);
-
-/// A configuration value that application code set.
-pub const HYPHA_CONFIG_SOURCE_APPLICATION: u32 = 1;
-same_as_node!(HYPHA_CONFIG_SOURCE_APPLICATION, introspection);
-
-/// A configuration value that the command line gives.
-pub const HYPHA_CONFIG_SOURCE_COMMAND_LINE: u32 = 2;
-same_as_node!(HYPHA_CONFIG_SOURCE_COMMAND_LINE, introspection);
-
-/// A configuration value taken from its default, because the file did not set it.
-pub const HYPHA_CONFIG_SOURCE_DEFAULT: u32 = 3;
-same_as_node!(HYPHA_CONFIG_SOURCE_DEFAULT, introspection);
-
 /// The port is a subscribing endpoint: its topic is in the `[ports.inputs.<name>]` table.
 pub const HYPHA_PORT_INPUT: u32 = 0;
 same_as_node!(HYPHA_PORT_INPUT, param_topic);

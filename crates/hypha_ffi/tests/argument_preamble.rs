@@ -315,34 +315,6 @@ static ROWS: &[Row] = rows! {
             INVALID
         );
     }
-    hypha_node_record_config => |live| {
-        let key = c_text("period");
-        let value = c_text("50");
-        assert_eq!(
-            unsafe { hypha_node_record_config(null_mut(), null(), null(), null(), 0) },
-            INVALID
-        );
-        assert_eq!(
-            unsafe {
-                hypha_node_record_config(
-                    live.node, null(), value.as_ptr(), null(), HYPHA_CONFIG_SOURCE_APPLICATION,
-                )
-            },
-            INVALID,
-            "a null key"
-        );
-        assert_eq!(
-            unsafe { hypha_node_record_config(live.node, key.as_ptr(), value.as_ptr(), null(), 99) },
-            INVALID,
-            "an unknown source"
-        );
-    }
-    hypha_config_record_config => |_live| {
-        assert_eq!(
-            unsafe { hypha_config_record_config(null(), null(), null(), null(), 0) },
-            INVALID
-        );
-    }
     hypha_node_introspect => |live| {
         let mut length = 0_usize;
         assert_eq!(

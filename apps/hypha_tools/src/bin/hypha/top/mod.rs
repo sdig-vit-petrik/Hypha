@@ -149,6 +149,8 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
 
     let mut state = AppState::new();
     state.intercept.intercept_dir = Some(intercept_dir);
+    // The first listing was applied when the following started.
+    state.set_live_publishers(follower.publisher_counts());
     let mut schema_cache = SchemaCache::new("hypha_top");
 
     let loop_result = run_tui_loop(

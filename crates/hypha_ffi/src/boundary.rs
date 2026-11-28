@@ -108,18 +108,6 @@ pub(crate) unsafe fn borrow_bytes_mut<'a>(
     Ok(unsafe { std::slice::from_raw_parts_mut(bytes, len) })
 }
 
-/// A NUL-terminated string. `InvalidArgument` for null or for bytes that are not UTF-8.
-///
-/// # Safety
-/// `text` must be null, or point to a NUL-terminated string that stays valid for `'a`.
-pub(crate) unsafe fn borrow_cstr<'a>(text: *const c_char) -> Result<&'a str, HyphaStatus> {
-    if text.is_null() {
-        return Err(HyphaStatus::InvalidArgument);
-    }
-    // SAFETY: non-null by the check; NUL-terminated and valid for `'a` by the caller.
-    unsafe { std::ffi::CStr::from_ptr(text) }.to_str().map_err(|_| HyphaStatus::InvalidArgument)
-}
-
 /// Copy `bytes` into the caller's buffer of `capacity` bytes. `TooLarge` when they do
 /// not fit, with nothing written; nothing is written for no bytes either. A null `out`
 /// with room is `InvalidArgument`.

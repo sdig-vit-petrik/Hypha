@@ -46,9 +46,9 @@ class ConfigContext
 
 /// A TOML file read through ConfigView apart from the configuration of the process, such
 /// as a camera calibration: the parameter-file loader reads it (`include`, `${NAME}`), its
-/// reads mark its keys read for unreadKeys(), and they are not recorded as parameters of
-/// the node. path() resolves against the directory of the file. The views borrow the file:
-/// they must not outlive it.
+/// reads mark its keys read for unreadKeys() of the file, not of the node. path()
+/// resolves against the directory of the file. The views borrow the file: they must not
+/// outlive it.
 class ConfigFile
 {
   public:

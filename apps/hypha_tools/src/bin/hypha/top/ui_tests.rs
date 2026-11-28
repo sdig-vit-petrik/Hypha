@@ -97,42 +97,15 @@ fn input(topic: &str, md5: &str, verdict: u8) -> Input {
     }
 }
 
-fn other(data_type: &str, md5: &str, schema_hash: u64) -> hypha_sdk::msgs::hypha_msgs::TopicSchema {
-    hypha_sdk::msgs::hypha_msgs::TopicSchema {
-        schema_hash,
-        data_type: data_type.to_owned(),
-        md5: md5.to_owned(),
-    }
-}
-
 #[test]
-fn other_schemas_are_shown_as_not_checked_none_or_each_version() {
-    let mut waiting = input("/a", "b3087778e93fcd34cc8d65bc54e850d1", Input::NEVER_ARRIVED);
-    assert_eq!(other_schemas_cell(None, false).0, "-");
-    assert_eq!(
-        other_schemas_cell(Some(&waiting), false).0,
-        "not checked",
-        "before the first check"
-    );
-
-    waiting.other_schemas_checked = true;
-    assert_eq!(other_schemas_cell(Some(&waiting), false).0, "none");
-
-    waiting.other_schemas =
-        vec![other("t/R", "f79835def461350458ead76f07016dd7", 1), other("", "", 0x0102)];
-    let (text, style) = other_schemas_cell(Some(&waiting), false);
+fn other_schemas_are_shown_as_none_or_each_version() {
+    assert_eq!(other_schemas_cell(false, &[], false).0, "-");
+    assert_eq!(other_schemas_cell(true, &[], false).0, "none");
+    let versions = ["t/R (f79835de)".to_owned(), "? (0000000000000102)".to_owned()];
+    let (text, style) = other_schemas_cell(true, &versions, false);
     assert_eq!(text, "t/R (f79835de), ? (0000000000000102)");
     assert_eq!(style.fg, Some(ERR), "none of its own version is published: a mismatch");
-    assert_eq!(other_schemas_cell(Some(&waiting), true).1.fg, Some(WARN), "a migration");
-}
-
-#[test]
-fn an_input_that_stays_usable_on_an_old_value_is_red_when_only_another_version_is_published() {
-    let mut stale_value = input("/a", "b3087778e93fcd34cc8d65bc54e850d1", Input::USABLE);
-    stale_value.other_schemas_checked = true;
-    stale_value.other_schemas = vec![other("t/R", "f79835def461350458ead76f07016dd7", 1)];
-    let own_is_published = false;
-    assert_eq!(other_schemas_cell(Some(&stale_value), own_is_published).1.fg, Some(ERR));
+    assert_eq!(other_schemas_cell(true, &versions, true).1.fg, Some(WARN), "a migration");
 }
 
 #[test]
@@ -177,6 +150,7 @@ fn two_versions_of_a_topic_are_two_rows_each_with_its_type_and_md5() {
 #[test]
 fn the_nodes_list_says_when_an_input_waits_while_another_version_is_published() {
     let mut waiting = input("/a", "b3087778e93fcd34cc8d65bc54e850d1", Input::NEVER_ARRIVED);
+    let other = hypha_sdk::schema_hash_from_md5("f79835def461350458ead76f07016dd7").unwrap();
     let node = |inputs: Vec<Input>| {
         (
             hypha_sdk::msgs::hypha_msgs::NodeState {
@@ -186,17 +160,18 @@ fn the_nodes_list_says_when_an_input_waits_while_another_version_is_published() 
             Instant::now(),
         )
     };
-    let shown = |state: &(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)| {
-        format_node_inputs(Some(state), None, &AppState::new(), false, Style::default()).0
+    let shown = |state: &(hypha_sdk::msgs::hypha_msgs::NodeState, Instant), app: &AppState| {
+        format_node_inputs(Some(state), None, app, false, Style::default()).0
     };
-    assert_eq!(shown(&node(vec![waiting.clone()])), "0/1 (1 WAIT)");
+    let mut app = AppState::new();
+    assert_eq!(shown(&node(vec![waiting.clone()]), &app), "0/1 (1 WAIT)");
 
-    waiting.other_schemas = vec![other("t/R", "f79835def461350458ead76f07016dd7", 1)];
-    assert_eq!(shown(&node(vec![waiting.clone()])), "0/1 (1 WAIT, 1 OTHER VERSION)");
+    app.set_live_publishers([(StreamKey { topic: "/a".to_owned(), schema_hash: other }, 1)].into());
+    assert_eq!(shown(&node(vec![waiting.clone()]), &app), "0/1 (1 WAIT, 1 OTHER VERSION)");
 
     // An input without a limit stays usable on its last value: the other version is the news.
     waiting.verdict = Input::USABLE;
-    assert_eq!(shown(&node(vec![waiting])), "1/1 OK, 1 OTHER VERSION");
+    assert_eq!(shown(&node(vec![waiting]), &app), "1/1 OK, 1 OTHER VERSION");
 }
 
 #[test]

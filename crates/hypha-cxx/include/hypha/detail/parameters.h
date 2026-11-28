@@ -95,32 +95,6 @@ std::optional<T> convertConfigValue(const HyphaConfigValue& value)
     }
 }
 
-/// Record a parameter read with its fallback as the default.
-template <typename T>
-void recordParameter(const std::string& name, const T& value, const T& fallback)
-{
-    backend::recordParameterRow(
-        name, std::format("{}", value), std::format("{}", fallback), HYPHA_CONFIG_SOURCE_PARAMETER
-    );
-}
-
-/// Record a parameter read that took its fallback.
-template <typename T>
-void recordDefaultParameter(const std::string& name, const T& fallback)
-{
-    backend::recordParameterRow(
-        name, std::format("{}", fallback), std::format("{}", fallback), HYPHA_CONFIG_SOURCE_DEFAULT
-    );
-}
-
-template <typename T>
-void recordRequiredParameter(const std::string& name, const T& value)
-{
-    backend::recordParameterRow(
-        name, std::format("{}", value), std::nullopt, HYPHA_CONFIG_SOURCE_PARAMETER
-    );
-}
-
 [[noreturn]] inline void reportMalformedParameter(const std::string& name)
 {
     throw ParameterError(
@@ -298,19 +272,6 @@ std::array<T, N> toArray(const std::vector<T>& values)
         result[index] = values[index];
     }
     return result;
-}
-
-template <typename T>
-std::string arrayText(const std::vector<T>& values)
-{
-    std::string text = "[";
-    for (size_t index = 0; index < values.size(); ++index) {
-        if (index != 0) {
-            text += ", ";
-        }
-        text += std::format("{}", static_cast<T>(values[index]));
-    }
-    return text + "]";
 }
 
 }  // namespace detail

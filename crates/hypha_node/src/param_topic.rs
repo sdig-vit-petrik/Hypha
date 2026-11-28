@@ -14,7 +14,6 @@
 //! Returns `TooLarge` when `out_capacity` is too small; `out_len` then holds the length.
 //!
 
-use hypha_core::introspection::{ConfigRow, ConfigSource};
 use hypha_core::parameters::ParamValue;
 
 use crate::node::HyphaNode;
@@ -56,14 +55,8 @@ pub(crate) fn table_of(direction: u32) -> Option<&'static str> {
     }
 }
 
-/// The topic and where it came from. `from_file` is false when no topic is set.
-struct Resolution {
-    key: String,
-    topic: Option<String>,
-    from_file: bool,
-}
-
-fn resolve(node: &HyphaNode, entry: &str, rule: TopicRule) -> Result<Resolution, Error> {
+/// The topic of the port entry `entry`, or `None` when none is set or it is switched off.
+fn resolve(node: &HyphaNode, entry: &str, rule: TopicRule) -> Result<Option<String>, Error> {
     let key = format!("{entry}.topic");
     if node.parameters.has(entry) {
         log::error!(target: "hypha", "hypha: the entry {entry} must be a table with a `topic` key");
@@ -77,21 +70,16 @@ fn resolve(node: &HyphaNode, entry: &str, rule: TopicRule) -> Result<Resolution,
         }
         None => None,
     };
-    let from_file = configured.is_some();
     let switched_off = configured.as_deref() == Some("");
     if switched_off {
         if rule == TopicRule::Required {
             log::error!(target: "hypha", "hypha: the port {entry} is required; {key} must not be empty");
             return Err(Error::InvalidArgument);
         }
-        return Ok(Resolution { key, topic: None, from_file });
+        return Ok(None);
     }
     let Some(topic) = configured else {
-        return if rule == TopicRule::Optional {
-            Ok(Resolution { key, topic: None, from_file })
-        } else {
-            Err(Error::NotAvailable)
-        };
+        return if rule == TopicRule::Optional { Ok(None) } else { Err(Error::NotAvailable) };
     };
     if !hypha_core::port::is_valid_topic_name(&topic) {
         let too_long = topic.trim_start_matches('/').len() > hypha_core::port::MAX_TOPIC_NAME_BYTES;
@@ -103,11 +91,10 @@ fn resolve(node: &HyphaNode, entry: &str, rule: TopicRule) -> Result<Resolution,
         log::error!(target: "hypha", "hypha: the topic '{topic}' of {key} is not a valid topic name{reason}");
         return Err(Error::InvalidTopic);
     }
-    Ok(Resolution { key, topic: Some(topic), from_file })
+    Ok(Some(topic))
 }
 
-/// The topic of the port `name` of `node`, checked against `rule` and recorded as an
-/// introspection row. An empty result is a disabled optional port.
+/// The topic of the port `name` of `node`, checked against `rule`. An empty result is a disabled optional port.
 ///
 /// # Errors
 /// `InvalidArgument` for an empty name, an unknown direction or rule, or a malformed
@@ -125,26 +112,5 @@ pub fn param_topic(
     let table = table_of(direction).ok_or(Error::InvalidArgument)?;
     let entry = format!("ports.{table}.{name}");
     let rule = TopicRule::from_code(rule).ok_or(Error::InvalidArgument)?;
-    let resolution = resolve(node, &entry, rule)?;
-    record_topic_row(node, &resolution);
-    Ok(resolution.topic.unwrap_or_default())
-}
-
-/// Record the introspection row `<key>`: the topic, and source `parameter` when the
-/// file set the topic, else `default`.
-fn record_topic_row(node: &HyphaNode, resolution: &Resolution) {
-    let source = if resolution.from_file { ConfigSource::Parameter } else { ConfigSource::Default };
-    let value = resolution.topic.clone().unwrap_or_default();
-    record_key_row(node, resolution.key.clone(), value, None, source);
-}
-
-/// Record an introspection row of a port key: its value, its default and its source.
-pub(crate) fn record_key_row(
-    node: &HyphaNode,
-    key: String,
-    value: String,
-    default: Option<String>,
-    source: ConfigSource,
-) {
-    node.introspection.record_config(ConfigRow { key, value, default, source });
+    Ok(resolve(node, &entry, rule)?.unwrap_or_default())
 }

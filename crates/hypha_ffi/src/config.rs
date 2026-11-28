@@ -113,11 +113,10 @@ pub unsafe extern "C" fn hypha_config_table_names(
 }
 
 /// Mark `key`, a key, a table or a list entry (`sensors[0].rate`), as set on purpose and
-/// not read, for `reason`: it and every key under it leave `hypha_config_unread_keys`, and
-/// it becomes a node manifest row with source `IntrospectedConfig::SOURCE_IGNORED` whose
-/// value is `reason`, logged once at info. A key `config` does not set is accepted; a
-/// second call for the same key keeps the first reason and returns `Ok`. Both texts are
-/// UTF-8, read for the call only and copied; nothing is returned to free.
+/// not read, for `reason`: it and every key under it leave `hypha_config_unread_keys`,
+/// logged once at info. A key `config` does not set is accepted; a second call for the
+/// same key keeps the first reason and returns `Ok`. Both texts are UTF-8, read for the
+/// call only and copied; nothing is returned to free.
 ///
 /// `InvalidArgument`: a null `config`, a zero `key_len` or `reason_len`, a null text with
 /// a nonzero length, or text that is not UTF-8.

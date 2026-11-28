@@ -278,22 +278,6 @@ fn node_config(
     Ok(config.clone())
 }
 
-/// Record the parameter file as the `parameter_file` row, source command line.
-fn record_parameter_file_row(
-    introspection: &crate::introspection::IntrospectionRegistry,
-    file: Option<&str>,
-) {
-    let Some(path) = file else {
-        return;
-    };
-    introspection.record_config(hypha_core::introspection::ConfigRow {
-        key: "parameter_file".to_owned(),
-        value: path.to_owned(),
-        default: None,
-        source: hypha_core::introspection::ConfigSource::CommandLine,
-    });
-}
-
 /// The node name: the `node.name` parameter when the parameter file sets it, else the
 /// name the node was created with.
 #[must_use]
@@ -317,7 +301,7 @@ pub fn node_create(
     config: Option<&crate::config::HyphaConfig>,
 ) -> Result<Arc<HyphaNode>, Error> {
     hypha_log::install();
-    let mut config = node_config(parameter_file, config)?;
+    let config = node_config(parameter_file, config)?;
     let parameters = &*config;
     let parameter_path = config.parameter_file.as_deref();
     let lockstep = lockstep_requested().map_err(|cause| report_invalid(&cause))?;
@@ -333,10 +317,6 @@ pub fn node_create(
     let introspection = crate::introspection::IntrospectionRegistry::shared(
         crate::introspection::identity(&node_name, created_wall_nanos),
     );
-    record_parameter_file_row(&introspection, parameter_path.and_then(Path::to_str));
-    for row in config.introspection_rows() {
-        introspection.record_config(row);
-    }
     let (sim_clock_subscriber, progress_subscriber) =
         create_sim_inputs(&transport, &introspection, use_sim_time, open_loop)?;
     // Prepared here, not above: a prepared configuration holds the log's prepare gate
@@ -373,13 +353,11 @@ pub fn node_create(
             replaced.overridden.display()
         );
     }
-    // A key ignored in code is logged and recorded where it is ignored; one the file lists
-    // is written here, after the log commit.
+    // A key ignored in code is logged where it is ignored; one the file lists is logged
+    // here, after the log commit.
     for listed in parameters.ignored().iter().filter(|entry| entry.listed_in_file) {
         log::info!(target: "hypha", "hypha: parameter '{}' is not read on purpose: {}", listed.key, listed.reason);
-        introspection.record_config(crate::config::ignored_row(&listed.key, &listed.reason));
     }
-    config.node_introspection = Some(std::sync::Arc::clone(&introspection));
     // The first /clock value, not this zero, anchors the replay cycles. A later sim node
     // must not reset another node's time.
     let placeholder_needed = use_sim_time && !hypha_time::is_sim_time();

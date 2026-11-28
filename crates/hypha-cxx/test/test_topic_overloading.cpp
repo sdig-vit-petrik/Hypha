@@ -691,10 +691,6 @@ TEST_F(OverloadingFixture, TwoVersionsOfOneTypeShareATopicAndAReaderOfTheMissing
     EXPECT_EQ(state->inputs[0].md5, "581e4b1bda6a172aa19e1038a38e01eb");
     EXPECT_EQ(state->inputs[0].verdict, hypha_msgs::RequiredInput::STALE);
     EXPECT_EQ(state->inputs[0].rejected, 0U);
-    EXPECT_TRUE(state->inputs[0].other_schemas_checked);
-    ASSERT_EQ(state->inputs[0].other_schemas.size(), 1U) << "the row names the other version";
-    EXPECT_EQ(state->inputs[0].other_schemas[0].data_type, "hypha_test/Reading");
-    EXPECT_EQ(state->inputs[0].other_schemas[0].md5, "f79835def461350458ead76f07016dd7");
 
     auto back = hypha::Node().advertise<Reading>(hypha::Topic{this->topic});
     ASSERT_TRUE(runUntil(*this->node, [&] {
@@ -729,8 +725,8 @@ class UnlimitedCycle final : public hypha_test::StepCycle
 
 // A migration gone wrong: the peer of a node is replaced by one built from version 2. An
 // input with no time limit stays usable on the last value of version 1, so its verdict
-// tells nothing; the ~/state row and the subscriber counters show that another version is
-// what is published now.
+// tells nothing; the subscriber counters show that another version is what is published
+// now.
 TEST_F(OverloadingFixture, APublisherReplacedByAnotherVersionIsShownBesideAnUnlimitedInput)
 {
     const std::string unlimitedTopic = testTopic("/unlimited");
@@ -755,10 +751,7 @@ TEST_F(OverloadingFixture, APublisherReplacedByAnotherVersionIsShownBesideAnUnli
     ReadingV2 heavier;
     heavier.value = 8;
     const auto shown = [&plainReader] {
-        const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
-        return state.has_value() && state->inputs.size() == 1U
-            && state->inputs[0].other_schemas.size() == 1U
-            && plainReader.metrics().otherSchemas == 1U;
+        return plainReader.metrics().otherSchemas == 1U;
     };
     ASSERT_TRUE(runUntil(*this->node, [&] {
         static_cast<void>(v2.publish(heavier));
@@ -771,7 +764,7 @@ TEST_F(OverloadingFixture, APublisherReplacedByAnotherVersionIsShownBesideAnUnli
     const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
     ASSERT_TRUE(state.has_value());
     EXPECT_EQ(state->inputs[0].verdict, hypha_msgs::RequiredInput::USABLE);
+    ASSERT_EQ(state->inputs.size(), 1U);
     EXPECT_EQ(state->inputs[0].md5, "581e4b1bda6a172aa19e1038a38e01eb");
-    EXPECT_EQ(state->inputs[0].other_schemas[0].md5, "f79835def461350458ead76f07016dd7");
     EXPECT_TRUE(refusedNothing(plainReader.metrics()));
 }

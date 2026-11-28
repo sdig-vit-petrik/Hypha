@@ -1,6 +1,5 @@
-// The node introspection snapshot holds the configuration rows and the
-// subscriber rows of a node. These tests read the rows back by their first
-// word from the plain dump of the snapshot.
+// The node introspection snapshot holds the subscriber rows of a node. These tests read the rows
+// back by their first word from the plain dump of the snapshot.
 
 #include "hypha/introspection.h"
 
@@ -66,25 +65,6 @@ class NodeIntrospectionFixture : public ::testing::Test
 };
 
 }  // namespace
-
-TEST_F(NodeIntrospectionFixture, ConfigReadWithFallbackShowsFallbackAsDefault)
-{
-    EXPECT_EQ(hypha::config().optional<int>("count", 0), 7);
-    EXPECT_EQ(hypha::config().optional<int>("missing", 42), 42);
-
-    const std::string text = test_support::introspectionText();
-    EXPECT_EQ(rowOf(text, "count"), (Words{"count", "7", "0", "parameter"}));
-    EXPECT_EQ(rowOf(text, "missing"), (Words{"missing", "42", "42", "default"}));
-}
-
-TEST_F(NodeIntrospectionFixture, RequiredConfigShowsNoDefault)
-{
-    EXPECT_EQ(hypha::config().required<int>("count"), 7);
-
-    EXPECT_EQ(
-        rowOf(test_support::introspectionText(), "count"), (Words{"count", "7", "-", "parameter"})
-    );
-}
 
 TEST_F(NodeIntrospectionFixture, TypedSubscriberRowShowsMessageType)
 {

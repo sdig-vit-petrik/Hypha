@@ -8,7 +8,6 @@
 
 use std::time::Duration;
 
-use hypha_core::introspection::ConfigSource;
 use hypha_core::parameters::ParamValue;
 use hypha_core::port::{ServiceError, ServicePolicy, ServiceSpec};
 
@@ -88,7 +87,7 @@ pub(crate) fn resolve(
     decl: &ServiceDecl<'_>,
     role: Role,
 ) -> Result<Resolved, Error> {
-    let table = PortTable { config: &node.parameters, node: Some(node), role, port: decl.name };
+    let table = PortTable { config: &node.parameters, role, port: decl.name };
     let (written, overrides) = if decl.literal {
         (decl.name.to_owned(), Overrides::of(decl))
     } else {
@@ -121,7 +120,7 @@ pub(crate) fn resolve_fed(
 ) -> Result<Resolved, Error> {
     let table = config
         .filter(|_| !decl.literal)
-        .map(|config| PortTable { config, node: None, role, port: decl.name })
+        .map(|config| PortTable { config, role, port: decl.name })
         .filter(PortTable::exists);
     let (name, overrides) = match table {
         Some(table) => (table.service()?, table.overrides(decl)?),
@@ -182,8 +181,6 @@ pub(crate) fn refuse_spec(name: &str, cause: &ServiceError) -> Error {
 /// The table of one port.
 struct PortTable<'a> {
     config: &'a HyphaConfig,
-    /// The node whose rows record what the table set; `None` for a step test's end.
-    node: Option<&'a HyphaNode>,
     role: Role,
     port: &'a str,
 }
@@ -217,13 +214,7 @@ impl PortTable<'_> {
         Ok(overrides)
     }
 
-    fn record(&self, key: String, value: String) {
-        if let Some(node) = self.node {
-            crate::param_topic::record_key_row(node, key, value, None, ConfigSource::Parameter);
-        }
-    }
-
-    /// The `service` key, recorded as a configuration row.
+    /// The `service` key.
     fn service(&self) -> Result<String, Error> {
         let entry = self.entry();
         let key = format!("{entry}.service");
@@ -247,7 +238,6 @@ impl PortTable<'_> {
                 ));
             }
         };
-        self.record(key, service.clone());
         Ok(service)
     }
 
@@ -256,11 +246,7 @@ impl PortTable<'_> {
         let key = format!("{}.{name}", self.entry());
         match self.config.value(&key) {
             None => Ok(None),
-            Some(ParamValue::Int(value)) if *value > 0 => {
-                let value = value.unsigned_abs();
-                self.record(key, value.to_string());
-                Ok(Some(value))
-            }
+            Some(ParamValue::Int(value)) if *value > 0 => Ok(Some(value.unsigned_abs())),
             Some(_) => Err(crate::last_error::refuse(
                 Error::InvalidArgument,
                 &format!("the parameter {key} must be a whole number above zero"),

@@ -1,16 +1,14 @@
 //! `hypha_config_ignore` and the file's `unused` list: ignored keys leave the unread
-//! keys and show in the node manifest with their reason (#119).
+//! keys (#119).
 #![allow(clippy::expect_used, reason = "test setup must succeed")]
 
 mod common;
-use crate::common::introspection::snapshot;
 use crate::common::{c_text, unique};
 
 use std::path::PathBuf;
 use std::ptr;
 
 use hypha_ffi::*;
-use hypha_msgs::hypha_msgs::IntrospectedConfig;
 
 /// A parameter file under the temp directory, removed when the test ends.
 struct ParameterFile(PathBuf);
@@ -101,15 +99,6 @@ fn ignore(config: *const HyphaConfig, key: &str, reason: &str) -> HyphaStatus {
     }
 }
 
-fn ignored_rows(node: *const HyphaNode) -> Vec<(String, String)> {
-    snapshot(node)
-        .configuration
-        .into_iter()
-        .filter(|row| row.source == IntrospectedConfig::SOURCE_IGNORED)
-        .map(|row| (row.key, row.value))
-        .collect()
-}
-
 fn destroy_config(config: *mut HyphaConfig) {
     // SAFETY: `config` came from `hypha_config_create` and is not used afterwards.
     unsafe { hypha_config_destroy(config) };
@@ -137,7 +126,7 @@ fn an_empty_key_or_reason_is_refused_and_ignores_nothing() {
 }
 
 #[test]
-fn file_and_code_ignores_are_ignored_rows_of_the_node_manifest() {
+fn file_and_code_ignores_before_and_after_the_node_leave_no_unread_key() {
     let file = ParameterFile::new(
         "manifest",
         "unused = ['vendor.stale']\n[vendor]\nstale = 1\n[model_params]\nprecision = 'fp32'\n\
@@ -156,14 +145,6 @@ fn file_and_code_ignores_are_ignored_rows_of_the_node_manifest() {
         HyphaStatus::Ok
     );
     assert_eq!(unread(node_config), "");
-    let rows = ignored_rows(node);
-    assert_eq!(rows.len(), 3, "{rows:?}");
-    assert!(rows.iter().any(|(key, reason)| key == "vendor.stale" && reason.contains("unused")));
-    assert!(rows.contains(&("model_params".to_owned(), "no TensorRT in this build".to_owned())));
-    assert!(rows.contains(&(
-        "diagnostic_updater.period".to_owned(),
-        "the period is the one code gives".to_owned()
-    )));
     // SAFETY: `node` is live and not used afterwards.
     unsafe { hypha_node_destroy(node) };
     destroy_config(config);

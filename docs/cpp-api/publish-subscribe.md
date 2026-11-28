@@ -109,12 +109,11 @@ rebuilt one by one.
 
 Another version on the topic is shown, never hidden:
 
-- `sub.metrics().otherSchemas` counts the other MD5s that a live publisher sends on the topic. The
-  `~/state` row of a cycle input names them (`RequiredInput.other_schemas`: schema hash, type and
-  MD5, one entry per live other version).
+- `sub.metrics().otherSchemas` counts the other MD5s that a live publisher sends on the topic.
+  `hypha top` names them by type and MD5 from its own listing of the bus.
 - Housekeeping refreshes them after a graph event and at least once a second while the node runs,
   so the fact is at most about a second old. Before the first refresh `otherSchemas` is
-  `std::nullopt` and `other_schemas_checked` false. A peer still on the old version shows; a killed
+  `std::nullopt`. A peer still on the old version shows; a killed
   one stops showing.
 - The verdict says what the data says: an input whose version nobody publishes is `NeverArrived` if
   it never had a publisher, `Stale` after its `silence_ms` once it had one, and `Usable` on its last

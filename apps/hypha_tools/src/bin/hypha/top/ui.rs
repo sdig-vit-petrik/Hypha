@@ -9,7 +9,7 @@ use hypha_sdk::NodeInfo;
 use hypha_sdk::{BusNode, StreamKey};
 use hypha_tools::approx_f64;
 use hypha_tools::proc_usage::{Usage, format_memory};
-use hypha_tools::stream::{fit_type_label, stream_label};
+use hypha_tools::stream::fit_type_label;
 use hypha_tools::theme::{ACCENT, ACCENT2, BG, ERR, FG, MUTED, OK, ON_ACCENT, SURFACE, WARN};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -431,7 +431,10 @@ fn format_node_inputs(
         let other_version = st
             .inputs
             .iter()
-            .filter(|i| !i.other_schemas.is_empty() && !app.has_publisher(&i.topic, &i.md5))
+            .filter(|i| {
+                !app.other_schemas(&i.topic, &i.md5).is_empty()
+                    && !app.has_publisher(&i.topic, &i.md5)
+            })
             .count();
         let version = if other_version > 0 {
             format!(", {other_version} OTHER VERSION")
@@ -979,40 +982,21 @@ fn verdict_of<'a>(
     on_topic.find(|input| input.md5 == md5)
 }
 
-/// The other versions of an input's topic that a live publisher sends, as its node last
-/// found them: `not checked` before the node's first check, `none`, or each type with the
-/// start of its MD5. Red when it lists a version and the input's own stream has no live
-/// publisher, whatever the verdict (an input without a limit stays `Usable` on its last old
-/// value); yellow when the input's own stream is published as well, as in a migration.
-fn other_schemas_cell(
-    verdict: Option<&hypha_sdk::msgs::hypha_msgs::RequiredInput>,
-    own_is_published: bool,
-) -> (String, Style) {
-    let Some(verdict) = verdict else {
+/// The other versions of an input's topic that a live publisher sends, as the monitor's
+/// last listing found them ([`AppState::other_schemas`]): `-` for an input the node state
+/// does not judge, `none`, or each version. Red when it lists a version and the input's own
+/// stream has no live publisher, whatever the verdict (an input without a limit stays
+/// `Usable` on its last old value); yellow when the input's own stream is published as well,
+/// as in a migration.
+fn other_schemas_cell(judged: bool, others: &[String], own_is_published: bool) -> (String, Style) {
+    if !judged {
         return ("-".to_owned(), Style::default().fg(MUTED));
-    };
-    if !verdict.other_schemas_checked {
-        return ("not checked".to_owned(), Style::default().fg(MUTED));
     }
-    if verdict.other_schemas.is_empty() {
+    if others.is_empty() {
         return ("none".to_owned(), Style::default().fg(MUTED));
     }
-    let versions: Vec<String> = verdict
-        .other_schemas
-        .iter()
-        .map(|schema| {
-            let known = (!schema.data_type.is_empty() && !schema.md5.is_empty()).then(|| {
-                hypha_sdk::ResolvedSchema {
-                    data_type: schema.data_type.clone(),
-                    md5: schema.md5.clone(),
-                    definition: String::new(),
-                }
-            });
-            stream_label(known.as_ref(), schema.schema_hash)
-        })
-        .collect();
     let style = Style::default().fg(if own_is_published { WARN } else { ERR });
-    (versions.join(", "), style)
+    (others.join(", "), style)
 }
 
 fn draw_node_bindings_table(
@@ -1048,8 +1032,12 @@ fn draw_node_bindings_table(
         let verdict_info = node_st.and_then(|(st, _)| verdict_of(st, input, md5));
         let (verdict_text, verdict_style) = format_input_verdict(verdict_info, input.required);
         let own_md5 = verdict_info.map_or(md5, |verdict| verdict.md5.as_str());
-        let (others_text, others_style) =
-            other_schemas_cell(verdict_info, state.has_publisher(&input.topic, own_md5));
+        let others = state.other_schemas(&input.topic, own_md5);
+        let (others_text, others_style) = other_schemas_cell(
+            verdict_info.is_some(),
+            &others,
+            state.has_publisher(&input.topic, own_md5),
+        );
 
         let (hz_str, bw_str) = bus_rates(state, &input.topic, md5);
 

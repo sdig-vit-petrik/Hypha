@@ -20,34 +20,6 @@ pub struct Identity {
     pub hypha: String,
 }
 
-/// Where a configuration value came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigSource {
-    /// Read by hypha from the parameter file.
-    Parameter,
-    /// Set by application code, such as a policy the code chose.
-    Application,
-    /// Given on the command line.
-    CommandLine,
-    /// Taken from its default, because the source did not set it.
-    Default,
-    /// Set on purpose and not read; the row's value is the reason.
-    Ignored,
-}
-
-/// One configuration value. `default` is `None` when no default exists.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConfigRow {
-    /// The configuration key.
-    pub key: String,
-    /// The value in use, as text.
-    pub value: String,
-    /// The default, as text, or `None` when no default exists.
-    pub default: Option<String>,
-    /// Where the value came from.
-    pub source: ConfigSource,
-}
-
 /// How an input binding captures its samples.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
@@ -174,8 +146,6 @@ pub struct InputBindingRow {
 pub struct Snapshot {
     /// The identity block.
     pub identity: Identity,
-    /// The configuration rows.
-    pub configuration: Vec<ConfigRow>,
     /// The subscriber rows.
     pub subscribers: Vec<EndpointRow>,
     /// The publisher rows.
