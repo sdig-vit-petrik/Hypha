@@ -4,6 +4,7 @@
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
 #include "hypha/raw_api.h"
+#include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
 
@@ -442,6 +443,26 @@ TEST_F(QosFixture, ATransformTopicAdmitsMorePublishersThanTheDefaultPolicy)
         );
     });
     EXPECT_NE(refusal.find("QosMismatch"), std::string::npos) << refusal;
+}
+
+// A bounded deployment admits the framework's reports (64 KiB) and transforms (16 KiB).
+TEST_F(QosFixture, TheReportAndTransformPoliciesBoundTheirMessages)
+{
+    auto state = this->node->advertise<hypha_msgs::NodeState>(hypha::Topic{testTopic("/report")});
+    hypha_msgs::NodeState report{};
+    report.node.assign(60000, 'n');
+    EXPECT_TRUE(state.publish(report)) << state.lastPublishStatus().name();
+    report.node.assign(70000, 'n');
+    EXPECT_FALSE(state.publishOrWarn(report));
+    EXPECT_EQ(state.lastPublishStatus(), hypha::Status::TooLarge);
+    // A transform with empty frame names is 76 bytes: 200 fit, 250 do not.
+    auto tf = this->node->advertise<tf2_msgs::TFMessage>(hypha::Topic{testTopic("/tfb")});
+    tf2_msgs::TFMessage transforms{};
+    transforms.transforms.resize(200);
+    EXPECT_TRUE(tf.publish(transforms)) << tf.lastPublishStatus().name();
+    transforms.transforms.resize(250);
+    EXPECT_FALSE(tf.publish(transforms));
+    EXPECT_EQ(tf.lastPublishStatus(), hypha::Status::TooLarge);
 }
 
 TEST_F(QosFixture, ARawEndpointAdoptsTheTopicUnlessItNamesAPolicy)

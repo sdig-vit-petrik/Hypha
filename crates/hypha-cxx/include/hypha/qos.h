@@ -79,8 +79,12 @@ inline constexpr Qos defaultQos{
     .name = "default", .publishers = 8, .subscribers = 16, .maxDepth = 32
 };
 
-/// @brief The policy of `/tf` and `/tf_static`.
-inline constexpr Qos tfQos{.name = "tf", .publishers = 32, .subscribers = 32, .maxDepth = 32};
+/// @brief The policy of `/tf` and `/tf_static`. A message is at most 16 KiB, about 140
+///        transforms whose two frame names have 20 bytes each; a larger one is TooLarge,
+///        never grown. A publisher's pool is 1193 slots of 16488 bytes, 19.7 MB at most.
+inline constexpr Qos tfQos{
+    .name = "tf", .publishers = 32, .subscribers = 32, .maxDepth = 32, .maxPayloadDynamic = 16384
+};
 
 /// @brief The policy of `/diagnostics`: every node with a status task publishes there, and one
 ///        aggregator reads the burst of all of them. The message varies in size, so the policy
@@ -93,9 +97,12 @@ inline constexpr Qos diagnosticsQos{
     .maxPayloadDynamic = 65536
 };
 
-/// @brief The policy of a node's own `~/state` and `~/introspection`.
+/// @brief The policy of a node's own `~/state` and `~/introspection`. A report is at most
+///        64 KiB: the 64 checks of `~/state` at their longest take 25 KB, and the rest
+///        holds about 200 inputs with 60-byte topic names. A larger report is TooLarge,
+///        never grown. A publisher's pool is 18 slots of 65640 bytes, 1.2 MB at most.
 inline constexpr Qos reportQos{
-    .name = "report", .publishers = 2, .subscribers = 2, .maxDepth = 1, .initialPayload = 1024
+    .name = "report", .publishers = 2, .subscribers = 2, .maxDepth = 1, .maxPayloadDynamic = 65536
 };
 
 /// @brief The policy of a large message with a queue of a frame or two, an image, or an

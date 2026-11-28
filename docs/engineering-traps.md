@@ -214,6 +214,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   Budget for the whole pool: with subscribers that drain at different rates every slot was
   written, so a large-message topic needs the whole pool resident. Give a variable-size
   topic of known size a byte limit on its endpoints. Growable publishers are not checked.
+  A bounded deployment (`HYPHA_BOUNDED_MEMORY=1`) refuses them, so every framework-owned
+  variable-size publisher names a bound (`reportQos` 64 KiB, `tfQos` 16 KiB); one without
+  it stops every node there. Do not raise a bound without its pool: `tfQos` is 1193 slots.
   A bounded publisher whose full pool takes more than half of the whole `/dev/shm` logs a
   warning too, though it fits what is free: the topics of a domain share it. A bounded
   publisher whose pool is a megabyte or more logs it at start (`publisher pool: <n> samples
