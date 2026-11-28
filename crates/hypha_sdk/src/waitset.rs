@@ -267,7 +267,9 @@ impl<'node> WaitSet<'node> {
 
     /// Run on the calling thread for at most `limit`, then stop.
     ///
-    /// The deadline ends the run the way a requested stop does.
+    /// The deadline ends the run the way a requested stop does. Each call sets the wait set up
+    /// again, at a cost per registration (`docs/cpp-api/nodes.md` §2.3): a loop of short runs
+    /// pays it on every call.
     pub fn run_for(&mut self, limit: Duration) -> RunResult {
         let limit_nanos = u64::try_from(limit.as_nanos()).unwrap_or(u64::MAX);
         // A zero limit would mean no limit; the shortest bounded run is one nanosecond.

@@ -336,7 +336,8 @@ class Node
     }
 
     /// @brief Run this node's callbacks for at most @p limit, then return.
-    /// A limit of zero or less is refused with InvalidArgument.
+    /// A limit of zero or less is refused with InvalidArgument. Each call sets the wait set
+    /// up again, at a cost per registration (cpp-api/nodes.md §2.3): keep slices at 10 ms or more.
     [[nodiscard]] RunResult runFor(Duration limit)
     {
         return backend::runFor(limit);
