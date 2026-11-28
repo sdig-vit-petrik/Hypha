@@ -38,6 +38,10 @@ The vendors' payload field names are the likely place to need a fix.
     the package managers, a download piped into an interpreter.
   - Block `cargo update` without `-p`, `cargo publish`, and `pkill`/`killall`
     (a name could match the owner's running stack; kill by pid).
+  - Refuse `gh pr create` and `gh pr edit` with an inline `--body`, `--fill` or no body:
+    the body comes from `--body-file`, and the file has every section heading of
+    `.github/PULL_REQUEST_TEMPLATE.md` and a `Fixes #N` or `Refs #N` line (`--web` passes:
+    the browser fills the template).
   - Block `clean-shm.sh --force` and `test.sh` while a hypha stack is running:
     both clear its shared memory. A stack is running when `hypha launch` runs or any
     process has `libhypha_ffi` mapped (read from `/proc`); no application is named.

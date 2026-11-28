@@ -36,6 +36,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 HOME = Path.home()
+# Every pull request body follows it: gh pr create/edit take the body from a file that has
+# its section headings and an issue reference.
+PR_TEMPLATE = REPO / ".github" / "PULL_REQUEST_TEMPLATE.md"
 ALLOWLIST_FILES = (REPO / ".agent-allowed-paths", REPO / ".agent-allowed-paths.local")
 
 # Paths an agent may read and write outside the repository.
@@ -625,13 +628,69 @@ def downloads_into_interpreter(command: str) -> bool:
     return False
 
 
+def template_headings(template: Path) -> list[str]:
+    """The section headings of the pull request template: its lines that are bold alone."""
+    try:
+        text = template.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return re.findall(r"^\*\*[^*\n]+\*\*$", text, re.MULTILINE)
+
+
+def option_value(args: list[str], names: tuple[str, ...]) -> str | None:
+    """The value of the first of `names` in `args` (`-F x`, `--body-file x`, `--body-file=x`)."""
+    for index, arg in enumerate(args):
+        for name in names:
+            if arg == name:
+                return args[index + 1] if index + 1 < len(args) else ""
+            if name.startswith("--") and arg.startswith(name + "="):
+                return arg.split("=", 1)[1]
+    return None
+
+
+def pr_body_rule(words: list[str], cwd: Path) -> str | None:
+    """`gh pr create` / `gh pr edit`: the body comes from a file that follows the template."""
+    if Path(words[0]).name != "gh" or words[1:2] != ["pr"] or words[2:3] not in (["create"], ["edit"]):
+        return None
+    args = words[3:]
+    if "--web" in args or "-w" in args:
+        return None  # the browser fills the template itself
+    if any(a in ("--fill", "--fill-first", "--fill-verbose", "-f") for a in args):
+        return "write the pull request body from .github/PULL_REQUEST_TEMPLATE.md, not --fill"
+    if option_value(args, ("--body", "-b")) is not None:
+        return (
+            "write the pull request body to a file, in the sections of "
+            ".github/PULL_REQUEST_TEMPLATE.md, and pass --body-file <file>"
+        )
+    body_file = option_value(args, ("--body-file", "-F"))
+    if body_file is None:
+        if words[2] == "edit":
+            return None  # a title, base or label edit leaves the body as it is
+        return "pass --body-file <file>, written in the sections of .github/PULL_REQUEST_TEMPLATE.md"
+    if body_file in ("", "-"):
+        return "pass --body-file <file>, a file, not standard input"
+    try:
+        body = resolve(body_file, cwd).read_text(encoding="utf-8")
+    except OSError:
+        return f"cannot read the pull request body {body_file}"
+    missing = [h for h in template_headings(PR_TEMPLATE) if h not in body.splitlines()]
+    if missing:
+        return (
+            "the pull request body misses the sections of .github/PULL_REQUEST_TEMPLATE.md: "
+            + ", ".join(missing)
+        )
+    if not re.search(r"^(Fixes|Refs) #\d+", body, re.MULTILINE):
+        return "the pull request body names its issue: a line 'Fixes #N' or 'Refs #N'"
+    return None
+
+
 def check_command(call: Call) -> None:
     if downloads_into_interpreter(call.command):
         raise Blocked(
             "blocked: never pipe a download into an interpreter; download nothing to run."
         )
     for words in simple_commands(call.command):
-        reason = command_rule(words, call.is_subagent)
+        reason = command_rule(words, call.is_subagent) or pr_body_rule(words, call.cwd)
         if reason:
             raise Blocked(f"blocked: {reason}.")
 

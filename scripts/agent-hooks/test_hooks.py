@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -383,6 +384,64 @@ class PreTool(unittest.TestCase):
         self.assert_allowed(
             claude("Edit", False, file_path="hypha-audit-board.md", old_string="a", new_string="b")
         )
+
+
+class PullRequestBody(unittest.TestCase):
+    """gh pr create/edit take the body from a file in the template's sections."""
+
+    TEMPLATE = "Fixes #\n\n**Change**\n<!-- x -->\n\n**Checks**\n\n**Not run**\n"
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.dir = Path(scratch.name)
+        template = self.dir / "PULL_REQUEST_TEMPLATE.md"
+        template.write_text(self.TEMPLATE)
+        patcher = unittest.mock.patch.object(hypha_hooks, "PR_TEMPLATE", template)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def rule(self, command: str) -> str | None:
+        words = hypha_hooks.shell_words(command)
+        return hypha_hooks.pr_body_rule(words, self.dir)
+
+    def body(self, text: str, name: str = "body.md") -> str:
+        path = self.dir / name
+        path.write_text(text)
+        return str(path)
+
+    def test_a_body_in_the_template_sections_passes(self) -> None:
+        good = self.body("Fixes #12\n\n**Change**\nx\n\n**Checks**\ny\n\n**Not run**\nz\n")
+        for command in (
+            f"gh pr create --draft --title t --body-file {good}",
+            f"gh pr create -F {good} --title t",
+            f"gh pr edit 5 --body-file={good}",
+            "gh pr create --web",
+            "gh pr edit 5 --title t",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.rule(command))
+
+    def test_an_inline_filled_or_incomplete_body_is_refused(self) -> None:
+        partial = self.body("Fixes #12\n\n**Change**\nx\n")
+        unnamed = self.body("**Change**\n\n**Checks**\n\n**Not run**\n", "unnamed.md")
+        for command, text in (
+            ("gh pr create --title t --body 'anything'", "--body-file"),
+            ("gh pr edit 5 -b x", "--body-file"),
+            ("gh pr create --fill", "--fill"),
+            ("gh pr create --title t", "--body-file"),
+            ("gh pr create -F -", "standard input"),
+            (f"gh pr create -F {partial}", "**Checks**, **Not run**"),
+            (f"gh pr create -F {unnamed}", "Fixes #N"),
+            ("gh pr create -F /nonexistent/body.md", "cannot read"),
+        ):
+            with self.subTest(command=command):
+                self.assertIn(text, self.rule(command) or "")
+
+    def test_the_rule_reaches_the_bash_hook(self) -> None:
+        call = hypha_hooks.Call(kind="bash", command="gh pr create --title t --body x")
+        with self.assertRaises(hypha_hooks.Blocked):
+            hypha_hooks.check_command(call)
 
 
 class Robustness(unittest.TestCase):
