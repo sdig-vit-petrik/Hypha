@@ -16,9 +16,9 @@ record where each came from and its SHA-256.
 Licence: BSD 3-Clause, the licence of the ROS 1 packages (`package.xml` of each); the
 files carry no header of their own, so the licence is stated in `NOTICE`.
 
-`python3 -I examples/autoware/tools/port.py verify` (run by `./check.sh`) checks the
+`python3 -I scripts/vendor.py verify` (run by `./check.sh`) checks the
 SHA-256 of each file. A manifest names a `root` (`../../msg`): only the files it lists are
-checked there. To fetch them again: `python3 -I examples/autoware/tools/port.py vendor
+checked there. To fetch them again: `python3 -I scripts/vendor.py vendor
 hypha_msgs/common_msgs` (or `hypha_msgs/geometry2`).
 
 The MD5 of each service is pinned in `crates/hypha_msgdef/tests/fixtures/golden_md5.txt`

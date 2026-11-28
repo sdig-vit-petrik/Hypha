@@ -14,8 +14,6 @@ one feature or measure the framework; they are not templates for an application 
 | [sensor_pipeline](sensor_pipeline/README.md) | an event-driven node (`hypha::ApplicationNode`) | The reference application node: a `runNode` entry point, endpoints created in `setup()`, a worker thread started in `started()` and joined in the destructor, shared QoS policies, loss and timer counters, a start-up exit-code test, and a replay check on a recorded fixture. |
 | `speed` | a second cycle node beside `scan_cycle` | A source and a monitor. The monitor tells never-arrived and stale apart with `verdict()` and withholds its Bool rather than send a false all-clear. No tests of its own. |
 | `sensor_fusion` | composed `hypha::Cycle`s built from a `[[sensors]]` list | A feature demonstration with a generator and a probe. Its programs return 0 or 1 for its script; an application returns the codes of `hypha/application_node.h`. |
-| [mrs](mrs/README.md) | nothing | A port of upstream ROS code behind a shim, kept close to the original. Its inputs are `unsupervised` with the upstream's own checks, so it reads `has()`; new code declares `silence_ms` and reads `usable()`. |
-| [autoware](autoware/README.md) | nothing | A port of upstream Autoware (ROS 2) nodes on an rclcpp shim over a plain `hypha::Node`. The upstream sources are vendored unchanged; the port's edits are patch files. |
 | `sim_twin`, `bench`, `large_payload` | nothing | Measurements of the framework, driven by scripts that read 0 or 1. |
 | `load` | a workload file of `hypha load` | `smoke.toml`: three processes, a slow reader and the recorder; `hypha load examples/load/smoke.toml --report smoke.json` ([tools.md](../docs/tools.md)). |
 
@@ -79,6 +77,6 @@ compares two runs by header stamp ([its README](sensor_pipeline/README.md)).
 
 The examples ship in no image. `-DHYPHA_BUILD_EXAMPLES=ON` (the default) builds them with the
 SDK in the repository's CMake tree. `./examples/check.sh` builds every C++ example against an
-installed SDK, as an external consumer would, and runs the MRS scenarios; `./test.sh cpp` runs
+installed SDK, as an external consumer would; `./test.sh cpp` runs
 it. Pass the prefix unless it is on CMake's default search path:
 `./examples/check.sh --prefix /path/to/installed/hypha`.

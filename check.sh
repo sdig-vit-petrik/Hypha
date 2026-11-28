@@ -15,9 +15,9 @@ rustc --version
 # reference names a test in the tree.
 python3 -I scripts/traceability.py render --verify
 python3 -I scripts/test_traceability.py
-# examples/autoware: the vendored files against their manifests, and every patch applies.
-python3 -I examples/autoware/tools/port.py verify
-python3 -I examples/autoware/tools/test_port.py
+# The SDK's vendored upstream files against their manifests.
+python3 -I scripts/vendor.py verify
+python3 -I scripts/test_vendor.py
 ./scripts/check-features.sh
 git ls-files '*.sh' | xargs shellcheck --severity=warning --external-sources
 

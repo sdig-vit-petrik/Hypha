@@ -1,5 +1,5 @@
-# The vendored files: examples/autoware/tools/port.py vendor writes the hashes,
-# port.py verify checks them. README.md says why these files.
+# The vendored files: scripts/vendor.py vendor writes the hashes,
+# scripts/vendor.py verify checks them. README.md says why these files.
 url = "https://github.com/ros/geometry2"
 ref = "0.7.10"
 commit = "40ce3df158c80cc4ac5edc5b1c22fe833d0cbc4c"

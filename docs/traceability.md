@@ -29,7 +29,7 @@ row from a test run.
 | FSR-14 | `hypha_iceoryx2/housekeeping_creates_no_thread`, `hypha_ffi/waitset_cross_thread_stop` |  |
 | FSR-15 | `hypha_core/timer_missed_count`, `hypha_core/timer_reset`, `hypha_time/cadence_policies`, `hypha_ffi/waitset_timer_control` |  |
 | FSR-16 | `hypha_time/clock`, `hypha_time/cross_process_monotonic`, `cxx:test_clock` |  |
-| FSR-17 | `hypha_ffi/sim_time_environment`, `hypha_ffi/sim_time_waitset_turn`, `cxx:test_clock_driver`, `cxx:test_time_jump`; MRS flights in `examples/check.sh` |  |
+| FSR-17 | `hypha_ffi/sim_time_environment`, `hypha_ffi/sim_time_waitset_turn`, `cxx:test_clock_driver`, `cxx:test_time_jump` |  |
 | FSR-18 | `hypha_core/parameters`, `hypha_core/parameter_constraints`, `hypha_ffi/parameter_boundary`, `cxx:test_parameters` |  |
 | FSR-19 | `run:check`; `scripts/check-deps.sh` (`check.sh`): only `hypha_node` depends on `hypha_iceoryx2`, and no Rust crate depends on `hypha_ffi`; `check.sh` checks the generated header |  |
 | FSR-20 | `cxx:*`, `hypha_sdk/*` |  |
@@ -38,7 +38,7 @@ row from a test run.
 | FSR-23 | `hypha_ffi/schema`, `hypha_ffi/schema_hash_resolution`, `hypha_iceoryx2/schema_retention` |  |
 | FSR-24 | `hypha_tools/test_recorder_player_core`, `hypha_tools/record_sync`, `hypha_tools/utc_replay_bus`, `hypha_tools/play_flow_control`, `hypha_ffi/replay_callbacks` |  |
 | FSR-25 | `hypha_iceoryx2/start_order_matrix` |  |
-| FSR-26 | `hypha_iceoryx2/schema_retention`, `cxx:test_handle_lifetime`; `schema_retention`: a closed topic leaves no record; an MRS flight leaves nothing in `/tmp/iceoryx2` | No test checks that a clean shutdown leaves no segment. |
+| FSR-26 | `hypha_iceoryx2/schema_retention`, `cxx:test_handle_lifetime`; `schema_retention`: a closed topic leaves no record | No test checks that a clean shutdown leaves no segment. |
 | FSR-27 | `hypha_iceoryx2/stale_resource_reclaim`, `hypha_sdk/peer_kill_isolation`; `peer_kill_isolation`: SIGKILL of a publisher, of a reader, of a reader that holds samples, of a publisher that holds an unsent loan and of a peer that reproduces a cycle between the two sends of one step, and a restarted publisher: no loss, no rejection, no refused publish for the survivors; a harness, by hand |  |
 | FSR-40 | `hypha_iceoryx2/domain_isolation`, `hypha_sdk/domain` |  |
 | FSR-28 | `hypha_ros_bridge/direction_routing`, `hypha_ros_bridge/packet_framing`, `hypha_ros_bridge/automatic_typed_ros_ingress` |  |

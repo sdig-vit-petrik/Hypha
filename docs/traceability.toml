@@ -133,7 +133,6 @@ tests = [
   "cxx:test_clock_driver",
   "cxx:test_time_jump",
 ]
-evidence = "MRS flights in `examples/check.sh`"
 
 [[requirement]]
 id = "FSR-18"
@@ -183,7 +182,7 @@ tests = ["hypha_iceoryx2/start_order_matrix"]
 [[requirement]]
 id = "FSR-26"
 tests = ["hypha_iceoryx2/schema_retention", "cxx:test_handle_lifetime"]
-evidence = "`schema_retention`: a closed topic leaves no record; an MRS flight leaves nothing in `/tmp/iceoryx2`"
+evidence = "`schema_retention`: a closed topic leaves no record"
 gap = "No test checks that a clean shutdown leaves no segment."
 
 [[requirement]]

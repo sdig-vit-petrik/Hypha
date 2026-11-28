@@ -7,8 +7,7 @@ Part of the [C++ API guide](../cpp-api.md) (sections 10). Section numbers are th
 TF is a convention on ordinary topics: `/tf` and `/tf_static` carry `tf2_msgs/TFMessage`.
 `hypha::TransformBroadcaster` and `hypha::StaticTransformBroadcaster` (section 10.2) send on them and
 refuse a transform every buffer would refuse. A plain publisher or `Output` of that type sends without
-the check, as `examples/mrs/managers/transform_manager.cpp` does, and the buffers still refuse what is
-invalid.
+the check, and the buffers still refuse what is invalid.
 
 - Dynamic transforms go to `/tf` when they change; transforms that share a stamp go in one message.
 - Static transforms go to a `latched` `/tf_static`. A late subscriber gets only the last message, so a
@@ -20,8 +19,7 @@ invalid.
 ### 10.1 Looking transforms up in a cycle
 
 A cycle reads TF with a `hypha::Transforms` port (`<hypha/cycle_transforms.h>`, not in
-`hypha/hypha.h`). The step looks up; nothing waits. `examples/mrs/host/include/mrs_lib/transformer.h`
-wraps the port.
+`hypha/hypha.h`). The step looks up; nothing waits.
 
 ```cpp
 hypha::Transforms tf{*this};                               // a member of the CycleNode

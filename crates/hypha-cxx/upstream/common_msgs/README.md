@@ -13,8 +13,7 @@ From https://github.com/ros/common_msgs, tag `1.13.2` (the last ROS 1 Noetic rel
 
 They are the header-only files that ROS 1 installs beside the `sensor_msgs` messages. The
 SDK installs them into the include directory of `sensor_msgs` (`crates/hypha-cxx/CMakeLists.txt`),
-beside the headers generated from `crates/hypha_msgs/msg/sensor_msgs`, and
-`crates/hypha-cxx/include/sensor_msgs/*.hpp` are their ROS 2 names. Issues #242 and #265.
+beside the headers generated from `crates/hypha_msgs/msg/sensor_msgs`. Issues #242 and #265.
 
 Licence: BSD 3-Clause, in the header of each file (Willow Garage, Inc.; Open Source
 Robotics Foundation, Inc.; listed in `NOTICE`). Upstream has no separate licence file.
@@ -34,10 +33,10 @@ and its `impl/`:
   it. Not source compatible: `float& r = *it`, `&*it` (and `printf("%f", *it)` or
   `std::max(*it, 1.0F)` on a mutable iterator).
 
-A fresh `port.py vendor` drops the edits: apply them again.
+A fresh `scripts/vendor.py vendor` drops the edits: apply them again.
 `vendor.toml` holds their SHA-256 (of the files as edited), and `python3 -I
-examples/autoware/tools/port.py verify` (run by `./check.sh`) checks them. To fetch them
-again: `python3 -I examples/autoware/tools/port.py vendor common_msgs`.
+scripts/vendor.py verify` (run by `./check.sh`) checks them. To fetch them
+again: `python3 -I scripts/vendor.py vendor common_msgs`.
 
 Not vendored: `fill_image.h` (no port uses it) and `point_cloud_conversion.h` (it needs
 `sensor_msgs/PointCloud`, which the SDK does not ship).

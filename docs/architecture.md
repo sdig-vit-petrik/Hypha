@@ -395,9 +395,7 @@ package it ships (`std_msgs/`, `geometry_msgs/`, ..., `hypha_msgs/`). It writes
 it, because its own `ros/serialization.h` includes them. An application owns the
 directories of the packages it declares; `hypha_generate_messages()` refuses a
 second declaration of a package from another directory, a standard one included
-(`scripts/test-installed-sdk.sh`). ROS 2 alias headers (`<package>/msg/<name>.hpp`)
-belong to the application that generates them with `hypha_generate_ros2_headers()`,
-standard packages included; hypha installs none. The C++ namespace is the bare package
+(`scripts/test-installed-sdk.sh`). The C++ namespace is the bare package
 (`std_msgs::Header`), as in ROS, so a process cannot use hypha messages and a ROS
 installation's message headers together.
 
@@ -545,7 +543,7 @@ Each ring tests only what it adds and trusts the inner rings to have tested thei
 | **3. Node runtime** | `hypha_node`, `hypha_sdk` | Orchestration between core and transport: WaitSet loop, lockstep `/clock_progress`, stream discovery, rewind/shutdown lifecycle. | Pure state-machine permutations already proven in `hypha_cycle` / `hypha_runtime`. |
 | **4. C ABI** | `hypha_ffi` | FFI boundary contracts only: null/invalid args, buffer-too-small, status mapping, ownership/drop, 1 smoke call per symbol (`argument_preamble`). | Cycle, replay, or TF permutation matrices. |
 | **5. C++ SDK** | `crates/hypha-cxx` | C++ facade only: RAII/move/drop, compile-time tags, exception/status mapping, `StepHarness` wiring, 1 happy + 1 error smoke test per API. | Re-testing Rust core or FFI matrices through C++. |
-| **6. Apps & E2E** | `apps/*`, `examples/` | CLI flags, exit codes, and a few real system scenarios (`hypha record`/`play`/`launch`, `examples/mrs`, `examples/sensor_pipeline`). | Unit-level edge cases of core crates. |
+| **6. Apps & E2E** | `apps/*`, `examples/` | CLI flags, exit codes, and a few real system scenarios (`hypha record`/`play`/`launch`, `examples/sensor_pipeline`). | Unit-level edge cases of core crates. |
 
 A C++ test of header-only code (a codec, a time type, a message helper) that starts no node, touches no bus and calls no C function is that code's ring 1: it begins with `// test-layer: unit`, and the pyramid ratchet of `scripts/check-size-and-boundaries.sh` counts it with the pure core, not with ring 5 (#336). The script refuses a marked file that uses a node, a harness, the configuration or a C function.
 
