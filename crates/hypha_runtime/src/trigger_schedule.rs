@@ -10,6 +10,7 @@
 //! the cycle's trigger list, which is in binding order.
 
 use hypha_cycle::TriggerPorts;
+use hypha_time::{FrameworkTime, MonotonicTime};
 
 use crate::upstream_hold::{HoldError, Limit};
 
@@ -58,15 +59,15 @@ pub enum TriggerClock<'a> {
     /// trigger stamp's age is counted on `wall`.
     Host {
         /// The wall clock now, in nanoseconds since the Unix epoch. Ages stamps.
-        wall: i64,
+        wall: FrameworkTime,
         /// The monotonic reading now, in nanoseconds. Times the fallbacks.
-        steady: i64,
+        steady: MonotonicTime,
     },
     /// Simulated time: an event at `t` needs `t <= now`, and every upstream reported at
     /// least `t`: `t < limit.at`.
     Sim {
         /// The node's simulated clock, in nanoseconds.
-        now: i64,
+        now: FrameworkTime,
         /// What the upstream nodes allow.
         limit: &'a Limit,
     },
@@ -76,8 +77,8 @@ impl TriggerClock<'_> {
     /// The reading the schedule runs on.
     const fn now(self) -> i64 {
         match self {
-            Self::Host { steady, .. } => steady,
-            Self::Sim { now, .. } => now,
+            Self::Host { steady, .. } => steady.nanos(),
+            Self::Sim { now, .. } => now.nanos(),
         }
     }
 
@@ -86,7 +87,7 @@ impl TriggerClock<'_> {
     fn admits(self, time: i64) -> bool {
         match self {
             Self::Host { .. } => true,
-            Self::Sim { now, limit } => time <= now && limit.at.is_none_or(|at| time < at),
+            Self::Sim { now, limit } => time <= now.nanos() && limit.at.is_none_or(|at| time < at),
         }
     }
 }
@@ -316,13 +317,16 @@ impl TriggerSchedule {
     fn take_late(
         &self,
         merge: &mut Merge<'_>,
-        wall: i64,
-        steady: i64,
+        wall: FrameworkTime,
+        steady: MonotonicTime,
         out: &mut Vec<TriggerEvent>,
     ) -> Result<(), HoldError> {
         while let Some((stamp, port)) = merge.peek() {
-            let age = wall.checked_sub(stamp).ok_or(HoldError::Overflow)?;
-            let time = host_time(age, steady)?;
+            let stamp_time = FrameworkTime::from_nanos(stamp);
+            let age = wall.checked_duration_since(stamp_time).ok_or(HoldError::Overflow)?.nanos();
+            let time = MonotonicTime::from_framework_stamp(steady, wall, stamp_time)
+                .ok_or(HoldError::Overflow)?
+                .nanos();
             if !self.ports.get(port).ok_or(HoldError::Ports)?.is_late(age, time) {
                 break;
             }
@@ -365,6 +369,7 @@ impl TriggerSchedule {
         let TriggerClock::Host { steady, .. } = clock else {
             return Ok(clock.admits(fallback).then_some(fallback));
         };
+        let steady = steady.nanos();
         let before_head = head.map_or(Some(steady), |head| head.checked_sub(1));
         let bound = steady.min(before_head.ok_or(HoldError::Overflow)?);
         let Some(shortest) = self.shortest.filter(|_| fallback <= bound) else {
@@ -455,13 +460,9 @@ fn trigger_time(stamp: i64, clock: TriggerClock<'_>) -> Result<i64, HoldError> {
     let TriggerClock::Host { wall, steady } = clock else {
         return Ok(stamp);
     };
-    host_time(wall.checked_sub(stamp).ok_or(HoldError::Overflow)?, steady)
-}
-
-/// The monotonic time of a host sample of wall age `age`: the age taken back from the
-/// monotonic reading `steady`; a stamp from the future counts as sent now.
-fn host_time(age: i64, steady: i64) -> Result<i64, HoldError> {
-    steady.checked_sub(age.max(0)).ok_or(HoldError::Overflow)
+    MonotonicTime::from_framework_stamp(steady, wall, FrameworkTime::from_nanos(stamp))
+        .map(MonotonicTime::nanos)
+        .ok_or(HoldError::Overflow)
 }
 
 /// The latest `last + k * silence`, `k >= 1`, at or before `bound`.

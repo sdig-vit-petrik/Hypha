@@ -150,9 +150,12 @@ impl CallbackDispatcher<'_> {
         crate::cycle::drain_inputs(cycle, drain)?;
         state.read_pending(cycle)?;
         let clock = if sim {
-            TriggerClock::Sim { now, limit: &admit }
+            TriggerClock::Sim { now: hypha_time::FrameworkTime::from_nanos(now), limit: &admit }
         } else {
-            TriggerClock::Host { wall, steady: now }
+            TriggerClock::Host {
+                wall: hypha_time::FrameworkTime::from_nanos(wall),
+                steady: hypha_time::MonotonicTime::from_nanos(now),
+            }
         };
         state.admit(cycle, clock)?;
         if state.limit.at != limit.at {

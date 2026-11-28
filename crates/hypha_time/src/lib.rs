@@ -24,6 +24,7 @@
 //! ```
 
 mod cadence;
+mod domains;
 mod duration;
 mod format;
 mod registry;
@@ -33,6 +34,7 @@ mod time;
 mod utc;
 
 pub use cadence::{Advance, Cadence};
+pub use domains::{FrameworkTime, MonotonicTime};
 pub use duration::Duration;
 pub use registry::{
     advance_sim_time, disable_sim_time, enable_sim_time, enable_sim_time_placeholder, is_sim_time,

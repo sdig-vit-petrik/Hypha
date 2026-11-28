@@ -962,6 +962,7 @@ dependencies = [
  "hypha_core",
  "hypha_cycle",
  "hypha_msgs",
+ "hypha_time",
  "hypha_wire",
  "log",
  "transforms",
