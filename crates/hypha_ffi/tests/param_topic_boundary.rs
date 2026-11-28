@@ -158,6 +158,12 @@ topic = ""
 [ports.inputs.bare]
 silence_ms = 250
 
+[ports.inputs.every_state]
+topic = "/*/state"
+
+[ports.inputs.half_star]
+topic = "/robot*/state"
+
 [ports.outputs]
 legacy = "/odom_out"
 
@@ -229,6 +235,20 @@ fn a_number_or_a_bool_is_refused() {
 fn an_invalid_topic_name_is_refused() {
     let node = Node::with_parameters(PARAMETERS);
     assert_eq!(node.topic(HYPHA_PORT_INPUT, "spaced", REQUIRED, 64).0, HyphaStatus::InvalidTopic);
+}
+
+#[test]
+fn an_input_may_name_a_pattern_and_an_output_may_not() {
+    let node = Node::with_parameters(PARAMETERS);
+    assert_eq!(
+        node.topic(HYPHA_PORT_INPUT, "every_state", REQUIRED, 64),
+        (HyphaStatus::Ok, "/*/state".to_string(), 8)
+    );
+    let refused = node.topic(HYPHA_PORT_INPUT, "half_star", REQUIRED, 64).0;
+    assert_eq!(refused, HyphaStatus::InvalidTopic, "a `*` is a whole segment");
+    let output = Node::with_parameters("[ports.outputs.every_state]\ntopic = \"/*/state\"\n");
+    let refused = output.topic(HYPHA_PORT_OUTPUT, "every_state", REQUIRED, 64).0;
+    assert_eq!(refused, HyphaStatus::InvalidTopic, "an output names one topic");
 }
 
 #[test]

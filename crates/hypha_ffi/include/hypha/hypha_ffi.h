@@ -1830,12 +1830,13 @@ HyphaStatus hypha_node_state(const struct HyphaNode *node,
                              size_t *out_len);
 
 // Read the topic of port `name`, as written, from the parameter file of `node` into
-// `out`, and record it as a configuration row. `direction` is a `HYPHA_PORT_*` value.
-// `rule` `HYPHA_PORT_TOPIC_REQUIRED` refuses an unset topic with `NotAvailable` and
+// `out`. `direction` is a `HYPHA_PORT_*` value. An input's topic may be a subscription
+// pattern (`/*/state`; a `*` is a whole segment, `**` the last). `rule`
+// `HYPHA_PORT_TOPIC_REQUIRED` refuses an unset topic with `NotAvailable` and
 // `topic = ""` with `InvalidArgument`; `HYPHA_PORT_TOPIC_OPTIONAL` gives length 0 for
 // both. `InvalidArgument`: another direction or rule, an empty name or an entry that is
-// not a table with a text `topic`. `InvalidTopic`: an invalid topic. `TooLarge`: a
-// short buffer.
+// not a table with a text `topic`. `InvalidTopic`: an invalid topic, or a pattern of an
+// output. `TooLarge`: a short buffer.
 //
 // # Safety
 // `node` is live. `name` holds `name_len` bytes. `out` is null or `out_capacity`

@@ -65,6 +65,23 @@ struct TopicSource
         return !this->paramName.empty();
     }
 
+    /// @brief True when an input's topic is a subscription pattern (`/*/state`), read from
+    ///        the literal or the port table's text; it needs no node, so a port asks it at
+    ///        construction (#359). An output never names a pattern.
+    bool namesPattern() const
+    {
+        if (!this->fromParam()) {
+            return this->literal.find('*') != std::string::npos;
+        }
+        if (this->paramIsOutput) {
+            return false;
+        }
+        const auto [result, value] = backend::readConfigValue(this->describe() + ".topic");
+        const bool text = result == HYPHA_PARAM_RESULT_OK && value.kind == HYPHA_CONFIG_VALUE_TEXT;
+        return text
+            && std::string_view(value.text, value.text_len).find('*') != std::string_view::npos;
+    }
+
     /// @brief What a failure names: `ports.outputs.<name>` or the literal topic.
     std::string describe() const
     {

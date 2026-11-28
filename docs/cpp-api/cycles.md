@@ -84,7 +84,7 @@ or on its triggers from `CycleNode`.
   the kernel's wake-up latency, on macOS late by up to half the wait and at most about 10 ms
   (execution-model.md §11). `CycleTime::now` is the wall time at the step's start, not the deadline.
 - Queues: a `Latest` subscriber queues the policy's `maxDepth`, an `Arrivals` its `perStep`
-  (section 7). The cycle history is sized below the ABI (`buffer_size + 1` for `Latest`,
+  (section 7), on each topic; a pattern port queues at most `maxDepth` on each topic it matches. The cycle history is sized below the ABI (`buffer_size + 1` for `Latest`,
   `buffer_size + perStep` for `Arrivals`) and counts samples, not bytes.
 
 #### Sharing a topic
@@ -97,7 +97,15 @@ keys and cursor, in any cycle (`hypha/cycle_input.h`).
 An `Arrivals` port examines at most `perStep()` samples per step (default 8) and queues that many,
 so `perStep()` is at most the `maxDepth` of the port's policy: 32 for `default`, at most 1024 with
 a policy of your own (section 7). A larger one throws `std::invalid_argument` naming the policy at
-construction, and `runNode` exits 70: a `perStep` fixed in code is a programming error. The
+construction, and `runNode` exits 70: a `perStep` fixed in code is a programming error.
+
+A port whose topic is a pattern (`topic = "/*/state"` in its table, or `hypha::Topic{"/*/state"}`;
+a `*` is a whole segment, `**` the last) reads every topic that matches when the cycle starts, and a
+topic that appears later is not followed. Each matched topic queues at most `maxDepth`, so the
+port's `perStep()` may be larger: it bounds what one step reads across all of them (#359). A
+watchdog of every node's `~/state` (`reportQos`, `maxDepth` 1) with `perStep(64)` reads each node's
+newest state in one step, whatever the rate. Only an input may name a pattern; an output's pattern
+is `InvalidTopic`. The
 framework cannot tell a number came from the parameter file; to refuse one as a configuration fault
 (78), read it with its range:
 

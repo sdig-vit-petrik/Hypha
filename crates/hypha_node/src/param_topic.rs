@@ -11,6 +11,9 @@
 //! | `HYPHA_PORT_TOPIC_OPTIONAL` | `Ok`, length 0 | `Ok`, length 0 |
 //!
 //! Length 0 tells the SDK to open a disabled endpoint. A `~/` name is returned as written.
+//! An input may name a subscription pattern (`/*/state`, `/robot/**`; a `*` is a whole
+//! segment): it follows every topic that matches when it is created (#359). An output names
+//! one topic.
 //! Returns `TooLarge` when `out_capacity` is too small; `out_len` then holds the length.
 //!
 
@@ -56,7 +59,12 @@ pub(crate) fn table_of(direction: u32) -> Option<&'static str> {
 }
 
 /// The topic of the port entry `entry`, or `None` when none is set or it is switched off.
-fn resolve(node: &HyphaNode, entry: &str, rule: TopicRule) -> Result<Option<String>, Error> {
+fn resolve(
+    node: &HyphaNode,
+    entry: &str,
+    rule: TopicRule,
+    pattern_allowed: bool,
+) -> Result<Option<String>, Error> {
     let key = format!("{entry}.topic");
     if node.parameters.has(entry) {
         log::error!(target: "hypha", "hypha: the entry {entry} must be a table with a `topic` key");
@@ -81,7 +89,9 @@ fn resolve(node: &HyphaNode, entry: &str, rule: TopicRule) -> Result<Option<Stri
     let Some(topic) = configured else {
         return if rule == TopicRule::Optional { Ok(None) } else { Err(Error::NotAvailable) };
     };
-    if !hypha_core::port::is_valid_topic_name(&topic) {
+    let pattern =
+        pattern_allowed && topic.contains('*') && hypha_core::port::is_valid_topic_pattern(&topic);
+    if !pattern && !hypha_core::port::is_valid_topic_name(&topic) {
         let too_long = topic.trim_start_matches('/').len() > hypha_core::port::MAX_TOPIC_NAME_BYTES;
         let reason = if too_long {
             format!(": longer than {} bytes after its '/'", hypha_core::port::MAX_TOPIC_NAME_BYTES)
@@ -99,7 +109,7 @@ fn resolve(node: &HyphaNode, entry: &str, rule: TopicRule) -> Result<Option<Stri
 /// # Errors
 /// `InvalidArgument` for an empty name, an unknown direction or rule, or a malformed
 /// entry; `NotAvailable` for a required port with no topic; `InvalidTopic` for an
-/// invalid topic name.
+/// invalid topic name, or a pattern of an output port.
 pub fn param_topic(
     node: &HyphaNode,
     direction: u32,
@@ -112,5 +122,5 @@ pub fn param_topic(
     let table = table_of(direction).ok_or(Error::InvalidArgument)?;
     let entry = format!("ports.{table}.{name}");
     let rule = TopicRule::from_code(rule).ok_or(Error::InvalidArgument)?;
-    Ok(resolve(node, &entry, rule)?.unwrap_or_default())
+    Ok(resolve(node, &entry, rule, direction == HYPHA_PORT_INPUT)?.unwrap_or_default())
 }

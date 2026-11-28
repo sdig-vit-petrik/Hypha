@@ -47,7 +47,8 @@ struct MemberCounter
 /// @brief An input port of messages @p M: the base of Latest and Arrivals.
 ///
 /// The port declares the service policy of its topic: its Qos option, or QosOf<M>::value.
-/// A perStep() above the policy's maxDepth is refused when the port is constructed.
+/// A perStep() above the policy's maxDepth is refused when the port is constructed, unless
+/// its topic is a pattern: each matched topic then queues at most maxDepth (#359).
 template <typename M>
 class Input : public Port
 {
@@ -329,11 +330,13 @@ class Input : public Port
         return this->supervision_.describe(topic) + " on " + topic.describe();
     }
 
-    /// @throws std::invalid_argument when the depth exceeds the maxDepth of the policy.
+    /// @throws std::invalid_argument when the depth exceeds the maxDepth of the policy on
+    ///         one topic. A pattern (`/*/state`) keeps a queue of at most maxDepth on each
+    ///         topic it matches, so its perStep bounds the step across them (#359).
     void claimDepth()
     {
         detail::SourceSlot<M>& slot = *this->slot_;
-        if (this->depth_ > slot.policy.maxDepth) {
+        if (this->depth_ > slot.policy.maxDepth && !slot.topic.namesPattern()) {
             throw std::invalid_argument(
                 "hypha: " + this->portText() + ": a queue of " + std::to_string(this->depth_)
                 + " samples per step (perStep) exceeds the maxDepth of its QoS policy "

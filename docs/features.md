@@ -201,6 +201,7 @@ fault.**
 | Node and service lists | Who is on the bus? | `hypha_list_nodes`, `hypha_list_service_ports` | tools |
 | Schema | What is the definition of a type I received? | `hypha_schema_lookup`; Rust: `BusNode::resolve_schema_hash` (no C ABI), `hypha::SchemaIdentityCache` (one cache for the tools and the ROS bridge, replaces their copies), `hypha::is_valid_md5` | tools, ros bridge |
 | Topic patterns | Does this topic match a pattern? | `hypha::topic_matches_pattern` (Rust, from `hypha_core`) | tools |
+| Pattern input in a cycle | Can a cycle input read every topic of a pattern in one step? | `[ports.inputs.<name>] topic = "/*/state"` or `hypha::Topic{"/*/state"}` on a `Latest` or `Arrivals` port, `hypha_param_topic` for an input: each matched topic queues at most the policy's `maxDepth`, and `perStep()` bounds the step across them (#359) | safety_watchdog |
 
 ### 3.10 Replay
 
