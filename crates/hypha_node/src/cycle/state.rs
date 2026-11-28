@@ -109,13 +109,6 @@ pub(crate) struct CycleStep {
     /// Callback supervision scratch, allocated once at commit.
     pub(super) supervision: Vec<RefCell<super::image::SupervisionCopy>>,
     pub(crate) class_based: bool,
-    pub(crate) scheduled_nanos: i64,
-    /// The data-time cut of the replay step that runs next, set by the dispatcher. `None`
-    /// for a step in host time, which drains its own inputs.
-    pub(crate) input_cut: Option<i64>,
-    /// What the trigger ports hold in the next step of a triggered cycle, set by the
-    /// dispatcher.
-    pub(crate) trigger_step: Option<hypha_cycle::TriggerStep>,
     /// The `/clock` driver settings of a simulator cycle. `None` for any other cycle.
     pub(crate) driver: Option<super::DriverSetup>,
     /// The cycle's servers (`Requests` ports) and clients (`Calls` ports).

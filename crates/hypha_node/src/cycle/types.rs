@@ -321,3 +321,50 @@ impl From<hypha_cycle::CycleHealth> for HyphaCycleHealth {
         }
     }
 }
+
+/// What the dispatcher asks of one step (#281): an argument of the tick, never state the
+/// dispatcher writes into the cycle before the call.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum StepCall {
+    /// A rate cycle on host time, for its deadline: the step drains its own inputs.
+    Host { scheduled_nanos: i64, missed_periods: u64 },
+    /// A replay step, or a step of the clock driver: its inputs are drained by the caller
+    /// and cut at the deadline.
+    Replay { deadline_nanos: i64 },
+    /// A triggered step at `time_nanos`: its inputs are drained by the caller; `cut` is true
+    /// under simulated time, where they are cut at that time.
+    Triggered { time_nanos: i64, trigger: hypha_cycle::TriggerStep, cut: bool },
+}
+
+impl StepCall {
+    pub(crate) fn scheduled_nanos(self) -> i64 {
+        match self {
+            Self::Host { scheduled_nanos, .. } => scheduled_nanos,
+            Self::Replay { deadline_nanos } => deadline_nanos,
+            Self::Triggered { time_nanos, .. } => time_nanos,
+        }
+    }
+
+    pub(crate) fn missed_periods(self) -> u64 {
+        match self {
+            Self::Host { missed_periods, .. } => missed_periods,
+            Self::Replay { .. } | Self::Triggered { .. } => 0,
+        }
+    }
+
+    /// The data-time cut of a replay step, or of a triggered step under simulated time.
+    pub(crate) fn replay_cut(self) -> Option<i64> {
+        match self {
+            Self::Host { .. } | Self::Triggered { cut: false, .. } => None,
+            Self::Replay { deadline_nanos } => Some(deadline_nanos),
+            Self::Triggered { time_nanos, cut: true, .. } => Some(time_nanos),
+        }
+    }
+
+    pub(crate) fn trigger_step(self) -> Option<hypha_cycle::TriggerStep> {
+        match self {
+            Self::Triggered { trigger, .. } => Some(trigger),
+            Self::Host { .. } | Self::Replay { .. } => None,
+        }
+    }
+}

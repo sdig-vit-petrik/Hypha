@@ -15,7 +15,7 @@ use super::source::{CycleInputSource, DrainClock};
 use super::state::CycleStepHandler;
 use super::types::{
     HyphaCycleBindingHealth, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
-    HyphaCycleTime, HyphaSupervisionReport,
+    HyphaCycleTime, HyphaSupervisionReport, StepCall,
 };
 use crate::loan::{HyphaLoan, take_sequence};
 use crate::status::{Error, HyphaStatus};
@@ -47,14 +47,11 @@ struct StepState<'a> {
     lent: &'a mut Vec<Option<super::image::LentMessage>>,
 }
 
-/// One timer firing of a committed cycle.
-///
-/// A replay step finds its inputs drained by the dispatcher and its data-time cut in
-/// `input_cut`. `set` is the `WaitSet` that owns `cycle`.
+/// One step of a committed cycle, as `call` asks. `set` is the `WaitSet` that owns `cycle`.
 pub(crate) fn cycle_timer_tick(
     cycle: &Cycle,
     set: &crate::waitset::HyphaWaitSet,
-    missed_periods: u64,
+    call: StepCall,
 ) -> HyphaCallbackResult {
     // A tick inside a tick, or inside a configuration call, is an invalid state.
     let Ok(mut state) = cycle.step_mut() else {
@@ -64,11 +61,11 @@ pub(crate) fn cycle_timer_tick(
     let Some(step) = state.callback.as_deref_mut() else {
         return HyphaCallbackResult::fail(HyphaStatus::InvalidState as i32);
     };
-    let replay_cut = state.input_cut.take();
-    // A triggered step finds its inputs drained by the dispatcher.
-    let trigger_step = state.trigger_step.take();
-    if replay_cut.is_none()
-        && trigger_step.is_none()
+    let replay_cut = call.replay_cut();
+    // A replay or triggered step finds its inputs drained by the dispatcher.
+    let trigger_step = call.trigger_step();
+    let missed_periods = call.missed_periods();
+    if matches!(call, StepCall::Host { .. })
         && let Err(status) = super::source::drain_sources(&state.inputs, DrainClock::Host)
     {
         return HyphaCallbackResult::fail(status as i32);
@@ -87,7 +84,7 @@ pub(crate) fn cycle_timer_tick(
     // Every line about this step carries the step's time.
     let _step_time = hypha_time::StepTimeGuard::hold(step_nanos);
     let timing = CycleTime {
-        scheduled_nanos: state.scheduled_nanos,
+        scheduled_nanos: call.scheduled_nanos(),
         capture_steady_nanos: hypha_time::steady_now().nanos(),
         missed_periods,
         replay_cut_nanos,
@@ -171,7 +168,8 @@ pub fn cycle_tick(
     let Ok(held) = set.cycle(cycle) else {
         return HyphaCallbackResult::fail(HyphaStatus::InvalidState as i32);
     };
-    cycle_timer_tick(&held, set, missed_periods)
+    // Outside a run there is no deadline: the step sees 0, as before its first run-loop step.
+    cycle_timer_tick(&held, set, StepCall::Host { scheduled_nanos: 0, missed_periods })
 }
 
 /// Call the SDK step and turn its answer into the emissions to dispatch.

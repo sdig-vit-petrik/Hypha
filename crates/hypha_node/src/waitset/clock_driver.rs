@@ -164,15 +164,8 @@ impl CallbackDispatcher<'_> {
             DriverAction::Step { deadline } => {
                 crate::clock::clock_set_sim_time(deadline)?;
                 crate::cycle::drain_inputs(cycle, crate::cycle::DrainClock::Simulated)?;
-                {
-                    let mut step = cycle.step_mut()?;
-                    step.scheduled_nanos = deadline;
-                    step.input_cut = Some(deadline);
-                }
-                let result = invoke_cycle(health, cycle, set, 0);
-                if let Ok(mut step) = cycle.step_mut() {
-                    step.input_cut = None;
-                }
+                let call = crate::cycle::StepCall::Replay { deadline_nanos: deadline };
+                let result = invoke_cycle(health, cycle, set, call);
                 let decision = record_action(node, &mut self.failure, attachment, result);
                 if decision != Progression::Continue {
                     return Ok(decision);

@@ -78,9 +78,9 @@ pub(super) fn invoke_cycle(
     health: &ExecutionHealth,
     cycle: &crate::cycle::Cycle,
     set: &HyphaWaitSet,
-    missed: u64,
+    call: crate::cycle::StepCall,
 ) -> HyphaCallbackResult {
-    health.recorded(crate::cycle::cycle_timer_tick(cycle, set, missed))
+    health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call))
 }
 
 /// The delivery of one sample, which the dispatcher has validated.
