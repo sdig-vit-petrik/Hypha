@@ -299,9 +299,6 @@ static ROWS: &[Row] = rows! {
     hypha_input_source_destroy => |_live| {
         assert_eq!(unsafe { hypha_input_source_destroy(null_mut()) }, INVALID);
     }
-            INVALID
-        );
-    }
     hypha_node_introspect => |live| {
         let mut length = 0_usize;
         assert_eq!(
