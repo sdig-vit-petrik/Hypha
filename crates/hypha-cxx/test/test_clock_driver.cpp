@@ -3,7 +3,7 @@
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
-#include <hypha_msgs/ReplayProgress.h>
+#include "hypha/testing/clock_participant.h"
 
 #include "test_types.h"
 
@@ -12,7 +12,6 @@
 #include <std_msgs/Float64.h>
 
 #include <cstdint>
-#include <cstring>
 #include <string>
 #include <vector>
 
@@ -60,41 +59,6 @@ struct ReceiveClock
     }
 };
 
-/// The participant: it answers each `/clock` sample on `/clock_progress`, as a node's
-/// runtime does once it has run the sample's deadlines.
-struct Peer
-{
-    hypha::Publisher<hypha_msgs::ReplayProgress> progress =
-        hypha::Node().advertise<hypha_msgs::ReplayProgress>(hypha::Topic{"/clock_progress"});
-    std::optional<hypha::RawSubscriber> clock;
-
-    Peer()
-    {
-        const hypha::RawType clockType{
-            .dataType = hypha::codec::dataType<rosgraph_msgs::Clock>(),
-            .md5 = hypha::codec::md5Sum<rosgraph_msgs::Clock>()
-        };
-        auto subscribed =
-            hypha::subscribeRawOfType("/clock", clockType, [this](const hypha::RawSample& sample) {
-                uint32_t secs = 0;
-                uint32_t nsecs = 0;
-                if (sample.bytes.size() != 8) {
-                    return;
-                }
-                std::memcpy(&secs, sample.bytes.data(), 4);
-                std::memcpy(&nsecs, sample.bytes.data() + 4, 4);
-                hypha_msgs::ReplayProgress report;
-                report.node = kPeer;
-                report.clock_nanos = static_cast<uint64_t>(secs) * 1'000'000'000U + nsecs;
-                report.clock_sent_nanos = static_cast<uint64_t>(sample.transportSent.nanos());
-                static_cast<void>(this->progress.publish(report));
-            });
-        if (subscribed.has_value()) {
-            this->clock.emplace(std::move(*subscribed));
-        }
-    }
-};
-
 class ClockDriverFixture : public ::testing::Test
 {
   protected:
@@ -117,8 +81,8 @@ class ClockDriverFixture : public ::testing::Test
 
 TEST_F(ClockDriverFixture, StepsAtMultiplesOfThePeriodAfterTheStart)
 {
-    Peer peer;
-    ASSERT_TRUE(peer.clock.has_value());
+    hypha::testing::ClockParticipant peer{kPeer};
+    ASSERT_TRUE(peer.ok());
     Simulator  simulator;
     const auto started = simulator.start(*this->node);
     ASSERT_TRUE(started.has_value()) << started.error();
@@ -134,10 +98,45 @@ TEST_F(ClockDriverFixture, StepsAtMultiplesOfThePeriodAfterTheStart)
     }
 }
 
+TEST_F(ClockDriverFixture, TheParticipantAnswersEachValueAfterItsCallback)
+{
+    std::vector<int64_t>             called;
+    hypha::testing::ClockParticipant peer{kPeer, [&called](hypha::Time value) {
+                                              called.push_back(value.nanos());
+                                          }};
+    ASSERT_TRUE(peer.ok());
+    Simulator  simulator;
+    const auto started = simulator.start(*this->node);
+    ASSERT_TRUE(started.has_value()) << started.error();
+    for (int run = 0; run < 40 && simulator.deadlines.size() < 3U; ++run) {
+        ASSERT_TRUE(this->node->runFor(50_ms).ok());
+    }
+    ASSERT_GE(simulator.deadlines.size(), 3U);
+    // The start value first (resent until acknowledged), then each step's deadline once.
+    std::vector<int64_t> seen;
+    for (const hypha::Time value : peer.clocks()) {
+        seen.push_back(value.nanos());
+    }
+    EXPECT_EQ(seen, called) << "the callback runs once per value it answers";
+    ASSERT_FALSE(seen.empty());
+    EXPECT_EQ(seen.front(), kStart);
+    std::vector<int64_t> steps;
+    for (const int64_t value : seen) {
+        if (value != kStart) {
+            steps.push_back(value);
+        }
+    }
+    ASSERT_GE(steps.size(), simulator.deadlines.size() - 1U);
+    for (size_t index = 0; index + 1U < simulator.deadlines.size(); ++index) {
+        EXPECT_EQ(steps[index], simulator.deadlines[index]);
+    }
+    EXPECT_EQ(peer.undecodable(), 0U);
+}
+
 TEST_F(ClockDriverFixture, PublishesTheStartThenClockAfterEachStep)
 {
-    Peer peer;
-    ASSERT_TRUE(peer.clock.has_value());
+    hypha::testing::ClockParticipant peer{kPeer};
+    ASSERT_TRUE(peer.ok());
     Simulator            simulator;
     std::vector<int64_t> seen;
     auto                 clock =
@@ -158,8 +157,8 @@ TEST_F(ClockDriverFixture, PublishesTheStartThenClockAfterEachStep)
 
 TEST_F(ClockDriverFixture, PacesToTheRealTimeFactor)
 {
-    Peer peer;
-    ASSERT_TRUE(peer.clock.has_value());
+    hypha::testing::ClockParticipant peer{kPeer};
+    ASSERT_TRUE(peer.ok());
     Simulator  simulator(1.0);
     const auto started = simulator.start(*this->node);
     ASSERT_TRUE(started.has_value()) << started.error();

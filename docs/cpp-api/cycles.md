@@ -180,6 +180,21 @@ its initial state in that first step, not at the start value as a ROS 1 simulato
 `/clock`. The start value is 0 to, not including, 2^32 s (the range of `/clock` seconds); `start()`
 refuses another, naming the range.
 
+A test of a driver needs a participant, and the driver's process is on simulated time, so it
+cannot host a cycle that follows the clock. `hypha::testing::ClockParticipant`
+(`<hypha/testing/clock_participant.h>`) is one: it answers each `/clock` sample on
+`/clock_progress` under its name, from the callbacks of the node's `WaitSet`, and keeps the values
+it answered (`clocks()`). Its optional callback runs with each value before the answer, so a test
+input sent there reaches the driver's next step. Create it before `start()`; a name in
+`participants` that never answers fails the run after 30 s.
+
+```cpp
+hypha::testing::ClockParticipant peer{"peer", [&](hypha::Time now) { commands.publish(at(now)); }};
+Simulator simulator;                      // setClockDriver({.participants = {"peer"}})
+ASSERT_TRUE(simulator.start(node).has_value());
+ASSERT_TRUE(node.runFor(500_ms).ok());    // steps as fast as the participant answers
+```
+
 #### A second rate in a step
 
 A `hypha::CycleTimer` (`hypha/cycle_timer.h`) is the `ros::Timer` of a step: a member the step polls
