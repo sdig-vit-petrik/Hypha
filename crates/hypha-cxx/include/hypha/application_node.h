@@ -187,7 +187,8 @@ class NodeReport
     {
         const std::expected<hypha_msgs::NodeState, Status> state = nodeState();
         if (state) {
-            static_cast<void>(this->state_.publish(*state));
+            // A state above the payload bound of `report` is TooLarge: counted and warned.
+            static_cast<void>(this->state_.publishOrWarn(*state));
         }
     }
 

@@ -125,6 +125,10 @@ const bool sent = statics.send(baseToLidar);            // keeps it, resends the
   replaces the earlier in place) and publishes one latched message with the whole set on each `send()`.
   Each is an endpoint of one thread at a time. Several static broadcasters may share `/tf_static`; each
   sends its own set.
+- Size: a message is at most 16 KiB (`tfQos`), about 140 transforms whose two frame names have 20
+  bytes each. A larger one is `TooLarge`: `send()` returns false and sends nothing. A static set keeps
+  the transform, so every later `send()` of that broadcaster fails too: split a larger set over
+  several static broadcasters.
 
 ### 10.3 The transform check
 

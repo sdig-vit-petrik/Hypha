@@ -538,7 +538,9 @@ class CloudProcessorNode final : public hypha::ApplicationNode
             "cloud", hypha::bind<&CloudForwarder::onCloud>(this->cloudForwarder_)
         );
         this->tf_.emplace(node);
-        this->centroids_ = node.advertise<geometry_msgs::PointStamped>("centroid");
+        // 40 bytes and the frame name: a bound, so a bounded deployment admits the topic.
+        this->centroids_ =
+            node.advertise<geometry_msgs::PointStamped>("centroid", hypha::maxPayloadDynamic(256));
         this->timer_ = node.timer(
             hypha::Duration::fromMillis(this->settings_.reportPeriodMs),
             hypha::bind<&Reporter::onTick>(this->reporter_)
