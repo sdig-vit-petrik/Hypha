@@ -17,7 +17,7 @@ detects, and an engineer who changes the frame checks.
   faults. It does not defend against a deliberate attacker.
 - The normative requirements are FSR-09, FSR-10 and FSR-39 of
   [requirements-specification.md](requirements-specification.md). The frame layout
-  is in [interface-specification.md](interface-specification.md#wire-frame), the
+  is in [interface-specification.md](interface-specification/runtime.md#wire-frame), the
   supervision rules in [execution-model.md](execution-model.md) §6.4.
 
 ## 2. What every frame carries
@@ -97,7 +97,7 @@ Notes:
 
 - A topic name carries one **stream** for each schema (topic name overloading): the
   publishers of one MD5 send on the stream of that MD5, and a subscriber that names an
-  MD5 reads that stream alone ([interface-specification.md](interface-specification.md#streams)).
+  MD5 reads that stream alone ([interface-specification.md](interface-specification/runtime.md#streams)).
   A frame of another message type, or of another version of the same type, is on another
   stream: it never reaches the subscriber, so it is no fault and no counter grows. A
   frame that does reach it with another `schema_hash` came from a sender that stamped a

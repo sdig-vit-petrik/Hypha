@@ -1,0 +1,430 @@
+# C ABI specification: clocks, metrics, streams, wire and threading
+
+Part of [C ABI specification](../interface-specification.md).
+
+## Clocks and send times
+
+Two clocks drive the framework, and the split is deliberate:
+
+| Framework time (`/clock` under simulated time) | Host monotonic time |
+|---|---|
+| `hypha_waitset_attach` (timer kind) under simulated time | `hypha_waitset_attach` (timer kind) on host time |
+| `hypha_waitset_timer_reset` and `until_due_nanos` of a timer under simulated time | the same for a timer on host time |
+| | `hypha_waitset_run` limits |
+| | schema-lookup timeouts |
+| `node.last_sweep_end_nanos` metric | |
+| | transport age and slow-callback measurement |
+
+A transport timeout detects a fault in the transport or in a peer. A paused
+`/clock` must not suspend that detection, and playback faster than real time
+must not make a healthy peer look late, so every transport timeout counts
+host time.
+
+Every frame carries two send times (see [Wire frame](#wire-frame)), which
+`HyphaSampleIdentity` reports. The **transport send time** is the host monotonic
+time of the send; a `WaitSet` delivery also reports the age it measured
+(`HyphaDelivery.transport_age_nanos`).
+The **framework send time** is simulated time on a sim-time node, wall time
+otherwise, or the value a replayer passed to `hypha_loan_send`. Every frame a cycle
+step sends carries the step's time: a send without a value reads framework time on the
+sending thread, which outside a step is the clock. Values from different clock sources are not
+comparable. On simulated time a replay cycle ages each input by the framework send
+time: a step at deadline `D` admits the samples sent before `D`, and their age is `D`
+minus the framework send time. Any other cycle ages inputs by the transport send time.
+
+An input binding's silence limit decides, below the ABI, whether a retained value is
+still usable; it reaches the binding only through `hypha_cycle_bind_input_supervision`.
+Subscribers do not reject frames by age. A cycle judges its bindings at one instant on
+the host monotonic clock that `hypha_clock_steady_now_nanos` reads: `NeverArrived`
+before the first frame, `Usable` inside the limit, and `Stale` after it or when the
+frame was sent after that instant. A binding without a limit never expires. Node
+health judges the same bindings with the same rule, so no SDK keeps an age rule of
+its own.
+
+## Metrics
+
+`hypha_node_metrics` reports named counters, and the Rust SDK's
+`RawSubscriber::metrics` the counters of one subscriber. Each call emits every metric
+in the fixed order of the table below; `hypha_node_metrics` emits them through one
+`HyphaMetricCallback`. The header states the callback, null and partial-output rules.
+
+`hypha_subscriber_counters` writes the nine subscriber counters as one
+`HyphaSubscriberCounters` struct (one `uint64_t` each, owned by the caller); the eight
+subscriber metrics are emitted from that struct, so the C, C++ and Rust numbers cannot differ. Any
+thread may read it, also during a run that dispatches the subscriber.
+`integrity.sequence_gap` counts refused duplicate or reordered frames; a lost frame is
+counted by `hypha_subscriber_missing_sequences`.
+
+- Node counters: every counter starts at node creation, and every `WaitSet` on
+  the node adds to the same counters: the callbacks the executor called, the
+  callbacks that reported a failure (a nonzero status or the fail action), the status
+  of the last failure, the slow callbacks, and the framework time at which the last
+  dispatch sweep ended. A fail action without a status is recorded as `Backend`.
+- Values: each counter wraps. `node.last_callback_status` is the status of the
+  last failed callback; a negative code is reported as `0`. `node.is_sim_time` is `1`
+  while framework time is simulated, else `0`. `node.sweeps` counts the dispatch
+  sweeps that ended, one per `WaitSet` turn; `node.last_sweep_end_nanos` is framework
+  time and is `0` until a sweep ends.
+
+| Source | Metrics, in order | Emitted by |
+|---|---|---|
+| Node execution | `node.callbacks_invoked`, `node.callback_failures`, `node.slow_callbacks`, `node.sweeps`, `node.last_sweep_end_nanos`, `node.last_callback_status`, `node.is_sim_time` | `hypha_node_metrics` with a node |
+| Transport (process-wide) | `transport.failed_notifications` | `hypha_node_metrics` with a node: sends of this process whose wake notification failed; their samples wait for the next notification of the topic |
+| Transforms | `tf.refused`, `tf.undecodable` | `hypha_node_metrics` with a node: transforms that a transform buffer or TF input of the node refused, and messages on their topics that did not decode, since the node began |
+| Schema | `schema.invalid_records`, `schema.unavailable_lookups`, `schema.resource_limit_failures` | `hypha_node_metrics` with a node |
+| Log (process-wide) | `log.lines_written`, `log.write_failures`, `log.rejected_lines` | `hypha_node_metrics`, with or without a node |
+| Subscriber | `integrity.invalid_frame`, `integrity.corrupt_payload`, `integrity.schema_mismatch`, `integrity.sequence_gap`, `integrity.invalid_timestamp`, `loan.budget`, `loan.held`, `loan.refused` | `RawSubscriber::metrics` (Rust SDK); `hypha_subscriber_counters` (C ABI, as a struct) |
+
+`loan.budget` is the effective per-subscriber budget of owning samples, or for a
+subscriber a `WaitSet` dispatches, of deliveries its callbacks keep (1); `loan.held`
+is the number of samples the subscriber holds; `loan.refused` counts receives, or keeps
+of a delivery, refused because the budget was full. The struct's ninth field, `other_schemas`, has no metric: it
+is the number of other schemas (MD5s) of the subscriber's topic that a live publisher
+sends, as the node's housekeeping last found them, or `HYPHA_NOT_CHECKED` before a check
+(see [Streams](#streams)): a fact about the topic, not a fault count.
+
+## Service limits and wildcards
+
+A stream's service limits are its policy (`crates/hypha_iceoryx2/src/qos.rs`): the
+publishers and subscribers it admits and its `max_depth`. The creator declares the
+policy (`HyphaQos`) or takes hypha's `default` policy, stamps it on the service, and an
+opener that declares a different one is refused with `QosMismatch`. No endpoint option
+sets a service's depth or counts beyond its own declaration, so a service has the same
+shape whatever the start order. The domain's iceoryx2 `Config`
+(`crates/hypha_iceoryx2/src/domain.rs`) is iceoryx2's defaults with hypha's overrides;
+it holds only the defaults that hypha does not set per service. They follow
+`rmw_iceoryx2`, the ROS 2 layer on iceoryx2.
+
+The domain also turns iceoryx2's dead-node cleanup off: `global.node.cleanup-dead-nodes-on-creation`,
+`global.node.cleanup-dead-nodes-on-destruction` and `global.service.cleanup-dead-nodes-on-open` are
+`false` whatever a host file sets. A node that starts reclaims the nodes iceoryx2 reports as dead
+that have its own name, the runs a crash or a kill ended, and every dead CLI tool node
+(`_hyphacli_<tool>`). The dead node of an application stays listed as dead until then, so the
+tools show it, and keeps its ports; `hypha clean` removes a stopped domain.
+No host `iceoryx2.toml` is read, in `./config/`, the user directory or the system directory. The
+root path, the prefix and the timeouts are iceoryx2's defaults, or the prefix `HYPHA_DOMAIN` selects,
+in every process, whatever the working directory.
+
+A service of a topic that is not a framework topic admits its policy's `max_subscribers` declared
+subscribers and three more undeclared ones (`qos::RESERVED_OBSERVER_SUBSCRIBERS`), which monitoring tools
+and bridges use. A declared subscriber is refused only when its policy's count of declared subscribers is
+connected, so an undeclared subscriber never takes a slot a declared one is entitled to. An undeclared
+subscriber beyond the three is refused with `ResourceLimit`. Framework topics keep their fixed limits and
+reserve nothing.
+
+| Limit | Domain value | Note |
+|---|---|---|
+| `subscriber_max_buffer_size` | 32 | The `default` policy's `max_depth`: the largest subscriber queue, and the queue of a subscriber that sets none. Every hypha service sets its own |
+| `subscriber_max_borrowed_samples` | 2 | hypha copies a sample and releases it at once |
+| `max_subscribers` / `max_publishers` / `max_nodes` | 16 / 8 / 26 | The `default` policy's limits, which apply to a service that hypha does not set. Every hypha service sets its policy's `max_subscribers` and `max_publishers`, and `max_nodes` as their sum plus 2 node slots for a probe and a release check (`crates/hypha_iceoryx2/src/qos.rs`) |
+| `publisher_history_size` | 1 | The ROS 1 latch: the last sample of each publisher |
+| `enable_safe_overflow`, `backpressure_strategy` | true, `DiscardData` | A full queue drops its oldest sample; a publisher never blocks |
+| `subscriber_expired_connection_buffer` | 8 | Connections of departed publishers that still hold undelivered samples; one per publisher of the `default` policy. A declared policy may admit more publishers than this, and this is a domain value that the builder does not set |
+| `publisher_allocation_strategy` | `Static` | A default only: a bounded publisher sets `Static` with its payload limit, a growable one `PowerOfTwo` |
+| request-response `client_backpressure_strategy`, `server_backpressure_strategy` | `DiscardData` | A service's send never waits for its peer. Every service stream also sets them itself, with `max_servers` 1, one response per request, one loan each way, no fire-and-forget and no safe overflow (`crates/hypha_iceoryx2/src/service/open.rs`; `docs/design/native-services.md` §6) |
+| event `max_notifiers` / `max_listeners` / `max_nodes` | 128 | The graph event, which every node of the domain joins. A topic's event service takes its data service's `max_publishers` / `max_subscribers` / `max_nodes` (the policy's own limits, `default` 8 / 16 / 26), and a `WaitSet` control service 1 / 1 / 1: a notifier keeps about 1.3 KB of heap for every listener its service allows |
+
+A framework topic (`/clock`, `/clock_progress`) holds at most 32 publishers,
+32 subscribers and 64 nodes; every node that subscribes `/clock` or reports on
+`/clock_progress` counts. Any other topic holds the limits of its policy. After a change of
+these values run `hypha clean` with the domain stopped: a stale segment keeps its old limits.
+
+A wildcard subscriber, and a subscriber that names no MD5, attaches only to streams that
+already exist: of each topic its pattern matches, the stream of its MD5, or every stream
+of the topic when it names none.
+It never creates one, it never follows a request-response service of the same name,
+and it resolves the pattern **once**, when the subscription is created. Matching a pattern
+enumerates every service on the machine, and the backend builds each service's
+node states while it does so, so the cost grows with the whole machine rather
+than with the subscription: 57 ms at 40 topics, 175 ms at 120. Paying that on
+every receive stalled callers, so it is paid once, where a caller expects the
+cost of opening an endpoint.
+
+A node that must follow a topic created later lists topics itself and
+subscribes to them by name. The matching rule is `hypha_core::port::topic_matches_pattern`,
+which the Rust SDK re-exports as `hypha_node::sdk::topic_matches_pattern`, so both routes select
+the same set without a node repeating the rules; the C ABI carries no copy of it.
+
+## Streams
+
+A topic name carries one **stream** for each schema hash (topic name overloading, #209):
+the first eight bytes of the MD5, the `schema_hash` of the frame header. A stream is an
+iceoryx2 publish-subscribe service of its own, named `<topic without its leading
+/>@<schema hash in 16 lower-case hex digits>` (`crates/hypha_iceoryx2/src/stream.rs`),
+with a wake-up event service of the same name. So each stream has its own policy, its
+own subscriber queues and publisher slots, and wakes only its own subscribers.
+
+| Endpoint | Stream |
+|---|---|
+| Publisher | the stream of its MD5 |
+| Subscriber that names an MD5 (every typed C++ endpoint, `subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. Like any subscriber it creates the stream only when it declares a policy or reads a framework topic |
+| Subscriber that names no MD5 (`subscribeRaw`, `subscribe_raw`, the tools) | every stream of the topic that exists when it is created, woken by a listener on each; it creates none, follows no stream created later, and is `NotAvailable` when the topic has none. A reader that must follow a name through a migration, as the tools do (`docs/tools.md`, "Following streams"), watches the graph event (`BusNode::graph_watch`) and subscribes to each stream by its schema hash (`BusNode::subscribe_raw_stream`), which needs no MD5 and lists nothing; `hypha_node::sdk::StreamFollower` does both |
+| Wildcard subscriber | of each matching topic, the stream of its MD5, or every stream when it names none; read every 1 ms |
+
+A topic name is at most 238 bytes after its `/` (`hypha_core::port::MAX_TOPIC_NAME_BYTES`):
+a stream's service name adds 17 bytes to iceoryx2's 255. An endpoint that names an MD5
+writes its stream's record in a directory named by the whole topic name in hex, so its
+name is at most 126 bytes (`MAX_RECORDED_TOPIC_NAME_BYTES`); the transport refuses a
+longer one with a line that says so.
+
+`hypha_list_service_ports` reports each stream with its `schema_hash` and its publisher
+ports, a dead node's included until a node start reclaims it, so a topic of two schemas is
+two entries. The clock driver, which refuses to start while another process publishes
+`/clock`, asks each listed `/clock` stream for its publishers whose node is alive. Every endpoint that names an
+MD5 writes the record of its stream, `<hex(topic)>/<schema hash>`, after its port exists: its
+type, MD5 and definition, or an empty file when it has no definition. The records of a topic
+are the list of its streams. A record lives while its stream has a port: the endpoint whose
+drop leaves the stream with no publisher and no subscriber removes it, and the topic's
+directory once it is empty. A record whose endpoints died stays until a node start in the
+domain reclaims a dead node: it then removes every record whose stream is gone. Two message types whose definitions give one MD5 (ROS 1
+computes the MD5 from the definition, not the type name) share a stream and its policy, as
+their bytes are the same. A node of a hypha build before the streams opens another service
+name and does not see a stream: two release lines do not share a domain
+(release-policy.md §2). A listing of the services (`hypha_list_service_ports`, a wildcard
+or a subscription without an MD5) that meets data services of such a build warns once per
+process: `hypha: <n> topics of another hypha build are in this domain: they are not
+visible to this build`.
+
+Other streams of a topic. Each typed subscriber of one stream watches its topic in its
+node (`crates/hypha_node/src/topic_streams.rs`). The node's housekeeping refreshes the
+watched topics in rounds, after a turn of its default `WaitSet`'s run, never inside a step
+or a cycle's capture: after a graph event, at most once per 100 ms, and at least once a
+second. The graph event fires when a subscriber is created and when a publisher is created
+or dropped, and every node of the domain listens to it, so the start of a system of `p`
+publishers and `s` subscribers in `n` nodes wakes each node about `p + s` times, `n (p + s)`
+wakes in all; each node starts at most one round per 100 ms whatever their number. A refresh
+of a topic reads its records and, per stream, makes one open attempt with no retry and no
+wait, reads the nodes of its publisher ports and the states of the nodes registered at that
+one service (iceoryx2's `Service::details`), and drops the handle; nothing stays open
+between refreshes, and the cost does not grow with the nodes of the domain. A stream being
+created or removed counts as having no publisher until the next round. A read that fails
+(a full stream, a corrupted service, a missing session) leaves the topic's last result, or
+"not checked", and is logged. One pass does at most four reads (a topic's records, one
+stream's publishers) and the run comes back after 1 ms while the round is unfinished; a
+round ends when its topics are read, so an idle node wakes every 1 ms only during a round
+and once a second between rounds. Measured on macOS under load: a topic's records 40 µs to
+0.5 ms (0 to 32 other streams), one stream's publishers about 1 ms in a debug build (0.31 ms
+in release, the review's figure); an idle node with 1, 4, 10 and 30 watched topics knew
+every other version after 11, 15, 42 and 114 ms, and spent 0.72 s of CPU in 10 s with 30
+topics of two versions each (none with no watched topic). A 1 kHz callback's longest gap was
+the same with and without another version published, 6 to 21 ms on that loaded machine. A
+subscriber reads its topic's streams with one lock and one `Arc` clone, and opens nothing.
+
+Each open of a stream by a refresh takes one node slot of the stream while it lasts, as an
+endpoint does, and so does the check of the record release when an endpoint drops. A
+stream keeps two node slots for them beyond its endpoints (`max_nodes` is the policy's
+`max_publishers` plus the subscribers it admits plus 2, `PROBE_NODE_SLOTS`, about 64 bytes
+each): a refresh succeeds on a stream whose endpoints fill their slots, and no endpoint is
+refused because one holds a slot (a tight loop of 3,000 creations beside two probing nodes
+refuses none). The slots admit no endpoint: `max_publishers` and the subscriber limits are
+enforced as before. A refresh that cannot read a stream for another reason keeps the
+topic's last result.
+
+The fact has three states: not checked (before the first refresh, for a subscriber of no
+single stream, and for a node whose default `WaitSet` does not run), none, or these. The
+subscriber counter `topic.other_schemas` (no metric carries it) is `HYPHA_NOT_CHECKED`
+(`UINT64_MAX`) or the count of other schemas with a live publisher, the Rust SDK's
+`RawSubscriber::other_schemas` an `Option`; `RequiredInput` has `other_schemas_checked` and
+`other_schemas`, one entry per live other version (schema hash, type and MD5, the last two
+empty for a stream without a definition).
+
+A subscriber of one stream checks its stream once a second, from the run that drives it:
+it warns after its no-publisher delay while its stream has no publisher, again when the
+published schemas change while it still has none, at most once in 10 s, naming them by type
+and the first eight hex digits of the MD5 (`-` and the hash for a stream without a
+definition):
+
+```text
+hypha: topic '/odom' has publishers, none of type nav_msgs/Odometry (cd5e73d1): published are nav_msgs/Odometry (9e1f0d3a)
+```
+
+With no other schema published the line is `no publisher connected to topic '<t>' in
+domain '<d>' after <n> ms; ...`. The check reads the stream's publisher ports and the
+topic's streams as the last refresh found them; a port of the stream counts as a publisher
+until a refresh finds no live one on it.
+
+## Wire frame
+
+Every publish-subscribe sample uses one fixed format. No topic selects an
+optional integrity profile, and no receive path skips the checks. The
+transport is treated as an untrusted channel. Every integer is little-endian.
+
+A sample is two parts. The **header** travels as the iceoryx2 user header of
+the data service, in the same shared segment. The **payload** is the message
+alone, as ROS 1 serialized bytes, so a payload has no header in front of it.
+
+| Field | Width | Meaning |
+|---|---:|---|
+| `magic` | 32 bits | Version-specific hypha frame magic |
+| `flags` | 32 bits | Bit 0, `FLAG_LATCHED`: the publisher latches this sample |
+| `schema_hash` | 64 bits | First eight bytes of the ROS MD5 digest |
+| `publisher_id` | 64 bits | Publisher-instance identifier |
+| `sequence` | 64 bits | Per-publisher send sequence. It wraps to zero after the maximum value |
+| `transport_sent_nanos` | 64 bits | Host monotonic send time |
+| `framework_sent_nanos` | 64 bits | Framework send time: simulated on a sim-time node, wall otherwise, or the value set on the loan |
+| `crc` | 32 bits | CRC-32C (Castagnoli) that starts from the topic code and runs over `magic`, `flags`, the five 64-bit fields above in order, `payload_len`, then the payload |
+| `payload_len` | 32 bits | The message's bytes: the first `payload_len` bytes of the sample's slice |
+| payload | variable | ROS 1 serialized message bytes, the first `payload_len` bytes of the sample's user payload |
+
+The header is 56 bytes with 8-byte alignment, `payload_len` in the four bytes after `crc`
+that were the field `reserved` (always 0) before; a compile-time assertion pins the layout. The transport's slice keeps the size the publisher loaned; a
+loan shrunk before its send (`hypha_loan_shrink`) sets a shorter `payload_len`, and every
+reader takes the first `payload_len` bytes. A frame whose `payload_len` exceeds its slice is
+refused as `CorruptPayload`. A payload is at most 4 GiB − 1 bytes; a longer loan is
+`TooLarge`.
+
+The magic is `0x3758_4F49` (`IOX7`, 0.4.0, which added `payload_len`). It changes when
+the header layout changes, and a receiver refuses any other value: a 0.3.0 frame
+(`IOX6`) is `InvalidFrame`. A 0.3.0 and a 0.4.0 process in one domain still attach to
+each other's services (the header's type name and size are unchanged), so the refusal
+comes per frame, counted as `invalid_frame`, not at connect. Release 0.2.0 introduced the topic-bound CRC.
+It kept the 0.1.0 layout and its magic, so a frame from 0.1.0 fails its CRC and is
+refused as `corrupt_payload`: the two release lines do not share a domain.
+
+The topic code is the CRC-32C of the bytes of the topic name. It is the start value
+of the frame CRC and is not sent: the publisher takes it from the topic it sends on,
+the receiver from the topic the sample arrived on. A frame that reaches a subscriber
+of another topic therefore fails its CRC. Two topic names give the same code with a
+probability of 2^-32.
+
+The transport sets `FLAG_LATCHED` on every sample of a latched publisher, before
+the CRC is computed, so the flag cannot be sent without its integrity code. A
+subscriber that joins after a sample was sent receives that sample only when the
+flag is set. See the latch in `docs/engineering-traps.md`.
+
+The publisher seals the header at send, after the caller has finished the
+payload. A replay publisher sets the framework send time to the recorded time
+before it sends, and the transport send time and CRC are still written at send.
+Source time belongs in the payload.
+
+Frame integrity is mandatory on every publish-subscribe frame, with no option to
+select it. Before any accessor or callback sees a payload, the receive path refuses a
+frame for these conditions:
+
+| Condition | Status |
+|---|---|
+| Unsupported magic | `InvalidFrame` |
+| CRC-32C mismatch: a header field or a payload byte changed, or the frame was sealed for another topic | `CorruptPayload` |
+| `payload_len` longer than the sample's slice | `CorruptPayload` |
+| Send time later than the host clock | `InvalidFrame` |
+| Sequence that is not newer than the last one from its publisher | `SequenceGap` |
+
+Every refusal is counted. The `integrity.*` subscriber metrics (`RawSubscriber::metrics`) read the
+counters. The forward gaps that the receiver accepts are counted by
+`hypha_subscriber_missing_sequences`.
+
+A publisher never stops for lack of sequence numbers: after the maximum
+value the sequence wraps to zero. The receiver therefore measures "newer"
+modulo 2^64. A sequence less than 2^63 ahead of the last accepted one is
+newer, so the sequence after a wrap is accepted as the next in order. A
+duplicate, an older sequence, and a sequence 2^63 or more ahead are refused.
+
+Threat mapping (the communication errors of IEC 61784-3, background reference). The table states
+what the code does. It is not a residual-risk argument.
+
+| Threat | Defense | Limit |
+|---|---|---|
+| Corruption | CRC-32C over the header fields, the latch flag and the payload. | Residual error probability is not assessed. |
+| Loss | Sequence counter. | The receiver checks order modulo 2^64, not continuity. A forward gap is accepted. Its count is read through `hypha_subscriber_missing_sequences`, which misses a loss before the first accepted frame of a publisher that existed when the subscriber was created. |
+| Duplication | Per-publisher sequence. | A repeated or older sequence from a known publisher is refused. A subscription tracks the 4096 publishers that sent most recently, so its memory stays bounded while publishers restart for years. A publisher that stayed silent while 4096 others sent is forgotten, and its next frame is accepted as its first. |
+| Insertion, wrong address | Publisher id and sequence are inside the CRC, and the CRC starts from the topic code: a frame of another topic is refused. | No publisher allow-list and no authentication. Two topics share a code with a probability of 2^-32. |
+| Delay | Host monotonic send time and each input binding's maximum age at capture. | Transport age only. Both ends must share one host. |
+| Masquerading | A frame must be sealed for the topic it arrives on. | A CRC is not authentication: a process of the domain that publishes on the topic is accepted. |
+
+## Logging engine
+
+The engine behind `hypha_log_*` and the C++ `HYPHA_LOG_*` macros. It has no thread and
+no user-space buffer; each line is written on the thread that logs.
+
+- `[log]` table: node creation applies it before the transport starts. It refuses
+  with `InvalidArgument`, and one line on standard error naming the file, table and
+  key, an unknown table or key, a wrong type, an unknown level, a sink with no or an
+  empty `path`, `rotation_mb` (1 to 1024), `rotation_count` (1 to 100) or
+  `slow_callback_ms` (0 to 3600000) out of range,
+  two enabled sinks on one absolute path, an invalid module name, or a sink file that
+  cannot be created or opened. It gives `InvalidState` when another process holds a
+  sink's lock or the process already has another configuration. A refused table
+  changes nothing. Node creations that overlap are serialised. Lines written before a
+  node applies its table use the default (console on at `trace`, level `debug`, no
+  file) and are not routed again. A `[log.module.<name>]` entry for a name that never
+  registers is not detected.
+- `slow_callback_ms`: a key of `[log]` that the node reads, not the engine: it is the
+  budget of every callback of that node (0: no warning line), and two nodes of one process
+  may differ in it though the rest of the table must be equal. execution-model.md §5.
+- Modules: `default` is registered at start as identifier 0. The engine keeps at
+  most 256 modules; past that a new name (from the C ABI, the Rust `log` facade or a
+  framework report) writes under `default`, with no warning. A module's level is
+  `log.module.<name>.level`, else `log.level`; `enabled = false` is `off`.
+- Lines: the prefix is `[<UTC wall time>]`, then under simulated time
+  `[sim <seconds>]` (the step's time on the thread of a running cycle step, else the
+  clock; a replay that catches up shows each step's own deadline), `[<LEVEL>]`,
+  `[<module>]`. Line breaks and carriage returns are kept; an entry has one prefix and
+  gets a final newline only when it lacks one. A message above 16 KiB is cut and ends
+  with `[truncated <n> bytes]`. The text need not be UTF-8. Only a terminal console is
+  coloured. A rejected line (unknown module, invalid level or `off`, null text with a
+  length above zero) counts in `log.rejected_lines`; `log.lines_written` counts lines
+  that reached at least one target.
+- Writes: a line is rendered once and written to each target with one `write`
+  call, without `fsync`, so a crash loses no written line. Each file sink is an append
+  file behind its own mutex, locked through `<path>.lock`, which stays across
+  rotations. A failed write counts in `log.write_failures` and writes nothing to
+  standard error. Logging never stops a node.
+- Rotation: the line that takes a file above `rotation_mb` is written whole, then
+  `<path>` renames to `<path>.1`, `.1` to `.2`, and `<path>.<rotation_count>` is
+  dropped. A failed roll keeps writing the same file, counts once in
+  `write_failures`, and is retried by the first line over the limit at least 10 s
+  (host monotonic) later. The first failure after a success, or at start, writes one
+  `WARN` line, target `hypha`, to every other target: `hypha_log: cannot roll <path>:
+  <error>; retrying every 10 s`. A roll that fails part way repeats the chain from the
+  top, so a numbered file may be replaced one step early.
+- Console: on Linux a pipe or terminal on fd 2 is reopened through
+  `/proc/self/fd/2` with `O_NONBLOCK` (the parent's flags do not change) and a socket
+  (journald) is written with `MSG_DONTWAIT`; a regular file is written as it is. A
+  line not written whole is dropped and counted; once standard error is read again one
+  line says `<n> log lines dropped: standard error was not read` (a notice not written
+  whole is dropped too and the count grows). fd 2 is checked per line, so a later
+  redirection is followed. If a pipe or terminal cannot be reopened, console lines are
+  dropped and the file sinks get one warning. Off Linux a pipe or terminal is written
+  as it is and can block.
+- Rust: the Rust SDK has no logging API: Rust lines go through the `log` crate,
+  whose backend node creation installs, and the `[log]` table applies to them. The C++
+  macros do not go through `log`.
+  iceoryx2 writes to it at `Warn` and above, under the leading name of its origin
+  (`iceoryx2/service`).
+
+## Threading
+
+The library does not serialise calls for the caller. A single endpoint handle
+is used from one thread at a time. The node observation calls (`hypha_node_ok`,
+`hypha_node_shutdown`, `hypha_node_metrics`) are safe to use while another
+thread runs a `WaitSet`, and so are the cycle snapshots `hypha_cycle_health` and
+`hypha_cycle_binding`. `hypha_node_set_checks` may be called from any thread, as the
+application's checks are read under a lock held for the copy only. Call `hypha_node_state`
+on the thread that runs the node, or while no thread does. No mutex stays held across user processing.
+
+One thread runs one `WaitSet`. `hypha_waitset_request_stop` and
+`hypha_waitset_request_failure` are the calls another thread may make on a
+running `WaitSet`, and a stop that arrives before
+the run starts is recorded, so the next run returns at once.
+
+Every other call that names a `WaitSet`, one of its cycles or input sources, and every
+run, claims the `WaitSet` for the calling thread first, with one compare-and-swap of
+its owner, and releases it when it returns; a run holds the claim for its whole length,
+and a call from one of its callbacks is inside that claim (#83). A run or a call that
+another thread starts while one holds the claim returns `InvalidState` and changes
+nothing, so two threads never use one `WaitSet` at once undetected: a run started while
+another thread is inside a call is a refused run, not undefined behaviour. Any thread may also call
+`hypha_transform_buffer_lookup` and `hypha_subscriber_counters` while a run goes on.
+
+Attachments freeze for the duration of a run, with one exception. Create and attach
+every subscription and cycle before the run starts; attaching one during a run is
+refused with `InvalidState`, and so is any attach, detach or timer call from another
+thread. A callback's own detach is deferred to the end of the run (see
+`hypha_waitset_detach`). A callback may attach a timer (`HYPHA_ATTACH_TIMER`) when the
+node runs on host time or on its own simulated clock: the timer needs no native
+attachment, joins the dispatch before the run's next wait, and takes an id above every
+id the native set hands out. On a simulated clock driven from outside the node a timer
+is polled natively, so the attach is refused. A callback may also cancel, reset and read
+a timer (`hypha_waitset_timer_cancel`, `hypha_waitset_timer_reset`,
+`hypha_waitset_timer_state`); a cancel or reset holds back a call of that timer still
+due later in the same turn, and a reset takes effect before the next wait.
