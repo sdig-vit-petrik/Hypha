@@ -37,9 +37,7 @@ pub(super) struct LocalLimits {
 /// The cycle a registration steps.
 fn cycle_of(registration: &Registration) -> Option<CycleId> {
     match registration.target {
-        Target::Timer { ref timer, cycle: Some(ref owned), .. } if timer.is_grid() => {
-            Some(owned.cycle)
-        }
+        Target::ReplayCycle { ref cycle, .. } => Some(cycle.cycle),
         Target::Triggered(ref state) => Some(state.cycle),
         _ => None,
     }
@@ -145,13 +143,16 @@ impl CallbackDispatcher<'_> {
                 _ => None,
             });
         let frontier = match registration.target {
-            Target::Timer { ref timer, cycle: Some(ref owned), .. } => {
+            Target::ReplayCycle { ref timer, cycle: ref owned } => {
                 if timer.awaiting_anchor() {
                     return Ok(Some(i64::MIN));
                 }
                 let sliced = owned.deferred.map(|window| window.first_nanos);
                 let held = owned.upstream.hold.backlog_first();
                 sliced.or(held).or(due_later).unwrap_or_else(|| timer.next_due().nanos())
+            }
+            Target::RateCycle { ref timer, .. } => {
+                due_later.unwrap_or_else(|| timer.next_due().nanos())
             }
             Target::Triggered(ref state) => {
                 if state.last_now.is_none() {

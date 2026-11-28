@@ -234,10 +234,10 @@ fn defer_attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentI
     }
     let id = attaches.take_id()?;
     let timer = hypha_core::timer::Timer::new(framework_period, clock_now(sim_time));
-    let control = Some(TimerControl::new(&timer, sim_time));
+    let control = TimerControl::new(&timer, sim_time);
     // Nothing refuses the attach from here: the C context changes owner.
     let callback = Some(callback.adopt());
-    let target = Target::Timer { timer, callback, cycle: None, run_anchored: true, control };
+    let target = Target::Timer { timer, callback, run_anchored: true, control };
     let registration = Registration::new(id, target);
     live.push(registration.live_entry());
     attaches.pending.push(registration);
@@ -306,15 +306,24 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                 (true, false) => hypha_core::timer::Timer::awaiting_grid(framework_period),
                 (false, _) => hypha_core::timer::Timer::new(framework_period, clock_now(sim_time)),
             };
-            // A plain timer can be canceled and reset; a cycle runs at its rate.
-            let control = cycle.is_none().then(|| TimerControl::new(&timer, sim_time));
-            let cycle = cycle.map(super::replay::CycleTimer::new);
             // Nothing refuses the attach from here: the C context changes owner.
             let callback = callback.map(Adoption::adopt);
             // A plain timer made before the first clock value starts on that value, not on
             // the placeholder zero.
             let run_anchored = sim_time && (cycle.is_some() || hypha_time::sim_time_has_value());
-            Ok((id, Target::Timer { timer, callback, cycle, run_anchored, control }))
+            // The kind is fixed here (#282): a plain timer can be canceled and reset; a cycle
+            // runs at its rate, on the epoch grid when it is attached on simulated time.
+            let target = match cycle {
+                None => {
+                    let control = TimerControl::new(&timer, sim_time);
+                    Target::Timer { timer, callback, run_anchored, control }
+                }
+                Some(cycle) if timer.is_grid() => {
+                    Target::ReplayCycle { timer, cycle: super::replay::CycleTimer::new(cycle) }
+                }
+                Some(cycle) => Target::RateCycle { timer, cycle, run_anchored },
+            };
+            Ok((id, target))
         }
         Request::Triggered { cycle, silences_nanos, newest, notified } => {
             let schedule = hypha_runtime::trigger_schedule::TriggerSchedule::new(&silences_nanos)

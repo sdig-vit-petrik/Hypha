@@ -88,10 +88,10 @@ impl CallbackDispatcher<'_> {
         let detached = self.detached;
         let replay =
             self.registrations.iter().filter_map(|registration| match registration.target {
-                Target::Timer { ref timer, cycle: Some(ref owned), .. }
-                    if timer.is_grid() && !is_detached_in(detached, registration.id) =>
+                Target::ReplayCycle { ref cycle, .. }
+                    if !is_detached_in(detached, registration.id) =>
                 {
-                    Some((registration.id, owned.cycle))
+                    Some((registration.id, cycle.cycle))
                 }
                 _ => None,
             });
@@ -108,12 +108,9 @@ impl CallbackDispatcher<'_> {
 
     /// True when this `WaitSet` runs a replay cycle, whose steps the progress reports.
     pub(super) fn has_replay_timer(&self) -> bool {
-        self.registrations.iter().any(|registration| {
-            matches!(
-                registration.target,
-                Target::Timer { ref timer, cycle: Some(_), .. } if timer.is_grid()
-            )
-        })
+        self.registrations
+            .iter()
+            .any(|registration| matches!(registration.target, Target::ReplayCycle { .. }))
     }
 
     /// True when this `WaitSet` has steps the progress reports: a replay cycle or a
@@ -153,9 +150,7 @@ impl CallbackDispatcher<'_> {
         self.registrations
             .iter()
             .filter_map(|registration| match registration.target {
-                Target::Timer { ref timer, cycle: Some(ref cycle), .. }
-                    if timer.is_grid() && !timer.awaiting_anchor() =>
-                {
+                Target::ReplayCycle { ref timer, ref cycle } if !timer.awaiting_anchor() => {
                     let sliced = cycle.deferred.map(|window| window.first_nanos);
                     let held = cycle.upstream.hold.backlog_first();
                     Some(sliced.or(held).unwrap_or(timer.next_due().nanos()))

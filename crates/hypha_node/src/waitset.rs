@@ -480,17 +480,21 @@ enum Target {
     LatchReplay,
     /// Wakes the `WaitSet` periodically to drain `/clock` on simulated time.
     SimClock,
-    /// A clock-driven timer the registration owns, due against framework time. On host
-    /// time `run_anchored` is false until the first run turn re-anchors the timer, so the
-    /// time before the first run is not counted as missed. A plain timer has a `control`,
-    /// shared with the registry, which its cancel and reset change during a run.
+    /// A timer of the application, due against framework time. On host time `run_anchored`
+    /// is false until the first run turn re-anchors the timer, so the time before the first
+    /// run is not counted as missed. Its `control`, shared with the registry, is what its
+    /// cancel and reset change during a run.
     Timer {
         timer: hypha_core::timer::Timer,
         callback: Option<Box<dyn IntervalHandler>>,
-        cycle: Option<Box<replay::CycleTimer>>,
         run_anchored: bool,
-        control: Option<Arc<TimerControl>>,
+        control: Arc<TimerControl>,
     },
+    /// The timer of a rate cycle on host time; `run_anchored` as for `Timer`.
+    RateCycle { timer: hypha_core::timer::Timer, cycle: crate::cycle::CycleId, run_anchored: bool },
+    /// The grid timer of a replay cycle, with its upstream hold and deferred deadlines. The
+    /// kind is fixed at the attach: a cycle attached on simulated time (#282).
+    ReplayCycle { timer: hypha_core::timer::Timer, cycle: Box<replay::CycleTimer> },
     /// A triggered cycle. Its periodic wake serves fallbacks and a wildcard trigger.
     Triggered(Box<triggered::TriggeredCycle>),
     /// The listener on a triggered cycle's trigger topic. It only wakes the `WaitSet`.
@@ -525,7 +529,7 @@ impl Registration {
     /// The entry of this registration in the registry of live registrations.
     fn live_entry(&self) -> LiveRegistration {
         let timer = match self.target {
-            Target::Timer { ref control, .. } => control.clone(),
+            Target::Timer { ref control, .. } => Some(Arc::clone(control)),
             _ => None,
         };
         LiveRegistration { id: self.id, timer }
