@@ -37,9 +37,12 @@ namespace hypha {
 class Transforms;
 
 namespace testing {
+class McapReplay;
 // Defined in hypha/tf/testing.h.
 inline void deliver(StepHarness&, Transforms&, std::vector<geometry_msgs::TransformStamped>);
 inline void deliverStatic(StepHarness&, Transforms&, std::vector<geometry_msgs::TransformStamped>);
+// Defined in hypha/tf/replay.h.
+inline void feed(McapReplay&, Transforms&);
 }  // namespace testing
 
 /// @brief A cycle's TF input: the transforms of `/tf` and `/tf_static` its steps capture,
@@ -130,6 +133,7 @@ class Transforms final : public Port
     friend void testing::deliverStatic(
         testing::StepHarness&, Transforms&, std::vector<geometry_msgs::TransformStamped>
     );
+    friend void testing::feed(testing::McapReplay&, Transforms&);
 
     ::HyphaStatus bind(HyphaCycle*) override
     {
@@ -144,9 +148,11 @@ class Transforms final : public Port
         return Status(Status::Ok);
     }
 
-    /// A testing::StepHarness calls it once the test delivered the step's samples.
+    /// A testing::StepHarness calls it once the step's samples are delivered, by the test or
+    ///        a testing::McapReplay: the harness's capture.
     void endStep() override
     {
+        this->fresh_ = true;
         this->ingest();
     }
 
