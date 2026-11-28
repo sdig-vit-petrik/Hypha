@@ -65,6 +65,23 @@ What follows from this:
 
 ## 4. Running: `run`, `runFor`, `requestStop`
 
+### Clock domains
+
+On host time, hypha uses two clocks on purpose so a system clock step never moves a
+timer, silence limit, or fallback. Under simulated time, every schedule and stamp reads
+the simulated clock.
+
+| Concern | Host time | Simulated time | Rust type (`hypha_time`) |
+|---|---|---|---|
+| `hypha::now()`, message & log stamps | UTC wall clock | Simulated clock | `FrameworkTime` |
+| Replay cuts, simulated deadlines | — | Simulated clock | `FrameworkTime` |
+| `steadyNow()`, `runFor` limit, callback timing | `CLOCK_MONOTONIC` | `CLOCK_MONOTONIC` | `MonotonicTime` |
+| Transport send time, sample age, host timers & fallbacks | `CLOCK_MONOTONIC` | Simulated clock | `MonotonicTime` (host) / `FrameworkTime` (sim) |
+
+In the Rust core, `MonotonicTime` and `FrameworkTime` have no cross-domain comparison or
+subtraction. A host trigger maps a framework stamp onto the monotonic clock through one
+function: `MonotonicTime::from_framework_stamp(steady, wall, stamp)`.
+
 ```cpp
 hypha::Node node("my_node");
 const hypha::RunResult result = node.run();   // blocks until something stops it

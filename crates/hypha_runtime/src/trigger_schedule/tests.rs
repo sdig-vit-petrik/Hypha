@@ -4,18 +4,24 @@ const S: i64 = 100;
 
 /// A host clock whose wall and monotonic readings are both `now`.
 fn host(now: i64) -> TriggerClock<'static> {
-    TriggerClock::Host { wall: now, steady: now }
+    TriggerClock::Host {
+        wall: FrameworkTime::from_nanos(now),
+        steady: MonotonicTime::from_nanos(now),
+    }
 }
 
 /// A host clock whose wall and monotonic readings differ, as after a wall-clock step.
 fn host_at(wall: i64, steady: i64) -> TriggerClock<'static> {
-    TriggerClock::Host { wall, steady }
+    TriggerClock::Host {
+        wall: FrameworkTime::from_nanos(wall),
+        steady: MonotonicTime::from_nanos(steady),
+    }
 }
 
 const FREE: Limit = Limit { at: None, blocking: None };
 
 fn sim(now: i64) -> TriggerClock<'static> {
-    TriggerClock::Sim { now, limit: &FREE }
+    TriggerClock::Sim { now: FrameworkTime::from_nanos(now), limit: &FREE }
 }
 
 /// The limit of an upstream that reported `clock`.
@@ -215,8 +221,12 @@ fn a_sim_trigger_before_the_first_evaluation_moves_no_anchor_back() {
 fn a_sim_fallback_holds_for_an_upstream_that_never_reported() {
     let never = Limit { at: Some(i64::MIN), blocking: Some(("up".into(), None)) };
     let mut s = one(S);
-    let _ = run(&mut s, &[], TriggerClock::Sim { now: 0, limit: &never });
-    assert_eq!(run(&mut s, &[], TriggerClock::Sim { now: 500, limit: &never }), vec![]);
+    let _ =
+        run(&mut s, &[], TriggerClock::Sim { now: FrameworkTime::from_nanos(0), limit: &never });
+    assert_eq!(
+        run(&mut s, &[], TriggerClock::Sim { now: FrameworkTime::from_nanos(500), limit: &never }),
+        vec![]
+    );
 }
 
 #[test]
@@ -288,12 +298,12 @@ fn a_sim_fallback_waits_until_no_upstream_can_send_a_trigger_at_its_time() {
     let _ = run(&mut s, &[], sim(100));
     // The upstream reported 199: it may still send a trigger stamped 200.
     let at_fallback = reported(199);
-    let held = TriggerClock::Sim { now: 300, limit: &at_fallback };
+    let held = TriggerClock::Sim { now: FrameworkTime::from_nanos(300), limit: &at_fallback };
     assert_eq!(run(&mut s, &[], held), vec![]);
     assert_eq!(s.frontier(&[vec![]], &at_fallback), Some(200));
     // It reported 200 and sent the trigger at 200, which replaces the fallback.
     let past = reported(200);
-    let clock = TriggerClock::Sim { now: 300, limit: &past };
+    let clock = TriggerClock::Sim { now: FrameworkTime::from_nanos(300), limit: &past };
     assert_eq!(run(&mut s, &[200], clock), vec![trigger(200, 0)]);
 }
 
@@ -326,9 +336,14 @@ fn sim_triggers_wait_for_the_clock() {
 fn sim_triggers_wait_for_the_upstream_limit() {
     let limit = reported(149);
     let mut s = one(1_000);
-    let _ = run(&mut s, &[], TriggerClock::Sim { now: 0, limit: &limit });
+    let _ =
+        run(&mut s, &[], TriggerClock::Sim { now: FrameworkTime::from_nanos(0), limit: &limit });
     assert_eq!(
-        run(&mut s, &[100, 200], TriggerClock::Sim { now: 300, limit: &limit }),
+        run(
+            &mut s,
+            &[100, 200],
+            TriggerClock::Sim { now: FrameworkTime::from_nanos(300), limit: &limit }
+        ),
         vec![trigger(100, 0)]
     );
     // 200 is still pending; the limit caps the report below 150.
@@ -340,10 +355,18 @@ fn a_held_trigger_waits_with_no_time_limit() {
     let limit = reported(49);
     let mut s = one(1_000);
     let mut out = Vec::new();
-    let _ = s.admit(&[vec![]], TriggerClock::Sim { now: 0, limit: &limit }, &mut out);
+    let _ = s.admit(
+        &[vec![]],
+        TriggerClock::Sim { now: FrameworkTime::from_nanos(0), limit: &limit },
+        &mut out,
+    );
     for _ in 0..3 {
         assert_eq!(
-            s.admit(&[vec![100]], TriggerClock::Sim { now: 200, limit: &limit }, &mut out),
+            s.admit(
+                &[vec![100]],
+                TriggerClock::Sim { now: FrameworkTime::from_nanos(200), limit: &limit },
+                &mut out
+            ),
             Ok(TriggerAdmit::Run)
         );
         assert!(out.is_empty(), "the trigger stays held");
@@ -436,17 +459,39 @@ fn sim_a_trigger_waits_until_every_upstream_reported_its_stamp() {
     let reached = reported(100);
     let mut s = one(1_000);
     let _ = run(&mut s, &[], sim(0));
-    assert_eq!(run(&mut s, &[100], TriggerClock::Sim { now: 200, limit: &held }), vec![]);
     assert_eq!(
-        run(&mut s, &[100], TriggerClock::Sim { now: 200, limit: &reached }),
+        run(
+            &mut s,
+            &[100],
+            TriggerClock::Sim { now: FrameworkTime::from_nanos(200), limit: &held }
+        ),
+        vec![]
+    );
+    assert_eq!(
+        run(
+            &mut s,
+            &[100],
+            TriggerClock::Sim { now: FrameworkTime::from_nanos(200), limit: &reached }
+        ),
         vec![trigger(100, 0)]
     );
     let mut s = TriggerSchedule::new(&[1_000, 1_000]).unwrap();
     let _ = run_ports(&mut s, &[vec![], vec![]], sim(0));
     let tie = [vec![100], vec![100]];
-    assert_eq!(run_ports(&mut s, &tie, TriggerClock::Sim { now: 200, limit: &held }), vec![]);
     assert_eq!(
-        run_ports(&mut s, &tie, TriggerClock::Sim { now: 200, limit: &reached }),
+        run_ports(
+            &mut s,
+            &tie,
+            TriggerClock::Sim { now: FrameworkTime::from_nanos(200), limit: &held }
+        ),
+        vec![]
+    );
+    assert_eq!(
+        run_ports(
+            &mut s,
+            &tie,
+            TriggerClock::Sim { now: FrameworkTime::from_nanos(200), limit: &reached }
+        ),
         vec![trigger(100, 0), trigger(100, 1)]
     );
 }
@@ -498,7 +543,14 @@ fn frontier_stays_below_a_held_tie() {
     let mut s = TriggerSchedule::new(&[1_000, 1_000]).unwrap();
     let _ = run_ports(&mut s, &[vec![], vec![]], sim(0));
     let tie = [vec![100], vec![100]];
-    assert_eq!(run_ports(&mut s, &tie, TriggerClock::Sim { now: 200, limit: &held }), vec![]);
+    assert_eq!(
+        run_ports(
+            &mut s,
+            &tie,
+            TriggerClock::Sim { now: FrameworkTime::from_nanos(200), limit: &held }
+        ),
+        vec![]
+    );
     // The cycle reports at most 99, so a cycle downstream does not pass the tie either.
     assert_eq!(s.frontier(&tie, &held), Some(100));
 }
@@ -558,10 +610,24 @@ fn sim_a_newest_only_port_steps_the_same_whether_its_samples_came_in_one_turn_or
 fn sim_a_held_step_waits_for_every_sample_of_its_stamp() {
     let mut s = one(1_000).newest_only(ports(&[0]));
     // The upstream reported 9: a second sample stamped 10 may still come.
-    assert_eq!(run(&mut s, &[10], TriggerClock::Sim { now: 100, limit: &reported(9) }), vec![]);
+    assert_eq!(
+        run(
+            &mut s,
+            &[10],
+            TriggerClock::Sim { now: FrameworkTime::from_nanos(100), limit: &reported(9) }
+        ),
+        vec![]
+    );
     let expected = vec![superseded(10, 0), trigger(10, 0)];
     let limit = reported(10);
-    assert_eq!(run(&mut s, &[10, 10], TriggerClock::Sim { now: 100, limit: &limit }), expected);
+    assert_eq!(
+        run(
+            &mut s,
+            &[10, 10],
+            TriggerClock::Sim { now: FrameworkTime::from_nanos(100), limit: &limit }
+        ),
+        expected
+    );
 }
 
 /// Simulated time: the events do not depend on how the arrivals, the upstream reports
@@ -655,7 +721,8 @@ mod causal_interleaving {
                     .collect();
                 let lowest = self.reports.iter().copied().min().unwrap();
                 let limit = reported(lowest);
-                let clock = TriggerClock::Sim { now: self.now, limit: &limit };
+                let clock =
+                    TriggerClock::Sim { now: FrameworkTime::from_nanos(self.now), limit: &limit };
                 let mut out = Vec::new();
                 let admitted = self.schedule.admit(&pending, clock, &mut out);
                 assert_eq!(admitted, Ok(TriggerAdmit::Run), "a causal replay is in order");

@@ -12,6 +12,7 @@ repository.workspace = true
 hypha_core = { path = "../hypha_core" }
 hypha_cycle = { path = "../hypha_cycle" }
 hypha_msgs = { path = "../hypha_msgs" }
+hypha_time = { path = "../hypha_time" }
 hypha_wire = { path = "../hypha_wire" }
 log = { workspace = true }
 # Coordinate-frame buffer of the TF input (MIT, forbid(unsafe_code)).

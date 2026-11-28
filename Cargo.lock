@@ -1599,6 +1599,7 @@ dependencies = [
  "hypha_cycle",
  "hypha_msgdef",
  "hypha_msgs",
+ "hypha_time",
  "hypha_wire",
  "log",
  "proptest",
