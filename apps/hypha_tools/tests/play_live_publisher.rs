@@ -4,7 +4,7 @@
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;
 
-use hypha_node::sdk::BusNode;
+use hypha_sdk::BusNode;
 use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};
 use std::collections::BTreeMap;
@@ -34,7 +34,7 @@ fn write_recording(path: &Path) {
     )
     .expect("a writer");
     let schema = writer.add_schema(DATA_TYPE, "ros1msg", DEFINITION.as_bytes()).expect("schema");
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("MD5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("MD5");
     let metadata = BTreeMap::from([("md5sum".to_string(), md5)]);
     let channel = writer.add_channel(schema, TOPIC, "ros1", &metadata).expect("channel");
     for (sequence, offset_millis) in [0_u64, 100, 200].into_iter().enumerate() {
@@ -89,7 +89,7 @@ fn a_live_publisher_is_reported_once_and_does_not_refuse() {
     write_recording(&path);
 
     let bus = BusNode::new("live_publisher").expect("the other publisher's bus");
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("MD5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("MD5");
     let _other = bus.publish_raw(TOPIC, DATA_TYPE, &md5, DEFINITION).expect("the live publisher");
 
     let (status, stdout, stderr) = run_player(&path);

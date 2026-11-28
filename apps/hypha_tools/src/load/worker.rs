@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use hypha_node::sdk::clock::steady_now_nanos;
-use hypha_node::sdk::{
+use hypha_sdk::clock::steady_now_nanos;
+use hypha_sdk::{
     BusNode, Delivery, PublisherOptions, RawPublisher, SubscriberCounters, SubscriberOptions,
     WaitSet,
 };

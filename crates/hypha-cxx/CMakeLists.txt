@@ -70,8 +70,7 @@ target_include_directories(hypha INTERFACE
 # The companion headers of sensor_msgs that ROS 1 ships beside the messages
 # (point_cloud2_iterator.h, point_field_conversion.h, image_encodings.h,
 # distortion_models.h): ros/common_msgs unchanged, in upstream/common_msgs, which the
-# SDK installs into the include directory of sensor_msgs. The ROS 2 names of the same
-# headers (<sensor_msgs/point_cloud2_iterator.hpp>, ...) are include/sensor_msgs/*.hpp.
+# SDK installs into the include directory of sensor_msgs.
 set(HYPHA_COMMON_MSGS_INCLUDE_DIR
   "${CMAKE_CURRENT_SOURCE_DIR}/upstream/common_msgs/sensor_msgs/include")
 target_include_directories(hypha SYSTEM INTERFACE
@@ -420,10 +419,9 @@ if(HYPHA_BUILD_TESTS)
     test/test_sensor_msgs_companions.cpp
     test/test_camera_info.cpp
     companions/test/test_point_cloud2_unaligned.cpp
-    test/test_sensor_msgs_ros2_names.cpp
   )
   # The services of test_services.cpp: the camera's typed setter, and a bounded echo; and
-  # String and Vec1, shaped as mrs_msgs/String and mrs_msgs/Vec1, for the takeoff sequence.
+  # String and Vec1, for a takeoff sequence of service calls.
   hypha_generate_messages(PACKAGE camera_control_msgs
     SRV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/test/srv/camera_control_msgs"
     OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/test_generated/include")
@@ -446,9 +444,6 @@ if(HYPHA_BUILD_TESTS)
     SRV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/test/srv/sensor_msgs"
     OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/test_generated/include")
   target_link_libraries(test_hypha PRIVATE sensor_msgs_additions)
-  # The ROS 2 names of sensor_msgs, for test_sensor_msgs_ros2_names.cpp.
-  hypha_generate_ros2_headers(test_hypha_ros2_headers PACKAGES sensor_msgs)
-  target_link_libraries(test_hypha PRIVATE test_hypha_ros2_headers)
   # Every public header compiles on its own: one generated translation unit each.
   file(GLOB_RECURSE HYPHA_PUBLIC_HEADERS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/include"
        CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/*.h")
@@ -473,14 +468,12 @@ if(HYPHA_BUILD_TESTS)
   target_compile_definitions(test_hypha_header_contract PRIVATE HYPHA_NO_LOGGING)
   add_dependencies(test_hypha test_hypha_header_contract)
 
-  # The companion headers of sensor_msgs compile on their own, first in their unit,
-  # under both names. Upstream's point_field_conversion.h does not include PointField.h
-  # (in ROS 1 neither); its unit does, which the ROS 2 name does itself.
+  # The companion headers of sensor_msgs compile on their own, first in their unit.
+  # Upstream's point_field_conversion.h does not include PointField.h (in ROS 1 neither);
+  # its unit does.
   set(HYPHA_COMPANION_HEADERS
     sensor_msgs/point_cloud2_iterator.h sensor_msgs/point_field_conversion.h
-    sensor_msgs/image_encodings.h sensor_msgs/distortion_models.h
-    sensor_msgs/point_cloud2_iterator.hpp sensor_msgs/point_field_conversion.hpp
-    sensor_msgs/image_encodings.hpp sensor_msgs/distortion_models.hpp)
+    sensor_msgs/image_encodings.h sensor_msgs/distortion_models.h)
   set(HYPHA_COMPANION_UNITS)
   foreach(header IN LISTS HYPHA_COMPANION_HEADERS)
     string(MAKE_C_IDENTIFIER "${header}" unit)

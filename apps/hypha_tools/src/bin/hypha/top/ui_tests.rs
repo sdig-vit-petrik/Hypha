@@ -7,23 +7,23 @@ use ratatui::backend::TestBackend;
 
 #[test]
 fn an_input_without_a_silence_limit_shows_no_time_limit() {
-    let untimed = hypha_node::sdk::msgs::hypha_msgs::IntrospectedInput {
+    let untimed = hypha_sdk::msgs::hypha_msgs::IntrospectedInput {
         topic: "/lock".to_owned(),
-        ..hypha_node::sdk::msgs::hypha_msgs::IntrospectedInput::default()
+        ..hypha_sdk::msgs::hypha_msgs::IntrospectedInput::default()
     };
     assert_eq!(format_input_policy(&untimed), "latest, no time limit");
-    let timed = hypha_node::sdk::msgs::hypha_msgs::IntrospectedInput {
+    let timed = hypha_sdk::msgs::hypha_msgs::IntrospectedInput {
         silence_nanos: 500_000_000,
         ..untimed.clone()
     };
     assert_eq!(format_input_policy(&timed), "latest, silence 500ms");
-    let unwired = hypha_node::sdk::msgs::hypha_msgs::IntrospectedInput::default();
+    let unwired = hypha_sdk::msgs::hypha_msgs::IntrospectedInput::default();
     assert_eq!(format_input_policy(&unwired), "latest");
 }
 
 #[test]
 fn hypha_top_shows_cycle_rows_and_input_counters() {
-    let cycle = hypha_node::sdk::msgs::hypha_msgs::CycleState {
+    let cycle = hypha_sdk::msgs::hypha_msgs::CycleState {
         name: "control".to_owned(),
         steps: 12,
         missed_periods: 3,
@@ -36,22 +36,22 @@ fn hypha_top_shows_cycle_rows_and_input_counters() {
         recent_step_p50_nanos: 1_100_000,
         recent_step_p99_nanos: 2_500_000,
         recent_step_max_nanos: 3_100_000,
-        ..hypha_node::sdk::msgs::hypha_msgs::CycleState::default()
+        ..hypha_sdk::msgs::hypha_msgs::CycleState::default()
     };
     assert_eq!(
         cycle_line_text(&cycle),
         "control: 12 steps, 3 missed, step p50/p99/max 1.20/3.40/15.25 ms, \
          recent 1.10/2.50/3.10, last 1.50, 1 overruns, 2 output drops"
     );
-    let input = hypha_node::sdk::msgs::hypha_msgs::RequiredInput {
+    let input = hypha_sdk::msgs::hypha_msgs::RequiredInput {
         topic: "/a".to_owned(),
-        verdict: hypha_node::sdk::msgs::hypha_msgs::RequiredInput::USABLE,
+        verdict: hypha_sdk::msgs::hypha_msgs::RequiredInput::USABLE,
         stagnant: true,
         ignored: true,
         dropped: 4,
         rejected: 5,
         undecodable: 6,
-        ..hypha_node::sdk::msgs::hypha_msgs::RequiredInput::default()
+        ..hypha_sdk::msgs::hypha_msgs::RequiredInput::default()
     };
     assert_eq!(input_counters_text(&input), "4/5/6");
     let (verdict, _) = format_input_verdict(Some(&input), true);
@@ -85,7 +85,7 @@ fn the_topics_table_scrolls_to_the_selection_and_keeps_its_offset() {
     assert_eq!(state.topics_table.offset(), offset);
 }
 
-type Input = hypha_node::sdk::msgs::hypha_msgs::RequiredInput;
+type Input = hypha_sdk::msgs::hypha_msgs::RequiredInput;
 
 fn input(topic: &str, md5: &str, verdict: u8) -> Input {
     Input {
@@ -97,12 +97,8 @@ fn input(topic: &str, md5: &str, verdict: u8) -> Input {
     }
 }
 
-fn other(
-    data_type: &str,
-    md5: &str,
-    schema_hash: u64,
-) -> hypha_node::sdk::msgs::hypha_msgs::TopicSchema {
-    hypha_node::sdk::msgs::hypha_msgs::TopicSchema {
+fn other(data_type: &str, md5: &str, schema_hash: u64) -> hypha_sdk::msgs::hypha_msgs::TopicSchema {
+    hypha_sdk::msgs::hypha_msgs::TopicSchema {
         schema_hash,
         data_type: data_type.to_owned(),
         md5: md5.to_owned(),
@@ -141,16 +137,16 @@ fn an_input_that_stays_usable_on_an_old_value_is_red_when_only_another_version_i
 
 #[test]
 fn the_verdict_of_a_binding_is_the_one_of_its_own_stream() {
-    let state = hypha_node::sdk::msgs::hypha_msgs::NodeState {
+    let state = hypha_sdk::msgs::hypha_msgs::NodeState {
         inputs: vec![
             input("/a", "b3087778e93fcd34cc8d65bc54e850d1", Input::USABLE),
             input("/a", "f79835def461350458ead76f07016dd7", Input::NEVER_ARRIVED),
         ],
-        ..hypha_node::sdk::msgs::hypha_msgs::NodeState::default()
+        ..hypha_sdk::msgs::hypha_msgs::NodeState::default()
     };
-    let binding = hypha_node::sdk::msgs::hypha_msgs::IntrospectedInput {
+    let binding = hypha_sdk::msgs::hypha_msgs::IntrospectedInput {
         topic: "/a".to_owned(),
-        ..hypha_node::sdk::msgs::hypha_msgs::IntrospectedInput::default()
+        ..hypha_sdk::msgs::hypha_msgs::IntrospectedInput::default()
     };
     let second = verdict_of(&state, &binding, "f79835def461350458ead76f07016dd7").unwrap();
     assert_eq!(second.verdict, Input::NEVER_ARRIVED);
@@ -183,14 +179,14 @@ fn the_nodes_list_says_when_an_input_waits_while_another_version_is_published() 
     let mut waiting = input("/a", "b3087778e93fcd34cc8d65bc54e850d1", Input::NEVER_ARRIVED);
     let node = |inputs: Vec<Input>| {
         (
-            hypha_node::sdk::msgs::hypha_msgs::NodeState {
+            hypha_sdk::msgs::hypha_msgs::NodeState {
                 inputs,
-                ..hypha_node::sdk::msgs::hypha_msgs::NodeState::default()
+                ..hypha_sdk::msgs::hypha_msgs::NodeState::default()
             },
             Instant::now(),
         )
     };
-    let shown = |state: &(hypha_node::sdk::msgs::hypha_msgs::NodeState, Instant)| {
+    let shown = |state: &(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)| {
         format_node_inputs(Some(state), None, &AppState::new(), false, Style::default()).0
     };
     assert_eq!(shown(&node(vec![waiting.clone()])), "0/1 (1 WAIT)");
@@ -211,15 +207,15 @@ fn the_node_card_draws_a_failing_check_under_its_health_line() {
         pid: 1,
         is_alive: true,
     };
-    let state = hypha_node::sdk::msgs::hypha_msgs::NodeState {
+    let state = hypha_sdk::msgs::hypha_msgs::NodeState {
         node: "driver".to_owned(),
-        state: hypha_node::sdk::msgs::hypha_msgs::NodeState::DEGRADED,
-        checks: vec![hypha_node::sdk::msgs::hypha_msgs::NodeCheck {
+        state: hypha_sdk::msgs::hypha_msgs::NodeState::DEGRADED,
+        checks: vec![hypha_sdk::msgs::hypha_msgs::NodeCheck {
             name: "Device".to_owned(),
-            level: hypha_node::sdk::msgs::hypha_msgs::NodeCheck::ERROR,
+            level: hypha_sdk::msgs::hypha_msgs::NodeCheck::ERROR,
             message: "serial port absent".to_owned(),
         }],
-        ..hypha_node::sdk::msgs::hypha_msgs::NodeState::default()
+        ..hypha_sdk::msgs::hypha_msgs::NodeState::default()
     };
     let node_st = (state, Instant::now());
     let mut terminal = Terminal::new(TestBackend::new(100, 8)).unwrap();

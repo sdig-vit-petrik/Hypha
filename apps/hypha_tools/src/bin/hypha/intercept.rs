@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use clap::Parser;
-use hypha_node::sdk::message::EncodeInto as _;
-use hypha_node::sdk::msgs::std_msgs::String as StringMessage;
-use hypha_node::sdk::{
+use hypha_sdk::message::EncodeInto as _;
+use hypha_sdk::msgs::std_msgs::String as StringMessage;
+use hypha_sdk::{
     AttachmentId, BusNode, Delivery, PublisherOptions, RawPublisher, StopReason, SubscriberOptions,
     WaitSet,
 };

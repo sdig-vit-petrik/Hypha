@@ -3,7 +3,7 @@
 //! advanced its clock for the timeout ends the wait, whether it went quiet or keeps
 //! reporting a clock it never raises.
 
-use hypha_node::sdk::clock_barrier::Participants;
+use hypha_sdk::clock_barrier::Participants;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 

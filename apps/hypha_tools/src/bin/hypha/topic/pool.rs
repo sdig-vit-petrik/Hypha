@@ -2,7 +2,7 @@
 //! message size, from the one rule of the transport.
 
 use clap::Args;
-use hypha_node::sdk::{DEFAULT_LOANED_SAMPLES, PoolSize, UNDECLARED_SUBSCRIBER_SLOTS, pool_size};
+use hypha_sdk::{DEFAULT_LOANED_SAMPLES, PoolSize, UNDECLARED_SUBSCRIBER_SLOTS, pool_size};
 use std::process::ExitCode;
 
 /// The limits of a policy and the size of a message. A limit not given is that of hypha's

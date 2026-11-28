@@ -68,7 +68,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `iox2*` under `/tmp/iceoryx2` on macOS, not `/dev/shm`.
 - A node with a few dozen ports needs more than 256 open files. iceoryx2 holds
   several descriptors per service (shared memory, static configuration, event
-  sockets): the MRS `control_manager` holds about 320. A macOS terminal starts
+  sockets): the `control_manager` of the MRS port held about 320. A macOS terminal starts
   processes with a soft limit of 256, and past it every service creation fails with
   `InternalFailure`, which names no cause. The first use of the domain therefore
   raises the soft limit to the hard limit, at most 10240 (macOS `OPEN_MAX`), in
@@ -276,13 +276,13 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `InvalidState`. A second `Node` with another parameter file also throws
   `std::runtime_error` with status `InvalidState` (cpp-api §2). The engine
   creates no thread: a slow disk delays the thread that logs.
-- `unsafe` is `forbid` workspace-wide. Six crates set their own
-  `[lints]` table: `hypha_node` and `hypha_tools` repeat the workspace levels and forbid
+- `unsafe` is `forbid` workspace-wide. Seven crates set their own
+  `[lints]` table: `hypha_node`, `hypha_sdk` and `hypha_tools` repeat the workspace levels and forbid
   `unsafe` too; `hypha_ffi` (C ABI) and `hypha_sys` (operating-system calls) allow
   `unsafe`, and `hypha_testkit` denies it and allows it in `src/env.rs` alone (the
   tests' `set_env` / `remove_env`). `hypha_testing_mcap`, the test-only MCAP reader,
   denies it and allows it in `src/ffi.rs` alone (its C boundary). `hypha_node` repeats the table and forbids it. The
-  SDK `hypha` calls the safe functions of `hypha_node::safe` and forbids `unsafe`
+  SDK `hypha_sdk` calls the safe functions of `hypha_node::safe` and forbids `unsafe`
   itself. The per-crate table must repeat every other workspace lint — relaxing
   one must not relax the rest. Do not add another crate without a real reason.
 - `clippy::rc_mutex` is denied: `Rc<Mutex<_>>` is not a fix for
@@ -552,7 +552,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   publish, receive, cycle tick, wire codec) reports its benchmark numbers before and
   after, in the commit message. `cargo bench -p hypha_wire --bench codec` measures the
   primitive codec on a 25-byte header and a 64 KiB `float32[]` message;
-  `cargo bench -p hypha_node --bench dispatch` one sample from publish through a
+  `cargo bench -p hypha_sdk --bench dispatch` one sample from publish through a
   `WaitSet` turn to the subscription callback; `cargo bench -p hypha_ffi --bench cycle`
   one cycle tick with one input and one output through the C ABI. The two transport
   benchmarks need `/dev/shm` and `/tmp/iceoryx2`. Compare medians run on the same idle

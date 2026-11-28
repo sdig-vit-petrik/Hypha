@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use hypha_node::sdk::StreamKey;
+use hypha_sdk::StreamKey;
 
 /// The two cross-side data paths that automatic mode can create.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

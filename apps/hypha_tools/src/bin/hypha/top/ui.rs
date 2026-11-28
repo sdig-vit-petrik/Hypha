@@ -5,8 +5,8 @@ use crate::top::inspector::{SchemaCache, decode_lines};
 use crate::top::intercept::{Layout as InterceptLayout, layout_for};
 use crate::top::intercept_ui::{draw_body, draw_hints, draw_too_small};
 use crate::top::state::{AppState, Tab, format_bandwidth, format_bytes, format_rate};
-use hypha_node::sdk::NodeInfo;
-use hypha_node::sdk::{BusNode, StreamKey};
+use hypha_sdk::NodeInfo;
+use hypha_sdk::{BusNode, StreamKey};
 use hypha_tools::approx_f64;
 use hypha_tools::proc_usage::{Usage, format_memory};
 use hypha_tools::stream::{fit_type_label, stream_label};
@@ -371,8 +371,8 @@ fn draw_nodes_tab(f: &mut Frame<'_>, area: Rect, state: &mut AppState, nodes: &[
 
 fn format_node_status(
     is_alive: bool,
-    node_st: Option<&(hypha_node::sdk::msgs::hypha_msgs::NodeState, Instant)>,
-    intro: Option<&hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection>,
+    node_st: Option<&(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)>,
+    intro: Option<&hypha_sdk::msgs::hypha_msgs::NodeIntrospection>,
     is_selected: bool,
     base: Style,
 ) -> (&'static str, Style) {
@@ -380,13 +380,13 @@ fn format_node_status(
         (" \u{25cb} DEAD ", tone(is_selected, base, ERR))
     } else if let Some((st, _)) = node_st {
         match st.state {
-            hypha_node::sdk::msgs::hypha_msgs::NodeState::INPUTS_USABLE => {
+            hypha_sdk::msgs::hypha_msgs::NodeState::INPUTS_USABLE => {
                 (" \u{25cf} OK ", tone_bold(is_selected, base, OK))
             }
-            hypha_node::sdk::msgs::hypha_msgs::NodeState::WAITING => {
+            hypha_sdk::msgs::hypha_msgs::NodeState::WAITING => {
                 (" \u{25b2} WAIT ", tone_bold(is_selected, base, WARN))
             }
-            hypha_node::sdk::msgs::hypha_msgs::NodeState::DEGRADED => {
+            hypha_sdk::msgs::hypha_msgs::NodeState::DEGRADED => {
                 (" \u{2716} DEGR ", tone_bold(is_selected, base, ERR))
             }
             _ => (" \u{25cf} LIVE ", tone(is_selected, base, OK)),
@@ -399,8 +399,8 @@ fn format_node_status(
 }
 
 fn format_node_inputs(
-    node_st: Option<&(hypha_node::sdk::msgs::hypha_msgs::NodeState, Instant)>,
-    intro: Option<&hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection>,
+    node_st: Option<&(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)>,
+    intro: Option<&hypha_sdk::msgs::hypha_msgs::NodeIntrospection>,
     app: &AppState,
     is_selected: bool,
     base: Style,
@@ -413,19 +413,17 @@ fn format_node_inputs(
         let usable = st
             .inputs
             .iter()
-            .filter(|i| i.verdict == hypha_node::sdk::msgs::hypha_msgs::RequiredInput::USABLE)
+            .filter(|i| i.verdict == hypha_sdk::msgs::hypha_msgs::RequiredInput::USABLE)
             .count();
         let stale = st
             .inputs
             .iter()
-            .filter(|i| i.verdict == hypha_node::sdk::msgs::hypha_msgs::RequiredInput::STALE)
+            .filter(|i| i.verdict == hypha_sdk::msgs::hypha_msgs::RequiredInput::STALE)
             .count();
         let wait = st
             .inputs
             .iter()
-            .filter(|i| {
-                i.verdict == hypha_node::sdk::msgs::hypha_msgs::RequiredInput::NEVER_ARRIVED
-            })
+            .filter(|i| i.verdict == hypha_sdk::msgs::hypha_msgs::RequiredInput::NEVER_ARRIVED)
             .count();
 
         // An input whose own stream has no live publisher while another version has: the
@@ -640,8 +638,8 @@ fn draw_node_summary_card(
     f: &mut Frame<'_>,
     area: Rect,
     node: &NodeInfo,
-    node_st: Option<&(hypha_node::sdk::msgs::hypha_msgs::NodeState, Instant)>,
-    node_intro: Option<&hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection>,
+    node_st: Option<&(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)>,
+    node_intro: Option<&hypha_sdk::msgs::hypha_msgs::NodeIntrospection>,
 ) {
     let name_display = if node.name.is_empty() { "<unnamed>" } else { node.name.as_str() };
     let exe_display = if node.executable.is_empty() { "<none>" } else { node.executable.as_str() };
@@ -785,7 +783,7 @@ fn bus_rates(state: &AppState, topic: &str, md5: &str) -> (String, String) {
 
 /// The type of an introspected endpoint and the start of its MD5; `?` for an untyped one.
 fn endpoint_type(
-    endpoint: &hypha_node::sdk::msgs::hypha_msgs::IntrospectedEndpoint,
+    endpoint: &hypha_sdk::msgs::hypha_msgs::IntrospectedEndpoint,
     width: usize,
 ) -> String {
     if endpoint.data_type.is_empty() {
@@ -798,7 +796,7 @@ fn endpoint_type(
 fn endpoint_row(
     state: &AppState,
     tag: Cell<'static>,
-    endpoint: &hypha_node::sdk::msgs::hypha_msgs::IntrospectedEndpoint,
+    endpoint: &hypha_sdk::msgs::hypha_msgs::IntrospectedEndpoint,
     policy: String,
     type_width: usize,
 ) -> Row<'static> {
@@ -817,7 +815,7 @@ fn endpoint_row(
 fn draw_node_endpoints_table(
     f: &mut Frame<'_>,
     area: Rect,
-    intro: &hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection,
+    intro: &hypha_sdk::msgs::hypha_msgs::NodeIntrospection,
     state: &AppState,
 ) {
     let header = header_row(&["DIR", "TOPIC", "TYPE", "BUS HZ", "BW", "POLICY"]);
@@ -866,12 +864,12 @@ fn draw_node_endpoints_table(
 
 /// The samples an input never delivered, the frames its subscriber refused and those
 /// it could not decode: `dropped/rejected/undecodable`.
-fn input_counters_text(input: &hypha_node::sdk::msgs::hypha_msgs::RequiredInput) -> String {
+fn input_counters_text(input: &hypha_sdk::msgs::hypha_msgs::RequiredInput) -> String {
     format!("{}/{}/{}", input.dropped, input.rejected, input.undecodable)
 }
 
 /// The words that follow a verdict: ` STAGNANT` and ` IGNORED` when they hold.
-fn input_flags_text(input: &hypha_node::sdk::msgs::hypha_msgs::RequiredInput) -> String {
+fn input_flags_text(input: &hypha_sdk::msgs::hypha_msgs::RequiredInput) -> String {
     let mut flags = String::new();
     if input.stagnant {
         flags.push_str(" STAGNANT");
@@ -885,7 +883,7 @@ fn input_flags_text(input: &hypha_node::sdk::msgs::hypha_msgs::RequiredInput) ->
 /// One detail line per cycle: steps, missed periods, the step time in ms as median, 99th
 /// percentile and maximum since the start and over the recent window, the last step,
 /// overruns and output drops.
-fn cycle_line_text(cycle: &hypha_node::sdk::msgs::hypha_msgs::CycleState) -> String {
+fn cycle_line_text(cycle: &hypha_sdk::msgs::hypha_msgs::CycleState) -> String {
     let ms = |nanos: u64| approx_f64(nanos) / 1_000_000.0;
     format!(
         "{}: {} steps, {} missed, step p50/p99/max {:.2}/{:.2}/{:.2} ms, recent {:.2}/{:.2}/{:.2}, \
@@ -906,7 +904,7 @@ fn cycle_line_text(cycle: &hypha_node::sdk::msgs::hypha_msgs::CycleState) -> Str
 }
 
 fn format_input_verdict(
-    verdict_info: Option<&hypha_node::sdk::msgs::hypha_msgs::RequiredInput>,
+    verdict_info: Option<&hypha_sdk::msgs::hypha_msgs::RequiredInput>,
     required: bool,
 ) -> (String, Style) {
     let (text, style) = format_input_verdict_word(verdict_info, required);
@@ -915,18 +913,18 @@ fn format_input_verdict(
 }
 
 fn format_input_verdict_word(
-    verdict_info: Option<&hypha_node::sdk::msgs::hypha_msgs::RequiredInput>,
+    verdict_info: Option<&hypha_sdk::msgs::hypha_msgs::RequiredInput>,
     required: bool,
 ) -> (String, Style) {
     if let Some(v) = verdict_info {
         match v.verdict {
-            hypha_node::sdk::msgs::hypha_msgs::RequiredInput::USABLE => {
+            hypha_sdk::msgs::hypha_msgs::RequiredInput::USABLE => {
                 ("● USABLE".to_string(), Style::default().fg(OK).add_modifier(Modifier::BOLD))
             }
-            hypha_node::sdk::msgs::hypha_msgs::RequiredInput::NEVER_ARRIVED => {
+            hypha_sdk::msgs::hypha_msgs::RequiredInput::NEVER_ARRIVED => {
                 ("○ WAITING".to_string(), Style::default().fg(WARN).add_modifier(Modifier::BOLD))
             }
-            hypha_node::sdk::msgs::hypha_msgs::RequiredInput::STALE => {
+            hypha_sdk::msgs::hypha_msgs::RequiredInput::STALE => {
                 if v.age_nanos > 0 {
                     (
                         format!("✖ STALE ({:.1}s)", approx_f64(v.age_nanos) / 1_000_000_000.0),
@@ -945,7 +943,7 @@ fn format_input_verdict_word(
     }
 }
 
-fn format_input_policy(input: &hypha_node::sdk::msgs::hypha_msgs::IntrospectedInput) -> String {
+fn format_input_policy(input: &hypha_sdk::msgs::hypha_msgs::IntrospectedInput) -> String {
     let mut policy_parts = Vec::new();
     if input.mode == 0 {
         policy_parts.push("latest".to_string());
@@ -969,10 +967,10 @@ fn format_input_policy(input: &hypha_node::sdk::msgs::hypha_msgs::IntrospectedIn
 /// MD5, is found by its topic alone only when one input has that topic: with two, none is
 /// its own.
 fn verdict_of<'a>(
-    state: &'a hypha_node::sdk::msgs::hypha_msgs::NodeState,
-    binding: &hypha_node::sdk::msgs::hypha_msgs::IntrospectedInput,
+    state: &'a hypha_sdk::msgs::hypha_msgs::NodeState,
+    binding: &hypha_sdk::msgs::hypha_msgs::IntrospectedInput,
     md5: &str,
-) -> Option<&'a hypha_node::sdk::msgs::hypha_msgs::RequiredInput> {
+) -> Option<&'a hypha_sdk::msgs::hypha_msgs::RequiredInput> {
     let mut on_topic = state.inputs.iter().filter(|input| input.topic == binding.topic);
     if md5.is_empty() {
         let only = on_topic.next()?;
@@ -987,7 +985,7 @@ fn verdict_of<'a>(
 /// publisher, whatever the verdict (an input without a limit stays `Usable` on its last old
 /// value); yellow when the input's own stream is published as well, as in a migration.
 fn other_schemas_cell(
-    verdict: Option<&hypha_node::sdk::msgs::hypha_msgs::RequiredInput>,
+    verdict: Option<&hypha_sdk::msgs::hypha_msgs::RequiredInput>,
     own_is_published: bool,
 ) -> (String, Style) {
     let Some(verdict) = verdict else {
@@ -1004,7 +1002,7 @@ fn other_schemas_cell(
         .iter()
         .map(|schema| {
             let known = (!schema.data_type.is_empty() && !schema.md5.is_empty()).then(|| {
-                hypha_node::sdk::ResolvedSchema {
+                hypha_sdk::ResolvedSchema {
                     data_type: schema.data_type.clone(),
                     md5: schema.md5.clone(),
                     definition: String::new(),
@@ -1020,8 +1018,8 @@ fn other_schemas_cell(
 fn draw_node_bindings_table(
     f: &mut Frame<'_>,
     area: Rect,
-    intro: &hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection,
-    node_st: Option<&(hypha_node::sdk::msgs::hypha_msgs::NodeState, Instant)>,
+    intro: &hypha_sdk::msgs::hypha_msgs::NodeIntrospection,
+    node_st: Option<&(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)>,
     state: &AppState,
 ) {
     let header = header_row(&[

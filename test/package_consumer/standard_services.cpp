@@ -4,14 +4,11 @@
 #include "standard_services.h"
 
 #include <nav_msgs/GetMap.h>
-#include <nav_msgs/srv/get_map.hpp>
 #include <sensor_msgs/FocusMeasure.h>
 #include <sensor_msgs/SetCameraInfo.h>
 #include <sensor_msgs/SetFocusRegion.h>
-#include <sensor_msgs/srv/set_focus_region.hpp>
 
 #include <string_view>
-#include <type_traits>
 
 bool standardServicesUsable()
 {
@@ -31,11 +28,5 @@ bool standardServicesUsable()
     const bool added =
         std::string_view(sensor_msgs::SetFocusRegion::TYPE_NAME) == "sensor_msgs/SetFocusRegion"
         && measure.focus.width == 32U;
-
-    // The ROS 2 names cover both: the shipped service and the added one.
-    static_assert(std::is_same_v<nav_msgs::srv::GetMap::Request, nav_msgs::srv::GetMap_Request>);
-    static_assert(std::is_same_v<
-                  sensor_msgs::srv::SetFocusRegion::Request,
-                  sensor_msgs::srv::SetFocusRegion_Request>);
     return shipped && added;
 }

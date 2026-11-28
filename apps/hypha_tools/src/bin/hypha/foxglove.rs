@@ -2,7 +2,7 @@
 
 use crate::cli::{connect, parse_cli};
 use clap::Parser;
-use hypha_node::sdk::{StreamFollower, StreamSelector};
+use hypha_sdk::{StreamFollower, StreamSelector};
 use hypha_tools::following::Following;
 use hypha_tools::foxglove::{BridgeConfig, FOXGLOVE_SUBPROTOCOL, FoxgloveBridge, ServerOptions};
 use hypha_tools::stream::follow_error_text;

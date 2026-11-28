@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/hypha_time", "crates/hypha_wire", "crates/hypha_msgdef", "crates/hypha_msggen", "crates/hypha_core", "crates/hypha_cycle", "crates/hypha_runtime","crates/hypha_node", "crates/hypha_ffi", "crates/hypha_testkit", "crates/hypha_iceoryx2", "crates/hypha_msgs", "crates/hypha_log", "crates/hypha_sys", "crates/hypha_testing_mcap",
+members = ["crates/hypha_time", "crates/hypha_wire", "crates/hypha_msgdef", "crates/hypha_msggen", "crates/hypha_core", "crates/hypha_cycle", "crates/hypha_runtime","crates/hypha_node", "crates/hypha_sdk", "crates/hypha_ffi", "crates/hypha_testkit", "crates/hypha_iceoryx2", "crates/hypha_msgs", "crates/hypha_log", "crates/hypha_sys", "crates/hypha_testing_mcap",
     "apps/hypha_tools", "apps/hypha_ros_bridge"]
 exclude = ["fuzz", "vendor"]
 

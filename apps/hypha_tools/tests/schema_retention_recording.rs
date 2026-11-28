@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use hypha_node::sdk::{BusNode, SampleIdentity};
+use hypha_sdk::{BusNode, SampleIdentity};
 use hypha_testkit::unique_name;
 use hypha_tools::record_session::RecorderSession;
 use hypha_tools::recorder::Recorder;

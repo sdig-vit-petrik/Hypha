@@ -1,6 +1,5 @@
 //! Receiving: callback delivery remains ephemeral; owning receive keeps one
 //! transport sample until its explicit release.
-
 //!
 //! `hypha_subscribe_typed` is the one way to create a subscriber; the caller releases it
 //! with `hypha_subscriber_destroy`. A null `data_type` means no type, otherwise it must be
@@ -327,7 +326,8 @@ impl HyphaSubscriber {
     }
 
     /// Frames sent before the first accepted from each publisher.
-    pub(crate) fn validator_sent_before_first(&self) -> u64 {
+    #[must_use]
+    pub fn validator_sent_before_first(&self) -> u64 {
         self.validator.sent_before_first()
     }
 

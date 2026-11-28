@@ -2,9 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use super::*;
-use hypha_node::sdk::msgs::hypha_msgs::{
-    IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput,
-};
+use hypha_sdk::msgs::hypha_msgs::{IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput};
 
 fn endpoint(id: u64, topic: &str, output_cycle: &str) -> IntrospectedEndpoint {
     IntrospectedEndpoint {

@@ -116,7 +116,7 @@ void        hypha_deferred_destroy(HyphaDeferred*);
 
 - **CLI (`hypha service`, Stage 1b):** `list`, `info <s>`, `call <s> [toml]` (TOML only: no body calls a request of no fields and prints the template of any other; uses the CLI observer slot; the server logs CLI calls at INFO with pid). Exit codes: 0 answered, 1 a tool failure, 2–6 refused, no server, not sent, server lost, timeout. Not built: per-outcome counts in `list` (Stage 2) and the paused-clock notice.
 - **Call log (Stage 1b, as built):** topic `<service>/calls` under policy `serviceCalls` (the service's clients and tools publish, depth 4); a record holds at most 2 KiB besides the first 16 KiB of the request and of the response (lower when the policy's bound is), with the original lengths and a `truncated` flag, its reason cut at 1 KiB.
-- **Rust SDK:** blocking `hypha_node::sdk::ServiceClient::call_and_wait` only (for tools).
+- **Rust SDK:** blocking `hypha_sdk::ServiceClient::call_and_wait` only (for tools).
 - **`StepHarness` (Stage 1c):** `request(port, req)`, `calls(port)`, `answer(port, resp)`, `outcome(port, ...)`.
 
 ## 7. Staging, requirements, and evidence
@@ -126,7 +126,7 @@ void        hypha_deferred_destroy(HyphaDeferred*);
 | **1a Transport** | `hypha_iceoryx2::service`: ports, name lock, dead reclaim, role CRC sealing, slot table, liveness probe, listing | Done (`#270`) |
 | **1b Runtime, C ABI, C++, CLI** | `hypha_node` runtime, blocking clients, C ABI, `advertiseService`/`serviceClient`, `std_srvs`, call log, `hypha service` | Done (#286, #297) |
 | **1c Cycles & lockstep** | `Requests<Srv>`, `Calls<Srv>`, strict-cut lockstep + §6.6 amendment, `StepHarness`, `hypha::Sequence` | Done (#311, #314) |
-| **1d Migration** | Port MRS host & Autoware shim; delete `mrs_bridge/Call` and `ServiceCall` | Pending |
+| **1d Migration** | The MRS host and the Autoware shim left this repository (#329); delete `ServiceCall` | Pending |
 | **2–6 Follow-ups** | Introspection/`hypha top` (2), `Requests` trigger (3), `hypha play --serve/--call` (4), ROS 1 bridge (5), typed loans (6) | Pending |
 
 **Requirements:** **FSR-42** (typed `.srv` request/response, single server per name, 6 distinct outcomes, no silent loss), **FSR-43** (framework-time timeout, blocking refused on dispatch thread), **FSR-44** (deterministic strict-cut replay); widens FSR-09/10/13/22/24/26/41 and NFR-05.

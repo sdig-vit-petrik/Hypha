@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use hypha_node::sdk::message::DecodeOwned as _;
+use hypha_sdk::message::DecodeOwned as _;
 use hypha_tools::intercept_doc::{
     BackendState, InterceptConfig, InterceptionSpec, InterceptionState, OverrideSpec, load_config,
     parse_config, write_config_atomic,
@@ -505,7 +505,7 @@ impl InterceptView {
 
     /// Takes one state document.
     pub(crate) fn on_state(&mut self, payload: &[u8], now: Instant) {
-        let decoded = hypha_node::sdk::msgs::std_msgs::String::decode_from(payload)
+        let decoded = hypha_sdk::msgs::std_msgs::String::decode_from(payload)
             .map_err(|error| error.to_string())
             .and_then(|message| {
                 toml::from_str::<BackendState>(&message.data).map_err(|error| error.to_string())
@@ -1026,7 +1026,7 @@ fn remove_char(text: &mut String, at: usize) {
 pub(crate) mod tests {
     use super::*;
     use crate::top::state::AppState;
-    use hypha_node::sdk::message::EncodeInto as _;
+    use hypha_sdk::message::EncodeInto as _;
     use hypha_tools::intercept_doc::InterceptionState;
 
     pub(crate) const ROOT: &str = "test_msgs/Battery";
@@ -1057,8 +1057,7 @@ MSG: test_msgs/Cell\nfloat32 voltage\n";
                 ..InterceptionState::default()
             }],
         };
-        let message =
-            hypha_node::sdk::msgs::std_msgs::String { data: toml::to_string(&state).unwrap() };
+        let message = hypha_sdk::msgs::std_msgs::String { data: toml::to_string(&state).unwrap() };
         let mut buffer = vec![0; message.encoded_len()];
         message.encode_into(&mut buffer).unwrap();
         buffer

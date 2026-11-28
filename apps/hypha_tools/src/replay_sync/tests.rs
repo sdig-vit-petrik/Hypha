@@ -46,11 +46,11 @@ fn a_progress_name_that_is_not_text_is_refused() {
 
 #[test]
 fn the_progress_definition_hashes_to_the_generated_type() {
-    let md5 = hypha_node::sdk::md5::md5_from_definition(PROGRESS_DATA_TYPE, PROGRESS_DEFINITION);
+    let md5 = hypha_sdk::md5::md5_from_definition(PROGRESS_DATA_TYPE, PROGRESS_DEFINITION);
     assert_eq!(md5.as_deref(), Some(Progress::SCHEMA_HASH));
-    let clock = hypha_node::sdk::msgs::rosgraph_msgs::Clock::TYPE_NAME;
-    let md5 = hypha_node::sdk::md5::md5_from_definition(clock, CLOCK_DEFINITION);
-    assert_eq!(md5.as_deref(), Some(hypha_node::sdk::msgs::rosgraph_msgs::Clock::SCHEMA_HASH));
+    let clock = hypha_sdk::msgs::rosgraph_msgs::Clock::TYPE_NAME;
+    let md5 = hypha_sdk::md5::md5_from_definition(clock, CLOCK_DEFINITION);
+    assert_eq!(md5.as_deref(), Some(hypha_sdk::msgs::rosgraph_msgs::Clock::SCHEMA_HASH));
 }
 
 #[test]
@@ -96,8 +96,7 @@ fn the_clock_payload_splits_seconds_and_nanoseconds() {
     assert_eq!(payload.to_vec(), expected);
     for nanos in [0_u64, 1, 1_500_000_000, 1_700_000_000_123_456_789] {
         let payload = clock_payload(nanos).expect("in range");
-        let decoded = hypha_node::sdk::RosTime::decode_clock(&payload)
-            .map(hypha_node::sdk::RosTime::as_nanos);
+        let decoded = hypha_sdk::RosTime::decode_clock(&payload).map(hypha_sdk::RosTime::as_nanos);
         assert_eq!(decoded, Some(nanos));
     }
     assert!(clock_payload(u64::MAX).is_err(), "seconds beyond u32 are refused");

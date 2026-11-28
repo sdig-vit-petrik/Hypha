@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use hypha_node::sdk::codec::{CodecError, Reader};
+use hypha_sdk::codec::{CodecError, Reader};
 
 use crate::msg_reflect::{MessageSchema, WalkEvent, format_significant, walk};
 

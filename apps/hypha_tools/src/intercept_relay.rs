@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use hypha_node::sdk::ResolvedSchema;
+use hypha_sdk::ResolvedSchema;
 
 use crate::intercept_doc::{InterceptionSpec, InterceptionState, RelayState};
 use crate::msg_patch::{Override, apply};

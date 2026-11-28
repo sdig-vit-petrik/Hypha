@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
-use hypha_node::sdk::{
+use hypha_sdk::{
     BusNode, CallOutcome, ListedService, ServiceDefinitions, ServicePolicy, call_log_topic,
 };
 use hypha_tools::msg_reflect::MessageSchema;

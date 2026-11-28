@@ -1,7 +1,7 @@
 //! The node graph of the bus: which node publishes and which subscribes each topic,
 //! the health of every node, and the feedback loops between nodes.
 
-use hypha_node::sdk::msgs::hypha_msgs::{NodeIntrospection, NodeState};
+use hypha_sdk::msgs::hypha_msgs::{NodeIntrospection, NodeState};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -326,7 +326,7 @@ fn expand(pattern: &str, universe: &BTreeSet<String>) -> Vec<String> {
     }
     let matches: Vec<String> = universe
         .iter()
-        .filter(|topic| hypha_node::sdk::topic_matches_pattern(pattern, topic))
+        .filter(|topic| hypha_sdk::topic_matches_pattern(pattern, topic))
         .cloned()
         .collect();
     if matches.is_empty() {

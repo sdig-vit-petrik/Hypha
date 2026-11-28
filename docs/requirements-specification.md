@@ -53,7 +53,7 @@ serialization, MCAP, the Foxglove protocol.
 - T (Test): an automated test that `./test.sh` runs.
 - A (Analysis): a calculation or a static analysis.
 - I (Inspection): reading the code, a schema or a generated file.
-- D (Demonstration): a run of a real system by hand, such as an MRS flight of `examples/check.sh` or the bridge against a live ROS 1 graph.
+- D (Demonstration): a run of a real system by hand, such as the bridge against a live ROS 1 graph.
 
 ---
 

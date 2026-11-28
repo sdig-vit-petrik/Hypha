@@ -9,8 +9,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use hypha_node::sdk::message::DecodeOwned;
-use hypha_node::sdk::msgs::sensor_msgs::{Imu, PointCloud2, PointField};
+use hypha_sdk::message::DecodeOwned;
+use hypha_sdk::msgs::sensor_msgs::{Imu, PointCloud2, PointField};
 use hypha_tools::player::Player;
 
 /// A CDR writer: little-endian plain CDR, each primitive aligned to its size from the end

@@ -15,7 +15,7 @@
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use hypha_node::sdk::msgdef::spec::MAX_NESTING_DEPTH;
+use hypha_sdk::msgdef::spec::MAX_NESTING_DEPTH;
 use toml::{Table, Value};
 
 use crate::msg_patch::{ScalarValue, encode_scalar, read_scalar};

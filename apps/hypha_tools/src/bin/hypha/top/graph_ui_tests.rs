@@ -2,8 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use super::*;
-use hypha_node::sdk::message::EncodeInto as _;
-use hypha_node::sdk::msgs::hypha_msgs::{
+use hypha_sdk::message::EncodeInto as _;
+use hypha_sdk::msgs::hypha_msgs::{
     IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput, NodeIntrospection,
 };
 use ratatui::Terminal;
@@ -41,7 +41,7 @@ fn receive(state: &mut AppState, manifest: &NodeIntrospection) {
     let mut buffer = vec![0_u8; manifest.encoded_len()];
     let length = manifest.encode_into(&mut buffer).unwrap();
     buffer.truncate(length);
-    let hash = hypha_node::sdk::schema_hash_from_md5(NodeIntrospection::SCHEMA_HASH).unwrap();
+    let hash = hypha_sdk::schema_hash_from_md5(NodeIntrospection::SCHEMA_HASH).unwrap();
     state.on_sample(&format!("/{}/introspection", manifest.node), hash, &buffer);
 }
 

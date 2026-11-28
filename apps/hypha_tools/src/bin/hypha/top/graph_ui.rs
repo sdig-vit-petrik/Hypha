@@ -8,7 +8,7 @@ use crate::top::graph_layout::{BOX_HEIGHT, Layout, Segment, layout};
 use crate::top::state::{AppState, Tab};
 use crate::top::ui::muted_block;
 use crossterm::event::KeyCode;
-use hypha_node::sdk::NodeInfo;
+use hypha_sdk::NodeInfo;
 use hypha_tools::theme::{ACCENT, ACCENT2, ERR, FG, MUTED, OK, WARN};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout as Split, Rect};

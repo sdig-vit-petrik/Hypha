@@ -228,7 +228,7 @@ pub fn supervise_unit(config: &UnitConfig) -> Result<u8, String> {
                 return Ok(exit_code_for(status, false));
             }
             RestartDecision::RestartNow => {
-                rejoin_after = Some(hypha_node::sdk::clock::steady_now_nanos());
+                rejoin_after = Some(hypha_sdk::clock::steady_now_nanos());
                 say!(
                     "[hypha launch] '{}' {} (simulated clock went back); restarting now",
                     config.name,
@@ -352,7 +352,7 @@ fn spawn_node(config: &UnitConfig, rejoin_after: Option<i64>) -> std::io::Result
     // The node gets SIGTERM when the supervisor dies, and does not run when the
     // supervisor died before the node could ask for that.
     #[cfg(target_os = "linux")]
-    hypha_node::sdk::sys::set_parent_death_signal(&mut command, nix::libc::SIGTERM)?;
+    hypha_sdk::sys::set_parent_death_signal(&mut command, nix::libc::SIGTERM)?;
     command.spawn()
 }
 

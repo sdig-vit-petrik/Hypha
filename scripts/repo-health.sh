@@ -18,7 +18,7 @@ top_tests = core_tests = 0
 for p in files:
     if not (p.endswith(exts) or p.endswith("CMakeLists.txt")):
         continue
-    if p.startswith(("crates/hypha-cxx/upstream/", "examples/autoware/")):
+    if p.startswith("crates/hypha-cxx/upstream/"):
         continue
     n = pathlib.Path(p).read_bytes().count(b"\n")
     if p.startswith("docs/"):

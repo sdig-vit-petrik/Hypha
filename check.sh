@@ -15,9 +15,9 @@ rustc --version
 # reference names a test in the tree.
 python3 -I scripts/traceability.py render --verify
 python3 -I scripts/test_traceability.py
-# examples/autoware: the vendored files against their manifests, and every patch applies.
-python3 -I examples/autoware/tools/port.py verify
-python3 -I examples/autoware/tools/test_port.py
+# The SDK's vendored upstream files against their manifests.
+python3 -I scripts/vendor.py verify
+python3 -I scripts/test_vendor.py
 ./scripts/check-features.sh
 git ls-files '*.sh' | xargs shellcheck --severity=warning --external-sources
 
@@ -75,7 +75,7 @@ fi
 # A poisoned lock is recovered once per crate and kind of lock, in the crate's helper
 # (docs/rust-style.md, "Locks"), not at a call site.
 lock_helpers='crates/hypha_core/src/lib.rs crates/hypha_cycle/src/lib.rs crates/hypha_iceoryx2/src/lib.rs
-crates/hypha_log/src/engine.rs crates/hypha_node/src/lib.rs crates/hypha_runtime/src/schema.rs
+crates/hypha_log/src/engine.rs crates/hypha_node/src/lib.rs crates/hypha_runtime/src/schema.rs crates/hypha_sdk/src/lib.rs
 crates/hypha_time/src/registry.rs'
 spelled_out="$(git grep -l 'PoisonError::into_inner' -- 'crates/*/src/*' | grep -vxF -f <(tr ' ' '\n' <<<"$lock_helpers") || true)"
 if [[ -n "$spelled_out" ]]; then
@@ -109,6 +109,13 @@ forbidden_sys_edge="${forbidden_sys_edge//hypha_iceoryx2/hypha_sys}"
 if cargo metadata --format-version 1 --locked --offline --no-deps | python3 -I -c "$forbidden_sys_edge" \
     | ./scripts/check-deps.sh /dev/stdin >/dev/null 2>&1; then
   echo "scripts/check-deps.sh accepted hypha_ffi depending on hypha_sys" >&2
+  exit 1
+fi
+# ... and a tool that uses the node runtime past the Rust SDK.
+forbidden_node_edge="${forbidden_edge//hypha_iceoryx2/hypha_node}"
+if cargo metadata --format-version 1 --locked --offline --no-deps | python3 -I -c "$forbidden_node_edge" \
+    | ./scripts/check-deps.sh /dev/stdin >/dev/null 2>&1; then
+  echo "scripts/check-deps.sh accepted a tool that depends on hypha_node" >&2
   exit 1
 fi
 

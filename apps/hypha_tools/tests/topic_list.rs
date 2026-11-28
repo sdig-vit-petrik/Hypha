@@ -3,8 +3,8 @@
 //! topics that publish, and the command does not listen.
 #![allow(clippy::expect_used, clippy::panic)]
 
-use hypha_node::sdk::md5::md5_from_definition;
-use hypha_node::sdk::{BusNode, RawPublisher};
+use hypha_sdk::md5::md5_from_definition;
+use hypha_sdk::{BusNode, RawPublisher};
 use hypha_testkit::unique_name;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -101,7 +101,7 @@ fn a_stream_without_a_definition_is_listed_by_its_schema_hash() {
     let (bus, topic) = setup("tl_bare");
     let md5 = "00112233445566778899aabbccddeeff";
     let _bare = bus.publish_raw(&topic, DATA_TYPE, md5, "").expect("a publisher");
-    let hash = hypha_node::sdk::schema_hash_from_md5(md5).expect("hash");
+    let hash = hypha_sdk::schema_hash_from_md5(md5).expect("hash");
 
     let (output, _) = run(&[], None);
 

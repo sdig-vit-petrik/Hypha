@@ -68,8 +68,8 @@ These are not visible from the lint configuration alone.
   `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader. The lint levels hold
   this: the workspace forbids `unsafe_code`; `hypha_ffi` and `hypha_sys` allow it;
   `hypha_testkit` denies it and `src/env.rs` allows it; `hypha_testing_mcap` denies it
-  and `src/ffi.rs` allows it; `hypha_node` and `hypha_tools` forbid it, and
-  `hypha_tools` reaches its two OS calls through `hypha_node::sdk::sys`.
+  and `src/ffi.rs` allows it; `hypha_node`, `hypha_sdk` and `hypha_tools` forbid it, and
+  `hypha_tools` reaches its two OS calls through `hypha_sdk::sys`.
 - **Public items are documented and reachable.** `missing_docs` and
   `unreachable_pub` are denied: an item is `pub` only if a caller outside the
   crate uses it; otherwise `pub(crate)` or private.
@@ -106,7 +106,7 @@ id. "planned (RSn)" is a phase 7 card that will turn the rule on; it becomes
 | The few `macro_rules!` use `$crate`/std paths and local names only | gui_SJMrWDYZ0dN4 Names in a macro definition shall use a fully qualified path; gui_8hs33nyp0ipX Shall ensure complete hygiene of macros | partial: by review |
 | `unsafe_code` = forbid, except `hypha_ffi`, `hypha_sys`, `hypha_testkit/src/env.rs` and `hypha_testing_mcap/src/ffi.rs` | none (Unsafety chapter empty) | enforced |
 | `unsafe` only in `hypha_ffi`, `hypha_sys`, the test-only `hypha_testkit/src/env.rs` and the test-only `hypha_testing_mcap/src/ffi.rs` | none (Unsafety chapter empty) | enforced |
-| `clippy::missing_safety_doc` = deny (`hypha_ffi`, `hypha_node`, `hypha_tools`) | none (Unsafety chapter empty) | enforced |
+| `clippy::missing_safety_doc` = deny (`hypha_ffi`, `hypha_node`, `hypha_sdk`, `hypha_tools`) | none (Unsafety chapter empty) | enforced |
 | `clippy::undocumented_unsafe_blocks`, `clippy::multiple_unsafe_ops_per_block` = deny | none (Unsafety chapter empty) | planned (RS3) |
 | `clippy::non_send_fields_in_send_ty` = deny | none (Concurrency chapter empty) | enforced |
 | `clippy::unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`, `exit` = deny | none (Exceptions And Errors chapter empty) | enforced |

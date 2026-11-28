@@ -16,11 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::load::probe::PROBE_HEADER_BYTES;
 use crate::recorder::McapCompression;
-use hypha_node::sdk::DEFAULT_MAX_DEPTH;
+use hypha_sdk::DEFAULT_MAX_DEPTH;
 
 /// Subscribers a topic admits from processes that declare no subscriber policy, as
 /// `hypha load` workers and `hypha record` are; a further one is refused by the transport.
-pub use hypha_node::sdk::UNDECLARED_SUBSCRIBER_SLOTS;
+pub use hypha_sdk::UNDECLARED_SUBSCRIBER_SLOTS;
 
 /// The name the report gives the recorder's process, which no worker may take.
 pub const RECORDER_PROCESS: &str = "recorder";

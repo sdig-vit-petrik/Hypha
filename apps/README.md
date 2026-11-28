@@ -8,7 +8,7 @@ The programs that ship beside the hypha SDK:
 | `apps/hypha_ros_bridge` | The ROS 1 Noetic bridge ([its README](hypha_ros_bridge/README.md)) |
 
 They are members of the repository's Cargo workspace and use only the Rust SDK,
-`hypha_node::sdk` (`scripts/check-deps.sh` enforces it), so they always build against the runtime
+`hypha_sdk` (`scripts/check-deps.sh` enforces it), so they always build against the runtime
 of the same commit. They link that runtime statically and need no `libhypha_ffi` at run time; the
 C++ SDK and its applications do.
 

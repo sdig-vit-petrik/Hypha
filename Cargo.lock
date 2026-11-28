@@ -1558,7 +1558,6 @@ dependencies = [
 name = "hypha_node"
 version = "0.3.0"
 dependencies = [
- "criterion",
  "hypha_core",
  "hypha_cycle",
  "hypha_iceoryx2",
@@ -1579,7 +1578,7 @@ name = "hypha_ros_bridge"
 version = "0.3.0"
 dependencies = [
  "clap",
- "hypha_node",
+ "hypha_sdk",
  "hypha_testkit",
  "log",
  "reqwest 0.12.28",
@@ -1604,6 +1603,15 @@ dependencies = [
  "log",
  "proptest",
  "transforms",
+]
+
+[[package]]
+name = "hypha_sdk"
+version = "0.3.0"
+dependencies = [
+ "criterion",
+ "hypha_node",
+ "hypha_testkit",
 ]
 
 [[package]]
@@ -1638,6 +1646,7 @@ dependencies = [
  "clap",
  "crossterm",
  "hypha_node",
+ "hypha_sdk",
  "hypha_testkit",
  "mcap",
  "nix 0.29.0",

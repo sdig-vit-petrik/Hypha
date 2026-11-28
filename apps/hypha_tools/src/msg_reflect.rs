@@ -5,10 +5,10 @@ use std::fmt::Write as FmtWrite;
 use std::ops::Range;
 use std::sync::Arc;
 
-use hypha_node::sdk::codec::{CodecError, Reader};
-use hypha_node::sdk::msgdef::definition::parse_definition;
-use hypha_node::sdk::msgdef::resolve::SpecSet;
-use hypha_node::sdk::msgdef::spec::{Field, MAX_NESTING_DEPTH, Multiplicity, TypeName};
+use hypha_sdk::codec::{CodecError, Reader};
+use hypha_sdk::msgdef::definition::parse_definition;
+use hypha_sdk::msgdef::resolve::SpecSet;
+use hypha_sdk::msgdef::spec::{Field, MAX_NESTING_DEPTH, Multiplicity, TypeName};
 
 /// Builtin scalar and primitive types in ROS 1.
 pub const BUILTIN_TYPES: &[&str] = &[
@@ -58,7 +58,7 @@ impl MessageSchema {
         let root = TypeName::new(package, name);
         let specs = parse_definition(&root, definition_text).map_err(|error| error.to_string())?;
         // The decoders walk the definition per message: bound that walk once here.
-        hypha_node::sdk::msgdef::resolve::check_expansion(&specs, &root)
+        hypha_sdk::msgdef::resolve::check_expansion(&specs, &root)
             .map_err(|error| error.to_string())?;
         Ok(Self { specs, cache: HashMap::new() })
     }
@@ -94,7 +94,7 @@ impl SchemaCache {
     /// `Some(Err)` with the reason when the definition does not parse.
     pub fn get(
         &mut self,
-        bus: &hypha_node::sdk::BusNode,
+        bus: &hypha_sdk::BusNode,
         topic: &str,
         data_type: &str,
         md5: &str,

@@ -3,8 +3,8 @@
 use crate::approx_f64;
 use crate::recorder::MD5_METADATA_KEY;
 use crate::utc_time::UtcRange;
-use hypha_node::sdk::StreamKey;
-use hypha_node::sdk::md5::md5_from_definition;
+use hypha_sdk::StreamKey;
+use hypha_sdk::md5::md5_from_definition;
 use mcap::MessageStream;
 use mcap::sans_io::indexed_reader::{IndexedReadEvent, IndexedReader, IndexedReaderOptions};
 use std::collections::HashMap;
@@ -93,7 +93,7 @@ fn topic_allowed(topics_filter: &[String], topic: &str) -> bool {
 pub struct Player {
     /// The path as given, named in every read failure.
     source: String,
-    storage: Option<hypha_node::sdk::sys::ReadOnlyMap>,
+    storage: Option<hypha_sdk::sys::ReadOnlyMap>,
     channels: Vec<ChannelResolution>,
     channel_map: HashMap<u16, ChannelResolution>,
     opened: bool,
@@ -110,7 +110,7 @@ impl Player {
         // Mapped, because a recording can be larger than memory. The map is sound only
         // for a complete recording that nothing changes while it is replayed.
         let storage_res = std::fs::File::open(path.as_ref())
-            .and_then(|file| hypha_node::sdk::sys::map_read_only(&file));
+            .and_then(|file| hypha_sdk::sys::map_read_only(&file));
 
         match storage_res {
             Ok(storage) => {
@@ -200,7 +200,7 @@ impl Player {
             }
 
             let max_payload = max_payloads.get(&ch.id).copied();
-            let schema_hash = hypha_node::sdk::schema_hash_from_md5(&md5).unwrap_or(0);
+            let schema_hash = hypha_sdk::schema_hash_from_md5(&md5).unwrap_or(0);
             let resolution = ChannelResolution {
                 topic: ch.topic.clone(),
                 stream: StreamKey { topic: ch.topic.clone(), schema_hash },

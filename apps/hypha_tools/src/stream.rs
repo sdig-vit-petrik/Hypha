@@ -2,9 +2,7 @@
 //! its MD5, and the flags that choose among the streams of a name.
 
 use clap::Args;
-use hypha_node::sdk::{
-    BusNode, FollowError, ResolvedSchema, StreamFollower, StreamKey, StreamSelector,
-};
+use hypha_sdk::{BusNode, FollowError, ResolvedSchema, StreamFollower, StreamKey, StreamSelector};
 
 /// The flags that choose among the streams of a topic name: all of them, or those of one
 /// message type and/or one MD5. The same on `hypha topic echo`, `hz` and `bw`.
@@ -104,7 +102,7 @@ pub fn follow_error_text(bus: &BusNode, error: &FollowError) -> String {
 #[cfg(test)]
 mod tests {
     use super::{fit_type_label, short_md5, stream_label, type_label};
-    use hypha_node::sdk::ResolvedSchema;
+    use hypha_sdk::ResolvedSchema;
 
     const V1: &str = "b3087778e93fcd34cc8d65bc54e850d1";
 

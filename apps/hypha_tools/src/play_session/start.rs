@@ -4,7 +4,7 @@ use super::waiting::{LOCKSTEP_ADVICE, WAIT_NOTICE, missing_reason};
 use super::{CLOCK_RESEND_INTERVAL, CONTROL_POLL_INTERVAL, Flow, Session};
 use crate::replay_bus;
 use crate::replay_sync::ChunkPlan;
-use hypha_node::sdk::clock_barrier::{NAMED_START_TIMEOUT, StartState, start_state};
+use hypha_sdk::clock_barrier::{NAMED_START_TIMEOUT, StartState, start_state};
 use std::time::Instant;
 
 impl Session<'_> {
@@ -41,7 +41,7 @@ impl Session<'_> {
                 }
                 StartState::Missing(missing) if self.rejoining => {
                     return Err(format!(
-                        "{} did not rejoin within {NAMED_START_TIMEOUT:?} after /clock went back; a participant must restart itself (hypha_node::sdk::runNode does)",
+                        "{} did not rejoin within {NAMED_START_TIMEOUT:?} after /clock went back; a participant must restart itself (hypha_sdk::runNode does)",
                         missing.join(", ")
                     ));
                 }

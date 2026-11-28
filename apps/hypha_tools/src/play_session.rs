@@ -23,8 +23,8 @@ use crate::replay_sync::{
 use crate::stream::{stream_title, type_label};
 use crate::terminal_ui::TerminalController;
 use crate::utc_time::UtcRange;
-use hypha_node::sdk::clock_barrier::{CLOCK_RESEND_INTERVAL, Participants};
-use hypha_node::sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber, StreamKey, WaitSet};
+use hypha_sdk::clock_barrier::{CLOCK_RESEND_INTERVAL, Participants};
+use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber, StreamKey, WaitSet};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -160,7 +160,7 @@ fn replays(config: &PlaySessionConfig, channel: &ChannelResolution) -> bool {
 }
 
 /// The type of a service's call log.
-const SERVICE_CALL_TYPE: &str = hypha_node::sdk::msgs::hypha_msgs::ServiceCall::TYPE_NAME;
+const SERVICE_CALL_TYPE: &str = hypha_sdk::msgs::hypha_msgs::ServiceCall::TYPE_NAME;
 
 fn replayed_topics<'a>(player: &'a Player, config: &PlaySessionConfig) -> Vec<&'a str> {
     let mut topics: Vec<&str> = Vec::new();
@@ -251,9 +251,9 @@ fn create_channel_publishers(
 }
 
 fn create_clock_publisher(bus: &BusNode) -> Option<RawPublisher> {
-    use hypha_node::sdk::msgs::rosgraph_msgs::Clock;
+    use hypha_sdk::msgs::rosgraph_msgs::Clock;
     // The definition bounds the fixed-size clock to its exact size.
-    let options = hypha_node::sdk::PublisherOptions::default();
+    let options = hypha_sdk::PublisherOptions::default();
     match bus.publish_raw_configured(
         CLOCK_TOPIC,
         Clock::TYPE_NAME,

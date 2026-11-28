@@ -5,7 +5,7 @@
 #[allow(dead_code)]
 mod common;
 
-use hypha_node::sdk::BusNode;
+use hypha_sdk::BusNode;
 use hypha_testkit::unique_name;
 use hypha_tools::delay::Delays;
 use std::io::{BufRead, BufReader};

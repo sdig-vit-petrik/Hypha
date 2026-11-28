@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use hypha_node::sdk::message::DecodeOwned as _;
-use hypha_node::sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber, SubscriberOptions};
+use hypha_sdk::message::DecodeOwned as _;
+use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber, SubscriberOptions};
 use hypha_testkit::unique_name as unique;
 use hypha_tools::intercept_doc::{
     BackendState, InterceptConfig, InterceptionSpec, OverrideSpec, RelayState, state_topic,
@@ -50,7 +50,7 @@ fn await_topic(bus: &BusNode, topic: &str) {
 }
 
 fn producer(bus: &BusNode, topic: &str, definition: &str) -> RawPublisher {
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, definition).expect("md5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, definition).expect("md5");
     bus.publish_raw(topic, DATA_TYPE, &md5, definition).expect("producer")
 }
 
@@ -75,8 +75,7 @@ impl Bench {
         let output = format!("/{name}/out");
         // The tool opens its output on the first frame, but a subscriber that declares
         // no policy must find the topic open. The bench opens it here.
-        let output_md5 =
-            hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+        let output_md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
         let output_opener =
             bus.publish_raw(&output, DATA_TYPE, &output_md5, DEFINITION).expect("output opener");
         Self {
@@ -132,7 +131,7 @@ impl Bench {
                 &state_topic(&self.name),
                 "std_msgs/String",
                 "",
-                hypha_node::sdk::SubscriberOptions::default().keeping(4),
+                hypha_sdk::SubscriberOptions::default().keeping(4),
             )
             .expect("state subscriber")
     }
@@ -190,7 +189,7 @@ fn read_state(subscriber: &mut RawSubscriber) -> Option<BackendState> {
     let mut newest = None;
     while let Some(sample) = subscriber.try_receive().expect("state receive") {
         let message =
-            hypha_node::sdk::msgs::std_msgs::String::decode_from(sample.bytes().expect("payload"))
+            hypha_sdk::msgs::std_msgs::String::decode_from(sample.bytes().expect("payload"))
                 .expect("std_msgs/String");
         newest = Some(toml::from_str::<BackendState>(&message.data).expect("state TOML"));
     }
@@ -247,8 +246,8 @@ fn armed_override_reaches_the_consumer() {
     assert_eq!(entry.data_type, DATA_TYPE);
     assert!(entry.modified > 0);
 
-    let hash = hypha_node::sdk::schema_hash_from_md5(
-        &hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).unwrap(),
+    let hash = hypha_sdk::schema_hash_from_md5(
+        &hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).unwrap(),
     )
     .unwrap();
     let identity = bench.bus.resolve_schema_hash(&bench.output, hash).expect("resolve");
@@ -304,7 +303,7 @@ fn changing_the_output_moves_the_relay() {
 
     bench.output = format!("{}_moved", bench.output);
     // The renamed output is a new topic: the test opens it before its consumer joins.
-    let moved_md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+    let moved_md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
     let _moved_opener = bench
         .bus
         .publish_raw(&bench.output, DATA_TYPE, &moved_md5, DEFINITION)
@@ -346,7 +345,7 @@ fn state_topic_is_latched() {
     // Latched means the late subscriber's first sample was sent before it existed. The tool
     // also republishes its state every 500 ms, so a window shorter than that, which a
     // loaded host can miss, is not needed: the send stamp tells the latch from a republish.
-    let before = hypha_node::sdk::clock::steady_now_nanos();
+    let before = hypha_sdk::clock::steady_now_nanos();
     let mut late = bench.state_subscriber();
     let deadline = Instant::now() + LIMIT;
     let first = loop {
@@ -361,9 +360,8 @@ fn state_topic_is_latched() {
         i64::try_from(sent).expect("a stamp") < before,
         "the first state sample was sent after the late subscriber existed: not latched"
     );
-    let message =
-        hypha_node::sdk::msgs::std_msgs::String::decode_from(first.bytes().expect("payload"))
-            .expect("std_msgs/String");
+    let message = hypha_sdk::msgs::std_msgs::String::decode_from(first.bytes().expect("payload"))
+        .expect("std_msgs/String");
     let state = toml::from_str::<BackendState>(&message.data).expect("state TOML");
     assert_eq!(state.backend, bench.name);
     assert_eq!(Path::new(&state.config_path), config.as_path());
@@ -380,7 +378,7 @@ fn schema_change_reports_on_the_state_topic() {
     drop(publisher);
 
     let other_bus = BusNode::new(&format!("{}_other", bench.name)).expect("other node");
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, OTHER_DEFINITION).expect("md5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, OTHER_DEFINITION).expect("md5");
     let options = PublisherOptions::default();
     let mut other = other_bus
         .publish_raw_configured(&bench.input, DATA_TYPE, &md5, OTHER_DEFINITION, options)

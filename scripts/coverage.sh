@@ -29,6 +29,7 @@ CORE_CRATES=(
 GLUE_CRATES=(
   hypha_iceoryx2
   hypha_node
+  hypha_sdk
   hypha_ffi
 )
 
@@ -36,7 +37,7 @@ for package in "${CORE_CRATES[@]}"; do
   cargo llvm-cov report --package "$package" --fail-under-lines 80
 done
 
-echo "--- report-only (outer rings: transport / node / FFI) ---"
+echo "--- report-only (outer rings: transport / node / SDK / FFI) ---"
 for package in "${GLUE_CRATES[@]}"; do
   cargo llvm-cov report --package "$package"
 done

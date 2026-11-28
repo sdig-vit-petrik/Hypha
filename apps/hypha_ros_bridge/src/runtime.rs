@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use clap::Parser;
 use clap::error::ErrorKind;
-use hypha_node::sdk::{
+use hypha_sdk::{
     BusNode, PublisherOptions, RawPublisher, RawSubscriber, ResolvedSchema, SubscriberOptions,
     WaitSet,
 };
@@ -199,7 +199,7 @@ fn open_hypha_input(
     descriptor: &BridgeRoute,
 ) -> Result<Option<RawSubscriber>, BridgeError> {
     let md5 = if descriptor.has_ros_identity() { descriptor.effective_ros_md5() } else { "" };
-    let stream = hypha_node::sdk::schema_hash_from_md5(md5);
+    let stream = hypha_sdk::schema_hash_from_md5(md5);
     let listed = bus.list_topics().map_err(BridgeError::Bus)?;
     let opened = listed.iter().any(|entry| {
         entry.name == descriptor.hypha_topic

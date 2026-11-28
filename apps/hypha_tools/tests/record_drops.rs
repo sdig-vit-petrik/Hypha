@@ -5,8 +5,8 @@
 #[allow(dead_code)]
 mod common;
 
-use hypha_node::sdk::BusNode;
-use hypha_node::sdk::md5::md5_from_definition;
+use hypha_sdk::BusNode;
+use hypha_sdk::md5::md5_from_definition;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use std::io::{BufRead, BufReader, Read};
@@ -64,7 +64,7 @@ fn spawn_recorder(output: &Path, extra: &[&str]) -> (common::Killed, BufReader<C
     (common::Killed(recorder), stdout)
 }
 
-fn publisher(bus: &BusNode) -> hypha_node::sdk::RawPublisher {
+fn publisher(bus: &BusNode) -> hypha_sdk::RawPublisher {
     let md5 = md5_from_definition(DATA_TYPE, DEFINITION).expect("MD5");
     bus.publish_raw(TOPIC, DATA_TYPE, &md5, "").expect("a publisher")
 }
@@ -142,7 +142,7 @@ fn a_recorder_without_sync_warns_once_per_topic_and_goes_on() {
 }
 
 /// A publisher that serves the schema, so the recorder can write what it reads.
-fn publisher_with_schema(bus: &BusNode) -> hypha_node::sdk::RawPublisher {
+fn publisher_with_schema(bus: &BusNode) -> hypha_sdk::RawPublisher {
     let md5 = md5_from_definition(DATA_TYPE, DEFINITION).expect("MD5");
     bus.publish_raw(TOPIC, DATA_TYPE, &md5, DEFINITION).expect("a publisher")
 }

@@ -76,3 +76,42 @@ pub use crate::waitset::{
     waitset_attach_subscription, waitset_detach, waitset_request_stop, waitset_run,
     waitset_timer_cancel, waitset_timer_reset, waitset_timer_state,
 };
+
+// The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or
+// takes: it depends on `hypha_node` alone.
+pub use hypha_core::port::{
+    PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosRequest, ServicePolicy, is_cli_node_name,
+    topic_matches_pattern,
+};
+pub use hypha_core::{message, parameters};
+pub use hypha_iceoryx2::qos::{DEFAULT_MAX_DEPTH, PoolSize, RESERVED_OBSERVER_SUBSCRIBERS};
+pub use hypha_msgdef as msgdef;
+pub use hypha_msgs as msgs;
+pub use hypha_runtime::{ResolvedIdentity, clock_barrier};
+#[cfg(target_os = "linux")]
+pub use hypha_sys::set_parent_death_signal;
+pub use hypha_sys::{ReadOnlyMap, map_read_only};
+pub use hypha_wire::codec;
+pub use hypha_wire::ros_time::{RosDuration, RosTime};
+pub use hypha_wire::{is_valid_md5, schema_hash_from_md5};
+
+/// The pool of one publisher of a topic whose policy has these limits, for messages of at most
+/// `payload` serialized bytes, holding `loaned_samples` loans: the rule of the transport
+/// (`hypha_iceoryx2::qos::pool_size`), the numbers of the "may need" warning and of the
+/// start-up line of a publisher. The topic is an ordinary one: the subscribers include the
+/// slots reserved for observers.
+///
+/// # Errors
+/// A message that names the first limit outside what a policy admits.
+pub fn pool_size(
+    max_publishers: usize,
+    max_subscribers: usize,
+    max_depth: usize,
+    loaned_samples: usize,
+    payload: usize,
+) -> Result<PoolSize, String> {
+    let policy =
+        hypha_core::port::QosPolicy::new("pool", max_publishers, max_subscribers, max_depth);
+    policy.validate()?;
+    Ok(hypha_iceoryx2::qos::pool_size("/topic", &policy, loaned_samples, payload))
+}

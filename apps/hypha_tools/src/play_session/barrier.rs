@@ -4,7 +4,7 @@ use super::waiting::AckWait;
 use super::{CLOCK_RESEND_INTERVAL, CLOCK_TOPIC, CONTROL_POLL_INTERVAL, Flow, Session, reports};
 use crate::replay_sync;
 use crate::replay_sync::PROGRESS_TOPIC;
-use hypha_node::sdk::clock_barrier::unacknowledged;
+use hypha_sdk::clock_barrier::unacknowledged;
 use std::time::{Duration, Instant};
 
 impl Session<'_> {
@@ -63,7 +63,7 @@ impl Session<'_> {
     /// Sends a new `/clock` sample and returns the floor for its acknowledgements: the
     /// host monotonic time just before the send.
     pub(super) fn send_clock(&mut self, log_time: u64) -> Result<u64, String> {
-        let floor = u64::try_from(hypha_node::sdk::clock::steady_now_nanos())
+        let floor = u64::try_from(hypha_sdk::clock::steady_now_nanos())
             .map_err(|_| "the host monotonic clock reads a negative time".to_string())?;
         self.publish_clock_frame(log_time)?;
         Ok(floor)

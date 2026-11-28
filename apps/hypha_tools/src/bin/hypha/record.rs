@@ -4,7 +4,7 @@
 
 use crate::cli::{connect, parse_cli};
 use clap::Parser;
-use hypha_node::sdk::{BusNode, FollowError, StreamFollower, StreamKey, StreamSelector};
+use hypha_sdk::{BusNode, FollowError, StreamFollower, StreamKey, StreamSelector};
 use hypha_tools::following::Following;
 use hypha_tools::record_session::RecorderSession;
 use hypha_tools::record_sync::SyncParticipant;
@@ -364,7 +364,7 @@ fn follow_new_streams(
 }
 
 /// Records one received sample. A frame the library cannot present is skipped.
-fn record_one(session: &mut RecorderSession<'_>, sample: &hypha_node::sdk::ReceivedSample) {
+fn record_one(session: &mut RecorderSession<'_>, sample: &hypha_sdk::ReceivedSample) {
     if let (Some(identity), Some(bytes)) = (sample.identity(), sample.bytes()) {
         session.on_sample(&identity, bytes);
     }

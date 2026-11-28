@@ -340,7 +340,7 @@ the sent and done stamps, and the request and response bytes.
 `hypha topic echo`, `hz`, `bw`, `hypha record`, `hypha top`, `hypha foxglove` and the ROS 1 bridge's
 automatic mode read topics whose schema they were not told, so each reads the streams that exist when it
 subscribes. To follow a topic name through a migration they share one follower
-(`hypha_node::sdk::StreamFollower`): it opens one subscription per stream (a topic name and a schema hash)
+(`hypha_sdk::StreamFollower`): it opens one subscription per stream (a topic name and a schema hash)
 that matches its patterns and the `--type`/`--md5` filters, and one for each stream that joins later.
 
 - Learning of streams: the follower hears the graph event a node's housekeeping hears: every

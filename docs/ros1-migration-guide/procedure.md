@@ -64,12 +64,11 @@ that only stores a value. A callback with an effect per message (a counter, an i
 use an `Arrivals` port, or it runs too often.
 
 A triggered cycle ([execution-model.md](../execution-model.md) §6.6, [cpp-api.md](../cpp-api.md) §5.4,
-"Triggered cycles"). The reference is
-[examples/mrs/managers/estimation_manager.cpp](../../examples/mrs/managers/estimation_manager.cpp):
+"Triggered cycles"):
 
-- The trigger port, `hypha::Arrivals<nav_msgs::Odometry> ground_truth`, becomes the trigger in `setup()`
-  with `this->setTrigger(this->ground_truth)`. Its table in `examples/mrs/config/estimation_manager.toml`
-  has a `silence_ms` (100), and no `[cycle]` table sets `rate_hz`: a rate and a trigger exclude each other.
+- The trigger port, for example `hypha::Arrivals<nav_msgs::Odometry> ground_truth`, becomes the trigger
+  in `setup()` with `this->setTrigger(this->ground_truth)`. Its table in the node's TOML file
+  has a `silence_ms` (100, say), and no `[cycle]` table sets `rate_hz`: a rate and a trigger exclude each other.
 - Each trigger has its own `silence_ms`. Carry the input's old timeout if it had one, else the longest gap
   the input may have; a timeout of 0.0 is `silence_ms = 0`, a trigger with no limit and no fallback of its
   own.

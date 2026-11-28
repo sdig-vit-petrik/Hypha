@@ -20,7 +20,7 @@ use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use hypha_node::sdk::{BusNode, StreamFollower, StreamSelector};
+use hypha_sdk::{BusNode, StreamFollower, StreamSelector};
 use hypha_tools::following::Following;
 use hypha_tools::stream::follow_error_text;
 use inspector::SchemaCache;
@@ -444,7 +444,7 @@ mod intercept_dir_tests {
 #[cfg(test)]
 mod schema_resolution_tests {
     use super::{AppState, resolve_one_schema};
-    use hypha_node::sdk::BusNode;
+    use hypha_sdk::BusNode;
     use hypha_testkit::unique_name as unique;
     use std::collections::BTreeMap;
     use std::time::{Duration, Instant};
@@ -460,7 +460,7 @@ mod schema_resolution_tests {
         let _publisher = bus
             .publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n")
             .expect("a publisher that writes its schema record");
-        let schema_hash = hypha_node::sdk::schema_hash_from_md5(BOOL_MD5).expect("a valid md5");
+        let schema_hash = hypha_sdk::schema_hash_from_md5(BOOL_MD5).expect("a valid md5");
         let mut state = AppState::new();
         state.on_sample(&topic, schema_hash, &[1]);
         let mut retry = BTreeMap::new();
@@ -479,7 +479,7 @@ mod schema_resolution_tests {
         let name = unique("top_schema_unknown");
         let topic = format!("/{name}/nobody");
         let bus = BusNode::new(&name).expect("the monitor's bus");
-        let schema_hash = hypha_node::sdk::schema_hash_from_md5(BOOL_MD5).expect("a valid md5");
+        let schema_hash = hypha_sdk::schema_hash_from_md5(BOOL_MD5).expect("a valid md5");
         let mut state = AppState::new();
         state.on_sample(&topic, schema_hash, &[1]);
         let mut retry = BTreeMap::new();

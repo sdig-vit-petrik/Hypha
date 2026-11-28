@@ -60,14 +60,14 @@ fn a_pause_holds_the_schedule_at_its_position() {
 /// participant: each chunk it closes is a `/clock` that `clocks` reads back.
 struct ClockedSession<'bus> {
     session: super::Session<'bus>,
-    clocks: hypha_node::sdk::RawSubscriber,
+    clocks: hypha_sdk::RawSubscriber,
 }
 
 const START: u64 = 1_000_000_000;
 const MS: u64 = 1_000_000;
 
-fn bus() -> hypha_node::sdk::BusNode {
-    hypha_node::sdk::BusNode::new("play_session_tests").expect("a bus node")
+fn bus() -> hypha_sdk::BusNode {
+    hypha_sdk::BusNode::new("play_session_tests").expect("a bus node")
 }
 
 fn player() -> crate::player::Player {
@@ -76,13 +76,13 @@ fn player() -> crate::player::Player {
 }
 
 impl<'bus> ClockedSession<'bus> {
-    fn open(bus: &'bus hypha_node::sdk::BusNode, player: &'bus crate::player::Player) -> Self {
+    fn open(bus: &'bus hypha_sdk::BusNode, player: &'bus crate::player::Player) -> Self {
         let clocks = bus
             .subscribe_raw_with_schema(
                 super::CLOCK_TOPIC,
-                hypha_node::sdk::msgs::rosgraph_msgs::Clock::TYPE_NAME,
-                hypha_node::sdk::msgs::rosgraph_msgs::Clock::SCHEMA_HASH,
-                hypha_node::sdk::SubscriberOptions::default().keeping(16),
+                hypha_sdk::msgs::rosgraph_msgs::Clock::TYPE_NAME,
+                hypha_sdk::msgs::rosgraph_msgs::Clock::SCHEMA_HASH,
+                hypha_sdk::SubscriberOptions::default().keeping(16),
             )
             .expect("a clock reader");
         let config = super::PlaySessionConfig {
@@ -111,8 +111,7 @@ impl<'bus> ClockedSession<'bus> {
 
     /// Hands the session a message at `offset` from the start; true when it went on.
     fn item(&mut self, offset: u64) -> bool {
-        let clock =
-            hypha_node::sdk::StreamKey { topic: super::CLOCK_TOPIC.to_owned(), schema_hash: 0 };
+        let clock = hypha_sdk::StreamKey { topic: super::CLOCK_TOPIC.to_owned(), schema_hash: 0 };
         let item = crate::player::PlaybackItem {
             stream: &clock,
             bytes: &[0; 8],
@@ -127,8 +126,8 @@ impl<'bus> ClockedSession<'bus> {
         let mut values = Vec::new();
         while let Some(sample) = self.clocks.try_receive().expect("a clock receive") {
             let payload = sample.bytes().expect("a clock payload");
-            let nanos = hypha_node::sdk::RosTime::decode_clock(payload)
-                .map(hypha_node::sdk::RosTime::as_nanos)
+            let nanos = hypha_sdk::RosTime::decode_clock(payload)
+                .map(hypha_sdk::RosTime::as_nanos)
                 .expect("a clock value");
             values.push(nanos - START);
         }
@@ -188,7 +187,7 @@ fn a_restart_during_the_tail_still_ends_the_pass() {
 fn a_call_log_is_never_replayed() {
     let channel = |topic: &str, data_type: &str| crate::player::ChannelResolution {
         topic: topic.to_owned(),
-        stream: hypha_node::sdk::StreamKey { topic: topic.to_owned(), schema_hash: 1 },
+        stream: hypha_sdk::StreamKey { topic: topic.to_owned(), schema_hash: 1 },
         data_type: data_type.to_owned(),
         md5: "519557d6aa957923d9ae2d47cdc96a2c".to_owned(),
         definition: String::new(),

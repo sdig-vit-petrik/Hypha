@@ -4,7 +4,7 @@
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;
 
-use hypha_node::sdk::BusNode;
+use hypha_sdk::BusNode;
 use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};
 use std::collections::BTreeMap;
@@ -31,8 +31,7 @@ fn write_recording(path: &Path) {
     )
     .expect("a writer");
     let schema = writer.add_schema("std_msgs/UInt8", "ros1msg", b"uint8 data\n").expect("schema");
-    let md5 =
-        hypha_node::sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
+    let md5 = hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let metadata = BTreeMap::from([("md5sum".to_string(), md5)]);
     let channel = writer.add_channel(schema, DATA_TOPIC, "ros1", &metadata).expect("channel");
     for (sequence, offset_millis) in [0_u64, 100, 200].into_iter().enumerate() {
@@ -101,7 +100,7 @@ fn a_second_player_is_refused_while_another_publishes_clock() {
     write_recording(&path);
 
     let bus = BusNode::new("clock_owner").expect("the other publisher's bus");
-    let md5 = hypha_node::sdk::md5::md5_from_definition(CLOCK_TYPE, CLOCK_DEFINITION).expect("MD5");
+    let md5 = hypha_sdk::md5::md5_from_definition(CLOCK_TYPE, CLOCK_DEFINITION).expect("MD5");
     let _clock = bus
         .publish_raw(CLOCK_TOPIC, CLOCK_TYPE, &md5, CLOCK_DEFINITION)
         .expect("the other process's clock");
