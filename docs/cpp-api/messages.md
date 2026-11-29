@@ -61,6 +61,9 @@ target_link_libraries(app PRIVATE hypha::sdk app_msgs)
 `DEPENDS` names a standard package or one an earlier call declared. Never copy or regenerate a
 standard package.
 
+`MSG_DIR` and `SRV_DIR` are read with their subdirectories, as rosidl reads a ROS 2 package's
+`msg/<topic>/Name.msg`. The type name is the file name alone, so a name found in two
+subdirectories is refused. A symbolic link to a directory is not followed.
 A field of ROS 2's `builtin_interfaces/Time` or `builtin_interfaces/Duration` is the primitive
 `time` or `duration`, with the same wire format and MD5. A ROS 2 default value (`float64 w 1`) is
 refused.

@@ -12,8 +12,11 @@
 #   target_link_libraries(app PRIVATE geometry_msgs)
 #
 # The package name is the one given here; the directory names carry no meaning.
-# MSG_DIR and SRV_DIR each hold the definitions directly; a subdirectory is not
-# read. A repository with several packages gets one call per package.
+# MSG_DIR and SRV_DIR are read with their subdirectories, as rosidl reads a ROS 2
+# package's msg/<topic>/Name.msg (#415). The subdirectory is not part of the type
+# name, so one name found twice is refused. A symbolic link to a directory is not
+# followed. A repository with several packages gets one call per package: a
+# MSG_DIR above another package's definitions would read them too.
 #
 # DEPENDS names the packages whose types this package's fields refer to. Each
 # one is declared by an earlier call, or is one of hypha's standard packages
@@ -154,12 +157,24 @@ function(hypha_generate_messages)
 
   set(msg_files "")
   if(ARG_MSG_DIR)
-    file(GLOB msg_files CONFIGURE_DEPENDS "${ARG_MSG_DIR}/*.msg")
+    file(GLOB_RECURSE msg_files CONFIGURE_DEPENDS "${ARG_MSG_DIR}/*.msg")
   endif()
   set(srv_files "")
   if(ARG_SRV_DIR)
-    file(GLOB srv_files CONFIGURE_DEPENDS "${ARG_SRV_DIR}/*.srv")
+    file(GLOB_RECURSE srv_files CONFIGURE_DEPENDS "${ARG_SRV_DIR}/*.srv")
   endif()
+  # The type name is the file name alone: two files of one name in two subdirectories
+  # would be one type.
+  set(definition_names "")
+  foreach(definition ${msg_files} ${srv_files})
+    get_filename_component(name "${definition}" NAME_WE)
+    if(name IN_LIST definition_names)
+      message(FATAL_ERROR
+        "hypha_generate_messages: ${ARG_PACKAGE}/${name} is defined twice ('${definition}' "
+        "and an earlier file of that name); the subdirectory is not part of the type name.")
+    endif()
+    list(APPEND definition_names "${name}")
+  endforeach()
   if(NOT msg_files AND NOT srv_files)
     message(FATAL_ERROR
       "hypha_generate_messages: no .msg or .srv files for package ${ARG_PACKAGE} "
@@ -245,7 +260,7 @@ function(hypha_generate_messages)
   foreach(dependency ${closure})
     get_property(dependency_dir GLOBAL PROPERTY HYPHA_MSG_DIR_${dependency})
     list(APPEND generator_args --dependency "${dependency}=${dependency_dir}")
-    file(GLOB dependency_msgs CONFIGURE_DEPENDS "${dependency_dir}/*.msg")
+    file(GLOB_RECURSE dependency_msgs CONFIGURE_DEPENDS "${dependency_dir}/*.msg")
     list(APPEND dependency_files ${dependency_msgs})
   endforeach()
 
