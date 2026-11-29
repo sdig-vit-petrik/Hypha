@@ -220,7 +220,7 @@ class Transforms final : public Port
             }
             const std::expected<BindingHealth, Status> health = input->bindingHealth();
             if (health.has_value() && health->capture.work_limit_drops > 0) {
-                this->drops_.note(
+                this->drops_.noteWarning(
                     "hypha: " + this->owner() + " dropped "
                     + std::to_string(health->capture.work_limit_drops)
                     + " sample(s) sent before the step: more than " + std::to_string(DEPTH)

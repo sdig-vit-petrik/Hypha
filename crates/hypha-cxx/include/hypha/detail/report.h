@@ -91,14 +91,34 @@ class RecurringFault
 #if !defined(HYPHA_NO_LOGGING)
         HYPHA_LOG_ERROR_THROTTLE(FAULT_REPEAT_PERIOD_SECONDS, "{} (occurrence {})", message, total);
 #else
-        if (total == 1) {
-            std::fprintf(stderr, "hypha: %s\n", message.c_str());
-        }
+        this->print(message, total);
+#endif
+        return total;
+    }
+
+    /// As note(), logged as a warning: for what the design expects and the run goes on with
+    /// (a drop the port counts on purpose), so an ERROR line keeps meaning a fault (#402).
+    uint64_t noteWarning(const std::string& message)
+    {
+        const uint64_t total = this->occurrences.fetch_add(1, std::memory_order_relaxed) + 1;
+#if !defined(HYPHA_NO_LOGGING)
+        HYPHA_LOG_WARN_THROTTLE(FAULT_REPEAT_PERIOD_SECONDS, "{} (occurrence {})", message, total);
+#else
+        this->print(message, total);
 #endif
         return total;
     }
 
   private:
+#if defined(HYPHA_NO_LOGGING)
+    static void print(const std::string& message, uint64_t total)
+    {
+        if (total == 1) {
+            std::fprintf(stderr, "hypha: %s\n", message.c_str());
+        }
+    }
+#endif
+
     std::atomic<uint64_t> occurrences{0};
 };
 
