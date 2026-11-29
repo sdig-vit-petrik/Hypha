@@ -62,8 +62,11 @@ class TransformBuffer
                 "hypha: a transform buffer reads two topics, not '" + topics.tf + "' twice"
             );
         }
-        this->dynamic_ =
-            node.subscribe<tf2_msgs::TFMessage>(Topic{topics.tf}, Ingest{this->shared_, false});
+        // TransformTopics::staticOnly(): no dynamic transform is read.
+        if (!topics.tf.empty()) {
+            this->dynamic_ =
+                node.subscribe<tf2_msgs::TFMessage>(Topic{topics.tf}, Ingest{this->shared_, false});
+        }
         this->fixed_ = node.subscribe<tf2_msgs::TFMessage>(
             Topic{topics.tfStatic}, Ingest{this->shared_, true}
         );

@@ -65,7 +65,7 @@ class Transforms final : public Port
         : Port(owner)
         , cycle_(owner)
         , core_(cache)
-        , dynamic_(owner, Topic{topics.tf}, perStep(DEPTH), advisory, unsupervised)
+        , dynamic_(Transforms::dynamicOf(owner, topics))
         , fixed_(owner, Topic{topics.tfStatic}, perStep(DEPTH), advisory, unsupervised)
         , topics_(std::move(topics))
     {
@@ -111,10 +111,11 @@ class Transforms final : public Port
         return this->core_.refused();
     }
 
-    /// @brief The `/tf` input, for its health and counters.
-    const TfInput& dynamicInput() const
+    /// @brief The `/tf` input, for its health and counters; null for a port that reads
+    ///        static transforms only (TransformTopics::staticOnly()).
+    const TfInput* dynamicInput() const
     {
-        return this->dynamic_;
+        return this->dynamic_ ? &*this->dynamic_ : nullptr;
     }
 
     /// @brief The `/tf_static` input, for its health and counters.
@@ -199,8 +200,10 @@ class Transforms final : public Port
         for (const tf2_msgs::TFMessage& message : this->fixed_.samples()) {
             this->core_.ingest(message, true, report);
         }
-        for (const tf2_msgs::TFMessage& message : this->dynamic_.samples()) {
-            this->core_.ingest(message, false, report);
+        if (this->dynamic_) {
+            for (const tf2_msgs::TFMessage& message : this->dynamic_->samples()) {
+                this->core_.ingest(message, false, report);
+            }
         }
         for (const std::string& line : report.restarted) {
             detail::error("hypha: " + this->owner() + ": " + line);
@@ -211,7 +214,10 @@ class Transforms final : public Port
                 + " transform(s), latest " + report.latestRefusal
             );
         }
-        for (const TfInput* input : {&this->fixed_, &this->dynamic_}) {
+        for (const TfInput* input : {&this->fixed_, this->dynamicInput()}) {
+            if (input == nullptr) {
+                continue;
+            }
             const std::expected<BindingHealth, Status> health = input->bindingHealth();
             if (health.has_value() && health->capture.work_limit_drops > 0) {
                 this->drops_.note(
@@ -222,6 +228,17 @@ class Transforms final : public Port
                 );
             }
         }
+    }
+
+    /// The `/tf` input of @p topics, none when its topic is empty.
+    static std::optional<TfInput> dynamicOf(Cycle& owner, const TransformTopics& topics)
+    {
+        if (topics.tf.empty()) {
+            return std::nullopt;
+        }
+        return std::optional<TfInput>(
+            std::in_place, owner, Topic{topics.tf}, perStep(DEPTH), advisory, unsupervised
+        );
     }
 
     tf::BufferCore::Lookup
@@ -239,7 +256,7 @@ class Transforms final : public Port
     // view of the inputs, so a const lookup may fill it.
     Cycle&                         cycle_;
     mutable tf::BufferCore         core_;
-    TfInput                        dynamic_;
+    std::optional<TfInput>         dynamic_;
     TfInput                        fixed_;
     TransformTopics                topics_;
     bool                           inStep_{false};

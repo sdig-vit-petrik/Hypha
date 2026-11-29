@@ -125,6 +125,24 @@ TEST(TfHarness, DeliveredTransformsAreLookedUpAndClearKeepsOnlyTheStaticOnes)
     EXPECT_TRUE(mapper.found(0));
 }
 
+TEST(TfHarness, AStaticOnlyPortReadsNoTfAndFindsTheStaticTransforms)
+{
+    // A localizer that broadcasts /tf and needs only static transforms reads no /tf, so it
+    // waits for no other broadcaster in a replay lockstep (#404).
+    Mapper                      mapper{hypha::TransformTopics::staticOnly()};
+    hypha::testing::StepHarness harness{mapper};
+    EXPECT_EQ(mapper.tf.dynamicInput(), nullptr) << "no /tf input exists";
+
+    hypha::testing::deliverStatic(harness, mapper.tf, {transform("base", "lidar", 0, 0.5)});
+    harness.step(mapper);
+    EXPECT_TRUE(mapper.found(1)) << "the static transform is found";
+    EXPECT_FALSE(mapper.found(0)) << "and no dynamic one exists";
+    EXPECT_THROW(
+        hypha::testing::deliver(harness, mapper.tf, {transform("map", "base", 1, 1.0)}),
+        std::logic_error
+    ) << "a port that reads no /tf takes no dynamic transform";
+}
+
 TEST(TfHarness, ARefusedTransformIsLeftOutCountedAndItsFrameAnswersRefused)
 {
     Mapper                          mapper;
@@ -191,7 +209,7 @@ TEST(TfPort, AStepFindsAPublishedAndALatchedTransformAndAClearForgetsOnlyTheDyna
     // Nothing is sent any more. Count, not time (#372): the clear waits until the port's
     // `/tf` input received every transform sent, so none arrives after it.
     ASSERT_TRUE(hypha_test::runUntil(node, [&] {
-        return mapper.tf.dynamicInput().received() >= published;
+        return mapper.tf.dynamicInput()->received() >= published;
     }));
     const int sent = mapper.steps;
     mapper.clearNext = true;
@@ -257,6 +275,10 @@ TEST(TransformBuffer, TheConstructorRefusesWhatAStartWouldAndAMovedBufferKeepsIt
         )),
         std::invalid_argument
     );
+    // Static transforms only (#404): no /tf subscriber, and the buffer still answers.
+    const hypha::TransformBuffer staticOnly{node, hypha::TransformTopics::staticOnly()};
+    EXPECT_TRUE(staticOnly.isValid());
+    EXPECT_FALSE(staticOnly.lookupLatest("map", "base").has_value());
     hypha::TransformBuffer never;
     EXPECT_FALSE(never.isValid());
     EXPECT_THROW(static_cast<void>(never.lookupLatest("map", "base")), std::runtime_error);

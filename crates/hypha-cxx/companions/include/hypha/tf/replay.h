@@ -21,7 +21,9 @@ namespace hypha::testing {
 /// @throws as McapReplay::feed(), for `/tf`.
 inline void feed(McapReplay& replay, Transforms& port)
 {
-    replay.feed(port.dynamic_);
+    if (port.dynamic_) {
+        replay.feed(*port.dynamic_);
+    }
     static_cast<void>(replay.feedIfPresent(port.fixed_));
 }
 
