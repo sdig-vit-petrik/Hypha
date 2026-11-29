@@ -3,12 +3,11 @@
 use super::replay::ReplayDue;
 use super::{
     AttachmentId, BatchStep, BatchTurn, CallbackWarnings, Dispatcher, Duration, EventOutcome,
-    ExecutionHealth, HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP,
-    HyphaCallbackResult, HyphaNode, HyphaStatus, HyphaWaitSet, Instant, Progression,
-    ReceiveFailure, Registration, Target, invoke_data,
+    ExecutionHealth, HyphaNode, HyphaStatus, HyphaWaitSet, Instant, Progression, ReceiveFailure,
+    Registration, Target, invoke_data,
 };
 use crate::cycle::{Cycle, CycleId};
-use crate::status::Error;
+use crate::status::{CallbackAction, Error};
 use hypha_core::dispatch::{CallbackBudget, callback_budget};
 
 mod timer_due;
@@ -228,12 +227,8 @@ impl CallbackDispatcher<'_> {
         Progression::Continue
     }
 
-    pub(super) fn act(
-        &mut self,
-        attachment: AttachmentId,
-        result: HyphaCallbackResult,
-    ) -> Progression {
-        record_action(self.node.is_running(), &mut self.failure, attachment, result)
+    pub(super) fn act(&mut self, attachment: AttachmentId, answer: CallbackAction) -> Progression {
+        record_action(self.node.is_running(), &mut self.failure, attachment, answer)
     }
 }
 
@@ -246,16 +241,16 @@ pub(super) fn record_action(
     running: bool,
     failure: &mut Option<(AttachmentId, HyphaStatus)>,
     attachment: AttachmentId,
-    result: HyphaCallbackResult,
+    answer: CallbackAction,
 ) -> Progression {
-    match result.action {
-        HYPHA_ACTION_STOP => Progression::Stop,
-        // A failure the callback did not qualify is still a failure.
-        HYPHA_ACTION_FAIL => fail_with(failure, attachment, status_from_code(result.status)),
-        // An unknown action is not a licence to guess. A continue with a nonzero status
-        // is a failure the run survives.
-        _ if !running => Progression::Stop,
-        _ => Progression::Continue,
+    match answer {
+        CallbackAction::Stop | CallbackAction::StopAfter(_) => Progression::Stop,
+        CallbackAction::Fail(error) => fail_with(failure, attachment, error),
+        // A continue after a failure is a failure the run survives.
+        CallbackAction::Continue | CallbackAction::ContinueAfter(_) if !running => {
+            Progression::Stop
+        }
+        CallbackAction::Continue | CallbackAction::ContinueAfter(_) => Progression::Continue,
     }
 }
 
@@ -278,8 +273,8 @@ fn self_scheduled(registration: &Registration) -> Option<Due> {
 }
 
 /// The answer that fails the run with `status`: a due item whose registration or cycle is gone.
-fn invalid(status: Error) -> HyphaCallbackResult {
-    HyphaCallbackResult::fail(HyphaStatus::from(status) as i32)
+const fn invalid(status: Error) -> CallbackAction {
+    CallbackAction::Fail(status)
 }
 
 /// What a slow-callback line calls the registration: a topic, a timer by its period or a
@@ -310,13 +305,13 @@ impl std::fmt::Display for Subject<'_> {
 
 /// Time one callback of `subject` and count it in `warnings` when it takes longer than its
 /// `budget`, which a line names when the budget says so.
-pub(super) fn timed<F: FnOnce() -> HyphaCallbackResult>(
+pub(super) fn timed<F: FnOnce() -> CallbackAction>(
     warnings: &mut CallbackWarnings,
     subject: Subject<'_>,
     budget: CallbackBudget,
     warn_interval_nanos: u64,
     body: F,
-) -> (HyphaCallbackResult, bool) {
+) -> (CallbackAction, bool) {
     let started = Instant::now();
     let result = body();
     let elapsed = started.elapsed();
@@ -366,7 +361,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
         }
         let detached = self.detached;
         let mut outcome = EventOutcome::Drained;
-        let mut answer: Option<HyphaCallbackResult> = None;
+        let mut answer: Option<CallbackAction> = None;
         let mut slow = 0_u64;
 
         {
@@ -428,7 +423,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
                         if was_slow {
                             slow = slow.saturating_add(1);
                         }
-                        let stop_early = result.action != HYPHA_ACTION_CONTINUE;
+                        let stop_early = !result.continues();
                         if stop_early {
                             answer = Some(result);
                         }
@@ -571,15 +566,6 @@ pub(super) fn is_detached_in(
     attachment: AttachmentId,
 ) -> bool {
     detached.try_borrow().is_ok_and(|detached| detached.contains(&attachment))
-}
-
-/// Map a callback's status code back to a status, defaulting to a backend failure.
-pub(crate) fn status_from_code(code: i32) -> HyphaStatus {
-    // A callback that reports a failure without naming one still failed.
-    if code == 0 {
-        return HyphaStatus::Backend;
-    }
-    HyphaStatus::from_i32(code)
 }
 
 #[cfg(test)]

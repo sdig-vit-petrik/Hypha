@@ -2,7 +2,7 @@
 
 use hypha_runtime::ExecutionCounters;
 
-use crate::waitset::{HYPHA_ACTION_FAIL, HyphaCallbackResult, status_from_code};
+use crate::status::CallbackAction;
 
 /// The counters behind the `node.*` metrics; `transport.*` is process-wide.
 ///
@@ -15,13 +15,13 @@ pub(crate) struct ExecutionHealth {
 impl ExecutionHealth {
     /// Count one callback answer and return it unchanged.
     ///
-    /// A nonzero status is a failure whatever the action. The fail action without a
-    /// status is recorded as `Backend`.
-    pub(crate) fn recorded(&self, result: HyphaCallbackResult) -> HyphaCallbackResult {
-        let failed = result.status != 0 || result.action == HYPHA_ACTION_FAIL;
-        let failure_status = status_from_code(result.status) as i32;
-        self.counters.record_callback(result.status, failed, failure_status);
-        result
+    /// An answer that reports a failure counts as a failed callback, whatever the run
+    /// does next ([`CallbackAction::failure`]).
+    pub(crate) fn recorded(&self, answer: CallbackAction) -> CallbackAction {
+        let failure = answer.failure();
+        let status = failure.map_or(0, |error| error as i32);
+        self.counters.record_callback(status, failure.is_some(), status);
+        answer
     }
 
     pub(crate) fn add_slow_callbacks(&self, count: u64) {

@@ -20,7 +20,11 @@ struct CServe {
 }
 
 impl ServeHandler for CServe {
-    fn serve(&mut self, request: &mut HyphaRequest, view: &RequestView<'_>) -> HyphaCallbackResult {
+    fn serve(
+        &mut self,
+        request: &mut HyphaRequest,
+        view: &RequestView<'_>,
+    ) -> hypha_node::safe::CallbackAction {
         let view = HyphaRequestView {
             request: std::ptr::from_mut(request),
             payload: view.payload.as_ptr(),
@@ -28,7 +32,10 @@ impl ServeHandler for CServe {
             client_node: view.client_node.as_ptr().cast(),
             client_node_len: view.client_node.len(),
         };
-        (self.function)(&raw const view, self.context.pointer)
+        hypha_node::safe::CallbackAction::from((self.function)(
+            &raw const view,
+            self.context.pointer,
+        ))
     }
 }
 

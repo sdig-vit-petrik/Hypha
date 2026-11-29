@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use hypha_node::HyphaCallbackResult;
+use hypha_node::safe::CallbackAction;
 use hypha_node::safe::{
     Answer, HyphaNode, HyphaRequest, RequestView, ServeHandler, ServiceDecl, request_answer,
     request_defer, service_serve, waitset_run,
@@ -26,11 +26,11 @@ struct SetBool {
 }
 
 impl ServeHandler for SetBool {
-    fn serve(&mut self, request: &mut HyphaRequest, view: &RequestView<'_>) -> HyphaCallbackResult {
+    fn serve(&mut self, request: &mut HyphaRequest, view: &RequestView<'_>) -> CallbackAction {
         if let Some(held) = &self.held {
             let deferred = request_defer(request).expect("defer");
             held.lock().unwrap_or_else(PoisonError::into_inner).push(*deferred);
-            return HyphaCallbackResult::continue_run();
+            return CallbackAction::Continue;
         }
         if view.payload == [1] {
             let message = b"enabled";
@@ -41,7 +41,7 @@ impl ServeHandler for SetBool {
         } else {
             request_answer(request, Answer::Refuse("not armed")).expect("refuse");
         }
-        HyphaCallbackResult::continue_run()
+        CallbackAction::Continue
     }
 }
 
@@ -180,13 +180,9 @@ fn service_call_prints_the_response_and_exits_with_a_code_per_outcome() {
 struct Fixed(Vec<u8>);
 
 impl ServeHandler for Fixed {
-    fn serve(
-        &mut self,
-        request: &mut HyphaRequest,
-        _view: &RequestView<'_>,
-    ) -> HyphaCallbackResult {
+    fn serve(&mut self, request: &mut HyphaRequest, _view: &RequestView<'_>) -> CallbackAction {
         request_answer(request, Answer::Reply(&self.0)).expect("reply");
-        HyphaCallbackResult::continue_run()
+        CallbackAction::Continue
     }
 }
 

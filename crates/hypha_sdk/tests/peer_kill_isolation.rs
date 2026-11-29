@@ -24,7 +24,7 @@ use hypha_node::cycle::{
 };
 use hypha_node::port_limits::HyphaSupervisionRanges;
 use hypha_node::safe;
-use hypha_node::waitset::HyphaCallbackResult;
+use hypha_node::safe::CallbackAction;
 use hypha_sdk::{BusNode, RawPublisher, RawSubscriber};
 use hypha_testkit::unique_name;
 
@@ -292,8 +292,8 @@ impl CycleStepHandler for EmptyStep {
         _image: *const HyphaCycleImage,
         _time: *const HyphaCycleTime,
         _emission: *mut HyphaCycleEmission,
-    ) -> HyphaCallbackResult {
-        HyphaCallbackResult::continue_run()
+    ) -> CallbackAction {
+        CallbackAction::Continue
     }
 }
 

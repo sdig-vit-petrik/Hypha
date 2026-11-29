@@ -11,7 +11,7 @@ use super::upstream::UpstreamHold;
 use super::{AttachmentId, ExecutionHealth, Progression, invoke_cycle};
 use crate::cycle::{Cycle, CycleId, DrainClock};
 use crate::status::Error;
-use crate::waitset::{HyphaCallbackResult, HyphaWaitSet};
+use crate::waitset::HyphaWaitSet;
 
 /// The registration state of one triggered cycle. Only the dispatcher reads it.
 pub(super) struct TriggeredCycle {
@@ -213,7 +213,7 @@ fn step_triggered(
     time: i64,
     trigger: TriggerStep,
     sim: bool,
-) -> HyphaCallbackResult {
+) -> crate::status::CallbackAction {
     let call = crate::cycle::StepCall::Triggered { time_nanos: time, trigger, cut: sim };
     invoke_cycle(health, cycle, set, call)
 }

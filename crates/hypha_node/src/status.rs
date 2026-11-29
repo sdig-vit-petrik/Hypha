@@ -173,6 +173,93 @@ impl Error {
     }
 }
 
+/// What a callback or a step answers the run loop (#283). The C answer
+/// [`HyphaCallbackResult`](crate::waitset::HyphaCallbackResult) is read into it once, where a
+/// C callback returns, by [`CallbackAction::from`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallbackAction {
+    /// Go on with the run.
+    Continue,
+    /// Go on, after a failure the run survives; the failure is counted.
+    ContinueAfter(Error),
+    /// Stop the run and report a requested stop.
+    Stop,
+    /// Stop as requested, after a failure; the failure is counted.
+    StopAfter(Error),
+    /// Stop the run and report its failure with this error.
+    Fail(Error),
+}
+
+impl CallbackAction {
+    /// The failure the answer reports, counted whatever the run does next.
+    #[must_use]
+    pub const fn failure(self) -> Option<Error> {
+        match self {
+            Self::Continue | Self::Stop => None,
+            Self::ContinueAfter(error) | Self::StopAfter(error) | Self::Fail(error) => Some(error),
+        }
+    }
+
+    /// Whether the run goes on after this answer, with or without a failure.
+    #[must_use]
+    pub const fn continues(self) -> bool {
+        matches!(self, Self::Continue | Self::ContinueAfter(_))
+    }
+
+    /// Whether a step that answered this sends its outputs: only a clean continue does. A
+    /// step that failed, stopped, or continued after a failure sends none (FSR-38).
+    #[must_use]
+    pub const fn sends_outputs(self) -> bool {
+        matches!(self, Self::Continue)
+    }
+}
+
+impl From<crate::waitset::HyphaCallbackResult> for CallbackAction {
+    /// FAIL fails, with `Backend` when it names no status; STOP stops; any other action,
+    /// known or not, continues. A nonzero status is a failure whatever the action, and a
+    /// status that names no error is `Backend`.
+    fn from(result: crate::waitset::HyphaCallbackResult) -> Self {
+        use crate::waitset::{HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP};
+        let failure = (result.status != 0).then(|| Error::from_code(result.status));
+        match (result.action, failure) {
+            (HYPHA_ACTION_FAIL, _) => Self::Fail(Error::from_code(result.status)),
+            (HYPHA_ACTION_STOP, None) => Self::Stop,
+            (HYPHA_ACTION_STOP, Some(error)) => Self::StopAfter(error),
+            (_, None) => Self::Continue,
+            (_, Some(error)) => Self::ContinueAfter(error),
+        }
+    }
+}
+
+impl CallbackAction {
+    /// The answer of a C cycle step: as [`CallbackAction::from`], but a step refuses an action it
+    /// does not know with `InvalidArgument`, where a callback continues.
+    #[must_use]
+    pub fn of_step(result: crate::waitset::HyphaCallbackResult) -> Self {
+        use crate::waitset::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP};
+        let known = [HYPHA_ACTION_CONTINUE, HYPHA_ACTION_STOP, HYPHA_ACTION_FAIL];
+        if known.contains(&result.action) {
+            Self::from(result)
+        } else {
+            Self::Fail(Error::InvalidArgument)
+        }
+    }
+}
+
+impl From<CallbackAction> for crate::waitset::HyphaCallbackResult {
+    /// The C answer that reads back as `answer`.
+    fn from(answer: CallbackAction) -> Self {
+        use crate::waitset::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP};
+        let status = answer.failure().map_or(0, |error| error as i32);
+        let action = match answer {
+            CallbackAction::Continue | CallbackAction::ContinueAfter(_) => HYPHA_ACTION_CONTINUE,
+            CallbackAction::Stop | CallbackAction::StopAfter(_) => HYPHA_ACTION_STOP,
+            CallbackAction::Fail(_) => HYPHA_ACTION_FAIL,
+        };
+        Self { action, status }
+    }
+}
+
 impl From<Error> for HyphaStatus {
     fn from(error: Error) -> Self {
         match error {

@@ -14,8 +14,8 @@ use hypha_node::cycle::{
     HyphaCycleImage, HyphaCycleInputMode, HyphaCycleTime,
 };
 use hypha_node::safe;
+use hypha_node::safe::CallbackAction;
 use hypha_node::status::HyphaStatus;
-use hypha_node::waitset::HyphaCallbackResult;
 use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, WaitSet};
 use hypha_testkit::unique_name;
 
@@ -159,9 +159,9 @@ impl CycleStepHandler for CountSteps {
         _image: *const HyphaCycleImage,
         _time: *const HyphaCycleTime,
         _emission: *mut HyphaCycleEmission,
-    ) -> HyphaCallbackResult {
+    ) -> CallbackAction {
         self.0.fetch_add(1, Ordering::Relaxed);
-        HyphaCallbackResult::continue_run()
+        CallbackAction::Continue
     }
 }
 

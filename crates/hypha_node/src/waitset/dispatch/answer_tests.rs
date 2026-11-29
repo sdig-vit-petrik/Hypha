@@ -1,10 +1,12 @@
 //! The rules by which the run loop reads a callback's answer (#283): what it decides, and
-//! what the node's counters keep. The table stays as it is while the answer's type changes.
+//! what the node's counters keep. The C answer is read into a [`CallbackAction`] where a C
+//! callback returns; the table stayed as it was when the answer got that type.
 
 use super::super::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP};
 use super::super::{HyphaCallbackResult, HyphaStatus, Progression};
 use super::record_action;
 use crate::node_health::ExecutionHealth;
+use crate::status::CallbackAction;
 
 /// What the run loop makes of one answer.
 #[derive(Debug, PartialEq, Eq)]
@@ -19,7 +21,12 @@ enum Read {
 fn read(result: HyphaCallbackResult, running: bool) -> (Read, Option<HyphaStatus>) {
     let health = ExecutionHealth::default();
     let mut failure = None;
-    let decision = match record_action(running, &mut failure, 7, health.recorded(result)) {
+    let decision = match record_action(
+        running,
+        &mut failure,
+        7,
+        health.recorded(CallbackAction::from(result)),
+    ) {
         Progression::Continue => Read::Continue,
         Progression::Stop => Read::Stop,
         Progression::Fail(_) => Read::Fail(failure.map_or(HyphaStatus::Ok, |(_, status)| status)),
@@ -84,5 +91,30 @@ fn an_answer_decides_the_run_and_a_nonzero_status_is_counted_whatever_the_action
     ];
     for (result, running, decision, kept) in cases {
         assert_eq!(read(result, running), (decision, kept), "{result:?}, running {running}");
+    }
+}
+
+/// A C step refuses an action it does not know, where a callback continues; and every
+/// answer reads back from the C answer it becomes (`cycle_tick`).
+#[test]
+fn a_step_refuses_an_unknown_action_and_every_answer_round_trips_through_c() {
+    use crate::status::Error;
+    let answer = |action, status| HyphaCallbackResult { action, status };
+    assert_eq!(
+        CallbackAction::of_step(answer(77, 0)),
+        CallbackAction::Fail(Error::InvalidArgument)
+    );
+    assert_eq!(CallbackAction::from(answer(77, 0)), CallbackAction::Continue);
+    assert_eq!(CallbackAction::of_step(answer(HYPHA_ACTION_STOP, 0)), CallbackAction::Stop);
+    let every = [
+        CallbackAction::Continue,
+        CallbackAction::ContinueAfter(Error::Timeout),
+        CallbackAction::Stop,
+        CallbackAction::StopAfter(Error::Timeout),
+        CallbackAction::Fail(Error::Backend),
+    ];
+    for action in every {
+        assert_eq!(CallbackAction::from(HyphaCallbackResult::from(action)), action, "{action:?}");
+        assert_eq!(action.sends_outputs(), action == CallbackAction::Continue, "{action:?}");
     }
 }
