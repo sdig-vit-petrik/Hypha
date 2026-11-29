@@ -89,8 +89,8 @@ It replays in recorded timestamp order, paced on the recording's timeline scaled
 or `max` for no pacing). Every replayed topic notifies, so a callback subscriber wakes per sample.
 
 - Policies: a topic the player opens first is created with `default` (`maxDepth` 32), so a node that
-  starts later and declares another policy for it is refused with `QosMismatch`: start the nodes first, or
-  map the type to `default` (cpp-api.md §7). The queue depth is independent of a node's per-step budget. A
+  starts later and declares another policy for it is refused with `QosMismatch`: start the nodes first. A typed
+  `Image` or `PointCloud2` reader declares its policy too (cpp-api.md §7). The queue depth is independent of a node's per-step budget. A
   topic whose service a publisher opened keeps that service's queue (8 by default). A subscriber cannot
   create the service: it waits until the topic is published, and the player then publishes it with 8 and
   says so.

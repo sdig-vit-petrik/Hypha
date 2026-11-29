@@ -86,7 +86,7 @@ sends, as the node's housekeeping last found them, or `HYPHA_NOT_CHECKED` before
 
 A stream's service limits are its policy (`crates/hypha_iceoryx2/src/qos.rs`): the
 publishers and subscribers it admits and its `max_depth`. The creator declares the
-policy (`HyphaQos`) or takes hypha's `default` policy, stamps it on the service, and an
+policy (`HyphaQos`) or takes hypha's `default` policy, stamps it on the service with the name of its node (`hypha.qos_creator`), and an
 opener that declares a different one is refused with `QosMismatch`. No endpoint option
 sets a service's depth or counts beyond its own declaration, so a service has the same
 shape whatever the start order. The domain's iceoryx2 `Config`

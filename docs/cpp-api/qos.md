@@ -28,23 +28,27 @@ struct hypha::QosOf<my_msgs::Image>
 ```
 
 - Every typed endpoint has a policy: the port's `hypha::Qos` option, else `QosOf<M>::value`.
-  hypha maps four types itself, and an application cannot remap them: `tf2_msgs/TFMessage` to `tfQos`,
+  hypha maps six types itself, and an application cannot remap them: `sensor_msgs/Image` to `imageQos`,
+  `sensor_msgs/PointCloud2` to `cloudQos` (section 7.1), `tf2_msgs/TFMessage` to `tfQos`,
   `diagnostic_msgs/DiagnosticArray` to `diagnosticsQos`, and the node report types `NodeState`
   (`~/state`) and `NodeIntrospection` (`~/introspection`) to `reportQos` (2 publishers, 2 subscribers,
   depth 1, 64 KiB a message; only tools read them, from the observer slots). `tfQos` bounds a
-  message to 16 KiB and `diagnosticsQos` to 64 KiB, so a bounded deployment admits all four (below).
-  For large messages `hypha::imageQos` and `hypha::cloudQos` are port options, mapped to no type (section 7.1).
+  message to 16 KiB and `diagnosticsQos` to 64 KiB, so a bounded deployment admits all six (below).
+  An endpoint that needs other limits for a topic of these types names its policy as a port option on
+  every endpoint of the topic.
 - Node slots are `max_publishers` plus the admitted subscribers, plus 2 kept for a node's refresh
   of the topic's other versions and the record check when an endpoint drops. Neither takes a slot an
   endpoint needs, and the 2 admit no extra endpoint
   ([interface-specification.md](../interface-specification/runtime.md#streams)).
 - Mismatch: a later endpoint of the same definition (MD5) with another policy is refused with
-  `QosMismatch`, and the log names both policies: `advertise` and `subscribe` throw, a cycle fails
-  `start()`. Another MD5 on the same name is its own stream and is not refused; two type names of one
+  `QosMismatch`, and the log names both policies and the node that created the service:
+  `advertise` and `subscribe` throw, a cycle fails `start()`. Another MD5 on the same name is its own stream and is not refused; two type names of one
   definition share a stream, so their `QosOf<M>` must agree.
 - Start order. A raw endpoint, player or bridge that opens a topic first creates it with
   `default`, and a typed endpoint with another policy is then refused. Start the application nodes
-  first, or map the type to `default`.
+  first. For an application's own type, a mapping to `default` lets a raw endpoint go first too.
+  A player of an image or cloud topic creates it with `default`, so its typed readers, which have
+  `imageQos` or `cloudQos`, are refused: start them first.
 - Replay: on simulated time a sample a queue drops fails the run (`SequenceGap`, "replay not
   faithful"). A node drains its inputs on every `/clock`, so under `hypha play` a queue holds one
   chunk, which the player splits to fit; an `Arrivals` port needs a `perStep()` of what the topic
@@ -88,19 +92,17 @@ payload bound decide the topic's shared memory. Three steps:
    `publishers > 1` each running publisher takes that much.
 3. The policy is as small as the application: its subscribers are the readers that exist, its
    `maxDepth` the frames a reader may queue. `imageQos` (1 publisher, 2 subscribers, depth 2: 23 slots)
-   and `cloudQos` (1, 2, depth 3: 28 slots) are such policies. Both ends name the policy as a port
-   option, and each names its own topic, so two cameras need no header of their own:
+   and `cloudQos` (1, 2, depth 3: 28 slots) are the policies of `sensor_msgs::Image` and
+   `sensor_msgs::PointCloud2`, so their endpoints name no policy. The bound is the port's option:
 
    ```cpp
-   hypha::Output<sensor_msgs::Image> image{
-       *this, "image", hypha::imageQos, hypha::maxPayloadDynamic(bound)};
-   hypha::Latest<sensor_msgs::Image> frame{*this, "image", hypha::imageQos};
+   hypha::Output<sensor_msgs::Image> image{*this, "image", hypha::maxPayloadDynamic(bound)};
+   hypha::Latest<sensor_msgs::Image> frame{*this, "image"};
    ```
 
-   A reader that names no policy gets `QosMismatch` at start, with both policies in the log. A third
-   subscriber is refused too: declare your own policy in the header above. No type is mapped to these
-   policies: a mapping holds for the whole application, so two lidars could not differ, and `hypha
-   play` or a bridge would create the topic with `default` and refuse the typed reader after it.
+   A second publisher or a third subscriber of an image topic is refused. An
+   application with more endpoints, or another depth, names a policy of its own on every endpoint of
+   the topic, as a port option or in a `QosOf` for its own type.
 
 `hypha topic pool --payload <bytes> --publishers 1 --subscribers 2 --depth 2` prints a pool's cost
 (an omitted limit is the `default` policy's). Every publisher whose pool is a megabyte or more logs it

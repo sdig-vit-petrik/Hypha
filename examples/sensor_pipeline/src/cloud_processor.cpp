@@ -529,13 +529,15 @@ class CloudProcessorNode final : public hypha::ApplicationNode
 
     void setup(hypha::Node& node) override
     {
-        // Typed endpoints declare QosOf<M>: the imu and lidar_cloud policies of
+        // The imu policy comes from QosOf<Imu>, the lidar_cloud policy is the port option of
         // sensor_pipeline_qos.h. A topic a tool opened first refuses them (QosMismatch).
         this->imu_ = node.subscribe<sensor_msgs::Imu>(
             "imu", hypha::bind<&ImuCounter::onImu>(this->imuCounter_)
         );
         this->clouds_ = node.subscribe<sensor_msgs::PointCloud2>(
-            "cloud", hypha::bind<&CloudForwarder::onCloud>(this->cloudForwarder_)
+            "cloud",
+            hypha::bind<&CloudForwarder::onCloud>(this->cloudForwarder_),
+            sensor_pipeline::CLOUD_QOS
         );
         this->tf_.emplace(node);
         // 40 bytes and the frame name: a bound, so a bounded deployment admits the topic.
