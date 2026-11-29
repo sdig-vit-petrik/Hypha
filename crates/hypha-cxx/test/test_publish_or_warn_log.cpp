@@ -1,5 +1,6 @@
 // Publisher::publishOrWarn() through the log engine: a refusal is one WARN line, naming the
 // topic and the status with the count so far, at most once a second for each publisher.
+// A RecurringFault logs at ERROR, or at WARN for a drop the design expects (#402).
 // test_application_skeleton.cpp holds the build with HYPHA_NO_LOGGING.
 
 #include "test_types.h"
@@ -52,4 +53,19 @@ TEST(PublishOrWarnLog, ARefusalIsOneWarnLineAPeriodWithItsCount)
     EXPECT_EQ(countOccurrences(output, "'" + testTopic("/log_second") + "'"), 1) << output;
     EXPECT_EQ(countOccurrences(output, "(1 refused so far)"), 2) << output;
     EXPECT_EQ(countOccurrences(output, "(6 refused so far)"), 1) << output;
+}
+
+TEST(RecurringFaultLog, ANoteIsAnErrorAndANoteWarningIsAWarningBothCounted)
+{
+    hypha::detail::RecurringFault fault;
+
+    ::testing::internal::CaptureStderr();
+    EXPECT_EQ(fault.note("hypha: a fault"), 1U);
+    EXPECT_EQ(fault.noteWarning("hypha: a drop by design"), 2U);
+    const std::string output = ::testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(countOccurrences(output, "[ERROR]"), 1) << output;
+    EXPECT_EQ(countOccurrences(output, "hypha: a fault (occurrence 1)"), 1) << output;
+    EXPECT_EQ(countOccurrences(output, "[WARN]"), 1) << output;
+    EXPECT_EQ(countOccurrences(output, "hypha: a drop by design (occurrence 2)"), 1) << output;
 }
