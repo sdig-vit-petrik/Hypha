@@ -870,6 +870,38 @@ fn a_single_trigger_waits_for_its_upstream_to_report_the_stamp() {
     assert_eq!(scheduled, [i64::try_from(stamp).unwrap()]);
 }
 
+#[test]
+fn a_hold_reads_every_queued_report_before_it_waits_again() {
+    // Each of four upstreams fills its own progress queue (`PROGRESS_INPUT_DEPTH`, 8), and
+    // its last report releases the hold. A turn reads one batch of 8, and the burst wakes
+    // the node fewer than four times, so in whatever order the transport hands the 32
+    // reports out, a releasing report is left unless the drain goes on by itself (#439).
+    let mut bus = Bus::new();
+    let topics = ["/bl_a", "/bl_b", "/bl_c", "/bl_d"];
+    let triggers: Vec<Input<'_>> =
+        (1..).zip(topics).map(|(multiple, topic)| Input::on(topic, multiple * SILENCE)).collect();
+    let stage = bus.add_triggers("bl", Kind::Tag, &triggers, "/bl_out");
+    let upstreams = topics.map(|topic| Upstream::new("bl_up", topic));
+    let stamp = BASE + PERIOD;
+    for upstream in &upstreams {
+        upstream.send(1, stamp);
+    }
+    // One `/clock`, sent once. The node takes it and the data, and holds.
+    bus.tick(BASE + 2 * PERIOD);
+    let waitset = bus.stage(stage).waitset;
+    run_for(waitset, 20 * MS);
+    assert!(bus.stage(stage).steps().is_empty(), "{:?}", bus.stage(stage).steps());
+    // The reports come while the node is outside its run; no later sample wakes it.
+    for upstream in &upstreams {
+        for behind in (0..8).rev() {
+            upstream.report(stamp - behind);
+        }
+    }
+    run_for(waitset, 20 * MS);
+    let scheduled: Vec<i64> = bus.stage(stage).steps().iter().map(|step| step.scheduled).collect();
+    assert_eq!(scheduled, [i64::try_from(stamp).unwrap(); 4]);
+}
+
 /// The output of a cycle that steps on the outputs of two rate stages, which read one
 /// player input and so tie at every deadline; `mux_first` runs it before them.
 fn two_trigger_output(chunk: u64, mux_first: bool) -> Vec<(u64, u64)> {
