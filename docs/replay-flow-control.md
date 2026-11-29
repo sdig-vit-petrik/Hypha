@@ -173,24 +173,26 @@ in this order:
 1. The player sends the pass's first `/clock` value once. Each node on simulated time reads a
    `/clock` lower than its last one and ends the run with `ClockRewound`, whatever its `WaitSet`
    holds; a timer or cycle that sees the clock go back does the same.
-2. `hypha::runNode` (C++) destroys the node, so it leaves the bus, and exits 75. Its supervisor,
-   `hypha launch` (or systemd with `RestartForceExitStatus=75`), starts it again at once; `hypha launch`
-   sets `HYPHA_REJOIN_AFTER_NANOS` to its steady time when it saw the exit. A participant that no
-   supervisor restarts stays away, and the player fails after `NAMED_START_TIMEOUT`.
+2. `hypha::runNode` (C++) destroys the application and the node, so it leaves the bus, and builds
+   both again in the same process: the application starts from its constructor. The process does not
+   exit, and no supervisor takes part. A participant that does not build its node again stays away,
+   and the player fails after `NAMED_START_TIMEOUT`.
 3. The player sends nothing more until no participant is left on `/clock_progress`
    (`NAMED_START_TIMEOUT`, 30 s, else it fails and says how many are left). It then drops its own
    publishers, so no latched sample of the old pass remains, and opens them again.
 4. The player runs the start barrier again, with the participants of the first pass as named nodes,
    and sends the first `/clock` value again.
-5. A restarted process waits in its first node creation, before any port of its own, for a `/clock`
-   sample sent after the one that rewound it. Older `/clock` samples are dropped,
+5. The new node waits in its creation, before any port of its own, for a `/clock`
+   sample sent after the one that rewound the process. Older `/clock` samples are dropped,
    and a progress report that answers an older sample does not count (6.4). A participant that does
    not come back within 30 s fails the replay under its name.
 
-Every old participant has left before any new one reads its first `/clock`, so no new process reads
+Every old participant has left before any new one reads its first `/clock`, so no new node reads
 a sample of the old timeline. Determinism comes from the fresh start, not from bookkeeping inside a
-running cycle. A participant that does not restart itself (a Rust node, or a C++ program with its
-own `main`) ends its run with `ClockRewound`, and the player fails when it does not rejoin. A node
+running cycle. A participant that does not build its node again (a Rust node, or a C++ program with its
+own `main`, unless it creates a new node after `ClockRewound`) ends its run with `ClockRewound`,
+and the player fails when it does not rejoin. Static and global state of a process is not built
+again. A node
 on simulated time that takes no part, such as a bridge or any node in the open loop (4.6), ends its
 run the same way (#130); only a CLI tool follows the clock back.
 
@@ -280,9 +282,9 @@ opposite.
   <topic> ...; outside the replay lockstep the run goes on`, instead of failing the run. A
   triggered cycle whose triggers come from several publishers takes a trigger stamped before its
   last step in the next step instead of failing with `SequenceGap` (execution-model.md §6.6, #412).
-- Rewind: a `/clock` that goes back still restarts every node (FSR-37, 4.4): it exits 75, and
-  its supervisor starts it again. The player does not wait for it, so a restarted node misses the
-  data that goes out while it starts.
+- Rewind: a `/clock` that goes back still restarts every node (FSR-37, 4.4): `runNode` builds it
+  again in its process. The player does not wait for it, so the node misses the data that goes out
+  while it starts.
 - Determinism: none: what a node sees depends on the host, the load and the start order, as in
   a ROS playback. A slow node drops samples, and nothing stops the replay for it. A
   `hypha record --sync` recorder is not waited for either; record without `--sync`.

@@ -213,7 +213,7 @@ only 0 or 1.
   stopped before you hunt for a bug.
 - A backward seek or a loop of `hypha play --clock` restarts the node. A node that reads a lower
   `/clock` ends its run with `ClockRewound` (with or without a timer, in the open loop too), as does a
-  cycle that sees simulated time go back. The process exits 75 and its supervisor restarts it
+  cycle that sees simulated time go back. `runNode` then builds the node and the application again in the same process
   ([execution-model.md](../execution-model.md) §11.1). Every member is built anew, so write no reset code for
   this. Only simulated time restarts it, not a host wall-clock step ([execution-model.md](../execution-model.md)
   §6.7, §11). A ROS node's own reset on a backward header stamp is logic: keep it.

@@ -26,8 +26,6 @@ inline constexpr int kExitClean = 0;
 inline constexpr int kExitUsage = 2;
 /// The run failed, or start-up failed for a reason other than the configuration.
 inline constexpr int kExitRuntime = 70;
-/// Simulated time went back (a backward seek): hypha launch restarts the unit at once.
-inline constexpr int kExitRewind = 75;
 /// The configuration was refused, before the run or by failRun(ConfigError): a restart cannot fix
 /// it.
 inline constexpr int kExitConfiguration = 78;
@@ -272,8 +270,9 @@ class ApplicationNode
     }
 
     /// The steps after the application object exists; @p phase names the current one.
-    /// @return The exit code of runNode() for the run. An exception goes to the caller.
-    static int runLifecycle(
+    /// @return The exit code of the run, or nothing when simulated time went back. An
+    ///         exception goes to the caller.
+    static std::optional<int> runLifecycle(
         Node& node, ApplicationNode& lifecycle, detail::RunFailure& failure, const char*& phase
     )
     {
@@ -308,16 +307,52 @@ class ApplicationNode
         const RunResult result = node.run();
         const bool      rewound = result.status() == Status::ClockRewound;
         if (rewound) {
-            detail::error(
-                "simulated time went back; exiting 75 so hypha launch restarts this unit"
-            );
-            return kExitRewind;
+            return std::nullopt;
         }
         if (!result.ok()) {
             detail::error("node run failed: " + detail::describeRun(result));
             return detail::exitCodeFor(phase, detail::Failure::RunResult);
         }
         return kExitClean;
+    }
+
+    /// One start of runNode(). @return The exit code, or nothing when simulated time went back.
+    template <typename App, typename... Args>
+    static std::optional<int>
+    runOnce(const std::string& nodeName, const std::string& parameterFile, Args&... args)
+    {
+        // Declared before Node and App: it outlives every thread they own.
+        detail::RunFailure failure;
+        std::optional<int> exitCode = kExitRuntime;
+        const char*        phase = detail::kPhaseConfigurationLoading;
+        try {
+            ConfigContext configContext(parameterFile);
+            // Declared before the application: its endpoints and ports must not outlive the node.
+            std::optional<Node> node;
+            phase = "application construction";
+            App              application(args...);  // lvalues: a rewind constructs it again
+            ApplicationNode& lifecycle = application;
+            lifecycle.failure_ = &failure;
+            // After the application: it stops the workers before their owner is destroyed.
+            const detail::StopOnExit stopOnExit(lifecycle.stopSource_);
+            phase = "node creation";
+            node.emplace(nodeName, parameterFile);
+            exitCode = ApplicationNode::runLifecycle(*node, lifecycle, failure, phase);
+        } catch (const ConfigError& error) {
+            detail::error("node failed in " + std::string(phase) + ": " + error.what());
+            exitCode = detail::exitCodeFor(phase, detail::Failure::ConfigError);
+        } catch (const std::exception& error) {
+            detail::error("node failed in " + std::string(phase) + ": " + error.what());
+            exitCode = detail::exitCodeFor(phase, detail::Failure::OtherException);
+        } catch (...) {
+            detail::error("node failed in " + std::string(phase) + ": unknown exception");
+            exitCode = detail::exitCodeFor(phase, detail::Failure::OtherException);
+        }
+        // Read after the application is destroyed, to catch a failRun() from its destructor.
+        if (failure.failed()) {
+            exitCode = detail::exitCodeFor(phase, failure.kind());
+        }
+        return exitCode;
     }
 
     detail::RunFailure* failure_ = nullptr;
@@ -327,7 +362,8 @@ class ApplicationNode
 /// @brief Run an application node: load the parameter file, construct the application
 ///        from @p args, join the bus, set up, and run until the node stops.
 ///
-/// `argv` holds zero or one argument, the parameter file.
+/// `argv` holds zero or one argument, the parameter file. When simulated time goes back, the
+/// node and the application are destroyed and built again in this process.
 /// @return One of the kExit codes above.
 template <typename App, typename... Args>
 int runNode(int argc, char** argv, std::string nodeName, Args&&... args)
@@ -346,38 +382,15 @@ int runNode(int argc, char** argv, std::string nodeName, Args&&... args)
     }
     const std::string parameterFile = argc == 2 ? std::string(argv[1]) : std::string{};
 
-    // Declared before Node and App: it outlives every thread they own.
-    detail::RunFailure failure;
-    int                exitCode = kExitRuntime;
-    const char*        phase = detail::kPhaseConfigurationLoading;
-    try {
-        ConfigContext configContext(parameterFile);
-        // Declared before the application: its endpoints and ports must not outlive the node.
-        std::optional<Node> node;
-        phase = "application construction";
-        App              application(std::forward<Args>(args)...);
-        ApplicationNode& lifecycle = application;
-        lifecycle.failure_ = &failure;
-        // After the application: it stops the workers before their owner is destroyed.
-        const detail::StopOnExit stopOnExit(lifecycle.stopSource_);
-        phase = "node creation";
-        node.emplace(nodeName, parameterFile);
-        exitCode = ApplicationNode::runLifecycle(*node, lifecycle, failure, phase);
-    } catch (const ConfigError& error) {
-        detail::error("node failed in " + std::string(phase) + ": " + std::string(error.what()));
-        exitCode = detail::exitCodeFor(phase, detail::Failure::ConfigError);
-    } catch (const std::exception& error) {
-        detail::error("node failed in " + std::string(phase) + ": " + std::string(error.what()));
-        exitCode = detail::exitCodeFor(phase, detail::Failure::OtherException);
-    } catch (...) {
-        detail::error("node failed in " + std::string(phase) + ": unknown exception");
-        exitCode = detail::exitCodeFor(phase, detail::Failure::OtherException);
+    // A backward /clock ends the run: the node and the application are built again here.
+    while (true) {
+        const std::optional<int> exitCode =
+            ApplicationNode::runOnce<App>(nodeName, parameterFile, args...);
+        if (exitCode) {
+            return *exitCode;
+        }
+        detail::info("simulated time went back; starting the node again in this process");
     }
-    // Read after the application is destroyed, to catch a failRun() from its destructor.
-    if (failure.failed()) {
-        exitCode = detail::exitCodeFor(phase, failure.kind());
-    }
-    return exitCode;
 }
 
 }  // namespace hypha

@@ -88,8 +88,8 @@ refused (`hypha_cycle_set_clock_driver`, with the range in `hypha_last_error`). 
   contiguous); a second `hypha play` against still-running nodes jumps the whole gap, so
   restart the nodes between runs.
 - Nothing rewinds in place. When simulated time goes back under a timer or cycle, the run
-  ends with `ClockRewound` and logs it; `runNode` exits 75 and `hypha launch` restarts it, and
-  it rejoins on the next `/clock` (replay-flow-control.md §4.4). A node that follows `/clock`
+  ends with `ClockRewound` and logs it; `runNode` builds the node and the application again in
+  the same process, and it rejoins on the next `/clock` (replay-flow-control.md §4.4). A node that follows `/clock`
   also checks `/clock` itself, whatever it holds and in the open loop too: a lower sample is
   not applied, the run ends with `ClockRewound`, and the node logs `hypha: '<node>' saw
   /clock go back from <a> ns to <b> ns` (#130). A CLI tool (`_hyphacli_<tool>`) follows the

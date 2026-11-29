@@ -122,36 +122,22 @@ enum RunEnd {
 /// cannot fix it, so it is never restarted.
 pub const CONFIG_REFUSED_EXIT_CODE: i32 = 78;
 
-/// A node's simulated clock went back. It is restarted at once under
-/// every policy, and the restart is not counted.
-pub const SIMULATED_REWIND_EXIT_CODE: i32 = 75;
-
-/// Set on the start that follows an exit 75, to the supervisor's steady time in
-/// nanoseconds when it saw that exit; the node drops older `/clock` samples.
-/// No other start carries it.
-pub const REJOIN_VARIABLE: &str = "HYPHA_REJOIN_AFTER_NANOS";
-
 /// What the supervisor does after a node ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestartDecision {
     /// End the supervisor with the node's code.
     Stop,
-    /// Start the node again at once, uncounted (exit 75).
-    RestartNow,
     /// Start the node again after the budget's delay, counted.
     RestartAfterDelay,
 }
 
 /// The decision for a node that ended with `status` under `policy`: 78 never
-/// restarts, 75 always restarts at once, everything else follows the policy.
+/// restarts, everything else follows the policy.
 #[must_use]
 pub fn restart_decision(policy: RestartPolicy, status: ExitStatus) -> RestartDecision {
     let code = status.code();
     if code == Some(CONFIG_REFUSED_EXIT_CODE) {
         return RestartDecision::Stop;
-    }
-    if code == Some(SIMULATED_REWIND_EXIT_CODE) {
-        return RestartDecision::RestartNow;
     }
     let policy_restarts = match policy {
         RestartPolicy::Always => true,
@@ -203,13 +189,12 @@ pub fn supervise_unit(config: &UnitConfig) -> Result<u8, String> {
     let first_delay = Duration::try_from_secs_f64(config.restart_delay_seconds)
         .map_err(|error| format!("unit '{}': restartDelaySeconds: {error}", config.name))?;
     let mut budget = RestartBudget::new(first_delay);
-    let mut rejoin_after: Option<i64> = None;
     let (sender, receiver) = mpsc::channel::<SupervisorEvent>();
     start_signal_forwarder(sender.clone())?;
 
     loop {
         let started = Instant::now();
-        let status = match run_node_once(config, rejoin_after, &sender, &receiver)? {
+        let status = match run_node_once(config, &sender, &receiver)? {
             RunEnd::Stopped(status) => {
                 say!(
                     "[hypha launch] '{}' {} after a stop request",
@@ -221,24 +206,10 @@ pub fn supervise_unit(config: &UnitConfig) -> Result<u8, String> {
             RunEnd::Exited(status) => status,
         };
         budget.observe_run(started.elapsed());
-        rejoin_after = None;
         match restart_decision(config.restart, status) {
             RestartDecision::Stop => {
                 say!("[hypha launch] '{}' {}; not restarting", config.name, describe_exit(status));
                 return Ok(exit_code_for(status, false));
-            }
-            RestartDecision::RestartNow => {
-                rejoin_after = Some(hypha_sdk::clock::steady_now_nanos());
-                say!(
-                    "[hypha launch] '{}' {} (simulated clock went back); restarting now",
-                    config.name,
-                    describe_exit(status)
-                );
-                if stop_requested_during(Duration::ZERO, &receiver)? {
-                    say!("[hypha launch] '{}' stopped before its restart", config.name);
-                    return Ok(0);
-                }
-                continue;
             }
             RestartDecision::RestartAfterDelay => {}
         }
@@ -266,11 +237,10 @@ pub fn supervise_unit(config: &UnitConfig) -> Result<u8, String> {
 
 fn run_node_once(
     config: &UnitConfig,
-    rejoin_after: Option<i64>,
     sender: &Sender<SupervisorEvent>,
     receiver: &Receiver<SupervisorEvent>,
 ) -> Result<RunEnd, String> {
-    let child = match spawn_node(config, rejoin_after) {
+    let child = match spawn_node(config) {
         Ok(child) => child,
         Err(error) if scheduling_refused(config, &error) => {
             say!(
@@ -352,14 +322,10 @@ fn scheduling_refused(config: &UnitConfig, error: &std::io::Error) -> bool {
     scheduled && error.raw_os_error().is_some_and(|code| refusal.contains(&code))
 }
 
-fn spawn_node(config: &UnitConfig, rejoin_after: Option<i64>) -> std::io::Result<Child> {
+fn spawn_node(config: &UnitConfig) -> std::io::Result<Child> {
     let mut command = Command::new(&config.exec);
     command.args(&config.args);
     command.envs(&config.env);
-    match rejoin_after {
-        Some(nanos) => command.env(REJOIN_VARIABLE, nanos.to_string()),
-        None => command.env_remove(REJOIN_VARIABLE),
-    };
     if !config.working_directory.is_empty() {
         command.current_dir(&config.working_directory);
     }

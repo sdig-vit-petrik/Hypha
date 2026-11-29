@@ -126,9 +126,9 @@ fn a_slow_node_does_not_stop_the_open_loop() {
 
 // ---- --loop ----
 
-/// `--loop` sends `/clock` back each pass: the node exits 75 and its supervisor starts it again
-/// at once. The lockstep waits until it rejoined (and a `--sync` recorder stays); the open loop
-/// goes on, and the node still restarts each pass.
+/// `--loop` sends `/clock` back each pass: the node is built again in its process, with no
+/// exit and no supervisor restart. The lockstep waits until it rejoined (and a `--sync` recorder
+/// stays); the open loop goes on, and the node is still built again each pass.
 fn loop_restarts_the_node(mode: Mode, with_recorder: bool) {
     require_peer();
     let mut files = Scratch::new();
@@ -152,8 +152,8 @@ fn loop_restarts_the_node(mode: Mode, with_recorder: bool) {
         || format!("peer: {}; player: {}", read(&peer_out), read(&player_out)),
     );
     assert!(player.0.try_wait().expect("the player status").is_none(), "the player loops on");
-    let restarted = read(&peer_out).matches("(simulated clock went back); restarting now").count();
-    assert!(restarted >= 2, "the node exits 75 and restarts at once: {}", read(&peer_out));
+    let started = read(&peer_out).matches("[hypha launch] started 'peer'").count();
+    assert_eq!(started, 1, "the process of the node never exits: {}", read(&peer_out));
 }
 
 #[test]

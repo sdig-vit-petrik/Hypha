@@ -34,7 +34,7 @@ impl CallbackDispatcher<'_> {
                 return Err(Error::from_status(crate::replay_restart::refuse_clock_rewind(
                     &node.name,
                     newest.nanos,
-                    read.nanos,
+                    read,
                 )));
             }
             super::callbacks::apply_sim_clock_read(read)?;

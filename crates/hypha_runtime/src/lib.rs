@@ -5,7 +5,7 @@
 //! - `port_limits`: input supervision requirement checks (`silence_ms`, `unsupervised`, `advisory`)
 //! - `timer_schedule` / `trigger_schedule`: deadline grids and triggered-cycle scheduling
 //! - `clock_barrier` / `replay_progress` / `replay_steps` / `upstream_hold` / `upstream_reports`: lockstep `/clock` replay rules
-//! - `process_restart`: `HYPHA_REJOIN_AFTER_NANOS` rewind-restart coordination
+//! - `process_restart`: the marker of a `/clock` rewind that the next node restarts for
 //! - `execution` / `executor`: execution counters, snapshots, and run-state helpers
 
 /// Acknowledgement rules of a lockstep `/clock`: the player and the clock driver.

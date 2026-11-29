@@ -30,7 +30,7 @@ Every call that can fail returns `HyphaStatus`:
 | 19 | — | Retired (`ServerUnavailable`, unused since application RPC was removed). No function returns it. |
 | 20 | `InvalidState` | The call is not valid in the current state: a configuration call during a run, a nested run, a cycle call after its commit, an emission reservation left open. |
 | 21 | — | Retired (`Stale`; the verdict `HYPHA_CYCLE_VERDICT_STALE` names a stale input). No function returns it. |
-| 22 | `ClockRewound` | Simulated time went back under a timer or cycle of a `WaitSet`, or a node on simulated time read a `/clock` lower than its last one: a backward seek. Nothing rewinds in place; `runNode` exits 75 and `hypha launch` restarts the process. |
+| 22 | `ClockRewound` | Simulated time went back under a timer or cycle of a `WaitSet`, or a node on simulated time read a `/clock` lower than its last one: a backward seek. Nothing rewinds in place; `runNode` builds the node and the application again in the same process. |
 | 23 | `ApplicationFailed` | The application asked for its run to fail (`hypha_waitset_request_failure`, C++ `failRun()`). The run report carries it with `HYPHA_RUN_REASON_RUNTIME_FAILED`. |
 | 24 | `LoanLimit` | The publisher's callers already hold all its loans (its loan count, two by default); the pool may have room. Lost frame or not as for `PoolExhausted`. Send or drop a held loan, then ask again. |
 
@@ -163,11 +163,11 @@ process, not to one node:
   be the server lock of service `/x`.
 - Restart when time goes back. A timer or cycle of a `WaitSet` that sees simulated
   time go back, and a `WaitSet` of a node on simulated time (lockstep or follow, not a CLI
-  tool) that reads a `/clock` lower than the node's last one, end the run with `ClockRewound`; the process exits 75 (C++ `runNode`)
-  and its supervisor starts it again, `hypha launch` with `HYPHA_REJOIN_AFTER_NANOS`
-  set. In the new process the first node created on simulated time waits for a `/clock`
-  sample sent after that time, for at most 30 s (`Timeout`), and fails with
-  `InvalidState` when the process is asked to stop first.
+  tool) that reads a `/clock` lower than the node's last one, end the run with `ClockRewound`. The process then builds its node again; C++ `runNode`
+  does, with a new application object, and the process does not exit. In the lockstep the
+  next node the process creates on simulated time waits for a `/clock` sample sent after
+  the one that went back, for at most 30 s (`Timeout`), and fails with `InvalidState` when
+  the process is asked to stop first.
   [replay-flow-control.md](../replay-flow-control.md) section 4.4 gives the protocol.
 
 ## Transforms

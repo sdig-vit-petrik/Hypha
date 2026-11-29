@@ -516,9 +516,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - Time going back restarts; nothing rewinds in place. A timer or cycle that sees
   simulated time go back, and a node on simulated time that reads a `/clock` lower than
   its last one, whatever it holds and in the open loop too (#130), end the run with
-  `ClockRewound`, `runNode` exits 75, and `hypha launch` starts the process again. Do not add rewind handling: the old
+  `ClockRewound`, and `runNode` builds the node and the application again in the same process. Do not add rewind handling: the old
   in-place rewind (abandoned samples, re-reads, re-anchored fallbacks) was the main
-  source of replay bugs. The restarted process must not open a port before every old
+  source of replay bugs. The new node must not open a port before every old
   participant has left, or it can read a latched sample of the old timeline: it waits
   in node creation, and the player sends its `/clock` only once `/clock_progress`
   has no publisher left (`replay-flow-control.md` §4.4).

@@ -54,7 +54,7 @@ loading*, *application construction* (read and validate `hypha::config()` here; 
 (`started(Node&)`), *run*. Then the application is destroyed and the `Node` leaves the bus. A
 failure logs `node failed in <phase>: <what>`.
 
-Exit codes (0, 2, 70, 75, 78; `hypha/application_node.h`; restarts: tools.md, `hypha launch`):
+Exit codes (0, 2, 70, 78; `hypha/application_node.h`; restarts: tools.md, `hypha launch`):
 
 - 78, a refused configuration: a `hypha::ConfigError` (a `ParameterError` among them) thrown from
   the constructor or `setup()`; a bad `node.name` or `[log]` table, refused when the file loads; and
@@ -63,7 +63,9 @@ Exit codes (0, 2, 70, 75, 78; `hypha/application_node.h`; restarts: tools.md, `h
   so a supervisor does not restart it. The first report decides the code.
 - 70: `failRun(reason)`; a bad `HYPHA_USE_SIM_TIME` or `HYPHA_ENABLE_LOCKSTEP`, a set `HYPHA_REPLAY_LOCKSTEP`, a node name given in
   code, or a name another process holds (all fail *node creation*).
-- 75: `ClockRewound`. A program with its own `main` returns 75 itself to be restarted
+- No exit for `ClockRewound`: `runNode` destroys the application and the node and builds both
+  again in the same process, from the same constructor arguments, which it copies. Static and
+  global state is not built again. A program with its own `main` creates a new node itself
   (`replay-flow-control.md` §4.4).
 
 Derive an application that owns worker threads or composes cycles

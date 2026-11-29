@@ -110,11 +110,10 @@ The node's exit code decides before the restart policy does:
 |---|---|---|
 | 0 | clean stop | restarted only under `always`, counted |
 | 78 | configuration refused at start | never restarted, under any policy; `hypha launch unit` exits 78 |
-| 75 | simulated clock went back | restarted at once under every policy, `no` included; not counted, no delay. The new run gets `HYPHA_REJOIN_AFTER_NANOS`, the supervisor's steady time when it saw the exit |
 | 70, other, signal | runtime failure | restarted under `on-failure` and `always`, counted |
 
-A systemd unit that runs a node directly gets the same rules with `RestartPreventExitStatus=78` and
-`RestartForceExitStatus=75`.
+A systemd unit that runs a node directly gets the same rules with `RestartPreventExitStatus=78`.
+A backward `/clock` ends no process: `runNode` builds the node again in place.
 
 Signals: each node runs in its own process group, so `Ctrl-c` in a window reaches only the
 supervisor, which stops that unit without a restart. SIGTERM, SIGINT and SIGHUP to the supervisor send one

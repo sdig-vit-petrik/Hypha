@@ -299,9 +299,12 @@ pub fn node_create(
     for listed in parameters.ignored().iter().filter(|entry| entry.listed_in_file) {
         log::info!(target: "hypha", "hypha: parameter '{}' is not read on purpose: {}", listed.key, listed.reason);
     }
+    // A process that a backward /clock rewound builds its node again: the clock starts
+    // over, so the first /clock value of the new timeline anchors the cycles.
+    let rewound = use_sim_time.then(crate::replay_restart::take_rewind).flatten();
     // The first /clock value, not this zero, anchors the replay cycles. A later sim node
     // must not reset another node's time.
-    let placeholder_needed = use_sim_time && !hypha_time::is_sim_time();
+    let placeholder_needed = use_sim_time && (rewound.is_some() || !hypha_time::is_sim_time());
     if placeholder_needed
         && !hypha_time::enable_sim_time_placeholder(hypha_time::Time::from_nanos(0))
     {
@@ -325,9 +328,10 @@ pub fn node_create(
         topic_streams: crate::topic_streams::Registry::default(),
         transport,
     };
-    // A process that a backward seek restarted waits here, before any port of its own.
-    if use_sim_time && !open_loop {
-        crate::replay_restart::rejoin(&node)?;
+    // In the lockstep the node of a rewound process waits here, before any port of its
+    // own, so the player sees every participant leave before one comes back.
+    if let Some(after) = rewound.filter(|_| !open_loop) {
+        crate::replay_restart::rejoin(&node, after)?;
     }
     // Only cycles take part in the replay: a cycle's commit opens the progress publisher
     // (`cycle/registration.rs`), so a node with only plain callbacks is on no one's list.
