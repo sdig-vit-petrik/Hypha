@@ -304,4 +304,41 @@ mod tests {
         assert_eq!(f - FrameworkTime::from_nanos(50), Duration::from_nanos(150));
         assert_eq!(FrameworkTime::from_nanos(i64::MIN).checked_sub(Duration::from_nanos(1)), None);
     }
+
+    /// The rest of each domain's arithmetic: subtraction and accumulation saturate, the
+    /// checked forms report overflow, and both print as `Time` does (#193).
+    #[test]
+    fn each_domain_saturates_reports_overflow_and_prints_as_time() {
+        let span = Duration::from_nanos(30);
+        let mut monotonic = MonotonicTime::from_nanos(100);
+        monotonic += span;
+        assert_eq!(monotonic, MonotonicTime::from_nanos(130));
+        assert_eq!(monotonic - span, MonotonicTime::from_nanos(100));
+        assert_eq!(MonotonicTime::from_nanos(i64::MIN) - span, MonotonicTime::from_nanos(i64::MIN));
+        assert_eq!(
+            monotonic.checked_duration_since(MonotonicTime::from_nanos(30)),
+            Some(Duration::from_nanos(100))
+        );
+        assert_eq!(MonotonicTime::from_nanos(i64::MIN).checked_duration_since(monotonic), None);
+        assert!(MonotonicTime::from_nanos(0).is_zero() && !monotonic.is_zero());
+
+        let mut framework = FrameworkTime::from_nanos(i64::MAX - 10);
+        framework += span;
+        assert_eq!(framework, FrameworkTime::from_nanos(i64::MAX));
+        assert_eq!(FrameworkTime::from_nanos(i64::MIN) - span, FrameworkTime::from_nanos(i64::MIN));
+        assert_eq!(
+            FrameworkTime::from_nanos(5).checked_add(span),
+            Some(FrameworkTime::from_nanos(35))
+        );
+        assert_eq!(framework.checked_add(span), None);
+        assert!(FrameworkTime::ZERO.is_zero() && !framework.is_zero());
+
+        let stamp = 12_250_000_000;
+        let time = crate::Time::from_nanos(stamp);
+        // 12.25 s is exact in binary, so the bits compare.
+        assert_eq!(FrameworkTime::from_nanos(stamp).seconds().to_bits(), 12.25_f64.to_bits());
+        assert_eq!(FrameworkTime::from_nanos(stamp).utc().to_string(), time.utc().to_string());
+        assert_eq!(FrameworkTime::from_nanos(stamp).to_string(), "12.250000000");
+        assert_eq!(MonotonicTime::from_nanos(stamp).to_string(), time.to_string());
+    }
 }

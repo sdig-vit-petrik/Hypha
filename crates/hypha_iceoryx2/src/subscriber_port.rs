@@ -115,3 +115,33 @@ fn subscriber_create_port_error(cause: SubscriberCreateError) -> PortError {
         | Error::UnableToGenerateUniqueSubscriberId => PortError::Backend(4),
     }
 }
+
+#[cfg(test)]
+mod port_error_tests {
+    use super::subscriber_create_port_error;
+    use hypha_core::port::PortError;
+    use iceoryx2::port::subscriber::SubscriberCreateError as Error;
+
+    /// What each refusal of the transport becomes at the port (#193): a subscriber that
+    /// cannot be made, a failed listing of the domain, a corrupted service attribute.
+    #[test]
+    fn each_transport_refusal_maps_to_its_port_error() {
+        let cases = [
+            (Error::ExceedsMaxSupportedSubscribers, PortError::ResourceLimit),
+            (Error::BufferSizeExceedsMaxSupportedBufferSizeOfService, PortError::QosMismatch),
+            (Error::HistoryRequestExceedsHistorySizeOfService, PortError::QosMismatch),
+            (Error::HistoryRequestExceedsBufferSizeOfSubscriber, PortError::QosMismatch),
+            (Error::FailedToDeployThreadsafetyPolicy, PortError::Backend(4)),
+            (Error::UnableToCreatePortTag, PortError::Backend(4)),
+            (Error::UnableToGenerateUniqueSubscriberId, PortError::Backend(4)),
+        ];
+        for (cause, expected) in cases {
+            assert_eq!(subscriber_create_port_error(cause), expected, "{cause:?}");
+        }
+        assert_eq!(crate::data_service::node_list_failed("a listing"), PortError::Backend(5));
+        assert_eq!(
+            crate::qos::corrupted(),
+            PortError::Backend(crate::service_open::BACKEND_SERVICE_CORRUPTED)
+        );
+    }
+}

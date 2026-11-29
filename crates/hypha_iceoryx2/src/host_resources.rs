@@ -239,7 +239,15 @@ fn remove_emptied_node_directory(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::domain_of_name;
+    use super::{Resource, domain_of_name};
+
+    /// How a cleaning line names what it removes (#193).
+    #[test]
+    fn a_resource_is_named_by_its_path_or_its_shared_memory_name() {
+        let path = Resource::Path(std::path::PathBuf::from("/tmp/iceoryx2/x"));
+        assert_eq!(path.to_string(), "/tmp/iceoryx2/x");
+        assert_eq!(Resource::SharedMemory("iox2-a".into()).to_string(), "shared memory iox2-a");
+    }
 
     #[test]
     fn a_name_belongs_to_the_domain_its_prefix_names() {

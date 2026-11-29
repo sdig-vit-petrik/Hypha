@@ -453,12 +453,6 @@ pub struct HyphaSubscriberOptions {
     pub qos: HyphaQos,
 }
 
-impl Default for HyphaSubscriberOptions {
-    fn default() -> Self {
-        Self { depth: 1, no_publisher_warning_after_nanos: 0, qos: HyphaQos::default() }
-    }
-}
-
 /// The message identity a subscriber names: type, accepted MD5 and definition.
 #[derive(Debug, Clone, Copy)]
 pub struct SubscriberIdentity<'a> {

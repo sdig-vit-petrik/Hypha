@@ -155,22 +155,10 @@ impl Iox2Client {
         }
     }
 
-    /// The public name of the service.
-    #[must_use]
-    pub fn name(&self) -> &str {
-        self.key.public()
-    }
-
     /// The service's policy.
     #[must_use]
     pub const fn policy(&self) -> &ServicePolicy {
         &self.policy
-    }
-
-    /// This client's sender id, as its requests carry it.
-    #[must_use]
-    pub const fn id(&self) -> u64 {
-        self.client_id
     }
 
     /// What the client counted.

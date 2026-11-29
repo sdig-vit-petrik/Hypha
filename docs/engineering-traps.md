@@ -450,7 +450,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - A test stops a supervisor as an operator does. `hypha launch unit` passes a SIGTERM on
   to its node's process group and waits for it; a SIGKILL cannot be passed on, and on macOS
   the node keeps running with parent 1. A test ends a supervisor with SIGTERM and a wait, and
-  sends SIGKILL only after the supervisor's own grace period (`play_restart.rs`, #92).
+  sends SIGKILL only after the supervisor's own grace period (`apps/hypha_tools/tests/playback/mod.rs`, #92).
 - A managed drain validates and copies each frame once. Pass the parsed frame
   into history while the transport sample is borrowed. Calling `sample.bytes()`
   again takes another transport shared-state lock. Reuse one host timestamp for

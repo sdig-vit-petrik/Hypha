@@ -42,7 +42,8 @@ Classes:
 3. A safety function has a safe state that is reached when its inputs go silent, and
    a watchdog outside the hypha processes.
 4. The safety-related processes run with the scheduling setup the integrator chose.
-   hypha creates no thread and sets no priority.
+   hypha creates no thread and sets no priority itself; `hypha launch` sets a unit's nice
+   value, policy and CPU set only where its units file names them (#369).
 
 ## 3. Failure modes
 
