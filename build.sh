@@ -8,6 +8,9 @@
 # Toolchain versions are enforced by cmake (3.20), Cargo.toml (rust-version) and the C++23 compile.
 # Any other argument goes to cmake --build, e.g. ./build.sh --target hypha_ffi_cargo
 # CMAKE_BUILD_PARALLEL_LEVEL sets the number of build jobs (default: one per core).
+# One build at a time per checkout: a second build.sh waits for the first. The lock is
+# hypha-build.lock in the checkout's git directory, so --clean leaves it alone; a lock
+# whose build ended is taken over.
 set -euo pipefail
 
 clean=0
@@ -24,6 +27,37 @@ for arg in "$@"; do
 done
 
 cd "$(dirname "$0")"
+# shellcheck source=scripts/result.sh
+source scripts/result.sh "build.sh${build_args[*]+ ${build_args[*]}}"
+
+result_step lock
+lock="$(git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/build")/hypha-build.lock"
+mkdir -p "$(dirname "$lock")"
+waited=0
+until mkdir "$lock" 2>/dev/null; do
+    holder="$(cat "$lock/pid" 2>/dev/null || true)"
+    ended=0
+    if [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
+        ended=1
+    elif [[ -z "$holder" && -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]]; then
+        ended=1 # taken over a minute ago and no pid written: its build died at the start
+    fi
+    if [[ $ended -eq 1 ]]; then
+        echo "build.sh: taking over the lock of ended build ${holder:-?}" >&2
+        rm -rf "$lock"
+        continue
+    fi
+    if [[ $waited -eq 0 ]]; then
+        echo "build.sh: waiting for build ${holder:-?} of this checkout to finish ($lock)" >&2
+        waited=1
+    fi
+    sleep 2
+done
+echo $$ >"$lock/pid"
+# shellcheck disable=SC2016 # expanded at exit
+result_on_exit 'rm -rf "$lock"'
+
+result_step clean
 # Emptied, not removed: in the builder image on a non-Linux host each is a volume.
 if [[ $clean -eq 1 ]]; then
     for dir in build target coverage; do
@@ -33,5 +67,7 @@ if [[ $clean -eq 1 ]]; then
     done
 fi
 
+result_step configure
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHYPHA_BUILD_TESTS="$build_tests"
+result_step build
 cmake --build build --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-$(getconf _NPROCESSORS_ONLN)}" ${build_args[@]+"${build_args[@]}"}

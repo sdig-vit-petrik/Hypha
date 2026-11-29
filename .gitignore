@@ -66,7 +66,9 @@ coverage/
 # Local coding-agent overlays (installed via ./scripts/agent-hooks/install.sh)
 /CLAUDE.md
 /.agent-allowed-paths
-/.claude/
+/.claude/*
+# The shared skills are tracked; worktrees and local settings stay ignored.
+!/.claude/skills/
 /.gemini/
 /.agents/
 /.codex/

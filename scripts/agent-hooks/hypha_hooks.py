@@ -10,9 +10,11 @@ with the agent's hook JSON on stdin. The engine turns that JSON into one
 
 Agents:  claude (tested), codex, copilot, gemini, antigravity (written from the
          vendors' docs, untested here; a user of that agent verifies and fixes).
-Events:  pre-tool   before a tool call: may block it
-         post-edit  after a file edit: rustfmt, then checks on the added lines
-         stop       a subagent hands back: refuse while clippy is red
+Events:  pre-tool      before a tool call: may block it
+         post-edit     after a file edit: rustfmt, then checks on the added lines,
+                       then notes that do not block (what to run next)
+         stop          a subagent hands back: refuse while clippy is red
+         session-start a session begins: the branch, its issue and PR, the host
 
 A hook that fails on its own (bad JSON, an exception) lets the call through and
 prints a warning to stderr: a broken hook must not lock every session. A matched
@@ -580,6 +582,11 @@ def command_rule(words: list[str], is_subagent: bool) -> str | None:
             )
         if sub == "config" and any(a.lower() == "core.hookspath" for a in rest):
             return "the git hooks path is the owner's setting"
+        if tracks_remote(sub, rest):
+            return (
+                "a branch cut from a remote branch tracks it, and a plain push then goes "
+                "there; add --no-track (git switch -c <type>/<N>-<slug> --no-track origin/develop)"
+            )
     pip_install = (program.startswith("pip") and args[:1] == ["install"]) or (
         program.startswith("python")
         and "-m" in args
@@ -648,6 +655,77 @@ def option_value(args: list[str], names: tuple[str, ...]) -> str | None:
     return None
 
 
+BRANCH_CREATE = {"switch": ("-c", "-C", "--create", "--force-create"), "checkout": ("-b", "-B")}
+
+
+def tracks_remote(sub: str, rest: list[str]) -> bool:
+    """Whether this git command makes a branch that tracks a remote branch."""
+    if "--no-track" in rest or any(a.startswith("--track") for a in rest):
+        return False
+    creates = (
+        (sub in BRANCH_CREATE and any(a in BRANCH_CREATE[sub] for a in rest))
+        or (sub == "worktree" and rest[:1] == ["add"] and any(a in ("-b", "-B") for a in rest))
+        or (sub == "branch" and len([a for a in rest if not a.startswith("-")]) == 2)
+    )
+    if not creates:
+        return False
+    remotes = git_remotes()
+    return any(a.split("/", 1)[0] in remotes and "/" in a for a in rest if not a.startswith("-"))
+
+
+def git_remotes() -> set[str]:
+    out = subprocess.run(
+        ["git", "-C", str(REPO), "remote"], capture_output=True, text=True, check=False
+    ).stdout
+    return set(out.split()) or {"origin"}
+
+
+def draft_rule(words: list[str]) -> str | None:
+    """`gh pr create` opens drafts; `gh pr ready` marks one ready once its checks are back."""
+    is_create = Path(words[0]).name == "gh" and words[1:3] == ["pr", "create"]
+    if is_create and not any(a in ("--draft", "-d", "--web", "-w") for a in words[3:]):
+        return "open the pull request as a draft (--draft); mark it ready with gh pr ready once its checks are back"
+    return None
+
+
+def host_test_rule(words: list[str], command: str) -> str | None:
+    """A plain `cargo test` joins the default bus domain, the one the owner's stack uses."""
+    if Path(words[0]).name != "cargo":
+        return None
+    sub = next((a for a in words[1:] if not a.startswith(("-", "+"))), "")
+    if sub != "test" or "--doc" in words or re.search(r"\bHYPHA_DOMAIN=", command):
+        return None
+    if not live_stack():
+        return None
+    return (
+        "a hypha stack is running and cargo test would put its nodes in the same bus domain; "
+        "use cargo nextest run (a domain per test) or prefix HYPHA_DOMAIN=t_<name>"
+    )
+
+
+FORMATTED = re.compile(r"\.(rs|cpp|cc|h|hpp|py)$")
+
+
+def untracked_rule(words: list[str], cwd: Path) -> str | None:
+    """format.sh and check.sh read tracked files only: an untracked source passes them
+    unformatted and fails once it is committed."""
+    program = Path(words[0]).name
+    script = Path(words[1]).name if program in SHELLS and len(words) > 1 else program
+    if script not in ("check.sh", "format.sh"):
+        return None
+    out = subprocess.run(
+        ["git", "-C", str(REPO), "ls-files", "--others", "--exclude-standard"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    new = [f for f in out.split() if FORMATTED.search(f)]
+    if not new:
+        return None
+    shown = " ".join(new[:8]) + (f" (+{len(new) - 8} more)" if len(new) > 8 else "")
+    return f"{script} reads tracked files only; first run git add -N {shown}"
+
+
 def pr_body_rule(words: list[str], cwd: Path) -> str | None:
     """`gh pr create` / `gh pr edit`: the body comes from a file that follows the template."""
     if (
@@ -696,7 +774,13 @@ def check_command(call: Call) -> None:
             "blocked: never pipe a download into an interpreter; download nothing to run."
         )
     for words in simple_commands(call.command):
-        reason = command_rule(words, call.is_subagent) or pr_body_rule(words, call.cwd)
+        reason = (
+            command_rule(words, call.is_subagent)
+            or pr_body_rule(words, call.cwd)
+            or draft_rule(words)
+            or host_test_rule(words, call.command)
+            or untracked_rule(words, call.cwd)
+        )
         if reason:
             raise Blocked(f"blocked: {reason}.")
 
@@ -823,6 +907,125 @@ def lint_findings(path: Path) -> list[str]:
     return findings
 
 
+DEPENDENCY_TABLE = re.compile(r"^\[(?:.*\.)?(?:dev-|build-)?dependencies(?:\.([\w-]+))?\]\s*$")
+DEPENDENCY_KEY = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*=")
+PACKAGE_RENAME = re.compile(r'package\s*=\s*"([^"]+)"')
+
+
+def locked_packages() -> set[str]:
+    lock = REPO / "Cargo.lock"
+    text = lock.read_text() if lock.is_file() else ""
+    return set(re.findall(r'^name = "([^"]+)"', text, re.M))
+
+
+def dependency_findings(path: Path) -> list[str]:
+    """Added lines of a manifest that bring in a crate Cargo.lock does not hold yet."""
+    lines = path.read_text().splitlines()
+    added = added_lines(path)
+    known = locked_packages()
+    findings = []
+    table = ""
+    named: str | None = None
+    for number, text in enumerate(lines, start=1):
+        header = DEPENDENCY_TABLE.match(text)
+        if text.startswith("["):
+            table = "deps" if header else ""
+            named = header.group(1) if header else None
+            if named and number in added and named not in known:
+                findings.append(f"{number}: new dependency `{named}`")
+            continue
+        if table != "deps" or named or number not in added:
+            continue
+        key = DEPENDENCY_KEY.match(text.split("#", 1)[0])
+        if key is None:
+            continue
+        rename = PACKAGE_RENAME.search(text)
+        crate = rename.group(1) if rename else key.group(1)
+        if crate not in known and crate.replace("-", "_") not in known:
+            findings.append(f"{number}: new dependency `{crate}`")
+    return [
+        f"{f}; no dependency without the owner's yes: name it, the reason and the way without it"
+        for f in findings
+    ]
+
+
+RUST_SLEEP = re.compile(r"\bthread::sleep\b|\bsleep\(Duration")
+RUST_TIMED_ASSERT = re.compile(
+    r"\b(?:assert\w*!|prop_assert\w*!).*(?:\.elapsed\(\)|Instant::now\(\))"
+)
+CXX_SLEEP = re.compile(r"\bsleep_for\b|\busleep\(")
+CXX_TIMED_ASSERT = re.compile(
+    r"\b(?:EXPECT|ASSERT)_\w+\(.*(?:steady_clock::now|system_clock::now|elapsed)"
+)
+
+
+def determinism_findings(path: Path, inserted: str | None) -> list[str]:
+    """Added test lines that wait on or assert about host time (AGENTS.md, #64)."""
+    lines = path.read_text().splitlines()
+    rel = path.relative_to(REPO).as_posix()
+    is_rust = path.suffix == ".rs"
+    first_test = next(
+        (n for n, t in enumerate(lines, start=1) if "#[cfg(test)]" in t), len(lines) + 1
+    )
+    in_test_tree = any(part in ("tests", "test") for part in path.parts) or rel.endswith(
+        "/tests.rs"
+    )
+    findings = []
+    for number, text in added_lines(path).items():
+        if inserted is not None and text.strip() and text.strip() not in inserted:
+            continue
+        if not (in_test_tree or (is_rust and number >= first_test)):
+            continue
+        code = text.split("//", 1)[0]
+        sleeps = (RUST_SLEEP if is_rust else CXX_SLEEP).search(code)
+        timed = (RUST_TIMED_ASSERT if is_rust else CXX_TIMED_ASSERT).search(code)
+        if sleeps:
+            findings.append(
+                f"{number}: a test sleeps on host time; drive time with the simulated /clock "
+                "or wait on an event (tests are deterministic, #64)"
+            )
+        if timed:
+            findings.append(
+                f"{number}: a test asserts on elapsed host time; assert what the code computes "
+                "or counts (tests are deterministic, #64)"
+            )
+    return findings
+
+
+def post_edit_notes(call: Call) -> list[str]:
+    """What to run or do next after this edit; these never block."""
+    notes = []
+    for raw in call.paths:
+        path = resolve(raw, call.cwd)
+        if REPO not in path.parents or not path.is_file():
+            continue
+        rel = path.relative_to(REPO).as_posix()
+        tracked = (
+            subprocess.run(
+                ["git", "-C", str(REPO), "ls-files", "--error-unmatch", rel],
+                capture_output=True,
+                check=False,
+            ).returncode
+            == 0
+        )
+        if not tracked and FORMATTED.search(rel):
+            notes.append(f"{rel} is new: git add -N it so format.sh and check.sh see it.")
+        if rel.startswith("examples/"):
+            notes.append(
+                "examples/ changed: apps/hypha_tools/tests/example_configs.rs checks every TOML "
+                "there; python3 -I scripts/affected.py names the runs."
+            )
+        abi = rel.startswith("crates/hypha_ffi/src/") or rel.startswith(
+            "crates/hypha-cxx/include/hypha/backend/"
+        )
+        if abi:
+            notes.append(
+                "C ABI file changed: header, abi.revision, SDKs and tests change together "
+                "(.claude/skills/abi-change, crates/hypha_ffi/AGENTS.md)."
+            )
+    return notes
+
+
 def post_edit(call: Call) -> list[str]:
     findings = []
     for raw in call.paths:
@@ -832,6 +1035,15 @@ def post_edit(call: Call) -> list[str]:
         )
         if is_repo_manifest:
             findings.extend(f"{path.relative_to(REPO)}:{f}" for f in lint_findings(path))
+        if path.name == "Cargo.toml" and REPO in path.parents and path.is_file():
+            findings.extend(f"{path.relative_to(REPO)}:{f}" for f in dependency_findings(path))
+        is_test_source = (
+            path.suffix in (".rs", ".cpp", ".cc") and REPO in path.parents and path.is_file()
+        )
+        if is_test_source:
+            findings.extend(
+                f"{path.relative_to(REPO)}:{f}" for f in determinism_findings(path, call.added_text)
+            )
         is_repo_rust = path.suffix == ".rs" and REPO in path.parents and path.is_file()
         if not is_repo_rust:
             continue
@@ -909,6 +1121,72 @@ def stop(payload: dict, call: Call) -> str | None:
     )
 
 
+# --- a session begins -------------------------------------------------------
+
+
+def session_context() -> str:
+    """What a new session should know first, read from git, GitHub and the host."""
+
+    def run(*command: str, timeout: float = 5) -> str:
+        try:
+            done = subprocess.run(
+                command, cwd=REPO, capture_output=True, text=True, timeout=timeout, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return done.stdout.strip() if done.returncode == 0 else ""
+
+    lines = ["hypha session context (scripts/agent-hooks, session-start):"]
+    branch = run("git", "rev-parse", "--abbrev-ref", "HEAD")
+    if branch:
+        upstream = run("git", "rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}")
+        status = run("git", "status", "--porcelain")
+        changed = len(status.splitlines()) if status else 0
+        lines.append(f"- Branch {branch}, {changed} uncommitted paths.")
+        if upstream.split("/", 1)[-1] in PROTECTED_BRANCHES and branch not in PROTECTED_BRANCHES:
+            lines.append(
+                f"- WARNING: {branch} tracks {upstream}; a plain push goes there. "
+                f"Run git branch --unset-upstream {branch}."
+            )
+        issue = re.match(r"^[a-z]+/(\d+)-", branch)
+        if issue:
+            title = run(
+                "gh",
+                "issue",
+                "view",
+                issue.group(1),
+                "--json",
+                "title,state",
+                "-q",
+                '.state + " " + .title',
+            )
+            if title:
+                lines.append(
+                    f"- Issue #{issue.group(1)}: {title}. Read it with gh issue view {issue.group(1)} --comments; a Handoff comment is where the last session stopped."
+                )
+            pr = run(
+                "gh",
+                "pr",
+                "view",
+                branch,
+                "--json",
+                "number,isDraft,state",
+                "-q",
+                '"#" + (.number|tostring) + " " + .state + (if .isDraft then " draft" else "" end)',
+            )
+            if pr:
+                lines.append(f"- Pull request {pr}.")
+    if live_stack():
+        lines.append(
+            "- A hypha stack is running on this host: test.sh and clean-shm.sh --force are "
+            "blocked; host tests go through cargo nextest or HYPHA_DOMAIN=t_<name>."
+        )
+    lines.append(
+        "- Checks for a change: python3 -I scripts/affected.py. Scripts end with a RESULT line."
+    )
+    return "\n".join(lines)
+
+
 # --- answering in each agent's format -------------------------------------------------
 
 
@@ -939,6 +1217,12 @@ def run(agent: str, event: str, raw: str) -> int:
                 return deny(
                     agent, event, "Fix these in the lines you just added:\n" + "\n".join(findings)
                 )
+            notes = post_edit_notes(call)
+            if notes and agent == "claude":
+                context = {"hookEventName": "PostToolUse", "additionalContext": "\n".join(notes)}
+                print(json.dumps({"hookSpecificOutput": context}))
+        elif event == "session-start":
+            print(session_context())
         elif event == "stop":
             reason = stop(payload, call)
             if reason:
@@ -951,7 +1235,9 @@ def run(agent: str, event: str, raw: str) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--agent", required=True, choices=sorted(NORMALISE))
-    parser.add_argument("--event", required=True, choices=("pre-tool", "post-edit", "stop"))
+    parser.add_argument(
+        "--event", required=True, choices=("pre-tool", "post-edit", "stop", "session-start")
+    )
     options = parser.parse_args()
     raw = sys.stdin.read()
     try:

@@ -549,5 +549,160 @@ class DocumentedOnlyAdapters(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["permissionDecision"], "deny")
 
 
+class WorkflowRules(unittest.TestCase):
+    """The rules that keep branches, PRs, host tests and commits in the repository's form."""
+
+    def blocked(self, command: str) -> str | None:
+        try:
+            hypha_hooks.check_command(hypha_hooks.Call(kind="bash", command=command))
+        except hypha_hooks.Blocked as blocked:
+            return str(blocked)
+        return None
+
+    def test_a_branch_from_a_remote_branch_needs_no_track(self) -> None:
+        for command in (
+            "git switch -c feat/1-x origin/develop",
+            "git checkout -b fix/2-y origin/develop",
+            "git worktree add .claude/worktrees/wt-3 -b feat/3-z origin/develop",
+            "git branch feat/4-w origin/develop",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("--no-track", self.blocked(command) or "")
+        for command in (
+            "git switch -c feat/1-x --no-track origin/develop",
+            "git switch -c feat/1-x",
+            "git switch feat/1-x",
+            "git branch",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.blocked(command))
+
+    def test_a_pull_request_opens_as_a_draft(self) -> None:
+        self.assertIn("draft", hypha_hooks.draft_rule(["gh", "pr", "create", "--title", "x"]) or "")
+        self.assertIsNone(hypha_hooks.draft_rule(["gh", "pr", "create", "--draft"]))
+        self.assertIsNone(hypha_hooks.draft_rule(["gh", "pr", "ready", "5"]))
+
+    def test_a_host_cargo_test_beside_a_live_stack_needs_its_own_domain(self) -> None:
+        with unittest.mock.patch.object(hypha_hooks, "live_stack", return_value=True):
+            self.assertIn("HYPHA_DOMAIN", self.blocked("cargo test -p hypha_core") or "")
+            self.assertIsNone(self.blocked("HYPHA_DOMAIN=t_me cargo test -p hypha_core"))
+            self.assertIsNone(self.blocked("cargo test --workspace --doc"))
+            self.assertIsNone(self.blocked("cargo nextest run -p hypha_core"))
+        with unittest.mock.patch.object(hypha_hooks, "live_stack", return_value=False):
+            self.assertIsNone(self.blocked("cargo test -p hypha_core"))
+
+    def test_check_and_format_wait_for_new_sources_to_be_added(self) -> None:
+        path = REPO / "scripts" / "hooks_probe_untracked.py"
+        try:
+            path.write_text("x = 1\n")
+            self.assertIn("git add -N", self.blocked("./check.sh") or "")
+            self.assertIn("git add -N", self.blocked("bash scripts/format.sh") or "")
+            self.assertIsNone(self.blocked("./build.sh"))
+        finally:
+            path.unlink()
+        self.assertIsNone(self.blocked("./check.sh"))
+
+    def test_a_new_dependency_is_reported(self) -> None:
+        path = REPO / "target/hooks-probe/Cargo.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            path.write_text(
+                '[package]\nname = "probe"\n\n[dependencies]\nserde = "1"\n'
+                'never-a-crate-here = "1"\nalias = { package = "also-not-a-crate", version = "1" }\n'
+                '\n[dev-dependencies.another-new-one]\nversion = "1"\n'
+            )
+            found = hypha_hooks.dependency_findings(path)
+        finally:
+            path.unlink()
+        self.assertEqual(len(found), 3, found)
+        self.assertIn("never-a-crate-here", found[0])
+        self.assertIn("also-not-a-crate", found[1])
+        self.assertIn("another-new-one", found[2])
+
+    def test_a_test_that_waits_on_host_time_is_reported(self) -> None:
+        cases = [
+            ("crates/hypha_core/tests/hooks_probe.rs", "fn t() { std::thread::sleep(d); }\n", 1),
+            (
+                "crates/hypha_core/tests/hooks_probe.rs",
+                "fn t() { assert!(start.elapsed() < limit); }\n",
+                1,
+            ),
+            ("crates/hypha_core/src/hooks_probe.rs", "fn f() { std::thread::sleep(d); }\n", 0),
+            (
+                "crates/hypha-cxx/test/hooks_probe.cpp",
+                "TEST(A, B) { std::this_thread::sleep_for(1ms); }\n",
+                1,
+            ),
+            (
+                "crates/hypha_core/tests/hooks_probe.rs",
+                "fn t() { assert_eq!(clock.now(), 5); }\n",
+                0,
+            ),
+        ]
+        for relative, text, expected in cases:
+            path = REPO / relative
+            with self.subTest(relative=relative, text=text):
+                try:
+                    path.write_text(text)
+                    found = hypha_hooks.determinism_findings(path, None)
+                finally:
+                    path.unlink()
+                self.assertEqual(len(found), expected, found)
+
+    def test_notes_name_what_to_do_next_and_never_block(self) -> None:
+        path = REPO / "examples" / "hooks_probe.py"
+        try:
+            path.write_text("x = 1\n")
+            payload = claude("Write", file_path=str(path), content="")
+            payload["hook_event_name"] = "PostToolUse"
+            result = hook("claude", "post-edit", payload)
+        finally:
+            path.unlink()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("git add -N", context)
+        self.assertIn("example_configs", context)
+
+    def test_the_session_starts_with_its_context(self) -> None:
+        result = hook("claude", "session-start", {"session_id": "test", "cwd": str(REPO)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("hypha session context", result.stdout)
+        self.assertIn("scripts/affected.py", result.stdout)
+
+
+class CommitMessage(unittest.TestCase):
+    """.githooks/commit-msg, the commit message rules of AGENTS.md."""
+
+    def problems(self, message: str) -> list[str]:
+        from importlib.machinery import SourceFileLoader
+
+        module = SourceFileLoader(
+            "commit_msg", str(REPO / ".githooks" / "commit-msg")
+        ).load_module()
+        return module.problems(message)
+
+    def test_a_message_in_the_form_passes(self) -> None:
+        for message in (
+            "cycle: refuse a late trigger\n\nWhy it matters.\n\nFixes #412\n",
+            "ffi tests: keep the preamble balanced\n\nRefs #333\n",
+            "Merge pull request #1 from x/y\n",
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(self.problems(message), [])
+
+    def test_a_message_out_of_form_is_refused(self) -> None:
+        cases = [
+            ("enhance hooks\n\nRefs #1\n", "<scope>: <what>"),
+            ("tools: " + "x" * 70 + "\n\nRefs #1\n", "72 or fewer"),
+            ("tools: add a thing\n", "Refs #N"),
+            ("tools: add a thing\n\nRefs #1\n\nCo-Authored-By: someone\n", "attribution"),
+        ]
+        for message, text in cases:
+            with self.subTest(message=message):
+                self.assertTrue(
+                    any(text in p for p in self.problems(message)), self.problems(message)
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

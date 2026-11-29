@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""The commit message rules (AGENTS.md, docs/release-policy.md section 7).
+
+Every agent and every human runs it; enable once per checkout with
+git config core.hooksPath .githooks. A merge or revert commit passes untouched.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+SUBJECT = re.compile(r"^[\w./+-][\w./+ ,-]{0,30}: \S")
+REFERENCE = re.compile(r"^(?:Refs|Fixes) #\d+(?:, #\d+)*$", re.M)
+ATTRIBUTION = re.compile(r"^(?:Co-Authored-By|Claude-Session|Generated with)\b", re.I | re.M)
+
+
+def problems(message: str) -> list[str]:
+    lines = [line for line in message.splitlines() if not line.startswith("#")]
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if not lines:
+        return []
+    subject = lines[0]
+    if subject.startswith(("Merge ", "Revert ", "fixup! ", "squash! ")):
+        return []
+    found = []
+    if len(subject) > 72:
+        found.append(f"the subject has {len(subject)} characters; keep it at 72 or fewer")
+    if not SUBJECT.match(subject):
+        found.append("the subject is <scope>: <what>, e.g. `cycle: refuse a late trigger`")
+    if len(lines) > 1 and lines[1].strip():
+        found.append("a blank line follows the subject")
+    last_paragraph = "\n".join(lines).rsplit("\n\n", 1)[-1]
+    if not REFERENCE.search(last_paragraph):
+        found.append("the last paragraph holds `Refs #N` or `Fixes #N` (the issue the work belongs to)")
+    if ATTRIBUTION.search(message):
+        found.append("no attribution lines (Co-Authored-By, Claude-Session, Generated with)")
+    return found
+
+
+def main() -> int:
+    message = Path(sys.argv[1]).read_text()
+    found = problems(message)
+    for problem in found:
+        print(f"commit-msg: {problem}", file=sys.stderr)
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -38,6 +38,16 @@ The vendors' payload field names are the likely place to need a fix.
     the package managers, a download piped into an interpreter.
   - Block `cargo update` without `-p`, `cargo publish`, and `pkill`/`killall`
     (a name could match the owner's running stack; kill by pid).
+  - Block a branch cut from a remote branch without `--no-track`
+    (`git switch -c`, `checkout -b`, `branch <name> <start>`, `worktree add -b`):
+    it would track `develop`, and a plain push would go there.
+  - Block `gh pr create` without `--draft` (or `--web`).
+  - Block a plain `cargo test` (not `--doc`) while a hypha stack runs, unless the
+    command sets `HYPHA_DOMAIN`: its nodes would join the stack's bus domain.
+    `cargo nextest` puts each test in a domain of its own and passes.
+  - Block `check.sh` and `format.sh` while an untracked `.rs`, `.cpp`, `.cc`, `.h`,
+    `.hpp` or `.py` file exists: both read tracked files only. The message names
+    the `git add -N` to run.
   - Refuse `gh pr create` and `gh pr edit` with an inline `--body`, `--fill` or no body:
     the body comes from `--body-file`, and the file has every section heading of
     `.github/PULL_REQUEST_TEMPLATE.md` and a `Fixes #N` or `Refs #N` line (`--web` passes:
@@ -50,7 +60,16 @@ The vendors' payload field names are the likely place to need a fix.
     `branch` (but listing), `tag`, `cherry-pick`, `revert`, and edits of the
     `hypha-audit-*` files. The main session may do these.
 - After an edit of `Cargo.toml` or `clippy.toml`: report any added line that
-  sets a lint to `allow` or `warn`.
+  sets a lint to `allow` or `warn`, and in `Cargo.toml` any added dependency that
+  `Cargo.lock` does not hold yet (a new dependency needs the owner's yes).
+- After an edit of a test source (`tests/`, `test/`, `#[cfg(test)]`): report an
+  added sleep on host time or an assertion on elapsed host time (#64).
+- After any edit, Claude Code gets notes that never block: a new file to
+  `git add -N`, the example tests after an `examples/` change, the ABI checklist
+  after a C ABI change.
+- When a Claude Code session starts: print the branch, a warning if it tracks
+  `develop` or `main`, its issue and pull request from GitHub, and whether a
+  hypha stack runs.
 - After an edit of a `.rs` file: run `rustfmt` on the file, then report any
   added line with `#[allow]` without a reason, `unsafe {` without a
   `// SAFETY:` comment, `unwrap()`/`expect(` in shipped code, `thread::spawn` /
