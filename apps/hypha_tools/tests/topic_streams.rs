@@ -265,3 +265,52 @@ fn hz_and_bw_report_each_stream_on_its_own() {
         assert!(has(&measure.seen, figure), "{verb}: {text}");
     }
 }
+
+fn topic_pub(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .arg("topic")
+        .arg("pub")
+        .args(args)
+        .output()
+        .expect("pub")
+}
+
+/// `pub` takes the type and definition from the topic's stream (#413): no `--type`, no
+/// message path. The message is TOML; the echo decodes what it sent.
+#[test]
+fn pub_sends_a_toml_message_of_the_type_of_the_topics_stream() {
+    let (bus, topic) = setup("ts_pub");
+    let _versions = Versions::publish_first(&bus, &topic);
+    let mut echo = spawn(&["echo", &topic, "--count", "1"]);
+    // Each poll sends one message: the first may go out before the echo has subscribed.
+    let received = hypha_testkit::wait_until(LIMIT, || {
+        let sent = topic_pub(&[&topic, "value = 42", "--wait", "5"]);
+        assert!(sent.status.success(), "{}", String::from_utf8_lossy(&sent.stderr));
+        echo.collect();
+        has(&echo.seen, "value: 42") || echo.exited()
+    });
+    assert!(received, "the echo saw nothing: {:?} // {}", echo.seen, echo.errors());
+    echo.collect();
+    assert!(has(&echo.seen, "value: 42"), "{:?} // {}", echo.seen, echo.errors());
+
+    let template = topic_pub(&[&topic]);
+    assert!(template.status.success());
+    assert_eq!(String::from_utf8_lossy(&template.stdout), "value = 0\n");
+    let wrong = topic_pub(&[&topic, "nope = 1"]);
+    assert_eq!(wrong.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("has no field 'nope'"));
+}
+
+/// Two streams of the topic name two definitions: `pub` refuses and names both.
+#[test]
+fn pub_refuses_a_topic_whose_streams_disagree() {
+    let (bus, topic) = setup("ts_pub_two");
+    let mut versions = Versions::publish_first(&bus, &topic);
+    versions.join_second(&bus);
+    let refused = topic_pub(&[&topic, "value = 1"]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "{stderr}");
+    for version in [VERSION_1, VERSION_2] {
+        assert!(stderr.contains(&md5_of(version)), "{stderr}");
+    }
+}

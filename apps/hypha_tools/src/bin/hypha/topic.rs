@@ -1,4 +1,4 @@
-//! `hypha topic` -- rostopic-equivalent bus introspection: list, echo, hz, delay, and bw.
+//! `hypha topic` -- rostopic-equivalent bus introspection: list, echo, hz, delay, bw and pub.
 
 use crate::cli::{connect, parse_cli};
 use clap::{Parser, Subcommand};
@@ -18,10 +18,11 @@ use std::time::{Duration, Instant};
 
 mod follow;
 mod pool;
+mod publish;
 
 use follow::Followed;
 
-/// Bus introspection: list, echo, hz, delay, and bw; and the sizing of a topic's pool.
+/// Bus introspection: list, echo, hz, delay, and bw; pub; and the sizing of a topic's pool.
 #[derive(Debug, Parser)]
 #[command(
     name = "hypha topic",
@@ -79,6 +80,19 @@ enum Verb {
         topic: String,
         #[command(flatten)]
         streams: StreamFlags,
+    },
+    /// Send one message given as TOML; at a rate with --rate; held latched with --latched.
+    #[command(
+        name = "pub",
+        after_help = "The type and definition come from a stream of the topic on the bus (a \
+                      publisher's or a subscriber's), else from --type with the message paths: \
+                      those of --msg-path in order, then the SDK's share/hypha/msg. The message \
+                      is TOML in the form of hypha service call's request; a field left out is \
+                      zero, a header's stamp included. Exits 0 once sent, 1 on a failure."
+    )]
+    Pub {
+        #[command(flatten)]
+        args: publish::PubArgs,
     },
     /// What the pool of a topic's publisher reserves: no bus needed, nothing is measured.
     Pool {
@@ -502,6 +516,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         Verb::Hz { topic, window, streams } => run_hz(&bus, &topic, window, &streams),
         Verb::Delay { input, output, window } => run_delay(&bus, &input, &output, window),
         Verb::Bw { topic, streams } => run_bw(&bus, &topic, &streams),
+        Verb::Pub { args } => publish::run(&bus, &args),
         Verb::Pool { .. } => ExitCode::SUCCESS,
     }
 }
