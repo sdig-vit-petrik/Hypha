@@ -1,41 +1,71 @@
-// A replay participant for the restart test of hypha play
-// (apps/hypha_tools/tests/play_restart.rs).
+// The C++ participant of the playback scenarios (apps/hypha_tools/tests/playback_scenarios.rs):
+// a 50 Hz cycle node on simulated time that reads `/restart_data` and prints what it saw, so a
+// test asserts on counts, never on speed (#149).
 //
-//   HYPHA_USE_SIM_TIME=1 replay_restart_peer
+//   replay_restart_peer: ready                       once its input is subscribed
+//   replay_restart_peer: first step, rejoined <0|1>  at its first step (1 after a restart)
+//   replay_restart_peer: received <n>                each step the count of samples changes
 //
-// A 50 Hz cycle node on simulated time, run by hypha::runNode. Its first step in each
-// process prints "replay_restart_peer: first step, rejoined <0|1>": 1 in a process that
-// a backward seek of the replay restarted.
+// HYPHA_TEST_STEP_MS=<ms> makes every step sleep that long: a node slower than the rate.
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
 
+#include <std_msgs/UInt8.h>
+
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+#include <thread>
 
 namespace {
 
 class RestartPeer final : public hypha::CycleNode
 {
   public:
+    Arrivals<std_msgs::UInt8> data{*this, hypha::Topic{"/restart_data"}, unsupervised};
+
     RestartPeer()
     {
         this->setRate(hypha::Hz(50.0));
+        if (const char* ms = std::getenv("HYPHA_TEST_STEP_MS")) {
+            this->stepMillis_ = std::stoi(ms);
+        }
+    }
+
+    void started(hypha::Node&) override
+    {
+        std::printf("replay_restart_peer: ready\n");
+        std::fflush(stdout);
     }
 
     void step(const hypha::CycleTime&) override
     {
-        if (this->printed_) {
-            return;
+        if (!this->printed_) {
+            this->printed_ = true;
+            const bool rejoined = std::getenv("HYPHA_REJOIN_AFTER_NANOS") != nullptr;
+            std::printf("replay_restart_peer: first step, rejoined %d\n", rejoined ? 1 : 0);
         }
-        this->printed_ = true;
-        const bool rejoined = std::getenv("HYPHA_REJOIN_AFTER_NANOS") != nullptr;
-        std::printf("replay_restart_peer: first step, rejoined %d\n", rejoined ? 1 : 0);
+        const uint64_t before = this->received_;
+        this->received_ += this->data.samples().size();
+        if (this->received_ != before) {
+            std::printf(
+                "replay_restart_peer: received %llu\n",
+                static_cast<unsigned long long>(this->received_)
+            );
+        }
         std::fflush(stdout);
+        if (this->stepMillis_ > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(this->stepMillis_));
+        }
     }
 
   private:
-    bool printed_{false};
+    bool     printed_{false};
+    uint64_t received_{0};
+    int      stepMillis_{0};
 };
 
 }  // namespace
