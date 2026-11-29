@@ -8,3 +8,7 @@
 #
 # For a personal or one-task opening, use .agent-allowed-paths.local
 # (git-ignored) instead of this file.
+
+# GitHub Actions: the helper scripts (git-add.sh, git-commit.sh, git-push.sh) that
+# anthropics/claude-code-action gives the agent in .github/workflows/claude.yml.
+/home/runner/work/_actions/anthropics/claude-code-action/v1/scripts
