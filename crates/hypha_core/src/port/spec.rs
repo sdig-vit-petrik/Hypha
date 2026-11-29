@@ -258,12 +258,6 @@ impl TopicSpec {
         !self.data_type.is_empty() && hypha_wire::is_valid_md5(&self.md5)
     }
 
-    /// True when the specification carries a schema definition and a valid identity.
-    #[must_use]
-    pub fn has_schema_identity(&self) -> bool {
-        self.has_valid_schema_identity() && !self.definition.is_empty()
-    }
-
     /// Sets data type.
     #[must_use]
     pub fn with_type(mut self, dt: &str) -> Self {

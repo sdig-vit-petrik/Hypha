@@ -232,7 +232,7 @@ tests = ["hypha_log/*", "cxx:test_log_*"]
 
 [[requirement]]
 id = "FSR-37"
-tests = ["hypha_ffi/sim_time_rewind", "hypha_tools/play_restart", "hypha_core/timer_time_jump", "hypha_ffi/waitset_timer_control", "hypha_ffi/replay_callbacks"]
+tests = ["hypha_ffi/sim_time_rewind", "hypha_tools/playback_scenarios", "hypha_core/timer_time_jump", "hypha_ffi/waitset_timer_control", "hypha_ffi/replay_callbacks"]
 
 [[requirement]]
 id = "FSR-38"

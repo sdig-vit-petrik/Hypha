@@ -158,12 +158,6 @@ impl Iox2Server {
         self.schema = Some(release);
     }
 
-    /// The public name of the service.
-    #[must_use]
-    pub fn name(&self) -> &str {
-        self.key.public()
-    }
-
     /// The service's policy.
     #[must_use]
     pub const fn policy(&self) -> &ServicePolicy {
@@ -186,12 +180,6 @@ impl Iox2Server {
     #[must_use]
     pub fn capacity(&self) -> usize {
         self.slots.len()
-    }
-
-    /// The clients of the stream now, observers included.
-    #[must_use]
-    pub fn clients(&self) -> usize {
-        self.service.dynamic_config().number_of_clients()
     }
 
     /// Push the node id of each client of the stream now onto `ids`: the upstreams of a

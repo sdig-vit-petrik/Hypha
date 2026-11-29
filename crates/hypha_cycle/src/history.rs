@@ -145,13 +145,6 @@ impl SamplePayload {
             payload.taken.fetch_add(1, Ordering::AcqRel);
         }
     }
-
-    fn capacity(&self) -> usize {
-        match &self.0 {
-            Storage::Owned(bytes) => bytes.capacity(),
-            Storage::Pinned(_) => 0,
-        }
-    }
 }
 
 impl PartialEq for SamplePayload {
@@ -321,14 +314,11 @@ impl CycleHistory {
     ) -> u64 {
         let sequence = self.next_sequence;
 
+        // The bound only grows (`ensure_capacity`), so a push evicts at most one sample.
         let mut reused: Option<Arc<HistorySample>> = None;
-        loop {
-            if self.samples.len() < self.max_samples {
-                break;
-            }
-            let Some(mut oldest) = self.samples.pop_front() else {
-                break;
-            };
+        if self.samples.len() >= self.max_samples
+            && let Some(mut oldest) = self.samples.pop_front()
+        {
             let evicted = oldest.sequence;
             if self.rejected.contains(&evicted) {
                 self.newest_evicted_rejected = Some(evicted);
@@ -347,12 +337,7 @@ impl CycleHistory {
                 self.timestamp_inversions = self.timestamp_inversions.saturating_sub(1);
             }
             if Arc::get_mut(&mut oldest).is_some() {
-                let keep = reused
-                    .as_ref()
-                    .is_none_or(|current| oldest.payload.capacity() > current.payload.capacity());
-                if keep {
-                    reused = Some(oldest);
-                }
+                reused = Some(oldest);
             }
         }
 
