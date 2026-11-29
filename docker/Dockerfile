@@ -21,6 +21,8 @@ ENV PATH=/usr/local/cargo/bin:$PATH
 # The exact version rust-toolchain.toml selects everywhere else; check.sh fails when
 # the two differ. Moving it changes docker/, so the image is built once under a new tag.
 ARG HYPHA_RUST_VERSION=1.89.0
+# Only builds the dev tools below (cargo-deny 0.22.0 needs 1.95.0); it is not kept in the image.
+ARG HYPHA_TOOLS_RUST_VERSION=1.95.0
 ARG HYPHA_CHISEL_VERSION=v1.5.0
 # scripts/format.sh accepts exactly this clang-format major. The PyPI wheel
 # tracks the LLVM release on every host, the apt package does not.
@@ -78,8 +80,10 @@ RUN mkdir -p "$CARGO_HOME" "$RUSTUP_HOME" \
     && rustup component add llvm-tools-preview \
     && rustup toolchain install "$(cat /usr/local/share/hypha/rust-nightly)" --profile minimal \
          -c miri -c rust-src \
-    && cargo install --locked cbindgen@0.29.4 cargo-nextest@0.9.152 cargo-llvm-cov@0.9.1 \
-         cargo-deny@0.22.0 cargo-fuzz@0.13.2 \
+    && rustup toolchain install "${HYPHA_TOOLS_RUST_VERSION}" --profile minimal \
+    && cargo "+${HYPHA_TOOLS_RUST_VERSION}" install --locked cbindgen@0.29.4 cargo-nextest@0.9.152 \
+         cargo-llvm-cov@0.9.1 cargo-deny@0.22.0 cargo-fuzz@0.13.2 \
+    && rustup toolchain uninstall "${HYPHA_TOOLS_RUST_VERSION}" \
     && rm -rf "$CARGO_HOME/registry" "$CARGO_HOME/git" \
     && chmod -R a+rwX "$CARGO_HOME" "$RUSTUP_HOME"
 
