@@ -269,6 +269,10 @@ creation. The player and every node read it, so set it once for the whole launch
 `HYPHA_REPLAY_LOCKSTEP`, the variable it replaced, is refused the same way: its default was the
 opposite.
 
+- Mismatch: the mode is set per launch, in the environment of every process. An open-loop player
+  that finds publishers on `/clock_progress` at its start warns once, `hypha play: N process(es)
+  report on /clock_progress: they run in the replay lockstep ...`, and plays on. A lockstep player
+  that hears no report within `--settle` warns and paces by `--rate` alone (5).
 - Player: `hypha play --clock` publishes the data of each chunk on the `--rate` schedule and
   `/clock` once at each chunk boundary. It reads no `/clock_progress`, runs no start barrier, waits
   for no acknowledgement, sends no `/clock` again and splits no chunk for a subscriber queue. A

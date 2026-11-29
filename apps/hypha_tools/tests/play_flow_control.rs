@@ -709,6 +709,10 @@ fn an_open_loop_replay_does_not_wait_for_a_participant_that_never_answers() {
     let status = run.status.expect("the child exits");
     std::fs::remove_file(&path).expect("remove the recording");
     assert!(status.success(), "an open-loop replay waits for no answer");
+    // The participant reports on /clock_progress: the player says that the modes differ.
+    let mut stderr = String::new();
+    child.stderr.take().expect("stderr").read_to_string(&mut stderr).expect("stderr text");
+    assert!(stderr.contains("1 process(es) report on /clock_progress"), "{stderr}");
     let boundaries: Vec<u64> =
         [0, 100, 200, 300, 400, 500].iter().map(|ms| at(start, *ms)).collect();
     assert_eq!(clock_values(&run.trace), boundaries, "one /clock per chunk, sent once each");
