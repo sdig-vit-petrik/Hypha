@@ -75,7 +75,7 @@ pub fn desired_flows(ros: &RosTopicState, hypha: &HyphaTopicState) -> Vec<AutoFl
 pub struct RecentSample {
     /// Topic the bridge published on.
     pub topic: std::sync::Arc<str>,
-    /// Publish timestamp written into the frame.
+    /// Framework send time written into the frame: the framework clock at ROS receive.
     pub stamp_nanos: u64,
     /// Frame payload, without the hypha header.
     pub bytes: Vec<u8>,
@@ -135,5 +135,27 @@ impl RecentSamples {
         };
         let _ = self.entries.remove(index);
         true
+    }
+
+    /// Publishes `sample` on the bus with `publisher`, stamped with its `stamp_nanos` as the
+    /// frame's framework send time, and remembers it. False when the publish is refused;
+    /// nothing is remembered then.
+    pub fn publish_remembered(
+        &mut self,
+        publisher: &mut hypha_sdk::RawPublisher,
+        sample: RecentSample,
+    ) -> bool {
+        if !publisher.publish_at_framework_nanos(&sample.bytes, sample.stamp_nanos) {
+            return false;
+        }
+        self.remember(sample);
+        true
+    }
+
+    /// Removes and reports a frame the bridge published itself, as a subscriber of the bus
+    /// reads it back: by the framework send time the bridge wrote (#228). The transport
+    /// send time is the host monotonic clock at the send, which the bridge never saw.
+    pub fn take_echo(&mut self, identity: &hypha_sdk::SampleIdentity<'_>, bytes: &[u8]) -> bool {
+        self.take(identity.topic, identity.framework_sent_nanos, bytes)
     }
 }

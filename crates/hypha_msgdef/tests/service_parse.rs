@@ -32,3 +32,20 @@ fn service_requires_exactly_one_separator() {
         Err(ServiceParseError::InvalidSeparatorCount { count: 2 })
     );
 }
+
+/// Each refusal of a service text names its half and keeps the message error (#193).
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_refused_service_names_the_separator_or_the_half() {
+    let separators = parse_service(TypeName::new("demo_msgs", "Add"), "int64 a\n").unwrap_err();
+    assert_eq!(
+        separators.to_string(),
+        "service definition needs exactly one `---` separator, found 0"
+    );
+    for (text, half) in
+        [("int64 a b c\n---\n", "invalid request: "), ("---\nint64 a b c\n", "invalid response: ")]
+    {
+        let error = parse_service(TypeName::new("demo_msgs", "Add"), text).unwrap_err();
+        assert!(error.to_string().starts_with(half), "{error}");
+    }
+}

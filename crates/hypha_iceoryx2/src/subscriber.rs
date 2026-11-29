@@ -52,7 +52,6 @@ enum SubscriberKind {
     Single(Box<SingleSubscriber>),
     /// Every stream of a pattern, or of every schema of a topic, that existed at creation.
     Set {
-        topic_pattern: String,
         /// The node that listens to the set's streams; `None` for a pattern, which is
         /// polled.
         events: Option<crate::transport::SharedNode>,
@@ -268,15 +267,6 @@ impl Iox2Subscriber {
         self.port_factories().any(|service| service.name() == sent)
     }
 
-    /// The topic this subscriber reads. A set reports its pattern or topic.
-    #[must_use]
-    pub fn topic(&self) -> &str {
-        match &self.inner {
-            SubscriberKind::Single(single) => &single.topic,
-            SubscriberKind::Set { topic_pattern, .. } => topic_pattern,
-        }
-    }
-
     /// Returns the buffer size of this subscriber.
     #[must_use]
     pub fn buffer_size(&self) -> usize {
@@ -390,7 +380,6 @@ impl Iox2Subscriber {
             streams.iter().map(|stream| crate::schema::SchemaRelease::new(node, stream)).collect();
         Ok(Self {
             inner: SubscriberKind::Set {
-                topic_pattern: spec.name.clone(),
                 events: is_topic.then(|| node.clone()),
                 subscribers,
                 current_idx: std::sync::atomic::AtomicUsize::new(0),
@@ -556,5 +545,15 @@ mod came_after_tests {
         assert!(!before.came_after(listed_id, &service), "listed: it may have sent before");
         assert!(before.came_after(staying_id, &service), "registered after the listing");
         assert!(!before.came_after(left_id, &service), "it may have left before the listing");
+    }
+}
+
+#[cfg(test)]
+mod receive_error_tests {
+    /// A subscriber at its loan budget reads as the port's borrow limit (#193).
+    #[test]
+    fn a_receive_past_the_borrow_budget_is_the_borrow_limit() {
+        let mapped = super::receive_port_error(iceoryx2::port::ReceiveError::ExceedsMaxBorrows);
+        assert_eq!(mapped, hypha_core::port::PortError::BorrowLimit);
     }
 }

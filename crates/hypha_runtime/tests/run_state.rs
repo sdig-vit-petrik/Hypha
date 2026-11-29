@@ -75,3 +75,12 @@ fn panic_releases_run_ownership_for_the_next_call() {
     assert!(failed.is_err());
     assert!(!state.is_running());
 }
+
+/// The refusal of a second run names its cause (#193).
+#[test]
+fn a_second_run_is_refused_with_its_cause() {
+    assert_eq!(
+        RunError::AlreadyRunning.to_string(),
+        "another thread or a recursive invocation already owns the run"
+    );
+}

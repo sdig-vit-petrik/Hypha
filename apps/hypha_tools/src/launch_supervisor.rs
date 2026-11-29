@@ -272,6 +272,13 @@ fn run_node_once(
 ) -> Result<RunEnd, String> {
     let child = match spawn_node(config, rejoin_after) {
         Ok(child) => child,
+        Err(error) if scheduling_refused(config, &error) => {
+            say!(
+                "[hypha launch] '{}' cannot run with its nice, scheduler or cpus: {error}; a raised priority needs a privilege, and every CPU must exist",
+                config.name
+            );
+            return Ok(RunEnd::Exited(ExitStatus::from_raw(CONFIG_REFUSED_EXIT_CODE << 8)));
+        }
         Err(error) => {
             say!("[hypha launch] failed to spawn '{}' ({}): {error}", config.name, config.exec);
             return Ok(RunEnd::Exited(ExitStatus::from_raw(SPAWN_FAILURE_WAIT_STATUS)));
@@ -336,6 +343,15 @@ fn run_end(status: ExitStatus, stopping: bool) -> RunEnd {
     RunEnd::Exited(status)
 }
 
+/// Whether a failed spawn of `config` is its scheduling refused in the child (#369): a
+/// configuration fault, reported as exit 78 and never restarted. With scheduling keys
+/// set, an `exec` the system refuses with `EACCES` reads as one too.
+fn scheduling_refused(config: &UnitConfig, error: &std::io::Error) -> bool {
+    let scheduled = config.scheduling != hypha_sdk::sys::Scheduling::default();
+    let refusal = [nix::libc::EPERM, nix::libc::EACCES, nix::libc::EINVAL];
+    scheduled && error.raw_os_error().is_some_and(|code| refusal.contains(&code))
+}
+
 fn spawn_node(config: &UnitConfig, rejoin_after: Option<i64>) -> std::io::Result<Child> {
     let mut command = Command::new(&config.exec);
     command.args(&config.args);
@@ -353,6 +369,9 @@ fn spawn_node(config: &UnitConfig, rejoin_after: Option<i64>) -> std::io::Result
     // supervisor died before the node could ask for that.
     #[cfg(target_os = "linux")]
     hypha_sdk::sys::set_parent_death_signal(&mut command, nix::libc::SIGTERM)?;
+    if config.scheduling != hypha_sdk::sys::Scheduling::default() {
+        hypha_sdk::sys::set_scheduling(&mut command, &config.scheduling)?;
+    }
     command.spawn()
 }
 

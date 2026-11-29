@@ -384,7 +384,7 @@ fn report_replay_fidelity(
 /// for a step that is no replay step.
 fn replay_losses(time: CycleTime, set: &crate::waitset::HyphaWaitSet) -> Option<Losses> {
     time.replay_cut_nanos?;
-    Some(if set.node().open_loop { Losses::Warn } else { Losses::Fail })
+    Some(if set.node().open_loop() { Losses::Warn } else { Losses::Fail })
 }
 
 /// What a replay step's lost input samples do to its run.

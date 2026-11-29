@@ -48,7 +48,7 @@ row from a test run.
 | FSR-32 | `hypha_tools/test_foxglove_protocol` |  |
 | FSR-35 | `hypha_tools/launch_supervisor`, `hypha_tools/launch_session_lifecycle`, `hypha_tools/test_launch_units` |  |
 | FSR-36 | `hypha_log/*`, `cxx:test_log_*` |  |
-| FSR-37 | `hypha_ffi/sim_time_rewind`, `hypha_tools/play_restart`, `hypha_core/timer_time_jump`, `hypha_ffi/waitset_timer_control`, `hypha_ffi/replay_callbacks` |  |
+| FSR-37 | `hypha_ffi/sim_time_rewind`, `hypha_tools/playback_scenarios`, `hypha_core/timer_time_jump`, `hypha_ffi/waitset_timer_control`, `hypha_ffi/replay_callbacks` |  |
 | FSR-38 | `hypha_cycle/*`, `hypha_ffi/cycle_*`, `cxx:test_cycle_node`, `cxx:test_cycle_step_faults` |  |
 | FSR-39 | `hypha_cycle/input_supervision`, `cxx:test_input_supervision` |  |
 | FSR-41 | `hypha_ffi/introspection_snapshot`, `cxx:test_node_introspection` |  |

@@ -68,3 +68,48 @@ fn a_time_or_duration_read_that_runs_out_after_its_seconds_leaves_the_cursor() {
     assert_eq!(reader.read_duration(), Err(CodecError::Truncated { needed: 4, available: 2 }));
     assert_eq!(reader.position(), 0, "a failed duration read moved the cursor");
 }
+
+/// The texts of the wire refusals, one per variant: a codec read, a frame, a schema
+/// record (#193).
+#[test]
+fn every_wire_refusal_formats_its_variant() {
+    use hypha_wire::frame::ParseError;
+    use hypha_wire::schema_record::SchemaRecordError;
+    let cases = [
+        (
+            CodecError::Truncated { needed: 8, available: 3 }.to_string(),
+            "read ran past buffer end: needed 8 bytes, but only 3 available",
+        ),
+        (
+            CodecError::LengthOutOfRange { claimed: 9 }.to_string(),
+            "field length 9 out of range for remaining buffer",
+        ),
+        (CodecError::InvalidUtf8.to_string(), "string field is not valid UTF-8"),
+        (
+            CodecError::ArrayTooLong { len: 5 }.to_string(),
+            "array length 5 exceeds format representation limit",
+        ),
+        (CodecError::NestingTooDeep { limit: 4 }.to_string(), "messages nest deeper than 4 levels"),
+        (ParseError::UnsupportedMagic.to_string(), "the frame magic is not supported"),
+        (ParseError::CrcMismatch.to_string(), "the checksum does not match"),
+        (
+            ParseError::LengthMismatch.to_string(),
+            "the frame claims more payload bytes than it carries",
+        ),
+        (SchemaRecordError::InvalidFrame.to_string(), "the frame structure is invalid or corrupt"),
+        (SchemaRecordError::WrongType.to_string(), "the data type is empty or not valid UTF-8"),
+        (
+            SchemaRecordError::WrongMd5.to_string(),
+            "the MD5 hash is invalid (not 32 lower-case hex characters)",
+        ),
+        (SchemaRecordError::InvalidUtf8.to_string(), "the payload is not valid UTF-8"),
+        (SchemaRecordError::EmptyDefinition.to_string(), "the schema definition text is empty"),
+        (
+            SchemaRecordError::OversizedRecord.to_string(),
+            "the complete record exceeds the maximum allowed size",
+        ),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(text, expected);
+    }
+}

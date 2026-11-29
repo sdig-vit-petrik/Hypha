@@ -221,7 +221,7 @@ fn defer_attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentI
     let node = set.node();
     let sim_time = node.on_sim_time();
     // A clock driven from outside the node needs a native poll, and the run holds the set.
-    if timer_wake(period, node.uses_sim_time, sim_time) != Trigger::Timed {
+    if timer_wake(period, node.uses_sim_time(), sim_time) != Trigger::Timed {
         return Err(Error::InvalidState);
     }
     let (Ok(mut attaches), Ok(mut live)) =
@@ -294,7 +294,7 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             }
         }
         Request::Timer { period, framework_period, callback, cycle } => {
-            let node_clock = set.node().uses_sim_time;
+            let node_clock = set.node().uses_sim_time();
             let sim_time = set.node().on_sim_time();
             let wake = timer_wake(period, node_clock, sim_time);
             let id = set.native_attach(Vec::new(), wake)?;
@@ -366,7 +366,7 @@ fn timer_wake(period: Duration, node_clock: bool, sim_time: bool) -> Trigger {
 /// or every [`WILDCARD_POLL_PERIOD`] when no trigger has a limit.
 fn triggered_wake(set: &HyphaWaitSet, shortest_nanos: Option<i64>, notified: bool) -> Trigger {
     // A node on its own simulated clock is woken by its `/clock` listener.
-    if set.node().uses_sim_time {
+    if set.node().uses_sim_time() {
         return Trigger::Timed;
     }
     if hypha_time::is_sim_time() {
