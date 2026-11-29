@@ -25,6 +25,30 @@ inline HyphaLogModule hyphaLogTuModule()
 }
 #endif
 
+/// What a trigger port brought to the step, for the text of an output past its bound.
+struct StepSamples
+{
+    std::string name;
+    size_t      samples;
+    size_t      perStep;
+};
+
+/// The failure of output @p output past perStep(@p bound) (#409). It names the trigger of
+/// the step with the most samples, whose bound an output that sends once per sample copies.
+inline std::string
+perStepText(const std::string& output, uint32_t bound, const StepSamples* busiest)
+{
+    std::string text = "hypha: output '" + output + "' exceeded its perStep("
+                     + std::to_string(bound) + ") bound in one step (the default is 1)";
+    if (busiest != nullptr && busiest->samples > bound) {
+        text += "; trigger '" + busiest->name + "' brought " + std::to_string(busiest->samples)
+              + " samples to this step: an output that sends once for each of them declares its "
+                "input's bound, perStep("
+              + std::to_string(busiest->perStep) + ")";
+    }
+    return text;
+}
+
 /// How often a recurring fault repeats in the log, in seconds.
 inline constexpr double FAULT_REPEAT_PERIOD_SECONDS = 10.0;
 

@@ -354,6 +354,19 @@ inline ::HyphaStatus Port::bindInputSource(
     return backend::cycleSetHostClock(cycle, index);
 }
 
+inline void Port::failPerStep(const std::string& output, uint32_t bound)
+{
+    std::optional<detail::StepSamples> busiest;
+    for (const Port* trigger : this->owner_.triggers_) {
+        std::optional<detail::StepSamples> step = trigger->stepSamples();
+        if (step.has_value() && (!busiest.has_value() || step->samples > busiest->samples)) {
+            busiest = std::move(step);
+        }
+    }
+    const detail::StepSamples* named = busiest.has_value() ? &*busiest : nullptr;
+    this->failStep(HYPHA_STATUS_RESOURCE_LIMIT, detail::perStepText(output, bound, named));
+}
+
 inline bool Port::started() const
 {
     return this->owner_.started_;

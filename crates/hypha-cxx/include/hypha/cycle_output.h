@@ -38,7 +38,8 @@ class Output final : public Port
     }
 
     /// @brief Register @p message for this step. The sent bytes, not @p message, carry
-    ///        the next `header.seq`. A step sends at most perStep() messages (default 1).
+    ///        the next `header.seq`. A step sends at most perStep() messages (default 1; an
+    ///        output that sends once per sample of a trigger declares the trigger's perStep).
     /// @throws std::logic_error outside a step. A send past perStep() throws a
     ///         std::runtime_error and fails the step, also when the step catches it.
     void send(const M& message)
@@ -57,9 +58,7 @@ class Output final : public Port
         const bool disabledOutputExceeded =
             !this->enabled_ && this->messagesSentThisStep_ >= this->settings_.perStep;
         if (disabledOutputExceeded) {
-            this->failStep(
-                HYPHA_STATUS_RESOURCE_LIMIT, "hypha: output exceeded its perStep() bound"
-            );
+            this->failPerStep(this->topic_.paramName, this->settings_.perStep);
         }
         if (this->enabled_) {
             this->stage(emission, message);
@@ -242,9 +241,7 @@ class Output final : public Port
     {
         const bool beyondBound = this->messagesSentThisStep_ >= this->settings_.perStep;
         if (beyondBound) {
-            this->failStep(
-                HYPHA_STATUS_RESOURCE_LIMIT, "hypha: output exceeded its perStep() bound"
-            );
+            this->failPerStep(this->topic_.paramName, this->settings_.perStep);
         }
         // A disabled output counts the send and keeps nothing, as in a started cycle.
         if (this->enabled()) {
@@ -345,6 +342,9 @@ class Output final : public Port
             uint8_t*            payload = nullptr;
             const ::HyphaStatus reserved =
                 backend::cycleEmissionReserve(emission, this->index_, length, &payload);
+            if (reserved == HYPHA_STATUS_RESOURCE_LIMIT) {
+                this->failPerStep(this->topic_.paramName, this->settings_.perStep);
+            }
             if (reserved != HYPHA_STATUS_OK) {
                 throw std::runtime_error(
                     "hypha: output send failed: " + std::string(Status(reserved).name())
