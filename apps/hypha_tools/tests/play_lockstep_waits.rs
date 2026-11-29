@@ -137,8 +137,10 @@ fn a_loop_of_two_triggered_cycles_stops_the_player_and_both_are_named() {
 
     assert!(!status.success(), "a loop the lockstep cannot run fails the replay: {stderr}");
     let last = stderr.lines().last().unwrap_or_default();
-    assert!(last.contains(&format!("'{a}' reports")), "{stderr}");
-    assert!(last.contains(&format!("'{b}' reports")), "{stderr}");
-    assert!(last.contains("no rate cycle as its delay element"), "{stderr}");
-    assert!(last.contains("HYPHA_ENABLE_LOCKSTEP"), "{stderr}");
+    // The value never settles: each round both send or hold. The player says so at the
+    // round bound, long before `--timeout`, and names the two.
+    assert!(last.contains("does not settle"), "{stderr}");
+    assert!(last.contains(&format!("'{a}'")), "{stderr}");
+    assert!(last.contains(&format!("'{b}'")), "{stderr}");
+    assert!(last.contains("a loop with no delay"), "{stderr}");
 }

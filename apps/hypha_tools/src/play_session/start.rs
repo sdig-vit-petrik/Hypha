@@ -125,7 +125,8 @@ impl Session<'_> {
         if self.restart_participants(start)? == Flow::Halt {
             return Ok(Flow::Halt);
         }
-        let floor = self.send_clock(start)?;
+        // The first sample of the pass: the participants answer it, and so become known.
+        self.send_clock(start)?;
         if !self.discovered {
             if self.discover(start)? == Flow::Halt {
                 return Ok(Flow::Halt);
@@ -139,9 +140,10 @@ impl Session<'_> {
         }
         // The start barrier's own wait is not charged to the rate: the replay's wall time
         // starts once the participants are known, so the wait is taken from here.
-        if self.await_acks(start, floor, Instant::now())? == Flow::Halt {
+        if self.settle(start, Instant::now())? == Flow::Halt {
             return Ok(Flow::Halt);
         }
+        self.settled = Some(start);
         self.replay_started.get_or_insert_with(Instant::now);
         self.schedule.reanchor(start, Instant::now());
         Ok(Flow::Go)

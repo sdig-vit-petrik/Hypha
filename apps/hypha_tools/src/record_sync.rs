@@ -69,9 +69,14 @@ impl SyncState {
         }
     }
 
-    /// The report to send now, when the newest sample has not been reported and every
-    /// participant has acknowledged it. Its clock is the sample's value, which the
-    /// recorder can claim only because it has drained the followed topics first.
+    /// The report to send now: the newest sample, once, when it has not been reported. Its
+    /// clock is the sample's value, which the recorder can claim only because it has
+    /// drained the followed topics first.
+    ///
+    /// The recorder waits for no other participant. The player sends a value again while
+    /// any participant sent a sample in the round, and settles it only by a round in which
+    /// none did: the recorder drained in that round what the rounds before it sent, so every
+    /// output up to a settled value is recorded (replay-flow-control.md §4.3).
     #[must_use]
     pub fn due(&self) -> Option<Progress> {
         let (clock_nanos, sent) = self.newest?;
@@ -80,12 +85,6 @@ impl SyncState {
         }
         if self.reported_sent.is_none()
             && self.required.iter().any(|name| self.participants.get(name).is_none())
-        {
-            return None;
-        }
-        let required = self.participants.names();
-        if !clock_barrier::unacknowledged(&self.participants, &required, sent, clock_nanos)
-            .is_empty()
         {
             return None;
         }
@@ -277,13 +276,15 @@ mod tests {
     }
 
     #[test]
-    fn it_waits_for_another_participant_to_acknowledge_the_sample() {
+    fn it_answers_a_sample_without_waiting_for_another_participant() {
         let mut sync = state();
         sync.on_report(&report("node_a", 50, 900), Instant::now());
         sync.on_clock(100, 1_000, Instant::now());
-        assert_eq!(sync.due(), None, "node_a has not reached the sample");
-        sync.on_report(&report("node_a", 100, 1_000), Instant::now());
-        assert_eq!(sync.due(), Some(report(OWN, 100, 1_000)));
+        assert_eq!(
+            sync.due(),
+            Some(report(OWN, 100, 1_000)),
+            "the player's rounds wait for node_a"
+        );
     }
 
     #[test]
@@ -303,17 +304,6 @@ mod tests {
         sync.on_report(&report(OWN, 0, 0), Instant::now());
         sync.on_clock(100, 1_000, Instant::now());
         assert_eq!(sync.due(), Some(report(OWN, 100, 1_000)));
-    }
-
-    #[test]
-    fn a_partial_report_does_not_release_the_sample() {
-        let mut sync = state();
-        sync.on_report(&report("node_a", 100, 1_000), Instant::now());
-        sync.on_clock(200, 2_000, Instant::now());
-        sync.on_report(&report("node_a", 150, 2_000), Instant::now());
-        assert_eq!(sync.due(), None, "node_a holds deadlines below 200");
-        sync.on_report(&report("node_a", 200, 2_000), Instant::now());
-        assert_eq!(sync.due(), Some(report(OWN, 200, 2_000)));
     }
 
     #[test]

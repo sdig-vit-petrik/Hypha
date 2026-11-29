@@ -132,11 +132,22 @@ The player advances in **chunks** of `--chunk` data time (default 100 ms). Every
 3. Close the chunk: at the boundary `T + chunk` the player first waits for the wall schedule to
    reach it (none with `--rate max`). Then it records the host monotonic time as the floor and
    publishes `/clock = T + chunk`.
-4. Wait for acknowledgements: a participant has acknowledged when its newest report was sent at
-   or after the floor, and its clock is at or beyond the chunk's value. A partial report does not
-   acknowledge. While it waits, the player sends the same `/clock` again every 200 ms; the floor stays
-   that of the first send. The executor is served meanwhile.
+4. Settle the value in rounds. A round is one `/clock` sample and the answer of every participant
+   to it: a report sent at or after the floor of that sample. When every participant has answered,
+   the player sends the value again if any of them reports a clock below the value or sent a sample
+   in the round (`sent` of the reports of the round, added up). A round in which every participant is
+   at the value and none sent settles the value: nothing is in flight. While a participant has not
+   answered, the player sends the same `/clock` again every 200 ms. The executor is served meanwhile.
 5. Repeat from step 2.
+
+The clock goes to a chunk's value event by event. Once the data of a chunk is out, the player
+settles the last value again, so that every participant reports its next event (`next_nanos`) with
+that data. Then each value is the earliest `next_nanos` of the participants, at most the chunk's
+value, and is settled before the next. A cycle therefore runs one event time per value: a chunk of
+many deadlines no longer reaches the next node as one burst. The rules are
+`round_state` and `next_value` of `hypha_runtime::clock_barrier`. They are stages 1 and 2 of
+[design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md); the nodes still hold
+for each other as 6.4 says until its later stages.
 
 Data in flight is bounded by one chunk. The rule: **a chunk closed at `T` holds every message
 stamped at or before `T`**, on every topic. `/clock = T` is published only after all of them are
@@ -340,9 +351,11 @@ player waits for it stops the replay, whether it went quiet or keeps answering t
 with a clock it never raises. The error names every node the player still waits for, each as
 `never reported`, `stopped reporting: its last clock was <c> ns` or `reports <c> ns but does not
 advance to <v> ns`, and ends with the advice that only cycle nodes take part in the lockstep and
-that a system the lockstep cannot run plays in the open loop, without `HYPHA_ENABLE_LOCKSTEP`. When every awaited node
-keeps reporting without advancing, they hold for each other's reports, and the error says so: a
-loop with no rate cycle as its delay element (6.4, 6.7). An awaited node that no longer runs is
+that a system the lockstep cannot run plays in the open loop, without `HYPHA_ENABLE_LOCKSTEP`. A value
+that does not settle is a different error. When 1000 rounds in a row at one value raise no
+participant's clock, the player stops with `/clock <v> ns does not settle: after 1000 rounds '<a>',
+'<b>' still send or hold steps at it ...`: a loop with no delay (6.4, 6.7). It does not wait for
+`--timeout`. An awaited node that no longer runs is
 named at the end of the error: `no longer on the bus (exited or killed): '<name>'`. The player exits
 1. A replay that must be
 faithful does not continue quietly without one of its participants; there is no `--drop-dead`.
@@ -365,10 +378,11 @@ excluded. It also names what set the rate:
 ### 6.3 The recorder as a participant
 
 `hypha record --sync` subscribes to `/clock` and `/clock_progress`. It reports under its own node
-name and takes part like any node. It reports the newest `/clock` sample once every other participant
-it has heard has acknowledged that sample (the rule of 4.3). Before it reports, it drains every
-followed topic. By the ordering in 4.2, every output stamped at or before that sample is then in the
-recording. The report carries the sample's full clock value.
+name and takes part like any node. It answers each `/clock` sample once, with the sample's value, and waits for no other
+participant. Before it reports, it drains every followed topic. The player settles a value only by a
+round in which no participant sent (4.3): the recorder drained in that round what the rounds before
+it sent, so every output up to a settled value is in the recording. Under a clock driver, which has
+no rounds yet, an output of a step may be recorded after the recorder answered that step's value.
 
 - The recorder announces itself on `/clock_progress` when it starts, and repeats the announcement
   every 100 ms until it has answered its first sample. A report with send time 0 acknowledges
@@ -484,8 +498,9 @@ wait out.
   player does not wait for it: a plain callback node, or the ROS bridge. Naming one with `--nodes`
   fails the start after 30 s. Its replay is not deterministic; build the node from cycles, or play
   the launch in the open loop (4.6).
-- A loop of triggered cycles has no delay element. It holds until `--timeout`, and the player
-  names its nodes as a loop (6.1); a rate cycle or a clock driver in the loop is the delay element.
+- A loop of triggered cycles has no delay element. Its value never settles, and the player stops
+  at the round bound and names its nodes (6.1); a rate cycle or a clock driver in the loop is the
+  delay element.
 - Inputs are drained on every turn. A node's queues hold only what was sent since the `/clock`
   sample it last answered (4.2): one chunk of the player, split to fit the smallest subscriber queue
   (4.3), or the outputs of one step of a clock driver (4.5). What a drain takes waits in the input's
@@ -550,12 +565,11 @@ wait out.
   pushes its first frames out, counted only when the node subscribed before the player started
   (`communication-integrity.md` §3). Name every node that must take part.
 - The upstream hold is tested with two nodes, including a feedback loop, and with a chain of three
-  nodes over two topics at chunks that fit the queues
-  (`a_topic_chain_across_three_nodes_repeats_exactly`). A cycle runs every deadline of a chunk in
-  one turn: at 100 Hz and the default chunk of 100 ms it sends ten samples at once, the default
-  queue of the next node loses one, and that node fails with `replay not faithful`. Lower `--chunk`
-  or deepen the queue. [design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md)
-  removes this limit.
+  nodes over two topics at chunks of 50 and 200 ms
+  (`a_topic_chain_across_three_nodes_repeats_exactly`). Longer chains are not tested.
+- A clock driver does not step event by event yet. Under a driver whose period spans several
+  deadlines of a cycle, that cycle still sends them as one burst, and the queue of the node that
+  reads it must hold them.
 - The recorder misses losses it cannot see. A loss is counted when the next frame of that
   publisher arrives. A loss before a publisher's first accepted frame is counted only when the
   publisher came after the recorder's subscription. A loss at the end of a publisher's stream, when

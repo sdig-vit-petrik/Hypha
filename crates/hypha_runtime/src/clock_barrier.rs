@@ -19,7 +19,7 @@ pub const PROGRESS_DEPTH: usize = 8;
 /// The definition of `hypha_msgs/ReplayProgress` and the `next_nanos` of a participant that
 /// knows of no event, for a tool that reports as a participant does.
 pub use crate::replay_progress::{
-    NO_NEXT_EVENT, REPLAY_PROGRESS_DEFINITION as PROGRESS_DEFINITION,
+    Activity, NO_NEXT_EVENT, REPLAY_PROGRESS_DEFINITION as PROGRESS_DEFINITION,
 };
 
 /// Bytes of a `rosgraph_msgs/Clock` payload: a ROS time, two `u32`.
@@ -107,6 +107,11 @@ pub struct Heard {
     pub sent_nanos: u64,
     /// When that report arrived.
     pub at: Instant,
+    /// The earliest event the node knows of and has not run, from its newest report;
+    /// [`NO_NEXT_EVENT`] for none.
+    pub next_nanos: u64,
+    /// The samples the node reported as sent since the current round began.
+    pub sent_in_round: u64,
 }
 
 /// The nodes that take part in a replay, and what each has reported.
@@ -126,12 +131,39 @@ impl Participants {
     /// Records that `node` reported `clock_nanos` for the `/clock` sample sent at
     /// `sent_nanos`. Returns true when the node has not been heard from before.
     pub fn observe(&mut self, node: &str, clock_nanos: u64, sent_nanos: u64, now: Instant) -> bool {
-        let heard = Heard { clock_nanos, sent_nanos, at: now };
+        let quiet = Activity { next_nanos: NO_NEXT_EVENT, sent: 0 };
+        self.observe_activity(node, clock_nanos, sent_nanos, quiet, now)
+    }
+
+    /// [`Self::observe`], with what the report says of the node's events and sends. The
+    /// samples it sent add to those of the current round.
+    pub fn observe_activity(
+        &mut self,
+        node: &str,
+        clock_nanos: u64,
+        sent_nanos: u64,
+        activity: Activity,
+        now: Instant,
+    ) -> bool {
+        let before = self.heard.get(node).map_or(0, |heard| heard.sent_in_round);
+        let heard = Heard {
+            clock_nanos,
+            sent_nanos,
+            at: now,
+            next_nanos: activity.next_nanos,
+            sent_in_round: before.saturating_add(u64::from(activity.sent)),
+        };
         let is_new = self.heard.insert(node.to_owned(), heard).is_none();
         if is_new {
             self.last_join = now;
         }
         is_new
+    }
+
+    /// A new round begins: a `/clock` sample is about to go out. The samples the nodes
+    /// reported as sent so far belong to the rounds before it.
+    pub fn begin_round(&mut self) {
+        self.heard.values_mut().for_each(|heard| heard.sent_in_round = 0);
     }
 
     /// What `node` last reported, or `None` when it has never reported.
@@ -184,6 +216,58 @@ pub fn unacknowledged(
         })
         .cloned()
         .collect()
+}
+
+/// The most rounds in a row at one `/clock` value in which no participant's clock rose. A
+/// loop with no delay, such as two triggered cycles that trigger each other at one instant,
+/// sends in every round and never settles: the scheduler stops at this bound and names it.
+pub const MAX_FRUITLESS_ROUNDS: u32 = 1000;
+
+/// Where one round at a `/clock` value stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Round {
+    /// Some of these participants have not answered the newest sample.
+    Waiting(Vec<String>),
+    /// Every participant answered the newest sample, and these still hold steps at the
+    /// value or sent a sample in the round: the value goes out again.
+    Again(Vec<String>),
+    /// Every participant answered the newest sample at the value, and none sent: the value
+    /// is settled.
+    Settled,
+}
+
+/// Where the round of the `/clock` sample for `value`, sent at or after `newest_floor`,
+/// stands for the participants `required`.
+#[must_use]
+pub fn round_state(
+    participants: &Participants,
+    required: &[String],
+    newest_floor: u64,
+    value: u64,
+) -> Round {
+    let answered = |node: &&String| {
+        participants.get(node).is_some_and(|heard| heard.sent_nanos >= newest_floor)
+    };
+    let waiting: Vec<String> = required.iter().filter(|node| !answered(node)).cloned().collect();
+    if !waiting.is_empty() {
+        return Round::Waiting(waiting);
+    }
+    let busy = |node: &&String| {
+        participants
+            .get(node)
+            .is_some_and(|heard| heard.clock_nanos < value || heard.sent_in_round > 0)
+    };
+    let again: Vec<String> = required.iter().filter(busy).cloned().collect();
+    if again.is_empty() { Round::Settled } else { Round::Again(again) }
+}
+
+/// The `/clock` value after the settled `value`: the earliest event any participant of
+/// `required` knows of, and at most `end`, the last value the data published so far allows.
+#[must_use]
+pub fn next_value(participants: &Participants, required: &[String], value: u64, end: u64) -> u64 {
+    let known = required.iter().filter_map(|node| participants.get(node));
+    let earliest = known.map(|heard| heard.next_nanos).filter(|&next| next > value).min();
+    earliest.map_or(end, |next| next.min(end)).max(value)
 }
 
 /// A participant that has reported nothing for the timeout.

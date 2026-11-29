@@ -461,3 +461,62 @@ fn a_switch_reads_one_true_zero_or_false_in_any_case_and_refuses_the_rest() {
         assert!(refusal.is_err_and(|text| text.contains(LOCKSTEP_VARIABLE)), "'{refused}'");
     }
 }
+
+fn activity(next_nanos: u64, sent: u32) -> crate::replay_progress::Activity {
+    crate::replay_progress::Activity { next_nanos, sent }
+}
+
+#[test]
+fn a_round_waits_for_every_answer_then_goes_again_until_nobody_sent() {
+    let now = Instant::now();
+    let required = names(&["a", "b"]);
+    let mut participants = Participants::new(now);
+    participants.observe_activity("a", 100, 10, activity(NO_NEXT_EVENT, 0), now);
+    let waiting = round_state(&participants, &required, 10, 100);
+    assert_eq!(waiting, Round::Waiting(names(&["b"])), "b has not answered");
+    // b answers, but a sent a sample in this round: the value goes out again.
+    participants.observe_activity("b", 100, 10, activity(NO_NEXT_EVENT, 0), now);
+    participants.observe_activity("a", 100, 10, activity(NO_NEXT_EVENT, 2), now);
+    assert_eq!(round_state(&participants, &required, 10, 100), Round::Again(names(&["a"])));
+    participants.begin_round();
+    assert_eq!(round_state(&participants, &required, 20, 100), Round::Waiting(required.clone()));
+    participants.observe_activity("a", 100, 20, activity(NO_NEXT_EVENT, 0), now);
+    participants.observe_activity("b", 100, 20, activity(NO_NEXT_EVENT, 0), now);
+    assert_eq!(round_state(&participants, &required, 20, 100), Round::Settled);
+}
+
+#[test]
+fn a_participant_below_the_value_keeps_the_round_going() {
+    let now = Instant::now();
+    let required = names(&["a", "b"]);
+    let mut participants = Participants::new(now);
+    participants.observe_activity("a", 100, 10, activity(NO_NEXT_EVENT, 0), now);
+    participants.observe_activity("b", 99, 10, activity(100, 0), now);
+    assert_eq!(round_state(&participants, &required, 10, 100), Round::Again(names(&["b"])));
+}
+
+#[test]
+fn the_samples_of_several_reports_of_one_round_add_up() {
+    let now = Instant::now();
+    let required = names(&["a"]);
+    let mut participants = Participants::new(now);
+    // A report that sent a sample, then one for the same sample that sent none.
+    participants.observe_activity("a", 99, 10, activity(100, 1), now);
+    participants.observe_activity("a", 100, 10, activity(NO_NEXT_EVENT, 0), now);
+    assert_eq!(round_state(&participants, &required, 10, 100), Round::Again(required.clone()));
+}
+
+#[test]
+fn the_next_value_is_the_earliest_event_and_at_most_the_end() {
+    let now = Instant::now();
+    let required = names(&["a", "b"]);
+    let mut participants = Participants::new(now);
+    assert_eq!(next_value(&participants, &required, 100, 200), 200, "nobody reported");
+    participants.observe_activity("a", 100, 10, activity(150, 0), now);
+    participants.observe_activity("b", 100, 10, activity(NO_NEXT_EVENT, 0), now);
+    assert_eq!(next_value(&participants, &required, 100, 200), 150);
+    assert_eq!(next_value(&participants, &required, 100, 120), 120, "not past the end");
+    participants.observe_activity("b", 100, 10, activity(100, 0), now);
+    assert_eq!(next_value(&participants, &required, 100, 200), 150, "an event at the value ran");
+    assert_eq!(next_value(&participants, &required, 180, 170), 180, "never back");
+}

@@ -165,12 +165,10 @@ fn a_topic_chain_across_three_nodes_repeats_exactly() {
         Peer::new("chain_middle", "chain").triggered_by(&head_out).sending(&middle_out),
         Peer::new("chain_tail", "chain").triggered_by(&middle_out),
     ];
-    // A cycle sends a whole chunk of steps in one turn, and nothing splits that for the
-    // queue of the next node (replay-flow-control.md §6.7): at 100 Hz both chunks fit the
-    // default queue. A chunk of 100 ms does not, and the middle node fails.
-    let first = replay(&peers, Run { chunk_ms: 20, echo: false });
-    let larger = replay(&peers, Run { chunk_ms: 50, echo: false });
-    assert_same(&first, &larger, "between --chunk 20 and --chunk 50");
+    // A chunk of 200 ms is twenty steps of the head, more than the queue of the middle
+    // holds. The player advances `/clock` event by event, so the head runs one step per
+    // value, and the queue holds one sample at a time.
+    let first = same_across_chunks(&peers);
     for (name, lines) in [("middle", &first[1]), ("tail", &first[2])] {
         let steps = each(lines, "tick");
         assert!(steps.len() >= 10, "{name} stepped too little: {lines:?}");

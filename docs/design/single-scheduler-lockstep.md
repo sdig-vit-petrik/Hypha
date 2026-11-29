@@ -1,6 +1,6 @@
 # Single-scheduler lockstep
 
-Status: proposal, not built. Tracked by #443. It replaces sections 4.2, 4.3 and 6.4 of
+Status: stages 1 and 2 are built; stages 3 to 5 are not. Tracked by #443. It replaces sections 4.2, 4.3 and 6.4 of
 [replay-flow-control.md](../replay-flow-control.md) when it is built.
 
 ## 1. Why
@@ -164,8 +164,20 @@ middle and the tail, and one quiet round. That is an estimate of 0.4 to 0.8 ms p
 or 12x to 25x real time, against today's 22.8x at a chunk of 10 ms. Today's design can go
 faster with a larger chunk, where it does not overflow; this design cannot, because its
 cost follows the number of event times and the depth of the chain, not the chunk. A
-trigger topic at 1 kHz gives about 1x to 2.5x. These are estimates from one measurement of
-round cost; stage 2 measures them.
+trigger topic at 1 kHz gives about 1x to 2.5x. These were estimates from one measurement
+of round cost.
+
+Stage 2, measured the same way, with the scheduler in the player and the nodes still holding as
+before:
+
+| Chunk | Settled values per second of data | Wall time per second of data | Rate |
+|---|---|---|---|
+| 1 ms | 1983 | 0.161 s | 6.1x |
+| 10 ms | 201 | 0.062 s | 16.2x |
+| 100 ms | 111 | 0.060 s | 16.7x |
+
+The chain at a chunk of 100 ms no longer fails, and the rate no longer depends on the chunk above
+the period of the nodes.
 
 ## 9. Open questions
 
