@@ -19,6 +19,11 @@ pub(crate) use hypha_testkit::unique_name as unique;
 
 static NEXT_NAME: AtomicU64 = AtomicU64::new(0);
 
+/// How long a test that waits for progress across shared memory waits before it calls the
+/// wait a hang. Only a hang reaches it: under the load of a full parallel run, progress can
+/// take seconds, so a tighter bound would test the host's speed (#64, #391).
+pub(crate) const HANG_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The service policy every test publisher declares: 32 publishers, 32 subscribers and
 /// a queue depth of 32; the `default` policy admits 8 publishers and 16 subscribers.
 pub(crate) const TEST_POLICY: &str = "test_deep";
