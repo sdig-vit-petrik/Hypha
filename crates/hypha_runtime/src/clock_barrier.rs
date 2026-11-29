@@ -16,13 +16,19 @@ pub const CLOCK_RESEND_INTERVAL: Duration = Duration::from_millis(200);
 /// The samples kept of `/clock_progress` for a node that is behind.
 pub const PROGRESS_DEPTH: usize = 8;
 
+/// The definition of `hypha_msgs/ReplayProgress` and the `next_nanos` of a participant that
+/// knows of no event, for a tool that reports as a participant does.
+pub use crate::replay_progress::{
+    NO_NEXT_EVENT, REPLAY_PROGRESS_DEFINITION as PROGRESS_DEFINITION,
+};
+
 /// Bytes of a `rosgraph_msgs/Clock` payload: a ROS time, two `u32`.
 pub const CLOCK_PAYLOAD_BYTES: usize = 8;
 /// The first value, in seconds, that a `/clock` message cannot carry: it holds seconds in 32 bits.
 const CLOCK_SECONDS_LIMIT: i64 = 1 << 32;
 /// The largest `hypha_msgs/ReplayProgress` payload: name length prefix, the longest
-/// node name and two `u64`.
-pub const PROGRESS_MAX_PAYLOAD_BYTES: usize = 4 + hypha_core::port::MAX_NODE_NAME_LENGTH + 16;
+/// node name, three `u64` and one `u32`.
+pub const PROGRESS_MAX_PAYLOAD_BYTES: usize = 4 + hypha_core::port::MAX_NODE_NAME_LENGTH + 28;
 
 /// The environment variable that turns the replay lockstep on for a whole launch: the
 /// player and every node on simulated time read it. Unset, `0` or `false` is an open-loop

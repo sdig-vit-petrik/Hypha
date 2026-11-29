@@ -7,7 +7,10 @@ use hypha_wire::codec::CodecError;
 
 /// The resolved definition of `hypha_msgs/ReplayProgress`.
 pub const REPLAY_PROGRESS_DEFINITION: &str =
-    "string node\nuint64 clock_nanos\nuint64 clock_sent_nanos";
+    "string node\nuint64 clock_nanos\nuint64 clock_sent_nanos\nuint64 next_nanos\nuint32 sent";
+
+/// The `next_nanos` of a node that knows of no event it has not run.
+pub const NO_NEXT_EVENT: u64 = u64::MAX;
 
 /// The topic a node reports its replay progress on.
 pub const PROGRESS_TOPIC: &str = "/clock_progress";
@@ -16,8 +19,19 @@ pub const PROGRESS_TOPIC: &str = "/clock_progress";
 /// connection its own queue.
 pub const PROGRESS_INPUT_DEPTH: usize = 8;
 
-/// Bytes of a `ReplayProgress` payload besides its node name.
-const PROGRESS_FIXED_BYTES: usize = 20;
+/// Bytes of a `ReplayProgress` payload besides its node name: the name's length prefix,
+/// three `u64` and one `u32`.
+const PROGRESS_FIXED_BYTES: usize = 32;
+
+/// What a node reports besides the `/clock` sample it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Activity {
+    /// The earliest time of an event the node knows of and has not run, in nanoseconds;
+    /// [`NO_NEXT_EVENT`] for none.
+    pub next_nanos: u64,
+    /// The samples the node published since its previous report.
+    pub sent: u32,
+}
 
 /// One `/clock` sample as the node read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,8 +53,9 @@ pub struct ProgressReporter {
     /// The send time of the `/clock` sample a restarted process rejoined on; zero for a
     /// process that did not restart.
     epoch_sent: u64,
-    /// The newest offer of each `WaitSet` with a replay or triggered cycle, by address.
-    offers: BTreeMap<usize, ClockRead>,
+    /// The newest offer of each `WaitSet` with a replay or triggered cycle, by address,
+    /// with the earliest event that `WaitSet` has not run.
+    offers: BTreeMap<usize, (ClockRead, u64)>,
 }
 
 /// What a `WaitSet` turn does with its progress.
@@ -115,9 +130,17 @@ impl ProgressReporter {
         self.last = Some((read.sent_nanos, read.nanos));
     }
 
-    /// Replace the offer of the `WaitSet` keyed `waitset` with `read`.
-    pub fn offer(&mut self, waitset: usize, read: ClockRead) {
-        self.offers.insert(waitset, read);
+    /// Replace the offer of the `WaitSet` keyed `waitset` with `read`, and with
+    /// `next_nanos`, the earliest event it has not run ([`NO_NEXT_EVENT`] for none).
+    pub fn offer(&mut self, waitset: usize, read: ClockRead, next_nanos: u64) {
+        self.offers.insert(waitset, (read, next_nanos));
+    }
+
+    /// The earliest event that any offering `WaitSet` has not run; [`NO_NEXT_EVENT`] when
+    /// none knows of one.
+    #[must_use]
+    pub fn next_nanos(&self) -> u64 {
+        self.offers.values().map(|&(_, next)| next).min().unwrap_or(NO_NEXT_EVENT)
     }
 
     /// Forget the offer of the `WaitSet` keyed `waitset`. Returns whether it had one.
@@ -129,8 +152,8 @@ impl ProgressReporter {
     /// same sample and the newest report does not cover it.
     #[must_use]
     pub fn due(&self) -> Option<ClockRead> {
-        let mut offers = self.offers.values();
-        let first = *offers.next()?;
+        let mut offers = self.offers.values().map(|&(read, _)| read);
+        let first = offers.next()?;
         let mut lowest = first.nanos;
         for offered in offers {
             if offered.sent_nanos != first.sent_nanos {
@@ -154,11 +177,18 @@ pub fn progress_payload_len(name: &str) -> Option<usize> {
 ///
 /// # Errors
 /// Returns a [`CodecError`] when `payload` is too short for the message.
-pub fn encode_progress(payload: &mut [u8], name: &str, read: ClockRead) -> Result<(), CodecError> {
+pub fn encode_progress(
+    payload: &mut [u8],
+    name: &str,
+    read: ClockRead,
+    activity: Activity,
+) -> Result<(), CodecError> {
     let mut writer = hypha_wire::slice_writer::SliceWriter::new(payload);
     writer.write_str(name)?;
     writer.write_u64(read.nanos)?;
-    writer.write_u64(read.sent_nanos)
+    writer.write_u64(read.sent_nanos)?;
+    writer.write_u64(activity.next_nanos)?;
+    writer.write_u32(activity.sent)
 }
 
 /// The clock a replay node may report for `read`: `read` when `frontier` is `None`,
@@ -181,11 +211,15 @@ mod tests {
     use super::*;
 
     /// Encode a `ReplayProgress` with `message`'s generated encoder, for the tests.
+    const ACTIVITY: Activity = Activity { next_nanos: 77, sent: 3 };
+
     fn generated_progress(name: &str, read: ClockRead) -> Vec<u8> {
         let message = ReplayProgress {
             node: name.to_owned(),
             clock_nanos: read.nanos,
             clock_sent_nanos: read.sent_nanos,
+            next_nanos: ACTIVITY.next_nanos,
+            sent: ACTIVITY.sent,
         };
         let mut payload = vec![0; message.encoded_len()];
         message.encode_into(&mut payload).expect("generated encoder");
@@ -199,10 +233,10 @@ mod tests {
                 let read = ClockRead { nanos, sent_nanos };
                 let expected = generated_progress(name, read);
                 let mut actual = vec![0; expected.len()];
-                encode_progress(&mut actual, name, read).expect("borrowed encoder");
+                encode_progress(&mut actual, name, read, ACTIVITY).expect("borrowed encoder");
                 assert_eq!(actual, expected);
                 actual.pop();
-                assert!(encode_progress(&mut actual, name, read).is_err());
+                assert!(encode_progress(&mut actual, name, read, ACTIVITY).is_err());
             }
         }
     }
@@ -265,8 +299,8 @@ mod tests {
     fn the_node_reports_the_lowest_offer_once_every_offer_answers_one_sample() {
         let mut reporter = ProgressReporter::default();
         let early = ClockRead { nanos: 200, sent_nanos: 10 };
-        reporter.offer(1, ClockRead { nanos: 300, sent_nanos: 10 });
-        reporter.offer(2, early);
+        reporter.offer(1, ClockRead { nanos: 300, sent_nanos: 10 }, NO_NEXT_EVENT);
+        reporter.offer(2, early, NO_NEXT_EVENT);
         assert_eq!(reporter.due(), Some(early));
         reporter.mark_reported(early);
         assert_eq!(reporter.due(), None, "the lowest offer is already reported");
@@ -276,13 +310,27 @@ mod tests {
     }
 
     #[test]
+    fn the_node_reports_the_earliest_event_of_its_waitsets() {
+        let mut reporter = ProgressReporter::default();
+        assert_eq!(reporter.next_nanos(), NO_NEXT_EVENT, "no WaitSet offers");
+        let read = ClockRead { nanos: 100, sent_nanos: 10 };
+        reporter.offer(1, read, 250);
+        reporter.offer(2, read, NO_NEXT_EVENT);
+        assert_eq!(reporter.next_nanos(), 250);
+        reporter.offer(2, read, 120);
+        assert_eq!(reporter.next_nanos(), 120);
+        assert!(reporter.withdraw(2));
+        assert_eq!(reporter.next_nanos(), 250, "a withdrawn WaitSet knows of nothing");
+    }
+
+    #[test]
     fn offers_on_different_samples_wait_for_one_another() {
         let mut reporter = ProgressReporter::default();
         assert_eq!(reporter.due(), None, "no offer, nothing to report");
-        reporter.offer(1, ClockRead { nanos: 100, sent_nanos: 10 });
-        reporter.offer(2, ClockRead { nanos: 110, sent_nanos: 11 });
+        reporter.offer(1, ClockRead { nanos: 100, sent_nanos: 10 }, NO_NEXT_EVENT);
+        reporter.offer(2, ClockRead { nanos: 110, sent_nanos: 11 }, NO_NEXT_EVENT);
         assert_eq!(reporter.due(), None);
-        reporter.offer(2, ClockRead { nanos: 110, sent_nanos: 10 });
+        reporter.offer(2, ClockRead { nanos: 110, sent_nanos: 10 }, NO_NEXT_EVENT);
         assert_eq!(reporter.due(), Some(ClockRead { nanos: 100, sent_nanos: 10 }));
     }
 

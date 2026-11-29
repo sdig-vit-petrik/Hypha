@@ -61,6 +61,8 @@ pub(crate) struct NodeProgress {
     rules: runtime::ProgressReporter,
     publisher: Option<HyphaPublisher>,
     publish_failure_reported: bool,
+    /// The node's count of sent samples at its last report.
+    sent_reported: u64,
 }
 
 /// Record a `/clock` sample that a `WaitSet` of the node has read. The record is node-wide.
@@ -84,14 +86,15 @@ pub(crate) fn newest_read(node: &HyphaNode) -> Option<ClockRead> {
     crate::locked(&node.progress).rules.newest()
 }
 
-/// Offer `read` as the progress of the `WaitSet` at `waitset`, and send the node's report
-/// if every offer now answers one sample. A failure is logged once, and the node keeps running.
-pub(crate) fn report_progress(node: &HyphaNode, waitset: usize, read: ClockRead) {
+/// Offer `read` as the progress of the `WaitSet` at `waitset`, with `next_nanos`, the
+/// earliest event it has not run, and send the node's report if every offer now answers
+/// one sample. A failure is logged once, and the node keeps running.
+pub(crate) fn report_progress(node: &HyphaNode, waitset: usize, read: ClockRead, next_nanos: u64) {
     if node.open_loop() {
         return;
     }
     let mut reporter = crate::locked(&node.progress);
-    reporter.rules.offer(waitset, read);
+    reporter.rules.offer(waitset, read, next_nanos);
     let mut reporter = open_if_due(node, reporter);
     send_due(node, &mut reporter);
 }
@@ -202,12 +205,22 @@ fn send_progress(
     reporter: &mut NodeProgress,
     read: ClockRead,
 ) -> Result<(), HyphaStatus> {
+    // Read before the report goes out: a sample sent after this is in the next report.
+    let sent_total = node.sent_samples.load(std::sync::atomic::Ordering::Relaxed);
+    let sent = sent_total.saturating_sub(reporter.sent_reported);
+    let activity = runtime::Activity {
+        next_nanos: reporter.rules.next_nanos(),
+        sent: u32::try_from(sent).unwrap_or(u32::MAX),
+    };
     let publisher = reporter.publisher.as_mut().ok_or(HyphaStatus::Backend)?;
     let name = node.name.as_str();
     let payload_len = runtime::progress_payload_len(name).ok_or(HyphaStatus::TooLarge)?;
     send_frame_with(publisher, payload_len, |payload| {
-        runtime::encode_progress(payload, name, read).map_err(|_| HyphaStatus::InvalidFrame)
-    })
+        runtime::encode_progress(payload, name, read, activity)
+            .map_err(|_| HyphaStatus::InvalidFrame)
+    })?;
+    reporter.sent_reported = sent_total;
+    Ok(())
 }
 
 /// Keep the report in `sample`, unless it is this node's own. A frame or payload that

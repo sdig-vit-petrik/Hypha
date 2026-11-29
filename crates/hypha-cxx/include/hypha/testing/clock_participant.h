@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -108,6 +109,9 @@ class ClockParticipant
             report.node = this->name;
             report.clock_nanos = static_cast<uint64_t>(value.nanos());
             report.clock_sent_nanos = static_cast<uint64_t>(sample.transportSent.nanos());
+            // This participant runs no cycle: it knows of no event and sends nothing.
+            report.next_nanos = std::numeric_limits<uint64_t>::max();
+            report.sent = 0;
             static_cast<void>(this->progress.publish(report));
         }
 

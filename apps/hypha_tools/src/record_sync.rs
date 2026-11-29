@@ -89,7 +89,13 @@ impl SyncState {
         {
             return None;
         }
-        Some(Progress { node: self.own.clone(), clock_nanos, clock_sent_nanos: sent })
+        Some(Progress {
+            node: self.own.clone(),
+            clock_nanos,
+            clock_sent_nanos: sent,
+            next_nanos: clock_barrier::NO_NEXT_EVENT,
+            sent: 0,
+        })
     }
 
     fn has_reported(&self) -> bool {
@@ -175,8 +181,13 @@ impl SyncParticipant {
 
     fn announce(&mut self) -> Result<(), String> {
         self.last_hello = Instant::now();
-        let hello =
-            Progress { node: self.state.own().to_string(), clock_nanos: 0, clock_sent_nanos: 0 };
+        let hello = Progress {
+            node: self.state.own().to_string(),
+            clock_nanos: 0,
+            clock_sent_nanos: 0,
+            next_nanos: clock_barrier::NO_NEXT_EVENT,
+            sent: 0,
+        };
         let payload = replay_sync::encode_progress(&hello)?;
         if self.progress_out.publish(&payload) {
             Ok(())
@@ -245,7 +256,13 @@ mod tests {
     const OWN: &str = "hypha_record";
 
     fn report(node: &str, clock_nanos: u64, clock_sent_nanos: u64) -> Progress {
-        Progress { node: node.to_string(), clock_nanos, clock_sent_nanos }
+        Progress {
+            node: node.to_string(),
+            clock_nanos,
+            clock_sent_nanos,
+            next_nanos: clock_barrier::NO_NEXT_EVENT,
+            sent: 0,
+        }
     }
 
     fn state() -> SyncState {

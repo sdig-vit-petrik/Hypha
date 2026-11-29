@@ -102,7 +102,12 @@ mod tests {
 
     #[test]
     fn a_report_of_another_node_is_kept_and_its_own_is_dropped() {
-        let message = ReplayProgress { node: "up".to_owned(), clock_nanos: 7, clock_sent_nanos: 9 };
+        let message = ReplayProgress {
+            node: "up".to_owned(),
+            clock_nanos: 7,
+            clock_sent_nanos: 9,
+            ..ReplayProgress::default()
+        };
         let mut payload = vec![0; message.encoded_len()];
         message.encode_into(&mut payload).expect("generated encoder");
         let kept = decode_report("me", &payload).unwrap();

@@ -59,14 +59,21 @@ Each participant publishes `hypha_msgs/ReplayProgress` on `/clock_progress`:
 string node                 # node name, unique in the domain
 uint64 clock_nanos          # every deadline of the node's replay cycles at or before this time has run
 uint64 clock_sent_nanos     # host send time of the /clock sample that the report answers
+uint64 next_nanos           # earliest event the node knows of and has not run; 2^64-1 for none
+uint32 sent                 # samples the node's own publishers sent since its previous report
 ```
+
+`next_nanos` is the lowest of the next deadline of each rate cycle, the oldest pending trigger
+sample and the next fallback. `sent` counts the publishers of the application and its cycles, not
+the framework's. Nothing reads the two fields yet: they are stage 1 of
+[design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md).
 
 `clock_sent_nanos` makes acknowledgements unambiguous across passes. Host monotonic time never
 goes back, so the player matches an acknowledgement to the `/clock` sample it published, not to a
 clock value that a later pass reuses. No pass counter is needed.
 
 A report may show a clock below the newest `/clock` value that the node has read. That partial
-report says that the node still holds deadlines (4.2, 6.4). The message definition is unchanged.
+report says that the node still holds deadlines (4.2, 6.4).
 
 `/clock_progress` has the fixed framework limits (32 publishers, 32 subscribers, depth 32); a policy
 an endpoint declares is ignored, so the first process to start decides nothing. A node's progress

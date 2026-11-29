@@ -24,6 +24,8 @@ pub struct HyphaLoan {
     framework_sent_nanos: Option<u64>,
     /// The publisher's node has left the bus once this is set: the loan is not sent.
     node_left: Arc<std::sync::atomic::AtomicBool>,
+    /// The node's count of the samples its own publishers sent, which a sent frame adds to.
+    node_sent: Option<Arc<AtomicU64>>,
 }
 
 /// Borrow a frame of `payload_size` payload bytes from `publisher`. A pool with no free
@@ -108,6 +110,7 @@ pub(crate) fn lend_frame(
         transport_sent_nanos: None,
         framework_sent_nanos: None,
         node_left: Arc::clone(&endpoint.node_left),
+        node_sent: endpoint.node_sent.clone(),
     })
 }
 
@@ -185,6 +188,10 @@ impl HyphaLoan {
             framework_sent_nanos: framework_stamp,
         };
         // The transport adds the latch flag, so the sealed header covers it.
-        inner.send_frame(metadata, 0).map_err(Error::from)
+        inner.send_frame(metadata, 0).map_err(Error::from)?;
+        if let Some(sent) = self.node_sent.as_ref() {
+            sent.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
     }
 }

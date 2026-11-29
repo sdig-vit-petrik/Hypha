@@ -829,8 +829,12 @@ impl Upstream {
 
     /// Report that this node ran up to `clock_nanos`.
     fn report(&self, clock_nanos: u64) {
-        let message =
-            ReplayProgress { node: self.name.clone(), clock_nanos, clock_sent_nanos: clock_nanos };
+        let message = ReplayProgress {
+            node: self.name.clone(),
+            clock_nanos,
+            clock_sent_nanos: clock_nanos,
+            ..ReplayProgress::default()
+        };
         let mut payload = vec![0_u8; message.encoded_len()];
         message.encode_into(&mut payload).expect("a report encodes");
         unsafe { send_payload(self.progress, &payload) };

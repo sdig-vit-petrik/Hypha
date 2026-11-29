@@ -47,8 +47,12 @@ impl Listener {
 
     /// Send one report, as a node named `node` that reached `clock_nanos`.
     fn report(&self, node: &str, clock_nanos: u64) {
-        let message =
-            ReplayProgress { node: node.to_owned(), clock_nanos, clock_sent_nanos: clock_nanos };
+        let message = ReplayProgress {
+            node: node.to_owned(),
+            clock_nanos,
+            clock_sent_nanos: clock_nanos,
+            ..ReplayProgress::default()
+        };
         let mut payload = vec![0_u8; message.encoded_len()];
         message.encode_into(&mut payload).expect("a report encodes");
         unsafe { send_payload(self.progress, &payload) };
