@@ -104,8 +104,8 @@ fn hypha_msggen_refuses_an_out_of_range_constant_with_its_line() {
     );
 }
 
-/// A ROS 2 package: definitions in subdirectories of `msg/` (#415). A name found in two
-/// subdirectories is refused.
+/// A ROS 2 package: definitions in subdirectories of `msg/` (#415) that name
+/// `builtin_interfaces/Time` (#416). A name found in two subdirectories is refused.
 #[test]
 fn hypha_msggen_reads_subdirectories_and_refuses_a_name_found_twice() {
     let root = std::env::temp_dir().join(format!("hypha_msggen_ros2_{}", std::process::id()));
@@ -115,8 +115,8 @@ fn hypha_msggen_reads_subdirectories_and_refuses_a_name_found_twice() {
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("create directory");
         std::fs::write(path, text).expect("write message");
     };
-    write("object_recognition/Feature.msg", "time stamp\nfloat64 score\n");
-    write("traffic_light/Signal.msg", "Feature feature\nduration age\n");
+    write("object_recognition/Feature.msg", "builtin_interfaces/Time stamp\nfloat64 score\n");
+    write("traffic_light/Signal.msg", "Feature feature\nbuiltin_interfaces/Duration age\n");
     let generate = || {
         Command::new(env!("CARGO_BIN_EXE_hypha_msggen"))
             .args(["--package", "layout_msgs"])

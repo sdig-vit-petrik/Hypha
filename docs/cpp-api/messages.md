@@ -64,6 +64,9 @@ standard package.
 `MSG_DIR` and `SRV_DIR` are read with their subdirectories, as rosidl reads a ROS 2 package's
 `msg/<topic>/Name.msg`. The type name is the file name alone, so a name found in two
 subdirectories is refused. A symbolic link to a directory is not followed.
+A field of ROS 2's `builtin_interfaces/Time` or `builtin_interfaces/Duration` is the primitive
+`time` or `duration`, with the same wire format and MD5. A ROS 2 default value (`float64 w 1`) is
+refused.
 
 A package that several ports of one build use keeps its definitions in one directory that they
 share. Each port may declare it from there: the second call adds nothing. A declaration of the
