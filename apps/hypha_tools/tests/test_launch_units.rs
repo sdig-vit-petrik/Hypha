@@ -316,3 +316,54 @@ fn accepts_zero_restart_delay() {
     assert!(parsed.units[0].restart_delay_seconds.abs() < 1e-9);
     let _ = fs::remove_file(path);
 }
+
+/// The keys of a unit's scheduling (#369): what each platform takes, and every refusal.
+#[test]
+fn scheduling_keys_parse_on_their_platform_and_refuse_with_their_name() {
+    use hypha_sdk::sys::{Policy, Scheduling};
+    let unit = |keys: &str| format!("[[units]]\nname = \"u\"\nexec = \"/bin/u\"\n{keys}\n");
+    let parse = |keys: &str| {
+        let path = write_temp_toml("scheduling", &unit(keys));
+        let parsed = parse_units_file(&path);
+        let _ = fs::remove_file(&path);
+        parsed.map(|parsed| parsed.units[0].scheduling.clone())
+    };
+    assert_eq!(parse("").unwrap(), Scheduling::default());
+    assert_eq!(parse("nice = 5").unwrap(), Scheduling { nice: Some(5), ..Scheduling::default() });
+    assert_eq!(parse("nice = -20").unwrap().nice, Some(-20));
+    let linux = cfg!(target_os = "linux");
+    // (keys, the text of the refusal; "" when the platform takes them)
+    let cases: [(&str, &str, &str); 11] = [
+        ("nice = 20", "nice 20 is not in -20..=19", "nice 20 is not in -20..=19"),
+        ("qos = \"utility\"", "qos is not supported", "qos is not supported"),
+        ("scheduler = \"fifo\"\npriority = 20", "", "scheduler is a Linux key"),
+        ("scheduler = \"rr\"\npriority = 99", "", "scheduler is a Linux key"),
+        ("scheduler = \"other\"", "", "scheduler is a Linux key"),
+        ("scheduler = \"fifo\"", "needs a priority", "scheduler is a Linux key"),
+        ("priority = 10", "priority needs scheduler", "priority is a Linux key"),
+        (
+            "scheduler = \"fifo\"\npriority = 100",
+            "priority 100 is not in 1..=99",
+            "scheduler is a Linux key",
+        ),
+        ("scheduler = \"idle\"", "scheduler 'idle' is not one of", "scheduler is a Linux key"),
+        ("cpus = [2, 3]", "", "cpus is a Linux key"),
+        ("cpus = [2, 2]", "cpu 2 is listed twice", "cpus is a Linux key"),
+    ];
+    for (keys, on_linux, elsewhere) in cases {
+        let expected = if linux { on_linux } else { elsewhere };
+        match parse(keys) {
+            Ok(_) => assert!(expected.is_empty(), "{keys}: accepted, expected '{expected}'"),
+            Err(error) => {
+                assert!(!expected.is_empty(), "{keys}: refused: {error}");
+                assert!(error.contains(expected), "{keys}: '{error}' does not say '{expected}'");
+                assert!(error.contains("unit 'u'"), "{keys}: '{error}' names no unit");
+            }
+        }
+    }
+    if linux {
+        let scheduling = parse("scheduler = \"fifo\"\npriority = 20\ncpus = [0]").unwrap();
+        assert_eq!(scheduling.policy, Some(Policy::Fifo(20)));
+        assert_eq!(scheduling.cpus, vec![0]);
+    }
+}

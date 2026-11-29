@@ -45,6 +45,30 @@ after = ["lidar"]           # window and start order only; no readiness check
 HYPHA_LOG_LEVEL = "info"
 ```
 
+Scheduling keys (#369) let a unit run before or after the other load of the machine, with no change
+to the node. The supervisor sets them in the node's process before it runs:
+
+```toml
+[[units]]
+name = "controller"
+exec = "/opt/hypha/bin/controller"
+nice = -5              # -20 (first) to 19 (last); setpriority
+scheduler = "fifo"     # Linux: "other", "fifo" or "rr"; sched_setscheduler
+priority = 20          # 1..99, with "fifo" or "rr" only
+cpus = [2, 3]          # Linux: the CPUs it may run on; sched_setaffinity
+```
+
+- A key the platform does not have is refused at `up` with its name: `scheduler`, `priority` and
+  `cpus` off Linux. `qos` is refused everywhere for now, because macOS refuses a QoS class set in the
+  child before it runs.
+- Lowering a unit (`nice` above 0) needs nothing. Raising one (`nice` below 0, `fifo`, `rr`) needs the
+  privilege (root, or `CAP_SYS_NICE` on Linux).
+- A refused setting, or a CPU the system does not have, ends the unit with exit 78, the configuration
+  class, and it is not restarted:
+  `[hypha launch] 'controller' cannot run with its nice, scheduler or cpus: Permission denied ...`.
+  With scheduling keys set, an `exec` the system refuses to run (`EACCES`) is reported the same way.
+- Page-locking a node's memory (`mlockall`) runs in the node's own process and is not a unit key.
+
 A unit may not be named `hypha_launch_setup`: `up` uses that window while it builds the session. Every
 unit starts with the environment of the `up` command (also when a tmux server already runs) plus its own
 `[units.env]`. `TMUX` and `TMUX_PANE` are left out, and a variable that is not UTF-8 fails `up`.
