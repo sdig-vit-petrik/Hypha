@@ -88,7 +88,11 @@ impl<'bus> ClockedSession<'bus> {
         let config = super::PlaySessionConfig {
             pace: super::Pace::Max,
             publish_clock: true,
-            sync: super::SyncConfig { settle: Duration::ZERO, ..super::SyncConfig::default() },
+            sync: super::SyncConfig {
+                settle: Duration::ZERO,
+                lockstep: true,
+                ..super::SyncConfig::default()
+            },
             ..super::PlaySessionConfig::default()
         };
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

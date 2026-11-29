@@ -158,12 +158,13 @@ at each chunk boundary, and sets each message's UTC before publishing its payloa
 payloads are left out so they cannot replace that timeline. Select enough data before the incident to
 initialize application state, with the required input topics. Payload bytes are preserved.
 
-Two modes, one rule. For a system rerun, start the nodes with `HYPHA_USE_SIM_TIME=1`. Use the
-lockstep, the default; if the system cannot run in it, set `HYPHA_REPLAY_LOCKSTEP=0` for the whole launch.
+Two modes, one rule. For a system rerun, start the nodes with `HYPHA_USE_SIM_TIME=1`. The open
+loop is the default. For a deterministic replay, set `HYPHA_ENABLE_LOCKSTEP=1` for the whole launch.
 
-- `HYPHA_REPLAY_LOCKSTEP=0` (or `false`), set for the player and every node, is an open-loop playback
-  like `ros2 bag play`. With `--clock` the player prints `hypha play: open loop (HYPHA_REPLAY_LOCKSTEP=0):
-  /clock and the data follow --rate, and no node is waited for`, publishes each chunk on the `--rate`
+- Without `HYPHA_ENABLE_LOCKSTEP` (or with `0` or `false`) the replay is an open-loop playback
+  like `ros2 bag play`. With `--clock` the player prints `hypha play: open loop: /clock and the data
+  follow --rate, and no node is waited for; HYPHA_ENABLE_LOCKSTEP=1 for the whole launch plays in the
+  lockstep`, publishes each chunk on the `--rate`
   schedule and `/clock` once per boundary, and reads no `/clock_progress`: no start barrier, no
   acknowledgement, no resend, no chunk split for a subscriber queue, no wait for a restart after
   `--loop`.

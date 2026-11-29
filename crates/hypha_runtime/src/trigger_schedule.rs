@@ -72,7 +72,7 @@ pub enum TriggerClock<'a> {
         /// What the upstream nodes allow.
         limit: &'a Limit,
     },
-    /// Simulated time outside the replay lockstep (`HYPHA_REPLAY_LOCKSTEP=0`): an event at
+    /// Simulated time outside the replay lockstep (no `HYPHA_ENABLE_LOCKSTEP`): an event at
     /// `t` needs `t <= now`. Two publishers' samples arrive in any order (#412): a sample
     /// stamped before the last event runs the next step, at that event's time, as on host
     /// time; one stamped before its own port's last step is [`TriggerEvent::Late`].

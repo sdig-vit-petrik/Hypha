@@ -61,7 +61,7 @@ Exit codes (0, 2, 70, 75, 78; `hypha/application_node.h`; restarts: tools.md, `h
   `failRun(hypha::ConfigError("..."))` from any thread, for a configuration fault only the running
   application can see (a first frame over the configured limit, a pixel format the device lacks),
   so a supervisor does not restart it. The first report decides the code.
-- 70: `failRun(reason)`; a bad `HYPHA_USE_SIM_TIME` or `HYPHA_REPLAY_LOCKSTEP`, a node name given in
+- 70: `failRun(reason)`; a bad `HYPHA_USE_SIM_TIME` or `HYPHA_ENABLE_LOCKSTEP`, a set `HYPHA_REPLAY_LOCKSTEP`, a node name given in
   code, or a name another process holds (all fail *node creation*).
 - 75: `ClockRewound`. A program with its own `main` returns 75 itself to be restarted
   (`replay-flow-control.md` §4.4).

@@ -20,7 +20,7 @@ use crate::status::HyphaStatus;
 pub(crate) struct SimSession {
     /// The framework input on `/clock`.
     pub(crate) clock: std::sync::Mutex<Box<crate::subscriber::HyphaSubscriber>>,
-    /// The replay lockstep; `None` in an open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`).
+    /// The replay lockstep; `None` in an open-loop playback (no `HYPHA_ENABLE_LOCKSTEP`).
     pub(crate) lockstep: Option<Lockstep>,
 }
 
@@ -157,7 +157,7 @@ fn send_due(node: &HyphaNode, reporter: &mut NodeProgress) {
 
 /// Open the progress publisher unless it is open already, so that an upstream is visible
 /// to its downstream before its first report.
-/// A node in an open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`) opens none: it reports nothing.
+/// A node in an open-loop playback (no `HYPHA_ENABLE_LOCKSTEP`) opens none: it reports nothing.
 pub(crate) fn ensure_publisher(node: &HyphaNode) -> Result<(), HyphaStatus> {
     if node.open_loop() {
         return Ok(());

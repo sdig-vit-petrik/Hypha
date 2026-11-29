@@ -99,6 +99,7 @@ fn wait_until_following(stdout: &mut BufReader<ChildStdout>) -> bool {
 /// once it has subscribed.
 fn spawn_recorder(output: &Path, extra: &[&str]) -> (common::Killed, BufReader<ChildStdout>) {
     let mut recorder = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("record")
         .args(["--sync", "--topics", OUTPUT_TOPIC, "--compression", "none"])
         .args(extra)
@@ -139,6 +140,7 @@ fn wait_until_subscribed(bus: &BusNode, topic: &str) {
 
 fn spawn_player(input: &Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(input)
@@ -566,6 +568,7 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
     // --sync: it fails at once, naming the stream and the limit.
     let sync_path = recording_path("output_refused_sync");
     let output = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .args(["record", "--sync", "--topics", OUTPUT_TOPIC, "--compression", "none", "-o"])
         .arg(&sync_path)
         .output()
@@ -581,6 +584,7 @@ fn a_refused_subscription_fails_the_sync_recording_and_not_the_other_recordings(
     // Without --sync: the refusal is told, and the other topic is recorded.
     let path = recording_path("output_refused");
     let mut recorder = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .args(["record", "--topics", OUTPUT_TOPIC, other_topic, "--compression", "none", "-o"])
         .arg(&path)
         .stdout(Stdio::piped())

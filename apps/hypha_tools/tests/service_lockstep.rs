@@ -189,6 +189,7 @@ fn the_cli_calls_a_cycle_server_during_a_replay() {
     let mut answer = None;
     let mut call = || {
         let output = Command::new(env!("CARGO_BIN_EXE_hypha"))
+            .env("HYPHA_ENABLE_LOCKSTEP", "1")
             // A generous bound: how soon a loaded host gives the paced server its step is
             // the host's speed; a call that is never served still fails at the bound.
             .args(["service", "call", &name, "text = \"shell\"", "--timeout", "30"])
@@ -234,6 +235,7 @@ fn a_loop_repeats_each_pass_after_the_participants_restart() {
         .expect("the units file");
         let output = scratch(&format!("{}.loop.out", peer.name));
         let supervisor = Command::new(env!("CARGO_BIN_EXE_hypha"))
+            .env("HYPHA_ENABLE_LOCKSTEP", "1")
             .args(["launch", "unit"])
             .arg(&units)
             .arg("peer")
@@ -246,6 +248,7 @@ fn a_loop_repeats_each_pass_after_the_participants_restart() {
     }
     let names: Vec<&str> = peers.iter().map(|peer| peer.name.as_str()).collect();
     let player = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&recording)

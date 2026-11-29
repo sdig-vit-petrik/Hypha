@@ -61,6 +61,7 @@ fn recording_path(test: &str) -> PathBuf {
 /// Starts `hypha play --clock` at max rate with its stderr piped.
 fn spawn_player(path: &Path, extra: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(path)

@@ -25,10 +25,9 @@ One rule: **`/clock` never runs ahead of what every participant has finished.**
   between the publishers of one replay input (6.7).
 - The player publishes every message of the recording; it never skips ahead of a slow node.
 - Nodes need no change. Live operation (no player) is unchanged.
-- Two modes, one switch. The lockstep is the default and is deterministic. The open loop, a
-  playback like `ros2 bag play`, is `HYPHA_REPLAY_LOCKSTEP=0`, set once for the whole launch (4.6).
-  Nothing in between: no node of a launch can leave the lockstep alone. The one rule: use the
-  lockstep; if the system cannot run in it, set the variable. The old compensations for open-loop
+- Two modes, one switch. The open loop, a playback like `ros2 bag play`, is the default (4.6).
+  The lockstep is deterministic and is `HYPHA_ENABLE_LOCKSTEP=1`, set once for the whole launch.
+  Nothing in between: no node of a launch can enter or leave the lockstep alone. The old compensations for open-loop
   replay are removed.
 
 Not goals: more throughput than the slowest participant allows (that is CPU work in the node), a
@@ -259,12 +258,14 @@ in `hypha_runtime::clock_barrier`; `hypha play` reaches them through `hypha::clo
   `Timeout`. The driver is the delay element: a command a participant stamps D is read by
   the driver's step at D + period.
 
-### 4.6 Open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`)
+### 4.6 Open-loop playback (the default)
 
-`HYPHA_REPLAY_LOCKSTEP=0` (or `false`) turns the lockstep off for a playback like `ros2 bag play`:
-`/clock` and the data on the `--rate` schedule, with no feedback from the nodes (#102). `1`, `true`
-or an unset variable keep the lockstep; any other value refuses the player and fails node creation.
-The player and every node read it, so set it once for the whole launch.
+Without `HYPHA_ENABLE_LOCKSTEP` (or with `0` or `false`) a replay is a playback like `ros2 bag play`:
+`/clock` and the data on the `--rate` schedule, with no feedback from the nodes (#102). `1` or
+`true`, in any letter case, select the lockstep; any other value refuses the player and fails node
+creation. The player and every node read it, so set it once for the whole launch. A set
+`HYPHA_REPLAY_LOCKSTEP`, the variable it replaced, is refused the same way: its default was the
+opposite.
 
 - Player: `hypha play --clock` publishes the data of each chunk on the `--rate` schedule and
   `/clock` once at each chunk boundary. It reads no `/clock_progress`, runs no start barrier, waits
@@ -325,7 +326,7 @@ player waits for it stops the replay, whether it went quiet or keeps answering t
 with a clock it never raises. The error names every node the player still waits for, each as
 `never reported`, `stopped reporting: its last clock was <c> ns` or `reports <c> ns but does not
 advance to <v> ns`, and ends with the advice that only cycle nodes take part in the lockstep and
-that a system the lockstep cannot run plays with `HYPHA_REPLAY_LOCKSTEP=0`. When every awaited node
+that a system the lockstep cannot run plays in the open loop, without `HYPHA_ENABLE_LOCKSTEP`. When every awaited node
 keeps reporting without advancing, they hold for each other's reports, and the error says so: a
 loop with no rate cycle as its delay element (6.4, 6.7). The player exits 1. A replay that must be
 faithful does not continue quietly without one of its participants; there is no `--drop-dead`.

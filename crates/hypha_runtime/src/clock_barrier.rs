@@ -24,6 +24,59 @@ const CLOCK_SECONDS_LIMIT: i64 = 1 << 32;
 /// node name and two `u64`.
 pub const PROGRESS_MAX_PAYLOAD_BYTES: usize = 4 + hypha_core::port::MAX_NODE_NAME_LENGTH + 16;
 
+/// The environment variable that turns the replay lockstep on for a whole launch: the
+/// player and every node on simulated time read it. Unset, `0` or `false` is an open-loop
+/// playback.
+pub const LOCKSTEP_VARIABLE: &str = "HYPHA_ENABLE_LOCKSTEP";
+/// The variable that [`LOCKSTEP_VARIABLE`] replaced. Its default was the opposite, so a
+/// launch that still sets it is refused instead of changing mode in silence.
+pub const RETIRED_LOCKSTEP_VARIABLE: &str = "HYPHA_REPLAY_LOCKSTEP";
+
+/// The value `text` of the on/off environment variable `variable`: `1` or `true` is on,
+/// `0` or `false` is off, in any letter case.
+///
+/// # Errors
+/// A message naming the variable for any other text: a wrong deployment setting must stop
+/// the process.
+pub fn parse_switch(variable: &str, text: &str) -> Result<bool, String> {
+    if text == "1" || text.eq_ignore_ascii_case("true") {
+        Ok(true)
+    } else if text == "0" || text.eq_ignore_ascii_case("false") {
+        Ok(false)
+    } else {
+        Err(format!("{variable} must be 1, true, 0 or false, not '{text}'"))
+    }
+}
+
+/// The on/off environment variable `variable`; unset is off.
+///
+/// # Errors
+/// The message of [`parse_switch`], or one for a value that is not text.
+pub fn switch_from_env(variable: &str) -> Result<bool, String> {
+    match std::env::var(variable) {
+        Ok(text) => parse_switch(variable, &text),
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{variable} is not readable text")),
+    }
+}
+
+/// Whether the environment turns the replay lockstep on ([`LOCKSTEP_VARIABLE`]); unset is
+/// off.
+///
+/// # Errors
+/// The message of [`switch_from_env`], or one that names [`LOCKSTEP_VARIABLE`] when
+/// [`RETIRED_LOCKSTEP_VARIABLE`] is set.
+pub fn lockstep_from_env() -> Result<bool, String> {
+    if std::env::var_os(RETIRED_LOCKSTEP_VARIABLE).is_some() {
+        return Err(format!(
+            "{RETIRED_LOCKSTEP_VARIABLE} is gone: the open loop is now the default; set \
+             {LOCKSTEP_VARIABLE}=1 for the whole launch to play in the lockstep, and remove \
+             {RETIRED_LOCKSTEP_VARIABLE}"
+        ));
+    }
+    switch_from_env(LOCKSTEP_VARIABLE)
+}
+
 /// Whether `/clock` can carry `nanos`: a driver's start value and every step after it.
 ///
 /// # Errors

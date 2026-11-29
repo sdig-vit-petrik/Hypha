@@ -399,7 +399,7 @@ pub(crate) enum Losses {
     /// In the replay lockstep: the step is not faithful and fails the run, unless only
     /// advisory inputs lost samples.
     Fail,
-    /// In an open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`): warned of.
+    /// In an open-loop playback (no `HYPHA_ENABLE_LOCKSTEP`): warned of.
     Warn,
 }
 
