@@ -212,6 +212,10 @@ pub struct CycleHistory {
     timestamp_inversions: usize,
     /// The retained samples reported as undecodable, by sequence. Pruned on eviction.
     rejected: Vec<u64>,
+    /// In a replay, the stamp below which a capture has taken or passed samples: a sample
+    /// of another publisher is merged in by stamp, never in front of one stamped below it.
+    /// `None` outside a replay, where samples stay in arrival order.
+    settled_nanos: Option<u64>,
     /// The newest framework send stamp of an evicted sample.
     newest_evicted_sent_nanos: Option<u64>,
     /// The sequence of the newest evicted sample a reader had rejected: eviction prunes
@@ -243,6 +247,7 @@ impl CycleHistory {
             stats: HistoryStats::default(),
             timestamp_inversions: 0,
             rejected: Vec::new(),
+            settled_nanos: None,
             newest_evicted_sent_nanos: None,
             newest_evicted_rejected: None,
         })
@@ -274,7 +279,7 @@ impl CycleHistory {
         framework_sent_nanos: u64,
         origin: SampleOrigin,
     ) -> u64 {
-        self.push_with(framework_sent_nanos, |reused, sequence| {
+        self.push_with(framework_sent_nanos, origin.publisher_id, |reused, sequence| {
             write_sample(
                 reused,
                 sequence,
@@ -294,7 +299,7 @@ impl CycleHistory {
         framework_sent_nanos: u64,
         origin: SampleOrigin,
     ) -> u64 {
-        self.push_with(framework_sent_nanos, |_, sequence| {
+        self.push_with(framework_sent_nanos, origin.publisher_id, |_, sequence| {
             Arc::new(HistorySample {
                 sequence,
                 payload: SamplePayload::pinned(payload),
@@ -305,15 +310,62 @@ impl CycleHistory {
         })
     }
 
-    /// Evict the oldest sample of a full history, then append the one `make` writes, in
-    /// the evicted sample's buffer when no reader holds it.
+    /// A replay step takes the samples stamped before `bound_nanos`: from now on a sample is
+    /// merged in at its place by stamp only after those. Outside a replay it is never called.
+    pub fn settle(&mut self, bound_nanos: u64) {
+        self.settled_nanos = Some(bound_nanos);
+    }
+
+    /// Where a sample stamped `stamp` from `publisher` goes: in a replay, after the samples
+    /// that sort before it, by (stamp, publisher). It never passes a sample of its own
+    /// publisher, whose order is its own, or one stamped below the settled bound, which a
+    /// step may have taken. Otherwise it goes last, in arrival order.
+    fn merge_position(&self, stamp: u64, publisher: u64) -> usize {
+        let mut position = self.samples.len();
+        let Some(settled) = self.settled_nanos else {
+            return position;
+        };
+        while let Some(previous) = position.checked_sub(1).and_then(|at| self.samples.get(at)) {
+            let sorts_after =
+                (previous.framework_sent_nanos, previous.origin.publisher_id) > (stamp, publisher);
+            let may_pass = previous.origin.publisher_id != publisher
+                && previous.framework_sent_nanos >= settled
+                && sorts_after;
+            if !may_pass {
+                break;
+            }
+            position = position.saturating_sub(1);
+        }
+        position
+    }
+
+    /// Make room at `position` for a new sample: the retained samples from there on move up
+    /// one sequence, and so do their entries of `rejected`.
+    fn open_sequence_at(&mut self, position: usize) {
+        let Some(first) = self.samples.get(position).map(|sample| sample.sequence) else {
+            return;
+        };
+        let moved = self.next_sequence.wrapping_sub(first);
+        for entry in &mut self.rejected {
+            if entry.wrapping_sub(first) < moved {
+                *entry = entry.wrapping_add(1);
+            }
+        }
+        for sample in self.samples.range_mut(position..) {
+            let sample = Arc::make_mut(sample);
+            sample.sequence = sample.sequence.wrapping_add(1);
+        }
+    }
+
+    /// Evict the oldest sample of a full history, then add the one `make` writes, in
+    /// the evicted sample's buffer when no reader holds it, at the place
+    /// [`Self::merge_position`] gives.
     fn push_with(
         &mut self,
         framework_sent_nanos: u64,
+        publisher: u64,
         make: impl FnOnce(Option<Arc<HistorySample>>, u64) -> Arc<HistorySample>,
     ) -> u64 {
-        let sequence = self.next_sequence;
-
         // The bound only grows (`ensure_capacity`), so a push evicts at most one sample.
         let mut reused: Option<Arc<HistorySample>> = None;
         if self.samples.len() >= self.max_samples
@@ -341,13 +393,26 @@ impl CycleHistory {
             }
         }
 
+        let position = self.merge_position(framework_sent_nanos, publisher);
+        let sequence = self.samples.get(position).map_or(self.next_sequence, |next| next.sequence);
+        self.open_sequence_at(position);
         let sample = make(reused, sequence);
 
-        if self.samples.back().is_some_and(|last| last.framework_sent_nanos > framework_sent_nanos)
+        let before = position.checked_sub(1).and_then(|at| self.samples.get(at));
+        let after = self.samples.get(position);
+        let stamp_of = |sample: &Arc<HistorySample>| sample.framework_sent_nanos;
+        if let (Some(before), Some(after)) = (before, after)
+            && stamp_of(before) > stamp_of(after)
         {
+            self.timestamp_inversions = self.timestamp_inversions.saturating_sub(1);
+        }
+        if before.is_some_and(|before| stamp_of(before) > framework_sent_nanos) {
             self.timestamp_inversions = self.timestamp_inversions.saturating_add(1);
         }
-        self.samples.push_back(sample);
+        if after.is_some_and(|after| framework_sent_nanos > stamp_of(after)) {
+            self.timestamp_inversions = self.timestamp_inversions.saturating_add(1);
+        }
+        self.samples.insert(position, sample);
         self.next_sequence = self.next_sequence.wrapping_add(1);
         self.stats.accepted = self.stats.accepted.wrapping_add(1);
         sequence

@@ -1018,94 +1018,22 @@ fn two_publishers_around_a_turn(
 }
 
 #[test]
-pub(crate) fn two_publishers_on_one_input_deliver_in_the_order_the_node_drained_them() {
-    // A limit (replay-flow-control.md §6.7): the history keeps samples in the order the
-    // node's turns drained them, so with two publishers what a step takes depends on when
-    // the node had a turn. With a turn between the two sends the arrival order is the send
-    // order, whatever the transport; with both queued before one turn it is the order in
-    // which iceoryx2 reads a subscriber's publisher queues, which this test does not pin.
+pub(crate) fn two_publishers_on_one_input_deliver_in_stamp_order_whatever_the_turns() {
+    // The history merges the publishers of a replay input by stamp (#435), so what a step
+    // takes does not depend on when the node had a turn or which send arrived first: the
+    // sample stamped 150 is the last one, as the step at 200 reads it.
     for bind in [LATEST, queued(8)] {
         let count = if bind.mode == LATEST.mode { 1 } else { 2 };
-        // A turn between: the later send arrives last.
-        let out_of_order = two_publishers_around_a_turn(bind, true, false);
-        let in_order = two_publishers_around_a_turn(bind, true, true);
-        assert_eq!(out_of_order, [(100, 1, Some(9)), (200, count, Some(14))]);
-        assert_eq!(in_order, [(100, 1, Some(9)), (200, count, Some(15))]);
-        // One turn after both: either publisher's sample may arrive last.
-        for in_stamp_order in [false, true] {
-            let one_drain = two_publishers_around_a_turn(bind, false, in_stamp_order);
-            let (head, last) = one_drain.split_at(1);
-            assert_eq!(head, [(100, 1, Some(9))]);
-            assert!(matches!(last, [(200, n, Some(14 | 15))] if *n == count), "{one_drain:?}");
+        for turn_between in [true, false] {
+            for in_stamp_order in [false, true] {
+                let steps = two_publishers_around_a_turn(bind, turn_between, in_stamp_order);
+                assert_eq!(
+                    steps,
+                    [(100, 1, Some(9)), (200, count, Some(15))],
+                    "turn between: {turn_between}, in stamp order: {in_stamp_order}"
+                );
+            }
         }
-    }
-}
-
-/// The lines a node logged to `log_file` that hold `marker`.
-fn logged(log_file: &std::path::Path, marker: &str) -> Vec<String> {
-    let text = std::fs::read_to_string(log_file).unwrap_or_default();
-    text.lines().filter(|line| line.contains(marker)).map(str::to_owned).collect()
-}
-
-#[test]
-pub(crate) fn a_second_publisher_on_a_replay_input_is_warned_of_once_naming_topic_and_count() {
-    // The order a step takes two publishers' samples in depends on turn timing (the test
-    // above), so the node says so, once, when a second live publisher shows up.
-    let _clock = SimulatedClock::start(10 * MILLISECOND);
-    let dir = std::env::temp_dir().join(unique("two_publishers_warning"));
-    std::fs::create_dir_all(&dir).expect("create the log directory");
-    let parameters = dir.join("params.toml");
-    let table =
-        "[log]\nconsole = false\n[log.sink.main]\npath = \"warning.log\"\nlevel = \"info\"\n";
-    std::fs::write(&parameters, table).expect("write the parameter file");
-    let node =
-        crate::common::create_node_with_file(&unique("two_publishers_warning"), Some(&parameters));
-    let waitset = unsafe { create_waitset(node) };
-    let topic = format!("/{}", unique("two_publishers_warning"));
-    let (first, subscriber) = unsafe { create_pubsub(node, &topic, 10) };
-    let mut source = ptr::null_mut();
-    assert_eq!(
-        unsafe { hypha_input_source_create(waitset, subscriber, &raw mut source) },
-        HyphaStatus::Ok
-    );
-    let recorder = Box::new(Recorder::new(Duration::ZERO));
-    let cycle = unsafe { recorded_cycle(waitset, 100_000_000, &recorder) };
-    let bind = LATEST;
-    let mut index = 0_u32;
-    assert_eq!(
-        unsafe { hypha_cycle_bind_input(cycle, source, &raw const bind, &raw mut index) },
-        HyphaStatus::Ok
-    );
-    assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
-    let marker = "publishers on";
-    let log_file = dir.join("warning.log");
-
-    // One publisher is the supported case: no line.
-    unsafe { send_stamped(first, 1, 20 * MILLISECOND) };
-    run_for(waitset, 100_000_000);
-    assert_eq!(logged(&log_file, marker), Vec::<String>::new());
-
-    // A second publisher: one line, with the topic and the count, however many turns follow.
-    let second = unsafe {
-        open_publisher(node, &topic, "std_msgs/Counter", "d9d213e8c146065ec958333c617eb1a6", "")
-    };
-    // The count is read once a second: the run lasts longer than that.
-    run_for(waitset, 1_200_000_000);
-    for turn in 0..4 {
-        set_clock((30 + 10 * turn) * MILLISECOND);
-        run_for(waitset, 100_000_000);
-    }
-    let lines = logged(&log_file, marker);
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    let line = lines.first().expect("one warning");
-    assert!(line.contains("2 publishers on") && line.contains(&topic), "{line}");
-
-    unsafe {
-        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
-        assert_eq!(hypha_input_source_destroy(source), HyphaStatus::Ok);
-        hypha_publisher_destroy(first);
-        hypha_publisher_destroy(second);
-        hypha_node_destroy(node);
     }
 }
 
