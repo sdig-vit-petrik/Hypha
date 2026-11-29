@@ -77,7 +77,7 @@ pub fn map_read_only(file: &File) -> std::io::Result<ReadOnlyMap> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, reason = "a failed setup is a test failure")]
+#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 mod tests {
     use std::io::Write as _;
 

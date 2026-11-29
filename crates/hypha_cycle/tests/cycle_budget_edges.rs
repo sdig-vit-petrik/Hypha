@@ -1,6 +1,6 @@
 //! Independent loss accounting when queued sequence numbers wrap.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::indexing_slicing,
     reason = "test fixtures assert known values"

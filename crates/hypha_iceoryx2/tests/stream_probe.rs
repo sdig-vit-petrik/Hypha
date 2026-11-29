@@ -2,7 +2,12 @@
 //! topic list its streams, and one open per stream reads its live publishers. Nothing is
 //! kept open, so a version that left leaves no record, no descriptor and no policy.
 
-#![allow(clippy::expect_used, clippy::print_stdout, clippy::panic)]
+#![expect(
+    clippy::expect_used,
+    clippy::print_stdout,
+    clippy::panic,
+    reason = "a failing test stops with its message"
+)]
 
 use std::time::Instant;
 

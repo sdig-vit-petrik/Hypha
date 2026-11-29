@@ -5,7 +5,7 @@ use hypha_iceoryx2::Iox2Transport;
 use hypha_testkit::unique_name;
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn publisher_counts_the_subscribers_that_connect_and_leave() {
     let transport = Iox2Transport::with_name(&unique_name("sub_count_local")).expect("transport");
     let topic = format!("/{}", unique_name("sub_count_topic"));
@@ -21,7 +21,7 @@ fn publisher_counts_the_subscribers_that_connect_and_leave() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn publisher_counts_subscribers_held_by_another_transport() {
     let publishing = Iox2Transport::with_name(&unique_name("sub_count_pub")).expect("transport");
     let listening = Iox2Transport::with_name(&unique_name("sub_count_sub")).expect("transport");

@@ -185,8 +185,14 @@ impl FoxgloveBridge {
             return false;
         }
         let now_ns = epoch_nanos_now();
-        #[allow(clippy::cast_possible_truncation)]
-        #[allow(clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a positive rate gives a whole, non-negative interval in nanoseconds"
+        )]
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "a positive rate gives a whole, non-negative interval in nanoseconds"
+        )]
         let min_interval_ns = (1e9 / max_rate).floor() as u64;
 
         let mut state = lock(&self.state);

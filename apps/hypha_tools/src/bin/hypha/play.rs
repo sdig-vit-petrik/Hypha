@@ -286,7 +286,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tests {
     use super::{Cli, parse_args, parse_lockstep};
     use clap::Parser as _;

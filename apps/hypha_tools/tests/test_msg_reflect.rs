@@ -1,6 +1,6 @@
 //! Tests for dynamic message reflection and wire decoding.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::fmt::Write as _;
 
@@ -19,7 +19,7 @@ fn append_f32(buf: &mut Vec<u8>, v: f32) {
 }
 
 fn append_string(buf: &mut Vec<u8>, s: &str) {
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(clippy::cast_possible_truncation, reason = "a failing test stops with its message")]
     let len = s.len() as u32;
     append_u32(buf, len);
     buf.extend_from_slice(s.as_bytes());

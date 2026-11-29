@@ -1,5 +1,4 @@
 //! The metrics ABI: every name a node emits, in order. The names are part of the ABI.
-#![allow(clippy::expect_used)]
 
 mod common;
 use crate::common::{create_node, node_metrics, unique};

@@ -1,6 +1,9 @@
 //! A managed cycle with idle inputs wakes its `WaitSet` on its own schedule, not by polling.
 //! The simulated clock is process-wide, so every case holds [`SERIAL`].
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+#![expect(
+    clippy::expect_used,
+    reason = "a failed test setup should stop the test with its message"
+)]
 
 mod common;
 
@@ -297,7 +300,6 @@ fn clock_publisher(node: *mut HyphaNode) -> *mut HyphaPublisher {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn an_idle_50_hz_sim_time_cycle_wakes_per_clock_event_not_per_millisecond() {
     const CLOCK_EVENTS: u64 = 50;
     const PERIOD_NANOS: u64 = 20_000_000;

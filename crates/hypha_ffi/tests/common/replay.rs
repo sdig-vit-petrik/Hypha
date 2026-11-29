@@ -1,7 +1,11 @@
 //! Replay fixtures: a simulated clock, a recording cycle step, and an input rig.
 //! The clock is process-wide, so a case that moves it holds [`SERIAL`].
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "a module shared by several test binaries: each uses only some of it"
+)]
 
 use std::ffi::c_void;
 use std::fmt::Write as _;

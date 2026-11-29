@@ -4,7 +4,10 @@
 //! exact (#64). A node on its own simulated clock (`use_sim_time`) wakes its timers by
 //! the dispatcher's deadline, so a callback may create one; a node on a process clock
 //! driven from outside polls its timers natively and refuses it.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+#![expect(
+    clippy::expect_used,
+    reason = "a failed test setup should stop the test with its message"
+)]
 
 mod common;
 

@@ -35,7 +35,7 @@ fn test_domain(label: &str) -> String {
     format!("t_{}_{label}", std::process::id())
 }
 
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn spawn_child(role: &str, name: &str, domain: Option<&str>) -> std::process::Child {
     let mut command = Command::new(std::env::current_exe().expect("test binary"));
     command
@@ -54,7 +54,7 @@ fn spawn_child(role: &str, name: &str, domain: Option<&str>) -> std::process::Ch
 
 /// The body of every child process. Without a role it does nothing.
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn node_identity_child() {
     let Ok(role) = std::env::var(ROLE) else {
         return;
@@ -83,7 +83,7 @@ struct Holder {
     stdout: BufReader<std::process::ChildStdout>,
 }
 
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn hold(name: &str, domain: &str) -> Holder {
     let mut child = spawn_child("hold", name, Some(domain));
     // Wait until the holder's node exists; a fixed delay raced slow CI runs.
@@ -102,7 +102,7 @@ fn hold(name: &str, domain: &str) -> Holder {
     Holder { child, stdout }
 }
 
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn release(mut holder: Holder) {
     drop(holder.child.stdin.take());
     // Drain the holder's remaining output so its harness never writes to a closed pipe.
@@ -112,7 +112,7 @@ fn release(mut holder: Holder) {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_name_an_alive_node_of_another_process_holds_is_refused() {
     let name = unique_name("duplicate");
     let (left, right) = (test_domain("left"), test_domain("right"));
@@ -125,7 +125,7 @@ fn a_name_an_alive_node_of_another_process_holds_is_refused() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn any_number_of_processes_hold_one_cli_tool_name() {
     let name = format!("_hyphacli_{}", unique_name("tool"));
     let left = test_domain("left");
@@ -155,7 +155,7 @@ fn an_invalid_node_name_is_refused() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn the_node_name_parameter_overrides_the_code_name() {
     let override_name = unique_name("ctrl_front");
     let name =
@@ -165,7 +165,7 @@ fn the_node_name_parameter_overrides_the_code_name() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn the_code_name_stays_without_the_parameter() {
     let name = unique_name("plain");
     let node = BusNode::new(&name).expect("node");
@@ -179,7 +179,7 @@ fn a_node_name_parameter_that_is_not_text_or_not_valid_is_refused() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_node_scoped_topic_resolves_under_the_node_name() {
     let name = unique_name("scoped");
     let node = BusNode::new(&name).expect("node");
@@ -197,7 +197,7 @@ fn a_node_scoped_topic_resolves_under_the_node_name() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_tilde_without_a_slash_is_refused() {
     let node = BusNode::new(&unique_name("tilde")).expect("node");
     assert!(node.subscribe_raw("~", 1).is_err());
@@ -205,7 +205,7 @@ fn a_tilde_without_a_slash_is_refused() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_cli_tool_node_has_no_node_scoped_topics() {
     let name = format!("_hyphacli_{}", unique_name("scoped"));
     let node = BusNode::new(&name).expect("CLI tool node");

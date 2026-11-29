@@ -1,6 +1,9 @@
 //! An event-driven subscription wakes its `WaitSet` for its data, not on a clock: nothing
 //! polls its queue.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+#![expect(
+    clippy::expect_used,
+    reason = "a failed test setup should stop the test with its message"
+)]
 
 mod common;
 use crate::common::{attach, c_text, unique};

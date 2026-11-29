@@ -1,6 +1,6 @@
 //! Automatic ROS 1 ingress must deliver samples that a typed hypha consumer accepts.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

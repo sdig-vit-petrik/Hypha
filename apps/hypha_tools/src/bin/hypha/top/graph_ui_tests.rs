@@ -1,5 +1,5 @@
 //! Drawing tests of the Graph tab, on a `TestBackend`.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 
 use super::*;
 use hypha_sdk::message::EncodeInto as _;

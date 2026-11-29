@@ -1,7 +1,5 @@
 //! An untrusted element count is checked before it reserves memory.
 
-#![allow(clippy::expect_used, clippy::indexing_slicing)]
-
 use hypha_wire::codec::{CodecError, MAX_UNBOUNDED_ARRAY_ELEMENTS, Reader};
 
 fn count_only(count: u32) -> Vec<u8> {

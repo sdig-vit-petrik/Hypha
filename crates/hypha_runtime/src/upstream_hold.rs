@@ -319,7 +319,7 @@ fn due_by(window: Window, period: i64, at: i64) -> Result<u64, HoldError> {
 }
 
 #[cfg(test)]
-#[allow(clippy::arithmetic_side_effects, clippy::expect_used, clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 mod tests {
     use super::*;
 

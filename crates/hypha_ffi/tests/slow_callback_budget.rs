@@ -3,7 +3,10 @@
 //! the observable; the lines and the budget rule are tested where they are built
 //! (`hypha_core`). A callback here only ever sleeps past a budget: a sleep never ends early,
 //! so no assertion depends on the speed of the host (#64).
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+#![expect(
+    clippy::expect_used,
+    reason = "a failed test setup should stop the test with its message"
+)]
 
 mod common;
 use crate::common::{attach, c_text, create_node_with_file, unique};

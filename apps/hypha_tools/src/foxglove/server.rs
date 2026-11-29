@@ -209,7 +209,10 @@ impl FoxgloveServer {
     }
 
     // Each handle has a distinct synchronization role and is shared with the listener thread.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the worker takes its socket, queue and counters; a struct would bundle them for one call only"
+    )]
     fn run_client_worker(
         client_id: usize,
         mut ws: WebSocket<TcpStream>,

@@ -258,9 +258,7 @@ pub(crate) fn player_exit(player: &mut Killed, context: impl Fn() -> String) -> 
 /// The number of messages on `/restart_data` in the MCAP file `path`.
 pub(crate) fn recorded(path: &Path) -> usize {
     let bytes = std::fs::read(path).unwrap_or_default();
-    mcap::MessageStream::new(&bytes)
-        .map(|stream| {
-            stream.filter_map(Result::ok).filter(|message| message.channel.topic == TOPIC).count()
-        })
-        .unwrap_or(0)
+    mcap::MessageStream::new(&bytes).map_or(0, |stream| {
+        stream.filter_map(Result::ok).filter(|message| message.channel.topic == TOPIC).count()
+    })
 }

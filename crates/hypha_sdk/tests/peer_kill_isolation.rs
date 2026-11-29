@@ -11,7 +11,7 @@
 //! The peer is `tests/support/kill_peer.rs`. The tests need writable iceoryx2
 //! shared-memory paths (`/dev/shm`, `/tmp/iceoryx2`), outside a sandbox.
 
-#![allow(clippy::expect_used, reason = "a failed setup or receive is a test failure")]
+#![expect(clippy::expect_used, reason = "a failed setup or receive is a test failure")]
 
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, ChildStdout, Command, Stdio};

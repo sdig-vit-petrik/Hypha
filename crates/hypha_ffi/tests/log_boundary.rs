@@ -1,5 +1,5 @@
 //! The logging C ABI: argument checks and fault counting.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 

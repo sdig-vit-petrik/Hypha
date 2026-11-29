@@ -1,6 +1,6 @@
 //! A topic's event service has the listener slots of its service policy, and a listener
 //! beyond them is refused with the backend error.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
 use hypha_iceoryx2::{Iox2Transport, qos};

@@ -1,5 +1,5 @@
 //! C ABI publisher/subscriber lifecycle: framed sample exchange and envelope rejection.
-#![allow(clippy::expect_used, reason = "a frame that does not arrive is a test failure")]
+#![expect(clippy::expect_used, reason = "a frame that does not arrive is a test failure")]
 
 mod common;
 use crate::common::c_text_opt as c_text;
@@ -10,7 +10,7 @@ use std::ptr;
 use hypha_ffi::*;
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines, reason = "a failing test stops with its message")]
 fn publisher_and_subscriber_exchange_framed_samples() {
     assert_eq!(
         unsafe {

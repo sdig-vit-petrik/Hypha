@@ -1,5 +1,5 @@
 //! The framework stamp of a frame follows the framework clock when nothing overrides it.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

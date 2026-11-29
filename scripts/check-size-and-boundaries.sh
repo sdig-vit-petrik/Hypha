@@ -166,7 +166,7 @@ SLEEP_ALLOWLIST = frozenset({
     "crates/hypha-cxx/test/test_handover.cpp",  # the sleep lets a pop wait before the stop
 })
 # 6. #[allow(...)] ratchet in shipped Rust (use #[expect(lint, reason = "...")] per docs/rust-style.md).
-MAX_PROD_ALLOWS = 72
+MAX_PROD_ALLOWS = 3
 
 import re
 sleep_re = re.compile(r"\b(sleep|sleep_for|usleep|sleep_ms)\s*\(")

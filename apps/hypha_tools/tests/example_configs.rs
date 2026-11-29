@@ -1,6 +1,6 @@
 //! The example configurations follow the rules of the framework.
 
-#![allow(clippy::expect_used, reason = "test setup must succeed")]
+#![expect(clippy::expect_used, reason = "test setup must succeed")]
 
 use std::path::{Path, PathBuf};
 

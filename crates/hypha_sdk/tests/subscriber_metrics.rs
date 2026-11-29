@@ -1,5 +1,5 @@
 //! The metrics of one subscriber: every name, in order. The names are part of the SDK.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_sdk::{BusNode, SubscriberOptions};
 use hypha_testkit::unique_name;

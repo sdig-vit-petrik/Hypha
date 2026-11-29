@@ -1,8 +1,8 @@
 //! `hypha record` follows streams, not names (#209): a second version that joins a followed
 //! topic after the recording began is a channel of its own, with its own schema.
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 mod common;
 
 use hypha_sdk::BusNode;

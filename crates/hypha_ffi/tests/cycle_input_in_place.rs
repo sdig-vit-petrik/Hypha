@@ -1,7 +1,7 @@
 //! A cycle input reads a large message in place, where it arrived: the step's view points
 //! into the subscriber's slot, a slot goes back once every binding took its sample, and a
 //! sample held past the borrow budget is copied out, counted, with its bytes unchanged.
-#![allow(clippy::expect_used, clippy::too_many_lines, clippy::arithmetic_side_effects)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::{c_text, create_node, unique};

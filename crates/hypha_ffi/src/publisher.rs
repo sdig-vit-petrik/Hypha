@@ -20,7 +20,6 @@ use std::os::raw::c_char;
 /// `options` points to an initialized [`HyphaPublisherOptions`]. The caller releases
 /// the publisher with `hypha_publisher_destroy`.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn hypha_publish_with_qos(
     node: *mut HyphaNode,
     topic: *const c_char,

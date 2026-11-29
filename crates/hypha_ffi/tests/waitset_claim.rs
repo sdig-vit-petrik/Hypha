@@ -5,7 +5,10 @@
 //! Thread A detaches a timer; the timer's context release runs inside that detach, on A,
 //! and there another thread B tries a run and a timer read on the same `WaitSet`. No step
 //! depends on timing: B runs to completion while A waits for it inside the call.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+#![expect(
+    clippy::expect_used,
+    reason = "a failed test setup should stop the test with its message"
+)]
 
 mod common;
 use common::attach;

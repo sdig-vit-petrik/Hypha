@@ -398,7 +398,6 @@ fn move_selection(state: &mut AppState, delta: i32) {
 const PAGE: i32 = 10;
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod exit_tests {
     use super::*;
 
@@ -415,7 +414,7 @@ mod exit_tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod intercept_dir_tests {
     use super::*;
 
@@ -454,7 +453,7 @@ mod schema_resolution_tests {
     const BOOL_MD5: &str = "8b94c1b53db61fb6aed406028ad6332a";
 
     #[test]
-    #[allow(clippy::expect_used)]
+    #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
     fn schema_is_resolved_on_the_monitors_node_without_a_worker_thread() {
         let name = unique("top_schema_resolved");
         let topic = format!("/{name}/flag");
@@ -476,7 +475,7 @@ mod schema_resolution_tests {
     }
 
     #[test]
-    #[allow(clippy::expect_used)]
+    #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
     fn an_unknown_schema_stays_unresolved_and_is_asked_again_later() {
         let name = unique("top_schema_unknown");
         let topic = format!("/{name}/nobody");

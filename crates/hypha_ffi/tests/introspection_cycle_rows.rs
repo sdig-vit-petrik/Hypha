@@ -1,5 +1,9 @@
 //! Cycle and service rows of the node introspection.
-#![allow(clippy::expect_used, clippy::too_many_lines)]
+#![expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "a failing test stops with its message"
+)]
 
 mod common;
 use crate::common::c_text;

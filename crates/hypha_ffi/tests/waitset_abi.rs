@@ -1,5 +1,4 @@
 //! C ABI tests for caller-owned execution.
-#![allow(clippy::expect_used)]
 
 mod common;
 use crate::common::attach;

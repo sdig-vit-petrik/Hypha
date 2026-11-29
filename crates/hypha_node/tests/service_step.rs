@@ -3,7 +3,7 @@
 //! at T reads and in which order, what becomes of a request left alone, refused, deferred
 //! or held by a failed step, and which outcomes a step reads, carries or drops
 //! (`docs/design/native-services.md` §2-§3.2). The C++ harness keeps its wiring cases.
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::indexing_slicing,
     clippy::panic,

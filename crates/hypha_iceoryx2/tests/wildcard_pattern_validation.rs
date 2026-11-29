@@ -1,5 +1,5 @@
 //! A subscription with a malformed wildcard pattern is refused at creation.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_core::port::{PortError, TopicSpec};
 use hypha_iceoryx2::Iox2Transport;

@@ -1,5 +1,10 @@
 //! C ABI tests for input sources and cycles.
-#![allow(clippy::expect_used, clippy::arithmetic_side_effects, clippy::too_many_lines)]
+#![expect(
+    clippy::expect_used,
+    clippy::arithmetic_side_effects,
+    clippy::too_many_lines,
+    reason = "a failing test stops with its message"
+)]
 
 mod common;
 use crate::common::c_text;

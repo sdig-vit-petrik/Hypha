@@ -19,7 +19,6 @@ use std::os::raw::c_char;
 /// `node` is live. `name` holds `name_len` bytes. `out` is null or `out_capacity`
 /// writable bytes. `out_len` points to a writable `size_t`.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn hypha_param_topic(
     node: *const HyphaNode,
     direction: u32,

@@ -1,5 +1,5 @@
 //! The `/clock_progress` input of a node on simulated time. Every case holds [`SERIAL`].
-#![allow(clippy::arithmetic_side_effects, clippy::expect_used, clippy::unwrap_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::sync::PoisonError;
 

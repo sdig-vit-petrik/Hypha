@@ -1,5 +1,8 @@
 //! Single-copy emission: a reserved message is the transport loan, with no staging copy.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+#![expect(
+    clippy::expect_used,
+    reason = "a failed test setup should stop the test with its message"
+)]
 
 mod common;
 use crate::common::unique;
@@ -254,7 +257,6 @@ fn hold_loan(publisher: *mut HyphaPublisher) -> *mut HyphaLoan {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn a_drop_pool_exhausted_output_drops_only_its_own_message() {
     let harness = Harness::new("emit_pool");
     let (drop_publisher, drop_subscriber) = harness.publisher(1);

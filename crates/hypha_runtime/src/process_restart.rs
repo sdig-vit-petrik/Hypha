@@ -35,7 +35,6 @@ pub fn parse_rejoin_marker(text: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

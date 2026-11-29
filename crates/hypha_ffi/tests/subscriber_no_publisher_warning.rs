@@ -1,5 +1,5 @@
 //! The no-publisher warning of a subscription. Each test needs its own process (nextest).
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::attach;

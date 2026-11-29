@@ -1,5 +1,5 @@
 //! Cycle schedule observations come from the timer that actually fires.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::ffi::{CString, c_void};
 use std::ptr;

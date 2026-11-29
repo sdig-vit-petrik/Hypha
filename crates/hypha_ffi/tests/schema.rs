@@ -1,7 +1,5 @@
 //! Tests for schema C ABI operations.
 
-#![allow(clippy::expect_used)]
-
 mod common;
 use crate::common::{create_node, schema_counts};
 

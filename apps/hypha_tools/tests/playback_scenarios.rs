@@ -4,7 +4,7 @@
 //! (`HYPHA_REPLAY_LOCKSTEP=0`). Assertions are on counts and exit codes, never on host speed;
 //! the wait limit only ends a run that never gets there.
 
-#![allow(clippy::expect_used, reason = "test setup must succeed")]
+#![expect(clippy::expect_used, reason = "test setup must succeed")]
 
 mod playback;
 

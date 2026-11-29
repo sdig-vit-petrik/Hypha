@@ -1,5 +1,4 @@
 //! A `WaitSet` accepts 128 registrations; an attach past that is refused with `ResourceLimit`.
-#![allow(clippy::expect_used)]
 
 mod common;
 use crate::common::attach;

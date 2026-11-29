@@ -101,7 +101,10 @@ pub(crate) fn check(
 
 /// Other systems hide the pool's file, so there is nothing to check.
 #[cfg(not(target_os = "linux"))]
-#[allow(clippy::unnecessary_wraps)]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the stub off Linux keeps the signature of the Linux check, which can refuse"
+)]
 pub(crate) fn check(
     _topic: &str,
     _samples: usize,

@@ -170,7 +170,10 @@ impl Iox2Subscriber {
                 let num_subs = subscribers.len();
                 let mut first_error: Option<PortError> = None;
                 // num_subs > 0 here, so the modulo neither divides by zero nor overflows.
-                #[allow(clippy::arithmetic_side_effects)]
+                #[expect(
+                    clippy::arithmetic_side_effects,
+                    reason = "num_subs is nonzero: an empty set returned above"
+                )]
                 let advance = |idx: usize| -> usize { idx.wrapping_add(1) % num_subs };
                 loop {
                     let mut found = None;

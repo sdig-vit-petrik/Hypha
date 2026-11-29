@@ -1,5 +1,5 @@
 //! The run reason of a bounded run.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::attach;

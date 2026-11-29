@@ -582,7 +582,6 @@ fn cpu_cell(usage: Option<Usage>, is_selected: bool, base: Style) -> Cell<'stati
     Cell::from(format!("{percent:.1}")).style(tone(is_selected, base, color))
 }
 
-#[allow(clippy::too_many_lines)]
 fn draw_node_details_panel(
     f: &mut Frame<'_>,
     area: Rect,
@@ -636,7 +635,10 @@ fn draw_node_details_panel(
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one function draws one card; splitting it would scatter its layout"
+)]
 fn draw_node_summary_card(
     f: &mut Frame<'_>,
     area: Rect,
@@ -1195,7 +1197,10 @@ fn help_line<'a>(keys: &'a str, desc: &'a str) -> Line<'a> {
     ])
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one function draws one modal; splitting it would scatter its layout"
+)]
 fn draw_inspector_modal(
     f: &mut Frame<'_>,
     area: Rect,

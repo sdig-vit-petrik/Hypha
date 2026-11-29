@@ -1,6 +1,5 @@
 //! `missed` of a timer callback is a per-call delta: the periods skipped since the last
 //! call, not since the first. The clock is simulated, so the counts are exact.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
 
 mod common;
 

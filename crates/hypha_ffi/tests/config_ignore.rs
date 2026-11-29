@@ -1,6 +1,6 @@
 //! `hypha_config_ignore` and the file's `unused` list: ignored keys leave the unread
 //! keys (#119).
-#![allow(clippy::expect_used, reason = "test setup must succeed")]
+#![expect(clippy::expect_used, reason = "test setup must succeed")]
 
 mod common;
 use crate::common::{c_text, unique};

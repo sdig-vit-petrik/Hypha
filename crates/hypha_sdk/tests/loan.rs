@@ -4,7 +4,7 @@ use hypha_sdk::{BusNode, RawSubscriber, SubscriberOptions};
 use hypha_testkit::unique_name;
 
 /// One named metric of a subscriber. Fails the test when the subscriber does not emit it.
-#[allow(clippy::expect_used, reason = "a missing metric is a test setup failure")]
+#[expect(clippy::expect_used, reason = "a missing metric is a test setup failure")]
 fn metric(subscriber: &RawSubscriber, name: &str) -> u64 {
     subscriber
         .metrics()
@@ -16,7 +16,7 @@ fn metric(subscriber: &RawSubscriber, name: &str) -> u64 {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn loan_round_trip_reports_payload_and_identity() {
     let bus = BusNode::new(&unique_name("loan_rust")).expect("node");
     let mut publisher = bus

@@ -1,5 +1,5 @@
 //! The caller-owned `WaitSet` serves event, periodic, and silence work on the calling thread.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 use support::sealed_send;

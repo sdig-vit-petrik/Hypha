@@ -163,7 +163,7 @@ mod linux {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, reason = "a test asserts the refusal")]
+#[expect(clippy::expect_used, reason = "a test asserts the refusal")]
 mod tests {
     use super::{Scheduling, set_scheduling};
 
@@ -214,7 +214,7 @@ mod tests {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[allow(clippy::expect_used, reason = "a test asserts the refusal")]
+#[expect(clippy::expect_used, reason = "a test asserts the refusal")]
 mod death_signal_tests {
     use super::{parent_is, set_parent_death_signal};
 

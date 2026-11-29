@@ -351,7 +351,6 @@ pub fn input_source_in_place(source: &HyphaInputSource) -> (usize, u64) {
 /// history; `InvalidOperation` for a subscriber that is already a source;
 /// `ResourceLimit` when the source list cannot grow; `InvalidState` while `set` runs;
 /// an error of the subscriber's claim.
-#[allow(clippy::type_complexity, reason = "the refused subscriber goes back with the error")]
 pub fn input_source_create(
     set: &HyphaWaitSet,
     subscriber: Option<Arc<HyphaSubscriber>>,

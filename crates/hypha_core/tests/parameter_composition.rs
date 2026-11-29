@@ -1,5 +1,5 @@
 //! Config-file composition: a top-level `include` key merges other TOML files.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::path::{Path, PathBuf};
 

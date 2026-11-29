@@ -1,5 +1,4 @@
 //! The schema counters of a node: what it owns and what it refused.
-#![allow(clippy::expect_used)]
 
 mod common;
 use crate::common::{create_node, node_metric, schema_counts, unique};

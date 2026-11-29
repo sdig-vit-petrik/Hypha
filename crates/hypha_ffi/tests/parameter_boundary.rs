@@ -1,5 +1,5 @@
 //! Reading parameters through the C ABI: absent, malformed, or the stored kind.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::{config_value, create_node_with_file, stored_text, unique};

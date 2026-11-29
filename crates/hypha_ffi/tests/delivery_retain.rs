@@ -1,7 +1,12 @@
 //! A subscription callback keeps its sample past the call without a copy
 //! (`hypha_delivery_retain`): the payload stays in place until the release, within the
 //! subscriber's loan budget, and a refusal is counted.
-#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::as_conversions)]
+#![expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    reason = "a failing test stops with its message"
+)]
 
 mod common;
 use crate::common::attach;

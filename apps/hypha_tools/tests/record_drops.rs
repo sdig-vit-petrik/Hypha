@@ -1,8 +1,8 @@
 //! Recorder drops (a sample it cannot write) and losses (a sample the transport overwrote).
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
 
 // The helpers of `common` that the other replay tests use are unused here.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 mod common;
 
 use hypha_sdk::BusNode;

@@ -12,7 +12,7 @@ fn output_dir(case: &str) -> PathBuf {
     std::env::temp_dir().join(format!("hypha_msggen_dependency_{case}_{}", std::process::id()))
 }
 
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn run_generator(args: &[&str]) -> bool {
     Command::new(env!("CARGO_BIN_EXE_hypha_msggen"))
         .args(args)
@@ -22,7 +22,7 @@ fn run_generator(args: &[&str]) -> bool {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn dependency_resolves_a_foreign_field_without_emitting_its_package() {
     let output = output_dir("resolves");
     if output.exists() {
@@ -64,7 +64,7 @@ fn dependency_resolves_a_foreign_field_without_emitting_its_package() {
 /// Without the dependency the generator refuses rather than emit a header naming a type
 /// it never read.
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_missing_dependency_refuses_the_generation() {
     let output = output_dir("refuses");
     if output.exists() {
@@ -88,7 +88,7 @@ fn a_missing_dependency_refuses_the_generation() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_package_name_that_leaves_the_output_directory_is_refused() {
     let output = output_dir("escape").join("inside");
     let app = fixture_dir("app_msgs");
@@ -112,7 +112,7 @@ fn a_package_name_that_leaves_the_output_directory_is_refused() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn one_package_named_twice_as_a_dependency_is_refused() {
     let output = output_dir("twice");
     let app = fixture_dir("app_msgs");

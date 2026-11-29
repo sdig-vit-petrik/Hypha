@@ -1,7 +1,11 @@
 //! The stream key of topic name overloading (#209) at its edges: the name limit, two type
 //! names of one definition, a reader of every schema, a stream without a definition,
 //! latching, and what one check of the other streams costs.
-#![allow(clippy::expect_used, clippy::print_stdout, clippy::unwrap_used)]
+#![expect(
+    clippy::expect_used,
+    clippy::print_stdout,
+    reason = "a failing test stops with its message"
+)]
 
 mod support;
 use support::sealed_send;

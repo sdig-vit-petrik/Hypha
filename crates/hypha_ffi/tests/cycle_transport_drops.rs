@@ -1,5 +1,5 @@
 //! Transport drops at a cycle input: the held report says the count is unknown.
-#![allow(clippy::expect_used, clippy::too_many_lines)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::c_text;

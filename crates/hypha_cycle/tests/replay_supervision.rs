@@ -1,6 +1,6 @@
 //! Replay steps and supervision: accepted counts, and samples a cut can never admit.
 
-#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use common::RunIteration;

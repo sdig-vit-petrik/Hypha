@@ -15,7 +15,7 @@ fn loan_error(publisher: &mut Iox2Publisher, size: usize) -> Option<PortError> {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_default_publisher_of_a_variable_type_is_growable() {
     let transport = Iox2Transport::with_name(&unique_name("cap_default")).expect("transport");
     let topic = format!("/{}", unique_name("cap_default_topic"));
@@ -28,7 +28,7 @@ fn a_default_publisher_of_a_variable_type_is_growable() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_bounded_publisher_delivers_a_full_size_message() {
     let transport = Iox2Transport::with_name(&unique_name("cap_bounded")).expect("transport");
     let topic = format!("/{}", unique_name("cap_bounded_topic"));
@@ -50,7 +50,7 @@ fn a_bounded_publisher_delivers_a_full_size_message() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_growable_publisher_sends_beyond_the_default_capacity() {
     let transport = Iox2Transport::with_name(&unique_name("cap_growable")).expect("transport");
     let topic = format!("/{}", unique_name("cap_growable_topic"));
@@ -69,7 +69,7 @@ fn a_growable_publisher_sends_beyond_the_default_capacity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_small_initial_payload_is_a_hint_and_the_publisher_still_grows() {
     let transport = Iox2Transport::with_name(&unique_name("cap_initial")).expect("transport");
     let topic = format!("/{}", unique_name("cap_initial_topic"));
@@ -94,7 +94,7 @@ fn a_small_initial_payload_is_a_hint_and_the_publisher_still_grows() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_zero_capacity_is_refused_at_creation() {
     let transport = Iox2Transport::with_name(&unique_name("cap_zero")).expect("transport");
     let topic = format!("/{}", unique_name("cap_zero_topic"));

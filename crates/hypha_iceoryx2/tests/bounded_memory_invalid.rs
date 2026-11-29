@@ -1,6 +1,5 @@
 //! `HYPHA_BOUNDED_MEMORY` accepts `1` and `0` alone. Any other value refuses the
 //! domain, so no node starts with a setting it only seems to have.
-#![allow(clippy::expect_used)]
 
 use hypha_core::port::PortError;
 use hypha_iceoryx2::Iox2Transport;

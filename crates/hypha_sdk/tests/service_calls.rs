@@ -1,7 +1,7 @@
 //! Services in a plain node: each call ends in exactly one outcome (FSR-42), a blocking
 //! call is refused on a dispatch thread (FSR-43), and a call made before its server
 //! exists is held until one appears.
-#![allow(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};

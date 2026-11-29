@@ -124,7 +124,7 @@ fn a_sequence_that_wraps_past_its_maximum_is_accepted_as_the_next_one() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_batch_reuses_its_clock_and_refreshes_only_for_newer_send_times() {
     let validator = FrameValidator::new(Some(11));
     let mut now = 1_000;

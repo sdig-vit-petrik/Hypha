@@ -3,7 +3,6 @@
 use hypha_wire::codec::{CodecError, Reader};
 
 #[test]
-#[allow(clippy::expect_used, clippy::indexing_slicing)]
 fn string_length_exceeding_buffer_is_an_error() {
     let buf: [u8; 4] = [100, 0, 0, 0];
     let mut reader = Reader::new(&buf);
@@ -14,7 +13,6 @@ fn string_length_exceeding_buffer_is_an_error() {
 }
 
 #[test]
-#[allow(clippy::expect_used, clippy::indexing_slicing)]
 fn truncated_scalar_read_is_an_error() {
     let buf: [u8; 2] = [0x01, 0x02];
     let mut reader = Reader::new(&buf);
@@ -24,7 +22,7 @@ fn truncated_scalar_read_is_an_error() {
 }
 
 #[test]
-#[allow(clippy::expect_used, clippy::indexing_slicing)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn read_bool_reads_every_nonzero_byte_as_true() {
     for byte in 0..=u8::MAX {
         let buf: [u8; 1] = [byte];
@@ -36,7 +34,6 @@ fn read_bool_reads_every_nonzero_byte_as_true() {
 }
 
 #[test]
-#[allow(clippy::expect_used, clippy::indexing_slicing)]
 fn read_bool_on_an_empty_buffer_is_truncated() {
     let buf: [u8; 0] = [];
     let mut reader = Reader::new(&buf);
@@ -46,7 +43,7 @@ fn read_bool_on_an_empty_buffer_is_truncated() {
 }
 
 #[test]
-#[allow(clippy::expect_used, clippy::indexing_slicing)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn read_after_error_can_be_retried_with_more_data() {
     let short: [u8; 4] = [3, 0, 0, 0];
     let mut reader = Reader::new(&short);

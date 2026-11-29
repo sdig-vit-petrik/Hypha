@@ -1,7 +1,7 @@
 //! `hypha service list|info|call` against a `std_srvs/SetBool` server of this test process
 //! (#132, stage 1b): the request is encoded from TOML with the definitions the server
 //! registered, the response is printed as TOML, and each outcome has its exit code.
-#![allow(clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
 
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex, PoisonError};

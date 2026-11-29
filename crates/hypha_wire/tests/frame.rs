@@ -1,5 +1,9 @@
 //! Sealing and verifying one frame header.
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "a failing test stops with its message"
+)]
 
 use hypha_wire::frame::{FLAG_LATCHED, FRAME_MAGIC, FrameMetadata, ParseError, seal, verify};
 
@@ -118,7 +122,7 @@ fn topic() -> hypha_wire::frame::TopicCode {
 /// The `wire_frame` fuzz seeds are `IOX7` frames sealed for `/test`: they reach the accepting
 /// path of the target, and a layout change that forgets them fails here.
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn the_fuzz_seed_frames_verify() {
     let seeds =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/wire_frame");

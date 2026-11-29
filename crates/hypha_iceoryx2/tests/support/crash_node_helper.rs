@@ -1,7 +1,10 @@
 //! Test helper: registers a node named argv[1] (publishing on argv[2], if given),
 //! prints "ready", then blocks until it is killed.
 
-#![allow(clippy::expect_used)]
+#![allow(
+    clippy::expect_used,
+    reason = "a module shared by several test binaries: each uses only some of it"
+)]
 
 fn main() {
     use std::io::Write as _;

@@ -1,6 +1,6 @@
 //! The framework send stamp crosses the C++ and Rust SDKs in both directions.
 //! The C++ peer `framework_stamp_peer` is built by `CMake` into `build/`.
-#![allow(clippy::expect_used, clippy::panic)]
+#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
 
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus};

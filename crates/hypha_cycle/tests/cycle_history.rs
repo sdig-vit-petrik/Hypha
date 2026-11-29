@@ -1,9 +1,8 @@
 //! Production history/capture behavior shared by cycle bindings.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
     reason = "a test asserts on known values and fails loudly"
 )]
 

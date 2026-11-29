@@ -1,9 +1,9 @@
 //! Upstream hold on simulated time: a node runs a deadline only after its upstream reported it.
-#![allow(
+#![expect(
     clippy::arithmetic_side_effects,
     clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::unwrap_used
+    clippy::unwrap_used,
+    reason = "a failing test stops with its message"
 )]
 
 use std::collections::BTreeMap;

@@ -1,6 +1,10 @@
 //! A bounded publisher whose segment cannot fit into free `/dev/shm` is created with a warning.
 #![cfg(target_os = "linux")]
-#![allow(clippy::expect_used, clippy::arithmetic_side_effects)]
+#![allow(
+    clippy::expect_used,
+    clippy::arithmetic_side_effects,
+    reason = "a failing test stops with its message; clippy::arithmetic_side_effects fires on macOS only"
+)]
 
 use hypha_core::port::{PUBLISHER_LOANED_SAMPLES, PayloadCapacity, TopicSpec};
 use hypha_iceoryx2::{Iox2Transport, qos};

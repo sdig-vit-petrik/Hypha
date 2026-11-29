@@ -12,7 +12,7 @@ use hypha_testkit::unique_name;
 
 #[test]
 // These tests use expect and direct indexing to identify failed test setup precisely.
-#[allow(clippy::expect_used, clippy::indexing_slicing)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn notification_wakes_another_transport_and_leaves_the_sample_queued() {
     let topic = format!("/{}", unique_name("notification_round_trip"));
     let publisher_transport =
@@ -41,7 +41,7 @@ fn notification_wakes_another_transport_and_leaves_the_sample_queued() {
 
 #[test]
 // These tests use expect and direct indexing to identify failed test setup precisely.
-#[allow(clippy::expect_used, clippy::indexing_slicing)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_latched_replay_wakes_a_subscriber_that_joined_late() {
     let topic = format!("/{}", unique_name("notification_latched"));
     let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").keeping(1).latched();
@@ -71,7 +71,7 @@ fn a_latched_replay_wakes_a_subscriber_that_joined_late() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_wildcard_subscription_has_no_listener() {
     let transport =
         Iox2Transport::with_name(&unique_name("notification_wildcard")).expect("transport");

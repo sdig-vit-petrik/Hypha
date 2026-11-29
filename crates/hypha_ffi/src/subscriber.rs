@@ -34,7 +34,6 @@ use std::sync::Arc;
 /// `options` points to an initialized [`HyphaSubscriberOptions`]. The caller releases the
 /// subscriber with `hypha_subscriber_destroy`.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn hypha_subscribe_typed(
     node: *mut HyphaNode,
     topic: *const c_char,

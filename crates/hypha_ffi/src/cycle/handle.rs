@@ -108,7 +108,7 @@ impl CycleTarget {
 #[cfg(test)]
 mod tests {
     //! The handle is freed with its cycle, and only then.
-    #![allow(clippy::expect_used, reason = "a failed test setup should stop the test")]
+    #![expect(clippy::expect_used, reason = "a failed test setup should stop the test")]
 
     use std::os::raw::c_void;
     use std::ptr;

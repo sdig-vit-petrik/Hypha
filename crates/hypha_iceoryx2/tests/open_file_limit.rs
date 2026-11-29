@@ -1,5 +1,5 @@
 //! A low open-file limit is raised when the process first uses the domain.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 

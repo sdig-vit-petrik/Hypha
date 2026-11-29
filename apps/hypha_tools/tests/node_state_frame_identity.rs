@@ -1,5 +1,5 @@
 //! A `NodeState` publisher's frame carries the compact hash of the message's MD5.
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_sdk::BusNode;
 use hypha_sdk::msgs::hypha_msgs::NodeState;

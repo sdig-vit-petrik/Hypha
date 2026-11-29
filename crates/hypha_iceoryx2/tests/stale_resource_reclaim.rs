@@ -12,7 +12,7 @@ use iceoryx2::prelude::{CallbackProgression, FilePath, SemanticString as _};
 
 /// Installs a host config that turns on every iceoryx2 dead-node cleanup.
 /// `Config::global_config()` is set once per process, so this must run first.
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn install_host_config_with_dead_node_cleanup() {
     let config_dir = std::env::temp_dir().join(unique_name("stale_reclaim_config"));
     let config_path = config_dir.join("iceoryx2.toml");
@@ -37,7 +37,7 @@ fn install_host_config_with_dead_node_cleanup() {
 
 /// Registers a node called `name` in a child process and SIGKILLs the child,
 /// so the node is left behind dead.
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn crash_node(name: &str) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha_iceoryx2_crash_node_helper"))
         .arg(name)
@@ -61,7 +61,7 @@ fn crash_node(name: &str) {
 }
 
 /// True when the registry lists a dead node called `name`.
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn is_listed_dead(config: &Config, name: &str) -> bool {
     let mut found_dead = false;
     iceoryx2::node::Node::<iceoryx2::service::ipc_threadsafe::Service>::list(config, |view| {
@@ -79,7 +79,7 @@ fn is_listed_dead(config: &Config, name: &str) -> bool {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_starting_node_reclaims_its_own_dead_runs_and_every_dead_cli_tool_node() {
     install_host_config_with_dead_node_cleanup();
     let config = hypha_iceoryx2::domain::config().expect("the domain's iceoryx2 configuration");

@@ -7,7 +7,7 @@ use hypha_core::port::TopicSpec;
 use hypha_iceoryx2::{Iox2Publisher, Iox2Transport};
 use hypha_testkit::unique_name;
 
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn send(publisher: &mut Iox2Publisher, payload: &[u8]) {
     let mut loan = publisher.loan(payload.len()).expect("loan");
     loan.as_mut_bytes().copy_from_slice(payload);
@@ -15,7 +15,7 @@ fn send(publisher: &mut Iox2Publisher, payload: &[u8]) {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_latch_retains_only_the_last_raw_payload() {
     let transport = Iox2Transport::with_name(&unique_name("latch_raw")).expect("transport");
     let topic = format!("/{}", unique_name("latch_raw_topic"));

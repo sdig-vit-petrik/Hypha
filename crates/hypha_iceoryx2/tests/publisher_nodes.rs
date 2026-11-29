@@ -4,7 +4,7 @@ use hypha_core::port::{QosPolicy, QosRequest, TopicSpec};
 use hypha_iceoryx2::Iox2Transport;
 use hypha_testkit::unique_name;
 
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn publisher_nodes(subscriber: &hypha_iceoryx2::Iox2Subscriber) -> Vec<String> {
     let mut ids = Vec::new();
     subscriber.publisher_node_ids(&mut ids);
@@ -16,7 +16,7 @@ fn publisher_nodes(subscriber: &hypha_iceoryx2::Iox2Subscriber) -> Vec<String> {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn subscriber_names_the_node_that_publishes_and_forgets_it_after_the_publisher_drops() {
     let publisher_node = unique_name("pn_pub");
     let publishing = Iox2Transport::with_name(&publisher_node).expect("publishing transport");
@@ -38,7 +38,7 @@ fn subscriber_names_the_node_that_publishes_and_forgets_it_after_the_publisher_d
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn two_publishers_on_one_topic_are_named_once_each_in_sorted_order() {
     let first_node = unique_name("pn_first");
     let second_node = unique_name("pn_second");
@@ -57,7 +57,7 @@ fn two_publishers_on_one_topic_are_named_once_each_in_sorted_order() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_publisher_that_leaves_and_another_that_joins_change_the_ids_at_equal_count() {
     let leaving_node = unique_name("pn_leave");
     let joining_node = unique_name("pn_join");

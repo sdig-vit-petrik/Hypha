@@ -1,6 +1,6 @@
 //! Echo suppression for automatic same-name bridging.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_ros_bridge::automatic::{RecentSample, RecentSamples};
 

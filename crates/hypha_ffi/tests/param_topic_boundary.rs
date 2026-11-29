@@ -1,5 +1,5 @@
 //! `hypha_param_topic` and `hypha_param_port_supervision`: an endpoint's port table.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::supervision::{bind_with_capacity, cycle_with_input};
@@ -81,7 +81,7 @@ const RANGES: HyphaSupervisionRanges = HyphaSupervisionRanges {
 
 /// The checks of one call to `hypha_param_port_supervision`.
 #[derive(Clone, Copy)]
-#[allow(clippy::struct_excessive_bools, reason = "the four flags of the C call")]
+#[expect(clippy::struct_excessive_bools, reason = "the four flags of the C call")]
 struct Check {
     silence: bool,
     stagnation: bool,

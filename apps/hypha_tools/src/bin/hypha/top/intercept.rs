@@ -1017,11 +1017,11 @@ fn remove_char(text: &mut String, at: usize) {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::expect_used,
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
+    reason = "a failing test stops with its message"
 )]
 pub(crate) mod tests {
     use super::*;
@@ -1433,7 +1433,7 @@ MSG: test_msgs/Cell\nfloat32 voltage\n";
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 mod guard_tests {
     use super::*;
 

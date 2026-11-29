@@ -1,5 +1,5 @@
 //! The keys of an input port table: allowed set, declared limits, ranges and `ignored`.
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::unnecessary_wraps,
     reason = "test setup must succeed; the expected-result helpers mirror the Result they compare"

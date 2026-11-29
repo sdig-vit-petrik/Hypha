@@ -1,7 +1,7 @@
 //! The standard services of ROS 1 (`msg/<package>/*.srv`), as Rust types: the name and MD5
 //! of each, and a request and a response of one through the codec.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_core::message::{DecodeOwned, EncodeInto};
 use hypha_msgs::nav_msgs::{GetMapRequest, GetMapResponse, MapMetaData, OccupancyGrid};

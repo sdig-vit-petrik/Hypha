@@ -1,5 +1,10 @@
 //! The intercept config file and the state document.
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::indexing_slicing)]
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "a failing test stops with its message"
+)]
 
 use std::path::PathBuf;
 

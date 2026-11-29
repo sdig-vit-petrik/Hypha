@@ -109,7 +109,6 @@ impl RateReport {
 }
 
 #[cfg(test)]
-#[allow(clippy::arithmetic_side_effects, clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::{Charge, RateReport};
     use crate::replay_sync::Pace;

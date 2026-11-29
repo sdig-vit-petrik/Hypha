@@ -1,11 +1,11 @@
 //! Replay on a Latest binding: an evicted sample that a step still to run could have
 //! selected is lost, and one that a retained sample before the cut supersedes is not.
 
-#![allow(
+#![expect(
     clippy::arithmetic_side_effects,
-    clippy::expect_used,
     clippy::indexing_slicing,
-    clippy::unwrap_used
+    clippy::unwrap_used,
+    reason = "a failing test stops with its message"
 )]
 
 use hypha_cycle::{

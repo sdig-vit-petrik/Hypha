@@ -2,11 +2,10 @@
 //! `docs/design/native-services.md` §5, across processes where a process matters,
 //! creation races, many clients, the bounds, and the measurements (`--no-capture`).
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::panic,
     clippy::unwrap_used,
-    clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     reason = "transport tests: a failed step is a test failure"
 )]

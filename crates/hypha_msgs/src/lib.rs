@@ -15,9 +15,9 @@
 //! ```
 
 #![no_std]
-#![expect(
+#![allow(
     clippy::similar_names,
-    reason = "generated fields keep their ROS names (geometry_msgs/Inertia: ixx, ixy, ixz)"
+    reason = "generated fields keep their ROS names (geometry_msgs/Inertia: ixx, ixy, ixz); clippy::similar_names fires on macOS only"
 )]
 
 extern crate alloc;

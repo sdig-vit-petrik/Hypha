@@ -1,5 +1,4 @@
 //! The `[cycle]` and `[ports.inputs.<name>]` tables of a class-based cycle.
-#![allow(clippy::expect_used)]
 
 mod common;
 use crate::common::introspection::introspection_text;

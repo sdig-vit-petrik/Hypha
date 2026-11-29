@@ -3,7 +3,7 @@
 //! stream stamps version 2, which only this crate can make: it alone reaches the transport.
 //! The other overloading cases are observed through the Rust SDK
 //! (`crates/hypha_sdk/tests/topic_overloading.rs`).
-#![allow(clippy::expect_used, clippy::panic)]
+#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
 
 use std::time::{Duration, Instant};
 

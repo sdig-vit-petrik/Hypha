@@ -1,6 +1,6 @@
 //! The domain's schema lock is never waited for without a bound.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::fs::OpenOptions;
 use std::sync::mpsc;
@@ -15,7 +15,7 @@ const DATA_TYPE: &str = "hypha_test/SchemaLock";
 const DEFINITION: &str = "int32 value\n";
 
 /// The lock file of this domain, as the schema store names it.
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn domain_schema_lock_path() -> std::path::PathBuf {
     let config = domain::config().expect("the domain configuration");
     let root = std::path::PathBuf::from(config.global.root_path().as_str());
@@ -29,7 +29,7 @@ fn typed_spec(topic: &str) -> TopicSpec {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_frozen_schema_lock_fails_a_typed_publisher_within_a_bound() {
     let lock_path = domain_schema_lock_path();
     std::fs::create_dir_all(lock_path.parent().expect("a parent")).expect("the iceoryx2 root");

@@ -1,5 +1,5 @@
 //! The real CLI replays the customer's UTC window with its clock before data.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;
