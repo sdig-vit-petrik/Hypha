@@ -542,8 +542,13 @@ wait out.
   heard, so the drain rule of 4.2 does not guard that node's queues for it: a chunk past a queue
   pushes its first frames out, counted only when the node subscribed before the player started
   (`communication-integrity.md` §3). Name every node that must take part.
-- The upstream hold is tested with two nodes, including a feedback loop. Chains of three or more
-  nodes are not tested.
+- The upstream hold is tested with two nodes, including a feedback loop, and with a chain of three
+  nodes over two topics at chunks that fit the queues
+  (`a_topic_chain_across_three_nodes_repeats_exactly`). A cycle runs every deadline of a chunk in
+  one turn: at 100 Hz and the default chunk of 100 ms it sends ten samples at once, the default
+  queue of the next node loses one, and that node fails with `replay not faithful`. Lower `--chunk`
+  or deepen the queue. [design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md)
+  removes this limit.
 - The recorder misses losses it cannot see. A loss is counted when the next frame of that
   publisher arrives. A loss before a publisher's first accepted frame is counted only when the
   publisher came after the recorder's subscription. A loss at the end of a publisher's stream, when
