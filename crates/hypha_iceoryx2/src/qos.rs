@@ -18,6 +18,10 @@ use crate::domain::MAX_BORROWED_SAMPLES;
 /// `name/publishers/subscribers/depth`.
 pub const QOS_ATTRIBUTE: &str = "hypha.qos";
 
+/// The service attribute that names the node which created a data service, so a
+/// refused endpoint can say who holds the policy it differs from.
+pub const CREATOR_ATTRIBUTE: &str = "hypha.qos_creator";
+
 /// Publishers the `default` policy admits.
 pub const DEFAULT_MAX_PUBLISHERS: usize = 8;
 
@@ -204,6 +208,7 @@ pub(crate) fn creation_policy(topic: &str, request: &QosRequest) -> QosPolicy {
 }
 
 /// Refuses an endpoint whose declared policy is not the `stamped` one of its service.
+/// `creator` is the node that created the service, when its stamp names one.
 ///
 /// # Errors
 /// [`PortError::QosMismatch`] when the declared policy differs in its name or any limit.
@@ -211,6 +216,7 @@ pub(crate) fn check_stamped(
     topic: &str,
     request: &QosRequest,
     stamped: &QosPolicy,
+    creator: Option<&str>,
 ) -> Result<(), PortError> {
     if is_framework_topic(topic) {
         return Ok(());
@@ -221,8 +227,12 @@ pub(crate) fn check_stamped(
     if declared == stamped {
         return Ok(());
     }
+    let created_by = match creator {
+        Some(node) => format!("node '{node}'"),
+        None => "a node that names none".to_owned(),
+    };
     log::error!(target: "hypha/transport", "hypha_iceoryx2: topic '{topic}': the declared QoS policy {declared} differs from \
-             the policy {stamped} its service was created with; this endpoint is refused");
+             the policy {stamped} of the service, created by {created_by}; this endpoint is refused");
     Err(PortError::QosMismatch)
 }
 
@@ -242,7 +252,8 @@ pub(crate) fn check_declared_service(
         log::error!(target: "hypha/transport", "hypha_iceoryx2: topic '{topic}' names no QoS policy of this hypha build \
                  in its attribute {QOS_ATTRIBUTE}");
     })?;
-    check_stamped(topic, request, &stamped)
+    let creator = creator_of_service(attributes);
+    check_stamped(topic, request, &stamped, creator.as_deref())
 }
 
 /// Checks the policy an endpoint declares.
@@ -275,11 +286,26 @@ fn stamp_value(policy: &QosPolicy) -> Result<AttributeValue, PortError> {
     AttributeValue::try_from(text.as_str()).map_err(|_| corrupted())
 }
 
-/// The attributes the endpoint that creates a data service stamps on it.
-pub(crate) fn stamp_specifier(policy: &QosPolicy) -> Result<AttributeSpecifier, PortError> {
+/// The attributes the endpoint that creates a data service stamps on it: its policy and
+/// its node name, `creator`.
+pub(crate) fn stamp_specifier(
+    policy: &QosPolicy,
+    creator: &str,
+) -> Result<AttributeSpecifier, PortError> {
     let key = qos_attribute_key()?;
     let value = stamp_value(policy)?;
-    AttributeSpecifier::new().define(&key, &value).map_err(|_| corrupted())
+    let creator_key = AttributeKey::try_from(CREATOR_ATTRIBUTE).map_err(|_| corrupted())?;
+    let creator_value = AttributeValue::try_from(creator).map_err(|_| corrupted())?;
+    AttributeSpecifier::new()
+        .define(&key, &value)
+        .and_then(|stamp| stamp.define(&creator_key, &creator_value))
+        .map_err(|_| corrupted())
+}
+
+/// The node that created a data service, read from its [`CREATOR_ATTRIBUTE`]; `None`
+/// when the service stamps none (another build, or a stale segment).
+pub(crate) fn creator_of_service(attributes: &AttributeSet) -> Option<String> {
+    attribute_text(attributes, CREATOR_ATTRIBUTE)
 }
 
 /// Reads the policy a stamp names, or `None` when this build does not write it.
@@ -375,9 +401,9 @@ pub(crate) fn resolve_payload(spec: &TopicSpec) -> Result<PayloadCapacity, PortE
 mod tests {
     use super::{
         FRAMEWORK_TOPICS, QOS_ATTRIBUTE, RESERVED_OBSERVER_SUBSCRIBERS, SubscriberSlots,
-        check_stamped, creation_policy, declared_slots, default_policy, framework_policy,
-        observer_slots, parse_stamp, policy_of_service, pool_samples, pool_size, resolve_payload,
-        stamp_specifier, subscriber_capacity, undeclared_creation_policy,
+        check_stamped, creation_policy, creator_of_service, declared_slots, default_policy,
+        framework_policy, observer_slots, parse_stamp, policy_of_service, pool_samples, pool_size,
+        resolve_payload, stamp_specifier, subscriber_capacity, undeclared_creation_policy,
     };
     use hypha_core::port::{PayloadCapacity, PortError, QosPolicy, QosRequest, TopicSpec};
     use hypha_msgdef::md5::md5_from_definition;
@@ -410,24 +436,34 @@ mod tests {
         let declared = QosRequest::Declared(camera.clone());
         for topic in ["/clock", "/clock_progress"] {
             assert_eq!(creation_policy(topic, &declared), framework_policy(), "{topic}");
-            assert_eq!(check_stamped(topic, &declared, &framework_policy()), Ok(()), "{topic}");
+            assert_eq!(
+                check_stamped(topic, &declared, &framework_policy(), None),
+                Ok(()),
+                "{topic}"
+            );
         }
         assert_eq!(creation_policy("/image", &declared), camera);
         assert_eq!(creation_policy("/image", &QosRequest::Undeclared), default_policy());
         assert_eq!(
-            check_stamped("/image", &declared, &default_policy()),
+            check_stamped("/image", &declared, &default_policy(), Some("cloud_source")),
             Err(PortError::QosMismatch)
         );
-        assert_eq!(check_stamped("/image", &QosRequest::Undeclared, &camera), Ok(()));
+        assert_eq!(check_stamped("/image", &QosRequest::Undeclared, &camera, None), Ok(()));
     }
 
     #[test]
-    fn a_stamp_names_its_policy_and_a_foreign_one_is_refused() {
+    fn a_stamp_names_its_policy_and_its_creator() {
         let policy = QosPolicy::new("camera", 4, 64, 256);
-        let specifier = stamp_specifier(&policy).expect("specifier");
+        let specifier = stamp_specifier(&policy, "camera_node").expect("specifier");
         assert_eq!(policy_of_service(specifier.attributes()), Ok(policy));
+        assert_eq!(creator_of_service(specifier.attributes()), Some("camera_node".to_owned()));
+        let unnamed = AttributeSpecifier::new();
+        assert_eq!(creator_of_service(unnamed.attributes()), None);
+    }
 
-        // A stamp of an older build, a missing stamp, or a second one is refused.
+    #[test]
+    fn a_foreign_or_missing_policy_stamp_is_refused() {
+        // A stamp of an older build, or a missing stamp, is refused.
         let key = AttributeKey::try_from(QOS_ATTRIBUTE).expect("key");
         for old in ["generic/1", "a/b/c/d", "default/8/16/8/0", "/8/16/8", "default/8/x/8"] {
             let value = AttributeValue::try_from(old).expect("value");

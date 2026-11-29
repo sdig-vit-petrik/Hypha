@@ -572,14 +572,13 @@ TEST_F(QosFixture, TheEndsOfACameraTopicAgreeOnImageQosAndRefuseTheDefault)
     );
     ASSERT_TRUE(publisher.enabled());
     EXPECT_NO_THROW(
-        static_cast<void>(
-            this->node->subscribe<sensor_msgs::Image>(hypha::Topic{topic}, {}, hypha::imageQos)
-        )
+        static_cast<void>(this->node->subscribe<sensor_msgs::Image>(hypha::Topic{topic}))
     );
-    // A reader that names no policy declares the default one, which the topic does not carry:
-    // the refusal is at start (the log names both policies).
+    // A reader with no policy has imageQos; one that declares the default is refused at start.
     const std::string refusal = refusalOf([&topic, this] {
-        static_cast<void>(this->node->subscribe<sensor_msgs::Image>(hypha::Topic{topic}));
+        static_cast<void>(
+            this->node->subscribe<sensor_msgs::Image>(hypha::Topic{topic}, {}, hypha::defaultQos)
+        );
     });
     EXPECT_NE(refusal.find("QosMismatch"), std::string::npos) << refusal;
 }

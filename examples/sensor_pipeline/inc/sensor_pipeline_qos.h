@@ -27,7 +27,8 @@ inline constexpr uint64_t CLOUD_MAX_BYTES = 270'000;
 
 /// The point clouds: 10 Hz, large, and a short queue. The pool of each publisher holds
 /// a queue of this depth for every subscriber the policy admits, at CLOUD_MAX_BYTES a
-/// sample, so the depth stays small.
+/// sample, so the depth stays small. Both ends pass it as the port option: the type's own
+/// policy is hypha's `cloudQos`, and this application needs another depth and bound.
 inline constexpr hypha::Qos CLOUD_QOS{
     .name = "lidar_cloud",
     .publishers = 2,
@@ -42,10 +43,4 @@ template <>
 struct hypha::QosOf<sensor_msgs::Imu>
 {
     static constexpr hypha::Qos value = sensor_pipeline::IMU_QOS;
-};
-
-template <>
-struct hypha::QosOf<sensor_msgs::PointCloud2>
-{
-    static constexpr hypha::Qos value = sensor_pipeline::CLOUD_QOS;
 };

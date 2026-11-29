@@ -326,7 +326,7 @@ class SensorSourceNode final : public hypha::ApplicationNode
         this->source_.emplace(
             this->settings_,
             node.advertise<sensor_msgs::Imu>("imu"),
-            node.advertise<sensor_msgs::PointCloud2>("cloud"),
+            node.advertise<sensor_msgs::PointCloud2>("cloud", sensor_pipeline::CLOUD_QOS),
             node.advertise<tf2_msgs::TFMessage>(hypha::Topic{"/tf"})
         );
         this->statics_.emplace(node);
