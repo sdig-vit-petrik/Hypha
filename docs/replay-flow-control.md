@@ -104,14 +104,6 @@ runtime publishes one `ReplayProgress` for the newest `/clock` sample it has rea
   before it are in the input histories, and the next chunk cannot push an unread one out of a queue
   (6.7). A publisher that keeps sending during a drain can use up that bound and leave samples
   queued after the report. Plain callback subscriptions are not drained before the report.
-- A cycle sends only what its readers' queues hold. On each output a cycle sends at most the
-  smallest subscriber queue of that output. It then runs no further step, and its node reports a
-  partial clock, until every other node on `/clock_progress` has answered a `/clock` sample sent
-  after its last send. A node drains before it answers, so the queues are empty again. The player
-  sends that next sample at once (4.3, step 4). A step that sends several samples on one output
-  leaves room for as many. An output that nobody reads has no limit, and neither has a cycle
-  outside the lockstep. Without this rule a cycle ran every deadline of a chunk in one turn and
-  overflowed the queue of the next node: at 100 Hz and a chunk of 100 ms that is ten samples.
 - A failure to publish is logged once as an error. The node keeps running, and the player times
   out on the missing acknowledgement.
 - The data of a step is published before its progress report. On one host, iceoryx2 places a
@@ -136,10 +128,7 @@ The player advances in **chunks** of `--chunk` data time (default 100 ms). Every
 4. Wait for acknowledgements: a participant has acknowledged when its newest report was sent at
    or after the floor, and its clock is at or beyond the chunk's value. A partial report does not
    acknowledge. While it waits, the player sends the same `/clock` again every 200 ms; the floor stays
-   that of the first send. Once every awaited participant has answered the newest sample and some
-   still report a partial clock, the player sends the value again at once: a round, which lets the
-   cycles that wait for their readers send on (4.2). A round that raises no clock doubles the wait
-   before the next, from 1 ms up to 200 ms. The executor is served meanwhile.
+   that of the first send. The executor is served meanwhile.
 5. Repeat from step 2.
 
 Data in flight is bounded by one chunk. The rule: **a chunk closed at `T` holds every message
@@ -369,10 +358,8 @@ excluded. It also names what set the rate:
 ### 6.3 The recorder as a participant
 
 `hypha record --sync` subscribes to `/clock` and `/clock_progress`. It reports under its own node
-name and takes part like any node. It acknowledges the newest `/clock` sample once every other participant
-it has heard has acknowledged that sample (the rule of 4.3). Before that it answers each sample
-once with a lower clock, which acknowledges nothing: the cycles wait for every node's answer
-before they send on (4.2). Before it reports, it drains every
+name and takes part like any node. It reports the newest `/clock` sample once every other participant
+it has heard has acknowledged that sample (the rule of 4.3). Before it reports, it drains every
 followed topic. By the ordering in 4.2, every output stamped at or before that sample is then in the
 recording. The report carries the sample's full clock value.
 
@@ -517,11 +504,9 @@ wait out.
 
   A wildcard input has a queue per topic, and its history holds the sum of their depths plus one.
   A topic with several publishers gives each one its queue, and a drain empties all of them, so the
-  player's queue still holds one chunk. A cycle node upstream sends at most
-  one queue per output before the other nodes answer (4.2), so its samples fit the queue; the history
-  must still hold what the reader has not taken. A publisher that is no cycle of a participant is
-  not bounded: size the queue and the history for what it sends between two turns of the node, or
-  the step fails with `replay not faithful`. A queue that overflows before a
+  player's queue still holds one chunk. What the other publishers send, cycle nodes upstream
+  included, is not split into chunks: size the queue and the history for what they send between two
+  turns of the node, or the step fails with `replay not faithful`. A queue that overflows before a
   publisher's first frame that the node accepted fails the step the same way when the publisher's
   port came after the node's subscriber, and loses it uncounted when the port existed before it
   (`communication-integrity.md` §3). A `WaitSet` that has not reported yet does not hold its node's
@@ -557,12 +542,8 @@ wait out.
   heard, so the drain rule of 4.2 does not guard that node's queues for it: a chunk past a queue
   pushes its first frames out, counted only when the node subscribed before the player started
   (`communication-integrity.md` §3). Name every node that must take part.
-- The upstream hold is tested with two nodes, including a feedback loop, and with a chain of three
-  nodes over two topics (`a_topic_chain_across_three_nodes_repeats_exactly`). Longer chains are
-  not tested.
-- A clock driver sends a value again only every 200 ms, so a cycle that waits for its readers
-  under a driver goes on at that pace. A node whose `WaitSet` does not run, but which has opened
-  its `/clock_progress` publisher, answers nothing and stops the cycles that wait for answers.
+- The upstream hold is tested with two nodes, including a feedback loop. Chains of three or more
+  nodes are not tested.
 - The recorder misses losses it cannot see. A loss is counted when the next frame of that
   publisher arrives. A loss before a publisher's first accepted frame is counted only when the
   publisher came after the recorder's subscription. A loss at the end of a publisher's stream, when
