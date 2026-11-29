@@ -61,6 +61,10 @@ target_link_libraries(app PRIVATE hypha::sdk app_msgs)
 `DEPENDS` names a standard package or one an earlier call declared. Never copy or regenerate a
 standard package.
 
+A field of ROS 2's `builtin_interfaces/Time` or `builtin_interfaces/Duration` is the primitive
+`time` or `duration`, with the same wire format and MD5. A ROS 2 default value (`float64 w 1`) is
+refused.
+
 A package that several ports of one build use keeps its definitions in one directory that they
 share. Each port may declare it from there: the second call adds nothing. A declaration of the
 same package from another directory is refused, and the message names both directories.
