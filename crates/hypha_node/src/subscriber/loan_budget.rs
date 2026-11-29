@@ -47,3 +47,38 @@ impl LoanBudget {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::LoanBudget;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    fn budget(of: usize) -> LoanBudget {
+        LoanBudget {
+            budget: AtomicUsize::new(of),
+            held: AtomicUsize::new(0),
+            refused: AtomicU64::new(0),
+        }
+    }
+
+    /// The rule of the loan budget (#341): a reserve holds while the subscriber holds less than
+    /// its budget, a release frees one, and a release with nothing held holds nothing.
+    #[test]
+    fn a_reserve_holds_within_the_budget_and_a_release_frees_one() {
+        let two = budget(2);
+        assert!(two.reserve() && two.reserve(), "two reserves within a budget of two");
+        assert!(!two.reserve(), "a third is past the budget");
+        assert_eq!(two.held.load(Ordering::Acquire), 2);
+        two.release();
+        assert!(two.reserve(), "a release frees one");
+        assert!(!budget(0).reserve(), "a budget of none refuses every reserve");
+        let idle = budget(1);
+        idle.release();
+        assert_eq!(
+            idle.held.load(Ordering::Acquire),
+            0,
+            "a release with nothing held holds nothing"
+        );
+        assert!(idle.reserve() && !idle.reserve(), "and the budget stays one");
+    }
+}

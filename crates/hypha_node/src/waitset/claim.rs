@@ -50,7 +50,11 @@ impl WaitSetShared {
         match self.owner.compare_exchange(0, token, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => Ok(WaitSetClaim { shared: self, took: true }),
             Err(held) if held == token => Ok(WaitSetClaim { shared: self, took: false }),
-            Err(_) => Err(Error::InvalidState),
+            // The refusal names itself, so `hypha_last_error` never shows an older reason.
+            Err(_) => Err(crate::last_error::refuse(
+                Error::InvalidState,
+                "the WaitSet is in use on another thread: one thread at a time calls or runs it",
+            )),
         }
     }
 

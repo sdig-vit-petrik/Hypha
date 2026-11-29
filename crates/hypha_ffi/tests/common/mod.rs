@@ -265,3 +265,19 @@ pub(crate) fn stored_text(value: &HyphaConfigValue) -> &[u8] {
     }
     unsafe { std::slice::from_raw_parts(value.text.cast::<u8>(), value.text_len) }
 }
+
+/// The reason of the last refusal on the calling thread (`hypha_last_error`).
+pub(crate) fn last_error() -> String {
+    let mut length = 0_usize;
+    let sized = unsafe { hypha_ffi::hypha_last_error(std::ptr::null_mut(), 0, &raw mut length) };
+    assert!(sized == hypha_ffi::HyphaStatus::Ok || sized == hypha_ffi::HyphaStatus::TooLarge);
+    let mut buffer = vec![0_u8; length];
+    assert_eq!(
+        unsafe {
+            hypha_ffi::hypha_last_error(buffer.as_mut_ptr().cast(), buffer.len(), &raw mut length)
+        },
+        hypha_ffi::HyphaStatus::Ok
+    );
+    buffer.truncate(length);
+    String::from_utf8_lossy(&buffer).into_owned()
+}

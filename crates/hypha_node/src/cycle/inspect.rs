@@ -21,7 +21,7 @@ pub fn cycle_binding(
     snapshots: &CycleSnapshots,
     binding_index: u32,
 ) -> Result<HyphaCycleBindingView, Error> {
-    let index = usize::try_from(binding_index).map_err(|_| Error::InvalidArgument)?;
+    let index = hypha_cycle::widen(binding_index);
     let views = crate::locked(&snapshots.bindings);
     views.get(index).copied().ok_or(Error::InvalidArgument)
 }

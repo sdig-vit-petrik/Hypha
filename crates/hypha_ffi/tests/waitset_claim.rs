@@ -21,11 +21,21 @@ use hypha_ffi::waitset::*;
 use hypha_ffi::*;
 
 /// What thread B saw from inside thread A's detach: the run's status and the timer read's.
-static SEEN_FROM_B: Mutex<Option<(HyphaStatus, HyphaStatus)>> = Mutex::new(None);
+static SEEN_FROM_B: Mutex<Option<(HyphaStatus, HyphaStatus, HyphaStatus, String)>> =
+    Mutex::new(None);
 /// The `WaitSet` and the timer B uses, as addresses.
 static TARGET: Mutex<Option<(usize, HyphaAttachmentId)>> = Mutex::new(None);
 
 extern "C" fn tick(_missed: u64, _context: *mut c_void) -> HyphaCallbackResult {
+    HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
+}
+
+extern "C" fn step(
+    _image: *const HyphaCycleImage,
+    _time: *const HyphaCycleTime,
+    _emission: *mut HyphaCycleEmission,
+    _context: *mut c_void,
+) -> HyphaCallbackResult {
     HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
 }
 
@@ -42,7 +52,23 @@ extern "C" fn release_while_b_tries(_context: *mut c_void) {
         let mut state: HyphaTimerState = unsafe { std::mem::zeroed() };
         // SAFETY: as above; `state` is a local.
         let read = unsafe { hypha_waitset_timer_state(waitset, timer, &raw mut state) };
-        (run, read)
+        // An empty name is refused too, but for the claim first (#390): the reason says so.
+        let mut cycle = std::ptr::null_mut();
+        let empty = c"";
+        // SAFETY: as above; `empty` is a live, empty name and `cycle` is a local.
+        let create = unsafe {
+            hypha_cycle_create(
+                waitset,
+                empty.as_ptr(),
+                0,
+                0,
+                Some(step),
+                std::ptr::null_mut(),
+                None,
+                &raw mut cycle,
+            )
+        };
+        (run, read, create, common::last_error())
     })
     .join()
     .expect("thread B ends");
@@ -81,11 +107,13 @@ fn a_run_or_a_call_from_another_thread_inside_a_call_is_refused() {
     let status = unsafe { hypha_waitset_detach(waitset, detached) };
     assert_eq!(status, HyphaStatus::Ok);
     let seen = SEEN_FROM_B.lock().expect("the result lock").take();
+    let (run, read, create, reason) = seen.expect("thread B reported");
     assert_eq!(
-        seen,
-        Some((HyphaStatus::InvalidState, HyphaStatus::InvalidState)),
-        "a run and a timer read beside a call on another thread are refused"
+        (run, read, create),
+        (HyphaStatus::InvalidState, HyphaStatus::InvalidState, HyphaStatus::InvalidState),
+        "a run, a timer read and a create beside a call on another thread are refused"
     );
+    assert!(reason.contains("in use on another thread"), "the refusal names itself: '{reason}'");
 
     // Once the call returned, the claim is released: another thread runs and reads.
     let handle = waitset as usize;

@@ -128,7 +128,7 @@ impl HyphaStepServices {
     /// # Errors
     /// `InvalidArgument` for an unknown client.
     pub fn sent(&self, client: u32) -> Result<&[FedCall], Error> {
-        let index = usize::try_from(client).map_err(|_| Error::InvalidArgument)?;
+        let index = hypha_cycle::widen(client);
         self.sent.get(index).map(Vec::as_slice).ok_or(Error::InvalidArgument)
     }
 
@@ -146,7 +146,7 @@ impl HyphaStepServices {
         self.services.finish(succeeded, &self.cycle);
         for client in 0..self.services.client_count() {
             let sent = self.services.with_fed_client(client, super::port::FedClient::take_sent);
-            let index = usize::try_from(client).unwrap_or(usize::MAX);
+            let index = hypha_cycle::widen(client);
             if let (Ok(sent), Some(slot)) = (sent, self.sent.get_mut(index)) {
                 *slot = sent;
             }

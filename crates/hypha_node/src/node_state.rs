@@ -178,7 +178,7 @@ fn judge(
     }
     let view_of = |row: &InputBindingRow, subscriber: &EndpointRow| -> Option<Judged> {
         let cycle = cycles.as_ref()?.iter().find(|cycle| cycle.name() == row.cycle)?;
-        let index = usize::try_from(row.index).ok()?;
+        let index = hypha_cycle::widen(row.index);
         let views = crate::locked(&cycle.snapshots.bindings);
         let view = views.get(index)?;
         let counts = crate::locked(&cycle.snapshots.input_counts);

@@ -1,8 +1,7 @@
 //! `hypha_last_error` carries the reason of the last refusal on the calling thread.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
-use crate::common::{c_text, create_node, unique};
+use crate::common::{c_text, create_node, last_error, unique};
 
 use std::ffi::c_void;
 use std::ptr;
@@ -16,19 +15,6 @@ extern "C" fn step(
     _context: *mut c_void,
 ) -> waitset::HyphaCallbackResult {
     waitset::HyphaCallbackResult { action: waitset::HYPHA_ACTION_CONTINUE, status: 0 }
-}
-
-fn last_error() -> String {
-    let mut length = 0_usize;
-    let sized = unsafe { hypha_last_error(ptr::null_mut(), 0, &raw mut length) };
-    assert!(sized == HyphaStatus::Ok || sized == HyphaStatus::TooLarge);
-    let mut buffer = vec![0_u8; length];
-    assert_eq!(
-        unsafe { hypha_last_error(buffer.as_mut_ptr().cast(), buffer.len(), &raw mut length) },
-        HyphaStatus::Ok
-    );
-    buffer.truncate(length);
-    String::from_utf8(buffer).expect("UTF-8")
 }
 
 #[test]
