@@ -34,7 +34,12 @@ hypha topic pool --payload <bytes> [--publishers <n>] [--subscribers <n>] [--dep
   several lines. A field left out is zero, a header's `stamp` and `seq` included. Without a message
   it prints the type's template and sends nothing.
 - It waits up to `--wait` seconds (default 1) for a subscriber before it sends. With none, it sends
-  anyway and says on standard error that the message reaches nobody.
+  anyway.
+- A one-shot sends on a latched publisher and holds it for 3 seconds, as `rostopic pub -1` does.
+  A message that grows (one with a string or an array) lives in a segment of the publisher; a
+  subscriber that has not mapped it when the publisher exits loses the sample. The hold lets a
+  subscriber that is still starting get it too. When no subscriber came in that time, `pub` says on
+  standard error that the message reached nobody.
 - `--rate <hz>` sends again at that rate until SIGINT or SIGTERM.
 - `--latched` sends on a latched publisher and holds it until SIGINT or SIGTERM, so a subscriber that
   joins later receives the message. A latched message lives as long as its publisher: once `pub`

@@ -282,10 +282,10 @@ fn pub_sends_a_toml_message_of_the_type_of_the_topics_stream() {
     let (bus, topic) = setup("ts_pub");
     let _versions = Versions::publish_first(&bus, &topic);
     let mut echo = spawn(&["echo", &topic, "--count", "1"]);
-    // Each poll sends one message: the first may go out before the echo has subscribed.
+    // One send is enough: a one-shot is latched and held, so an echo still starting gets it.
+    let sent = topic_pub(&[&topic, "value = 42", "--wait", "5"]);
+    assert!(sent.status.success(), "{}", String::from_utf8_lossy(&sent.stderr));
     let received = hypha_testkit::wait_until(LIMIT, || {
-        let sent = topic_pub(&[&topic, "value = 42", "--wait", "5"]);
-        assert!(sent.status.success(), "{}", String::from_utf8_lossy(&sent.stderr));
         echo.collect();
         has(&echo.seen, "value: 42") || echo.exited()
     });
@@ -299,6 +299,24 @@ fn pub_sends_a_toml_message_of_the_type_of_the_topics_stream() {
     let wrong = topic_pub(&[&topic, "nope = 1"]);
     assert_eq!(wrong.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("has no field 'nope'"));
+}
+
+/// A message that grows (a string) lives in a segment of the publisher: a one-shot that exited
+/// at once lost it to a subscriber that had not mapped it yet ("Lost chunk"). It is held
+/// instead (#413).
+#[test]
+fn pub_delivers_a_growable_message_to_a_subscriber_already_there() {
+    let (_bus, topic) = setup("ts_pub_grow");
+    let paths = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/hypha_msgs/msg");
+    let mut echo = spawn(&["echo", &topic, "--count", "1"]);
+    let sent =
+        topic_pub(&[&topic, "--type", "std_msgs/String", "--msg-path", paths, "data = 'hi'"]);
+    assert!(sent.status.success(), "{}", String::from_utf8_lossy(&sent.stderr));
+    let received = hypha_testkit::wait_until(LIMIT, || {
+        echo.collect();
+        has(&echo.seen, "data: ") || echo.exited()
+    });
+    assert!(received, "the echo saw nothing: {:?} // {}", echo.seen, echo.errors());
 }
 
 /// Two streams of the topic name two definitions: `pub` refuses and names both.
