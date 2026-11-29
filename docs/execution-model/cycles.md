@@ -302,7 +302,10 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
    no cycle, so a service peer bounds which steps run, not the reported clock. A feedback
    loop made only of triggered cycles has no delay element and holds for good, until the
    player's `--timeout` ends it with an error naming the loop's nodes. Give a loop a delay
-   element: a rate cycle or a clock driver.
+   element: a rate cycle or a clock driver. `/tf` makes such loops easily: two localizers
+   that each broadcast `/tf` and read it through a `Transforms` port read each other. One
+   whose lookups need no dynamic transform reads `/tf_static` only
+   (`TransformTopics::staticOnly()`, [cpp-api/tf.md](../cpp-api/tf.md)), and the loop is gone.
 7. Newest only: a `newestOnly` trigger (C ABI `HYPHA_CYCLE_INPUT_MODE_NEWEST`; ROS's
    `queue_size` 1) steps on the newest of its samples due together and passes the older
    ones. Each passed sample is consumed with no step and counted as an overflow discard

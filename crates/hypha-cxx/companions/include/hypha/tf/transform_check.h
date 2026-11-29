@@ -66,8 +66,18 @@ constexpr std::string_view name(TransformError error)
 /// @brief The topics a TF reader subscribes: a Transforms port or a TransformBuffer.
 struct TransformTopics
 {
+    /// The dynamic transforms; empty to read none.
     std::string tf{"/tf"};
     std::string tfStatic{"/tf_static"};
+
+    /// @brief `/tf_static` only, for a node whose lookups need no dynamic transform (#404).
+    ///        It reads no `/tf`, so it takes no part in the `/tf` of other nodes: two nodes
+    ///        that each broadcast `/tf` and read only static transforms do not hold each
+    ///        other in a replay lockstep.
+    static TransformTopics staticOnly()
+    {
+        return {"", "/tf_static"};
+    }
 };
 
 namespace tf {

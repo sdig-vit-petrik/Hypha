@@ -63,6 +63,10 @@ const auto found = this->tf.lookupLatest("map", "base_link");  // in step(): bas
   captured go into the buffer (`/tf_static` first, as static). A step's lookups therefore depend only on
   the samples delivered up to its cut, as for every input: a replay step sees what it saw in the
   recording ([execution-model.md](../execution-model.md) §6.7).
+- `hypha::Transforms tf{*this, 10_s, hypha::TransformTopics::staticOnly()}` reads `/tf_static`
+  only, for a node whose lookups need no dynamic transform: it has no `/tf` input
+  (`dynamicInput()` is null) and so takes no part in the `/tf` of other nodes, which in a replay
+  lockstep would otherwise hold it (#404). `TransformBuffer` takes the same topics.
 - `tf.clear()` in a step forgets the dynamic transforms when the step returns and keeps the static ones
   (§5.4, a reset). A lookup or a clear outside a step throws `std::logic_error`.
 - A topic that a tool or a raw endpoint created first with the `default` policy refuses the start with

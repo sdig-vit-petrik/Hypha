@@ -22,6 +22,7 @@
 #include <geometry_msgs/TransformStamped.h>
 #include <tf2_msgs/TFMessage.h>
 
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -51,9 +52,12 @@ inline void deliver(
     StepHarness& harness, Transforms& port, std::vector<geometry_msgs::TransformStamped> transforms
 )
 {
+    if (!port.dynamic_) {
+        throw std::logic_error("hypha: deliver() of dynamic transforms to a port that reads none");
+    }
     std::vector<tf2_msgs::TFMessage> batch =
-        tf::detail::withOneMore(port.dynamic_, std::move(transforms));
-    harness.deliver(port.dynamic_, std::move(batch), Time::fromNanos(0));
+        tf::detail::withOneMore(*port.dynamic_, std::move(transforms));
+    harness.deliver(*port.dynamic_, std::move(batch), Time::fromNanos(0));
     port.fresh_ = true;
 }
 
