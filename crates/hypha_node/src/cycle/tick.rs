@@ -365,8 +365,14 @@ fn report_replay_fidelity(
                 .flatten()
         });
         drop(fidelity);
-        lost_any |= new_losses > 0;
+        // An advisory input does not count for the node (#402): its losses are warned of,
+        // as a TF input's are, whose buffer keeps the newest transforms anyway.
+        let advisory = input_options.get(index).is_some_and(|options| options.optional != 0);
+        lost_any |= new_losses > 0 && !advisory;
         match (line, losses) {
+            (Some(text), Losses::Fail) if advisory => {
+                log::warn!(target: "hypha", "hypha: {text}; the input is advisory, so the run goes on");
+            }
             (Some(text), Losses::Fail) => log::error!(target: "hypha", "hypha: {text}"),
             (Some(text), Losses::Warn) => {
                 log::warn!(target: "hypha", "hypha: {text}; outside the replay lockstep the run goes on");
@@ -390,7 +396,8 @@ fn replay_losses(time: CycleTime, set: &crate::waitset::HyphaWaitSet) -> Option<
 /// What a replay step's lost input samples do to its run.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Losses {
-    /// In the replay lockstep: the step is not faithful and fails the run.
+    /// In the replay lockstep: the step is not faithful and fails the run, unless only
+    /// advisory inputs lost samples.
     Fail,
     /// In an open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`): warned of.
     Warn,
