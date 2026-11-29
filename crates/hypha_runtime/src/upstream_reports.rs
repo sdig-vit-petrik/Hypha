@@ -42,13 +42,20 @@ impl UpstreamReports {
             .map(|report| report.clock_nanos)
     }
 
-    /// Log an error when the progress input has missed more reports than it logged last.
-    /// A missed report means a downstream may wait for a clock it never receives.
+    /// Note that the progress input has missed `missing` reports in total. A report carries
+    /// its node's whole clock and supersedes the earlier ones, and the input drops the
+    /// oldest first, so the newest report of each node still arrives and decides (#405):
+    /// the first gap is warned of once, the later counts only at debug.
     pub fn note_missing(&mut self, missing: u64) {
-        if missing > self.missing_logged {
-            self.missing_logged = missing;
-            log::error!(target: "hypha", "hypha: the replay progress input has missed {missing} report(s) to a sequence gap, so a node may wait for a clock it did not receive");
+        if missing <= self.missing_logged {
+            return;
         }
+        if self.missing_logged == 0 {
+            log::warn!(target: "hypha", "hypha: the replay progress input has missed {missing} report(s) to a sequence gap; each report supersedes the earlier ones of its node, so the newest still decides");
+        } else {
+            log::debug!(target: "hypha", "hypha: the replay progress input has missed {missing} report(s) in total");
+        }
+        self.missing_logged = missing;
     }
 }
 
