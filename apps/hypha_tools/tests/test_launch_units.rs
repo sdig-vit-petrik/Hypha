@@ -4,7 +4,7 @@
 #![expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
 
 use hypha_tools::launch_units::{
-    DEFAULT_HISTORY_LIMIT, RestartPolicy, is_valid_launch_name, parse_units_file,
+    DEFAULT_HISTORY_LIMIT, RestartPolicy, expand_unit_env, is_valid_launch_name, parse_units_file,
 };
 use std::fs;
 
@@ -363,4 +363,59 @@ fn scheduling_keys_parse_on_their_platform_and_refuse_with_their_name() {
         assert_eq!(scheduling.policy, Some(Policy::Fifo(20)));
         assert_eq!(scheduling.cpus, vec![0]);
     }
+}
+
+/// `${VAR}` and `${VAR:-default}` in env values come from the environment of
+/// `hypha launch`; `$$` is one `$`; a broken or unset reference names the unit and key (#407).
+#[test]
+fn env_values_expand_variables_and_refuse_an_unset_one() {
+    let lookup = |variable: &str| match variable {
+        "LOCKSTEP" => Some("1".to_string()),
+        "EMPTY" => Some(String::new()),
+        _ => None,
+    };
+    let expanded = [
+        ("${LOCKSTEP:-0}", "1"),
+        ("${UNSET:-0}", "0"),
+        ("${EMPTY:-0}", "0"),
+        ("${UNSET:-}", ""),
+        ("a${LOCKSTEP}b${LOCKSTEP}", "a1b1"),
+        ("$$", "$"),
+        ("$${LOCKSTEP}", "${LOCKSTEP}"),
+        ("$HOME and $", "$HOME and $"),
+        ("plain", "plain"),
+    ];
+    for (value, want) in expanded {
+        let env = expand_unit_env("ekf", [("V".to_string(), value.to_string())], lookup);
+        assert_eq!(env.unwrap().get("V").map(String::as_str), Some(want), "{value}");
+    }
+    let refused = [
+        ("${UNSET}", "UNSET is not set in the environment of hypha launch"),
+        ("${EMPTY}", "EMPTY is not set"),
+        ("${LOCKSTEP", "has no closing"),
+        ("${}", "does not name a variable"),
+        ("${1X:-0}", "does not name a variable"),
+    ];
+    for (value, reason) in refused {
+        let env = expand_unit_env("ekf", [("V".to_string(), value.to_string())], lookup);
+        let error = env.unwrap_err();
+        assert!(error.starts_with(&format!("unit 'ekf': env V = '{value}': ")), "{error}");
+        assert!(error.contains(reason), "{value}: {error}");
+    }
+}
+
+/// The units file reads the environment of the process that parses it.
+#[test]
+fn a_units_file_expands_env_and_refuses_an_unset_variable() {
+    let unit = |value: &str| {
+        format!("[[units]]\nname = \"ekf\"\nexec = \"/bin/ekf\"\n[units.env]\nX = \"{value}\"\n")
+    };
+    let path = write_temp_toml("env_expansion", &unit("${HYPHA_TEST_407_NEVER_SET:-0}"));
+    let parsed = parse_units_file(&path).unwrap();
+    assert_eq!(parsed.units[0].env.get("X").map(String::as_str), Some("0"));
+
+    fs::write(&path, unit("${HYPHA_TEST_407_NEVER_SET}")).unwrap();
+    let error = parse_units_file(&path).unwrap_err();
+    assert!(error.contains("HYPHA_TEST_407_NEVER_SET is not set"), "{error}");
+    let _ = fs::remove_file(path);
 }

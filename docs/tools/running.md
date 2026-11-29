@@ -73,6 +73,20 @@ A unit may not be named `hypha_launch_setup`: `up` uses that window while it bui
 unit starts with the environment of the `up` command (also when a tmux server already runs) plus its own
 `[units.env]`. `TMUX` and `TMUX_PANE` are left out, and a variable that is not UTF-8 fails `up`.
 
+A `[units.env]` value may name a variable of that environment (#407):
+
+```toml
+[units.env]
+HYPHA_REPLAY_LOCKSTEP = "${AUTOWARE_EKF_LOCKSTEP:-0}"
+```
+
+- `${VAR}` is the variable's value. `${VAR:-default}` is the default when the variable is unset or
+  empty.
+- `$$` is one `$`. Any other `$` stays as written, `$VAR` without braces included.
+- A `${VAR}` with no default whose variable is unset or empty fails `up`, naming the unit and the key.
+  So does a `${` with no `}` or with no variable name.
+- `exec` and `args` are not expanded. A `/bin/sh -c` unit expands its own command.
+
 #### What runs in a window
 
 Each window runs `hypha launch unit <file> <name>`, a supervisor for one unit. At startup each unit
