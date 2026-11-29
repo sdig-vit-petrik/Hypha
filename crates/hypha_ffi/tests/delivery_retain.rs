@@ -1,6 +1,7 @@
-//! A subscription callback keeps its sample past the call without a copy
-//! (`hypha_delivery_retain`): the payload stays in place until the release, within the
-//! subscriber's loan budget, and a refusal is counted.
+//! The C boundary of `hypha_delivery_retain`: a subscription callback keeps its sample
+//! past the call, the payload stays in place until `hypha_received_sample_release` on any
+//! thread, and the subscriber's counters show the budget. The rules of the budget and of a
+//! kept delivery are tested where they live, in `hypha_node` (#341).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::as_conversions)]
 
 mod common;
@@ -20,7 +21,6 @@ struct Seen {
     payload: *const u8,
     len: usize,
     retain: HyphaStatus,
-    again: HyphaStatus,
     kept: *mut HyphaReceivedSample,
 }
 
@@ -34,19 +34,10 @@ extern "C" fn keep(delivery: *const HyphaDelivery, context: *mut c_void) -> Hyph
     let delivered = unsafe { &*delivery };
     let mut kept = ptr::null_mut();
     let retain = unsafe { hypha_delivery_retain(delivery, &raw mut kept) };
-    // A second keep of a kept sample; none after a refusal, which would count again.
-    let mut second = ptr::null_mut();
-    let again = if retain == HyphaStatus::Ok {
-        unsafe { hypha_delivery_retain(delivery, &raw mut second) }
-    } else {
-        retain
-    };
-    assert!(second.is_null(), "a refused keep writes null");
     context.seen.lock().expect("seen").push(Seen {
         payload: delivered.payload,
         len: delivered.payload_len,
         retain,
-        again,
         kept,
     });
     HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
@@ -123,7 +114,7 @@ fn counters(subscriber: *const HyphaSubscriber) -> HyphaSubscriberCounters {
 }
 
 #[test]
-fn a_kept_delivery_stays_in_place_within_the_budget_and_a_refusal_is_counted() {
+fn a_kept_delivery_stays_in_place_until_its_release_on_any_thread() {
     let node = create_unique_node("node");
     let mut waitset = ptr::null_mut();
     assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
@@ -139,21 +130,16 @@ fn a_kept_delivery_stays_in_place_within_the_budget_and_a_refusal_is_counted() {
 
     unsafe { send(publisher, 7) };
     unsafe { run(waitset) };
-    unsafe { send(publisher, 8) };
-    unsafe { run(waitset) };
 
     let context_ref = unsafe { &*context };
     let seen = context_ref.seen.lock().expect("seen");
-    assert_eq!(seen.len(), 2, "both frames are delivered, the refused keep included");
-    assert_eq!(seen[0].retain, HyphaStatus::Ok, "the first keep is within the budget");
-    assert_eq!(seen[0].again, HyphaStatus::InvalidState, "a sample is kept once");
-    assert_eq!(seen[1].retain, HyphaStatus::BorrowLimit, "the budget is one kept sample");
-    assert!(seen[1].kept.is_null(), "a refused keep gives no sample");
-    // The first payload is in place after its callback and a later delivery.
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].retain, HyphaStatus::Ok, "the keep is within the budget");
+    // The payload is in place after its callback returned.
     let first = unsafe { std::slice::from_raw_parts(seen[0].payload, seen[0].len) };
     assert!(first.iter().all(|byte| *byte == 7), "the kept payload is unchanged");
     let held = counters(subscriber);
-    assert_eq!((held.loan_budget, held.loan_held, held.loan_refused), (1, 1, 1));
+    assert_eq!((held.loan_budget, held.loan_held, held.loan_refused), (1, 1, 0));
 
     // Any thread releases it, and the budget is free again.
     let kept = seen[0].kept as usize;
@@ -164,14 +150,6 @@ fn a_kept_delivery_stays_in_place_within_the_budget_and_a_refusal_is_counted() {
     .join()
     .expect("release thread");
     assert_eq!(counters(subscriber).loan_held, 0, "the release returns the budget");
-    unsafe { send(publisher, 9) };
-    unsafe { run(waitset) };
-    let seen = context_ref.seen.lock().expect("seen");
-    assert_eq!(seen[2].retain, HyphaStatus::Ok, "a free budget keeps the next delivery");
-    let third = unsafe { std::slice::from_raw_parts(seen[2].payload, seen[2].len) };
-    assert!(third.iter().all(|byte| *byte == 9));
-    unsafe { hypha_received_sample_release(seen[2].kept) };
-    drop(seen);
 
     unsafe { hypha_received_sample_release(ptr::null_mut()) };
     let mut out = ptr::null_mut();
