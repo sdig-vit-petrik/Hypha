@@ -21,8 +21,8 @@ only as warnings after the fact.
 One rule: **`/clock` never runs ahead of what every participant has finished.**
 
 - A replay in sync mode is lossless and deterministic on any host, under any load, in any start
-  order. Its output equals that of a replay at any other rate. The one exception is a replay input
-  whose topic has several publishers (6.7).
+  order. Its output equals that of a replay at any other rate. The one limit is a tie of stamps
+  between the publishers of one replay input (6.7).
 - The player publishes every message of the recording; it never skips ahead of a slow node.
 - Nodes need no change. Live operation (no player) is unchanged.
 - Two modes, one switch. The lockstep is the default and is deterministic. The open loop, a
@@ -494,31 +494,27 @@ wait out.
   port came after the node's subscriber, and loses it uncounted when the port existed before it
   (`communication-integrity.md` §3). A `WaitSet` that has not reported yet does not hold its node's
   report (4.2), so its queues are guarded only from its first report.
-- Several publishers on one topic make a replay input depend on turn timing. The history keeps
-  samples in the order the node drained them, and one drain reads the publishers in an order the
-  transport chooses. A `Latest` input takes the newest arrival before the cut and a queued input
-  delivers in arrival order, so when two publishers send before one step, which sample the step
-  takes, or in which order, depends on whether a turn of the node fell between the two sends. Before every turn
-  drained, the same held for samples split across two step turns. A deterministic replay needs one
-  publisher per topic of a replay input, or publishers whose samples arrive in stamp order.
-  `two_publishers_on_one_input_deliver_in_the_order_the_node_drained_them` in
-  `crates/hypha_ffi/tests/replay_fidelity.rs` shows it. A node on simulated time says so: when
-  an input of a cycle has a second live publisher it logs, at most once a second and once for
-  each count, `<n> publishers on <topic> feed one replay input: the order of their samples ...
-  depends on when the node had a turn`. The line is a warning of the dependence, not a fix,
-  and it stands as long as the history is ordered by arrival.
+- Several publishers on one topic are merged by stamp (#435). The history of a replay input puts
+  a sample of a second publisher in front of the not yet taken samples stamped after it, by (stamp,
+  publisher id), so a `Latest` input takes the newest stamp and a queued input delivers in stamp
+  order, whatever the turn in which a sample arrived. A publisher's own samples keep their order.
+  The upstream hold has every sample stamped before a step's deadline in the history before the
+  step runs, so the merge is complete when it is needed. Three cases stay in arrival order:
+  - A sample stamped below what an earlier step took (from a publisher that reports no progress)
+    is read by the next step: a step does not take back what it took.
+  - Two publishers that stamp the same instant order by publisher id. The id is the same for the
+    whole life of a process, so every lap of a looped replay gives the same order; two processes
+    can differ.
+  - A node on host time, and an input on another clock, keep arrival order.
 
   What a regression test of such a node compares (#365):
-  - Replay against replay, to the bit. The order a replay delivers is fixed by the recording, so two
-    replays of one recording give the same outputs. A test that replays twice and compares catches a
-    change of the node's own logic.
-  - Replay against the live run, by the mission. The live run read the publishers in the order its
-    turns fell, which the recording does not hold, so some steps differ. In one measured stack (`/tf`
-    from three publishers, 1882 steps of `move_base` at 20 Hz), 33 commands differed and both goals
-    were reached as live. Compare what the node is for: goals reached, error bounds, the rate of
-    outputs. Do not compare its outputs step by step.
-  - To make the live run replay to the bit, give each replay input one publisher. For example, the
-    node reads `/tf` of one producer and the others publish on topics of their own.
+  - Replay against replay, in one process, to the bit. Two replays of one recording in separate
+    processes can differ where two publishers stamp the same instant.
+  - Replay against the live run, by the mission. The live run read the publishers in the order
+    its turns fell, which the recording does not hold, so some steps differ. In one measured stack
+    (`/tf` from three publishers, 1882 steps of `move_base` at 20 Hz), 33 commands differed and
+    both goals were reached as live. Compare what the node is for: goals reached, error bounds,
+    the rate of outputs. Do not compare its outputs step by step.
 - A forward jump of `/clock` costs one step per period. It runs one step per period it covers (4.4),
   in slices of at most 1024 steps or 50 ms, so a jump across a long gap is slow, but a turn stays short.
 - Simulated time is process-global. With two sim-time nodes in one process, a backward seek can be

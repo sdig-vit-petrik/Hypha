@@ -38,6 +38,16 @@ impl CaptureClock {
         }
     }
 
+    /// The stamp below which this step takes or passes the samples of a replay input; none
+    /// on host time.
+    pub(crate) const fn settled_bound(self) -> Option<u64> {
+        match self {
+            Self::Host { .. } => None,
+            Self::Replay { cut_nanos } => Some(cut_nanos),
+            Self::ReplayThrough { cut_nanos } => Some(cut_nanos.saturating_add(1)),
+        }
+    }
+
     /// Whether this clock cuts by data time.
     pub(super) const fn is_replay(self) -> bool {
         matches!(self, Self::Replay { .. } | Self::ReplayThrough { .. })

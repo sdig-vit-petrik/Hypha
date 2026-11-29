@@ -8,7 +8,7 @@ mod emission;
 mod triggers;
 pub use emission::EmissionBudget;
 mod helpers;
-use helpers::{message_stamp_fits_ros_time, shares_history};
+use helpers::{message_stamp_fits_ros_time, settle_history, shares_history};
 
 use super::{
     BindingCapture, BindingOptions, CaptureClock, CycleHistory, Supervision, SupervisionLimits,
@@ -445,7 +445,8 @@ impl CycleRuntime {
             if self.bindings.iter().take(first).any(|earlier| shares_history(earlier, slot)) {
                 continue;
             }
-            let guard = crate::locked(history);
+            let mut guard = crate::locked(history);
+            settle_history(&mut guard, self.captures.get(first), clock);
             for (index, (other, capture)) in
                 self.bindings.iter().zip(&mut self.captures).enumerate().skip(first)
             {

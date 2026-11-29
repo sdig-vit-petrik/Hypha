@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::{BindingSlot, NANOS_PER_SECOND};
+use super::{BindingCapture, BindingSlot, CaptureClock, CycleHistory, NANOS_PER_SECOND};
 
 /// Whether two bindings read the same history.
 pub(super) fn shares_history(a: &BindingSlot, b: &BindingSlot) -> bool {
@@ -23,4 +23,18 @@ pub(super) fn rotate_index(start: usize, offset: usize, length: usize) -> usize 
 /// whole seconds, so it fails the same test.
 pub(super) fn message_stamp_fits_ros_time(nanos: i64) -> bool {
     u32::try_from(nanos.div_euclid(NANOS_PER_SECOND)).is_ok()
+}
+
+/// A replay step takes the samples of `history` stamped before its cut: the history merges
+/// later samples of several publishers after them. An input on another clock, whose stamps
+/// the cut does not measure, is not settled.
+pub(super) fn settle_history(
+    history: &mut CycleHistory,
+    capture: Option<&BindingCapture>,
+    clock: CaptureClock,
+) {
+    let on_data_time = capture.is_some_and(|capture| !capture.host_clock());
+    if let Some(bound) = clock.settled_bound().filter(|_| on_data_time) {
+        history.settle(bound);
+    }
 }

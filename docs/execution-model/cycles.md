@@ -324,7 +324,8 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
    - On simulated time a sample is passed only by a later sample of the same stamp T, as one
      upstream step sends them; by item 5 they are all there, so the result follows from the
      recording. A non-reporting publisher's second sample at T that arrives after the step
-     at T steps on its own. Two publishers on one topic keep the limit of section 11.1 (#262).
+     at T steps on its own. Two publishers on one topic are merged by stamp
+     ([replay-flow-control.md](../replay-flow-control.md) §6.7, #435).
 
 ### 6.7 The TF input
 

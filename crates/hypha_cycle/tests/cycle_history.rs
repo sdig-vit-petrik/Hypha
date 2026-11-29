@@ -9,8 +9,8 @@
 mod common;
 use common::RunIteration;
 use hypha_cycle::{
-    BindingCapture, BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime,
-    InputVerdict, OutputError, OutputFailurePolicy, QueueOverflowPolicy,
+    BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, CycleRuntime,
+    CycleTime, InputVerdict, OutputError, OutputFailurePolicy, QueueOverflowPolicy, SampleOrigin,
 };
 use std::sync::{Arc, Mutex};
 
@@ -514,4 +514,83 @@ fn the_history_keeps_the_newest_evicted_stamp() {
     assert_eq!(history.newest_evicted_sent_nanos(), Some(10));
     history.push(&[4], 0, 5);
     assert_eq!(history.newest_evicted_sent_nanos(), Some(20));
+}
+
+/// A replay history of several publishers (#435): `(publisher, stamp)` of each sample in the
+/// order it was pushed, after `settle(settled)`; what the history retains, as
+/// `(publisher, stamp)` in order, with the sequences and payloads in step.
+fn merged(settled: u64, pushed: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut history = CycleHistory::new(16).expect("valid limits");
+    history.settle(settled);
+    for &(publisher, stamp) in pushed {
+        let origin = SampleOrigin { publisher_id: publisher, sequence: stamp };
+        let _ = history.push_from(&[u8::try_from(stamp).expect("small")], stamp, stamp, origin);
+    }
+    for (offset, sample) in history.samples().iter().enumerate() {
+        assert_eq!(sample.sequence, u64::try_from(offset).expect("small"), "{pushed:?}");
+        assert_eq!(
+            sample.payload.to_vec(),
+            vec![u8::try_from(sample.framework_sent_nanos).expect("small")]
+        );
+    }
+    history.samples().iter().map(|s| (s.origin.publisher_id, s.framework_sent_nanos)).collect()
+}
+
+#[test]
+fn a_replay_history_merges_the_publishers_of_an_input_by_stamp_then_publisher() {
+    // The stamps of each publisher stay in its own order; the others slot in by stamp.
+    assert_eq!(merged(0, &[(1, 10), (1, 30), (2, 20)]), [(1, 10), (2, 20), (1, 30)]);
+    assert_eq!(merged(0, &[(2, 20), (1, 10), (3, 15)]), [(1, 10), (3, 15), (2, 20)]);
+    // A tie goes by publisher, whichever arrived first.
+    assert_eq!(merged(0, &[(2, 10), (1, 10)]), [(1, 10), (2, 10)]);
+    assert_eq!(merged(0, &[(1, 10), (2, 10)]), [(1, 10), (2, 10)]);
+    // A sample never passes one of its own publisher: that order is the publisher's.
+    assert_eq!(merged(0, &[(1, 30), (1, 20), (2, 25)]), [(1, 30), (1, 20), (2, 25)]);
+}
+
+#[test]
+fn a_late_sample_stays_behind_the_stamps_a_step_has_settled() {
+    // A step took everything stamped below 25. A sample stamped 5 that arrives now is read
+    // next: it may pass what no step took (the 30), never what one took (the 10).
+    let late = merged(25, &[(1, 10), (1, 30), (2, 5), (2, 28)]);
+    assert_eq!(late, [(1, 10), (2, 5), (2, 28), (1, 30)]);
+    assert_eq!(merged(25, &[(1, 10), (1, 30), (2, 28)]), [(1, 10), (2, 28), (1, 30)]);
+}
+
+#[test]
+fn a_history_that_no_replay_step_settled_keeps_arrival_order() {
+    let mut history = CycleHistory::new(8).expect("valid limits");
+    for (publisher, stamp) in [(1_u64, 30_u64), (2, 10), (1, 40), (2, 20)] {
+        let origin = SampleOrigin { publisher_id: publisher, sequence: stamp };
+        let _ = history.push_from(&[0], stamp, stamp, origin);
+    }
+    let stamps: Vec<u64> = history.samples().iter().map(|s| s.framework_sent_nanos).collect();
+    assert_eq!(stamps, [30, 10, 40, 20]);
+}
+
+#[test]
+fn a_merged_sample_keeps_a_queued_cursor_and_the_rejected_marks_right() {
+    let mut history = CycleHistory::new(16).expect("valid limits");
+    let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
+    let from = |publisher, stamp| SampleOrigin { publisher_id: publisher, sequence: stamp };
+    let _ = history.push_from(&[10], 10, 10, from(1, 10));
+    let late = history.push_from(&[30], 30, 30, from(1, 30));
+    assert!(history.reject(late), "the sample stamped 30 is undecodable");
+    // The step at 20 takes what is stamped below it.
+    history.settle(20);
+    binding.capture_on(&history, queued(8), CaptureClock::Replay { cut_nanos: 20 });
+    assert_eq!(binding.samples.iter().map(|s| s.payload.to_vec()[0]).collect::<Vec<_>>(), [10]);
+    // The other publisher's 25 slots in before the rejected 30.
+    let _ = history.push_from(&[25], 25, 25, from(2, 25));
+    history.settle(40);
+    binding.capture_on(&history, queued(8), CaptureClock::Replay { cut_nanos: 40 });
+    let taken: Vec<u8> = binding.samples.iter().map(|s| s.payload.to_vec()[0]).collect();
+    assert_eq!(taken, [25], "the 30 is rejected, the 10 was taken before");
+    assert!(
+        history
+            .samples()
+            .iter()
+            .any(|s| s.framework_sent_nanos == 30 && history.is_rejected(s.sequence))
+    );
+    assert_eq!(history.samples().iter().filter(|s| history.is_rejected(s.sequence)).count(), 1);
 }
