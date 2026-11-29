@@ -123,7 +123,7 @@ pub use loan::{
     RawSample, RawSubscriber, ReceiveError, ReceivedSample, SampleIdentity, StreamSubscribeError,
     SubscriberCounters,
 };
-pub use options::{PayloadCapacity, PublisherOptions, SubscriberOptions};
+pub use options::{PayloadCapacity, PublisherOptions, QosPolicy, SubscriberOptions};
 pub use raw::{
     BusNode, GraphWatch, NodeInfo, RawPublisher, TopicInfo, WaitResult, domain, is_cli_node_name,
     list_nodes, topic_matches_pattern,

@@ -1,6 +1,6 @@
 //! Discovery and introspection for nodes and services.
 
-use hypha_core::port::PortError;
+use hypha_core::port::{PortError, QosPolicy};
 use iceoryx2::node::{Node, NodeView};
 use iceoryx2::prelude::*;
 use iceoryx2::service::static_config::messaging_pattern::MessagingPattern as StaticPattern;
@@ -80,6 +80,8 @@ pub struct DiscoveredService {
     pub publishers: usize,
     /// Number of active subscriber ports.
     pub subscribers: usize,
+    /// The policy the stream's service was created with; `None` when its stamp cannot be read.
+    pub policy: Option<QosPolicy>,
 }
 
 /// Lists all active nodes registered in the iceoryx2 registry.
@@ -186,5 +188,6 @@ fn count_service_ports(
         schema_hash: stream.schema_hash,
         publishers,
         subscribers,
+        policy: crate::qos::policy_of_service(service.attributes()).ok(),
     }))
 }

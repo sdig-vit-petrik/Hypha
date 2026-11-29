@@ -130,7 +130,9 @@ pub fn channel_publisher_options(latched: bool, max_payload: Option<usize>) -> P
     }
 }
 
-/// Publish one replayed topic.
+/// Publish one replayed topic. It declares the service policy the stream was recorded
+/// under, so a node that subscribes under that policy finds the topic it expects, in
+/// either start order.
 ///
 /// # Errors
 /// Returns the publisher's refusal when the publication fails.
@@ -139,12 +141,16 @@ pub fn publish_channel(
     channel: &ChannelResolution,
     latched: bool,
 ) -> Result<RawPublisher, String> {
+    let mut options = channel_publisher_options(latched, channel.max_payload);
+    if let Some(policy) = &channel.policy {
+        options = options.declaring(policy.clone());
+    }
     bus.publish_raw_configured(
         &channel.topic,
         &channel.data_type,
         &channel.md5,
         &channel.definition,
-        channel_publisher_options(latched, channel.max_payload),
+        options,
     )
 }
 

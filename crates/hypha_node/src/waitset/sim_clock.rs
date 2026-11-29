@@ -25,6 +25,7 @@ impl CallbackDispatcher<'_> {
             return Ok(());
         };
         let refuses_rewind = !hypha_core::port::is_cli_node_name(&node.name);
+        self.framework_backlog = false;
         self.drain_topic(&sim.clock, |sample| {
             let read = super::callbacks::read_sim_clock_sample(sample)?;
             if refuses_rewind
@@ -51,8 +52,8 @@ impl CallbackDispatcher<'_> {
         Ok(())
     }
 
-    /// Apply the samples queued on one framework input, in one bounded batch. A sample
-    /// that cannot be applied fails the run.
+    /// Apply the samples queued on one framework input, in one bounded batch. A batch that
+    /// fills leaves a backlog for the next turn. A sample that cannot be applied fails the run.
     pub(super) fn drain_topic<T>(
         &mut self,
         subscriber_mutex: &std::sync::Mutex<Box<HyphaSubscriber>>,
@@ -78,6 +79,9 @@ impl CallbackDispatcher<'_> {
             if !turn.record(step) {
                 break;
             }
+        }
+        if turn.is_full() {
+            self.framework_backlog = true;
         }
         Ok(last)
     }

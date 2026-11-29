@@ -1,10 +1,10 @@
 //! Pure core of `hypha play`: opens MCAP containers, resolves schemas & MD5s, and generates playback decisions.
 
 use crate::approx_f64;
-use crate::recorder::MD5_METADATA_KEY;
+use crate::recorder::{MD5_METADATA_KEY, read_policy};
 use crate::utc_time::UtcRange;
-use hypha_sdk::StreamKey;
 use hypha_sdk::md5::md5_from_definition;
+use hypha_sdk::{QosPolicy, StreamKey};
 use mcap::MessageStream;
 use mcap::sans_io::indexed_reader::{IndexedReadEvent, IndexedReader, IndexedReaderOptions};
 use std::collections::HashMap;
@@ -38,6 +38,9 @@ pub struct ChannelResolution {
     /// The largest message of the channel in the recording, from its message
     /// indexes; `None` when the recording has none.
     pub max_payload: Option<usize>,
+    /// The service policy the stream was recorded under; `None` when the recording
+    /// holds none.
+    pub policy: Option<QosPolicy>,
 }
 
 /// One message of the fallback scan: its log time, its channel and its payload.
@@ -178,9 +181,9 @@ impl Player {
             .and_then(|summary| max_payloads(storage, summary))
             .unwrap_or_default();
 
-        let mut process_channel = |ch: &mcap::Channel<'_>| {
+        let mut process_channel = |ch: &mcap::Channel<'_>| -> Result<(), String> {
             if self.channel_map.contains_key(&ch.id) {
-                return;
+                return Ok(());
             }
 
             let (data_type, definition) = if let Some(ref schema) = ch.schema {
@@ -201,6 +204,8 @@ impl Player {
 
             let max_payload = max_payloads.get(&ch.id).copied();
             let schema_hash = hypha_sdk::schema_hash_from_md5(&md5).unwrap_or(0);
+            let policy = read_policy(&ch.metadata)
+                .map_err(|cause| format!("channel '{}': {cause}", ch.topic))?;
             let resolution = ChannelResolution {
                 topic: ch.topic.clone(),
                 stream: StreamKey { topic: ch.topic.clone(), schema_hash },
@@ -208,10 +213,12 @@ impl Player {
                 md5,
                 definition,
                 max_payload,
+                policy,
             };
 
             self.channels.push(resolution.clone());
             self.channel_map.insert(ch.id, resolution);
+            Ok(())
         };
 
         if let Some(summary) = &summary_opt {
@@ -225,7 +232,8 @@ impl Player {
             let mut channels: Vec<_> = summary.channels.iter().collect();
             channels.sort_unstable_by_key(|(id, _)| **id);
             for (_, ch) in channels {
-                process_channel(ch.as_ref());
+                process_channel(ch.as_ref())
+                    .map_err(|error| read_failure(&self.source, None, error))?;
             }
         } else {
             // Fallback: sequential scan
@@ -233,7 +241,8 @@ impl Player {
                 .map_err(|error| read_failure(&self.source, None, error))?;
             for message in messages {
                 let msg = message.map_err(|error| read_failure(&self.source, None, error))?;
-                process_channel(&msg.channel);
+                process_channel(&msg.channel)
+                    .map_err(|error| read_failure(&self.source, None, error))?;
             }
         }
         Ok(())

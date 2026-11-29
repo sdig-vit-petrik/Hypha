@@ -14,6 +14,7 @@ pub use hypha_node::safe::is_cli_node_name;
 pub use hypha_node::safe::topic_matches_pattern;
 pub use publisher::RawPublisher;
 
+use crate::QosPolicy;
 use crate::ffi;
 use crate::loan::{RawSubscriber, StreamSubscribeError, subscribe_on, subscribe_stream_on};
 use crate::options::{PublisherOptions, SubscriberOptions};
@@ -61,6 +62,8 @@ pub struct TopicInfo {
     pub subscribed: bool,
     /// How many subscribers exist outside the caller.
     pub subscribers: usize,
+    /// The service policy the stream was created with, `None` when it cannot be read.
+    pub policy: Option<QosPolicy>,
 }
 
 /// A session on the bus: the handle every endpoint is made from.
@@ -187,10 +190,12 @@ impl BusNode {
         let payload = options
             .checked_max_payload()
             .map_err(|cause| format!("cannot publish '{topic}': {cause}"))?;
+        let request =
+            options.policy.clone().map_or(ffi::QosRequest::Undeclared, ffi::QosRequest::Declared);
         let settings = ffi::PublisherSettings {
             latch: options.latch,
             loaned_samples: 0,
-            declaration: ffi::Declaration::undeclared(payload),
+            declaration: ffi::Declaration { request, payload, initial_payload: 0 },
         };
         ffi::publish_with_qos(&self.node, topic, data_type, md5, definition, settings)
             .map(|publisher| RawPublisher { publisher })
