@@ -129,6 +129,9 @@ A blocking client is attached to no `WaitSet`: `callAndWait()` waits on the call
 the outcome; a call refused before sending reads `NotSent`. On the run thread, in any callback,
 `callAndWait()` and `waitForServer()` throw `InvalidState`, since that thread must deliver the answer;
 the message says to use `call(request, onResult)`. The library starts no thread for it.
+`callAndWait()` and `waitForServer()` count their timeout on the host's monotonic clock, also under
+`HYPHA_USE_SIM_TIME=1`: a `/clock` that stops or never starts does not hold the calling thread. A
+client of a node's `WaitSet` counts its timeout on the node's clock, simulated or not.
 
 From the shell, `hypha service call <service> '<toml>'` (`'data = true'`) is the operator's `rosservice
 call`. A server registers its `.srv` definitions when created, so the tool encodes the request, prints

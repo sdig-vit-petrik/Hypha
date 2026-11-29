@@ -300,7 +300,8 @@ $ hypha service call /move_to 'goal.x = 1.0' 'goal.y = 2.0'
   arrays and arrays of messages inline, every element), so either is a valid request of its type again.
   Anything else goes to standard error with its reason.
 - `--timeout <s>` sets the wait (default: the service policy's, 1 s under `defaultService`): that
-  long for a server to appear, then that long for the answer.
+  long for a server to appear, then that long for the answer. The seconds are host time, also under
+  `HYPHA_USE_SIM_TIME=1`: a call ends even when no `/clock` comes.
 - Slots: the tool's client belongs to a CLI tool node, so it takes one of a service's three observer
   slots, never a declared client's; the server logs the call at INFO with the tool's name.
 - `info` and `list` read the transport's listing of the domain. `list` names the server's node and

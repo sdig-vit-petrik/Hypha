@@ -101,6 +101,10 @@ impl Drop for HyphaClient {
 /// a later turn, or, for a blocking client, on this thread before the call returns. A call
 /// refused as `Busy` or `TooLarge` sends nothing and drops `done` uncalled.
 ///
+/// A blocking call counts its timeout on the host's monotonic clock, also under simulated
+/// time: the calling thread waits in host time, and a `/clock` that stops must not hold it
+/// for ever (#421). A call of a `WaitSet` client counts on the scheduling clock.
+///
 /// # Errors
 /// `InvalidState` for a blocking call on a thread that runs a `WaitSet` dispatch: that
 /// thread would have to deliver the answer it waits for (FSR-43). `done` drops uncalled.
@@ -116,7 +120,7 @@ pub fn client_call(
     };
     refuse_in_dispatch("callAndWait")?;
     let _one_at_a_time = crate::locked(&blocking.turn);
-    let now = hypha_time::scheduling_now().nanos();
+    let now = hypha_time::steady_now().nanos();
     let status = crate::locked(&client.core.state).call(request, Some(done), now, stamp);
     if status != CallStatus::Sent {
         return Ok(status);
@@ -126,7 +130,7 @@ pub fn client_call(
     loop {
         let (finished, next) = {
             let mut state = crate::locked(&client.core.state);
-            let finished = state.drive(hypha_time::scheduling_now().nanos(), transport, None);
+            let finished = state.drive(hypha_time::steady_now().nanos(), transport, None);
             (finished, state.next_deadline())
         };
         if !finished.is_empty() {
@@ -138,7 +142,7 @@ pub fn client_call(
             return Ok(CallStatus::Sent);
         }
         let wait = next.map_or(Duration::from_millis(10), |deadline| {
-            let left = deadline.saturating_sub(hypha_time::scheduling_now().nanos()).max(0);
+            let left = deadline.saturating_sub(hypha_time::steady_now().nanos()).max(0);
             Duration::from_nanos(left.unsigned_abs()).min(Duration::from_millis(10))
         });
         // A response wakes the wait; a server that appears is seen at the next slice.
