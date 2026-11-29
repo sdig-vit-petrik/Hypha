@@ -13,8 +13,8 @@
 
 use hypha_runtime::upstream_hold::Limit;
 
-use super::dispatch::{CallbackDispatcher, Due, is_detached_in};
-use super::{AttachmentId, Progression, Registration, Target};
+use super::dispatch::{CallbackDispatcher, Due, fail_with, is_detached_in};
+use super::{AttachmentId, HyphaStatus, Progression, Registration, Target};
 use crate::cycle::{Cycle, CycleId, CycleStep};
 use crate::status::Error;
 
@@ -68,13 +68,58 @@ pub(super) fn is_linked(cycles: &[Cycle], registration: &Registration) -> bool {
         .is_some_and(|cycle| has_link(cycles, cycle))
 }
 
+/// The registrations of a `WaitSet` besides the one whose turn runs.
+#[derive(Clone, Copy)]
+pub(super) struct Others<'r> {
+    before: &'r [Registration],
+    after: &'r [Registration],
+}
+
+impl<'r> Others<'r> {
+    fn iter(self) -> impl Iterator<Item = &'r Registration> {
+        self.before.iter().chain(self.after)
+    }
+}
+
 impl CallbackDispatcher<'_> {
+    /// Run the turn of `attachment` on its state, which `state_of` finds in its target, and
+    /// on the other registrations (#282). The registrations are taken out of the dispatcher
+    /// for the turn, so the turn holds its own state and the dispatcher at once; nothing
+    /// reaches them through the dispatcher meanwhile (an attach during a run waits in
+    /// `run_attaches`). A registration that is gone or of another kind ends the run.
+    pub(super) fn turn<S: ?Sized>(
+        &mut self,
+        attachment: AttachmentId,
+        state_of: fn(&mut Target) -> Option<&mut S>,
+        run: impl FnOnce(&mut Self, &mut S, Others<'_>) -> Progression,
+    ) -> Progression {
+        let mut registrations = std::mem::take(self.registrations);
+        let decision = 'turn: {
+            let gone = HyphaStatus::InvalidState;
+            let Some(index) = registrations.iter().position(|r| r.id == attachment) else {
+                break 'turn fail_with(&mut self.failure, attachment, gone);
+            };
+            let (before, rest) = registrations.split_at_mut(index);
+            let Some((own, after)) = rest.split_first_mut() else {
+                break 'turn fail_with(&mut self.failure, attachment, gone);
+            };
+            let Some(state) = state_of(&mut own.target) else {
+                break 'turn fail_with(&mut self.failure, attachment, gone);
+            };
+            run(self, state, Others { before, after })
+        };
+        // Any registration that joined meanwhile stays, after the others.
+        let joined = std::mem::replace(self.registrations, registrations);
+        self.registrations.extend(joined);
+        decision
+    }
+
     /// The limits that the other cycles of this `WaitSet` give the next steps of `cycle`:
     /// each upstream's earliest step not run yet, as a topic limit gives it (a deadline up
     /// to it may run). A cycle is no upstream of itself, whatever it reads.
     pub(super) fn local_limits(
         &self,
-        attachment: AttachmentId,
+        others: Others<'_>,
         cycle: &Cycle,
     ) -> Result<LocalLimits, Error> {
         let mut limits = LocalLimits {
@@ -86,8 +131,8 @@ impl CallbackDispatcher<'_> {
             return Ok(limits);
         }
         let mut local_peer = false;
-        for registration in self.registrations.iter() {
-            if registration.id == attachment || is_detached_in(self.detached, registration.id) {
+        for registration in others.iter() {
+            if is_detached_in(self.detached, registration.id) {
                 continue;
             }
             let Some(id) = cycle_of(registration) else {

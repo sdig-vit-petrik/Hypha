@@ -6,8 +6,9 @@ use hypha_runtime::trigger_schedule::{TriggerAdmit, TriggerClock, TriggerEvent, 
 use hypha_runtime::upstream_hold::Limit;
 
 use super::dispatch::{CallbackDispatcher, fail_with, record_action};
+use super::local_edges::Others;
 use super::upstream::UpstreamHold;
-use super::{AttachmentId, ExecutionHealth, Progression, Registration, Target, invoke_cycle};
+use super::{AttachmentId, ExecutionHealth, Progression, invoke_cycle};
 use crate::cycle::{Cycle, CycleId, DrainClock};
 use crate::status::Error;
 use crate::waitset::{HyphaCallbackResult, HyphaWaitSet};
@@ -79,33 +80,32 @@ impl TriggeredCycle {
     }
 }
 
-/// The state of the triggered cycle `attachment`; its absence is an invalid state.
-fn triggered_state(
-    registrations: &mut [Registration],
-    attachment: AttachmentId,
-) -> Result<&mut TriggeredCycle, Error> {
-    registrations
-        .iter_mut()
-        .find(|registration| registration.id == attachment)
-        .and_then(|registration| match registration.target {
-            Target::Triggered(ref mut state) => Some(&mut **state),
-            _ => None,
-        })
-        .ok_or(Error::InvalidState)
-}
-
 impl CallbackDispatcher<'_> {
     /// Run the due steps of the triggered cycle `attachment` at `now`: one per sample of
     /// any trigger port, in merge order, and the fallbacks due before them.
     ///
     /// Under simulated time a step at `t` runs once the clock reached `t` and every
     /// upstream reported at least `t`, and every input is read through `t`.
-    pub(super) fn run_triggered(&mut self, attachment: AttachmentId, now: i64) -> Progression {
-        self.triggered_turn(attachment, now)
+    /// `state` is the state of its registration, and `others` the other registrations of
+    /// the `WaitSet` (#282).
+    pub(super) fn run_triggered(
+        &mut self,
+        state: &mut TriggeredCycle,
+        others: Others<'_>,
+        attachment: AttachmentId,
+        now: i64,
+    ) -> Progression {
+        self.triggered_turn(state, others, attachment, now)
             .unwrap_or_else(|status| fail_with(&mut self.failure, attachment, status))
     }
 
-    fn triggered_turn(&mut self, attachment: AttachmentId, now: i64) -> Result<Progression, Error> {
+    fn triggered_turn(
+        &mut self,
+        state: &mut TriggeredCycle,
+        others: Others<'_>,
+        attachment: AttachmentId,
+        now: i64,
+    ) -> Result<Progression, Error> {
         let sim = self.node.on_sim_time();
         if sim && !hypha_time::sim_time_has_value() {
             // Nothing runs before the first clock value, as for a grid timer.
@@ -122,11 +122,8 @@ impl CallbackDispatcher<'_> {
         let health = self.health;
         let set = self.set;
         let detached = self.detached;
-        let id = triggered_state(self.registrations, attachment)?.cycle;
-        let cycle: &Cycle = self.cycle(id)?;
-        let local = if sim { Some(self.local_limits(attachment, cycle)?) } else { None };
-        // The steps reach the dispatcher's other fields directly, never the dispatcher as a whole.
-        let state = triggered_state(self.registrations, attachment)?;
+        let cycle: &Cycle = self.cycle(state.cycle)?;
+        let local = if sim { Some(self.local_limits(others, cycle)?) } else { None };
         state.observe(cycle, now)?;
         // A step at `t` reads its topics through `t`, so their upstreams must have reported
         // `t`; requests and responses are cut before `t`, so those upstreams need only

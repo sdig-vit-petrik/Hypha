@@ -9,7 +9,7 @@ use hypha_runtime::clock_barrier::{DriverAction, DriverOptions, DriverSchedule, 
 use super::dispatch::{CallbackDispatcher, fail_with, record_action};
 use super::registrations::{Request, attach};
 use super::{AttachmentId, HyphaAttachmentId, invoke_cycle};
-use super::{Progression, ReceiveFailure, Target};
+use super::{Progression, ReceiveFailure};
 use crate::cycle::{Cycle, CycleId, DriverSetup};
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
@@ -94,36 +94,26 @@ pub(crate) fn attach_driver_cycle(
 }
 
 impl CallbackDispatcher<'_> {
-    /// One turn of the driver cycle `attachment`: read the reports, then step, announce,
-    /// wait or fail as its schedule says.
-    pub(super) fn run_driver(&mut self, attachment: AttachmentId) -> Progression {
-        self.driver_turn(attachment)
+    /// One turn of the driver cycle `attachment`, whose registration holds `state`: read
+    /// the reports, then step, announce, wait or fail as its schedule says.
+    pub(super) fn run_driver(
+        &mut self,
+        state: &mut DriverCycle,
+        attachment: AttachmentId,
+    ) -> Progression {
+        self.driver_turn(state, attachment)
             .unwrap_or_else(|status| fail_with(&mut self.failure, attachment, status))
     }
 
-    fn driver_turn(&mut self, attachment: AttachmentId) -> Result<Progression, Error> {
+    fn driver_turn(
+        &mut self,
+        state: &mut DriverCycle,
+        attachment: AttachmentId,
+    ) -> Result<Progression, Error> {
         let node = self.node;
         let health = self.health;
         let set = self.set;
-        let id = self
-            .registrations
-            .iter()
-            .find(|registration| registration.id == attachment)
-            .and_then(|registration| match registration.target {
-                Target::Driver(ref state) => Some(state.cycle),
-                _ => None,
-            })
-            .ok_or(Error::InvalidState)?;
-        let cycle: &Cycle = self.cycle(id)?;
-        let state = self
-            .registrations
-            .iter_mut()
-            .find(|registration| registration.id == attachment)
-            .and_then(|registration| match registration.target {
-                Target::Driver(ref mut state) => Some(&mut **state),
-                _ => None,
-            })
-            .ok_or(Error::InvalidState)?;
+        let cycle: &Cycle = self.cycle(state.cycle)?;
         let own = node.name.as_str();
         let limit = state.progress.port.buffer_size().saturating_add(1);
         crate::cycle::drain_at_most(limit, || match state.progress.receive_validated() {

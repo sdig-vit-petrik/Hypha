@@ -193,9 +193,33 @@ impl CallbackDispatcher<'_> {
                     let result = self.invoke_rate(attachment, cycle, deadline, missed);
                     self.act(attachment, result)
                 }
-                Due::Replay(replay) => self.run_replay(replay),
-                Due::Triggered(attachment) => self.run_triggered(attachment, now.nanos()),
-                Due::Driver(attachment) => self.run_driver(attachment),
+                // Each of these finds its registration once and works on its state (#282).
+                Due::Replay(replay) => self.turn(
+                    replay.attachment,
+                    |target| match target {
+                        Target::ReplayCycle { cycle, .. } => Some(&mut **cycle),
+                        _ => None,
+                    },
+                    |dispatcher, timer, others| dispatcher.run_replay(timer, others, replay),
+                ),
+                Due::Triggered(attachment) => self.turn(
+                    attachment,
+                    |target| match target {
+                        Target::Triggered(state) => Some(&mut **state),
+                        _ => None,
+                    },
+                    |dispatcher, state, others| {
+                        dispatcher.run_triggered(state, others, attachment, now.nanos())
+                    },
+                ),
+                Due::Driver(attachment) => self.turn(
+                    attachment,
+                    |target| match target {
+                        Target::Driver(state) => Some(&mut **state),
+                        _ => None,
+                    },
+                    |dispatcher, state, _| dispatcher.run_driver(state, attachment),
+                ),
             };
             if decision != Progression::Continue {
                 return decision;
