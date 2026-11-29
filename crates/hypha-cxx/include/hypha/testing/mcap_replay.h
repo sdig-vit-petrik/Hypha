@@ -103,7 +103,7 @@ class McapReplay final
     template <typename M>
     void feed(Arrivals<M>& port)
     {
-        std::unique_ptr<Window<M>> window = std::make_unique<Window<M>>();
+        auto window = std::make_unique<Window<detail::MessageOf<M>>>();
         static_cast<void>(this->addFeed(
             port, window.get(), &McapReplay::takeArrival<M>, &McapReplay::flushArrivals<M>, true
         ));
@@ -124,8 +124,8 @@ class McapReplay final
     template <typename M>
     [[nodiscard]] bool feedIfPresent(Arrivals<M>& port)
     {
-        std::unique_ptr<Window<M>> window = std::make_unique<Window<M>>();
-        const bool                 fed = this->addFeed(
+        auto       window = std::make_unique<Window<detail::MessageOf<M>>>();
+        const bool fed = this->addFeed(
             port, window.get(), &McapReplay::takeArrival<M>, &McapReplay::flushArrivals<M>, false
         );
         static_cast<void>(window.release());

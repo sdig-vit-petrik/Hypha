@@ -29,6 +29,9 @@ const FLOAT64_DEFINITION: &[u8] = b"float64 data";
 const UINT32: &str = "std_msgs/UInt32";
 const UINT32_MD5: &str = "304a39449588c7f8ce2df6e8001c5fce";
 const UINT32_DEFINITION: &[u8] = b"uint32 data";
+const BLOB: &str = "std_msgs/UInt8MultiArray";
+const BLOB_MD5: &str = "82373f1612381bb6ee473b5cd6f5d89c";
+const BLOB_DEFINITION: &[u8] = b"std_msgs/MultiArrayLayout layout\nuint8[] data";
 const TF_MESSAGE: &str = "tf2_msgs/TFMessage";
 const TF_MESSAGE_MD5: &str = "94810edda583a504dfda3829e70d7eec";
 const TF_MESSAGE_DEFINITION: &[u8] = b"geometry_msgs/TransformStamped[] transforms";
@@ -45,7 +48,7 @@ struct ChannelSpec {
 }
 
 /// The channels, in the order the file defines them.
-const CHANNELS: [ChannelSpec; 8] = [
+const CHANNELS: [ChannelSpec; 9] = [
     // 0: the Latest input of the tests.
     ChannelSpec {
         topic: "/position",
@@ -118,6 +121,15 @@ const CHANNELS: [ChannelSpec; 8] = [
         message_encoding: "ros1",
         md5: TF_MESSAGE_MD5,
     },
+    // 8: a message with a view, for `Latest<View<M>>` and `Arrivals<View<M>>` ports (#398).
+    ChannelSpec {
+        topic: "/blob",
+        type_name: BLOB,
+        schema_encoding: "ros1msg",
+        definition: BLOB_DEFINITION,
+        message_encoding: "ros1",
+        md5: BLOB_MD5,
+    },
 ];
 
 /// A payload of the fixture.
@@ -125,6 +137,8 @@ enum Payload {
     Float64(f64),
     UInt32(u32),
     Bytes(&'static [u8]),
+    /// A `std_msgs/UInt8MultiArray` with no dimension and these bytes.
+    Blob(&'static [u8]),
     /// One transform `map` -> `base`, translated by `x` along x, stamped at the log time.
     Transform {
         x: f64,
@@ -137,6 +151,7 @@ impl Payload {
             Self::Float64(value) => value.to_le_bytes().to_vec(),
             Self::UInt32(value) => value.to_le_bytes().to_vec(),
             Self::Bytes(bytes) => bytes.to_vec(),
+            Self::Blob(bytes) => blob_message(bytes),
             Self::Transform { x } => transform_message(log_time, *x),
         }
     }
@@ -165,17 +180,30 @@ fn transform_message(stamp_nanos: u64, x: f64) -> Vec<u8> {
     bytes
 }
 
+/// A `std_msgs/UInt8MultiArray`, ROS 1 serialized: an empty `dim` array, a `data_offset`
+/// of zero, then `data`.
+fn blob_message(data: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&u32::try_from(data.len()).unwrap_or(0).to_le_bytes());
+    bytes.extend_from_slice(data);
+    bytes
+}
+
 /// The messages: channel index, log time, payload. Written in this order, which is
 /// log-time order.
-const MESSAGES: [(usize, u64, Payload); 18] = [
+const MESSAGES: [(usize, u64, Payload); 20] = [
     (0, 100_010_000_000, Payload::Float64(1.0)),
     (1, 100_020_000_000, Payload::UInt32(1)),
     (7, 100_020_000_000, Payload::Transform { x: 1.0 }),
     (5, 100_030_000_000, Payload::Bytes(&[1, 2, 3])),
+    (8, 100_030_000_000, Payload::Blob(&[1, 2])),
     (4, 100_040_000_000, Payload::Float64(7.0)),
     (2, 100_050_000_000, Payload::Float64(10.0)),
     (0, 100_060_000_000, Payload::Float64(2.0)),
     (1, 100_070_000_000, Payload::UInt32(2)),
+    (8, 100_080_000_000, Payload::Blob(&[3, 4, 5])),
     (1, 100_090_000_000, Payload::UInt32(3)),
     // Exactly on the deadline at 100.100 s.
     (0, 100_100_000_000, Payload::Float64(3.0)),

@@ -33,11 +33,19 @@ bool McapReplay::addFeed(Input<M>& port, void* window, Take take, Flush flush, b
     }
     const bool fed = !topic.empty();
     if (fed) {
-        McapReplay::checkChannels<M>(this->file_, this->path_, topic);
+        McapReplay::checkChannels<detail::MessageOf<M>>(this->file_, this->path_, topic);
         this->file_.select(topic);
     }
     this->feeds_.push_back(
-        Feed{&port, topic, window, take, flush, &McapReplay::destroyWindow<M>, codec::dataType<M>()}
+        Feed{
+            &port,
+            topic,
+            window,
+            take,
+            flush,
+            &McapReplay::destroyWindow<detail::MessageOf<M>>,
+            codec::dataType<detail::MessageOf<M>>()
+        }
     );
     return fed;
 }
@@ -241,8 +249,9 @@ bool McapReplay::takeLatest(
     Feed& feed, StepHarness& harness, const HyphaMcapMessage& message, Time sentAt
 )
 {
-    M          value{};
-    const bool decoded = codec::decode(message.payload.data, message.payload.len, value);
+    // A view port (`Latest<View<M>>`) is fed its plain message, as the harness delivers it.
+    detail::MessageOf<M> value{};
+    const bool           decoded = codec::decode(message.payload.data, message.payload.len, value);
     if (!decoded) {
         return false;
     }
@@ -253,12 +262,12 @@ bool McapReplay::takeLatest(
 template <typename M>
 bool McapReplay::takeArrival(Feed& feed, StepHarness&, const HyphaMcapMessage& message, Time sentAt)
 {
-    M          value{};
-    const bool decoded = codec::decode(message.payload.data, message.payload.len, value);
+    detail::MessageOf<M> value{};
+    const bool           decoded = codec::decode(message.payload.data, message.payload.len, value);
     if (!decoded) {
         return false;
     }
-    Window<M>& window = *static_cast<Window<M>*>(feed.window);
+    Window<detail::MessageOf<M>>& window = *static_cast<Window<detail::MessageOf<M>>*>(feed.window);
     window.samples.push_back(std::move(value));
     window.newestSentAt = sentAt;
     return true;
@@ -267,7 +276,7 @@ bool McapReplay::takeArrival(Feed& feed, StepHarness&, const HyphaMcapMessage& m
 template <typename M>
 void McapReplay::flushArrivals(Feed& feed, StepHarness& harness)
 {
-    Window<M>& window = *static_cast<Window<M>*>(feed.window);
+    Window<detail::MessageOf<M>>& window = *static_cast<Window<detail::MessageOf<M>>*>(feed.window);
     if (window.samples.empty()) {
         return;
     }

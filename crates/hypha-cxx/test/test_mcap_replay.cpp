@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 #include <std_msgs/Float64.h>
 #include <std_msgs/UInt32.h>
+#include <std_msgs/UInt8MultiArray.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -430,6 +431,48 @@ TEST_F(McapReplayTest, ALiteralTopicNeedsOnlyAConfigContextForItsLimit)
         InputVerdict::Usable
     };
     EXPECT_EQ(literal.verdicts, wanted);
+}
+
+TEST_F(McapReplayTest, AViewPortIsFedThePlainMessageOfItsTopic)
+{
+    using Blob = std_msgs::UInt8MultiArray;
+    const ParameterFile viewFile(
+        "hypha_mcap_replay_view.toml",
+        "[ports.inputs.latest]\nsilence_ms = 1000\n[ports.inputs.arrivals]\nsilence_ms = 1000\n"
+    );
+    const hypha::ConfigContext context(viewFile.path());
+
+    /// `/blob` read in place, as a point-cloud pipeline reads its clouds (#398).
+    class Viewer final : public hypha::CycleNode
+    {
+      public:
+        Latest<hypha::View<Blob>>         latest{*this, "latest", hypha::Topic{"/blob"}};
+        Arrivals<hypha::View<Blob>>       arrivals{*this, "arrivals", hypha::Topic{"/blob"}};
+        std::vector<std::vector<uint8_t>> latestSeen;
+        std::vector<std::vector<uint8_t>> arrived;
+
+        void step(const hypha::CycleTime&) override
+        {
+            if (this->latest.fresh()) {
+                this->latestSeen.emplace_back(this->latest->data.begin(), this->latest->data.end());
+            }
+            for (const hypha::ViewPtr<Blob>& sample : this->arrivals.samples()) {
+                this->arrived.emplace_back(sample->data.begin(), sample->data.end());
+            }
+        }
+    };
+
+    Viewer      viewer;
+    StepHarness harness{viewer};
+    McapReplay  replay{kFixture, kRate};
+    replay.feed(viewer.latest);
+    replay.feed(viewer.arrivals);
+    while (replay.stepDue()) {
+        harness.step(viewer, replay.next(harness));
+    }
+    const std::vector<std::vector<uint8_t>> recorded{{1, 2}, {3, 4, 5}};
+    EXPECT_EQ(viewer.latestSeen, recorded);
+    EXPECT_EQ(viewer.arrived, recorded);
 }
 
 TEST(McapReplayRefusal, AFileThatDoesNotOpenIsRefusedWithTheReadersText)
