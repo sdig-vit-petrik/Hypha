@@ -386,7 +386,7 @@ impl CycleRuntime {
             let drops_pool_exhausted = error == OutputError::PoolExhausted
                 && self
                     .outputs
-                    .get(usize::try_from(index).unwrap_or(usize::MAX))
+                    .get(crate::widen(index))
                     .is_some_and(|output| output.policy == OutputFailurePolicy::DropPoolExhausted);
             if drops_pool_exhausted {
                 self.health.output_pool_drops = self.health.output_pool_drops.wrapping_add(1);

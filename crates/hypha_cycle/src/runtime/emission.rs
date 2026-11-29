@@ -32,7 +32,7 @@ impl<'a> EmissionBudget<'a> {
     /// # Errors
     /// The status code of the limit the message breaks, as documented on the type.
     pub fn admit(&mut self, output: u32, len: usize) -> Result<(), i32> {
-        let index = usize::try_from(output).map_err(|_| STATUS_INVALID_ARGUMENT)?;
+        let index = crate::widen(output);
         let limits = self.outputs.get(index).ok_or(STATUS_INVALID_ARGUMENT)?;
         let count = self.counts.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
         if *count >= limits.max_messages_per_iteration {
@@ -48,7 +48,7 @@ impl<'a> EmissionBudget<'a> {
     /// Give back the count of one message of `output` that [`EmissionBudget::admit`]
     /// admitted and the step will not send.
     pub fn refund(&mut self, output: u32) {
-        let count = usize::try_from(output).ok().and_then(|index| self.counts.get_mut(index));
+        let count = Some(crate::widen(output)).and_then(|index| self.counts.get_mut(index));
         if let Some(count) = count {
             *count = count.saturating_sub(1);
         }

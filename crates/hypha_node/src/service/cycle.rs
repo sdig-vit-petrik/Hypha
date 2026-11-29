@@ -221,7 +221,7 @@ impl CycleServices {
         server: u32,
         body: impl FnOnce(&mut FedServer) -> R,
     ) -> Result<R, Error> {
-        let index = usize::try_from(server).map_err(|_| Error::InvalidArgument)?;
+        let index = hypha_cycle::widen(server);
         let server = self.servers.get(index).ok_or(Error::InvalidArgument)?;
         let fed = server.core.with_port(|port| match port {
             ServerPort::Fed(fed) => Some(body(fed)),
@@ -237,7 +237,7 @@ impl CycleServices {
 
     /// Whether request `slot` of server `server` waits in its queue for a step to read it.
     pub(crate) fn queues(&self, server: u32, slot: super::port::Slot) -> bool {
-        let index = usize::try_from(server).unwrap_or(usize::MAX);
+        let index = hypha_cycle::widen(server);
         self.servers
             .get(index)
             .is_some_and(|server| server.queued.iter().any(|queued| queued.received.slot == slot))
@@ -427,7 +427,7 @@ impl CycleServices {
     /// `InvalidArgument` for an unknown server; `InvalidState` outside a step.
     pub fn requests(&mut self, server: u32) -> Result<&mut [StepRequest], Error> {
         let clock = self.step.ok_or(Error::InvalidState)?;
-        let index = usize::try_from(server).map_err(|_| Error::InvalidArgument)?;
+        let index = hypha_cycle::widen(server);
         let server = self.servers.get_mut(index).ok_or(Error::InvalidArgument)?;
         let reporters = &self.reporters;
         if server.taken.is_none() {
@@ -497,7 +497,7 @@ impl CycleServices {
     }
 
     fn client(&mut self, client: u32) -> Result<&mut CycleClient, Error> {
-        let index = usize::try_from(client).map_err(|_| Error::InvalidArgument)?;
+        let index = hypha_cycle::widen(client);
         self.clients.get_mut(index).ok_or(Error::InvalidArgument)
     }
 }

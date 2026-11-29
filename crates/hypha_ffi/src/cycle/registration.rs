@@ -1,7 +1,7 @@
 //! The C ABI wrappers of `hypha_node::cycle::registration`.
 
 use super::{CycleTarget, HyphaCycle};
-use crate::boundary::{borrow_str, handle_ref, read_in, require_non_null, take_box, write_out};
+use crate::boundary::{borrow_str, handle_ref, read_in, take_box, write_out};
 use crate::callbacks::CStep;
 use crate::status::try_guard;
 use crate::waitset::access::waitset_here;
@@ -37,18 +37,13 @@ pub unsafe extern "C" fn hypha_cycle_create(
     out: *mut *mut HyphaCycle,
 ) -> HyphaStatus {
     try_guard(|| {
-        require_non_null(waitset)?;
         if callback.is_none() {
             return Err(HyphaStatus::InvalidArgument);
         }
         let name = unsafe { borrow_str(name, name_len) }?;
         unsafe { write_out(out, std::ptr::null_mut()) }?;
-        // Mirror `cycle_create`: clear the last error and refuse arguments before the run check.
-        hypha_node::last_error::clear();
-        let refused_argument = i64::try_from(period_nanos).is_err() || name.is_empty();
-        if refused_argument {
-            return Err(HyphaStatus::InvalidArgument);
-        }
+        // `cycle_create` clears the last error and refuses the name and the period; a claim
+        // refused for another thread records its own reason.
         let set = unsafe { waitset_here(waitset) }?;
         let mut handle = std::ptr::null_mut();
         let adopt = CStep::adopter(callback, context, release, waitset, &mut handle);
@@ -197,8 +192,6 @@ pub unsafe extern "C" fn hypha_cycle_set_class_based(
 pub unsafe extern "C" fn hypha_cycle_commit(cycle: *mut HyphaCycle) -> HyphaStatus {
     try_guard(|| {
         let cycle = unsafe { CycleTarget::of(cycle) }?;
-        // Mirror `cycle_commit`, which clears the last error first.
-        hypha_node::last_error::clear();
         let (set, cycle) = unsafe { cycle.waitset() }?;
         Ok(cycle_commit(&set, cycle)?)
     })
