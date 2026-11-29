@@ -177,6 +177,16 @@ A message type hypha does not ship becomes a `.msg` file of the node and a `hyph
 call; copy the `.msg` file unchanged. A standard service hypha ships (`nav_msgs/GetMap`,
 `sensor_msgs/SetCameraInfo`, ...) is not copied: use it under its ROS name.
 
+A ROS 2 core ports the same way: the SDK has ROS 1 names and defaults only (#417, #418). Its
+`.msg` files are copied unchanged, subdirectories and `builtin_interfaces/Time` included
+(cpp-api.md §1.1); a default value in one is refused, so delete it and set the field in the code.
+A stamp has `secs` and `nsecs`, not `sec` and `nanosec`. A field starts at zero, a
+`geometry_msgs/Quaternion` too (`w` is 0, not ROS 2's 1): code that relies on ROS 2's identity
+default sets `w = 1` itself, or tf2's math turns the zero quaternion into NaN. `rclcpp::Time` and
+`rclcpp::Duration` become `hypha::Time` and `hypha::Duration` (the rows above), `fmt::format`
+becomes `std::format`, and `tf2/LinearMath` is copied as the row above says. The SDK ships no
+`rclcpp`, `tf2` or `fmt` stand-ins.
+
 A `bool` field decodes as in ROS 1: a zero byte is `false`, any other byte `true`. Some ROS 1 producers
 send a nonzero byte other than 1 for `true`, so a typed hypha consumer accepts it; hypha itself writes
 only 0 or 1.
