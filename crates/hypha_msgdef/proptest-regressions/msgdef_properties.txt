@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc c80ac2421d99824c306eabd0975a542a984c43b24626226ae115b942ec84d5ca # shrinks to depth = 65, fan = 1, length = 1
 cc e5b5ccb87c8659b9a0bd6b6a3a4f2d90903b6432c834c4ac3e058ba0860cb98c # shrinks to depth = 2, fan = 1, length = 65536
+cc 88e6cf760091b525be0c29dc8d758d4ec20831d4c2052ce4c8c0bdad4650a859 # shrinks to model = Model { types: [[Constant { type_text: "string", constant_type: Text, value: "''", comment: None }]], separator_width: 1, crlf: false, reverse_sections: false, stray_line: false, gap: " " }

@@ -151,6 +151,15 @@ pub enum ParseError {
         /// The largest value of the type.
         max: String,
     },
+    /// A `string` constant's value is wrapped in quotes (#396).
+    QuotedStringConstant {
+        /// The line number, counted from 1.
+        line: usize,
+        /// The constant's name.
+        name: String,
+        /// The value as written, quotes included.
+        text: String,
+    },
     /// A constant is declared with array brackets.
     ArrayConstant {
         /// The line number, counted from 1.
@@ -211,6 +220,10 @@ impl std::fmt::Display for ParseError {
             Self::ArrayConstant { line, text } => {
                 write!(out, "line {line}: a constant cannot be an array: \"{text}\"")
             }
+            Self::QuotedStringConstant { line, name, text } => write!(
+                out,
+                "line {line}: string constant `{name}` is written in quotes ({text}); ROS 1 keeps them in the value, where ROS 2 drops them, which is not supported: write the value without quotes"
+            ),
         }
     }
 }
@@ -344,6 +357,11 @@ fn build_constant(
         Err(ConstantValueError::NotAConstantType) => {
             Err(ParseError::NonBuiltinConstant { line, text: constant.constant_type.render() })
         }
+        Err(ConstantValueError::QuotedText) => Err(ParseError::QuotedStringConstant {
+            line,
+            name: constant.name,
+            text: constant.value,
+        }),
     }
 }
 
