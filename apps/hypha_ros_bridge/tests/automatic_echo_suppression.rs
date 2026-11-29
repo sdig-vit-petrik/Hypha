@@ -64,3 +64,44 @@ fn a_matched_frame_releases_its_payload() {
 
     assert!(recent.is_empty(), "matched frames must not stay held after the echo arrives");
 }
+
+/// A frame the bridge forwarded from ROS is recognised when the bus hands it back (#228):
+/// what the bridge remembers and what its follower reads must be the same stamp.
+#[test]
+fn a_frame_the_bridge_published_is_recognised_when_the_bus_hands_it_back() {
+    use hypha_sdk::{BusNode, StreamFollower, StreamListings, StreamSelector};
+    use std::time::{Duration, Instant};
+    hypha_testkit::set_env("HYPHA_DOMAIN", format!("t_{}_echo", std::process::id()));
+    let topic = format!("/{}", hypha_testkit::unique_name("echo"));
+    let bus = BusNode::new(&hypha_testkit::unique_name("echo_bridge")).expect("bus node");
+    let mut publisher = bus
+        .publish_raw(&topic, "std_msgs/UInt8", "7c8164229e7d2c17eb95e9231617fdee", "uint8 data\n")
+        .expect("publisher");
+    let mut follower = StreamFollower::new(vec![topic.clone()], StreamSelector::default(), 8);
+    let mut listings = StreamListings::new(&bus).expect("listings");
+    let mut recent = RecentSamples::new(8);
+    // The stamp the bridge takes at ROS receive, on the framework clock.
+    let stamp = u64::try_from(hypha_sdk::clock::now_nanos()).expect("a stamp");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut sent = false;
+    let mut recognised = None;
+    while recognised.is_none() && Instant::now() < deadline {
+        let listing = listings.list(&bus).expect("a listing");
+        follower.apply(&bus, &listing).expect("followed");
+        if !sent {
+            sent = recent.publish_remembered(&mut publisher, sample(&topic, stamp, &[5]));
+            assert!(sent, "the bus refused the publish");
+        }
+        if let Some(received) = follower.next_sample().expect("a read") {
+            let identity = received.identity().expect("an identity");
+            let bytes = received.bytes().expect("a payload");
+            recognised = Some((recent.take_echo(&identity, bytes), format!("{identity:?}")));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (matched, identity) = recognised.expect("the follower read nothing within 10 s");
+    assert!(
+        matched,
+        "the bridge's own frame was not recognised: {identity}, remembered stamp {stamp}"
+    );
+}

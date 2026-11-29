@@ -213,15 +213,14 @@ impl AutoBusRuntime {
                 log::error!("automatic hypha publisher disappeared for {topic}");
                 continue;
             };
-            if !ingress.publisher.publish(&message.bytes) {
-                log::error!("hypha rejected an automatic ROS sample on {topic}");
-                continue;
-            }
-            self.recent.remember(RecentSample {
-                topic: message.topic,
+            let sample = RecentSample {
+                topic: Arc::clone(&message.topic),
                 stamp_nanos: message.stamp_nanos,
                 bytes: message.bytes,
-            });
+            };
+            if !self.recent.publish_remembered(&mut ingress.publisher, sample) {
+                log::error!("hypha rejected an automatic ROS sample on {topic}");
+            }
         }
     }
 
@@ -261,7 +260,7 @@ impl AutoBusRuntime {
             return Ok(());
         };
         // The bridge's own samples come first: they must not choose the stream of their topic.
-        if self.recent.take(topic, identity.transport_sent_nanos, bytes) {
+        if self.recent.take_echo(&identity, bytes) {
             return Ok(());
         }
         match self.bridged.admit(topic, identity.schema_hash) {
