@@ -134,27 +134,51 @@ struct MessageSource {
     path: PathBuf,
 }
 
-/// The definitions of one package: every `extension` file directly in `dir`.
+/// The definitions of one package: every `extension` file in `dir` and its subdirectories,
+/// as rosidl reads `msg/<topic>/Name.msg` (#415). The subdirectory is not part of the type
+/// name, so one name found twice is refused. A symbolic link to a directory is not followed.
 fn discover_in_dir(
     package: &str,
     dir: &Path,
     extension: &str,
 ) -> Result<Vec<MessageSource>, Box<dyn Error>> {
-    let mut sources = Vec::new();
-    let entries =
-        fs::read_dir(dir).map_err(|error| format!("reading {}: {error}", dir.display()))?;
-    for entry in entries {
-        let path = entry?.path();
-        let is_definition =
-            path.is_file() && path.extension().and_then(OsStr::to_str) == Some(extension);
-        if !is_definition {
-            continue;
+    let mut sources: Vec<MessageSource> = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let entries = fs::read_dir(&current)
+            .map_err(|error| format!("reading {}: {error}", current.display()))?;
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let is_definition =
+                path.is_file() && path.extension().and_then(OsStr::to_str) == Some(extension);
+            if !is_definition {
+                continue;
+            }
+            let Some(name) = path.file_stem().and_then(OsStr::to_str) else {
+                continue;
+            };
+            if let Some(earlier) = sources.iter().find(|source| source.name == name) {
+                return Err(format!(
+                    "{package}/{name} is defined twice: '{}' and '{}'; the subdirectory is not \
+part of the type name",
+                    earlier.path.display(),
+                    path.display()
+                )
+                .into());
+            }
+            sources.push(MessageSource {
+                package: package.to_string(),
+                name: name.to_string(),
+                path,
+            });
         }
-        let Some(name) = path.file_stem().and_then(OsStr::to_str) else {
-            continue;
-        };
-        sources.push(MessageSource { package: package.to_string(), name: name.to_string(), path });
     }
+    sources.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(sources)
 }
 

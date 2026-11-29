@@ -103,3 +103,41 @@ fn hypha_msggen_refuses_an_out_of_range_constant_with_its_line() {
         "stderr: {stderr}"
     );
 }
+
+/// A ROS 2 package: definitions in subdirectories of `msg/` (#415). A name found in two
+/// subdirectories is refused.
+#[test]
+fn hypha_msggen_reads_subdirectories_and_refuses_a_name_found_twice() {
+    let root = std::env::temp_dir().join(format!("hypha_msggen_ros2_{}", std::process::id()));
+    let messages = root.join("msg");
+    let write = |relative: &str, text: &str| {
+        let path = messages.join(relative);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("create directory");
+        std::fs::write(path, text).expect("write message");
+    };
+    write("object_recognition/Feature.msg", "time stamp\nfloat64 score\n");
+    write("traffic_light/Signal.msg", "Feature feature\nduration age\n");
+    let generate = || {
+        Command::new(env!("CARGO_BIN_EXE_hypha_msggen"))
+            .args(["--package", "layout_msgs"])
+            .args(["--msg-dir", messages.to_str().expect("UTF-8 path")])
+            .args(["--out-dir", root.join("out").to_str().expect("UTF-8 path")])
+            .args(["--language", "cpp"])
+            .output()
+            .expect("run hypha_msggen")
+    };
+
+    let output = generate();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "stderr: {stderr}");
+    let package = root.join("out/layout_msgs");
+    assert!(package.join("Feature.h").is_file());
+    assert!(package.join("Signal.h").is_file());
+
+    write("other/Feature.msg", "int32 a\n");
+    let output = generate();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    std::fs::remove_dir_all(&root).expect("remove test directory");
+    assert!(!output.status.success());
+    assert!(stderr.contains("layout_msgs/Feature is defined twice"), "stderr: {stderr}");
+}
