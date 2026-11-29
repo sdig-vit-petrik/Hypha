@@ -138,6 +138,15 @@ class Port
         return std::nullopt;
     }
 
+    /// @brief A trigger port's name, samples of this step and perStep. Default: none.
+    virtual std::optional<detail::StepSamples> stepSamples() const
+    {
+        return std::nullopt;
+    }
+
+    /// @brief Fail the step of an output past perStep(@p bound), naming the busiest trigger.
+    [[noreturn]] void failPerStep(const std::string& output, uint32_t bound);
+
     ::HyphaStatus bindInputSource(
         HyphaCycle*                  cycle,
         HyphaInputSource*            source,

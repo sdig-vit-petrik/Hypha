@@ -99,6 +99,52 @@ TEST(StepHarness, AStepKeepsThePerStepBound)
     EXPECT_EQ(harness.sent(relay.command).size(), 2U);
 }
 
+namespace {
+
+/// A filter: one output message for each sample of its trigger (#409).
+class Filter final : public hypha::CycleNode
+{
+  public:
+    Arrivals<Float64> cloud{*this, "cloud", perStep(4)};
+    Output<Float64>   filtered{*this, "filtered"};
+
+    Filter()
+    {
+        this->setTrigger(this->cloud);
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
+        for (const Float64& sample : this->cloud.samples()) {
+            this->filtered.send(sample);
+        }
+    }
+};
+
+}  // namespace
+
+TEST(StepHarness, AnOutputPastItsDefaultBoundNamesTheTriggerWhoseBoundToCopy)
+{
+    Filter                      filter;
+    hypha::testing::StepHarness harness{filter};
+    harness.set(filter.cloud, {Float64{1.0}});
+    harness.step(filter);
+    EXPECT_EQ(harness.sent(filter.filtered).size(), 1U);
+
+    harness.set(filter.cloud, {Float64{1.0}, Float64{2.0}, Float64{3.0}});
+    try {
+        harness.step(filter);
+        FAIL() << "a second send past perStep(1) must fail the step";
+    } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(
+            error.what(),
+            "hypha: output 'filtered' exceeded its perStep(1) bound in one step (the default is "
+            "1); trigger 'cloud' brought 3 samples to this step: an output that sends once for "
+            "each of them declares its input's bound, perStep(4)"
+        );
+    }
+}
+
 TEST(StepHarness, AnExceptionOfTheStepLeavesTheHarnessUsable)
 {
     Relay                       relay;

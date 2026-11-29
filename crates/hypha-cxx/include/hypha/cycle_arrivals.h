@@ -175,6 +175,16 @@ class Arrivals final : public Input<M>
         return this->index_;
     }
 
+    std::optional<detail::StepSamples> stepSamples() const override
+    {
+        const detail::TopicSource* topic = this->topicSource();
+        return detail::StepSamples{
+            topic != nullptr ? topic->paramName : std::string{},
+            this->sampleCount_,
+            this->settings_.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP),
+        };
+    }
+
     void forgetCleared() override
     {
         this->sampleCount_ = 0;
