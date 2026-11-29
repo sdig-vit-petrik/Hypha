@@ -276,7 +276,9 @@ The player and every node read it, so set it once for the whole launch.
   reports no progress, its plain callbacks run as their samples
   arrive with framework time the clock, and a replay cycle runs one step per deadline but holds no
   deadline for an upstream node. A replay input that lost samples (a queue overflow) is counted and logged as a warning, `replay not faithful: N samples lost on
-  <topic> ...; outside the replay lockstep the run goes on`, instead of failing the run.
+  <topic> ...; outside the replay lockstep the run goes on`, instead of failing the run. A
+  triggered cycle whose triggers come from several publishers takes a trigger stamped before its
+  last step in the next step instead of failing with `SequenceGap` (execution-model.md §6.6, #412).
 - Rewind: a `/clock` that goes back still restarts every node (FSR-37, 4.4): it exits 75, and
   its supervisor starts it again. The player does not wait for it, so a restarted node misses the
   data that goes out while it starts.

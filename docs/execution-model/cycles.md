@@ -286,6 +286,11 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
      last step (from a publisher that reports no progress, or from several publishers whose
      samples arrive out of order) fails the run with `SequenceGap`, and the log names both
      times. A tie with a non-reporting publisher's samples runs in arrival order.
+   - Outside the lockstep (`HYPHA_REPLAY_LOCKSTEP=0`) there is no hold, and two publishers'
+     samples arrive in any order (#412). A step at T runs once the clock is at least T. A
+     trigger stamped before another port's last step steps at that step's time, as on host
+     time. One stamped before its own port's last step runs no step and is counted in
+     `age_rejections_total`. Neither stops the run.
    - Service edges need one nanosecond less. Requests (`hypha::Requests`) and responses
      (`hypha::Calls`) are cut strictly before T on both kinds of cycle, so a triggered
      step at T needs its service peers at T − 1 ns only. An upstream that also sends the

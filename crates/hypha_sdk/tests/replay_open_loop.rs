@@ -319,3 +319,79 @@ fn a_lockstep_value_that_is_not_one_of_the_four_refuses_the_node() {
     let kept = on_simulated_time(Some("1"), || BusNode::new(&unique_name("lockstep")));
     assert!(kept.is_ok(), "'1' keeps the lockstep");
 }
+
+/// A cycle triggered by two inputs of two publishers (#412). It steps on input A's sample
+/// stamped 87 ms; input B's sample, stamped 2 ms, arrives after that step. Returns the
+/// status of the second run and the steps run.
+fn two_triggers_out_of_order(lockstep: Option<&str>) -> (i32, usize) {
+    let node =
+        on_simulated_time(lockstep, || safe::node_create(&unique_name("two_triggers"), None, None))
+            .expect("node");
+    let mut first = Feeder::new();
+    let mut second = Feeder::new();
+    let identity = safe::SubscriberIdentity {
+        data_type: DATA_TYPE,
+        expected_md5: Some(DATA_MD5),
+        definition: DATA_DEFINITION,
+    };
+    let settings = || safe::SubscriberSettings {
+        depth: 4,
+        no_publisher_warning_after_nanos: 0,
+        request: hypha_node::safe::QosRequest::Undeclared,
+    };
+    let lease = safe::node_default_waitset(&node).expect("waitset");
+    let set = lease.waitset().expect("the lent waitset");
+    let steps = Arc::new(AtomicUsize::new(0));
+    let handler = CountSteps(Arc::clone(&steps));
+    let adopt =
+        move |_, _: &Arc<CycleSnapshots>| -> Box<dyn CycleStepHandler> { Box::new(handler) };
+    let cycle = safe::cycle_create(set, "two_triggers", 0, Some(adopt)).expect("cycle created");
+    let bind = HyphaCycleBindingOptions {
+        mode: HyphaCycleInputMode::Queued as u32,
+        max_samples_per_iteration: 4,
+        optional: 0,
+    };
+    let mut sources = Vec::new();
+    for topic in [first.topic.clone(), second.topic.clone()] {
+        let subscriber =
+            safe::subscribe_typed(&node, &topic, &identity, settings()).expect("subscriber");
+        let source = safe::input_source_create(set, Some(subscriber)).map_err(|(error, _)| error);
+        let source = source.expect("input source");
+        let index = safe::cycle_bind_input(set, cycle, &source, &bind).expect("input bound");
+        safe::cycle_set_trigger(set, cycle, index).expect("a trigger");
+        sources.push(source);
+    }
+    safe::cycle_commit(set, cycle).expect("cycle committed");
+
+    first.clock(BASE);
+    first.send(1, BASE + 87 * MILLISECOND);
+    first.clock(BASE + 100 * MILLISECOND);
+    let stepped = safe::waitset_run(set, Some(TURN)).expect("the first run");
+    assert_eq!(stepped.status, 0, "the first run fails nothing");
+    assert_eq!(steps.load(Ordering::Relaxed), 1, "the step at 87 ms ran");
+    second.send(2, BASE + 2 * MILLISECOND);
+    first.clock(BASE + 110 * MILLISECOND);
+    let report = safe::waitset_run(set, Some(TURN)).expect("the second run");
+
+    safe::cycle_destroy(set, cycle).expect("cycle destroyed");
+    for source in sources {
+        assert!(safe::input_source_destroy(source).is_ok(), "source destroyed");
+    }
+    drop(lease);
+    safe::node_destroy(&node);
+    (report.status, steps.load(Ordering::Relaxed))
+}
+
+#[test]
+fn an_open_loop_cycle_steps_on_a_trigger_of_another_publisher_stamped_before_its_last_step() {
+    let (status, steps) = two_triggers_out_of_order(Some("0"));
+    assert_eq!(status, 0, "the late trigger stops nothing");
+    assert_eq!(steps, 2, "the late trigger runs the next step");
+}
+
+#[test]
+fn a_lockstep_cycle_refuses_a_trigger_stamped_before_its_last_step() {
+    let (status, steps) = two_triggers_out_of_order(None);
+    assert_eq!(status, HyphaStatus::SequenceGap as i32, "the lockstep's order is kept");
+    assert_eq!(steps, 1);
+}
