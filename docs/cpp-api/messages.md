@@ -61,6 +61,10 @@ target_link_libraries(app PRIVATE hypha::sdk app_msgs)
 `DEPENDS` names a standard package or one an earlier call declared. Never copy or regenerate a
 standard package.
 
+A package that several ports of one build use keeps its definitions in one directory that they
+share. Each port may declare it from there: the second call adds nothing. A declaration of the
+same package from another directory is refused, and the message names both directories.
+
 Adding to an SDK package. A call that names an SDK package and gives definitions of its own
 adds to that package. It reads what the SDK ships, so a `.srv` can use `sensor_msgs/CameraInfo`
 without `DEPENDS`, and emits only the new definitions:
