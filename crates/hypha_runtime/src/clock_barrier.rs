@@ -403,7 +403,7 @@ impl DriverSchedule {
             return DriverAction::Step { deadline };
         };
         let simulated = deadline.saturating_sub(self.options.start_nanos);
-        #[allow(clippy::cast_precision_loss, reason = "a pace needs no nanosecond precision")]
+        #[expect(clippy::cast_precision_loss, reason = "a pace needs no nanosecond precision")]
         let host_seconds = simulated as f64 / 1e9 / factor;
         let due = Duration::try_from_secs_f64(host_seconds)
             .ok()

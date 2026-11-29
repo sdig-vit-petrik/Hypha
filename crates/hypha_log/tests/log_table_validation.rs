@@ -1,5 +1,5 @@
 //! Refusal of an invalid `[log]` table, and acceptance of the valid bounds.
-#![allow(clippy::expect_used, clippy::arithmetic_side_effects)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 

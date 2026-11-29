@@ -2,7 +2,11 @@
 //! that a pass leaves unfinished brings the run back at once, so an idle node is not held
 //! to the one-second backstop for each part of a round.
 
-#![allow(clippy::expect_used, clippy::print_stdout)]
+#![expect(
+    clippy::expect_used,
+    clippy::print_stdout,
+    reason = "a failing test stops with its message"
+)]
 
 use std::time::{Duration, Instant};
 

@@ -22,7 +22,7 @@ impl RunDriver for Driver {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn run_uses_core_budget_and_forwards_deadline() {
     let state = RunState::default();
     let mut driver = Driver::default();
@@ -50,7 +50,7 @@ impl RunDriver for Reentrant<'_> {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn concurrent_run_is_refused_without_dispatch() {
     let state = RunState::default();
     let mut driver = Reentrant { state: &state, inner: None };
@@ -63,7 +63,7 @@ fn concurrent_run_is_refused_without_dispatch() {
 fn panic_releases_run_ownership_for_the_next_call() {
     struct Panicking;
     impl RunDriver for Panicking {
-        #[allow(clippy::panic)]
+        #[expect(clippy::panic, reason = "a failing test stops with its message")]
         fn dispatch(&mut self, _budget: u32, _limit: Option<Duration>) -> RunReport {
             panic!("adapter panic")
         }

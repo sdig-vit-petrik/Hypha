@@ -29,7 +29,10 @@ impl ClockFixture {
     /// Enable simulated time reading `start`.
     ///
     /// Takes `&self` so a caller cannot enable simulated time without the fixture.
-    #[allow(clippy::unused_self)]
+    #[allow(
+        clippy::unused_self,
+        reason = "a module shared by several test binaries: each uses only some of it"
+    )]
     fn simulated_at(&self, start: Time) {
         assert!(enable_sim_time(start));
     }

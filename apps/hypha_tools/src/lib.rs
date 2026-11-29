@@ -51,7 +51,7 @@ pub mod utc_time;
 /// A count, size or time as `f64` for a displayed statistic. Above 2^53 the
 /// value rounds; no display needs it exact.
 #[must_use]
-#[allow(clippy::cast_precision_loss, reason = "a displayed statistic; above 2^53 it rounds")]
+#[expect(clippy::cast_precision_loss, reason = "a displayed statistic; above 2^53 it rounds")]
 pub fn approx_f64(value: u64) -> f64 {
     value as f64
 }

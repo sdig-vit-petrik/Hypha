@@ -1,5 +1,4 @@
 //! A subscription's context is released once, after its subscriber stopped dispatching.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
 
 mod common;
 use common::attach;

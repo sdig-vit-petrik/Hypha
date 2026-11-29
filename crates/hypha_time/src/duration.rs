@@ -58,7 +58,10 @@ impl Duration {
     /// The span in seconds.
     #[must_use]
     pub fn seconds(self) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "seconds as f64 for display and rates: a span past 2^53 ns loses nanoseconds, not seconds"
+        )]
         let nanos = self.nanoseconds as f64;
         nanos / 1e9
     }

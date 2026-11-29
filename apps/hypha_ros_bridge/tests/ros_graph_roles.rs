@@ -1,6 +1,6 @@
 //! ROS 1 master graph role merging for automatic bridge mode.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::collections::BTreeMap;
 

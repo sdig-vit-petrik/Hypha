@@ -1,6 +1,6 @@
 //! A latest input on the host clock under simulated time takes data stamped on another
 //! clock as it comes, and its losses never fail the run.
-#![allow(clippy::arithmetic_side_effects, clippy::expect_used, clippy::unwrap_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::replay::*;

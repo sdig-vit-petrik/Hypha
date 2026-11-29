@@ -7,12 +7,10 @@
 //! sample. Every case holds by construction: the backlog is sent by the step itself, before
 //! it returns.
 
-#![allow(
+#![expect(
     clippy::arithmetic_side_effects,
     clippy::expect_used,
     clippy::indexing_slicing,
-    clippy::panic,
-    clippy::unwrap_used,
     reason = "a test asserts on known values and fails loudly"
 )]
 

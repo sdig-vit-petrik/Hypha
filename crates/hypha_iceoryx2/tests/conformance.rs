@@ -1,5 +1,5 @@
 //! The behaviour every transport must show, checked against iceoryx2.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 use support::sealed_send;

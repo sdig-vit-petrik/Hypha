@@ -1,5 +1,4 @@
 //! A `WaitSet` owns its cycles; `hypha_cycle_destroy` releases one earlier.
-#![allow(clippy::expect_used)]
 
 mod common;
 use crate::common::{c_text, create_node, unique};

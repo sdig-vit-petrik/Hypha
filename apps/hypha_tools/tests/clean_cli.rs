@@ -2,7 +2,7 @@
 //! of this test, `t_<pid of this test>_k..._`. The keep rules themselves are tested in
 //! `crates/hypha_sdk/tests/clean_domains.rs`.
 
-#![allow(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 
 use std::path::PathBuf;
 use std::process::{Command, Output};

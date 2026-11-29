@@ -1,5 +1,5 @@
 //! Tests for the `hypha topic echo -p` row format.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::fmt::Write as _;
 

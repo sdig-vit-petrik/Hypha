@@ -1,9 +1,8 @@
 //! Drawing tests of the Intercept tab, on a `TestBackend`.
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
+    clippy::arithmetic_side_effects,
+    reason = "a failing test stops with its message"
 )]
 
 use super::*;

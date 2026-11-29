@@ -156,7 +156,10 @@ fn process_block(state: [u32; 4], block: &[u8]) -> [u32; 4] {
 
 /// One MD5 round.
 // RFC 1321 names the four chaining words A, B, C, D.
-#[allow(clippy::many_single_char_names)]
+#[expect(
+    clippy::many_single_char_names,
+    reason = "a, b, c, d and f are the names RFC 1321 gives the MD5 state"
+)]
 fn round_step(a: u32, b: u32, c: u32, d: u32, words: &Block, round: usize) -> (u32, u32, u32, u32) {
     let group = round.checked_div(16).unwrap_or(0);
     let f = match group {

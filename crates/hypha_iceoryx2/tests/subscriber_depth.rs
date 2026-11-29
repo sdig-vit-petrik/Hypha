@@ -4,7 +4,7 @@ use hypha_core::port::{PortError, TopicSpec};
 use hypha_iceoryx2::Iox2Transport;
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn subscriber_depth_above_the_service_limit_is_refused() {
     let transport = Iox2Transport::new()
         .expect("an iceoryx2 transport: /dev/shm and /tmp/iceoryx2 must be writable");
@@ -30,7 +30,7 @@ fn subscriber_depth_above_the_service_limit_is_refused() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn an_unset_subscriber_depth_is_the_service_maximum() {
     let transport = Iox2Transport::new()
         .expect("an iceoryx2 transport: /dev/shm and /tmp/iceoryx2 must be writable");

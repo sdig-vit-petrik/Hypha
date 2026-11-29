@@ -119,7 +119,6 @@ macro_rules! rows {
 }
 
 /// Every function with a preamble, in header order.
-#[allow(clippy::too_many_lines, reason = "one row per exported function")]
 static ROWS: &[Row] = rows! {
     hypha_config_create => |_live| {
         assert_eq!(unsafe { hypha_config_create(null(), 0, null_mut()) }, INVALID);

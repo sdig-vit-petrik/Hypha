@@ -1,5 +1,5 @@
 //! A recording carries the framework send stamp of each frame as its MCAP times.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_sdk::{BusNode, SampleIdentity};
 use hypha_testkit::unique_name as unique;

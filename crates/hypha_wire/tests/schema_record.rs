@@ -1,9 +1,8 @@
 //! Schema record framing tests.
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
+    reason = "a failing test stops with its message"
 )]
 use hypha_wire::schema_record::{
     MAX_SCHEMA_RECORD_LEN, SchemaRecordError, parse_half_record, parse_schema_record,

@@ -2,8 +2,8 @@
 //! (#102): a replay cycle that lost input samples warns and keeps running, and holds no
 //! deadline for an upstream. Each lockstep case beside it shows the default. Plain
 //! callbacks run as their samples arrive in both modes (#153).
-#![allow(clippy::expect_used, reason = "a test fails on a refused setup step")]
-#![allow(clippy::arithmetic_side_effects, reason = "test times are small constants")]
+#![expect(clippy::expect_used, reason = "a test fails on a refused setup step")]
+#![expect(clippy::arithmetic_side_effects, reason = "test times are small constants")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

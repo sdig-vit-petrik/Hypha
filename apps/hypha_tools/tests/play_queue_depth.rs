@@ -1,5 +1,10 @@
 //! The transport queue of a replayed topic.
-#![allow(clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects,
+    reason = "a failing test stops with its message"
+)]
 
 mod common;
 

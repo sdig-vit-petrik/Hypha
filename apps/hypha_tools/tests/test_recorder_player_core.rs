@@ -1,10 +1,7 @@
 //! Tests for pure MCAP recording and replay core functionality across all compression modes.
 
-#![allow(clippy::unwrap_used)]
-#![allow(clippy::indexing_slicing)]
-#![allow(clippy::cast_possible_truncation)]
-#![allow(clippy::cast_sign_loss)]
-#![allow(clippy::cast_precision_loss)]
+#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
+#![expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
 
 use hypha_tools::player::Player;
 use hypha_tools::recorder::{McapCompression, RecordSample, Recorder};

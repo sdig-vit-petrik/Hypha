@@ -11,7 +11,7 @@ use hypha_iceoryx2::Iox2Transport;
 use hypha_testkit::unique_name;
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn dropped_latched_publisher_does_not_replay_to_a_late_subscriber() {
     let transport = Iox2Transport::with_name(&unique_name("latch_lifetime"))
         .expect("an iceoryx2 transport: /dev/shm and /tmp/iceoryx2 must be writable");

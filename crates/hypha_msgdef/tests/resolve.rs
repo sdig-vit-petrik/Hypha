@@ -11,7 +11,7 @@ use hypha_msgdef::spec::{
 };
 
 // The fixture lists the complete supported message graph in definition order.
-#[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines, reason = "a failing test stops with its message")]
 fn build_full_spec_set() -> SpecSet {
     let mut specs = SpecSet::new();
 
@@ -225,7 +225,7 @@ fn build_full_spec_set() -> SpecSet {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn std_msgs_header_identity() {
     let specs = build_full_spec_set();
     let result = message_identity(&specs, &TypeName::new("std_msgs", "Header"))
@@ -234,7 +234,7 @@ fn std_msgs_header_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn std_msgs_bool_identity() {
     let specs = build_full_spec_set();
     let result =
@@ -243,7 +243,7 @@ fn std_msgs_bool_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn std_msgs_string_identity() {
     let specs = build_full_spec_set();
     let result = message_identity(&specs, &TypeName::new("std_msgs", "String"))
@@ -252,7 +252,7 @@ fn std_msgs_string_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn std_msgs_float64_identity() {
     let specs = build_full_spec_set();
     let result = message_identity(&specs, &TypeName::new("std_msgs", "Float64"))
@@ -261,7 +261,7 @@ fn std_msgs_float64_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn geometry_msgs_point_identity() {
     let specs = build_full_spec_set();
     let result = message_identity(&specs, &TypeName::new("geometry_msgs", "Point"))
@@ -270,7 +270,7 @@ fn geometry_msgs_point_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn geometry_msgs_vector3_identity() {
     let specs = build_full_spec_set();
     let result = message_identity(&specs, &TypeName::new("geometry_msgs", "Vector3"))
@@ -279,7 +279,7 @@ fn geometry_msgs_vector3_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn geometry_msgs_quaternion_identity() {
     let specs = build_full_spec_set();
     let result = message_identity(&specs, &TypeName::new("geometry_msgs", "Quaternion"))
@@ -288,7 +288,7 @@ fn geometry_msgs_quaternion_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn geometry_msgs_pose_identity() {
     let specs = build_full_spec_set();
     let result = message_identity(&specs, &TypeName::new("geometry_msgs", "Pose"))
@@ -297,7 +297,7 @@ fn geometry_msgs_pose_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn geometry_msgs_pose_stamped_identity() {
     let specs = build_full_spec_set();
     let result = message_identity(&specs, &TypeName::new("geometry_msgs", "PoseStamped"))
@@ -306,7 +306,7 @@ fn geometry_msgs_pose_stamped_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn geometry_msgs_transform_identity() {
     let specs = build_full_spec_set();
     let result = message_identity(&specs, &TypeName::new("geometry_msgs", "Transform"))
@@ -315,7 +315,7 @@ fn geometry_msgs_transform_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn geometry_msgs_transform_stamped_identity() {
     let specs = build_full_spec_set();
     let result = message_identity(&specs, &TypeName::new("geometry_msgs", "TransformStamped"))
@@ -324,7 +324,7 @@ fn geometry_msgs_transform_stamped_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn tf2_msgs_tfmessage_identity() {
     let specs = build_full_spec_set();
     let result = message_identity(&specs, &TypeName::new("tf2_msgs", "TFMessage"))
@@ -333,7 +333,7 @@ fn tf2_msgs_tfmessage_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn simple_type_no_separator() {
     let specs = build_full_spec_set();
     let text =
@@ -342,7 +342,7 @@ fn simple_type_no_separator() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn pose_stamped_contains_dependencies_exactly_once() {
     let specs = build_full_spec_set();
     let text = definition_text(&specs, &TypeName::new("geometry_msgs", "PoseStamped"))
@@ -362,7 +362,7 @@ fn pose_stamped_contains_dependencies_exactly_once() {
 }
 
 #[test]
-#[allow(clippy::panic)]
+#[expect(clippy::panic, reason = "a failing test stops with its message")]
 fn missing_type_error() {
     let mut specs = SpecSet::new();
     specs.insert(MessageSpec {
@@ -386,7 +386,7 @@ fn missing_type_error() {
 }
 
 #[test]
-#[allow(clippy::panic)]
+#[expect(clippy::panic, reason = "a failing test stops with its message")]
 fn cycle_detection_direct() {
     let mut specs = SpecSet::new();
     specs.insert(MessageSpec {
@@ -409,7 +409,7 @@ fn cycle_detection_direct() {
 }
 
 #[test]
-#[allow(clippy::panic)]
+#[expect(clippy::panic, reason = "a failing test stops with its message")]
 fn cycle_detection_indirect() {
     let mut specs = SpecSet::new();
     specs.insert(MessageSpec {
@@ -441,7 +441,11 @@ fn cycle_detection_indirect() {
 }
 
 #[test]
-#[allow(clippy::expect_used, clippy::indexing_slicing)]
+#[expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "a failing test stops with its message"
+)]
 fn constants_before_fields() {
     let mut specs = SpecSet::new();
     specs.insert(MessageSpec {
@@ -475,7 +479,7 @@ fn constants_before_fields() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn fixed_array_field_rendering() {
     let mut specs = SpecSet::new();
     specs.insert(MessageSpec {
@@ -494,7 +498,7 @@ fn fixed_array_field_rendering() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn variable_array_field_rendering() {
     let mut specs = SpecSet::new();
     specs.insert(MessageSpec {
@@ -513,7 +517,7 @@ fn variable_array_field_rendering() {
 }
 
 #[test]
-#[allow(clippy::expect_used, clippy::panic)]
+#[expect(clippy::panic, reason = "a failing test stops with its message")]
 fn missing_root_type() {
     let specs = SpecSet::new();
     let result = message_identity(&specs, &TypeName::new("test", "NonExistent"));
@@ -527,7 +531,7 @@ fn missing_root_type() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn add_two_ints_service_has_the_ros_identity() {
     let service = parse_service(
         TypeName::new("rospy_tutorials", "AddTwoInts"),
@@ -542,7 +546,7 @@ fn add_two_ints_service_has_the_ros_identity() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn service_halves_carry_their_own_ros_identity() {
     // The request and response MD5 values are the ones ROS 1 gives AddTwoInts' halves.
     let service = parse_service(
@@ -560,7 +564,7 @@ fn service_halves_carry_their_own_ros_identity() {
 }
 
 /// A chain of `levels` message types, `p/T0` holding `p/T1` holding … holding an `int32`.
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn chain_specs(levels: usize) -> SpecSet {
     let mut specs = SpecSet::new();
     for level in 0..levels {
@@ -575,7 +579,7 @@ fn chain_specs(levels: usize) -> SpecSet {
 }
 
 #[test]
-#[allow(clippy::expect_used, clippy::panic)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_chain_at_the_nesting_limit_resolves_and_one_level_more_is_refused() {
     let root = TypeName::new("p", "T0");
     message_identity(&chain_specs(MAX_NESTING_DEPTH), &root)
@@ -590,7 +594,7 @@ fn a_chain_at_the_nesting_limit_resolves_and_one_level_more_is_refused() {
 
 /// `p/Root` holds `p/T{j}` for every multiple of 60 below `levels`, descending, so each
 /// shared type is first reached on a shallow path; the chain from `p/T0` holds an `int32`.
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn shared_chain_specs(levels: usize) -> SpecSet {
     let mut specs = SpecSet::new();
     let shared: Vec<usize> = (0..levels).step_by(60).rev().collect();
@@ -611,7 +615,6 @@ fn shared_chain_specs(levels: usize) -> SpecSet {
 }
 
 #[test]
-#[allow(clippy::expect_used, clippy::panic)]
 fn a_type_first_reached_on_a_shallow_path_has_its_deep_path_checked() {
     let root = TypeName::new("p", "Root");
     let result = message_identity(&shared_chain_specs(200), &root);
@@ -623,7 +626,6 @@ fn a_type_first_reached_on_a_shallow_path_has_its_deep_path_checked() {
 
 #[test]
 #[cfg_attr(miri, ignore = "a scale test: the chain takes Miri more than ten minutes")]
-#[allow(clippy::expect_used, clippy::panic)]
 fn a_large_shared_chain_is_refused_at_the_limit_without_recursing() {
     let root = TypeName::new("p", "Root");
     let result = message_identity(&shared_chain_specs(200_000), &root);
@@ -634,7 +636,7 @@ fn a_large_shared_chain_is_refused_at_the_limit_without_recursing() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_definition_that_expands_past_the_cap_is_refused() {
     let mut specs = SpecSet::new();
     for level in 0..17_usize {
@@ -656,7 +658,7 @@ fn a_definition_that_expands_past_the_cap_is_refused() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_fixed_array_of_messages_counts_its_length() {
     let element = parse_message(TypeName::new("p", "E"), "int8 x\n").expect("parses");
     let root = TypeName::new("p", "Holder");

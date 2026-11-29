@@ -11,12 +11,12 @@
 //! The same participant joins two cycles of one node by a topic (#307,
 //! `docs/execution-model.md` §11.1): the reader's steps read what the sender's earlier steps
 //! sent, whatever the chunk and whichever cycle a turn runs first.
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::unwrap_used,
     clippy::panic,
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing
+    clippy::indexing_slicing,
+    reason = "a failing test stops with its message"
 )]
 
 #[path = "service_lockstep/harness.rs"]

@@ -2,7 +2,7 @@
 //! The test raises SIGBUS in a child process: this test binary, run again.
 //! Linux only: elsewhere hypha installs no SIGBUS handler (`hypha_sys::signal`).
 #![cfg(target_os = "linux")]
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::{create_node, unique};

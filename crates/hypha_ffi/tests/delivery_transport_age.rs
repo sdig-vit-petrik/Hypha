@@ -1,5 +1,5 @@
 //! A `WaitSet` data delivery reports the transport age of its frame.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::attach;

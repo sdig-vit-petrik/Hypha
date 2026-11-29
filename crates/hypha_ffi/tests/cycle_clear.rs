@@ -1,6 +1,11 @@
 //! A step clears its inputs through the C ABI (#213), on simulated time: the clear at a
 //! step forgets what that step's cut admitted, the same in every run and every chunking.
-#![allow(clippy::arithmetic_side_effects, clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "a failing test stops with its message"
+)]
 
 mod common;
 use crate::common::replay::*;

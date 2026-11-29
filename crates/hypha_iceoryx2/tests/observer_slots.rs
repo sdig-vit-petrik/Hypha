@@ -1,14 +1,12 @@
 //! An undeclared subscriber never takes a slot a declared subscriber is entitled to.
 
-#![allow(clippy::expect_used)]
-
 use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
 use hypha_iceoryx2::Iox2Transport;
 use hypha_iceoryx2::qos::RESERVED_OBSERVER_SUBSCRIBERS;
 use hypha_testkit::unique_name as unique;
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn an_undeclared_subscriber_never_takes_a_declared_subscribers_slot() {
     const DECLARED_SUBSCRIBERS: usize = 2;
     let transport = Iox2Transport::with_name(&unique("observer_slots")).expect("transport");

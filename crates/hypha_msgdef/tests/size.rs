@@ -1,5 +1,9 @@
 //! The fixed encoded size of a verified definition, and its refusals.
-#![allow(clippy::expect_used, clippy::arithmetic_side_effects)]
+#![expect(
+    clippy::expect_used,
+    clippy::arithmetic_side_effects,
+    reason = "a failing test stops with its message"
+)]
 
 use std::fmt::Write as _;
 

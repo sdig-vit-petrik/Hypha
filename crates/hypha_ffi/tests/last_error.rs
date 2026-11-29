@@ -1,5 +1,4 @@
 //! `hypha_last_error` carries the reason of the last refusal on the calling thread.
-#![allow(clippy::expect_used)]
 
 mod common;
 use crate::common::{c_text, create_node, last_error, unique};

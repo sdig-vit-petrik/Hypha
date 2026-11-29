@@ -1,6 +1,5 @@
 //! C ABI tests for `hypha_waitset_attach`: refusals by kind and ownership of `context`.
 //! A field a refusal must not read holds a dangling pointer.
-#![allow(clippy::expect_used)]
 
 mod common;
 use crate::common::attach;

@@ -1,7 +1,6 @@
 //! The step-time distribution: accuracy against exact quantiles, the window, the memory.
 
-#![allow(
-    clippy::expect_used,
+#![expect(
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
     clippy::cast_possible_truncation,

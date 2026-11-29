@@ -1,5 +1,4 @@
 //! The status mapping and the schema boundary checks at the C ABI.
-#![allow(clippy::expect_used)]
 
 use hypha_ffi::*;
 

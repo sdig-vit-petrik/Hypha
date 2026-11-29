@@ -1,5 +1,9 @@
 //! A node takes its `node.name` from a file that the parameter file includes.
-#![allow(clippy::expect_used, clippy::indexing_slicing)]
+#![expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "a failing test stops with its message"
+)]
 
 mod common;
 use crate::common::{create_node_with_file, unique};

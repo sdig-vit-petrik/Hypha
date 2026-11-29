@@ -1,12 +1,10 @@
 //! A cycle step lends output slots and fills them in place (`hypha_cycle_emission_lend`):
 //! several at once beside a reserve, sent shrunk in the order of the sends, a returned loan
 //! sends nothing and gives its count back, and an unsent one goes back at the step's end.
-#![allow(
-    clippy::arithmetic_side_effects,
+#![expect(
     clippy::expect_used,
     clippy::too_many_lines,
-    clippy::unwrap_used,
-    clippy::indexing_slicing
+    reason = "a failing test stops with its message"
 )]
 
 mod common;

@@ -1,11 +1,11 @@
 //! The harness of the service lockstep tests: a recording, C++ participants, a replay and
 //! the facts they print.
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::unwrap_used,
-    clippy::panic,
     clippy::arithmetic_side_effects,
-    clippy::indexing_slicing
+    clippy::indexing_slicing,
+    reason = "a failing test stops with its message"
 )]
 
 use hypha_testkit::wait_until;

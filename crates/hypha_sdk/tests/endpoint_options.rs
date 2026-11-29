@@ -1,7 +1,5 @@
 //! Endpoint option builders for publishers and subscribers.
 
-#![allow(clippy::expect_used)]
-
 use hypha_sdk::{PayloadCapacity, PublisherOptions, SubscriberOptions};
 
 #[test]

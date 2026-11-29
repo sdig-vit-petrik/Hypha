@@ -1,10 +1,9 @@
 //! Single-copy emission, observed on the bus: a subscriber receives the bytes the step
 //! wrote, in the order the step staged them.
-#![allow(
-    clippy::arithmetic_side_effects,
+#![expect(
     clippy::expect_used,
     clippy::too_many_lines,
-    clippy::unwrap_used
+    reason = "a failing test stops with its message"
 )]
 
 mod common;

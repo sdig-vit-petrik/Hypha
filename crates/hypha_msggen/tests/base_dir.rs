@@ -2,7 +2,7 @@
 //! application adds to). They resolve the added definitions' field types and are never
 //! emitted; a definition of a name the package has is refused.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

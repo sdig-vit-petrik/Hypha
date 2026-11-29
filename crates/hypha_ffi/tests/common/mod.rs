@@ -1,6 +1,6 @@
 //! Shared helpers for independent C ABI integration-test binaries.
 // Each test binary uses only some helpers.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 
 pub(crate) mod attach;
 pub(crate) mod introspection;

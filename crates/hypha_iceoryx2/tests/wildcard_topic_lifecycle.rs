@@ -9,7 +9,7 @@ use hypha_core::port::{PortError, QosRequest, TopicSpec};
 use hypha_iceoryx2::{Iox2Publisher, Iox2Subscriber, Iox2Transport};
 use hypha_testkit::unique_name;
 
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn send(publisher: &mut Iox2Publisher, payload: &[u8]) {
     let mut loan = publisher.loan(payload.len()).expect("loan");
     loan.as_mut_bytes().copy_from_slice(payload);
@@ -17,7 +17,7 @@ fn send(publisher: &mut Iox2Publisher, payload: &[u8]) {
 }
 
 /// Polls for up to `window`, sending on each pass; true when a sample arrived.
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn receives_within(
     subscriber: &mut Iox2Subscriber,
     publisher: &mut Iox2Publisher,
@@ -35,7 +35,7 @@ fn receives_within(
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_publisher_present_at_subscribe_time_is_followed() {
     let transport = Iox2Transport::with_name(&unique_name("oneshot_early")).expect("transport");
     let prefix = format!("/{}", unique_name("early"));
@@ -59,7 +59,7 @@ fn a_publisher_present_at_subscribe_time_is_followed() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_publisher_that_starts_later_is_not_followed() {
     let transport = Iox2Transport::with_name(&unique_name("oneshot_late")).expect("transport");
     let prefix = format!("/{}", unique_name("late"));
@@ -90,7 +90,7 @@ fn a_publisher_that_starts_later_is_not_followed() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_wildcard_refuses_a_matching_topic_with_insufficient_queue_depth() {
     let transport = Iox2Transport::with_name(&unique_name("oneshot_qos")).expect("transport");
     let prefix = format!("/{}", unique_name("qos"));
@@ -105,7 +105,7 @@ fn a_wildcard_refuses_a_matching_topic_with_insufficient_queue_depth() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_wildcard_reports_exhausted_subscriber_capacity() {
     let transport = Iox2Transport::with_name(&unique_name("oneshot_capacity")).expect("transport");
     let prefix = format!("/{}", unique_name("capacity"));

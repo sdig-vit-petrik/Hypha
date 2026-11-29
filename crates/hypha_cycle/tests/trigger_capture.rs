@@ -1,6 +1,6 @@
 //! The trigger bindings of a data-triggered cycle.
 
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,

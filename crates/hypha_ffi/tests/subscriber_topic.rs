@@ -1,5 +1,5 @@
 //! `hypha_subscriber_topic` gives the topic a subscriber resolved at creation.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::unique;

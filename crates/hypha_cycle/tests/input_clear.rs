@@ -1,7 +1,12 @@
 //! A step clears an input (#213): it forgets the held value and the samples that its
 //! capture admitted and left pending; a sample after the clear is judged as new.
 
-#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#![expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "a failing test stops with its message"
+)]
 
 mod common;
 use common::RunIteration;

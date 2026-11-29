@@ -1,6 +1,5 @@
 //! `slow_callback_ms` of the `[log]` table: validated here, read by the node, not part of
 //! the process's logging configuration (#128).
-#![allow(clippy::expect_used)]
 
 mod support;
 

@@ -1,5 +1,5 @@
 //! One subscriber has one delivery style: the second claim is refused with `InvalidOperation`.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::attach;

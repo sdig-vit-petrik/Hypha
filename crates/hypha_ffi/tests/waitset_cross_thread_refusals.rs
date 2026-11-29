@@ -1,6 +1,9 @@
 //! While a `WaitSet` runs on one thread, calls from another that would run, detach,
 //! destroy or configure are refused with `InvalidState` and change nothing.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+#![expect(
+    clippy::expect_used,
+    reason = "a failed test setup should stop the test with its message"
+)]
 
 mod common;
 use common::attach;

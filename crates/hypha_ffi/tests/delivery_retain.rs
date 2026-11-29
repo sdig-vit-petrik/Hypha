@@ -2,7 +2,12 @@
 //! past the call, the payload stays in place until `hypha_received_sample_release` on any
 //! thread, and the subscriber's counters show the budget. The rules of the budget and of a
 //! kept delivery are tested where they live, in `hypha_node` (#341).
-#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::as_conversions)]
+#![expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    reason = "a failing test stops with its message"
+)]
 
 mod common;
 use crate::common::attach;

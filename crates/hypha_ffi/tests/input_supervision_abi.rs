@@ -1,9 +1,10 @@
 //! Input supervision across the C ABI: declaration checks and the image report.
-#![allow(
+#![expect(
     clippy::arithmetic_side_effects,
     clippy::expect_used,
     clippy::too_many_lines,
-    clippy::indexing_slicing
+    clippy::indexing_slicing,
+    reason = "a failing test stops with its message"
 )]
 
 mod common;

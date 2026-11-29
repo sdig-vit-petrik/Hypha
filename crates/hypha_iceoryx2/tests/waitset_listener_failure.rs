@@ -1,5 +1,5 @@
 //! A `WaitSet` that cannot open a subscriber's listener reports the real cause.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
 use hypha_iceoryx2::Iox2Transport;

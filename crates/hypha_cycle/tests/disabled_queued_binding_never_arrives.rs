@@ -1,5 +1,9 @@
 //! A disabled queued input never arrives, and its sample budget is validated.
-#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#![expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "a failing test stops with its message"
+)]
 mod common;
 use common::RunIteration;
 use hypha_cycle::{

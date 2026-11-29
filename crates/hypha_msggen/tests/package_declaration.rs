@@ -1,7 +1,7 @@
 //! `--package`, `--msg-dir`, `--srv-dir` and `--dependency <package>=<dir>`; the
 //! directory names carry no meaning.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -371,7 +371,7 @@ pub(crate) fn resolve_payload(spec: &TopicSpec) -> Result<PayloadCapacity, PortE
 }
 
 #[cfg(test)]
-#[allow(clippy::arithmetic_side_effects, clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tests {
     use super::{
         FRAMEWORK_TOPICS, QOS_ATTRIBUTE, RESERVED_OBSERVER_SUBSCRIBERS, SubscriberSlots,

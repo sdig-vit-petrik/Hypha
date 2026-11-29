@@ -1,6 +1,6 @@
 //! Schema calls from a dispatcher callback: one that waits for a round trip is refused
 //! with `InvalidState`; `hypha_schema_lookup` of a definition the node holds is not.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::attach;

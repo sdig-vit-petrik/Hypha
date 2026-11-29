@@ -1,9 +1,13 @@
 //! What a listing of the domain costs a recorder that follows a 1 kHz topic while the graph is
 //! quiet: the samples that overrun its queue while the loop is away. A measurement: it prints
 //! the count and bounds it loosely, as the machine decides how many listings fit.
-#![allow(clippy::expect_used, clippy::print_stdout)]
+#![expect(
+    clippy::expect_used,
+    clippy::print_stdout,
+    reason = "a failing test stops with its message"
+)]
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 mod common;
 
 use hypha_sdk::BusNode;

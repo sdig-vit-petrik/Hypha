@@ -1,7 +1,7 @@
 //! A host `iceoryx2.toml` must not change the domain's iceoryx2 configuration.
 //! Its own test binary: the global configuration is set once per process.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -3,7 +3,7 @@
 //! Linux only: macOS's kernel coalesces timers and defers a wake-up by up to half the wait,
 //! so there every wake of a loaded host can come 0.65 ms after a 1.3 ms deadline.
 #![cfg(target_os = "linux")]
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::arithmetic_side_effects,
     reason = "a failed setup stops the test with its message; Time and Duration operators saturate"

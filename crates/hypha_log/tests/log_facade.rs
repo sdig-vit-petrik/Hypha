@@ -1,5 +1,5 @@
 //! Records of the `log` crate reach the engine, and the module level decides.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 

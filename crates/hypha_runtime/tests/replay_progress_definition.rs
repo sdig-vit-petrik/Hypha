@@ -1,5 +1,5 @@
 //! The player's replay message definitions match the generator's text.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::path::PathBuf;
 

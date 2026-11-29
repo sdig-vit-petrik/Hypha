@@ -1,10 +1,5 @@
 //! Faithful replay under simulated time, through the C ABI.
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::unwrap_used
-)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::attach;

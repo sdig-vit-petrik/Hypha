@@ -1,6 +1,6 @@
 //! Tests for the `hypha launch` command line.
 
-#![allow(clippy::unwrap_used)]
+#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 
 use hypha_tools::launch_cli::{LaunchCommand, parse_launch_arguments};
 use std::path::PathBuf;

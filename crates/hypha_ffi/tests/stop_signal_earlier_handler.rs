@@ -1,6 +1,6 @@
 //! A signal handler installed before any node still runs, and an ignored stop signal
 //! stays ignored. All but the first test run in a child process: this binary, run again.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::os::raw::{c_int, c_void};
 use std::process::{Command, Output};

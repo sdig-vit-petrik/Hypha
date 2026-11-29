@@ -1,7 +1,7 @@
 //! A parameter file that `hypha_config_create` refuses is reported on standard error.
 //! The refusal runs in a child process: the log engine is process-wide.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::process::Command;
 

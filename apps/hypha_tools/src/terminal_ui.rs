@@ -104,7 +104,10 @@ impl TerminalController {
     }
 
     /// Renders a real-time progress bar with time stamps, message counters, and playback rate.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one call draws the progress line from its parts"
+    )]
     pub fn render_progress(
         &self,
         elapsed_sec: f64,
@@ -124,9 +127,18 @@ impl TerminalController {
 
         let cols = size().map_or(80, |(w, _)| w as usize);
         let bar_width = cols.saturating_sub(58).clamp(10, 35);
-        #[allow(clippy::cast_precision_loss)]
-        #[allow(clippy::cast_possible_truncation)]
-        #[allow(clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "the ratio is in 0..=1, so the filled cells are a whole number in 0..=bar_width"
+        )]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the ratio is in 0..=1, so the filled cells are a whole number in 0..=bar_width"
+        )]
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "the ratio is in 0..=1, so the filled cells are a whole number in 0..=bar_width"
+        )]
         let filled = {
             let width_f64 = bar_width as f64;
             let filled_f64 = (ratio * width_f64).round();
@@ -215,13 +227,22 @@ fn owns_terminal() -> bool {
 
 fn format_duration(total_sec: f64) -> String {
     let non_neg = total_sec.max(0.0);
-    #[allow(clippy::cast_possible_truncation)]
-    #[allow(clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "non_neg is a non-negative number of seconds; floor() keeps it whole"
+    )]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "non_neg is a non-negative number of seconds; floor() keeps it whole"
+    )]
     let sec_integral = non_neg.floor() as u64;
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "whole seconds of a displayed time are exact in f64 up to 2^53 s"
+    )]
     let frac = non_neg - (sec_integral as f64);
     let tenths_value = (frac * 10.0).floor();
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(clippy::cast_possible_truncation, reason = "tenths_value is a whole number in 0..10")]
     let tenths_int = tenths_value as i32;
     let sub_sec_tenth = u32::try_from(tenths_int).unwrap_or(0);
 

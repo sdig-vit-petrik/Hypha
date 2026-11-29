@@ -1,6 +1,6 @@
 //! What a reader needs to follow the streams of a name as they appear (#209): a watch of the
 //! graph event, and a subscription to one stream by its schema hash.
-#![allow(clippy::expect_used, clippy::panic)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::time::{Duration, Instant};
 

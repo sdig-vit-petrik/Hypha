@@ -8,7 +8,10 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 /// Write `source` to a fresh file called `name` and load it. The file is
 /// removed again, so the returned error names a path that no longer exists.
-#[allow(clippy::expect_used)]
+#[allow(
+    clippy::expect_used,
+    reason = "a module shared by several test binaries: each uses only some of it"
+)]
 pub(crate) fn from_text(source: &str, name: &str) -> Result<Parameters, ParameterLoadError> {
     let dir = std::env::temp_dir().join(format!(
         "hypha_core_text_{}_{}",

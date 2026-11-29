@@ -1,6 +1,6 @@
 //! Schema resolution from a dispatcher callback is refused with `InvalidState`, even for
 //! a hash the node resolved before the run.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;

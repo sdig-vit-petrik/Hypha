@@ -1,7 +1,7 @@
 //! Topic name overloading (#209): a topic name carries one stream for each schema, and
 //! each stream is a service of its own, with its own policy, queues and publishers.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 use support::sealed_send;

@@ -1,5 +1,5 @@
 //! The node introspection rows and the snapshot call.
-#![allow(clippy::expect_used, clippy::too_many_lines)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::c_text;

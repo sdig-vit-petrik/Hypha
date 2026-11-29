@@ -70,7 +70,11 @@ pub fn decode_report(
 }
 
 #[cfg(test)]
-#[allow(clippy::arithmetic_side_effects, clippy::expect_used, clippy::unwrap_used)]
+#[expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "a failing test stops with its message"
+)]
 mod tests {
     use hypha_core::message::EncodeInto as _;
 

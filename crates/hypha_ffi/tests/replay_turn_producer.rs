@@ -1,12 +1,7 @@
 //! A producer in the same `WaitSet` as a replay cycle, run after the cycle's steps on a
 //! turn, publishes into the cycle's input: the turn drains that input again before it
 //! reports, so the queue holds one turn of the producer's output.
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::unwrap_used
-)]
+#![expect(clippy::arithmetic_side_effects, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::replay::*;

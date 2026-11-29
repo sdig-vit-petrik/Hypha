@@ -1,6 +1,6 @@
 //! Every creation order of publisher, subscriber and wildcard subscriber communicates.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 use support::sealed_send;

@@ -1,5 +1,5 @@
 //! A replayed topic another process already publishes is reported once; the replay still runs.
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
 
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;

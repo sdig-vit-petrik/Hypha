@@ -1,6 +1,6 @@
 //! Verification of topic resource and capacity limits in `hypha_iceoryx2`.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 use support::sealed_send;
@@ -32,7 +32,7 @@ fn safe_defaults_are_applied_to_service() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn subscriber_resource_limit_enforced_at_capacity() {
     let transport = Iox2Transport::new()
         .expect("an iceoryx2 transport: /dev/shm and /tmp/iceoryx2 must be writable");
@@ -86,7 +86,7 @@ fn multiple_publishers_succeed_because_domain_config_owns_limits() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn endpoint_opens_service_with_more_capacity_than_it_needs() {
     let transport = Iox2Transport::new()
         .expect("an iceoryx2 transport: /dev/shm and /tmp/iceoryx2 must be writable");
@@ -107,7 +107,7 @@ fn endpoint_opens_service_with_more_capacity_than_it_needs() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn subscriber_exceeding_service_max_buffer_size_fails_in_every_start_order() {
     let transport = Iox2Transport::new()
         .expect("an iceoryx2 transport: /dev/shm and /tmp/iceoryx2 must be writable");
@@ -132,7 +132,7 @@ fn subscriber_exceeding_service_max_buffer_size_fails_in_every_start_order() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn wildcard_attaches_to_services_without_altering_configuration() {
     let transport = Iox2Transport::new()
         .expect("an iceoryx2 transport: /dev/shm and /tmp/iceoryx2 must be writable");

@@ -1,5 +1,9 @@
 //! Tests of the node graph: edges, loop grading, filters and the DOT export.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "a failing test stops with its message"
+)]
 
 use super::*;
 use hypha_sdk::msgs::hypha_msgs::{IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput};

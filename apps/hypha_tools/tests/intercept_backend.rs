@@ -1,10 +1,11 @@
 //! `hypha intercept` on the bus: a producer, the backend binary, and a consumer.
-#![allow(
+#![expect(
     clippy::expect_used,
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::panic,
-    clippy::arithmetic_side_effects
+    clippy::arithmetic_side_effects,
+    reason = "a failing test stops with its message"
 )]
 
 use std::collections::BTreeMap;

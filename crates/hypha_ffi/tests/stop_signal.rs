@@ -1,5 +1,4 @@
 //! SIGINT and SIGTERM ask every node of the process to stop. Each test runs in its own process.
-#![allow(clippy::expect_used)]
 
 use std::sync::{Mutex, PoisonError};
 

@@ -1,6 +1,6 @@
 //! The SDK view of the publisher count for a raw subscriber.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::time::{Duration, Instant};
 

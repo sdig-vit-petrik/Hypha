@@ -1,5 +1,5 @@
 //! Transport timing read back from a received sample.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_sdk::{BusNode, SubscriberOptions};
 use hypha_testkit::unique_name;

@@ -1,9 +1,13 @@
 //! A recording is evidence: a stream that joins a followed name after the recording began is
 //! recorded from the moment the recorder followed it, and the recorder says how many samples the
 //! stream had sent before (H1 of the fourth review of #268).
-#![allow(clippy::expect_used, clippy::print_stdout, clippy::panic)]
+#![expect(
+    clippy::expect_used,
+    clippy::print_stdout,
+    reason = "a failing test stops with its message"
+)]
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 mod common;
 
 use hypha_sdk::BusNode;

@@ -1,7 +1,7 @@
 //! Tests for the tmux commands that `hypha launch up` runs.
 
-#![allow(clippy::unwrap_used)]
-#![allow(clippy::indexing_slicing)]
+#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
+#![expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
 
 use hypha_tools::launch_session::{
     SETUP_WINDOW_NAME, session_name, session_theme, tmux_args, up_commands, window_theme,

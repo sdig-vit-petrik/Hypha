@@ -53,7 +53,7 @@ impl RosTime {
 
     /// The value as nanoseconds since its epoch.
     #[must_use]
-    #[allow(
+    #[expect(
         clippy::arithmetic_side_effects,
         reason = "u32::MAX seconds plus u32::MAX nanoseconds stays below u64::MAX"
     )]

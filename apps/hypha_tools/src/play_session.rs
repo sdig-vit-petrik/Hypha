@@ -8,7 +8,11 @@ mod reports;
 mod restart;
 mod start;
 #[cfg(test)]
-#[allow(clippy::arithmetic_side_effects, clippy::expect_used, clippy::unwrap_used)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "a failing test stops with its message"
+)]
 mod tests;
 mod waiting;
 

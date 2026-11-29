@@ -1,6 +1,9 @@
 //! A callback may detach a registration of its own `WaitSet` during the run.
 //! Each test runs in its own process under nextest.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+#![expect(
+    clippy::expect_used,
+    reason = "a failed test setup should stop the test with its message"
+)]
 
 mod common;
 

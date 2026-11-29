@@ -1,6 +1,6 @@
 //! What a subscriber says and shows about the other versions of its topic (#209).
 //! Each test needs its own process (nextest).
-#![allow(clippy::expect_used, clippy::print_stdout)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::attach;

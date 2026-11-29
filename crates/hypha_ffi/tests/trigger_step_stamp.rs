@@ -4,13 +4,10 @@
 //! output is not the stamp of the trigger sample that caused it. On simulated time the
 //! step runs at the trigger sample's send time T, and its outputs carry T. Every bound
 //! below holds by construction, so none depends on how long the machine takes.
-#![allow(
-    clippy::arithmetic_side_effects,
+#![expect(
     clippy::expect_used,
     clippy::indexing_slicing,
     clippy::panic,
-    clippy::too_many_lines,
-    clippy::unwrap_used,
     reason = "a test asserts on known values and fails loudly"
 )]
 

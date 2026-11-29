@@ -1,6 +1,6 @@
 //! Staleness, stagnation, ignore and clock rules of input supervision.
 
-#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use common::RunIteration;

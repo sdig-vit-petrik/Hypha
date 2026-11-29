@@ -9,7 +9,7 @@
 //! needs writable iceoryx2 shared-memory paths (`/dev/shm`, `/tmp/iceoryx2`), outside a
 //! sandbox.
 
-#![allow(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};

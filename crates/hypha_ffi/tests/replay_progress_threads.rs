@@ -1,5 +1,9 @@
 //! Replay progress against the threads of a node. The clock case holds [`SERIAL`].
-#![allow(clippy::arithmetic_side_effects, clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "a failing test stops with its message"
+)]
 
 use std::ffi::c_void;
 use std::ptr;

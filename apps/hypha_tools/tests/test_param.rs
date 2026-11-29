@@ -4,7 +4,7 @@ use std::fs;
 use std::process::Command;
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn toml_parameter_reader_leaves_the_file_as_written() {
     let tmp_path =
         std::env::temp_dir().join(format!("test_hypha_param_{}.toml", std::process::id()));
@@ -44,7 +44,7 @@ fn toml_parameter_reader_leaves_the_file_as_written() {
 }
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn help_exits_zero_and_usage_error_does_not() {
     let binary = env!("CARGO_BIN_EXE_hypha");
 
@@ -62,7 +62,7 @@ struct IncludeTree {
 }
 
 impl IncludeTree {
-    #[allow(clippy::unwrap_used)]
+    #[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
     fn new(name: &str, root: &str, first: &str, second: &str) -> Self {
         let directory =
             std::env::temp_dir().join(format!("hypha_param_{name}_{}", std::process::id()));
@@ -89,7 +89,7 @@ fn param(arguments: &[&str]) -> std::process::Output {
     output.unwrap_or_else(|error| unreachable_output(&error))
 }
 
-#[allow(clippy::panic)]
+#[expect(clippy::panic, reason = "a failing test stops with its message")]
 fn unreachable_output(error: &std::io::Error) -> std::process::Output {
     panic!("cannot run hypha param: {error}")
 }

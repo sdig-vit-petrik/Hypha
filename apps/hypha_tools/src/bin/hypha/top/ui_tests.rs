@@ -1,5 +1,5 @@
 //! Drawing and formatting tests of the main `hypha top` view, on a `TestBackend`.
-#![allow(clippy::unwrap_used)]
+#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 
 use super::*;
 use ratatui::Terminal;

@@ -202,7 +202,10 @@ fn parse_cputime(text: &str) -> Option<Duration> {
 pub fn format_memory(bytes: u64) -> String {
     let units = ["B", "K", "M", "G", "T"];
     // The float conversion loses precision above 2^53 bytes, far beyond any RSS.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a byte count shown with one decimal: digits past 2^53 bytes never show"
+    )]
     let mut value = bytes as f64;
     let mut unit = 0;
     while value >= 1024.0 && unit < units.len().saturating_sub(1) {
@@ -214,11 +217,11 @@ pub fn format_memory(bytes: u64) -> String {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
+    reason = "a failing test stops with its message"
 )]
 mod tests {
     use super::*;

@@ -5,7 +5,7 @@
 //! two versions of one type, in one process and in two. A frame stamped with another schema
 //! than its stream is `crates/hypha_node/tests/schema_mismatch_frame.rs`: only that crate
 //! reaches the transport.
-#![allow(clippy::expect_used, clippy::panic)]
+#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

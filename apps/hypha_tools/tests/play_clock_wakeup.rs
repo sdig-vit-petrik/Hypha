@@ -1,7 +1,11 @@
 //! `hypha play --clock --rate max` replays in lockstep with a participant that answers at
 //! once. That a report wakes the player's wait, rather than a poll, is tested where the
 //! wait lives: `hypha_sdk/waitset_attach` (a waking subscription ends the run early).
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic, clippy::arithmetic_side_effects)]
+#![expect(
+    clippy::expect_used,
+    clippy::arithmetic_side_effects,
+    reason = "a failing test stops with its message"
+)]
 
 mod common;
 

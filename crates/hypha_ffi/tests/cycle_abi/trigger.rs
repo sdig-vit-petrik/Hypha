@@ -1,6 +1,6 @@
 //! Triggered cycles at the C ABI: refusals at registration and commit, and their
 //! registrations on the `WaitSet`.
-#![allow(
+#![expect(
     clippy::indexing_slicing,
     clippy::panic,
     reason = "a test asserts on known values and fails loudly"

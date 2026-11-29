@@ -1,5 +1,9 @@
 //! Replay progress on one node that runs on the bus clock. Every case holds [`SERIAL`].
-#![allow(clippy::arithmetic_side_effects, clippy::expect_used, clippy::unwrap_used)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "a failing test stops with its message"
+)]
 
 use std::ffi::c_void;
 use std::ptr;
@@ -35,7 +39,7 @@ struct Bus {
     progress: *mut HyphaSubscriber,
     cycles: Vec<*mut HyphaCycle>,
     /// Each recorder keeps its address: its cycle holds it as the step context.
-    #[allow(clippy::vec_box, reason = "a cycle holds the address of its recorder")]
+    #[expect(clippy::vec_box, reason = "a cycle holds the address of its recorder")]
     recorders: Vec<Box<Recorder>>,
 }
 

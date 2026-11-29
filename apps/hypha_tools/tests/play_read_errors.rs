@@ -1,5 +1,10 @@
 //! `hypha play` stops on a read error and refuses a topic that cannot be published.
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a failing test stops with its message"
+)]
 
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;

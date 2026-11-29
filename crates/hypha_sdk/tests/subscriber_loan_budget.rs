@@ -1,5 +1,5 @@
 //! Owning receive loan budget: exhaustion, refusal, and release-then-retry.
-#![allow(clippy::expect_used, reason = "a failed setup or receive is a test failure")]
+#![expect(clippy::expect_used, reason = "a failed setup or receive is a test failure")]
 
 use hypha_node::HyphaStatus;
 use hypha_sdk::{BusNode, RawSubscriber, ReceiveError, SubscriberOptions};

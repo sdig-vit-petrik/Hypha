@@ -1,5 +1,4 @@
 //! The missing-sequence count a subscriber keeps for frames it lost.
-#![allow(clippy::expect_used)]
 
 mod common;
 use crate::common::c_text;
