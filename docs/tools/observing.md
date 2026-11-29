@@ -16,9 +16,30 @@ hypha topic delay <input> <output> [--window <n>]
                                           time from an input topic to an output topic
 hypha topic bw <topic> [--type <type>] [--md5 <prefix>]
                                           bandwidth and mean message size of each stream
+hypha topic pub <topic> ['<toml>'...] [--type <package/Name>] [--msg-path <dir>]... [--latched] [--rate <hz>] [--wait <s>]
+                                          send a message given as TOML
 hypha topic pool --payload <bytes> [--publishers <n>] [--subscribers <n>] [--depth <n>] [--loans <n>]
                                           what a publisher's pool reserves
 ```
+
+`pub` sends one message and exits 0, as `ros2 topic pub --once` does (#413):
+`hypha topic pub /initialpose 'header.frame_id = "map"' 'pose.pose.position.x = 3.0'`.
+
+- The type and its definition come from a stream of the topic on the bus, a publisher's or a
+  subscriber's. `--type` picks one when the streams name several; streams of two definitions are
+  refused with both named. A topic with no such stream needs `--type`; its definition is read from
+  the message paths: those of `--msg-path` in order, then the SDK's `share/hypha/msg`
+  (`<package>/<Name>.msg` or `<package>/msg/<Name>.msg`).
+- The message is TOML in the form of a `hypha service call` request (below). Several arguments are
+  several lines. A field left out is zero, a header's `stamp` and `seq` included. Without a message
+  it prints the type's template and sends nothing.
+- It waits up to `--wait` seconds (default 1) for a subscriber before it sends. With none, it sends
+  anyway and says on standard error that the message reaches nobody.
+- `--rate <hz>` sends again at that rate until SIGINT or SIGTERM.
+- `--latched` sends on a latched publisher and holds it until SIGINT or SIGTERM, so a subscriber that
+  joins later receives the message. A latched message lives as long as its publisher: once `pub`
+  ends, a later subscriber gets nothing.
+- It exits 1 for a type it cannot find, a message that does not fit the type, or a refused send.
 
 `pool` joins no bus. It prints the slots, slot size and shared memory of a publisher whose
 messages are at most `--payload` serialized bytes under a policy of these limits (an omitted limit is
