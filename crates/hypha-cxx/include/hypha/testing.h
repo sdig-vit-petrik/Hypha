@@ -66,10 +66,13 @@
 
 namespace hypha::testing {
 
+template <typename M>
+struct SentMessage;  // Defined in hypha/testing/step_harness_impl.h.
+
 /// @brief Runs the step of a cycle that was not started: no node, no bus.
 ///
 /// Cycle::start() throws while a harness lives. Every send() of a step appends a copy to
-/// sent(port); the next step() clears it.
+/// sent(port); the next step() clears it. allSent(port) keeps every step's (#419).
 class StepHarness final
     : private detail::CaptureStore
     , public detail::HarnessServices
@@ -106,9 +109,7 @@ class StepHarness final
 
     ~StepHarness()
     {
-        for (Store& store : this->stores_) {
-            store.destroy(store.sent);
-        }
+        this->clearSent();
         for (Port* port : this->cycle_.ports_) {
             port->enabledByHarness_ = false;
         }
@@ -251,6 +252,14 @@ class StepHarness final
     template <typename M>
     const std::vector<M>& sent(const Output<M>& port) const;
 
+    /// @brief What every step sent on @p port since the harness was made or clearSent(),
+    ///        in send order, each with the time of its step (CycleTime::now).
+    template <typename M>
+    std::vector<SentMessage<M>> allSent(const Output<M>& port) const;
+
+    /// @brief Forget what the steps sent: sent() and allSent() are empty until a step sends.
+    void clearSent() noexcept;
+
     /// @brief True when the last step called clear() on @p port.
     bool cleared(const Port& port) const;
 
@@ -260,6 +269,7 @@ class StepHarness final
         const Port* port;
         void*       sent;
         void (*destroy)(void*);
+        Time step;
     };
 
     struct Pending
@@ -368,6 +378,8 @@ class StepHarness final
     Cycle&                                         cycle_;
     bool                                           namedCycle_{false};
     std::vector<Store>                             stores_;
+    std::vector<Store>                             history_;
+    Time                                           stepTime_{};
     std::vector<Pending>                           pending_;
     std::vector<Pending>                           running_;
     std::vector<Delivery>                          deliveries_;

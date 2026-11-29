@@ -90,6 +90,46 @@ TEST(StepHarness, AStepCollectsTheSentMessagesInOrderAndTheNextStepClearsThem)
     EXPECT_FALSE(relay.command.sent());
 }
 
+TEST(StepHarness, AllSentKeepsEveryStepsMessagesWithTheirStepTimeUntilClearSent)
+{
+    Relay                       relay;
+    hypha::testing::StepHarness harness{relay};
+    EXPECT_TRUE(harness.allSent(relay.command).empty());
+    const auto stepAt = [&harness, &relay](int64_t nanos) {
+        hypha::CycleTime time;
+        time.now = hypha::Time::fromNanos(nanos);
+        harness.step(relay, time);
+    };
+
+    relay.sends = 2;
+    stepAt(10);
+    relay.sends = 0;
+    stepAt(20);
+    relay.sends = 1;
+    stepAt(30);
+    const std::vector<hypha::testing::SentMessage<Float64>> all = harness.allSent(relay.command);
+    ASSERT_EQ(all.size(), 3U);
+    EXPECT_EQ(all[0].step.nanos(), 10);
+    EXPECT_DOUBLE_EQ(all[0].message.data, 0.0);
+    EXPECT_EQ(all[1].step.nanos(), 10);
+    EXPECT_DOUBLE_EQ(all[1].message.data, 1.0);
+    EXPECT_EQ(all[2].step.nanos(), 30);
+    EXPECT_EQ(harness.sent(relay.command).size(), 1U) << "sent() is still the last step's";
+
+    // A step that throws after sending keeps what it sent, as a started cycle would.
+    relay.throws = true;
+    EXPECT_THROW(stepAt(40), std::runtime_error);
+    relay.throws = false;
+    EXPECT_EQ(harness.allSent(relay.command).size(), 4U);
+
+    harness.clearSent();
+    EXPECT_TRUE(harness.allSent(relay.command).empty());
+    EXPECT_TRUE(harness.sent(relay.command).empty());
+    stepAt(50);
+    ASSERT_EQ(harness.allSent(relay.command).size(), 1U);
+    EXPECT_EQ(harness.allSent(relay.command).front().step.nanos(), 50);
+}
+
 TEST(StepHarness, AStepKeepsThePerStepBound)
 {
     Relay                       relay;
@@ -97,6 +137,52 @@ TEST(StepHarness, AStepKeepsThePerStepBound)
     relay.sends = 3;
     EXPECT_THROW(harness.step(relay), std::runtime_error);
     EXPECT_EQ(harness.sent(relay.command).size(), 2U);
+}
+
+namespace {
+
+/// A filter: one output message for each sample of its trigger (#409).
+class Filter final : public hypha::CycleNode
+{
+  public:
+    Arrivals<Float64> cloud{*this, "cloud", perStep(4)};
+    Output<Float64>   filtered{*this, "filtered"};
+
+    Filter()
+    {
+        this->setTrigger(this->cloud);
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
+        for (const Float64& sample : this->cloud.samples()) {
+            this->filtered.send(sample);
+        }
+    }
+};
+
+}  // namespace
+
+TEST(StepHarness, AnOutputPastItsDefaultBoundNamesTheTriggerWhoseBoundToCopy)
+{
+    Filter                      filter;
+    hypha::testing::StepHarness harness{filter};
+    harness.set(filter.cloud, {Float64{1.0}});
+    harness.step(filter);
+    EXPECT_EQ(harness.sent(filter.filtered).size(), 1U);
+
+    harness.set(filter.cloud, {Float64{1.0}, Float64{2.0}, Float64{3.0}});
+    try {
+        harness.step(filter);
+        FAIL() << "a second send past perStep(1) must fail the step";
+    } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(
+            error.what(),
+            "hypha: output 'filtered' exceeded its perStep(1) bound in one step (the default is "
+            "1); trigger 'cloud' brought 3 samples to this step: an output that sends once for "
+            "each of them declares its input's bound, perStep(4)"
+        );
+    }
 }
 
 TEST(StepHarness, AnExceptionOfTheStepLeavesTheHarnessUsable)
