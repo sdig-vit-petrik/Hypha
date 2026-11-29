@@ -32,8 +32,9 @@ pub(crate) fn a_jump_of_300_periods_runs_300_steps_without_missed_periods() {
     assert_eq!(last.scheduled, 6 * SECOND, "the last step runs at the last deadline");
 }
 
-#[test]
-pub(crate) fn a_throttled_step_with_overflow_fails_the_run_and_is_counted() {
+/// A lossy replay run whose one input is required (`optional` 0) or advisory (1): the run's
+/// status, and the losses the binding counted.
+fn a_lossy_run(optional: u8) -> (i32, u64) {
     let _clock = SimulatedClock::start(0);
     let node = create_node(&unique("replay_fidelity"));
     let waitset = unsafe { create_waitset(node) };
@@ -66,7 +67,7 @@ pub(crate) fn a_throttled_step_with_overflow_fails_the_run_and_is_counted() {
     let bind = HyphaCycleBindingOptions {
         mode: HyphaCycleInputMode::Queued as u32,
         max_samples_per_iteration: 64,
-        optional: 0,
+        optional,
     };
     let mut index = 0_u32;
     assert_eq!(
@@ -89,23 +90,18 @@ pub(crate) fn a_throttled_step_with_overflow_fails_the_run_and_is_counted() {
         };
     }
     set_clock(200 * MILLISECOND);
-    // A step that lost samples is not faithful: the run stops with SequenceGap.
     let mut report =
         HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
     assert_eq!(
         unsafe { hypha_waitset_run(waitset, 100_000_000, &raw mut report) },
         HyphaStatus::Ok
     );
-    assert_eq!(report.status, HyphaStatus::SequenceGap as i32, "the lossy run must fail");
 
     let mut binding = HyphaCycleBindingView::default();
     assert_eq!(unsafe { hypha_cycle_binding(cycle, 0, &raw mut binding) }, HyphaStatus::Ok);
     let health = binding.health;
     assert!(health.overrun_total > 0, "the losses are counted, never silent: {health:?}");
-    assert!(
-        hypha_log::health().lines_written > warnings_before,
-        "the replay loss is written as an error"
-    );
+    assert!(hypha_log::health().lines_written > warnings_before, "the replay loss is written");
 
     assert_eq!(unsafe { hypha_cycle_destroy(cycle) }, HyphaStatus::Ok);
     assert_eq!(unsafe { hypha_input_source_destroy(source) }, HyphaStatus::Ok);
@@ -113,6 +109,18 @@ pub(crate) fn a_throttled_step_with_overflow_fails_the_run_and_is_counted() {
         hypha_publisher_destroy(publisher);
         hypha_node_destroy(node);
     }
+    (report.status, health.overrun_total)
+}
+
+/// A step that lost samples is not faithful: the run stops with `SequenceGap`, unless only an
+/// advisory input lost them (#402), which is warned of and counted as well.
+#[test]
+pub(crate) fn a_throttled_step_with_overflow_fails_the_run_unless_the_input_is_advisory() {
+    let (required, _) = a_lossy_run(0);
+    assert_eq!(required, HyphaStatus::SequenceGap as i32, "a required input's loss fails the run");
+    let (advisory, lost) = a_lossy_run(1);
+    assert_eq!(advisory, HyphaStatus::Ok as i32, "an advisory input's loss does not");
+    assert!(lost > 0, "and is still counted");
 }
 
 #[test]
