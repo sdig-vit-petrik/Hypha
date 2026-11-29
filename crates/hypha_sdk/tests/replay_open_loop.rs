@@ -1,6 +1,6 @@
 //! A node on simulated time is outside the replay lockstep unless `HYPHA_ENABLE_LOCKSTEP=1`
-//! (#102): a replay cycle that lost input samples warns and keeps running, and holds no
-//! deadline for an upstream. Each lockstep case beside it shows the lockstep. Plain
+//! (#102): a replay cycle that lost input samples warns and keeps running. Each lockstep
+//! case beside it shows the lockstep. Plain
 //! callbacks run as their samples arrive in both modes (#153).
 #![expect(clippy::expect_used, reason = "a test fails on a refused setup step")]
 #![expect(clippy::arithmetic_side_effects, reason = "test times are small constants")]
@@ -270,8 +270,7 @@ fn after_a_replay_loss(lockstep: Option<&str>) -> Cycled {
     })
 }
 
-/// The input's publisher is on `/clock_progress` and never reports: a cycle in the
-/// lockstep holds each deadline for it.
+/// The input's publisher is on `/clock_progress` and never reports.
 fn with_a_silent_upstream(lockstep: Option<&str>) -> Cycled {
     run_replay_cycle(lockstep, Upstream::Silent, |feeder, set, _| {
         feeder.clock(BASE);
@@ -283,18 +282,22 @@ fn with_a_silent_upstream(lockstep: Option<&str>) -> Cycled {
     })
 }
 
-#[test]
-fn an_open_loop_replay_cycle_holds_no_deadline_for_a_silent_upstream() {
-    let cycled = with_a_silent_upstream(None);
+/// A cycle holds no deadline for another node, in the open loop or in the lockstep: the
+/// scheduler orders a lockstep replay, and a node reads no report of another.
+fn holds_no_deadline_for_a_silent_node(lockstep: Option<&str>) {
+    let cycled = with_a_silent_upstream(lockstep);
     assert_eq!(cycled.status, 0, "{}", cycled.status);
     assert_eq!(cycled.steps, 5, "the deadlines 20 ms to 100 ms ran");
 }
 
 #[test]
-fn a_lockstep_replay_cycle_holds_each_deadline_for_a_silent_upstream() {
-    let cycled = with_a_silent_upstream(Some("1"));
-    assert_eq!(cycled.status, 0, "a held deadline fails nothing");
-    assert_eq!(cycled.steps, 0, "every deadline waits for the upstream's report");
+fn an_open_loop_replay_cycle_holds_no_deadline_for_a_silent_node_on_the_progress_topic() {
+    holds_no_deadline_for_a_silent_node(None);
+}
+
+#[test]
+fn a_lockstep_replay_cycle_holds_no_deadline_for_a_silent_node_on_the_progress_topic() {
+    holds_no_deadline_for_a_silent_node(Some("1"));
 }
 
 #[test]

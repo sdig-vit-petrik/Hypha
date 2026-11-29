@@ -65,58 +65,57 @@ uint32 sent                 # samples the node's own publishers sent since its p
 
 `next_nanos` is the lowest of the next deadline of each rate cycle, the oldest pending trigger
 sample and the next fallback. `sent` counts the publishers of the application and its cycles, not
-the framework's. Nothing reads the two fields yet: they are stage 1 of
-[design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md).
+the framework's. The scheduler reads both (4.3).
 
 `clock_sent_nanos` makes acknowledgements unambiguous across passes. Host monotonic time never
 goes back, so the player matches an acknowledgement to the `/clock` sample it published, not to a
 clock value that a later pass reuses. No pass counter is needed.
 
-A report may show a clock below the newest `/clock` value that the node has read. That partial
-report says that the node still holds deadlines (4.2, 6.4).
+A report may show a clock below the newest `/clock` value that the node has read: a turn of a
+long forward jump did not reach every due deadline (4.2). The scheduler then sends the value again.
 
 `/clock_progress` has the fixed framework limits (32 publishers, 32 subscribers, depth 32); a policy
-an endpoint declares is ignored, so the first process to start decides nothing. A node's progress
-input asks for depth 8, the player's too: iceoryx2 gives each publisher its own queue, so 8 is the
-unread reports of one node, and a lockstep replay leaves at most one (measured 2026-11-15). `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, a recorder or a
+an endpoint declares is ignored, so the first process to start decides nothing. A node
+only publishes there. The progress input of the player, of a clock driver and of a `--sync`
+recorder asks for depth 8: iceoryx2 gives each publisher its own queue, so 8 is the unread reports
+of one node. `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, a recorder or a
 node starts in any order.
 
 ### 4.2 Node side (hypha runtime, no application code)
 
 A node on simulated time wakes on each `/clock` event and runs one step per expired deadline
-(execution model, section 11.1). After each turn of a `WaitSet` that holds a replay cycle, the
-runtime publishes one `ReplayProgress` for the newest `/clock` sample it has read:
+(execution model, section 11.1). It orders nothing itself: it holds no deadline for another node
+and reads no report of another node. The scheduler, `hypha play` or a clock driver, orders the
+replay (4.3, 4.5). On each `/clock` sample a `WaitSet` that holds a replay cycle does this:
 
-- Clock: the sample's value, or one nanosecond below the earliest deadline that has not run,
-  whichever is lower. A node that holds a deadline for an upstream node reports a partial clock. It
-  sends that anyway, so its downstream nodes can run the deadlines below it.
-- When: a report is sent for each new sample, identified by its host send time. It is also sent
-  when the same sample's clock has risen since the last report. A report is never skipped because
-  the clock value equals an earlier one: a resend or a later pass reuses clock values, and a
-  repeated value must still be answered.
-- Only a replay `WaitSet` reports. The `WaitSet` must hold a cycle on simulated time. It
-  reports after its timers, so the steps that the sample made due are published first. A sample ahead of the
-  node's own time waits for a later turn. A run that stops or fails reports nothing.
-- A node reports for all its `WaitSet`s. When several `WaitSet`s of a node hold such cycles, the
-  node sends the lowest clock they offer, and only once each has answered the same sample. A
-  `WaitSet` that reported an older sample holds the report until it answers this one; one that
-  has never reported does not count yet. A `WaitSet` stops holding when its run ends for any
-  reason but a `run_for` deadline, when it runs again without such a cycle, or when it is
-  destroyed. The offers left are then reported once they answer one sample.
-- The inputs are drained before the report. Each turn of such a `WaitSet` drains the inputs of
-  every replay cycle it holds after its steps and its other callbacks, which may publish into them,
-  whether or not a step ran, and a triggered cycle drains its inputs on each of its turns. Every
-  such drain begins after the `/clock` sample was read. A drain takes as many samples as the queues of all
-  publishers of the input hold. So a report answers a `/clock` sample only once the samples sent
-  before it are in the input histories, and the next chunk cannot push an unread one out of a queue
-  (6.7). A publisher that keeps sending during a drain can use up that bound and leave samples
-  queued after the report. Plain callback subscriptions are not drained before the report.
-- A failure to publish is logged once as an error. The node keeps running, and the player times
-  out on the missing acknowledgement.
-- The data of a step is published before its progress report. On one host, iceoryx2 places a
-  sample in each subscriber's queue during `send`, so a reader that has seen the progress message
-  also finds the outputs that came before it. Section 6.3 depends on this. `tests/replay_progress.rs`
-  checks it, including from another thread.
+- It takes what was sent before the sample. A drain puts into an input's history only the frames
+  whose transport send time is before the send time of the newest `/clock` sample the node read. A
+  frame sent at or after it is taken from the queue and kept beside the history; the drain of a
+  later sample puts it in. So what a step reads does not depend on which node ran first: every
+  sample of an earlier round was sent before this round's `/clock` sample, and every sample of
+  this round after it. The rule is the same for every edge: between nodes, between `WaitSet`s of
+  one node, between cycles of one `WaitSet`, and for a cycle that reads its own output.
+- It runs each event at or before the sample's value: a rate deadline, a trigger sample, a
+  fallback. A step cuts its inputs by stamp, as before: strictly before a rate deadline, through
+  the time of a triggered step.
+- It publishes the outputs of a step before it reports. On one host, iceoryx2 places a sample in
+  each subscriber's queue during `send`, so the next round finds them. `tests/replay_progress.rs`
+  checks the order, including from another thread.
+- It reports once per sample, identified by the sample's host send time. A report is never
+  skipped because the clock value equals an earlier one: a round or a later pass reuses values.
+  The report carries the sample's value, the node's next event and the samples it sent (4.1). A
+  turn that did not reach every due deadline, in a long forward jump, reports the time before the
+  first one left, and the scheduler sends the value again.
+- Only a replay `WaitSet` reports: one that holds a cycle on simulated time. A node reports for
+  all its `WaitSet`s: the lowest clock they offer, once each has answered the same sample. A
+  `WaitSet` stops counting when its run ends for any reason but a `run_for` deadline, when it
+  runs again without such a cycle, or when it is destroyed. A run that stops or fails reports
+  nothing.
+- A failure to publish is logged once as an error. The node keeps running, and the scheduler
+  times out on the missing answer.
+
+Outside the lockstep a drain has no bound and takes every frame, as on host time.
+
 
 ### 4.3 Player side
 
@@ -145,9 +144,8 @@ settles the last value again, so that every participant reports its next event (
 that data. Then each value is the earliest `next_nanos` of the participants, at most the chunk's
 value, and is settled before the next. A cycle therefore runs one event time per value: a chunk of
 many deadlines no longer reaches the next node as one burst. The rules are
-`round_state` and `next_value` of `hypha_runtime::clock_barrier`. They are stages 1 and 2 of
-[design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md); the nodes still hold
-for each other as 6.4 says until its later stages.
+`round_state` and `next_value` of `hypha_runtime::clock_barrier`; the design and its measurements
+are in [design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md).
 
 Data in flight is bounded by one chunk. The rule: **a chunk closed at `T` holds every message
 stamped at or before `T`**, on every topic. `/clock = T` is published only after all of them are
@@ -226,57 +224,49 @@ at the first deadline it has not run, so the player keeps waiting for it instead
 
 ### 4.5 A simulator drives the clock
 
-A simulator that publishes `/clock` itself uses the same barrier as the player. Its step
-is a rate cycle marked as clock driver (`Cycle::setClockDriver`, C ABI
-`hypha_cycle_set_clock_driver`); the cycle's period is the clock step. The rules live once,
-in `hypha_runtime::clock_barrier`; `hypha play` reaches them through `hypha::clock_barrier`.
+A simulator that publishes `/clock` itself is the scheduler, as the player is. Its step is a rate
+cycle marked as clock driver (`Cycle::setClockDriver`, C ABI `hypha_cycle_set_clock_driver`); the
+cycle's period is the driver's step. The rules live once, in `hypha_runtime::clock_barrier`;
+`hypha play` reaches them through `hypha::clock_barrier`.
 
-- Acknowledgement: a participant acknowledged a value V when its newest
-  `/clock_progress` report was sent at or after the floor (host monotonic time taken just
-  before the `/clock` sample went out) and its clock is at least V. Required participants
-  are every node heard on `/clock_progress` plus every expected name. A driver expects at
-  least one name, or it is refused at commit: with none it would step before any node
-  joins. A node that joins late is required from its first report; it receives the
-  outputs of the steps that run after its subscribers exist, not those before.
-- Step: the driver's step at D' = D + period runs only when every required participant
-  acknowledged D, the start value included. Simulated time is set to D', the step's
-  inputs are cut strictly before D' as a replay step's are, its outputs carry D' as their
-  framework send stamp, and `/clock = D'` goes out after the step's outputs. A participant
-  therefore reads the driver's step-D' outputs together with `/clock = D'`, and the driver
-  reads at D' what the participants sent for D.
-- Start. The first value is the configured start, and it is the start barrier: the
-  driver publishes `/clock = start` with no step and resends it until every expected name
-  has acknowledged it. Unlike the player's barrier (5), it has no `--settle` wait for a
-  connected `/clock_progress` publisher that has not reported, so a participant that is
-  not expected counts only from its first report. The first step runs at start + period,
-  so its outputs reach the subscribers that existed when each expected node first
-  reported. A node reports once one of its `WaitSet`s offers (4.2), so a cycle or
-  subscriber it adds later can miss early steps. An expected name that
-  never reports within 30 s fails the run with `Timeout`, and no step has run. A simulator
-  therefore publishes its initial state in the step at start + period, stamped with that
-  time; nothing is stamped at the start value. A step at the start value after the
-  barrier would break ties at the start: the acknowledgements of the barrier would
-  release a downstream node's upstream hold (6.4) before the outputs stamped at the start
-  exist.
-- Resend: an unacknowledged value is sent again every 200 ms, with the first floor, so
-  a participant that missed the sample still answers it.
-- Silence: a required participant that acknowledges nothing for the driver's timeout
-  fails the run with `Timeout` and one log line naming it and its last clock. The driver
-  never advances past it.
-- Pace: without a real-time factor the driver steps as fast as the participants
-  allow, at most one step per `WaitSet` turn (a 1 ms wake). With a factor f, step D' waits
-  until host time reaches the host time at which the start was acknowledged plus
-  (D' − start) / f.
-- Ownership: the driver owns the process's simulated time: commit refuses a process
-  already on simulated time (a node started with `HYPHA_USE_SIM_TIME`, or `enableSimTime`), and a bus
-  where another process already publishes `/clock`; it enables simulated time at the start
-  value, and destroying the driver turns it off. While it runs, the process takes no other
-  clock owner: no node started with `HYPHA_USE_SIM_TIME`, no `enableSimTime`. The driver's node runs no other
-  cycle, so the simulator never reports progress and never becomes an upstream of the
-  nodes it drives; commit refuses either order.
-- Loops: a loop made only of triggered cycles has no delay element and fails with
-  `Timeout`. The driver is the delay element: a command a participant stamps D is read by
-  the driver's step at D + period.
+- Rounds: the driver settles each value as the player does (4.3, step 4). Required participants
+  are every node heard on `/clock_progress` plus every expected name. A driver expects at least
+  one name, or it is refused at commit: with none it would step before any node joins. A node
+  that joins late is required from its first report.
+- Events between two steps: when a value is settled, the driver announces the earliest
+  `next_nanos` of its participants that lies before its own next step, with no step of its own,
+  and settles it. So a participant whose period is shorter than the driver's runs one event time
+  per value, and the driver's step at `D + period` reads what the participants sent before it.
+- Step: the driver's step at `D' = D + period` runs once no participant has an event before `D'`.
+  Simulated time is set to `D'`, the step's inputs are cut strictly before `D'` as a replay
+  step's are, its outputs carry `D'` as their framework send stamp, and `/clock = D'` goes out
+  after the step's outputs. A participant therefore reads the driver's step-`D'` outputs in the
+  first round of `D'`.
+- Start: the first value is the configured start. The driver publishes `/clock = start` with no
+  step and settles it once every expected name has answered. It has no `--settle` wait for a
+  connected `/clock_progress` publisher that has not reported, so a participant that is not
+  expected counts only from its first report. The first step runs at start + period. An expected
+  name that never reports within 30 s fails the run with `Timeout`, and no step has run. A
+  simulator therefore publishes its initial state in the step at start + period, stamped with
+  that time; nothing is stamped at the start value.
+- Resend: a value that a participant has not answered is sent again every 200 ms.
+- Silence: a required participant that answers nothing for the driver's timeout fails the run
+  with `Timeout` and one log line naming it and its last clock.
+- A value that does not settle: 1000 rounds in a row that raise no participant's clock fail the
+  run with `Timeout` and a line that names the participants that still send or hold steps: a loop
+  with no delay.
+- Pace: without a real-time factor the driver steps as fast as the participants allow, at most
+  one action per `WaitSet` turn (a 1 ms wake). With a factor f, step `D'` waits until host time
+  reaches the host time at which the start was settled plus (`D'` − start) / f.
+- Ownership: the driver owns the process's simulated time: commit refuses a process already on
+  simulated time (a node started with `HYPHA_USE_SIM_TIME`, or `enableSimTime`), and a bus where
+  another process already publishes `/clock`; it enables simulated time at the start value, and
+  destroying the driver turns it off. The driver's node runs no other cycle, so the simulator
+  never reports progress; commit refuses either order.
+- Loops: a loop made only of triggered cycles has no delay element and does not settle. The
+  driver is the delay element: a command a participant stamps `D` is read by the driver's step at
+  `D + period`.
+
 
 ### 4.6 Open-loop playback (the default)
 
@@ -381,8 +371,8 @@ excluded. It also names what set the rate:
 name and takes part like any node. It answers each `/clock` sample once, with the sample's value, and waits for no other
 participant. Before it reports, it drains every followed topic. The player settles a value only by a
 round in which no participant sent (4.3): the recorder drained in that round what the rounds before
-it sent, so every output up to a settled value is in the recording. Under a clock driver, which has
-no rounds yet, an output of a step may be recorded after the recorder answered that step's value.
+it sent, so every output up to a settled value is in the recording. A clock
+driver settles its values the same way (4.5).
 
 - The recorder announces itself on `/clock_progress` when it starts, and repeats the announcement
   every 100 ms until it has answered its first sample. A report with send time 0 acknowledges
@@ -407,59 +397,42 @@ drops what it cannot record with one warning per topic.
 
 ### 6.4 Chained participants
 
-A replay cycle reads from other nodes. Its step at deadline `D` needs their outputs stamped before
-`D`, so each upstream node must have run its deadlines before `D`. A step output is stamped with its
-deadline. Before a replay cycle runs deadline `D`, each upstream node `u` must have a valid report
-with a clock of at least `D - 1 ns`. Otherwise `D` is held, and the cycle runs nothing for it on this
-turn.
+A cycle reads from other nodes. No node holds a deadline for another. Two rules of the scheduler
+give the order (4.2, 4.3):
 
-- Upstream: the nodes that publish on one of the cycle's inputs and also publish on
-  `/clock_progress`, minus the node itself. The player publishes inputs but never progress, and the
-  recorder publishes progress but no cycle inputs, so neither is anyone's upstream. The names are read
-  from the transport when the set of publishers changes.
-- The player needs no hold. A node that reads `/clock = T` already has the player's data
-  through `T`, ties at `T` on several topics included, by the rule of 4.3 and with its one exception.
-- Valid report: in a process that a backward seek restarted (4.4), a report counts only when it
-  answers a `/clock` sample sent at or after the one the process rejoined on: an older one describes
-  the timeline that the seek left. In any other process the epoch is zero. Send times decide this;
-  clock values are compared only against `D - 1 ns`.
-- Triggered cycles: a triggered cycle's step at `t`, for a trigger sample or a fallback, needs a
-  clock of at least `t` from each upstream node, not `t - 1 ns`: the step reads its trigger samples
-  stamped at or before `t`, so all of them must have arrived. It reads its other inputs through
-  `t` as well, so a partner that one upstream step sent with the trigger sample is in the
-  trigger's step (`execution-model.md` §6.6 item 2, #231); the same hold covers it. A tie of two samples from upstream
-  nodes stamped `t` then always runs in the same order (`execution-model.md` §6.6). The player is no
-  upstream and sends messages stamped `T` after `/clock = T`, so a tie on player data runs in arrival
-  order; #219 makes it deterministic.
-- Feedback loops: the input cuts of a rate cycle are strict (`stamp < D`). Two nodes that read each other each need
-  only the other's deadlines before `D`, so a loop does not deadlock. Tested with two nodes. A loop of
-  a rate cycle and a triggered cycle does not deadlock either: the rate cycle reports `D' - 1 ns`
-  while it holds its next deadline `D'`, which is at least the stamp `D` of the trigger it sent.
-  That the triggered step reads its inputs through `t` adds no hold: it already waits for `t`
-  from every upstream.
-- Partial reports release the deadlines below them, so a node that holds its later deadlines
-  does not block its downstream nodes.
-- No timeout in the node. A held deadline waits for as long as its upstream does not report.
-  A rate cycle that has run no step for 2 s logs once per stall what it waits for: `cycle '<c>'
-  has run no step for 2s: its deadline <D> ns waits for <upstream>, which last reported <c> ns`. The
-  player's `--timeout` (5 s by default) is the one bound: it names the participants that do not
-  advance and ends the replay (6.1).
-- Cycles of one node. Two cycles of one `WaitSet` joined by a topic report as one node, so the
-  node-wide hold cannot order them; the `WaitSet` holds the reader itself, as if the sender were an
-  upstream node: a deadline `D` waits for the sender's deadlines before `D`, a triggered step at `t`
-  for the sender's step at `t`, and the turn repeats their timers while a held step can run
-  (`execution-model.md` §11.1). A client and its server in one `WaitSet` are held the same way. A
-  cycle that reads a topic which its own node publishes from outside the cycle's `WaitSet` (another
-  `WaitSet`, or a publisher that is no cycle output) has no hold for it: the node logs once
-  `this node publishes one of its inputs from outside the cycle's WaitSet ...`.
-- Scope: the hold covers the outputs of cycle steps. A plain callback's outputs carry the clock
-  when it ran, and their publisher is no upstream (§5).
-- Progress input: each upstream node has a queue of 8 reports between two drains, and the node keeps
-  the newest report of each. A report carries its node's whole clock and supersedes the earlier ones,
-  and a full queue drops its oldest first, so a node that drains late still gets each upstream's newest
-  report: a gap is warned of once and is harmless (#405).
-  A turn reads at most one batch of reports (8); when the batch fills, the next turn starts at once,
-  so every queued report is applied before the node waits again (#439).
+- A value is settled before the next. The scheduler raises `/clock` to a value only after a round
+  at the value before it in which every participant was there and none sent. So before a step at
+  time `t` runs, every sample stamped before `t` that a participant sends is out.
+- A step reads what was sent before the `/clock` sample of its round.
+
+What follows from them:
+
+- Rate cycles: the cut of a rate step is strict (`stamp < D`). Its inputs from other cycles were
+  sent at earlier values, which are settled. Two rate cycles at one deadline run in the same
+  round and do not see each other's step.
+- Triggered cycles: a triggered step at `t` reads its inputs through `t`. A trigger sample
+  stamped `t` that an earlier round sent is in. One that this round sends steps the cycle in the
+  next round, at the same value. Two samples that one step sends reach a reader in the same
+  round, so a trigger and its partner stay together (#231). Two trigger samples stamped `t` that
+  one round sends run in one round, in merge order: stamp, then port.
+- One instant, two rounds: take cycles A, C and E at one instant, where A triggers C and E, and E
+  also feeds C. C's step runs in the round after A's, beside E's, and does not read E's sample
+  stamped `t`. If E's output is a trigger of C, C steps again in the next round, at `t`. The
+  result is the same on any host and in any start order; a design that had C wait for E gave
+  another result for this shape.
+- Feedback loops: a loop with a rate cycle or a clock driver in it has a delay and settles. A loop
+  of triggered cycles alone, or a cycle triggered by its own output, sends in every round and
+  never settles: the scheduler stops at the round bound and names the nodes (6.1).
+- Services: a request and a response are cut strictly before a step's time, and they were sent at
+  an earlier value, which is settled. The cut binds the requests and answers of the peers that
+  take part in the replay: the nodes that publish on `/clock_progress`. A peer outside is served
+  and read as its message comes, with one warning.
+- The player publishes inputs and a recorder follows outputs; neither runs a step. A publisher
+  that is no cycle of a participant, a plain callback or a host-time node, follows the same send
+  time rule, but when it sends is the host's choice: it stays outside the determinism claim (§5).
+- No timeout in the node. A node answers each sample; the scheduler's `--timeout` is the one
+  bound on a participant that does not (6.1).
+
 
 ### 6.5 A publisher on wall time
 
@@ -503,7 +476,8 @@ wait out.
   delay element.
 - Inputs are drained on every turn. A node's queues hold only what was sent since the `/clock`
   sample it last answered (4.2): one chunk of the player, split to fit the smallest subscriber queue
-  (4.3), or the outputs of one step of a clock driver (4.5). What a drain takes waits in the input's
+  (4.3), the outputs of one event time of a cycle node, or the outputs of one step of a clock
+  driver (4.5). What a drain takes waits in the input's
   history, where a loss is an eviction that fails the step (6.6). For an input of a participant that
   the player or the driver waits for, on a topic that it alone publishes, with the topic's rate r, the
   chunk c and the cycle's period p:
@@ -526,19 +500,20 @@ wait out.
 
   A wildcard input has a queue per topic, and its history holds the sum of their depths plus one.
   A topic with several publishers gives each one its queue, and a drain empties all of them, so the
-  player's queue still holds one chunk. What the other publishers send, cycle nodes upstream
-  included, is not split into chunks: size the queue and the history for what they send between two
-  turns of the node, or the step fails with `replay not faithful`. A queue that overflows before a
+  player's queue still holds one chunk. A cycle node of the
+  replay sends one event time per round, which the queue of its reader must hold. A publisher that
+  is no cycle of a participant is not bounded: size the queue and the history for what it sends
+  between two turns of the node, or the step fails with `replay not faithful`. A queue that overflows before a
   publisher's first frame that the node accepted fails the step the same way when the publisher's
   port came after the node's subscriber, and loses it uncounted when the port existed before it
-  (`communication-integrity.md` §3). A `WaitSet` that has not reported yet does not hold its node's
-  report (4.2), so its queues are guarded only from its first report.
+  (`communication-integrity.md` §3). A `WaitSet` that has not reported yet does not count in its
+  node's report (4.2), so its queues are guarded only from its first report.
 - Several publishers on one topic are merged by stamp (#435). The history of a replay input puts
   a sample of a second publisher in front of the not yet taken samples stamped after it, by (stamp,
   publisher id), so a `Latest` input takes the newest stamp and a queued input delivers in stamp
   order, whatever the turn in which a sample arrived. A publisher's own samples keep their order.
-  The upstream hold has every sample stamped before a step's deadline in the history before the
-  step runs, so the merge is complete when it is needed. Three cases stay in arrival order:
+  The scheduler has every sample stamped before a step's time out before the step runs (6.4), so
+  the merge is complete when it is needed. Three cases stay in arrival order:
   - A sample stamped below what an earlier step took (from a publisher that reports no progress)
     is read by the next step: a step does not take back what it took.
   - Two publishers that stamp the same instant order by publisher id. The id is the same for the
@@ -564,12 +539,15 @@ wait out.
   heard, so the drain rule of 4.2 does not guard that node's queues for it: a chunk past a queue
   pushes its first frames out, counted only when the node subscribed before the player started
   (`communication-integrity.md` §3). Name every node that must take part.
-- The upstream hold is tested with two nodes, including a feedback loop, and with a chain of three
-  nodes over two topics at chunks of 50 and 200 ms
-  (`a_topic_chain_across_three_nodes_repeats_exactly`). Longer chains are not tested.
-- A clock driver does not step event by event yet. Under a driver whose period spans several
-  deadlines of a cycle, that cycle still sends them as one burst, and the queue of the node that
-  reads it must hold them.
+- The order is tested with two nodes, including a feedback loop, and with a chain of three nodes
+  over two topics at chunks of 50 and 200 ms (`a_topic_chain_across_three_nodes_repeats_exactly`).
+  Longer chains, a topic between two `WaitSet`s of one node, and a cycle triggered by its own
+  output are not tested.
+- A forward jump that no scheduler steps, a second replay against nodes still running or a clock
+  from a third party, runs each cycle's periods in one turn. The nodes then send in bursts and read
+  each other's samples of the jump one round late: a jump is not ordered.
+- Replay speed follows the number of event times and the depth of the chain, not `--chunk`: each
+  event time costs at least one round, and one more per stage that reacts at the same instant.
 - The recorder misses losses it cannot see. A loss is counted when the next frame of that
   publisher arrives. A loss before a publisher's first accepted frame is counted only when the
   publisher came after the recorder's subscription. A loss at the end of a publisher's stream, when

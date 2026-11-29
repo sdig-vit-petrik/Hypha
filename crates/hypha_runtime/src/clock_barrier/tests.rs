@@ -302,15 +302,71 @@ fn the_driver_waits_for_every_required_participant() {
 }
 
 #[test]
-fn a_partial_report_holds_the_driver() {
+fn a_report_below_the_value_makes_the_driver_send_it_again() {
     let now = Instant::now();
     let mut schedule = driver(&["a"], now);
     schedule.sent(0, 1, now);
     schedule.observe("a", 0, 1, now);
     assert_eq!(schedule.next(now), DriverAction::Step { deadline: 10 });
     schedule.sent(10, 5, now);
+    // It answered the sample, and still holds steps below the value: a new round.
     schedule.observe("a", 0, 6, now);
-    assert_eq!(schedule.next(now), DriverAction::Wait);
+    assert_eq!(schedule.next(now), DriverAction::Announce { value: 10 });
+    schedule.sent(10, 8, now);
+    assert_eq!(schedule.next(now), DriverAction::Wait, "its answer to the new round is awaited");
+    schedule.observe("a", 10, 9, now);
+    assert_eq!(schedule.next(now), DriverAction::Step { deadline: 20 });
+}
+
+#[test]
+fn a_participant_that_sent_in_the_round_makes_the_driver_send_the_value_again() {
+    let now = Instant::now();
+    let mut schedule = driver(&["a"], now);
+    schedule.sent(0, 1, now);
+    schedule.observe_activity("a", 0, 1, activity(NO_NEXT_EVENT, 1), now);
+    assert_eq!(schedule.next(now), DriverAction::Announce { value: 0 });
+    schedule.sent(0, 2, now);
+    schedule.observe_activity("a", 0, 2, activity(NO_NEXT_EVENT, 0), now);
+    assert_eq!(schedule.next(now), DriverAction::Step { deadline: 10 }, "a quiet round settles");
+}
+
+#[test]
+fn the_driver_announces_the_events_of_its_participants_before_its_own_step() {
+    let now = Instant::now();
+    let mut schedule = driver(&["a"], now);
+    schedule.sent(0, 1, now);
+    // The driver's period is 10; the participant has a deadline at 4, then at 8.
+    schedule.observe_activity("a", 0, 1, activity(4, 0), now);
+    assert_eq!(schedule.next(now), DriverAction::Announce { value: 4 });
+    schedule.sent(4, 2, now);
+    schedule.observe_activity("a", 4, 2, activity(8, 0), now);
+    assert_eq!(schedule.next(now), DriverAction::Announce { value: 8 });
+    schedule.sent(8, 3, now);
+    schedule.observe_activity("a", 8, 3, activity(12, 0), now);
+    assert_eq!(schedule.next(now), DriverAction::Step { deadline: 10 }, "then its own step");
+    schedule.sent(10, 4, now);
+    schedule.observe_activity("a", 10, 4, activity(12, 0), now);
+    assert_eq!(schedule.next(now), DriverAction::Announce { value: 12 });
+}
+
+#[test]
+fn a_value_that_never_settles_fails_the_driver_and_names_the_participants() {
+    let now = Instant::now();
+    let mut schedule = driver(&["a"], now);
+    schedule.sent(0, 1, now);
+    let mut floor = 1;
+    let mut last = DriverAction::Wait;
+    for _ in 0..=MAX_FRUITLESS_ROUNDS + 1 {
+        // It sends in every round, and its clock never rises: a loop with no delay.
+        schedule.observe_activity("a", 0, floor, activity(NO_NEXT_EVENT, 1), now);
+        last = schedule.next(now);
+        if last != (DriverAction::Announce { value: 0 }) {
+            break;
+        }
+        floor += 1;
+        schedule.sent(0, floor, now);
+    }
+    assert_eq!(last, DriverAction::Unsettled { busy: names(&["a"]) });
 }
 
 #[test]
@@ -334,9 +390,12 @@ fn a_late_participant_becomes_required_from_its_first_report() {
         schedule.sent(deadline, 1, now);
         schedule.observe("a", u64::try_from(deadline).unwrap(), 1, now);
     }
+    // It joins below the value: the driver sends the value again until it is there.
     schedule.observe("c", 10, 1, now);
-    assert_eq!(schedule.next(now), DriverAction::Wait);
-    schedule.observe("c", 20, 1, now);
+    assert_eq!(schedule.next(now), DriverAction::Announce { value: 20 });
+    schedule.sent(20, 2, now);
+    schedule.observe("a", 20, 2, now);
+    schedule.observe("c", 20, 2, now);
     assert_eq!(schedule.next(now), DriverAction::Step { deadline: 30 });
 }
 

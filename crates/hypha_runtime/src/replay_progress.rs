@@ -15,10 +15,6 @@ pub const NO_NEXT_EVENT: u64 = u64::MAX;
 /// The topic a node reports its replay progress on.
 pub const PROGRESS_TOPIC: &str = "/clock_progress";
 
-/// The reports the progress input keeps per publisher; iceoryx2 gives each publisher
-/// connection its own queue.
-pub const PROGRESS_INPUT_DEPTH: usize = 8;
-
 /// Bytes of a `ReplayProgress` payload besides its node name: the name's length prefix,
 /// three `u64` and one `u32`.
 const PROGRESS_FIXED_BYTES: usize = 32;
@@ -50,9 +46,6 @@ pub struct ProgressReporter {
     newest: Option<ClockRead>,
     /// The send time and the clock of the newest report. `None` before the first one.
     last: Option<(u64, u64)>,
-    /// The send time of the `/clock` sample a restarted process rejoined on; zero for a
-    /// process that did not restart.
-    epoch_sent: u64,
     /// The newest offer of each `WaitSet` with a replay or triggered cycle, by address,
     /// with the earliest event that `WaitSet` has not run.
     offers: BTreeMap<usize, (ClockRead, u64)>,
@@ -96,18 +89,6 @@ impl ProgressReporter {
     /// Record a `/clock` read.
     pub fn note_read(&mut self, read: ClockRead) {
         self.newest = Some(read);
-    }
-
-    /// Record `read`, the sample a restarted process rejoins the replay on.
-    pub fn rejoin(&mut self, read: ClockRead) {
-        self.newest = Some(read);
-        self.epoch_sent = read.sent_nanos;
-    }
-
-    /// The send time of the sample this process rejoined on, or zero.
-    #[must_use]
-    pub fn epoch(&self) -> u64 {
-        self.epoch_sent
     }
 
     /// The newest sample read so far, if any.
@@ -258,17 +239,6 @@ mod tests {
             let read = ClockRead { nanos: 1, sent_nanos: 2 };
             assert_eq!(progress_payload_len(name), Some(generated_progress(name, read).len()));
         }
-    }
-
-    #[test]
-    fn only_a_rejoin_starts_an_epoch() {
-        let mut reporter = ProgressReporter::default();
-        reporter.note_read(ClockRead { nanos: 200, sent_nanos: 20 });
-        reporter.note_read(ClockRead { nanos: 50, sent_nanos: 30 });
-        assert_eq!(reporter.epoch(), 0, "a lower value read is no new timeline");
-        reporter.rejoin(ClockRead { nanos: 50, sent_nanos: 40 });
-        assert_eq!(reporter.epoch(), 40);
-        assert_eq!(reporter.newest(), Some(ClockRead { nanos: 50, sent_nanos: 40 }));
     }
 
     #[test]

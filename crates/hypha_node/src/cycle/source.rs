@@ -75,6 +75,12 @@ pub(crate) struct CycleInputSource {
     /// The receives of one simulated-time drain: every publisher queue of the input, plus
     /// one. Fixed at creation: a wildcard resolves its topics once.
     sim_drain_limit: usize,
+    /// The node's round bound (`HyphaNode::visible_before`): in the lockstep a drain puts
+    /// into the history only the frames sent before it. Zero is no bound.
+    visible_before: Arc<std::sync::atomic::AtomicU64>,
+    /// The frames a drain took that were sent at or after the round bound, oldest first:
+    /// the next round's drain puts them into the history.
+    held: Mutex<std::collections::VecDeque<HeldFrame>>,
     /// `Latest` bindings ever made on this source. Never decremented.
     pub(crate) latest_bindings: std::sync::atomic::AtomicUsize,
     /// The samples of this source whose bytes the history reads in place, oldest first.
@@ -117,6 +123,12 @@ impl FrameStamps {
             origin: origin_of(frame),
         }
     }
+}
+
+/// A frame a drain took from its subscriber and keeps for a later round.
+struct HeldFrame {
+    payload: Vec<u8>,
+    stamps: FrameStamps,
 }
 
 /// The newest frame a keep-newest drain has seen, and how many it replaced.
@@ -181,6 +193,11 @@ impl CycleInputSource {
         if keep_newest {
             return self.drain_newest(subscriber, history, limit, &mut now);
         }
+        // A step reads what was sent before the `/clock` sample of its round: a frame sent
+        // at or after it is held for the next round, whichever node ran first.
+        let bound =
+            if sim { self.visible_before.load(std::sync::atomic::Ordering::Acquire) } else { 0 };
+        self.release_held(history, bound);
         drain_at_most(limit, || {
             if in_place {
                 self.free_a_slot(history, false);
@@ -188,6 +205,11 @@ impl CycleInputSource {
             let received = subscriber.receive_validated_with(&mut now, |frame| {
                 let stamps = FrameStamps::of(&frame);
                 let pin = in_place && frame.payload().len() >= PIN_MIN_BYTES;
+                if bound != 0 && stamps.transport_sent_nanos >= bound {
+                    let payload = frame.payload().to_vec();
+                    crate::locked(&self.held).push_back(HeldFrame { payload, stamps });
+                    return (stamps, false);
+                }
                 if !pin {
                     crate::locked(history).push_from(
                         frame.payload(),
@@ -210,6 +232,30 @@ impl CycleInputSource {
                 Err(crate::subscriber::ReceiveFailure::Transport(status)) => Err(status),
             }
         })
+    }
+
+    /// Put into `history` the held frames that were sent before `bound`, oldest first; with
+    /// no bound, all of them. A frame sent at or after it stays held, with those behind it.
+    fn release_held(&self, history: &Mutex<hypha_cycle::CycleHistory>, bound: u64) {
+        let mut held = crate::locked(&self.held);
+        if held.is_empty() {
+            return;
+        }
+        let mut history = crate::locked(history);
+        let mut kept = std::collections::VecDeque::with_capacity(held.len());
+        for frame in held.drain(..) {
+            if bound != 0 && frame.stamps.transport_sent_nanos >= bound {
+                kept.push_back(frame);
+                continue;
+            }
+            history.push_from(
+                &frame.payload,
+                frame.stamps.transport_sent_nanos,
+                frame.stamps.framework_sent_nanos,
+                frame.stamps.origin,
+            );
+        }
+        *held = kept;
     }
 
     /// Push `sample` into `history` with its bytes in place.
@@ -428,6 +474,8 @@ fn add_input_source(
         undecodable: std::sync::atomic::AtomicU64::new(0),
         undecodable_logged: Mutex::new(None),
         sim_drain_limit,
+        visible_before: Arc::clone(&set.node().visible_before),
+        held: Mutex::new(std::collections::VecDeque::new()),
         latest_bindings: std::sync::atomic::AtomicUsize::new(0),
         pins: Mutex::new(hypha_cycle::PinLedger::default()),
         pins_copied: std::sync::atomic::AtomicU64::new(0),

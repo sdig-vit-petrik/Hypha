@@ -42,13 +42,6 @@ impl CallbackDispatcher<'_> {
             node_progress::record_clock_read(node, read);
             Ok(())
         })?;
-        let Some(lockstep) = sim.lockstep.as_ref() else {
-            return Ok(());
-        };
-        self.drain_topic(&lockstep.reports, |sample| {
-            node_progress::accept_report(node, lockstep, sample).map_err(Error::from_status)
-        })?;
-        node_progress::note_progress_gaps(lockstep);
         Ok(())
     }
 
@@ -138,12 +131,8 @@ impl CallbackDispatcher<'_> {
     /// Offer the `snapshot` of the newest `/clock` sample, taken before the clock was read
     /// as `now`, as this `WaitSet`'s progress.
     pub(super) fn publish_progress(&mut self, snapshot: Option<ClockRead>, now: hypha_time::Time) {
-        match progress_turn(
-            snapshot,
-            now.nanos(),
-            || self.reports_progress(),
-            || self.progress_frontier(),
-        ) {
+        match progress_turn(snapshot, now.nanos(), || self.reports_progress(), || self.next_event())
+        {
             ProgressTurn::Hold => {}
             ProgressTurn::Withdraw => node_progress::withdraw_progress(self.node, self.waitset),
             ProgressTurn::Offer(read) => {
@@ -155,37 +144,19 @@ impl CallbackDispatcher<'_> {
     }
 
     /// The earliest event this `WaitSet` knows of and has not run: the next deadline of a
-    /// replay cycle, the oldest pending trigger or the next fallback of a triggered cycle.
-    /// `None` when it knows of none; a cycle that has not seen the clock yet knows of none.
+    /// replay cycle (the first one a sliced turn did not reach), the oldest pending trigger
+    /// or the next fallback of a triggered cycle. `None` when it knows of none; a cycle
+    /// that has not seen the clock yet knows of none. A node reports its clock up to it,
+    /// exclusive, and reports it as its next event.
     fn next_event(&self) -> Option<i64> {
-        let unlimited = hypha_runtime::upstream_hold::Limit { at: None, blocking: None };
         self.registrations
             .iter()
             .filter_map(|registration| match registration.target {
                 Target::ReplayCycle { ref timer, ref cycle } if !timer.awaiting_anchor() => {
                     let sliced = cycle.deferred.map(|window| window.first_nanos);
-                    let held = cycle.upstream.hold.backlog_first();
-                    Some(sliced.or(held).unwrap_or(timer.next_due().nanos()))
+                    Some(sliced.unwrap_or(timer.next_due().nanos()))
                 }
-                Target::Triggered(ref state) => state.schedule.frontier(&state.pending, &unlimited),
-                _ => None,
-            })
-            .min()
-    }
-
-    /// The earliest deadline that this `WaitSet` has not run. `None` when nothing holds one.
-    fn progress_frontier(&self) -> Option<i64> {
-        self.registrations
-            .iter()
-            .filter_map(|registration| match registration.target {
-                Target::ReplayCycle { ref timer, ref cycle } if !timer.awaiting_anchor() => {
-                    let sliced = cycle.deferred.map(|window| window.first_nanos);
-                    let held = cycle.upstream.hold.backlog_first();
-                    Some(sliced.or(held).unwrap_or(timer.next_due().nanos()))
-                }
-                Target::Triggered(ref state) => {
-                    state.schedule.frontier(&state.pending, &state.limit)
-                }
+                Target::Triggered(ref state) => state.schedule.frontier(&state.pending),
                 _ => None,
             })
             .min()

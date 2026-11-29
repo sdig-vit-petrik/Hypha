@@ -4,7 +4,7 @@
 //! - `schema`: process-wide schema identity and definition cache
 //! - `port_limits`: input supervision requirement checks (`silence_ms`, `unsupervised`, `advisory`)
 //! - `timer_schedule` / `trigger_schedule`: deadline grids and triggered-cycle scheduling
-//! - `clock_barrier` / `replay_progress` / `replay_steps` / `upstream_hold` / `upstream_reports`: lockstep `/clock` replay rules
+//! - `clock_barrier` / `replay_progress` / `replay_steps`: lockstep `/clock` replay rules
 //! - `process_restart`: the marker of a `/clock` rewind that the next node restarts for
 //! - `execution` / `executor`: execution counters, snapshots, and run-state helpers
 
@@ -20,8 +20,6 @@ mod schema;
 pub mod timer_schedule;
 /// Scheduling rules of data-triggered cycles.
 pub mod trigger_schedule;
-pub mod upstream_hold;
-pub mod upstream_reports;
 
 pub use execution::{ExecutionCounters, ExecutionSnapshot};
 pub use executor::{RunDriver, RunError, RunState};

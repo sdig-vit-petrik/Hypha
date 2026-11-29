@@ -129,8 +129,8 @@ with `arrival_budget` (a positive integer, read at commit) in `[cycle]`, beside 
 - `rate_hz` and `arrival_budget` are the only keys of `[cycle]`. Another key or a value out of
   range fails the commit, and the log names the key and value. Put root-level keys above the first
   table header. A composed `Cycle` reads none.
-- Simulated time steps one deadline at a time and holds a deadline for its upstream nodes
-  (execution-model.md §11.1). `hostClock`: `hypha/options.h`.
+- Simulated time steps one deadline at a time; in the lockstep the player or a clock driver
+  orders the nodes (execution-model.md §11.1). `hostClock`: `hypha/options.h`.
 
 #### Triggered cycles
 

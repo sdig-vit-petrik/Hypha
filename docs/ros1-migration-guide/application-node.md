@@ -29,7 +29,7 @@ What a triggered cycle adds over an `ApplicationNode`, and what it costs:
 |---|---|
 | A verdict per input (`stale()`, `usable()`), and the input rows of `~/state` | A `silence_ms` for each supervised input, every trigger's included |
 | Outputs held until the step succeeds: a failed step publishes nothing ([execution-model.md](../execution-model.md) §6.1) | A fallback step to handle when every trigger is silent for the shortest `silence_ms` |
-| Replay order: on simulated time the step runs at the sample's time, with the other inputs cut there, and waits for its upstream nodes ([execution-model.md](../execution-model.md) §6.6) | One decode of each sample into its port before the step, and a payload copy in the input's history ([execution-model.md](../execution-model.md) §6.2) |
+| Replay order: on simulated time the step runs at the sample's time, with the other inputs cut there, in the order the player settles ([execution-model.md](../execution-model.md) §6.6) | One decode of each sample into its port before the step, and a payload copy in the input's history ([execution-model.md](../execution-model.md) §6.2) |
 | | On host time, a trigger older than its port's `silence_ms` runs no step and counts in that port's `age_rejections_total` |
 
 `runNode` gives both targets `~/introspection`, `~/state`, the refusal of an unread parameter key and the

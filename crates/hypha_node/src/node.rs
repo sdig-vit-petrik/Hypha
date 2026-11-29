@@ -50,6 +50,10 @@ pub struct HyphaNode {
     /// Set once by [`node_destroy`]: the node has left the bus. Every publisher of the node
     /// holds a share and sends nothing afterwards (#97).
     pub(crate) left: std::sync::Arc<AtomicBool>,
+    /// In the lockstep, the host send time of the newest `/clock` sample the node read; zero
+    /// before the first, and outside the lockstep. A cycle input takes only samples sent
+    /// before it: a step reads what was sent before the `/clock` sample of its round.
+    pub(crate) visible_before: Arc<std::sync::atomic::AtomicU64>,
     /// The samples the node's own publishers have sent: every publisher of the application
     /// and of its cycles, not the framework's. Its replay progress reports the count.
     pub(crate) sent_samples: Arc<std::sync::atomic::AtomicU64>,
@@ -174,12 +178,13 @@ impl HyphaNode {
     /// another node's report, and a replay input that lost samples is warned of instead of
     /// failing the run.
     pub(crate) fn open_loop(&self) -> bool {
-        self.sim.as_ref().is_some_and(|sim| sim.lockstep.is_none())
+        self.sim.as_ref().is_some_and(|sim| !sim.lockstep)
     }
 
-    /// The replay lockstep this node takes part in; `None` on host time and open loop.
-    pub(crate) fn lockstep(&self) -> Option<&crate::node_progress::Lockstep> {
-        self.sim.as_ref().and_then(|sim| sim.lockstep.as_ref())
+    /// True when the node takes part in the replay lockstep: on its own simulated time,
+    /// with `HYPHA_ENABLE_LOCKSTEP`.
+    pub(crate) fn in_lockstep(&self) -> bool {
+        self.sim.as_ref().is_some_and(|sim| sim.lockstep)
     }
 
     /// Resolves a topic or service name: `~/x` becomes `/<node>/x`.
@@ -328,6 +333,7 @@ pub fn node_create(
         checks: std::sync::Mutex::default(),
         introspection,
         left: std::sync::Arc::default(),
+        visible_before: Arc::default(),
         sent_samples: Arc::default(),
         topic_streams: crate::topic_streams::Registry::default(),
         transport,

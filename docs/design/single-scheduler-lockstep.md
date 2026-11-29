@@ -1,11 +1,12 @@
 # Single-scheduler lockstep
 
-Status: stages 1 and 2 are built; stages 3 to 5 are not. Tracked by #443. It replaces sections 4.2, 4.3 and 6.4 of
-[replay-flow-control.md](../replay-flow-control.md) when it is built.
+Status: built (#443). This note keeps the reasons, the measurements and the questions that
+were decided; the rules as built are in
+[replay-flow-control.md](../replay-flow-control.md) §4.2, §4.3, §4.5 and §6.4.
 
 ## 1. Why
 
-In today's lockstep each node decides for itself which step may run. It reads the reports
+Before this design each node decided for itself which step may run. It reads the reports
 of every other node, finds its upstream nodes through the transport registry, and holds
 its deadlines for them. The player only paces. Each kind of edge has its own code path:
 
@@ -138,7 +139,8 @@ One host clock is assumed, as today: replay across hosts is not a goal.
   `trigger_schedule` (`TriggerClock::Sim { limit }`, `OutOfOrder`).
 - `hypha_node`: `waitset/upstream.rs`, `waitset/local_edges.rs`, the progress input of a
   node (`Lockstep::reports`, `Lockstep::upstream`), the epoch of a rejoin, partial
-  reports, the stall notice, the own-publisher warning, the slices of a replay turn.
+  reports for a hold, the stall notice, the own-publisher warning. The slices of a long
+  turn stay (section 9, item 7).
 - `hypha play`: the resend for a missed sample stays; the wait for a partial report goes.
 - `record_sync.rs`: the recorder becomes a participant with the same contract. It has no
   cycle, so it reports `next_nanos` none and `sent` 0, after draining what it follows.
@@ -179,48 +181,56 @@ before:
 The chain at a chunk of 100 ms no longer fails, and the rate no longer depends on the chunk above
 the period of the nodes.
 
-## 9. Open questions
+As built, with the node-side holds removed (stages 3 to 5):
 
-1. The same-instant shape of section 6. If today's result must be kept, a triggered cycle
-   needs the scheduler to order rounds by dependency, which brings back knowledge of the
-   graph. Proposal: accept the new rule and state it in execution-model.md.
-2. Services. Requests and responses between cycles are ordered today through the upstream
-   hold (`Limit::through_strict_edge`, `CycleServices::set_reporters`). They are frames
-   with a send time, so the cut of section 5 can apply to them. `service/cycle.rs` has not
-   been read for this note; stage 3 starts with it.
-3. The clock driver. Its step `D + period` runs once every participant acknowledged `D`.
-   Here it becomes the scheduler: rounds at `D` until quiet, then its own step. Its C ABI
-   (`hypha_cycle_set_clock_driver`) is expected to stay; `DriverSchedule` changes.
-4. The quiet round. A round in which nodes stepped and sent nothing is quiet at once. A
-   round that sent only to topics no cycle reads still costs one more round. The
-   scheduler cannot tell; accepted.
-5. Rewind. Unchanged: the node is built again in its process, and waits at its creation
-   for a new `/clock` sample. The epoch goes, because a node keeps no report of another.
+| Chunk | Settled values per second of data | Wall time per second of data | Rate |
+|---|---|---|---|
+| 1 ms | 1983 | 0.111 s | 8.9x |
+| 10 ms | 201 | 0.022 s | 44.7x |
+| 100 ms | 111 | 0.021 s | 48.4x |
 
-## 10. Stages
+The nodes of a round run side by side and wait for no report of each other, so the chain is about
+twice as fast as before the design at a chunk of 10 ms, where the estimate above expected it to be
+slower. A trigger topic at 1 kHz and a system of more than three nodes were not measured.
 
-Each stage ends with the suites green and is one pull request.
+## 9. What was decided
 
-1. Message and reports. `ReplayProgress` gets the two fields. A node fills them. Nothing
-   reads them. Tests: the encoder against the generated one, `next_nanos` for a rate
-   cycle, a pending trigger and a fallback.
-2. Scheduler in `clock_barrier`, behind the same participant rules: rounds, the next
-   value, the round bound. Pure rules with table tests. `hypha play` uses it. Nodes still
-   hold as today, so both orders agree. Measure the cost table of section 8 again.
-3. The visibility cut of section 5 in the capture, for topics, then for services.
-4. Remove the holds of section 7 from the node. The tests of `replay_upstream.rs`,
-   `replay_fidelity.rs` and `service_lockstep.rs` move to the new rule; the ones that
-   assert the same-instant shape of section 6 change with the owner's answer to question 1.
-5. The clock driver and the recorder on the same contract. The chain test runs at a chunk
-   of 100 ms and 200 ms.
+1. The same-instant shape of section 6 follows the new rule: a sample that a round sends is read
+   from the next round on. The owner accepted it. execution-model/cycles.md §6.6 states it.
+2. Services needed no rule of their own. A request and a response are cut strictly before a
+   step's time, so they were sent at an earlier value, which is settled. A cycle still asks which
+   of its service peers take part in the replay: the publishers of `/clock_progress`.
+3. The clock driver settles its values by the same rules and announces the events of its
+   participants between two of its own steps. Its C ABI did not change.
+4. The quiet round stays: a round that sent only to topics no cycle reads costs one more round.
+5. Rewind is unchanged. The epoch went, because a node keeps no report of another.
+6. The visibility rule is applied where an input is drained, not in the capture: a frame sent at
+   or after the round's `/clock` sample waits beside the history until a later round. The capture
+   and its loss accounting are untouched.
+7. A turn that no scheduler steps event by event, a forward jump of `/clock`, is not ordered:
+   each cycle runs its periods in one turn. The slices of such a turn stay.
+
+## 10. Stages, as they were built
+
+1. The message and the node's reports.
+2. The scheduler in `clock_barrier` and in `hypha play`; the recorder on the same contract.
+3. The visibility rule at the drain.
+4. The node-side holds removed: `upstream_hold`, `upstream_reports`, `waitset/upstream.rs`,
+   `waitset/local_edges.rs`, the node's progress input, partial reports for a hold, the epoch.
+5. The clock driver on the same rounds.
 
 ## 11. Tests that prove it
 
-- The chain of three nodes over two topics at chunks of 20, 100 and 200 ms: the same
-  lines.
-- The same chain with the nodes started in each order, and with one node slowed by a
-  sleep in its step: the same lines.
-- Two `WaitSet`s of one node joined by a topic: the same lines at two chunks.
-- A cycle triggered by its own output, and a loop of two triggered cycles: the scheduler
-  stops at the round bound and names them.
-- A replay against a replay, bit for bit, on a recording with two publishers on one topic.
+- The chain of three nodes over two topics at chunks of 50 and 200 ms: the same lines
+  (`a_topic_chain_across_three_nodes_repeats_exactly`).
+- Two rate stages that tie at every deadline and a cycle triggered by both, in either turn order
+  and at three chunks: the same output, in port order (`replay_upstream.rs`).
+- A loop of two triggered cycles: the player stops at the round bound and names them
+  (`play_lockstep_waits.rs`); the driver's schedule does the same (`clock_barrier/tests.rs`).
+- Two cycles of one `WaitSet` joined by a topic or a service: the same lines at two chunks
+  (`service_lockstep.rs`).
+- A driver, a participant that echoes it and a stage triggered by both: the same steps in either
+  turn order (`clock_driver.rs`).
+
+Not tested: a topic between two `WaitSet`s of one node, a cycle triggered by its own output, and
+chains longer than three nodes.

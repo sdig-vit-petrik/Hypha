@@ -1,10 +1,15 @@
 //! A cycle that drives `/clock` for a simulator: it publishes the start value with no
-//! step; once every participant acknowledged the current value, the cycle steps at the
-//! next value and only then publishes `/clock` for it.
+//! step; once the participants settled the current value, it announces the earliest event
+//! any of them knows of before its next step, or steps at the next value and only then
+//! publishes `/clock` for it. It settles a value in rounds, as `hypha play` does.
 
 use std::time::{Duration, Instant};
 
-use hypha_runtime::clock_barrier::{DriverAction, DriverOptions, DriverSchedule, clock_payload};
+use hypha_core::message::DecodeOwned as _;
+use hypha_msgs::hypha_msgs::ReplayProgress;
+use hypha_runtime::clock_barrier::{
+    Activity, DriverAction, DriverOptions, DriverSchedule, clock_payload,
+};
 
 use super::dispatch::{CallbackDispatcher, fail_with, record_action};
 use super::registrations::{Request, attach};
@@ -118,13 +123,15 @@ impl CallbackDispatcher<'_> {
         let limit = state.progress.port.buffer_size().saturating_add(1);
         crate::cycle::drain_at_most(limit, || match state.progress.receive_validated() {
             Ok(Some(sample)) => {
-                let report = hypha_runtime::upstream_reports::decode_report(own, sample.payload())
+                let report = ReplayProgress::decode_from(sample.payload())
                     .map_err(|_| Error::CorruptPayload)?;
-                if let Some((node, report)) = report {
-                    state.schedule.observe(
-                        &node,
+                if report.node != own {
+                    let activity = Activity { next_nanos: report.next_nanos, sent: report.sent };
+                    state.schedule.observe_activity(
+                        &report.node,
                         report.clock_nanos,
-                        report.sent_nanos,
+                        report.clock_sent_nanos,
+                        activity,
                         Instant::now(),
                     );
                 }
@@ -142,6 +149,10 @@ impl CallbackDispatcher<'_> {
             DriverAction::Announce { value } => {
                 publish_clock(state, value)?;
                 Ok(Progression::Continue)
+            }
+            DriverAction::Unsettled { busy } => {
+                log::error!(target: "hypha", "hypha: clock driver '{}': a /clock value does not settle: '{}' still send or hold steps at it after {} rounds, and no clock rises: a loop with no delay", cycle.name(), busy.join("', '"), hypha_runtime::clock_barrier::MAX_FRUITLESS_ROUNDS);
+                Err(Error::Timeout)
             }
             DriverAction::Fail { silent, last_clock_nanos } => {
                 let last = last_clock_nanos.map_or_else(

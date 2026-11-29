@@ -12,7 +12,7 @@
 use hypha_cycle::TriggerPorts;
 use hypha_time::{FrameworkTime, MonotonicTime};
 
-use crate::upstream_hold::{HoldError, Limit};
+use crate::replay_steps::ScheduleError;
 
 /// One step of a triggered cycle, at a framework time in nanoseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +53,7 @@ pub enum TriggerEvent {
 
 /// The clock a triggered cycle runs on.
 #[derive(Debug, Clone, Copy)]
-pub enum TriggerClock<'a> {
+pub enum TriggerClock {
     /// Host time: triggers run at once; a fallback at `F` needs `steady >= F`.
     ///
     /// The schedule runs on `steady`, so a system clock step never moves a fallback; a
@@ -64,13 +64,14 @@ pub enum TriggerClock<'a> {
         /// The monotonic reading now, in nanoseconds. Times the fallbacks.
         steady: MonotonicTime,
     },
-    /// Simulated time: an event at `t` needs `t <= now`, and every upstream reported at
-    /// least `t`: `t < limit.at`.
+    /// Simulated time in the replay lockstep: an event at `t` needs `t <= now`. The
+    /// scheduler settles each `/clock` value before the next, and a step reads what was
+    /// sent before the `/clock` sample of its round, so every trigger stamped at or before
+    /// `now` that the cycle may take is pending. A trigger stamped before the event that
+    /// ran before it is [`TriggerAdmit::OutOfOrder`].
     Sim {
         /// The node's simulated clock, in nanoseconds.
         now: FrameworkTime,
-        /// What the upstream nodes allow.
-        limit: &'a Limit,
     },
     /// Simulated time outside the replay lockstep (no `HYPHA_ENABLE_LOCKSTEP`): an event at
     /// `t` needs `t <= now`. Two publishers' samples arrive in any order (#412): a sample
@@ -82,22 +83,21 @@ pub enum TriggerClock<'a> {
     },
 }
 
-impl TriggerClock<'_> {
+impl TriggerClock {
     /// The reading the schedule runs on.
     const fn now(self) -> i64 {
         match self {
             Self::Host { steady, .. } => steady.nanos(),
-            Self::Sim { now, .. } | Self::OpenLoop { now } => now.nanos(),
+            Self::Sim { now } | Self::OpenLoop { now } => now.nanos(),
         }
     }
 
     /// Whether an event at `time` may run: always on host time; under simulated time
-    /// once the clock reached it and no upstream can still send a trigger stamped at it.
+    /// once the clock reached it.
     fn admits(self, time: i64) -> bool {
         match self {
             Self::Host { .. } => true,
-            Self::Sim { now, limit } => time <= now.nanos() && limit.at.is_none_or(|at| time < at),
-            Self::OpenLoop { now } => time <= now.nanos(),
+            Self::Sim { now } | Self::OpenLoop { now } => time <= now.nanos(),
         }
     }
 }
@@ -224,18 +224,18 @@ impl TriggerSchedule {
     /// that runs before it is `OutOfOrder`.
     ///
     /// # Errors
-    /// [`HoldError::Ports`] when `pending` does not hold one list per port,
-    /// [`HoldError::Overflow`] for an unrepresentable time.
+    /// [`ScheduleError::Ports`] when `pending` does not hold one list per port,
+    /// [`ScheduleError::Overflow`] for an unrepresentable time.
     pub fn admit(
         &mut self,
         pending: &[Vec<i64>],
-        clock: TriggerClock<'_>,
+        clock: TriggerClock,
         out: &mut Vec<TriggerEvent>,
-    ) -> Result<TriggerAdmit, HoldError> {
+    ) -> Result<TriggerAdmit, ScheduleError> {
         out.clear();
         self.capped = false;
         if pending.len() != self.ports.len() {
-            return Err(HoldError::Ports);
+            return Err(ScheduleError::Ports);
         }
         let first = *self.first.get_or_insert(clock.now());
         if let TriggerClock::Sim { .. } = clock
@@ -259,7 +259,7 @@ impl TriggerSchedule {
             let anchor = self.anchor(first);
             let fallback = self
                 .shortest
-                .map(|shortest| anchor.checked_add(shortest).ok_or(HoldError::Overflow))
+                .map(|shortest| anchor.checked_add(shortest).ok_or(ScheduleError::Overflow))
                 .transpose()?;
             let head = merge
                 .peek()
@@ -314,9 +314,9 @@ impl TriggerSchedule {
         merge: &Merge<'_>,
         stamp: i64,
         port: usize,
-        clock: TriggerClock<'_>,
-    ) -> Result<bool, HoldError> {
-        if !self.ports.get(port).ok_or(HoldError::Ports)?.newest {
+        clock: TriggerClock,
+    ) -> Result<bool, ScheduleError> {
+        if !self.ports.get(port).ok_or(ScheduleError::Ports)?.newest {
             return Ok(false);
         }
         Ok(merge.next_of(port).is_some_and(|next| match clock {
@@ -332,14 +332,15 @@ impl TriggerSchedule {
         wall: FrameworkTime,
         steady: MonotonicTime,
         out: &mut Vec<TriggerEvent>,
-    ) -> Result<(), HoldError> {
+    ) -> Result<(), ScheduleError> {
         while let Some((stamp, port)) = merge.peek() {
             let stamp_time = FrameworkTime::from_nanos(stamp);
-            let age = wall.checked_duration_since(stamp_time).ok_or(HoldError::Overflow)?.nanos();
+            let age =
+                wall.checked_duration_since(stamp_time).ok_or(ScheduleError::Overflow)?.nanos();
             let time = MonotonicTime::from_framework_stamp(steady, wall, stamp_time)
-                .ok_or(HoldError::Overflow)?
+                .ok_or(ScheduleError::Overflow)?
                 .nanos();
-            if !self.ports.get(port).ok_or(HoldError::Ports)?.is_late(age, time) {
+            if !self.ports.get(port).ok_or(ScheduleError::Ports)?.is_late(age, time) {
                 break;
             }
             merge.advance(port);
@@ -354,9 +355,9 @@ impl TriggerSchedule {
         &self,
         merge: &mut Merge<'_>,
         out: &mut Vec<TriggerEvent>,
-    ) -> Result<(), HoldError> {
+    ) -> Result<(), ScheduleError> {
         while let Some((stamp, port)) = merge.peek() {
-            let last = self.ports.get(port).ok_or(HoldError::Ports)?.last_step;
+            let last = self.ports.get(port).ok_or(ScheduleError::Ports)?.last_step;
             if last.is_none_or(|step| stamp >= step) {
                 break;
             }
@@ -367,18 +368,18 @@ impl TriggerSchedule {
     }
 
     /// Record the step on the sample of `port` at schedule time `time`.
-    fn run_trigger(&mut self, time: i64, port: usize) -> Result<TriggerEvent, HoldError> {
-        self.ports.get_mut(port).ok_or(HoldError::Ports)?.last_step = Some(time);
+    fn run_trigger(&mut self, time: i64, port: usize) -> Result<TriggerEvent, ScheduleError> {
+        self.ports.get_mut(port).ok_or(ScheduleError::Ports)?.last_step = Some(time);
         let time = self.ran.map_or(time, |ran| ran.max(time));
         self.ran = Some(time);
         Ok(TriggerEvent::Trigger { time, port })
     }
 
     /// Record the fallback step at `time`; its due ports are those silent for their limit.
-    fn run_fallback(&mut self, time: i64, first: i64) -> Result<TriggerEvent, HoldError> {
+    fn run_fallback(&mut self, time: i64, first: i64) -> Result<TriggerEvent, ScheduleError> {
         let silent = |port: &Port| port.silent_at(first).is_some_and(|silent| silent <= time);
         let due = self.ports.iter().enumerate().filter(|(_, port)| silent(port));
-        let due = TriggerPorts::of(due.map(|(port, _)| port)).ok_or(HoldError::Ports)?;
+        let due = TriggerPorts::of(due.map(|(port, _)| port)).ok_or(ScheduleError::Ports)?;
         self.ran = Some(time);
         Ok(TriggerEvent::Fallback { time, due })
     }
@@ -394,14 +395,14 @@ impl TriggerSchedule {
         fallback: i64,
         anchor: i64,
         head: Option<i64>,
-        clock: TriggerClock<'_>,
-    ) -> Result<Option<i64>, HoldError> {
+        clock: TriggerClock,
+    ) -> Result<Option<i64>, ScheduleError> {
         let TriggerClock::Host { steady, .. } = clock else {
             return Ok(clock.admits(fallback).then_some(fallback));
         };
         let steady = steady.nanos();
         let before_head = head.map_or(Some(steady), |head| head.checked_sub(1));
-        let bound = steady.min(before_head.ok_or(HoldError::Overflow)?);
+        let bound = steady.min(before_head.ok_or(ScheduleError::Overflow)?);
         let Some(shortest) = self.shortest.filter(|_| fallback <= bound) else {
             return Ok(None);
         };
@@ -428,12 +429,12 @@ impl TriggerSchedule {
         self.anchor(first).checked_add(self.shortest?)
     }
 
-    /// The clock up to which this cycle may report, exclusive: the lowest of its first
-    /// pending trigger, its next fallback and the upstream limit.
+    /// The earliest event this cycle knows of and has not run: the lower of its first
+    /// pending trigger and its next fallback. `None` when it knows of none.
     #[must_use]
-    pub fn frontier(&self, pending: &[Vec<i64>], limit: &Limit) -> Option<i64> {
+    pub fn frontier(&self, pending: &[Vec<i64>]) -> Option<i64> {
         let head = pending.iter().filter_map(|stamps| stamps.first().copied()).min();
-        [head, self.next_fallback(), limit.at].into_iter().flatten().min()
+        [head, self.next_fallback()].into_iter().flatten().min()
     }
 }
 
@@ -486,22 +487,22 @@ impl Iterator for Merge<'_> {
 }
 
 /// The schedule time of a pending trigger stamp on `clock`.
-fn trigger_time(stamp: i64, clock: TriggerClock<'_>) -> Result<i64, HoldError> {
+fn trigger_time(stamp: i64, clock: TriggerClock) -> Result<i64, ScheduleError> {
     let TriggerClock::Host { wall, steady } = clock else {
         return Ok(stamp);
     };
     MonotonicTime::from_framework_stamp(steady, wall, FrameworkTime::from_nanos(stamp))
         .map(MonotonicTime::nanos)
-        .ok_or(HoldError::Overflow)
+        .ok_or(ScheduleError::Overflow)
 }
 
 /// The latest `last + k * silence`, `k >= 1`, at or before `bound`.
-fn latest_multiple(last: i64, silence: i64, bound: i64) -> Result<i64, HoldError> {
-    let span = i128::from(bound).checked_sub(i128::from(last)).ok_or(HoldError::Overflow)?;
-    let periods = span.checked_div(i128::from(silence)).ok_or(HoldError::Overflow)?;
-    let advance = periods.checked_mul(i128::from(silence)).ok_or(HoldError::Overflow)?;
-    let time = i128::from(last).checked_add(advance).ok_or(HoldError::Overflow)?;
-    i64::try_from(time).map_err(|_| HoldError::Overflow)
+fn latest_multiple(last: i64, silence: i64, bound: i64) -> Result<i64, ScheduleError> {
+    let span = i128::from(bound).checked_sub(i128::from(last)).ok_or(ScheduleError::Overflow)?;
+    let periods = span.checked_div(i128::from(silence)).ok_or(ScheduleError::Overflow)?;
+    let advance = periods.checked_mul(i128::from(silence)).ok_or(ScheduleError::Overflow)?;
+    let time = i128::from(last).checked_add(advance).ok_or(ScheduleError::Overflow)?;
+    i64::try_from(time).map_err(|_| ScheduleError::Overflow)
 }
 
 #[cfg(test)]

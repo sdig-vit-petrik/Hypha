@@ -623,17 +623,18 @@ fn two_participant_steps(stage_first: bool) -> Vec<Record> {
 }
 
 #[test]
-fn a_tie_with_a_reporting_participant_runs_in_port_order_in_any_turn_order() {
+fn two_samples_of_one_instant_from_two_rounds_step_in_round_order_in_any_turn_order() {
     let reference = two_participant_steps(false);
     assert_eq!(reference, two_participant_steps(true), "the turn order changed the steps");
-    // At each deadline the peer's echo (port 0, which this step reads) runs before the
-    // driver's sample (port 1) it ties with: the stage holds the deadline until the peer
-    // reported it, so the echo is there whichever node turns first.
+    // At each deadline the driver's sample (port 1) went out with the driver's step,
+    // before `/clock`: the stage steps on it in the first round. The peer's echo (port 0)
+    // is sent in that round, so the stage steps on it in the next, whichever node turns
+    // first (replay-flow-control.md §4.2).
     let (pairs, _) = reference.as_chunks::<2>();
     assert!(pairs.len() >= 10, "{reference:?}");
     for [first, second] in pairs {
         assert_eq!(first.scheduled, second.scheduled, "{reference:?}");
-        assert_eq!((first.seen.is_some(), second.seen), (true, None), "{reference:?}");
+        assert_eq!((first.seen, second.seen.is_some()), (None, true), "{reference:?}");
     }
 }
 

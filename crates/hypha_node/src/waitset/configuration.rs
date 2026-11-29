@@ -161,13 +161,8 @@ fn attach_sim_clock(waitset: &HyphaWaitSet) -> Result<(), Error> {
     let Some(sim) = waitset.node().sim.as_ref() else {
         return Ok(());
     };
-    // A sample of either input wakes this WaitSet, which then drains both. A node outside
-    // the lockstep reads no reports, so it has no progress input.
-    attach_input_listener(waitset, &sim.clock)?;
-    let Some(lockstep) = sim.lockstep.as_ref() else {
-        return Ok(());
-    };
-    attach_input_listener(waitset, &lockstep.reports)
+    // A `/clock` sample wakes this WaitSet, which then drains it.
+    attach_input_listener(waitset, &sim.clock)
 }
 
 /// Attach the listener of one framework input, so that its samples wake this `WaitSet`.

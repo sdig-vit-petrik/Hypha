@@ -1,6 +1,6 @@
 //! The due arithmetic of a clock-driven timer, as pure rules.
 
-use crate::upstream_hold::nth_deadline;
+use crate::replay_steps::nth_deadline;
 
 /// The periods a replay step runs: zero when no deadline expired, else the periods
 /// missed in this poll plus the deadline that fired.

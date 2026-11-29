@@ -9,7 +9,6 @@ pub mod dispatch;
 pub mod replay;
 pub mod sim_clock;
 pub mod triggered;
-pub mod upstream;
 use dispatch::CallbackDispatcher;
 pub mod callbacks;
 pub(crate) use callbacks::apply_sim_clock_sample;
@@ -28,7 +27,6 @@ pub mod run;
 pub use run::{waitset_request_stop, waitset_run};
 mod claim;
 pub use claim::WaitSetClaim;
-mod local_edges;
 mod services;
 pub(crate) use services::{ServiceTarget, attach_service, detach_service};
 pub mod timer_control;
@@ -462,9 +460,9 @@ enum Target {
     },
     /// The timer of a rate cycle on host time; `run_anchored` as for `Timer`.
     RateCycle { timer: hypha_core::timer::Timer, cycle: crate::cycle::CycleId, run_anchored: bool },
-    /// The grid timer of a replay cycle, with its upstream hold and deferred deadlines. The
-    /// kind is fixed at the attach: a cycle attached on simulated time (#282).
-    ReplayCycle { timer: hypha_core::timer::Timer, cycle: Box<replay::CycleTimer> },
+    /// The grid timer of a replay cycle, with its deferred deadlines. The kind is fixed at
+    /// the attach: a cycle attached on simulated time (#282).
+    ReplayCycle { timer: hypha_core::timer::Timer, cycle: replay::CycleTimer },
     /// A triggered cycle. Its periodic wake serves fallbacks and a wildcard trigger.
     Triggered(Box<triggered::TriggeredCycle>),
     /// The listener on a triggered cycle's trigger topic. It only wakes the `WaitSet`.

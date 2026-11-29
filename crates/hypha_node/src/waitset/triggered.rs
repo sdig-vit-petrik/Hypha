@@ -3,26 +3,27 @@
 
 use hypha_cycle::TriggerStep;
 use hypha_runtime::trigger_schedule::{TriggerAdmit, TriggerClock, TriggerEvent, TriggerSchedule};
-use hypha_runtime::upstream_hold::Limit;
 
 use super::dispatch::{CallbackDispatcher, fail_with, record_action};
-use super::local_edges::Others;
-use super::upstream::UpstreamHold;
 use super::{AttachmentId, ExecutionHealth, Progression, invoke_cycle};
 use crate::cycle::{Cycle, CycleId, DrainClock};
 use crate::status::Error;
 use crate::waitset::HyphaWaitSet;
 
+impl From<hypha_runtime::replay_steps::ScheduleError> for Error {
+    /// Every refusal of a schedule is an invalid state of the cycle.
+    fn from(_: hypha_runtime::replay_steps::ScheduleError) -> Self {
+        Error::InvalidState
+    }
+}
+
 /// The registration state of one triggered cycle. Only the dispatcher reads it.
 pub(super) struct TriggeredCycle {
     pub(super) cycle: CycleId,
     pub(super) schedule: TriggerSchedule,
-    pub(super) upstream: UpstreamHold,
     /// The stamps each trigger port still holds after the last turn, for the progress
     /// report.
     pub(super) pending: Vec<Vec<i64>>,
-    /// The upstream limit of the last turn, for the progress report.
-    pub(super) limit: Limit,
     /// Scratch for the events of one turn.
     pub(super) events: Vec<TriggerEvent>,
     /// The clock of the last turn, to see a rewind.
@@ -32,15 +33,7 @@ pub(super) struct TriggeredCycle {
 impl TriggeredCycle {
     /// The state of `cycle`, whose trigger ports fall silent after `schedule`'s limits.
     pub(super) fn new(cycle: CycleId, schedule: TriggerSchedule) -> Box<Self> {
-        Box::new(Self {
-            cycle,
-            schedule,
-            upstream: UpstreamHold::default(),
-            pending: Vec::new(),
-            limit: Limit { at: None, blocking: None },
-            events: Vec::new(),
-            last_now: None,
-        })
+        Box::new(Self { cycle, schedule, pending: Vec::new(), events: Vec::new(), last_now: None })
     }
 
     /// Take the clock of a turn: the first evaluation starts the silence of every trigger
@@ -69,11 +62,11 @@ impl TriggeredCycle {
     }
 
     /// Admit the events of this turn on `clock` into `events`.
-    fn admit(&mut self, cycle: &Cycle, clock: TriggerClock<'_>) -> Result<(), Error> {
+    fn admit(&mut self, cycle: &Cycle, clock: TriggerClock) -> Result<(), Error> {
         match self.schedule.admit(&self.pending, clock, &mut self.events)? {
             TriggerAdmit::Run => Ok(()),
             TriggerAdmit::OutOfOrder { stamp, before } => {
-                log::error!(target: "hypha", "hypha: cycle '{}' has a trigger stamped {stamp} ns after a step at {before} ns: under simulated time the trigger stamps of each port must ascend, and each publisher must report its progress", cycle.name());
+                log::error!(target: "hypha", "hypha: cycle '{}' has a trigger stamped {stamp} ns after a step at {before} ns: under simulated time the trigger stamps of each port must ascend, and each publisher must take part in the replay", cycle.name());
                 Err(Error::SequenceGap)
             }
         }
@@ -84,25 +77,23 @@ impl CallbackDispatcher<'_> {
     /// Run the due steps of the triggered cycle `attachment` at `now`: one per sample of
     /// any trigger port, in merge order, and the fallbacks due before them.
     ///
-    /// Under simulated time a step at `t` runs once the clock reached `t` and every
-    /// upstream reported at least `t`, and every input is read through `t`.
-    /// `state` is the state of its registration, and `others` the other registrations of
-    /// the `WaitSet` (#282).
+    /// Under simulated time a step at `t` runs once the clock reached `t`, and every input
+    /// is read through `t`. In the lockstep the scheduler settles each `/clock` value in
+    /// rounds, so every sample stamped `t` that an earlier round sent is in the inputs.
+    /// `state` is the state of its registration (#282).
     pub(super) fn run_triggered(
         &mut self,
         state: &mut TriggeredCycle,
-        others: Others<'_>,
         attachment: AttachmentId,
         now: i64,
     ) -> Progression {
-        self.triggered_turn(state, others, attachment, now)
+        self.triggered_turn(state, attachment, now)
             .unwrap_or_else(|status| fail_with(&mut self.failure, attachment, status))
     }
 
     fn triggered_turn(
         &mut self,
         state: &mut TriggeredCycle,
-        others: Others<'_>,
         attachment: AttachmentId,
         now: i64,
     ) -> Result<Progression, Error> {
@@ -123,27 +114,10 @@ impl CallbackDispatcher<'_> {
         let set = self.set;
         let detached = self.detached;
         let cycle: &Cycle = self.cycle(state.cycle)?;
-        let local = if sim { Some(self.local_limits(others, cycle)?) } else { None };
         state.observe(cycle, now)?;
-        // A step at `t` reads its topics through `t`, so their upstreams must have reported
-        // `t`; requests and responses are cut before `t`, so those upstreams need only
-        // `t - 1 ns` (execution-model.md §6.6 item 5). Requests and responses step no cycle,
-        // so they bound the steps that may run, not the progress the cycle reports. A cycle
-        // of this `WaitSet` that sends a topic the cycle reads is a topic upstream: it may
-        // still send a trigger, so it bounds the progress too.
-        let (limit, admit) = if let Some(local) = local {
-            let step = cycle.step_ref()?;
-            let limits = state.upstream.settle(&step.inputs, &step.services, node)?;
-            drop(step);
-            state.upstream.warn_of_own_publisher(node, cycle.name(), local.sends_topic);
-            cycle.step_mut()?.services.set_reporters(limits.reporters.clone());
-            let topic = limits.topic.min(local.topic);
-            let strict = limits.service.min(local.service).through_strict_edge();
-            let admit = topic.clone().min(strict);
-            (topic, admit)
-        } else {
-            (Limit { at: None, blocking: None }, Limit { at: None, blocking: None })
-        };
+        if sim {
+            self.name_service_participants(cycle)?;
+        }
         let drain = if sim { DrainClock::Simulated } else { DrainClock::Host };
         crate::cycle::drain_inputs(cycle, drain)?;
         state.read_pending(cycle)?;
@@ -151,7 +125,7 @@ impl CallbackDispatcher<'_> {
             // Outside the lockstep two publishers' samples arrive in any order (#412).
             TriggerClock::OpenLoop { now: hypha_time::FrameworkTime::from_nanos(now) }
         } else if sim {
-            TriggerClock::Sim { now: hypha_time::FrameworkTime::from_nanos(now), limit: &admit }
+            TriggerClock::Sim { now: hypha_time::FrameworkTime::from_nanos(now) }
         } else {
             TriggerClock::Host {
                 wall: hypha_time::FrameworkTime::from_nanos(wall),
@@ -159,10 +133,6 @@ impl CallbackDispatcher<'_> {
             }
         };
         state.admit(cycle, clock)?;
-        if state.limit.at != limit.at {
-            self.limits_moved = self.limits_moved.wrapping_add(1);
-        }
-        state.limit = limit;
         let mut decision = Progression::Continue;
         for &event in &state.events {
             // A step may detach its own cycle's registration: no further step then.
@@ -197,7 +167,6 @@ impl CallbackDispatcher<'_> {
                 }
             };
             let result = step_triggered(cycle, set, health, time, trigger, sim);
-            self.steps_run = self.steps_run.wrapping_add(1);
             decision = record_action(node.is_running(), &mut self.failure, attachment, result);
             if decision != Progression::Continue {
                 break;
