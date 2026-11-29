@@ -135,6 +135,7 @@ impl CallbackDispatcher<'_> {
             let step = cycle.step_ref()?;
             let limits = state.upstream.settle(&step.inputs, &step.services, node)?;
             drop(step);
+            state.upstream.warn_of_own_publisher(node, cycle.name(), local.sends_topic);
             cycle.step_mut()?.services.set_reporters(limits.reporters.clone());
             let topic = limits.topic.min(local.topic);
             let strict = limits.service.min(local.service).through_strict_edge();

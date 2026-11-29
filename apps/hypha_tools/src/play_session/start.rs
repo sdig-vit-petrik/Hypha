@@ -33,11 +33,10 @@ impl Session<'_> {
             match state {
                 StartState::Ready => return Ok(Flow::Go),
                 StartState::NoneSeen => {
-                    eprintln!(
-                        "hypha play: no node reported progress within {:?}; pacing by --rate alone. A node takes part only with HYPHA_USE_SIM_TIME=1 and {LOCKSTEP_VARIABLE}=1 and a rate or triggered cycle",
+                    return Err(format!(
+                        "no node takes part in the lockstep: none reported on {PROGRESS_TOPIC} within {:?}. A participant is a node with HYPHA_USE_SIM_TIME=1, {LOCKSTEP_VARIABLE}=1 and a rate or triggered cycle, or hypha record --sync; name a slow starter with --nodes, or play in the open loop without {LOCKSTEP_VARIABLE}",
                         self.config.sync.settle
-                    );
-                    return Ok(Flow::Go);
+                    ));
                 }
                 StartState::Missing(missing) if self.rejoining => {
                     return Err(format!(

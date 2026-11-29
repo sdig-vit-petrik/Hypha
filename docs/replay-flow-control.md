@@ -272,7 +272,7 @@ opposite.
 - Mismatch: the mode is set per launch, in the environment of every process. An open-loop player
   that finds publishers on `/clock_progress` at its start warns once, `hypha play: N process(es)
   report on /clock_progress: they run in the replay lockstep ...`, and plays on. A lockstep player
-  that hears no report within `--settle` warns and paces by `--rate` alone (5).
+  that hears no report within `--settle` stops with an error (5).
 - Player: `hypha play --clock` publishes the data of each chunk on the `--rate` schedule and
   `/clock` once at each chunk boundary. It reads no `/clock_progress`, runs no start barrier, waits
   for no acknowledgement, sends no `/clock` again and splits no chunk for a subscriber queue. A
@@ -299,7 +299,8 @@ A participant is expected either by name or by count:
 
 - By default the player waits for every node that publishes progress during the start barrier,
   until none has appeared for `--settle` (default 2 s). This suits a single launch file. If no node
-  has reported by then, the player warns and paces by `--rate` alone, without acknowledgements.
+  has reported by then, the player stops with `no node takes part in the lockstep ...`: the lockstep
+  is asked for, so a replay with no participant is a wrong setup, not a replay to run unpaced.
 - `--nodes <name>...` adds required nodes: the start barrier also waits for each named node to
   report, and fails after 30 s if one is missing. A node that reports without being named still
   takes part. This suits scripted runs and CI. After 1 s the player names each missing node, and
@@ -334,7 +335,9 @@ with a clock it never raises. The error names every node the player still waits 
 advance to <v> ns`, and ends with the advice that only cycle nodes take part in the lockstep and
 that a system the lockstep cannot run plays in the open loop, without `HYPHA_ENABLE_LOCKSTEP`. When every awaited node
 keeps reporting without advancing, they hold for each other's reports, and the error says so: a
-loop with no rate cycle as its delay element (6.4, 6.7). The player exits 1. A replay that must be
+loop with no rate cycle as its delay element (6.4, 6.7). An awaited node that no longer runs is
+named at the end of the error: `no longer on the bus (exited or killed): '<name>'`. The player exits
+1. A replay that must be
 faithful does not continue quietly without one of its participants; there is no `--drop-dead`.
 
 ### 6.2 A slow participant and the effective rate
@@ -422,7 +425,10 @@ turn.
   node-wide hold cannot order them; the `WaitSet` holds the reader itself, as if the sender were an
   upstream node: a deadline `D` waits for the sender's deadlines before `D`, a triggered step at `t`
   for the sender's step at `t`, and the turn repeats their timers while a held step can run
-  (`execution-model.md` §11.1). A client and its server in one `WaitSet` are held the same way.
+  (`execution-model.md` §11.1). A client and its server in one `WaitSet` are held the same way. A
+  cycle that reads a topic which its own node publishes from outside the cycle's `WaitSet` (another
+  `WaitSet`, or a publisher that is no cycle output) has no hold for it: the node logs once
+  `this node publishes one of its inputs from outside the cycle's WaitSet ...`.
 - Scope: the hold covers the outputs of cycle steps. A plain callback's outputs carry the clock
   when it ran, and their publisher is no upstream (§5).
 - Progress input: each upstream node has a queue of 8 reports between two drains, and the node keeps

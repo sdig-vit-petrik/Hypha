@@ -32,6 +32,8 @@ pub(crate) struct UpstreamHold {
     progress_ids: Vec<u128>,
     /// The service peers that report progress, as last found.
     reporters: Vec<u128>,
+    /// Whether the unordered input of [`Self::warn_of_own_publisher`] has been logged.
+    own_publisher_logged: bool,
 }
 
 /// The limits the upstream nodes of a replay cycle give now: those of its topic edges, and
@@ -105,6 +107,21 @@ impl UpstreamHold {
         Ok(self.limits(node))
     }
 
+    /// Log once that `node` itself publishes an input of `cycle` from outside the cycle's
+    /// `WaitSet`: another `WaitSet`, or a publisher that is no cycle output. A node is not
+    /// its own upstream, and only the cycles of one `WaitSet` hold one another, so no hold
+    /// orders that input. Call after [`Self::settle`], with whether a cycle of the
+    /// `WaitSet` sends a topic that `cycle` reads.
+    pub(crate) fn warn_of_own_publisher(&mut self, node: &HyphaNode, cycle: &str, local: bool) {
+        if self.own_publisher_logged || node.lockstep().is_none() {
+            return;
+        }
+        if reads_own_node_unordered(node.transport.node_id(), &self.input_ids, local) {
+            self.own_publisher_logged = true;
+            log::warn!(target: "hypha", "hypha: cycle '{cycle}': this node publishes one of its inputs from outside the cycle's WaitSet (another WaitSet, or a publisher that is no cycle output): no hold orders that input, so a replay of it is not deterministic (logged once per cycle)");
+        }
+    }
+
     fn limits(&self, node: &HyphaNode) -> Limits {
         Limits {
             topic: self.hold.limit(clocks(node)),
@@ -112,6 +129,13 @@ impl UpstreamHold {
             reporters: self.reporters.clone(),
         }
     }
+}
+
+/// Whether the node `own` publishes an input that no hold orders: it is among the sorted
+/// publisher node ids `input_ids` of a cycle's inputs, and no cycle of the cycle's
+/// `WaitSet` sends a topic the cycle reads (`local`).
+fn reads_own_node_unordered(own: Option<u128>, input_ids: &[u128], local: bool) -> bool {
+    !local && own.is_some_and(|id| input_ids.binary_search(&id).is_ok())
 }
 
 /// The valid clock and the last clock of each upstream name.
@@ -126,5 +150,20 @@ fn input_subscriber(source: &CycleInputSource) -> Result<Option<&HyphaSubscriber
         Some(subscriber) => Ok(Some(subscriber)),
         None if source.history.is_none() => Ok(None),
         None => Err(Error::InvalidState),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reads_own_node_unordered;
+
+    #[test]
+    fn an_input_from_the_own_node_is_unordered_unless_a_cycle_of_the_waitset_sends_it() {
+        let inputs = [3_u128, 7, 9];
+        assert!(reads_own_node_unordered(Some(7), &inputs, false), "another WaitSet sends it");
+        assert!(!reads_own_node_unordered(Some(7), &inputs, true), "a local cycle holds it");
+        assert!(!reads_own_node_unordered(Some(8), &inputs, false), "other nodes send them");
+        assert!(!reads_own_node_unordered(None, &inputs, false), "the node has no id");
+        assert!(!reads_own_node_unordered(Some(7), &[], false), "the cycle has no publisher");
     }
 }

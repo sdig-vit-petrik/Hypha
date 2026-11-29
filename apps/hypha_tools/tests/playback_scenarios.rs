@@ -203,6 +203,31 @@ fn killed_node_restarts(mode: Mode) {
     );
 }
 
+/// The node is killed and nothing starts it again: the lockstep stops, and its error says
+/// that the node is no longer on the bus.
+#[test]
+fn a_node_killed_for_good_stops_the_lockstep_and_is_named_as_gone() {
+    require_peer();
+    let mut files = Scratch::new();
+    let (recording, units) = (files.path("gone", "in.mcap"), files.path("gone", "u.toml"));
+    let (peer_out, player_out) = (files.path("gone", "peer"), files.path("gone", "player"));
+    write_recording(&recording, 30, SPACING_MS);
+    peer_units(&units, Mode::Lockstep, "no", &[("HYPHA_TEST_STEP_MS", "20")]);
+    let peer = spawn_unit(&units, "peer", &peer_out);
+    wait_until("peer ready", || peer_ready(&peer_out), || read(&peer_out));
+    let mut player = spawn_player(&recording, Mode::Lockstep, &["--timeout", "1"], &player_out);
+    wait_until("a first message", || received(&peer_out) > 0, || read(&peer_out));
+    let node = peer.node_pid().expect("the supervisor runs its node");
+    let pid = nix::unistd::Pid::from_raw(node);
+    nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL).expect("kill the node");
+    assert_eq!(player_exit(&mut player, || read(&player_out)), Some(1), "{}", read(&player_out));
+    let said = read(&player_out);
+    assert!(
+        said.contains("no longer on the bus (exited or killed): 'replay_restart_peer'"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_node_killed_during_the_lockstep_restarts_and_the_replay_finishes() {
     killed_node_restarts(Mode::Lockstep);

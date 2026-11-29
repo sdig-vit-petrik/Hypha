@@ -32,6 +32,8 @@ pub(super) struct LocalLimits {
     pub(super) topic: Limit,
     /// Of the cycles that serve this cycle's clients or call its servers.
     pub(super) service: Limit,
+    /// Whether a cycle of this `WaitSet`, this one included, sends a topic the cycle reads.
+    pub(super) sends_topic: bool,
 }
 
 /// The cycle a registration steps.
@@ -125,8 +127,10 @@ impl CallbackDispatcher<'_> {
         let mut limits = LocalLimits {
             topic: Limit { at: None, blocking: None },
             service: Limit { at: None, blocking: None },
+            sends_topic: false,
         };
         let own = cycle.step_ref()?;
+        limits.sends_topic = own.reads_topic_of(&own);
         if own.services.is_empty() && own.inputs.is_empty() {
             return Ok(limits);
         }
@@ -147,6 +151,7 @@ impl CallbackDispatcher<'_> {
                 (own.reads_topic_of(&theirs), own.services.is_peer_of(&theirs.services))
             };
             local_peer |= service;
+            limits.sends_topic |= topic;
             if !topic && !service {
                 continue;
             }

@@ -183,12 +183,14 @@ pub(crate) fn player_args(recording: &Path, mode: Mode, extra: &[&str]) -> Vec<S
     args
 }
 
+/// Starts the player of `recording` in `mode`; `out` takes what it prints, errors included.
 pub(crate) fn spawn_player(recording: &Path, mode: Mode, extra: &[&str], out: &Path) -> Killed {
+    let output = File::create(out).expect("the player output");
     let child = Command::new(HYPHA)
         .args(player_args(recording, mode, extra))
         .env("HYPHA_ENABLE_LOCKSTEP", mode.lockstep_env())
-        .stdout(File::create(out).expect("the player output"))
-        .stderr(Stdio::null())
+        .stderr(output.try_clone().expect("the player output, for its errors"))
+        .stdout(output)
         .spawn()
         .expect("hypha play");
     Killed(child)

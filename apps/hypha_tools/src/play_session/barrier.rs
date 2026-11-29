@@ -108,7 +108,7 @@ impl Session<'_> {
             }
             let timeout = self.config.sync.timeout;
             if let Some(message) = wait.give_up(&self.participants, &pending, now, timeout) {
-                return Err(message);
+                return Err(format!("{message}{}", self.left_the_bus(&pending)?));
             }
             if now.saturating_duration_since(last_send) >= CLOCK_RESEND_INTERVAL {
                 self.publish_clock_frame(log_time)?;
@@ -117,6 +117,21 @@ impl Session<'_> {
             // A report wakes the wait; the slice bounds it for keys and the resend.
             self.idle(CONTROL_POLL_INTERVAL)?;
         }
+    }
+
+    /// What to add to the error of a wait that gave up on `pending`: the nodes among them
+    /// that no longer run, which exited or were killed. Empty when all still run.
+    fn left_the_bus(&self, pending: &[String]) -> Result<String, String> {
+        let running = self.bus.list_nodes()?;
+        let gone: Vec<String> = pending
+            .iter()
+            .filter(|node| !running.iter().any(|info| info.is_alive && &info.name == *node))
+            .map(|node| format!("'{node}'"))
+            .collect();
+        if gone.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(format!("; no longer on the bus (exited or killed): {}", gone.join(", ")))
     }
 
     /// Sends `/clock` for `log_time` and, in the lockstep, waits for every participant to
