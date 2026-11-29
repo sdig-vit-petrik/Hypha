@@ -18,7 +18,6 @@ use hypha_core::port::ReplyError;
 
 use crate::node::HyphaNode;
 use crate::status::Error;
-use crate::waitset::{HYPHA_ACTION_FAIL, HyphaCallbackResult};
 
 use super::port::{Received, ServerPort, Slot};
 use super::spec::{Role, ServiceDecl};
@@ -65,7 +64,11 @@ pub struct RequestView<'a> {
 /// that runs the `WaitSet`. A handler that fails returns a failing result.
 pub trait ServeHandler: Send {
     /// Handle one request: answer `request`, defer it, or leave it to be refused.
-    fn serve(&mut self, request: &mut HyphaRequest, view: &RequestView<'_>) -> HyphaCallbackResult;
+    fn serve(
+        &mut self,
+        request: &mut HyphaRequest,
+        view: &RequestView<'_>,
+    ) -> crate::status::CallbackAction;
 }
 
 /// What an answer says.
@@ -416,7 +419,7 @@ impl ServerCore {
         self: &Arc<Self>,
         handler: &mut dyn ServeHandler,
         batch: u32,
-    ) -> (Option<HyphaCallbackResult>, bool) {
+    ) -> (Option<crate::status::CallbackAction>, bool) {
         for _ in 0..batch {
             let Some((received, payload)) = self.receive() else {
                 return (None, false);
@@ -433,13 +436,13 @@ impl ServerCore {
             };
             let view = RequestView { payload: &payload, client_node: &received.client_node };
             let result = handler.serve(&mut request, &view);
-            let failed = result.action == HYPHA_ACTION_FAIL || result.status != 0;
+            let failed = result.failure().is_some();
             if failed {
                 request.fail("the server's handler failed");
             }
             // An open request is refused as it drops.
             drop(request);
-            if result.action != crate::waitset::HYPHA_ACTION_CONTINUE || failed {
+            if !matches!(result, crate::status::CallbackAction::Continue) {
                 return (Some(result), true);
             }
         }

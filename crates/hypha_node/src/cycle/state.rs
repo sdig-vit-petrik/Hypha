@@ -15,7 +15,7 @@ use crate::introspection::IntrospectionRow;
 use crate::loan::HyphaLoan;
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
-use crate::waitset::{HyphaAttachmentId, HyphaCallbackResult, HyphaWaitSet};
+use crate::waitset::{HyphaAttachmentId, HyphaWaitSet};
 
 /// Names one cycle of a `WaitSet`: never zero, and never the id of another cycle of
 /// that `WaitSet`, live or destroyed.
@@ -30,7 +30,7 @@ pub trait CycleStepHandler: Send {
         image: *const HyphaCycleImage,
         time: *const HyphaCycleTime,
         emission: *mut HyphaCycleEmission,
-    ) -> HyphaCallbackResult;
+    ) -> crate::status::CallbackAction;
 }
 
 /// What any thread may read of one cycle, while a step runs too. `hypha_cycle_health`

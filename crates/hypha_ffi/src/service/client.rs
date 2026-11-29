@@ -21,9 +21,9 @@ struct CDone {
 }
 
 impl CallDone for CDone {
-    fn done(self: Box<Self>, result: &CallResult) -> HyphaCallbackResult {
+    fn done(self: Box<Self>, result: &CallResult) -> hypha_node::safe::CallbackAction {
         let pointer = self.context.pointer;
-        deliver_result(self.function, result, pointer)
+        hypha_node::safe::CallbackAction::from(deliver_result(self.function, result, pointer))
     }
 }
 

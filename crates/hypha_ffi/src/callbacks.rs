@@ -8,6 +8,7 @@ use std::os::raw::c_void;
 use std::sync::Arc;
 
 use crate::cycle::{HyphaCycle, OwnedHandle};
+use hypha_node::safe::CallbackAction;
 use hypha_node::safe::{
     CycleId, CycleSnapshots, CycleStepHandler, DeliveryHandler, ForeignCallbacks, HyphaWaitSet,
     IntervalHandler,
@@ -17,9 +18,6 @@ use hypha_node::waitset::{
     HyphaIntervalCallback, HyphaSubscriptionCallback,
 };
 use hypha_node::{HyphaCycleEmission, HyphaCycleImage, HyphaCycleStep, HyphaCycleTime};
-
-/// What a missing callback answers; decode refuses a registration without one.
-const CONTINUE: HyphaCallbackResult = HyphaCallbackResult::continue_run();
 
 /// A caller's context and the function that releases it, once, on drop.
 struct CallerContext {
@@ -46,11 +44,11 @@ struct CSubscription {
 }
 
 impl DeliveryHandler for CSubscription {
-    fn deliver(&mut self, delivery: &HyphaDelivery) -> HyphaCallbackResult {
+    fn deliver(&mut self, delivery: &HyphaDelivery) -> CallbackAction {
         let Some(function) = self.function else {
-            return CONTINUE;
+            return CallbackAction::Continue;
         };
-        function(delivery, self.context.pointer)
+        CallbackAction::from(function(delivery, self.context.pointer))
     }
 }
 
@@ -61,11 +59,11 @@ struct CTimer {
 }
 
 impl IntervalHandler for CTimer {
-    fn tick(&mut self, missed_periods: u64) -> HyphaCallbackResult {
+    fn tick(&mut self, missed_periods: u64) -> CallbackAction {
         let Some(function) = self.function else {
-            return CONTINUE;
+            return CallbackAction::Continue;
         };
-        function(missed_periods, self.context.pointer)
+        CallbackAction::from(function(missed_periods, self.context.pointer))
     }
 }
 
@@ -125,7 +123,7 @@ impl CycleStepHandler for CStep {
         image: *const HyphaCycleImage,
         time: *const HyphaCycleTime,
         emission: *mut HyphaCycleEmission,
-    ) -> HyphaCallbackResult {
-        (self.function)(image, time, emission, self.context.pointer)
+    ) -> CallbackAction {
+        CallbackAction::of_step((self.function)(image, time, emission, self.context.pointer))
     }
 }

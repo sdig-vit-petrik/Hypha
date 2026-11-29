@@ -156,7 +156,8 @@ impl CallbackDispatcher<'_> {
                 crate::cycle::drain_inputs(cycle, crate::cycle::DrainClock::Simulated)?;
                 let call = crate::cycle::StepCall::Replay { deadline_nanos: deadline };
                 let result = invoke_cycle(health, cycle, set, call);
-                let decision = record_action(node, &mut self.failure, attachment, result);
+                let decision =
+                    record_action(node.is_running(), &mut self.failure, attachment, result);
                 if decision != Progression::Continue {
                     return Ok(decision);
                 }

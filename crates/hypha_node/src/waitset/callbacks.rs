@@ -1,10 +1,11 @@
 //! `WaitSet` callbacks ownership and C ABI implementation.
 
 use crate::node_progress::ClockRead;
+use crate::status::CallbackAction;
 
 use super::{
-    DataCallback, ExecutionHealth, FrameIdentity, HyphaCallbackResult, HyphaDelivery,
-    HyphaSampleIdentity, HyphaWaitSet, IntervalHandler, SampleDelivery, host_now_nanos,
+    DataCallback, ExecutionHealth, FrameIdentity, HyphaDelivery, HyphaSampleIdentity, HyphaWaitSet,
+    IntervalHandler, SampleDelivery, host_now_nanos,
 };
 
 /// Deliver one validated sample. `received_nanos` is the host time validation
@@ -17,9 +18,9 @@ pub(super) fn invoke_data(
     received_nanos: u64,
     set: &HyphaWaitSet,
     budget: &std::sync::Arc<crate::subscriber::loan_budget::LoanBudget>,
-) -> HyphaCallbackResult {
+) -> CallbackAction {
     let answer = match callback {
-        DataCallback::Foreign(None) => return HyphaCallbackResult::continue_run(),
+        DataCallback::Foreign(None) => return CallbackAction::Continue,
         DataCallback::Foreign(Some(foreign)) => {
             // The C view copies the addresses: the payload and the topic stay where they
             // are when the holder hands the sample to the callback.
@@ -30,7 +31,7 @@ pub(super) fn invoke_data(
             foreign.deliver(&delivery)
         }
         DataCallback::Native(handler) => {
-            handler.deliver(&sample_delivery(&sample, received_nanos), set).as_result()
+            handler.deliver(&sample_delivery(&sample, received_nanos), set)
         }
     };
     health.recorded(answer)
@@ -66,9 +67,9 @@ pub(super) fn invoke_interval(
     health: &ExecutionHealth,
     callback: &mut Option<Box<dyn IntervalHandler>>,
     missed: u64,
-) -> HyphaCallbackResult {
+) -> CallbackAction {
     let Some(callback) = callback.as_mut() else {
-        return HyphaCallbackResult::continue_run();
+        return CallbackAction::Continue;
     };
     health.recorded(callback.tick(missed))
 }
@@ -79,7 +80,7 @@ pub(super) fn invoke_cycle(
     cycle: &crate::cycle::Cycle,
     set: &HyphaWaitSet,
     call: crate::cycle::StepCall,
-) -> HyphaCallbackResult {
+) -> CallbackAction {
     health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call))
 }
 
