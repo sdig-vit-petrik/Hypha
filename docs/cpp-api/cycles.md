@@ -323,6 +323,13 @@ started cycle and what it leaves out. `send()` outside a step throws
 `std::logic_error("hypha: output '<port>': send() outside a step")`, so a `setup()` that sends fails
 start-up: send an initial message from the first step.
 
+What the steps sent. `sent(port)` holds what the last step sent, in send order; the next `step()`
+clears it. `allSent(port)` holds what every step sent since the harness was made, each as a
+`testing::SentMessage<M>` with `step` (the step's `CycleTime::now`) and `message`. A step that throws
+keeps what it sent before the throw. `clearSent()` empties both, for a test that checks a phase of a
+run. A test of many steps, or a replay compared with a recording, reads `allSent()` instead of
+collecting `sent()` after each step (#419).
+
 Which ports are enabled. The harness predicts what a start would enable, from the parameter file
 a `Node` or `ConfigContext` holds when the harness is built.
 
