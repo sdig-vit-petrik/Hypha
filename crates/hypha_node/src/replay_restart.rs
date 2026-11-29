@@ -73,10 +73,8 @@ pub(crate) fn rejoin(node: &HyphaNode) -> Result<(), Error> {
 
 /// Apply the first queued `/clock` sample sent after `after` and drop the ones before it.
 fn clock_sent_after(node: &HyphaNode, after: u64) -> Result<Option<ClockRead>, Error> {
-    let mut guard = crate::locked(&node.sim_clock_subscriber);
-    let Some(subscriber) = guard.as_deref_mut() else {
-        return Err(Error::InvalidState);
-    };
+    let sim = node.sim.as_ref().ok_or(Error::InvalidState)?;
+    let subscriber = crate::locked(&sim.clock);
     loop {
         match subscriber.receive_validated() {
             Ok(Some(sample)) if sample.header().metadata.transport_sent_nanos > after => {

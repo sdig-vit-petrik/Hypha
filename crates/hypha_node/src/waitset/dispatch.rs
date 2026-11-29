@@ -7,7 +7,7 @@ use super::{
     HyphaCallbackResult, HyphaNode, HyphaStatus, HyphaWaitSet, Instant, Progression,
     ReceiveFailure, Registration, Target, invoke_data,
 };
-use crate::cycle::{Cycle, CycleId, StepCall};
+use crate::cycle::{Cycle, CycleId};
 use crate::status::Error;
 use hypha_core::dispatch::{CallbackBudget, callback_budget};
 
@@ -467,7 +467,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
             return Progression::Stop;
         }
         // Only a node on simulated time has the `/clock` inputs.
-        let sim = self.node.uses_sim_time;
+        let sim = self.node.uses_sim_time();
         if sim && let Err(decision) = self.drain_sim_clock() {
             return decision;
         }

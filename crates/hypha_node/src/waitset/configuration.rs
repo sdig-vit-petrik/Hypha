@@ -158,26 +158,24 @@ fn attach_housekeeping(waitset: &HyphaWaitSet) -> Result<(), Error> {
 }
 
 fn attach_sim_clock(waitset: &HyphaWaitSet) -> Result<(), Error> {
-    let node = waitset.node();
-    if !node.uses_sim_time {
+    let Some(sim) = waitset.node().sim.as_ref() else {
         return Ok(());
-    }
+    };
     // A sample of either input wakes this WaitSet, which then drains both. A node outside
     // the lockstep reads no reports, so it has no progress input.
-    attach_input_listener(waitset, &node.sim_clock_subscriber)?;
-    if node.open_loop {
+    attach_input_listener(waitset, &sim.clock)?;
+    let Some(lockstep) = sim.lockstep.as_ref() else {
         return Ok(());
-    }
-    attach_input_listener(waitset, &node.progress_subscriber)
+    };
+    attach_input_listener(waitset, &lockstep.reports)
 }
 
 /// Attach the listener of one framework input, so that its samples wake this `WaitSet`.
 fn attach_input_listener(
     waitset: &HyphaWaitSet,
-    subscriber_mutex: &std::sync::Mutex<Option<Box<crate::subscriber::HyphaSubscriber>>>,
+    subscriber_mutex: &std::sync::Mutex<Box<crate::subscriber::HyphaSubscriber>>,
 ) -> Result<(), Error> {
-    let subscriber_guard = crate::locked(subscriber_mutex);
-    let subscriber = subscriber_guard.as_deref().ok_or(Error::InvalidState)?;
+    let subscriber = crate::locked(subscriber_mutex);
     let listeners = subscriber.port.open_listeners().map_err(Error::from)?;
     if listeners.is_empty() {
         return Err(Error::InvalidState);

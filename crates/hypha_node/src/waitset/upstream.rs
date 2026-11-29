@@ -76,15 +76,15 @@ impl UpstreamHold {
         self.service_ids.dedup();
         self.progress_ids.clear();
         {
-            let Ok(progress) = node.progress_subscriber.try_lock() else {
-                let topic = self.hold.limit_while_busy(clocks(node));
-                let service = self.hold.service_limit(clocks(node));
-                return Ok(Limits { topic, service, reporters: self.reporters.clone() });
-            };
-            let Some(progress) = progress.as_deref() else {
+            let Some(lockstep) = node.lockstep() else {
                 self.hold.clear_resolution();
                 self.reporters.clear();
                 return Ok(self.limits(node));
+            };
+            let Ok(progress) = lockstep.reports.try_lock() else {
+                let topic = self.hold.limit_while_busy(clocks(node));
+                let service = self.hold.service_limit(clocks(node));
+                return Ok(Limits { topic, service, reporters: self.reporters.clone() });
             };
             progress.port.publisher_node_ids(&mut self.progress_ids);
         }

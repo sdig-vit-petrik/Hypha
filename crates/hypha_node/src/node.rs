@@ -23,24 +23,13 @@ pub struct HyphaNode {
     /// The node's own execution configuration, created on first use. Released before
     /// `transport` drops the underlying iceoryx2 node.
     pub(crate) default_waitset: std::sync::Mutex<crate::waitset::WaitSetSlot>,
-    /// Framework-owned `/clock` input when this node uses simulated time. Declared before
-    /// `transport` so it drops before the iceoryx2 node.
-    pub(crate) sim_clock_subscriber:
-        std::sync::Mutex<Option<Box<crate::subscriber::HyphaSubscriber>>>,
-    /// Framework-owned `/clock_progress` input when this node uses simulated time.
-    /// Declared before `transport`.
-    pub(crate) progress_subscriber:
-        std::sync::Mutex<Option<Box<crate::subscriber::HyphaSubscriber>>>,
-    /// The newest replay progress each other node has reported.
-    pub(crate) upstream: std::sync::Mutex<hypha_runtime::upstream_reports::UpstreamReports>,
-    /// The replay progress publisher and what it reported last. Declared before `transport`.
+    /// What the node holds for its own simulated time (`HYPHA_USE_SIM_TIME`); `None` on
+    /// host time. Declared before `transport`, so its inputs drop before the iceoryx2 node.
+    pub(crate) sim: Option<crate::node_progress::SimSession>,
+    /// The replay progress publisher and the reads of `/clock`. Kept by every node: one
+    /// that a process put on simulated time through the C ABI commits replay cycles and
+    /// reports too. Declared before `transport`.
     pub(crate) progress: std::sync::Mutex<crate::node_progress::NodeProgress>,
-    pub(crate) uses_sim_time: bool,
-    /// On simulated time in an open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`): the node
-    /// reports no progress, so no player or node waits for it, it holds no event for
-    /// another node's report, and a replay input that lost samples is warned of instead of
-    /// failing the run.
-    pub(crate) open_loop: bool,
     /// Committed cycles of this node. A node with a clock driver runs no other cycle.
     pub(crate) committed_cycles: std::sync::atomic::AtomicUsize,
     /// True while a committed cycle of this node drives `/clock`.
@@ -135,31 +124,6 @@ fn warn_sim_time_once() {
     log::warn!(target: "hypha", "{SIM_TIME_WARNING}");
 }
 
-/// The framework inputs of simulated time: `/clock`, and `/clock_progress`, the reports of
-/// the other nodes. A node on simulated time has both, and any other node has none.
-type SimInputs = (
-    Option<Box<crate::subscriber::HyphaSubscriber>>,
-    Option<Box<crate::subscriber::HyphaSubscriber>>,
-);
-
-fn create_sim_inputs(
-    transport: &hypha_iceoryx2::Iox2Transport,
-    introspection: &std::sync::Arc<crate::introspection::IntrospectionRegistry>,
-    use_sim_time: bool,
-    open_loop: bool,
-) -> Result<SimInputs, Error> {
-    if !use_sim_time {
-        return Ok((None, None));
-    }
-    let clock = crate::subscriber::create_sim_clock_subscriber(transport, introspection)?;
-    // Outside the lockstep no report is read: the node waits for no other node.
-    if open_loop {
-        return Ok((Some(clock), None));
-    }
-    let progress = crate::subscriber::create_progress_subscriber(transport, introspection)?;
-    Ok((Some(clock), Some(progress)))
-}
-
 /// Log one startup error and return the error that node creation reports for it.
 fn report_invalid(cause: &str) -> Error {
     log::error!(target: "hypha", "hypha: {cause}");
@@ -237,7 +201,25 @@ impl HyphaNode {
     /// True when this node's timers and cycles run on simulated time: its own `/clock`,
     /// or a clock the process was put on.
     pub(crate) fn on_sim_time(&self) -> bool {
-        self.uses_sim_time || hypha_time::is_sim_time()
+        self.uses_sim_time() || hypha_time::is_sim_time()
+    }
+
+    /// True when the node runs on its own `/clock` (`HYPHA_USE_SIM_TIME`).
+    pub(crate) const fn uses_sim_time(&self) -> bool {
+        self.sim.is_some()
+    }
+
+    /// On simulated time in an open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`): the node
+    /// reports no progress, so no player or node waits for it, it holds no event for
+    /// another node's report, and a replay input that lost samples is warned of instead of
+    /// failing the run.
+    pub(crate) fn open_loop(&self) -> bool {
+        self.sim.as_ref().is_some_and(|sim| sim.lockstep.is_none())
+    }
+
+    /// The replay lockstep this node takes part in; `None` on host time and open loop.
+    pub(crate) fn lockstep(&self) -> Option<&crate::node_progress::Lockstep> {
+        self.sim.as_ref().and_then(|sim| sim.lockstep.as_ref())
     }
 
     /// Resolves a topic or service name: `~/x` becomes `/<node>/x`.
@@ -317,8 +299,9 @@ pub fn node_create(
     let introspection = crate::introspection::IntrospectionRegistry::shared(
         crate::introspection::identity(&node_name, created_wall_nanos),
     );
-    let (sim_clock_subscriber, progress_subscriber) =
-        create_sim_inputs(&transport, &introspection, use_sim_time, open_loop)?;
+    let sim = use_sim_time
+        .then(|| crate::node_progress::SimSession::create(&transport, &introspection, !open_loop))
+        .transpose()?;
     // Prepared here, not above: a prepared configuration holds the log's prepare gate
     // until it is committed, and the steps before this line wait on other processes.
     let prepared_log = match (parameters.log_table(), parameter_path) {
@@ -371,12 +354,8 @@ pub fn node_create(
         parameters: config,
         running: AtomicBool::new(true),
         default_waitset: std::sync::Mutex::new(crate::waitset::WaitSetSlot::Absent),
-        sim_clock_subscriber: std::sync::Mutex::new(sim_clock_subscriber),
-        progress_subscriber: std::sync::Mutex::new(progress_subscriber),
-        upstream: std::sync::Mutex::new(hypha_runtime::upstream_reports::UpstreamReports::default()),
+        sim,
         progress: std::sync::Mutex::new(crate::node_progress::NodeProgress::default()),
-        uses_sim_time: use_sim_time,
-        open_loop,
         committed_cycles: std::sync::atomic::AtomicUsize::new(0),
         drives_clock: std::sync::atomic::AtomicBool::new(false),
         schema: crate::schema::SchemaState::default(),
