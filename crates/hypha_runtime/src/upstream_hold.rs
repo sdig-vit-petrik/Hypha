@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 /// How often a stalled replay cycle re-resolves its upstream names to drop killed nodes.
 pub const RESOLVE_WHILE_STALLED: Duration = Duration::from_millis(250);
 
+/// How long a cycle holds every deadline before its node says what it waits for.
+pub const STALL_NOTICE: Duration = Duration::from_secs(2);
+
 /// Consecutive deadlines of one replay cycle that have been counted but not run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
@@ -90,6 +93,8 @@ pub struct UpstreamHold {
     counted_last: Option<i64>,
     stalled_since: Option<Instant>,
     last_forced_resolve: Option<Instant>,
+    /// Whether the stall that began at `stalled_since` has been named.
+    stall_noticed: bool,
 }
 
 impl UpstreamHold {
@@ -203,6 +208,7 @@ impl UpstreamHold {
         }
         let Some(window) = self.merge(incoming, period)? else {
             self.counted_last = None;
+            self.stall_noticed = false;
             self.stalled_since = None;
             self.last_forced_resolve = None;
             return Ok(Admit::Run(Window { first_nanos: 0, periods: 0 }));
@@ -218,11 +224,13 @@ impl UpstreamHold {
         self.backlog = rest;
         match rest {
             None => {
+                self.stall_noticed = false;
                 self.stalled_since = None;
                 self.last_forced_resolve = None;
             }
             Some(_) => {
                 if run.periods > 0 || self.stalled_since.is_none() {
+                    self.stall_noticed = false;
                     self.stalled_since = Some(now);
                     self.last_forced_resolve = Some(now);
                 }
@@ -233,6 +241,17 @@ impl UpstreamHold {
             return Ok(Admit::Hold);
         }
         Ok(Admit::Run(run))
+    }
+
+    /// Whether to name now what the held deadlines wait for: once per stall, when no
+    /// deadline has run for [`STALL_NOTICE`]. A wait is never silent (#148).
+    pub fn stall_notice_due(&mut self, now: Instant) -> bool {
+        let long = self
+            .stalled_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= STALL_NOTICE);
+        let due = long && !self.stall_noticed;
+        self.stall_noticed |= due;
+        due
     }
 
     /// The first held deadline, if any; a cycle with a backlog reports up to it, exclusive.
@@ -331,6 +350,22 @@ mod tests {
 
     fn at(value: Option<i64>) -> Limit {
         Limit { at: value, blocking: Some(("up".to_owned(), Some(0))) }
+    }
+
+    #[test]
+    fn a_stall_is_named_once_after_the_notice_time_and_again_after_progress() {
+        let start = Instant::now();
+        let mut hold = UpstreamHold::default();
+        assert!(!hold.stall_notice_due(start + STALL_NOTICE), "nothing is held");
+        assert_eq!(hold.admit(Some(window(100, 2)), PERIOD, &at(Some(99)), start), Ok(Admit::Hold));
+        assert!(!hold.stall_notice_due(start + STALL_NOTICE / 2), "too early");
+        assert!(hold.stall_notice_due(start + STALL_NOTICE));
+        assert!(!hold.stall_notice_due(start + 2 * STALL_NOTICE), "once per stall");
+        // One deadline runs: the stall starts over.
+        let later = start + 3 * STALL_NOTICE;
+        assert_eq!(hold.admit(None, PERIOD, &at(Some(100)), later), Ok(Admit::Run(window(100, 1))));
+        assert!(!hold.stall_notice_due(later));
+        assert!(hold.stall_notice_due(later + STALL_NOTICE), "a new stall is named again");
     }
 
     #[test]

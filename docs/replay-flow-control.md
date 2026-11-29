@@ -418,7 +418,9 @@ turn.
   from every upstream.
 - Partial reports release the deadlines below them, so a node that holds its later deadlines
   does not block its downstream nodes.
-- No timeout in the node. A held deadline waits for as long as its upstream does not report. The
+- No timeout in the node. A held deadline waits for as long as its upstream does not report.
+  A rate cycle that has run no step for 2 s logs once per stall what it waits for: `cycle '<c>'
+  has run no step for 2s: its deadline <D> ns waits for <upstream>, which last reported <c> ns`. The
   player's `--timeout` (5 s by default) is the one bound: it names the participants that do not
   advance and ends the replay (6.1).
 - Cycles of one node. Two cycles of one `WaitSet` joined by a topic report as one node, so the

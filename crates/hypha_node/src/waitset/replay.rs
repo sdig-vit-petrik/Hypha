@@ -85,6 +85,9 @@ impl CallbackDispatcher<'_> {
             .admit(new, period_nanos, &limit, Instant::now())
             .map(|admit| (admit, hold.counted_last()))
             .map_err(Error::from);
+        if hold.stall_notice_due(Instant::now()) {
+            report_stall(cycle, hold.backlog_first(), &limit);
+        }
         let fresh = match admitted {
             Ok((Admit::Run(window), counted)) => {
                 report_counted(cycle, counted, period_nanos);
@@ -176,6 +179,20 @@ impl CallbackDispatcher<'_> {
         self.steps_run = self.steps_run.wrapping_add(1);
         self.act(attachment, result)
     }
+}
+
+/// Say what `cycle` waits for: it has held the deadline `first` for the notice time. The
+/// player's `--timeout` ends such a wait; this line says, on the node, why it lasts.
+fn report_stall(cycle: &Cycle, first: Option<i64>, limit: &Limit) {
+    let Some(first) = first else {
+        return;
+    };
+    let waits_for = match limit.blocking {
+        Some((ref name, Some(clock))) => format!("{name}, which last reported {clock} ns"),
+        Some((ref name, None)) => format!("{name}, which has not reported yet"),
+        None => "no upstream".to_owned(),
+    };
+    log::warn!(target: "hypha", "hypha: cycle '{}' has run no step for {:?}: its deadline {first} ns waits for {waits_for}", cycle.name(), hypha_runtime::upstream_hold::STALL_NOTICE);
 }
 
 /// Report the time base up to `counted`, the newest deadline the timer has counted, held
