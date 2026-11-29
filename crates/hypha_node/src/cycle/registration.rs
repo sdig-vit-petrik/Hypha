@@ -215,8 +215,7 @@ fn reserve_output<'cycle>(
         return Err(Error::InvalidArgument);
     }
     // A step may reserve up to `max_messages_per_step` loans at once.
-    let holds_enough_loans = usize::try_from(max_messages_per_step)
-        .is_ok_and(|needed| endpoint.loaned_samples >= needed);
+    let holds_enough_loans = endpoint.loaned_samples >= hypha_cycle::widen(max_messages_per_step);
     if !holds_enough_loans {
         return Err(Error::ResourceLimit);
     }
@@ -256,7 +255,7 @@ pub fn cycle_set_trigger(
 ) -> Result<(), Error> {
     let cycle = set.cycle(cycle)?;
     let mut registration = cycle.configurable(set)?;
-    let index = usize::try_from(binding_index).map_err(|_| Error::InvalidArgument)?;
+    let index = hypha_cycle::widen(binding_index);
     registration.runtime.set_trigger(index).map_err(Error::from_code)
 }
 
@@ -273,7 +272,7 @@ pub fn cycle_set_host_clock(
 ) -> Result<(), Error> {
     let cycle = set.cycle(cycle)?;
     let mut registration = cycle.configurable(set)?;
-    let index = usize::try_from(binding_index).map_err(|_| Error::InvalidArgument)?;
+    let index = hypha_cycle::widen(binding_index);
     registration.runtime.set_host_clock(index).map_err(Error::from_code)
 }
 

@@ -436,9 +436,8 @@ fn send_output(
     step_nanos: i64,
     stamps: &mut Option<(u64, u64)>,
 ) -> Result<(), OutputError> {
-    let output = usize::try_from(index)
-        .ok()
-        .and_then(|position| outputs.get(position))
+    let output = outputs
+        .get(hypha_cycle::widen(index))
         .ok_or(OutputError::Failure(HyphaStatus::InvalidArgument as i32))?;
     let Some(mut loan) = loan else {
         take_sequence(&output.publisher.next_sequence);

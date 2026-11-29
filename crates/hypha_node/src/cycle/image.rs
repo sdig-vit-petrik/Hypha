@@ -96,7 +96,7 @@ fn supervision_copy<'view>(
     view: &'view ImageView<'_>,
     binding_index: u32,
 ) -> Option<&'view RefCell<SupervisionCopy>> {
-    let index = usize::try_from(binding_index).ok()?;
+    let index = hypha_cycle::widen(binding_index);
     view.supervision.get(index)
 }
 
@@ -238,7 +238,7 @@ pub fn image_sample(
     binding_index: u32,
     sample_index: usize,
 ) -> Result<HyphaCycleSampleView, Error> {
-    let index = usize::try_from(binding_index).map_err(|_| Error::InvalidArgument)?;
+    let index = hypha_cycle::widen(binding_index);
     let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
     let sample = capture.samples.get(sample_index).ok_or(Error::NotAvailable)?;
     Ok(sample_view(sample))
@@ -269,7 +269,8 @@ pub fn emission_reserve<'view>(
         return Err(latch(view, Error::ResourceLimit));
     }
     // `admit` checked the index, so the output exists.
-    let Some(output) = usize::try_from(output_index).ok().and_then(|i| view.outputs.get(i)) else {
+    let Some(output) = Some(hypha_cycle::widen(output_index)).and_then(|i| view.outputs.get(i))
+    else {
         return Err(latch(view, Error::InvalidArgument));
     };
     match crate::loan::lend_frame(&output.publisher, len) {
@@ -310,7 +311,7 @@ pub fn emission_lend<'view>(
         return Err(error);
     }
     view.budget.admit(output_index, capacity).map_err(Error::from_code)?;
-    let output = usize::try_from(output_index).ok().and_then(|i| view.outputs.get(i));
+    let output = Some(hypha_cycle::widen(output_index)).and_then(|i| view.outputs.get(i));
     let lent = output.ok_or(Error::InvalidArgument).and_then(|output| {
         view.lent.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
         view.emissions.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
@@ -392,7 +393,7 @@ pub fn emission_commit(view: &mut EmissionView<'_, '_>) -> Result<(), Error> {
 /// `InvalidArgument` for an unknown binding; `NotAvailable` when it holds none;
 /// `InvalidState` while its supervision is borrowed.
 pub fn image_held(view: &ImageView<'_>, binding_index: u32) -> Result<HyphaCycleSampleView, Error> {
-    let index = usize::try_from(binding_index).map_err(|_| Error::InvalidArgument)?;
+    let index = hypha_cycle::widen(binding_index);
     let held = with_capture(view, index, |capture| capture.held().map(|s| sample_view(s)))?;
     held.ok_or(Error::NotAvailable)
 }
@@ -436,7 +437,7 @@ pub fn image_set_ignored(
 /// `InvalidArgument` for an unknown index or a trigger port; `InvalidState` while the
 /// binding is borrowed.
 pub fn image_clear(view: &ImageView<'_>, index: u32) -> Result<(), Error> {
-    let capture = usize::try_from(index).ok().and_then(|i| view.captures.get(i));
+    let capture = Some(hypha_cycle::widen(index)).and_then(|i| view.captures.get(i));
     // The pending samples of a trigger port are the steps its schedule plans.
     if capture.is_none_or(hypha_cycle::BindingCapture::is_trigger) {
         return Err(Error::InvalidArgument);
@@ -454,7 +455,7 @@ pub fn image_binding(
     view: &ImageView<'_>,
     binding_index: u32,
 ) -> Result<HyphaCycleBindingView, Error> {
-    let index = usize::try_from(binding_index).map_err(|_| Error::InvalidArgument)?;
+    let index = hypha_cycle::widen(binding_index);
     image_binding_view(view, index)
 }
 
@@ -483,7 +484,7 @@ pub fn image_reject_sample(
     binding_index: u32,
     sequence: u64,
 ) -> Result<HyphaCycleBindingView, Error> {
-    let index = usize::try_from(binding_index).map_err(|_| Error::InvalidArgument)?;
+    let index = hypha_cycle::widen(binding_index);
     let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
     let in_samples = capture.samples.iter().any(|sample| sample.sequence == sequence);
     // After an earlier rejection the step's capture holds the sample held before.
