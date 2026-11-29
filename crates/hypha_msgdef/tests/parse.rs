@@ -246,6 +246,35 @@ fn a_ros2_default_value_after_a_field_name_is_refused() {
     );
 }
 
+/// A `string` constant wrapped in quotes is ROS 2's spelling: ROS 1 keeps the quotes, so
+/// the value would never equal what a ROS 2 peer means (#396). Quotes inside the text, or
+/// one quote alone, are the value as written.
+#[test]
+fn a_string_constant_in_quotes_is_refused_and_inner_quotes_are_the_value() {
+    let quoted = |name: &str, text: &str, line: usize| ParseError::QuotedStringConstant {
+        line,
+        name: String::from(name),
+        text: String::from(text),
+    };
+    let refused = [
+        ("string MGRS = \"MGRS\"\n", quoted("MGRS", "\"MGRS\"", 1)),
+        ("uint8 A=1\nstring B='b'\n", quoted("B", "'b'", 2)),
+        ("string EMPTY=\"\"\n", quoted("EMPTY", "\"\"", 1)),
+    ];
+    for (text, expected) in refused {
+        assert_eq!(parse_message(own_type(), text), Err(expected), "{text}");
+    }
+    assert_eq!(
+        quoted("MGRS", "\"MGRS\"", 1).to_string(),
+        "line 1: string constant `MGRS` is written in quotes (\"MGRS\"); ROS 1 keeps them in the value, where ROS 2 drops them, which is not supported: write the value without quotes"
+    );
+    for text in
+        ["string A=MGRS\n", "string B=\"half\n", "string C=say \"hi\"\n", "string D=\"a\" or 'b'\n"]
+    {
+        assert!(parse_message(own_type(), text).is_ok(), "{text}");
+    }
+}
+
 #[test]
 fn a_second_word_after_a_field_name_is_refused() {
     let expected =

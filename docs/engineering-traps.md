@@ -328,8 +328,10 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   digits or `_` (`[A-Za-z][A-Za-z0-9_]*`, genmsg's rule); any other name, such as `a-b`
   or `2x`, fails generation with file, line and the name. Text after a field name is
   refused, not folded into the name: a ROS 2 default value such as `float64 x 1.0` fails
-  as unexpected text after field `x`, so a port must drop it (ROS 2 syntax is #45). The
-  tools refuse such a definition from the bus the same way. Keywords are legal names;
+  as unexpected text after field `x`, so a port must drop it (ROS 2 syntax is #45). A
+  `string` constant in quotes (`string MGRS = "MGRS"`) is refused too: ROS 1 keeps the
+  quotes in the value, where a ROS 2 file means the text between them, so a port writes
+  it without them (#396). The tools refuse such a definition from the bus the same way. Keywords are legal names;
   the emitters rename them (`class_`, `r#type`).
 - A definition expands to at most 65 536 nested messages. Shared types make a
   definition a diamond: 64 levels of two fields are 2^63 paths. Resolution refuses a

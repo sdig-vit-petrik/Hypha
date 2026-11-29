@@ -6,7 +6,9 @@
 //!   sign, within the range of its type. `byte` is an `int8`, `char` a `uint8`.
 //! - A float is a finite decimal literal; a `float32` must fit `f32`.
 //! - A `bool` is `true`, `false`, `True`, `False`, `1` or `0`.
-//! - A `string` is the rest of the line, as written.
+//! - A `string` is the rest of the line, as written. One wrapped in a pair of quotes is
+//!   refused: ROS 1 keeps the quotes in the value, where a ROS 2 file means the text
+//!   between them, so the two would read the same line differently (#396).
 
 use crate::spec::{Constant, FieldType};
 
@@ -39,6 +41,8 @@ pub enum ConstantValueError {
     },
     /// The type cannot be the type of a constant (`time`, `duration`, a message).
     NotAConstantType,
+    /// A `string` value wrapped in a pair of quotes, which ROS 2 writes and ROS 1 keeps.
+    QuotedText,
 }
 
 /// The inclusive range of one integer type.
@@ -66,6 +70,7 @@ enum IntegerLiteral {
 pub fn constant_value(constant: &Constant) -> Result<ConstantValue, ConstantValueError> {
     let text = constant.value.as_str();
     match &constant.constant_type {
+        FieldType::Text if is_quoted(text) => Err(ConstantValueError::QuotedText),
         FieldType::Text => Ok(ConstantValue::Text(constant.value.clone())),
         FieldType::Bool => bool_value(text),
         FieldType::Float32 => float_value(text, true),
@@ -75,6 +80,12 @@ pub fn constant_value(constant: &Constant) -> Result<ConstantValue, ConstantValu
         }
         integer_type => integer_value(integer_type, text),
     }
+}
+
+/// True for a text that a matching pair of `"` or `'` wraps.
+fn is_quoted(text: &str) -> bool {
+    let wrapped = |quote: char| text.len() >= 2 && text.starts_with(quote) && text.ends_with(quote);
+    wrapped('"') || wrapped('\'')
 }
 
 fn bool_value(text: &str) -> Result<ConstantValue, ConstantValueError> {
