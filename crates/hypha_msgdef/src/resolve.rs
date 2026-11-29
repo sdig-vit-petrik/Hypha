@@ -16,7 +16,7 @@ pub(crate) const ROOT_LEVEL: usize = 1;
 const SEPARATOR_WIDTH: usize = 80;
 
 /// A set of message specifications that can be looked up by type name.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SpecSet {
     specs: HashMap<TypeName, MessageSpec>,
 }
@@ -43,12 +43,6 @@ impl SpecSet {
     /// Returns an iterator over the message specifications in the set.
     pub fn values(&self) -> impl Iterator<Item = &MessageSpec> {
         self.specs.values()
-    }
-}
-
-impl Default for SpecSet {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

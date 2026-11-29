@@ -541,19 +541,8 @@ impl BindingCapture {
         )
     }
 
-    /// Capture queued work assigned by the scheduler, on `clock`.
-    pub fn capture_assigned_on(
-        &mut self,
-        history: &CycleHistory,
-        options: BindingOptions,
-        assigned: usize,
-        clock: CaptureClock,
-    ) {
-        self.capture_arrivals(history, options, assigned, clock, None);
-    }
-
-    /// [`Self::capture_assigned_on`], taking with `sent_through` only the samples within
-    /// [`Self::reach`]. The verdict and the received count are those of `clock`: a sample
+    /// Capture the queued work the scheduler assigned, on `clock`, taking with
+    /// `sent_through` only the samples within [`Self::reach`]. The verdict and the received count are those of `clock`: a sample
     /// that waits behind `sent_through` has arrived, so its input is not silent.
     pub(crate) fn capture_arrivals(
         &mut self,

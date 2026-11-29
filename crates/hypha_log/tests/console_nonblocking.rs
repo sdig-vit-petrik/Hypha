@@ -143,3 +143,33 @@ fn a_full_stderr_pipe_never_blocks_and_the_dropped_count_is_written_once() -> Te
     assert!(whole_lines, "no line was cut");
     Ok(())
 }
+
+const SOCKET_CHILD_VARIABLE: &str = "HYPHA_LOG_CONSOLE_SOCKET_CHILD";
+const SOCKET_TEST: &str = "a_console_on_a_socket_sends_each_line";
+
+/// Standard error on a socket, as under a service manager's journal: each line is sent
+/// with `MSG_DONTWAIT` and arrives whole (#193).
+#[test]
+fn a_console_on_a_socket_sends_each_line() -> TestResult {
+    if std::env::var_os(SOCKET_CHILD_VARIABLE).is_some() {
+        let dir = temp_dir("console_socket_child")?;
+        let prepared = prepare(&log_table("[log]\nconsole = true\n")?, &parameter_file(&dir))
+            .map_err(|error| format!("{error:?}"))?;
+        commit(prepared).expect("commit");
+        write(register_module("console")?, Level::Info, b"a line through the socket");
+        return Ok(());
+    }
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
+    let mut spawned = Command::new(std::env::current_exe()?)
+        .args(["--exact", SOCKET_TEST, "--nocapture", "--test-threads", "1"])
+        .env(SOCKET_CHILD_VARIABLE, "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(std::os::fd::OwnedFd::from(theirs)))
+        .spawn()?;
+    wait_with_deadline(&mut spawned, Duration::from_secs(10))?;
+    // The child is gone and the builder dropped its end: the read ends at end of file.
+    let mut text = String::new();
+    (&ours).read_to_string(&mut text)?;
+    assert!(text.contains("[console] a line through the socket"), "{text}");
+    Ok(())
+}

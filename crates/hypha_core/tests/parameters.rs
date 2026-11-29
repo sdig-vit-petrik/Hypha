@@ -190,3 +190,15 @@ fn is_read_reports_a_read_without_making_one() {
     assert!(!params.is_read("absent"));
     assert_eq!(params.unread_keys(), vec!["ki"]);
 }
+
+/// The debug form of a parameter set shows the keys it read and ignored (#193).
+#[test]
+#[allow(clippy::unwrap_used)]
+fn the_debug_form_lists_the_read_and_the_ignored_keys() {
+    let params = common::from_text(VALID, "test.toml").unwrap();
+    assert!(params.value("count").is_some());
+    assert!(params.ignore("drive", "set for a later release"));
+    let debug = format!("{params:?}");
+    assert!(debug.contains("\"count\""), "{debug}");
+    assert!(debug.contains("set for a later release"), "{debug}");
+}
