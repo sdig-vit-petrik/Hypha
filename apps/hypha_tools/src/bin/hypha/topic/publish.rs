@@ -1,5 +1,9 @@
 //! `hypha topic pub`: send a message given as TOML, once, at a rate, or latched (#413).
 //!
+//! A one-shot sends on a latched publisher and holds it for `LINGER`, as `rostopic pub -1`
+//! does: a payload that grows is placed in a segment the publisher owns, and a subscriber
+//! that has not yet mapped it when the publisher exits loses the sample.
+//!
 //! The type and its definition come from the topic's streams on the bus (a publisher's or a
 //! subscriber's), else from the message paths. The request is encoded as `hypha service
 //! call` encodes one (`msg_toml`).
@@ -20,6 +24,9 @@ use hypha_tools::msg_toml::{encode_message, parse_request, template};
 use crate::cli::stop_on_signals;
 
 const TOOL: &str = "hypha topic pub";
+
+/// How long a one-shot keeps its publisher after the send.
+const LINGER: Duration = Duration::from_secs(3);
 
 /// The options of `hypha topic pub`.
 #[derive(Debug, Args)]
@@ -90,7 +97,8 @@ pub(crate) fn run(bus: &BusNode, args: &PubArgs) -> ExitCode {
         Ok(stop) => stop,
         Err(code) => return code,
     };
-    let options = PublisherOptions::default().with_latch(args.latched);
+    let one_shot = period.is_none() && !args.latched;
+    let options = PublisherOptions::default().with_latch(args.latched || one_shot);
     let publisher = bus.publish_raw_configured(
         &args.topic,
         &typed.type_name,
@@ -104,7 +112,7 @@ pub(crate) fn run(bus: &BusNode, args: &PubArgs) -> ExitCode {
     };
     // A latched message reaches a subscriber that joins later through the node's WaitSet,
     // which replays the latched topics when the graph changes: it runs while the tool waits.
-    let mut waitset = if args.latched {
+    let mut waitset = if args.latched || one_shot {
         match WaitSet::new(bus) {
             Ok(waitset) => Some(waitset),
             Err(cause) => return fail(&cause),
@@ -117,7 +125,7 @@ pub(crate) fn run(bus: &BusNode, args: &PubArgs) -> ExitCode {
         None => thread::sleep(span),
     };
     let stopped = || stop.load(Ordering::Relaxed);
-    if !wait_for_subscriber(&publisher, wait, &stopped) && !args.latched {
+    if !wait_for_subscriber(&publisher, wait, &stopped) && !args.latched && !one_shot {
         eprintln!(
             "{TOOL}: no subscriber of '{}' within {} s: the message reaches nobody",
             args.topic, args.wait
@@ -132,6 +140,13 @@ pub(crate) fn run(bus: &BusNode, args: &PubArgs) -> ExitCode {
         next = next.checked_add(period).unwrap_or_else(Instant::now);
         if !sleep_until(next, &stopped, &mut idle) {
             return ExitCode::SUCCESS;
+        }
+    }
+    if one_shot {
+        let held = Instant::now().checked_add(LINGER).unwrap_or_else(Instant::now);
+        sleep_until(held, &stopped, &mut idle);
+        if !has_subscriber(&publisher) {
+            eprintln!("{TOOL}: no subscriber of '{}' came: the message reached nobody", args.topic);
         }
     }
     if args.latched {
@@ -193,6 +208,10 @@ fn find_type(bus: &BusNode, args: &PubArgs) -> Result<Typed, String> {
     Ok(Typed { type_name: resolved.type_name, md5: resolved.md5, definition: resolved.definition })
 }
 
+fn has_subscriber(publisher: &RawPublisher) -> bool {
+    matches!(publisher.min_subscriber_buffer(), Ok(Some(_)))
+}
+
 /// Wait up to `limit` for a subscriber of `publisher`; false when none came.
 fn wait_for_subscriber(
     publisher: &RawPublisher,
@@ -201,7 +220,7 @@ fn wait_for_subscriber(
 ) -> bool {
     let deadline = Instant::now().checked_add(limit).unwrap_or_else(Instant::now);
     loop {
-        if matches!(publisher.min_subscriber_buffer(), Ok(Some(_))) {
+        if has_subscriber(publisher) {
             return true;
         }
         if Instant::now() >= deadline || stopped() {
