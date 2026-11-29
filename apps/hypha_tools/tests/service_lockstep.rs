@@ -153,6 +153,39 @@ fn a_server_triggered_by_its_clients_topic_serves_at_the_next_trigger() {
     assert_strict_hops(&first[0], 1);
 }
 
+/// Three nodes joined by two topics, with no service: a rate cycle, a cycle triggered by
+/// its samples, and a cycle triggered by that one's. Each triggered step holds exactly the
+/// sample of the step before it in the chain, whatever the chunk.
+#[test]
+fn a_topic_chain_across_three_nodes_repeats_exactly() {
+    let topic = |hop: &str| format!("/svc_lockstep_{}_chain_{hop}", std::process::id());
+    let (head_out, middle_out) = (topic("head"), topic("middle"));
+    let peers = vec![
+        Peer::new("chain_head", "chain").sending(&head_out),
+        Peer::new("chain_middle", "chain").triggered_by(&head_out).sending(&middle_out),
+        Peer::new("chain_tail", "chain").triggered_by(&middle_out),
+    ];
+    // A cycle sends a whole chunk of steps in one turn, and nothing splits that for the
+    // queue of the next node (replay-flow-control.md §6.7): at 100 Hz both chunks fit the
+    // default queue. A chunk of 100 ms does not, and the middle node fails.
+    let first = replay(&peers, Run { chunk_ms: 20, echo: false });
+    let larger = replay(&peers, Run { chunk_ms: 50, echo: false });
+    assert_same(&first, &larger, "between --chunk 20 and --chunk 50");
+    for (name, lines) in [("middle", &first[1]), ("tail", &first[2])] {
+        let steps = each(lines, "tick");
+        assert!(steps.len() >= 10, "{name} stepped too little: {lines:?}");
+        for pair in steps.windows(2) {
+            let (before, after) = (&pair[0], &pair[1]);
+            assert_eq!(after.0, before.0 + 10, "{name} steps once per 10 ms: {steps:?}");
+            let values = (before.1.parse::<u64>(), after.1.parse::<u64>());
+            let (Ok(earlier), Ok(later)) = values else {
+                panic!("{name} holds one sample per step: {steps:?}");
+            };
+            assert_eq!(later, earlier + 1, "{name} misses no sample: {steps:?}");
+        }
+    }
+}
+
 #[test]
 fn two_cycles_of_one_node_on_one_port_name_are_served_in_one_order() {
     let name = service("twin");
