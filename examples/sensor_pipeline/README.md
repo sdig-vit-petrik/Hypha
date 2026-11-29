@@ -24,7 +24,7 @@ on simulated time and compare two outputs by header stamp. The porting rules beh
 | `src/cloud_processor.cpp` | the processor: run() thread, hand-over queue, worker |
 | `startup_exit_code.cmake` | the start-up check: a missing or malformed parameter file, or no `[ports.*]` table, gives exit 78; ctest runs it for each node |
 | `src/compare_by_stamp.cpp` | the comparison of two recordings by header stamp |
-| `inc/sensor_pipeline_qos.h` | the `imu` and `lidar_cloud` policies, mapped with `hypha::QosOf<M>` |
+| `inc/sensor_pipeline_qos.h` | the `imu` policy, mapped with `hypha::QosOf<M>`, and the `lidar_cloud` policy, a port option |
 | `config/source.toml`, `config/processor.toml` | the live parameters |
 | `config/source_fixture.toml` | the source as it recorded the fixture |
 | `config/processor_slow.toml` | the processor in slow mode |
@@ -157,8 +157,8 @@ The IMU queue holds 200 samples, 0.5 s at 400 Hz, so a stall of 1.5 s loses samp
 node, `maxPayloadDynamic = 512` bytes) and `lidar_cloud` (`maxDepth = 4`,
 `maxPayloadDynamic = 270000` bytes); the processor bounds `centroid` to 256 bytes. Every
 publisher names a bound, so both nodes also run with `HYPHA_BOUNDED_MEMORY=1`. Every
-typed endpoint of these types declares them through `hypha::QosOf<M>`, so the source and
-the processor agree whichever starts first. `/tf` and `/tf_static` carry hypha's own
+typed `imu` endpoint declares it through `hypha::QosOf<M>`, and both ends of `lidar_cloud` pass it
+as the port option, so the source and the processor agree whichever starts first. `/tf` and `/tf_static` carry hypha's own
 `tf` policy.
 
 A player or a bridge declares no policy: when it opens a topic first, it creates the
@@ -174,7 +174,7 @@ HYPHA_DOMAIN=demo build/examples/sensor_pipeline/hypha_cloud_processor examples/
 The processor exits with code 78:
 
 ```text
-[ERROR] [hypha/transport] hypha_iceoryx2: topic '/imu': the declared QoS policy 'imu' (max_publishers 2, max_subscribers 4, max_depth 200) differs from the policy 'default' (max_publishers 8, max_subscribers 16, max_depth 32) its service was created with; this endpoint is refused
+[ERROR] [hypha/transport] hypha_iceoryx2: topic '/imu': the declared QoS policy 'imu' (max_publishers 2, max_subscribers 4, max_depth 200) differs from the policy 'default' (max_publishers 8, max_subscribers 16, max_depth 32) of the service, created by node 'hypha_play'; this endpoint is refused
 [ERROR] [cloud_processor] hypha: ports.inputs.imu failed: QosMismatch
 ```
 

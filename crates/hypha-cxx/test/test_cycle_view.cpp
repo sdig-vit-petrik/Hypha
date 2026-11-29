@@ -163,7 +163,7 @@ TEST_F(CycleViewFixture, AViewInAndALoanOutSendTheBytesOfTheTypedPath)
                        wire.emplace_back(sample.bytes.begin(), sample.bytes.end());
                                                 },
                                                 0,
-                                                hypha::defaultQos
+                                                hypha::QosOf<PointCloud2>::value
     )
                                                 .value();
     std::vector<double>               counts;

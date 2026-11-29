@@ -9,7 +9,7 @@ use iceoryx2::prelude::*;
 use crate::domain::MAX_BORROWED_SAMPLES;
 use crate::header::Iox2FrameHeader;
 use crate::qos;
-use crate::transport::{DataPortFactory, Ipc, SharedNode};
+use crate::transport::{DataPortFactory, Ipc, SharedNode, node_port_name};
 
 pub(crate) struct DataService {
     pub(crate) service: DataPortFactory,
@@ -134,7 +134,8 @@ pub(crate) fn open_data_service(
     use iceoryx2::service::port_factory::PortFactory as _;
 
     let creation = qos::creation_policy(topic, request);
-    let stamp = qos::stamp_specifier(&creation)?;
+    let creator = node_port_name(node)?;
+    let stamp = qos::stamp_specifier(&creation, creator.as_str())?;
     let subscribers = qos::subscriber_capacity(topic, &creation);
     let opened = crate::service_open::open_within_window(
         "the data service",
@@ -171,7 +172,8 @@ pub(crate) fn open_data_service(
                  with the domain stopped)", service_name.as_str(), qos::QOS_ATTRIBUTE);
         return Err(PortError::QosMismatch);
     };
-    qos::check_stamped(topic, request, &stamped)?;
+    let creator = qos::creator_of_service(service.attributes());
+    qos::check_stamped(topic, request, &stamped, creator.as_deref())?;
     Ok(DataService { service, policy: stamped })
 }
 

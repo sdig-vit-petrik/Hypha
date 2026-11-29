@@ -118,8 +118,8 @@ history byte limits to tune.
 
 An image or a point cloud is megabytes, and its publisher's pool holds a queue of it for every
 subscriber the policy admits. A ROS node that published one with `queue_size` 1 therefore needs two things
-the port names: a policy (`hypha::imageQos` or `hypha::cloudQos` as the port option on both ends, or one
-of your own) and the bound, `hypha::maxPayloadDynamic(hypha::serializedSize(head, maxPoints *
+the port names: a policy (the type's own `hypha::imageQos` or `hypha::cloudQos`, or one of your own as the
+port option on both ends) and the bound, `hypha::maxPayloadDynamic(hypha::serializedSize(head, maxPoints *
 pointStep))`. A cloud of varying size names the count it accepts, and a larger one is `TooLarge`. The
 `default` policy would reserve 649 slots of that bound: over a gigabyte for a 1.7 MB cloud. The pool
 formula, worked numbers and `hypha topic pool`: cpp-api.md §7.1.

@@ -42,6 +42,9 @@ pub(super) struct CallbackDispatcher<'a> {
     /// The node this run serves. Its transport owns the latched topics.
     pub(super) node: &'a HyphaNode,
     pub(super) batch_size: u32,
+    /// A drain of `/clock` or `/clock_progress` stopped at a full batch: the rest is read
+    /// on the next turn, which starts at once, since no new sample may come to wake it.
+    pub(super) framework_backlog: bool,
     pub(super) warn_interval_nanos: u64,
     pub(super) slow_callbacks: u64,
     pub(super) failure: Option<(AttachmentId, HyphaStatus)>,
@@ -545,7 +548,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
             Target::Triggered(ref state) => state.schedule.capped(),
             _ => false,
         });
-        if sliced {
+        if sliced || self.framework_backlog {
             return Some(hypha_time::steady_now());
         }
         let host_timers = !self.node.on_sim_time();

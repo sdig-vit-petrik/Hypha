@@ -50,7 +50,7 @@ hypha topic pool --payload <bytes> [--publishers <n>] [--subscribers <n>] [--dep
 messages are at most `--payload` serialized bytes under a policy of these limits (an omitted limit is
 the `default` policy's: 8, 16, 32), from the rule the transport sizes with. `hypha topic pool
 --payload 5038896 --publishers 1 --subscribers 2 --depth 2` is a 5 MP mono8 camera on
-`hypha::imageQos`: 23 samples of 5039000 bytes, 115897000 bytes (cpp-api.md §7.1).
+the `imageQos` of `sensor_msgs/Image`: 23 samples of 5039000 bytes, 115897000 bytes (cpp-api.md §7.1).
 
 `list` reads the transport's service listing once and returns; it listens to nothing.
 

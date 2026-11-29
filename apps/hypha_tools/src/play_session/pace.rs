@@ -35,6 +35,14 @@ impl Schedule {
         }
     }
 
+    /// Makes `log_time` due at `now` when it was due earlier. In the lockstep a barrier that
+    /// ends late then shows as a pause, and the replay goes on at the rate, with no catch-up.
+    pub(super) fn absorb_late(&mut self, log_time: u64, now: Instant, rate: f64) {
+        if self.deadline(log_time, rate).is_some_and(|due| due < now) {
+            self.reanchor(log_time, now);
+        }
+    }
+
     /// The wall time at which `log_time` is due, or `None` for a rate that cannot pace.
     pub(super) fn deadline(&self, log_time: u64, rate: f64) -> Option<Instant> {
         let elapsed_log_nanos = log_time.saturating_sub(self.anchor_log);

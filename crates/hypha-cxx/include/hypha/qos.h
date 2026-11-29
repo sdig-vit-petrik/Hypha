@@ -18,12 +18,14 @@
 ///         static constexpr hypha::Qos value = my::policies::camera;
 ///     };
 ///
-/// A type without a specialisation has the policy `hypha::defaultQos`. `/clock` and
-/// `/clock_progress` have fixed limits: a policy declared on one of them is ignored.
+/// A type without a specialisation has the policy `hypha::defaultQos`. `sensor_msgs::Image` and
+/// `sensor_msgs::PointCloud2` have `imageQos` and `cloudQos`, so every node agrees on them without
+/// a declaration. An application specialises `QosOf` for its own types only: a second
+/// specialisation for one of these types does not compile. `/clock` and `/clock_progress` have
+/// fixed limits: a policy declared on one of them is ignored.
 ///
-/// A large message, an image or a point cloud, takes `imageQos` or `cloudQos` as the option of
-/// its port on both ends (`Output<sensor_msgs::Image> image{*this, "image", hypha::imageQos,
-/// maxPayloadDynamic(bound)}`): the default policy would reserve 649 slots of the bound. The
+/// A large message needs a payload bound: the port names it as an option on the endpoint
+/// (`Output<sensor_msgs::Image> image{*this, "image", hypha::maxPayloadDynamic(bound)}`). The
 /// bound is `hypha::serializedSize`, the pool it reserves `hypha topic pool` (docs/cpp-api.md
 /// section 7).
 
@@ -42,6 +44,11 @@ struct TFMessage;
 namespace diagnostic_msgs {
 struct DiagnosticArray;
 }  // namespace diagnostic_msgs
+
+namespace sensor_msgs {
+struct Image;
+struct PointCloud2;
+}  // namespace sensor_msgs
 
 namespace hypha_msgs {
 struct NodeState;
@@ -105,15 +112,13 @@ inline constexpr Qos reportQos{
     .name = "report", .publishers = 2, .subscribers = 2, .maxDepth = 1, .maxPayloadDynamic = 65536
 };
 
-/// @brief The policy of a large message with a queue of a frame or two, an image, or an
-///        occupancy grid: one publisher, two subscribers, depth 2. With the 3 observer slots
-///        a publisher's pool holds (2 + 3) x (2 + 2) + 1 + 2 loans = 23 messages. It is not
-///        the policy of any type: the port names it on both ends, so two cameras of the
-///        application may have one each. A topic of this policy refuses a third subscriber;
-///        an application with more readers declares a policy of its own.
+/// @brief The policy of `sensor_msgs::Image`: one publisher, two subscribers, depth 2. With the
+///        3 observer slots a publisher's pool holds (2 + 3) x (2 + 2) + 1 + 2 loans = 23
+///        messages. A topic of this policy refuses a second publisher and a third subscriber;
+///        an application with more endpoints on one image topic declares a policy of its own.
 inline constexpr Qos imageQos{.name = "image", .publishers = 1, .subscribers = 2, .maxDepth = 2};
 
-/// @brief The policy of a point cloud: as `imageQos` with depth 3, so a pool holds
+/// @brief The policy of `sensor_msgs::PointCloud2`: as `imageQos` with depth 3, so a pool holds
 ///        (2 + 3) x (3 + 2) + 1 + 2 loans = 28 messages.
 inline constexpr Qos cloudQos{.name = "cloud", .publishers = 1, .subscribers = 2, .maxDepth = 3};
 
@@ -142,6 +147,20 @@ template <>
 struct QosOf<diagnostic_msgs::DiagnosticArray>
 {
     static constexpr Qos value = diagnosticsQos;
+};
+
+/// @brief A policy hypha maps itself.
+template <>
+struct QosOf<sensor_msgs::Image>
+{
+    static constexpr Qos value = imageQos;
+};
+
+/// @brief A policy hypha maps itself.
+template <>
+struct QosOf<sensor_msgs::PointCloud2>
+{
+    static constexpr Qos value = cloudQos;
 };
 
 /// @brief A policy hypha maps itself.

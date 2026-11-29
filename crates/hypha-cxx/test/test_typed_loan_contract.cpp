@@ -53,7 +53,7 @@ class TypedLoanContract : public ::testing::Test
                        into.emplace_back(sample.bytes.begin(), sample.bytes.end());
                    },
                    0,
-                   hypha::defaultQos
+                   hypha::QosOf<M>::value
         )
             .value();
     }

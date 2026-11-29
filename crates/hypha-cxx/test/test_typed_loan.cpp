@@ -36,7 +36,7 @@ class TypedLoanFixture : public ::testing::Test
                        into.emplace_back(sample.bytes.begin(), sample.bytes.end());
                    },
                    0,
-                   hypha::defaultQos
+                   hypha::QosOf<M>::value
         )
             .value();
     }
@@ -255,4 +255,19 @@ TEST_F(TypedLoanFixture, ADisabledPublisherLendsNothing)
     const auto loan = pub.loan(imageHead(), 45);
     ASSERT_FALSE(loan.has_value());
     EXPECT_EQ(loan.error(), hypha::Status::InvalidState);
+}
+
+// A large type's own policy is hypha's cloudQos: a reader that names no policy joins a cloud
+// topic published under it, so the two ends need no declaration (issue 411).
+static_assert(hypha::QosOf<sensor_msgs::PointCloud2>::value.name == hypha::cloudQos.name);
+
+TEST_F(TypedLoanFixture, AReaderWithNoPolicyJoinsACloudTopicOfCloudQos)
+{
+    const std::string topic = testTopic("/cloud_policy");
+    auto              pub = hypha::Node().advertise<sensor_msgs::PointCloud2>(
+        hypha::Topic{topic}, hypha::cloudQos, hypha::maxPayloadDynamic(1 << 20)
+    );
+    ASSERT_TRUE(pub.enabled());
+    auto sub = hypha::Node().subscribe<sensor_msgs::PointCloud2>(hypha::Topic{topic});
+    EXPECT_TRUE(sub.enabled());
 }

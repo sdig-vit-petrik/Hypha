@@ -94,7 +94,8 @@ or `max` for no pacing). Every replayed topic notifies, so a callback subscriber
   that declares the same policy finds the topic in either start order. A recording without the policy
   keys: a topic the player opens first is created with `default` (`maxDepth` 32), and a node that starts
   later and declares another policy for it is refused with `QosMismatch`: start the nodes first, or map
-  the type to `default` (cpp-api.md §7). The queue depth is independent of a node's per-step budget. A
+  the type to `default` (cpp-api.md §7). A typed `Image` or `PointCloud2` reader declares its policy too
+  (cpp-api.md §7). The queue depth is independent of a node's per-step budget. A
   topic whose service a publisher opened keeps that service's queue (8 by default). A subscriber cannot
   create the service: it waits until the topic is published, and the player then publishes it with 8 and
   says so. A recorded policy that the bus already holds under other limits is refused with `QosMismatch`.
@@ -137,6 +138,9 @@ recording's time. One player per domain: it refuses to start while another proce
   (`replay-flow-control.md` §6.1).
 - Pacing: `--rate` paces each message on the wall clock; `max` waits only for the participants. A
   report wakes the player at once (no fixed poll); an unanswered `/clock` is resent every 200 ms.
+  In the lockstep, a barrier that ends after its chunk was due moves the schedule to that moment: the
+  wait shows as a pause, and the next chunks go out at `--rate`, not faster. An open-loop playback
+  catches up instead, since its nodes follow the schedule.
 - Loop and restart: `--loop` and the restart key start a pass again from the window's start, which
   sends `/clock` back and restarts the participants: no node rewinds in place. The player sends the first
   `/clock` value once, waits until every participant has left the bus (a C++ node on `hypha::runNode`

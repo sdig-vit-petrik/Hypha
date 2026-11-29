@@ -422,6 +422,8 @@ turn.
   the newest report of each. A report carries its node's whole clock and supersedes the earlier ones,
   and a full queue drops its oldest first, so a node that drains late still gets each upstream's newest
   report: a gap is warned of once and is harmless (#405).
+  A turn reads at most one batch of reports (8); when the batch fills, the next turn starts at once,
+  so every queued report is applied before the node waits again (#439).
 
 ### 6.5 A publisher on wall time
 
