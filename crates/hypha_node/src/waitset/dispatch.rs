@@ -233,16 +233,17 @@ impl CallbackDispatcher<'_> {
         attachment: AttachmentId,
         result: HyphaCallbackResult,
     ) -> Progression {
-        record_action(self.node, &mut self.failure, attachment, result)
+        record_action(self.node.is_running(), &mut self.failure, attachment, result)
     }
 }
 
-/// Turn a callback answer into a run-loop decision, recording any failure in `failure`.
+/// Turn a callback answer into a run-loop decision, recording any failure in `failure`;
+/// `running` is whether the node still runs.
 ///
 /// Takes the dispatcher's fields apart so the borrow of the registration never
 /// overlaps a borrow of the whole dispatcher.
 pub(super) fn record_action(
-    node: &HyphaNode,
+    running: bool,
     failure: &mut Option<(AttachmentId, HyphaStatus)>,
     attachment: AttachmentId,
     result: HyphaCallbackResult,
@@ -253,7 +254,7 @@ pub(super) fn record_action(
         HYPHA_ACTION_FAIL => fail_with(failure, attachment, status_from_code(result.status)),
         // An unknown action is not a licence to guess. A continue with a nonzero status
         // is a failure the run survives.
-        _ if !node.is_running() => Progression::Stop,
+        _ if !running => Progression::Stop,
         _ => Progression::Continue,
     }
 }
@@ -584,3 +585,7 @@ pub(crate) fn status_from_code(code: i32) -> HyphaStatus {
 #[cfg(test)]
 #[path = "dispatch/subject_tests.rs"]
 mod slow_callback_subject_tests;
+
+#[cfg(test)]
+#[path = "dispatch/answer_tests.rs"]
+mod answer_tests;

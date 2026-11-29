@@ -194,7 +194,7 @@ impl CallbackDispatcher<'_> {
             };
             let result = step_triggered(cycle, set, health, time, trigger, sim);
             self.steps_run = self.steps_run.wrapping_add(1);
-            decision = record_action(node, &mut self.failure, attachment, result);
+            decision = record_action(node.is_running(), &mut self.failure, attachment, result);
             if decision != Progression::Continue {
                 break;
             }
