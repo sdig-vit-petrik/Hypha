@@ -64,9 +64,7 @@ pub trait Dispatcher {
     fn on_event(&mut self, attachment: AttachmentId) -> EventOutcome;
 
     /// A periodic registration is due. `missed` counts skipped periods.
-    fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
-        Progression::Continue
-    }
+    fn on_interval(&mut self, attachment: AttachmentId, missed: u64) -> Progression;
 
     /// Runs before every bounded dispatch turn, so work it publishes goes out the same turn.
     fn on_timers(&mut self) -> Progression {
@@ -215,28 +213,6 @@ impl Iox2WaitSet {
         self.registrations.remove(index);
         self.listeners.remove(index);
         Ok(())
-    }
-
-    /// How many registrations this `WaitSet` holds.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.registrations.len()
-    }
-
-    /// True when this `WaitSet` holds no registration.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.registrations.is_empty()
-    }
-
-    /// Ask a running `WaitSet` to stop. Idempotent.
-    ///
-    /// # Errors
-    /// Returns [`PortError::Disconnected`] when the wake-up cannot be sent. The
-    /// stop flag is still set, so the next wait slice observes it.
-    pub fn request_stop(&self) -> Result<(), PortError> {
-        self.stop.store(true, Ordering::SeqCst);
-        self.control.notifier.notify().map(|_| ()).map_err(|_| PortError::Disconnected)
     }
 
     /// Run on the calling thread until a stop or a failure.
