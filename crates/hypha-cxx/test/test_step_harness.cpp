@@ -90,6 +90,46 @@ TEST(StepHarness, AStepCollectsTheSentMessagesInOrderAndTheNextStepClearsThem)
     EXPECT_FALSE(relay.command.sent());
 }
 
+TEST(StepHarness, AllSentKeepsEveryStepsMessagesWithTheirStepTimeUntilClearSent)
+{
+    Relay                       relay;
+    hypha::testing::StepHarness harness{relay};
+    EXPECT_TRUE(harness.allSent(relay.command).empty());
+    const auto stepAt = [&harness, &relay](int64_t nanos) {
+        hypha::CycleTime time;
+        time.now = hypha::Time::fromNanos(nanos);
+        harness.step(relay, time);
+    };
+
+    relay.sends = 2;
+    stepAt(10);
+    relay.sends = 0;
+    stepAt(20);
+    relay.sends = 1;
+    stepAt(30);
+    const std::vector<hypha::testing::SentMessage<Float64>> all = harness.allSent(relay.command);
+    ASSERT_EQ(all.size(), 3U);
+    EXPECT_EQ(all[0].step.nanos(), 10);
+    EXPECT_DOUBLE_EQ(all[0].message.data, 0.0);
+    EXPECT_EQ(all[1].step.nanos(), 10);
+    EXPECT_DOUBLE_EQ(all[1].message.data, 1.0);
+    EXPECT_EQ(all[2].step.nanos(), 30);
+    EXPECT_EQ(harness.sent(relay.command).size(), 1U) << "sent() is still the last step's";
+
+    // A step that throws after sending keeps what it sent, as a started cycle would.
+    relay.throws = true;
+    EXPECT_THROW(stepAt(40), std::runtime_error);
+    relay.throws = false;
+    EXPECT_EQ(harness.allSent(relay.command).size(), 4U);
+
+    harness.clearSent();
+    EXPECT_TRUE(harness.allSent(relay.command).empty());
+    EXPECT_TRUE(harness.sent(relay.command).empty());
+    stepAt(50);
+    ASSERT_EQ(harness.allSent(relay.command).size(), 1U);
+    EXPECT_EQ(harness.allSent(relay.command).front().step.nanos(), 50);
+}
+
 TEST(StepHarness, AStepKeepsThePerStepBound)
 {
     Relay                       relay;
