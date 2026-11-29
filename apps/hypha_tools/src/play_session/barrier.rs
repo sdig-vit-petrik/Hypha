@@ -82,7 +82,6 @@ impl Session<'_> {
         let required = self.participants.names();
         let started = Instant::now();
         let mut last_send = started;
-        let mut rounds = Rounds::new(floor);
         let mut wait = AckWait::new(log_time, started);
         // Each participant's first answer, as this loop saw it, for the rate report.
         let mut first_acks: Vec<(String, Instant)> = Vec::new();
@@ -111,15 +110,12 @@ impl Session<'_> {
             if let Some(message) = wait.give_up(&self.participants, &pending, now, timeout) {
                 return Err(format!("{message}{}", self.left_the_bus(&pending)?));
             }
-            // Every awaited node has answered the newest sample and some still hold steps:
-            // the next sample goes out at once, and each lets them run on (`Rounds`).
-            let resend_after = rounds.resend_after(&self.participants, &pending);
-            if now.saturating_duration_since(last_send) >= resend_after {
-                rounds.sent(self.send_clock(log_time)?, &self.participants, &pending);
+            if now.saturating_duration_since(last_send) >= CLOCK_RESEND_INTERVAL {
+                self.publish_clock_frame(log_time)?;
                 last_send = now;
             }
             // A report wakes the wait; the slice bounds it for keys and the resend.
-            self.idle(CONTROL_POLL_INTERVAL.min(resend_after.max(Rounds::SHORTEST)))?;
+            self.idle(CONTROL_POLL_INTERVAL)?;
         }
     }
 
@@ -154,107 +150,5 @@ impl Session<'_> {
     pub(super) fn account_data(&mut self, boundary: u64) {
         self.report.add_data(boundary.saturating_sub(self.last_boundary));
         self.last_boundary = boundary;
-    }
-}
-
-/// The rounds of one wait for acknowledgements. A node may hold steps until the other nodes
-/// have answered a later `/clock` sample: it sends on each output only what the queues of
-/// its readers hold (replay-flow-control.md §4.2). So once every awaited node has answered
-/// the newest sample, the player sends the same value again at once, a round, instead of
-/// after [`CLOCK_RESEND_INTERVAL`]. A round that raises no clock doubles the wait before
-/// the next one, up to that interval: nodes that hold for each other are not flooded.
-struct Rounds {
-    /// The floor of the newest `/clock` sample sent in this wait.
-    newest_floor: u64,
-    /// The clocks of the awaited nodes when that sample went out.
-    clocks: Vec<Option<u64>>,
-    /// The wait before the next round.
-    wait: Duration,
-}
-
-impl Rounds {
-    /// The shortest wait between two rounds that raised no clock.
-    const SHORTEST: Duration = Duration::from_millis(1);
-
-    fn new(floor: u64) -> Self {
-        Self { newest_floor: floor, clocks: Vec::new(), wait: Duration::ZERO }
-    }
-
-    /// How long after the last send the next one is due: the wait of a round when every
-    /// node of `pending` has answered the newest sample, else the resend interval.
-    fn resend_after(
-        &self,
-        participants: &hypha_sdk::clock_barrier::Participants,
-        pending: &[String],
-    ) -> Duration {
-        let answered = |node: &String| {
-            participants.get(node).is_some_and(|heard| heard.sent_nanos >= self.newest_floor)
-        };
-        if pending.iter().all(answered) { self.wait } else { CLOCK_RESEND_INTERVAL }
-    }
-
-    /// Notes that a sample with `floor` went out while `pending` were awaited: a send that
-    /// follows one which raised no clock waits twice as long before the next.
-    fn sent(
-        &mut self,
-        floor: u64,
-        participants: &hypha_sdk::clock_barrier::Participants,
-        pending: &[String],
-    ) {
-        let clocks: Vec<Option<u64>> = pending
-            .iter()
-            .map(|node| participants.get(node).map(|heard| heard.clock_nanos))
-            .collect();
-        let rose = clocks.len() != self.clocks.len()
-            || clocks.iter().zip(&self.clocks).any(|(now, before)| now > before);
-        self.wait = if rose {
-            Duration::ZERO
-        } else {
-            self.wait.saturating_mul(2).clamp(Self::SHORTEST, CLOCK_RESEND_INTERVAL)
-        };
-        self.clocks = clocks;
-        self.newest_floor = floor;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{CLOCK_RESEND_INTERVAL, Rounds};
-    use hypha_sdk::clock_barrier::Participants;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn a_round_follows_at_once_when_all_answered_and_backs_off_when_no_clock_rises() {
-        let now = Instant::now();
-        let pending = vec!["a".to_owned(), "b".to_owned()];
-        let mut participants = Participants::new(now);
-        let mut rounds = Rounds::new(10);
-        participants.observe("a", 5, 10, now);
-        let wait = rounds.resend_after(&participants, &pending);
-        assert_eq!(wait, CLOCK_RESEND_INTERVAL, "b has not answered the newest sample");
-        participants.observe("b", 5, 12, now);
-        assert_eq!(rounds.resend_after(&participants, &pending), Duration::ZERO);
-        rounds.sent(20, &participants, &pending);
-        assert_eq!(rounds.resend_after(&participants, &pending), CLOCK_RESEND_INTERVAL);
-        // Both answer the new sample, and a's clock rose: the next round is at once.
-        participants.observe("a", 6, 20, now);
-        participants.observe("b", 5, 20, now);
-        rounds.sent(30, &participants, &pending);
-        participants.observe("a", 6, 30, now);
-        participants.observe("b", 5, 30, now);
-        assert_eq!(rounds.resend_after(&participants, &pending), Duration::ZERO);
-        // No clock rises from here on: each round waits twice as long, up to the interval.
-        let mut floor = 40;
-        let mut waits = Vec::new();
-        for _ in 0..12 {
-            rounds.sent(floor, &participants, &pending);
-            participants.observe("a", 6, floor, now);
-            participants.observe("b", 5, floor, now);
-            waits.push(rounds.resend_after(&participants, &pending));
-            floor += 10;
-        }
-        assert_eq!(waits.first(), Some(&Rounds::SHORTEST));
-        assert_eq!(waits.get(1), Some(&(2 * Rounds::SHORTEST)));
-        assert_eq!(waits.last(), Some(&CLOCK_RESEND_INTERVAL));
     }
 }

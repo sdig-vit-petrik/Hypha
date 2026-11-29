@@ -145,7 +145,7 @@ fn grid_due(
     owned: &mut CycleTimer,
     now: hypha_time::Time,
 ) -> Result<Option<Due>, HyphaStatus> {
-    let CycleTimer { cycle: id, ref mut upstream, ref deferred, .. } = *owned;
+    let CycleTimer { cycle: id, ref mut upstream, ref deferred } = *owned;
     let cycle = find_cycle(cycles, id)?;
     if timer.awaiting_anchor() {
         // Nothing fires before the first clock value sets the phase.
