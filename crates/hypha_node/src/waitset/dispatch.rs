@@ -542,10 +542,13 @@ impl Dispatcher for CallbackDispatcher<'_> {
         // What a callback attached or reset takes effect before this wait.
         self.admit_attached();
         self.apply_timer_resets();
-        // A replay cycle with deadlines its last slice did not reach goes on at once.
+        // A replay cycle with deadlines its last slice did not reach goes on at once, unless
+        // it waits for the other nodes to drain its outputs: a report wakes it then.
         let sliced = self.registrations.iter().any(|registration| match registration.target {
-            Target::ReplayCycle { ref cycle, .. } => cycle.deferred.is_some(),
-            Target::Triggered(ref state) => state.schedule.capped(),
+            Target::ReplayCycle { ref cycle, .. } => {
+                cycle.deferred.is_some() && !cycle.outflow.awaiting
+            }
+            Target::Triggered(ref state) => state.schedule.capped() && !state.outflow.awaiting,
             _ => false,
         });
         if sliced || self.framework_backlog {

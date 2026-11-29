@@ -7,7 +7,7 @@ use std::time::Instant;
 use hypha_iceoryx2::node_names;
 use hypha_runtime::upstream_hold::{self as runtime, HoldError, Limit};
 
-use crate::cycle::CycleInputSource;
+use crate::cycle::{Cycle, CycleInputSource};
 use crate::node::HyphaNode;
 use crate::node_progress::{self, valid_clock};
 use crate::service::CycleServices;
@@ -34,6 +34,78 @@ pub(crate) struct UpstreamHold {
     reporters: Vec<u128>,
     /// Whether the unordered input of [`Self::warn_of_own_publisher`] has been logged.
     own_publisher_logged: bool,
+}
+
+/// The flow control of one cycle's outputs: `hypha_runtime::replay_steps::OutputCredit`
+/// with the queues and the send counts of the cycle's publishers.
+#[derive(Default)]
+pub(crate) struct Outflow {
+    credit: hypha_runtime::replay_steps::OutputCredit,
+    /// The smallest subscriber queue of each output, as this turn found them.
+    capacity: Vec<Option<usize>>,
+    /// The frames each output had sent before the step that runs now.
+    before: Vec<u64>,
+    /// The cycle has steps left that wait for the other nodes' answers: its next turn comes
+    /// with a report or a `/clock` sample, not at once.
+    pub(crate) awaiting: bool,
+}
+
+impl Outflow {
+    /// The steps `cycle` may run now, after reading the queues of its outputs' subscribers.
+    /// Unlimited outside the lockstep. With none left, [`Self::awaiting`] says whether the
+    /// cycle waits for the other nodes or only for the progress input, which is busy.
+    pub(crate) fn steps_left(&mut self, node: &HyphaNode, cycle: &Cycle) -> Result<u64, Error> {
+        self.awaiting = false;
+        if node.lockstep().is_none() {
+            return Ok(u64::MAX);
+        }
+        {
+            let step = cycle.step_ref()?;
+            self.capacity.clear();
+            let queues = step.outputs.iter().map(|out| out.publisher.port.min_subscriber_buffer());
+            self.capacity.extend(queues);
+        }
+        let left = self.credit.steps_left(&self.capacity);
+        let Some(after) = self.credit.last_sent_nanos().filter(|_| left == 0) else {
+            return Ok(left);
+        };
+        match node_progress::others_answered_after(node, after)? {
+            Some(true) => {
+                self.credit.answered();
+                Ok(self.credit.steps_left(&self.capacity))
+            }
+            answered => {
+                self.awaiting = answered.is_some();
+                Ok(0)
+            }
+        }
+    }
+
+    /// Note what the outputs of `cycle` have sent, before one of its steps.
+    pub(crate) fn before_step(&mut self, cycle: &Cycle) -> Result<(), Error> {
+        let step = cycle.step_ref()?;
+        self.before.clear();
+        self.before.extend(step.outputs.iter().map(sent_frames));
+        Ok(())
+    }
+
+    /// Count what the step of `cycle` that just ran sent on each output.
+    pub(crate) fn after_step(&mut self, cycle: &Cycle) -> Result<(), Error> {
+        let step = cycle.step_ref()?;
+        let sent: Vec<u64> = step
+            .outputs
+            .iter()
+            .zip(&self.before)
+            .map(|(output, before)| sent_frames(output).saturating_sub(*before))
+            .collect();
+        self.credit.record(&sent, crate::subscriber::host_now_nanos());
+        Ok(())
+    }
+}
+
+/// The frames `output` has sent so far.
+fn sent_frames(output: &crate::cycle::state::CycleOutput) -> u64 {
+    output.publisher.next_sequence.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The limits the upstream nodes of a replay cycle give now: those of its topic edges, and

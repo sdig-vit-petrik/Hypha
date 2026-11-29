@@ -27,6 +27,8 @@ pub(super) struct TriggeredCycle {
     pub(super) events: Vec<TriggerEvent>,
     /// The clock of the last turn, to see a rewind.
     pub(super) last_now: Option<i64>,
+    /// The flow control of the cycle's outputs.
+    pub(super) outflow: super::upstream::Outflow,
 }
 
 impl TriggeredCycle {
@@ -40,6 +42,7 @@ impl TriggeredCycle {
             limit: Limit { at: None, blocking: None },
             events: Vec::new(),
             last_now: None,
+            outflow: super::upstream::Outflow::default(),
         })
     }
 
@@ -158,6 +161,9 @@ impl CallbackDispatcher<'_> {
                 steady: hypha_time::MonotonicTime::from_nanos(now),
             }
         };
+        // The steps this turn may run: what the queues that read the outputs still hold.
+        let steps_left = state.outflow.steps_left(node, cycle)?;
+        state.schedule.set_budget(steps_left);
         state.admit(cycle, clock)?;
         if state.limit.at != limit.at {
             self.limits_moved = self.limits_moved.wrapping_add(1);
@@ -196,7 +202,9 @@ impl CallbackDispatcher<'_> {
                     continue;
                 }
             };
+            state.outflow.before_step(cycle)?;
             let result = step_triggered(cycle, set, health, time, trigger, sim);
+            state.outflow.after_step(cycle)?;
             self.steps_run = self.steps_run.wrapping_add(1);
             decision = record_action(node.is_running(), &mut self.failure, attachment, result);
             if decision != Progression::Continue {

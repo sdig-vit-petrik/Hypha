@@ -42,6 +42,20 @@ impl UpstreamReports {
             .map(|report| report.clock_nanos)
     }
 
+    /// Whether each node of `names` has answered a `/clock` sample sent after `nanos`. A
+    /// node drains its inputs before it answers, so everything sent to it by `nanos` is
+    /// out of its queues then.
+    #[must_use]
+    pub fn all_answered_after<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+        nanos: u64,
+    ) -> bool {
+        let answered =
+            |name| self.reports.get(name).is_some_and(|report| report.sent_nanos > nanos);
+        names.into_iter().all(answered)
+    }
+
     /// Note that the progress input has missed `missing` reports in total. A report carries
     /// its node's whole clock and supersedes the earlier ones, and the input drops the
     /// oldest first, so the newest report of each node still arrives and decides (#405):
@@ -98,6 +112,18 @@ mod tests {
         reports.store("up".to_owned(), Report { clock_nanos: 600, sent_nanos: 50 });
         assert_eq!(reports.valid_clock("up", 41), Some(600));
         assert_eq!(reports.valid_clock("other", 0), None);
+    }
+
+    #[test]
+    fn every_named_node_must_have_answered_a_later_sample() {
+        let mut reports = UpstreamReports::default();
+        reports.store("a".to_owned(), Report { clock_nanos: 1, sent_nanos: 50 });
+        reports.store("b".to_owned(), Report { clock_nanos: 1, sent_nanos: 40 });
+        assert!(reports.all_answered_after(["a", "b"], 39));
+        assert!(!reports.all_answered_after(["a", "b"], 40), "b answered no later sample");
+        assert!(reports.all_answered_after(["a"], 40));
+        assert!(!reports.all_answered_after(["a", "new"], 0), "a node that never reported");
+        assert!(reports.all_answered_after([], 99), "nobody to wait for");
     }
 
     #[test]

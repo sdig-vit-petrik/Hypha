@@ -431,9 +431,23 @@ impl Bus {
         self.latest.get(name).is_some_and(|&(clock, sent)| clock >= nanos && sent >= floor)
     }
 
+    /// The player's rounds: once every stage of `awaited` has answered the newest sample
+    /// of `nanos`, sent at `newest`, publish `nanos` again. A cycle sends on only after the
+    /// other nodes have answered a later sample (replay-flow-control.md §4.2).
+    fn next_round(&mut self, nanos: u64, newest: &mut u64, awaited: &[String]) {
+        let answered =
+            |name: &String| self.latest.get(name).is_some_and(|&(_, sent)| sent >= *newest);
+        if awaited.iter().all(answered) {
+            *newest = self.tick(nanos);
+        }
+    }
+
     /// [`Bus::advance`], waiting for the acknowledgement of the stages in `order` only.
     fn advance_only(&mut self, nanos: u64, order: &[usize]) {
         let floor = self.tick(nanos);
+        let mut newest = floor;
+        let awaited: Vec<String> =
+            order.iter().map(|&index| self.stage(index).name.clone()).collect();
         let started = Instant::now();
         loop {
             for &index in order {
@@ -445,6 +459,7 @@ impl Bus {
             if acked {
                 return;
             }
+            self.next_round(nanos, &mut newest, &awaited);
             assert!(
                 started.elapsed() < common::HANG_LIMIT,
                 "the stages did not acknowledge clock {nanos} ns: a hang"
@@ -455,6 +470,8 @@ impl Bus {
     /// Publish `nanos` and run the stages in `order` until every stage acknowledges it.
     fn advance(&mut self, nanos: u64, order: &[usize]) {
         let floor = self.tick(nanos);
+        let mut newest = floor;
+        let awaited: Vec<String> = self.stages.iter().map(|stage| stage.name.clone()).collect();
         let started = Instant::now();
         loop {
             for &index in order {
@@ -465,6 +482,7 @@ impl Bus {
             if all_acked {
                 return;
             }
+            self.next_round(nanos, &mut newest, &awaited);
             assert!(
                 started.elapsed() < common::HANG_LIMIT,
                 "the stages did not acknowledge clock {nanos} ns: a hang; reports {:?}, stages {:?}",

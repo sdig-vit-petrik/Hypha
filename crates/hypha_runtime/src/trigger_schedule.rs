@@ -157,8 +157,11 @@ pub struct TriggerSchedule {
     first: Option<i64>,
     /// The time of the last event run, which no later event precedes.
     ran: Option<i64>,
-    /// Whether the last admission stopped at [`MAX_EVENTS_PER_ADMIT`] with events left.
+    /// Whether the last admission stopped at its event budget with events left.
     capped: bool,
+    /// The most events the next simulated-time admission writes; at most
+    /// [`MAX_EVENTS_PER_ADMIT`].
+    budget: usize,
 }
 
 /// The most events one simulated-time admission writes; a long clock jump runs over
@@ -186,6 +189,7 @@ impl TriggerSchedule {
             first: None,
             ran: None,
             capped: false,
+            budget: MAX_EVENTS_PER_ADMIT,
         })
     }
 
@@ -205,6 +209,14 @@ impl TriggerSchedule {
             port.newest = ports.contains(index);
         }
         self
+    }
+
+    /// Let the next simulated-time admissions write at most `events`: the steps the flow
+    /// control of the cycle's outputs allows. With none left, an admission runs nothing and
+    /// counts as capped.
+    pub fn set_budget(&mut self, events: u64) {
+        let events = usize::try_from(events).unwrap_or(usize::MAX);
+        self.budget = events.min(MAX_EVENTS_PER_ADMIT);
     }
 
     /// The shortest silence limit of the ports, in nanoseconds: the fallback interval.
@@ -245,7 +257,7 @@ impl TriggerSchedule {
         }
         let mut merge = Merge::new(pending);
         loop {
-            if !matches!(clock, TriggerClock::Host { .. }) && out.len() >= MAX_EVENTS_PER_ADMIT {
+            if !matches!(clock, TriggerClock::Host { .. }) && out.len() >= self.budget {
                 self.capped = true;
                 break;
             }

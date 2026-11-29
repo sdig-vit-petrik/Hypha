@@ -22,12 +22,19 @@ pub(super) struct CycleTimer {
     pub(super) upstream: UpstreamHold,
     /// Admitted deadlines a turn's slice did not reach, run first on the next turn.
     pub(super) deferred: Option<Window>,
+    /// The flow control of the cycle's outputs.
+    pub(super) outflow: super::upstream::Outflow,
 }
 
 impl CycleTimer {
     /// The timer of `cycle`, which holds no deadline yet.
     pub(super) fn new(cycle: CycleId) -> Box<Self> {
-        Box::new(Self { cycle, upstream: UpstreamHold::default(), deferred: None })
+        Box::new(Self {
+            cycle,
+            upstream: UpstreamHold::default(),
+            deferred: None,
+            outflow: super::upstream::Outflow::default(),
+        })
     }
 }
 
@@ -115,10 +122,21 @@ impl CallbackDispatcher<'_> {
                 return Progression::Continue;
             }
             let slice_is_over = ran >= MAX_STEPS_PER_TURN || started.elapsed() >= STEP_SLICE_BUDGET;
-            if ran > 0 && slice_is_over {
+            // The queues that read the outputs are full until the other nodes answer.
+            let outputs_full = match timer.outflow.steps_left(self.node, cycle) {
+                Ok(left) => left == 0,
+                Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
+            };
+            if (ran > 0 && slice_is_over) || outputs_full {
                 return self.defer_rest(&mut timer.deferred, attachment, window, ran, period_nanos);
             }
+            if let Err(status) = timer.outflow.before_step(cycle) {
+                return self.fail(attachment, HyphaStatus::from(status));
+            }
             let decision = self.run_replay_step(attachment, cycle, deadline);
+            if let Err(status) = timer.outflow.after_step(cycle) {
+                return self.fail(attachment, HyphaStatus::from(status));
+            }
             if decision != Progression::Continue {
                 return decision;
             }

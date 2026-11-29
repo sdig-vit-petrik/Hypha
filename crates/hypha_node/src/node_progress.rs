@@ -242,3 +242,30 @@ pub(crate) fn valid_clock(node: &HyphaNode, name: &str, epoch: u64) -> Option<u6
     let lockstep = node.lockstep()?;
     crate::locked(&lockstep.upstream).valid_clock(name, epoch)
 }
+
+/// Whether every other node on `/clock_progress` has answered a `/clock` sample sent after
+/// `nanos`: each drained its inputs before it answered. `None` while another `WaitSet` of
+/// the node holds the progress input; outside the lockstep nobody is waited for.
+///
+/// # Errors
+/// The transport's error when the nodes on `/clock_progress` cannot be named.
+pub(crate) fn others_answered_after(
+    node: &HyphaNode,
+    nanos: u64,
+) -> Result<Option<bool>, crate::status::Error> {
+    let Some(lockstep) = node.lockstep() else {
+        return Ok(Some(true));
+    };
+    let mut ids = Vec::new();
+    {
+        let Ok(reports) = lockstep.reports.try_lock() else {
+            return Ok(None);
+        };
+        reports.port.publisher_node_ids(&mut ids);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let names = hypha_iceoryx2::node_names(&ids).map_err(crate::status::Error::from)?;
+    let others = names.values().map(String::as_str).filter(|name| *name != node.name);
+    Ok(Some(crate::locked(&lockstep.upstream).all_answered_after(others, nanos)))
+}

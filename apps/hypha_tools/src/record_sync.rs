@@ -26,8 +26,10 @@ pub struct SyncState {
     participants: Participants,
     /// The newest `/clock` sample: its value and its host send time.
     newest: Option<(u64, u64)>,
-    /// The send time of the sample the recorder last reported.
+    /// The send time of the sample the recorder last acknowledged.
     reported_sent: Option<u64>,
+    /// The send time of the sample the recorder last answered without acknowledging it.
+    partial_sent: Option<u64>,
 }
 
 impl SyncState {
@@ -41,6 +43,7 @@ impl SyncState {
             participants: Participants::new(now),
             newest: None,
             reported_sent: None,
+            partial_sent: None,
         }
     }
 
@@ -69,9 +72,11 @@ impl SyncState {
         }
     }
 
-    /// The report to send now, when the newest sample has not been reported and every
-    /// participant has acknowledged it. Its clock is the sample's value, which the
-    /// recorder can claim only because it has drained the followed topics first.
+    /// The report to send now for the newest sample. Once every participant has
+    /// acknowledged it, the report carries the sample's value, which the recorder can claim
+    /// only because it has drained the followed topics first. Before that it answers each
+    /// sample once with a lower clock, which acknowledges nothing: a node sends on only
+    /// after every other node has answered a later sample, so the recorder answers all.
     #[must_use]
     pub fn due(&self) -> Option<Progress> {
         let (clock_nanos, sent) = self.newest?;
@@ -84,12 +89,19 @@ impl SyncState {
             return None;
         }
         let required = self.participants.names();
-        if !clock_barrier::unacknowledged(&self.participants, &required, sent, clock_nanos)
-            .is_empty()
-        {
+        let acknowledged =
+            clock_barrier::unacknowledged(&self.participants, &required, sent, clock_nanos)
+                .is_empty();
+        if acknowledged {
+            return Some(Progress { node: self.own.clone(), clock_nanos, clock_sent_nanos: sent });
+        }
+        if self.partial_sent.is_some_and(|partial| sent <= partial) {
             return None;
         }
-        Some(Progress { node: self.own.clone(), clock_nanos, clock_sent_nanos: sent })
+        let reached = required.iter().filter_map(|name| self.participants.get(name));
+        let lowest = reached.map(|heard| heard.clock_nanos).min().unwrap_or(0);
+        let below = lowest.min(clock_nanos.saturating_sub(1));
+        Some(Progress { node: self.own.clone(), clock_nanos: below, clock_sent_nanos: sent })
     }
 
     fn has_reported(&self) -> bool {
@@ -100,9 +112,18 @@ impl SyncState {
         &self.own
     }
 
-    /// Notes that the report for the sample sent at `sent` went out.
-    pub fn reported(&mut self, sent: u64) {
-        self.reported_sent = Some(sent);
+    /// Notes that `report` went out: an acknowledgement of its sample when it carries the
+    /// sample's value, else an answer that acknowledges nothing.
+    pub fn reported(&mut self, report: &Progress) {
+        let sent = report.clock_sent_nanos;
+        let acknowledges = self
+            .newest
+            .is_some_and(|(clock, newest)| newest == sent && report.clock_nanos >= clock);
+        if acknowledges {
+            self.reported_sent = Some(sent);
+        } else {
+            self.partial_sent = Some(sent);
+        }
     }
 }
 
@@ -232,7 +253,7 @@ impl SyncParticipant {
         if !self.progress_out.publish(&payload) {
             return Err(format!("cannot publish {PROGRESS_TOPIC}"));
         }
-        self.state.reported(report.clock_sent_nanos);
+        self.state.reported(report);
         Ok(())
     }
 }
@@ -264,7 +285,10 @@ mod tests {
         let mut sync = state();
         sync.on_report(&report("node_a", 50, 900), Instant::now());
         sync.on_clock(100, 1_000, Instant::now());
-        assert_eq!(sync.due(), None, "node_a has not reached the sample");
+        let answer = sync.due().expect("an answer that acknowledges nothing");
+        assert_eq!(answer, report(OWN, 50, 1_000), "node_a has not reached the sample");
+        sync.reported(&answer);
+        assert_eq!(sync.due(), None, "one such answer per sample");
         sync.on_report(&report("node_a", 100, 1_000), Instant::now());
         assert_eq!(sync.due(), Some(report(OWN, 100, 1_000)));
     }
@@ -294,7 +318,7 @@ mod tests {
         sync.on_report(&report("node_a", 100, 1_000), Instant::now());
         sync.on_clock(200, 2_000, Instant::now());
         sync.on_report(&report("node_a", 150, 2_000), Instant::now());
-        assert_eq!(sync.due(), None, "node_a holds deadlines below 200");
+        assert_eq!(sync.due(), Some(report(OWN, 150, 2_000)), "node_a holds deadlines below 200");
         sync.on_report(&report("node_a", 200, 2_000), Instant::now());
         assert_eq!(sync.due(), Some(report(OWN, 200, 2_000)));
     }
@@ -324,7 +348,7 @@ mod tests {
         let now = Instant::now();
         sync.on_clock(900, 1_000, now);
         sync.on_report(&report("a", 900, 1_000), now);
-        sync.reported(sync.due().expect("due").clock_sent_nanos);
+        sync.reported(&sync.due().expect("due"));
         sync.on_clock(100, 2_000, now);
         assert_eq!(sync.due(), Some(report(OWN, 100, 2_000)));
     }
@@ -334,7 +358,7 @@ mod tests {
         let mut sync = state();
         sync.on_clock(100, 1_000, Instant::now());
         let first = sync.due().expect("due");
-        sync.reported(first.clock_sent_nanos);
+        sync.reported(&first);
         assert_eq!(sync.due(), None);
         sync.on_clock(100, 1_000, Instant::now());
         assert_eq!(sync.due(), None, "the same sample again is not new");
