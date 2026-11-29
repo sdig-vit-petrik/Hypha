@@ -56,6 +56,7 @@ fn record_two_versions(path: &std::path::Path, topic: &str, start: u64) {
                 bytes: &bytes,
                 log_time_nanos: time,
                 publish_time_nanos: time,
+                policy: None,
             }));
         }
     }

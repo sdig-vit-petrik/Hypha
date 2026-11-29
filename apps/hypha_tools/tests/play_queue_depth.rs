@@ -9,7 +9,7 @@
 mod common;
 
 use common::Responder;
-use hypha_sdk::{BusNode, RawSubscriber, StreamKey, SubscriberOptions};
+use hypha_sdk::{BusNode, QosPolicy, RawSubscriber, StreamKey, SubscriberOptions};
 use hypha_tools::play_session::{channel_publisher_options, publish_channel};
 use hypha_tools::player::ChannelResolution;
 use hypha_tools::utc_time::parse_utc_nanos;
@@ -64,8 +64,34 @@ fn a_topic_opened_before_its_subscriber_is_still_published() {
         md5,
         definition: DEFINITION.to_string(),
         max_payload: None,
+        policy: None,
     };
     let _player = publish_channel(&bus, &channel, false).expect("the topic is published");
+}
+
+#[test]
+fn a_replayed_topic_is_created_under_the_policy_it_was_recorded_with() {
+    let player_bus = BusNode::new("play_queue_policy_player").expect("node");
+    let observer = BusNode::new("play_queue_policy_observer").expect("node");
+    let topic = unique_topic("policy");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+    let policy = QosPolicy::new("twist", 2, 4, 100);
+    let channel = ChannelResolution {
+        stream: StreamKey { topic: topic.clone(), schema_hash: 0 },
+        topic: topic.clone(),
+        data_type: DATA_TYPE.to_string(),
+        md5,
+        definition: DEFINITION.to_string(),
+        max_payload: None,
+        policy: Some(policy.clone()),
+    };
+    let _player = publish_channel(&player_bus, &channel, false).expect("the topic is published");
+
+    // Without the declared policy the topic would be created as `default`, and a node
+    // that subscribes under `twist` would be refused.
+    let listed = observer.list_topics().expect("the topics are listed");
+    let stream = listed.iter().find(|info| info.name == topic).expect("the topic is listed");
+    assert_eq!(stream.policy, Some(policy));
 }
 
 const PARTICIPANT: &str = "play_queue_participant";

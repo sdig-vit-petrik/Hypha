@@ -1,6 +1,7 @@
 //! Pure core of `hypha record`: writes MCAP containers with schemas, channels, and message records.
 
 use crate::stream::{stream_title, type_label};
+use hypha_sdk::QosPolicy;
 use mcap::records::MessageHeader;
 use mcap::{Compression, WriteOptions, Writer};
 use std::collections::BTreeMap;
@@ -17,6 +18,16 @@ pub const ROS1_SCHEMA_ENCODING: &str = "ros1msg";
 /// Key for MD5 hash in channel metadata. `hypha_testing_mcap::MD5_METADATA_KEY`, the
 /// golden-sample reader's copy, must stay equal to it.
 pub const MD5_METADATA_KEY: &str = "md5sum";
+/// Channel metadata keys of the stream's service policy: its name, the publishers and the
+/// subscribers it admits, and the deepest queue a subscriber may ask for. A recording
+/// without them plays with no policy declared.
+pub const QOS_NAME_KEY: &str = "hypha.qos.name";
+/// See [`QOS_NAME_KEY`].
+pub const QOS_MAX_PUBLISHERS_KEY: &str = "hypha.qos.maxPublishers";
+/// See [`QOS_NAME_KEY`].
+pub const QOS_MAX_SUBSCRIBERS_KEY: &str = "hypha.qos.maxSubscribers";
+/// See [`QOS_NAME_KEY`].
+pub const QOS_MAX_DEPTH_KEY: &str = "hypha.qos.maxDepth";
 
 /// Chunk compression of an MCAP recording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
@@ -47,6 +58,9 @@ pub struct RecordSample<'a> {
     pub log_time_nanos: u64,
     /// Transport send time mapped into UTC, in the same epoch.
     pub publish_time_nanos: u64,
+    /// The service policy of the sample's stream, when it is known. It is written to the
+    /// channel the first time the stream is seen.
+    pub policy: Option<&'a QosPolicy>,
 }
 
 /// One MCAP channel: the stream of one schema on one topic.
@@ -172,6 +186,9 @@ impl Recorder {
 
             let mut metadata = BTreeMap::new();
             metadata.insert(MD5_METADATA_KEY.to_string(), sample.md5.to_owned());
+            if let Some(policy) = sample.policy {
+                write_policy(&mut metadata, policy);
+            }
 
             let Ok(channel_id) =
                 writer.add_channel(schema_id, sample.topic, ROS1_MESSAGE_ENCODING, &metadata)
@@ -232,10 +249,92 @@ impl Recorder {
     }
 }
 
+/// Writes `policy` under the `QOS_*` keys of a channel's metadata.
+fn write_policy(metadata: &mut BTreeMap<String, String>, policy: &QosPolicy) {
+    metadata.insert(QOS_NAME_KEY.to_owned(), policy.name.clone());
+    metadata.insert(QOS_MAX_PUBLISHERS_KEY.to_owned(), policy.max_publishers.to_string());
+    metadata.insert(QOS_MAX_SUBSCRIBERS_KEY.to_owned(), policy.max_subscribers.to_string());
+    metadata.insert(QOS_MAX_DEPTH_KEY.to_owned(), policy.max_depth.to_string());
+}
+
+/// The service policy a channel's metadata holds: `Ok(None)` when it holds none of the
+/// `QOS_*` keys, and an error when the keys are partial, not numbers, or not a policy.
+///
+/// # Errors
+/// A message that names the first key that is missing or malformed.
+pub fn read_policy(metadata: &BTreeMap<String, String>) -> Result<Option<QosPolicy>, String> {
+    let keys = [QOS_NAME_KEY, QOS_MAX_PUBLISHERS_KEY, QOS_MAX_SUBSCRIBERS_KEY, QOS_MAX_DEPTH_KEY];
+    let present = keys.iter().filter(|key| metadata.contains_key(**key)).count();
+    if present == 0 {
+        return Ok(None);
+    }
+    let value = |key: &str| -> Result<&str, String> {
+        metadata.get(key).map(String::as_str).ok_or_else(|| format!("'{key}' is missing"))
+    };
+    let count = |key: &str| -> Result<usize, String> {
+        value(key)?.parse::<usize>().map_err(|_| format!("'{key}' is not a count"))
+    };
+    let policy = QosPolicy::new(
+        value(QOS_NAME_KEY)?,
+        count(QOS_MAX_PUBLISHERS_KEY)?,
+        count(QOS_MAX_SUBSCRIBERS_KEY)?,
+        count(QOS_MAX_DEPTH_KEY)?,
+    );
+    policy.validate()?;
+    Ok(Some(policy))
+}
+
 impl Drop for Recorder {
     fn drop(&mut self) {
         if let Err(error) = self.finish() {
             eprintln!("hypha record: {error}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn metadata(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
+    }
+
+    /// The metadata of a complete policy: `twist`, 2 publishers, 4 subscribers, depth 100.
+    const WHOLE: [(&str, &str); 4] = [
+        (QOS_NAME_KEY, "twist"),
+        (QOS_MAX_PUBLISHERS_KEY, "2"),
+        (QOS_MAX_SUBSCRIBERS_KEY, "4"),
+        (QOS_MAX_DEPTH_KEY, "100"),
+    ];
+
+    /// [`WHOLE`] with one key replaced.
+    fn with(key: &str, value: &str) -> BTreeMap<String, String> {
+        let mut map = metadata(&WHOLE);
+        map.insert(key.to_owned(), value.to_owned());
+        map
+    }
+
+    #[test]
+    fn the_policy_keys_read_back_what_was_written() {
+        let policy = QosPolicy::new("twist", 2, 4, 100);
+        let mut written = BTreeMap::new();
+        write_policy(&mut written, &policy);
+        assert_eq!(read_policy(&written), Ok(Some(policy.clone())));
+        assert_eq!(read_policy(&metadata(&WHOLE)), Ok(Some(policy)));
+        assert_eq!(read_policy(&BTreeMap::new()), Ok(None), "no key: no policy");
+    }
+
+    #[test]
+    fn a_partial_or_malformed_policy_is_refused() {
+        let refused = [
+            ("a key missing", metadata(&WHOLE[..3])),
+            ("a count not a number", with(QOS_MAX_PUBLISHERS_KEY, "two")),
+            ("a depth beyond the bound", with(QOS_MAX_DEPTH_KEY, "100000")),
+            ("a name that is no policy name", with(QOS_NAME_KEY, "bad name")),
+        ];
+        for (case, input) in refused {
+            assert!(read_policy(&input).is_err(), "{case}");
         }
     }
 }

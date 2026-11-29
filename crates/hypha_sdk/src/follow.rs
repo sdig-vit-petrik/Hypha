@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use crate::{
-    BusNode, GraphWatch, RawSubscriber, ReceivedSample, ResolvedSchema, SampleIdentity,
+    BusNode, GraphWatch, QosPolicy, RawSubscriber, ReceivedSample, ResolvedSchema, SampleIdentity,
     StreamSubscribeError, SubscriberOptions, TopicInfo, topic_matches_pattern,
 };
 
@@ -250,6 +250,8 @@ struct Followed {
     /// From which of those counts a publisher is known to have come after the follower: `None`
     /// while every publisher was there before it.
     counted_from: Option<u64>,
+    /// The service policy of the stream, as the listing that first showed it carried it.
+    policy: Option<QosPolicy>,
 }
 
 /// One subscription for each followed stream, fed with listings.
@@ -385,6 +387,7 @@ impl StreamFollower {
                             publishers: info.publishers,
                             counted_at_listing: 0,
                             counted_from: came_after.then_some(0),
+                            policy: info.policy.clone(),
                         },
                     );
                     added = added.saturating_add(1);
@@ -444,6 +447,13 @@ impl StreamFollower {
             }
         }
         Ok(lost)
+    }
+
+    /// The service policy of a followed stream, as the listing that showed it carried it;
+    /// `None` when the stream is not followed or its policy could not be read.
+    #[must_use]
+    pub fn policy(&self, stream: &StreamKey) -> Option<&QosPolicy> {
+        self.followed.get(stream).and_then(|followed| followed.policy.as_ref())
     }
 
     /// Followed streams of which frames were sent before the follower followed them, in follow

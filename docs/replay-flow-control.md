@@ -8,7 +8,7 @@ host stall did to it. Every rule it used for that was a guess that held only for
 
 | Symptom seen in the study | Cause | Workaround tried |
 |---|---|---|
-| `replay not faithful: N samples lost` | A consumer stall longer than its queue (21 samples, about 4 ms of wall time at 100x) | Input queues of 256; a start-order failure followed, because the first endpoint fixes a service's queue maximum |
+| `replay not faithful: N samples lost` | A consumer stall longer than its queue (21 samples, about 4 ms of wall time at 100x) | Input queues of 256; a start-order failure followed, because the first endpoint fixes a service's queue maximum. A recording with the `hypha.qos.*` keys does not fail this way: the player declares the recorded policy (`tools/recording.md`) |
 | A "fell N periods behind" warning at 40x | After a stall of its own, the player publishes all due data at once, so a node sees seconds of data in a few milliseconds | A jump bound in the node's parameter file; its tolerance in wall time is `periods x period / rate`, so no value suits every rate |
 | `replay time base mismatch` after `--loop` | The pass ends and the clock rewinds at once; the tail of the old pass is still queued, stamped hours ahead | A closing `/clock` and a drain pause were proposed |
 | Output fixes missing from a recording | Observers with small queues and polling loops | Deeper queues in the tools |

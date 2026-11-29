@@ -24,9 +24,9 @@ fn unresolved_schema_never_creates_a_non_self_describing_record() {
     };
     let bytes = vec![1, 2, 3];
 
-    session.on_sample(&sample, &bytes);
+    session.on_sample(&sample, &bytes, None);
     std::thread::sleep(Duration::from_millis(1_100));
-    session.on_sample(&sample, &bytes);
+    session.on_sample(&sample, &bytes, None);
 
     assert_eq!(session.recorder().counters().len(), 0);
     drop(session.finish());

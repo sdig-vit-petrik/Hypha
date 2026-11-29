@@ -9,7 +9,7 @@ pub(crate) use hypha_node::safe::{
     HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_RUN_REASON_DEADLINE,
     HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED, HyphaClient, HyphaNode,
     HyphaPublisher, HyphaReceivedSample, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport,
-    ListedNode, ListedServicePort, PublisherSettings, SampleDelivery, ServiceDecl,
+    ListedNode, ListedServicePort, PublisherSettings, QosRequest, SampleDelivery, ServiceDecl,
     SubscriberIdentity, SubscriberSettings, SubscriptionHandler, WaitSetLease, client_call,
     client_wait_for_server, clock_disable_sim_time, clock_enable_sim_time, clock_now_nanos,
     clock_steady_now_nanos, domain, graph_watch, last_error, list_nodes, list_service_ports,

@@ -15,7 +15,9 @@ hypha record [--topics <pattern>...]
 It follows every topic that matches a `--topics` name or pattern (`*` is one segment, a trailing `**`
 the rest; default `**`) and writes an MCAP file with chunk compression `lz4` (default), `zstd` or `none`.
 Each topic's schema is recorded with the data, so a recording decodes later without the node that sent
-it.
+it. Each channel also keeps its stream's service policy in four metadata keys: `hypha.qos.name`,
+`hypha.qos.maxPublishers`, `hypha.qos.maxSubscribers` and `hypha.qos.maxDepth`. A recording without them
+(made before these keys) plays with no policy declared.
 
 Losses without `--sync`: the recorder is an observer, and each topic is subscribed with depth 0,
 which the transport reads as the deepest queue the topic's policy admits (32 under `default`). When a
@@ -60,9 +62,9 @@ One channel per stream. The recorder follows streams, not names.
   recorded from when it was followed, and the recording says how much it sent before ("What a late stream
   sent before it was followed", above). The recorder says `hypha record: following <n> more stream(s), <m>
   in all` on standard error.
-- A recording of one type per topic is byte for byte the file the recorder always wrote (MCAP library
-  0.25; with several channels the library writes its summary records in hash-map order, so runs differ in
-  record order, not content).
+- Each channel carries its stream's `hypha.qos.*` keys, so a recording made now differs from one made
+  before these keys in its channel metadata only. With several channels the MCAP library writes its
+  summary records in hash-map order, so runs differ in record order, not content.
 - Counts under `Recorded messages:` and loss lines are per stream: `<topic> [<type> (<md5 start>)]` for a
   topic of several streams, `<topic>` for one.
 - Under `--sync` a second stream is no failure, since each stream is its own channel: the recorder follows
@@ -88,12 +90,14 @@ hypha play [--input <file.mcap>] [--rate <factor|max>] [--loop] [--clock]
 It replays in recorded timestamp order, paced on the recording's timeline scaled by `--rate` (a factor,
 or `max` for no pacing). Every replayed topic notifies, so a callback subscriber wakes per sample.
 
-- Policies: a topic the player opens first is created with `default` (`maxDepth` 32), so a node that
-  starts later and declares another policy for it is refused with `QosMismatch`: start the nodes first, or
-  map the type to `default` (cpp-api.md §7). The queue depth is independent of a node's per-step budget. A
+- Policies: the player declares each channel's recorded policy when it publishes the topic, so a node
+  that declares the same policy finds the topic in either start order. A recording without the policy
+  keys: a topic the player opens first is created with `default` (`maxDepth` 32), and a node that starts
+  later and declares another policy for it is refused with `QosMismatch`: start the nodes first, or map
+  the type to `default` (cpp-api.md §7). The queue depth is independent of a node's per-step budget. A
   topic whose service a publisher opened keeps that service's queue (8 by default). A subscriber cannot
   create the service: it waits until the topic is published, and the player then publishes it with 8 and
-  says so.
+  says so. A recorded policy that the bus already holds under other limits is refused with `QosMismatch`.
 - Several streams: two channels of one topic (two types or versions) replay on two streams: one
   publisher per topic and MD5 (two channels of one MD5 share it), so a typed subscriber receives exactly
   its version's frames, in order. Under `--clock` chunk and queue rules count each stream alone: a chunk
