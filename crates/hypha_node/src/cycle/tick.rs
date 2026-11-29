@@ -18,15 +18,13 @@ use super::types::{
     HyphaCycleTime, HyphaSupervisionReport, StepCall,
 };
 use crate::loan::{HyphaLoan, take_sequence};
+use crate::status::CallbackAction;
 use crate::status::{Error, HyphaStatus};
-use crate::waitset::{
-    HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP, HyphaCallbackResult,
-};
 
 /// What the step returned.
 #[derive(Default)]
 struct StepOutcome {
-    answer: Option<HyphaCallbackResult>,
+    answer: Option<CallbackAction>,
     /// Host monotonic duration of the SDK step call, when it was called.
     duration_nanos: Option<u64>,
 }
@@ -52,14 +50,14 @@ pub(crate) fn cycle_timer_tick(
     cycle: &Cycle,
     set: &crate::waitset::HyphaWaitSet,
     call: StepCall,
-) -> HyphaCallbackResult {
+) -> CallbackAction {
     // A tick inside a tick, or inside a configuration call, is an invalid state.
     let Ok(mut state) = cycle.step_mut() else {
-        return HyphaCallbackResult::fail(HyphaStatus::InvalidState as i32);
+        return CallbackAction::Fail(Error::InvalidState);
     };
     let state: &mut CycleStep = &mut state;
     let Some(step) = state.callback.as_deref_mut() else {
-        return HyphaCallbackResult::fail(HyphaStatus::InvalidState as i32);
+        return CallbackAction::Fail(Error::InvalidState);
     };
     let replay_cut = call.replay_cut();
     // A replay or triggered step finds its inputs drained by the dispatcher.
@@ -68,11 +66,11 @@ pub(crate) fn cycle_timer_tick(
     if matches!(call, StepCall::Host { .. })
         && let Err(status) = super::source::drain_sources(&state.inputs, DrainClock::Host)
     {
-        return HyphaCallbackResult::fail(status as i32);
+        return CallbackAction::Fail(status);
     }
     let is_replay = replay_cut.is_some();
     let Ok(replay_cut_nanos) = replay_cut.map(u64::try_from).transpose() else {
-        return HyphaCallbackResult::fail(HyphaStatus::InvalidState as i32);
+        return CallbackAction::Fail(Error::InvalidState);
     };
     let outputs: &[CycleOutput] = &state.outputs;
     let runtime = &mut state.runtime;
@@ -124,7 +122,7 @@ pub(crate) fn cycle_timer_tick(
     );
     // Answers and calls leave after the outputs, and only from a step that sent them (FSR-38).
     let answers_leave =
-        result.is_ok() && step_outcome.answer.is_some_and(|answer| answer.sends_outputs());
+        result.is_ok() && step_outcome.answer.is_some_and(CallbackAction::sends_outputs);
     state.services.finish(answers_leave, cycle_name);
 
     // A replay step that lost samples is not faithful, so it fails, after its
@@ -151,9 +149,9 @@ pub(crate) fn cycle_timer_tick(
     log_judgement_events(cycle_name, inputs, &state.port_names, input_options, runtime);
     store_health(cycle, inputs, input_options, runtime, is_replay);
     match (result, fidelity) {
-        (Err(status), _) => HyphaCallbackResult::fail(status),
-        (Ok(()), Err(status)) => HyphaCallbackResult::fail(status as i32),
-        (Ok(()), Ok(())) => step_outcome.answer.unwrap_or_else(HyphaCallbackResult::continue_run),
+        (Err(status), _) => CallbackAction::Fail(Error::from_code(status)),
+        (Ok(()), Err(status)) => CallbackAction::Fail(status),
+        (Ok(()), Ok(())) => step_outcome.answer.unwrap_or(CallbackAction::Continue),
     }
 }
 
@@ -164,9 +162,9 @@ pub fn cycle_tick(
     set: &crate::waitset::HyphaWaitSet,
     cycle: super::CycleId,
     missed_periods: u64,
-) -> HyphaCallbackResult {
+) -> CallbackAction {
     let Ok(held) = set.cycle(cycle) else {
-        return HyphaCallbackResult::fail(HyphaStatus::InvalidState as i32);
+        return CallbackAction::Fail(Error::InvalidState);
     };
     // Outside a run there is no deadline: the step sees 0, as before its first run-loop step.
     cycle_timer_tick(&held, set, StepCall::Host { scheduled_nanos: 0, missed_periods })
@@ -216,15 +214,14 @@ fn run_step(
     if let Some(error) = emission.error {
         return Err(error as i32);
     }
-    match answer.action {
-        HYPHA_ACTION_CONTINUE if answer.status == 0 => Ok(()),
-        HYPHA_ACTION_CONTINUE | HYPHA_ACTION_STOP => {
+    // An unknown action of a C step is refused where it returns ([`CallbackAction::of_step`]).
+    match answer {
+        CallbackAction::Continue => Ok(()),
+        CallbackAction::ContinueAfter(_) | CallbackAction::Stop | CallbackAction::StopAfter(_) => {
             emission.emissions.clear();
             Ok(())
         }
-        HYPHA_ACTION_FAIL if answer.status == 0 => Err(HyphaStatus::Backend as i32),
-        HYPHA_ACTION_FAIL => Err(answer.status),
-        _ => Err(HyphaStatus::InvalidArgument as i32),
+        CallbackAction::Fail(error) => Err(error as i32),
     }
 }
 

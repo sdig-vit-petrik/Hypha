@@ -18,8 +18,8 @@ use hypha_core::port::CallSendError;
 use hypha_iceoryx2::{CallId, Iox2Transport, Liveness};
 
 use crate::node::HyphaNode;
+use crate::status::CallbackAction;
 use crate::status::Error;
-use crate::waitset::HyphaCallbackResult;
 
 use super::call_log::{CallLog, Entry};
 use super::outcome::{CallOutcome, CallResult, CallStatus};
@@ -36,14 +36,14 @@ pub use handle::{
 /// `WaitSet` that delivered it; a blocking call ignores it.
 pub trait CallDone: Send {
     /// Take the call's outcome.
-    fn done(self: Box<Self>, result: &CallResult) -> HyphaCallbackResult;
+    fn done(self: Box<Self>, result: &CallResult) -> CallbackAction;
 }
 
 impl<F> CallDone for F
 where
-    F: FnOnce(&CallResult) -> HyphaCallbackResult + Send,
+    F: FnOnce(&CallResult) -> CallbackAction + Send,
 {
-    fn done(self: Box<Self>, result: &CallResult) -> HyphaCallbackResult {
+    fn done(self: Box<Self>, result: &CallResult) -> CallbackAction {
         (*self)(result)
     }
 }

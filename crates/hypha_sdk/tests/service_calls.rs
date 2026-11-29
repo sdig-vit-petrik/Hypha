@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use hypha_node::HyphaCallbackResult;
+use hypha_node::safe::CallbackAction;
 use hypha_node::safe::{
     Answer, CallOutcome, CallResult, CallStatus, Error, HyphaNode, HyphaRequest, RequestView,
     ServeHandler, ServiceDecl, client_call, service_client_create, service_serve, waitset_run,
@@ -38,9 +38,9 @@ fn node(prefix: &str) -> Arc<HyphaNode> {
 struct Handler<F>(F);
 
 impl<F: FnMut(&mut HyphaRequest, &[u8]) + Send> ServeHandler for Handler<F> {
-    fn serve(&mut self, request: &mut HyphaRequest, view: &RequestView<'_>) -> HyphaCallbackResult {
+    fn serve(&mut self, request: &mut HyphaRequest, view: &RequestView<'_>) -> CallbackAction {
         (self.0)(request, view.payload);
-        HyphaCallbackResult::continue_run()
+        CallbackAction::Continue
     }
 }
 
@@ -62,7 +62,7 @@ fn call_and_wait(client: &hypha_node::safe::HyphaClient, request: &[u8]) -> Call
     let (sender, receiver) = mpsc::channel();
     let done = move |result: &CallResult| {
         let _ = sender.send(result.clone());
-        HyphaCallbackResult::continue_run()
+        CallbackAction::Continue
     };
     assert_eq!(client_call(client, request, Box::new(done)), Ok(CallStatus::Sent));
     receiver.try_recv().expect("a blocking call delivers its outcome before it returns")

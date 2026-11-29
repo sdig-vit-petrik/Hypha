@@ -11,7 +11,6 @@ pub mod sim_clock;
 pub mod triggered;
 pub mod upstream;
 use dispatch::CallbackDispatcher;
-pub(crate) use dispatch::status_from_code;
 pub mod callbacks;
 pub(crate) use callbacks::apply_sim_clock_sample;
 use callbacks::{invoke_cycle, invoke_data, invoke_interval};
@@ -50,7 +49,7 @@ use hypha_iceoryx2::waitset::{Dispatcher, EventOutcome, Iox2WaitSet, Progression
 
 use crate::node::HyphaNode;
 use crate::node_health::ExecutionHealth;
-use crate::status::{Error, HyphaStatus};
+use crate::status::{CallbackAction, Error, HyphaStatus};
 use crate::subscriber::{
     FrameIdentity, HyphaSampleIdentity, HyphaSubscriber, ReceiveFailure, host_now_nanos,
 };
@@ -342,13 +341,6 @@ pub struct HyphaCallbackResult {
 }
 
 impl HyphaCallbackResult {
-    /// Whether a step that returned this sends its outputs: it continues with status 0. A
-    /// step that failed, stopped, or continued with a status sends none (FSR-38).
-    #[must_use]
-    pub const fn sends_outputs(&self) -> bool {
-        self.action == HYPHA_ACTION_CONTINUE && self.status == 0
-    }
-
     /// Go on with the run. A function, not an associated constant, so that cbindgen
     /// leaves the header alone.
     #[must_use]
@@ -412,28 +404,6 @@ pub struct SampleDelivery<'a> {
     pub transport_age_nanos: u64,
 }
 
-/// What a Rust subscription callback asks the run loop to do next.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CallbackAction {
-    /// Go on with the run.
-    Continue,
-    /// Stop the run and report a requested stop.
-    Stop,
-    /// Stop the run and report its failure with this error.
-    Fail(Error),
-}
-
-impl CallbackAction {
-    /// The answer of a C callback that asks the same.
-    fn as_result(self) -> HyphaCallbackResult {
-        match self {
-            Self::Continue => HyphaCallbackResult::continue_run(),
-            Self::Stop => HyphaCallbackResult { action: HYPHA_ACTION_STOP, status: 0 },
-            Self::Fail(error) => HyphaCallbackResult::fail(HyphaStatus::from(error) as i32),
-        }
-    }
-}
-
 /// A Rust subscription callback, owned by the registration until the detach or the
 /// destruction of the `WaitSet`. It runs on the thread that runs the `WaitSet`.
 pub trait SubscriptionHandler: Send {
@@ -445,14 +415,14 @@ pub trait SubscriptionHandler: Send {
 /// detach or the destruction of the `WaitSet`. Its drop releases the context, once.
 pub trait DeliveryHandler: Send {
     /// Handle one sample, borrowed for the call.
-    fn deliver(&mut self, delivery: &HyphaDelivery) -> HyphaCallbackResult;
+    fn deliver(&mut self, delivery: &HyphaDelivery) -> CallbackAction;
 }
 
 /// A C timer callback and its context, owned by its registration as a
 /// [`DeliveryHandler`] is.
 pub trait IntervalHandler: Send {
     /// Handle one due period, `missed_periods` after the previous call.
-    fn tick(&mut self, missed_periods: u64) -> HyphaCallbackResult;
+    fn tick(&mut self, missed_periods: u64) -> CallbackAction;
 }
 
 /// How `hypha_ffi` takes over the callback and context of a C registration. The

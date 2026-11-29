@@ -95,7 +95,7 @@ impl ServiceClient {
         let (sender, receiver) = mpsc::channel();
         let done = move |result: &CallResult| {
             let _ = sender.send(result.clone());
-            hypha_node::HyphaCallbackResult::continue_run()
+            ffi::CallbackAction::Continue
         };
         let status = ffi::client_call(&self.client, request, Box::new(done))
             .map_err(|error| named_error("callAndWait", error))?;

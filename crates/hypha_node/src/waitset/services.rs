@@ -10,9 +10,10 @@ use std::sync::Arc;
 
 use super::dispatch::{CallbackDispatcher, Subject, is_detached_in, timed};
 use super::registrations::{Request, attach};
-use super::{AttachmentId, EventOutcome, HyphaCallbackResult, Progression, Registration, Target};
+use super::{AttachmentId, EventOutcome, Progression, Registration, Target};
 use crate::node::HyphaNode;
 use crate::service::{ClientCore, ServeHandler, ServerCore};
+use crate::status::CallbackAction;
 use crate::status::Error;
 use hypha_core::dispatch::{CallbackBudget, callback_budget};
 
@@ -74,7 +75,7 @@ impl CallbackDispatcher<'_> {
                 let (result, was_slow) = timed(warnings, subject, budget, warn_interval, || {
                     let (answer, left) = core.serve_turn(handler.as_mut(), batch);
                     more = left;
-                    answer.unwrap_or_else(HyphaCallbackResult::continue_run)
+                    answer.unwrap_or(CallbackAction::Continue)
                 });
                 (stops(result).then_some(result), more, u64::from(was_slow))
             }
@@ -160,7 +161,7 @@ fn deliver(
     subject: Subject<'_>,
     budget: CallbackBudget,
     warn_interval: u64,
-) -> (Option<HyphaCallbackResult>, u64) {
+) -> (Option<CallbackAction>, u64) {
     let mut answer = None;
     let mut slow = 0_u64;
     for (done, result, _) in finished {
@@ -177,7 +178,8 @@ fn deliver(
     (answer, slow)
 }
 
-/// Whether a callback's answer ends or fails the run, rather than continue it.
-fn stops(result: HyphaCallbackResult) -> bool {
-    result.action != super::HYPHA_ACTION_CONTINUE || result.status != 0
+/// Whether a callback's answer ends or fails the run, or reports a failure, rather than
+/// continue it cleanly.
+const fn stops(answer: CallbackAction) -> bool {
+    !matches!(answer, CallbackAction::Continue)
 }

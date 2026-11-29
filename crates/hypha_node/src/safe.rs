@@ -55,7 +55,7 @@ pub use crate::service::{
     service_client_create, service_client_destroy, service_definitions, service_serve,
     service_server_destroy, step_services_create,
 };
-pub use crate::status::Error;
+pub use crate::status::{CallbackAction, Error};
 pub use crate::subscriber::{
     FrameIdentity, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, SubscriberIdentity,
     SubscriberSettings, subscribe_stream, subscribe_typed, subscriber_counters,
@@ -63,12 +63,12 @@ pub use crate::subscriber::{
 };
 pub use crate::waitset::registrations::waitset_attach_foreign;
 pub use crate::waitset::{
-    CallbackAction, DeliveryHandler, ForeignCallbacks, HYPHA_RUN_REASON_DEADLINE,
-    HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED,
-    HyphaTimerState, HyphaWaitSet, HyphaWaitSetRunReport, IntervalHandler, SampleDelivery,
-    SubscriptionHandler, WaitSetClaim, WaitSetLease, WaitSetShared, node_default_waitset,
-    waitset_attach_subscription, waitset_detach, waitset_request_stop, waitset_run,
-    waitset_timer_cancel, waitset_timer_reset, waitset_timer_state,
+    DeliveryHandler, ForeignCallbacks, HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED,
+    HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED, HyphaTimerState, HyphaWaitSet,
+    HyphaWaitSetRunReport, IntervalHandler, SampleDelivery, SubscriptionHandler, WaitSetClaim,
+    WaitSetLease, WaitSetShared, node_default_waitset, waitset_attach_subscription, waitset_detach,
+    waitset_request_stop, waitset_run, waitset_timer_cancel, waitset_timer_reset,
+    waitset_timer_state,
 };
 
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or

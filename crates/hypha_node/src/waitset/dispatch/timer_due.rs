@@ -5,8 +5,7 @@ use hypha_runtime::timer_schedule::{callback_deadline, replay_periods};
 
 use super::super::replay::{CycleTimer, ReplayDue};
 use super::super::{
-    AttachmentId, HyphaCallbackResult, HyphaNode, HyphaStatus, Registration, Target, invoke_cycle,
-    invoke_interval,
+    AttachmentId, HyphaNode, HyphaStatus, Registration, Target, invoke_cycle, invoke_interval,
 };
 use super::{Due, Subject, find_cycle, invalid, timed};
 use crate::cycle::{Cycle, CycleId, StepCall};
@@ -184,7 +183,7 @@ impl super::CallbackDispatcher<'_> {
         &mut self,
         attachment: AttachmentId,
         missed: u64,
-    ) -> HyphaCallbackResult {
+    ) -> crate::status::CallbackAction {
         let (configured, warn_interval, health) =
             (self.node.slow_callback_ms, self.warn_interval_nanos, self.health);
         let Some(registration) = self.find(attachment) else {
@@ -212,7 +211,7 @@ impl super::CallbackDispatcher<'_> {
         cycle: CycleId,
         deadline: i64,
         missed: u64,
-    ) -> HyphaCallbackResult {
+    ) -> crate::status::CallbackAction {
         let (configured, warn_interval, health, set) =
             (self.node.slow_callback_ms, self.warn_interval_nanos, self.health, self.set);
         let cycle = match find_cycle(self.cycles, cycle) {

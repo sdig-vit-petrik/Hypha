@@ -6,8 +6,9 @@
 use std::time::Instant;
 
 use super::dispatch::CallbackDispatcher;
+use super::local_edges::Others;
 use super::upstream::UpstreamHold;
-use super::{AttachmentId, HyphaStatus, Progression, Registration, Target, invoke_cycle};
+use super::{AttachmentId, HyphaStatus, Progression, invoke_cycle};
 use crate::cycle::{Cycle, CycleId, DrainClock, TIME_BASE_BOUND_PERIODS};
 use crate::status::Error;
 use hypha_runtime::replay_steps::{Step, window_steps};
@@ -52,15 +53,21 @@ impl CallbackDispatcher<'_> {
     /// Run a replay cycle's expired deadlines, one step each.
     ///
     /// The inputs are drained once, and every step then captures the samples
-    /// stamped before its own deadline.
-    pub(super) fn run_replay(&mut self, due: ReplayDue) -> Progression {
+    /// stamped before its own deadline. `timer` is the state of its registration, and
+    /// `others` the other registrations of the `WaitSet` (#282).
+    pub(super) fn run_replay(
+        &mut self,
+        timer: &mut CycleTimer,
+        others: Others<'_>,
+        due: ReplayDue,
+    ) -> Progression {
         let ReplayDue { attachment, cycle, first_nanos, period_nanos, periods } = due;
         let cycle = match self.cycle(cycle) {
             Ok(cycle) => cycle,
             Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
         };
         // The limit is read before the drain, so the drain takes every output it covers.
-        let limit = match self.upstream_limit(attachment, cycle) {
+        let limit = match self.upstream_limit(&mut timer.upstream, others, cycle) {
             Ok(limit) => limit,
             Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
         };
@@ -73,10 +80,11 @@ impl CallbackDispatcher<'_> {
             let last_nanos = nth_deadline(first_nanos, period_nanos, periods.saturating_sub(1));
             log::info!(target: "hypha", "hypha: cycle '{}' steps {periods} periods for a forward jump of /clock from {first_nanos} ns to {} ns", cycle.name(), last_nanos.unwrap_or(i64::MAX));
         }
-        let admitted = upstream_of(self.registrations, attachment).and_then(|upstream| {
-            let admit = upstream.hold.admit(new, period_nanos, &limit, Instant::now());
-            Ok((admit.map_err(Error::from)?, upstream.hold.counted_last()))
-        });
+        let hold = &mut timer.upstream.hold;
+        let admitted = hold
+            .admit(new, period_nanos, &limit, Instant::now())
+            .map(|admit| (admit, hold.counted_last()))
+            .map_err(Error::from);
         let fresh = match admitted {
             Ok((Admit::Run(window), counted)) => {
                 report_counted(cycle, counted, period_nanos);
@@ -88,11 +96,7 @@ impl CallbackDispatcher<'_> {
             }
             Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
         };
-        let deferred = match deferred_of(self.registrations, attachment) {
-            Ok(deferred) => deferred.take(),
-            Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
-        };
-        let window = match join_windows(deferred, fresh, period_nanos) {
+        let window = match join_windows(timer.deferred.take(), fresh, period_nanos) {
             Ok(Some(window)) => window,
             Ok(None) => return Progression::Continue,
             Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
@@ -109,7 +113,7 @@ impl CallbackDispatcher<'_> {
             }
             let slice_is_over = ran >= MAX_STEPS_PER_TURN || started.elapsed() >= STEP_SLICE_BUDGET;
             if ran > 0 && slice_is_over {
-                return self.defer_rest(attachment, window, ran, period_nanos);
+                return self.defer_rest(&mut timer.deferred, attachment, window, ran, period_nanos);
             }
             let decision = self.run_replay_step(attachment, cycle, deadline);
             if decision != Progression::Continue {
@@ -120,9 +124,10 @@ impl CallbackDispatcher<'_> {
         Progression::Continue
     }
 
-    /// Keep the deadlines of `window` after its first `ran` for the next turn.
+    /// Keep the deadlines of `window` after its first `ran` in `deferred`, for the next turn.
     fn defer_rest(
         &mut self,
+        deferred: &mut Option<Window>,
         attachment: AttachmentId,
         window: Window,
         ran: u64,
@@ -131,14 +136,8 @@ impl CallbackDispatcher<'_> {
         let Some(first_nanos) = nth_deadline(window.first_nanos, period_nanos, ran) else {
             return self.fail(attachment, HyphaStatus::InvalidState);
         };
-        let rest = Window { first_nanos, periods: window.periods.saturating_sub(ran) };
-        match deferred_of(self.registrations, attachment) {
-            Ok(deferred) => {
-                *deferred = Some(rest);
-                Progression::Continue
-            }
-            Err(status) => self.fail(attachment, HyphaStatus::from(status)),
-        }
+        *deferred = Some(Window { first_nanos, periods: window.periods.saturating_sub(ran) });
+        Progression::Continue
     }
 
     fn fail(&mut self, attachment: AttachmentId, status: HyphaStatus) -> Progression {
@@ -149,10 +148,14 @@ impl CallbackDispatcher<'_> {
     /// topic edges, of its request and response edges (a deadline `D` needs those
     /// upstreams at `D - 1 ns`, as a topic's), and of the cycles of this `WaitSet` that
     /// send what it reads or are its service peers, which hold it in the same way.
-    fn upstream_limit(&mut self, attachment: AttachmentId, cycle: &Cycle) -> Result<Limit, Error> {
-        let local = self.local_limits(attachment, cycle)?;
+    fn upstream_limit(
+        &self,
+        upstream: &mut UpstreamHold,
+        others: Others<'_>,
+        cycle: &Cycle,
+    ) -> Result<Limit, Error> {
+        let local = self.local_limits(others, cycle)?;
         let node = self.node;
-        let upstream = upstream_of(self.registrations, attachment)?;
         let step = cycle.step_ref()?;
         let limits = upstream.settle(&step.inputs, &step.services, node)?;
         drop(step);
@@ -182,36 +185,6 @@ fn report_counted(cycle: &Cycle, counted: Option<i64>, period_nanos: i64) {
     };
     let period = u64::try_from(period_nanos).unwrap_or(0);
     crate::cycle::report_time_base(cycle, last, TIME_BASE_BOUND_PERIODS.saturating_mul(period));
-}
-
-/// The upstream hold of the cycle timer `attachment`; its absence is an invalid state.
-fn upstream_of(
-    registrations: &mut [Registration],
-    attachment: AttachmentId,
-) -> Result<&mut UpstreamHold, Error> {
-    registrations
-        .iter_mut()
-        .find(|registration| registration.id == attachment)
-        .and_then(|registration| match registration.target {
-            Target::ReplayCycle { ref mut cycle, .. } => Some(&mut cycle.upstream),
-            _ => None,
-        })
-        .ok_or(Error::InvalidState)
-}
-
-/// The deferred deadlines of the cycle timer `attachment`. See [`upstream_of`].
-fn deferred_of(
-    registrations: &mut [Registration],
-    attachment: AttachmentId,
-) -> Result<&mut Option<Window>, Error> {
-    registrations
-        .iter_mut()
-        .find(|registration| registration.id == attachment)
-        .and_then(|registration| match registration.target {
-            Target::ReplayCycle { ref mut cycle, .. } => Some(&mut cycle.deferred),
-            _ => None,
-        })
-        .ok_or(Error::InvalidState)
 }
 
 /// The deferred deadlines followed by the fresh ones.
