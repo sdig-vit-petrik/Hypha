@@ -146,7 +146,10 @@ impl CallbackDispatcher<'_> {
         let drain = if sim { DrainClock::Simulated } else { DrainClock::Host };
         crate::cycle::drain_inputs(cycle, drain)?;
         state.read_pending(cycle)?;
-        let clock = if sim {
+        let clock = if node.open_loop() {
+            // Outside the lockstep two publishers' samples arrive in any order (#412).
+            TriggerClock::OpenLoop { now: hypha_time::FrameworkTime::from_nanos(now) }
+        } else if sim {
             TriggerClock::Sim { now: hypha_time::FrameworkTime::from_nanos(now), limit: &admit }
         } else {
             TriggerClock::Host {

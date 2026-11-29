@@ -40,10 +40,11 @@ pub enum TriggerEvent {
         /// The port of the sample.
         port: usize,
     },
-    /// Host time: the oldest pending sample of `port` runs no step. It is older than the
-    /// port's silence limit, or stamped before the port's last step.
+    /// The oldest pending sample of `port` runs no step. On host time it is older than the
+    /// port's silence limit, or stamped before the port's last step; in an open-loop
+    /// playback it is stamped before the port's last step.
     Late {
-        /// The sample's send stamp, on the wall clock.
+        /// The sample's send stamp: on the wall clock on host time, else framework time.
         stamp: i64,
         /// The port of the sample.
         port: usize,
@@ -71,6 +72,14 @@ pub enum TriggerClock<'a> {
         /// What the upstream nodes allow.
         limit: &'a Limit,
     },
+    /// Simulated time outside the replay lockstep (`HYPHA_REPLAY_LOCKSTEP=0`): an event at
+    /// `t` needs `t <= now`. Two publishers' samples arrive in any order (#412): a sample
+    /// stamped before the last event runs the next step, at that event's time, as on host
+    /// time; one stamped before its own port's last step is [`TriggerEvent::Late`].
+    OpenLoop {
+        /// The node's simulated clock, in nanoseconds.
+        now: FrameworkTime,
+    },
 }
 
 impl TriggerClock<'_> {
@@ -78,7 +87,7 @@ impl TriggerClock<'_> {
     const fn now(self) -> i64 {
         match self {
             Self::Host { steady, .. } => steady.nanos(),
-            Self::Sim { now, .. } => now.nanos(),
+            Self::Sim { now, .. } | Self::OpenLoop { now } => now.nanos(),
         }
     }
 
@@ -88,6 +97,7 @@ impl TriggerClock<'_> {
         match self {
             Self::Host { .. } => true,
             Self::Sim { now, limit } => time <= now.nanos() && limit.at.is_none_or(|at| time < at),
+            Self::OpenLoop { now } => time <= now.nanos(),
         }
     }
 }
@@ -235,14 +245,16 @@ impl TriggerSchedule {
         }
         let mut merge = Merge::new(pending);
         loop {
-            if let TriggerClock::Sim { .. } = clock
-                && out.len() >= MAX_EVENTS_PER_ADMIT
-            {
+            if !matches!(clock, TriggerClock::Host { .. }) && out.len() >= MAX_EVENTS_PER_ADMIT {
                 self.capped = true;
                 break;
             }
-            if let TriggerClock::Host { wall, steady } = clock {
-                self.take_late(&mut merge, wall, steady, out)?;
+            match clock {
+                TriggerClock::Host { wall, steady } => {
+                    self.take_late(&mut merge, wall, steady, out)?;
+                }
+                TriggerClock::OpenLoop { .. } => self.take_disordered(&mut merge, out)?,
+                TriggerClock::Sim { .. } => {}
             }
             let anchor = self.anchor(first);
             let fallback = self
@@ -309,7 +321,7 @@ impl TriggerSchedule {
         }
         Ok(merge.next_of(port).is_some_and(|next| match clock {
             TriggerClock::Host { .. } => true,
-            TriggerClock::Sim { .. } => next == stamp,
+            TriggerClock::Sim { .. } | TriggerClock::OpenLoop { .. } => next == stamp,
         }))
     }
 
@@ -328,6 +340,24 @@ impl TriggerSchedule {
                 .ok_or(HoldError::Overflow)?
                 .nanos();
             if !self.ports.get(port).ok_or(HoldError::Ports)?.is_late(age, time) {
+                break;
+            }
+            merge.advance(port);
+            out.push(TriggerEvent::Late { stamp, port });
+        }
+        Ok(())
+    }
+
+    /// Open loop: consume the samples at the head of the merge that are stamped before
+    /// their own port's last step; a publisher's stamps went back.
+    fn take_disordered(
+        &self,
+        merge: &mut Merge<'_>,
+        out: &mut Vec<TriggerEvent>,
+    ) -> Result<(), HoldError> {
+        while let Some((stamp, port)) = merge.peek() {
+            let last = self.ports.get(port).ok_or(HoldError::Ports)?.last_step;
+            if last.is_none_or(|step| stamp >= step) {
                 break;
             }
             merge.advance(port);
