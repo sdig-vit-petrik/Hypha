@@ -3,6 +3,7 @@
 #![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 #![expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
 
+use hypha_sdk::QosPolicy;
 use hypha_tools::player::Player;
 use hypha_tools::recorder::{McapCompression, RecordSample, Recorder};
 use hypha_tools::utc_time::UtcRange;
@@ -37,6 +38,7 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             bytes: &odom_bytes_a,
             log_time_nanos: 1_000_000,
             publish_time_nanos: 1_000_000,
+            policy: None,
         };
         assert!(rec.record(&sample_a));
 
@@ -48,6 +50,7 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             bytes: &odom_bytes_b,
             log_time_nanos: 1_500_000,
             publish_time_nanos: 1_500_000,
+            policy: None,
         };
         assert!(rec.record(&sample_b));
 
@@ -59,6 +62,7 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             bytes: &gripper_bytes,
             log_time_nanos: 1_200_000,
             publish_time_nanos: 1_200_000,
+            policy: None,
         };
         assert!(rec.record(&sample_sw));
 
@@ -123,6 +127,7 @@ fn roundtrips_zstd_and_uncompressed() {
                 bytes: &[1, 2, 3, 4, 5],
                 log_time_nanos: 500_000,
                 publish_time_nanos: 500_000,
+                policy: None,
             };
             assert!(rec.record(&sample));
             assert_eq!(rec.finish(), Ok(()));
@@ -162,6 +167,7 @@ fn topics_filter_excludes_unlisted_channels() {
             bytes: &[1],
             log_time_nanos: 10_000,
             publish_time_nanos: 10_000,
+            policy: None,
         };
         assert!(rec.record(&kept));
 
@@ -173,6 +179,7 @@ fn topics_filter_excludes_unlisted_channels() {
             bytes: &[0],
             log_time_nanos: 10_100,
             publish_time_nanos: 10_100,
+            policy: None,
         };
         assert!(rec.record(&dropped));
 
@@ -184,6 +191,7 @@ fn topics_filter_excludes_unlisted_channels() {
             bytes: &[1],
             log_time_nanos: 10_900,
             publish_time_nanos: 10_900,
+            policy: None,
         };
         assert!(rec.record(&kept_again));
         assert_eq!(rec.finish(), Ok(()));
@@ -232,6 +240,7 @@ fn channels_are_listed_in_recording_order() {
                 bytes: &[0; 8],
                 log_time_nanos: time,
                 publish_time_nanos: time,
+                policy: None,
             }));
         }
         assert_eq!(rec.finish(), Ok(()));
@@ -244,4 +253,32 @@ fn channels_are_listed_in_recording_order() {
     assert_eq!(listed, topics);
 
     let _ = fs::remove_file(path);
+}
+
+#[test]
+fn a_stream_policy_is_recorded_on_its_channel_and_read_back() {
+    let path = temp_mcap_path("policy", "mcap");
+    let definition = "float64 data\n";
+    let md5 = "fdb28210bfa9d7c91146260178d9a584";
+    let policy = QosPolicy::new("twist", 2, 4, 100);
+    {
+        let mut rec = Recorder::new(&path);
+        assert!(rec.is_open(), "error: {}", rec.open_error());
+        let sample = RecordSample {
+            topic: "/twist",
+            data_type: "std_msgs/Float64",
+            md5,
+            definition,
+            bytes: &[0; 8],
+            log_time_nanos: 1,
+            publish_time_nanos: 1,
+            policy: Some(&policy),
+        };
+        assert!(rec.record(&sample));
+        assert_eq!(rec.finish(), Ok(()));
+    }
+    let player = Player::new(&path);
+    assert!(player.is_open(), "error: {}", player.open_error());
+    assert_eq!(player.channels()[0].policy, Some(policy));
+    let _ = fs::remove_file(&path);
 }

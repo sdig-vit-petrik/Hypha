@@ -74,8 +74,8 @@ pub use crate::waitset::{
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or
 // takes: it depends on `hypha_node` alone.
 pub use hypha_core::port::{
-    PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosRequest, ServicePolicy, is_cli_node_name,
-    topic_matches_pattern,
+    PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosPolicy, QosRequest, ServicePolicy,
+    is_cli_node_name, topic_matches_pattern,
 };
 pub use hypha_core::{message, parameters};
 pub use hypha_iceoryx2::qos::{DEFAULT_MAX_DEPTH, PoolSize, RESERVED_OBSERVER_SUBSCRIBERS};

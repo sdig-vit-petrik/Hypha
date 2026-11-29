@@ -40,7 +40,7 @@ fn recording_times_are_the_framework_send_stamp() {
 
     // A frame stamped on another timeline than the host's: a vehicle recording replayed.
     let stamp = 1_600_000_000_123_456_789_u64;
-    session.on_sample(&sample(&topic, stamp), &[1]);
+    session.on_sample(&sample(&topic, stamp), &[1], None);
     assert_eq!(session.recorder().counters().len(), 1, "schema must resolve");
     drop(session.finish());
 
@@ -58,7 +58,7 @@ fn a_frame_without_a_framework_stamp_is_dropped_not_given_another_time() {
         bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
     let mut session = RecorderSession::new(&bus, Recorder::new(&output), true);
 
-    session.on_sample(&sample(&topic, 0), &[1]);
+    session.on_sample(&sample(&topic, 0), &[1], None);
 
     let failure = session.failure().expect("a strict session fails on the drop").to_owned();
     assert!(failure.contains("the frame carries no framework send time"), "{failure}");
@@ -80,7 +80,7 @@ fn a_looping_replay_is_recorded_with_its_repeated_times() {
     let mut session = RecorderSession::new(&bus, Recorder::new(&output), true);
 
     for stamp in [100_u64, 200, 100, 200] {
-        session.on_sample(&sample(&topic, stamp), &[1]);
+        session.on_sample(&sample(&topic, stamp), &[1], None);
     }
 
     assert!(session.failure().is_none(), "a second pass is no failure");
@@ -122,13 +122,13 @@ fn two_streams_of_one_topic_are_two_channels_each_with_its_own_schema() {
     // Strict, as a --sync recorder: the second stream is no failure.
     let mut session = RecorderSession::new(&bus, Recorder::new(&output), true);
 
-    session.on_sample(&sample(&topic, 100), &[1]);
+    session.on_sample(&sample(&topic, 100), &[1], None);
     let other = SampleIdentity {
         schema_hash: hypha_sdk::schema_hash_from_md5(uint8_md5).expect("a valid MD5"),
         ..sample(&topic, 200)
     };
-    session.on_sample(&other, &[2]);
-    session.on_sample(&sample(&topic, 300), &[0]);
+    session.on_sample(&other, &[2], None);
+    session.on_sample(&sample(&topic, 300), &[0], None);
 
     assert!(session.failure().is_none(), "{:?}", session.failure());
     let counts = session.recorder().counters();
@@ -193,7 +193,7 @@ fn a_recording_of_one_type_is_the_file_the_recorder_made_before_streams() {
     let mut session = RecorderSession::new(&bus, Recorder::new(&output), false);
     let written: [(u64, &[u8]); 3] = [(100, &[1]), (200, &[0]), (300, &[1])];
     for (stamp, bytes) in written {
-        session.on_sample(&sample(&topic, stamp), bytes);
+        session.on_sample(&sample(&topic, stamp), bytes, None);
     }
     drop(session.finish());
 

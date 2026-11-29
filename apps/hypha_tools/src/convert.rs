@@ -221,6 +221,7 @@ fn record_one(
         bytes: &bytes,
         log_time_nanos: time,
         publish_time_nanos: time,
+        policy: None,
     };
     if !recorder.record(&sample) {
         return Err(at(String::from("the recording could not take it")));

@@ -220,6 +220,7 @@ fn a_call_log_is_never_replayed() {
         md5: "519557d6aa957923d9ae2d47cdc96a2c".to_owned(),
         definition: String::new(),
         max_payload: None,
+        policy: None,
     };
     let config = super::PlaySessionConfig::default();
     assert!(!super::replays(

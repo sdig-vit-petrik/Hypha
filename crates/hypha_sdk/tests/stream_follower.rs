@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use hypha_sdk::{BusNode, StreamSelector};
+use hypha_sdk::{BusNode, PublisherOptions, QosPolicy, StreamKey, StreamSelector};
 use hypha_testkit::unique_name;
 
 #[path = "support/following.rs"]
@@ -124,4 +124,30 @@ fn missing_lists_the_names_that_have_no_followed_stream_with_a_publisher() {
     let missing = follower.missing(&wanted);
     assert!(missing.contains(&absent), "{missing:?}");
     assert!(!missing.contains(&present), "{missing:?}");
+}
+
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn a_followed_stream_reports_the_policy_it_was_created_under() {
+    const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
+    let bus = BusNode::new(&unique_name("follow_policy_rt")).expect("bus node");
+    let topic = format!("/{}", unique_name("policy"));
+    let policy = QosPolicy::new("twist", 2, 4, 100);
+    let _publisher = bus
+        .publish_raw_configured(
+            &topic,
+            "std_msgs/Type",
+            MD5,
+            "",
+            PublisherOptions::default().declaring(policy.clone()),
+        )
+        .expect("publisher");
+
+    let mut follower = Following::new(&bus, vec![topic.clone()], StreamSelector::default(), 8);
+    follower.refresh(&bus).expect("refresh");
+    let stream = StreamKey {
+        topic: topic.clone(),
+        schema_hash: hypha_sdk::schema_hash_from_md5(MD5).expect("a valid md5"),
+    };
+    assert_eq!(follower.policy(&stream), Some(&policy));
 }

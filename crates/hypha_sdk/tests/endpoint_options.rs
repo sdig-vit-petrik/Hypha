@@ -14,10 +14,10 @@ fn publisher_defaults_are_the_restrictive_shape() {
 fn each_publisher_setter_changes_only_its_own_field() {
     let base = PublisherOptions::default();
 
-    assert!(base.latched().latch);
-    assert!(base.with_latch(true).latch);
-    assert!(!base.with_latch(false).latch);
-    assert_eq!(base.latched().max_payload, base.max_payload);
+    assert!(base.clone().latched().latch);
+    assert!(base.clone().with_latch(true).latch);
+    assert!(!base.clone().with_latch(false).latch);
+    assert_eq!(base.clone().latched().max_payload, base.max_payload);
 }
 
 #[test]
