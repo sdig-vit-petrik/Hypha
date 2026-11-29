@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""The smallest set of checks that covers a change.
+
+usage: scripts/affected.py [--run] [--base REF] [PATH ...]
+
+With no PATH it reads the change from git: the commits since the merge base with
+--base (default origin/develop), the staged and unstaged edits, and the untracked
+files. It prints one command per line, each followed by `# why`, in the order to
+run them. --run runs them in that order and stops at the first that fails.
+
+The rules (AGENTS.md, Verification):
+- Rust: a file of a crate's tests/ runs that test target; any other file of the
+  crate runs the crate's tests. Workspace members that depend on a changed crate
+  get `cargo check`, which catches a broken API without running their tests.
+  Every run is `cargo nextest`, which puts each test in a bus domain of its own.
+- C++: a test source of crates/hypha-cxx runs the gtest suites it defines; a
+  header runs the suites of every test source that includes it; hypha_ffi's C ABI
+  runs the whole C++ suite.
+- examples/<x>: the Rust tests that read examples/, and the example's ctest.
+- scripts, hooks, the HUD mod: their own test files.
+- ./check.sh last, whenever a file it checks changed (nearly always).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+CXX = "crates/hypha-cxx"
+TEST_HYPHA = "build/crates/hypha-cxx/test_hypha"
+GTEST_SUITE = re.compile(r"^\s*(?:TEST|TEST_F|TEST_P|TYPED_TEST)\(\s*(\w+)\s*,", re.M)
+CXX_SOURCE = re.compile(r"\.(c|cc|cpp|cxx|h|hh|hpp|ipp)$")
+
+
+def git(*args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(REPO), *args], capture_output=True, text=True, check=False
+    ).stdout
+
+
+def changed_paths(base: str) -> list[str]:
+    merge_base = git("merge-base", base, "HEAD").strip()
+    paths = set(git("diff", "--name-only", merge_base).split()) if merge_base else set()
+    paths |= set(git("diff", "--name-only", "HEAD").split())
+    paths |= set(git("ls-files", "--others", "--exclude-standard").split())
+    return sorted(paths)
+
+
+def members() -> dict[str, dict]:
+    """Workspace member directory (crates/x) -> {name, deps: member names}."""
+    out = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline", "--locked"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    meta = json.loads(out)
+    names = {p["name"] for p in meta["packages"]}
+    found = {}
+    for package in meta["packages"]:
+        directory = Path(package["manifest_path"]).parent.relative_to(REPO).as_posix()
+        deps = {d["name"] for d in package["dependencies"] if d["name"] in names}
+        found[directory] = {"name": package["name"], "deps": deps}
+    return found
+
+
+def rust_target(member_dir: str, rel: str) -> str | None:
+    """The test target a file under <member>/tests/ belongs to; None for shared helpers."""
+    parts = Path(rel).relative_to(member_dir).parts
+    if len(parts) < 2 or parts[0] != "tests":
+        return None
+    if len(parts) == 2:
+        return Path(parts[1]).stem
+    # tests/<target>/*.rs is the module tree of tests/<target>.rs or tests/<target>/main.rs.
+    root = REPO / member_dir / "tests"
+    has_target = (root / f"{parts[1]}.rs").is_file() or (root / parts[1] / "main.rs").is_file()
+    return parts[1] if has_target else None
+
+
+def suites(source: Path) -> list[str]:
+    try:
+        return sorted(set(GTEST_SUITE.findall(source.read_text(errors="replace"))))
+    except OSError:
+        return []
+
+
+def cxx_tests_including(header: str) -> list[Path]:
+    """The C++ test sources that include `header` (by its path under include/)."""
+    name = header.split("/include/", 1)[-1] if "/include/" in header else Path(header).name
+    hits = git("grep", "-l", "-F", f"{name}", "--", f"{CXX}/test", f"{CXX}/companions")
+    return [REPO / h for h in hits.split() if Path(h).name.startswith("test_")]
+
+
+def rust_tests_reading_examples() -> list[tuple[str, str]]:
+    """(package, test target) of each Rust test that reads files under examples/."""
+    hits = git("grep", "-l", "examples", "--", "apps/*/tests/*.rs", "crates/*/tests/*.rs")
+    found = []
+    for path in hits.split():
+        member = "/".join(Path(path).parts[:2])
+        found.append((member, Path(path).stem))
+    return found
+
+
+class Plan:
+    def __init__(self) -> None:
+        self.steps: list[tuple[str, str]] = []
+
+    def add(self, command: str, why: str) -> None:
+        if all(command != c for c, _ in self.steps):
+            self.steps.append((command, why))
+
+
+def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
+    out = Plan()
+    whole: dict[str, str] = {}  # package -> why
+    targets: dict[str, set[str]] = {}  # package -> test targets
+    target_why: dict[str, str] = {}  # package -> why
+    changed_crates: set[str] = set()
+    gtest: set[str] = set()
+    whole_cxx = ""
+    example_dirs: set[str] = set()
+    checks = False
+
+    for rel in paths:
+        member_dir = next((d for d in workspace if rel.startswith(d + "/")), None)
+        if member_dir is not None and (rel.endswith((".rs", "Cargo.toml"))):
+            package = workspace[member_dir]["name"]
+            target = rust_target(member_dir, rel)
+            if target is not None:
+                targets.setdefault(package, set()).add(target)
+                target_why.setdefault(package, rel)
+            else:
+                whole.setdefault(package, rel)
+                if "/src/" in rel or rel.endswith("Cargo.toml"):
+                    changed_crates.add(package)
+        if rel.startswith("crates/hypha_ffi/src/") or rel.endswith("hypha_ffi.h"):
+            whole_cxx = whole_cxx or rel
+        if rel.startswith(f"{CXX}/") and CXX_SOURCE.search(rel):
+            if rel.startswith(f"{CXX}/include/hypha/backend/"):
+                whole_cxx = whole_cxx or rel
+            elif Path(rel).name.startswith("test_") and rel.endswith(".cpp"):
+                gtest.update(suites(REPO / rel))
+            elif "/include/" in rel:
+                including = cxx_tests_including(rel)
+                if including:
+                    for test in including:
+                        gtest.update(suites(test))
+                else:
+                    # Reached only through the umbrella header: every suite may use it.
+                    whole_cxx = whole_cxx or rel
+        if rel.startswith(f"{CXX}/") and ("CMakeLists.txt" in rel or rel.endswith(".cmake")):
+            whole_cxx = whole_cxx or rel
+        if rel.startswith("examples/"):
+            parts = Path(rel).parts
+            if len(parts) > 2:
+                example_dirs.add(parts[1])
+            for member, target in rust_tests_reading_examples():
+                if member in workspace:
+                    package = workspace[member]["name"]
+                    targets.setdefault(package, set()).add(target)
+                    target_why.setdefault(package, "reads examples/")
+        if rel.endswith((".msg", ".srv")):
+            whole.setdefault("hypha_msggen", rel)
+            whole_cxx = whole_cxx or rel
+        if rel.startswith("scripts/agent-hooks/"):
+            out.add("python3 -I scripts/agent-hooks/test_hooks.py", rel)
+        if rel.startswith("scripts/claude-hud/"):
+            out.add("claude plugin test scripts/claude-hud", rel)
+        if rel in ("scripts/affected.py", "scripts/test_affected.py"):
+            out.add("python3 -I scripts/test_affected.py", rel)
+        own_test = re.match(r"^scripts/(\w+)\.py$", rel)
+        if own_test and (REPO / f"scripts/test_{own_test.group(1)}.py").is_file():
+            out.add(f"python3 -I scripts/test_{own_test.group(1)}.py", rel)
+        if rel.startswith("fuzz/"):
+            out.add("cargo check --locked --manifest-path fuzz/Cargo.toml", rel)
+        checks = True
+
+    for package, why in sorted(whole.items()):
+        out.add(f"cargo nextest run --locked -p {package}", why)
+    for package, names in sorted(targets.items()):
+        if package in whole:
+            continue
+        flags = " ".join(f"--test {n}" for n in sorted(names))
+        out.add(f"cargo nextest run --locked -p {package} {flags}", target_why[package])
+    dependents = sorted(
+        info["name"]
+        for info in workspace.values()
+        if info["deps"] & changed_crates and info["name"] not in whole
+    )
+    if dependents:
+        flags = " ".join(f"-p {d}" for d in dependents)
+        out.add(
+            f"cargo check --locked --all-targets {flags}",
+            "they depend on " + ", ".join(sorted(changed_crates)),
+        )
+    if changed_crates:
+        flags = " ".join(f"-p {p}" for p in sorted(changed_crates))
+        out.add(f"cargo clippy --locked --all-targets {flags} -- -D warnings", "changed crates")
+
+    if whole_cxx or gtest or example_dirs:
+        out.add("./build.sh --tests", "C++ tests to run")
+    if whole_cxx:
+        out.add("ctest --test-dir build -R '^test_hypha' --output-on-failure", whole_cxx)
+    elif gtest:
+        pattern = ":".join(f"{s}.*" for s in sorted(gtest))
+        out.add(f"{TEST_HYPHA} --gtest_filter={shlex.quote(pattern)}", "suites of the changed C++")
+    for example in sorted(example_dirs):
+        out.add(
+            f"ctest --test-dir build -R '^{example}' --output-on-failure", f"examples/{example}"
+        )
+
+    if checks:
+        out.add("./check.sh", "style, generated files, sizes, links")
+    return out
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("paths", nargs="*")
+    parser.add_argument("--base", default="origin/develop")
+    parser.add_argument("--run", action="store_true")
+    options = parser.parse_args()
+    paths = options.paths or changed_paths(options.base)
+    if not paths:
+        print("# nothing changed")
+        return 0
+    steps = plan(paths, members()).steps
+    if not options.run:
+        for command, why in steps:
+            print(f"{command}  # {why}")
+        return 0
+    for number, (command, why) in enumerate(steps, start=1):
+        print(f"--- [{number}/{len(steps)}] {command}  # {why}", flush=True)
+        status = subprocess.run(shlex.split(command), cwd=REPO, check=False).returncode
+        if status != 0:
+            print(f"RESULT affected.py: FAIL in {command} (exit {status})")
+            return status
+    print(f"RESULT affected.py: PASS · {len(steps)} checks")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

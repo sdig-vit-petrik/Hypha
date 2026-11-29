@@ -5,26 +5,34 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
+# shellcheck source=scripts/result.sh
+source scripts/result.sh check.sh
 
 # The compiler of rust-toolchain.toml, in the log next to the result.
 rustc --version
 
+result_step generated
 ./scripts/gen-ffi-header.sh --verify
 ./scripts/gen-mcap-reader-header.sh --verify
 # docs/traceability.md is generated; every requirement has an entry and every test
 # reference names a test in the tree.
+result_step traceability
 python3 -I scripts/traceability.py render --verify
 python3 -I scripts/test_traceability.py
 # The SDK's vendored upstream files against their manifests.
+result_step vendor
 python3 -I scripts/vendor.py verify
 python3 -I scripts/test_vendor.py
+result_step features
 ./scripts/check-features.sh
+result_step shellcheck
 git ls-files '*.sh' | xargs shellcheck --severity=warning --external-sources
 
 # One compiler everywhere (#131): the image installs the version rust-toolchain.toml
 # pins. rust-version (the MSRV) is the highest rust-version of the dependencies, no older
 # than they allow and no newer than needed, and the pinned compiler is that version, so
 # what Cargo promises is what every build tests.
+result_step toolchain
 toolchain="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
 if [[ ! "$toolchain" =~ ^([0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
   echo "rust-toolchain.toml channel is not an exact version (x.y.z): $toolchain" >&2
@@ -54,6 +62,7 @@ fi
 
 # C++ public headers: at most 400 lines each.
 # The vendored upstream headers (crates/hypha-cxx/upstream) keep their own length.
+result_step cxx-headers
 long_headers="$(git ls-files 'crates/hypha-cxx/*include/*.h' ':!crates/hypha-cxx/upstream' | xargs wc -l | awk '$2 != "total" && $1 > 400')"
 if [[ -n "$long_headers" ]]; then
   echo "C++ headers over 400 lines:" >&2
@@ -74,6 +83,7 @@ fi
 
 # A poisoned lock is recovered once per crate and kind of lock, in the crate's helper
 # (docs/rust-style.md, "Locks"), not at a call site.
+result_step lock-helpers
 lock_helpers='crates/hypha_core/src/lib.rs crates/hypha_cycle/src/lib.rs crates/hypha_iceoryx2/src/lib.rs
 crates/hypha_log/src/engine.rs crates/hypha_node/src/lib.rs crates/hypha_runtime/src/schema.rs crates/hypha_sdk/src/lib.rs
 crates/hypha_time/src/registry.rs'
@@ -84,10 +94,13 @@ if [[ -n "$spelled_out" ]]; then
   exit 1
 fi
 
+result_step links
 ./scripts/check-links.sh
 
+result_step sizes
 ./scripts/check-size-and-boundaries.sh
 
+result_step deps
 ./scripts/check-deps.sh
 # The gate refuses a forbidden edge: a tool that depends on the transport.
 forbidden_edge='
@@ -119,9 +132,11 @@ if cargo metadata --format-version 1 --locked --offline --no-deps | python3 -I -
   exit 1
 fi
 
+result_step deny
 cargo deny --locked check
 # The fuzz targets are a workspace of their own with a lock file of their own. Its
 # tree does not hold every licence of the list above, which is no finding there.
 cargo deny --manifest-path fuzz/Cargo.toml --locked check -A license-not-encountered
 
+result_step format
 ./scripts/format.sh --check

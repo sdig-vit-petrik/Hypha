@@ -12,11 +12,12 @@ const clip = (s: string, n = 34) => (s.length > n ? `${s.slice(0, n - 1)}…` : 
 
 function recogniseOne(raw: string): Recognised | null {
   const seg = raw.trim().replace(ENV, '').replace(WRAPPERS, '').replace(ENV, '')
-  const script = /(?:^|\/)(check|test|mutants|format)\.sh\b(.*)$/.exec(seg)
+  const script = /(?:^|\/)(check|test|mutants|format|build)\.sh\b(.*)$/.exec(seg)
   if (script !== null && (seg.startsWith('./') || seg.startsWith('/') || seg.startsWith('scripts/') || /^(?:bash|sh)\s/.test(seg) || seg.startsWith(`${script[1]}.sh`))) {
     const [, which, args = ''] = script
     if (which === 'format') return null
     const a = args.trim()
+    if (which === 'build') return { name: clip(`build.sh ${a}`.trim()), kind: 'cxx', clearsDirty: false }
     if (which === 'mutants') return { name: clip(`mutants ${a}`.trim()), kind: 'rust', clearsDirty: false }
     if (which === 'test' && /^rust\b/.test(a)) return { name: 'test.sh rust', kind: 'rust', clearsDirty: true }
     if (which === 'test' && /^(cxx|cpp|c\+\+)\b/.test(a)) return { name: clip(`test.sh ${a}`), kind: 'cxx', clearsDirty: true }
@@ -53,6 +54,16 @@ export function recognise(command: string): Recognised | null {
 export function summarise(out: string): { summary?: string; hasFailures: boolean } {
   const parts: string[] = []
   let hasFailures = false
+
+  // The repository's scripts end with one RESULT line (scripts/result.sh); the last one wins.
+  const results = [...out.matchAll(/^RESULT ([^:]+): (PASS|FAIL)(?: in (\S+))?/gm)]
+  const last = results.at(-1)
+  if (last !== undefined) {
+    if (last[2] === 'FAIL') {
+      parts.push(`failed in ${last[3] ?? '?'}`)
+      hasFailures = true
+    }
+  }
 
   let passed = 0
   let failed = 0

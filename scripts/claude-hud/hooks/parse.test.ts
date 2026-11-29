@@ -18,6 +18,8 @@ test('summarises cargo, ctest and compiler output', () => {
   const clippy = 'warning: unused variable\nwarning: `hypha_core` (lib) generated 1 warning\nerror[E0308]: mismatched types\nerror: could not compile `x`\n'
   expect(summarise(clippy)).toEqual({ summary: '1 err · 1 warn', hasFailures: true })
   expect(summarise('a.cpp:3:4: error: no member\n').summary).toBe('1 err')
+  expect(summarise('RESULT build.sh: PASS · lock configure build · 0m40s\nRESULT test.sh rust: FAIL in nextest (exit 100) · 4m12s\n')).toEqual({ summary: 'failed in nextest', hasFailures: true })
+  expect(recognise('./build.sh --tests')).toEqual({ name: 'build.sh --tests', kind: 'cxx', clearsDirty: false })
 })
 
 test('sorts edits and paths onto their side', () => {
