@@ -225,8 +225,8 @@ pub(crate) fn accept_report(
     Ok(())
 }
 
-/// Log an error when the progress input has missed reports since the last check: a
-/// downstream may wait for a clock it never receives.
+/// Note the reports the progress input has missed since the last check; see
+/// `UpstreamReports::note_missing`.
 pub(crate) fn note_progress_gaps(lockstep: &Lockstep) {
     let Ok(reports) = lockstep.reports.try_lock() else {
         return;

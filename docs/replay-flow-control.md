@@ -416,8 +416,10 @@ turn.
   (`execution-model.md` §11.1). A client and its server in one `WaitSet` are held the same way.
 - Scope: the hold covers the outputs of cycle steps. A plain callback's outputs carry the clock
   when it ran, and their publisher is no upstream (§5).
-- Progress input: it holds 64 reports between two drains and keeps the newest report of each
-  upstream node. A missed report is logged as an error. The next report from that node replaces it.
+- Progress input: each upstream node has a queue of 8 reports between two drains, and the node keeps
+  the newest report of each. A report carries its node's whole clock and supersedes the earlier ones,
+  and a full queue drops its oldest first, so a node that drains late still gets each upstream's newest
+  report: a gap is warned of once and is harmless (#405).
 
 ### 6.5 A publisher on wall time
 

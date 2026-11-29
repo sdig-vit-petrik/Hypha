@@ -203,7 +203,7 @@ impl<'a> Input<'a> {
 
 impl Stage {
     fn new(label: &str, kind: Kind, input: &str, output: &str) -> Self {
-        Self::build(label, kind, &[Input::on(input, 0)], &[output], false)
+        Self::build(label, kind, &[Input::on(input, 0)], &[output], PERIOD)
     }
 
     /// A stage whose cycle runs on each sample of `input`, falling back after `SILENCE`.
@@ -213,16 +213,12 @@ impl Stage {
 
     /// A stage whose cycle runs on each sample of any of `triggers`.
     fn triggers(label: &str, kind: Kind, triggers: &[Input<'_>], output: &str) -> Self {
-        Self::build(label, kind, triggers, &[output], true)
+        Self::build(label, kind, triggers, &[output], 0)
     }
 
-    fn build(
-        label: &str,
-        kind: Kind,
-        inputs: &[Input<'_>],
-        outputs: &[&str],
-        triggered: bool,
-    ) -> Self {
+    /// A stage of a rate cycle of `period`, or of a triggered cycle for a `period` of 0.
+    fn build(label: &str, kind: Kind, inputs: &[Input<'_>], outputs: &[&str], period: u64) -> Self {
+        let triggered = period == 0;
         let name = unique(label);
         let millis = |silence: u64| i64::try_from(silence / MS).unwrap();
         let is_trigger = |input: &Input<'_>| triggered && input.silence > 0;
@@ -247,7 +243,7 @@ impl Stage {
                 waitset,
                 label.as_ptr(),
                 label.as_bytes().len(),
-                if triggered { 0 } else { PERIOD },
+                period,
                 Some(run_step),
                 (&raw const *context).cast_mut().cast::<c_void>(),
                 None,
@@ -364,7 +360,7 @@ impl Bus {
 
     /// A rate stage that writes each step's word to every one of `outputs`.
     fn add_fanout(&mut self, label: &str, kind: Kind, input: &str, outputs: &[&str]) -> usize {
-        self.stages.push(Stage::build(label, kind, &[Input::on(input, 0)], outputs, false));
+        self.stages.push(Stage::build(label, kind, &[Input::on(input, 0)], outputs, PERIOD));
         self.stages.len() - 1
     }
 
@@ -372,7 +368,14 @@ impl Bus {
     /// queued input `partner`, which is no trigger.
     fn add_pairing(&mut self, label: &str, trigger: &str, partner: &str, output: &str) -> usize {
         let inputs = [Input::on(trigger, SILENCE), Input::on(partner, 0)];
-        self.stages.push(Stage::build(label, Kind::Pair, &inputs, &[output], true));
+        self.stages.push(Stage::build(label, Kind::Pair, &inputs, &[output], 0));
+        self.stages.len() - 1
+    }
+
+    /// A [`Kind::Sum`] rate stage of `period` that reads every one of `inputs`.
+    fn add_rate_over(&mut self, label: &str, inputs: &[&str], output: &str, period: u64) -> usize {
+        let inputs: Vec<Input<'_>> = inputs.iter().map(|topic| Input::on(topic, 0)).collect();
+        self.stages.push(Stage::build(label, Kind::Sum, &inputs, &[output], period));
         self.stages.len() - 1
     }
 
@@ -428,6 +431,27 @@ impl Bus {
         self.latest.get(name).is_some_and(|&(clock, sent)| clock >= nanos && sent >= floor)
     }
 
+    /// [`Bus::advance`], waiting for the acknowledgement of the stages in `order` only.
+    fn advance_only(&mut self, nanos: u64, order: &[usize]) {
+        let floor = self.tick(nanos);
+        let started = Instant::now();
+        loop {
+            for &index in order {
+                run_for(self.stage(index).waitset, 2 * MS);
+            }
+            self.drain_progress();
+            let acked =
+                order.iter().all(|&index| self.acked(&self.stage(index).name, nanos, floor));
+            if acked {
+                return;
+            }
+            assert!(
+                started.elapsed() < common::HANG_LIMIT,
+                "the stages did not acknowledge clock {nanos} ns: a hang"
+            );
+        }
+    }
+
     /// Publish `nanos` and run the stages in `order` until every stage acknowledges it.
     fn advance(&mut self, nanos: u64, order: &[usize]) {
         let floor = self.tick(nanos);
@@ -443,7 +467,9 @@ impl Bus {
             }
             assert!(
                 started.elapsed() < common::HANG_LIMIT,
-                "the stages did not acknowledge clock {nanos} ns: a hang"
+                "the stages did not acknowledge clock {nanos} ns: a hang; reports {:?}, stages {:?}",
+                self.latest,
+                self.stages.iter().map(|stage| stage.name.clone()).collect::<Vec<_>>()
             );
         }
     }
@@ -537,6 +563,49 @@ fn a_feedback_loop_between_two_nodes_does_not_deadlock() {
             assert_eq!(seen, u64::try_from(previous.scheduled).unwrap(), "{step:?}");
         }
     }
+}
+
+/// A rate cycle at half the rate of four triggered nodes ahead of it, as the EKF behind the
+/// adapters of a localizer (#405): a 100 Hz source, four triggered nodes that step on each of
+/// its samples, and a 50 Hz rate cycle that reads all four. The slow cycle takes no turn
+/// while the others run the whole input, as a node that is busy or held does: far more
+/// reports reach its progress input than it holds. It must still run every deadline once.
+#[test]
+fn a_slow_rate_cycle_that_missed_reports_of_its_upstreams_still_runs_every_deadline() {
+    let mut bus = Bus::new();
+    // One topic per reader: a stage declares the topics it reads, so four readers of one
+    // topic would each count the other three as its upstreams.
+    let middles: Vec<String> = (0..4).map(|index| format!("/fast{index}_mid")).collect();
+    let outputs: Vec<String> = (0..4).map(|index| format!("/fast{index}_out")).collect();
+    let middle_topics: Vec<&str> = middles.iter().map(String::as_str).collect();
+    let source = bus.add_fanout("src", Kind::Relay, "/fast_in", &middle_topics);
+    let mut upstream = vec![source];
+    for (index, (middle, output)) in middles.iter().zip(&outputs).enumerate() {
+        upstream.push(bus.add_triggered(&format!("fast{index}"), Kind::Relay, middle, output));
+    }
+    let topics: Vec<&str> = outputs.iter().map(String::as_str).collect();
+    let slow = bus.add_rate_over("slow", &topics, "/slow_out", 2 * PERIOD);
+    let mut everyone = upstream.clone();
+    everyone.push(slow);
+    bus.feed("/fast_in", PERIODS);
+    bus.advance(BASE, &everyone);
+
+    let end = BASE + PERIODS * PERIOD;
+    // The upstreams run the whole input, one /clock per period as a player sends it, while
+    // the slow cycle takes no turn: each of the five reports each clock.
+    for periods in 1..=PERIODS {
+        bus.advance_only(BASE + periods * PERIOD, &upstream);
+    }
+    // Now it runs, with a progress input that overflowed.
+    bus.advance_only(end, &[slow]);
+
+    let mut scheduled: Vec<i64> =
+        bus.stage(slow).steps().iter().map(|step| step.scheduled).collect();
+    scheduled.sort_unstable();
+    let expected: Vec<i64> = (1..=PERIODS / 2)
+        .map(|periods| i64::try_from(BASE + periods * 2 * PERIOD).unwrap())
+        .collect();
+    assert_eq!(scheduled, expected, "the slow cycle ran each of its deadlines once");
 }
 
 #[test]
