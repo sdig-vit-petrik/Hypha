@@ -52,6 +52,8 @@ fn every_builtin_name_maps_to_its_variant() {
         ("string", FieldType::Text),
         ("time", FieldType::Time),
         ("duration", FieldType::Duration),
+        ("builtin_interfaces/Time", FieldType::Time),
+        ("builtin_interfaces/Duration", FieldType::Duration),
     ];
 
     for (name, builtin_type) in cases {
