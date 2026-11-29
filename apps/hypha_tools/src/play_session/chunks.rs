@@ -17,6 +17,13 @@ impl Session<'_> {
             if self.barrier(boundary)? == Flow::Halt {
                 return Ok(Flow::Halt);
             }
+            // No node follows the wall clock in the lockstep, so a late barrier is a pause.
+            // An open-loop playback catches up, since its nodes follow the schedule.
+            if self.in_lockstep()
+                && let Some(factor) = self.config.pace.factor()
+            {
+                self.schedule.absorb_late(boundary, Instant::now(), factor);
+            }
             self.account_data(boundary);
             self.in_chunk.clear();
             self.limits.clear();

@@ -56,6 +56,34 @@ fn a_pause_holds_the_schedule_at_its_position() {
     assert_eq!(schedule.virtual_log_time(resumed, 1.0), Some(10_000_000_000));
 }
 
+#[test]
+fn a_late_barrier_moves_the_schedule_so_the_next_chunks_keep_the_rate() {
+    let start = Instant::now();
+    let chunk = 20 * MS;
+    let due_by = |schedule: &Schedule, now: Instant| {
+        (2..=20_u64)
+            .filter(|index| schedule.deadline(index * chunk, 1.0).is_some_and(|due| due <= now))
+            .count()
+    };
+    let mut schedule = schedule_at(0, start);
+    // The first chunk was due at 20 ms; its barrier ends at 220 ms.
+    let released = start + Duration::from_millis(220);
+    let caught_up = schedule;
+    schedule.absorb_late(chunk, released, 1.0);
+    // 80 ms on, four more chunks are due at the rate; a catch-up would send fourteen.
+    let later = released + Duration::from_millis(80);
+    assert_eq!(due_by(&schedule, later), 4);
+    assert_eq!(due_by(&caught_up, later), 14);
+}
+
+#[test]
+fn a_barrier_that_ends_on_time_keeps_the_schedule() {
+    let start = Instant::now();
+    let mut schedule = schedule_at(0, start);
+    schedule.absorb_late(20 * MS, start + Duration::from_millis(15), 1.0);
+    assert_eq!((schedule.anchor_log, schedule.anchor_wall), (0, start));
+}
+
 /// A session that replays only the recorded `/clock`, which it never publishes, with no
 /// participant: each chunk it closes is a `/clock` that `clocks` reads back.
 struct ClockedSession<'bus> {
