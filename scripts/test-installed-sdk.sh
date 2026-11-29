@@ -109,6 +109,40 @@ if ! tr -s '[:space:]' ' ' <<<"${redeclare_output}" | grep -q "std_msgs/Float64 
   exit 1
 fi
 
+# Several ports of one build may each declare a package they share (#397): a second call
+# from the same directory adds nothing, and one from another directory is refused with
+# what to do.
+echo "==> Checking that a shared package is declared once and two directories are refused..."
+readonly SHARED_DIR="${WORK_DIR}/shared-src"
+mkdir -p "${SHARED_DIR}/shared_msgs" "${SHARED_DIR}/copy/shared_msgs"
+printf 'bool data\n' >"${SHARED_DIR}/shared_msgs/Flag.msg"
+cp "${SHARED_DIR}/shared_msgs/Flag.msg" "${SHARED_DIR}/copy/shared_msgs/Flag.msg"
+cat >"${SHARED_DIR}/CMakeLists.txt" <<'EOF_SHARED'
+cmake_minimum_required(VERSION 3.20)
+project(hypha_shared LANGUAGES CXX)
+find_package(hypha CONFIG REQUIRED)
+hypha_generate_messages(PACKAGE shared_msgs MSG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shared_msgs")
+hypha_generate_messages(PACKAGE shared_msgs MSG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shared_msgs")
+if(SECOND_DIRECTORY)
+  hypha_generate_messages(PACKAGE shared_msgs MSG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/copy/shared_msgs")
+endif()
+EOF_SHARED
+cmake -S "${SHARED_DIR}" -B "${WORK_DIR}/shared" -DCMAKE_PREFIX_PATH="${PREFIX}" >/dev/null
+set +e
+shared_output="$(cmake -S "${SHARED_DIR}" -B "${WORK_DIR}/shared-two" -DSECOND_DIRECTORY=ON \
+  -DCMAKE_PREFIX_PATH="${PREFIX}" 2>&1)"
+shared_status=$?
+set -e
+if [ "${shared_status}" -eq 0 ]; then
+  echo "ERROR: a package declared from two directories was accepted." >&2
+  exit 1
+fi
+if ! tr -s '[:space:]' ' ' <<<"${shared_output}" | grep -q "declared from two directories"; then
+  echo "ERROR: the second directory failed for another reason:" >&2
+  echo "${shared_output}" >&2
+  exit 1
+fi
+
 # An installed tool is a target too: hypha::topic runs the prefix's hypha topic.
 echo "==> Running hypha::topic from the installed package..."
 mkdir -p "${WORK_DIR}/tools"

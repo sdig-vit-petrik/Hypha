@@ -32,7 +32,9 @@
 #
 # Each package directory has one owner. hypha's standard packages belong to the
 # installed SDK, so a second declaration of one from another directory is
-# refused, as is any package declared twice.
+# refused, as is a package declared from two directories. Several ports of one
+# build may each declare a package they share: a second call from the same
+# directories adds nothing.
 #
 # An application adds to a standard package by naming it with its own definitions:
 #
@@ -55,8 +57,10 @@ function(_hypha_register_message_package package msg_dir closure)
   get_property(known GLOBAL PROPERTY HYPHA_MSG_DIR_${package})
   if(known AND NOT known STREQUAL msg_dir)
     message(FATAL_ERROR
-      "hypha_generate_messages: package '${package}' is declared twice: "
-      "'${known}' and '${msg_dir}'")
+      "hypha_generate_messages: package '${package}' is declared from two directories: "
+      "'${known}' and '${msg_dir}'. Keep its definitions in one directory that its users "
+      "share (as ports/${package}/), declare it from there, and link '${package}' where it "
+      "is used.")
   endif()
   set_property(GLOBAL PROPERTY HYPHA_MSG_DIR_${package} "${msg_dir}")
   set_property(GLOBAL PROPERTY HYPHA_MSG_CLOSURE_${package} "${closure}")
@@ -132,6 +136,20 @@ function(hypha_generate_messages)
         "one call, and an earlier one did. Put the definitions in one call.")
     endif()
     set(target ${ARG_PACKAGE}_additions)
+  endif()
+
+  # A package is declared once per build, but several ports may each name one they share:
+  # a second call from the same directories adds nothing (#397).
+  if(NOT additive AND TARGET ${target})
+    set(this_dirs "")
+    foreach(definitions_dir ${ARG_MSG_DIR} ${ARG_SRV_DIR})
+      get_filename_component(definitions_real "${definitions_dir}" REALPATH)
+      list(APPEND this_dirs "${definitions_real}")
+    endforeach()
+    get_property(declared_dirs GLOBAL PROPERTY HYPHA_DECLARED_DIRS_${ARG_PACKAGE})
+    if(declared_dirs STREQUAL this_dirs)
+      return()
+    endif()
   endif()
 
   set(msg_files "")
@@ -241,6 +259,12 @@ function(hypha_generate_messages)
     if(ARG_MSG_DIR)
       _hypha_register_message_package("${ARG_PACKAGE}" "${ARG_MSG_DIR}" "${closure}")
     endif()
+    set(declared_dirs "")
+    foreach(definitions_dir ${ARG_MSG_DIR} ${ARG_SRV_DIR})
+      get_filename_component(definitions_real "${definitions_dir}" REALPATH)
+      list(APPEND declared_dirs "${definitions_real}")
+    endforeach()
+    set_property(GLOBAL PROPERTY HYPHA_DECLARED_DIRS_${ARG_PACKAGE} "${declared_dirs}")
   endif()
 
   # hypha_msggen_cargo exists in the hypha source tree only: there, the
