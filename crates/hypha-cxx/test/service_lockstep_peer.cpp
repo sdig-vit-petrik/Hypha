@@ -181,7 +181,9 @@ class ServicePeer final : public hypha::CycleNode
                     ticks += (ticks.empty() ? "" : ",") + std::to_string(sample.data);
                 }
             }
-            print("chain t=" + std::to_string(millis(time)) + " tick " + (ticks.empty() ? "-" : ticks));
+            print(
+                "chain t=" + std::to_string(millis(time)) + " tick " + (ticks.empty() ? "-" : ticks)
+            );
             return;
         }
         if (this->role_ == "server" || this->role_ == "mutual") {

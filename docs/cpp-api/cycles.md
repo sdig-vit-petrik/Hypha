@@ -194,8 +194,9 @@ A test of a driver needs a participant, and the driver's process is on simulated
 cannot host a cycle that follows the clock. `hypha::testing::ClockParticipant`
 (`<hypha/testing/clock_participant.h>`) is one: it answers each `/clock` sample on
 `/clock_progress` under its name, from the callbacks of the node's `WaitSet`, and keeps the values
-it answered (`clocks()`). Its optional callback runs with each value before the answer, so a test
-input sent there reaches the driver's next step. Create it before `start()`; a name in
+it answered (`clocks()`), each once. Its optional callback runs once per value, before the answer,
+so a test input sent there reaches the driver's next step. A driver sends one value several
+times, once per round; the callback does not run again for those. Create it before `start()`; a name in
 `participants` that never answers fails the run after 30 s.
 
 ```cpp

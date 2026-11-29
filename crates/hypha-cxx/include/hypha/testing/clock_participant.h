@@ -35,10 +35,11 @@ namespace hypha::testing {
 /// report names the transport send time of the sample it answers (`clock_sent_nanos`), so
 /// the driver matches it to that sample and not to an older one.
 ///
-/// @p onClock, when given, runs before the answer with the clock value just read: a test
-/// that sends an input for the value publishes it there, and the driver reads it in the step
-/// one period later. Create it before the driver starts: a driver waits for an expected name
-/// up to 30 s, then fails the run (`participant '<name>' did not acknowledge`).
+/// @p onClock, when given, runs before the answer with the clock value just read, once per
+/// value: a test that sends an input for the value publishes it there, and the driver reads
+/// it in the step one period later. `clocks()` holds each value once. Create it before the
+/// driver starts: a driver waits for an expected name up to 30 s, then fails the run
+/// (`participant '<name>' did not acknowledge`).
 class ClockParticipant
 {
   public:
@@ -101,17 +102,25 @@ class ClockParticipant
                 static_cast<int64_t>(message.clock.secs) * 1'000'000'000
                 + static_cast<int64_t>(message.clock.nsecs)
             );
-            this->clocks.push_back(value);
-            if (this->onClock) {
+            // A driver sends one value several times: once per round, and again while a
+            // participant has not answered. The callback runs for the first sample of a value.
+            const bool newValue = this->clocks.empty() || this->clocks.back() != value;
+            if (newValue) {
+                this->clocks.push_back(value);
+            }
+            const bool called = newValue && static_cast<bool>(this->onClock);
+            if (called) {
                 this->onClock(value);
             }
             hypha_msgs::ReplayProgress report;
             report.node = this->name;
             report.clock_nanos = static_cast<uint64_t>(value.nanos());
             report.clock_sent_nanos = static_cast<uint64_t>(sample.transportSent.nanos());
-            // This participant runs no cycle: it knows of no event and sends nothing.
+            // This participant runs no cycle, so it knows of no event. Its callback may have
+            // published: it reports one sample sent, and the driver settles the value in the
+            // next round, when every node has read what the callback sent.
             report.next_nanos = std::numeric_limits<uint64_t>::max();
-            report.sent = 0;
+            report.sent = called ? 1U : 0U;
             static_cast<void>(this->progress.publish(report));
         }
 
