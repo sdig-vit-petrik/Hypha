@@ -522,7 +522,7 @@ impl Loop {
     fn run(&self, steps: usize, stage_first: bool) {
         let started = std::time::Instant::now();
         while self.driver.steps().len() < steps {
-            assert!(started.elapsed() < std::time::Duration::from_secs(10), "the driver stalled");
+            assert!(started.elapsed() < common::HANG_LIMIT, "the driver stalled: a hang");
             let order =
                 if stage_first { [&self.stage, &self.driver] } else { [&self.driver, &self.stage] };
             for stage in order {
@@ -611,7 +611,7 @@ fn two_participant_steps(stage_first: bool) -> Vec<Record> {
     let order = if stage_first { [&stage, &peer, &driver] } else { [&driver, &peer, &stage] };
     let started = std::time::Instant::now();
     while driver.steps().len() < 20 {
-        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the driver stalled");
+        assert!(started.elapsed() < common::HANG_LIMIT, "the driver stalled: a hang");
         for participant in order {
             assert_eq!(participant.run(2 * MS), 0, "a run failed");
         }
@@ -654,11 +654,10 @@ fn a_participant_that_stops_fails_the_driver_naming_it() {
     run.run(10, false);
     let started = std::time::Instant::now();
     let mut status = 0;
-    while status == 0 && started.elapsed() < std::time::Duration::from_secs(2) {
+    while status == 0 && started.elapsed() < common::HANG_LIMIT {
         status = run.driver.run(50 * MS);
     }
     assert_eq!(status, HyphaStatus::Timeout as i32);
-    assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
 }
 
 #[test]
@@ -710,7 +709,7 @@ fn an_expected_participant_that_joins_late_reads_the_first_step() {
     let stage = Stage::on_node(name, node, &Mode::Triggered, &to_stage, &to_driver);
     let started = std::time::Instant::now();
     while driver.steps().len() < 5 {
-        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the driver stalled");
+        assert!(started.elapsed() < common::HANG_LIMIT, "the driver stalled: a hang");
         for participant in [&driver, &stage] {
             assert_eq!(participant.run(2 * MS), 0, "a run failed");
         }

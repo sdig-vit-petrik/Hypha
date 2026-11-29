@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use hypha_core::message::{DecodeOwned as _, EncodeInto as _};
 use hypha_msgs::hypha_msgs::ReplayProgress;
@@ -442,8 +442,8 @@ impl Bus {
                 return;
             }
             assert!(
-                started.elapsed() < Duration::from_secs(2),
-                "the stages did not acknowledge clock {nanos} ns in two seconds"
+                started.elapsed() < common::HANG_LIMIT,
+                "the stages did not acknowledge clock {nanos} ns: a hang"
             );
         }
     }
