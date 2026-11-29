@@ -8,6 +8,14 @@
 
 namespace hypha::testing {
 
+/// @brief One message an output sent in a StepHarness step, and the time of that step.
+template <typename M>
+struct SentMessage
+{
+    Time step;
+    M    message;
+};
+
 /// Predicts whether a start enables @p topic, from the parameter file alone. It follows
 /// `hypha_param_topic` (crates/hypha_node/src/param_topic.rs), which needs a node and so
 /// cannot run here; TheHarnessEnablesTheOptionalPortsThatAStartEnables keeps the two equal.
@@ -56,7 +64,7 @@ inline void* StepHarness::storeFor(const Port& port, void* (*make)(), void (*des
             return store.sent;
         }
     }
-    this->stores_.push_back(Store{&port, make(), destroy});
+    this->stores_.push_back(Store{&port, make(), destroy, this->stepTime_});
     return this->stores_.back().sent;
 }
 
@@ -185,13 +193,13 @@ inline void StepHarness::takeIntakes()
     }
 }
 
-/// Clears the last step's messages and routes every send() of the cycle's ports here.
+/// Moves the last step's messages to the history and routes every send() of the cycle's
+/// ports here.
 inline void StepHarness::beginStep(Time now)
 {
-    for (Store& store : this->stores_) {
-        store.destroy(store.sent);
-    }
+    this->history_.insert(this->history_.end(), this->stores_.begin(), this->stores_.end());
     this->stores_.clear();
+    this->stepTime_ = now;
     this->clears_.clear();
     this->running_ = std::move(this->pending_);
     this->pending_.clear();
@@ -255,6 +263,32 @@ const std::vector<M>& StepHarness::sent(const Output<M>& port) const
     }
     static const std::vector<M> none;
     return none;
+}
+
+template <typename M>
+std::vector<SentMessage<M>> StepHarness::allSent(const Output<M>& port) const
+{
+    std::vector<SentMessage<M>> all;
+    for (const std::vector<Store>* stores : {&this->history_, &this->stores_}) {
+        for (const Store& store : *stores) {
+            if (store.port == &port) {
+                for (const M& message : *static_cast<const std::vector<M>*>(store.sent)) {
+                    all.push_back(SentMessage<M>{store.step, message});
+                }
+            }
+        }
+    }
+    return all;
+}
+
+inline void StepHarness::clearSent() noexcept
+{
+    for (std::vector<Store>* stores : {&this->history_, &this->stores_}) {
+        for (Store& store : *stores) {
+            store.destroy(store.sent);
+        }
+        stores->clear();
+    }
 }
 
 template <typename M>

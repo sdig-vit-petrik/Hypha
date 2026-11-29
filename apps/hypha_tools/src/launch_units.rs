@@ -266,11 +266,14 @@ pub fn parse_units_file<P: AsRef<Path>>(path: P) -> Result<ParsedUnits, String> 
             ));
         }
 
+        let env = expand_unit_env(&name, raw_unit.env.unwrap_or_default(), |variable| {
+            std::env::var(variable).ok()
+        })?;
         units.push(UnitConfig {
             name,
             exec,
             args: raw_unit.args.unwrap_or_default(),
-            env: raw_unit.env.unwrap_or_default(),
+            env,
             working_directory: raw_unit.working_directory.unwrap_or_default(),
             restart,
             restart_delay_seconds,
@@ -285,6 +288,68 @@ pub fn parse_units_file<P: AsRef<Path>>(path: P) -> Result<ParsedUnits, String> 
 
     let start_order = order_by_dependencies(&units)?;
     Ok(ParsedUnits { units, start_order, history_limit })
+}
+
+/// The `env` values of unit `name` with `${VAR}` and `${VAR:-default}` replaced from
+/// `lookup` (the environment of `hypha launch`), and `$$` by `$` (#407). An unset or empty
+/// variable takes the default; one with no default is an error, as is a `${` that is not
+/// closed or names no variable. Any other `$` stays as written.
+///
+/// # Errors
+/// Returns an error naming the unit, the key and the reason.
+pub fn expand_unit_env(
+    name: &str,
+    env: impl IntoIterator<Item = (String, String)>,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<HashMap<String, String>, String> {
+    env.into_iter()
+        .map(|(key, value)| {
+            expand_value(&value, &lookup)
+                .map(|expanded| (key.clone(), expanded))
+                .map_err(|reason| format!("unit '{name}': env {key} = '{value}': {reason}"))
+        })
+        .collect()
+}
+
+fn expand_value(value: &str, lookup: &impl Fn(&str) -> Option<String>) -> Result<String, String> {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find('$') {
+        out.push_str(rest.get(..at).unwrap_or(""));
+        let after = rest.get(at.saturating_add(1)..).unwrap_or("");
+        if let Some(tail) = after.strip_prefix('$') {
+            out.push('$');
+            rest = tail;
+        } else if let Some(inner) = after.strip_prefix('{') {
+            let close = inner.find('}').ok_or("a '${' has no closing '}'")?;
+            let reference = inner.get(..close).unwrap_or("");
+            let (variable, default) = match reference.split_once(":-") {
+                Some((variable, default)) => (variable, Some(default)),
+                None => (reference, None),
+            };
+            let valid =
+                variable.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                    && variable.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !valid {
+                return Err(format!("'${{{reference}}}' does not name a variable"));
+            }
+            match (lookup(variable).filter(|text| !text.is_empty()), default) {
+                (Some(text), _) => out.push_str(&text),
+                (None, Some(default)) => out.push_str(default),
+                (None, None) => {
+                    return Err(format!(
+                        "{variable} is not set in the environment of hypha launch; give a default with ${{{variable}:-...}}"
+                    ));
+                }
+            }
+            rest = inner.get(close.saturating_add(1)..).unwrap_or("");
+        } else {
+            out.push('$');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// Computes topological dependency ordering for unit start.

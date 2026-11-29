@@ -12,7 +12,7 @@ use hypha_node::safe::{
     Answer, HyphaNode, HyphaRequest, RequestView, ServeHandler, ServiceDecl, request_answer,
     request_defer, service_serve, waitset_run,
 };
-use hypha_testkit::unique_name;
+use hypha_testkit::{unique_name, wait_until};
 
 const SET_BOOL: &str = "std_srvs/SetBool";
 const SET_BOOL_MD5: &str = "09fb03525b03e7ea1fd3992bafd87e16";
@@ -60,6 +60,24 @@ fn decl(name: &str) -> ServiceDecl<'_> {
 
 fn hypha(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_hypha")).arg("service").args(args).output().expect("hypha")
+}
+
+/// `hypha service <args>` with `env` set, killed and failed when it outlives `limit`.
+fn hypha_bounded(args: &[&str], env: &[(&str, &str)], limit: Duration) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .arg("service")
+        .args(args)
+        .envs(env.iter().copied())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("hypha");
+    if !wait_until(limit, || child.try_wait().expect("wait").is_some()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("hypha service {args:?} with {env:?} still ran after {limit:?}");
+    }
+    child.wait_with_output().expect("output")
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -139,6 +157,27 @@ fn service_call_prints_the_response_and_exits_with_a_code_per_outcome() {
             "{}",
             text(&timeout.stderr)
         );
+
+        // Under simulated time with no /clock, the timeout is still the operator's seconds
+        // (#421): a blocking call counts it on the host clock.
+        let sim_timeout = hypha_bounded(
+            &["call", &held, "data = true", "--timeout", "0.3"],
+            &[("HYPHA_USE_SIM_TIME", "1")],
+            Duration::from_secs(20),
+        );
+        assert_eq!(sim_timeout.status.code(), Some(6), "{}", text(&sim_timeout.stderr));
+        let sim_no_server = hypha_bounded(
+            &[
+                "call",
+                &format!("/{}", unique_name("nobody_sim")),
+                "data = true",
+                "--timeout",
+                "0.2",
+            ],
+            &[("HYPHA_USE_SIM_TIME", "1")],
+            Duration::from_secs(20),
+        );
+        assert_eq!(sim_no_server.status.code(), Some(3), "{}", text(&sim_no_server.stderr));
 
         let unknown_field = hypha(&["call", &name, "nope = 1"]);
         assert_eq!(unknown_field.status.code(), Some(1));
