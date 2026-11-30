@@ -17,6 +17,7 @@
 //! and it is logged once per port.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hypha_iceoryx2::Iox2Transport;
@@ -87,6 +88,13 @@ struct CycleServer {
     queued: Vec<Queued>,
     /// What the step that runs now read, once it asked.
     taken: Option<Vec<StepRequest>>,
+    /// Set by the `WaitSet` when a request comes (#456). A step on host time polls the
+    /// server only when it is set or the server holds a request. `None`: no wake, so every
+    /// step polls (a fed end, or a cycle not yet committed).
+    wake: Option<Arc<AtomicBool>>,
+    /// The polls of the server's port, which a test counts.
+    #[cfg(test)]
+    polls: u32,
 }
 
 struct CycleClient {
@@ -105,6 +113,10 @@ struct CycleClient {
     unread: u64,
     unread_logged: bool,
 }
+
+mod wake;
+#[cfg(test)]
+mod wake_test;
 
 impl Drop for CycleServer {
     fn drop(&mut self) {
@@ -134,6 +146,9 @@ impl CycleServices {
             per_step,
             queued: Vec::new(),
             taken: None,
+            wake: None,
+            #[cfg(test)]
+            polls: 0,
         });
         Ok(index)
     }
@@ -186,6 +201,9 @@ impl CycleServices {
             per_step: resolved.per_step.unwrap_or(DEFAULT_REQUESTS_PER_STEP),
             queued: Vec::new(),
             taken: None,
+            wake: None,
+            #[cfg(test)]
+            polls: 0,
         });
         Ok(index)
     }
@@ -340,7 +358,16 @@ impl CycleServices {
             return;
         }
         for server in &mut self.servers {
+            // A replay step reads every step: the upstream hold, not a wake, orders a request
+            // before the step that reads it.
+            if !server.is_due(cut.is_some()) {
+                continue;
+            }
             server.core.drop_abandoned();
+            #[cfg(test)]
+            {
+                server.polls = server.polls.wrapping_add(1);
+            }
             let mut came = false;
             while let Some((received, payload)) = server.core.receive() {
                 server.queued.push(Queued { received, payload });
@@ -348,6 +375,12 @@ impl CycleServices {
             }
             if came {
                 server.queued.sort_by(|a, b| step_order(&a.received, &b.received));
+            }
+            if server.core.receive_failing()
+                && let Some(wake) = &server.wake
+            {
+                // What it could not read waits for the next step.
+                wake.store(true, Ordering::Release);
             }
         }
         for client in &mut self.clients {
