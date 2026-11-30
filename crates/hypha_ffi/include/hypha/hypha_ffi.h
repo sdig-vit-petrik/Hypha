@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 23
+#define HYPHA_ABI_REVISION 24
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -1294,7 +1294,8 @@ HyphaStatus hypha_cycle_image_sample(const struct HyphaCycleImage *image,
 
 // Reserve a transport loan of `len` payload bytes for one message of `output_index`. On
 // `HYPHA_STATUS_OK`, `*out` is exactly `len` writable bytes, owned by the library until
-// `hypha_cycle_emission_commit` or the end of the step. A null `*out` with
+// `hypha_cycle_emission_commit` or the end of the step. The bytes are unspecified until
+// written: the caller writes every byte of the message. A null `*out` with
 // `HYPHA_STATUS_OK` means the message was dropped: write nothing and do not commit. An
 // unknown index, a `len` above the payload limit, a message past the per-step count, an
 // allocation failure or a reserve while one is open is latched and returned. A null
@@ -1631,8 +1632,8 @@ HyphaStatus hypha_publisher_loan_frame(struct HyphaPublisher *publisher,
 //
 // `PoolExhausted` when the pool has no free buffer, `LoanLimit` when the publisher's
 // callers hold all its loans (send or drop one, then ask again); every other status, the
-// outputs and the safety rules are those of `hypha_publisher_loan_frame`. The C++ typed loan
-// (`Publisher<M>::loan`) uses it.
+// outputs and the safety rules are those of `hypha_publisher_loan_frame`. The bytes are
+// zeros. The C++ typed loan (`Publisher<M>::loan`) uses it.
 //
 // # Safety
 // As `hypha_publisher_loan_frame`.

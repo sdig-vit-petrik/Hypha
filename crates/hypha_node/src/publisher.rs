@@ -205,7 +205,8 @@ pub(crate) fn send_frame_with(
     payload_len: usize,
     write: impl FnOnce(&mut [u8]) -> Result<(), HyphaStatus>,
 ) -> Result<(), HyphaStatus> {
-    let mut loan = crate::loan::lend_frame_or_gap(publisher, payload_len)?;
+    let mut loan =
+        crate::loan::lend_frame_or_gap(publisher, payload_len, crate::loan::Fill::Unwritten)?;
     let payload = loan.payload_mut().ok_or(HyphaStatus::Backend)?;
     if payload.len() != payload_len {
         return Err(HyphaStatus::Backend);

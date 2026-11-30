@@ -27,7 +27,8 @@ pub struct HyphaLoan {
 }
 
 /// Borrow a frame of `payload_size` payload bytes from `publisher`. A pool with no free
-/// buffer drops the sample, which the subscribers count as lost.
+/// buffer drops the sample, which the subscribers count as lost. The bytes are not zeroed:
+/// the caller writes every byte it sends.
 ///
 /// # Errors
 /// `InvalidState` once the publisher's node has left the bus, or for a loan whose payload
@@ -37,7 +38,7 @@ pub fn publisher_loan_frame(
     publisher: &HyphaPublisher,
     payload_size: usize,
 ) -> Result<HyphaLoan, Error> {
-    let mut held = lend_frame_or_gap(publisher, payload_size)?;
+    let mut held = lend_frame_or_gap(publisher, payload_size, Fill::Unwritten)?;
     let payload = held.payload_mut().ok_or(Error::InvalidState)?;
     if payload.len() != payload_size {
         return Err(Error::InvalidState);
@@ -88,7 +89,7 @@ pub fn loan_shrink(loan: &mut HyphaLoan, payload_size: usize) -> Result<(), Erro
     inner.shrink(payload_size).map_err(|_| Error::InvalidArgument)
 }
 
-/// Borrow a frame of `payload_size` payload bytes from `endpoint`.
+/// Borrow a frame of `payload_size` payload bytes from `endpoint`, zeroed.
 ///
 /// The frame takes its sequence number when it is sent, so a loan that is refused or
 /// dropped leaves no gap.
@@ -96,10 +97,32 @@ pub(crate) fn lend_frame(
     endpoint: &HyphaPublisher,
     payload_size: usize,
 ) -> Result<HyphaLoan, Error> {
+    lend_with(endpoint, payload_size, Fill::Zeroed)
+}
+
+/// What a lent frame holds before its caller writes it.
+#[derive(Clone, Copy)]
+pub(crate) enum Fill {
+    /// Zeros, for a loan the application writes as much of as it likes.
+    Zeroed,
+    /// The slot's earlier bytes: the caller encodes every byte it sends.
+    Unwritten,
+}
+
+/// [`lend_frame`] with the fill of the bytes chosen.
+pub(crate) fn lend_with(
+    endpoint: &HyphaPublisher,
+    payload_size: usize,
+    fill: Fill,
+) -> Result<HyphaLoan, Error> {
     if endpoint.node_left.load(Ordering::Acquire) {
         return Err(Error::InvalidState);
     }
-    let loan = endpoint.port.loan(payload_size).map_err(Error::from)?;
+    let loan = match fill {
+        Fill::Zeroed => endpoint.port.loan(payload_size),
+        Fill::Unwritten => endpoint.port.loan_unwritten(payload_size),
+    }
+    .map_err(Error::from)?;
     Ok(HyphaLoan {
         inner: Some(loan),
         schema_hash: endpoint.schema_hash,
@@ -117,8 +140,9 @@ pub(crate) fn lend_frame(
 pub(crate) fn lend_frame_or_gap(
     endpoint: &HyphaPublisher,
     payload_size: usize,
+    fill: Fill,
 ) -> Result<HyphaLoan, Error> {
-    lend_frame(endpoint, payload_size).inspect_err(|error| {
+    lend_with(endpoint, payload_size, fill).inspect_err(|error| {
         if matches!(error, Error::PoolExhausted | Error::LoanLimit) {
             take_sequence(&endpoint.next_sequence);
         }

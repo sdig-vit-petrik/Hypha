@@ -279,12 +279,13 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `InvalidState`. A second `Node` with another parameter file also throws
   `std::runtime_error` with status `InvalidState` (cpp-api §2). The engine
   creates no thread: a slow disk delays the thread that logs.
-- `unsafe` is `forbid` workspace-wide. Seven crates set their own
+- `unsafe` is `forbid` workspace-wide. Eight crates set their own
   `[lints]` table: `hypha_node`, `hypha_sdk` and `hypha_tools` repeat the workspace levels and forbid
   `unsafe` too; `hypha_ffi` (C ABI) and `hypha_sys` (operating-system calls) allow
   `unsafe`, and `hypha_testkit` denies it and allows it in `src/env.rs` alone (the
   tests' `set_env` / `remove_env`). `hypha_testing_mcap`, the test-only MCAP reader,
-  denies it and allows it in `src/ffi.rs` alone (its C boundary). `hypha_node` repeats the table and forbids it. The
+  denies it and allows it in `src/ffi.rs` alone (its C boundary). `hypha_iceoryx2` denies it and allows it on `loan_slice_unwritten` alone (a
+  slot's bytes before the encoder writes them). `hypha_node` repeats the table and forbids it. The
   SDK `hypha_sdk` calls the safe functions of `hypha_node::safe` and forbids `unsafe`
   itself. The per-crate table must repeat every other workspace lint — relaxing
   one must not relax the rest. Do not add another crate without a real reason.
