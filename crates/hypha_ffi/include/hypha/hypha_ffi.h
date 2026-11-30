@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 23
+#define HYPHA_ABI_REVISION 24
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -1219,6 +1219,24 @@ HyphaStatus hypha_config_table_names(const struct HyphaConfig *config,
                                      char *out,
                                      size_t out_capacity,
                                      size_t *out_len);
+
+// Write to `out` where `key`, which `config` does not set, is set instead: the nearest
+// scopes that set the same last name, as `found in [height_filter]` or `found at the top
+// level`. Empty text when `key` is set or no scope sets that name. Nothing is marked as
+// read. `TooLarge` when `out_capacity` is too small; `out_len` then holds the byte length.
+//
+// `InvalidArgument`: a null `config` or `out_len`, a null `key`, or a `key`
+// that is not UTF-8.
+//
+// # Safety
+// `config` is live. `key` holds `key_len` bytes. `out` is null or `out_capacity` writable
+// bytes. `out_len` points to a writable `usize`.
+HyphaStatus hypha_config_key_hint(const struct HyphaConfig *config,
+                                  const char *key,
+                                  size_t key_len,
+                                  char *out,
+                                  size_t out_capacity,
+                                  size_t *out_len);
 
 // Mark `key`, a key, a table or a list entry (`sensors[0].rate`), as set on purpose and
 // not read, for `reason`: it and every key under it leave `hypha_config_unread_keys`,

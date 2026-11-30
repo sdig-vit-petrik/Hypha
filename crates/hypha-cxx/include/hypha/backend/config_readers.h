@@ -108,6 +108,22 @@ unreadParameterKeys(const std::string& prefix, const HyphaConfig* own = nullptr)
     return text ? splitLines(*text) : std::vector<std::string>{};
 }
 
+/// @brief @p text, then ` (found in [table])` when the file sets @p key in another scope,
+///        as `max_queue_size` after a `[table]` header does. Reads no key.
+inline std::string
+withKeyHint(std::string text, const std::string& key, const HyphaConfig* own = nullptr)
+{
+    const HyphaConfig* config = configOr(own);
+    if (config == nullptr) {
+        return text;
+    }
+    const std::expected<std::string, Status> hint = readKeyHint(config, key);
+    if (hint && !hint->empty()) {
+        text += " (" + *hint + ")";
+    }
+    return text;
+}
+
 /// @brief The names of the tables directly under @p prefix, sorted; none without a
 ///        configuration.
 inline std::vector<std::string>
