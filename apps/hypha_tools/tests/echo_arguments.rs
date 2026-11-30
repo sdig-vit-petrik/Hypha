@@ -27,6 +27,7 @@ fn topic_alone_uses_defaults() {
             topic: "/state".into(),
             max_count: 0,
             plot: false,
+            full: false,
             streams: StreamFlags::default()
         }
     );
@@ -36,6 +37,13 @@ fn topic_alone_uses_defaults() {
 fn plot_flag_may_come_before_or_after_the_topic() {
     assert!(parse(&["-p", "/state"]).unwrap().plot);
     assert!(parse(&["/state", "-p"]).unwrap().plot);
+}
+
+#[test]
+fn full_flag_is_off_by_default_and_set_by_the_option() {
+    assert!(!parse(&["/state"]).unwrap().full);
+    assert!(parse(&["--full", "/state"]).unwrap().full);
+    assert!(parse(&["/state", "--count", "1", "--full"]).unwrap().full);
 }
 
 #[test]
