@@ -244,6 +244,8 @@ struct CycleLink
     std::string        name;
     std::vector<Port*> ports;
     bool               released{false};
+    /// The emission of the step that runs now; null between steps (Cycle::setDeadline).
+    HyphaCycleEmission* emission{nullptr};
 };
 
 /// @brief Calls leaveStep() on every port when it goes out of scope.
@@ -262,12 +264,12 @@ struct StepLeave
 /// @brief Makes the emission collection available only during the user step.
 struct StepEmission
 {
-    const std::vector<Port*>& ports;
+    CycleLink& link;
 
-    StepEmission(const std::vector<Port*>& selectedPorts, HyphaCycleEmission* emission)
-        : ports(selectedPorts)
+    StepEmission(CycleLink& owner, HyphaCycleEmission* emission) : link(owner)
     {
-        for (Port* port : this->ports) {
+        this->link.emission = emission;
+        for (Port* port : this->link.ports) {
             port->setEmission(emission);
         }
     }
@@ -277,7 +279,8 @@ struct StepEmission
 
     ~StepEmission()
     {
-        for (Port* port : this->ports) {
+        this->link.emission = nullptr;
+        for (Port* port : this->link.ports) {
             port->setEmission(nullptr);
         }
     }
@@ -341,7 +344,7 @@ class CycleRunner
             }
         }
         {
-            const StepEmission emissionScope{this->link_->ports, emission};
+            const StepEmission emissionScope{*this->link_, emission};
             this->invokeStep(*time);
         }
         // A send the step refused and caught still fails the step.

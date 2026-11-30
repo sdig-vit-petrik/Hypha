@@ -9,6 +9,7 @@ use super::dispatch::{CallbackDispatcher, fail_with, record_action};
 use super::local_edges::Others;
 use super::upstream::UpstreamHold;
 use super::{AttachmentId, ExecutionHealth, Progression, invoke_cycle};
+use crate::cycle::types::DeadlineRequest;
 use crate::cycle::{Cycle, CycleId, DrainClock};
 use crate::status::Error;
 use crate::waitset::HyphaWaitSet;
@@ -172,6 +173,7 @@ impl CallbackDispatcher<'_> {
             let (time, trigger) = match event {
                 TriggerEvent::Trigger { time, port } => (time, TriggerStep::Sample { port }),
                 TriggerEvent::Fallback { time, due } => (time, TriggerStep::Fallback { due }),
+                TriggerEvent::Deadline { time } => (time, TriggerStep::Deadline),
                 TriggerEvent::Superseded { port, .. } => {
                     // A newer sample of a newest-only port is due with it: consumed and
                     // counted as a work-limit drop of that port, with no step.
@@ -197,6 +199,7 @@ impl CallbackDispatcher<'_> {
             };
             let result = step_triggered(cycle, set, health, time, trigger, sim);
             self.steps_run = self.steps_run.wrapping_add(1);
+            take_deadline(cycle, &mut state.schedule, sim)?;
             decision = record_action(node.is_running(), &mut self.failure, attachment, result);
             if decision != Progression::Continue {
                 break;
@@ -205,6 +208,25 @@ impl CallbackDispatcher<'_> {
         state.read_pending(cycle)?;
         Ok(decision)
     }
+}
+
+/// Pass on the wake-up the step of `cycle` asked for, or cleared, to its `schedule`. The step
+/// gave a framework time: under simulated time that is the schedule's clock; on host time it
+/// is a wall instant, taken onto the monotonic clock by its distance from now.
+fn take_deadline(cycle: &Cycle, schedule: &mut TriggerSchedule, sim: bool) -> Result<(), Error> {
+    let request = std::mem::take(&mut cycle.step_mut()?.deadline_request);
+    let at = match request {
+        DeadlineRequest::Keep => return Ok(()),
+        DeadlineRequest::Clear => None,
+        DeadlineRequest::Set(framework) if sim => Some(framework),
+        DeadlineRequest::Set(framework) => {
+            let ahead = framework.checked_sub(hypha_time::wall_now().nanos());
+            let steady = hypha_time::steady_now().nanos();
+            Some(ahead.and_then(|ahead| steady.checked_add(ahead)).ok_or(Error::InvalidArgument)?)
+        }
+    };
+    schedule.set_deadline(at);
+    Ok(())
 }
 
 /// Run one step of `cycle` at `time`, its trigger ports holding `trigger`; under simulated

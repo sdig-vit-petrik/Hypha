@@ -91,6 +91,10 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   reserve; the end of the step returns those it still holds. It counts against the
   output's per-step count from the lend, and a refused lend (`PoolExhausted`, `LoanLimit`)
   counts nothing and latches nothing.
+- `hypha_cycle_emission_set_deadline(emission, at_nanos, armed)` asks, from inside the step of a
+  triggered cycle, for a step with no sample at framework time `at_nanos`; `armed` zero drops
+  the request. `HyphaCycleTime.at_deadline` is nonzero in that step. A rate cycle's step gets
+  `InvalidState`; nothing is latched.
 - A cycle input reads a large message in place. On host time, outside a replay, a
   source keeps a message of 64 KiB or more in the subscriber's slot: the step's
   `HyphaCycleSampleView::payload` points there. A slot goes back once every queued binding

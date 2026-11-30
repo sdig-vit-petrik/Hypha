@@ -45,6 +45,12 @@ class Cycle
     ///        after the shortest of them without one. Throws for a port of another cycle.
     void setTrigger(const Port& port);
 
+    /// @brief In a triggered step: ask for a step with no sample at @p at, whatever any
+    ///        `silence_ms` says (CycleTime::atDeadline). Replaces the earlier request.
+    void setDeadline(Time at);
+    /// @brief Drop the request. Both throw std::logic_error outside a step or in a rate cycle.
+    void clearDeadline();
+
     /// @brief Make this rate cycle drive `/clock` (before start(); needs setRate(), not
     ///        setTrigger(); the process must not be on simulated time yet).
     void setClockDriver(ClockDriverOptions options);
@@ -114,6 +120,7 @@ class Cycle
     void release() noexcept;
     bool nodeOwnsCycle() const noexcept;
     void refuseAfterStart(const char* call) const;
+    void requestDeadline(const char* call, Time at, bool armed);
     void addPort(Port* port);
     void removePort(Port* port) noexcept;
 
@@ -167,29 +174,6 @@ inline void Cycle::setClockDriver(ClockDriverOptions options)
 {
     this->refuseAfterStart("setClockDriver()");
     this->clockDriver_ = std::move(options);
-}
-
-inline void Cycle::refuseAfterStart(const char* call) const
-{
-    if (this->started_) {
-        throw std::logic_error("hypha: cycle '" + this->name_ + "': " + call + " after start()");
-    }
-}
-
-inline void Cycle::addPort(Port* port)
-{
-    if (this->started_) {
-        throw std::logic_error(
-            "hypha: cycle '" + this->name_ + "': a port is created after start()"
-        );
-    }
-    this->ports_.push_back(port);
-}
-
-inline void Cycle::removePort(Port* port) noexcept
-{
-    std::erase(this->ports_, port);
-    std::erase(this->triggers_, port);
 }
 
 template <typename Step>
@@ -393,3 +377,5 @@ inline HyphaCycle* Port::liveCycle() const
 }
 
 }  // namespace hypha
+
+#include "hypha/detail/cycle_impl.h"

@@ -113,6 +113,8 @@ pub(crate) struct CycleStep {
     pub(crate) driver: Option<super::DriverSetup>,
     /// The cycle's servers (`Requests` ports) and clients (`Calls` ports).
     pub(crate) services: crate::service::CycleServices,
+    /// What the last step asked of its wake-up instant. The dispatcher takes it after the step.
+    pub(crate) deadline_request: super::types::DeadlineRequest,
 }
 
 impl Cycle {

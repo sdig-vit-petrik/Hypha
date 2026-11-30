@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 23
+#define HYPHA_ABI_REVISION 24
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -648,6 +648,9 @@ typedef struct HyphaCycleTime {
   uint64_t missed_periods;
   // Nonzero when elapsed time is present.
   uint8_t has_elapsed;
+  // Nonzero when a triggered step runs at the deadline the cycle asked for: no sample, and
+  // no trigger reads stale because of it.
+  uint8_t at_deadline;
   // Header stamp of this iteration, in nanoseconds since the Unix epoch.
   // Framework time under simulated time, otherwise wall time.
   int64_t message_stamp_nanos;
@@ -1313,6 +1316,19 @@ HyphaStatus hypha_cycle_emission_reserve(struct HyphaCycleEmission *emission,
 // # Safety
 // `emission` must be valid for the current callback.
 HyphaStatus hypha_cycle_emission_commit(struct HyphaCycleEmission *emission);
+
+// Ask that the triggered cycle runs a step with no sample at framework time `at_nanos`, in
+// nanoseconds on the clock of the step's `HyphaCycleTime` (simulated time, else wall time), or with
+// `armed` zero drop the request and ignore `at_nanos`. A request replaces the earlier one;
+// the step at it clears it, a sample before it leaves it, and an instant not after the
+// current step runs on the next turn. `InvalidState` in the step of a rate cycle, nothing
+// else is latched; `InvalidArgument` for a null `emission`.
+//
+// # Safety
+// `emission` must be valid for the current callback.
+HyphaStatus hypha_cycle_emission_set_deadline(struct HyphaCycleEmission *emission,
+                                              int64_t at_nanos,
+                                              uint8_t armed);
 
 // Lend `capacity` payload bytes of output `output_index` for one message the step writes
 // in place, as `hypha_publisher_reserve_frame` does for a publisher. On `Ok`, `*out` points

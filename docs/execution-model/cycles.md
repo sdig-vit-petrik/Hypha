@@ -273,7 +273,7 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
      the latest due time. On simulated time each fallback runs, at the last trigger stamp
      plus multiples of the limit, so replays repeat them.
 4. Wake-up: each trigger wakes the `WaitSet` when its publisher notifies, and the
-   `WaitSet` wakes at the next fallback deadline. A wildcard trigger has no listener: the
+   `WaitSet` wakes at the next fallback or step deadline (item 8). A wildcard trigger has no listener: the
    cycle polls its triggers every tenth of its shortest limit, at least every millisecond
    (every millisecond if no trigger has a limit). On simulated time the wake follows a
    cycle timer (section 11.1).
@@ -303,7 +303,7 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
      no upstream: its requests and answers are read at the first step after they came.
 6. Progress and loops: a triggered cycle reports at most the lowest clock its topic
    upstreams reported (a cycle of its `WaitSet` that sends a topic it reads counts as one),
-   and stays below its earliest pending trigger or fallback. Requests and responses step
+   and stays below its earliest pending trigger, fallback or step deadline. Requests and responses step
    no cycle, so a service peer bounds which steps run, not the reported clock. A feedback
    loop made only of triggered cycles has no delay element and holds for good, until the
    player's `--timeout` ends it with an error naming the loop's nodes. Give a loop a delay
@@ -326,6 +326,29 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
      recording. A non-reporting publisher's second sample at T that arrives after the step
      at T steps on its own. Two publishers on one topic are merged by stamp
      ([replay-flow-control.md](../replay-flow-control.md) §6.7, #435).
+
+8. Step deadline: a step may ask for a wake-up at an instant of its own
+   (`Cycle::setDeadline(Time)`, C ABI `hypha_cycle_emission_set_deadline`), as a ROS timer
+   started by a callback does. The request has no tie to any silence limit, so a group
+   timeout of 100 ms runs with `silence_ms = 0` or with a limit of seconds.
+   - At the instant one step runs with no trigger sample, `CycleTime::atDeadline` true and no
+     trigger stale because of it: the wake-up was designed, so it logs no stale line. A
+     trigger that is past its own limit by age still judges as item 2 says.
+   - A new request replaces the old one. A sample before the instant steps as usual and
+     leaves the request. The step at the instant spends it; that step may ask again.
+     `clearDeadline()` drops it. A step that asks nothing leaves the request as it is, and a
+     fallback step does too.
+   - A trigger stamped at the instant runs first. A fallback due before it runs first, and
+     the step at the instant counts as a step for the next fallback (item 3). An instant
+     not after the last step runs on the next turn, at that step's time.
+   - Time: `Time` is the step's own clock, simulated time or, on host time, the wall clock
+     (`CycleTime::now + 2_s`). On host time the wake-up follows the monotonic clock from
+     the call, so a wall-clock step moves no deadline. On simulated time the step runs at
+     exactly the instant, and the node holds `/clock` there like a fallback (item 5, 6): in
+     a lockstep no clock past the instant is granted before the step ran.
+   - A rate cycle has no samples to wake: `setDeadline` there throws `std::logic_error`
+     (the C call returns `InvalidState`). A wildcard trigger with no listener polls
+     (item 4), so on host time its deadline runs up to one poll period late.
 
 ### 6.7 The TF input
 
