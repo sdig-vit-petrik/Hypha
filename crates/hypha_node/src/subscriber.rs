@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 mod counters;
+mod no_publisher;
+use no_publisher::{NoPublisherWatch, WatchDecision};
 pub mod framework;
 pub(crate) mod loan_budget;
 pub(crate) use counters::emit_subscriber_metrics;
@@ -42,113 +44,6 @@ pub(crate) const MODE_DISPATCH: u8 = 2;
 pub(crate) const MODE_SOURCE: u8 = 3;
 /// The node drains this framework input (`/clock`, `/clock_progress`) itself.
 pub(crate) const MODE_FRAMEWORK: u8 = 4;
-
-/// The no-publisher warning of a subscriber. Once its stream has had no publisher for
-/// `after`, it warns, naming the other schemas of its topic that are published; it warns
-/// again when those change while its stream still has none, at most once per
-/// [`NoPublisherWatch::QUIET`]. A publisher of its own stream re-arms it: a later absence
-/// warns again after `after`.
-#[derive(Debug)]
-struct NoPublisherWatch {
-    /// Zero: no warning. The stream and the other schemas are checked all the same.
-    after: Duration,
-    /// Host time of the last check; zero before the first.
-    checked_nanos: AtomicU64,
-    state: std::sync::Mutex<WatchState>,
-}
-
-/// What a [`NoPublisherWatch`] knows between two checks.
-#[derive(Debug)]
-struct WatchState {
-    /// Since when the stream has had no publisher; `None` while it has one.
-    absent_since: Option<std::time::Instant>,
-    /// The other schemas the last warning named; `None` when it has not warned since the
-    /// stream last had a publisher.
-    reported: Option<Vec<hypha_iceoryx2::RecordedStream>>,
-    /// Before this instant no further warning is written.
-    quiet_until: Option<std::time::Instant>,
-}
-
-/// What a check of a [`NoPublisherWatch`] decided.
-#[derive(Debug, PartialEq, Eq)]
-enum WatchDecision {
-    /// Nothing to say now.
-    Quiet,
-    /// The stream had no publisher for the delay.
-    Absent,
-}
-
-impl NoPublisherWatch {
-    /// The shortest time between two warnings of one subscriber.
-    const QUIET: Duration = Duration::from_secs(10);
-
-    /// A watch that warns after `after`, counted from `since`. Zero warns never.
-    fn new(after: Duration, since: std::time::Instant) -> Self {
-        Self {
-            after,
-            checked_nanos: AtomicU64::new(0),
-            state: std::sync::Mutex::new(WatchState {
-                absent_since: Some(since),
-                reported: None,
-                quiet_until: None,
-            }),
-        }
-    }
-
-    /// How often the stream is checked: once a second, or once per `after` when that is
-    /// shorter.
-    fn check_nanos(&self) -> u64 {
-        let after = u64::try_from(self.after.as_nanos()).unwrap_or(u64::MAX);
-        if after == 0 { 1_000_000_000 } else { after.clamp(1, 1_000_000_000) }
-    }
-
-    /// True when a check is due at host time `now_nanos`. At most one caller gets `true`
-    /// per interval.
-    fn due(&self, now_nanos: u64) -> bool {
-        let last = self.checked_nanos.load(Ordering::Acquire);
-        if last != 0 && now_nanos.saturating_sub(last) < self.check_nanos() {
-            return false;
-        }
-        self.checked_nanos
-            .compare_exchange(last, now_nanos.max(1), Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-    }
-
-    /// Whether the stream's publisher is there (`publisher` true) at `now`, and what that
-    /// means for the warning.
-    fn observe(&self, publisher: bool, now: std::time::Instant) -> WatchDecision {
-        let mut state = crate::locked(&self.state);
-        if publisher {
-            state.absent_since = None;
-            state.reported = None;
-            return WatchDecision::Quiet;
-        }
-        let since = *state.absent_since.get_or_insert(now);
-        if self.after.is_zero() || now.duration_since(since) < self.after {
-            return WatchDecision::Quiet;
-        }
-        WatchDecision::Absent
-    }
-
-    /// True when a warning naming `published`, the other schemas of the topic, is due at
-    /// `now`: they differ from the last warning's and no warning was written in the last
-    /// [`Self::QUIET`]. They then become the last warning's.
-    fn report(
-        &self,
-        published: &[hypha_iceoryx2::RecordedStream],
-        now: std::time::Instant,
-    ) -> bool {
-        let mut state = crate::locked(&self.state);
-        let unchanged = state.reported.as_deref() == Some(published);
-        let quiet = state.quiet_until.is_some_and(|until| now < until);
-        if unchanged || quiet {
-            return false;
-        }
-        state.reported = Some(published.to_vec());
-        state.quiet_until = now.checked_add(Self::QUIET);
-        true
-    }
-}
 
 /// A schema as a line names it: its type and the first eight hex digits of its MD5.
 fn schema_label(data_type: &str, md5: &str) -> String {
@@ -277,9 +172,14 @@ impl HyphaSubscriber {
         if !watch.due(now_nanos) {
             return;
         }
+        let delivering = watch.delivering(now_nanos);
+        let ports = self.port.has_publisher_ports();
+        if let Some(topic) = &self.watch {
+            topic.want_refresh(!ports || !delivering);
+        }
         let unpublished =
             self.watch.as_ref().is_some_and(crate::topic_streams::Watch::own_is_unpublished);
-        let present = self.port.has_publisher_ports() && !unpublished;
+        let present = delivering || (ports && !unpublished);
         let now = std::time::Instant::now();
         if watch.observe(present, now) == WatchDecision::Quiet {
             return;
@@ -351,13 +251,16 @@ impl HyphaSubscriber {
     ) -> Result<Option<(BackendSample, T)>, ReceiveFailure> {
         let received = self.port.try_receive();
         match received {
-            Ok(Some(sample)) => match validate_integrity(self, &sample, now_nanos) {
-                Ok(frame) => {
-                    let value = consume(frame);
-                    Ok(Some((sample, value)))
+            Ok(Some(sample)) => {
+                self.no_publisher_watch.note_sample();
+                match validate_integrity(self, &sample, now_nanos) {
+                    Ok(frame) => {
+                        let value = consume(frame);
+                        Ok(Some((sample, value)))
+                    }
+                    Err(status) => Err(ReceiveFailure::Refused(status)),
                 }
-                Err(status) => Err(ReceiveFailure::Refused(status)),
-            },
+            }
             Ok(None) => Ok(None),
             Err(cause) => Err(ReceiveFailure::Transport(Error::from(cause))),
         }
