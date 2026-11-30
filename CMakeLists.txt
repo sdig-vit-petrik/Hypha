@@ -15,16 +15,32 @@ if(NOT HYPHA_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
     "CMAKE_BUILD_TYPE is empty. Configure with -DCMAKE_BUILD_TYPE=Release or Debug.")
 endif()
 
-# cargo builds for the host it runs on; arm64 builds natively on an arm64 host.
-if(CMAKE_CROSSCOMPILING)
-  message(FATAL_ERROR
-    "hypha does not cross-compile. Build natively on the target architecture, "
-    "e.g. in hypha-builder for that platform.")
-endif()
+# A native build uses the host's cargo target. A cross build supports Linux on aarch64 only:
+# cargo gets --target and the C++ toolchain as its linker, and the message generator is built
+# for the host, because it runs during this build. Pass a toolchain file with
+# CMAKE_SYSTEM_NAME=Linux and CMAKE_SYSTEM_PROCESSOR=aarch64 (cmake/toolchain-aarch64-linux.cmake).
 if(DEFINED ENV{CARGO_BUILD_TARGET})
   message(FATAL_ERROR
     "CARGO_BUILD_TARGET is set in the environment. It moves cargo's output to a "
-    "directory this project does not look in.")
+    "directory this project does not look in. The build passes --target itself.")
+endif()
+set(HYPHA_CARGO_TARGET_FLAGS "")
+set(HYPHA_CARGO_TARGET_SUBDIR "")
+set(HYPHA_CARGO_CROSS_ENV "")
+if(CMAKE_CROSSCOMPILING)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"
+     OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    message(FATAL_ERROR
+      "hypha cross-compiles to Linux aarch64 only; got ${CMAKE_SYSTEM_NAME} "
+      "${CMAKE_SYSTEM_PROCESSOR}. Other targets build natively.")
+  endif()
+  set(HYPHA_CARGO_TRIPLE aarch64-unknown-linux-gnu)
+  set(HYPHA_CARGO_TARGET_FLAGS --target ${HYPHA_CARGO_TRIPLE})
+  set(HYPHA_CARGO_TARGET_SUBDIR "${HYPHA_CARGO_TRIPLE}/")
+  # The C++ compiler of the toolchain links the Rust artifacts for the target.
+  set(HYPHA_CARGO_CROSS_ENV
+      "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=${CMAKE_CXX_COMPILER}"
+      "CXX_aarch64_unknown_linux_gnu=${CMAKE_CXX_COMPILER}")
 endif()
 
 # Where cargo writes its output: the one place every CMake file takes it from, and the
@@ -73,7 +89,10 @@ set(GTEST_USE_STATIC_LIBS ON)
 enable_testing()
 
 # Everything cargo builds, in one call (crates/hypha_ffi).
-set(HYPHA_CARGO_PACKAGE_FLAGS -p hypha_ffi -p hypha_msggen)
+set(HYPHA_CARGO_PACKAGE_FLAGS -p hypha_ffi)
+if(NOT CMAKE_CROSSCOMPILING)
+  list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_msggen)
+endif()
 if(HYPHA_BUILD_APPS)
   list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_tools -p hypha_ros_bridge)
 endif()

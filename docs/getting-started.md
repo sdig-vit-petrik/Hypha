@@ -18,6 +18,24 @@ The library name carries the ABI revision from the file `abi.revision`:
 `libhypha_ffi.so.<revision>` on Linux (also its SONAME), `libhypha_ffi.<revision>.dylib` on
 macOS. A binary runs only with the revision it was built against.
 
+## Cross-compile for aarch64
+
+Linux x86_64 can build libhypha_ffi and the tools for Linux aarch64. Other targets build natively.
+
+```sh
+rustup target add aarch64-unknown-linux-gnu
+sudo apt install g++-aarch64-linux-gnu
+cmake -S . -B build-aarch64 -DCMAKE_BUILD_TYPE=Release -DHYPHA_BUILD_TESTS=OFF \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-aarch64-linux.cmake
+cmake --build build-aarch64
+```
+
+The toolchain file sets the compilers and an optional sysroot (`HYPHA_AARCH64_SYSROOT`). CMake
+passes `--target aarch64-unknown-linux-gnu` to cargo and links with the toolchain's C++ compiler.
+Output goes to `target/aarch64-unknown-linux-gnu/<profile>/`. `hypha_msggen` is built for the host,
+because it runs during the build, and is not installed. Do not set `CARGO_BUILD_TARGET`.
+Tests need an arm64 host or QEMU, so build with `HYPHA_BUILD_TESTS=OFF`.
+
 ## Use the SDK
 
 Install the SDK into a prefix, then build against it:

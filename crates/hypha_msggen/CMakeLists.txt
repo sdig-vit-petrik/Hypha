@@ -27,11 +27,22 @@ set(HYPHA_MSGGEN_BIN
 
 # The binary is a byproduct, so a generation rule may depend on the file: headers are
 # regenerated when the generator changes, not only when a .msg file does.
-add_custom_target(hypha_msggen_cargo
-  COMMAND "${CMAKE_COMMAND}" -E true
-  BYPRODUCTS "${HYPHA_MSGGEN_BIN}"
-  VERBATIM)
-add_dependencies(hypha_msggen_cargo hypha_ffi_cargo)
+if(CMAKE_CROSSCOMPILING)
+  # The generator runs during the build: build it for the host, apart from the target call.
+  add_custom_target(hypha_msggen_cargo
+    COMMAND ${CARGO_EXECUTABLE} build -p hypha_msggen ${HYPHA_MSGGEN_PROFILE_FLAG} --locked
+            --target-dir "${HYPHA_CARGO_TARGET_DIR}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
+    BYPRODUCTS "${HYPHA_MSGGEN_BIN}"
+    COMMENT "Building the message generator for the build host"
+    VERBATIM)
+else()
+  add_custom_target(hypha_msggen_cargo
+    COMMAND "${CMAKE_COMMAND}" -E true
+    BYPRODUCTS "${HYPHA_MSGGEN_BIN}"
+    VERBATIM)
+  add_dependencies(hypha_msggen_cargo hypha_ffi_cargo)
+endif()
 
 # crates/hypha-cxx installs this binary.
 

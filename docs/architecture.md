@@ -400,7 +400,8 @@ Cargo writes to `<source>/target`, or to the absolute `CARGO_TARGET_DIR` of the
 environment (a relative one is refused at configure). The root `CMakeLists.txt`
 resolves it once as `HYPHA_CARGO_TARGET_DIR`; every CMake file that names a cargo output
 uses it, and the cargo call gets it as `--target-dir`, so the two cannot differ
-(`scripts/test-cargo-target-dir.sh`).
+(`scripts/test-cargo-target-dir.sh`). A cross build adds `<triple>/` before the profile
+directory (`HYPHA_CARGO_TARGET_SUBDIR`); see `docs/getting-started.md`.
 
 Message headers sit at their ROS 1 path, `<package>/<Name>.h`, and each
 package directory has one owner. `hypha-cxx` owns the directory of each standard

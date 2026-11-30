@@ -3,8 +3,9 @@
 #        docker/build.sh manifest
 #
 # Builds builder or runtime from docker/Dockerfile for the architecture of this
-# host and prints each reference (<image>:<version>-<arch>) on stdout. hypha does
-# not cross-build: amd64 builds on an amd64 host, arm64 on an arm64 host.
+# host and prints each reference (<image>:<version>-<arch>) on stdout. The images
+# do not cross-build: amd64 builds on an amd64 host, arm64 on an arm64 host. To
+# cross-compile the SDK itself, see docs/getting-started.md.
 #
 # manifest joins the pushed -amd64 and -arm64 images of both into the multi-arch
 # references <image>:<version> and pushes them, appending them to image-refs.txt.

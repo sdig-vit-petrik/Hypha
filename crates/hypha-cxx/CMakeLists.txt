@@ -172,8 +172,11 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/hyphaTesting.cmake")
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/hyphaTesting.cmake"
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hypha)
 
-# The generator, so that hypha_generate_messages() works from an install prefix.
-install(PROGRAMS "${HYPHA_MSGGEN_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
+# The generator, so that hypha_generate_messages() works from an install prefix. A cross
+# build's generator is a host binary, which a target prefix cannot run.
+if(NOT CMAKE_CROSSCOMPILING)
+  install(PROGRAMS "${HYPHA_MSGGEN_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 
 install(EXPORT hyphaTargets
   NAMESPACE hypha::
