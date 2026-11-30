@@ -27,6 +27,7 @@ pub(super) const ACK_POLL_INTERVAL: Duration = Duration::from_millis(1);
 pub(crate) struct DriverCycle {
     pub(super) cycle: CycleId,
     schedule: DriverSchedule,
+    lockstep: bool,
     clock: HyphaPublisher,
     progress: Box<HyphaSubscriber>,
 }
@@ -47,12 +48,20 @@ pub(crate) fn attach_driver_cycle(
 ) -> Result<HyphaAttachmentId, Error> {
     let registration = cycle;
     let factor = setup.options.real_time_factor;
+    let lockstep = hypha_runtime::clock_barrier::lockstep_from_env().map_err(|reason| {
+        log::error!(target: "hypha", "hypha: clock driver '{}' is refused: {reason}", registration.name());
+        Error::InvalidArgument
+    })?;
+    if !lockstep && !setup.expected.is_empty() {
+        log::debug!(target: "hypha", "hypha: clock driver '{}' runs open loop and does not wait for '{}'", registration.name(), setup.expected.join("', '"));
+    }
     let options = DriverOptions {
         start_nanos: setup.options.start_nanos,
         period_nanos: registration.period_nanos(),
         timeout: Duration::from_nanos(setup.options.timeout_nanos),
         real_time_factor: (factor > 0.0).then_some(factor),
         expected: setup.expected.clone(),
+        lockstep,
     };
     let schedule = match DriverSchedule::new(options, Instant::now()) {
         Ok(schedule) => schedule,
@@ -94,7 +103,7 @@ pub(crate) fn attach_driver_cycle(
         crate::subscriber::create_progress_subscriber(&node.transport, &node.introspection)?;
     crate::clock::clock_enable_sim_time(setup.options.start_nanos)?;
     // From here a failure drops the driver, which turns simulated time off again.
-    let driver = Box::new(DriverCycle { cycle: cycle.id, schedule, clock, progress });
+    let driver = Box::new(DriverCycle { cycle: cycle.id, schedule, lockstep, clock, progress });
     attach(set, Request::Driver(driver))
 }
 
@@ -121,6 +130,8 @@ impl CallbackDispatcher<'_> {
         let cycle: &Cycle = self.cycle(state.cycle)?;
         let own = node.name.as_str();
         let limit = state.progress.port.buffer_size().saturating_add(1);
+        // Open loop: no report is read.
+        let limit = if state.lockstep { limit } else { 0 };
         crate::cycle::drain_at_most(limit, || match state.progress.receive_validated() {
             Ok(Some(sample)) => {
                 let report = ReplayProgress::decode_from(sample.payload())
