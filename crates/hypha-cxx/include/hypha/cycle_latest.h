@@ -204,8 +204,10 @@ class Latest final : public Input<M>
     {
         Base::leaveStep();
         if (detail::leaveSample(this->held_)) {
-            this->viewCopies_.note(
-                "a view of " + this->portText() + " outlived its step; its bytes were copied"
+            this->viewCopies_.noteWarning(
+                "a view of " + this->portText()
+                + " outlived its step; its bytes were copied (hold one on purpose with "
+                  "hypha::keep(view))"
             );
         }
     }

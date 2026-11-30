@@ -42,6 +42,8 @@ struct ViewState
     /// True while the bytes are a slot the library holds only until the callback or the
     /// step returns: then the library keeps them (kept) or copies them (owner).
     bool lent{false};
+    /// Set by hypha::keep: the node holds the view past its step on purpose.
+    bool deliberate{false};
 
     ViewState() = default;
     ViewState(const ViewState&) = delete;
@@ -79,7 +81,8 @@ class ViewAccess;
 /// or the step returns keeps them past it: a subscriber's callbacks keep up to the
 /// subscriber's loan budget of received slots (SubscriberMetrics::loanBudget, one), counted
 /// in loanHeld; past the budget, and always past a cycle step, the bytes are copied once at
-/// that return, logged and counted (loanRefused for a subscriber). So a held view is never
+/// that return, logged and counted (loanRefused for a subscriber); hypha::keep() marks a
+/// hold on purpose, which a cycle copies without a warning. So a held view is never
 /// lost and never dangles; only a std::span or pointer taken out of it lives no longer than
 /// the ViewPtr it came from. Do not read a ViewPtr on another thread before its callback or
 /// step returns: that return may move its bytes. The bytes are not aligned (the ROS 1
@@ -187,6 +190,17 @@ M toMessage(const View<M>& view)
     return message;
 }
 
+/// @brief Marks @p view as held past its step on purpose and returns it (the same type, so
+///        `held_ = hypha::keep(sample);` replaces `held_ = sample;`). A cycle still copies
+///        the bytes when the step returns, but logs nothing. A view held without keep() is
+///        copied with a warning: it may be a mistake.
+template <ViewableMessage M>
+ViewPtr<M> keep(const ViewPtr<M>& view)
+{
+    detail::ViewAccess<M>::markKept(view);
+    return view;
+}
+
 namespace detail {
 
 /// What the library does with a ViewPtr: make one over lent bytes, and decide at the end of
@@ -239,9 +253,16 @@ class ViewAccess
         return true;
     }
 
+    static void markKept(const ViewPtr<M>& view)
+    {
+        if (view.state_) {
+            view.state_->deliberate = true;
+        }
+    }
+
     /// The end of a cycle step for its own handle @p view: lent bytes are given up, and a
     /// copy the step still holds owns a copy of them. A view of a message stays.
-    /// @return True when the bytes were copied.
+    /// @return True when the bytes were copied and the hold was not marked with keep().
     static bool release(ViewPtr<M>& view)
     {
         const bool lent = view.state_ && view.state_->lent;
@@ -253,7 +274,7 @@ class ViewAccess
             return false;
         }
         state->copyBytes();
-        return true;
+        return !state->deliberate;
     }
 };
 

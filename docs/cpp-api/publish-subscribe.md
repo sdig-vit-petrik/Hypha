@@ -167,9 +167,11 @@ The lifetime is the ViewPtr's, and it is bounded:
   each callback keeps every frame in place. Past the budget the held copy's bytes are copied once
   at that return, logged (at most once in 10 s) and counted in `metrics().loanRefused`. Nothing is
   dropped and nothing dangles.
-- A copy held past a cycle step owns a copy of its bytes from there, logged. A cycle input whose
-  step takes fewer samples than arrive copies the oldest out of its slot to receive the next, logged
-  with the count.
+- A copy held past a cycle step owns a copy of its bytes from there. The library logs a warning
+  for it, because it may be a mistake. A node that holds views on purpose, such as one that groups
+  clouds until a set is complete, says so with `held_.push_back(hypha::keep(msg))`: `keep` returns
+  the same `ViewPtr` and the copy is silent. A cycle input whose step takes fewer samples than
+  arrive copies the oldest out of its slot to receive the next, logged with the count.
 - `hypha::toMessage(*msg)` copies a view into an `M`, for code that takes `const M&`.
 - The bytes are where the ROS 1 encoding puts them, not aligned. The `PointCloud2` iterators use
   `std::memcpy`, so they are safe on any cloud (section 1.1). Code that takes its own pointer into
