@@ -33,6 +33,7 @@ for (const auto sensor : settings.list("sensors")) {
   (`required<uint8_t>("channels", constraints::range(1, 8))`); a floating-point bound gives a
   floating-point range, which also refuses non-finite values. Relations between fields are the
   application's to check.
+- Dotted names: a key in `[section]` is the name `section.key`, so `config().required<T>("section.key")` and `config("section").required<T>("key")` read the same value. Use it to keep a ROS name such as `probability_matrix.free_to_free` unchanged.
 - Types: a value keeps its TOML type: `"5"` is no number, `5` no text, `1` no `bool`. A whole number
   reads as a floating-point type. `${NAME}` always gives text.
 - One of a list. `constraints::oneOf({4800, 9600, 19200})` accepts the listed values
