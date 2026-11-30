@@ -19,6 +19,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -80,58 +81,24 @@ class Output final : public Port
     ///         InvalidArgument for a filled loaned field, NotAvailable when disabled.
     /// @throws std::logic_error outside a step.
     [[nodiscard]] std::expected<Loan<M>, Status> loan(M head, size_t capacityBytes)
-        requires LoanableMessage<M>
-    {
-        using Element = typename Loan<M>::Element;
-        detail::CaptureStore* harness = this->harnessStore();
-        HyphaCycleEmission*   emission = this->liveEmission();
-        if (harness == nullptr && emission == nullptr) {
-            throw std::logic_error(
-                "hypha: output '" + this->topic_.paramName + "': loan() outside a step"
-            );
-        }
-        if (!this->enabled()) {
-            return std::unexpected(Status(HYPHA_STATUS_NOT_AVAILABLE));
-        }
-        const auto& field = head.*message_traits::LoanedField<M>::member;
-        const bool  refused = !field.empty() || capacityBytes % sizeof(Element) != 0
-                           || capacityBytes / sizeof(Element) > UINT32_MAX;
-        if (refused) {
-            return std::unexpected(Status(HYPHA_STATUS_INVALID_ARGUMENT));
-        }
-        detail::GapStream<detail::LoanedFieldType<M>> measured(
-            nullptr, static_cast<size_t>(-1), &field, 0, capacityBytes
-        );
-        ros::serialization::serialize(measured, head);
-        if (!measured.complete()) {
-            return std::unexpected(Status(HYPHA_STATUS_INVALID_SCHEMA));
-        }
-        const size_t                      length = measured.length();
-        uint8_t*                          bytes = nullptr;
-        uint64_t                          token = 0;
-        std::shared_ptr<detail::LentLink> link;
-        // A StepHarness loan is memory of the loan's own.
-        if (harness == nullptr) {
-            const ::HyphaStatus lent =
-                hypha_cycle_emission_lend(emission, this->index_, length, &bytes, &token);
-            if (lent != HYPHA_STATUS_OK) {
-                return std::unexpected(Status(lent));
-            }
-            this->link_->emission = emission;
-            link = this->link_;
-        }
-        return Loan<M>(
-            std::move(head),
-            bytes,
-            length,
-            std::move(link),
-            token,
-            this,
-            measured.gapOffset(),
-            capacityBytes,
-            length - capacityBytes
-        );
-    }
+        requires LoanableMessage<M>;
+
+    /// @brief Write one message in place with one path: loan a slot for @p head (as loan()),
+    ///        call @p fill with the loan, and send the first bytes it returns, as
+    ///        send(Loan&&, used) does. A slot that is not free (PoolExhausted, LoanLimit,
+    ///        ResourceLimit, TooLarge) is no failure: @p fill writes memory of its own of the
+    ///        same shape, and the same bytes go out through send(const M&), which handles
+    ///        a refusal as it always does (counted, the frame lost). @p fill sees a Loan<M>
+    ///        either way: write data() or iterators over it (`PointCloud2Iterator<float>
+    ///        x(loan, "x")`), set the numbers of `loan.message()`, return the bytes used
+    ///        (at most capacity(), whole elements). @p fill runs once and, on a disabled
+    ///        output, still runs. The lengths of @p head's strings and arrays are fixed.
+    /// @return True when the bytes were written in the slot, false when in memory of its own.
+    /// @throws std::logic_error outside a step; a step failure for the errors of
+    ///         send(Loan&&, used), and for a @p head whose loaned field is filled.
+    template <typename Fill>
+        requires LoanableMessage<M> && std::is_invocable_r_v<size_t, Fill&, Loan<M>&>
+    bool sendInPlace(const M& head, size_t capacityBytes, Fill&& fill);
 
     /// @brief Register @p loan for this step with all capacity() bytes of its loaned field.
     void send(Loan<M>&& loan)
@@ -226,6 +193,12 @@ class Output final : public Port
 
   private:
     friend class testing::StepHarness;
+
+    /// A loan of @p head with a slot of the step's emission; without an @p emission, in
+    /// memory of its own.
+    std::expected<Loan<M>, Status>
+    cut(M head, size_t capacityBytes, HyphaCycleEmission* emission)
+        requires LoanableMessage<M>;
 
     static void* newSent()
     {
@@ -389,3 +362,5 @@ class Output final : public Port
 };
 
 }  // namespace hypha
+
+#include "hypha/detail/cycle_output_impl.h"

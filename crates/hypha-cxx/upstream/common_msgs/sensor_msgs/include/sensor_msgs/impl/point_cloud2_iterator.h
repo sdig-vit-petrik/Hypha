@@ -264,6 +264,17 @@ PointCloud2IteratorBase<T, TT, U, C, V>::PointCloud2IteratorBase(const hypha::Vi
   data_end_ = data_char_ + cloud_msg.data.size();
 }
 
+// hypha port: a cloud written in place, in the slot of a hypha::Loan (#464).
+template<typename T, typename TT, typename U, typename C, template <typename> class V>
+PointCloud2IteratorBase<T, TT, U, C, V>::PointCloud2IteratorBase(hypha::Loan<sensor_msgs::PointCloud2> &cloud_msg, const std::string &field_name)
+{
+  int offset = set_field(cloud_msg.message(), field_name);
+
+  const std::span<std::byte> bytes = cloud_msg.data();
+  data_char_ = reinterpret_cast<U*>(bytes.data()) + offset;
+  data_end_ = data_char_ + bytes.size();
+}
+
 /** Assignment operator
  * @param iter the iterator to copy data from
  * @return a reference to *this

@@ -86,6 +86,41 @@ void step(const hypha::CycleTime&) override {
 }
 ```
 
+One path instead of two: `output.sendInPlace(head, capacityBytes, fill)` loans a slot, calls
+`fill(Loan<M>&)` and sends the `size_t` bytes it returns. When the slot is not free
+(`PoolExhausted`, `LoanLimit`, `ResourceLimit`, `TooLarge`), `fill` gets a `Loan<M>` of memory
+of its own and the same bytes go out through `send(const M&)`, which handles a refusal as it
+always does (counted, the frame lost). It returns true when the bytes were written in the slot.
+`fill` runs once, and runs also on a disabled output. Upstream iterators work over the loan:
+`sensor_msgs::PointCloud2Iterator<T>(loan, "x")` is the writing counterpart of the view
+overload of `PointCloud2ConstIterator`. It reads the fields and `point_step` of `loan.message()`
+and walks the loan's `capacity()` bytes, so stop after your points, not at `end()`.
+
+```cpp
+void step(const hypha::CycleTime&) override {
+    for (const hypha::ViewPtr<PointCloud2>& cloud : this->input.samples()) {
+        this->output.sendInPlace(headOf(*cloud), cloud->data.size(),
+            [&](hypha::Loan<PointCloud2>& loan) {
+                sensor_msgs::PointCloud2ConstIterator<float> in(*cloud, "x");
+                sensor_msgs::PointCloud2Iterator<float>      out(loan, "x");
+                size_t kept = 0;
+                for (; in != in.end(); ++in) {
+                    if (inBox(in[0], in[1], in[2])) { out[0] = in[0]; out[1] = in[1]; out[2] = in[2]; ++out; ++kept; }
+                }
+                loan.message().width = kept;
+                loan.message().row_step = kept * loan.message().point_step;
+                return kept * loan.message().point_step;
+            });
+    }
+}
+```
+
+The frame id and the fields are part of `head`, not of the loan: the slot is cut for the encoded
+length of `head` before `fill` runs, and `data()` starts after them. A later change of their
+length would move the data, so the send refuses it (a step failure). Set them in `head`. With
+`PointCloud2Modifier`, call `setPointCloud2Fields*` on `head` while it has no points (width 0),
+then loan; `resize()` of a loan is not offered, since the loan's size is fixed.
+
 ## 5. Subscribing
 
 To react to each message as it arrives, create a subscriber with a callback,

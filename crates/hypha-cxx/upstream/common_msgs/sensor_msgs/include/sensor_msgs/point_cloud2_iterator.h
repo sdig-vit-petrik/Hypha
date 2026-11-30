@@ -42,6 +42,8 @@
 #include <vector>
 // hypha port: UnalignedRef, what the iterator dereferences to (#291).
 #include <hypha/unaligned.h>
+// hypha port: a cloud written in place, a hypha::Loan (#464).
+#include <hypha/loan.h>
 
 /**
  * \brief Tools for manipulating sensor_msgs
@@ -195,6 +197,10 @@ public:
   // hypha port: a received cloud read in place (hypha/view.h), its data a span of the slot.
   PointCloud2IteratorBase(const hypha::View<sensor_msgs::PointCloud2> &cloud_msg, const std::string &field_name);
 
+  // hypha port: a cloud written in place (hypha/loan.h, #464). The fields and point_step are those of the
+  // loan's message(), set before loan(); the data are the loan's capacity() bytes, so end() is the capacity.
+  PointCloud2IteratorBase(hypha::Loan<sensor_msgs::PointCloud2> &cloud_msg, const std::string &field_name);
+
   /** Assignment operator
    * @param iter the iterator to copy data from
    * @return a reference to *this
@@ -294,6 +300,10 @@ class PointCloud2Iterator : public impl::PointCloud2IteratorBase<T, T, unsigned 
 {
 public:
   PointCloud2Iterator(sensor_msgs::PointCloud2 &cloud_msg, const std::string &field_name) :
+    impl::PointCloud2IteratorBase<T, T, unsigned char, sensor_msgs::PointCloud2, sensor_msgs::PointCloud2Iterator>::PointCloud2IteratorBase(cloud_msg, field_name) {}
+  // hypha port: a cloud written in place, in the slot of a hypha::Loan (#464); the counterpart of the view
+  // constructor of PointCloud2ConstIterator.
+  PointCloud2Iterator(hypha::Loan<sensor_msgs::PointCloud2> &cloud_msg, const std::string &field_name) :
     impl::PointCloud2IteratorBase<T, T, unsigned char, sensor_msgs::PointCloud2, sensor_msgs::PointCloud2Iterator>::PointCloud2IteratorBase(cloud_msg, field_name) {}
 };
 
