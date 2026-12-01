@@ -18,11 +18,12 @@
 ///         static constexpr hypha::Qos value = my::policies::camera;
 ///     };
 ///
-/// A type without a specialisation has the policy `hypha::defaultQos`. `sensor_msgs::Image` and
-/// `sensor_msgs::PointCloud2` have `imageQos` and `cloudQos`, so every node agrees on them without
-/// a declaration. An application specialises `QosOf` for its own types only: a second
-/// specialisation for one of these types does not compile. `/clock` and `/clock_progress` have
-/// fixed limits: a policy declared on one of them is ignored.
+/// A type without a specialisation has the policy `hypha::defaultQos`. `sensor_msgs::Image`,
+/// `sensor_msgs::CompressedImage`, `sensor_msgs::PointCloud2` and `nav_msgs::OccupancyGrid` have
+/// `imageQos`, `cloudQos` and `mapQos`, so every node agrees on them without a declaration. An
+/// application specialises `QosOf` for its own types only: a second specialisation for one of
+/// these types does not compile. `/clock` and `/clock_progress` have fixed limits: a policy
+/// declared on one of them is ignored.
 ///
 /// A large message needs a payload bound: the port names it as an option on the endpoint
 /// (`Output<sensor_msgs::Image> image{*this, "image", hypha::maxPayloadDynamic(bound)}`). The
@@ -45,7 +46,12 @@ namespace diagnostic_msgs {
 struct DiagnosticArray;
 }  // namespace diagnostic_msgs
 
+namespace nav_msgs {
+struct OccupancyGrid;
+}  // namespace nav_msgs
+
 namespace sensor_msgs {
+struct CompressedImage;
 struct Image;
 struct PointCloud2;
 }  // namespace sensor_msgs
@@ -122,6 +128,13 @@ inline constexpr Qos imageQos{.name = "image", .publishers = 1, .subscribers = 2
 ///        (2 + 3) x (3 + 2) + 1 + 2 loans = 28 messages.
 inline constexpr Qos cloudQos{.name = "cloud", .publishers = 1, .subscribers = 2, .maxDepth = 3};
 
+/// @brief The policy of `nav_msgs::OccupancyGrid`: one publisher (a map has one owner), three
+///        subscribers (a planner, a viewer and a recorder), depth 2 (a map is latched and a reader
+///        wants the newest). A publisher's pool holds (3 + 3) x (2 + 2) + 1 + 2 loans = 27
+///        messages: 432 MB for a 4000 x 4000 grid of 16,000,000 bytes, so the port names the bound.
+///        A topic of this policy refuses a fourth subscriber.
+inline constexpr Qos mapQos{.name = "map", .publishers = 1, .subscribers = 3, .maxDepth = 2};
+
 /// @brief The policy of the message type @p M; the application specialises it.
 template <typename M>
 struct QosOf
@@ -154,6 +167,20 @@ template <>
 struct QosOf<sensor_msgs::Image>
 {
     static constexpr Qos value = imageQos;
+};
+
+/// @brief A policy hypha maps itself: a compressed frame is a camera frame.
+template <>
+struct QosOf<sensor_msgs::CompressedImage>
+{
+    static constexpr Qos value = imageQos;
+};
+
+/// @brief A policy hypha maps itself.
+template <>
+struct QosOf<nav_msgs::OccupancyGrid>
+{
+    static constexpr Qos value = mapQos;
 };
 
 /// @brief A policy hypha maps itself.
