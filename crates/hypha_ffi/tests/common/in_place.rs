@@ -178,6 +178,7 @@ pub(crate) unsafe fn send(publisher: *mut HyphaPublisher, value: u8) {
         hypha_publisher_loan_frame(publisher, FRAME_BYTES, &raw mut loan, &raw mut bytes)
     };
     assert_eq!(status, HyphaStatus::Ok);
+    assert!(!bytes.is_null(), "a granted loan names its payload");
     unsafe { ptr::write_bytes(bytes, value, FRAME_BYTES) };
     assert_eq!(unsafe { hypha_loan_send(loan, -1) }, HyphaStatus::Ok);
 }
@@ -190,6 +191,7 @@ pub(crate) fn run(waitset: *mut HyphaWaitSet, nanos: u64) {
 
 impl Rig {
     pub(crate) fn in_place(&self) -> (usize, u64) {
+        assert!(!self.source.is_null(), "the rig holds the input source it made");
         input_source_in_place(unsafe { &*self.source })
     }
 
