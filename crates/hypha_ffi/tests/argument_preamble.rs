@@ -236,6 +236,9 @@ static ROWS: &[Row] = rows! {
         assert_eq!(unsafe { hypha_delivery_retain(std::ptr::null(), &raw mut out) }, INVALID);
         assert!(out.is_null());
     }
+    hypha_cycle_emission_set_deadline => |_live| {
+        assert_eq!(unsafe { hypha_cycle_emission_set_deadline(null_mut(), 0, 1) }, INVALID);
+    }
     hypha_cycle_emission_commit => |_live| {
         assert_eq!(unsafe { hypha_cycle_emission_commit(null_mut()) }, INVALID);
     }

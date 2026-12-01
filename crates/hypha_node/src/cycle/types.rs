@@ -147,6 +147,9 @@ pub struct HyphaCycleTime {
     pub missed_periods: u64,
     /// Nonzero when elapsed time is present.
     pub has_elapsed: u8,
+    /// Nonzero when a triggered step runs at the deadline the cycle asked for: no sample, and
+    /// no trigger reads stale because of it.
+    pub at_deadline: u8,
     /// Header stamp of this iteration, in nanoseconds since the Unix epoch.
     /// Framework time under simulated time, otherwise wall time.
     pub message_stamp_nanos: i64,
@@ -367,4 +370,16 @@ impl StepCall {
             Self::Host { .. } | Self::Replay { .. } => None,
         }
     }
+}
+
+/// What a step asked of the wake-up of its triggered cycle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DeadlineRequest {
+    /// Nothing: the earlier request stands.
+    #[default]
+    Keep,
+    /// A step with no sample at this framework time, in nanoseconds.
+    Set(i64),
+    /// No wake-up.
+    Clear,
 }

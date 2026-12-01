@@ -618,4 +618,5 @@ mod causal_interleaving {
     }
 }
 
+mod deadline;
 mod open_loop;

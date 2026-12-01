@@ -195,8 +195,14 @@ inline void StepHarness::takeIntakes()
 
 /// Moves the last step's messages to the history and routes every send() of the cycle's
 /// ports here.
-inline void StepHarness::beginStep(Time now)
+inline void StepHarness::beginStep(CycleTime& time)
 {
+    const Time now = time.now;
+    if (this->deadline_.has_value() && now >= *this->deadline_) {
+        this->deadline_.reset();
+        time.atDeadline = true;
+    }
+    this->cycle_.harnessDeadline_ = &this->deadline_;
     this->history_.insert(this->history_.end(), this->stores_.begin(), this->stores_.end());
     this->stores_.clear();
     this->stepTime_ = now;
@@ -233,6 +239,7 @@ inline void StepHarness::rethrowLatched()
 
 inline void StepHarness::endStep() noexcept
 {
+    this->cycle_.harnessDeadline_ = nullptr;
     for (Port* port : this->cycle_.ports_) {
         port->harness_ = nullptr;
         static_cast<void>(port->takeStepFailure());

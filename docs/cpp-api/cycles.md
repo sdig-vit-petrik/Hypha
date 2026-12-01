@@ -153,6 +153,27 @@ nothing and order does not matter. The rules are in execution-model.md §6.6;
   `stale()`. An untimed trigger (`silence_ms = 0` or `unsupervised`) is never `stale()` and sets no
   fallback; a cycle whose triggers are all untimed runs no fallback and no step before its first
   trigger sample, as a ROS callback with no timeout.
+- Deadline: `setDeadline(Time at)`, called inside a step, asks for the next step at `at` with
+  no sample, whatever any `silence_ms` says. That step has `CycleTime::atDeadline` true and
+  every trigger empty, and logs no stale line for it. A later call replaces the request, a
+  sample before `at` steps as usual and leaves it, `clearDeadline()` drops it, and an `at`
+  not after this step runs at the next turn. It throws `std::logic_error` outside a step
+  and in a rate cycle (execution-model.md §6.6 item 8). A group sent `timeout_sec` after its
+  first cloud:
+
+  ```cpp
+  void step(const hypha::CycleTime& time) override {
+      if (time.atDeadline) {
+          this->sendGroup();                              // incomplete: the timeout
+          return;
+      }
+      if (this->group.empty()) {
+          this->setDeadline(time.now + timeout);          // the first cloud starts the timer
+      }
+      this->add(this->cloud.samples());                   // sends and clears a complete group
+  }
+  ```
+
 - Other `Arrivals` ports hold, in a trigger step, the samples sent up to the trigger sample,
   including those one upstream step sent with it; a later one is in a later step. On simulated time
   that is every sample stamped at or before T, on every port.
@@ -248,7 +269,8 @@ void step(const hypha::CycleTime& time) override {
 - It wakes nothing: a tick runs in the first step at or after its instant. In a triggered cycle that
   is a trigger or fallback step, so the shortest `silence_ms` bounds how late it runs. A cycle with
   no fallback (untimed triggers, #238) runs no step while its triggers are silent, and that stretch's
-  periods arrive as the next step's count. Work that must run on its own deadline is a rate cycle.
+  periods arrive as the next step's count. Work that must run on its own deadline is a rate cycle,
+  or in a triggered cycle a `setDeadline()` of its own.
 
 #### Loss counters
 

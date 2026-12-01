@@ -56,12 +56,12 @@ pub use cycle::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
     hypha_cycle_binding, hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy,
     hypha_cycle_emission_commit, hypha_cycle_emission_lend, hypha_cycle_emission_reserve,
-    hypha_cycle_emission_return, hypha_cycle_emission_send, hypha_cycle_expect_participant,
-    hypha_cycle_health, hypha_cycle_image_alive, hypha_cycle_image_binding,
-    hypha_cycle_image_clear, hypha_cycle_image_held, hypha_cycle_image_reject_sample,
-    hypha_cycle_image_sample, hypha_cycle_image_set_ignored, hypha_cycle_set_class_based,
-    hypha_cycle_set_clock_driver, hypha_cycle_set_host_clock, hypha_cycle_set_trigger,
-    hypha_input_source_create, hypha_input_source_destroy,
+    hypha_cycle_emission_return, hypha_cycle_emission_send, hypha_cycle_emission_set_deadline,
+    hypha_cycle_expect_participant, hypha_cycle_health, hypha_cycle_image_alive,
+    hypha_cycle_image_binding, hypha_cycle_image_clear, hypha_cycle_image_held,
+    hypha_cycle_image_reject_sample, hypha_cycle_image_sample, hypha_cycle_image_set_ignored,
+    hypha_cycle_set_class_based, hypha_cycle_set_clock_driver, hypha_cycle_set_host_clock,
+    hypha_cycle_set_trigger, hypha_input_source_create, hypha_input_source_destroy,
 };
 pub use hypha_node::config::HyphaConfig;
 pub use hypha_node::cycle::{

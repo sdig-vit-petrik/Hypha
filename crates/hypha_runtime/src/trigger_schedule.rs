@@ -32,6 +32,13 @@ pub enum TriggerEvent {
         /// The ports whose own silence limit has passed at `time`.
         due: TriggerPorts,
     },
+    /// A step without a trigger sample at the instant the cycle asked for
+    /// ([`TriggerSchedule::set_deadline`]). No port is due: the wake-up was designed.
+    Deadline {
+        /// The time of the step: the deadline, or the time of the event before it when
+        /// that is later.
+        time: i64,
+    },
     /// The oldest pending sample of newest-only `port` runs no step: a newer sample of the
     /// port is due with it ([`TriggerSchedule::newest_only`]).
     Superseded {
@@ -89,6 +96,15 @@ impl TriggerClock {
         match self {
             Self::Host { steady, .. } => steady.nanos(),
             Self::Sim { now } | Self::OpenLoop { now } => now.nanos(),
+        }
+    }
+
+    /// Whether the clock reached `time` for a step with no sample: on host time the
+    /// monotonic reading, under simulated time as [`Self::admits`].
+    fn reached(self, time: i64) -> bool {
+        match self {
+            Self::Host { steady, .. } => time <= steady.nanos(),
+            Self::Sim { .. } | Self::OpenLoop { .. } => self.admits(time),
         }
     }
 
@@ -159,6 +175,8 @@ pub struct TriggerSchedule {
     ran: Option<i64>,
     /// Whether the last admission stopped at [`MAX_EVENTS_PER_ADMIT`] with events left.
     capped: bool,
+    /// The instant a step asked to run at, on the schedule's clock; consumed by its step.
+    deadline: Option<i64>,
 }
 
 /// The most events one simulated-time admission writes; a long clock jump runs over
@@ -186,6 +204,7 @@ impl TriggerSchedule {
             first: None,
             ran: None,
             capped: false,
+            deadline: None,
         })
     }
 
@@ -205,6 +224,15 @@ impl TriggerSchedule {
             port.newest = ports.contains(index);
         }
         self
+    }
+
+    /// Ask for a step at `at` on the schedule's clock, or with `None` for none. It replaces
+    /// the earlier request and is independent of the silence limits. The step runs with no
+    /// sample and no port due, after every trigger stamped at or before `at`; an instant
+    /// not after the last event runs at that event's time, on the next admission. A later
+    /// sample does not move it; the step at it clears it.
+    pub const fn set_deadline(&mut self, at: Option<i64>) {
+        self.deadline = at;
     }
 
     /// The shortest silence limit of the ports, in nanoseconds: the fallback interval.
@@ -265,6 +293,17 @@ impl TriggerSchedule {
                 .peek()
                 .map(|(stamp, port)| trigger_time(stamp, clock).map(|time| (time, stamp, port)))
                 .transpose()?;
+            if let Some(time) = self.deadline_time() {
+                let before_head = head.is_none_or(|(head, _, _)| head > time);
+                let before_fallback = fallback.is_none_or(|fallback| time <= fallback);
+                if before_head && before_fallback {
+                    if !clock.reached(time) {
+                        break;
+                    }
+                    out.push(self.run_deadline(time));
+                    continue;
+                }
+            }
             match (head, fallback) {
                 (Some((time, stamp, port)), _)
                     if fallback.is_none_or(|fallback| time <= fallback) =>
@@ -375,6 +414,19 @@ impl TriggerSchedule {
         Ok(TriggerEvent::Trigger { time, port })
     }
 
+    /// Record the step at the deadline, at `time`; the request is spent.
+    fn run_deadline(&mut self, time: i64) -> TriggerEvent {
+        self.ran = Some(time);
+        self.deadline = None;
+        TriggerEvent::Deadline { time }
+    }
+
+    /// The time the requested deadline runs at: the instant, or the last event's time when
+    /// that is later, so step times never go back.
+    fn deadline_time(&self) -> Option<i64> {
+        self.deadline.map(|at| self.ran.map_or(at, |ran| ran.max(at)))
+    }
+
     /// Record the fallback step at `time`; its due ports are those silent for their limit.
     fn run_fallback(&mut self, time: i64, first: i64) -> Result<TriggerEvent, ScheduleError> {
         let silent = |port: &Port| port.silent_at(first).is_some_and(|silent| silent <= time);
@@ -429,12 +481,19 @@ impl TriggerSchedule {
         self.anchor(first).checked_add(self.shortest?)
     }
 
-    /// The earliest event this cycle knows of and has not run: the lower of its first
-    /// pending trigger and its next fallback. `None` when it knows of none.
+    /// The next instant a step may run without a sample: the next fallback or the
+    /// requested deadline, whichever is first.
+    #[must_use]
+    pub fn next_wake(&self) -> Option<i64> {
+        [self.next_fallback(), self.deadline_time()].into_iter().flatten().min()
+    }
+
+    /// The earliest event this cycle knows of and has not run: the lowest of its first
+    /// pending trigger and its next wake-up. `None` when it knows of none.
     #[must_use]
     pub fn frontier(&self, pending: &[Vec<i64>]) -> Option<i64> {
         let head = pending.iter().filter_map(|stamps| stamps.first().copied()).min();
-        [head, self.next_fallback()].into_iter().flatten().min()
+        [head, self.next_wake()].into_iter().flatten().min()
     }
 }
 

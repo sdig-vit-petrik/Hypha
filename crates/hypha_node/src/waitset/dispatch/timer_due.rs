@@ -246,7 +246,7 @@ pub(super) fn host_deadline(target: &Target, host_timers: bool) -> Option<i64> {
         {
             Some(timer.next_due().nanos())
         }
-        Target::Triggered(ref state) if host_timers => state.schedule.next_fallback(),
+        Target::Triggered(ref state) if host_timers => state.schedule.next_wake(),
         _ => None,
     }
 }

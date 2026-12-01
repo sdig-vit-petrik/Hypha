@@ -49,11 +49,24 @@ struct StepTime {
     stamp: i64,
     /// Samples the trigger port held: 1 for a step of a sample, 0 for a fallback.
     samples: usize,
+    /// Whether the step ran at the instant it asked for (#465).
+    at_deadline: bool,
+    /// Whether the trigger judged its newest sample stale in this step.
+    stale: bool,
+}
+
+/// A step's request for its wake-up.
+#[derive(Clone, Copy)]
+enum Ask {
+    At(i64),
+    Clear,
 }
 
 #[derive(Default)]
 struct Context {
     steps: Mutex<Vec<StepTime>>,
+    /// What the next step asks of its wake-up.
+    ask: Mutex<Option<Ask>>,
 }
 
 impl Context {
@@ -77,7 +90,18 @@ extern "C" fn emit_one_byte(
         now: time.callback_start_nanos,
         stamp: time.message_stamp_nanos,
         samples: binding.health.capture.sample_count,
+        at_deadline: time.at_deadline != 0,
+        stale: binding.health.capture.verdict == hypha_node::HYPHA_CYCLE_VERDICT_STALE,
     };
+    let ask = context.ask.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(ask) = ask {
+        let (at, armed) = match ask {
+            Ask::At(at) => (at, 1),
+            Ask::Clear => (0, 0),
+        };
+        let status = unsafe { hypha_cycle_emission_set_deadline(emission, at, armed) };
+        assert_eq!(status, HyphaStatus::Ok);
+    }
     context.steps.lock().unwrap_or_else(PoisonError::into_inner).push(step);
     assert_eq!(unsafe { emit_message(emission, 0, &[7]) }, HyphaStatus::Ok);
     HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
@@ -346,6 +370,151 @@ fn on_simulated_time_the_output_of_a_fallback_step_is_stamped_with_the_fallback_
     assert_eq!(step.scheduled, due, "{step:?}");
     assert_eq!(step.now, due, "{step:?}");
     assert_eq!(rig.output_stamp(), due, "the output carries the fallback time");
+    drop(rig);
+    drop(clock);
+}
+
+/// The step at index 0 asks for a wake-up at `at` after its sample.
+fn ask_for(rig: &Rig, at: Option<i64>) {
+    let ask = at.map_or(Ask::Clear, Ask::At);
+    *rig.context.ask.lock().unwrap_or_else(PoisonError::into_inner) = Some(ask);
+}
+
+/// Run slices until `count` steps ran, then slices more to let any extra step show.
+fn settle_at(rig: &Rig, count: usize) -> Vec<StepTime> {
+    let steps = rig.run_until_steps(count);
+    run_for(rig.waitset, 20_000_000);
+    assert_eq!(rig.context.steps().len(), steps.len(), "no step beyond {count}");
+    steps
+}
+
+#[test]
+fn on_simulated_time_a_step_asks_for_a_wake_up_and_runs_at_that_instant_with_no_sample() {
+    let base = SECOND;
+    let sent_at = base + 5 * MS;
+    let wake = sent_at + 300 * MS;
+    let clock = SimulatedClock::start(base);
+    let rig = Rig::new("step_deadline_sim", LONG_LIMIT_MS);
+
+    ask_for(&rig, Some(wake));
+    unsafe { send_stamped(rig.trigger, 1, sent_at) };
+    set_clock(sent_at);
+    settle_at(&rig, 1);
+    // Just before the instant nothing runs, with the limit far off.
+    set_clock(wake - MS);
+    settle_at(&rig, 1);
+    set_clock(wake + 3 * MS);
+    let steps = settle_at(&rig, 2);
+
+    let step = steps[1];
+    assert_eq!(step.samples, 0, "no sample: {step:?}");
+    assert!(step.at_deadline && !step.stale, "{step:?}");
+    assert_eq!(step.scheduled, wake, "{step:?}");
+    assert_eq!(step.now, wake, "{step:?}");
+    assert!(!steps[0].at_deadline, "{:?}", steps[0]);
+    // The request is spent: the clock far on runs no third step.
+    set_clock(wake + 5 * SECOND);
+    settle_at(&rig, 2);
+    drop(rig);
+    drop(clock);
+}
+
+#[test]
+fn on_simulated_time_a_sample_before_the_deadline_steps_and_the_deadline_stays() {
+    let base = SECOND;
+    let first = base + 5 * MS;
+    let second = first + 100 * MS;
+    let wake = first + 300 * MS;
+    let clock = SimulatedClock::start(base);
+    let rig = Rig::new("step_deadline_keeps", LONG_LIMIT_MS);
+
+    ask_for(&rig, Some(wake));
+    unsafe { send_stamped(rig.trigger, 1, first) };
+    set_clock(first);
+    settle_at(&rig, 1);
+    unsafe { send_stamped(rig.trigger, 2, second) };
+    set_clock(second);
+    settle_at(&rig, 2);
+    set_clock(wake);
+    let steps = settle_at(&rig, 3);
+
+    assert_eq!((steps[1].samples, steps[1].at_deadline), (1, false), "{:?}", steps[1]);
+    assert_eq!((steps[2].samples, steps[2].at_deadline), (0, true), "{:?}", steps[2]);
+    assert_eq!(steps[2].now, wake);
+    drop(rig);
+    drop(clock);
+}
+
+#[test]
+fn on_simulated_time_a_new_request_replaces_the_old_and_a_clear_drops_it() {
+    let base = SECOND;
+    let first = base + 5 * MS;
+    let second = first + 50 * MS;
+    let clock = SimulatedClock::start(base);
+    let rig = Rig::new("step_deadline_replace", LONG_LIMIT_MS);
+
+    ask_for(&rig, Some(first + 100 * MS));
+    unsafe { send_stamped(rig.trigger, 1, first) };
+    set_clock(first);
+    settle_at(&rig, 1);
+    // The second step moves the instant out to 400 ms after the first sample.
+    ask_for(&rig, Some(first + 400 * MS));
+    unsafe { send_stamped(rig.trigger, 2, second) };
+    set_clock(second);
+    settle_at(&rig, 2);
+    set_clock(first + 300 * MS);
+    settle_at(&rig, 2);
+    set_clock(first + 400 * MS);
+    let steps = settle_at(&rig, 3);
+    assert!(steps[2].at_deadline, "{:?}", steps[2]);
+    assert_eq!(steps[2].now, first + 400 * MS);
+
+    // A step that clears its request leaves none: a later sample steps, a clock jump does not.
+    ask_for(&rig, Some(first + 600 * MS));
+    unsafe { send_stamped(rig.trigger, 3, first + 450 * MS) };
+    set_clock(first + 450 * MS);
+    settle_at(&rig, 4);
+    ask_for(&rig, None);
+    unsafe { send_stamped(rig.trigger, 4, first + 500 * MS) };
+    set_clock(first + 500 * MS);
+    settle_at(&rig, 5);
+    set_clock(first + 2 * SECOND);
+    settle_at(&rig, 5);
+    drop(rig);
+    drop(clock);
+}
+
+#[test]
+fn on_host_time_a_step_asks_for_a_wake_up_and_runs_at_it_with_no_sample() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let rig = Rig::new("step_deadline_host", LONG_LIMIT_MS);
+
+    let wake = wall_now() + 50 * MS;
+    ask_for(&rig, Some(wake));
+    unsafe { send_payload(rig.trigger, &[1]) };
+    let steps = rig.run_until_steps(2);
+
+    let step = steps[1];
+    assert_eq!(step.samples, 0, "{step:?}");
+    assert!(step.at_deadline && !step.stale, "{step:?}");
+    assert!(step.now >= wake, "the step never runs before its instant: {step:?} {wake}");
+}
+
+#[test]
+fn on_simulated_time_a_deadline_in_the_past_runs_at_the_next_turn_at_the_time_of_the_step() {
+    let base = SECOND;
+    let sent_at = base + 5 * MS;
+    let clock = SimulatedClock::start(base);
+    let rig = Rig::new("step_deadline_past", LONG_LIMIT_MS);
+
+    ask_for(&rig, Some(base));
+    unsafe { send_stamped(rig.trigger, 1, sent_at) };
+    set_clock(sent_at);
+    let steps = settle_at(&rig, 2);
+
+    let step = steps[1];
+    assert!(step.at_deadline && step.samples == 0, "{step:?}");
+    assert_eq!(step.now, sent_at, "a step time never goes back: {step:?}");
     drop(rig);
     drop(clock);
 }

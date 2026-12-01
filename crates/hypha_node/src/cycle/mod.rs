@@ -17,8 +17,9 @@ pub use driver::{cycle_expect_participant, cycle_set_clock_driver};
 pub use image::{
     EmissionView, HyphaCycleEmission, HyphaCycleImage, ImageView, emission_call, emission_commit,
     emission_lend, emission_next_result, emission_requests, emission_reserve, emission_return,
-    emission_send, emission_unread_results, image_alive, image_binding, image_clear, image_held,
-    image_reject_sample, image_sample, image_set_ignored, with_service_emission,
+    emission_send, emission_set_deadline, emission_unread_results, image_alive, image_binding,
+    image_clear, image_held, image_reject_sample, image_sample, image_set_ignored,
+    with_service_emission,
 };
 pub use input_supervision::{
     HyphaInputSupervisionRequest, HyphaInputSupervisionResult, cycle_bind_input_supervision,

@@ -8,8 +8,9 @@ use hypha_cycle::{EmissionBudget, StagedMessage, Supervision};
 use super::registration::CycleOutput;
 use super::source::CycleInputSource;
 use super::types::{
-    HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE,
-    HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleSampleView,
+    DeadlineRequest, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
+    HYPHA_CYCLE_VERDICT_USABLE, HyphaCycleBindingReport, HyphaCycleBindingView,
+    HyphaCycleSampleView,
 };
 use crate::loan::HyphaLoan;
 use crate::status::Error;
@@ -116,6 +117,10 @@ pub struct EmissionView<'a, 'b> {
     /// The loans the step holds (`emission_lend`), by token; `None` once sent or returned.
     /// Those left when the step returns go back unsent.
     pub(super) lent: &'a mut Vec<Option<LentMessage>>,
+    /// Whether the step is a triggered cycle's, which alone may ask for a wake-up.
+    pub(super) triggered: bool,
+    /// What the step asked of its wake-up.
+    pub(super) deadline: DeadlineRequest,
 }
 
 impl<'a, 'b> EmissionView<'a, 'b> {
@@ -127,7 +132,17 @@ impl<'a, 'b> EmissionView<'a, 'b> {
         services: &'a mut crate::service::CycleServices,
         lent: &'a mut Vec<Option<LentMessage>>,
     ) -> Self {
-        Self { emissions, outputs, budget, open: false, error: None, services, lent }
+        Self {
+            emissions,
+            outputs,
+            budget,
+            open: false,
+            error: None,
+            services,
+            lent,
+            triggered: false,
+            deadline: DeadlineRequest::Keep,
+        }
     }
 }
 
@@ -369,6 +384,21 @@ pub fn emission_return(view: &mut EmissionView<'_, '_>, token: u64) -> Result<()
     let LentMessage { output, loan } = take_lent(view, token)?;
     drop(loan);
     view.budget.refund(output);
+    Ok(())
+}
+
+/// Asks for a step with no sample at `at_nanos` (framework time); `None` drops the ask.
+///
+/// # Errors
+/// `InvalidState` in the step of a rate cycle.
+pub fn emission_set_deadline(
+    view: &mut EmissionView<'_, '_>,
+    at_nanos: Option<i64>,
+) -> Result<(), Error> {
+    if !view.triggered {
+        return Err(Error::InvalidState);
+    }
+    view.deadline = at_nanos.map_or(DeadlineRequest::Clear, DeadlineRequest::Set);
     Ok(())
 }
 

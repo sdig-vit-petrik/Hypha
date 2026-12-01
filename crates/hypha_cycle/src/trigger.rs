@@ -47,6 +47,9 @@ pub enum TriggerStep {
         /// The ports whose own silence limit has passed.
         due: TriggerPorts,
     },
+    /// A step at the instant the step itself asked for: every trigger port is empty and
+    /// none reads stale, since the wake-up was designed and not a silence.
+    Deadline,
 }
 
 impl TriggerStep {
@@ -54,6 +57,12 @@ impl TriggerStep {
     #[must_use]
     pub const fn fires(self, port: usize) -> bool {
         matches!(self, Self::Sample { port: firing } if firing == port)
+    }
+
+    /// Whether this step runs at the deadline the cycle asked for.
+    #[must_use]
+    pub const fn is_deadline(self) -> bool {
+        matches!(self, Self::Deadline)
     }
 
     /// Whether trigger port `port` reads stale in this step.

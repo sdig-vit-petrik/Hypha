@@ -115,6 +115,9 @@ struct CycleTime
     std::optional<Duration> dt{};
     /// Periods that passed without a step since the previous one.
     uint64_t missed{0};
+    /// True in the step of a triggered cycle that runs at the instant setDeadline() asked for:
+    /// no trigger holds a sample, and none is stale because of it.
+    bool atDeadline{false};
 };
 
 namespace detail {
@@ -281,6 +284,7 @@ inline std::expected<CycleTime, ::HyphaStatus> cycleTimeFrom(const HyphaCycleTim
         time.dt = Duration::fromNanos(raw.elapsed_nanos);
     }
     time.missed = raw.missed_periods;
+    time.atDeadline = raw.at_deadline != 0;
     const bool stampInvalid = raw.message_stamp_valid == 0;
     if (stampInvalid) {
         return std::unexpected(HYPHA_STATUS_INVALID_STATE);

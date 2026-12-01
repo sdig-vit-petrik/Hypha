@@ -4,8 +4,8 @@ use crate::boundary::{handle_mut, handle_ref, require_non_null, write_out};
 use crate::status::try_guard;
 use hypha_node::safe::{
     EmissionView, ImageView, emission_commit, emission_lend, emission_reserve, emission_return,
-    emission_send, image_alive, image_binding, image_clear, image_held, image_reject_sample,
-    image_sample, image_set_ignored,
+    emission_send, emission_set_deadline, image_alive, image_binding, image_clear, image_held,
+    image_reject_sample, image_sample, image_set_ignored,
 };
 use hypha_node::status::HyphaStatus;
 use hypha_node::{
@@ -74,6 +74,27 @@ pub unsafe extern "C" fn hypha_cycle_emission_commit(
     try_guard(|| {
         let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
         Ok(emission_commit(view)?)
+    })
+}
+
+/// Ask that the triggered cycle runs a step with no sample at framework time `at_nanos`, in
+/// nanoseconds on the clock of the step's `HyphaCycleTime` (simulated time, else wall time), or with
+/// `armed` zero drop the request and ignore `at_nanos`. A request replaces the earlier one;
+/// the step at it clears it, a sample before it leaves it, and an instant not after the
+/// current step runs on the next turn. `InvalidState` in the step of a rate cycle, nothing
+/// else is latched; `InvalidArgument` for a null `emission`.
+///
+/// # Safety
+/// `emission` must be valid for the current callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_cycle_emission_set_deadline(
+    emission: *mut HyphaCycleEmission,
+    at_nanos: i64,
+    armed: u8,
+) -> HyphaStatus {
+    try_guard(|| {
+        let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
+        Ok(emission_set_deadline(view, (armed != 0).then_some(at_nanos))?)
     })
 }
 

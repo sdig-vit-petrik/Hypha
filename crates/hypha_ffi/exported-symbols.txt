@@ -36,6 +36,7 @@ T hypha_cycle_emission_lend
 T hypha_cycle_emission_reserve
 T hypha_cycle_emission_return
 T hypha_cycle_emission_send
+T hypha_cycle_emission_set_deadline
 T hypha_cycle_expect_participant
 T hypha_cycle_health
 T hypha_cycle_image_alive

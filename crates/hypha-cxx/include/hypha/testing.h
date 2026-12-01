@@ -239,7 +239,7 @@ class StepHarness final
         requires(!std::is_base_of_v<CycleNode, std::remove_cvref_t<Step>>)
     void step(Step&& step, CycleTime time = {})
     {
-        this->beginStep(time.now);
+        this->beginStep(time);
         const EndStep endStep{this};
         this->runServices(time.now, [&step, &time, this] {
             std::forward<Step>(step)(time);
@@ -262,6 +262,13 @@ class StepHarness final
 
     /// @brief True when the last step called clear() on @p port.
     bool cleared(const Port& port) const;
+
+    /// @brief The wake-up the steps asked for (Cycle::setDeadline) and no step spent: a step
+    ///        at or after it spends it and sees CycleTime::atDeadline, as a run's step does.
+    std::optional<Time> deadline() const noexcept
+    {
+        return this->deadline_;
+    }
 
   private:
     struct Store
@@ -371,7 +378,7 @@ class StepHarness final
     template <typename M>
     void startCountersOver(Input<M>& port);
     void takeIntakes();
-    void beginStep(Time now);
+    void beginStep(CycleTime& time);
     void rethrowLatched();
     void endStep() noexcept;
 
@@ -380,6 +387,7 @@ class StepHarness final
     std::vector<Store>                             stores_;
     std::vector<Store>                             history_;
     Time                                           stepTime_{};
+    std::optional<Time>                            deadline_;
     std::vector<Pending>                           pending_;
     std::vector<Pending>                           running_;
     std::vector<Delivery>                          deliveries_;

@@ -27,6 +27,8 @@ struct StepOutcome {
     answer: Option<CallbackAction>,
     /// Host monotonic duration of the SDK step call, when it was called.
     duration_nanos: Option<u64>,
+    /// The wake-up the step asked for ([`EmissionView::deadline`]).
+    deadline: super::types::DeadlineRequest,
 }
 
 struct StepState<'a> {
@@ -39,6 +41,8 @@ struct StepState<'a> {
     outcome: &'a mut StepOutcome,
     services: &'a mut crate::service::CycleServices,
     is_replay: bool,
+    /// Whether the step is a triggered cycle's.
+    triggered: bool,
     /// The `WaitSet` of the cycle: a failure the application requested holds the step's outputs.
     waitset: &'a crate::waitset::HyphaWaitSet,
     /// The loans the step holds, by token (`emission_lend`); empty between steps.
@@ -105,6 +109,7 @@ pub(crate) fn cycle_timer_tick(
         outcome: &mut step_outcome,
         services: &mut state.services,
         is_replay,
+        triggered: trigger_step.is_some(),
         waitset: set,
         lent: &mut state.lent,
     };
@@ -124,6 +129,7 @@ pub(crate) fn cycle_timer_tick(
     let answers_leave =
         result.is_ok() && step_outcome.answer.is_some_and(CallbackAction::sends_outputs);
     state.services.finish(answers_leave, cycle_name);
+    state.deadline_request = step_outcome.deadline;
 
     // A replay step that lost samples is not faithful, so it fails, after its
     // supervision and health are applied. Outside the lockstep nothing paces the inputs,
@@ -184,6 +190,7 @@ fn run_step(
 ) -> Result<(), i32> {
     let mut emission =
         EmissionView::new(emissions, state.outputs, budget, state.services, &mut *state.lent);
+    emission.triggered = state.triggered;
     let image = ImageView::new(
         captures,
         state.inputs,
@@ -200,6 +207,7 @@ fn run_step(
     );
     let duration = called_at.elapsed();
     state.outcome.answer = Some(answer);
+    state.outcome.deadline = emission.deadline;
     state.outcome.duration_nanos = Some(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
     // A reservation the callback did not commit fails the step; a loan it did not send
     // goes back unsent.
@@ -493,6 +501,7 @@ fn abi_time(time: CycleTime) -> HyphaCycleTime {
         elapsed_nanos: time.elapsed_nanos,
         missed_periods: time.missed_periods,
         has_elapsed: u8::from(time.has_elapsed),
+        at_deadline: u8::from(time.trigger_step.is_some_and(hypha_cycle::TriggerStep::is_deadline)),
         message_stamp_nanos: time.message_stamp_nanos,
         message_stamp_valid: u8::from(time.message_stamp_valid),
     }
