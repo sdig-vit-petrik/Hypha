@@ -732,7 +732,7 @@ int runSub(bool image, double seconds, const std::string& mode)
         const auto callback = [&](const hypha::RawSample& sample) {
             ++received;
             if (mode == "decode") {
-                const int64_t start = threadCpuNanos();
+                const int64_t decodeStart = threadCpuNanos();
                 if (image) {
                     std::shared_ptr<sensor_msgs::Image> m = std::make_shared<sensor_msgs::Image>();
                     checksum += hypha::codec::decode(sample.bytes.data(), sample.bytes.size(), *m)
@@ -745,7 +745,7 @@ int runSub(bool image, double seconds, const std::string& mode)
                                   ? m->data.back()
                                   : 0;
                 }
-                decodeNs.push_back(threadCpuNanos() - start);
+                decodeNs.push_back(threadCpuNanos() - decodeStart);
             } else {
                 checksum += sample.bytes.back();
             }

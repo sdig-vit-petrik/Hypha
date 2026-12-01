@@ -218,14 +218,14 @@ class [[nodiscard]] Task
     std::coroutine_handle<promise_type> frame_;
 };
 
-/// @brief Stage @p request on @p port; `co_await` resumes with the call's outcome.
+/// @brief Stage @p request on @p calls; `co_await` resumes with the call's outcome.
 template <typename Srv>
 class [[nodiscard]] CallAwaiter : private detail::SequenceWait
 {
   public:
-    CallAwaiter(Calls<Srv>& port, const typename Srv::Request& request)
-        : SequenceWait{&CallAwaiter::poll, "the outcome of a call to", &port.name()}
-        , port_(&port)
+    CallAwaiter(Calls<Srv>& calls, const typename Srv::Request& request)
+        : SequenceWait{&CallAwaiter::poll, "the outcome of a call to", &calls.name()}
+        , port_(&calls)
         , request_(&request)
     {
     }
