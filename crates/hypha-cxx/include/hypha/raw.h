@@ -12,7 +12,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace hypha {
 
@@ -132,23 +131,14 @@ struct RawSample
     const HyphaDelivery* delivery{nullptr};
 };
 
-/// @brief Description of a published or subscribed topic endpoint on a node.
-struct TopicEndpoint
-{
-    std::string topic;
-    std::string dataType;
-    std::string md5;
-};
-
-/// @brief One process's presence on the bus and its published endpoints.
+/// @brief One process's presence on the bus. Its endpoints are in its manifest, latched on
+///        `~/introspection` (`hypha_msgs/NodeIntrospection`).
 struct NodeInfo
 {
-    std::string                name;  ///< Empty when the backend could not resolve it.
-    std::string                executable;  ///< Empty when the backend could not resolve it.
-    int32_t                    pid{0};
-    bool                       alive{true};
-    std::vector<TopicEndpoint> publications;
-    std::vector<TopicEndpoint> subscriptions;
+    std::string name;  ///< Empty when the backend could not resolve it.
+    std::string executable;  ///< Empty when the backend could not resolve it.
+    int32_t     pid{0};
+    bool        alive{true};
 };
 
 /// @brief One named counter of the node or the process. The name is a copy.
