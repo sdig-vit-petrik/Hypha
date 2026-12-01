@@ -7,6 +7,11 @@ import subprocess
 import tempfile
 
 
+# Cases whose build output holds exactly one error: a port of a node with one bad member
+# must not add "no known conversion from 'Node' to 'Cycle &'" for every port (#450).
+ONE_ERROR = {"one_bad_member_is_the_only_error_of_a_node"}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--compiler", required=True)
@@ -328,6 +333,19 @@ void bind(hypha::Cycle& cycle) {
 """,
             ("Latest",),
         ),
+        "one_bad_member_is_the_only_error_of_a_node": (
+            r"""
+struct Node final : hypha::CycleNode {
+  hypha::Latest<Float64> speed{*this, "topic_speed"};
+  hypha::Latest<Float64> shared{*this, "shared", hypha::sharing(speed)};
+  hypha::Arrivals<String> commands{*this, "topic_commands"};
+  hypha::Output<Float64> status{*this, "topic_status"};
+  DoesNotExist broken_;
+  void step(const hypha::CycleTime&) override {}
+};
+""",
+            ("DoesNotExist",),
+        ),
         "cycle_node_without_step": (
             r"""
 struct Node final : hypha::CycleNode {
@@ -411,6 +429,8 @@ void reserveLoan(const hypha::RawPublisher& p) {
             else:
                 tokens = diagnostic if isinstance(diagnostic, tuple) else (diagnostic,)
                 valid = not accepted and all(token in result.stdout for token in tokens)
+                if name in ONE_ERROR:
+                    valid = valid and result.stdout.count("error:") == 1
             if valid:
                 return True, f"PASS {name}"
             expectation = (

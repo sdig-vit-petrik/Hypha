@@ -40,6 +40,10 @@ struct MergeKey
     }
 };
 
+/// What samples() of an `Arrivals<M>` holds: an M, or a ViewPtr for a View.
+template <typename M>
+using SampleT = typename SampleOf<M>::type;
+
 template <typename StampFn, typename M>
 using StampOf = std::remove_cvref_t<std::invoke_result_t<StampFn&, const M&>>;
 
@@ -101,17 +105,19 @@ void visitEarliest(
 ///        without allocating.
 ///
 /// @p stampOf returns a totally ordered stamp of one type for every port. @p visit takes
-/// the port position as `std::integral_constant<size_t, I>` and the `const M&`. Equal
-/// stamps keep the argument order of the ports, then the batch order.
+/// the port position as `std::integral_constant<size_t, I>` and the sample, a `const M&`.
+/// For an `Arrivals<View<M>>` port the sample, and the argument of @p stampOf, is the
+/// `const ViewPtr<M>&` that samples() holds. Equal stamps keep the argument order of the
+/// ports, then the batch order.
 ///
 /// It calls @p stampOf O(N^2) times for N samples, so keep it cheap.
 template <typename StampFn, typename Visitor, typename... Messages>
 void visitArrivalsInOrder(StampFn&& stampOf, Visitor&& visit, const Arrivals<Messages>&... ports)
 {
     static_assert(sizeof...(Messages) > 0, "visitArrivalsInOrder() needs at least one port");
-    using Stamp = std::common_type_t<detail::StampOf<StampFn, Messages>...>;
+    using Stamp = std::common_type_t<detail::StampOf<StampFn, detail::SampleT<Messages>>...>;
     static_assert(
-        (std::is_same_v<Stamp, detail::StampOf<StampFn, Messages>> && ...),
+        (std::is_same_v<Stamp, detail::StampOf<StampFn, detail::SampleT<Messages>>> && ...),
         "stampOf must return the same stamp type for every port"
     );
     static_assert(
@@ -120,7 +126,7 @@ void visitArrivalsInOrder(StampFn&& stampOf, Visitor&& visit, const Arrivals<Mes
     );
     using Key = detail::MergeKey<Stamp>;
     using Ports = std::index_sequence_for<Messages...>;
-    using Batches = std::tuple<std::span<const Messages>...>;
+    using Batches = std::tuple<std::span<const detail::SampleT<Messages>>...>;
 
     const Batches      batches{ports.samples()...};
     const size_t       total = (ports.samples().size() + ...);

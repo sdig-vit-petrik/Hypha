@@ -153,7 +153,8 @@ void onCloud(const hypha::ViewPtr<sensor_msgs::PointCloud2>& msg) {
 auto sub = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>("points", onCloud);
 ```
 
-A cycle input reads views too: `Arrivals<View<M>>::samples()` gives a `ViewPtr<M>` per sample, and
+A cycle input reads views too: `Arrivals<View<M>>::samples()` gives a `ViewPtr<M>` per sample (so does
+`visitArrivalsInOrder()`, to its stamp function and its visitor), and
 `Latest<View<M>>` gives a `View<M>` (`*port`, `port->width`) and its ViewPtr (`port.sample()`). On
 host time, and in an open-loop playback unless a `Latest` port reads the source, the input keeps a
 message of 64 KiB or more in the subscriber's slot. In the lockstep, or for a smaller message, the

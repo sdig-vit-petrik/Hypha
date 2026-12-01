@@ -14,6 +14,9 @@ pub struct EchoArgs {
     /// Print one CSV row for each message.
     #[arg(short = 'p')]
     pub plot: bool,
+    /// Print every element of every array, not the first 16.
+    #[arg(long)]
+    pub full: bool,
     /// Which streams of the topic to print.
     #[command(flatten)]
     pub streams: StreamFlags,
