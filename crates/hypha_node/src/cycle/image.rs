@@ -387,8 +387,7 @@ pub fn emission_return(view: &mut EmissionView<'_, '_>, token: u64) -> Result<()
     Ok(())
 }
 
-/// Asks that the triggered cycle steps at framework time `at_nanos` with no sample, or with
-/// `None` drops that request. A request replaces the earlier one.
+/// Asks for a step with no sample at `at_nanos` (framework time); `None` drops the ask.
 ///
 /// # Errors
 /// `InvalidState` in the step of a rate cycle.

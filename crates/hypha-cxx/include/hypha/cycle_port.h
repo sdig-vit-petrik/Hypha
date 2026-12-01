@@ -6,6 +6,7 @@
 #include "hypha/backend/callbacks.h"
 #include "hypha/backend/text_readers.h"
 #include "hypha/cycle.h"
+#include "hypha/detail/owner_ref.h"
 #include "hypha/detail/report.h"
 #include "hypha/options.h"
 #include "hypha/topic.h"
@@ -61,26 +62,6 @@ struct StepFailure : std::runtime_error
     }
 
     ::HyphaStatus status;
-};
-
-/// @brief A port's owner, a Cycle. A port gets `*this` while its node is being declared; when
-/// one member is ill-formed, clang drops the node's bases and a `Cycle&` parameter fails for
-/// every port. This one casts any reference, so only the real error is reported.
-class OwnerRef
-{
-  public:
-    template <typename Owner>
-    OwnerRef(Owner& owner) noexcept : cycle_(static_cast<Cycle&>(owner))
-    {
-    }
-
-    operator Cycle&() const noexcept
-    {
-        return cycle_;
-    }
-
-  private:
-    Cycle& cycle_;
 };
 
 }  // namespace detail
