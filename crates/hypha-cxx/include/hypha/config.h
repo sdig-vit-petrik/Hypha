@@ -156,7 +156,7 @@ class ConfigView
     {
         std::optional<std::vector<T>> values = this->readArray<T>(key, std::nullopt);
         if (!values) {
-            throw ParameterError("hypha: required parameter not set: " + this->name(key));
+            throw ParameterError(this->notSet(key));
         }
         return std::move(*values);
     }
@@ -169,7 +169,7 @@ class ConfigView
     {
         const std::optional<std::vector<T>> values = this->readArray<T>(key, N);
         if (!values) {
-            throw ParameterError("hypha: required parameter not set: " + this->name(key));
+            throw ParameterError(this->notSet(key));
         }
         return detail::toArray<T, N>(*values);
     }
@@ -205,7 +205,7 @@ class ConfigView
     {
         std::optional<std::vector<T>> values = this->optionalScalarOrArray<T>(key);
         if (!values) {
-            throw ParameterError("hypha: required parameter not set: " + this->name(key));
+            throw ParameterError(this->notSet(key));
         }
         return std::move(*values);
     }
@@ -315,10 +315,17 @@ class ConfigView
         return value;
     }
 
+    std::string notSet(const std::string& key) const
+    {
+        return backend::withKeyHint(
+            "hypha: required parameter not set: " + this->name(key), this->name(key), this->config_
+        );
+    }
+
     [[noreturn]] void refuse(const std::string& key, Status status) const
     {
         if (status == Status::NotAvailable) {
-            throw ParameterError("hypha: required parameter not set: " + this->name(key));
+            throw ParameterError(this->notSet(key));
         }
         detail::reportMalformedParameter(this->name(key));
     }

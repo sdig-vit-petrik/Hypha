@@ -238,3 +238,27 @@ fn a_shrunk_loan_sends_the_frame_of_a_loan_of_its_kept_size() {
     assert_eq!(first.payload(), message.as_slice());
     assert_eq!(second.payload(), message.as_slice());
 }
+
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn only_the_unwritten_loan_keeps_the_bytes_of_the_slot() {
+    let transport = Iox2Transport::with_name(&unique_name("loan_fill")).expect("transport");
+    let topic = format!("/{}", unique_name("loan_fill_topic"));
+    let publisher =
+        transport.publish(&TopicSpec::new(&topic).with_type("hypha_test/Data")).expect("publish");
+    // With no subscriber a sample is released at its send. Enough sends (more than the pool holds) dirty every slot of
+    // the pool, whatever order the pool hands them out in.
+    for _ in 0..4096 {
+        let mut pattern = publisher.loan(64).expect("loan");
+        pattern.as_mut_bytes().fill(0xAB);
+        pattern.send_frame(sealed_send::metadata(), 0).expect("send");
+    }
+
+    // Every slot holds the pattern, so the unwritten loan shows that no fill ran over it,
+    // and the zero-filled loan of a dirty slot reads zeros.
+    let unwritten = publisher.loan_unwritten(64).expect("unwritten loan");
+    assert_eq!(unwritten.as_bytes(), [0xAB_u8; 64].as_slice());
+    drop(unwritten);
+    let zeroed = publisher.loan(64).expect("loan");
+    assert_eq!(zeroed.as_bytes(), [0_u8; 64].as_slice());
+}

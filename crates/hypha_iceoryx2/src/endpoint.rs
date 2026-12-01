@@ -22,6 +22,20 @@ use iceoryx2::sample_mut::SampleMut;
 use crate::header::Iox2FrameHeader;
 use crate::transport::{DataPortFactory, Ipc};
 
+type FramePublisher = Publisher<Ipc, [u8], Iox2FrameHeader>;
+type FrameSample = SampleMut<Ipc, [u8], Iox2FrameHeader>;
+
+/// Loan `size` bytes of a slot as they are, with no zero fill.
+#[expect(unsafe_code, reason = "the one view of a slot's bytes before they are written")]
+fn loan_slice_unwritten(publisher: &FramePublisher, size: usize) -> Result<FrameSample, LoanError> {
+    let slot = publisher.loan_slice_uninit(size)?;
+    // SAFETY: a slot lies in a shared-memory segment that is zero pages at creation and
+    // afterwards holds the bytes of an earlier sample, so every byte is initialized and
+    // viewing it as `u8` reads no uninitialized memory. The caller (the encode path)
+    // overwrites each byte it sends, and a shrunk send carries only those bytes.
+    Ok(unsafe { slot.assume_init() })
+}
+
 /// Backend code of a loan that failed inside iceoryx2 (`LoanError::InternalFailure`),
 /// and of a size the publisher cannot name a limit for.
 pub(crate) const BACKEND_LOAN_INTERNAL: u32 = 36;
@@ -206,7 +220,7 @@ impl Iox2Publisher {
         self.max_payload
     }
 
-    /// Borrow a buffer of `size` bytes to write a message into.
+    /// Borrow a buffer of `size` bytes to write a message into. The buffer holds zeros.
     ///
     /// # Errors
     /// [`PortError::TooLarge`] when `size` exceeds the payload capacity or what a frame's
@@ -215,12 +229,29 @@ impl Iox2Publisher {
     /// this publisher's callers hold all its loans; any other refusal names its cause. A
     /// publisher never waits for a slow subscriber.
     pub fn loan(&self, size: usize) -> Result<Iox2Loan, PortError> {
+        self.loan_with(size, FramePublisher::loan_slice)
+    }
+
+    /// [`Self::loan`] without the zero fill: the bytes are those the slot held before, so
+    /// the caller must write every byte it sends. For a message its encoder writes whole.
+    ///
+    /// # Errors
+    /// As [`Self::loan`].
+    pub fn loan_unwritten(&self, size: usize) -> Result<Iox2Loan, PortError> {
+        self.loan_with(size, loan_slice_unwritten)
+    }
+
+    fn loan_with(
+        &self,
+        size: usize,
+        take: impl FnOnce(&FramePublisher, usize) -> Result<FrameSample, LoanError>,
+    ) -> Result<Iox2Loan, PortError> {
         let limit = self.max_payload.map_or(MAX_PAYLOAD_LEN, |limit| limit.min(MAX_PAYLOAD_LEN));
         if size > limit {
             return Err(PortError::TooLarge { requested: size, limit });
         }
-        let loaned = self.publisher.loan_slice(size);
-        let pool_refused = matches!(loaned, Err(iceoryx2::port::LoanError::OutOfMemory));
+        let loaned = take(&self.publisher, size);
+        let pool_refused = matches!(loaned, Err(LoanError::OutOfMemory));
         let tracked = pool_refused
             || (loaned.is_ok() && self.pool_refusing.load(std::sync::atomic::Ordering::Relaxed));
         let persists = tracked && {

@@ -1225,6 +1225,24 @@ HyphaStatus hypha_config_table_names(const struct HyphaConfig *config,
                                      size_t out_capacity,
                                      size_t *out_len);
 
+// Write to `out` where `key`, which `config` does not set, is set instead: the nearest
+// scopes that set the same last name, as `found in [height_filter]` or `found at the top
+// level`. Empty text when `key` is set or no scope sets that name. Nothing is marked as
+// read. `TooLarge` when `out_capacity` is too small; `out_len` then holds the byte length.
+//
+// `InvalidArgument`: a null `config` or `out_len`, a null `key`, or a `key`
+// that is not UTF-8.
+//
+// # Safety
+// `config` is live. `key` holds `key_len` bytes. `out` is null or `out_capacity` writable
+// bytes. `out_len` points to a writable `usize`.
+HyphaStatus hypha_config_key_hint(const struct HyphaConfig *config,
+                                  const char *key,
+                                  size_t key_len,
+                                  char *out,
+                                  size_t out_capacity,
+                                  size_t *out_len);
+
 // Mark `key`, a key, a table or a list entry (`sensors[0].rate`), as set on purpose and
 // not read, for `reason`: it and every key under it leave `hypha_config_unread_keys`,
 // logged once at info. A key `config` does not set is accepted; a second call for the
@@ -1299,7 +1317,8 @@ HyphaStatus hypha_cycle_image_sample(const struct HyphaCycleImage *image,
 
 // Reserve a transport loan of `len` payload bytes for one message of `output_index`. On
 // `HYPHA_STATUS_OK`, `*out` is exactly `len` writable bytes, owned by the library until
-// `hypha_cycle_emission_commit` or the end of the step. A null `*out` with
+// `hypha_cycle_emission_commit` or the end of the step. The bytes are unspecified until
+// written: the caller writes every byte of the message. A null `*out` with
 // `HYPHA_STATUS_OK` means the message was dropped: write nothing and do not commit. An
 // unknown index, a `len` above the payload limit, a message past the per-step count, an
 // allocation failure or a reserve while one is open is latched and returned. A null
@@ -1649,8 +1668,8 @@ HyphaStatus hypha_publisher_loan_frame(struct HyphaPublisher *publisher,
 //
 // `PoolExhausted` when the pool has no free buffer, `LoanLimit` when the publisher's
 // callers hold all its loans (send or drop one, then ask again); every other status, the
-// outputs and the safety rules are those of `hypha_publisher_loan_frame`. The C++ typed loan
-// (`Publisher<M>::loan`) uses it.
+// outputs and the safety rules are those of `hypha_publisher_loan_frame`. The bytes are
+// zeros. The C++ typed loan (`Publisher<M>::loan`) uses it.
 //
 // # Safety
 // As `hypha_publisher_loan_frame`.

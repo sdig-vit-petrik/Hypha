@@ -82,6 +82,12 @@ for (const auto sensor : settings.list("sensors")) {
   table, and a table with no key is not there. It reads nothing: a key the node does not read stays
   unread. It works in a list entry too (`sensor.tables()`). C ABI: `hypha_config_table_names(config,
   prefix, ...)`, names joined by `'\n'` (`abi.revision` 14).
+- A required key that is set in another scope. A key written after a `[table]` header belongs to that
+  table. When `required<T>()`, `requiredArray<T>()` or `list()` finds the key unset, but the file sets
+  the same last name in other tables, the message names the nearest ones:
+  `hypha: required parameter not set: max_queue_size (found in [height_filter])`, or `(found at the top
+  level)` when a section's key is set at the top level. It reads nothing. C ABI: `hypha_config_key_hint(config,
+  key, ...)` (`abi.revision` 24).
 - Environment: any string value (list elements, `[log]` and `include` too) may hold `${NAME}`,
   expanded when its file is read. An unset or empty variable fails node creation: ``could not load TOML
   configuration `<file>` at `<key>`: environment variable `<NAME>` is unset`` (or `is empty`). `$NAME`

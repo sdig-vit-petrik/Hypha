@@ -100,6 +100,14 @@ pub fn config_table_names(config: &HyphaConfig, prefix: &str) -> String {
     config.parameters.table_names(prefix).join("\n")
 }
 
+/// Where `key`, which `config` does not set, is set instead: `found in [height_filter]`,
+/// `found at the top level`, or empty text when `key` is set or no scope sets that name.
+/// Marks nothing as read.
+#[must_use]
+pub fn config_key_hint(config: &HyphaConfig, key: &str) -> String {
+    config.parameters.key_hint(key).unwrap_or_default()
+}
+
 /// The file name that the text parameter `key` holds, resolved against the directory
 /// of the file that wrote `key`. Marks `key` read.
 ///
