@@ -108,7 +108,7 @@ struct RawType
 {
     std::string dataType;
     std::string md5;
-    std::string definition;
+    std::string definition{};
 };
 
 /// @brief A publisher of raw bytes under the identity @p type. Options: latched,
