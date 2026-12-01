@@ -65,9 +65,11 @@ class ConfigList
         const std::expected<size_t, Status> length = detail::paramListLength(this->name_, config);
         if (!length) {
             if (length.error() == Status::NotAvailable) {
-                throw ParameterError(backend::withKeyHint(
-                    "hypha: required list not set: " + this->name_, this->name_, config
-                ));
+                throw ParameterError(
+                    backend::withKeyHint(
+                        "hypha: required list not set: " + this->name_, this->name_, config
+                    )
+                );
             }
             throw ParameterError("hypha: parameter '" + this->name_ + "' is not a list");
         }
