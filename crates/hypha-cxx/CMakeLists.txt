@@ -414,6 +414,7 @@ if(HYPHA_BUILD_TESTS)
     companions/test/test_diagnostic_updater_state.cpp
     test/test_raw_endpoints.cpp
     test/test_qos.cpp
+    test/test_qos_map.cpp
     test/test_topic_overloading.cpp
     test/test_sensor_msgs_companions.cpp
     test/test_camera_info.cpp

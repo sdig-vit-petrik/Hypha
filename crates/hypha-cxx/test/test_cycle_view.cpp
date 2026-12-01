@@ -75,6 +75,7 @@ class Echo final : public hypha::CycleNode
     std::vector<PointCloud2>           seen;
     hypha::ViewPtr<PointCloud2>        kept;
     bool                               keep{false};
+    bool                               byDesign{false};
     size_t                             points{0};
 
     Echo()
@@ -94,7 +95,7 @@ class Echo final : public hypha::CycleNode
                 ++this->points;
             }
             if (this->keep) {
-                this->kept = sample;
+                this->kept = this->byDesign ? hypha::keep(sample) : sample;
             }
             // A capacity larger than the cloud: the send shrinks the loan to the bytes used.
             const size_t used = sample->data.size();
@@ -127,6 +128,36 @@ class CycleViewFixture : public ::testing::Test
     {
         this->node.reset();
         std::filesystem::remove(this->path);
+    }
+
+    /// Keeps the first cloud past its step (by design or not), then runs four more steps;
+    /// returns what the library logged and the kept view's message.
+    std::string keepFirstCloud(bool byDesign, PointCloud2& kept)
+    {
+        Echo echo;
+        echo.keep = true;
+        echo.byDesign = byDesign;
+        EXPECT_TRUE(echo.start(*this->node).has_value());
+        auto publisher = hypha::Node().advertise<PointCloud2>(hypha::Topic{topicFor("cloud")});
+        const auto first = cloud(30000, 3);
+        ::testing::internal::CaptureStderr();
+        EXPECT_TRUE(publisher.publish(first));
+        EXPECT_TRUE(this->runUntil([&] {
+            return echo.seen.size() == 1;
+        }));
+        echo.keep = false;
+        for (uint8_t seed = 4; seed < 8; ++seed) {
+            EXPECT_TRUE(publisher.publish(cloud(30000, seed)));
+            EXPECT_TRUE(this->runUntil([&] {
+                return echo.seen.size() == seed - 2U;
+            }));
+        }
+        const std::string output = ::testing::internal::GetCapturedStderr();
+        EXPECT_TRUE(echo.kept);
+        kept = hypha::toMessage(*echo.kept);
+        kept.header.seq = 0;
+        EXPECT_EQ(kept, first) << "the slot went back; the kept view reads its copy";
+        return output;
     }
 
     template <typename Done>
@@ -195,28 +226,22 @@ TEST_F(CycleViewFixture, AViewInAndALoanOutSendTheBytesOfTheTypedPath)
     EXPECT_EQ(counts.size(), sizes.size()) << "a send while a loan is held goes out";
 }
 
-TEST_F(CycleViewFixture, AViewKeptPastItsStepOwnsACopyOfItsBytes)
+TEST_F(CycleViewFixture, AViewHeldByAccidentOwnsACopyAndIsWarnedAbout)
 {
-    Echo echo;
-    echo.keep = true;
-    ASSERT_TRUE(echo.start(*this->node).has_value());
-    auto       publisher = hypha::Node().advertise<PointCloud2>(hypha::Topic{topicFor("cloud")});
-    const auto first = cloud(30000, 3);
-    ASSERT_TRUE(publisher.publish(first));
-    ASSERT_TRUE(this->runUntil([&] {
-        return echo.seen.size() == 1;
-    }));
-    echo.keep = false;
-    for (uint8_t seed = 4; seed < 8; ++seed) {
-        ASSERT_TRUE(publisher.publish(cloud(30000, seed)));
-        ASSERT_TRUE(this->runUntil([&] {
-            return echo.seen.size() == seed - 2U;
-        }));
-    }
-    ASSERT_TRUE(echo.kept);
-    PointCloud2 kept = hypha::toMessage(*echo.kept);
-    kept.header.seq = 0;
-    EXPECT_EQ(kept, first) << "the slot went back; the kept view reads its copy";
+    PointCloud2       kept;
+    const std::string output = this->keepFirstCloud(false, kept);
+    // This program logs with HYPHA_NO_LOGGING: the line is printed once, without a level.
+    // The level (WARN) is that of RecurringFault::noteWarning, tested in test_hypha_log.
+    EXPECT_NE(output.find("outlived its step"), std::string::npos) << output;
+    EXPECT_NE(output.find("hypha::keep"), std::string::npos) << output;
+}
+
+TEST_F(CycleViewFixture, AViewKeptByDesignOwnsACopyAndLogsNothing)
+{
+    PointCloud2       kept;
+    const std::string output = this->keepFirstCloud(true, kept);
+    EXPECT_EQ(output.find("outlived its step"), std::string::npos) << output;
+    EXPECT_EQ(output.find("[ERROR]"), std::string::npos) << output;
 }
 
 TEST_F(CycleViewFixture, AHarnessFeedsMessagesToAViewPortAndKeepsTheLoanedSend)
@@ -285,4 +310,149 @@ TEST_F(CycleViewFixture, ALoanLivesNoLongerThanItsStep)
     }));
     EXPECT_TRUE(hoarder.refusedLate) << "a loan of an earlier step is refused";
     EXPECT_TRUE(received.empty()) << "neither the dropped nor the kept loan was sent";
+}
+
+namespace {
+
+constexpr uint32_t IN_PLACE_POINTS = 10;
+
+/// Writes x, y and z of a cloud through PointCloud2Iterator, with one sendInPlace() call:
+/// a slot of the step when it is free, memory of its own when it is not.
+class InPlace final : public hypha::CycleNode
+{
+  public:
+    // A capacity past 1000 bytes is TooLarge, a refusal that does not depend on the load.
+    Output<PointCloud2> output{*this, "out", hypha::maxPayloadDynamic(1000)};
+    std::vector<size_t> capacities;
+    /// Steps whose fill declines to send, by index of the step.
+    std::vector<bool> declines;
+    std::vector<bool> inPlace;
+    size_t            fillCalls{0};
+
+    /// The head of a cloud of x, y and z: its lengths are fixed before the fill.
+    static PointCloud2 head()
+    {
+        PointCloud2 message;
+        message.header.frame_id = "lidar";
+        message.height = 1;
+        message.fields = {
+            {.name = "x", .offset = 0, .datatype = sensor_msgs::PointField::FLOAT32, .count = 1},
+            {.name = "y", .offset = 4, .datatype = sensor_msgs::PointField::FLOAT32, .count = 1},
+            {.name = "z", .offset = 8, .datatype = sensor_msgs::PointField::FLOAT32, .count = 1},
+        };
+        message.point_step = 12;
+        return message;
+    }
+
+    static PointCloud2 expected()
+    {
+        PointCloud2 message = head();
+        message.width = IN_PLACE_POINTS;
+        message.row_step = IN_PLACE_POINTS * 12;
+        message.is_dense = true;
+        message.data.resize(IN_PLACE_POINTS * 12);
+        for (uint32_t index = 0; index < IN_PLACE_POINTS; ++index) {
+            const float xyz[3] = {float(index), float(index) + 0.5F, -float(index)};
+            std::memcpy(message.data.data() + index * 12, xyz, sizeof(xyz));
+        }
+        return message;
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
+        if (this->capacities.empty()) {
+            return;
+        }
+        const size_t capacity = this->capacities.front();
+        this->capacities.erase(this->capacities.begin());
+        const bool decline =
+            this->declines.size() > this->inPlace.size() && this->declines[this->inPlace.size()];
+        const bool loaned = this->output.sendInPlace(
+            head(),
+            capacity,
+            [this, decline](hypha::Loan<PointCloud2>& loan) -> std::optional<size_t> {
+                this->fillCalls += 1;
+                if (decline) {
+                    return std::nullopt;
+                }
+                sensor_msgs::PointCloud2Iterator<float> x(loan, "x");
+                sensor_msgs::PointCloud2Iterator<float> y(loan, "y");
+                sensor_msgs::PointCloud2Iterator<float> z(loan, "z");
+                for (uint32_t index = 0; index < IN_PLACE_POINTS; ++index, ++x, ++y, ++z) {
+                    *x = float(index);
+                    *y = float(index) + 0.5F;
+                    *z = -float(index);
+                }
+                loan.message().width = IN_PLACE_POINTS;
+                loan.message().row_step = IN_PLACE_POINTS * 12;
+                loan.message().is_dense = true;
+                return size_t{IN_PLACE_POINTS} * 12;
+            }
+        );
+        this->inPlace.push_back(loaned);
+    }
+};
+
+}  // namespace
+
+TEST_F(CycleViewFixture, SendInPlaceWritesTheSameBytesInASlotAndInMemoryOfItsOwn)
+{
+    InPlace cycle;
+    cycle.setRate(hypha::Hz(200.0));
+    // The first step loans a slot, the second asks past the payload limit (TooLarge).
+    cycle.capacities = {600, 4000};
+    ASSERT_TRUE(cycle.start(*this->node).has_value());
+    std::vector<std::vector<uint8_t>> wire;
+    auto                              raw = hypha::subscribeRawOfType(
+                                                topicFor("out"),
+                                                hypha::RawType{
+                                                    .dataType = hypha::codec::dataType<PointCloud2>(),
+                                                    .md5 = hypha::codec::md5Sum<PointCloud2>()
+                                                },
+                                                [&wire](const hypha::RawSample& sample) {
+                       wire.emplace_back(sample.bytes.begin(), sample.bytes.end());
+                                                },
+                                                0,
+                                                hypha::QosOf<PointCloud2>::value
+    )
+                                                .value();
+    ASSERT_TRUE(this->runUntil([&] {
+        return wire.size() >= 2;
+    }));
+    EXPECT_EQ(cycle.fillCalls, 2U) << "the fill runs once, on either path";
+    ASSERT_GE(cycle.inPlace.size(), 2U);
+    EXPECT_TRUE(cycle.inPlace[0]) << "a free slot is used";
+    EXPECT_FALSE(cycle.inPlace[1]) << "TooLarge is the fallback, not a failure";
+    for (uint32_t seq = 0; seq < 2; ++seq) {
+        PointCloud2 expected = InPlace::expected();
+        expected.header.seq = seq;
+        EXPECT_EQ(wire[seq], hypha::codec::encode(expected))
+            << "the same bytes either way, header.seq included";
+    }
+}
+
+TEST(CycleViewHarness, SendInPlaceThatDeclinesSendsNothing)
+{
+    InPlace                     node;
+    hypha::testing::StepHarness harness(node);
+    node.capacities = {600, 600};
+    node.declines = {true, false};
+    harness.step(node);
+    EXPECT_EQ(node.fillCalls, 1U);
+    EXPECT_TRUE(harness.sent(node.output).empty()) << "a fill that returns nullopt sends nothing";
+    harness.step(node);
+    ASSERT_EQ(harness.sent(node.output).size(), 1U) << "the next step sends again";
+    EXPECT_EQ(harness.sent(node.output).front(), InPlace::expected());
+}
+
+TEST(CycleViewHarness, SendInPlaceInAHarnessKeepsTheMessageSendWouldKeep)
+{
+    InPlace                     node;
+    hypha::testing::StepHarness harness(node);
+    node.capacities = {600};
+    harness.step(node);
+    ASSERT_EQ(node.inPlace.size(), 1U);
+    EXPECT_TRUE(node.inPlace.front());
+    ASSERT_EQ(harness.sent(node.output).size(), 1U);
+    EXPECT_EQ(harness.sent(node.output).front(), InPlace::expected());
 }

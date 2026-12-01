@@ -254,6 +254,9 @@ impl Iox2Transport {
         let publisher = Arc::new(publisher);
         crate::schema::write_schema_file(spec)?;
 
+        // A latched port whose publisher is gone gives its notifier back first: a topic that
+        // admits one publisher (`mapQos`) may be published again by a node built again.
+        crate::locked(&self.latched).retain(|port| port.publisher.strong_count() > 0);
         // Every publisher notifies; a scheduled subscriber has no listener to signal.
         let notifier = Arc::new(create_notifier(
             &self.node,

@@ -277,10 +277,10 @@ class Arrivals final : public Input<M>
         Base::leaveStep();
         for (Sample& sample : this->samples_) {
             if (detail::leaveSample(sample)) {
-                this->viewCopies_.note(
+                this->viewCopies_.noteWarning(
                     "a view of " + this->portText()
-                    + " outlived its step; its bytes were copied (copy it with hypha::toMessage "
-                      "to say so)"
+                    + " outlived its step; its bytes were copied (hold one on purpose with "
+                      "hypha::keep(view))"
                 );
             }
         }

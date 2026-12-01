@@ -169,7 +169,7 @@ companions: the three `hypha/diagnostic_*.h` and `hypha/tf/*.h`.
 | `hypha/worker.h` | `sleepFor`, `sleepUntil`, `Rate`: a worker's sleep and rate, ended by the node's stop |
 | `hypha/handover.h` | `Handover<Kinds...>`: the bounded queue from foreign threads to the publishing worker, with counted drop-oldest |
 | `hypha/callback.h`, `hypha/topic.h` | `bind<&Class::method>(object)`; `Topic`, `validateTopicName` |
-| `hypha/options.h`, `hypha/qos.h` | The option tags; `Qos`, `QosOf`, `defaultQos`, `tfQos`, `imageQos`, `cloudQos` |
+| `hypha/options.h`, `hypha/qos.h` | The option tags; `Qos`, `QosOf`, `defaultQos`, `tfQos`, `imageQos`, `cloudQos`, `mapQos` |
 | `hypha/message_size.h` | `serializedSize(message)`, `serializedSize(head, loanedBytes)`: the bound of a payload |
 | `hypha/publisher.h`, `hypha/subscriber.h` | `Publisher<M>`, `Subscriber<M>`, `MessagePtr<M>` |
 | `hypha/cycle.h` | `Hz`, `CycleTime`, `InputVerdict`, `CycleHealth`, `BindingHealth` |

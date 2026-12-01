@@ -28,12 +28,13 @@ struct hypha::QosOf<my_msgs::Image>
 ```
 
 - Every typed endpoint has a policy: the port's `hypha::Qos` option, else `QosOf<M>::value`.
-  hypha maps six types itself, and an application cannot remap them: `sensor_msgs/Image` to `imageQos`,
-  `sensor_msgs/PointCloud2` to `cloudQos` (section 7.1), `tf2_msgs/TFMessage` to `tfQos`,
+  hypha maps eight types itself, and an application cannot remap them: `sensor_msgs/Image` and
+  `sensor_msgs/CompressedImage` to `imageQos`, `sensor_msgs/PointCloud2` to `cloudQos` (section 7.1),
+  `nav_msgs/OccupancyGrid` to `mapQos`, `tf2_msgs/TFMessage` to `tfQos`,
   `diagnostic_msgs/DiagnosticArray` to `diagnosticsQos`, and the node report types `NodeState`
   (`~/state`) and `NodeIntrospection` (`~/introspection`) to `reportQos` (2 publishers, 2 subscribers,
   depth 1, 64 KiB a message; only tools read them, from the observer slots). `tfQos` bounds a
-  message to 16 KiB and `diagnosticsQos` to 64 KiB, so a bounded deployment admits all six (below).
+  message to 16 KiB and `diagnosticsQos` to 64 KiB, so a bounded deployment admits all of them (below).
   An endpoint that needs other limits for a topic of these types names its policy as a port option on
   every endpoint of the topic.
 - Node slots are `max_publishers` plus the admitted subscribers, plus 2 kept for a node's refresh
@@ -92,8 +93,10 @@ payload bound decide the topic's shared memory. Three steps:
    `publishers > 1` each running publisher takes that much.
 3. The policy is as small as the application: its subscribers are the readers that exist, its
    `maxDepth` the frames a reader may queue. `imageQos` (1 publisher, 2 subscribers, depth 2: 23 slots)
-   and `cloudQos` (1, 2, depth 3: 28 slots) are the policies of `sensor_msgs::Image` and
-   `sensor_msgs::PointCloud2`, so their endpoints name no policy. The bound is the port's option:
+   and `cloudQos` (1, 2, depth 3: 28 slots) are the policies of `sensor_msgs::Image` (also
+   `CompressedImage` for `imageQos`) and `sensor_msgs::PointCloud2`; `mapQos` (1 publisher, 3
+   subscribers, depth 2: 27 slots) is that of `nav_msgs::OccupancyGrid`, for a planner, a viewer and
+   a recorder. Their endpoints name no policy. The bound is the port's option:
 
    ```cpp
    hypha::Output<sensor_msgs::Image> image{*this, "image", hypha::maxPayloadDynamic(bound)};
@@ -114,6 +117,9 @@ memory when every subscriber's queue is full; policy ..., 2 loans`.
 | 5 MP mono8 camera, 2592 x 1944 | `serializedSize(head, 5'038'848)` = 5,038,896 | `imageQos`, 23 slots of 5,039,000 | 115,897,000 bytes (110.5 MiB) |
 | 5 MP rgb8 camera, 3 bytes a pixel | `serializedSize(head, 15'116'544)` = 15,116,591 | `imageQos`, 23 slots of 15,116,696 | 347,684,008 bytes (331.6 MiB) |
 | 64,000-point lidar, 26 bytes a point | `serializedSize(head, 64'000 * 26)` = 1,664,156 | `cloudQos`, 28 slots of 1,664,264 | 46,599,392 bytes (44.4 MiB) |
+
+A 4000 x 4000 grid on `mapQos` is 27 slots of about 16,000,100 bytes: about 432 MB, so the port names
+the bound (`maxPayloadDynamic`) as for an image.
 
 The same lidar on `default` with a bound of 1,800,000 bytes is 649 slots of 1,800,104: 1,168,267,496
 bytes (1.09 GiB). A depth of 1 (a reader that wants only the newest frame) takes the camera pool to 18

@@ -24,6 +24,9 @@ and its `impl/`:
 - They take a `hypha::View<sensor_msgs::PointCloud2>` too, a received cloud read in place
   (`hypha/view.h`, #255), in a constructor of `PointCloud2ConstIterator` and its base, and
   `set_field` reads the fields of either.
+- `PointCloud2Iterator` and its base take a `hypha::Loan<sensor_msgs::PointCloud2>` (`hypha/loan.h`,
+  #464): a cloud written in place. The fields and `point_step` are those of `loan.message()`; the
+  data are the loan's `capacity()` bytes.
 - A field is read and written with `std::memcpy`, not through a `T&` on a cast pointer (#291).
   The array of a view starts at any byte (the ROS 1 encoding has no padding) and a field may
   sit at an odd offset of a point, where a cast pointer is undefined behaviour, which UBSan

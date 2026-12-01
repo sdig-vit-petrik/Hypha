@@ -30,7 +30,7 @@ messages, at the same paths:
 
 They are ROS 1 `ros/common_msgs` tag 1.13.2 (BSD 3-Clause) in
 `crates/hypha-cxx/upstream/common_msgs`, unchanged except for edits marked `hypha port:` (the
-iterators take a view and access a field with `std::memcpy`). `vendor.toml` holds each file's
+iterators take a view, `PointCloud2Iterator` a `hypha::Loan<PointCloud2>`, and access a field with `std::memcpy`). `vendor.toml` holds each file's
 SHA-256; `python3 -I scripts/vendor.py verify` (run by `./check.sh`) checks them.
 
 `*it` and `it[i]` of a `PointCloud2ConstIterator<T>` give a `T`. Of a `PointCloud2Iterator<T>`
