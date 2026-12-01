@@ -800,6 +800,11 @@ int runSub(bool image, double seconds, const std::string& mode)
 
 int runMemcpy(size_t bytes)
 {
+    // A frame of 1 byte to 1 GiB: what a camera or a lidar sends.
+    if (bytes == 0 || bytes > (size_t{1} << 30)) {
+        std::fprintf(stderr, "memcpy: the frame size must be 1 byte to 1 GiB\n");
+        return 2;
+    }
     std::vector<std::vector<uint8_t>> src(RING, std::vector<uint8_t>(bytes, 1));
     std::vector<uint8_t>              dst(bytes, 0);
     std::vector<int64_t>              copyNs;
