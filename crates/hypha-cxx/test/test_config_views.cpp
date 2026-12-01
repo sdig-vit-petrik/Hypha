@@ -146,6 +146,24 @@ TEST_F(ConfigViewFixture, RequiredRefusesAMissingValueAndNamesIt)
     EXPECT_TRUE(contains(text, "required parameter not set: absent")) << text;
 }
 
+TEST_F(ConfigViewFixture, RequiredNamesTheOtherScopeThatSetsTheMissingKey)
+{
+    const hypha::ConfigView settings = hypha::config();
+    // A key after a [table] header belongs to that table (#448).
+    EXPECT_EQ(
+        refusal([&settings]() {
+            settings.required<double>("gain");
+        }),
+        "hypha: required parameter not set: gain (found in [controller])"
+    );
+    EXPECT_EQ(
+        refusal([&settings]() {
+            hypha::config("controller").required<int>("count");
+        }),
+        "hypha: required parameter not set: controller.count (found at the top level)"
+    );
+}
+
 TEST_F(ConfigViewFixture, RequiredRefusesAValueOfAnotherType)
 {
     const hypha::ConfigView settings = hypha::config();

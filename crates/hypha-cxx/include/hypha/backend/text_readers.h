@@ -99,6 +99,13 @@ readTableNames(const HyphaConfig* config, std::string_view prefix)
     return readSizedText(::hypha_config_table_names, config, prefix.data(), prefix.size());
 }
 
+/// Where @p key, which @p config does not set, is set instead; empty for nowhere.
+inline std::expected<std::string, hypha::Status>
+readKeyHint(const HyphaConfig* config, std::string_view key)
+{
+    return readSizedText(::hypha_config_key_hint, config, key.data(), key.size());
+}
+
 inline std::expected<std::string, hypha::Status>
 readParamTopic(const HyphaNode* node, uint32_t direction, std::string_view name, uint32_t rule)
 {
