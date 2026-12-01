@@ -8,7 +8,7 @@ Part of [Command-line tools](../tools.md).
 
 ```text
 hypha topic list [-v]                     every topic of the bus, one line per type; -v: publishers and subscribers
-hypha topic echo <topic> [-p] [--count <n>] [--type <type>] [--md5 <prefix>]
+hypha topic echo <topic> [-p] [--full] [--count <n>] [--type <type>] [--md5 <prefix>]
                                           print each message, decoded
 hypha topic hz <topic> [--window <n>] [--type <type>] [--md5 <prefix>]
                                           publish rate of each stream
@@ -103,6 +103,10 @@ selected stream prints as a single-stream topic. The flags are the same on all t
   line break breaks the row.
 - A message that cannot print (schema not resolved, payload does not match) is reported on stderr and
   gives no row. `echo` refuses an unknown option or a `--count` without a number.
+
+`echo` prints the first 16 elements of each array and `... (<n> total)`. `--full` prints every
+element of every array, so one message can be piped into a script (#462). `-p` is not affected: it
+always writes every element.
 
 To publish a debug string only while someone reads it, check the publisher's `subscriberCount()` first
 (C++, `docs/cpp-api.md` section 4).

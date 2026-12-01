@@ -17,6 +17,7 @@
 //! and it is logged once per port.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hypha_iceoryx2::Iox2Transport;
@@ -46,10 +47,8 @@ pub struct CycleServices {
     /// The clock of the step that runs now; `None` between steps.
     step: Option<StepClock>,
     /// The node ids of the service peers that take part in the replay, sorted, as the
-    /// upstream hold found them last: the cut binds their requests and answers only.
+    /// cycle's turn found them last: the cut binds their requests and answers only.
     reporters: Vec<u128>,
-    /// Whether a service peer of this node outside the cycle's `WaitSet` was logged.
-    outside_waitset_logged: std::cell::Cell<bool>,
 }
 
 /// The clock of one step.
@@ -87,6 +86,13 @@ struct CycleServer {
     queued: Vec<Queued>,
     /// What the step that runs now read, once it asked.
     taken: Option<Vec<StepRequest>>,
+    /// Set by the `WaitSet` when a request comes (#456). A step on host time polls the
+    /// server only when it is set or the server holds a request. `None`: no wake, so every
+    /// step polls (a fed end, or a cycle not yet committed).
+    wake: Option<Arc<AtomicBool>>,
+    /// The polls of the server's port, which a test counts.
+    #[cfg(test)]
+    polls: u32,
 }
 
 struct CycleClient {
@@ -105,6 +111,10 @@ struct CycleClient {
     unread: u64,
     unread_logged: bool,
 }
+
+mod wake;
+#[cfg(test)]
+mod wake_test;
 
 impl Drop for CycleServer {
     fn drop(&mut self) {
@@ -134,6 +144,9 @@ impl CycleServices {
             per_step,
             queued: Vec::new(),
             taken: None,
+            wake: None,
+            #[cfg(test)]
+            polls: 0,
         });
         Ok(index)
     }
@@ -186,6 +199,9 @@ impl CycleServices {
             per_step: resolved.per_step.unwrap_or(DEFAULT_REQUESTS_PER_STEP),
             queued: Vec::new(),
             taken: None,
+            wake: None,
+            #[cfg(test)]
+            polls: 0,
         });
         Ok(index)
     }
@@ -267,39 +283,10 @@ impl CycleServices {
         self.servers.is_empty() && self.clients.is_empty()
     }
 
-    /// The services the cycle serves.
-    pub(crate) fn served(&self) -> impl Iterator<Item = &str> {
-        self.servers.iter().map(|server| server.core.name())
-    }
-
-    /// The services the cycle calls, as they were bound.
-    fn called(&self) -> impl Iterator<Item = &str> {
-        self.clients.iter().map(|client| client.service.as_str())
-    }
-
-    /// True when this cycle and `other` call each other's services, either way. Names
-    /// fixed at bind: no lock, no allocation.
-    pub(crate) fn is_peer_of(&self, other: &Self) -> bool {
-        let serves = |a: &Self, b: &Self| a.served().any(|name| b.called().any(|c| c == name));
-        serves(self, other) || serves(other, self)
-    }
-
-    /// Keep the node ids of the service peers that take part in the replay, from the
-    /// upstream hold of the cycle's turn.
+    /// Keep the node ids of the service peers that take part in the replay, as the cycle's
+    /// turn found them.
     pub(crate) fn set_reporters(&mut self, reporters: Vec<u128>) {
         self.reporters = reporters;
-    }
-
-    /// Whether a peer that takes part in the replay is the node with id `node`.
-    pub(crate) fn has_reporter(&self, node: u128) -> bool {
-        self.reporters.binary_search(&node).is_ok()
-    }
-
-    /// Log once that a service peer of this node is no cycle of the cycle's `WaitSet`.
-    pub(crate) fn warn_outside_waitset(&self, cycle: &str) {
-        if !self.outside_waitset_logged.replace(true) {
-            log::warn!(target: "hypha", "hypha: cycle '{cycle}': a server or a client of its services is in this node but no cycle of its WaitSet (another WaitSet, or a plain callback): no hold orders their steps, so a replay of them is not deterministic (logged once per cycle)");
-        }
     }
 
     /// The outcomes that successful steps of client `client` did not read and dropped.
@@ -340,7 +327,16 @@ impl CycleServices {
             return;
         }
         for server in &mut self.servers {
+            // A replay step polls every server: the replay's order, not when a wake came,
+            // decides which requests it reads.
+            if !server.is_due(cut.is_some()) {
+                continue;
+            }
             server.core.drop_abandoned();
+            #[cfg(test)]
+            {
+                server.polls = server.polls.wrapping_add(1);
+            }
             let mut came = false;
             while let Some((received, payload)) = server.core.receive() {
                 server.queued.push(Queued { received, payload });
@@ -348,6 +344,12 @@ impl CycleServices {
             }
             if came {
                 server.queued.sort_by(|a, b| step_order(&a.received, &b.received));
+            }
+            if server.core.receive_failing()
+                && let Some(wake) = &server.wake
+            {
+                // What it could not read waits for the next step.
+                wake.store(true, Ordering::Release);
             }
         }
         for client in &mut self.clients {

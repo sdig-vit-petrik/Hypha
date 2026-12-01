@@ -155,6 +155,11 @@ fn each_clock_sample_is_reported_with_its_clock_and_send_time() {
     assert_eq!(anchor.clock_nanos, BASE);
     // The send time is the one the transport stamped on the very frame the node read.
     assert_eq!(anchor.clock_sent_nanos, frame_sent_nanos(clock_reader));
+    // The first clock value anchors the grid: the next event is the deadline after it.
+    assert_eq!(anchor.next_nanos, BASE + PERIOD_NANOS);
+    // The cycle has no output. This bus publishes `/clock` from the node under test, and
+    // that sample is one the node sent.
+    assert_eq!(anchor.sent, 1, "the /clock sample, and nothing from the cycle");
 
     bus.clock(BASE + 50 * MS);
     bus.run();
@@ -164,6 +169,7 @@ fn each_clock_sample_is_reported_with_its_clock_and_send_time() {
     assert!(next.clock_sent_nanos > anchor.clock_sent_nanos);
     // The jump expired the deadlines at 1.02 and 1.04, one step each.
     assert_eq!(bus.steps(0), [(1_020_000_000, 0), (1_040_000_000, 0)]);
+    assert_eq!(next.next_nanos, BASE + 3 * PERIOD_NANOS, "the deadline at 1.06 has not run");
     unsafe { hypha_subscriber_destroy(clock_reader) };
 }
 
@@ -363,15 +369,20 @@ fn progress_is_published_after_the_outputs_of_its_step() {
     for index in 1..=200_u64 {
         let nanos = BASE + index * PERIOD_NANOS;
         bus.clock(nanos);
-        let mut acknowledged = false;
+        let mut acknowledged = None;
         for _ in 0..2_000 {
             run_for(bus.waitset, MS);
-            if bus.progress().iter().any(|report| report.clock_nanos == nanos) {
-                acknowledged = true;
+            acknowledged = bus.progress().into_iter().find(|report| report.clock_nanos == nanos);
+            if acknowledged.is_some() {
                 break;
             }
         }
-        assert!(acknowledged, "the progress for {nanos} ns never arrived");
+        assert!(acknowledged.is_some(), "the progress for {nanos} ns never arrived");
+        let report = acknowledged.unwrap_or_default();
+        // The report counts the step's one sample, beside the `/clock` sample that this bus
+        // publishes from the same node, and names the deadline after it.
+        assert_eq!(report.sent, 2, "sample {index}");
+        assert_eq!(report.next_nanos, nanos + PERIOD_NANOS, "sample {index}");
         let received = unsafe { receive_payload(reader) }.expect("the output is already queued");
         assert_eq!(received, nanos.to_le_bytes().to_vec(), "sample {index}");
     }
@@ -389,8 +400,12 @@ fn progress_is_published_after_the_outputs_of_its_step() {
 
 fn report_payload(name: &str, clock_nanos: u64) -> Vec<u8> {
     use hypha_core::message::EncodeInto as _;
-    let report =
-        ReplayProgress { node: name.to_owned(), clock_nanos, clock_sent_nanos: clock_nanos };
+    let report = ReplayProgress {
+        node: name.to_owned(),
+        clock_nanos,
+        clock_sent_nanos: clock_nanos,
+        ..ReplayProgress::default()
+    };
     let mut payload = vec![0_u8; report.encoded_len()];
     let written = report.encode_into(&mut payload).expect("a report encodes");
     payload.truncate(written);

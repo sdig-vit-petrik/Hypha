@@ -282,3 +282,67 @@ fn a_stream_policy_is_recorded_on_its_channel_and_read_back() {
     assert_eq!(player.channels()[0].policy, Some(policy));
     let _ = fs::remove_file(&path);
 }
+
+/// Replay reads each chunk into the one buffer it keeps, whatever the compression: the
+/// payload of the first message of each chunk after the first starts at the same address, so a chunk
+/// costs no new buffer and a message costs no copy.
+#[test]
+fn replay_reads_every_chunk_into_one_reused_buffer() {
+    const MESSAGES: usize = 48;
+    const PAYLOAD_BYTES: usize = 64 * 1024;
+    let definition = "uint8[] data\n";
+    let md5 = "fdb28210bfa9d7c91146260178d9a584";
+    for (name, compression) in [
+        ("none", McapCompression::None),
+        ("lz4", McapCompression::Lz4),
+        ("zstd", McapCompression::Zstd),
+    ] {
+        let path = temp_mcap_path(&format!("reuse_{name}"), "mcap");
+        {
+            let mut rec = Recorder::with_compression(&path, compression);
+            assert!(rec.is_open(), "{name}: {}", rec.open_error());
+            let mut payload = vec![0u8; PAYLOAD_BYTES];
+            for index in 0..MESSAGES {
+                payload[0] = u8::try_from(index).unwrap();
+                let time = 1_000_000 * (index as u64 + 1);
+                assert!(rec.record(&RecordSample {
+                    topic: "/lidar",
+                    data_type: "std_msgs/UInt8MultiArray",
+                    md5,
+                    definition,
+                    bytes: &payload,
+                    log_time_nanos: time,
+                    publish_time_nanos: time,
+                    policy: None,
+                }));
+            }
+            assert_eq!(rec.finish(), Ok(()));
+        }
+
+        let player = Player::new(&path);
+        assert!(player.is_open(), "{name}: {}", player.open_error());
+        let mut chunk_starts: Vec<usize> = Vec::new();
+        let mut previous = usize::MAX;
+        let delivered = player
+            .for_each_item(&[], UtcRange::default(), |item| {
+                assert_eq!(item.bytes.len(), PAYLOAD_BYTES);
+                let address = item.bytes.as_ptr() as usize;
+                // Within a chunk the payloads rise through the buffer; a drop starts a chunk.
+                if address <= previous {
+                    chunk_starts.push(address);
+                }
+                previous = address;
+                true
+            })
+            .unwrap();
+        assert_eq!(delivered, MESSAGES, "{name}");
+        assert!(chunk_starts.len() >= 3, "{name}: the bag must span several chunks");
+        // The first chunk also holds the schema and channel records, so its payloads start
+        // later in the buffer; the chunks after it start at one address.
+        assert!(
+            chunk_starts[1..].windows(2).all(|pair| pair[0] == pair[1]),
+            "{name}: chunks were read into different buffers: {chunk_starts:x?}"
+        );
+        let _ = fs::remove_file(path);
+    }
+}

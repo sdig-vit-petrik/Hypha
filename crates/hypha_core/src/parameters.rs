@@ -352,6 +352,48 @@ impl Parameters {
         names.into_iter().collect()
     }
 
+    /// Where a key that is not set is set instead: the nearest scopes that hold a scalar
+    /// or a list of the same last name, as `found at the top level` or
+    /// `found in [height_filter]` (`found in [a] and [b]` for a tie). Nearest means the
+    /// fewest tables deep. `None` when `name` is set or no scope holds that name.
+    /// Marks nothing as read.
+    #[must_use]
+    pub fn key_hint(&self, name: &str) -> Option<String> {
+        if let Some((element, inner)) = self.element_of(name, false) {
+            return element.key_hint(inner);
+        }
+        if self.has(name) || self.has_list(name) {
+            return None;
+        }
+        let leaf = name.rsplit('.').next().unwrap_or(name);
+        let mut scopes: Vec<&str> = self
+            .values
+            .keys()
+            .chain(self.lists.keys())
+            .filter(|key| *key != name)
+            .filter_map(|key| match key.rsplit_once('.') {
+                Some((scope, last)) => (last == leaf).then_some(scope),
+                None => (key == leaf).then_some(""),
+            })
+            .collect();
+        let depth = |scope: &str| if scope.is_empty() { 0 } else { scope.split('.').count() };
+        let nearest = scopes.iter().map(|scope| depth(scope)).min()?;
+        scopes.retain(|scope| depth(scope) == nearest);
+        scopes.sort_unstable();
+        scopes.dedup();
+        let places: Vec<String> = scopes
+            .iter()
+            .map(|scope| {
+                if scope.is_empty() {
+                    "at the top level".to_string()
+                } else {
+                    format!("in [{scope}]")
+                }
+            })
+            .collect();
+        Some(format!("found {}", places.join(" and ")))
+    }
+
     /// Each table element of every list, as `list[index]` and its parameters. Marks nothing.
     pub(crate) fn table_elements(&self) -> Vec<(String, &Parameters)> {
         let mut found = Vec::new();

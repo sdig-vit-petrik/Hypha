@@ -4,6 +4,7 @@
 #include "hypha/testing.h"
 
 #include <gtest/gtest.h>
+#include <sensor_msgs/PointCloud2.h>
 #include <std_msgs/Float64.h>
 #include <std_msgs/Int64.h>
 
@@ -178,6 +179,43 @@ TEST_F(ArrivalsMerge, AnExceptionFromTheVisitorStopsTheMerge)
         std::runtime_error
     );
     EXPECT_EQ(calls, 1U);
+}
+
+sensor_msgs::PointCloud2 cloudAt(uint32_t secs)
+{
+    sensor_msgs::PointCloud2 message;
+    message.header.stamp.secs = secs;
+    return message;
+}
+
+/// Two View ports: samples() holds ViewPtr, so the stamp function and the visitor get a
+/// `const ViewPtr&`.
+TEST(ArrivalsMergeViews, ViewPortsMergeByStampThenPortThenBatchOrder)
+{
+    using Cloud = hypha::View<sensor_msgs::PointCloud2>;
+    using CloudPtr = hypha::ViewPtr<sensor_msgs::PointCloud2>;
+
+    hypha::Cycle                cycle{"arrivals_merge_views_test"};
+    hypha::Arrivals<Cloud>      left{cycle, "left", hypha::perStep(3)};
+    hypha::Arrivals<Cloud>      right{cycle, "right", hypha::perStep(3)};
+    hypha::testing::StepHarness harness{cycle};
+    harness.set(left, {cloudAt(1), cloudAt(4), cloudAt(4)});
+    harness.set(right, {cloudAt(2), cloudAt(4)});
+
+    const auto stampOf = [](const CloudPtr& sample) {
+        return static_cast<int64_t>(sample->header.stamp.secs);
+    };
+    Visited visited;
+    hypha::visitArrivalsInOrder(
+        stampOf,
+        [&visited, &stampOf](auto port, const CloudPtr& sample) {
+            visited.emplace_back(port, stampOf(sample));
+        },
+        left,
+        right
+    );
+
+    EXPECT_EQ(visited, (Visited{{0, 1}, {1, 2}, {0, 4}, {0, 4}, {1, 4}}));
 }
 
 }  // namespace

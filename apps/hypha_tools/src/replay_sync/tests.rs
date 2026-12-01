@@ -1,16 +1,25 @@
 use super::*;
 
 fn report(node: &str, clock_nanos: u64, sent_nanos: u64) -> Progress {
-    Progress { node: node.to_string(), clock_nanos, clock_sent_nanos: sent_nanos }
+    Progress {
+        node: node.to_string(),
+        clock_nanos,
+        clock_sent_nanos: sent_nanos,
+        next_nanos: 3,
+        sent: 4,
+    }
 }
 
 #[test]
 fn a_progress_report_decodes_from_its_wire_bytes() {
-    // "ab" as a u32 length and text, then clock 1 and sent 2, little-endian.
+    // "ab" as a u32 length and text, then clock 1, send time 2 and next event 3 as u64,
+    // and 4 samples sent as u32, little-endian.
     let bytes = [
         2, 0, 0, 0, b'a', b'b', //
         1, 0, 0, 0, 0, 0, 0, 0, //
-        2, 0, 0, 0, 0, 0, 0, 0,
+        2, 0, 0, 0, 0, 0, 0, 0, //
+        3, 0, 0, 0, 0, 0, 0, 0, //
+        4, 0, 0, 0,
     ];
     assert_eq!(decode_progress(&bytes), Ok(report("ab", 1, 2)));
 }

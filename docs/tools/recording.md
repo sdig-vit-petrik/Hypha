@@ -144,7 +144,7 @@ recording's time. One player per domain: it refuses to start while another proce
 - Loop and restart: `--loop` and the restart key start a pass again from the window's start, which
   sends `/clock` back and restarts the participants: no node rewinds in place. The player sends the first
   `/clock` value once, waits until every participant has left the bus (a C++ node on `hypha::runNode`
-  exits 75 and its `hypha launch` supervisor restarts it), reopens its publishers, and waits for the same
+  builds its node and application again in the same process), reopens its publishers, and waits for the same
   participants to rejoin before sending data. A `--sync` recorder stays through it. A participant still on
   the bus, or not rejoined after 30 s, stops the replay; a node with its own `main`, or a Rust node, does
   not restart itself (`replay-flow-control.md` §4.4).
@@ -166,18 +166,19 @@ at each chunk boundary, and sets each message's UTC before publishing its payloa
 payloads are left out so they cannot replace that timeline. Select enough data before the incident to
 initialize application state, with the required input topics. Payload bytes are preserved.
 
-Two modes, one rule. For a system rerun, start the nodes with `HYPHA_USE_SIM_TIME=1`. Use the
-lockstep, the default; if the system cannot run in it, set `HYPHA_REPLAY_LOCKSTEP=0` for the whole launch.
+Two modes, one rule. For a system rerun, start the nodes with `HYPHA_USE_SIM_TIME=1`. The open
+loop is the default. For a deterministic replay, set `HYPHA_ENABLE_LOCKSTEP=1` for the whole launch.
 
-- `HYPHA_REPLAY_LOCKSTEP=0` (or `false`), set for the player and every node, is an open-loop playback
-  like `ros2 bag play`. With `--clock` the player prints `hypha play: open loop (HYPHA_REPLAY_LOCKSTEP=0):
-  /clock and the data follow --rate, and no node is waited for`, publishes each chunk on the `--rate`
+- Without `HYPHA_ENABLE_LOCKSTEP` (or with `0` or `false`) the replay is an open-loop playback
+  like `ros2 bag play`. With `--clock` the player prints `hypha play: open loop: /clock and the data
+  follow --rate, and no node is waited for; HYPHA_ENABLE_LOCKSTEP=1 for the whole launch plays in the
+  lockstep`, publishes each chunk on the `--rate`
   schedule and `/clock` once per boundary, and reads no `/clock_progress`: no start barrier, no
   acknowledgement, no resend, no chunk split for a subscriber queue, no wait for a restart after
   `--loop`.
 - `--rate max` is refused in the open loop, since nothing would pace it, and so are `--nodes`, `--settle`
-  and `--timeout`. The nodes follow `/clock` and warn of a lost sample instead of failing; a node still
-  exits 75 when `/clock` goes back. The result depends on the host and its load, as a ROS playback's does
+  and `--timeout`. The nodes follow `/clock` and warn of a lost sample instead of failing; a node is still
+  built again when `/clock` goes back. The result depends on the host and its load, as a ROS playback's does
   (`replay-flow-control.md` §4.6).
 - Any value other than `1`, `true`, `0` or `false` refuses the start.
 

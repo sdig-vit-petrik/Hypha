@@ -252,6 +252,33 @@ fn table_names_lists_the_tables_under_a_prefix_and_reads_nothing() {
 }
 
 #[test]
+fn key_hint_names_the_nearest_scopes_that_set_the_key_and_reads_nothing() {
+    // `max_queue_size` after a `[table]` header belongs to that table (#448).
+    let params = load(
+        "[height_filter]\nmax_queue_size = 3\nrate = 1\n[a.b]\nrate = 2\n[c]\nrate = 3\n\
+         weights = [1]\n[[sensors]]\nid = 1\n[sensors.limits]\nmax = 2\n",
+    );
+    let cases: [(&str, Option<&str>); 9] = [
+        ("max_queue_size", Some("found in [height_filter]")),
+        ("rate", Some("found in [c] and in [height_filter]")),
+        ("filter.rate", Some("found in [c] and in [height_filter]")),
+        ("a.b.rate", None),
+        ("c.weights", None),
+        ("weights", Some("found in [c]")),
+        ("height_filter.max", None),
+        ("sensors[0].max", Some("found in [limits]")),
+        ("sensors[0].id", None),
+    ];
+    for (name, hint) in cases {
+        assert_eq!(params.key_hint(name).as_deref(), hint, "{name}");
+    }
+    let top = load("rate = 1\n[c]\nother = 3\n");
+    assert_eq!(top.key_hint("c.rate").as_deref(), Some("found at the top level"));
+    assert_eq!(top.key_hint("c.never"), None);
+    assert_eq!(top.unread_keys().len(), 2, "the hint reads no key");
+}
+
+#[test]
 fn a_scalar_key_and_a_list_of_the_same_name_are_refused() {
     assert!(common::from_text("sensors = 1\n[[sensors]]\ntopic = \"x\"\n", "dup.toml").is_err());
 }

@@ -7,6 +7,7 @@
 //! never inside `call()`.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::dispatch::{CallbackDispatcher, Subject, is_detached_in, timed};
 use super::registrations::{Request, attach};
@@ -23,6 +24,8 @@ pub(crate) enum ServiceTarget {
     Server { core: Arc<ServerCore>, handler: Box<dyn ServeHandler> },
     /// A client that delivers its outcomes on this `WaitSet`.
     Client(Arc<ClientCore>),
+    /// The server of a cycle: a request sets the flag, and the cycle's next step reads it.
+    Wake(Arc<AtomicBool>),
 }
 
 /// Attach `target`, woken by `listener`, to the default `WaitSet` of `node`.
@@ -41,6 +44,32 @@ pub(crate) fn attach_service(
     })?
 }
 
+/// Attach each listener of `wakes` to `set`, which sets its flag when a request comes. On
+/// failure nothing of it stays attached.
+///
+/// # Errors
+/// `ResourceLimit` at the registration limit; the transport's error otherwise.
+pub(crate) fn attach_server_wakes(
+    set: &super::HyphaWaitSet,
+    wakes: Vec<(hypha_iceoryx2::Iox2Listener, Arc<AtomicBool>)>,
+) -> Result<Vec<AttachmentId>, Error> {
+    let mut attached = Vec::with_capacity(wakes.len());
+    for (listener, flag) in wakes {
+        let request =
+            Request::Service { listener: Box::new(listener), target: ServiceTarget::Wake(flag) };
+        match attach(set, request) {
+            Ok(id) => attached.push(id),
+            Err(error) => {
+                for id in attached {
+                    let _ = super::waitset_detach(set, id);
+                }
+                return Err(error);
+            }
+        }
+    }
+    Ok(attached)
+}
+
 /// Detach the service registration `attachment` from the default `WaitSet` of `node`. A
 /// detach that is refused (another thread during a run) leaves a registration whose
 /// endpoint is gone, which drives nothing.
@@ -55,6 +84,27 @@ pub(crate) fn detach_service(node: &Arc<HyphaNode>, attachment: AttachmentId) {
 }
 
 impl CallbackDispatcher<'_> {
+    /// Tell the services of `cycle` which of their peers take part in the replay: the
+    /// nodes that publish on `/clock_progress`. The cut of a step binds the requests and
+    /// answers of those peers only; a peer outside is served and read as it comes. Outside
+    /// the lockstep nobody takes part.
+    pub(super) fn name_service_participants(
+        &self,
+        cycle: &crate::cycle::Cycle,
+    ) -> Result<(), Error> {
+        let mut peers = Vec::new();
+        cycle.step_ref()?.services.peer_ids(&mut peers);
+        let mut participants = Vec::new();
+        if !peers.is_empty() {
+            crate::node_progress::participant_ids(self.node, &mut participants);
+        }
+        peers.sort_unstable();
+        peers.dedup();
+        peers.retain(|id| participants.binary_search(id).is_ok());
+        cycle.step_mut()?.services.set_reporters(peers);
+        Ok(())
+    }
+
     /// Serve the requests of a server, or collect the outcomes of a client, that `attachment`
     /// woke. `None` when `attachment` is no service registration.
     pub(super) fn on_service_event(&mut self, attachment: AttachmentId) -> Option<EventOutcome> {
@@ -78,6 +128,10 @@ impl CallbackDispatcher<'_> {
                     answer.unwrap_or(CallbackAction::Continue)
                 });
                 (stops(result).then_some(result), more, u64::from(was_slow))
+            }
+            ServiceTarget::Wake(ready) => {
+                ready.store(true, Ordering::Release);
+                (None, false, 0)
             }
             ServiceTarget::Client(core) => {
                 let finished =

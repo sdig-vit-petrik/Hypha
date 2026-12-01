@@ -3,6 +3,7 @@
 #![allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 
 pub(crate) mod attach;
+pub(crate) mod in_place;
 pub(crate) mod introspection;
 pub(crate) mod receive;
 pub(crate) mod replay;
@@ -100,7 +101,8 @@ pub(crate) fn create_node_with_file(
     node
 }
 
-/// Create a node on simulated time. `HYPHA_USE_SIM_TIME` is set for the call only;
+/// Create a node on simulated time, in the replay lockstep. `HYPHA_USE_SIM_TIME` and
+/// `HYPHA_ENABLE_LOCKSTEP` are set for the call only;
 /// the environment is process-wide, so the caller holds its binary's serial lock.
 pub(crate) fn create_sim_node_with_file(
     name: &str,
@@ -110,27 +112,32 @@ pub(crate) fn create_sim_node_with_file(
     create_node_with_file(name, parameters)
 }
 
-/// Sets `HYPHA_USE_SIM_TIME=1` and restores the value it replaced on drop, also when
-/// node creation panics.
+/// Sets `HYPHA_USE_SIM_TIME=1` and `HYPHA_ENABLE_LOCKSTEP=1`, and restores the values they
+/// replaced on drop, also when node creation panics.
 struct SimTimeVariable {
-    previous: Option<std::ffi::OsString>,
+    previous: [Option<std::ffi::OsString>; 2],
 }
 
 impl SimTimeVariable {
-    const NAME: &'static str = "HYPHA_USE_SIM_TIME";
+    const NAMES: [&'static str; 2] = ["HYPHA_USE_SIM_TIME", "HYPHA_ENABLE_LOCKSTEP"];
 
     fn set() -> Self {
-        let previous = std::env::var_os(Self::NAME);
-        hypha_testkit::set_env(Self::NAME, "1");
+        let previous = Self::NAMES.map(|name| {
+            let previous = std::env::var_os(name);
+            hypha_testkit::set_env(name, "1");
+            previous
+        });
         Self { previous }
     }
 }
 
 impl Drop for SimTimeVariable {
     fn drop(&mut self) {
-        match self.previous.take() {
-            Some(value) => hypha_testkit::set_env(Self::NAME, value),
-            None => hypha_testkit::remove_env(Self::NAME),
+        for (name, previous) in Self::NAMES.into_iter().zip(self.previous.iter_mut()) {
+            match previous.take() {
+                Some(value) => hypha_testkit::set_env(name, value),
+                None => hypha_testkit::remove_env(name),
+            }
         }
     }
 }

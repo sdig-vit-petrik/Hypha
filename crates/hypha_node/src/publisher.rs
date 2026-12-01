@@ -31,6 +31,9 @@ pub struct HyphaPublisher {
     pub(crate) introspection: crate::introspection::IntrospectionRow,
     /// Set when the node that made this publisher left the bus: nothing is sent then.
     pub(crate) node_left: Arc<std::sync::atomic::AtomicBool>,
+    /// The node's count of the samples its own publishers sent; `None` for a publisher of
+    /// the framework, whose samples are no output of the application.
+    pub(crate) node_sent: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 /// Endpoint options of a publisher, passed to `hypha_publish_with_qos`.
@@ -162,6 +165,7 @@ pub(crate) fn open_publisher(
         ),
         next_sequence: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         node_left: Arc::clone(&node.left),
+        node_sent: None,
         introspection: crate::introspection::IntrospectionRow::new(
             &node.introspection,
             crate::introspection::Row::Publisher(hypha_core::introspection::EndpointRow {
@@ -188,6 +192,7 @@ pub fn publish_with_qos(
 ) -> Result<HyphaPublisher, Error> {
     let mut publisher = open_publisher(node, topic, data_type, md5, definition, settings)?;
     publisher.owner_node = std::ptr::from_ref(node) as usize;
+    publisher.node_sent = Some(Arc::clone(&node.sent_samples));
     Ok(publisher)
 }
 
@@ -205,7 +210,8 @@ pub(crate) fn send_frame_with(
     payload_len: usize,
     write: impl FnOnce(&mut [u8]) -> Result<(), HyphaStatus>,
 ) -> Result<(), HyphaStatus> {
-    let mut loan = crate::loan::lend_frame_or_gap(publisher, payload_len)?;
+    let mut loan =
+        crate::loan::lend_frame_or_gap(publisher, payload_len, crate::loan::Fill::Unwritten)?;
     let payload = loan.payload_mut().ok_or(HyphaStatus::Backend)?;
     if payload.len() != payload_len {
         return Err(HyphaStatus::Backend);

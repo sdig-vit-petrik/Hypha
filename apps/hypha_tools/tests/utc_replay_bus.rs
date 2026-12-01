@@ -58,6 +58,7 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
         .expect("data subscription");
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)
@@ -106,10 +107,12 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
     // Each message goes out after the newest clock before its time and before the first
     // clock at or after it: a chunk closed at T holds every message stamped at or before T.
     for ((_, sent), stamped) in data.iter().zip([first, second]) {
+        // A value goes out more than once (a round, or again once the chunk's data is out,
+        // for the next events): its first sample opens the chunk.
         let opening = clock_data
             .iter()
             .filter(|(utc, _)| *utc < stamped)
-            .max_by_key(|(utc, _)| *utc)
+            .max_by_key(|(utc, sent)| (*utc, std::cmp::Reverse(*sent)))
             .expect("a clock opens the message's chunk");
         assert!(opening.1 < *sent, "UTC clock must be sent before its data payload");
         let closing = clock_data

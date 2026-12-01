@@ -23,7 +23,7 @@ pub(crate) const TOPIC: &str = "/restart_data";
 /// The longest a scenario waits for what it counts; it only ends a run that never gets there.
 pub(crate) const RUN_LIMIT: Duration = Duration::from_secs(60);
 
-/// Lockstep (the default) or open loop (`HYPHA_REPLAY_LOCKSTEP=0` for the player and every node).
+/// Lockstep (`HYPHA_ENABLE_LOCKSTEP=1` for the player and every node) or open loop (the default).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Mode {
     Lockstep,
@@ -147,7 +147,7 @@ pub(crate) fn write_recording(path: &Path, count: u32, spacing_ms: u64) {
 /// A units file of the peer, with `restart` and extra environment, in `mode`.
 pub(crate) fn peer_units(path: &Path, mode: Mode, restart: &str, env: &[(&str, &str)]) {
     let mut text = format!(
-        "[[units]]\nname = \"peer\"\nexec = \"{PEER}\"\nrestart = \"{restart}\"\nrestartDelaySeconds = 0.0\n[units.env]\nHYPHA_USE_SIM_TIME = \"1\"\nHYPHA_REPLAY_LOCKSTEP = \"{}\"\n",
+        "[[units]]\nname = \"peer\"\nexec = \"{PEER}\"\nrestart = \"{restart}\"\nrestartDelaySeconds = 0.0\n[units.env]\nHYPHA_USE_SIM_TIME = \"1\"\nHYPHA_ENABLE_LOCKSTEP = \"{}\"\n",
         mode.lockstep_env()
     );
     for (key, value) in env {
@@ -183,12 +183,14 @@ pub(crate) fn player_args(recording: &Path, mode: Mode, extra: &[&str]) -> Vec<S
     args
 }
 
+/// Starts the player of `recording` in `mode`; `out` takes what it prints, errors included.
 pub(crate) fn spawn_player(recording: &Path, mode: Mode, extra: &[&str], out: &Path) -> Killed {
+    let output = File::create(out).expect("the player output");
     let child = Command::new(HYPHA)
         .args(player_args(recording, mode, extra))
-        .env("HYPHA_REPLAY_LOCKSTEP", mode.lockstep_env())
-        .stdout(File::create(out).expect("the player output"))
-        .stderr(Stdio::null())
+        .env("HYPHA_ENABLE_LOCKSTEP", mode.lockstep_env())
+        .stderr(output.try_clone().expect("the player output, for its errors"))
+        .stdout(output)
         .spawn()
         .expect("hypha play");
     Killed(child)
@@ -208,10 +210,12 @@ pub(crate) fn spawn_recorder(output: &Path, sync: bool) -> Killed {
         .stderr(Stdio::null())
         .spawn()
         .expect("hypha record");
-    let stdout = recorder.stdout.take().expect("the recorder's stdout");
-    let following =
-        BufReader::new(stdout).lines().map_while(Result::ok).any(|l| l.starts_with("Following"));
+    let mut stdout = BufReader::new(recorder.stdout.take().expect("the recorder's stdout"));
+    let following = (&mut stdout).lines().map_while(Result::ok).any(|l| l.starts_with("Following"));
     assert!(following, "the recorder follows its topics");
+    // The pipe stays open: a recorder whose stdout is closed ends at its next line, and a
+    // player started after that does not wait for it.
+    recorder.stdout = Some(stdout.into_inner());
     Killed(recorder)
 }
 

@@ -151,6 +151,8 @@ impl<'bus> Responder<'bus> {
             node: self.name.clone(),
             clock_nanos: sample.nanos,
             clock_sent_nanos: sample.sent,
+            next_nanos: hypha_sdk::clock_barrier::NO_NEXT_EVENT,
+            sent: 0,
         };
         let payload = encode_progress(&report).expect("a progress report");
         assert!(progress.publish(&payload), "the progress report was sent");

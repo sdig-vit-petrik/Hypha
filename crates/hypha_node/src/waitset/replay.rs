@@ -1,33 +1,29 @@
 //! Replay cycles on simulated time: the steps of one timer turn.
 //!
 //! A replay cycle runs one step per expired deadline. The dispatcher drains its inputs
-//! once, then cuts each step at its deadline.
+//! once, then cuts each step at its deadline. It holds no deadline for another node: in
+//! the lockstep the scheduler settles each `/clock` value before the next, and a drain
+//! takes what was sent before the `/clock` sample of its round
+//! (replay-flow-control.md §4.2, §4.3).
 
 use std::time::Instant;
 
 use super::dispatch::CallbackDispatcher;
-use super::local_edges::Others;
-use super::upstream::UpstreamHold;
 use super::{AttachmentId, HyphaStatus, Progression, invoke_cycle};
 use crate::cycle::{Cycle, CycleId, DrainClock, TIME_BASE_BOUND_PERIODS};
-use crate::status::Error;
-use hypha_runtime::replay_steps::{Step, window_steps};
-use hypha_runtime::upstream_hold::{Admit, Limit, Window, nth_deadline};
+use hypha_runtime::replay_steps::{Step, Window, join_windows, nth_deadline, window_steps};
 
-/// The cycle that a timer registration steps, and the upstream hold of its replay steps.
-///
-/// The registration owns the hold: no C call on the cycle reaches it during a step.
+/// The cycle that a timer registration steps.
 pub(super) struct CycleTimer {
     pub(super) cycle: CycleId,
-    pub(super) upstream: UpstreamHold,
-    /// Admitted deadlines a turn's slice did not reach, run first on the next turn.
+    /// Due deadlines a turn's slice did not reach, run first on the next turn.
     pub(super) deferred: Option<Window>,
 }
 
 impl CycleTimer {
-    /// The timer of `cycle`, which holds no deadline yet.
-    pub(super) fn new(cycle: CycleId) -> Box<Self> {
-        Box::new(Self { cycle, upstream: UpstreamHold::default(), deferred: None })
+    /// The timer of `cycle`, with no deadline left over.
+    pub(super) const fn new(cycle: CycleId) -> Self {
+        Self { cycle, deferred: None }
     }
 }
 
@@ -52,54 +48,32 @@ pub(super) struct ReplayDue {
 impl CallbackDispatcher<'_> {
     /// Run a replay cycle's expired deadlines, one step each.
     ///
-    /// The inputs are drained once, and every step then captures the samples
-    /// stamped before its own deadline. `timer` is the state of its registration, and
-    /// `others` the other registrations of the `WaitSet` (#282).
-    pub(super) fn run_replay(
-        &mut self,
-        timer: &mut CycleTimer,
-        others: Others<'_>,
-        due: ReplayDue,
-    ) -> Progression {
+    /// The inputs are drained once, and every step then captures the samples stamped
+    /// before its own deadline. `timer` is the state of its registration (#282).
+    pub(super) fn run_replay(&mut self, timer: &mut CycleTimer, due: ReplayDue) -> Progression {
         let ReplayDue { attachment, cycle, first_nanos, period_nanos, periods } = due;
         let cycle = match self.cycle(cycle) {
             Ok(cycle) => cycle,
             Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
         };
-        // The limit is read before the drain, so the drain takes every output it covers.
-        let limit = match self.upstream_limit(&mut timer.upstream, others, cycle) {
-            Ok(limit) => limit,
-            Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
-        };
+        if let Err(status) = self.name_service_participants(cycle) {
+            return self.fail(attachment, HyphaStatus::from(status));
+        }
         if let Err(status) = crate::cycle::drain_inputs(cycle, DrainClock::Simulated) {
             return self.fail(attachment, HyphaStatus::from(status));
         }
-        let new = (periods > 0).then_some(Window { first_nanos, periods });
-        let long_jump = periods > MAX_STEPS_PER_TURN;
-        if long_jump {
+        let fresh = (periods > 0).then_some(Window { first_nanos, periods });
+        if periods > MAX_STEPS_PER_TURN {
             let last_nanos = nth_deadline(first_nanos, period_nanos, periods.saturating_sub(1));
             log::info!(target: "hypha", "hypha: cycle '{}' steps {periods} periods for a forward jump of /clock from {first_nanos} ns to {} ns", cycle.name(), last_nanos.unwrap_or(i64::MAX));
         }
-        let hold = &mut timer.upstream.hold;
-        let admitted = hold
-            .admit(new, period_nanos, &limit, Instant::now())
-            .map(|admit| (admit, hold.counted_last()))
-            .map_err(Error::from);
-        let fresh = match admitted {
-            Ok((Admit::Run(window), counted)) => {
-                report_counted(cycle, counted, period_nanos);
-                (window.periods > 0).then_some(window)
-            }
-            Ok((Admit::Hold, counted)) => {
-                report_counted(cycle, counted, period_nanos);
-                None
-            }
-            Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
-        };
+        if let Some(last) = periods.checked_sub(1) {
+            report_counted(cycle, nth_deadline(first_nanos, period_nanos, last), period_nanos);
+        }
         let window = match join_windows(timer.deferred.take(), fresh, period_nanos) {
             Ok(Some(window)) => window,
             Ok(None) => return Progression::Continue,
-            Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
+            Err(_) => return self.fail(attachment, HyphaStatus::InvalidState),
         };
         let started = Instant::now();
         let mut ran: u64 = 0;
@@ -144,25 +118,6 @@ impl CallbackDispatcher<'_> {
         super::dispatch::fail_with(&mut self.failure, attachment, status)
     }
 
-    /// Resolve the upstream names of `cycle`, and return the limit they give now: of its
-    /// topic edges, of its request and response edges (a deadline `D` needs those
-    /// upstreams at `D - 1 ns`, as a topic's), and of the cycles of this `WaitSet` that
-    /// send what it reads or are its service peers, which hold it in the same way.
-    fn upstream_limit(
-        &self,
-        upstream: &mut UpstreamHold,
-        others: Others<'_>,
-        cycle: &Cycle,
-    ) -> Result<Limit, Error> {
-        let local = self.local_limits(others, cycle)?;
-        let node = self.node;
-        let step = cycle.step_ref()?;
-        let limits = upstream.settle(&step.inputs, &step.services, node)?;
-        drop(step);
-        cycle.step_mut()?.services.set_reporters(limits.reporters);
-        Ok(limits.topic.min(limits.service).min(local.topic).min(local.service))
-    }
-
     /// Run one replay step at `deadline`, with the inputs cut at that deadline.
     fn run_replay_step(
         &mut self,
@@ -172,35 +127,15 @@ impl CallbackDispatcher<'_> {
     ) -> Progression {
         let call = crate::cycle::StepCall::Replay { deadline_nanos: deadline };
         let result = invoke_cycle(self.health, cycle, self.set, call);
-        self.steps_run = self.steps_run.wrapping_add(1);
         self.act(attachment, result)
     }
 }
 
-/// Report the time base up to `counted`, the newest deadline the timer has counted, held
-/// or run.
+/// Report the time base up to `counted`, the newest deadline the timer has counted.
 fn report_counted(cycle: &Cycle, counted: Option<i64>, period_nanos: i64) {
     let Some(last) = counted else {
         return;
     };
     let period = u64::try_from(period_nanos).unwrap_or(0);
     crate::cycle::report_time_base(cycle, last, TIME_BASE_BOUND_PERIODS.saturating_mul(period));
-}
-
-/// The deferred deadlines followed by the fresh ones.
-fn join_windows(
-    deferred: Option<Window>,
-    fresh: Option<Window>,
-    period_nanos: i64,
-) -> Result<Option<Window>, Error> {
-    let (Some(deferred), Some(fresh)) = (deferred, fresh) else {
-        return Ok(deferred.or(fresh));
-    };
-    let contiguous = nth_deadline(deferred.first_nanos, period_nanos, deferred.periods)
-        == Some(fresh.first_nanos);
-    if !contiguous {
-        return Err(Error::InvalidState);
-    }
-    let periods = deferred.periods.checked_add(fresh.periods).ok_or(Error::InvalidState)?;
-    Ok(Some(Window { first_nanos: deferred.first_nanos, periods }))
 }

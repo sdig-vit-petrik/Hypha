@@ -15,7 +15,7 @@ pub const PROGRESS_TOPIC: &str = "/clock_progress";
 /// The message type of [`PROGRESS_TOPIC`], as the generator names it.
 pub const PROGRESS_DATA_TYPE: &str = Progress::TYPE_NAME;
 /// The resolved definition of [`PROGRESS_DATA_TYPE`]. Its MD5 identifies the type.
-pub const PROGRESS_DEFINITION: &str = "string node\nuint64 clock_nanos\nuint64 clock_sent_nanos";
+pub const PROGRESS_DEFINITION: &str = hypha_sdk::clock_barrier::PROGRESS_DEFINITION;
 
 /// Data time of one chunk unless `--chunk` says otherwise, in nanoseconds.
 pub const DEFAULT_CHUNK_NANOS: u64 = 100_000_000;

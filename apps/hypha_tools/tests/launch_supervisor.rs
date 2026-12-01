@@ -122,22 +122,22 @@ fn signal_after_marker(
 
 #[test]
 fn should_restart_decisions_for_each_policy_and_code() {
-    use RestartDecision::{RestartAfterDelay, RestartNow, Stop};
+    use RestartDecision::{RestartAfterDelay, Stop};
     use RestartPolicy::{Always, Never, OnFailure};
     let cases = [
         (Never, exited(0), Stop),
         (Never, exited(70), Stop),
-        (Never, exited(75), RestartNow),
+        (Never, exited(75), Stop),
         (Never, exited(78), Stop),
         (Never, killed_by(Signal::SIGSEGV), Stop),
         (OnFailure, exited(0), Stop),
         (OnFailure, exited(70), RestartAfterDelay),
-        (OnFailure, exited(75), RestartNow),
+        (OnFailure, exited(75), RestartAfterDelay),
         (OnFailure, exited(78), Stop),
         (OnFailure, killed_by(Signal::SIGSEGV), RestartAfterDelay),
         (Always, exited(0), RestartAfterDelay),
         (Always, exited(70), RestartAfterDelay),
-        (Always, exited(75), RestartNow),
+        (Always, exited(75), RestartAfterDelay),
         (Always, exited(78), Stop),
         (Always, killed_by(Signal::SIGSEGV), RestartAfterDelay),
     ];
@@ -543,49 +543,4 @@ fn a_config_refusal_is_never_restarted() {
     assert_eq!(finished.code, Some(78), "{}", finished.stdout);
     assert_eq!(finished.stdout.matches("started 'x'").count(), 1, "{}", finished.stdout);
     assert!(finished.stdout.contains("'x' exited 78; not restarting"), "{}", finished.stdout);
-}
-
-/// A unit that exits 75 until its third run, then 0, and records the rejoin
-/// variable of each run.
-fn rewinding_unit(dir: &Path, restart: &str, runs: u32) -> PathBuf {
-    let script = format!(
-        "n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count; \
-         echo \"run $n ${{HYPHA_REJOIN_AFTER_NANOS:-unset}}\" >> runs; \
-         [ \"$n\" -ge {runs} ] && exit 0; exit 75"
-    );
-    let body = format!(
-        "[[units]]\nname = \"x\"\nexec = \"/bin/sh\"\nworkingDirectory = \"{}\"\nargs = [\"-c\", '{script}']\nrestart = \"{restart}\"\nrestartDelaySeconds = 30.0\n",
-        dir.display()
-    );
-    write_units_file(dir, &body)
-}
-
-#[test]
-fn a_simulated_rewind_restarts_at_once_under_no_policy() {
-    let dir = test_dir("rewind_now");
-    let path = rewinding_unit(&dir, "no", 3);
-    let started = std::time::Instant::now();
-    let finished = run_unit_to_end(&path, "x", Duration::from_secs(10));
-    assert!(started.elapsed() < Duration::from_secs(5), "a rewind waits for no delay");
-    assert_eq!(finished.code, Some(0), "{}", finished.stdout);
-    assert_eq!(finished.stdout.matches("started 'x'").count(), 3, "{}", finished.stdout);
-    let line = "'x' exited 75 (simulated clock went back); restarting now";
-    assert_eq!(finished.stdout.matches(line).count(), 2, "{}", finished.stdout);
-    let runs = std::fs::read_to_string(dir.join("runs")).unwrap();
-    let markers: Vec<&str> = runs.lines().map(|run| run.rsplit(' ').next().unwrap()).collect();
-    assert_eq!(markers.first(), Some(&"unset"), "the first start has no rejoin: {runs}");
-    for marker in markers.iter().skip(1) {
-        let nanos: u64 = marker.parse().expect("a restart after 75 carries a steady time");
-        assert!(nanos > 0, "{runs}");
-    }
-}
-
-#[test]
-fn a_rewind_does_not_count_toward_the_give_up() {
-    let dir = test_dir("rewind_uncounted");
-    let path = rewinding_unit(&dir, "on-failure", 13);
-    let finished = run_unit_to_end(&path, "x", Duration::from_secs(15));
-    assert_eq!(finished.code, Some(0), "{}", finished.stdout);
-    assert_eq!(finished.stdout.matches("started 'x'").count(), 13, "{}", finished.stdout);
-    assert!(!finished.stdout.contains("gave up"), "{}", finished.stdout);
 }

@@ -4,7 +4,10 @@ use super::waiting::AckWait;
 use super::{CLOCK_RESEND_INTERVAL, CLOCK_TOPIC, CONTROL_POLL_INTERVAL, Flow, Session, reports};
 use crate::replay_sync;
 use crate::replay_sync::PROGRESS_TOPIC;
-use hypha_sdk::clock_barrier::unacknowledged;
+use hypha_sdk::clock_barrier::Activity;
+use hypha_sdk::clock_barrier::{
+    MAX_FRUITLESS_ROUNDS, Participants, Round, next_value, round_state, unacknowledged,
+};
 use std::time::{Duration, Instant};
 
 impl Session<'_> {
@@ -35,10 +38,12 @@ impl Session<'_> {
         for bytes in &taken.payloads {
             let report = replay_sync::decode_progress(bytes)
                 .map_err(|error| format!("{PROGRESS_TOPIC}: {error}"))?;
-            if self.participants.observe(
+            let activity = Activity { next_nanos: report.next_nanos, sent: report.sent };
+            if self.participants.observe_activity(
                 &report.node,
                 report.clock_nanos,
                 report.clock_sent_nanos,
+                activity,
                 now,
             ) {
                 println!("hypha play: '{}' takes part in the replay", report.node);
@@ -60,8 +65,8 @@ impl Session<'_> {
         }
     }
 
-    /// Sends a new `/clock` sample and returns the floor for its acknowledgements: the
-    /// host monotonic time just before the send.
+    /// Sends a new `/clock` sample and returns its floor: the host monotonic time just
+    /// before the send. A report that answers this sample names a send time at or after it.
     pub(super) fn send_clock(&mut self, log_time: u64) -> Result<u64, String> {
         let floor = u64::try_from(hypha_sdk::clock::steady_now_nanos())
             .map_err(|_| "the host monotonic clock reads a negative time".to_string())?;
@@ -69,47 +74,64 @@ impl Session<'_> {
         Ok(floor)
     }
 
-    /// Waits until every participant has answered a `/clock` sample for `log_time` sent at or
-    /// after `floor`, with its clock at or beyond `log_time`. While it waits the sample is sent
-    /// again, a wait longer than a second names the nodes it waits for, and a participant whose
-    /// clock does not rise for the timeout, quiet or not, stops the replay with their names.
-    pub(super) fn await_acks(
-        &mut self,
-        log_time: u64,
-        floor: u64,
-        sent_at: Instant,
-    ) -> Result<Flow, String> {
+    /// Settles `/clock` at `log_time`: sends the value, waits until every participant has
+    /// answered, and sends it again, a round, while any participant still holds steps at
+    /// the value or sent a sample in the round. The value is settled by a round in which
+    /// every participant is at the value and none sent: nothing is in flight then.
+    ///
+    /// While it waits for an answer the sample is sent again every
+    /// [`CLOCK_RESEND_INTERVAL`], a wait longer than a second names the nodes it waits for,
+    /// and a participant that answers nothing for the timeout stops the replay with their
+    /// names. Rounds that raise no clock stop it at [`MAX_FRUITLESS_ROUNDS`]: a loop with
+    /// no delay.
+    pub(super) fn settle(&mut self, log_time: u64, sent_at: Instant) -> Result<Flow, String> {
         let required = self.participants.names();
+        self.participants.begin_round();
+        let first_floor = self.send_clock(log_time)?;
+        let mut newest_floor = first_floor;
         let started = Instant::now();
         let mut last_send = started;
         let mut wait = AckWait::new(log_time, started);
-        // Each participant's first answer, as this loop saw it, for the rate report.
+        let mut fruitless = Fruitless::default();
+        // Each participant's first answer at the value, as this loop saw it, for the rate report.
         let mut first_acks: Vec<(String, Instant)> = Vec::new();
         loop {
             if self.stopping() {
                 return Ok(Flow::Halt);
             }
             let now = Instant::now();
-            // Only the nodes still awaited can be silent: one that answered has done its part.
-            let pending = unacknowledged(&self.participants, &required, floor, log_time);
+            let below = unacknowledged(&self.participants, &required, first_floor, log_time);
             for node in &required {
-                if !pending.contains(node) && !first_acks.iter().any(|(name, _)| name == node) {
+                if !below.contains(node) && !first_acks.iter().any(|(name, _)| name == node) {
                     first_acks.push((node.clone(), now));
                 }
             }
-            if pending.is_empty() {
-                self.report.record_barrier(sent_at, &first_acks);
-                return Ok(Flow::Go);
-            }
-            wait.observe(&self.participants, &pending, now);
+            let waiting = match round_state(&self.participants, &required, newest_floor, log_time) {
+                Round::Settled => {
+                    self.report.record_barrier(sent_at, &first_acks);
+                    return Ok(Flow::Go);
+                }
+                Round::Again(busy) => {
+                    if fruitless.count(&self.participants, &required) >= MAX_FRUITLESS_ROUNDS {
+                        return Err(loop_error(log_time, &busy));
+                    }
+                    self.participants.begin_round();
+                    newest_floor = self.send_clock(log_time)?;
+                    last_send = now;
+                    continue;
+                }
+                Round::Waiting(waiting) => waiting,
+            };
+            wait.observe(&self.participants, &waiting, now);
             // Named first, so a timeout as short as the notice time still shows the wait.
-            if let Some(line) = wait.notice(&self.participants, &pending, now) {
+            if let Some(line) = wait.notice(&self.participants, &waiting, now) {
                 eprintln!("{line}");
             }
             let timeout = self.config.sync.timeout;
-            if let Some(message) = wait.give_up(&self.participants, &pending, now, timeout) {
-                return Err(message);
+            if let Some(message) = wait.give_up(&self.participants, &waiting, now, timeout) {
+                return Err(format!("{message}{}", self.left_the_bus(&waiting)?));
             }
+            // A participant that missed the sample answers the next one; the floor stays.
             if now.saturating_duration_since(last_send) >= CLOCK_RESEND_INTERVAL {
                 self.publish_clock_frame(log_time)?;
                 last_send = now;
@@ -119,21 +141,113 @@ impl Session<'_> {
         }
     }
 
-    /// Sends `/clock` for `log_time` and, in the lockstep, waits for every participant to
-    /// answer it. An open-loop playback sends it and goes on.
+    /// What to add to the error of a wait that gave up on `pending`: the nodes among them
+    /// that no longer run, which exited or were killed. Empty when all still run.
+    fn left_the_bus(&self, pending: &[String]) -> Result<String, String> {
+        let running = self.bus.list_nodes()?;
+        let gone: Vec<String> = pending
+            .iter()
+            .filter(|node| !running.iter().any(|info| info.is_alive && &info.name == *node))
+            .map(|node| format!("'{node}'"))
+            .collect();
+        if gone.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(format!("; no longer on the bus (exited or killed): {}", gone.join(", ")))
+    }
+
+    /// Advances `/clock` to `log_time`. In the lockstep the clock goes there event by
+    /// event: the last settled value is settled again, so that every participant reports
+    /// its next event with the data published since; then each value is the earliest event
+    /// any participant knows of, at most `log_time`, and is settled before the next. So no
+    /// participant runs two event times in one round. An open-loop playback sends
+    /// `log_time` and goes on.
     pub(super) fn barrier(&mut self, log_time: u64) -> Result<Flow, String> {
         if !self.in_lockstep() {
             self.publish_clock_frame(log_time)?;
             return Ok(Flow::Go);
         }
-        let sent_at = Instant::now();
-        let floor = self.send_clock(log_time)?;
-        self.await_acks(log_time, floor, sent_at)
+        let mut value = self.settled.map_or(log_time, |settled| settled.min(log_time));
+        loop {
+            if self.settle(value, Instant::now())? == Flow::Halt {
+                return Ok(Flow::Halt);
+            }
+            self.settled = Some(value);
+            if value >= log_time {
+                return Ok(Flow::Go);
+            }
+            let required = self.participants.names();
+            value = next_value(&self.participants, &required, value, log_time);
+        }
     }
 
     /// Counts the data up to `boundary` as published. Called once the chunk is acknowledged.
     pub(super) fn account_data(&mut self, boundary: u64) {
         self.report.add_data(boundary.saturating_sub(self.last_boundary));
         self.last_boundary = boundary;
+    }
+}
+
+/// The rounds in a row, at one `/clock` value, in which no participant's clock rose.
+#[derive(Default)]
+struct Fruitless {
+    clocks: Vec<Option<u64>>,
+    rounds: u32,
+}
+
+impl Fruitless {
+    /// Counts the round that just ended for `required`, and returns the rounds in a row
+    /// that raised no clock.
+    fn count(&mut self, participants: &Participants, required: &[String]) -> u32 {
+        let clocks: Vec<Option<u64>> = required
+            .iter()
+            .map(|node| participants.get(node).map(|heard| heard.clock_nanos))
+            .collect();
+        let rose = clocks.len() != self.clocks.len()
+            || clocks.iter().zip(&self.clocks).any(|(now, before)| now > before);
+        self.rounds = if rose { 0 } else { self.rounds.saturating_add(1) };
+        self.clocks = clocks;
+        self.rounds
+    }
+}
+
+/// The error of a `/clock` value that never settles: the participants `busy` sent or held
+/// steps in every round.
+fn loop_error(value: u64, busy: &[String]) -> String {
+    let named: Vec<String> = busy.iter().map(|node| format!("'{node}'")).collect();
+    format!(
+        "/clock {value} ns does not settle: after {MAX_FRUITLESS_ROUNDS} rounds {} still send or hold steps at it, and no clock rises. This is a loop with no delay, such as triggered cycles that trigger each other at one instant; a rate cycle in the loop is the delay (replay-flow-control.md §6.4)",
+        named.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fruitless, loop_error};
+    use hypha_sdk::clock_barrier::Participants;
+    use std::time::Instant;
+
+    #[test]
+    fn rounds_that_raise_no_clock_are_counted_and_a_rise_starts_over() {
+        let now = Instant::now();
+        let required = vec!["a".to_owned(), "b".to_owned()];
+        let mut participants = Participants::new(now);
+        participants.observe("a", 5, 1, now);
+        participants.observe("b", 5, 1, now);
+        let mut fruitless = Fruitless::default();
+        assert_eq!(fruitless.count(&participants, &required), 0, "the first round sets the clocks");
+        assert_eq!(fruitless.count(&participants, &required), 1);
+        assert_eq!(fruitless.count(&participants, &required), 2);
+        participants.observe("b", 6, 2, now);
+        assert_eq!(fruitless.count(&participants, &required), 0, "b's clock rose");
+        assert_eq!(fruitless.count(&participants, &required), 1);
+    }
+
+    #[test]
+    fn the_error_of_a_value_that_never_settles_names_the_nodes_and_the_cause() {
+        let message = loop_error(1_000, &["a".to_owned(), "b".to_owned()]);
+        assert!(message.contains("/clock 1000 ns does not settle"), "{message}");
+        assert!(message.contains("'a', 'b'"), "{message}");
+        assert!(message.contains("a loop with no delay"), "{message}");
     }
 }

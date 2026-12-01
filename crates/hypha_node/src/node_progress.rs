@@ -7,8 +7,7 @@ use std::sync::MutexGuard;
 use hypha_msgs::hypha_msgs::ReplayProgress;
 
 use hypha_runtime::replay_progress::{self as runtime, REPLAY_PROGRESS_DEFINITION};
-pub(crate) use hypha_runtime::replay_progress::{ClockRead, PROGRESS_INPUT_DEPTH, PROGRESS_TOPIC};
-use hypha_runtime::upstream_reports::decode_report;
+pub(crate) use hypha_runtime::replay_progress::{ClockRead, PROGRESS_TOPIC};
 
 use crate::node::HyphaNode;
 use crate::publisher::{HyphaPublisher, PublisherSettings, open_publisher, send_frame_with};
@@ -20,37 +19,20 @@ use crate::status::HyphaStatus;
 pub(crate) struct SimSession {
     /// The framework input on `/clock`.
     pub(crate) clock: std::sync::Mutex<Box<crate::subscriber::HyphaSubscriber>>,
-    /// The replay lockstep; `None` in an open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`).
-    pub(crate) lockstep: Option<Lockstep>,
-}
-
-/// What a node in the replay lockstep holds besides its `/clock` input.
-pub(crate) struct Lockstep {
-    /// The framework input on `/clock_progress`: the reports of the other nodes.
-    pub(crate) reports: std::sync::Mutex<Box<crate::subscriber::HyphaSubscriber>>,
-    /// The newest replay progress each other node has reported.
-    pub(crate) upstream: std::sync::Mutex<hypha_runtime::upstream_reports::UpstreamReports>,
+    /// Whether the node takes part in the replay lockstep; `false` in an open-loop
+    /// playback (no `HYPHA_ENABLE_LOCKSTEP`).
+    pub(crate) lockstep: bool,
 }
 
 impl SimSession {
-    /// The inputs of a node on simulated time; with `lockstep`, also the reports of the
-    /// other nodes. Outside the lockstep no report is read: the node waits for no other.
+    /// The `/clock` input of a node on simulated time. A node reads no other node's
+    /// report, in the lockstep or outside it: the scheduler orders the replay.
     pub(crate) fn create(
         transport: &hypha_iceoryx2::Iox2Transport,
         introspection: &std::sync::Arc<crate::introspection::IntrospectionRegistry>,
         lockstep: bool,
     ) -> Result<Self, crate::status::Error> {
         let clock = crate::subscriber::create_sim_clock_subscriber(transport, introspection)?;
-        let lockstep = lockstep
-            .then(|| {
-                let reports =
-                    crate::subscriber::create_progress_subscriber(transport, introspection)?;
-                Ok::<_, crate::status::Error>(Lockstep {
-                    reports: std::sync::Mutex::new(reports),
-                    upstream: std::sync::Mutex::default(),
-                })
-            })
-            .transpose()?;
         Ok(Self { clock: std::sync::Mutex::new(clock), lockstep })
     }
 }
@@ -61,22 +43,28 @@ pub(crate) struct NodeProgress {
     rules: runtime::ProgressReporter,
     publisher: Option<HyphaPublisher>,
     publish_failure_reported: bool,
+    /// The node's count of sent samples at its last report.
+    sent_reported: u64,
 }
 
 /// Record a `/clock` sample that a `WaitSet` of the node has read. The record is node-wide.
 pub(crate) fn record_clock_read(node: &HyphaNode, read: ClockRead) {
     crate::locked(&node.progress).rules.note_read(read);
+    open_round(node, read);
+}
+
+/// A round begins with `read`: in the lockstep the cycle inputs of `node` take, from now
+/// on, the samples sent before it.
+fn open_round(node: &HyphaNode, read: ClockRead) {
+    if node.in_lockstep() {
+        node.visible_before.store(read.sent_nanos, std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// Record `read`, the `/clock` sample a restarted process rejoins the replay on.
 pub(crate) fn record_rejoin(node: &HyphaNode, read: ClockRead) {
-    let mut reporter = crate::locked(&node.progress);
-    reporter.rules.rejoin(read);
-}
-
-/// The send time of the `/clock` sample this restarted process rejoined on, or zero.
-pub(crate) fn epoch(node: &HyphaNode) -> u64 {
-    crate::locked(&node.progress).rules.epoch()
+    crate::locked(&node.progress).rules.note_read(read);
+    open_round(node, read);
 }
 
 /// The newest `/clock` sample that any `WaitSet` of the node has read, if any.
@@ -84,14 +72,15 @@ pub(crate) fn newest_read(node: &HyphaNode) -> Option<ClockRead> {
     crate::locked(&node.progress).rules.newest()
 }
 
-/// Offer `read` as the progress of the `WaitSet` at `waitset`, and send the node's report
-/// if every offer now answers one sample. A failure is logged once, and the node keeps running.
-pub(crate) fn report_progress(node: &HyphaNode, waitset: usize, read: ClockRead) {
+/// Offer `read` as the progress of the `WaitSet` at `waitset`, with `next_nanos`, the
+/// earliest event it has not run, and send the node's report if every offer now answers
+/// one sample. A failure is logged once, and the node keeps running.
+pub(crate) fn report_progress(node: &HyphaNode, waitset: usize, read: ClockRead, next_nanos: u64) {
     if node.open_loop() {
         return;
     }
     let mut reporter = crate::locked(&node.progress);
-    reporter.rules.offer(waitset, read);
+    reporter.rules.offer(waitset, read, next_nanos);
     let mut reporter = open_if_due(node, reporter);
     send_due(node, &mut reporter);
 }
@@ -157,7 +146,7 @@ fn send_due(node: &HyphaNode, reporter: &mut NodeProgress) {
 
 /// Open the progress publisher unless it is open already, so that an upstream is visible
 /// to its downstream before its first report.
-/// A node in an open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`) opens none: it reports nothing.
+/// A node in an open-loop playback (no `HYPHA_ENABLE_LOCKSTEP`) opens none: it reports nothing.
 pub(crate) fn ensure_publisher(node: &HyphaNode) -> Result<(), HyphaStatus> {
     if node.open_loop() {
         return Ok(());
@@ -202,43 +191,35 @@ fn send_progress(
     reporter: &mut NodeProgress,
     read: ClockRead,
 ) -> Result<(), HyphaStatus> {
+    // Read before the report goes out: a sample sent after this is in the next report.
+    let sent_total = node.sent_samples.load(std::sync::atomic::Ordering::Relaxed);
+    let sent = sent_total.saturating_sub(reporter.sent_reported);
+    let activity = runtime::Activity {
+        next_nanos: reporter.rules.next_nanos(),
+        sent: u32::try_from(sent).unwrap_or(u32::MAX),
+    };
     let publisher = reporter.publisher.as_mut().ok_or(HyphaStatus::Backend)?;
     let name = node.name.as_str();
     let payload_len = runtime::progress_payload_len(name).ok_or(HyphaStatus::TooLarge)?;
     send_frame_with(publisher, payload_len, |payload| {
-        runtime::encode_progress(payload, name, read).map_err(|_| HyphaStatus::InvalidFrame)
-    })
-}
-
-/// Keep the report in `sample`, unless it is this node's own. A frame or payload that
-/// does not decode fails the run.
-pub(crate) fn accept_report(
-    node: &HyphaNode,
-    lockstep: &Lockstep,
-    sample: &hypha_iceoryx2::Iox2Sample,
-) -> Result<(), HyphaStatus> {
-    let report =
-        decode_report(&node.name, sample.payload()).map_err(|_| HyphaStatus::CorruptPayload)?;
-    if let Some((name, report)) = report {
-        crate::locked(&lockstep.upstream).store(name, report);
-    }
+        runtime::encode_progress(payload, name, read, activity)
+            .map_err(|_| HyphaStatus::InvalidFrame)
+    })?;
+    reporter.sent_reported = sent_total;
     Ok(())
 }
 
-/// Note the reports the progress input has missed since the last check; see
-/// `UpstreamReports::note_missing`.
-pub(crate) fn note_progress_gaps(lockstep: &Lockstep) {
-    let Ok(reports) = lockstep.reports.try_lock() else {
+/// The ids of the nodes that publish on `/clock_progress`, sorted: the participants of
+/// the replay, this node among them. Empty outside the lockstep and before this node's
+/// own progress publisher is open.
+pub(crate) fn participant_ids(node: &HyphaNode, ids: &mut Vec<u128>) {
+    ids.clear();
+    if !node.in_lockstep() {
         return;
-    };
-    let missing = reports.missing_sequences();
-    drop(reports);
-    crate::locked(&lockstep.upstream).note_missing(missing);
-}
-
-/// The clock node `name` reported for a sample sent at or after `epoch`, if it has. A
-/// node outside the lockstep has heard no report.
-pub(crate) fn valid_clock(node: &HyphaNode, name: &str, epoch: u64) -> Option<u64> {
-    let lockstep = node.lockstep()?;
-    crate::locked(&lockstep.upstream).valid_clock(name, epoch)
+    }
+    if let Some(publisher) = crate::locked(&node.progress).publisher.as_ref() {
+        publisher.port.publisher_node_ids(ids);
+    }
+    ids.sort_unstable();
+    ids.dedup();
 }
