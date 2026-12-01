@@ -732,7 +732,7 @@ int runSub(bool image, double seconds, const std::string& mode)
         const auto callback = [&](const hypha::RawSample& sample) {
             ++received;
             if (mode == "decode") {
-                const int64_t start = threadCpuNanos();
+                const int64_t decodeStart = threadCpuNanos();
                 if (image) {
                     std::shared_ptr<sensor_msgs::Image> m = std::make_shared<sensor_msgs::Image>();
                     checksum += hypha::codec::decode(sample.bytes.data(), sample.bytes.size(), *m)
@@ -745,7 +745,7 @@ int runSub(bool image, double seconds, const std::string& mode)
                                   ? m->data.back()
                                   : 0;
                 }
-                decodeNs.push_back(threadCpuNanos() - start);
+                decodeNs.push_back(threadCpuNanos() - decodeStart);
             } else {
                 checksum += sample.bytes.back();
             }
@@ -800,6 +800,11 @@ int runSub(bool image, double seconds, const std::string& mode)
 
 int runMemcpy(size_t bytes)
 {
+    // A frame of 1 byte to 1 GiB: what a camera or a lidar sends.
+    if (bytes == 0 || bytes > (size_t{1} << 30)) {
+        std::fprintf(stderr, "memcpy: the frame size must be 1 byte to 1 GiB\n");
+        return 2;
+    }
     std::vector<std::vector<uint8_t>> src(RING, std::vector<uint8_t>(bytes, 1));
     std::vector<uint8_t>              dst(bytes, 0);
     std::vector<int64_t>              copyNs;

@@ -19,6 +19,7 @@
 #include "hypha/topic.h"
 
 #include <cstdint>
+#include <cstring>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -52,15 +53,22 @@ class RawPublisher
         return this->held->publish(bytes);
     }
 
-    /// @return A writable shared-memory loan, or TooLarge above the payload limit, or the
-    ///         refusing status when no buffer is free. Never blocks.
+    /// @return A writable shared-memory loan that holds zeros, never an earlier frame's
+    ///         bytes, or TooLarge above the payload limit, or the refusing status when no
+    ///         buffer is free. Never blocks.
     [[nodiscard]] std::expected<backend::LoanedBuffer, Status> loan(size_t size) const
     {
         const bool usable = this->held && this->held->isValid();
         if (!usable) {
             return std::unexpected(Status::InvalidState);
         }
-        return this->held->loan(size);
+        std::expected<backend::LoanedBuffer, Status> loaned = this->held->loan(size);
+        // The C ABI loan is unwritten (the encode path fills it whole); an application's
+        // loan keeps the zero guarantee.
+        if (loaned.has_value() && loaned->size() != 0) {
+            std::memset(loaned->data(), 0, loaned->size());
+        }
+        return loaned;
     }
 
     /// Send @p loaned, which it consumes: a second call with the same buffer returns
@@ -108,7 +116,7 @@ struct RawType
 {
     std::string dataType;
     std::string md5;
-    std::string definition;
+    std::string definition{};
 };
 
 /// @brief A publisher of raw bytes under the identity @p type. Options: latched,

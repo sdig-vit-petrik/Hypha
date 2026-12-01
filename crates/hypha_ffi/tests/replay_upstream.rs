@@ -6,15 +6,14 @@
     reason = "a failing test stops with its message"
 )]
 
-use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use hypha_core::message::{DecodeOwned as _, EncodeInto as _};
+use hypha_core::message::DecodeOwned as _;
 use hypha_msgs::hypha_msgs::ReplayProgress;
-use hypha_runtime::replay_progress::REPLAY_PROGRESS_DEFINITION;
+use hypha_runtime::clock_barrier::{Activity, Participants, Round, next_value, round_state};
 
 mod common;
 use crate::common::emit_message;
@@ -332,7 +331,9 @@ struct Bus {
     inputs: Vec<*mut HyphaPublisher>,
     stages: Vec<Stage>,
     /// The newest report of each node: its clock and the send time of its sample.
-    latest: BTreeMap<String, (u64, u64)>,
+    participants: Participants,
+    /// The last `/clock` value the stages settled.
+    settled: Option<u64>,
 }
 
 impl Bus {
@@ -349,7 +350,8 @@ impl Bus {
             },
             inputs: Vec::new(),
             stages: Vec::new(),
-            latest: BTreeMap::new(),
+            participants: Participants::new(Instant::now()),
+            settled: None,
         }
     }
 
@@ -369,13 +371,6 @@ impl Bus {
     fn add_pairing(&mut self, label: &str, trigger: &str, partner: &str, output: &str) -> usize {
         let inputs = [Input::on(trigger, SILENCE), Input::on(partner, 0)];
         self.stages.push(Stage::build(label, Kind::Pair, &inputs, &[output], 0));
-        self.stages.len() - 1
-    }
-
-    /// A [`Kind::Sum`] rate stage of `period` that reads every one of `inputs`.
-    fn add_rate_over(&mut self, label: &str, inputs: &[&str], output: &str, period: u64) -> usize {
-        let inputs: Vec<Input<'_>> = inputs.iter().map(|topic| Input::on(topic, 0)).collect();
-        self.stages.push(Stage::build(label, Kind::Sum, &inputs, &[output], period));
         self.stages.len() - 1
     }
 
@@ -421,57 +416,70 @@ impl Bus {
     fn drain_progress(&mut self) {
         while let Some(payload) = unsafe { receive_payload(self.progress) } {
             let report = ReplayProgress::decode_from(&payload).expect("a progress report decodes");
-            self.latest.insert(report.node, (report.clock_nanos, report.clock_sent_nanos));
+            let activity = Activity { next_nanos: report.next_nanos, sent: report.sent };
+            self.participants.observe_activity(
+                &report.node,
+                report.clock_nanos,
+                report.clock_sent_nanos,
+                activity,
+                Instant::now(),
+            );
         }
     }
 
     /// True when `name` reported a clock of at least `nanos` for a sample sent at or after
     /// `floor`, the send time of the sample that the case publishes for `nanos`.
     fn acked(&self, name: &str, nanos: u64, floor: u64) -> bool {
-        self.latest.get(name).is_some_and(|&(clock, sent)| clock >= nanos && sent >= floor)
+        let heard = self.participants.get(name);
+        heard.is_some_and(|heard| heard.clock_nanos >= nanos && heard.sent_nanos >= floor)
     }
 
-    /// [`Bus::advance`], waiting for the acknowledgement of the stages in `order` only.
-    fn advance_only(&mut self, nanos: u64, order: &[usize]) {
-        let floor = self.tick(nanos);
+    /// Settle `/clock` at `nanos` as the player does (replay-flow-control.md §4.3): publish
+    /// it, run the stages in `order`, and publish it again while a stage of `awaited` is
+    /// below it or sent a sample in the round.
+    fn settle(&mut self, nanos: u64, order: &[usize], awaited: &[String]) {
+        self.participants.begin_round();
+        let mut floor = self.tick(nanos);
         let started = Instant::now();
         loop {
             for &index in order {
                 run_for(self.stage(index).waitset, 2 * MS);
             }
             self.drain_progress();
-            let acked =
-                order.iter().all(|&index| self.acked(&self.stage(index).name, nanos, floor));
-            if acked {
-                return;
+            match round_state(&self.participants, awaited, floor, nanos) {
+                Round::Settled => return,
+                Round::Again(_) => {
+                    self.participants.begin_round();
+                    floor = self.tick(nanos);
+                }
+                Round::Waiting(_) => {}
             }
             assert!(
                 started.elapsed() < common::HANG_LIMIT,
-                "the stages did not acknowledge clock {nanos} ns: a hang"
+                "the stages did not settle clock {nanos} ns: a hang; reports {:?}, awaited {awaited:?}",
+                self.participants
             );
         }
     }
 
-    /// Publish `nanos` and run the stages in `order` until every stage acknowledges it.
+    /// Take `/clock` to `nanos` as the player does: settle the last value again, then each
+    /// earliest event the stages of `awaited` report, at most `nanos`.
+    fn step_to(&mut self, nanos: u64, order: &[usize], awaited: &[String]) {
+        let mut value = self.settled.map_or(nanos, |settled| settled.min(nanos));
+        loop {
+            self.settle(value, order, awaited);
+            self.settled = Some(value);
+            if value >= nanos {
+                return;
+            }
+            value = next_value(&self.participants, awaited, value, nanos);
+        }
+    }
+
+    /// Take `/clock` to `nanos` and run the stages in `order` until every stage settled it.
     fn advance(&mut self, nanos: u64, order: &[usize]) {
-        let floor = self.tick(nanos);
-        let started = Instant::now();
-        loop {
-            for &index in order {
-                run_for(self.stage(index).waitset, 2 * MS);
-            }
-            self.drain_progress();
-            let all_acked = self.stages.iter().all(|stage| self.acked(&stage.name, nanos, floor));
-            if all_acked {
-                return;
-            }
-            assert!(
-                started.elapsed() < common::HANG_LIMIT,
-                "the stages did not acknowledge clock {nanos} ns: a hang; reports {:?}, stages {:?}",
-                self.latest,
-                self.stages.iter().map(|stage| stage.name.clone()).collect::<Vec<_>>()
-            );
-        }
+        let awaited: Vec<String> = self.stages.iter().map(|stage| stage.name.clone()).collect();
+        self.step_to(nanos, order, &awaited);
     }
 
     /// A case: the anchor, then the clock in steps of `chunk` periods.
@@ -565,76 +573,8 @@ fn a_feedback_loop_between_two_nodes_does_not_deadlock() {
     }
 }
 
-/// A rate cycle at half the rate of four triggered nodes ahead of it, as the EKF behind the
-/// adapters of a localizer (#405): a 100 Hz source, four triggered nodes that step on each of
-/// its samples, and a 50 Hz rate cycle that reads all four. The slow cycle takes no turn
-/// while the others run the whole input, as a node that is busy or held does: far more
-/// reports reach its progress input than it holds. It must still run every deadline once.
 #[test]
-fn a_slow_rate_cycle_that_missed_reports_of_its_upstreams_still_runs_every_deadline() {
-    let mut bus = Bus::new();
-    // One topic per reader: a stage declares the topics it reads, so four readers of one
-    // topic would each count the other three as its upstreams.
-    let middles: Vec<String> = (0..4).map(|index| format!("/fast{index}_mid")).collect();
-    let outputs: Vec<String> = (0..4).map(|index| format!("/fast{index}_out")).collect();
-    let middle_topics: Vec<&str> = middles.iter().map(String::as_str).collect();
-    let source = bus.add_fanout("src", Kind::Relay, "/fast_in", &middle_topics);
-    let mut upstream = vec![source];
-    for (index, (middle, output)) in middles.iter().zip(&outputs).enumerate() {
-        upstream.push(bus.add_triggered(&format!("fast{index}"), Kind::Relay, middle, output));
-    }
-    let topics: Vec<&str> = outputs.iter().map(String::as_str).collect();
-    let slow = bus.add_rate_over("slow", &topics, "/slow_out", 2 * PERIOD);
-    let mut everyone = upstream.clone();
-    everyone.push(slow);
-    bus.feed("/fast_in", PERIODS);
-    bus.advance(BASE, &everyone);
-
-    let end = BASE + PERIODS * PERIOD;
-    // The upstreams run the whole input, one /clock per period as a player sends it, while
-    // the slow cycle takes no turn: each of the five reports each clock.
-    for periods in 1..=PERIODS {
-        bus.advance_only(BASE + periods * PERIOD, &upstream);
-    }
-    // Now it runs, with a progress input that overflowed.
-    bus.advance_only(end, &[slow]);
-
-    let mut scheduled: Vec<i64> =
-        bus.stage(slow).steps().iter().map(|step| step.scheduled).collect();
-    scheduled.sort_unstable();
-    let expected: Vec<i64> = (1..=PERIODS / 2)
-        .map(|periods| i64::try_from(BASE + periods * 2 * PERIOD).unwrap())
-        .collect();
-    assert_eq!(scheduled, expected, "the slow cycle ran each of its deadlines once");
-}
-
-#[test]
-fn a_node_whose_upstream_stops_reporting_holds_without_a_time_limit() {
-    let mut bus = Bus::new();
-    let up = bus.add_stage("up", Kind::Echo, "/up_in", "/up_out");
-    let down = bus.add_stage("down", Kind::Echo, "/up_out", "/down_out");
-    // Both read the anchor, and `up` reports it. Then `up` is never run again.
-    let floor = bus.tick(BASE);
-    for _ in 0..50 {
-        run_for(bus.stage(up).waitset, 2 * MS);
-        run_for(bus.stage(down).waitset, 2 * MS);
-    }
-    bus.drain_progress();
-    assert!(bus.acked(&bus.stage(up).name, BASE, floor), "the upstream reported the anchor");
-    bus.tick(BASE + 20 * PERIOD);
-
-    let mut report =
-        HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
-    // The player's --timeout names a silent participant; the node itself only holds.
-    let status = unsafe { hypha_waitset_run(bus.stage(down).waitset, 500 * MS, &raw mut report) };
-    assert_eq!(status, HyphaStatus::Ok);
-    assert_eq!(report.reason, hypha_ffi::waitset::HYPHA_RUN_REASON_DEADLINE, "the run only held");
-    assert_eq!(report.status, HyphaStatus::Ok as i32);
-    assert!(bus.stage(down).steps().is_empty(), "no deadline of the held node ran");
-}
-
-#[test]
-fn an_input_published_only_by_the_player_never_holds() {
+fn a_node_alone_answers_each_clock_sample_in_one_run() {
     let mut bus = Bus::new();
     let solo = bus.add_stage("solo", Kind::Relay, "/solo_in", "/solo_out");
     bus.feed("/solo_in", PERIODS);
@@ -691,28 +631,6 @@ fn a_feedback_loop_of_a_triggered_and_a_rate_cycle_does_not_deadlock() {
     let trigger_times: Vec<i64> = triggered_steps.iter().map(|step| step.scheduled).collect();
     let rate_times: Vec<i64> = rate_steps.iter().map(|step| step.scheduled).collect();
     assert_eq!(trigger_times, rate_times, "one triggered step per rate output");
-}
-
-#[test]
-fn a_loop_of_two_triggered_cycles_holds_without_failing() {
-    // Two triggered cycles that wait on each other hold for good under replay: accepted
-    // (sim time is development only); the player's --timeout ends such a run.
-    let mut bus = Bus::new();
-    let a = bus.add_triggered("tloop_a", Kind::Echo, "/tloop_b_out", "/tloop_a_out");
-    let b = bus.add_triggered("tloop_b", Kind::Echo, "/tloop_a_out", "/tloop_b_out");
-    bus.feed("/tloop_b_out", 1);
-    bus.tick(BASE);
-    for _ in 0..10 {
-        for index in [a, b] {
-            let mut report =
-                HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
-            let waitset = bus.stage(index).waitset;
-            let status = unsafe { hypha_waitset_run(waitset, 50 * MS, &raw mut report) };
-            assert_eq!(status, HyphaStatus::Ok);
-            assert_eq!(report.status, HyphaStatus::Ok as i32, "a hold never fails the run");
-        }
-    }
-    assert!(bus.stage(a).steps().is_empty(), "the held trigger never ran");
 }
 
 /// What each step of a cycle that steps on `/pp_imu` held of `/pp_imu` and of its partner
@@ -794,112 +712,6 @@ fn a_rewind_of_the_bus_clock_ends_the_run_of_a_triggered_cycle() {
     bus.tick(BASE + 2 * PERIOD);
     let status = run_status(bus.stage(stage).waitset, 20 * MS);
     assert_eq!(status, HyphaStatus::ClockRewound as i32);
-}
-
-/// A node that publishes one input of a stage and reports its progress by hand: an
-/// upstream that has run up to the clock it reports.
-struct Upstream {
-    name: String,
-    node: *mut HyphaNode,
-    data: *mut HyphaPublisher,
-    progress: *mut HyphaPublisher,
-}
-
-impl Upstream {
-    fn new(label: &str, topic: &str) -> Self {
-        let name = unique(label);
-        let node = create_node(&name);
-        let data = unsafe { open_publisher(node, topic, CHAIN_TYPE, CHAIN_MD5, "") };
-        let progress = unsafe {
-            open_publisher(
-                node,
-                "/clock_progress",
-                ReplayProgress::TYPE_NAME,
-                ReplayProgress::SCHEMA_HASH,
-                REPLAY_PROGRESS_DEFINITION,
-            )
-        };
-        Self { name, node, data, progress }
-    }
-
-    /// Send `value` stamped `stamp`.
-    fn send(&self, value: u8, stamp: u64) {
-        unsafe { send_stamped(self.data, value, i64::try_from(stamp).unwrap()) };
-    }
-
-    /// Report that this node ran up to `clock_nanos`.
-    fn report(&self, clock_nanos: u64) {
-        let message =
-            ReplayProgress { node: self.name.clone(), clock_nanos, clock_sent_nanos: clock_nanos };
-        let mut payload = vec![0_u8; message.encoded_len()];
-        message.encode_into(&mut payload).expect("a report encodes");
-        unsafe { send_payload(self.progress, &payload) };
-    }
-}
-
-impl Drop for Upstream {
-    fn drop(&mut self) {
-        unsafe {
-            hypha_publisher_destroy(self.progress);
-            hypha_publisher_destroy(self.data);
-            hypha_node_destroy(self.node);
-        }
-    }
-}
-
-#[test]
-fn a_single_trigger_waits_for_its_upstream_to_report_the_stamp() {
-    let mut bus = Bus::new();
-    let stage = bus.add_triggered("hold_t", Kind::Tag, "/hold_in", "/hold_out");
-    let upstream = Upstream::new("hold_up", "/hold_in");
-    let stamp = BASE + PERIOD;
-    upstream.send(1, stamp);
-    upstream.report(stamp - 1);
-    bus.tick(BASE + 2 * PERIOD);
-    let turns = |bus: &Bus| {
-        for _ in 0..25 {
-            run_for(bus.stage(stage).waitset, 2 * MS);
-        }
-    };
-    turns(&bus);
-    // At `stamp - 1` the upstream may still send another trigger stamped `stamp`.
-    assert!(bus.stage(stage).steps().is_empty(), "{:?}", bus.stage(stage).steps());
-    upstream.report(stamp);
-    turns(&bus);
-    let scheduled: Vec<i64> = bus.stage(stage).steps().iter().map(|step| step.scheduled).collect();
-    assert_eq!(scheduled, [i64::try_from(stamp).unwrap()]);
-}
-
-#[test]
-fn a_hold_reads_every_queued_report_before_it_waits_again() {
-    // Each of four upstreams fills its own progress queue (`PROGRESS_INPUT_DEPTH`, 8), and
-    // its last report releases the hold. A turn reads one batch of 8, and the burst wakes
-    // the node fewer than four times, so in whatever order the transport hands the 32
-    // reports out, a releasing report is left unless the drain goes on by itself (#439).
-    let mut bus = Bus::new();
-    let topics = ["/bl_a", "/bl_b", "/bl_c", "/bl_d"];
-    let triggers: Vec<Input<'_>> =
-        (1..).zip(topics).map(|(multiple, topic)| Input::on(topic, multiple * SILENCE)).collect();
-    let stage = bus.add_triggers("bl", Kind::Tag, &triggers, "/bl_out");
-    let upstreams = topics.map(|topic| Upstream::new("bl_up", topic));
-    let stamp = BASE + PERIOD;
-    for upstream in &upstreams {
-        upstream.send(1, stamp);
-    }
-    // One `/clock`, sent once. The node takes it and the data, and holds.
-    bus.tick(BASE + 2 * PERIOD);
-    let waitset = bus.stage(stage).waitset;
-    run_for(waitset, 20 * MS);
-    assert!(bus.stage(stage).steps().is_empty(), "{:?}", bus.stage(stage).steps());
-    // The reports come while the node is outside its run; no later sample wakes it.
-    for upstream in &upstreams {
-        for behind in (0..8).rev() {
-            upstream.report(stamp - behind);
-        }
-    }
-    run_for(waitset, 20 * MS);
-    let scheduled: Vec<i64> = bus.stage(stage).steps().iter().map(|step| step.scheduled).collect();
-    assert_eq!(scheduled, [i64::try_from(stamp).unwrap(); 4]);
 }
 
 /// The output of a cycle that steps on the outputs of two rate stages, which read one

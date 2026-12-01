@@ -540,7 +540,6 @@ TEST(RunNodeLifecycle, ExitCodesHaveTheirDocumentedValues)
     EXPECT_EQ(hypha::kExitClean, 0);
     EXPECT_EQ(hypha::kExitUsage, 2);
     EXPECT_EQ(hypha::kExitRuntime, 70);
-    EXPECT_EQ(hypha::kExitRewind, 75);
     EXPECT_EQ(hypha::kExitConfiguration, 78);
 }
 

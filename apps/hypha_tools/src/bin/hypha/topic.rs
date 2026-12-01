@@ -7,7 +7,7 @@ use hypha_sdk::{BusNode, ResolvedSchema, StreamKey, TopicInfo};
 use hypha_tools::delay::Delays;
 use hypha_tools::echo_args::EchoArgs;
 use hypha_tools::msg_plot::{plot_header, plot_row, plot_values};
-use hypha_tools::msg_reflect::{SchemaCache, decode_message};
+use hypha_tools::msg_reflect::{MAX_ARRAY_PRINT_ELEMENTS, SchemaCache, decode_message_limited};
 use hypha_tools::stream::{StreamFlags, stream_label, type_label};
 use hypha_tools::{approx_f64, approx_f64_usize};
 use std::collections::{BTreeMap, VecDeque};
@@ -160,6 +160,7 @@ fn count_of(count: usize, noun: &str) -> String {
 
 fn run_echo(bus: &Arc<BusNode>, echo: &EchoArgs) -> ExitCode {
     let max_count = echo.max_count;
+    let array_limit = if echo.full { usize::MAX } else { MAX_ARRAY_PRINT_ELEMENTS };
     let mut followed = match Followed::open(bus, &echo.topic, &echo.streams, "echo") {
         Ok(followed) => followed,
         Err(code) => return code,
@@ -229,7 +230,7 @@ fn run_echo(bus: &Arc<BusNode>, echo: &EchoArgs) -> ExitCode {
             }
 
             let mut out = String::new();
-            decode_message(&mut out, data_type, schema, &sample.bytes);
+            decode_message_limited(&mut out, data_type, schema, &sample.bytes, array_limit);
             print!("{out}");
         } else {
             thread::sleep(Duration::from_millis(2));

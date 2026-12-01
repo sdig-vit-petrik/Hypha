@@ -44,7 +44,7 @@ namespace hypha::testing {
 struct From
 {
     std::string         client{"test"};
-    std::optional<Time> sentAt;
+    std::optional<Time> sentAt{};
 };
 
 /// @brief What became of a request a test delivered.

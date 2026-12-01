@@ -246,7 +246,8 @@ pub fn image_sample(
 
 /// Reserves `len` bytes of output `output_index` for the next message of the step and
 /// returns them, or `None` when the output's pool holds no free loan. An error latches:
-/// every later reserve and commit of the step returns it.
+/// every later reserve and commit of the step returns it. The bytes are not zeroed: the
+/// caller writes every byte of the message (`emission_lend` zeroes them).
 ///
 /// # Errors
 /// `InvalidState` for a reserve before the previous commit; a refusal of the step's
@@ -273,7 +274,7 @@ pub fn emission_reserve<'view>(
     else {
         return Err(latch(view, Error::InvalidArgument));
     };
-    match crate::loan::lend_frame(&output.publisher, len) {
+    match crate::loan::lend_with(&output.publisher, len, crate::loan::Fill::Unwritten) {
         Ok(mut loan) => {
             if loan.payload_mut().is_none() {
                 return Err(latch(view, Error::InvalidState));

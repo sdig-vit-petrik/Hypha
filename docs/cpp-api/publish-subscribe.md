@@ -42,6 +42,9 @@ fewer than reserved) and sends exactly what `publish(msg)` would, with the next 
 - `data()` is not aligned: the ROS 1 encoding has no padding (a `Float64MultiArray`'s numbers may
   start at 4 modulo 8). Write with `std::memcpy` or `loan.put(i, value)` (copies a trivially
   copyable `value` to element `i`); never through a cast `Point*`, nor with aligned SIMD stores.
+- `data()` holds zeros until written, never an earlier frame's bytes: the loan zero-fills its slot,
+  so writing part of it is safe. `publish(msg)` and `send(msg)` of a whole message pay no such
+  fill: they encode into the slot and write every byte they send.
 - A span from `data()` is dead after the publish. Writing through it changes a sent frame, which
   subscribers refuse as corrupt.
 - Nothing waits, and a refused loan loses no frame: ask again later. `PoolExhausted` is a full
@@ -185,10 +188,12 @@ void onCloud(const hypha::ViewPtr<sensor_msgs::PointCloud2>& msg) {
 auto sub = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>("points", onCloud);
 ```
 
-A cycle input reads views too: `Arrivals<View<M>>::samples()` gives a `ViewPtr<M>` per sample, and
+A cycle input reads views too: `Arrivals<View<M>>::samples()` gives a `ViewPtr<M>` per sample (so does
+`visitArrivalsInOrder()`, to its stamp function and its visitor), and
 `Latest<View<M>>` gives a `View<M>` (`*port`, `port->width`) and its ViewPtr (`port.sample()`). On
-host time the input keeps a message of 64 KiB or more in the subscriber's slot. On simulated time,
-or for a smaller message, the step reads the input's copy, in place all the same. A
+host time, and in an open-loop playback unless a `Latest` port reads the source, the input keeps a
+message of 64 KiB or more in the subscriber's slot. In the lockstep, or for a smaller message, the
+step reads the input's copy, in place all the same. A
 `std::shared_ptr<const M>` converts to a `ViewPtr<M>` over the message's own array, so a test that
 passes a message to code that now takes a view still compiles, and a `testing::StepHarness` feeds a
 view port with messages (`deliver(port, std::vector<M>{...})`).

@@ -154,7 +154,7 @@ down.
 | `hypha_core` | Message traits, frame validation, dispatch limits, parameter parsing, timers, the node introspection rows (typed facts, no text) and the registry that holds them, and the transport values and rules in `hypha_core::port` (topic specs, names, pattern matcher, errors). | the leaf crates (`hypha_time`, `hypha_wire`) and `toml` |
 | `hypha_cycle` | Bounded sample history, capture, the held sample, the input verdict, receive counts, input supervision, the queued-work budget, the oldest-first overflow discard, iteration order, output policy and replay fidelity. `#![forbid(unsafe_code)]`. | `log` |
 | `hypha_msgdef` | ROS 1 message definitions: the `.msg` and `.srv` parser, the dependency walk over a set of definitions, the definition-text reader and the MD5 identity rule. The only message parser in the workspace; `hypha_msggen`, the SDK and the tools use it. | `std` only |
-| `hypha_runtime` | Schema and identity caches with their lookup health, schema-serving state, the input port table rules, run admission, dispatch budget and execution counters. The replay rules: the upstream hold and its limits, the upstream progress reports, the progress wire contract. Generic over the `SchemaTransport` and `RunDriver` traits. | `hypha_core`, `hypha_cycle`, `hypha_msgs`, `hypha_wire`, `log` |
+| `hypha_runtime` | Schema and identity caches with their lookup health, schema-serving state, the input port table rules, run admission, dispatch budget and execution counters. The replay rules: the scheduler's rounds and the clock driver's schedule, the steps of a replay window, the progress wire contract. Generic over the `SchemaTransport` and `RunDriver` traits. | `hypha_core`, `hypha_cycle`, `hypha_msgs`, `hypha_wire`, `log` |
 | `hypha_sys` | The operating-system calls that need `unsafe`, behind safe functions: the SIGINT, SIGTERM and SIGBUS handlers and the process stop flag they set, a read-only file map (`map_read_only`, the player's recording), a child's parent-death signal (`set_parent_death_signal`, the launch supervisor). | `libc` |
 | `hypha_node` | The node runtime as safe Rust functions (`hypha_node::safe`): nodes, publishers, subscribers, the `WaitSet`, cycles, configuration, the publishers and subscribers of the replay progress topic, and the node state. The C types of the ABI, which its functions take; the C callbacks reach it as trait objects (`DeliveryHandler`, `IntervalHandler`, `CycleStepHandler`) that `hypha_ffi` builds. It names the backend once and implements `SchemaTransport` and `RunDriver` for it. `safe` also re-exports the items of the crates below that the Rust SDK names, such as the two `hypha_sys` calls a tool needs. | all of the above, `hypha_iceoryx2`, `hypha_sys` |
 | `hypha_sdk` | The Rust SDK of the tools, over `hypha_node::safe`: `BusNode`, raw publishers and subscribers, the `WaitSet` of a tool, `StreamFollower`, the service client, the schema identity cache, `clean`, and the re-exports a tool needs (`msgs`, `codec`, `sys`). `#![forbid(unsafe_code)]`. | `hypha_node` |
@@ -168,10 +168,13 @@ down.
   their contexts, and the cycle handle), `hypha_sys` (the operating-system calls),
   the test-only module `hypha_testkit/src/env.rs` (the tests' wrappers of the
   edition-2024 `unsafe` `std::env::set_var` / `remove_var`) and the C boundary
-  module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader. The lint
+  module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader, and the one
+  function `loan_slice_unwritten` in `hypha_iceoryx2/src/endpoint.rs` (a slot's bytes
+  before the encoder writes them). The lint
   levels hold the policy: the workspace sets `unsafe_code = "forbid"`, `hypha_ffi`
   and `hypha_sys` allow it, `hypha_testkit` denies it and `src/env.rs` allows it,
-  `hypha_testing_mcap` denies it and `src/ffi.rs` allows it, and `hypha_node`,
+  `hypha_testing_mcap` denies it and `src/ffi.rs` allows it, `hypha_iceoryx2` denies it
+  and allows it on that function, and `hypha_node`,
   `hypha_sdk` and `hypha_tools` forbid it.
 - `scripts/check-deps.sh` checks the dependency rules on `cargo metadata`: only
   `hypha_node` depends on `hypha_iceoryx2` and on `hypha_sys`; only `hypha_ffi` and `hypha_sdk` on

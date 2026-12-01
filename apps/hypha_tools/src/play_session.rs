@@ -73,7 +73,7 @@ pub struct SyncConfig {
     pub settle: Duration,
     /// How long a node may report nothing while the replay waits for it.
     pub timeout: Duration,
-    /// Wait for the participants at each chunk. `false` (`HYPHA_REPLAY_LOCKSTEP=0`) is an
+    /// Wait for the participants at each chunk. `false` (no `HYPHA_ENABLE_LOCKSTEP`) is an
     /// open-loop playback: `/clock` and the data on the `--rate` schedule, with no barrier,
     /// no acknowledgement and no restart of the participants.
     pub lockstep: bool,
@@ -86,7 +86,7 @@ impl Default for SyncConfig {
             nodes: Vec::new(),
             settle: DEFAULT_SETTLE,
             timeout: DEFAULT_TIMEOUT,
-            lockstep: true,
+            lockstep: false,
         }
     }
 }
@@ -329,6 +329,8 @@ struct Session<'bus> {
     report: RateReport,
     /// When the first chunk was released, after the start barrier.
     replay_started: Option<Instant>,
+    /// The last `/clock` value that the participants settled in this pass, in the lockstep.
+    settled: Option<u64>,
     /// The chunk boundary up to which the data has been counted in `report`.
     last_boundary: u64,
     schedule: Schedule,
@@ -421,6 +423,7 @@ impl<'bus> Session<'bus> {
             rejoining: false,
             report: RateReport::default(),
             replay_started: None,
+            settled: None,
             last_boundary: 0,
             schedule: Schedule { anchor_log: 0, anchor_wall: now },
             plan: None,
@@ -457,6 +460,7 @@ impl<'bus> Session<'bus> {
     /// Resets the state that belongs to one pass.
     fn begin_pass(&mut self) {
         self.plan = None;
+        self.settled = None;
         self.halted_at = None;
         self.restart_requested = false;
         self.current_msg = 0;

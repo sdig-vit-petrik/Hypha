@@ -34,7 +34,7 @@ class Latest final : public Input<M>
   public:
     /// @brief A port that reads `[ports.inputs.<name>]`: its topic and its limit keys.
     template <LatestOption... Options>
-    Latest(Cycle& owner, std::string name, Options... options)
+    Latest(detail::OwnerRef owner, std::string name, Options... options)
         : Latest(owner, std::move(name), detail::settingsOf<detail::InputSettings>(options...))
     {
     }
@@ -42,7 +42,7 @@ class Latest final : public Input<M>
     /// @brief A port on a topic that code fixes. It has no table, so no limit keys.
     template <LatestOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
-    Latest(Cycle& owner, Topic topic, Options... options)
+    Latest(detail::OwnerRef owner, Topic topic, Options... options)
         : Base(
               owner,
               detail::TopicSource::ofLiteral(std::move(topic)),
@@ -56,7 +56,7 @@ class Latest final : public Input<M>
     /// @brief A port on a topic that code fixes, with its limit keys in `[ports.inputs.<name>]`.
     template <LatestOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
-    Latest(Cycle& owner, std::string name, Topic topic, Options... options)
+    Latest(detail::OwnerRef owner, std::string name, Topic topic, Options... options)
         : Base(
               owner,
               detail::TopicSource::ofLiteral(std::move(topic)),
@@ -71,7 +71,7 @@ class Latest final : public Input<M>
     ///        in `[ports.inputs.<name>]`.
     template <LatestOption... Options>
         requires(detail::SharingOption<Options> && ...)
-    Latest(Cycle& owner, std::string name, SharedWith<M> shared, Options... options)
+    Latest(detail::OwnerRef owner, std::string name, SharedWith<M> shared, Options... options)
         : Base(
               owner,
               std::move(name),
@@ -86,7 +86,7 @@ class Latest final : public Input<M>
     ///        so no limit keys.
     template <LatestOption... Options>
         requires(detail::SharingOption<Options> && ...)
-    Latest(Cycle& owner, SharedWith<M> shared, Options... options)
+    Latest(detail::OwnerRef owner, SharedWith<M> shared, Options... options)
         : Base(
               owner,
               std::string{},

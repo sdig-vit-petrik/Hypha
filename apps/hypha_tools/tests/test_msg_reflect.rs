@@ -4,7 +4,9 @@
 
 use std::fmt::Write as _;
 
-use hypha_tools::msg_reflect::{MessageSchema, WalkEvent, decode_message, walk};
+use hypha_tools::msg_reflect::{
+    MessageSchema, WalkEvent, decode_message, decode_message_limited, walk,
+};
 
 fn append_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());
@@ -312,6 +314,39 @@ float32 y
     }
     expected.push_str("  ... (17 total)\ntail: 5\n");
     assert_eq!(out, expected);
+}
+
+#[test]
+fn an_unlimited_decode_shows_every_element_of_every_array() {
+    let definition = "int32[] many
+test_msgs/Point[] cells
+int16 tail
+================================================================================
+MSG: test_msgs/Point
+float32 x
+";
+    let mut schema =
+        MessageSchema::from_definition("test_msgs/All", definition).expect("definition parses");
+    let mut wire = Vec::new();
+    append_u32(&mut wire, 20);
+    for value in 0..20_i32 {
+        wire.extend_from_slice(&value.to_le_bytes());
+    }
+    append_u32(&mut wire, 18);
+    for _ in 0..18 {
+        append_f32(&mut wire, 1.0);
+    }
+    wire.extend_from_slice(&5_i16.to_le_bytes());
+    let mut out = String::new();
+    assert!(decode_message_limited(&mut out, "test_msgs/All", &mut schema, &wire, usize::MAX));
+    let numbers: Vec<String> = (0..20).map(|value| value.to_string()).collect();
+    let mut expected = format!("many: [{}]\ncells:\n", numbers.join(", "));
+    for _ in 0..18 {
+        expected.push_str("  -\n    x: 1\n");
+    }
+    expected.push_str("tail: 5\n");
+    assert_eq!(out, expected);
+    assert!(!out.contains("total"));
 }
 
 const MIX_TRUNCATED_OUTPUT: &str = "name: \"ab\"\nxyz: [1, 2, 3]\ncells:\n  -\n    x: 0.5\n    y: -1\n  -\n    x: 0.5\n    y: -1\nblob: <3 bytes>\nmany:<payload does not match the schema: field length 18 out of range for remaining buffer>\n";

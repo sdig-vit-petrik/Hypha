@@ -279,12 +279,13 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `InvalidState`. A second `Node` with another parameter file also throws
   `std::runtime_error` with status `InvalidState` (cpp-api §2). The engine
   creates no thread: a slow disk delays the thread that logs.
-- `unsafe` is `forbid` workspace-wide. Seven crates set their own
+- `unsafe` is `forbid` workspace-wide. Eight crates set their own
   `[lints]` table: `hypha_node`, `hypha_sdk` and `hypha_tools` repeat the workspace levels and forbid
   `unsafe` too; `hypha_ffi` (C ABI) and `hypha_sys` (operating-system calls) allow
   `unsafe`, and `hypha_testkit` denies it and allows it in `src/env.rs` alone (the
   tests' `set_env` / `remove_env`). `hypha_testing_mcap`, the test-only MCAP reader,
-  denies it and allows it in `src/ffi.rs` alone (its C boundary). `hypha_node` repeats the table and forbids it. The
+  denies it and allows it in `src/ffi.rs` alone (its C boundary). `hypha_iceoryx2` denies it and allows it on `loan_slice_unwritten` alone (a
+  slot's bytes before the encoder writes them). `hypha_node` repeats the table and forbids it. The
   SDK `hypha_sdk` calls the safe functions of `hypha_node::safe` and forbids `unsafe`
   itself. The per-crate table must repeat every other workspace lint — relaxing
   one must not relax the rest. Do not add another crate without a real reason.
@@ -421,21 +422,12 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   stamped exactly at a replay cut belongs to the next step of a rate cycle, while a step
   of a triggered cycle admits it on every input ("replay through T", #231).
 - One turn runs all the due deadlines of a cycle before the next cycle. Two cycles of
-  one `WaitSet` that feed each other within a turn are therefore not ordered by time: with
-  several deadlines per turn, the one registered first runs them all before the other runs
-  its first, and what it reads depends on `--chunk`. The node-wide upstream hold cannot
-  help, since both report as one node. The hold is local (`hypha_node::waitset::local_edges`),
-  one for both kinds of edge: a cycle that reads a topic another cycle of its `WaitSet`
-  sends, and a client and its server, wait for the other's earlier steps (a triggered
-  reader for the step at its own time), and the turn repeats their timers while a held step
-  can run (#307). A triggered reader also reports no clock past the cycle that sends its
-  topic, which may still send it a trigger. Two `WaitSet`s of one node are still not
-  ordered.
-- A service edge must not lift a triggered cycle's progress. Requests and responses
-  are cut strictly, so a triggered step at T needs its service peers at T − 1 ns; but they
-  step no cycle, so they stay out of the clock the cycle reports. Counting them would make
-  a triggered client and server raise each other's report one nanosecond per turn, and
-  requiring T of them deadlocks the pair (`service_lockstep`).
+  one `WaitSet` that feed each other within a turn are therefore not ordered by time. In
+  the lockstep the scheduler steps `/clock` event by event, so a turn holds one event time,
+  and a drain takes only what was sent before the `/clock` sample of its round: a cycle
+  reads another cycle's sample from the next round on, in one `WaitSet` or across nodes
+  (#307, replay-flow-control.md §4.2). Do not add a hold between cycles: the node-side
+  holds (`upstream_hold`, `local_edges`) were removed for that rule.
 - A wall clock that steps back inside one host turn makes a fresh trigger late. The
   trigger schedule maps each pending stamp onto the monotonic clock by the turn's one
   wall reading, and a stamp from the future counts as sent now. When a port holds a
@@ -500,13 +492,10 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   first (player, recorder, or application node) creates the service with the same capacity.
   `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, recorder, and
   node start in any order without start-order refusals.
-- Read the node registry with no input lock held. The upstream hold reads the
-  publisher ids of `/clock_progress` under the input's lock, then resolves their names
-  with `node_names`, which walks every node. It does so after the lock is released
-  (`waitset/upstream.rs`, `settle`). The input drain only try-locks, so an input whose
-  lock is held looks busy, and its reports are not read until the lock is free. Keep
-  the same order in new code that resolves names for a held cycle. A stalled hold
-  re-resolves names at a bounded rate (every 250 ms) to drop killed nodes.
+- A node reads no report of another node. Only the scheduler reads `/clock_progress`: the
+  player, a clock driver and a `--sync` recorder. A node lists the publishers of
+  `/clock_progress` through its own progress publisher, to know which service peers take
+  part in the replay (`waitset/services.rs`, `name_service_participants`).
 - Judge a report by its send time first. A clock value repeats in a later pass,
   so a report from an earlier pass can carry a clock that looks current. The
   player accepts a report only when its send time is at or after the chunk's
@@ -516,9 +505,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - Time going back restarts; nothing rewinds in place. A timer or cycle that sees
   simulated time go back, and a node on simulated time that reads a `/clock` lower than
   its last one, whatever it holds and in the open loop too (#130), end the run with
-  `ClockRewound`, `runNode` exits 75, and `hypha launch` starts the process again. Do not add rewind handling: the old
+  `ClockRewound`, and `runNode` builds the node and the application again in the same process. Do not add rewind handling: the old
   in-place rewind (abandoned samples, re-reads, re-anchored fallbacks) was the main
-  source of replay bugs. The restarted process must not open a port before every old
+  source of replay bugs. The new node must not open a port before every old
   participant has left, or it can read a latched sample of the old timeline: it waits
   in node creation, and the player sends its `/clock` only once `/clock_progress`
   has no publisher left (`replay-flow-control.md` §4.4).

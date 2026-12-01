@@ -47,8 +47,9 @@ pub use clock::{
     hypha_clock_steady_now_nanos,
 };
 pub use config::{
-    hypha_config_create, hypha_config_destroy, hypha_config_ignore, hypha_config_resolve_key,
-    hypha_config_table_names, hypha_config_unread_keys, hypha_node_config,
+    hypha_config_create, hypha_config_destroy, hypha_config_ignore, hypha_config_key_hint,
+    hypha_config_resolve_key, hypha_config_table_names, hypha_config_unread_keys,
+    hypha_node_config,
 };
 pub use cycle::{HyphaCycle, cycle_timer_tick};
 pub use cycle::{

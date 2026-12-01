@@ -33,7 +33,7 @@ class Output final : public Port
   public:
     /// @brief An output that reads its topic from `[ports.outputs.<name>]`.
     template <OutputOption... Options>
-    Output(Cycle& owner, std::string name, Options... options)
+    Output(detail::OwnerRef owner, std::string name, Options... options)
         : Output(owner, std::move(name), detail::settingsOf<detail::EndpointSettings>(options...))
     {
     }

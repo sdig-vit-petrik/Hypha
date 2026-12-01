@@ -1,37 +1,34 @@
-//! The rules of a restart after simulated time went back: the run ends with
-//! `ClockRewound`, the process exits 75, and `hypha launch` restarts it with
-//! [`REJOIN_ENV`] set; the new process reads no `/clock` sample of the old timeline.
+//! The rules of a restart after `/clock` went back: the run ends with `ClockRewound`, and
+//! the process builds its node again (`hypha::runNode` does). The new node reads no
+//! `/clock` sample of the old timeline.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Marks a restarted process: a steady time before which every `/clock` sample belongs
-/// to the old timeline.
-pub const REJOIN_ENV: &str = "HYPHA_REJOIN_AFTER_NANOS";
-
-/// The rejoin of one restarted process. A process keeps one, for its whole life.
+/// The rewind this process last refused and has not restarted for yet. A process keeps
+/// one, for its whole life.
 #[derive(Debug, Default)]
-pub struct RestartState {
-    /// Set once a node of the process has claimed the rejoin, so a later node does not wait.
-    rejoined: AtomicBool,
+pub struct RewindMarker {
+    /// The host send time of the `/clock` sample that went back, or zero for none: every
+    /// sample sent at or before it belongs to the old timeline.
+    sent_nanos: AtomicU64,
 }
 
-impl RestartState {
-    /// No rejoin claimed.
+impl RewindMarker {
+    /// No rewind refused.
     #[must_use]
     pub const fn new() -> Self {
-        Self { rejoined: AtomicBool::new(false) }
+        Self { sent_nanos: AtomicU64::new(0) }
     }
 
-    /// Claim the rejoin of this process. Only the first node that asks gets `true`.
-    pub fn claim_rejoin(&self) -> bool {
-        !self.rejoined.swap(true, Ordering::SeqCst)
+    /// Record that the `/clock` sample sent at `sent_nanos` went back. The latest one counts.
+    pub fn note(&self, sent_nanos: u64) {
+        self.sent_nanos.fetch_max(sent_nanos.max(1), Ordering::SeqCst);
     }
-}
 
-/// The send time that a [`REJOIN_ENV`] marker names, or `None` when it is not a number.
-#[must_use]
-pub fn parse_rejoin_marker(text: &str) -> Option<u64> {
-    text.parse::<u64>().ok()
+    /// The send time of the refused sample, once: the node created next restarts for it.
+    pub fn take(&self) -> Option<u64> {
+        Some(self.sent_nanos.swap(0, Ordering::SeqCst)).filter(|&sent| sent != 0)
+    }
 }
 
 #[cfg(test)]
@@ -39,18 +36,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_first_node_claims_the_rejoin() {
-        let state = RestartState::new();
-        assert!(state.claim_rejoin());
-        assert!(!state.claim_rejoin());
+    fn a_rewind_is_taken_once_by_the_node_created_next() {
+        let marker = RewindMarker::new();
+        assert_eq!(marker.take(), None, "no rewind, no restart");
+        marker.note(40);
+        assert_eq!(marker.take(), Some(40));
+        assert_eq!(marker.take(), None, "a later node of the process does not wait");
     }
 
     #[test]
-    fn a_rejoin_marker_is_a_send_time_and_nothing_else() {
-        assert_eq!(parse_rejoin_marker("40"), Some(40));
-        assert_eq!(parse_rejoin_marker("0"), Some(0));
-        assert_eq!(parse_rejoin_marker(""), None);
-        assert_eq!(parse_rejoin_marker("-1"), None);
-        assert_eq!(parse_rejoin_marker("40 "), None);
+    fn the_latest_refused_sample_counts_and_a_zero_send_time_is_still_a_rewind() {
+        let marker = RewindMarker::new();
+        marker.note(40);
+        marker.note(30);
+        assert_eq!(marker.take(), Some(40));
+        marker.note(0);
+        assert_eq!(marker.take(), Some(1));
     }
 }

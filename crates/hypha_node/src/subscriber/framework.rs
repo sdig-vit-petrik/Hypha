@@ -29,8 +29,9 @@ pub(crate) fn create_sim_clock_subscriber(
     )
 }
 
-/// Open the framework-owned `/clock_progress` input. Each publisher has its own queue,
-/// so one node's reports never evict another's.
+/// Open the `/clock_progress` input of a clock driver, which schedules the replay as
+/// `hypha play` does. Each publisher has its own queue, so one node's reports never evict
+/// another's.
 pub(crate) fn create_progress_subscriber(
     transport: &hypha_iceoryx2::Iox2Transport,
     introspection: &Arc<crate::introspection::IntrospectionRegistry>,
@@ -41,7 +42,7 @@ pub(crate) fn create_progress_subscriber(
         crate::node_progress::PROGRESS_TOPIC,
         hypha_msgs::hypha_msgs::ReplayProgress::TYPE_NAME,
         hypha_msgs::hypha_msgs::ReplayProgress::SCHEMA_HASH,
-        crate::node_progress::PROGRESS_INPUT_DEPTH,
+        hypha_runtime::clock_barrier::PROGRESS_DEPTH,
     )
 }
 

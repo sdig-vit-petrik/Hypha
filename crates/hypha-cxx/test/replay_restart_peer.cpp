@@ -3,7 +3,8 @@
 // test asserts on counts, never on speed (#149).
 //
 //   replay_restart_peer: ready                       once its input is subscribed
-//   replay_restart_peer: first step, rejoined <0|1>  at its first step (1 after a restart)
+//   replay_restart_peer: first step, rejoined <0|1>  at its first step (1 after a backward
+//                                                     /clock built the node again)
 //   replay_restart_peer: received <n>                each step the count of samples changes
 //
 // HYPHA_TEST_STEP_MS=<ms> makes every step sleep that long: a node slower than the rate.
@@ -29,6 +30,7 @@ class RestartPeer final : public hypha::CycleNode
 
     RestartPeer()
     {
+        ++kBuilds;
         this->setRate(hypha::Hz(50.0));
         if (const char* ms = std::getenv("HYPHA_TEST_STEP_MS")) {
             this->stepMillis_ = std::stoi(ms);
@@ -45,8 +47,7 @@ class RestartPeer final : public hypha::CycleNode
     {
         if (!this->printed_) {
             this->printed_ = true;
-            const bool rejoined = std::getenv("HYPHA_REJOIN_AFTER_NANOS") != nullptr;
-            std::printf("replay_restart_peer: first step, rejoined %d\n", rejoined ? 1 : 0);
+            std::printf("replay_restart_peer: first step, rejoined %d\n", kBuilds > 1 ? 1 : 0);
         }
         const uint64_t before = this->received_;
         this->received_ += this->data.samples().size();
@@ -63,6 +64,9 @@ class RestartPeer final : public hypha::CycleNode
     }
 
   private:
+    /// The applications this process has built: one, and one more per backward /clock.
+    static inline int kBuilds = 0;
+
     bool     printed_{false};
     uint64_t received_{0};
     int      stepMillis_{0};

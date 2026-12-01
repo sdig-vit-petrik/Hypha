@@ -47,8 +47,8 @@ pub unsafe extern "C" fn hypha_publisher_loan_frame(
 ///
 /// `PoolExhausted` when the pool has no free buffer, `LoanLimit` when the publisher's
 /// callers hold all its loans (send or drop one, then ask again); every other status, the
-/// outputs and the safety rules are those of `hypha_publisher_loan_frame`. The C++ typed loan
-/// (`Publisher<M>::loan`) uses it.
+/// outputs and the safety rules are those of `hypha_publisher_loan_frame`. The bytes are
+/// zeros. The C++ typed loan (`Publisher<M>::loan`) uses it.
 ///
 /// # Safety
 /// As `hypha_publisher_loan_frame`.

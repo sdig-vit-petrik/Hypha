@@ -3,8 +3,8 @@
 use super::waiting::{LOCKSTEP_ADVICE, WAIT_NOTICE, missing_reason};
 use super::{CLOCK_RESEND_INTERVAL, CONTROL_POLL_INTERVAL, Flow, Session};
 use crate::replay_bus;
-use crate::replay_sync::ChunkPlan;
-use hypha_sdk::clock_barrier::{NAMED_START_TIMEOUT, StartState, start_state};
+use crate::replay_sync::{ChunkPlan, PROGRESS_TOPIC};
+use hypha_sdk::clock_barrier::{LOCKSTEP_VARIABLE, NAMED_START_TIMEOUT, StartState, start_state};
 use std::time::Instant;
 
 impl Session<'_> {
@@ -33,11 +33,10 @@ impl Session<'_> {
             match state {
                 StartState::Ready => return Ok(Flow::Go),
                 StartState::NoneSeen => {
-                    eprintln!(
-                        "hypha play: no node reported progress within {:?}; pacing by --rate alone",
+                    return Err(format!(
+                        "no node takes part in the lockstep: none reported on {PROGRESS_TOPIC} within {:?}. A participant is a node with HYPHA_USE_SIM_TIME=1, {LOCKSTEP_VARIABLE}=1 and a rate or triggered cycle, or hypha record --sync; name a slow starter with --nodes, or play in the open loop without {LOCKSTEP_VARIABLE}",
                         self.config.sync.settle
-                    );
-                    return Ok(Flow::Go);
+                    ));
                 }
                 StartState::Missing(missing) if self.rejoining => {
                     return Err(format!(
@@ -74,6 +73,21 @@ impl Session<'_> {
         }
     }
 
+    /// Open loop: warn once when nodes run in the lockstep, which this player does not
+    /// serve. They hold their steps for one another and fail on a lost sample, while the
+    /// player waits for none of them: the two modes are set per launch, not per process.
+    fn warn_of_lockstep_nodes(&self) -> Result<(), String> {
+        let reporting = replay_bus::progress_subscriber(self.bus)
+            .map_err(|error| format!("cannot read {PROGRESS_TOPIC}: {error}"))?
+            .publisher_count()?;
+        if reporting > 0 {
+            eprintln!(
+                "hypha play: {reporting} process(es) report on {PROGRESS_TOPIC}: they run in the replay lockstep ({LOCKSTEP_VARIABLE}=1), but this player plays in the open loop and waits for none; set {LOCKSTEP_VARIABLE} alike for the player and every node"
+            );
+        }
+        Ok(())
+    }
+
     /// Why each of `missing` has not reported: a node of that name runs, or none does.
     fn missing_reasons(&self, missing: &[String]) -> Result<String, String> {
         let running = self.bus.list_nodes()?;
@@ -100,6 +114,9 @@ impl Session<'_> {
         }
         // Open loop: the pass starts with its first /clock, and no node is waited for.
         if !self.in_lockstep() {
+            if self.replay_started.is_none() {
+                self.warn_of_lockstep_nodes()?;
+            }
             self.publish_clock_frame(start)?;
             self.replay_started.get_or_insert_with(Instant::now);
             self.schedule.reanchor(start, Instant::now());
@@ -108,7 +125,8 @@ impl Session<'_> {
         if self.restart_participants(start)? == Flow::Halt {
             return Ok(Flow::Halt);
         }
-        let floor = self.send_clock(start)?;
+        // The first sample of the pass: the participants answer it, and so become known.
+        self.send_clock(start)?;
         if !self.discovered {
             if self.discover(start)? == Flow::Halt {
                 return Ok(Flow::Halt);
@@ -122,9 +140,10 @@ impl Session<'_> {
         }
         // The start barrier's own wait is not charged to the rate: the replay's wall time
         // starts once the participants are known, so the wait is taken from here.
-        if self.await_acks(start, floor, Instant::now())? == Flow::Halt {
+        if self.settle(start, Instant::now())? == Flow::Halt {
             return Ok(Flow::Halt);
         }
+        self.settled = Some(start);
         self.replay_started.get_or_insert_with(Instant::now);
         self.schedule.reanchor(start, Instant::now());
         Ok(Flow::Go)
