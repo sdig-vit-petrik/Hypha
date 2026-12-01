@@ -25,6 +25,17 @@ impl Iox2Subscriber {
     }
 }
 
+impl crate::endpoint::Iox2Publisher {
+    /// Append raw ids of the nodes holding publisher ports on this publisher's topic to
+    /// `ids`, unsorted, its own node among them. Reads no node registry.
+    pub fn publisher_node_ids(&self, ids: &mut Vec<u128>) {
+        self.service.dynamic_config().list_publishers(|publisher| {
+            ids.push(publisher.node_id.value());
+            CallbackProgression::Continue
+        });
+    }
+}
+
 /// The name of each alive, named node among `ids`, by node id.
 ///
 /// # Errors

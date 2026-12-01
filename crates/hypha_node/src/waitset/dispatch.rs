@@ -53,12 +53,6 @@ pub(super) struct CallbackDispatcher<'a> {
     pub(super) due: Vec<Due>,
     /// The index in `due` of the item that runs now.
     pub(super) due_index: usize,
-    /// The replay and triggered steps this run ran; a repeat of the timers that adds none,
-    /// and moves no limit, ends the repeats (`local_edges`).
-    pub(super) steps_run: u64,
-    /// The times the limit of a triggered cycle moved in this run: a cycle of its
-    /// `WaitSet` that it reads may hold a step of another (`local_edges`).
-    pub(super) limits_moved: u64,
     /// Registrations a callback detached during this run: never dispatched again.
     pub(super) detached: &'a std::cell::RefCell<Vec<AttachmentId>>,
 }
@@ -97,6 +91,29 @@ impl CallbackDispatcher<'_> {
     pub(super) fn count_slow(&mut self, slow: u64) {
         self.slow_callbacks = self.slow_callbacks.wrapping_add(slow);
         self.health.add_slow_callbacks(slow);
+    }
+
+    /// Run the turn of `attachment` on its state, which `state_of` finds in its target
+    /// (#282). The registrations are taken out of the dispatcher for the turn, so the turn
+    /// holds its own state and the dispatcher at once; nothing reaches them through the
+    /// dispatcher meanwhile (an attach during a run waits in `run_attaches`). A registration
+    /// that is gone or of another kind ends the run.
+    fn turn<S: ?Sized>(
+        &mut self,
+        attachment: AttachmentId,
+        state_of: fn(&mut Target) -> Option<&mut S>,
+        run: impl FnOnce(&mut Self, &mut S) -> Progression,
+    ) -> Progression {
+        let mut registrations = std::mem::take(self.registrations);
+        let own = registrations.iter_mut().find(|registration| registration.id == attachment);
+        let decision = match own.and_then(|registration| state_of(&mut registration.target)) {
+            Some(state) => run(self, state),
+            None => fail_with(&mut self.failure, attachment, HyphaStatus::InvalidState),
+        };
+        // Any registration that joined meanwhile stays, after the others.
+        let joined = std::mem::replace(self.registrations, registrations);
+        self.registrations.extend(joined);
+        decision
     }
 
     fn find(&mut self, attachment: AttachmentId) -> Option<&mut Registration> {
@@ -145,21 +162,11 @@ impl CallbackDispatcher<'_> {
     /// The due time is measured against the node's clock, so a timer follows
     /// simulation pause and jump. The native interval only supplies wake-ups.
     fn fire_due_timers(&mut self, now: hypha_time::Time) -> Progression {
-        self.fire_due(now, false)
-    }
-
-    /// Fire what is due, as [`Self::fire_due_timers`]; with `linked_only`, only the replay
-    /// and triggered cycles that another cycle of this `WaitSet` holds or is held by, for a
-    /// repeat of the turn.
-    pub(super) fn fire_due(&mut self, now: hypha_time::Time, linked_only: bool) -> Progression {
         self.due.clear();
         let (cycles, node) = (self.cycles, self.node);
         // A registration a callback detached is not observed: it neither fires nor fails.
         let live = self.registrations.iter_mut().filter(|r| !is_detached_in(self.detached, r.id));
         for registration in live {
-            if linked_only && !super::local_edges::is_linked(cycles, registration) {
-                continue;
-            }
             let due = match self_scheduled(registration) {
                 Some(item) => Ok(Some(item)),
                 None => timer_due(cycles, node, registration.id, &mut registration.target, now),
@@ -199,10 +206,10 @@ impl CallbackDispatcher<'_> {
                 Due::Replay(replay) => self.turn(
                     replay.attachment,
                     |target| match target {
-                        Target::ReplayCycle { cycle, .. } => Some(&mut **cycle),
+                        Target::ReplayCycle { cycle, .. } => Some(cycle),
                         _ => None,
                     },
-                    |dispatcher, timer, others| dispatcher.run_replay(timer, others, replay),
+                    |dispatcher, timer| dispatcher.run_replay(timer, replay),
                 ),
                 Due::Triggered(attachment) => self.turn(
                     attachment,
@@ -210,9 +217,7 @@ impl CallbackDispatcher<'_> {
                         Target::Triggered(state) => Some(&mut **state),
                         _ => None,
                     },
-                    |dispatcher, state, others| {
-                        dispatcher.run_triggered(state, others, attachment, now.nanos())
-                    },
+                    |dispatcher, state| dispatcher.run_triggered(state, attachment, now.nanos()),
                 ),
                 Due::Driver(attachment) => self.turn(
                     attachment,
@@ -220,7 +225,7 @@ impl CallbackDispatcher<'_> {
                         Target::Driver(state) => Some(&mut **state),
                         _ => None,
                     },
-                    |dispatcher, state, _| dispatcher.run_driver(state, attachment),
+                    |dispatcher, state| dispatcher.run_driver(state, attachment),
                 ),
             };
             if decision != Progression::Continue {
@@ -477,12 +482,6 @@ impl Dispatcher for CallbackDispatcher<'_> {
         let decision = self.fire_due_timers(now);
         if decision != Progression::Continue {
             return decision;
-        }
-        if self.node.on_sim_time() {
-            let decision = self.repeat_for_local_edges(now);
-            if decision != Progression::Continue {
-                return decision;
-            }
         }
         let decision = self.drive_services();
         if decision != Progression::Continue {

@@ -74,6 +74,11 @@ diagnostics; reading them does not move the capture.
   time arrives.
 - A managed source copies each payload into its history below the C ABI and releases
   the transport loan at once, except a large `View` input read in place (cpp-api.md §5.0).
+  A drain reads a sample of 64 KiB or more in place on host time and in an open-loop
+  playback (simulated time, no `HYPHA_ENABLE_LOCKSTEP`), unless a `Latest` binding reads the
+  source there: its replay cut can pick a sample behind the newest, which the drain would
+  give back. In the lockstep a drain copies: a frame sent after the round's `/clock` sample
+  waits beside the history across drains, and a copy frees its slot for the publisher.
   The history limit counts samples, not bytes. Never reinterpret a serialized payload as a
   C++ message with vectors or strings.
 - Rate-cycle inputs do not wake the `WaitSet`; only triggers do (section 6.6). Each tick
@@ -277,37 +282,29 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
    cycle polls its triggers every tenth of its shortest limit, at least every millisecond
    (every millisecond if no trigger has a limit). On simulated time the wake follows a
    cycle timer (section 11.1).
-5. Simulated time: the hold. A step at T runs when the clock is at least T and every
-   upstream of the cycle has reported at least T on `/clock_progress`, so no trigger
-   stamped T can still come. (A grid cycle needs only T − 1 ns, since it cuts strictly
-   before T.) A held step waits for as long as its upstream does not report; the player's
-   `--timeout` is the bound.
+5. Simulated time in the lockstep: a step at T runs when the clock is at least T. The
+   scheduler raises `/clock` to T only after it settled every value before T, and a step
+   reads what was sent before the `/clock` sample of its round
+   (replay-flow-control.md §4.2, §6.4). No cycle waits for another node.
+   - A trigger sample stamped T that an earlier round sent is in the step at T. One that
+     this round sends steps the cycle in the next round, still at T. So two samples of one
+     instant from two rounds run in round order; two of one round run in port order.
    - Each port's trigger stamps must ascend in arrival order. A trigger stamped before the
-     last step (from a publisher that reports no progress, or from several publishers whose
-     samples arrive out of order) fails the run with `SequenceGap`, and the log names both
-     times. A tie with a non-reporting publisher's samples runs in arrival order.
-   - Outside the lockstep (`HYPHA_REPLAY_LOCKSTEP=0`) there is no hold, and two publishers'
-     samples arrive in any order (#412). A step at T runs once the clock is at least T. A
-     trigger stamped before another port's last step steps at that step's time, as on host
-     time. One stamped before its own port's last step runs no step and is counted in
-     `age_rejections_total`. Neither stops the run.
-   - Service edges need one nanosecond less. Requests (`hypha::Requests`) and responses
-     (`hypha::Calls`) are cut strictly before T on both kinds of cycle, so a triggered
-     step at T needs its service peers at T − 1 ns only. An upstream that also sends the
-     cycle a topic still has to report T. Without this, a triggered client and a triggered
-     server would wait for each other for good.
-   - Within one `WaitSet`, a client and its server hold each other the same way, and so
-     do two cycles joined by a topic (section 11.1). Cycles of two `WaitSet`s of one node
-     report as one node and are not held: their replay is not deterministic, and for
-     services the cycle logs it. A peer that reports no progress (a tool, a plain node) is
-     no upstream: its requests and answers are read at the first step after they came.
-6. Progress and loops: a triggered cycle reports at most the lowest clock its topic
-   upstreams reported (a cycle of its `WaitSet` that sends a topic it reads counts as one),
-   and stays below its earliest pending trigger, fallback or step deadline. Requests and responses step
-   no cycle, so a service peer bounds which steps run, not the reported clock. A feedback
-   loop made only of triggered cycles has no delay element and holds for good, until the
-   player's `--timeout` ends it with an error naming the loop's nodes. Give a loop a delay
-   element: a rate cycle or a clock driver. `/tf` makes such loops easily: two localizers
+     last step (from a publisher that takes no part in the replay) fails the run with
+     `SequenceGap`, and the log names both times.
+   - Outside the lockstep (no `HYPHA_ENABLE_LOCKSTEP`) two publishers' samples arrive in any
+     order (#412). A step at T runs once the clock is at least T. A trigger stamped before
+     another port's last step steps at that step's time, as on host time. One stamped before
+     its own port's last step runs no step and is counted in `age_rejections_total`. Neither
+     stops the run.
+   - Requests (`hypha::Requests`) and responses (`hypha::Calls`) are cut strictly before T
+     on both kinds of cycle. They were sent at an earlier value, which is settled. A peer
+     that takes no part in the replay (a tool, a plain node) is served and read at the
+     first step after its message came.
+6. Loops: a feedback loop made only of triggered cycles, or a cycle triggered by its own
+   output, has no delay element: its instant never settles, and the scheduler stops after
+   1000 rounds with an error naming the loop's nodes. Give a loop a delay element: a rate
+   cycle or a clock driver. `/tf` makes such loops easily: two localizers
    that each broadcast `/tf` and read it through a `Transforms` port read each other. One
    whose lookups need no dynamic transform reads `/tf_static` only
    (`TransformTopics::staticOnly()`, [cpp-api/tf.md](../cpp-api/tf.md)), and the loop is gone.
@@ -344,8 +341,8 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
    - Time: `Time` is the step's own clock, simulated time or, on host time, the wall clock
      (`CycleTime::now + 2_s`). On host time the wake-up follows the monotonic clock from
      the call, so a wall-clock step moves no deadline. On simulated time the step runs at
-     exactly the instant, and the node holds `/clock` there like a fallback (item 5, 6): in
-     a lockstep no clock past the instant is granted before the step ran.
+     exactly the instant. In the lockstep the node reports the instant as its next event
+     (`next_nanos`, like a fallback), so the scheduler raises `/clock` to it (item 5).
    - A rate cycle has no samples to wake: `setDeadline` there throws `std::logic_error`
      (the C call returns `InvalidState`). A wildcard trigger with no listener polls
      (item 4), so on host time its deadline runs up to one poll period late.

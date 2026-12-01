@@ -194,6 +194,9 @@ examples/sensor_pipeline/replay_check.sh          # or: ctest --test-dir build -
 
 One replay, as the script runs it:
 
+The script exports `HYPHA_ENABLE_LOCKSTEP=1` for every process, so the player waits for
+the recorder.
+
 1. The processor first, on simulated time:
    `HYPHA_USE_SIM_TIME=1 hypha_cloud_processor config/processor.toml`. The script waits
    for its line `cloud_processor: ready`. It then owns the topics' policies.

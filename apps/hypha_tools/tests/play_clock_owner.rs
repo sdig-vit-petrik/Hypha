@@ -58,13 +58,14 @@ fn recording_path(test: &str) -> PathBuf {
     std::env::temp_dir().join(format!("play_clock_owner_{test}_{}.mcap", std::process::id()))
 }
 
-/// Starts `hypha play --clock` at max rate with its stderr piped.
+/// Starts `hypha play --clock` in the open loop, far above the recorded rate, with its
+/// stderr piped.
 fn spawn_player(path: &Path, extra: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_hypha"))
         .arg("play")
         .arg("--input")
         .arg(path)
-        .args(["--clock", "--start-utc", START, "--rate", "max"])
+        .args(["--clock", "--start-utc", START, "--rate", "200"])
         .args(extra)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -119,11 +120,36 @@ fn a_player_runs_when_no_other_process_publishes_clock() {
     let path = recording_path("alone");
     write_recording(&path);
 
-    let mut child = spawn_player(&path, &["--settle", "0.5"]);
+    let mut child = spawn_player(&path, &[]);
     let status = wait_for_exit(&mut child);
     let stderr = read_stderr(&mut child);
     std::fs::remove_file(&path).expect("remove the recording");
 
     assert!(status.success(), "a lone player runs: {stderr}");
     assert!(!stderr.contains("already publishes"), "no refusal without a publisher: {stderr}");
+}
+
+/// The lockstep is asked for, and no node takes part: the player refuses to play on unpaced.
+#[test]
+fn a_lockstep_player_with_no_participant_is_refused() {
+    let path = recording_path("nobody");
+    write_recording(&path);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
+        .arg("play")
+        .arg("--input")
+        .arg(&path)
+        .args(["--clock", "--start-utc", START, "--rate", "max", "--settle", "0.3"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("hypha_play");
+    let status = wait_for_exit(&mut child);
+    let stderr = read_stderr(&mut child);
+    std::fs::remove_file(&path).expect("remove the recording");
+
+    assert!(!status.success(), "a lockstep replay needs a participant: {stderr}");
+    assert!(stderr.contains("no node takes part in the lockstep"), "{stderr}");
+    assert!(stderr.contains("HYPHA_ENABLE_LOCKSTEP"), "the refusal names the switch: {stderr}");
 }

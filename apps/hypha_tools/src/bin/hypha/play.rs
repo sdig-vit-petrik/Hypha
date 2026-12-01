@@ -3,6 +3,7 @@
 use crate::cli::{connect, stop_on_signals};
 use clap::Parser;
 use clap::error::ErrorKind;
+use hypha_sdk::clock_barrier::LOCKSTEP_VARIABLE;
 use hypha_tools::play_session::{PlaySessionConfig, SyncConfig, run_play_session};
 use hypha_tools::player::Player;
 use hypha_tools::replay_sync::{
@@ -82,32 +83,6 @@ impl Cli {
     }
 }
 
-/// The variable that turns the replay lockstep off for a whole launch; every node reads
-/// it too, so the player and the nodes agree.
-const LOCKSTEP_VARIABLE: &str = "HYPHA_REPLAY_LOCKSTEP";
-
-/// Whether `text`, the value of [`LOCKSTEP_VARIABLE`], keeps the lockstep: `1` or
-/// `true` keep it, `0` or `false` turn it off, anything else is refused, as at node
-/// creation.
-fn parse_lockstep(text: &str) -> Result<bool, String> {
-    match text {
-        "1" | "true" => Ok(true),
-        "0" | "false" => Ok(false),
-        _ => Err(format!("{LOCKSTEP_VARIABLE} must be 1, true, 0 or false, not '{text}'")),
-    }
-}
-
-/// Whether the environment keeps the replay lockstep; an unset variable keeps it.
-fn lockstep_requested() -> Result<bool, String> {
-    match std::env::var(LOCKSTEP_VARIABLE) {
-        Ok(text) => parse_lockstep(&text),
-        Err(std::env::VarError::NotPresent) => Ok(true),
-        Err(std::env::VarError::NotUnicode(_)) => {
-            Err(format!("{LOCKSTEP_VARIABLE} is not readable text"))
-        }
-    }
-}
-
 /// Reads a UTC timestamp for the flag `arg`.
 ///
 /// # Errors
@@ -179,7 +154,7 @@ fn parse_args(args: &[String], lockstep: bool) -> Result<Option<Cli>, ()> {
         // Open loop: nothing paces a replay at max, and no participant is waited for.
         if cli.pace == Some(Pace::Max) {
             eprintln!(
-                "hypha play: --rate max needs the replay lockstep; with {LOCKSTEP_VARIABLE}=0 nothing would pace the replay"
+                "hypha play: --rate max needs the replay lockstep ({LOCKSTEP_VARIABLE}=1); in the open loop nothing would pace the replay"
             );
             ok = false;
         }
@@ -191,7 +166,7 @@ fn parse_args(args: &[String], lockstep: bool) -> Result<Option<Cli>, ()> {
         for (given, flag) in lockstep_flags {
             if given {
                 eprintln!(
-                    "hypha play: {flag} takes effect only in the replay lockstep, not with {LOCKSTEP_VARIABLE}=0"
+                    "hypha play: {flag} takes effect only in the replay lockstep ({LOCKSTEP_VARIABLE}=1)"
                 );
                 ok = false;
             }
@@ -203,7 +178,7 @@ fn parse_args(args: &[String], lockstep: bool) -> Result<Option<Cli>, ()> {
 
 /// Runs the tool; `args` is the whole command line, `args[0]` the name it shows.
 pub(crate) fn main(args: Vec<String>) -> ExitCode {
-    let lockstep = match lockstep_requested() {
+    let lockstep = match hypha_sdk::clock_barrier::lockstep_from_env() {
         Ok(lockstep) => lockstep,
         Err(cause) => {
             eprintln!("hypha play: {cause}, refusing to start");
@@ -253,7 +228,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
     }
     if cli.publish_clock && !lockstep {
         println!(
-            "hypha play: open loop ({LOCKSTEP_VARIABLE}=0): /clock and the data follow --rate, and no node is waited for"
+            "hypha play: open loop: /clock and the data follow --rate, and no node is waited for; {LOCKSTEP_VARIABLE}=1 for the whole launch plays in the lockstep"
         );
     }
 
@@ -288,7 +263,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
 #[cfg(test)]
 #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tests {
-    use super::{Cli, parse_args, parse_lockstep};
+    use super::{Cli, parse_args};
     use clap::Parser as _;
     use clap::error::ErrorKind;
     use hypha_tools::replay_sync::{DEFAULT_SETTLE, DEFAULT_TIMEOUT, Pace};
@@ -301,15 +276,6 @@ mod tests {
     fn parse_in(args: &[&str], lockstep: bool) -> Result<Cli, ()> {
         let owned: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
         parse_args(&owned, lockstep).map(|cli| cli.expect("not --help"))
-    }
-
-    #[test]
-    fn the_lockstep_variable_reads_one_true_zero_or_false_and_refuses_the_rest() {
-        assert_eq!(parse_lockstep("1"), Ok(true));
-        assert_eq!(parse_lockstep("true"), Ok(true));
-        assert_eq!(parse_lockstep("0"), Ok(false));
-        assert_eq!(parse_lockstep("false"), Ok(false));
-        assert!(parse_lockstep("no").is_err());
     }
 
     #[test]

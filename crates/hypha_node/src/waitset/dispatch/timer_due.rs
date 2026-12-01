@@ -145,7 +145,7 @@ fn grid_due(
     owned: &mut CycleTimer,
     now: hypha_time::Time,
 ) -> Result<Option<Due>, HyphaStatus> {
-    let CycleTimer { cycle: id, ref mut upstream, ref deferred } = *owned;
+    let CycleTimer { cycle: id, ref deferred } = *owned;
     let cycle = find_cycle(cycles, id)?;
     if timer.awaiting_anchor() {
         // Nothing fires before the first clock value sets the phase.
@@ -160,11 +160,10 @@ fn grid_due(
     if rewound {
         return Err(refuse_timer_rewind(Some(cycle), attachment, timer, now));
     }
-    // A held cycle runs its backlog, and a sliced one the deadlines its last turn did not
-    // reach, on a turn with no new deadline.
-    let held = upstream.hold.backlog_first().is_some();
+    // A sliced cycle runs the deadlines its last turn did not reach on a turn with no new
+    // deadline.
     let sliced = deferred.is_some();
-    if fired == 0 && !held && !sliced {
+    if fired == 0 && !sliced {
         return Ok(None);
     }
     let periods = replay_periods(fired, missed_delta);

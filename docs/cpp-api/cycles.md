@@ -54,16 +54,18 @@ loading*, *application construction* (read and validate `hypha::config()` here; 
 (`started(Node&)`), *run*. Then the application is destroyed and the `Node` leaves the bus. A
 failure logs `node failed in <phase>: <what>`.
 
-Exit codes (0, 2, 70, 75, 78; `hypha/application_node.h`; restarts: tools.md, `hypha launch`):
+Exit codes (0, 2, 70, 78; `hypha/application_node.h`; restarts: tools.md, `hypha launch`):
 
 - 78, a refused configuration: a `hypha::ConfigError` (a `ParameterError` among them) thrown from
   the constructor or `setup()`; a bad `node.name` or `[log]` table, refused when the file loads; and
   `failRun(hypha::ConfigError("..."))` from any thread, for a configuration fault only the running
   application can see (a first frame over the configured limit, a pixel format the device lacks),
   so a supervisor does not restart it. The first report decides the code.
-- 70: `failRun(reason)`; a bad `HYPHA_USE_SIM_TIME` or `HYPHA_REPLAY_LOCKSTEP`, a node name given in
+- 70: `failRun(reason)`; a bad `HYPHA_USE_SIM_TIME` or `HYPHA_ENABLE_LOCKSTEP`, a set `HYPHA_REPLAY_LOCKSTEP`, a node name given in
   code, or a name another process holds (all fail *node creation*).
-- 75: `ClockRewound`. A program with its own `main` returns 75 itself to be restarted
+- No exit for `ClockRewound`: `runNode` destroys the application and the node and builds both
+  again in the same process, from the same constructor arguments, which it copies. Static and
+  global state is not built again. A program with its own `main` creates a new node itself
   (`replay-flow-control.md` §4.4).
 
 Derive an application that owns worker threads or composes cycles
@@ -127,8 +129,8 @@ with `arrival_budget` (a positive integer, read at commit) in `[cycle]`, beside 
 - `rate_hz` and `arrival_budget` are the only keys of `[cycle]`. Another key or a value out of
   range fails the commit, and the log names the key and value. Put root-level keys above the first
   table header. A composed `Cycle` reads none.
-- Simulated time steps one deadline at a time and holds a deadline for its upstream nodes
-  (execution-model.md §11.1). `hostClock`: `hypha/options.h`.
+- Simulated time steps one deadline at a time; in the lockstep the player or a clock driver
+  orders the nodes (execution-model.md §11.1). `hostClock`: `hypha/options.h`.
 
 #### Triggered cycles
 
@@ -213,8 +215,9 @@ A test of a driver needs a participant, and the driver's process is on simulated
 cannot host a cycle that follows the clock. `hypha::testing::ClockParticipant`
 (`<hypha/testing/clock_participant.h>`) is one: it answers each `/clock` sample on
 `/clock_progress` under its name, from the callbacks of the node's `WaitSet`, and keeps the values
-it answered (`clocks()`). Its optional callback runs with each value before the answer, so a test
-input sent there reaches the driver's next step. Create it before `start()`; a name in
+it answered (`clocks()`), each once. Its optional callback runs once per value, before the answer,
+so a test input sent there reaches the driver's next step. A driver sends one value several
+times, once per round; the callback does not run again for those. Create it before `start()`; a name in
 `participants` that never answers fails the run after 30 s.
 
 ```cpp

@@ -60,7 +60,7 @@ Part of [Migrate a ROS 1 node](../ros1-migration-guide.md).
 | `diagnostic_updater::DiagnosticStatusWrapper`: `summary`, `summaryf`, `mergeSummary`, `add`, `addf`, `clear` | `hypha::DiagnosticStatusWrapper`, the same calls; the levels are `diagnostic_msgs::DiagnosticStatus::OK`, `WARN`, `ERROR`, `STALE` |
 | `FrequencyStatusParam`, `FrequencyStatus`, `TimeStampStatus`, `TopicDiagnostic`, `HeaderlessTopicDiagnostic` | The same names in `hypha::` (`<hypha/diagnostic_functions.h>`); `tick(msg.header.stamp)` takes the `RosTime` stamp |
 | `diagnostic_updater::DiagnosedPublisher` | An `Output` and a `TopicDiagnostic`: `diag.tick(stamp)` before `output.send(msg)` |
-| `use_sim_time` | `HYPHA_USE_SIM_TIME=1` in the node's environment; for `ros2 bag play`'s behaviour, outside the replay lockstep, `HYPHA_REPLAY_LOCKSTEP=0` for the player and every node of the launch |
+| `use_sim_time` | `HYPHA_USE_SIM_TIME=1` in the node's environment; this alone is `ros2 bag play`'s behaviour; `HYPHA_ENABLE_LOCKSTEP=1` for the player and every node of the launch adds the replay lockstep |
 | rosbag record / play | `hypha record` / `hypha play`; a topic recorded with two versions of a message is two channels, replayed as two streams |
 | `rosservice call /set_enabled "data: true"`, `rosservice call /move_to '{goal: {x: 1.0, y: 2.0}}'` (YAML) | `hypha service call /set_enabled 'data = true'`, `hypha service call /move_to 'goal = { x = 1.0, y = 2.0 }'` or `'goal.x = 1.0' 'goal.y = 2.0'` (TOML; tools.md, `hypha service`). Rewrite the request: `key: value` becomes `key = value`, `{a: 1}` becomes `{ a = 1 }`, text is quoted (`name = "left"`), `True` is `true`, a time is `{ secs = 1, nsecs = 0 }`. The response prints as TOML too. `rosservice list` / `info` are `hypha service list` / `info` |
 | roslaunch | `hypha launch` |
@@ -213,7 +213,7 @@ only 0 or 1.
   stopped before you hunt for a bug.
 - A backward seek or a loop of `hypha play --clock` restarts the node. A node that reads a lower
   `/clock` ends its run with `ClockRewound` (with or without a timer, in the open loop too), as does a
-  cycle that sees simulated time go back. The process exits 75 and its supervisor restarts it
+  cycle that sees simulated time go back. `runNode` then builds the node and the application again in the same process
   ([execution-model.md](../execution-model.md) §11.1). Every member is built anew, so write no reset code for
   this. Only simulated time restarts it, not a host wall-clock step ([execution-model.md](../execution-model.md)
   §6.7, §11). A ROS node's own reset on a backward header stamp is logic: keep it.

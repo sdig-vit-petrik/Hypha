@@ -21,6 +21,18 @@ const MS: u64 = 1_000_000;
 const PERIOD: u64 = 10 * MS;
 const START: i64 = 1_000_000_000;
 
+/// Hold [`SERIAL`] and set the lockstep switch of the whole launch, as `HYPHA_ENABLE_LOCKSTEP`
+/// would: the driver reads it when its cycle commits.
+fn serial(lockstep: bool) -> MutexGuard<'static, ()> {
+    let guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    if lockstep {
+        hypha_testkit::set_env("HYPHA_ENABLE_LOCKSTEP", "1");
+    } else {
+        hypha_testkit::remove_env("HYPHA_ENABLE_LOCKSTEP");
+    }
+    guard
+}
+
 extern "C" fn empty_step(
     _image: *const HyphaCycleImage,
     _time: *const HyphaCycleTime,
@@ -43,7 +55,7 @@ struct Host {
 
 impl Host {
     fn new(node: *mut HyphaNode) -> Self {
-        let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        let serial = serial(true);
         let _ = hypha_clock_disable_sim_time();
         let waitset = unsafe { create_waitset(node) };
         Self { node, waitset, _serial: serial }
@@ -508,7 +520,7 @@ struct Loop {
 
 impl Loop {
     fn new(stage_mode: &Mode, expect_stage: bool, timeout: u64) -> Self {
-        let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        let serial = serial(true);
         let _ = hypha_clock_disable_sim_time();
         let (to_stage, to_driver) =
             (format!("/{}", unique("drv_out")), format!("/{}", unique("drv_back")));
@@ -597,7 +609,7 @@ fn a_two_trigger_cycle_acknowledges_every_driver_step() {
 /// that echoes the driver, and whose second reads the driver, until the driver ran 20
 /// steps; `stage_first` turns the stage first, else the driver first.
 fn two_participant_steps(stage_first: bool) -> Vec<Record> {
-    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let _serial = serial(true);
     let _ = hypha_clock_disable_sim_time();
     let (echo, to_driver) =
         (format!("/{}", unique("drv_echo")), format!("/{}", unique("drv_back")));
@@ -623,17 +635,18 @@ fn two_participant_steps(stage_first: bool) -> Vec<Record> {
 }
 
 #[test]
-fn a_tie_with_a_reporting_participant_runs_in_port_order_in_any_turn_order() {
+fn two_samples_of_one_instant_from_two_rounds_step_in_round_order_in_any_turn_order() {
     let reference = two_participant_steps(false);
     assert_eq!(reference, two_participant_steps(true), "the turn order changed the steps");
-    // At each deadline the peer's echo (port 0, which this step reads) runs before the
-    // driver's sample (port 1) it ties with: the stage holds the deadline until the peer
-    // reported it, so the echo is there whichever node turns first.
+    // At each deadline the driver's sample (port 1) went out with the driver's step,
+    // before `/clock`: the stage steps on it in the first round. The peer's echo (port 0)
+    // is sent in that round, so the stage steps on it in the next, whichever node turns
+    // first (replay-flow-control.md §4.2).
     let (pairs, _) = reference.as_chunks::<2>();
     assert!(pairs.len() >= 10, "{reference:?}");
     for [first, second] in pairs {
         assert_eq!(first.scheduled, second.scheduled, "{reference:?}");
-        assert_eq!((first.seen.is_some(), second.seen), (true, None), "{reference:?}");
+        assert_eq!((first.seen, second.seen.is_some()), (None, true), "{reference:?}");
     }
 }
 
@@ -662,7 +675,7 @@ fn a_participant_that_stops_fails_the_driver_naming_it() {
 
 #[test]
 fn an_expected_participant_holds_the_first_step_and_the_start_value_is_resent() {
-    let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let serial = serial(true);
     let _ = hypha_clock_disable_sim_time();
     let topic = format!("/{}", unique("drv_solo"));
     let driver = Stage::new(
@@ -694,7 +707,7 @@ fn an_expected_participant_holds_the_first_step_and_the_start_value_is_resent() 
 
 #[test]
 fn an_expected_participant_that_joins_late_reads_the_first_step() {
-    let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let serial = serial(true);
     let _ = hypha_clock_disable_sim_time();
     let (to_stage, to_driver) =
         (format!("/{}", unique("drv_out")), format!("/{}", unique("drv_back")));
@@ -766,4 +779,42 @@ fn a_driver_node_runs_no_other_cycle() {
     assert_eq!(unsafe { hypha_cycle_commit(late) }, HyphaStatus::InvalidState);
     assert_eq!(unsafe { hypha_cycle_destroy(late) }, HyphaStatus::Ok);
     assert_eq!(unsafe { hypha_cycle_destroy(first) }, HyphaStatus::Ok);
+}
+
+#[test]
+fn an_open_loop_driver_steps_with_no_participant_and_none_reports() {
+    let _serial = serial(false);
+    let _ = hypha_clock_disable_sim_time();
+    let topic = format!("/{}", unique("drv_open"));
+    // A named participant that never reports must not hold the driver.
+    let driver = Stage::new(
+        "driver",
+        &Mode::Driver(vec!["nobody".to_owned()], 5_000 * MS),
+        &topic,
+        &format!("{topic}_out"),
+    );
+    let reader_node = create_node(&unique("clock_reader"));
+    let reader = unsafe { open_subscriber(reader_node, "/clock", CLOCK_MD5, 32) };
+    let started = std::time::Instant::now();
+    while driver.steps().len() < 3 {
+        assert!(started.elapsed() < common::HANG_LIMIT, "the driver stalled: a hang");
+        assert_eq!(driver.run(20 * MS), 0);
+    }
+    let deadlines: Vec<i64> = driver.steps().iter().map(|step| step.scheduled).collect();
+    let period = i64::try_from(PERIOD).unwrap();
+    assert_eq!(
+        deadlines.get(..3),
+        Some(&[START + period, START + 2 * period, START + 3 * period][..])
+    );
+    let mut received = 0;
+    while unsafe { receive_payload(reader) }.is_some() {
+        received += 1;
+    }
+    assert!(received >= 4, "the start value and a value per step went out: {received}");
+    unsafe {
+        hypha_subscriber_destroy(reader);
+        hypha_node_destroy(reader_node);
+    }
+    drop(driver);
+    let _ = hypha_clock_disable_sim_time();
 }

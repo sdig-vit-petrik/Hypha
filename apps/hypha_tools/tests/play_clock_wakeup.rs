@@ -64,6 +64,7 @@ fn a_replay_against_a_participant_that_answers_at_once_completes_in_lockstep() {
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)

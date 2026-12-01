@@ -76,15 +76,13 @@ fn a_deadline_not_after_the_last_event_runs_at_that_events_time() {
 }
 
 #[test]
-fn sim_the_deadline_waits_for_the_upstream_and_bounds_the_frontier() {
+fn sim_the_deadline_bounds_the_frontier_and_runs_once_the_clock_reaches_it() {
     let mut s = asked(0, 50);
-    assert_eq!(s.frontier(&[vec![]], &FREE), Some(50));
-    let held = reported(49);
-    let clock = TriggerClock::Sim { now: FrameworkTime::from_nanos(60), limit: &held };
-    assert_eq!(run(&mut s, &[], clock), vec![], "an upstream may still send a trigger at 50");
-    let freed = reported(50);
-    let clock = TriggerClock::Sim { now: FrameworkTime::from_nanos(60), limit: &freed };
-    assert_eq!(run(&mut s, &[], clock), vec![deadline(50)]);
+    assert_eq!(s.frontier(&[vec![]]), Some(50), "the node reports the instant as its next event");
+    assert_eq!(s.frontier(&[vec![40]]), Some(40), "an earlier trigger comes first");
+    assert_eq!(run(&mut s, &[], sim(49)), vec![]);
+    assert_eq!(run(&mut s, &[], sim(60)), vec![deadline(50)]);
+    assert_eq!(s.frontier(&[vec![]]), None, "the request is spent");
 }
 
 #[test]

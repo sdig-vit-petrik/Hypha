@@ -1,7 +1,7 @@
 //! The playback scenarios that must always work (#149), with real binaries: `hypha play`, the
 //! C++ participant `replay_restart_peer` under `hypha launch unit`, and `hypha record`. Each
 //! scenario runs in the lockstep and, where it applies, in the open loop
-//! (`HYPHA_REPLAY_LOCKSTEP=0`). Assertions are on counts and exit codes, never on host speed;
+//! (no `HYPHA_ENABLE_LOCKSTEP`). Assertions are on counts and exit codes, never on host speed;
 //! the wait limit only ends a run that never gets there.
 
 #![expect(clippy::expect_used, reason = "test setup must succeed")]
@@ -126,9 +126,9 @@ fn a_slow_node_does_not_stop_the_open_loop() {
 
 // ---- --loop ----
 
-/// `--loop` sends `/clock` back each pass: the node exits 75 and its supervisor starts it again
-/// at once. The lockstep waits until it rejoined (and a `--sync` recorder stays); the open loop
-/// goes on, and the node still restarts each pass.
+/// `--loop` sends `/clock` back each pass: the node is built again in its process, with no
+/// exit and no supervisor restart. The lockstep waits until it rejoined (and a `--sync` recorder
+/// stays); the open loop goes on, and the node is still built again each pass.
 fn loop_restarts_the_node(mode: Mode, with_recorder: bool) {
     require_peer();
     let mut files = Scratch::new();
@@ -152,8 +152,8 @@ fn loop_restarts_the_node(mode: Mode, with_recorder: bool) {
         || format!("peer: {}; player: {}", read(&peer_out), read(&player_out)),
     );
     assert!(player.0.try_wait().expect("the player status").is_none(), "the player loops on");
-    let restarted = read(&peer_out).matches("(simulated clock went back); restarting now").count();
-    assert!(restarted >= 2, "the node exits 75 and restarts at once: {}", read(&peer_out));
+    let started = read(&peer_out).matches("[hypha launch] started 'peer'").count();
+    assert_eq!(started, 1, "the process of the node never exits: {}", read(&peer_out));
 }
 
 #[test]
@@ -203,6 +203,31 @@ fn killed_node_restarts(mode: Mode) {
     );
 }
 
+/// The node is killed and nothing starts it again: the lockstep stops, and its error says
+/// that the node is no longer on the bus.
+#[test]
+fn a_node_killed_for_good_stops_the_lockstep_and_is_named_as_gone() {
+    require_peer();
+    let mut files = Scratch::new();
+    let (recording, units) = (files.path("gone", "in.mcap"), files.path("gone", "u.toml"));
+    let (peer_out, player_out) = (files.path("gone", "peer"), files.path("gone", "player"));
+    write_recording(&recording, 30, SPACING_MS);
+    peer_units(&units, Mode::Lockstep, "no", &[("HYPHA_TEST_STEP_MS", "20")]);
+    let peer = spawn_unit(&units, "peer", &peer_out);
+    wait_until("peer ready", || peer_ready(&peer_out), || read(&peer_out));
+    let mut player = spawn_player(&recording, Mode::Lockstep, &["--timeout", "1"], &player_out);
+    wait_until("a first message", || received(&peer_out) > 0, || read(&peer_out));
+    let node = peer.node_pid().expect("the supervisor runs its node");
+    let pid = nix::unistd::Pid::from_raw(node);
+    nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL).expect("kill the node");
+    assert_eq!(player_exit(&mut player, || read(&player_out)), Some(1), "{}", read(&player_out));
+    let said = read(&player_out);
+    assert!(
+        said.contains("no longer on the bus (exited or killed): 'replay_restart_peer'"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_node_killed_during_the_lockstep_restarts_and_the_replay_finishes() {
     killed_node_restarts(Mode::Lockstep);
@@ -237,7 +262,12 @@ fn recorder_attached(sync: bool) {
     recorder.interrupt();
     let count = recorded(&recorder_out);
     if sync {
-        assert_eq!(count, COUNT as usize, "a --sync recorder records every message");
+        assert_eq!(
+            count,
+            COUNT as usize,
+            "a --sync recorder records every message; the player: {}",
+            read(&player_out)
+        );
     } else {
         assert!(count <= COUNT as usize, "no message twice: {count}");
     }
@@ -270,7 +300,7 @@ fn the_player_runs_as_a_launch_unit() {
     let mut text = read(&units);
     let _ = write!(
         text,
-        "\n[[units]]\nname = \"player\"\nexec = \"{}\"\nargs = [{}]\n",
+        "\n[[units]]\nname = \"player\"\nexec = \"{}\"\nargs = [{}]\n[units.env]\nHYPHA_ENABLE_LOCKSTEP = \"1\"\n",
         playback::HYPHA,
         quoted.join(", ")
     );
