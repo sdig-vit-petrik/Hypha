@@ -39,7 +39,7 @@ class CaptureStore
   public:
     virtual void* storeFor(const Port& port, void* (*make)(), void (*destroy)(void*)) = 0;
     /// Clear @p port when the step returns: @p forget drops what the port holds.
-    virtual void clearAfterStep(Port& port, void (*forget)(Port&)) = 0;
+    virtual void clearAfterStep(Port& port, void (*clear)(Port&)) = 0;
 
   protected:
     ~CaptureStore() = default;
