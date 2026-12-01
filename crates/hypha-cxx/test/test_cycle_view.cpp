@@ -75,6 +75,7 @@ class Echo final : public hypha::CycleNode
     std::vector<PointCloud2>           seen;
     hypha::ViewPtr<PointCloud2>        kept;
     bool                               keep{false};
+    bool                               byDesign{false};
     size_t                             points{0};
 
     Echo()
@@ -94,7 +95,7 @@ class Echo final : public hypha::CycleNode
                 ++this->points;
             }
             if (this->keep) {
-                this->kept = sample;
+                this->kept = this->byDesign ? hypha::keep(sample) : sample;
             }
             // A capacity larger than the cloud: the send shrinks the loan to the bytes used.
             const size_t used = sample->data.size();
@@ -127,6 +128,36 @@ class CycleViewFixture : public ::testing::Test
     {
         this->node.reset();
         std::filesystem::remove(this->path);
+    }
+
+    /// Keeps the first cloud past its step (by design or not), then runs four more steps;
+    /// returns what the library logged and the kept view's message.
+    std::string keepFirstCloud(bool byDesign, PointCloud2& kept)
+    {
+        Echo echo;
+        echo.keep = true;
+        echo.byDesign = byDesign;
+        EXPECT_TRUE(echo.start(*this->node).has_value());
+        auto       publisher = hypha::Node().advertise<PointCloud2>(hypha::Topic{topicFor("cloud")});
+        const auto first = cloud(30000, 3);
+        ::testing::internal::CaptureStderr();
+        EXPECT_TRUE(publisher.publish(first));
+        EXPECT_TRUE(this->runUntil([&] {
+            return echo.seen.size() == 1;
+        }));
+        echo.keep = false;
+        for (uint8_t seed = 4; seed < 8; ++seed) {
+            EXPECT_TRUE(publisher.publish(cloud(30000, seed)));
+            EXPECT_TRUE(this->runUntil([&] {
+                return echo.seen.size() == seed - 2U;
+            }));
+        }
+        const std::string output = ::testing::internal::GetCapturedStderr();
+        EXPECT_TRUE(echo.kept);
+        kept = hypha::toMessage(*echo.kept);
+        kept.header.seq = 0;
+        EXPECT_EQ(kept, first) << "the slot went back; the kept view reads its copy";
+        return output;
     }
 
     template <typename Done>
@@ -195,28 +226,22 @@ TEST_F(CycleViewFixture, AViewInAndALoanOutSendTheBytesOfTheTypedPath)
     EXPECT_EQ(counts.size(), sizes.size()) << "a send while a loan is held goes out";
 }
 
-TEST_F(CycleViewFixture, AViewKeptPastItsStepOwnsACopyOfItsBytes)
+TEST_F(CycleViewFixture, AViewHeldByAccidentOwnsACopyAndIsWarnedAbout)
 {
-    Echo echo;
-    echo.keep = true;
-    ASSERT_TRUE(echo.start(*this->node).has_value());
-    auto       publisher = hypha::Node().advertise<PointCloud2>(hypha::Topic{topicFor("cloud")});
-    const auto first = cloud(30000, 3);
-    ASSERT_TRUE(publisher.publish(first));
-    ASSERT_TRUE(this->runUntil([&] {
-        return echo.seen.size() == 1;
-    }));
-    echo.keep = false;
-    for (uint8_t seed = 4; seed < 8; ++seed) {
-        ASSERT_TRUE(publisher.publish(cloud(30000, seed)));
-        ASSERT_TRUE(this->runUntil([&] {
-            return echo.seen.size() == seed - 2U;
-        }));
-    }
-    ASSERT_TRUE(echo.kept);
-    PointCloud2 kept = hypha::toMessage(*echo.kept);
-    kept.header.seq = 0;
-    EXPECT_EQ(kept, first) << "the slot went back; the kept view reads its copy";
+    PointCloud2       kept;
+    const std::string output = this->keepFirstCloud(false, kept);
+    // This program logs with HYPHA_NO_LOGGING: the line is printed once, without a level.
+    // The level (WARN) is that of RecurringFault::noteWarning, tested in test_hypha_log.
+    EXPECT_NE(output.find("outlived its step"), std::string::npos) << output;
+    EXPECT_NE(output.find("hypha::keep"), std::string::npos) << output;
+}
+
+TEST_F(CycleViewFixture, AViewKeptByDesignOwnsACopyAndLogsNothing)
+{
+    PointCloud2       kept;
+    const std::string output = this->keepFirstCloud(true, kept);
+    EXPECT_EQ(output.find("outlived its step"), std::string::npos) << output;
+    EXPECT_EQ(output.find("[ERROR]"), std::string::npos) << output;
 }
 
 TEST_F(CycleViewFixture, AHarnessFeedsMessagesToAViewPortAndKeepsTheLoanedSend)
