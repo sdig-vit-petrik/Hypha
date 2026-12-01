@@ -105,13 +105,13 @@ class Requests final
 {
   public:
     /// A server whose service `[ports.servers.<port>]` names.
-    Requests(Cycle& owner, std::string port)
+    Requests(detail::OwnerRef owner, std::string port)
         : Port(owner), ServicePort(detail::declarationOf<Srv>(std::move(port), false))
     {
     }
 
     /// A server of a service fixed in code.
-    Requests(Cycle& owner, Service service)
+    Requests(detail::OwnerRef owner, Service service)
         : Port(owner), ServicePort(detail::declarationOf<Srv>(std::move(service.name), true))
     {
     }
@@ -231,13 +231,13 @@ class Calls final
 {
   public:
     /// A client of the service `[ports.clients.<port>]` names.
-    Calls(Cycle& owner, std::string port, Timeout timeout = {})
+    Calls(detail::OwnerRef owner, std::string port, Timeout timeout = {})
         : Port(owner), ServicePort(declared(std::move(port), false, timeout))
     {
     }
 
     /// A client of a service fixed in code.
-    Calls(Cycle& owner, Service service, Timeout timeout = {})
+    Calls(detail::OwnerRef owner, Service service, Timeout timeout = {})
         : Port(owner), ServicePort(declared(std::move(service.name), true, timeout))
     {
     }
