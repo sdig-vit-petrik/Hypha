@@ -329,7 +329,7 @@ class StepHarness final
     void        wirePorts();
     static bool startWouldEnable(const detail::TopicSource& topic);
     void*       storeFor(const Port& port, void* (*make)(), void (*destroy)(void*)) override;
-    void        clearAfterStep(Port& port, void (*forget)(Port&)) override;
+    void        clearAfterStep(Port& port, void (*clear)(Port&)) override;
     void        applyClears();
     template <typename M>
     static void requireEnabled(const Input<M>& port, const char* call);

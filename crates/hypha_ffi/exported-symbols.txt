@@ -20,10 +20,13 @@ T hypha_config_resolve_key
 T hypha_config_table_names
 T hypha_config_unread_keys
 T hypha_config_value
+T hypha_cycle_bind_client
 T hypha_cycle_bind_input
 T hypha_cycle_bind_input_supervision
 T hypha_cycle_bind_output
+T hypha_cycle_bind_server
 T hypha_cycle_binding
+T hypha_cycle_call
 T hypha_cycle_commit
 T hypha_cycle_create
 T hypha_cycle_destroy
@@ -41,10 +44,13 @@ T hypha_cycle_image_held
 T hypha_cycle_image_reject_sample
 T hypha_cycle_image_sample
 T hypha_cycle_image_set_ignored
+T hypha_cycle_next_result
+T hypha_cycle_requests
 T hypha_cycle_set_class_based
 T hypha_cycle_set_clock_driver
 T hypha_cycle_set_host_clock
 T hypha_cycle_set_trigger
+T hypha_cycle_unread_results
 T hypha_delivery_retain
 T hypha_input_source_create
 T hypha_input_source_destroy
