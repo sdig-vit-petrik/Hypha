@@ -1,9 +1,9 @@
 // A replay participant with a Requests or a Calls port, for the lockstep tests of services
 // (apps/hypha_tools/tests/service_lockstep.rs, docs/design/native-services.md §4, FSR-44).
 //
-//   HYPHA_USE_SIM_TIME=1 SERVICE_PEER_ROLE=<role> [SERVICE_PEER_TRIGGERED=1] \
-//       [SERVICE_PEER_PAIR_RATE=<hz>] [SERVICE_PEER_OUTPUT=1] [SERVICE_PEER_SENDER=...] \
-//       [SERVICE_PEER_READER=...] [SERVICE_PEER_LOOP=1] [SERVICE_PEER_CALLS=1] \
+//   HYPHA_USE_SIM_TIME=1 SERVICE_PEER_ROLE=<role> [SERVICE_PEER_TRIGGERED=1]
+//       [SERVICE_PEER_PAIR_RATE=<hz>] [SERVICE_PEER_OUTPUT=1] [SERVICE_PEER_SENDER=...]
+//       [SERVICE_PEER_READER=...] [SERVICE_PEER_LOOP=1] [SERVICE_PEER_CALLS=1]
 //       service_lockstep_peer <parameters.toml>
 //
 // A cycle node on simulated time, run by hypha::runNode, at `[cycle] rate_hz` or, with
@@ -22,6 +22,9 @@
 //           SERVICE_PEER_PAIR_RATE or `[cycle] rate_hz`.
 //   twin    a client, and a second client in a second cycle of the node, both on the
 //           port `call`: their requests tie on stamp and node.
+//   chain   no service: each step prints the values its input `tick` holds, so a chain of
+//           nodes joined by topics (SERVICE_PEER_OUTPUT, SERVICE_PEER_TRIGGERED) shows what
+//           each one read at each step.
 //   plain   no cycle: a plain server of `serve` that answers `<text>@plain`; it takes no
 //           part in the replay.
 //   topic   two cycles of one node joined by a topic (#307): the sender sends its step's
@@ -126,7 +129,7 @@ class ServicePeer final : public hypha::CycleNode
     {
         const bool server =
             this->role_ == "server" || this->role_ == "relay" || this->role_ == "mutual";
-        const bool client = this->role_ != "server";
+        const bool client = this->role_ != "server" && this->role_ != "chain";
         if (server) {
             this->requests_.emplace(*this, "serve");
         }
@@ -170,6 +173,18 @@ class ServicePeer final : public hypha::CycleNode
     {
         if (this->out_) {
             this->out_->send(std_msgs::UInt32{this->steps_++});
+        }
+        if (this->role_ == "chain") {
+            std::string ticks;
+            if (this->tick_) {
+                for (const std_msgs::UInt32& sample : this->tick_->samples()) {
+                    ticks += (ticks.empty() ? "" : ",") + std::to_string(sample.data);
+                }
+            }
+            print(
+                "chain t=" + std::to_string(millis(time)) + " tick " + (ticks.empty() ? "-" : ticks)
+            );
+            return;
         }
         if (this->role_ == "server" || this->role_ == "mutual") {
             serve(*this->requests_, time, this->role_);

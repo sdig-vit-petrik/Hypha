@@ -223,8 +223,12 @@ TEST(PointFieldConversion, MapsADatatypeToItsTypeAndBack)
     static_assert(
         std::is_same_v<sensor_msgs::pointFieldTypeAsType<PointField::FLOAT64>::type, double>
     );
-    EXPECT_EQ(sensor_msgs::typeAsPointFieldType<uint16_t>::value, PointField::UINT16);
-    EXPECT_EQ(sensor_msgs::typeAsPointFieldType<float>::value, PointField::FLOAT32);
+    // Copied first: the upstream header declares `value` without a definition, so
+    // EXPECT_EQ, which takes references, cannot bind to it under g++.
+    const uint8_t uint16Type = sensor_msgs::typeAsPointFieldType<uint16_t>::value;
+    const uint8_t float32Type = sensor_msgs::typeAsPointFieldType<float>::value;
+    EXPECT_EQ(uint16Type, PointField::UINT16);
+    EXPECT_EQ(float32Type, PointField::FLOAT32);
 }
 
 TEST(ImageEncodings, GivesTheStandardNamesTheirDepthAndChannels)

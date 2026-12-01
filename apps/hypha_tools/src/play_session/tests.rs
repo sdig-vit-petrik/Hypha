@@ -114,9 +114,9 @@ impl<'bus> ClockedSession<'bus> {
             )
             .expect("a clock reader");
         let config = super::PlaySessionConfig {
-            pace: super::Pace::Max,
+            pace: super::Pace::Factor(1.0e6),
             publish_clock: true,
-            sync: super::SyncConfig { settle: Duration::ZERO, ..super::SyncConfig::default() },
+            sync: super::SyncConfig::default(),
             ..super::PlaySessionConfig::default()
         };
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

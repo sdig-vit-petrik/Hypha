@@ -127,6 +127,7 @@ fn spawn_player(path: &Path, extra: &[&str]) -> Child {
 /// Starts the player with `--clock`, its stdout going to `stdout`.
 fn spawn_player_with_stdout(path: &Path, extra: &[&str], stdout: Stdio) -> Child {
     Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(path)
@@ -349,7 +350,7 @@ fn a_participant_that_goes_quiet_stops_the_replay_and_is_named() {
     assert!(!status.success(), "a silent participant must fail the replay");
     assert!(stderr.contains(PARTICIPANT), "the error names the participant: {stderr}");
     assert!(stderr.contains("stopped reporting"), "the error says why: {stderr}");
-    assert!(stderr.contains("HYPHA_REPLAY_LOCKSTEP=0"), "the error names the open loop: {stderr}");
+    assert!(stderr.contains("HYPHA_ENABLE_LOCKSTEP"), "the error names the open loop: {stderr}");
     let notice = format!("waiting for '{PARTICIPANT}'");
     assert!(stderr.contains(&notice), "the wait was named before the end: {stderr}");
 }
@@ -377,7 +378,7 @@ fn a_participant_that_reports_but_never_advances_stops_the_replay_and_is_named()
     assert!(!status.success(), "a participant that never advances must fail the replay");
     assert!(stderr.contains(PARTICIPANT), "the error names the participant: {stderr}");
     assert!(stderr.contains("does not advance"), "the error says why: {stderr}");
-    assert!(stderr.contains("HYPHA_REPLAY_LOCKSTEP=0"), "the error names the open loop: {stderr}");
+    assert!(stderr.contains("HYPHA_ENABLE_LOCKSTEP"), "the error names the open loop: {stderr}");
 }
 
 #[test]
@@ -466,6 +467,7 @@ fn without_clock_nothing_waits_for_a_participant_and_no_clock_is_published() {
         .expect("a data subscriber");
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)
@@ -654,10 +656,9 @@ fn a_loop_ends_each_pass_after_a_last_message_on_the_grid() {
     assert!(last_sent < closing, "the last message went out after the clock that closes it");
 }
 
-/// Starts an open-loop player (`HYPHA_REPLAY_LOCKSTEP=0`) with `--clock`.
+/// Starts an open-loop player (no `HYPHA_ENABLE_LOCKSTEP`) with `--clock`.
 fn spawn_open_loop_player(path: &Path, extra: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_REPLAY_LOCKSTEP", "0")
         .arg("play")
         .arg("--input")
         .arg(path)
@@ -708,6 +709,10 @@ fn an_open_loop_replay_does_not_wait_for_a_participant_that_never_answers() {
     let status = run.status.expect("the child exits");
     std::fs::remove_file(&path).expect("remove the recording");
     assert!(status.success(), "an open-loop replay waits for no answer");
+    // The participant reports on /clock_progress: the player says that the modes differ.
+    let mut stderr = String::new();
+    child.stderr.take().expect("stderr").read_to_string(&mut stderr).expect("stderr text");
+    assert!(stderr.contains("1 process(es) report on /clock_progress"), "{stderr}");
     let boundaries: Vec<u64> =
         [0, 100, 200, 300, 400, 500].iter().map(|ms| at(start, *ms)).collect();
     assert_eq!(clock_values(&run.trace), boundaries, "one /clock per chunk, sent once each");

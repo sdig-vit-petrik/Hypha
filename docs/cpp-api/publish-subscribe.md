@@ -152,8 +152,9 @@ auto sub = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>("points", onClo
 
 A cycle input reads views too: `Arrivals<View<M>>::samples()` gives a `ViewPtr<M>` per sample, and
 `Latest<View<M>>` gives a `View<M>` (`*port`, `port->width`) and its ViewPtr (`port.sample()`). On
-host time the input keeps a message of 64 KiB or more in the subscriber's slot. On simulated time,
-or for a smaller message, the step reads the input's copy, in place all the same. A
+host time, and in an open-loop playback unless a `Latest` port reads the source, the input keeps a
+message of 64 KiB or more in the subscriber's slot. In the lockstep, or for a smaller message, the
+step reads the input's copy, in place all the same. A
 `std::shared_ptr<const M>` converts to a `ViewPtr<M>` over the message's own array, so a test that
 passes a message to code that now takes a view still compiles, and a `testing::StepHarness` feeds a
 view port with messages (`deliver(port, std::vector<M>{...})`).

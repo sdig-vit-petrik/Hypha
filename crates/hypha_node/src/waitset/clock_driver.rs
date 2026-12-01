@@ -1,10 +1,15 @@
 //! A cycle that drives `/clock` for a simulator: it publishes the start value with no
-//! step; once every participant acknowledged the current value, the cycle steps at the
-//! next value and only then publishes `/clock` for it.
+//! step; once the participants settled the current value, it announces the earliest event
+//! any of them knows of before its next step, or steps at the next value and only then
+//! publishes `/clock` for it. It settles a value in rounds, as `hypha play` does.
 
 use std::time::{Duration, Instant};
 
-use hypha_runtime::clock_barrier::{DriverAction, DriverOptions, DriverSchedule, clock_payload};
+use hypha_core::message::DecodeOwned as _;
+use hypha_msgs::hypha_msgs::ReplayProgress;
+use hypha_runtime::clock_barrier::{
+    Activity, DriverAction, DriverOptions, DriverSchedule, clock_payload,
+};
 
 use super::dispatch::{CallbackDispatcher, fail_with, record_action};
 use super::registrations::{Request, attach};
@@ -22,6 +27,7 @@ pub(super) const ACK_POLL_INTERVAL: Duration = Duration::from_millis(1);
 pub(crate) struct DriverCycle {
     pub(super) cycle: CycleId,
     schedule: DriverSchedule,
+    lockstep: bool,
     clock: HyphaPublisher,
     progress: Box<HyphaSubscriber>,
 }
@@ -42,12 +48,20 @@ pub(crate) fn attach_driver_cycle(
 ) -> Result<HyphaAttachmentId, Error> {
     let registration = cycle;
     let factor = setup.options.real_time_factor;
+    let lockstep = hypha_runtime::clock_barrier::lockstep_from_env().map_err(|reason| {
+        log::error!(target: "hypha", "hypha: clock driver '{}' is refused: {reason}", registration.name());
+        Error::InvalidArgument
+    })?;
+    if !lockstep && !setup.expected.is_empty() {
+        log::debug!(target: "hypha", "hypha: clock driver '{}' runs open loop and does not wait for '{}'", registration.name(), setup.expected.join("', '"));
+    }
     let options = DriverOptions {
         start_nanos: setup.options.start_nanos,
         period_nanos: registration.period_nanos(),
         timeout: Duration::from_nanos(setup.options.timeout_nanos),
         real_time_factor: (factor > 0.0).then_some(factor),
         expected: setup.expected.clone(),
+        lockstep,
     };
     let schedule = match DriverSchedule::new(options, Instant::now()) {
         Ok(schedule) => schedule,
@@ -89,7 +103,7 @@ pub(crate) fn attach_driver_cycle(
         crate::subscriber::create_progress_subscriber(&node.transport, &node.introspection)?;
     crate::clock::clock_enable_sim_time(setup.options.start_nanos)?;
     // From here a failure drops the driver, which turns simulated time off again.
-    let driver = Box::new(DriverCycle { cycle: cycle.id, schedule, clock, progress });
+    let driver = Box::new(DriverCycle { cycle: cycle.id, schedule, lockstep, clock, progress });
     attach(set, Request::Driver(driver))
 }
 
@@ -116,15 +130,19 @@ impl CallbackDispatcher<'_> {
         let cycle: &Cycle = self.cycle(state.cycle)?;
         let own = node.name.as_str();
         let limit = state.progress.port.buffer_size().saturating_add(1);
+        // Open loop: no report is read.
+        let limit = if state.lockstep { limit } else { 0 };
         crate::cycle::drain_at_most(limit, || match state.progress.receive_validated() {
             Ok(Some(sample)) => {
-                let report = hypha_runtime::upstream_reports::decode_report(own, sample.payload())
+                let report = ReplayProgress::decode_from(sample.payload())
                     .map_err(|_| Error::CorruptPayload)?;
-                if let Some((node, report)) = report {
-                    state.schedule.observe(
-                        &node,
+                if report.node != own {
+                    let activity = Activity { next_nanos: report.next_nanos, sent: report.sent };
+                    state.schedule.observe_activity(
+                        &report.node,
                         report.clock_nanos,
-                        report.sent_nanos,
+                        report.clock_sent_nanos,
+                        activity,
                         Instant::now(),
                     );
                 }
@@ -142,6 +160,10 @@ impl CallbackDispatcher<'_> {
             DriverAction::Announce { value } => {
                 publish_clock(state, value)?;
                 Ok(Progression::Continue)
+            }
+            DriverAction::Unsettled { busy } => {
+                log::error!(target: "hypha", "hypha: clock driver '{}': a /clock value does not settle: '{}' still send or hold steps at it after {} rounds, and no clock rises: a loop with no delay", cycle.name(), busy.join("', '"), hypha_runtime::clock_barrier::MAX_FRUITLESS_ROUNDS);
+                Err(Error::Timeout)
             }
             DriverAction::Fail { silent, last_clock_nanos } => {
                 let last = last_clock_nanos.map_or_else(

@@ -16,13 +16,72 @@ pub const CLOCK_RESEND_INTERVAL: Duration = Duration::from_millis(200);
 /// The samples kept of `/clock_progress` for a node that is behind.
 pub const PROGRESS_DEPTH: usize = 8;
 
+/// The definition of `hypha_msgs/ReplayProgress` and the `next_nanos` of a participant that
+/// knows of no event, for a tool that reports as a participant does.
+pub use crate::replay_progress::{
+    Activity, NO_NEXT_EVENT, REPLAY_PROGRESS_DEFINITION as PROGRESS_DEFINITION,
+};
+
 /// Bytes of a `rosgraph_msgs/Clock` payload: a ROS time, two `u32`.
 pub const CLOCK_PAYLOAD_BYTES: usize = 8;
 /// The first value, in seconds, that a `/clock` message cannot carry: it holds seconds in 32 bits.
 const CLOCK_SECONDS_LIMIT: i64 = 1 << 32;
 /// The largest `hypha_msgs/ReplayProgress` payload: name length prefix, the longest
-/// node name and two `u64`.
-pub const PROGRESS_MAX_PAYLOAD_BYTES: usize = 4 + hypha_core::port::MAX_NODE_NAME_LENGTH + 16;
+/// node name, three `u64` and one `u32`.
+pub const PROGRESS_MAX_PAYLOAD_BYTES: usize = 4 + hypha_core::port::MAX_NODE_NAME_LENGTH + 28;
+
+/// The environment variable that turns the replay lockstep on for a whole launch: the
+/// player and every node on simulated time read it. Unset, `0` or `false` is an open-loop
+/// playback.
+pub const LOCKSTEP_VARIABLE: &str = "HYPHA_ENABLE_LOCKSTEP";
+/// The variable that [`LOCKSTEP_VARIABLE`] replaced. Its default was the opposite, so a
+/// launch that still sets it is refused instead of changing mode in silence.
+pub const RETIRED_LOCKSTEP_VARIABLE: &str = "HYPHA_REPLAY_LOCKSTEP";
+
+/// The value `text` of the on/off environment variable `variable`: `1` or `true` is on,
+/// `0` or `false` is off, in any letter case.
+///
+/// # Errors
+/// A message naming the variable for any other text: a wrong deployment setting must stop
+/// the process.
+pub fn parse_switch(variable: &str, text: &str) -> Result<bool, String> {
+    if text == "1" || text.eq_ignore_ascii_case("true") {
+        Ok(true)
+    } else if text == "0" || text.eq_ignore_ascii_case("false") {
+        Ok(false)
+    } else {
+        Err(format!("{variable} must be 1, true, 0 or false, not '{text}'"))
+    }
+}
+
+/// The on/off environment variable `variable`; unset is off.
+///
+/// # Errors
+/// The message of [`parse_switch`], or one for a value that is not text.
+pub fn switch_from_env(variable: &str) -> Result<bool, String> {
+    match std::env::var(variable) {
+        Ok(text) => parse_switch(variable, &text),
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{variable} is not readable text")),
+    }
+}
+
+/// Whether the environment turns the replay lockstep on ([`LOCKSTEP_VARIABLE`]); unset is
+/// off.
+///
+/// # Errors
+/// The message of [`switch_from_env`], or one that names [`LOCKSTEP_VARIABLE`] when
+/// [`RETIRED_LOCKSTEP_VARIABLE`] is set.
+pub fn lockstep_from_env() -> Result<bool, String> {
+    if std::env::var_os(RETIRED_LOCKSTEP_VARIABLE).is_some() {
+        return Err(format!(
+            "{RETIRED_LOCKSTEP_VARIABLE} is gone: the open loop is now the default; set \
+             {LOCKSTEP_VARIABLE}=1 for the whole launch to play in the lockstep, and remove \
+             {RETIRED_LOCKSTEP_VARIABLE}"
+        ));
+    }
+    switch_from_env(LOCKSTEP_VARIABLE)
+}
 
 /// Whether `/clock` can carry `nanos`: a driver's start value and every step after it.
 ///
@@ -48,6 +107,11 @@ pub struct Heard {
     pub sent_nanos: u64,
     /// When that report arrived.
     pub at: Instant,
+    /// The earliest event the node knows of and has not run, from its newest report;
+    /// [`NO_NEXT_EVENT`] for none.
+    pub next_nanos: u64,
+    /// The samples the node reported as sent since the current round began.
+    pub sent_in_round: u64,
 }
 
 /// The nodes that take part in a replay, and what each has reported.
@@ -67,12 +131,41 @@ impl Participants {
     /// Records that `node` reported `clock_nanos` for the `/clock` sample sent at
     /// `sent_nanos`. Returns true when the node has not been heard from before.
     pub fn observe(&mut self, node: &str, clock_nanos: u64, sent_nanos: u64, now: Instant) -> bool {
-        let heard = Heard { clock_nanos, sent_nanos, at: now };
-        let is_new = self.heard.insert(node.to_owned(), heard).is_none();
-        if is_new {
-            self.last_join = now;
+        let quiet = Activity { next_nanos: NO_NEXT_EVENT, sent: 0 };
+        self.observe_activity(node, clock_nanos, sent_nanos, quiet, now)
+    }
+
+    /// [`Self::observe`], with what the report says of the node's events and sends. The
+    /// samples it sent add to those of the current round.
+    pub fn observe_activity(
+        &mut self,
+        node: &str,
+        clock_nanos: u64,
+        sent_nanos: u64,
+        activity: Activity,
+        now: Instant,
+    ) -> bool {
+        let report = |before: u64| Heard {
+            clock_nanos,
+            sent_nanos,
+            at: now,
+            next_nanos: activity.next_nanos,
+            sent_in_round: before.saturating_add(u64::from(activity.sent)),
+        };
+        // A node that reported before costs no allocation: only a new node gets a name.
+        if let Some(heard) = self.heard.get_mut(node) {
+            *heard = report(heard.sent_in_round);
+            return false;
         }
-        is_new
+        self.heard.insert(node.to_owned(), report(0));
+        self.last_join = now;
+        true
+    }
+
+    /// A new round begins: a `/clock` sample is about to go out. The samples the nodes
+    /// reported as sent so far belong to the rounds before it.
+    pub fn begin_round(&mut self) {
+        self.heard.values_mut().for_each(|heard| heard.sent_in_round = 0);
     }
 
     /// What `node` last reported, or `None` when it has never reported.
@@ -85,6 +178,11 @@ impl Participants {
     #[must_use]
     pub fn names(&self) -> Vec<String> {
         self.heard.keys().cloned().collect()
+    }
+
+    /// The names of every participant, in order, without copying them.
+    pub fn names_iter(&self) -> impl Iterator<Item = &str> {
+        self.heard.keys().map(String::as_str)
     }
 
     /// When the newest participant first reported.
@@ -127,6 +225,101 @@ pub fn unacknowledged(
         .collect()
 }
 
+/// How a round stands, without the names: [`Round`] with its lists left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RoundKind {
+    Waiting,
+    Again,
+    Settled,
+}
+
+/// The nodes of `required` that have not answered a sample sent at or after `newest_floor`.
+fn unanswered<'a>(
+    participants: &'a Participants,
+    required: &'a [String],
+    newest_floor: u64,
+) -> impl Iterator<Item = &'a String> {
+    required.iter().filter(move |node| {
+        participants.get(node).is_none_or(|heard| heard.sent_nanos < newest_floor)
+    })
+}
+
+/// The nodes of `required` that hold steps at `value` or sent a sample in the round.
+fn busy_nodes<'a>(
+    participants: &'a Participants,
+    required: &'a [String],
+    value: u64,
+) -> impl Iterator<Item = &'a String> {
+    required.iter().filter(move |node| {
+        participants
+            .get(node)
+            .is_some_and(|heard| heard.clock_nanos < value || heard.sent_in_round > 0)
+    })
+}
+
+/// [`round_state`] without building the lists of names.
+fn round_kind(
+    participants: &Participants,
+    required: &[String],
+    newest_floor: u64,
+    value: u64,
+) -> RoundKind {
+    if unanswered(participants, required, newest_floor).next().is_some() {
+        RoundKind::Waiting
+    } else if busy_nodes(participants, required, value).next().is_some() {
+        RoundKind::Again
+    } else {
+        RoundKind::Settled
+    }
+}
+
+/// The most rounds in a row at one `/clock` value in which no participant's clock rose. A
+/// loop with no delay, such as two triggered cycles that trigger each other at one instant,
+/// sends in every round and never settles: the scheduler stops at this bound and names it.
+pub const MAX_FRUITLESS_ROUNDS: u32 = 1000;
+
+/// Where one round at a `/clock` value stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Round {
+    /// Some of these participants have not answered the newest sample.
+    Waiting(Vec<String>),
+    /// Every participant answered the newest sample, and these still hold steps at the
+    /// value or sent a sample in the round: the value goes out again.
+    Again(Vec<String>),
+    /// Every participant answered the newest sample at the value, and none sent: the value
+    /// is settled.
+    Settled,
+}
+
+/// Where the round of the `/clock` sample for `value`, sent at or after `newest_floor`,
+/// stands for the participants `required`.
+#[must_use]
+pub fn round_state(
+    participants: &Participants,
+    required: &[String],
+    newest_floor: u64,
+    value: u64,
+) -> Round {
+    match round_kind(participants, required, newest_floor, value) {
+        RoundKind::Waiting => {
+            Round::Waiting(unanswered(participants, required, newest_floor).cloned().collect())
+        }
+        RoundKind::Again => {
+            Round::Again(busy_nodes(participants, required, value).cloned().collect())
+        }
+        RoundKind::Settled => Round::Settled,
+    }
+}
+
+/// The `/clock` value after the settled `value`: the earliest event any participant of
+/// `required` knows of, and at most `end`, the last value the data published so far allows.
+#[must_use]
+pub fn next_value(participants: &Participants, required: &[String], value: u64, end: u64) -> u64 {
+    let known = required.iter().filter_map(|node| participants.get(node));
+    let earliest = known.map(|heard| heard.next_nanos).filter(|&next| next > value).min();
+    earliest.map_or(end, |next| next.min(end)).max(value)
+}
+
 /// A participant that has reported nothing for the timeout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Silent {
@@ -146,8 +339,18 @@ pub fn first_silent(
     now: Instant,
     timeout: Duration,
 ) -> Option<Silent> {
+    first_silent_among(participants, pending.iter(), since, now, timeout)
+}
+
+/// [`first_silent`] over any run of names, so that a caller need not collect them.
+fn first_silent_among<'a>(
+    participants: &Participants,
+    pending: impl Iterator<Item = &'a String>,
+    since: Instant,
+    now: Instant,
+    timeout: Duration,
+) -> Option<Silent> {
     pending
-        .iter()
         .filter_map(|node| {
             let heard = participants.get(node);
             let quiet_since = heard.map_or(since, |heard| heard.at.max(since));
@@ -220,202 +423,6 @@ pub fn start_state(
     }
 }
 
-/// The settings of a clock driver: a simulator that publishes `/clock` itself.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DriverOptions {
-    /// The first `/clock` value, in nanoseconds.
-    pub start_nanos: i64,
-    /// The clock step, in nanoseconds. Positive.
-    pub period_nanos: i64,
-    /// A required participant silent this long fails the run. Positive.
-    pub timeout: Duration,
-    /// Simulated seconds per host second. `None` steps as fast as the participants allow.
-    pub real_time_factor: Option<f64>,
-    /// Node names that must acknowledge the start value before the first step.
-    pub expected: Vec<String>,
-}
-
-/// What a clock driver does on one turn.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DriverAction {
-    /// Run the step at `deadline`, publish `/clock = deadline`, then call
-    /// [`DriverSchedule::sent`].
-    Step {
-        /// The new clock value, in nanoseconds.
-        deadline: i64,
-    },
-    /// Announce `/clock = value` with no step, then call [`DriverSchedule::sent`]: the
-    /// start value, or an awaited value again.
-    Announce {
-        /// The clock value awaited, in nanoseconds.
-        value: i64,
-    },
-    /// Nothing to do this turn.
-    Wait,
-    /// Fail the run: the next clock value is not representable.
-    Exhausted,
-    /// Fail the run with `Timeout`.
-    Fail {
-        /// The silent participant, or the expected names that never reported.
-        silent: Vec<String>,
-        /// The last clock the silent participant reported, if any.
-        last_clock_nanos: Option<u64>,
-    },
-}
-
-/// The `/clock` value a driver has sent and awaits.
-#[derive(Debug, Clone, Copy)]
-struct Awaited {
-    value: i64,
-    floor: u64,
-    sent_at: Instant,
-    last_send: Instant,
-}
-
-/// The lockstep schedule of a clock driver: `/clock` advances only once every required
-/// participant has acknowledged the previous value. The start value is the start
-/// barrier: it goes out with no step, and the first step, at start + period, waits until
-/// every expected participant has acknowledged it. Unlike `hypha play`, the barrier does
-/// not wait for a connected `/clock_progress` publisher that has not reported, so a
-/// participant that is not expected counts only from its first report. The first step's
-/// outputs reach the subscribers that existed when each expected node first reported; a
-/// node reports once one of its `WaitSet`s offers, so a cycle or subscriber it adds later
-/// can miss early steps.
-#[derive(Debug, Clone)]
-pub struct DriverSchedule {
-    options: DriverOptions,
-    participants: Participants,
-    awaited: Option<Awaited>,
-    /// When the start value first went out: the start barrier counts from it.
-    started: Option<Instant>,
-    /// When the start value was acknowledged: the pace counts from it.
-    pace_anchor: Option<Instant>,
-}
-
-impl DriverSchedule {
-    /// A schedule that has sent nothing yet.
-    ///
-    /// # Errors
-    /// A message naming the setting when the start is outside `/clock`, the period, timeout
-    /// or factor is not positive, or no non-empty participant name is expected.
-    pub fn new(options: DriverOptions, now: Instant) -> Result<Self, String> {
-        check_clock_value(options.start_nanos)?;
-        if options.period_nanos <= 0 {
-            return Err("the clock period must be positive".to_owned());
-        }
-        if options.timeout.is_zero() {
-            return Err("the participant timeout must be positive".to_owned());
-        }
-        if options.real_time_factor.is_some_and(|factor| !(factor.is_finite() && factor > 0.0)) {
-            return Err("the real-time factor must be positive and finite".to_owned());
-        }
-        if options.expected.is_empty() {
-            return Err("the clock driver expects no participant: name at least one, or it \
-                        steps before any node joins"
-                .to_owned());
-        }
-        if options.expected.iter().any(String::is_empty) {
-            return Err("an expected participant name is empty".to_owned());
-        }
-        Ok(Self {
-            options,
-            participants: Participants::new(now),
-            awaited: None,
-            started: None,
-            pace_anchor: None,
-        })
-    }
-
-    /// Record a `/clock_progress` report of `node`.
-    pub fn observe(&mut self, node: &str, clock_nanos: u64, sent_nanos: u64, now: Instant) {
-        self.participants.observe(node, clock_nanos, sent_nanos, now);
-    }
-
-    /// Record that `/clock = value` went out, with the host monotonic time `floor_nanos`
-    /// taken just before it. A resend keeps the first floor.
-    pub fn sent(&mut self, value: i64, floor_nanos: u64, now: Instant) {
-        self.started.get_or_insert(now);
-        match self.awaited.as_mut() {
-            Some(awaited) if awaited.value == value => awaited.last_send = now,
-            _ => {
-                self.awaited =
-                    Some(Awaited { value, floor: floor_nanos, sent_at: now, last_send: now });
-            }
-        }
-    }
-
-    /// What to do at `now`.
-    #[must_use]
-    pub fn next(&mut self, now: Instant) -> DriverAction {
-        let Some(awaited) = self.awaited else {
-            return DriverAction::Announce { value: self.options.start_nanos };
-        };
-        let mut required = self.participants.names();
-        for name in &self.options.expected {
-            if !required.contains(name) {
-                required.push(name.clone());
-            }
-        }
-        required.sort();
-        let Ok(value) = u64::try_from(awaited.value) else {
-            return DriverAction::Exhausted;
-        };
-        let pending = unacknowledged(&self.participants, &required, awaited.floor, value);
-        if pending.is_empty() {
-            if awaited.value == self.options.start_nanos && self.pace_anchor.is_none() {
-                let answered = required.iter().filter_map(|node| self.participants.get(node));
-                let last = answered.map(|heard| heard.at).max();
-                self.pace_anchor = Some(last.map_or(awaited.sent_at, |at| at.max(awaited.sent_at)));
-            }
-            return self.step_after(awaited.value, now);
-        }
-        let at_start = awaited.value == self.options.start_nanos;
-        let started = self.started.unwrap_or(awaited.sent_at);
-        // At the start an expected name that never reported has the longer start timeout.
-        let (unheard, heard): (Vec<String>, Vec<String>) =
-            pending.into_iter().partition(|node| at_start && self.participants.get(node).is_none());
-        if let Some(silent) =
-            first_silent(&self.participants, &heard, awaited.sent_at, now, self.options.timeout)
-        {
-            return DriverAction::Fail {
-                silent: vec![silent.node],
-                last_clock_nanos: silent.last_clock_nanos,
-            };
-        }
-        if !unheard.is_empty() && now.saturating_duration_since(started) >= NAMED_START_TIMEOUT {
-            return DriverAction::Fail { silent: unheard, last_clock_nanos: None };
-        }
-        if now.saturating_duration_since(awaited.last_send) >= CLOCK_RESEND_INTERVAL {
-            return DriverAction::Announce { value: awaited.value };
-        }
-        DriverAction::Wait
-    }
-
-    /// The step after `value` once it is acknowledged, if the pace allows it at `now`.
-    fn step_after(&self, value: i64, now: Instant) -> DriverAction {
-        let Some(deadline) = value
-            .checked_add(self.options.period_nanos)
-            .filter(|&deadline| check_clock_value(deadline).is_ok())
-        else {
-            return DriverAction::Exhausted;
-        };
-        let (Some(factor), Some(anchor)) = (self.options.real_time_factor, self.pace_anchor) else {
-            return DriverAction::Step { deadline };
-        };
-        let simulated = deadline.saturating_sub(self.options.start_nanos);
-        #[expect(clippy::cast_precision_loss, reason = "a pace needs no nanosecond precision")]
-        let host_seconds = simulated as f64 / 1e9 / factor;
-        let due = Duration::try_from_secs_f64(host_seconds)
-            .ok()
-            .and_then(|wait| anchor.checked_add(wait));
-        match due {
-            Some(due) if now < due => DriverAction::Wait,
-            Some(_) => DriverAction::Step { deadline },
-            None => DriverAction::Exhausted,
-        }
-    }
-}
-
 /// The payload of `rosgraph_msgs/Clock` for `nanos`: seconds, then nanoseconds, each a
 /// little-endian `u32`. `None` when the seconds do not fit or `nanos` is negative.
 #[must_use]
@@ -429,6 +436,9 @@ pub fn clock_payload(nanos: i64) -> Option<[u8; CLOCK_PAYLOAD_BYTES]> {
     tail.copy_from_slice(&subsec);
     Some(payload)
 }
+
+mod driver;
+pub use driver::{DriverAction, DriverOptions, DriverSchedule};
 
 #[cfg(test)]
 mod tests;

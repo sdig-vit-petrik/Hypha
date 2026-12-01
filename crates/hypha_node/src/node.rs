@@ -8,11 +8,13 @@ use crate::status::Error;
 
 /// A session on the bus. Opaque to the caller.
 ///
-/// `hypha_node_create` reads `HYPHA_USE_SIM_TIME`: `1` or `true` puts the node on
-/// simulated time, in the replay lockstep unless `HYPHA_REPLAY_LOCKSTEP=0` turns it off;
-/// `0`, `false` or an unset variable leaves it off, and any other value is
-/// `InvalidArgument`. A refused parameter file or `[log]` table is `InvalidArgument`,
-/// or `InvalidState` for a sink lock another process holds or a second, different `[log]`
+/// `hypha_node_create` reads two on/off variables, each `1` or `true` for on and `0`,
+/// `false` or unset for off, in any letter case; any other value is `InvalidArgument`.
+/// `HYPHA_USE_SIM_TIME` puts the node on simulated time. `HYPHA_ENABLE_LOCKSTEP` puts a
+/// node on simulated time in the replay lockstep; without it the node follows `/clock` in
+/// an open-loop playback. A node on host time ignores it. A refused parameter file or
+/// `[log]` table is `InvalidArgument`, or `InvalidState` for a sink lock another process
+/// holds or a second, different `[log]`
 /// table. Each `WaitSet` on the node co-owns it, so the node outlives it whatever order
 /// (or thread) the caller destroys them in.
 pub struct HyphaNode {
@@ -48,6 +50,13 @@ pub struct HyphaNode {
     /// Set once by [`node_destroy`]: the node has left the bus. Every publisher of the node
     /// holds a share and sends nothing afterwards (#97).
     pub(crate) left: std::sync::Arc<AtomicBool>,
+    /// In the lockstep, the host send time of the newest `/clock` sample the node read; zero
+    /// before the first, and outside the lockstep. A cycle input takes only samples sent
+    /// before it: a step reads what was sent before the `/clock` sample of its round.
+    pub(crate) visible_before: Arc<std::sync::atomic::AtomicU64>,
+    /// The samples the node's own publishers have sent: every publisher of the application
+    /// and of its cycles, not the framework's. Its replay progress reports the count.
+    pub(crate) sent_samples: Arc<std::sync::atomic::AtomicU64>,
     /// The streams of the topics this node subscribes to, refreshed by its housekeeping.
     pub(crate) topic_streams: crate::topic_streams::Registry,
     /// Declared last so every port owned by `HyphaNode` drops before the iceoryx2 node.
@@ -64,56 +73,11 @@ const SIM_TIME_WARNING: &str =
 
 static SIM_TIME_WARNED: AtomicBool = AtomicBool::new(false);
 
-/// Whether the environment asks for simulated time.
-///
-/// An unset variable means host time. Any other value than `1`, `true`, `0` or `false` is
-/// an error: a wrong deployment setting must stop the node.
+/// Whether the environment asks for simulated time: unset, `0` or `false` is host time,
+/// `1` or `true` simulated time. Any other value is an error: a wrong deployment setting
+/// must stop the node.
 fn sim_time_requested() -> Result<bool, String> {
-    let text = match std::env::var(SIM_TIME_VARIABLE) {
-        Ok(text) => text,
-        Err(std::env::VarError::NotPresent) => return Ok(false),
-        Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(format!("{SIM_TIME_VARIABLE} is not readable text"));
-        }
-    };
-    parse_sim_time(&text)
-}
-
-/// The environment variable that turns the replay lockstep off for a whole launch: the
-/// player and every node read it (#102).
-const LOCKSTEP_VARIABLE: &str = "HYPHA_REPLAY_LOCKSTEP";
-
-/// Whether the environment keeps the replay lockstep: an unset variable, `1` or `true`
-/// keep it, `0` or `false` turn it off. Any other value is an error, as for
-/// `HYPHA_USE_SIM_TIME`.
-fn lockstep_requested() -> Result<bool, String> {
-    match std::env::var(LOCKSTEP_VARIABLE) {
-        Ok(text) => parse_lockstep(&text),
-        Err(std::env::VarError::NotPresent) => Ok(true),
-        Err(std::env::VarError::NotUnicode(_)) => {
-            Err(format!("{LOCKSTEP_VARIABLE} is not readable text"))
-        }
-    }
-}
-
-fn parse_lockstep(text: &str) -> Result<bool, String> {
-    match text {
-        "1" | "true" => Ok(true),
-        "0" | "false" => Ok(false),
-        _ => Err(format!("{LOCKSTEP_VARIABLE} must be 1, true, 0 or false, not '{text}'")),
-    }
-}
-
-fn parse_sim_time(text: &str) -> Result<bool, String> {
-    match text {
-        "1" | "true" => Ok(true),
-        "0" | "false" => Ok(false),
-        "follow" => Err(format!(
-            "{SIM_TIME_VARIABLE}=follow is gone: set {SIM_TIME_VARIABLE}=1 and, for a playback \
-             outside the lockstep, {LOCKSTEP_VARIABLE}=0 for the whole launch"
-        )),
-        _ => Err(format!("{SIM_TIME_VARIABLE} must be 1, true, 0 or false, not '{text}'")),
-    }
+    hypha_runtime::clock_barrier::switch_from_env(SIM_TIME_VARIABLE)
 }
 
 fn warn_sim_time_once() {
@@ -209,17 +173,18 @@ impl HyphaNode {
         self.sim.is_some()
     }
 
-    /// On simulated time in an open-loop playback (`HYPHA_REPLAY_LOCKSTEP=0`): the node
+    /// On simulated time in an open-loop playback (no `HYPHA_ENABLE_LOCKSTEP`): the node
     /// reports no progress, so no player or node waits for it, it holds no event for
     /// another node's report, and a replay input that lost samples is warned of instead of
     /// failing the run.
     pub(crate) fn open_loop(&self) -> bool {
-        self.sim.as_ref().is_some_and(|sim| sim.lockstep.is_none())
+        self.sim.as_ref().is_some_and(|sim| !sim.lockstep)
     }
 
-    /// The replay lockstep this node takes part in; `None` on host time and open loop.
-    pub(crate) fn lockstep(&self) -> Option<&crate::node_progress::Lockstep> {
-        self.sim.as_ref().and_then(|sim| sim.lockstep.as_ref())
+    /// True when the node takes part in the replay lockstep: on its own simulated time,
+    /// with `HYPHA_ENABLE_LOCKSTEP`.
+    pub(crate) fn in_lockstep(&self) -> bool {
+        self.sim.as_ref().is_some_and(|sim| sim.lockstep)
     }
 
     /// Resolves a topic or service name: `~/x` becomes `/<node>/x`.
@@ -270,12 +235,12 @@ pub fn node_name(node: &HyphaNode) -> &str {
 /// Create a node called `name`. `config` supplies the parameters; `parameter_file` must
 /// then name its file. Without `config` the node loads `parameter_file`, or no file.
 ///
-/// `HYPHA_REPLAY_LOCKSTEP=0` (or `false`) puts a node that `HYPHA_USE_SIM_TIME=1` puts in
-/// the replay lockstep outside it: a ROS-style open-loop playback (#102).
+/// `HYPHA_USE_SIM_TIME=1` alone is a ROS-style open-loop playback (#102);
+/// `HYPHA_ENABLE_LOCKSTEP=1` with it puts the node in the replay lockstep.
 ///
 /// # Errors
 /// `InvalidArgument` for an invalid name, file, parameter, `HYPHA_USE_SIM_TIME` or
-/// `HYPHA_REPLAY_LOCKSTEP`;
+/// `HYPHA_ENABLE_LOCKSTEP`, or a set `HYPHA_REPLAY_LOCKSTEP`;
 /// `InvalidState` for a name an alive node holds; the transport's error otherwise.
 pub fn node_create(
     name: &str,
@@ -286,7 +251,8 @@ pub fn node_create(
     let config = node_config(parameter_file, config)?;
     let parameters = &*config;
     let parameter_path = config.parameter_file.as_deref();
-    let lockstep = lockstep_requested().map_err(|cause| report_invalid(&cause))?;
+    let lockstep = hypha_runtime::clock_barrier::lockstep_from_env()
+        .map_err(|cause| report_invalid(&cause))?;
     let use_sim_time = sim_time_requested().map_err(|cause| report_invalid(&cause))?;
     let open_loop = use_sim_time && !lockstep;
     let node_name = effective_node_name(name, parameters)?;
@@ -341,9 +307,12 @@ pub fn node_create(
     for listed in parameters.ignored().iter().filter(|entry| entry.listed_in_file) {
         log::info!(target: "hypha", "hypha: parameter '{}' is not read on purpose: {}", listed.key, listed.reason);
     }
+    // A process that a backward /clock rewound builds its node again: the clock starts
+    // over, so the first /clock value of the new timeline anchors the cycles.
+    let rewound = use_sim_time.then(crate::replay_restart::take_rewind).flatten();
     // The first /clock value, not this zero, anchors the replay cycles. A later sim node
     // must not reset another node's time.
-    let placeholder_needed = use_sim_time && !hypha_time::is_sim_time();
+    let placeholder_needed = use_sim_time && (rewound.is_some() || !hypha_time::is_sim_time());
     if placeholder_needed
         && !hypha_time::enable_sim_time_placeholder(hypha_time::Time::from_nanos(0))
     {
@@ -364,12 +333,15 @@ pub fn node_create(
         checks: std::sync::Mutex::default(),
         introspection,
         left: std::sync::Arc::default(),
+        visible_before: Arc::default(),
+        sent_samples: Arc::default(),
         topic_streams: crate::topic_streams::Registry::default(),
         transport,
     };
-    // A process that a backward seek restarted waits here, before any port of its own.
-    if use_sim_time && !open_loop {
-        crate::replay_restart::rejoin(&node)?;
+    // In the lockstep the node of a rewound process waits here, before any port of its
+    // own, so the player sees every participant leave before one comes back.
+    if let Some(after) = rewound.filter(|_| !open_loop) {
+        crate::replay_restart::rejoin(&node, after)?;
     }
     // Only cycles take part in the replay: a cycle's commit opens the progress publisher
     // (`cycle/registration.rs`), so a node with only plain callbacks is on no one's list.
@@ -398,37 +370,4 @@ pub fn node_ok(node: &HyphaNode) -> bool {
 /// Ask the node to stop.
 pub fn node_shutdown(node: &HyphaNode) {
     node.running.store(false, Ordering::Release);
-}
-
-#[cfg(test)]
-mod sim_time_tests {
-    use super::{parse_lockstep, parse_sim_time};
-
-    #[test]
-    fn follow_is_refused_and_names_the_open_loop_switch() {
-        let refusal = parse_sim_time("follow");
-        let names_the_switch =
-            refusal.as_ref().is_err_and(|text| text.contains("HYPHA_REPLAY_LOCKSTEP=0"));
-        assert!(names_the_switch, "{refusal:?}");
-    }
-
-    #[test]
-    fn simulated_time_is_on_or_off_and_other_text_is_refused() {
-        assert_eq!(parse_sim_time("1"), Ok(true));
-        assert_eq!(parse_sim_time("true"), Ok(true));
-        assert_eq!(parse_sim_time("0"), Ok(false));
-        assert_eq!(parse_sim_time("false"), Ok(false));
-        assert!(parse_sim_time("Follow").is_err());
-        assert!(parse_sim_time("yes").is_err());
-    }
-
-    #[test]
-    fn the_lockstep_is_on_unless_turned_off_and_other_text_is_refused() {
-        assert_eq!(parse_lockstep("1"), Ok(true));
-        assert_eq!(parse_lockstep("true"), Ok(true));
-        assert_eq!(parse_lockstep("0"), Ok(false));
-        assert_eq!(parse_lockstep("false"), Ok(false));
-        assert!(parse_lockstep("off").is_err());
-        assert!(parse_lockstep("").is_err());
-    }
 }

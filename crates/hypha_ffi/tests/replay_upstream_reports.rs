@@ -1,4 +1,5 @@
-//! The `/clock_progress` input of a node on simulated time. Every case holds [`SERIAL`].
+//! `/clock_progress` and a node on simulated time: it publishes there and reads nothing.
+//! Every case holds [`SERIAL`].
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::sync::PoisonError;
@@ -47,8 +48,12 @@ impl Listener {
 
     /// Send one report, as a node named `node` that reached `clock_nanos`.
     fn report(&self, node: &str, clock_nanos: u64) {
-        let message =
-            ReplayProgress { node: node.to_owned(), clock_nanos, clock_sent_nanos: clock_nanos };
+        let message = ReplayProgress {
+            node: node.to_owned(),
+            clock_nanos,
+            clock_sent_nanos: clock_nanos,
+            ..ReplayProgress::default()
+        };
         let mut payload = vec![0_u8; message.encoded_len()];
         message.encode_into(&mut payload).expect("a report encodes");
         unsafe { send_payload(self.progress, &payload) };
@@ -78,28 +83,16 @@ impl Drop for Listener {
     }
 }
 
+/// A node orders nothing itself: the scheduler does. It reads no report of another node,
+/// so nothing on `/clock_progress` reaches its run, not even a payload that is no report.
 #[test]
-fn a_report_of_another_node_is_read_without_failing_the_run() {
+fn a_node_reads_no_report_whatever_is_on_the_progress_topic() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let listener = Listener::new("upstream_listener");
-    listener.report("upstream_peer", 500);
-    assert_eq!(listener.run().status, HyphaStatus::Ok as i32);
-}
-
-#[test]
-fn a_report_of_this_node_is_skipped_without_failing_the_run() {
-    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let listener = Listener::new("own_report_listener");
+    let listener = Listener::new("progress_listener");
+    listener.report("another_node", 500);
     listener.report(&listener.name.clone(), 900);
-    assert_eq!(listener.run().status, HyphaStatus::Ok as i32);
-}
-
-#[test]
-fn a_report_that_does_not_decode_fails_the_run_with_corrupt_payload() {
-    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let listener = Listener::new("corrupt_report_listener");
     unsafe { send_payload(listener.progress, &[1, 2, 3]) };
-    assert_eq!(listener.run().status, HyphaStatus::CorruptPayload as i32);
+    assert_eq!(listener.run().status, HyphaStatus::Ok as i32);
 }
 
 extern "C" fn idle_step(

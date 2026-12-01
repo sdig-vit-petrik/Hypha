@@ -310,7 +310,9 @@ impl HyphaSubscriber {
                 after.as_millis()
             );
         }
-        let others: Vec<String> = published.iter().map(stream_label).collect();
+        // By type, then MD5: the records are read in the order of the directory, which differs by host.
+        let mut others: Vec<String> = published.iter().map(stream_label).collect();
+        others.sort_unstable();
         format!(
             "hypha: topic '{}' has publishers, none of type {}: published are {}",
             self.topic,

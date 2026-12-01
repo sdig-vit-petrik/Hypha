@@ -46,10 +46,8 @@ pub struct CycleServices {
     /// The clock of the step that runs now; `None` between steps.
     step: Option<StepClock>,
     /// The node ids of the service peers that take part in the replay, sorted, as the
-    /// upstream hold found them last: the cut binds their requests and answers only.
+    /// cycle's turn found them last: the cut binds their requests and answers only.
     reporters: Vec<u128>,
-    /// Whether a service peer of this node outside the cycle's `WaitSet` was logged.
-    outside_waitset_logged: std::cell::Cell<bool>,
 }
 
 /// The clock of one step.
@@ -267,39 +265,10 @@ impl CycleServices {
         self.servers.is_empty() && self.clients.is_empty()
     }
 
-    /// The services the cycle serves.
-    pub(crate) fn served(&self) -> impl Iterator<Item = &str> {
-        self.servers.iter().map(|server| server.core.name())
-    }
-
-    /// The services the cycle calls, as they were bound.
-    fn called(&self) -> impl Iterator<Item = &str> {
-        self.clients.iter().map(|client| client.service.as_str())
-    }
-
-    /// True when this cycle and `other` call each other's services, either way. Names
-    /// fixed at bind: no lock, no allocation.
-    pub(crate) fn is_peer_of(&self, other: &Self) -> bool {
-        let serves = |a: &Self, b: &Self| a.served().any(|name| b.called().any(|c| c == name));
-        serves(self, other) || serves(other, self)
-    }
-
-    /// Keep the node ids of the service peers that take part in the replay, from the
-    /// upstream hold of the cycle's turn.
+    /// Keep the node ids of the service peers that take part in the replay, as the cycle's
+    /// turn found them.
     pub(crate) fn set_reporters(&mut self, reporters: Vec<u128>) {
         self.reporters = reporters;
-    }
-
-    /// Whether a peer that takes part in the replay is the node with id `node`.
-    pub(crate) fn has_reporter(&self, node: u128) -> bool {
-        self.reporters.binary_search(&node).is_ok()
-    }
-
-    /// Log once that a service peer of this node is no cycle of the cycle's `WaitSet`.
-    pub(crate) fn warn_outside_waitset(&self, cycle: &str) {
-        if !self.outside_waitset_logged.replace(true) {
-            log::warn!(target: "hypha", "hypha: cycle '{cycle}': a server or a client of its services is in this node but no cycle of its WaitSet (another WaitSet, or a plain callback): no hold orders their steps, so a replay of them is not deterministic (logged once per cycle)");
-        }
     }
 
     /// The outcomes that successful steps of client `client` did not read and dropped.

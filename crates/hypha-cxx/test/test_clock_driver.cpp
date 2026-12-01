@@ -12,6 +12,7 @@
 #include <std_msgs/Float64.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -65,6 +66,8 @@ class ClockDriverFixture : public ::testing::Test
     void SetUp() override
     {
         static_cast<void>(hypha::disableSimTime());
+        // The lockstep is a switch of the whole launch, read when a node or driver starts.
+        ::setenv("HYPHA_ENABLE_LOCKSTEP", "1", 1);
         this->node.emplace("clock_driver_test");
     }
 
@@ -72,6 +75,7 @@ class ClockDriverFixture : public ::testing::Test
     {
         this->node.reset();
         static_cast<void>(hypha::disableSimTime());
+        ::unsetenv("HYPHA_ENABLE_LOCKSTEP");
     }
 
     std::optional<hypha::Node> node;
@@ -167,6 +171,33 @@ TEST_F(ClockDriverFixture, PacesToTheRealTimeFactor)
     // 10 ms .. 200 ms after the acknowledged start, at most 20.
     EXPECT_GE(simulator.deadlines.size(), 17U);
     EXPECT_LE(simulator.deadlines.size(), 22U);
+}
+
+TEST_F(ClockDriverFixture, OutsideTheLockstepItStepsWhileItsParticipantReportsNothing)
+{
+    ::unsetenv("HYPHA_ENABLE_LOCKSTEP");
+    // The peer is on simulated time but, outside the lockstep, opens no progress publisher.
+    hypha::testing::ClockParticipant peer{kPeer};
+    ASSERT_TRUE(peer.ok());
+    Simulator            simulator;
+    std::vector<int64_t> seen;
+    auto                 clock =
+        hypha::Node().subscribe<rosgraph_msgs::Clock>(hypha::Topic{"/clock"}, ReceiveClock{&seen});
+    const auto started = simulator.start(*this->node);
+    ASSERT_TRUE(started.has_value()) << started.error();
+    // The steps, not their speed: at 100 Hz they come 10 ms apart; at most 2 s.
+    for (int run = 0; run < 40 && simulator.deadlines.size() < 3U; ++run) {
+        ASSERT_TRUE(this->node->runFor(50_ms).ok());
+    }
+    ASSERT_GE(simulator.deadlines.size(), 3U);
+    for (size_t index = 0; index < simulator.deadlines.size(); ++index) {
+        EXPECT_EQ(simulator.deadlines[index], kStart + static_cast<int64_t>(index + 1) * kPeriod);
+    }
+    ASSERT_FALSE(seen.empty());
+    EXPECT_EQ(seen.front(), kStart) << "the start value goes out once, then one value per step";
+    for (size_t index = 1; index < seen.size(); ++index) {
+        EXPECT_EQ(seen[index], simulator.deadlines[index - 1U]);
+    }
 }
 
 class Alone final : public hypha::CycleNode

@@ -55,6 +55,27 @@ pub(crate) fn detach_service(node: &Arc<HyphaNode>, attachment: AttachmentId) {
 }
 
 impl CallbackDispatcher<'_> {
+    /// Tell the services of `cycle` which of their peers take part in the replay: the
+    /// nodes that publish on `/clock_progress`. The cut of a step binds the requests and
+    /// answers of those peers only; a peer outside is served and read as it comes. Outside
+    /// the lockstep nobody takes part.
+    pub(super) fn name_service_participants(
+        &self,
+        cycle: &crate::cycle::Cycle,
+    ) -> Result<(), Error> {
+        let mut peers = Vec::new();
+        cycle.step_ref()?.services.peer_ids(&mut peers);
+        let mut participants = Vec::new();
+        if !peers.is_empty() {
+            crate::node_progress::participant_ids(self.node, &mut participants);
+        }
+        peers.sort_unstable();
+        peers.dedup();
+        peers.retain(|id| participants.binary_search(id).is_ok());
+        cycle.step_mut()?.services.set_reporters(peers);
+        Ok(())
+    }
+
     /// Serve the requests of a server, or collect the outcomes of a client, that `attachment`
     /// woke. `None` when `attachment` is no service registration.
     pub(super) fn on_service_event(&mut self, attachment: AttachmentId) -> Option<EventOutcome> {

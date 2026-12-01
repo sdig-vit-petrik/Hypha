@@ -59,23 +59,14 @@ refused (`hypha_cycle_set_clock_driver`, with the range in `hypha_last_error`). 
   name, a clock value and the send time of the sample it answers. First it drains the inputs
   of every replay cycle (not its plain subscriptions), so samples sent before that `/clock`
   are in the histories. The value is the sample's, lowered to 1 ns below the earliest
-  deadline not yet run. Every new sample gets a report, even at a repeated value.
-- A held deadline waits for upstream nodes: those that publish the cycle's inputs and
-  `/clock_progress`, except itself. Before deadline `D` each must report at least `D − 1 ns`
-  (`D` for a triggered cycle, section 6.6), for a `/clock` sample sent at or after the one a
-  restarted process rejoined on. A feedback loop does not deadlock: each node needs only
-  the other's deadlines before `D`. A held cycle still reports up to that deadline. Nothing
-  in the node times out a hold; the player's `--timeout` names an upstream that stops.
-- Cycles of one `WaitSet` hold each other as two nodes do. A cycle that reads a topic
-  (same topic and stream) sent by another cycle of its `WaitSet` treats it as an upstream:
-  deadline `D` waits until the other ran every deadline before `D`, a triggered step at T
-  until the other ran T. A client and its server in one `WaitSet` do the same (section 6.6
-  item 5). The turn repeats these cycles' timers while a held step can run, within its step
-  budget, so what a step reads depends neither on `--chunk` nor on turn order. A cycle is no
-  upstream of itself. The reader drains at its own turn, so its queue must hold one chunk of
-  the sender's steps (an `Arrivals` port's `perStep()`: 20 for a 100 Hz sender at `--chunk
-  200`); a smaller queue fails the run with `SequenceGap`. Cycles in two `WaitSet`s of one
-  node are not held.
+  deadline a sliced turn did not reach. The report also names the node's next event and the
+  samples it sent. Every new sample gets a report, even at a repeated value.
+- No node holds a deadline for another. The scheduler, `hypha play` or a clock driver, orders a
+  lockstep replay: it settles each `/clock` value in rounds before the next, and steps the clock
+  event by event (replay-flow-control.md §4.3, §6.4). A drain takes only what was sent before the
+  `/clock` sample of its round, so what a step reads depends neither on `--chunk` nor on which
+  node or cycle ran first. The rule is the same between nodes, between `WaitSet`s of one node and
+  between cycles of one `WaitSet`: a sample that a step sends is read from the next round on.
 - A time-base mismatch is reported. A sample stamped more than 250 periods past a
   deadline can never be admitted, usually a wall-clock publisher feeding a replay. Logged as
   `replay time base mismatch`, at most once a second per topic.
@@ -88,8 +79,8 @@ refused (`hypha_cycle_set_clock_driver`, with the range in `hypha_last_error`). 
   contiguous); a second `hypha play` against still-running nodes jumps the whole gap, so
   restart the nodes between runs.
 - Nothing rewinds in place. When simulated time goes back under a timer or cycle, the run
-  ends with `ClockRewound` and logs it; `runNode` exits 75 and `hypha launch` restarts it, and
-  it rejoins on the next `/clock` (replay-flow-control.md §4.4). A node that follows `/clock`
+  ends with `ClockRewound` and logs it; `runNode` builds the node and the application again in
+  the same process, and it rejoins on the next `/clock` (replay-flow-control.md §4.4). A node that follows `/clock`
   also checks `/clock` itself, whatever it holds and in the open loop too: a lower sample is
   not applied, the run ends with `ClockRewound`, and the node logs `hypha: '<node>' saw
   /clock go back from <a> ns to <b> ns` (#130). A CLI tool (`_hyphacli_<tool>`) follows the
@@ -159,11 +150,10 @@ A plain subscription or `Node::timer` takes no part (#153):
   worker thread is outside any replay. The cycle ports (`Requests`, `Calls`, cpp-api.md §8.5)
   make calls part of the lockstep (section 6.6 item 5,
   [design/native-services.md](../design/native-services.md) §4).
-- Two modes, one switch. The lockstep is the default. `HYPHA_REPLAY_LOCKSTEP=0`, set for
-  the whole launch, is the open loop: every sim-time node follows `/clock` as a ROS node
-  follows a bag, reports no progress, holds no deadline, and warns of a lost replay input
-  instead of failing (replay-flow-control.md §4.6). `HYPHA_USE_SIM_TIME=follow` is refused:
-  no single node leaves the lockstep. A system that needs a deterministic replay is built from
+- Two modes, one switch. The open loop is the default: every sim-time node follows `/clock`
+  as a ROS node follows a bag, reports no progress, holds no deadline, and warns of a lost
+  replay input instead of failing (replay-flow-control.md §4.6). `HYPHA_ENABLE_LOCKSTEP=1`,
+  set for the whole launch, is the lockstep. No single node enters or leaves the lockstep. A system that needs a deterministic replay is built from
   cycles; one that cannot be, such as a port of ROS nodes, plays in the open loop.
 
 ### 11.3 Design note: one execution model for cycles and plain callbacks (#136)
