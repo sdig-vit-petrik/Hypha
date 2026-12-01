@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use super::{
     Activity, CLOCK_RESEND_INTERVAL, MAX_FRUITLESS_ROUNDS, NAMED_START_TIMEOUT, Participants,
-    Round, check_clock_value, first_silent, next_value, round_state,
+    RoundKind, busy_nodes, check_clock_value, first_silent_among, next_value, round_kind,
+    unanswered,
 };
 
 /// The settings of a clock driver: a simulator that publishes `/clock` itself.
@@ -88,6 +89,10 @@ struct Awaited {
 pub struct DriverSchedule {
     options: DriverOptions,
     participants: Participants,
+    /// The expected names and the participants, sorted: rebuilt only when a node joins.
+    required: Vec<String>,
+    /// The number of participants `required` was built for.
+    required_for: usize,
     awaited: Option<Awaited>,
     /// When the start value first went out: the start barrier counts from it.
     started: Option<Instant>,
@@ -126,7 +131,9 @@ impl DriverSchedule {
             return Err("an expected participant name is empty".to_owned());
         }
         let stepped = options.start_nanos;
-        Ok(Self {
+        let mut schedule = Self {
+            required: Vec::new(),
+            required_for: usize::MAX,
             options,
             participants: Participants::new(now),
             awaited: None,
@@ -134,7 +141,26 @@ impl DriverSchedule {
             pace_anchor: None,
             stepped,
             fruitless: (Vec::new(), 0),
-        })
+        };
+        schedule.refresh_required();
+        Ok(schedule)
+    }
+
+    /// Rebuild the required names if a node joined since they were built. A driver's
+    /// participants only grow, so a count that is unchanged means the same set.
+    fn refresh_required(&mut self) {
+        if self.required_for == self.participants.len() {
+            return;
+        }
+        self.required_for = self.participants.len();
+        self.required.clear();
+        self.required.extend(self.participants.names_iter().map(str::to_owned));
+        for name in &self.options.expected {
+            if !self.required.contains(name) {
+                self.required.push(name.clone());
+            }
+        }
+        self.required.sort();
     }
 
     /// Record a `/clock_progress` report of `node`.
@@ -180,40 +206,42 @@ impl DriverSchedule {
         }
     }
 
-    /// What to do at `now`.
+    /// What to do at `now`. In steady state, with no node joining, it allocates nothing.
     #[must_use]
     pub fn next(&mut self, now: Instant) -> DriverAction {
+        self.refresh_required();
+        // Taking the vector moves no heap data: it lets the rules borrow it beside `self`.
+        let required = std::mem::take(&mut self.required);
+        let action = self.next_among(&required, now);
+        self.required = required;
+        action
+    }
+
+    fn next_among(&mut self, required: &[String], now: Instant) -> DriverAction {
         let Some(awaited) = self.awaited else {
             return DriverAction::Announce { value: self.options.start_nanos };
         };
         if !self.options.lockstep {
             return self.open_loop_step(awaited, now);
         }
-        let mut required = self.participants.names();
-        for name in &self.options.expected {
-            if !required.contains(name) {
-                required.push(name.clone());
-            }
-        }
-        required.sort();
         let Ok(value) = u64::try_from(awaited.value) else {
             return DriverAction::Exhausted;
         };
         // A value is settled in rounds, as `hypha play` settles it: every participant
         // answered the newest sample at the value, and none sent a sample in the round.
-        let pending = match round_state(&self.participants, &required, awaited.newest_floor, value)
-        {
-            Round::Settled => {
+        match round_kind(&self.participants, required, awaited.newest_floor, value) {
+            RoundKind::Settled => {
                 if awaited.value == self.options.start_nanos && self.pace_anchor.is_none() {
                     let answered = required.iter().filter_map(|node| self.participants.get(node));
                     let last = answered.map(|heard| heard.at).max();
                     self.pace_anchor =
                         Some(last.map_or(awaited.sent_at, |at| at.max(awaited.sent_at)));
                 }
-                return self.after_settled(value, &required, now);
+                return self.after_settled(value, required, now);
             }
-            Round::Again(busy) => {
-                if self.fruitless_rounds(&required) >= MAX_FRUITLESS_ROUNDS {
+            RoundKind::Again => {
+                if self.fruitless_rounds(required) >= MAX_FRUITLESS_ROUNDS {
+                    let busy = busy_nodes(&self.participants, required, value).cloned().collect();
                     return DriverAction::Unsettled { busy };
                 }
                 self.participants.begin_round();
@@ -222,22 +250,29 @@ impl DriverSchedule {
                 }
                 return DriverAction::Announce { value: awaited.value };
             }
-            Round::Waiting(pending) => pending,
-        };
+            RoundKind::Waiting => {}
+        }
+        let pending = || unanswered(&self.participants, required, awaited.newest_floor);
         let at_start = awaited.value == self.options.start_nanos;
         let started = self.started.unwrap_or(awaited.sent_at);
         // At the start an expected name that never reported has the longer start timeout.
-        let (unheard, heard): (Vec<String>, Vec<String>) =
-            pending.into_iter().partition(|node| at_start && self.participants.get(node).is_none());
-        if let Some(silent) =
-            first_silent(&self.participants, &heard, awaited.sent_at, now, self.options.timeout)
-        {
+        let is_unheard = |node: &&String| at_start && self.participants.get(node).is_none();
+        if let Some(silent) = first_silent_among(
+            &self.participants,
+            pending().filter(|node| !is_unheard(node)),
+            awaited.sent_at,
+            now,
+            self.options.timeout,
+        ) {
             return DriverAction::Fail {
                 silent: vec![silent.node],
                 last_clock_nanos: silent.last_clock_nanos,
             };
         }
-        if !unheard.is_empty() && now.saturating_duration_since(started) >= NAMED_START_TIMEOUT {
+        if now.saturating_duration_since(started) >= NAMED_START_TIMEOUT
+            && pending().any(|node| is_unheard(&node))
+        {
+            let unheard = pending().filter(is_unheard).cloned().collect();
             return DriverAction::Fail { silent: unheard, last_clock_nanos: None };
         }
         if now.saturating_duration_since(awaited.last_send) >= CLOCK_RESEND_INTERVAL {
@@ -280,16 +315,15 @@ impl DriverSchedule {
     /// Count the round that just ended for `required`, and return the rounds in a row that
     /// raised no participant's clock.
     fn fruitless_rounds(&mut self, required: &[String]) -> u32 {
-        let clocks: Vec<Option<u64>> = required
-            .iter()
-            .map(|node| self.participants.get(node).map(|heard| heard.clock_nanos))
-            .collect();
-        let (before, rounds) = &self.fruitless;
-        let rose = clocks.len() != before.len()
-            || clocks.iter().zip(before).any(|(now, before)| now > before);
-        let rounds = if rose { 0 } else { rounds.saturating_add(1) };
-        self.fruitless = (clocks, rounds);
-        rounds
+        let (before, rounds) = &mut self.fruitless;
+        let clocks =
+            || required.iter().map(|node| self.participants.get(node).map(|h| h.clock_nanos));
+        let rose = clocks().count() != before.len()
+            || clocks().zip(before.iter()).any(|(now, b)| now > *b);
+        *rounds = if rose { 0 } else { rounds.saturating_add(1) };
+        before.clear();
+        before.extend(clocks());
+        *rounds
     }
 
     /// The step after `value` once it is acknowledged, if the pace allows it at `now`.

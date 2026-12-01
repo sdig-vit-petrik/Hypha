@@ -145,19 +145,21 @@ impl Participants {
         activity: Activity,
         now: Instant,
     ) -> bool {
-        let before = self.heard.get(node).map_or(0, |heard| heard.sent_in_round);
-        let heard = Heard {
+        let report = |before: u64| Heard {
             clock_nanos,
             sent_nanos,
             at: now,
             next_nanos: activity.next_nanos,
             sent_in_round: before.saturating_add(u64::from(activity.sent)),
         };
-        let is_new = self.heard.insert(node.to_owned(), heard).is_none();
-        if is_new {
-            self.last_join = now;
+        // A node that reported before costs no allocation: only a new node gets a name.
+        if let Some(heard) = self.heard.get_mut(node) {
+            *heard = report(heard.sent_in_round);
+            return false;
         }
-        is_new
+        self.heard.insert(node.to_owned(), report(0));
+        self.last_join = now;
+        true
     }
 
     /// A new round begins: a `/clock` sample is about to go out. The samples the nodes
@@ -176,6 +178,11 @@ impl Participants {
     #[must_use]
     pub fn names(&self) -> Vec<String> {
         self.heard.keys().cloned().collect()
+    }
+
+    /// The names of every participant, in order, without copying them.
+    pub fn names_iter(&self) -> impl Iterator<Item = &str> {
+        self.heard.keys().map(String::as_str)
     }
 
     /// When the newest participant first reported.
@@ -218,6 +225,54 @@ pub fn unacknowledged(
         .collect()
 }
 
+/// How a round stands, without the names: [`Round`] with its lists left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RoundKind {
+    Waiting,
+    Again,
+    Settled,
+}
+
+/// The nodes of `required` that have not answered a sample sent at or after `newest_floor`.
+fn unanswered<'a>(
+    participants: &'a Participants,
+    required: &'a [String],
+    newest_floor: u64,
+) -> impl Iterator<Item = &'a String> {
+    required.iter().filter(move |node| {
+        participants.get(node).is_none_or(|heard| heard.sent_nanos < newest_floor)
+    })
+}
+
+/// The nodes of `required` that hold steps at `value` or sent a sample in the round.
+fn busy_nodes<'a>(
+    participants: &'a Participants,
+    required: &'a [String],
+    value: u64,
+) -> impl Iterator<Item = &'a String> {
+    required.iter().filter(move |node| {
+        participants
+            .get(node)
+            .is_some_and(|heard| heard.clock_nanos < value || heard.sent_in_round > 0)
+    })
+}
+
+/// [`round_state`] without building the lists of names.
+fn round_kind(
+    participants: &Participants,
+    required: &[String],
+    newest_floor: u64,
+    value: u64,
+) -> RoundKind {
+    if unanswered(participants, required, newest_floor).next().is_some() {
+        RoundKind::Waiting
+    } else if busy_nodes(participants, required, value).next().is_some() {
+        RoundKind::Again
+    } else {
+        RoundKind::Settled
+    }
+}
+
 /// The most rounds in a row at one `/clock` value in which no participant's clock rose. A
 /// loop with no delay, such as two triggered cycles that trigger each other at one instant,
 /// sends in every round and never settles: the scheduler stops at this bound and names it.
@@ -245,20 +300,15 @@ pub fn round_state(
     newest_floor: u64,
     value: u64,
 ) -> Round {
-    let answered = |node: &&String| {
-        participants.get(node).is_some_and(|heard| heard.sent_nanos >= newest_floor)
-    };
-    let waiting: Vec<String> = required.iter().filter(|node| !answered(node)).cloned().collect();
-    if !waiting.is_empty() {
-        return Round::Waiting(waiting);
+    match round_kind(participants, required, newest_floor, value) {
+        RoundKind::Waiting => {
+            Round::Waiting(unanswered(participants, required, newest_floor).cloned().collect())
+        }
+        RoundKind::Again => {
+            Round::Again(busy_nodes(participants, required, value).cloned().collect())
+        }
+        RoundKind::Settled => Round::Settled,
     }
-    let busy = |node: &&String| {
-        participants
-            .get(node)
-            .is_some_and(|heard| heard.clock_nanos < value || heard.sent_in_round > 0)
-    };
-    let again: Vec<String> = required.iter().filter(busy).cloned().collect();
-    if again.is_empty() { Round::Settled } else { Round::Again(again) }
 }
 
 /// The `/clock` value after the settled `value`: the earliest event any participant of
@@ -289,8 +339,18 @@ pub fn first_silent(
     now: Instant,
     timeout: Duration,
 ) -> Option<Silent> {
+    first_silent_among(participants, pending.iter(), since, now, timeout)
+}
+
+/// [`first_silent`] over any run of names, so that a caller need not collect them.
+fn first_silent_among<'a>(
+    participants: &Participants,
+    pending: impl Iterator<Item = &'a String>,
+    since: Instant,
+    now: Instant,
+    timeout: Duration,
+) -> Option<Silent> {
     pending
-        .iter()
         .filter_map(|node| {
             let heard = participants.get(node);
             let quiet_since = heard.map_or(since, |heard| heard.at.max(since));
