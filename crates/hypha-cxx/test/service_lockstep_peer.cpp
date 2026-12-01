@@ -1,9 +1,9 @@
 // A replay participant with a Requests or a Calls port, for the lockstep tests of services
 // (apps/hypha_tools/tests/service_lockstep.rs, docs/design/native-services.md §4, FSR-44).
 //
-//   HYPHA_USE_SIM_TIME=1 SERVICE_PEER_ROLE=<role> [SERVICE_PEER_TRIGGERED=1] \
-//       [SERVICE_PEER_PAIR_RATE=<hz>] [SERVICE_PEER_OUTPUT=1] [SERVICE_PEER_SENDER=...] \
-//       [SERVICE_PEER_READER=...] [SERVICE_PEER_LOOP=1] [SERVICE_PEER_CALLS=1] \
+//   HYPHA_USE_SIM_TIME=1 SERVICE_PEER_ROLE=<role> [SERVICE_PEER_TRIGGERED=1]
+//       [SERVICE_PEER_PAIR_RATE=<hz>] [SERVICE_PEER_OUTPUT=1] [SERVICE_PEER_SENDER=...]
+//       [SERVICE_PEER_READER=...] [SERVICE_PEER_LOOP=1] [SERVICE_PEER_CALLS=1]
 //       service_lockstep_peer <parameters.toml>
 //
 // A cycle node on simulated time, run by hypha::runNode, at `[cycle] rate_hz` or, with

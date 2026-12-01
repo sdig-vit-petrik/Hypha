@@ -32,6 +32,17 @@ add_custom_target(hypha_msggen_cargo
   BYPRODUCTS "${HYPHA_MSGGEN_BIN}"
   VERBATIM)
 add_dependencies(hypha_msggen_cargo hypha_ffi_cargo)
+if(HYPHA_RUST_TARGET)
+  # The generator runs on the build machine, so it is built for the host, not the target.
+  # Its path is the same host path as above; no BYPRODUCTS here, to avoid declaring it twice.
+  add_custom_target(hypha_msggen_host_cargo
+    COMMAND ${CARGO_EXECUTABLE} build -p hypha_msggen ${HYPHA_MSGGEN_PROFILE_FLAG} --locked
+            --target-dir "${HYPHA_CARGO_TARGET_DIR}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
+    COMMENT "Building hypha_msggen for the build machine"
+    VERBATIM)
+  add_dependencies(hypha_msggen_cargo hypha_msggen_host_cargo)
+endif()
 
 # crates/hypha-cxx installs this binary.
 
