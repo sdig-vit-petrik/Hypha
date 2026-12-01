@@ -800,6 +800,11 @@ int runSub(bool image, double seconds, const std::string& mode)
 
 int runMemcpy(size_t bytes)
 {
+    // The last byte of each copy is read back, and a frame never exceeds the address space.
+    if (bytes == 0 || bytes > static_cast<size_t>(PTRDIFF_MAX)) {
+        std::fprintf(stderr, "memcpy: the size must be between 1 and PTRDIFF_MAX bytes\n");
+        return 2;
+    }
     std::vector<std::vector<uint8_t>> src(RING, std::vector<uint8_t>(bytes, 1));
     std::vector<uint8_t>              dst(bytes, 0);
     std::vector<int64_t>              copyNs;
