@@ -372,11 +372,11 @@ class InPlace final : public hypha::CycleNode
 
 TEST_F(CycleViewFixture, SendInPlaceWritesTheSameBytesInASlotAndInMemoryOfItsOwn)
 {
-    InPlace node;
-    node.setRate(hypha::Hz(200.0));
+    InPlace cycle;
+    cycle.setRate(hypha::Hz(200.0));
     // The first step loans a slot, the second asks past the payload limit (TooLarge).
-    node.capacities = {600, 4000};
-    ASSERT_TRUE(node.start(*this->node).has_value());
+    cycle.capacities = {600, 4000};
+    ASSERT_TRUE(cycle.start(*this->node).has_value());
     std::vector<std::vector<uint8_t>> wire;
     auto                              raw = hypha::subscribeRawOfType(
                                                 topicFor("out"),
@@ -394,10 +394,10 @@ TEST_F(CycleViewFixture, SendInPlaceWritesTheSameBytesInASlotAndInMemoryOfItsOwn
     ASSERT_TRUE(this->runUntil([&] {
         return wire.size() >= 2;
     }));
-    EXPECT_EQ(node.fillCalls, 2U) << "the fill runs once, on either path";
-    ASSERT_GE(node.inPlace.size(), 2U);
-    EXPECT_TRUE(node.inPlace[0]) << "a free slot is used";
-    EXPECT_FALSE(node.inPlace[1]) << "TooLarge is the fallback, not a failure";
+    EXPECT_EQ(cycle.fillCalls, 2U) << "the fill runs once, on either path";
+    ASSERT_GE(cycle.inPlace.size(), 2U);
+    EXPECT_TRUE(cycle.inPlace[0]) << "a free slot is used";
+    EXPECT_FALSE(cycle.inPlace[1]) << "TooLarge is the fallback, not a failure";
     for (uint32_t seq = 0; seq < 2; ++seq) {
         PointCloud2 expected = InPlace::expected();
         expected.header.seq = seq;
