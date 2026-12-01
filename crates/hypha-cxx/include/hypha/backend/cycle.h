@@ -145,7 +145,8 @@ inline ::HyphaStatus cycleImageSample(
 
 /// @brief Ask the triggered cycle for a step with no sample at framework time @p atNanos, or
 ///        with @p armed false drop the request. Valid only inside the step.
-inline ::HyphaStatus cycleEmissionSetDeadline(HyphaCycleEmission* emission, int64_t atNanos, bool armed)
+inline ::HyphaStatus
+cycleEmissionSetDeadline(HyphaCycleEmission* emission, int64_t atNanos, bool armed)
 {
     return hypha_cycle_emission_set_deadline(emission, atNanos, armed ? 1 : 0);
 }
