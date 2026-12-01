@@ -215,8 +215,8 @@ class ControlManager final : public hypha::CycleNode {
 
 A callback that calls one service after another and then replies (MRS `uav_manager`'s takeoff,
 `docs/design/native-services.md` §8.2) is a `hypha::Task`, a C++ coroutine that a `hypha::Sequence`
-runs over steps (`hypha/sequence.h`, included by `hypha/cycle_node.h`). It reads in the order of the ROS
-callback, and each failure is a value the code handles.
+runs over steps. Both are in `hypha/sequence.h`, a tier-2 companion that `hypha/hypha.h` does not
+include. It reads in the order of the ROS callback, and each failure is a value the code handles.
 
 ```cpp
 class UavManager final : public hypha::CycleNode {

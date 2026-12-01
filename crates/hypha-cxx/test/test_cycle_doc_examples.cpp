@@ -3,6 +3,7 @@
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/sequence.h"
 #include "hypha/testing.h"
 #include <hypha_test_srvs/String.h>
 #include <hypha_test_srvs/Vec1.h>
