@@ -60,7 +60,6 @@ PROD_RATCHET = {
     "crates/hypha_cycle/src/capture.rs": 792,
     "apps/hypha_ros_bridge/src/automatic_runtime.rs": 844,
     "apps/hypha_tools/src/bin/hypha/top/state.rs": 840,
-    "crates/hypha_node/src/subscriber.rs": 681,
     "apps/hypha_tools/src/bin/hypha/top/graph_ui.rs": 670,
 }
 

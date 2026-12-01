@@ -1,7 +1,8 @@
 //! Unit tests of the subscriber's absence watch and refusal report.
 
 mod no_publisher_watch_tests {
-    use super::super::{NoPublisherWatch, WatchDecision, schema_label};
+    use super::super::no_publisher::{NoPublisherWatch, WatchDecision};
+    use super::super::schema_label;
     use hypha_iceoryx2::RecordedStream;
     use std::time::{Duration, Instant};
 
@@ -44,6 +45,23 @@ mod no_publisher_watch_tests {
         let silent = NoPublisherWatch::new(Duration::ZERO, start);
         assert_eq!(silent.observe(false, at(100)), WatchDecision::Quiet);
         assert!(silent.due(1), "the stream is still checked");
+    }
+
+    #[test]
+    fn a_stream_delivers_for_the_warning_delay_after_its_last_sample() {
+        let second = 1_000_000_000;
+        let watch = NoPublisherWatch::new(Duration::from_secs(5), Instant::now());
+        assert!(!watch.delivering(second), "no sample yet");
+        watch.note_sample();
+        assert!(watch.delivering(2 * second), "a sample seen at the check");
+        assert!(watch.delivering(7 * second), "still within the delay");
+        assert!(!watch.delivering(7 * second + 1), "past the delay with no new sample");
+        watch.note_sample();
+        assert!(watch.delivering(9 * second), "a new sample re-arms it");
+        let silent = NoPublisherWatch::new(Duration::ZERO, Instant::now());
+        silent.note_sample();
+        assert!(silent.delivering(second));
+        assert!(!silent.delivering(2 * second + 1), "one second without a warning");
     }
 
     #[test]
