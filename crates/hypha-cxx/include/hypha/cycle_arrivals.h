@@ -49,7 +49,7 @@ class Arrivals final : public Input<M>
 
     /// @brief A port that reads `[ports.inputs.<name>]`: its topic and its limit keys.
     template <ArrivalsOption... Options>
-    Arrivals(Cycle& owner, std::string name, Options... options)
+    Arrivals(detail::OwnerRef owner, std::string name, Options... options)
         : Arrivals(owner, std::move(name), detail::settingsOf<detail::InputSettings>(options...))
     {
         static_assert(
@@ -62,7 +62,7 @@ class Arrivals final : public Input<M>
     /// @brief A port on a topic that code fixes. It has no table, so no limit keys.
     template <ArrivalsOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
-    Arrivals(Cycle& owner, Topic topic, Options... options)
+    Arrivals(detail::OwnerRef owner, Topic topic, Options... options)
         : Base(
               owner,
               detail::TopicSource::ofLiteral(std::move(topic)),
@@ -81,7 +81,7 @@ class Arrivals final : public Input<M>
     /// @brief A port on a topic that code fixes, with its limit keys in `[ports.inputs.<name>]`.
     template <ArrivalsOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
-    Arrivals(Cycle& owner, std::string name, Topic topic, Options... options)
+    Arrivals(detail::OwnerRef owner, std::string name, Topic topic, Options... options)
         : Base(
               owner,
               detail::TopicSource::ofLiteral(std::move(topic)),
@@ -101,7 +101,7 @@ class Arrivals final : public Input<M>
     ///        in `[ports.inputs.<name>]`.
     template <ArrivalsOption... Options>
         requires(detail::SharingOption<Options> && ...)
-    Arrivals(Cycle& owner, std::string name, SharedWith<M> shared, Options... options)
+    Arrivals(detail::OwnerRef owner, std::string name, SharedWith<M> shared, Options... options)
         : Base(
               owner,
               std::move(name),
@@ -116,7 +116,7 @@ class Arrivals final : public Input<M>
     ///        so no limit keys.
     template <ArrivalsOption... Options>
         requires(detail::SharingOption<Options> && ...)
-    Arrivals(Cycle& owner, SharedWith<M> shared, Options... options)
+    Arrivals(detail::OwnerRef owner, SharedWith<M> shared, Options... options)
         : Base(
               owner,
               std::string{},

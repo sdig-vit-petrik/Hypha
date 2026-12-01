@@ -60,7 +60,7 @@ class Transforms final : public Port
 
     /// @throws std::invalid_argument when @p cache is not positive.
     explicit Transforms(
-        Cycle& owner, Duration cache = tf::DEFAULT_CACHE, TransformTopics topics = {}
+        detail::OwnerRef owner, Duration cache = tf::DEFAULT_CACHE, TransformTopics topics = {}
     )
         : Port(owner)
         , cycle_(owner)
