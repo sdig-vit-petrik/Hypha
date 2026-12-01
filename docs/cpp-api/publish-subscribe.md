@@ -42,6 +42,9 @@ fewer than reserved) and sends exactly what `publish(msg)` would, with the next 
 - `data()` is not aligned: the ROS 1 encoding has no padding (a `Float64MultiArray`'s numbers may
   start at 4 modulo 8). Write with `std::memcpy` or `loan.put(i, value)` (copies a trivially
   copyable `value` to element `i`); never through a cast `Point*`, nor with aligned SIMD stores.
+- `data()` holds zeros until written, never an earlier frame's bytes: the loan zero-fills its slot,
+  so writing part of it is safe. `publish(msg)` and `send(msg)` of a whole message pay no such
+  fill: they encode into the slot and write every byte they send.
 - A span from `data()` is dead after the publish. Writing through it changes a sent frame, which
   subscribers refuse as corrupt.
 - Nothing waits, and a refused loan loses no frame: ask again later. `PoolExhausted` is a full

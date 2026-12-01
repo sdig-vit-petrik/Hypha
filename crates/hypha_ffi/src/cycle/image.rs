@@ -35,7 +35,8 @@ pub unsafe extern "C" fn hypha_cycle_image_sample(
 
 /// Reserve a transport loan of `len` payload bytes for one message of `output_index`. On
 /// `HYPHA_STATUS_OK`, `*out` is exactly `len` writable bytes, owned by the library until
-/// `hypha_cycle_emission_commit` or the end of the step. A null `*out` with
+/// `hypha_cycle_emission_commit` or the end of the step. The bytes are unspecified until
+/// written: the caller writes every byte of the message. A null `*out` with
 /// `HYPHA_STATUS_OK` means the message was dropped: write nothing and do not commit. An
 /// unknown index, a `len` above the payload limit, a message past the per-step count, an
 /// allocation failure or a reserve while one is open is latched and returned. A null

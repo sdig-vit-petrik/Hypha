@@ -168,10 +168,13 @@ down.
   their contexts, and the cycle handle), `hypha_sys` (the operating-system calls),
   the test-only module `hypha_testkit/src/env.rs` (the tests' wrappers of the
   edition-2024 `unsafe` `std::env::set_var` / `remove_var`) and the C boundary
-  module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader. The lint
+  module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader, and the one
+  function `loan_slice_unwritten` in `hypha_iceoryx2/src/endpoint.rs` (a slot's bytes
+  before the encoder writes them). The lint
   levels hold the policy: the workspace sets `unsafe_code = "forbid"`, `hypha_ffi`
   and `hypha_sys` allow it, `hypha_testkit` denies it and `src/env.rs` allows it,
-  `hypha_testing_mcap` denies it and `src/ffi.rs` allows it, and `hypha_node`,
+  `hypha_testing_mcap` denies it and `src/ffi.rs` allows it, `hypha_iceoryx2` denies it
+  and allows it on that function, and `hypha_node`,
   `hypha_sdk` and `hypha_tools` forbid it.
 - `scripts/check-deps.sh` checks the dependency rules on `cargo metadata`: only
   `hypha_node` depends on `hypha_iceoryx2` and on `hypha_sys`; only `hypha_ffi` and `hypha_sdk` on

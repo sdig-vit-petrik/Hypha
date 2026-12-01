@@ -1,4 +1,5 @@
-//! A loan the publisher refuses takes no sequence number.
+//! A loan the publisher refuses takes no sequence number; the plain loan leaves its bytes
+//! unwritten and the reserved loan zeroes them.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
@@ -210,4 +211,34 @@ fn a_reservation_refused_as_too_large_leaves_no_gap() {
     assert_eq!(fixture.send(4, b"two!"), HyphaStatus::Ok);
     assert!(fixture.receive_one());
     assert_eq!(fixture.missing(), 0, "the refused reservation took no sequence number");
+}
+
+/// The bytes of a loan of `size` bytes from the plain loan or from `reserve`, dropped unsent.
+fn loan_bytes(fixture: &Fixture, size: usize, reserve: bool) -> Vec<u8> {
+    let mut loan = ptr::null_mut();
+    let mut bytes = ptr::null_mut();
+    let status = unsafe {
+        if reserve {
+            hypha_publisher_reserve_frame(fixture.publisher, size, &raw mut loan, &raw mut bytes)
+        } else {
+            hypha_publisher_loan_frame(fixture.publisher, size, &raw mut loan, &raw mut bytes)
+        }
+    };
+    assert_eq!(status, HyphaStatus::Ok);
+    let held = unsafe { std::slice::from_raw_parts(bytes, size) }.to_vec();
+    unsafe { hypha_loan_drop(loan) };
+    held
+}
+
+/// Sends dirty every slot of the pool. The plain loan then shows the old bytes: the encode
+/// path pays no zero fill. The reserved loan, which an application writes in part, is zeros.
+#[test]
+fn the_plain_loan_leaves_the_bytes_unwritten_and_the_reserved_loan_is_zeroed() {
+    let fixture = Fixture::new();
+    for _ in 0..4096 {
+        assert_eq!(fixture.send(BOUND, &[0xAB; BOUND]), HyphaStatus::Ok);
+        assert!(fixture.receive_one());
+    }
+    assert_eq!(loan_bytes(&fixture, BOUND, false), [0xAB_u8; BOUND]);
+    assert_eq!(loan_bytes(&fixture, BOUND, true), [0_u8; BOUND]);
 }

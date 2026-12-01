@@ -90,8 +90,6 @@
 //!
 //! `no_run`: running it would create a real segment.
 
-#![forbid(unsafe_code)]
-
 mod data_service;
 mod discovery;
 pub mod domain;
