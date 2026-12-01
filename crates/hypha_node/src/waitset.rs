@@ -28,7 +28,7 @@ pub use run::{waitset_request_stop, waitset_run};
 mod claim;
 pub use claim::WaitSetClaim;
 mod services;
-pub(crate) use services::{ServiceTarget, attach_service, detach_service};
+pub(crate) use services::{ServiceTarget, attach_server_wakes, attach_service, detach_service};
 pub mod timer_control;
 use timer_control::TimerControl;
 pub use timer_control::{

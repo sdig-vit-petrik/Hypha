@@ -131,6 +131,15 @@ impl ServerPort {
             port.drop_abandoned();
         }
     }
+
+    /// Whether the server holds a request: queued, in a step or deferred. A fed end always
+    /// does, for it has no wake to say when one comes.
+    pub(crate) fn holds_requests(&self) -> bool {
+        match self {
+            Self::Bus(port) => port.held() > 0,
+            Self::Fed(_) => true,
+        }
+    }
 }
 
 /// What a server's step answered to a request a test delivered.
