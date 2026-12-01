@@ -276,8 +276,8 @@ options and even its name. `scan_cycle.h` declares an optional advisory input.
 | a `hypha::Qos` value | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `diagnostic` | | | ✓ | | |
 
-"port" marks a tag only for a port that names a table: a port on a `hypha::Topic{...}` literal, or
-one that shares another port's topic, takes no `optionalTopic`, and a sharing port takes no `Qos`.
+"port" marks a tag only for a port that names a table: a port on a `hypha::Topic{...}` literal
+takes no `optionalTopic`.
 Any other combination does not compile. What each tag does: `hypha/options.h`.
 
 The `topic` of a port table: without `optionalTopic`, `topic = ""` fails with `InvalidArgument` and

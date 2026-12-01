@@ -97,36 +97,6 @@ class Arrivals final : public Input<M>
         );
     }
 
-    /// @brief A port that reads the topic of another port (sharing()), with its limit keys
-    ///        in `[ports.inputs.<name>]`.
-    template <ArrivalsOption... Options>
-        requires(detail::SharingOption<Options> && ...)
-    Arrivals(detail::OwnerRef owner, std::string name, SharedWith<M> shared, Options... options)
-        : Base(
-              owner,
-              std::move(name),
-              std::move(shared),
-              detail::settingsOf<detail::InputSettings>(options...),
-              true
-          )
-    {
-    }
-
-    /// @brief A port that reads the topic of another port (sharing()). It has no table,
-    ///        so no limit keys.
-    template <ArrivalsOption... Options>
-        requires(detail::SharingOption<Options> && ...)
-    Arrivals(detail::OwnerRef owner, SharedWith<M> shared, Options... options)
-        : Base(
-              owner,
-              std::string{},
-              std::move(shared),
-              detail::settingsOf<detail::InputSettings>(options...),
-              true
-          )
-    {
-    }
-
     /// @brief The usable messages that arrived for this step, oldest first.
     std::span<const Sample> samples() const
     {

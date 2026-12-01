@@ -67,36 +67,6 @@ class Latest final : public Input<M>
     {
     }
 
-    /// @brief A port that reads the topic of another port (sharing()), with its limit keys
-    ///        in `[ports.inputs.<name>]`.
-    template <LatestOption... Options>
-        requires(detail::SharingOption<Options> && ...)
-    Latest(detail::OwnerRef owner, std::string name, SharedWith<M> shared, Options... options)
-        : Base(
-              owner,
-              std::move(name),
-              std::move(shared),
-              detail::settingsOf<detail::InputSettings>(options...),
-              false
-          )
-    {
-    }
-
-    /// @brief A port that reads the topic of another port (sharing()). It has no table,
-    ///        so no limit keys.
-    template <LatestOption... Options>
-        requires(detail::SharingOption<Options> && ...)
-    Latest(detail::OwnerRef owner, SharedWith<M> shared, Options... options)
-        : Base(
-              owner,
-              std::string{},
-              std::move(shared),
-              detail::settingsOf<detail::InputSettings>(options...),
-              false
-          )
-    {
-    }
-
     /// @brief True once a usable value was captured, and not cleared since (clear()).
     bool has() const
     {
@@ -216,8 +186,8 @@ class Latest final : public Input<M>
     {
         const std::string&                       table = this->supervision_.name();
         const std::string                        port = table.empty() ? "source" : table;
-        const std::expected<std::string, Status> topic = this->slot_->topic.resolve();
-        const std::string topicText = topic ? *topic : this->slot_->topic.describe();
+        const std::expected<std::string, Status> topic = this->slot_.topic.resolve();
+        const std::string topicText = topic ? *topic : this->slot_.topic.describe();
         const std::string subject = "hypha: input '" + port + "' (" + topicText + ")";
         const std::string ageMs = std::to_string(this->ageNanos_ / 1'000'000U);
         const bool        stale = this->verdict_ == InputVerdict::Stale;

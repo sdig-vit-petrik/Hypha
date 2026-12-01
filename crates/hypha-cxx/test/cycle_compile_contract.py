@@ -50,7 +50,7 @@ struct Node final : hypha::CycleNode {
   explicit Node(bool required) : required_(required) {}
   bool required_;
   Latest<Float64> speed{*this, "speed", optionalTopic, unsupervised, hostClock};
-  Latest<Float64> shared{*this, "shared", hypha::sharing(speed), advisory(!required_)};
+  Latest<Float64> shared{*this, "shared", advisory(!required_)};
   Arrivals<String> commands{*this, "commands", perStep(16), limitMax(hypha::Duration::fromMillis(65535))};
   Output<Float64> status{*this, "status", latched, diagnostic(false), perStep(2), maxPayloadDynamic(1024)};
   void step(const hypha::CycleTime&) override {}
@@ -126,15 +126,6 @@ void bind(hypha::Cycle& cycle) {
 """,
             ("ArrivalsOption",),
         ),
-        "a_sharing_port_has_no_optional_topic": (
-            r"""
-void bind(hypha::Cycle& cycle, hypha::Latest<Float64>& first) {
-  hypha::Latest<Float64> port(cycle, "second", hypha::sharing(first), hypha::optionalTopic);
-  (void)port;
-}
-""",
-            ("FixedTopicOption",),
-        ),
         "an_input_is_not_latched": (
             r"""
 void bind(hypha::Cycle& cycle) {
@@ -202,15 +193,6 @@ void endpoints(hypha::Node& node) {
 """,
             None,
         ),
-        "a_sharing_port_has_no_qos": (
-            r"""
-void bind(hypha::Cycle& cycle, hypha::Latest<Float64>& first) {
-  hypha::Latest<Float64> port(cycle, "second", hypha::sharing(first), hypha::defaultQos);
-  (void)port;
-}
-""",
-            ("SharingOption",),
-        ),
         "the_default_per_step_must_fit_the_policy_of_the_type": (
             r"""
 template <>
@@ -260,17 +242,6 @@ struct App final : hypha::CycleNode {
 """,
             ("final",),
         ),
-        "ports_that_share_a_topic": (
-            r"""
-void share(hypha::Cycle& cycle) {
-  hypha::Latest<Float64> latest(cycle, hypha::Topic{"/speed"});
-  hypha::Arrivals<Float64> arrivals(cycle, hypha::sharing(latest));
-  hypha::Latest<Float64> limited(cycle, "limited", hypha::sharing(arrivals));
-  (void)limited;
-}
-""",
-            None,
-        ),
         "a_node_forwards_constructor_arguments": (
             r"""
 struct Node final : hypha::CycleNode {
@@ -297,24 +268,6 @@ std::expected<void, std::string> start(hypha::Node& node, hypha::Cycle& cycle) {
 """,
             None,
         ),
-        "latest_of_another_message_type": (
-            r"""
-void bind(hypha::Cycle& cycle, hypha::Latest<String>& other) {
-  hypha::Latest<Float64> port(cycle, hypha::sharing(other));
-  (void)port;
-}
-""",
-            ("Float64", "String"),
-        ),
-        "arrivals_of_another_message_type": (
-            r"""
-void bind(hypha::Cycle& cycle, hypha::Arrivals<String>& other) {
-  hypha::Arrivals<Float64> port(cycle, hypha::sharing(other));
-  (void)port;
-}
-""",
-            ("Float64", "String"),
-        ),
         "output_without_a_topic": (
             r"""
 void bind(hypha::Cycle& cycle) {
@@ -337,7 +290,6 @@ void bind(hypha::Cycle& cycle) {
             r"""
 struct Node final : hypha::CycleNode {
   hypha::Latest<Float64> speed{*this, "topic_speed"};
-  hypha::Latest<Float64> shared{*this, "shared", hypha::sharing(speed)};
   hypha::Arrivals<String> commands{*this, "topic_commands"};
   hypha::Output<Float64> status{*this, "topic_status"};
   DoesNotExist broken_;

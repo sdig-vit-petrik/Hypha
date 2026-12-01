@@ -975,12 +975,12 @@ TEST_F(CycleNodeFixture, ALatestInputTakesTheHostClock)
     ASSERT_TRUE(started.has_value()) << started.error();
 }
 
-TEST_F(CycleNodeFixture, SharedSourceAcceptsArrivalsPerStepBound)
+TEST_F(CycleNodeFixture, AnArrivalsPortStartsWithItsPerStepBound)
 {
     hypha::Node&      nodeRef = *this->node;
-    const std::string topic = topicFor("shared_arrivals_depth");
+    const std::string topic = topicFor("arrivals_depth");
 
-    hypha::Cycle             cycle("shared_source_depth");
+    hypha::Cycle             cycle("arrivals_depth");
     hypha::Arrivals<Float64> arrivals{
         cycle, hypha::Topic{topic}, hypha::perStep(21), hypha::unsupervised
     };

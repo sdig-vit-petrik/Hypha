@@ -173,14 +173,9 @@ template <typename T, typename... Rest>
 inline constexpr bool distinctTags<T, Rest...> =
     (!std::same_as<T, Rest> && ...) && distinctTags<Rest...>;
 
-/// @brief A tag for a port whose topic code fixes or shares.
+/// @brief A tag for a port whose topic code fixes.
 template <typename T>
 concept FixedTopicOption = !std::same_as<T, OptionalTopic>;
-
-/// @brief A tag for a port that reads the topic of another port: neither optionalTopic
-///        nor a Qos.
-template <typename T>
-concept SharingOption = FixedTopicOption<T> && !std::same_as<T, Qos>;
 
 /// @brief True when the pack holds the tag @p Tag.
 template <typename Tag, typename... T>

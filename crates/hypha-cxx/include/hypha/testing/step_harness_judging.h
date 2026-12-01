@@ -17,7 +17,7 @@ void StepHarness::requireEnabled(const Input<M>& port, const char* call)
     if (port.enabled()) {
         return;
     }
-    const std::string table = port.slot_->topic.describe();
+    const std::string table = port.slot_.topic.describe();
     throw std::logic_error(
         "hypha: " + std::string(call) + " on input " + table
         + ", which is disabled: the parameter file gives [" + table

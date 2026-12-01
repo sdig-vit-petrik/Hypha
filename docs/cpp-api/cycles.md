@@ -75,9 +75,9 @@ or on its triggers from `CycleNode`.
 - The rate has one source: `rate_hz` under `[cycle]`, `setRate()` in `setup()`, or triggers
   (`setTrigger(port)` once per trigger port). `rate_hz` with `setRate()` fails the start (`keep
   one`), and so does none (`neither a rate nor a trigger`).
-- Port topics. An input takes `{cycle, "name"}`, `{cycle, hypha::Topic{"/x"}}`,
-  `{cycle, "name", hypha::Topic{"/x"}}` or `{cycle, ["name",] hypha::sharing(other)}`, then its
-  options; an `Output` takes a port name only (`hypha/cycle_latest.h`).
+- Port topics. An input takes `{cycle, "name"}`, `{cycle, hypha::Topic{"/x"}}` or
+  `{cycle, "name", hypha::Topic{"/x"}}`, then its options; an `Output` takes a port name only
+  (`hypha/cycle_latest.h`).
 - Start. `start()` binds the ports in declaration order. A failure names cycle, port and status:
   `hypha: cycle 'controller_node': input 'topic_speed': NotAvailable`.
 - One `CycleNode` per process. A second step is a composed `hypha::Cycle` (5.5); a second rate
@@ -89,10 +89,10 @@ or on its triggers from `CycleNode`.
   (section 7), on each topic; a pattern port queues at most `maxDepth` on each topic it matches. The cycle history is sized below the ABI (`buffer_size + 1` for `Latest`,
   `buffer_size + perStep` for `Arrivals`) and counts samples, not bytes.
 
-#### Sharing a topic
+#### Two ports on one topic
 
-`hypha::sharing(first)` makes a port a second view of another port's samples, with its own limit
-keys and cursor, in any cycle (`hypha/cycle_input.h`).
+Two ports may name one topic. Each opens its own subscriber, keeps its own queue and limit keys, and
+is supervised on its own. Each counts against the `subscribers` of the topic's QoS policy.
 
 #### Queued work, budget and overflow
 
@@ -178,8 +178,7 @@ nothing and order does not matter. The rules are in execution-model.md §6.6;
   including those one upstream step sent with it; a later one is in a later step. On simulated time
   that is every sample stamped at or before T, on every port.
 - Refused at `start()`: a rate with a trigger ("a rate and a trigger exclude each other"), a
-  `Latest` trigger ("the trigger must be an Arrivals port"), and two triggers on one topic through
-  `sharing()`.
+  `Latest` trigger ("the trigger must be an Arrivals port").
 
 Newest only: ROS's `queue_size` 1: `Arrivals<Twist> cmd{*this, "cmd", newestOnly}` steps on the
 newest pending sample and passes the older ones, as twist_mux's subscribers do.
@@ -515,7 +514,7 @@ The parameter file cannot switch supervision off, and code sets no limit value:
 - An unknown key fails `start()`, naming port and key. Known keys: `topic`, `ignored`, `silence_ms`,
   `stagnation_ms` with `setAlive()`, and any key the application read before `start()` (section 9,
   port tables).
-- A sharing port has no `topic` key. An enabled port without a table name reads no limit and needs
+- An enabled port without a table name reads no limit and needs
   `unsupervised`, else `start()` fails with `an input without a table has no time limit and needs the
   tag hypha::unsupervised`.
 - A port with no silence limit and no `setAlive()` is never stale. A disabled port needs no limits.

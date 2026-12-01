@@ -389,13 +389,14 @@ TEST_F(ComposedCycleOptions, BindingHealthInAStepCountsThisStepsWorkLimitDrops)
     const std::string topic = hypha_test::testTopic("/direct_input_health");
     auto              publisher = hypha::Node().advertise<Float64>(hypha::Topic{topic});
     hypha::Cycle      cycle("direct_input_health_cycle");
-    // The subscriber of a topic queues the deepest perStep() of its ports. The second
-    // port shares the topic and takes one sample of the three queued for the first.
-    hypha::Arrivals<Float64> wide{
-        cycle, hypha::Topic{topic}, hypha::perStep(3), hypha::unsupervised
-    };
+    // The port queues three samples and takes the newest of them (newestOnly).
     hypha::Arrivals<Float64> arrivals{
-        cycle, "health", hypha::sharing(wide), hypha::perStep(1), hypha::unsupervised
+        cycle,
+        "health",
+        hypha::Topic{topic},
+        hypha::perStep(3),
+        hypha::newestOnly,
+        hypha::unsupervised
     };
     EXPECT_EQ(arrivals.bindingHealth().error(), hypha::Status::InvalidState);
     std::vector<HealthSeen> seen;
@@ -531,13 +532,13 @@ TEST_F(ComposedCycleOptions, AStepSendsASnapshotOnceTheSubscriberCountRises)
     EXPECT_EQ(std::ranges::count(values, 100.0), 1) << "one snapshot for the one join";
 }
 
-class SharedSourceRoles : public ::testing::Test
+class TopicRoles : public ::testing::Test
 {
   protected:
     void SetUp() override
     {
         ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(1000000000)));
-        this->node.emplace("shared_source_roles");
+        this->node.emplace("topic_roles");
     }
 
     void TearDown() override
@@ -548,13 +549,13 @@ class SharedSourceRoles : public ::testing::Test
     std::optional<hypha::Node> node;
 };
 
-TEST_F(SharedSourceRoles, EachBindingShowsItsOwnRoleOnOneSource)
+TEST_F(TopicRoles, EachBindingOfOneTopicShowsItsOwnRole)
 {
     const std::string      topic = hypha_test::testTopic("/shared");
     hypha::Cycle           cycle("roles_cycle");
     hypha::Latest<Float64> needed{cycle, "needed", hypha::Topic{topic}, hypha::unsupervised};
     hypha::Latest<Float64> extra{
-        cycle, "extra", hypha::sharing(needed), hypha::advisory, hypha::unsupervised
+        cycle, "extra", hypha::Topic{topic}, hypha::advisory, hypha::unsupervised
     };
     cycle.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(cycle.start(*this->node, NoStep{}).has_value());

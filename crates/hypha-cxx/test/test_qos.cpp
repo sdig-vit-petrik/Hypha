@@ -305,16 +305,6 @@ TEST_F(QosFixture, AnArrivalsPerStepAboveTheMaxDepthOfItsPolicyIsRefused)
         hypha::Arrivals<std_msgs::ColorRGBA>(cycle, "mapped", hypha::perStep(5)),
         std::invalid_argument
     );
-
-    // A port that shares a topic is held to the policy of that topic.
-    hypha::Latest<Float64> owner{cycle, "owner", qos_test::OTHER};
-    EXPECT_NO_THROW(
-        hypha::Arrivals<Float64>(cycle, "view", hypha::sharing(owner), hypha::perStep(3))
-    );
-    EXPECT_THROW(
-        hypha::Arrivals<Float64>(cycle, "wide_view", hypha::sharing(owner), hypha::perStep(4)),
-        std::invalid_argument
-    );
 }
 
 TEST_F(QosFixture, AnArrivalsPortQueuesItsPerStepSamples)

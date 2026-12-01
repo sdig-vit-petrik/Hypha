@@ -217,8 +217,7 @@ at start with `InvalidArgument` and one log line. A trigger is one of the cycle'
 `Arrivals` inputs (`Cycle::setTrigger(port)`, C ABI `hypha_cycle_set_trigger` on a cycle
 created with period 0). Each call adds one trigger; a repeat adds nothing; order does not
 matter; at most 64. A trigger has its own silence limit, or none (an untimed trigger, section
-6.4, which has no fallback, is never stale and never late). Two triggers may not share one
-topic through `sharing()`, since each sample would step twice (`InvalidArgument`).
+6.4, which has no fallback, is never stale and never late).
 
 1. One step per trigger sample. All trigger samples run in one order: framework send
    stamp, then port (the binding index, which is construction order in C++), then arrival
