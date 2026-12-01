@@ -91,13 +91,14 @@ class Output final : public Port
     ///        a refusal as it always does (counted, the frame lost). @p fill sees a Loan<M>
     ///        either way: write data() or iterators over it (`PointCloud2Iterator<float>
     ///        x(loan, "x")`), set the numbers of `loan.message()`, return the bytes used
-    ///        (at most capacity(), whole elements). @p fill runs once and, on a disabled
-    ///        output, still runs. The lengths of @p head's strings and arrays are fixed.
+    ///        (at most capacity(), whole elements), or std::nullopt to send nothing (a
+    ///        refused input). @p fill runs once and, on a disabled output, still runs. The
+    ///        lengths of @p head's strings and arrays are fixed.
     /// @return True when the bytes were written in the slot, false when in memory of its own.
     /// @throws std::logic_error outside a step; a step failure for the errors of
     ///         send(Loan&&, used), and for a @p head whose loaned field is filled.
     template <typename Fill>
-        requires LoanableMessage<M> && std::is_invocable_r_v<size_t, Fill&, Loan<M>&>
+        requires LoanableMessage<M> && std::is_invocable_r_v<std::optional<size_t>, Fill&, Loan<M>&>
     bool sendInPlace(const M& head, size_t capacityBytes, Fill&& fill);
 
     /// @brief Register @p loan for this step with all capacity() bytes of its loaned field.
@@ -196,8 +197,7 @@ class Output final : public Port
 
     /// A loan of @p head with a slot of the step's emission; without an @p emission, in
     /// memory of its own.
-    std::expected<Loan<M>, Status>
-    cut(M head, size_t capacityBytes, HyphaCycleEmission* emission)
+    std::expected<Loan<M>, Status> cut(M head, size_t capacityBytes, HyphaCycleEmission* emission)
         requires LoanableMessage<M>;
 
     static void* newSent()

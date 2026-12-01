@@ -299,8 +299,10 @@ class InPlace final : public hypha::CycleNode
     // A capacity past 1000 bytes is TooLarge, a refusal that does not depend on the load.
     Output<PointCloud2> output{*this, "out", hypha::maxPayloadDynamic(1000)};
     std::vector<size_t> capacities;
-    std::vector<bool>   inPlace;
-    size_t              fillCalls{0};
+    /// Steps whose fill declines to send, by index of the step.
+    std::vector<bool> declines;
+    std::vector<bool> inPlace;
+    size_t            fillCalls{0};
 
     /// The head of a cloud of x, y and z: its lengths are fixed before the fill.
     static PointCloud2 head()
@@ -338,9 +340,16 @@ class InPlace final : public hypha::CycleNode
         }
         const size_t capacity = this->capacities.front();
         this->capacities.erase(this->capacities.begin());
-        const bool loaned =
-            this->output.sendInPlace(head(), capacity, [this](hypha::Loan<PointCloud2>& loan) {
+        const bool decline =
+            this->declines.size() > this->inPlace.size() && this->declines[this->inPlace.size()];
+        const bool loaned = this->output.sendInPlace(
+            head(),
+            capacity,
+            [this, decline](hypha::Loan<PointCloud2>& loan) -> std::optional<size_t> {
                 this->fillCalls += 1;
+                if (decline) {
+                    return std::nullopt;
+                }
                 sensor_msgs::PointCloud2Iterator<float> x(loan, "x");
                 sensor_msgs::PointCloud2Iterator<float> y(loan, "y");
                 sensor_msgs::PointCloud2Iterator<float> z(loan, "z");
@@ -353,7 +362,8 @@ class InPlace final : public hypha::CycleNode
                 loan.message().row_step = IN_PLACE_POINTS * 12;
                 loan.message().is_dense = true;
                 return size_t{IN_PLACE_POINTS} * 12;
-            });
+            }
+        );
         this->inPlace.push_back(loaned);
     }
 };
@@ -394,6 +404,20 @@ TEST_F(CycleViewFixture, SendInPlaceWritesTheSameBytesInASlotAndInMemoryOfItsOwn
         EXPECT_EQ(wire[seq], hypha::codec::encode(expected))
             << "the same bytes either way, header.seq included";
     }
+}
+
+TEST(CycleViewHarness, SendInPlaceThatDeclinesSendsNothing)
+{
+    InPlace                     node;
+    hypha::testing::StepHarness harness(node);
+    node.capacities = {600, 600};
+    node.declines = {true, false};
+    harness.step(node);
+    EXPECT_EQ(node.fillCalls, 1U);
+    EXPECT_TRUE(harness.sent(node.output).empty()) << "a fill that returns nullopt sends nothing";
+    harness.step(node);
+    ASSERT_EQ(harness.sent(node.output).size(), 1U) << "the next step sends again";
+    EXPECT_EQ(harness.sent(node.output).front(), InPlace::expected());
 }
 
 TEST(CycleViewHarness, SendInPlaceInAHarnessKeepsTheMessageSendWouldKeep)

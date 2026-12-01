@@ -9,6 +9,7 @@
 
 #include <cstring>
 #include <expected>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -79,20 +80,22 @@ Output<M>::cut(M head, size_t capacityBytes, HyphaCycleEmission* emission)
 
 template <typename M>
 template <typename Fill>
-    requires LoanableMessage<M> && std::is_invocable_r_v<size_t, Fill&, Loan<M>&>
+    requires LoanableMessage<M> && std::is_invocable_r_v<std::optional<size_t>, Fill&, Loan<M>&>
 bool Output<M>::sendInPlace(const M& head, size_t capacityBytes, Fill&& fill)
 {
     using Element = typename Loan<M>::Element;
     std::expected<Loan<M>, Status> loaned = this->loan(head, capacityBytes);
     if (loaned.has_value()) {
-        const size_t used = fill(*loaned);
-        this->send(std::move(*loaned), used);
+        // A loan dropped unsent returns its slot.
+        if (const std::optional<size_t> used = fill(*loaned)) {
+            this->send(std::move(*loaned), *used);
+        }
         return true;
     }
     const Status refusal = loaned.error();
     const bool   resource = refusal == Status::PoolExhausted || refusal == Status::LoanLimit
-                        || refusal == Status::ResourceLimit || refusal == Status::TooLarge
-                        || refusal == Status::NotAvailable;
+                         || refusal == Status::ResourceLimit || refusal == Status::TooLarge
+                         || refusal == Status::NotAvailable;
     if (!resource) {
         this->failStep(
             static_cast<::HyphaStatus>(refusal),
@@ -107,7 +110,11 @@ bool Output<M>::sendInPlace(const M& head, size_t capacityBytes, Fill&& fill)
             "hypha: output '" + this->topic_.paramName + "': sendInPlace() of a head it cannot cut"
         );
     }
-    const size_t used = fill(*local);
+    const std::optional<size_t> filled = fill(*local);
+    if (!filled.has_value()) {
+        return false;
+    }
+    const size_t used = *filled;
     if (used > local->capacity() || used % sizeof(Element) != 0) {
         this->failStep(
             HYPHA_STATUS_INVALID_ARGUMENT,
@@ -115,7 +122,7 @@ bool Output<M>::sendInPlace(const M& head, size_t capacityBytes, Fill&& fill)
                 + "': sendInPlace() filled a size past capacity() or of part of an element"
         );
     }
-    M message = std::move(local->message());
+    M     message = std::move(local->message());
     auto& field = message.*message_traits::LoanedField<M>::member;
     field.resize(used / sizeof(Element));
     if (used != 0) {
