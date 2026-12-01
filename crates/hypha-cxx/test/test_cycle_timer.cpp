@@ -209,7 +209,7 @@ namespace {
 class MrsTicker
 {
   public:
-    explicit MrsTicker(Duration period) : period(period)
+    explicit MrsTicker(Duration step) : period(step)
     {
     }
 

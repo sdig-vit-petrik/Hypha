@@ -112,7 +112,7 @@ struct CycleTime
     /// `now` as a ROS header stamp.
     hypha_msgs::RosTime stamp{};
     /// The time since the previous step started. Empty in the first step.
-    std::optional<Duration> dt;
+    std::optional<Duration> dt{};
     /// Periods that passed without a step since the previous one.
     uint64_t missed{0};
 };

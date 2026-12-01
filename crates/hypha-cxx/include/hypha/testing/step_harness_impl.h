@@ -68,9 +68,9 @@ inline void* StepHarness::storeFor(const Port& port, void* (*make)(), void (*des
     return this->stores_.back().sent;
 }
 
-inline void StepHarness::clearAfterStep(Port& port, void (*forget)(Port&))
+inline void StepHarness::clearAfterStep(Port& port, void (*clear)(Port&))
 {
-    this->clears_.emplace_back(&port, forget);
+    this->clears_.emplace_back(&port, clear);
 }
 
 inline bool StepHarness::cleared(const Port& port) const

@@ -46,10 +46,10 @@ class DiagnosticStatusWrapper : public diagnostic_msgs::DiagnosticStatus
 {
   public:
     /// @brief Set the level and the message.
-    void summary(int8_t level, const std::string& message)
+    void summary(int8_t lvl, const std::string& text)
     {
-        this->level = level;
-        this->message = message;
+        this->level = lvl;
+        this->message = text;
     }
 
     /// @brief Take the level and the message of @p source.
@@ -59,11 +59,11 @@ class DiagnosticStatusWrapper : public diagnostic_msgs::DiagnosticStatus
     }
 
     /// @brief summary() with a printf-style message.
-    [[gnu::format(printf, 3, 4)]] void summaryf(int8_t level, const char* format, ...)
+    [[gnu::format(printf, 3, 4)]] void summaryf(int8_t lvl, const char* format, ...)
     {
         va_list arguments;
         va_start(arguments, format);
-        this->summary(level, detail::formatText(format, arguments));
+        this->summary(lvl, detail::formatText(format, arguments));
         va_end(arguments);
     }
 
