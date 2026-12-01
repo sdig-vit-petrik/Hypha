@@ -501,26 +501,6 @@ impl ServerCore {
         drop(crate::locked(&self.port).take());
     }
 
-    /// Whether the server holds a request, which a step must read or drop. A server that
-    /// was destroyed holds none.
-    pub(crate) fn holds_requests(&self) -> bool {
-        crate::locked(&self.port).as_ref().is_some_and(ServerPort::holds_requests)
-    }
-
-    /// Whether the last receive failed, so its requests wait for a retry.
-    pub(crate) fn receive_failing(&self) -> bool {
-        self.receive_failing.load(Ordering::Relaxed)
-    }
-
-    /// Open the listener on the event that clients notify after each request, or `None`
-    /// for a server with no bus end.
-    pub(crate) fn open_listener(&self) -> Result<Option<hypha_iceoryx2::Iox2Listener>, Error> {
-        match crate::locked(&self.port).as_ref() {
-            Some(ServerPort::Bus(port)) => port.open_listener().map(Some).map_err(Error::from),
-            _ => Ok(None),
-        }
-    }
-
     /// Drop the requests whose client left. Each turn.
     pub(crate) fn drop_abandoned(&self) {
         if let Some(port) = crate::locked(&self.port).as_mut() {

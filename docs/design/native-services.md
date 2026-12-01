@@ -50,7 +50,6 @@ Each `hypha::Request<Srv>&` is resolved by `reply(resp)`, `refuse([reason])`, or
 - **A step that sends no output sends no answer and no call**: its requests end `ServerLost`, its calls `NotSent`. A deferred answer given during any cycle step leaves after that step; a failed step answers it as failed.
 - **`reply()` in a step reports `TooLarge` at once**; outcomes reach a step in call order; an outcome a successful step did not read is dropped, counted (`Calls::unreadResults()`, `hypha_cycle_unread_results`) and logged once per port; one a failed step did not read goes to the next step.
 - **Peers outside the replay**: a request or answer of a peer that reports no progress is read at the first step after it came, so a tool can call a cycle server during a replay. A cycle client names itself `<index>/<cycle>` (at most 64 bytes).
-- **Idle servers**: a step on host time polls a server only when its request event came or it holds a request. A replay step polls every server, for the upstream hold orders a request before its step, not the event. The `WaitSet` holds one listener registration per bus server of a cycle.
 - **A step that fails on replay fidelity has already sent its answers and calls**, as its outputs. **`per_step`** is at most the server's slots; a `Calls` port's `outstanding` defaults to 1.
 - **ABI**: six functions (`hypha_cycle_bind_server`, `_bind_client`, `_requests`, `_next_result`, `_call`, `_unread_results`), coarse as those of 1b.
 
