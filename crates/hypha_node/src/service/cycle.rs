@@ -358,8 +358,8 @@ impl CycleServices {
             return;
         }
         for server in &mut self.servers {
-            // A replay step polls every server: the replay's order, not when a wake came,
-            // decides which requests it reads.
+            // A replay step reads every step: the upstream hold, not a wake, orders a request
+            // before the step that reads it.
             if !server.is_due(cut.is_some()) {
                 continue;
             }
