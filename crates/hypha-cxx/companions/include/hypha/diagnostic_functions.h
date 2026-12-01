@@ -276,15 +276,15 @@ class TimeStampStatus final : public DiagnosticTask
     double               maxDelta_{0.0};
 };
 
-/// @brief The rate check of one topic, added to @p updater under @p name.
-///        @p updater must outlive it.
+/// @brief The rate check of one topic, added to @p updater as `<name> topic status`, the
+///        name ROS gives it. @p updater must outlive it.
 class HeaderlessTopicDiagnostic : public CompositeDiagnosticTask
 {
   public:
     HeaderlessTopicDiagnostic(
         std::string name, DiagnosticUpdater& updater, const FrequencyStatusParam& frequency
     )
-        : CompositeDiagnosticTask(std::move(name)), frequency_(frequency)
+        : CompositeDiagnosticTask(std::move(name) + " topic status"), frequency_(frequency)
     {
         this->addTask(&this->frequency_);
         updater.add(*this);
@@ -305,7 +305,7 @@ class HeaderlessTopicDiagnostic : public CompositeDiagnosticTask
     FrequencyStatus frequency_;
 };
 
-/// @brief The rate and the stamp age of one topic, added to @p updater under @p name.
+/// @brief The rate and the stamp age of one topic, added to @p updater as `<name> topic status`.
 class TopicDiagnostic final : public HeaderlessTopicDiagnostic
 {
   public:
