@@ -66,6 +66,8 @@ pub(crate) struct CycleInputSource {
     /// admit older samples, so every drain keeps every sample, whoever drains it. Never
     /// cleared.
     pub(crate) replayed: std::sync::atomic::AtomicBool,
+    /// Whether the node plays open loop: no round holds a frame across drains.
+    open_loop: bool,
     /// The payload of the newest frame of a keep-newest drain, reused across drains.
     newest: Mutex<NewestFrame>,
     /// Samples a port of this source could not decode, each counted once.
@@ -91,7 +93,7 @@ pub(crate) struct CycleInputSource {
     pins_copied_logged: Mutex<Option<i64>>,
 }
 
-/// The smallest message a host-clock drain reads in place rather than copies: below it a
+/// The smallest message a drain reads in place rather than copies: below it a
 /// copy costs less than a slot of the subscriber's borrow budget.
 pub(crate) const PIN_MIN_BYTES: usize = 64 * 1024;
 
@@ -188,8 +190,11 @@ impl CycleInputSource {
         // every one, also when a host-clock step drains it.
         let replayed = self.replayed.load(std::sync::atomic::Ordering::Acquire);
         let keep_newest = only_latest_bindings && !sim && !replayed;
-        // On the host clock, outside a replay, a large message is read in place.
-        let in_place = !sim && !replayed;
+        // In place: the host clock outside a replay, and an open-loop playback with no
+        // `Latest` binding (its cut may pick a sample behind the newest, which the ledger
+        // gives back). The lockstep copies: it holds frames across rounds.
+        let latest = self.latest_bindings.load(std::sync::atomic::Ordering::Acquire) > 0;
+        let in_place = if sim { self.open_loop && !latest } else { !replayed };
         if keep_newest {
             return self.drain_newest(subscriber, history, limit, &mut now);
         }
@@ -470,6 +475,7 @@ fn add_input_source(
         fidelity: Mutex::new(ReplayFidelity::default()),
         queued_bindings: std::sync::atomic::AtomicUsize::new(0),
         replayed: std::sync::atomic::AtomicBool::new(false),
+        open_loop: set.node().open_loop(),
         newest: Mutex::new(NewestFrame::default()),
         undecodable: std::sync::atomic::AtomicU64::new(0),
         undecodable_logged: Mutex::new(None),
