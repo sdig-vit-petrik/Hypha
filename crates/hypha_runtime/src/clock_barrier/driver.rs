@@ -19,8 +19,12 @@ pub struct DriverOptions {
     pub timeout: Duration,
     /// Simulated seconds per host second. `None` steps as fast as the participants allow.
     pub real_time_factor: Option<f64>,
-    /// Node names that must acknowledge the start value before the first step.
+    /// Node names that must acknowledge the start value before the first step. In the open
+    /// loop they are only named in a log line, and none is allowed.
     pub expected: Vec<String>,
+    /// The lockstep switch. Off, the driver steps on its rate schedule and waits for no
+    /// participant: [`DriverSchedule::next`] never fails and reads no report.
+    pub lockstep: bool,
 }
 
 /// What a clock driver does on one turn.
@@ -70,7 +74,8 @@ struct Awaited {
     last_send: Instant,
 }
 
-/// The lockstep schedule of a clock driver: `/clock` advances only once every required
+/// The schedule of a clock driver. In the open loop (`lockstep` off) it steps at its rate
+/// and waits for no one. In the lockstep: `/clock` advances only once every required
 /// participant has acknowledged the previous value. The start value is the start
 /// barrier: it goes out with no step, and the first step, at start + period, waits until
 /// every expected participant has acknowledged it. Unlike `hypha play`, the barrier does
@@ -112,7 +117,7 @@ impl DriverSchedule {
         if options.real_time_factor.is_some_and(|factor| !(factor.is_finite() && factor > 0.0)) {
             return Err("the real-time factor must be positive and finite".to_owned());
         }
-        if options.expected.is_empty() {
+        if options.lockstep && options.expected.is_empty() {
             return Err("the clock driver expects no participant: name at least one, or it \
                         steps before any node joins"
                 .to_owned());
@@ -181,6 +186,9 @@ impl DriverSchedule {
         let Some(awaited) = self.awaited else {
             return DriverAction::Announce { value: self.options.start_nanos };
         };
+        if !self.options.lockstep {
+            return self.open_loop_step(awaited, now);
+        }
         let mut required = self.participants.names();
         for name in &self.options.expected {
             if !required.contains(name) {
@@ -238,6 +246,17 @@ impl DriverSchedule {
         DriverAction::Wait
     }
 
+    /// The open loop: no barrier and no report. The start value is the pace anchor, and
+    /// each step is due at start + (step - start) / factor, 1.0 when no factor is set.
+    fn open_loop_step(&mut self, awaited: Awaited, now: Instant) -> DriverAction {
+        self.pace_anchor.get_or_insert(awaited.sent_at);
+        let action = self.step_after(self.stepped, now);
+        if let DriverAction::Step { deadline } = action {
+            self.stepped = deadline;
+        }
+        action
+    }
+
     /// What follows the settled `value`: the earliest event a participant knows of before
     /// the driver's next step, announced with no step, so that no participant runs two
     /// event times at once; else the driver's own step.
@@ -281,7 +300,8 @@ impl DriverSchedule {
         else {
             return DriverAction::Exhausted;
         };
-        let (Some(factor), Some(anchor)) = (self.options.real_time_factor, self.pace_anchor) else {
+        let factor = self.options.real_time_factor.or(Some(1.0).filter(|_| !self.options.lockstep));
+        let (Some(factor), Some(anchor)) = (factor, self.pace_anchor) else {
             return DriverAction::Step { deadline };
         };
         let simulated = deadline.saturating_sub(self.options.start_nanos);
