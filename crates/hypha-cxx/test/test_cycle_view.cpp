@@ -138,7 +138,7 @@ class CycleViewFixture : public ::testing::Test
         echo.keep = true;
         echo.byDesign = byDesign;
         EXPECT_TRUE(echo.start(*this->node).has_value());
-        auto       publisher = hypha::Node().advertise<PointCloud2>(hypha::Topic{topicFor("cloud")});
+        auto publisher = hypha::Node().advertise<PointCloud2>(hypha::Topic{topicFor("cloud")});
         const auto first = cloud(30000, 3);
         ::testing::internal::CaptureStderr();
         EXPECT_TRUE(publisher.publish(first));
