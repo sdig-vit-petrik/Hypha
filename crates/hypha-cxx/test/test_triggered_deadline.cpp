@@ -3,6 +3,7 @@
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/testing.h"
 
 #include "test_types.h"
 
@@ -46,7 +47,9 @@ class Asking final : public hypha::CycleNode
 
     void step(const hypha::CycleTime& time) override
     {
-        this->seen.push_back(Seen{this->trigger.samples().size(), this->trigger.stale(), time.atDeadline});
+        this->seen.push_back(
+            Seen{this->trigger.samples().size(), this->trigger.stale(), time.atDeadline}
+        );
         if (this->seen.size() != 1) {
             return;
         }
@@ -146,4 +149,22 @@ TEST(TriggeredDeadline, ADeadlineOutsideAStepIsRefused)
     EXPECT_THROW(cycle.setDeadline(hypha::Time::fromNanos(1)), std::logic_error);
     ASSERT_TRUE(cycle.start(node));
     EXPECT_THROW(cycle.clearDeadline(), std::logic_error);
+}
+
+TEST(TriggeredDeadline, AStepHarnessKeepsTheRequestAndSpendsItAtTheInstant)
+{
+    Asking                      cycle("/deadline_harness_in", Ask::Set);
+    hypha::testing::StepHarness harness(cycle);
+    const hypha::Time           start = hypha::Time::fromNanos(1'000'000'000);
+    harness.deliver(cycle.trigger, std::vector<Float64>{Float64{1.0}}, start);
+    harness.step(cycle, hypha::CycleTime{.now = start});
+    ASSERT_EQ(harness.deadline(), start + 30_ms);
+    harness.step(cycle, hypha::CycleTime{.now = start + 10_ms});
+    EXPECT_EQ(harness.deadline(), start + 30_ms) << "a step before the instant leaves it";
+    harness.step(cycle, hypha::CycleTime{.now = start + 30_ms});
+    ASSERT_EQ(cycle.seen.size(), 3U);
+    EXPECT_FALSE(cycle.seen[1].atDeadline);
+    EXPECT_TRUE(cycle.seen[2].atDeadline) << "the step at the instant spends it";
+    EXPECT_FALSE(harness.deadline().has_value());
+    EXPECT_THROW(cycle.setDeadline(start), std::logic_error) << "outside a step";
 }

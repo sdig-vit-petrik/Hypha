@@ -124,16 +124,18 @@ class Cycle
     void addPort(Port* port);
     void removePort(Port* port) noexcept;
 
-    std::string                        name_;
-    bool                               classBased_{false};
-    bool                               rateSet_{false};
-    Duration                           period_{};
-    std::vector<Port*>                 ports_;
-    std::vector<const Port*>           triggers_;
-    std::optional<ClockDriverOptions>  clockDriver_{};
-    bool                               started_{false};
-    bool                               startRefusedByConfiguration_{false};
-    bool                               harnessLive_{false};
+    std::string                       name_;
+    bool                              classBased_{false};
+    bool                              rateSet_{false};
+    Duration                          period_{};
+    std::vector<Port*>                ports_;
+    std::vector<const Port*>          triggers_;
+    std::optional<ClockDriverOptions> clockDriver_{};
+    bool                              started_{false};
+    bool                              startRefusedByConfiguration_{false};
+    bool                              harnessLive_{false};
+    /// While a StepHarness runs a step: where it keeps the deadline the step asks for.
+    std::optional<Time>*               harnessDeadline_{nullptr};
     HyphaCycle*                        cycle_{nullptr};
     uint64_t                           generation_{0};
     std::shared_ptr<detail::CycleLink> link_;
