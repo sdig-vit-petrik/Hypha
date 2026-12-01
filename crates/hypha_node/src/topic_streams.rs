@@ -145,6 +145,12 @@ impl Watch {
         self.demand.set(wanted);
     }
 
+    /// Read the topic at the next round, whatever its wait: the subscriber's stream gained or
+    /// lost a publisher port.
+    pub(crate) fn refresh_soon(&self) {
+        self.streams.hurry();
+    }
+
     /// The other streams of the topic with a live publisher: one entry per live version,
     /// so it grows with them. `None` before the first refresh, which is "not checked".
     pub(crate) fn others(&self) -> Option<Vec<RecordedStream>> {

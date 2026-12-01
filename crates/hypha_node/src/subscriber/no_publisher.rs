@@ -18,6 +18,8 @@ pub(super) struct NoPublisherWatch {
     delivered: AtomicBool,
     /// Host time of the last check that found a delivery; zero for none yet.
     delivered_nanos: AtomicU64,
+    /// Whether the stream had a publisher port at the last check.
+    ports: AtomicBool,
     state: std::sync::Mutex<WatchState>,
 }
 
@@ -53,6 +55,7 @@ impl NoPublisherWatch {
             checked_nanos: AtomicU64::new(0),
             delivered: AtomicBool::new(false),
             delivered_nanos: AtomicU64::new(0),
+            ports: AtomicBool::new(false),
             state: std::sync::Mutex::new(WatchState {
                 absent_since: Some(since),
                 reported: None,
@@ -78,6 +81,12 @@ impl NoPublisherWatch {
         self.checked_nanos
             .compare_exchange(last, now_nanos.max(1), Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
+    }
+
+    /// Note whether the stream has a publisher port now; true when that changed since the
+    /// last check.
+    pub(super) fn ports_changed(&self, ports: bool) -> bool {
+        self.ports.swap(ports, Ordering::Relaxed) != ports
     }
 
     /// Note that a sample arrived: its publisher is alive.

@@ -176,10 +176,15 @@ impl HyphaSubscriber {
         let ports = self.port.has_publisher_ports();
         if let Some(topic) = &self.watch {
             topic.want_refresh(!ports || !delivering);
+            // A publisher that came or went on the stream: the topic is read at the next round.
+            if watch.ports_changed(ports) {
+                topic.refresh_soon();
+            }
         }
         let unpublished =
             self.watch.as_ref().is_some_and(crate::topic_streams::Watch::own_is_unpublished);
-        let present = delivering || (ports && !unpublished);
+        // A publisher port is needed; a stream that delivers needs no refresh to say it is live.
+        let present = ports && (delivering || !unpublished);
         let now = std::time::Instant::now();
         if watch.observe(present, now) == WatchDecision::Quiet {
             return;
