@@ -4,9 +4,13 @@
 //! topic here. The node's housekeeping, after a turn of the run and never in a step,
 //! refreshes the watched topics in a round. After a graph event (an endpoint came or
 //! went), at most once per [`SPACING`], the round covers every topic. At least once per
-//! [`BACKSTOP`] a round covers the topics a subscriber still wants checked: those whose
-//! stream has no publisher port or has delivered no sample for the warning delay. A topic
-//! whose streams deliver samples is never read in steady state. A refresh
+//! [`BACKSTOP`] a round covers the topics a subscriber still wants checked and that are
+//! due: those whose stream has no publisher port or has delivered no sample for the
+//! warning delay. A topic whose streams deliver samples is never read in steady state. A
+//! wanted topic whose refresh finds what the last one found waits twice as long for its
+//! next one, up to [`BACKSTOP_MAX`]: a topic that stays unpublished is read about once in
+//! that time. A change of its streams, or a subscriber that starts wanting it, brings the
+//! wait back to [`BACKSTOP`]; a publisher that comes is a graph event. A refresh
 //! reads the topic's schema records and, per stream, makes one open attempt with no retry,
 //! reads the nodes of its publisher ports and the states of the nodes registered at that
 //! service, and drops the handle. One pass does at most [`WORK_PER_PASS`] such reads; while
@@ -15,7 +19,7 @@
 //!
 //! A [`Watch`] holds no transport: reading it opens nothing and calls nothing but a lock.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use hypha_iceoryx2::{Iox2Transport, RecordedStream};
@@ -23,8 +27,12 @@ use hypha_iceoryx2::{Iox2Transport, RecordedStream};
 /// The reads (a topic's records, one stream's publishers) one housekeeping pass does at most.
 const WORK_PER_PASS: usize = 4;
 
-/// The longest time between two rounds without a graph event, in nanoseconds.
+/// The longest time between two rounds without a graph event, in nanoseconds; the first
+/// wait of a wanted topic for its next refresh.
 const BACKSTOP: u64 = 1_000_000_000;
+
+/// The longest wait of a wanted topic whose refreshes find nothing new, in nanoseconds.
+const BACKSTOP_MAX: u64 = 32_000_000_000;
 
 /// The shortest time between the starts of two rounds, in nanoseconds; a graph event
 /// within it waits.
@@ -43,6 +51,49 @@ pub(crate) struct TopicStreams {
     published: Mutex<Option<Published>>,
     /// How many watches of this topic want it refreshed at the backstop.
     wanting: AtomicUsize,
+    /// The wait from its last refresh to its next one at the backstop, in nanoseconds.
+    wait: AtomicU64,
+    /// Host monotonic time, in nanoseconds, from which a backstop round refreshes it.
+    due: AtomicU64,
+}
+
+impl TopicStreams {
+    fn new(topic: &str) -> Self {
+        Self {
+            topic: topic.to_owned(),
+            published: Mutex::new(None),
+            wanting: AtomicUsize::new(0),
+            wait: AtomicU64::new(BACKSTOP),
+            due: AtomicU64::new(0),
+        }
+    }
+
+    /// A backstop round refreshes the topic while a watch wants it and its wait is over.
+    fn backstop_due(&self, now: u64) -> bool {
+        self.wanting.load(Ordering::Relaxed) > 0 && now >= self.due.load(Ordering::Relaxed)
+    }
+
+    /// Bring the wait for the next refresh back to [`BACKSTOP`], due at the next round.
+    fn hurry(&self) {
+        self.wait.store(BACKSTOP, Ordering::Relaxed);
+        self.due.store(0, Ordering::Relaxed);
+    }
+
+    /// Keep the result of a complete refresh at `now`: the same streams as the last one
+    /// double the wait for the next (up to [`BACKSTOP_MAX`]), a change brings it back.
+    fn settle(&self, found: Vec<RecordedStream>, now: u64) {
+        let found: Published = Arc::from(found);
+        let same = {
+            let mut published = crate::locked(&self.published);
+            let same = published.as_deref() == Some(&*found);
+            *published = Some(found);
+            same
+        };
+        let last = self.wait.load(Ordering::Relaxed);
+        let wait = if same { last.saturating_mul(2).min(BACKSTOP_MAX) } else { BACKSTOP };
+        self.wait.store(wait, Ordering::Relaxed);
+        self.due.store(now.saturating_add(wait), Ordering::Relaxed);
+    }
 }
 
 /// Whether one watch wants its topic refreshed at the backstop. It counts itself in its
@@ -56,6 +107,7 @@ struct Demand {
 impl Demand {
     fn new(streams: &Arc<TopicStreams>) -> Self {
         streams.wanting.fetch_add(1, Ordering::Relaxed);
+        streams.hurry();
         Self { wanted: AtomicBool::new(true), streams: Arc::clone(streams) }
     }
 
@@ -65,6 +117,7 @@ impl Demand {
         }
         if wanted {
             self.streams.wanting.fetch_add(1, Ordering::Relaxed);
+            self.streams.hurry();
         } else {
             self.streams.wanting.fetch_sub(1, Ordering::Relaxed);
         }
@@ -148,11 +201,7 @@ impl Registry {
         topics.retain(|watched| watched.strong_count() > 0);
         let known = topics.iter().filter_map(Weak::upgrade).find(|watched| watched.topic == topic);
         let streams = known.unwrap_or_else(|| {
-            let created = Arc::new(TopicStreams {
-                topic: topic.to_owned(),
-                published: Mutex::new(None),
-                wanting: AtomicUsize::new(0),
-            });
+            let created = Arc::new(TopicStreams::new(topic));
             topics.push(Arc::downgrade(&created));
             self.graph_changed.store(true, Ordering::Relaxed);
             created
@@ -186,7 +235,7 @@ impl Registry {
 
     /// Start a round at `now` when one is due. After a graph event (at most once per
     /// [`SPACING`]) it covers every watched topic; at the backstop only the topics a
-    /// subscriber wants refreshed. False when no round starts.
+    /// subscriber wants refreshed whose wait is over. False when no round starts.
     fn begin(&self, round: &mut Round, now: u64) -> bool {
         let since = round.started.map(|started| now.saturating_sub(started));
         let backstop = since.is_none_or(|since| since >= BACKSTOP);
@@ -199,7 +248,7 @@ impl Registry {
         round.queue = crate::locked(&self.topics)
             .iter()
             .filter_map(Weak::upgrade)
-            .filter(|topic| changed || topic.wanting.load(Ordering::Relaxed) > 0)
+            .filter(|topic| changed || topic.backstop_due(now))
             .collect();
         true
     }
@@ -221,7 +270,7 @@ impl Registry {
             });
             let Some(mut scan) = scan else { return };
             match probe(transport, &mut scan, &mut work) {
-                Ok(true) => *crate::locked(&scan.topic.published) = Some(Arc::from(scan.found)),
+                Ok(true) => scan.topic.settle(scan.found, now),
                 Ok(false) => round.scan = Some(scan),
                 Err(cause) => log::warn!(target: "hypha/subscriber",
                     "hypha: cannot read the streams of topic '{}', its last result stays: {cause:?}",
@@ -339,5 +388,33 @@ mod tests {
         assert_eq!(rounds_with_reads(&registry, 5), 6, "a wanting watch keeps its topic read");
         drop(second);
         assert_eq!(rounds_with_reads(&registry, 5), 0, "a dropped watch no longer wants it");
+    }
+    #[test]
+    fn a_wanted_topic_whose_refreshes_find_nothing_new_is_read_less_and_less_often() {
+        let registry = Registry::default();
+        let watch = registry.watch("/t", 1);
+        let topic = Arc::clone(&watch.streams);
+        let mut round = Round::default();
+        let mut read_at = Vec::new();
+        // A round may start every tenth of the backstop for 100 s; no refresh finds a
+        // publisher.
+        for tick in 0..=1000_u64 {
+            let now = tick.saturating_mul(BACKSTOP / 10).saturating_add(1);
+            if registry.begin(&mut round, now) {
+                for read in round.queue.drain(..) {
+                    read.settle(Vec::new(), now);
+                    read_at.push(now / BACKSTOP);
+                }
+            }
+        }
+        assert_eq!(read_at, vec![0, 1, 3, 7, 15, 31, 63, 95], "the wait doubles up to 32 s");
+        let now = 101 * BACKSTOP + 1;
+        watch.want_refresh(false);
+        watch.want_refresh(true);
+        assert!(registry.begin(&mut round, now));
+        assert_eq!(round.queue.len(), 1, "a watch that wants it again reads it at the next round");
+        round.queue.clear();
+        topic.settle(vec![stream(1)], now);
+        assert_eq!(topic.wait.load(std::sync::atomic::Ordering::Relaxed), BACKSTOP, "a change");
     }
 }
