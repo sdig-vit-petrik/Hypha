@@ -74,6 +74,11 @@ diagnostics; reading them does not move the capture.
   time arrives.
 - A managed source copies each payload into its history below the C ABI and releases
   the transport loan at once, except a large `View` input read in place (cpp-api.md §5.0).
+  A drain reads a sample of 64 KiB or more in place on host time and in an open-loop
+  playback (simulated time, no `HYPHA_ENABLE_LOCKSTEP`), unless a `Latest` binding reads the
+  source there: its replay cut can pick a sample behind the newest, which the drain would
+  give back. In the lockstep a drain copies: a frame sent after the round's `/clock` sample
+  waits beside the history across drains, and a copy frees its slot for the publisher.
   The history limit counts samples, not bytes. Never reinterpret a serialized payload as a
   C++ message with vectors or strings.
 - Rate-cycle inputs do not wake the `WaitSet`; only triggers do (section 6.6). Each tick

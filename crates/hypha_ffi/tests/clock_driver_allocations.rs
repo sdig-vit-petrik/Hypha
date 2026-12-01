@@ -67,6 +67,7 @@ fn schedule(now: Instant) -> DriverSchedule {
         timeout: Duration::from_secs(60),
         real_time_factor: None,
         expected: vec!["a".to_owned(), "b".to_owned()],
+        lockstep: true,
     };
     DriverSchedule::new(options, now).expect("valid options")
 }

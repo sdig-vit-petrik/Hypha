@@ -224,7 +224,8 @@ at the first deadline it has not run, so the player keeps waiting for it instead
 
 ### 4.5 A simulator drives the clock
 
-A simulator that publishes `/clock` itself is the scheduler, as the player is. Its step is a rate
+A simulator that publishes `/clock` itself is the scheduler, as the player is. This section is the
+lockstep (`HYPHA_ENABLE_LOCKSTEP=1`); without it the driver runs open loop (4.6). Its step is a rate
 cycle marked as clock driver (`Cycle::setClockDriver`, C ABI `hypha_cycle_set_clock_driver`); the
 cycle's period is the driver's step. The rules live once, in `hypha_runtime::clock_barrier`;
 `hypha play` reaches them through `hypha::clock_barrier`.
@@ -281,6 +282,14 @@ opposite.
   that finds publishers on `/clock_progress` at its start warns once, `hypha play: N process(es)
   report on /clock_progress: they run in the replay lockstep ...`, and plays on. A lockstep player
   that hears no report within `--settle` stops with an error (5).
+- Driver: a clock driver reads the switch when its cycle commits, as the player does. It steps on
+  its rate schedule, with the real-time factor, or 1.0 when none is set. It publishes `/clock = start`
+  once and `/clock` after each step's outputs. It opens no read of `/clock_progress`, runs no start
+  barrier, waits for no acknowledgement, sends no `/clock` again, announces no event of a participant
+  and never fails with `Timeout`. Expected participant names are allowed and not required: a debug
+  line names them once at commit, and a driver with none is accepted. A participant outside the
+  lockstep reports nothing, so the driver would otherwise wait for it for ever. The pace counts from
+  the host time at which the start value went out.
 - Player: `hypha play --clock` publishes the data of each chunk on the `--rate` schedule and
   `/clock` once at each chunk boundary. It reads no `/clock_progress`, runs no start barrier, waits
   for no acknowledgement, sends no `/clock` again and splits no chunk for a subscriber queue. A
