@@ -389,14 +389,14 @@ impl CycleServices {
             for request in std::mem::take(&mut client.staged) {
                 if !succeeded {
                     let reason = "the client step that staged the call failed";
-                    client.next.push(state.not_sent(request, reason, clock.stamp));
+                    client.next.push(state.not_sent(reason, clock.stamp));
                     continue;
                 }
                 let status = state.call(&request, None, clock.scheduled, clock.stamp);
                 if status != CallStatus::Sent {
                     // Counted against the limit when staged: only a client that is gone gets here.
                     let reason = format!("the client could not send it: {status:?}");
-                    client.next.push(state.not_sent(request, &reason, clock.stamp));
+                    client.next.push(state.not_sent(&reason, clock.stamp));
                 }
             }
             drop(state);

@@ -46,7 +46,6 @@ The buffer (`tf::BufferCore`) answers every lookup with a transform or a `Transf
   Descendants and static transforms keep theirs. Logged once per frame and message batch:
   `hypha: <owner>: '<child>' in '<parent>' is stamped <d> s before its newest transform, more than the <c>
   s buffer: its older transforms are dropped`.
-- `tf::BufferCore::clearDynamic()` forgets every dynamic transform, as tf2's `BufferCore::clear()`, and keeps the static ones.
 
 ### 10.1 Looking transforms up in a cycle
 

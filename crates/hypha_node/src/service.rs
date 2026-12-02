@@ -6,7 +6,6 @@
 //! refused on a dispatch thread, and that an unanswered request is refused. The C ABI and
 //! the SDKs only carry bytes and callbacks across.
 
-mod call_log;
 mod client;
 mod cycle;
 mod listing;
@@ -16,9 +15,6 @@ mod server;
 mod spec;
 mod step_test;
 
-pub use call_log::{
-    CALL_LOG_POLICY, MAX_LOGGED_BYTES, SERVICE_CALL_DEFINITION, call_log_topic, record_bound,
-};
 pub use client::{
     CallDone, ClientStatus, HyphaClient, client_call, client_status, service_client_create,
     service_client_destroy,

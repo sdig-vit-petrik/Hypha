@@ -155,20 +155,6 @@ class BufferCore
         }
     }
 
-    /// @brief Forget every dynamic transform, as tf2's BufferCore::clear() does, and return
-    ///        how many frames held one. Static transforms stay: their publishers send them
-    ///        once. A frame's last refusal stays too.
-    size_t clearDynamic()
-    {
-        const size_t frames = this->newest_.size();
-        for (const auto& [child, stamp] : this->newest_) {
-            this->tree_.erase(child);
-            this->parents_.erase(child);
-        }
-        this->newest_.clear();
-        return frames;
-    }
-
     /// @brief The transform that maps @p source coordinates into @p target at @p atNanos,
     ///        or at the latest time common to the chain when empty (0 for an all-static
     ///        chain), which becomes the stamp. Equal names give the identity.

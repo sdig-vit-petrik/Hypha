@@ -206,7 +206,6 @@ fn service_call_prints_the_response_and_exits_with_a_code_per_outcome() {
         for expected in [
             "  type:     std_srvs/SetBool",
             "  policy:   defaultService:",
-            &format!("  call log: {name}/calls (hypha_msgs/ServiceCall)"),
             "  request (std_srvs/SetBoolRequest):\n    bool data",
             "  response (std_srvs/SetBoolResponse):\n    bool success\n    string message",
         ] {

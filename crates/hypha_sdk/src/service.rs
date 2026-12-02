@@ -9,9 +9,7 @@ use crate::ffi;
 use crate::status::named_error;
 
 pub use hypha_node::safe::ServicePolicy;
-pub use hypha_node::safe::{
-    CallOutcome, CallResult, ListedService, ServiceDefinitions, call_log_topic,
-};
+pub use hypha_node::safe::{CallOutcome, CallResult, ListedService, ServiceDefinitions};
 
 /// A blocking client of one service stream: each call waits on the calling thread for its
 /// one outcome. Made by [`BusNode::service_client`].

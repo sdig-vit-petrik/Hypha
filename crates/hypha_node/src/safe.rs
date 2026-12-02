@@ -47,10 +47,10 @@ pub use crate::schema::{schema_lookup, schema_resolve_hash, schema_resolve_hash_
 pub use crate::service::{
     Answer, CallDone, CallOutcome, CallResult, CallStatus, ClientStatus, FedAnswer, HyphaClient,
     HyphaRequest, HyphaServer, HyphaStepServices, ListedService, RequestState, RequestView,
-    ServeHandler, ServiceDecl, ServiceDefinitions, call_log_topic, client_call, client_status,
-    cycle_bind_client, cycle_bind_server, list_services, request_answer, request_defer,
-    service_client_create, service_client_destroy, service_definitions, service_serve,
-    service_server_destroy, step_services_create,
+    ServeHandler, ServiceDecl, ServiceDefinitions, client_call, client_status, cycle_bind_client,
+    cycle_bind_server, list_services, request_answer, request_defer, service_client_create,
+    service_client_destroy, service_definitions, service_serve, service_server_destroy,
+    step_services_create,
 };
 pub use crate::status::{CallbackAction, Error};
 pub use crate::subscriber::{

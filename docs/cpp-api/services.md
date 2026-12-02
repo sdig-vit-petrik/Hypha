@@ -124,11 +124,7 @@ A client counts its timeout on the node's clock, simulated or not. A test or a t
 
 From the shell, `hypha service call <service> '<toml>'` (`'data = true'`) is the operator's `rosservice
 call`. A server registers its `.srv` definitions when created, so the tool encodes the request, prints
-the response, and exits with a code per outcome ([tools.md](../tools.md), `hypha service`). Every client,
-the tool's included, logs each finished call as a `hypha_msgs/ServiceCall` on `<service>/calls` while
-someone reads it (`hypha topic echo /camera/set_enabled/calls`; recorded by `hypha record`). A record
-carries the first 16 KiB of request and response, their lengths and a `truncated` flag, so logging
-needs no payload bound.
+the response, and exits with a code per outcome ([tools.md](../tools.md), `hypha service`).
 
 ### 8.4 Limits, and services in a cycle
 

@@ -10,9 +10,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
-use hypha_sdk::{
-    BusNode, CallOutcome, ListedService, ServiceDefinitions, ServicePolicy, call_log_topic,
-};
+use hypha_sdk::{BusNode, CallOutcome, ListedService, ServiceDefinitions, ServicePolicy};
 use hypha_tools::msg_reflect::MessageSchema;
 use hypha_tools::msg_toml::{decode_message, encode_message, parse_request, template};
 
@@ -40,7 +38,7 @@ struct Cli {
 enum Verb {
     /// One line per service: its name, type, MD5, server and clients.
     List,
-    /// A service's type, server, clients, policy, call log and definitions.
+    /// A service's type, server, clients, policy and definitions.
     Info {
         /// The service, as `/camera/set_exposure`.
         service: String,
@@ -172,7 +170,6 @@ fn run_info(bus: &BusNode, service: &str) -> ExitCode {
         let _ = writeln!(text, "  server:   {}", server_text(stream));
         let _ = writeln!(text, "  clients:  {}", stream.clients);
         let _ = writeln!(text, "  policy:   {}", policy_text(stream.policy.as_ref()));
-        let _ = writeln!(text, "  call log: {} (hypha_msgs/ServiceCall)", call_log_topic(&name));
         match bus.service_definitions(&name, &stream.md5) {
             Ok(Some(definitions)) => {
                 for (label, type_name, definition) in [

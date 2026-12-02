@@ -131,7 +131,6 @@ pub use raw::{
 pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaError, SchemaIdentityCache};
 pub use service::{
     CallOutcome, CallResult, ListedService, ServiceClient, ServiceDefinitions, ServicePolicy,
-    call_log_topic,
 };
 pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
 
