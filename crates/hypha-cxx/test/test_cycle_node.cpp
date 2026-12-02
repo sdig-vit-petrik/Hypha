@@ -726,6 +726,15 @@ TEST_F(CycleNodeFixture, LateAndStagedPortsAreRefusedAfterStart)
     EXPECT_THROW(hypha::testing::StepHarness{held}, std::logic_error) << "a started cycle";
 }
 
+TEST_F(CycleNodeFixture, StartingACycleThatAHarnessHoldsIsRefused)
+{
+    Observed                    observed;
+    Held                        held(observed);
+    hypha::testing::StepHarness harness{held};
+    held.setRate(hypha::Hz(100.0));
+    EXPECT_THROW(static_cast<void>(held.start(*this->node)), std::logic_error);
+}
+
 TEST_F(CycleNodeFixture, SendAfterStartOutsideAStepThrows)
 {
     Sender sender;
@@ -1128,4 +1137,69 @@ TEST_F(RunNodeTest, RunNodeReturnsZeroWhenAStopEndsTheExecutorTurn)
     EXPECT_FALSE(watchdog.timedOut())
         << "runNode kept running after a stop ended its executor turn";
     EXPECT_EQ(exitCode, 0);
+}
+
+class StopInSetup final : public hypha::CycleNode
+{
+  public:
+    void setup(hypha::Node&) override
+    {
+        std::ignore = hypha::config().optional<int>("count", -1);
+        this->setRate(hypha::Hz(100.0));
+        // A stop that arrives before run() must not let run() start and block.
+        hypha::requestStop();
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
+    }
+};
+
+class ThrowsNonStandard final : public hypha::CycleNode
+{
+  public:
+    void setup(hypha::Node&) override
+    {
+        throw 42;
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
+    }
+};
+
+class ConstructorThrows final : public hypha::CycleNode
+{
+  public:
+    ConstructorThrows()
+    {
+        throw std::runtime_error("constructor refused");
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
+    }
+};
+
+TEST_F(RunNodeTest, RunNodeReturnsZeroWhenAStopArrivesBeforeRun)
+{
+    char        first[] = "prog";
+    std::string file = this->path.string();
+    char*       argv[] = {first, file.data(), nullptr};
+    RunWatchdog watchdog(std::chrono::seconds(10));
+    const int   exitCode = hypha::runNode<StopInSetup>(2, argv, "run_node_stop");
+    watchdog.finish();
+    EXPECT_FALSE(watchdog.timedOut()) << "runNode kept running after a stop request";
+    EXPECT_EQ(exitCode, 0);
+}
+
+TEST_F(RunNodeTest, RunNodeReturnsTheRuntimeCodeForAThrowOfAnyType)
+{
+    char        first[] = "prog";
+    std::string file = this->path.string();
+    char*       argv[] = {first, file.data(), nullptr};
+    EXPECT_EQ(
+        (hypha::runNode<ThrowsNonStandard>(2, argv, "run_node_non_std")), hypha::kExitRuntime
+    );
+    EXPECT_EQ((hypha::runNode<ConstructorThrows>(2, argv, "run_node_ctor")), hypha::kExitRuntime);
 }

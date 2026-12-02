@@ -984,6 +984,31 @@ TEST_F(OptionalPortsFixture, AnEnabledOutputReportsASubscriberAndADisabledOneDoe
     EXPECT_FALSE(node.debug.subscriberCount().has_value()) << "no transport counts one";
 }
 
+/// A harness leaves no enablement behind: a later start reads the node's own file.
+TEST(StepHarnessOptionalPorts, ANodeStartedAfterAHarnessEnablesWhatItsOwnFileSays)
+{
+    Optionals node;
+    {
+        const TempToml file("hypha_step_harness_before_start.toml", optionalPortsFile("/before"));
+        const hypha::ConfigContext  context(file.path());
+        hypha::testing::StepHarness harness{node};
+        ASSERT_TRUE(node.mag.enabled());
+    }
+    const std::string topic = hypha_test::testTopic("/after_harness");
+    const TempToml    file(
+        "hypha_step_harness_after_harness.toml",
+        "[ports.inputs.tilt]\ntopic = '" + topic
+            + "/tilt'\nsilence_ms = 100\n"
+              "[ports.outputs.tf]\ntopic = '"
+            + topic + "/tf'\n"
+    );
+    hypha::Node node2("harness_after", file.path());
+    node.setRate(hypha::Hz(100.0));
+    const std::expected<void, std::string> started = node.start(node2);
+    ASSERT_TRUE(started.has_value()) << started.error();
+    EXPECT_EQ(node.enabledPorts(), (std::vector<bool>{false, true, false, false, false, true}));
+}
+
 TEST(StepHarnessOptionalPorts, TwoHarnessesOneAfterTheOtherEachReadTheirOwnFile)
 {
     Optionals node;
