@@ -2,16 +2,12 @@
 //! (`node.sweeps`) are counted against the steps. The schedules themselves are tested in
 //! `hypha_runtime` (`timer_schedule`, `trigger_schedule`).
 
-use std::fmt::Write as _;
-
 use hypha_node::cycle::HyphaCycleInputMode;
-use hypha_node::safe::{
-    self, CallbackAction, Declaration, HyphaPublisher, HyphaWaitSet, PayloadCapacity,
-    PublisherSettings,
-};
+use hypha_node::safe::{self, CallbackAction, HyphaPublisher, HyphaWaitSet};
 
 use crate::common::{
-    Bus, Cycle, MS, cycle, cycle_answering, run, run_until, send, set_clock, source,
+    Bus, Cycle, MS, clock_publisher, cycle, cycle_answering, publish_clock, run, run_until, send,
+    set_clock, source, trigger_tables,
 };
 
 use HyphaCycleInputMode::{Latest, Queued};
@@ -45,24 +41,6 @@ fn an_idle_50_hz_cycle_wakes_its_waitset_once_per_step() {
     assert!(turns <= 2 * steps + 2, "{turns} turns for {steps} steps: the cycle polls");
 }
 
-/// A publisher of `/clock`, which declares no policy.
-fn clock_publisher(bus: &Bus) -> HyphaPublisher {
-    let declaration = Declaration::undeclared(PayloadCapacity::Growable);
-    let settings = PublisherSettings { latch: false, loaned_samples: 0, declaration };
-    let md5 = "a9c97c1d230cfc112e270351a944ee47";
-    safe::publish_with_qos(&bus.node, "/clock", "rosgraph_msgs/Clock", md5, "", settings)
-        .expect("a clock publisher")
-}
-
-/// Publish `/clock` at `nanos`, as the ROS `secs` and `nsecs` pair.
-fn publish_clock(clock: &HyphaPublisher, nanos: u64) {
-    let secs = u32::try_from(nanos / 1_000_000_000).expect("secs");
-    let nsecs = u32::try_from(nanos % 1_000_000_000).expect("nsecs");
-    let mut payload = secs.to_le_bytes().to_vec();
-    payload.extend_from_slice(&nsecs.to_le_bytes());
-    send(clock, &payload);
-}
-
 #[test]
 fn an_idle_50_hz_cycle_on_simulated_time_wakes_per_clock_event_not_per_millisecond() {
     const EVENTS: u64 = 50;
@@ -94,15 +72,6 @@ fn an_idle_50_hz_cycle_on_simulated_time_wakes_per_clock_event_not_per_milliseco
     assert!(turns <= 3 * (EVENTS + 1), "{turns} turns for {} clock events", EVENTS + 1);
 }
 
-/// A parameter table with one input port `trigger_<ms>` per silence limit.
-fn trigger_tables(limits_ms: &[u64]) -> String {
-    let mut text = String::new();
-    for ms in limits_ms {
-        writeln!(text, "[ports.inputs.trigger_{ms}]\nsilence_ms = {ms}").expect("a String");
-    }
-    text
-}
-
 /// One trigger per limit on `cycle`, each on a topic of its own, and its publisher; then
 /// the commit.
 fn triggers(
@@ -117,9 +86,7 @@ fn triggers(
             let (_, publisher, subscriber) = bus.topic(8);
             let input = source(set, Some(subscriber));
             let index = cycle.bind(set, &input, Queued, 1).expect("an input");
-            let port = format!("trigger_{ms}");
-            bus.supervise(set, cycle, index, &port, (true, false)).expect("a silence limit");
-            safe::cycle_set_trigger(set, cycle.id, index).expect("a trigger");
+            bus.trigger(set, cycle, index, &format!("trigger_{ms}"));
             publisher
         })
         .collect();

@@ -1,5 +1,5 @@
-//! A step reads its image and stages a message through the C calls, and a registration
-//! call it makes is refused while the handle stays with the caller.
+//! A step reads its image and its held sample and stages a message through the C calls, and
+//! a registration call it makes is refused while the handle stays with the caller.
 
 use super::*;
 use crate::common::cycle::{
@@ -14,8 +14,11 @@ struct Seen {
     /// Binding 99, and binding 0 into a null out.
     refused_bindings: Vec<HyphaStatus>,
     payload: Vec<u8>,
-    /// Sample 99 of binding 0, then sample 0 of binding 99.
+    /// Sample 99 of binding 0, sample 0 of binding 99, the held sample of binding 0 into a
+    /// null out and that of binding 99.
     refused_samples: Vec<HyphaStatus>,
+    /// The held sample of binding 0.
+    held: Vec<u8>,
     emitted: Option<HyphaStatus>,
     /// The bind of a publisher to another cycle, inside the step.
     output_bind: Option<HyphaStatus>,
@@ -65,7 +68,12 @@ extern "C" fn read_and_emit(
         seen.refused_samples = vec![
             hypha_cycle_image_sample(image, 0, 99, &raw mut sample),
             hypha_cycle_image_sample(image, 99, 0, &raw mut sample),
+            hypha_cycle_image_held(image, 0, ptr::null_mut()),
+            hypha_cycle_image_held(image, 99, &raw mut sample),
         ];
+        if hypha_cycle_image_held(image, 0, &raw mut sample) == HyphaStatus::Ok {
+            seen.held = std::slice::from_raw_parts(sample.payload, sample.payload_len).to_vec();
+        }
         seen.emitted = Some(emit_message(emission, 0, &[100, 101]));
         let mut index = 99;
         seen.output_bind =
@@ -112,7 +120,10 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
         assert_eq!(view.supervision, HyphaSupervisionReport::default(), "unsupervised");
         assert_eq!(seen.refused_bindings, [HyphaStatus::InvalidArgument; 2]);
         assert_eq!(seen.payload, [10, 20, 30, 40]);
-        assert_eq!(seen.refused_samples, [HyphaStatus::NotAvailable, HyphaStatus::InvalidArgument]);
+        let invalid = HyphaStatus::InvalidArgument;
+        let refused = [HyphaStatus::NotAvailable, invalid, invalid, invalid];
+        assert_eq!(seen.refused_samples, refused);
+        assert_eq!(seen.held, [10, 20, 30, 40], "the held sample is the one the step took");
         assert_eq!(seen.emitted, Some(HyphaStatus::Ok));
         assert_eq!(seen.output_bind, Some(HyphaStatus::InvalidState), "inside a run");
         drop(seen);

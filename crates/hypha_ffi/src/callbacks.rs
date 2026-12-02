@@ -10,8 +10,8 @@ use std::sync::Arc;
 use crate::cycle::{HyphaCycle, OwnedHandle};
 use hypha_node::safe::CallbackAction;
 use hypha_node::safe::{
-    CycleId, CycleSnapshots, CycleStepHandler, DeliveryHandler, ForeignCallbacks, HyphaWaitSet,
-    IntervalHandler,
+    CycleId, CycleSnapshots, CycleStepHandler, DeliveryHandler, EmissionView, ForeignCallbacks,
+    HyphaWaitSet, ImageView, IntervalHandler,
 };
 use hypha_node::waitset::{
     HyphaAttachment, HyphaCallbackResult, HyphaContextRelease, HyphaDelivery,
@@ -118,12 +118,16 @@ impl CStep {
 }
 
 impl CycleStepHandler for CStep {
+    /// The C callback sees the views behind its opaque pointers, valid for the call.
     fn step(
         &mut self,
-        image: *const HyphaCycleImage,
-        time: *const HyphaCycleTime,
-        emission: *mut HyphaCycleEmission,
+        image: &ImageView<'_>,
+        time: &HyphaCycleTime,
+        emission: &mut EmissionView<'_, '_>,
     ) -> CallbackAction {
+        let image = std::ptr::from_ref(image).cast::<HyphaCycleImage>();
+        let emission = std::ptr::from_mut(emission).cast::<HyphaCycleEmission>();
+        let time = std::ptr::from_ref(time);
         CallbackAction::of_step((self.function)(image, time, emission, self.context.pointer))
     }
 }

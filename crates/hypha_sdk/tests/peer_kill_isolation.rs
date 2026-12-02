@@ -18,9 +18,9 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use hypha_node::cycle::{
-    CycleSnapshots, CycleStepHandler, HYPHA_CYCLE_VERDICT_STALE, HyphaCycleBindingOptions,
-    HyphaCycleBindingView, HyphaCycleEmission, HyphaCycleImage, HyphaCycleInputMode,
-    HyphaCycleTime, HyphaInputSupervisionRequest,
+    CycleSnapshots, CycleStepHandler, EmissionView, HYPHA_CYCLE_VERDICT_STALE,
+    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode, HyphaCycleTime,
+    HyphaInputSupervisionRequest, ImageView,
 };
 use hypha_node::safe;
 use hypha_node::safe::CallbackAction;
@@ -288,9 +288,9 @@ struct EmptyStep;
 impl CycleStepHandler for EmptyStep {
     fn step(
         &mut self,
-        _image: *const HyphaCycleImage,
-        _time: *const HyphaCycleTime,
-        _emission: *mut HyphaCycleEmission,
+        _image: &ImageView<'_>,
+        _time: &HyphaCycleTime,
+        _emission: &mut EmissionView<'_, '_>,
     ) -> CallbackAction {
         CallbackAction::Continue
     }

@@ -1,4 +1,8 @@
-//! Single-copy emission: a reserved message is the transport loan, with no staging copy.
+//! Single-copy emission: a reserved message is the transport loan, with no staging copy, so
+//! a step allocates nothing for it. A reserve that finds no free loan, and a step that reads
+//! its own cycle through the C handle, are C contracts: a safe step holds no handle of its
+//! publisher or cycle. What a step's messages and answer do is tested in
+//! `hypha_node/tests/runtime` (`cycle_steps.rs`).
 #![expect(
     clippy::expect_used,
     reason = "a failed test setup should stop the test with its message"
@@ -69,22 +73,13 @@ struct StepPlan {
     status: i32,
 }
 
-/// The `(callback_start_nanos, message_stamp_nanos)` of every step `plan_step` ran.
-static STEP_TIMES: std::sync::Mutex<Vec<(i64, i64)>> = std::sync::Mutex::new(Vec::new());
-
 extern "C" fn plan_step(
     _image: *const HyphaCycleImage,
-    time: *const HyphaCycleTime,
+    _time: *const HyphaCycleTime,
     emission: *mut HyphaCycleEmission,
     context: *mut c_void,
 ) -> HyphaCallbackResult {
     let plan = unsafe { &*context.cast::<StepPlan>() };
-    let (callback_start, stamp) =
-        unsafe { ((*time).callback_start_nanos, (*time).message_stamp_nanos) };
-    STEP_TIMES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push((callback_start, stamp));
     if plan.active.load(Ordering::SeqCst) {
         for (output, bytes) in &plan.messages {
             assert_eq!(unsafe { common::emit_message(emission, *output, bytes) }, HyphaStatus::Ok);
@@ -224,15 +219,6 @@ fn drain(subscriber: *mut HyphaSubscriber) -> usize {
     std::iter::from_fn(|| unsafe { common::replay::receive_payload(subscriber) }).count()
 }
 
-fn missing(subscriber: *const HyphaSubscriber) -> u64 {
-    let mut missing = 0;
-    assert_eq!(
-        unsafe { hypha_subscriber_missing_sequences(subscriber, &raw mut missing) },
-        HyphaStatus::Ok
-    );
-    missing
-}
-
 /// Hold one loan of `publisher` outside any step; the loan takes a sequence number.
 fn hold_loan(publisher: *mut HyphaPublisher) -> *mut HyphaLoan {
     let mut loan = ptr::null_mut();
@@ -273,79 +259,6 @@ fn a_reserve_that_finds_no_free_loan_fails_the_run_at_dispatch() {
     assert_eq!(drain(subscriber), 0, "the refused message was not sent");
     unsafe { hypha_loan_drop(held) };
 
-    harness.destroy(cycle, &[subscriber]);
-}
-
-#[test]
-fn a_failed_step_releases_its_loans_and_sends_nothing() {
-    let harness = Harness::new("emit_fail");
-    let (publisher, subscriber) = harness.publisher(2);
-    let plan = StepPlan {
-        messages: vec![(0, vec![1]), (0, vec![2])],
-        active: AtomicBool::new(true),
-        action: HYPHA_ACTION_FAIL,
-        status: 9,
-    };
-    let cycle = harness.cycle(&plan, &[(publisher, 2)]);
-
-    let result = tick(cycle);
-    assert_eq!(result.action, HYPHA_ACTION_FAIL);
-    assert_eq!(result.status, 9);
-    let health = health(cycle);
-    assert_eq!(health.iterations, 0);
-    assert_eq!(health.output_attempts, 0);
-    assert_eq!(drain(subscriber), 0);
-
-    // Both loans came back: the publisher can lend its full limit again.
-    let first = hold_loan(publisher);
-    let second = hold_loan(publisher);
-    unsafe {
-        hypha_loan_drop(first);
-        hypha_loan_drop(second);
-    }
-
-    harness.destroy(cycle, &[subscriber]);
-}
-
-#[test]
-fn a_fail_without_a_status_is_reported_as_backend() {
-    let harness = Harness::new("emit_fail_zero");
-    let (publisher, subscriber) = harness.publisher(2);
-    let plan = StepPlan {
-        messages: vec![(0, vec![1])],
-        active: AtomicBool::new(true),
-        action: HYPHA_ACTION_FAIL,
-        status: 0,
-    };
-    let cycle = harness.cycle(&plan, &[(publisher, 2)]);
-
-    let result = tick(cycle);
-    assert_eq!(result.action, HYPHA_ACTION_FAIL);
-    assert_eq!(result.status, HyphaStatus::Backend as i32);
-    assert_eq!(health(cycle).iterations, 0);
-    assert_eq!(drain(subscriber), 0);
-
-    harness.destroy(cycle, &[subscriber]);
-}
-
-#[test]
-fn messages_per_step_of_three_hold_three_loans_and_all_are_sent() {
-    let harness = Harness::new("emit_three");
-    let (publisher, subscriber) = harness.publisher(3);
-    let plan = StepPlan {
-        messages: vec![(0, vec![1]), (0, vec![2, 2]), (0, vec![3, 3, 3])],
-        active: AtomicBool::new(true),
-        action: HYPHA_ACTION_CONTINUE,
-        status: 0,
-    };
-    let cycle = harness.cycle(&plan, &[(publisher, 3)]);
-
-    let result = tick(cycle);
-    assert_eq!(result.action, HYPHA_ACTION_CONTINUE);
-    let health = health(cycle);
-    assert_eq!(health.output_successes, 3);
-    assert_eq!(drain(subscriber), 3);
-    assert_eq!(missing(subscriber), 0);
     harness.destroy(cycle, &[subscriber]);
 }
 
@@ -578,32 +491,4 @@ fn a_step_may_read_its_own_health_and_bindings_but_not_its_configuration() {
     assert_eq!(health(cycle).iterations, 1);
     assert_eq!(unsafe { hypha_input_source_destroy(source) }, HyphaStatus::Ok);
     harness.destroy(cycle, &[]);
-}
-
-#[test]
-fn a_step_stamp_is_the_same_reading_as_its_callback_time_and_its_frames_carry_it() {
-    let harness = Harness::new("emit_one_reading");
-    let (publisher, subscriber) = harness.publisher(2);
-    let plan = StepPlan {
-        messages: vec![(0, vec![1]), (0, vec![2])],
-        active: AtomicBool::new(true),
-        action: HYPHA_ACTION_CONTINUE,
-        status: 0,
-    };
-    let cycle = harness.cycle(&plan, &[(publisher, 2)]);
-    let result = tick(cycle);
-    assert_eq!(result.action, HYPHA_ACTION_CONTINUE);
-    let times = STEP_TIMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-    let &(callback_start, stamp) = times.last().expect("the step ran");
-    assert_eq!(stamp, callback_start, "one reading gives the step time and the stamp");
-    let mut framework_stamps = Vec::new();
-    while let Some((_, identity)) = unsafe { common::replay::receive_frame(subscriber) } {
-        framework_stamps.push(identity.framework_sent_nanos);
-    }
-    assert_eq!(framework_stamps.len(), 2);
-    let all_at_the_step_time = framework_stamps
-        .iter()
-        .all(|sent| i64::try_from(*sent).is_ok_and(|sent| sent == callback_start));
-    assert!(all_at_the_step_time, "frames {framework_stamps:?}, step {callback_start}");
-    harness.destroy(cycle, &[subscriber]);
 }

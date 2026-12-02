@@ -4,7 +4,6 @@
 
 pub(crate) mod attach;
 pub(crate) mod cycle;
-pub(crate) mod in_place;
 pub(crate) mod introspection;
 pub(crate) mod receive;
 pub(crate) mod replay;

@@ -123,9 +123,9 @@ struct CallThenStop {
 impl crate::cycle::CycleStepHandler for CallThenStop {
     fn step(
         &mut self,
-        _image: *const crate::cycle::HyphaCycleImage,
-        _time: *const crate::cycle::HyphaCycleTime,
-        _emission: *mut crate::cycle::HyphaCycleEmission,
+        _image: &crate::cycle::ImageView<'_>,
+        _time: &crate::cycle::HyphaCycleTime,
+        _emission: &mut crate::cycle::EmissionView<'_, '_>,
     ) -> CallbackAction {
         if self.steps.fetch_add(1, Ordering::Relaxed) == 0 {
             let done = |_: &crate::service::CallResult| CallbackAction::Continue;

@@ -199,11 +199,7 @@ fn run_step(
     );
     let abi_time = abi_time(time);
     let called_at = std::time::Instant::now();
-    let answer = state.step.step(
-        (&raw const image).cast(),
-        &raw const abi_time,
-        std::ptr::from_mut(&mut emission).cast(),
-    );
+    let answer = state.step.step(&image, &abi_time, &mut emission);
     let duration = called_at.elapsed();
     state.outcome.answer = Some(answer);
     state.outcome.deadline = emission.deadline;

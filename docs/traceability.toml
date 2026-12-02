@@ -30,7 +30,7 @@ evidence = "`publish_cost_per_subscriber`: for 1, 2, 4 and 8 subscribers each pu
 
 [[requirement]]
 id = "FSR-03"
-tests = ["hypha_ffi/cycle_single_copy", "hypha_ffi/pubsub_framed_samples", "hypha_wire/frame"]
+tests = ["hypha_node/runtime", "hypha_ffi/pubsub_framed_samples", "hypha_wire/frame"]
 
 [[requirement]]
 id = "FSR-04"
@@ -171,7 +171,7 @@ tests = [
   "hypha_tools/record_sync",
   "hypha_tools/utc_replay_bus",
   "hypha_tools/play_flow_control",
-  "hypha_ffi/replay_callbacks",
+  "hypha_node/runtime",
 ]
 
 [[requirement]]
@@ -231,7 +231,7 @@ tests = ["hypha_log/*", "cxx:test_log_*"]
 
 [[requirement]]
 id = "FSR-37"
-tests = ["hypha_ffi/sim_time_rewind", "hypha_tools/playback_scenarios", "hypha_core/timer_time_jump", "hypha_ffi/replay_callbacks"]
+tests = ["hypha_ffi/sim_time_rewind", "hypha_tools/playback_scenarios", "hypha_core/timer_time_jump", "hypha_node/runtime"]
 
 [[requirement]]
 id = "FSR-38"

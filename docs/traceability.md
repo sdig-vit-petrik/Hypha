@@ -16,7 +16,7 @@ row from a test run.
 |---|---|---|
 | FSR-01 | `hypha_iceoryx2/conformance`, `hypha_sdk/framework_stamp_cross_language`, `hypha_iceoryx2/domain_isolation`; `framework_stamp_cross_language` runs a C++ and a Rust process |  |
 | FSR-02 | `hypha_iceoryx2/publish_cost_per_subscriber`; `publish_cost_per_subscriber`: for 1, 2, 4 and 8 subscribers each publish takes a slot of its own and reaches each subscriber once, and each subscriber reads it at a constant shift from the publisher's addresses; on Linux only, at the publisher's file and offset (`/proc/self/maps`), which shows one shared sample and no copy; analysis: iceoryx2 appends one offset per connection, so the publish is O(s). No test measures time: a test does not depend on the speed of its host |  |
-| FSR-03 | `hypha_ffi/cycle_single_copy`, `hypha_ffi/pubsub_framed_samples`, `hypha_wire/frame` |  |
+| FSR-03 | `hypha_node/runtime`, `hypha_ffi/pubsub_framed_samples`, `hypha_wire/frame` |  |
 | FSR-04 | `hypha_msgdef/golden_md5`, `cxx:test_ros1_codec_encode`, `hypha_msgs/messages`, `hypha_wire/schema_record`; `golden_md5` covers every repository message |  |
 | FSR-05 | `hypha_core/frame_validation`, `cxx:test_typed_schema_identity`, `cxx:test_topic_overloading`, `hypha_sdk/client_facade_round_trip`, `hypha_sdk/topic_overloading`, `hypha_node/schema_mismatch_frame`, `hypha_ffi/subscriber_no_publisher_warning`, `hypha_ffi/other_schemas`; a harness, by hand (wrong schema hash: all rejected and counted) |  |
 | FSR-06 | `hypha_iceoryx2/payload_capacity`, `hypha_ffi/publisher_payload_capacity`, `cxx:test_publish_receive_status` |  |
@@ -36,7 +36,7 @@ row from a test run.
 | FSR-21 | `hypha_msggen/*`, `hypha_msgs/messages`; the installed SDK flow (`scripts/test-installed-sdk.sh`) |  |
 | FSR-22 | `hypha_tools/echo_plot_cli`, `hypha_sdk/stream_follower`, `hypha_ffi/introspection_rows` |  |
 | FSR-23 | `hypha_sdk/schema_retention`, `hypha_ffi/schema_hash_resolution`, `hypha_iceoryx2/schema_retention` |  |
-| FSR-24 | `hypha_tools/test_recorder_player_core`, `hypha_tools/record_sync`, `hypha_tools/utc_replay_bus`, `hypha_tools/play_flow_control`, `hypha_ffi/replay_callbacks` |  |
+| FSR-24 | `hypha_tools/test_recorder_player_core`, `hypha_tools/record_sync`, `hypha_tools/utc_replay_bus`, `hypha_tools/play_flow_control`, `hypha_node/runtime` |  |
 | FSR-25 | `hypha_iceoryx2/start_order_matrix` |  |
 | FSR-26 | `hypha_iceoryx2/schema_retention`, `cxx:test_handle_lifetime`; `schema_retention`: a closed topic leaves no record | No test checks that a clean shutdown leaves no segment. |
 | FSR-27 | `hypha_iceoryx2/stale_resource_reclaim`, `hypha_sdk/peer_kill_isolation`; `peer_kill_isolation`: SIGKILL of a publisher, of a reader, of a reader that holds samples, of a publisher that holds an unsent loan and of a peer that reproduces a cycle between the two sends of one step, and a restarted publisher: no loss, no rejection, no refused publish for the survivors; a harness, by hand |  |
@@ -48,7 +48,7 @@ row from a test run.
 | FSR-32 | `hypha_tools/test_foxglove_protocol` |  |
 | FSR-35 | `hypha_tools/launch_supervisor`, `hypha_tools/launch_session_lifecycle`, `hypha_tools/test_launch_units` |  |
 | FSR-36 | `hypha_log/*`, `cxx:test_log_*` |  |
-| FSR-37 | `hypha_ffi/sim_time_rewind`, `hypha_tools/playback_scenarios`, `hypha_core/timer_time_jump`, `hypha_ffi/replay_callbacks` |  |
+| FSR-37 | `hypha_ffi/sim_time_rewind`, `hypha_tools/playback_scenarios`, `hypha_core/timer_time_jump`, `hypha_node/runtime` |  |
 | FSR-38 | `hypha_cycle/*`, `hypha_node/runtime`, `hypha_ffi/cycle_*`, `cxx:test_cycle_node`, `cxx:test_cycle_step_faults` |  |
 | FSR-39 | `hypha_cycle/input_supervision`, `cxx:test_input_supervision` |  |
 | FSR-41 | `hypha_ffi/introspection_snapshot`, `cxx:test_node_introspection` |  |

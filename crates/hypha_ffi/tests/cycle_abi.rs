@@ -1,7 +1,7 @@
 //! C ABI contracts of input sources and cycles: the arguments a call refuses, who owns a
 //! handle after a refusal, the image and emission calls of a step, and what a destroy
-//! detaches. The node's registration rules are tested in `hypha_node/tests/runtime`, the
-//! capture and trigger rules in `hypha_cycle` and `hypha_runtime`.
+//! detaches. The node's registration and step rules are tested in `hypha_node/tests/runtime`,
+//! the capture and trigger rules in `hypha_cycle` and `hypha_runtime`.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
@@ -22,8 +22,6 @@ mod boundary;
 mod emission;
 #[path = "cycle_abi/execution.rs"]
 mod execution;
-#[path = "cycle_abi/held.rs"]
-mod held;
 #[path = "cycle_abi/trigger.rs"]
 mod trigger;
 
