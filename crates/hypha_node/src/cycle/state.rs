@@ -4,14 +4,17 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use hypha_cycle::StagedMessage;
+use hypha_core::introspection::Supervision;
+use hypha_cycle::clock_barrier::check_clock_value;
+use hypha_cycle::{CycleRuntime, StagedMessage};
 
 use super::image::{EmissionView, ImageView, OutputBuffer};
 use super::source::CycleInputSource;
 use super::types::{
-    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleTime,
+    HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth,
+    HyphaCycleTime,
 };
-use crate::introspection::IntrospectionRow;
+use crate::introspection::{IntrospectionRow, input_mode};
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::waitset::{HyphaAttachmentId, HyphaWaitSet};
@@ -172,4 +175,107 @@ impl Drop for Cycle {
     fn drop(&mut self) {
         drop(self.step.get_mut().callback.take());
     }
+}
+
+/// The driver settings of an uncommitted cycle.
+#[derive(Debug, Clone)]
+pub(crate) struct DriverSetup {
+    pub(crate) options: HyphaClockDriverOptions,
+    pub(crate) expected: Vec<String>,
+}
+
+/// Makes the uncommitted rate cycle `cycle` of `set` drive `/clock` with `options`.
+///
+/// # Errors
+/// `InvalidArgument` for a cycle `set` does not hold, a start `/clock` cannot carry (negative,
+/// or 2^32 seconds or more: the reason is then the thread's `hypha_last_error`), a zero
+/// timeout, a negative or non-finite factor, a triggered cycle; `InvalidState` for a committed
+/// cycle or a running `WaitSet`.
+pub fn cycle_set_clock_driver(
+    set: &HyphaWaitSet,
+    cycle: CycleId,
+    options: HyphaClockDriverOptions,
+) -> Result<(), Error> {
+    let cycle = set.cycle(cycle)?;
+    let mut registration = cycle.configurable(set)?;
+    let factor = options.real_time_factor;
+    if let Err(reason) = check_clock_value(options.start_nanos) {
+        return Err(crate::last_error::refuse(Error::InvalidArgument, &reason));
+    }
+    let refused = options.timeout_nanos == 0
+        || !factor.is_finite()
+        || factor < 0.0
+        || cycle.period_nanos() == 0
+        || !registration.runtime.triggers().is_empty();
+    if refused {
+        return Err(Error::InvalidArgument);
+    }
+    let expected = registration.driver.take().map(|setup| setup.expected).unwrap_or_default();
+    registration.driver = Some(DriverSetup { options, expected });
+    Ok(())
+}
+
+/// Adds `name` to the participants the clock driver of the cycle `cycle` of `set` waits for.
+///
+/// # Errors
+/// `InvalidArgument` for a cycle `set` does not hold, an empty name or a cycle that
+/// drives no clock; `InvalidState`
+/// for a committed cycle or a running `WaitSet`.
+pub fn cycle_expect_participant(
+    set: &HyphaWaitSet,
+    cycle: CycleId,
+    name: &str,
+) -> Result<(), Error> {
+    let cycle = set.cycle(cycle)?;
+    let mut registration = cycle.configurable(set)?;
+    if name.is_empty() {
+        return Err(Error::InvalidArgument);
+    }
+    let setup = registration.driver.as_mut().ok_or(Error::InvalidArgument)?;
+    if !setup.expected.iter().any(|known| known == name) {
+        setup.expected.push(name.to_owned());
+    }
+    Ok(())
+}
+
+/// The health counters of the cycle of `snapshots` now.
+#[must_use]
+pub fn cycle_health(snapshots: &CycleSnapshots) -> HyphaCycleHealth {
+    crate::locked(&snapshots.last_step).health
+}
+
+/// The view of input `binding_index` of the cycle of `snapshots` after its last step.
+///
+/// # Errors
+/// `InvalidArgument` for an unknown binding.
+pub fn cycle_binding(
+    snapshots: &CycleSnapshots,
+    binding_index: u32,
+) -> Result<HyphaCycleBindingView, Error> {
+    let index = hypha_cycle::widen(binding_index);
+    let last_step = crate::locked(&snapshots.last_step);
+    last_step.bindings.get(index).copied().ok_or(Error::InvalidArgument)
+}
+
+/// Copy the capture options and the current supervision of input `index` into its row.
+pub(super) fn refresh_input_row(
+    rows: &[IntrospectionRow],
+    options: &[HyphaCycleBindingOptions],
+    runtime: &CycleRuntime,
+    index: usize,
+) {
+    let Some((row, selected)) = rows.get(index).zip(options.get(index)) else {
+        return;
+    };
+    row.set_input_capture(input_mode(selected));
+    let supervision = runtime.binding_capture(index).and_then(|capture| capture.supervision());
+    let facts = supervision.map(|supervision| {
+        let limits = supervision.limits();
+        Supervision {
+            silence_nanos: limits.silence_nanos,
+            stagnation_nanos: limits.stagnation_nanos,
+            ignored: supervision.ignored(),
+        }
+    });
+    row.set_input_supervision(facts);
 }

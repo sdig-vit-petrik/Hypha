@@ -11,7 +11,7 @@ use std::time::Instant;
 use super::dispatch::CallbackDispatcher;
 use super::{AttachmentId, HyphaStatus, Progression};
 use crate::cycle::{Cycle, CycleId, DrainClock, TIME_BASE_BOUND_PERIODS};
-use hypha_runtime::replay_steps::{Step, Window, join_windows, nth_deadline, window_steps};
+use hypha_cycle::replay_steps::{Step, Window, join_windows, nth_deadline, window_steps};
 
 /// The cycle that a timer registration steps.
 pub(super) struct CycleTimer {

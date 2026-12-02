@@ -410,6 +410,25 @@ typedef struct HyphaSubscriber HyphaSubscriber;
 // `InvalidState` too (#83).
 typedef struct HyphaWaitSet HyphaWaitSet;
 
+// A configured value as it is stored. Only the field named by `kind` is
+// meaningful; the others are zero or null. `text` is not NUL-terminated and
+// borrows the configuration until it is destroyed (`hypha_config_destroy`, or
+// `hypha_node_destroy` for a node's own configuration).
+typedef struct HyphaConfigValue {
+  // One of `HYPHA_CONFIG_VALUE_*`.
+  uint32_t kind;
+  // 0 or 1 when `kind` is `HYPHA_CONFIG_VALUE_BOOL`, else 0.
+  uint8_t bool_value;
+  // The whole number when `kind` is `HYPHA_CONFIG_VALUE_INT`, else 0.
+  int64_t int_value;
+  // The number when `kind` is `HYPHA_CONFIG_VALUE_FLOAT`, else 0.
+  double float_value;
+  // The bytes when `kind` is `HYPHA_CONFIG_VALUE_TEXT`, else null.
+  const char *text;
+  // The byte length of `text`, else 0.
+  size_t text_len;
+} HyphaConfigValue;
+
 // The settings of a cycle that drives `/clock` for a simulator.
 typedef struct HyphaClockDriverOptions {
   // The first `/clock` value, in nanoseconds, sent with no step. Zero or more, and below 2^32 seconds: `/clock` carries seconds in 32 bits.
@@ -421,21 +440,35 @@ typedef struct HyphaClockDriverOptions {
   double real_time_factor;
 } HyphaClockDriverOptions;
 
-// Borrowed payload selected for one binding during the cycle callback.
-typedef struct HyphaCycleSampleView {
-  // ROS wire payload bytes.
-  const uint8_t *payload;
-  // Payload byte count.
-  size_t payload_len;
-  // Host monotonic transport send time.
-  uint64_t transport_sent_nanos;
-  // The sample's sequence in its source, for `hypha_cycle_image_reject_sample`.
-  uint64_t sequence;
-  // The publisher instance that sent the frame.
-  uint64_t publisher_id;
-  // The send sequence of that publisher, from the frame header. Wraps.
-  uint64_t publisher_sequence;
-} HyphaCycleSampleView;
+// Cumulative cycle outcomes.
+typedef struct HyphaCycleHealth {
+  // Completed step callbacks.
+  uint64_t iterations;
+  // Cumulative timer missed periods.
+  uint64_t missed_periods;
+  // Step and pre-dispatch failures.
+  uint64_t callback_failures;
+  // Output send attempts.
+  uint64_t output_attempts;
+  // Successful output sends.
+  uint64_t output_successes;
+  // Failed output sends.
+  uint64_t output_failures;
+  // Framework time of the latest capture.
+  int64_t observed_framework_nanos;
+  // Host steady time of the latest capture.
+  int64_t observed_steady_nanos;
+  // Step callbacks that returned, failed ones included.
+  uint64_t steps;
+  // Host monotonic duration of the last step callback; zero before the first.
+  uint64_t last_step_nanos;
+  // The longest step callback since the commit, in host monotonic time; zero before
+  // the first.
+  uint64_t max_step_nanos;
+  // Steps longer than the period, on host time only; zero for a triggered cycle and
+  // under simulated time.
+  uint64_t overruns;
+} HyphaCycleHealth;
 
 // Capture result for one input binding.
 typedef struct HyphaCycleBindingReport {
@@ -514,78 +547,21 @@ typedef struct HyphaCycleBindingView {
   uint64_t age_nanos;
 } HyphaCycleBindingView;
 
-// What one input's supervision binding reads: the port table, the checks the code
-// It is read for the call only.
-//
-// `silence_ms` is required on an enabled input, advisory or not, unless `unsupervised`
-// is set, and refused with it; `silence_ms = 0` is an input with no time limit, as the
-// tag is. `stagnation_ms` is read when `check_stagnation` is set. A limit is 1 ms to one
-// hour. A key the request does not allow and a limit out of range are `InvalidArgument`;
-// a declared limit that is missing is `NotAvailable`.
-typedef struct HyphaInputSupervisionRequest {
-  // The node whose parameter file holds `ports.inputs.<name>`. Not null.
-  const struct HyphaNode *node;
-  // The port name, `name_len` UTF-8 bytes. Empty for an unnamed port, which
-  // accepts no declared check.
-  const char *name;
-  // The byte length of `name`.
-  size_t name_len;
-  // Nonzero when the port is tagged `unsupervised`: it runs without `silence_ms`.
-  uint8_t unsupervised;
-  // Nonzero when the port reads `stagnation_ms` (it has an alive counter).
-  uint8_t check_stagnation;
-  // Nonzero when the port reads its topic from the table, so a `topic` key is allowed.
-  uint8_t takes_topic;
-} HyphaInputSupervisionRequest;
-
-// Silence and stagnation limits of one supervised input, in nanoseconds.
-// Zero turns that check off.
-typedef struct HyphaSupervisionLimits {
-  // Time without an accepted sample before the input is silent.
-  int64_t silence_nanos;
-  // Time without an alive change before the input is stagnant.
-  int64_t stagnation_nanos;
-} HyphaSupervisionLimits;
-
-// What the binding attached.
-typedef struct HyphaInputSupervisionResult {
-  // Nonzero when limits attached: the input is supervised.
-  uint8_t attached;
-  // The table's `ignored` flag. Zero unless `attached` is nonzero.
-  uint8_t ignored;
-  // The limits that attached, in nanoseconds; zero when `attached` is zero.
-  struct HyphaSupervisionLimits limits;
-} HyphaInputSupervisionResult;
-
-// Cumulative cycle outcomes.
-typedef struct HyphaCycleHealth {
-  // Completed step callbacks.
-  uint64_t iterations;
-  // Cumulative timer missed periods.
-  uint64_t missed_periods;
-  // Step and pre-dispatch failures.
-  uint64_t callback_failures;
-  // Output send attempts.
-  uint64_t output_attempts;
-  // Successful output sends.
-  uint64_t output_successes;
-  // Failed output sends.
-  uint64_t output_failures;
-  // Framework time of the latest capture.
-  int64_t observed_framework_nanos;
-  // Host steady time of the latest capture.
-  int64_t observed_steady_nanos;
-  // Step callbacks that returned, failed ones included.
-  uint64_t steps;
-  // Host monotonic duration of the last step callback; zero before the first.
-  uint64_t last_step_nanos;
-  // The longest step callback since the commit, in host monotonic time; zero before
-  // the first.
-  uint64_t max_step_nanos;
-  // Steps longer than the period, on host time only; zero for a triggered cycle and
-  // under simulated time.
-  uint64_t overruns;
-} HyphaCycleHealth;
+// Borrowed payload selected for one binding during the cycle callback.
+typedef struct HyphaCycleSampleView {
+  // ROS wire payload bytes.
+  const uint8_t *payload;
+  // Payload byte count.
+  size_t payload_len;
+  // Host monotonic transport send time.
+  uint64_t transport_sent_nanos;
+  // The sample's sequence in its source, for `hypha_cycle_image_reject_sample`.
+  uint64_t sequence;
+  // The publisher instance that sent the frame.
+  uint64_t publisher_id;
+  // The send sequence of that publisher, from the frame header. Wraps.
+  uint64_t publisher_sequence;
+} HyphaCycleSampleView;
 
 // What a callback asks the run loop to do next.
 typedef struct HyphaCallbackResult {
@@ -655,6 +631,49 @@ typedef struct HyphaCycleBindingOptions {
   uint8_t optional;
 } HyphaCycleBindingOptions;
 
+// What one input's supervision binding reads: the port table, the checks the code
+// It is read for the call only.
+//
+// `silence_ms` is required on an enabled input, advisory or not, unless `unsupervised`
+// is set, and refused with it; `silence_ms = 0` is an input with no time limit, as the
+// tag is. `stagnation_ms` is read when `check_stagnation` is set. A limit is 1 ms to one
+// hour. A key the request does not allow and a limit out of range are `InvalidArgument`;
+// a declared limit that is missing is `NotAvailable`.
+typedef struct HyphaInputSupervisionRequest {
+  // The node whose parameter file holds `ports.inputs.<name>`. Not null.
+  const struct HyphaNode *node;
+  // The port name, `name_len` UTF-8 bytes. Empty for an unnamed port, which
+  // accepts no declared check.
+  const char *name;
+  // The byte length of `name`.
+  size_t name_len;
+  // Nonzero when the port is tagged `unsupervised`: it runs without `silence_ms`.
+  uint8_t unsupervised;
+  // Nonzero when the port reads `stagnation_ms` (it has an alive counter).
+  uint8_t check_stagnation;
+  // Nonzero when the port reads its topic from the table, so a `topic` key is allowed.
+  uint8_t takes_topic;
+} HyphaInputSupervisionRequest;
+
+// Silence and stagnation limits of one supervised input, in nanoseconds.
+// Zero turns that check off.
+typedef struct HyphaSupervisionLimits {
+  // Time without an accepted sample before the input is silent.
+  int64_t silence_nanos;
+  // Time without an alive change before the input is stagnant.
+  int64_t stagnation_nanos;
+} HyphaSupervisionLimits;
+
+// What the binding attached.
+typedef struct HyphaInputSupervisionResult {
+  // Nonzero when limits attached: the input is supervised.
+  uint8_t attached;
+  // The table's `ignored` flag. Zero unless `attached` is nonzero.
+  uint8_t ignored;
+  // The limits that attached, in nanoseconds; zero when `attached` is zero.
+  struct HyphaSupervisionLimits limits;
+} HyphaInputSupervisionResult;
+
 // The identifier of a registered module.
 typedef uint32_t HyphaLogModule;
 
@@ -689,25 +708,6 @@ typedef struct HyphaNodeInfo {
 // Called once per node registered on the bus, by `hypha_list_nodes`.
 typedef void (*HyphaNodeCallback)(const struct HyphaNodeInfo *info,
                                   void *user_data);
-
-// A configured value as it is stored. Only the field named by `kind` is
-// meaningful; the others are zero or null. `text` is not NUL-terminated and
-// borrows the configuration until it is destroyed (`hypha_config_destroy`, or
-// `hypha_node_destroy` for a node's own configuration).
-typedef struct HyphaConfigValue {
-  // One of `HYPHA_CONFIG_VALUE_*`.
-  uint32_t kind;
-  // 0 or 1 when `kind` is `HYPHA_CONFIG_VALUE_BOOL`, else 0.
-  uint8_t bool_value;
-  // The whole number when `kind` is `HYPHA_CONFIG_VALUE_INT`, else 0.
-  int64_t int_value;
-  // The number when `kind` is `HYPHA_CONFIG_VALUE_FLOAT`, else 0.
-  double float_value;
-  // The bytes when `kind` is `HYPHA_CONFIG_VALUE_TEXT`, else null.
-  const char *text;
-  // The byte length of `text`, else 0.
-  size_t text_len;
-} HyphaConfigValue;
 
 // The service policy an endpoint declares, and the payload bound of a publisher.
 // The struct holds no allocation and needs no destruction. The name is UTF-8, not
@@ -817,6 +817,30 @@ typedef struct HyphaServiceDesc {
   size_t response_definition_len;
 } HyphaServiceDesc;
 
+// One request, borrowed for the handler's call.
+typedef struct HyphaRequestView {
+  // Answer it with `hypha_request_answer`, or take it over with `hypha_request_defer`;
+  // left alone, it is refused when the handler returns. Valid during the call only.
+  struct HyphaRequest *request;
+  // The encoded request.
+  const uint8_t *payload;
+  // Bytes of `payload`.
+  size_t payload_len;
+  // The client's node name; empty when it cannot be read.
+  const char *client_node;
+  // Bytes of `client_node`.
+  size_t client_node_len;
+} HyphaRequestView;
+
+// Called for each request of a server, on the thread that runs the node's `WaitSet`.
+// A failing result answers an open request as failed (the client reads `ServerLost`) and
+// fails the run.
+//
+// # Safety
+// Must not unwind. `view` is valid only for the call.
+typedef struct HyphaCallbackResult (*HyphaServeCallback)(const struct HyphaRequestView *view,
+                                                         void *context);
+
 // The one outcome of a call, borrowed for the outcome callback.
 typedef struct HyphaCallResult {
   // One of the `HYPHA_CALL_ANSWERED` ... `HYPHA_CALL_TIMEOUT` outcomes.
@@ -849,30 +873,6 @@ typedef struct HyphaClientStatus {
   // 1 when a live server of the client's stream exists now.
   uint8_t ready;
 } HyphaClientStatus;
-
-// One request, borrowed for the handler's call.
-typedef struct HyphaRequestView {
-  // Answer it with `hypha_request_answer`, or take it over with `hypha_request_defer`;
-  // left alone, it is refused when the handler returns. Valid during the call only.
-  struct HyphaRequest *request;
-  // The encoded request.
-  const uint8_t *payload;
-  // Bytes of `payload`.
-  size_t payload_len;
-  // The client's node name; empty when it cannot be read.
-  const char *client_node;
-  // Bytes of `client_node`.
-  size_t client_node_len;
-} HyphaRequestView;
-
-// Called for each request of a server, on the thread that runs the node's `WaitSet`.
-// A failing result answers an open request as failed (the client reads `ServerLost`) and
-// fails the run.
-//
-// # Safety
-// Must not unwind. `view` is valid only for the call.
-typedef struct HyphaCallbackResult (*HyphaServeCallback)(const struct HyphaRequestView *view,
-                                                         void *context);
 
 // Declaration of one input binding of a [`HyphaStepCycle`].
 typedef struct HyphaStepInputSpec {
@@ -1087,6 +1087,18 @@ extern "C" {
 // other ABI call; no other call checks the caller's revision.
 uint32_t hypha_abi_revision(void);
 
+// Copy the reason of the last refusal on this thread to `out`, UTF-8 without a
+// terminator; empty when none was recorded since the last `hypha_cycle_create` or
+// `hypha_cycle_commit` on this thread. `hypha_cycle_set_clock_driver` records the reason
+// of a start value it refuses. `*out_len` receives the length; `TooLarge`, with
+// `out` untouched, when `capacity` is too small. `InvalidArgument` for a null `out_len`.
+//
+// # Safety
+// `out` is null or `capacity` writable bytes. `out_len` points to a writable `size_t`.
+HyphaStatus hypha_last_error(char *out,
+                             size_t capacity,
+                             size_t *out_len);
+
 // Return framework time in nanoseconds since the Unix epoch (UTC), simulated while
 // simulated time is enabled. Inside a cycle step it is the time of the step.
 int64_t hypha_clock_now_nanos(void);
@@ -1211,6 +1223,84 @@ HyphaStatus hypha_config_resolve_key(const struct HyphaConfig *config,
                                      size_t out_capacity,
                                      size_t *out_len);
 
+// Read the topic of port `name`, as written, from the parameter file of `node` into
+// `out`. `direction` is a `HYPHA_PORT_*` value. An input's topic may be a subscription
+// pattern (`/*/state`; a `*` is a whole segment, `**` the last). `rule`
+// `HYPHA_PORT_TOPIC_REQUIRED` refuses an unset topic with `NotAvailable` and
+// `topic = ""` with `InvalidArgument`; `HYPHA_PORT_TOPIC_OPTIONAL` gives length 0 for
+// both. `InvalidArgument`: another direction or rule, an empty name or an entry that is
+// not a table with a text `topic`. `InvalidTopic`: an invalid topic, or a pattern of an
+// output. `TooLarge`: a short buffer.
+//
+// # Safety
+// `node` is live. `name` holds `name_len` bytes. `out` is null or `out_capacity`
+// writable bytes. `out_len` points to a writable `size_t`.
+HyphaStatus hypha_param_topic(const struct HyphaNode *node,
+                              uint32_t direction,
+                              const char *name,
+                              size_t name_len,
+                              uint32_t rule,
+                              char *out,
+                              size_t out_capacity,
+                              size_t *out_len);
+
+// Read the scalar parameter `name` of `config` into `out`, unconverted.
+//
+// `Absent`: no scalar has that name. `Malformed`: `name` is a list. `InvalidArgument`:
+// a null pointer or non-UTF-8 `name`. `out` is written only on `Ok`; a text value
+// borrows `config`.
+//
+// # Safety
+// `config` is live. `name` holds `name_len` bytes. `out` points to one writable
+// `HyphaConfigValue`.
+HyphaParamResult hypha_config_value(const struct HyphaConfig *config,
+                                    const char *name,
+                                    size_t name_len,
+                                    struct HyphaConfigValue *out);
+
+// Write the number of elements of the list `name` in `config` to `out_len`.
+// `Absent`: no list has that name. `Malformed`: a scalar. `InvalidArgument`: a null
+// pointer or non-UTF-8 `name`. `out_len` is written only on `Ok`.
+//
+// # Safety
+// `config` is live. `name` holds `name_len` bytes. `out_len` points to a writable `usize`.
+HyphaParamResult hypha_config_list_len(const struct HyphaConfig *config,
+                                       const char *name,
+                                       size_t name_len,
+                                       size_t *out_len);
+
+// Read element `index` of the list `name` in `config`, or its `field` when the element
+// is a table (empty `field`: the element itself), into `out`. `Absent`: no such list,
+// index or field. `Malformed`: a table with an empty `field`. `InvalidArgument`: a null
+// pointer or a non-UTF-8 name. `out` is written only on `Ok`; a text value borrows `config`.
+//
+// # Safety
+// `config` is live. `name` and `field` hold `name_len` and `field_len` bytes. `out`
+// points to one writable `HyphaConfigValue`.
+HyphaParamResult hypha_config_list_value(const struct HyphaConfig *config,
+                                         const char *name,
+                                         size_t name_len,
+                                         size_t index,
+                                         const char *field,
+                                         size_t field_len,
+                                         struct HyphaConfigValue *out);
+
+// Validate a numeric value against a `HyphaNumberConstraint` (any other value:
+// `InvalidArgument`). Bounds are read only for `Range`, inclusive. NaN and infinity
+// are always refused.
+HyphaStatus hypha_param_validate_number(double value,
+                                        uint32_t constraint,
+                                        double minimum,
+                                        double maximum);
+
+// Require at least one byte of UTF-8 text: `InvalidArgument` for a null pointer, a
+// zero length or text that is not UTF-8, else `Ok`.
+//
+// # Safety
+// `value` must point to `value_len` readable bytes.
+HyphaStatus hypha_param_validate_nonempty(const char *value,
+                                          size_t value_len);
+
 // Make an uncommitted rate cycle drive `/clock`; its period is the clock step. Commit
 // enables process-wide simulated time at `start_nanos`. The driver publishes
 // `/clock = start_nanos` with no step; its first step runs at `start_nanos` plus one
@@ -1235,6 +1325,23 @@ HyphaStatus hypha_cycle_set_clock_driver(struct HyphaCycle *cycle,
 HyphaStatus hypha_cycle_expect_participant(struct HyphaCycle *cycle,
                                            const char *name,
                                            size_t name_len);
+
+// Read cumulative cycle health as of the last finished step. Counts wrap.
+//
+// # Safety
+// `cycle` and `out` must be live pointers.
+HyphaStatus hypha_cycle_health(const struct HyphaCycle *cycle,
+                               struct HyphaCycleHealth *out);
+
+// Fill `out` with the health, held sample and supervision of binding `binding_index`
+// as of the last finished step; zero before the first step. `InvalidArgument` for a
+// null pointer or an unknown binding.
+//
+// # Safety
+// `cycle` and `out` must be live pointers.
+HyphaStatus hypha_cycle_binding(const struct HyphaCycle *cycle,
+                                uint32_t binding_index,
+                                struct HyphaCycleBindingView *out);
 
 // Read sample `sample_index` of binding `binding_index` from the current image: a
 // borrowed view, valid only during the callback. `InvalidArgument` for a null pointer or
@@ -1375,41 +1482,6 @@ HyphaStatus hypha_cycle_image_reject_sample(const struct HyphaCycleImage *image,
                                             uint64_t sequence,
                                             struct HyphaCycleBindingView *out);
 
-// Check, read and attach the supervision of input `binding_index` in one call.
-//
-// A disabled input reads its keys and attaches nothing. `out` receives what attached,
-// and a refusal writes its cause to `detail` (`detail_capacity` bytes; `detail_len`
-// receives the length; a short buffer returns `TooLarge`). `InvalidState`: the cycle is
-// committed or its `WaitSet` runs.
-// # Safety
-// `cycle` is live; `request`, `out` and `detail_len` are non-null; the request's `node`
-// is live and `name` holds `name_len` bytes. `detail` is null or `detail_capacity`
-// writable bytes.
-HyphaStatus hypha_cycle_bind_input_supervision(struct HyphaCycle *cycle,
-                                               uint32_t binding_index,
-                                               const struct HyphaInputSupervisionRequest *request,
-                                               struct HyphaInputSupervisionResult *out,
-                                               char *detail,
-                                               size_t detail_capacity,
-                                               size_t *detail_len);
-
-// Read cumulative cycle health as of the last finished step. Counts wrap.
-//
-// # Safety
-// `cycle` and `out` must be live pointers.
-HyphaStatus hypha_cycle_health(const struct HyphaCycle *cycle,
-                               struct HyphaCycleHealth *out);
-
-// Fill `out` with the health, held sample and supervision of binding `binding_index`
-// as of the last finished step; zero before the first step. `InvalidArgument` for a
-// null pointer or an unknown binding.
-//
-// # Safety
-// `cycle` and `out` must be live pointers.
-HyphaStatus hypha_cycle_binding(const struct HyphaCycle *cycle,
-                                uint32_t binding_index,
-                                struct HyphaCycleBindingView *out);
-
 // Create an uncommitted cycle registration, owned by `waitset`.
 //
 // `*out` is borrowed: the `WaitSet` destroys the cycle, its callback context and handle
@@ -1442,6 +1514,24 @@ HyphaStatus hypha_cycle_bind_input(struct HyphaCycle *cycle,
                                    struct HyphaInputSource *source,
                                    const struct HyphaCycleBindingOptions *options,
                                    uint32_t *out_index);
+
+// Check, read and attach the supervision of input `binding_index` in one call.
+//
+// A disabled input reads its keys and attaches nothing. `out` receives what attached,
+// and a refusal writes its cause to `detail` (`detail_capacity` bytes; `detail_len`
+// receives the length; a short buffer returns `TooLarge`). `InvalidState`: the cycle is
+// committed or its `WaitSet` runs.
+// # Safety
+// `cycle` is live; `request`, `out` and `detail_len` are non-null; the request's `node`
+// is live and `name` holds `name_len` bytes. `detail` is null or `detail_capacity`
+// writable bytes.
+HyphaStatus hypha_cycle_bind_input_supervision(struct HyphaCycle *cycle,
+                                               uint32_t binding_index,
+                                               const struct HyphaInputSupervisionRequest *request,
+                                               struct HyphaInputSupervisionResult *out,
+                                               char *detail,
+                                               size_t detail_capacity,
+                                               size_t *detail_len);
 
 // Bind and take exclusive ownership of one publisher, as an output that sends at most
 // `max_messages_per_step` messages a step; a refused send fails the run.
@@ -1526,32 +1616,6 @@ HyphaStatus hypha_input_source_create(struct HyphaWaitSet *waitset,
 // # Safety
 // `source` must be a live source handle.
 HyphaStatus hypha_input_source_destroy(struct HyphaInputSource *source);
-
-// Copy a snapshot of `node`, taken now, into `out` as a ROS 1 serialized
-// `hypha_msgs/NodeIntrospection`.
-//
-// `out_len` receives the snapshot length. When `capacity` is smaller, nothing is copied
-// and `TooLarge` is returned; a retry takes a new snapshot, which may have grown. `out`
-// may be null only when `capacity` is 0. The caller owns `out`.
-// # Safety
-// `node` must be a live node. `out` must be null or point to `capacity`
-// writable bytes. `out_len` must point to a writable `size_t`.
-HyphaStatus hypha_node_introspect(const struct HyphaNode *node,
-                                  uint8_t *out,
-                                  size_t capacity,
-                                  size_t *out_len);
-
-// Copy the reason of the last refusal on this thread to `out`, UTF-8 without a
-// terminator; empty when none was recorded since the last `hypha_cycle_create` or
-// `hypha_cycle_commit` on this thread. `hypha_cycle_set_clock_driver` records the reason
-// of a start value it refuses. `*out_len` receives the length; `TooLarge`, with
-// `out` untouched, when `capacity` is too small. `InvalidArgument` for a null `out_len`.
-//
-// # Safety
-// `out` is null or `capacity` writable bytes. `out_len` points to a writable `size_t`.
-HyphaStatus hypha_last_error(char *out,
-                             size_t capacity,
-                             size_t *out_len);
 
 // Borrow a payload buffer of `payload_size` bytes for one sample.
 //
@@ -1718,6 +1782,35 @@ HyphaStatus hypha_node_set_checks(const struct HyphaNode *node,
                                   const struct HyphaNodeCheck *checks,
                                   size_t count);
 
+// Judge the required inputs of `node` now and copy its state into `out` as a ROS 1
+// serialized `hypha_msgs/NodeState`. It logs and changes nothing.
+//
+// `out_len` receives the length. When `capacity` is smaller, nothing is copied and
+// `TooLarge` is returned. `out` may be null only when `capacity` is 0. The caller owns
+// `out`.
+//
+// # Safety
+// `node` is live. `out` is null or `capacity` writable bytes. `out_len` points to a
+// writable `size_t`. Call it on the thread that runs the node, or while none does.
+HyphaStatus hypha_node_state(const struct HyphaNode *node,
+                             uint8_t *out,
+                             size_t capacity,
+                             size_t *out_len);
+
+// Copy a snapshot of `node`, taken now, into `out` as a ROS 1 serialized
+// `hypha_msgs/NodeIntrospection`.
+//
+// `out_len` receives the snapshot length. When `capacity` is smaller, nothing is copied
+// and `TooLarge` is returned; a retry takes a new snapshot, which may have grown. `out`
+// may be null only when `capacity` is 0. The caller owns `out`.
+// # Safety
+// `node` must be a live node. `out` must be null or point to `capacity`
+// writable bytes. `out_len` must point to a writable `size_t`.
+HyphaStatus hypha_node_introspect(const struct HyphaNode *node,
+                                  uint8_t *out,
+                                  size_t capacity,
+                                  size_t *out_len);
+
 // List every node registered on the bus: `callback` runs once for each, before the
 // call returns. `InvalidArgument`: a null `callback`. `Backend`: the node registry
 // cannot be inspected.
@@ -1734,99 +1827,6 @@ HyphaStatus hypha_list_nodes(HyphaNodeCallback callback,
 // `topic` must point to `topic_len` readable bytes.
 HyphaStatus hypha_topic_validate_public_name(const char *topic,
                                              size_t topic_len);
-
-// Judge the required inputs of `node` now and copy its state into `out` as a ROS 1
-// serialized `hypha_msgs/NodeState`. It logs and changes nothing.
-//
-// `out_len` receives the length. When `capacity` is smaller, nothing is copied and
-// `TooLarge` is returned. `out` may be null only when `capacity` is 0. The caller owns
-// `out`.
-//
-// # Safety
-// `node` is live. `out` is null or `capacity` writable bytes. `out_len` points to a
-// writable `size_t`. Call it on the thread that runs the node, or while none does.
-HyphaStatus hypha_node_state(const struct HyphaNode *node,
-                             uint8_t *out,
-                             size_t capacity,
-                             size_t *out_len);
-
-// Read the topic of port `name`, as written, from the parameter file of `node` into
-// `out`. `direction` is a `HYPHA_PORT_*` value. An input's topic may be a subscription
-// pattern (`/*/state`; a `*` is a whole segment, `**` the last). `rule`
-// `HYPHA_PORT_TOPIC_REQUIRED` refuses an unset topic with `NotAvailable` and
-// `topic = ""` with `InvalidArgument`; `HYPHA_PORT_TOPIC_OPTIONAL` gives length 0 for
-// both. `InvalidArgument`: another direction or rule, an empty name or an entry that is
-// not a table with a text `topic`. `InvalidTopic`: an invalid topic, or a pattern of an
-// output. `TooLarge`: a short buffer.
-//
-// # Safety
-// `node` is live. `name` holds `name_len` bytes. `out` is null or `out_capacity`
-// writable bytes. `out_len` points to a writable `size_t`.
-HyphaStatus hypha_param_topic(const struct HyphaNode *node,
-                              uint32_t direction,
-                              const char *name,
-                              size_t name_len,
-                              uint32_t rule,
-                              char *out,
-                              size_t out_capacity,
-                              size_t *out_len);
-
-// Validate a numeric value against a `HyphaNumberConstraint` (any other value:
-// `InvalidArgument`). Bounds are read only for `Range`, inclusive. NaN and infinity
-// are always refused.
-HyphaStatus hypha_param_validate_number(double value,
-                                        uint32_t constraint,
-                                        double minimum,
-                                        double maximum);
-
-// Require at least one byte of UTF-8 text: `InvalidArgument` for a null pointer, a
-// zero length or text that is not UTF-8, else `Ok`.
-//
-// # Safety
-// `value` must point to `value_len` readable bytes.
-HyphaStatus hypha_param_validate_nonempty(const char *value,
-                                          size_t value_len);
-
-// Read the scalar parameter `name` of `config` into `out`, unconverted.
-//
-// `Absent`: no scalar has that name. `Malformed`: `name` is a list. `InvalidArgument`:
-// a null pointer or non-UTF-8 `name`. `out` is written only on `Ok`; a text value
-// borrows `config`.
-//
-// # Safety
-// `config` is live. `name` holds `name_len` bytes. `out` points to one writable
-// `HyphaConfigValue`.
-HyphaParamResult hypha_config_value(const struct HyphaConfig *config,
-                                    const char *name,
-                                    size_t name_len,
-                                    struct HyphaConfigValue *out);
-
-// Write the number of elements of the list `name` in `config` to `out_len`.
-// `Absent`: no list has that name. `Malformed`: a scalar. `InvalidArgument`: a null
-// pointer or non-UTF-8 `name`. `out_len` is written only on `Ok`.
-//
-// # Safety
-// `config` is live. `name` holds `name_len` bytes. `out_len` points to a writable `usize`.
-HyphaParamResult hypha_config_list_len(const struct HyphaConfig *config,
-                                       const char *name,
-                                       size_t name_len,
-                                       size_t *out_len);
-
-// Read element `index` of the list `name` in `config`, or its `field` when the element
-// is a table (empty `field`: the element itself), into `out`. `Absent`: no such list,
-// index or field. `Malformed`: a table with an empty `field`. `InvalidArgument`: a null
-// pointer or a non-UTF-8 name. `out` is written only on `Ok`; a text value borrows `config`.
-//
-// # Safety
-// `config` is live. `name` and `field` hold `name_len` and `field_len` bytes. `out`
-// points to one writable `HyphaConfigValue`.
-HyphaParamResult hypha_config_list_value(const struct HyphaConfig *config,
-                                         const char *name,
-                                         size_t name_len,
-                                         size_t index,
-                                         const char *field,
-                                         size_t field_len,
-                                         struct HyphaConfigValue *out);
 
 // Publish `topic` with the endpoint `options`.
 //
@@ -1863,50 +1863,6 @@ void hypha_publisher_destroy(struct HyphaPublisher *publisher);
 // `publisher` must come from `hypha_publish_with_qos`, or be null.
 int32_t hypha_publisher_subscriber_count(const struct HyphaPublisher *publisher,
                                          size_t *count);
-
-// Create the client `desc` describes. A server need not exist. It is attached to the
-// node's `WaitSet`, whose run delivers its outcomes; create it before the run.
-//
-// `InvalidArgument`, `InvalidTopic`, `QosMismatch`, `InvalidState`: as for
-// `hypha_service_server_create`; `ResourceLimit`: the stream's clients of this kind are
-// at their limit (a tool node takes one of three slots of its own).
-//
-// # Safety
-// `node` is live; `desc` is readable with its texts; `out` is writable.
-HyphaStatus hypha_service_client_create(struct HyphaNode *node,
-                                        const struct HyphaServiceDesc *desc,
-                                        struct HyphaClient **out);
-
-// Destroy a client. The outcomes of its calls in flight are dropped uncalled, and their
-// contexts released. Null does nothing.
-//
-// # Safety
-// `client` is null or comes from `hypha_service_client_create`, used no more.
-void hypha_service_client_destroy(struct HyphaClient *client);
-
-// Call with the encoded `request`. `status` receives `HYPHA_CALL_SENT`: `done` runs once
-// with the outcome, on the `WaitSet` thread at a later turn. Or `HYPHA_CALL_BUSY` (the
-// client has its limit of calls in flight) or `HYPHA_CALL_TOO_LARGE` (the request is above
-// the bound): nothing is sent and `done` is not called. `release` runs once with `context`
-// in every case. `InvalidArgument`: a null argument.
-//
-// # Safety
-// `client` is live; `request` points to `len` readable bytes (null when `len` is 0);
-// `status` is writable.
-HyphaStatus hypha_client_call(const struct HyphaClient *client,
-                              const uint8_t *request,
-                              size_t len,
-                              HyphaCallDoneCallback done,
-                              void *context,
-                              HyphaContextRelease release,
-                              uint32_t *status);
-
-// Read whether a live server of the client's stream exists now. Any thread may call it.
-//
-// # Safety
-// `client` is live; `out` is writable.
-HyphaStatus hypha_client_status(const struct HyphaClient *client,
-                                struct HyphaClientStatus *out);
 
 // Bind the server `desc` describes to an uncommitted cycle, as a `Requests` port: the
 // cycle's steps read its requests with `hypha_cycle_requests` and answer them, and each
@@ -2004,6 +1960,50 @@ HyphaStatus hypha_cycle_call(struct HyphaCycleEmission *emission,
 HyphaStatus hypha_cycle_unread_results(struct HyphaCycleEmission *emission,
                                        uint32_t client,
                                        uint64_t *out);
+
+// Create the client `desc` describes. A server need not exist. It is attached to the
+// node's `WaitSet`, whose run delivers its outcomes; create it before the run.
+//
+// `InvalidArgument`, `InvalidTopic`, `QosMismatch`, `InvalidState`: as for
+// `hypha_service_server_create`; `ResourceLimit`: the stream's clients of this kind are
+// at their limit (a tool node takes one of three slots of its own).
+//
+// # Safety
+// `node` is live; `desc` is readable with its texts; `out` is writable.
+HyphaStatus hypha_service_client_create(struct HyphaNode *node,
+                                        const struct HyphaServiceDesc *desc,
+                                        struct HyphaClient **out);
+
+// Destroy a client. The outcomes of its calls in flight are dropped uncalled, and their
+// contexts released. Null does nothing.
+//
+// # Safety
+// `client` is null or comes from `hypha_service_client_create`, used no more.
+void hypha_service_client_destroy(struct HyphaClient *client);
+
+// Call with the encoded `request`. `status` receives `HYPHA_CALL_SENT`: `done` runs once
+// with the outcome, on the `WaitSet` thread at a later turn. Or `HYPHA_CALL_BUSY` (the
+// client has its limit of calls in flight) or `HYPHA_CALL_TOO_LARGE` (the request is above
+// the bound): nothing is sent and `done` is not called. `release` runs once with `context`
+// in every case. `InvalidArgument`: a null argument.
+//
+// # Safety
+// `client` is live; `request` points to `len` readable bytes (null when `len` is 0);
+// `status` is writable.
+HyphaStatus hypha_client_call(const struct HyphaClient *client,
+                              const uint8_t *request,
+                              size_t len,
+                              HyphaCallDoneCallback done,
+                              void *context,
+                              HyphaContextRelease release,
+                              uint32_t *status);
+
+// Read whether a live server of the client's stream exists now. Any thread may call it.
+//
+// # Safety
+// `client` is live; `out` is writable.
+HyphaStatus hypha_client_status(const struct HyphaClient *client,
+                                struct HyphaClientStatus *out);
 
 // Create the server `desc` describes and attach it to the node's `WaitSet`, whose run
 // calls `serve` with `context` for each request. Create it before the run. `release`

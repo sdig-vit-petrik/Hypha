@@ -14,32 +14,34 @@
 //! shared library and is not a safe Rust client API.
 
 mod abi;
-mod abi_constants;
 mod boundary;
 mod callbacks;
 mod clock;
 mod config;
 mod cycle;
-mod introspection_abi;
-mod last_error;
 mod loan;
 mod log;
 mod node;
-mod node_checks;
-mod node_discovery;
-mod node_state;
-mod param_topic;
-mod parameter_constraints;
-mod parameter_parse;
 mod publisher;
 mod service;
-mod status;
 #[cfg(feature = "testing")]
 mod step_cycle;
 mod subscriber;
 pub mod waitset;
 
-pub use abi::hypha_abi_revision;
+pub use abi::{
+    HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP, HYPHA_ATTACH_SUBSCRIPTION,
+    HYPHA_ATTACH_TIMER, HYPHA_CALL_ANSWERED, HYPHA_CALL_BUSY, HYPHA_CALL_NO_SERVER,
+    HYPHA_CALL_NOT_SENT, HYPHA_CALL_REFUSED, HYPHA_CALL_SENT, HYPHA_CALL_SERVER_LOST,
+    HYPHA_CALL_TIMEOUT, HYPHA_CALL_TOO_LARGE, HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT,
+    HYPHA_CONFIG_VALUE_INT, HYPHA_CONFIG_VALUE_TEXT, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED,
+    HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP,
+    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
+    HYPHA_NOT_CHECKED, HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL,
+    HYPHA_PORT_TOPIC_REQUIRED, HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED,
+    HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED, hypha_abi_revision,
+};
+pub use boundary::hypha_last_error;
 pub use clock::{
     hypha_clock_advance_sim_time, hypha_clock_disable_sim_time, hypha_clock_enable_sim_time,
     hypha_clock_is_sim_time, hypha_clock_now_nanos, hypha_clock_set_sim_time,
@@ -47,7 +49,9 @@ pub use clock::{
 };
 pub use config::{
     hypha_config_create, hypha_config_destroy, hypha_config_ignore, hypha_config_key_hint,
-    hypha_config_resolve_key, hypha_config_unread_keys, hypha_node_config,
+    hypha_config_list_len, hypha_config_list_value, hypha_config_resolve_key,
+    hypha_config_unread_keys, hypha_config_value, hypha_node_config, hypha_param_topic,
+    hypha_param_validate_nonempty, hypha_param_validate_number,
 };
 pub use cycle::{HyphaCycle, cycle_timer_tick};
 pub use cycle::{
@@ -77,43 +81,24 @@ pub use hypha_node::node_checks::HyphaNodeCheck;
 pub use hypha_node::node_discovery::{HyphaNodeCallback, HyphaNodeInfo};
 #[cfg(feature = "testing")]
 pub use hypha_node::safe::HyphaStepCycle;
-pub use introspection_abi::hypha_node_introspect;
-pub use last_error::hypha_last_error;
 pub use loan::{
     hypha_loan_drop, hypha_loan_send, hypha_loan_shrink, hypha_publisher_loan_frame,
     hypha_publisher_reserve_frame,
 };
 pub use log::{hypha_log_enabled, hypha_log_module_register, hypha_log_write};
 pub use node::{
-    hypha_node_create, hypha_node_destroy, hypha_node_name, hypha_node_ok, hypha_node_shutdown,
+    hypha_list_nodes, hypha_node_create, hypha_node_destroy, hypha_node_introspect,
+    hypha_node_name, hypha_node_ok, hypha_node_set_checks, hypha_node_shutdown, hypha_node_state,
+    hypha_topic_validate_public_name,
 };
-pub use node_checks::hypha_node_set_checks;
-pub use node_discovery::{hypha_list_nodes, hypha_topic_validate_public_name};
-pub use node_state::hypha_node_state;
-pub use param_topic::hypha_param_topic;
 
-pub use abi_constants::{
-    HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP, HYPHA_ATTACH_SUBSCRIPTION,
-    HYPHA_ATTACH_TIMER, HYPHA_CALL_ANSWERED, HYPHA_CALL_BUSY, HYPHA_CALL_NO_SERVER,
-    HYPHA_CALL_NOT_SENT, HYPHA_CALL_REFUSED, HYPHA_CALL_SENT, HYPHA_CALL_SERVER_LOST,
-    HYPHA_CALL_TIMEOUT, HYPHA_CALL_TOO_LARGE, HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT,
-    HYPHA_CONFIG_VALUE_INT, HYPHA_CONFIG_VALUE_TEXT, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED,
-    HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP,
-    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
-    HYPHA_NOT_CHECKED, HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL,
-    HYPHA_PORT_TOPIC_REQUIRED, HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED,
-    HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED,
-};
-pub use hypha_node::parameter_constraints::HyphaNumberConstraint;
-pub use hypha_node::parameter_parse::{HyphaConfigValue, HyphaParamResult};
+pub use hypha_node::parameter_parse::{HyphaConfigValue, HyphaNumberConstraint, HyphaParamResult};
 pub use hypha_node::publisher::{HyphaPublisher, HyphaPublisherOptions};
 pub use hypha_node::qos::HyphaQos;
 pub use hypha_node::status::HyphaStatus;
 pub use hypha_node::subscriber::{
     HyphaSampleIdentity, HyphaSubscriber, HyphaSubscriberCounters, HyphaSubscriberOptions,
 };
-pub use parameter_constraints::{hypha_param_validate_nonempty, hypha_param_validate_number};
-pub use parameter_parse::{hypha_config_list_len, hypha_config_list_value, hypha_config_value};
 pub use publisher::{
     hypha_publish_with_qos, hypha_publisher_destroy, hypha_publisher_subscriber_count,
 };

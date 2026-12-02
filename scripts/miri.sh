@@ -26,7 +26,7 @@ fi
 export MIRIFLAGS="${MIRIFLAGS:--Zmiri-disable-isolation}"
 export CARGO_INCREMENTAL=0
 
-packages=(hypha_time hypha_wire hypha_msgdef hypha_cycle hypha_core hypha_runtime hypha_log
+packages=(hypha_time hypha_wire hypha_msgdef hypha_cycle hypha_core hypha_log
           hypha_msgs hypha_node hypha_sdk)
 args=()
 for package in "${packages[@]}"; do

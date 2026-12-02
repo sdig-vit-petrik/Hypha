@@ -1,7 +1,7 @@
 //! The C ABI wrappers of `hypha_node::loan`.
 
+use crate::boundary::try_guard;
 use crate::boundary::{handle_mut, handle_ref, take_box, write_out};
-use crate::status::try_guard;
 use hypha_node::safe::{
     HyphaLoan, HyphaPublisher, loan_send, loan_shrink, publisher_loan_frame,
     publisher_reserve_frame,

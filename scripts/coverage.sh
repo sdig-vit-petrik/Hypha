@@ -22,7 +22,6 @@ CORE_CRATES=(
   hypha_msggen
   hypha_core
   hypha_cycle
-  hypha_runtime
   hypha_log
 )
 

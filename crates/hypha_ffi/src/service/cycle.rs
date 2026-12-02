@@ -6,13 +6,12 @@ use hypha_node::HyphaCycleEmission;
 use hypha_node::safe::EmissionView;
 use hypha_node::status::HyphaStatus;
 
-use super::client::deliver_result;
+use super::endpoints::deliver_result;
 use super::{
     HyphaCallDoneCallback, HyphaRequestView, HyphaServeCallback, HyphaServiceDesc, declaration,
 };
-use crate::boundary::{borrow_bytes, handle_mut, read_in, write_out};
+use crate::boundary::{borrow_bytes, handle_mut, read_in, try_guard, write_out};
 use crate::cycle::{CycleTarget, HyphaCycle};
-use crate::status::try_guard;
 
 /// Bind the server `desc` describes to an uncommitted cycle, as a `Requests` port: the
 /// cycle's steps read its requests with `hypha_cycle_requests` and answer them, and each

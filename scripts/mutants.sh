@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # usage:
-#   scripts/mutants.sh [crate...]        # mutate named pure core crates (default: all 6)
+#   scripts/mutants.sh [crate...]        # mutate named pure core crates (default: all 5)
 #   scripts/mutants.sh --diff [base]     # mutate only lines changed vs base (default: develop)
 #
 # Runs cargo-mutants over Hypha's transport-free pure core crates to expose
@@ -20,7 +20,6 @@ CORE_CRATES=(
   hypha_msgdef
   hypha_core
   hypha_cycle
-  hypha_runtime
 )
 
 if [[ "${1:-}" == "--diff" ]]; then

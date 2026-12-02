@@ -1,17 +1,24 @@
-//! The C ABI wrappers of `hypha_node::cycle::registration`.
+//! The C ABI wrappers of `hypha_node::cycle` registration, input sources and supervision.
+
+use std::os::raw::{c_char, c_void};
+use std::sync::Arc;
 
 use super::{CycleTarget, HyphaCycle};
-use crate::boundary::{borrow_str, handle_ref, read_in, take_box, write_out};
+use crate::boundary::{
+    borrow_str, handle_ref, read_in, require_non_null, take_box, try_guard, write_out, write_text,
+};
 use crate::callbacks::CStep;
-use crate::status::try_guard;
-use crate::waitset::access::waitset_here;
+use crate::waitset::waitset_here;
 use hypha_node::safe::{
-    HyphaInputSource, HyphaPublisher, HyphaWaitSet, cycle_bind_input, cycle_bind_output,
-    cycle_commit, cycle_create, cycle_destroy, cycle_set_class_based, cycle_set_trigger,
+    HyphaInputSource, HyphaPublisher, HyphaSubscriber, HyphaWaitSet, cycle_bind_input,
+    cycle_bind_input_supervision, cycle_bind_output, cycle_commit, cycle_create, cycle_destroy,
+    cycle_set_class_based, cycle_set_trigger, input_source_create, input_source_destroy,
 };
 use hypha_node::status::HyphaStatus;
-use hypha_node::{HyphaContextRelease, HyphaCycleBindingOptions, HyphaCycleStep};
-use std::os::raw::{c_char, c_void};
+use hypha_node::{
+    HyphaContextRelease, HyphaCycleBindingOptions, HyphaCycleStep, HyphaInputSupervisionRequest,
+    HyphaInputSupervisionResult,
+};
 
 /// Create an uncommitted cycle registration, owned by `waitset`.
 ///
@@ -74,6 +81,51 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
         let (set, cycle) = unsafe { cycle.waitset() }?;
         let index = cycle_bind_input(&set, cycle, input, &selected)?;
         unsafe { write_out(out_index, index) }
+    })
+}
+
+/// Check, read and attach the supervision of input `binding_index` in one call.
+///
+/// A disabled input reads its keys and attaches nothing. `out` receives what attached,
+/// and a refusal writes its cause to `detail` (`detail_capacity` bytes; `detail_len`
+/// receives the length; a short buffer returns `TooLarge`). `InvalidState`: the cycle is
+/// committed or its `WaitSet` runs.
+/// # Safety
+/// `cycle` is live; `request`, `out` and `detail_len` are non-null; the request's `node`
+/// is live and `name` holds `name_len` bytes. `detail` is null or `detail_capacity`
+/// writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_cycle_bind_input_supervision(
+    cycle: *mut HyphaCycle,
+    binding_index: u32,
+    request: *const HyphaInputSupervisionRequest,
+    out: *mut HyphaInputSupervisionResult,
+    detail: *mut c_char,
+    detail_capacity: usize,
+    detail_len: *mut usize,
+) -> HyphaStatus {
+    try_guard(|| {
+        let cycle = unsafe { CycleTarget::of(cycle) }?;
+        let request = unsafe { read_in(request) }?;
+        let session = unsafe { handle_ref(request.node) }?;
+        unsafe {
+            write_out(out, HyphaInputSupervisionResult::default())?;
+            write_out(detail_len, 0)?;
+        }
+        let port_name = unsafe { borrow_str(request.name, request.name_len) }?;
+        let (set, cycle) = unsafe { cycle.waitset() }?;
+        let bound =
+            cycle_bind_input_supervision(&set, cycle, session, &request, port_name, binding_index);
+        let (status, detail_text, result) = match bound {
+            Ok(Some(result)) => (Ok(()), String::new(), Some(result)),
+            Ok(None) => (Ok(()), String::new(), None),
+            Err((error, text)) => (Err(HyphaStatus::from(error)), text, None),
+        };
+        unsafe { write_text(&detail_text, detail, detail_capacity, detail_len) }?;
+        if let Some(result) = result {
+            unsafe { write_out(out, result) }?;
+        }
+        status
     })
 }
 
@@ -186,5 +238,63 @@ pub unsafe extern "C" fn hypha_cycle_destroy(cycle: *mut HyphaCycle) -> HyphaSta
     try_guard(|| {
         let (set, cycle) = unsafe { CycleTarget::of(cycle)?.waitset() }?;
         Ok(cycle_destroy(&set, cycle)?)
+    })
+}
+
+/// Open a managed receiver that stores accepted message bytes in bounded shared
+/// history. Success transfers `subscriber`; failure leaves it to the caller. A null
+/// `subscriber` makes an unwired input, which captures as `NeverArrived`.
+///
+/// `InvalidArgument`: null `waitset` or `out`, or a subscriber of another node.
+/// `InvalidOperation`: the subscriber is attached to a `WaitSet`, was read by an owning
+/// receive, or belongs to another input source. `InvalidState`: the `WaitSet` runs.
+/// `ResourceLimit`: no room for another source. The caller destroys the handle with
+/// `hypha_input_source_destroy`.
+///
+/// # Safety
+/// `waitset` must be live, `subscriber` null or live, and `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_input_source_create(
+    waitset: *mut HyphaWaitSet,
+    subscriber: *mut HyphaSubscriber,
+    out: *mut *mut HyphaInputSource,
+) -> HyphaStatus {
+    try_guard(|| {
+        require_non_null(waitset)?;
+        unsafe { write_out(out, std::ptr::null_mut()) }?;
+        let set = unsafe { waitset_here(waitset) }?;
+        // SAFETY: a non-null handle is one `Arc` owner of the subscriber; a refusal hands
+        // it back below.
+        let offered =
+            (!subscriber.is_null()).then(|| unsafe { Arc::from_raw(subscriber.cast_const()) });
+        match input_source_create(&set, offered) {
+            Ok(source) => unsafe { write_out(out, Box::into_raw(source)) },
+            Err((error, refused)) => {
+                let _caller_keeps = refused.map(Arc::into_raw);
+                Err(HyphaStatus::from(error))
+            }
+        }
+    })
+}
+
+/// Release the source handle. A cycle that binds the source keeps its subscriber and
+/// history alive until that cycle is destroyed, so the handle of a bound source is
+/// released at any time. For a source no cycle binds, a running `WaitSet` refuses with
+/// `InvalidState` and keeps the handle valid.
+///
+/// # Safety
+/// `source` must be a live source handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_input_source_destroy(source: *mut HyphaInputSource) -> HyphaStatus {
+    try_guard(|| {
+        unsafe { handle_ref(source) }?;
+        let owned = unsafe { take_box(source) }.ok_or(HyphaStatus::InvalidArgument)?;
+        match input_source_destroy(owned) {
+            Ok(()) => Ok(()),
+            Err((error, refused)) => {
+                let _caller_keeps = Box::into_raw(refused);
+                Err(HyphaStatus::from(error))
+            }
+        }
     })
 }

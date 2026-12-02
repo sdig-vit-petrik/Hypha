@@ -20,13 +20,11 @@ RULES=(
     "hypha_ffi      -"
     "hypha_node     hypha_ffi hypha_sdk hypha_tools"
     "hypha_sdk      hypha_tools hypha_ros_bridge"
-    "hypha_runtime  hypha_node hypha_ffi"
-    "hypha_cycle    hypha_runtime hypha_node hypha_ffi"
+    "hypha_cycle    hypha_node hypha_ffi"
     "hypha_testing_mcap -"
 )
 # Leaf crates depend on no workspace crate.
 LEAF_CRATES=(
-    "hypha_cycle"
     "hypha_msgdef"
     "hypha_sys"
     "hypha_testing_mcap"
@@ -36,6 +34,7 @@ LEAF_CRATES=(
 )
 # package        the workspace crates it may depend on (a dev-dependency: after "dev:")
 ONLY_RULES=(
+    "hypha_cycle    hypha_core hypha_msgs hypha_time hypha_wire dev:hypha_msgdef"
     "hypha_sdk      hypha_node dev:hypha_testkit"
 )
 # The workspace crates an application or tool may use: the Rust SDK hypha_sdk, and

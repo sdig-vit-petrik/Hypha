@@ -1,7 +1,7 @@
 //! The C ABI wrappers of `hypha_node::publisher`.
 
+use crate::boundary::try_guard;
 use crate::boundary::{borrow_str, handle_ref, read_in, require_non_null, take_box, write_out};
-use crate::status::try_guard;
 use hypha_node::HyphaPublisherOptions;
 use hypha_node::safe::{
     HyphaNode, HyphaPublisher, PublisherSettings, publish_with_qos, publisher_subscriber_count,

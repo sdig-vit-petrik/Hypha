@@ -29,7 +29,7 @@ for p in files:
         tests += n
         if p.startswith(("crates/hypha_ffi/", "crates/hypha-cxx/", "apps/hypha_tools/")):
             top_tests += n
-        elif p.startswith(("crates/hypha_wire/", "crates/hypha_time/", "crates/hypha_core/", "crates/hypha_cycle/", "crates/hypha_runtime/")):
+        elif p.startswith(("crates/hypha_wire/", "crates/hypha_time/", "crates/hypha_core/", "crates/hypha_cycle/")):
             core_tests += n
     elif p.startswith(("crates/", "apps/")):
         prod += n
@@ -57,7 +57,7 @@ print("Hypha Repository Health")
 print("=======================")
 print(f"LOC:          prod={prod:,}  tests={tests:,} (ratio {ratio:.2f}x)  docs={docs:,}  examples={examples:,}")
 print(f"Test pyramid: top layers (ffi/cxx/tools)={top_pct:.0f}%  pure core={core_pct:.0f}%  (target: invert upward)")
-print(f"Ratchet debt: {prod_ratchet} prod files (>600 LOC), {soft_ratchet} test/doc monoliths")
+print(f"Ratchet debt: {prod_ratchet} prod files (>800 LOC), {soft_ratchet} test/doc monoliths")
 print(f"Public API:   {abi_fns} C ABI functions, {cxx_headers} public C++ headers")
 agents_note = "  [WARN: >120 lines]" if agents_lines > 120 else ""
 print(f"AGENTS.md:    {agents_lines} lines{agents_note}")

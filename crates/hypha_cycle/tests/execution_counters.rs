@@ -1,6 +1,6 @@
 //! Execution counters count callbacks, failures, slow callbacks and sweeps.
 
-use hypha_runtime::{ExecutionCounters, ExecutionSnapshot};
+use hypha_cycle::{ExecutionCounters, ExecutionSnapshot};
 
 #[test]
 fn counters_start_at_zero() {

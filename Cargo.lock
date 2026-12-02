@@ -1479,7 +1479,13 @@ name = "hypha_cycle"
 version = "0.3.0"
 dependencies = [
  "criterion",
+ "hypha_core",
+ "hypha_msgdef",
+ "hypha_msgs",
+ "hypha_time",
+ "hypha_wire",
  "log",
+ "proptest",
 ]
 
 [[package]]
@@ -1493,7 +1499,6 @@ dependencies = [
  "hypha_msggen",
  "hypha_msgs",
  "hypha_node",
- "hypha_runtime",
  "hypha_testkit",
  "hypha_wire",
  "libc",
@@ -1565,7 +1570,6 @@ dependencies = [
  "hypha_msgdef",
  "hypha_msggen",
  "hypha_msgs",
- "hypha_runtime",
  "hypha_sys",
  "hypha_testkit",
  "hypha_time",
@@ -1589,20 +1593,6 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "toml",
-]
-
-[[package]]
-name = "hypha_runtime"
-version = "0.3.0"
-dependencies = [
- "hypha_core",
- "hypha_cycle",
- "hypha_msgdef",
- "hypha_msgs",
- "hypha_time",
- "hypha_wire",
- "log",
- "proptest",
 ]
 
 [[package]]

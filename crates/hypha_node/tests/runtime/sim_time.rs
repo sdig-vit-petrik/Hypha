@@ -1,6 +1,6 @@
 //! `HYPHA_USE_SIM_TIME` is the only switch of simulated time; a node on it follows `/clock`,
 //! and the clock outlives each node of the process. The parse of the switch is tested in
-//! `hypha_runtime` (`clock_barrier`).
+//! `hypha_cycle` (`clock_barrier`).
 
 use std::sync::Arc;
 

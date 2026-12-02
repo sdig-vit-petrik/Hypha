@@ -42,7 +42,7 @@ pub(crate) fn create_progress_subscriber(
         crate::node_progress::PROGRESS_TOPIC,
         hypha_msgs::hypha_msgs::ReplayProgress::TYPE_NAME,
         hypha_msgs::hypha_msgs::ReplayProgress::SCHEMA_HASH,
-        hypha_runtime::clock_barrier::PROGRESS_DEPTH,
+        hypha_cycle::clock_barrier::PROGRESS_DEPTH,
     )
 }
 

@@ -1,7 +1,7 @@
 //! How a node runs replay cycles on simulated time: every deadline of a clock jump runs once,
 //! in bounded slices; a step judges and cuts its inputs by data time and stamps its outputs
 //! with its deadline; the drains of a turn; plain callbacks take no part in the lockstep
-//! (#153). The deadline windows are tested in `hypha_runtime` (`replay_steps`).
+//! (#153). The deadline windows are tested in `hypha_cycle` (`replay_steps`).
 #![expect(clippy::indexing_slicing, reason = "a test asserts on known values and fails loudly")]
 
 use std::sync::Arc;
@@ -345,7 +345,7 @@ fn a_replay_node_is_on_the_progress_topic_before_any_clock_and_reads_no_report()
     let message = (
         ReplayProgress::TYPE_NAME,
         ReplayProgress::SCHEMA_HASH,
-        hypha_runtime::replay_progress::REPLAY_PROGRESS_DEFINITION,
+        hypha_cycle::replay_progress::REPLAY_PROGRESS_DEFINITION,
     );
     let progress = observer.framework_publisher("/clock_progress", message);
     for (node, clock_nanos) in [("another_node", 500), (bus.name.as_str(), 900)] {

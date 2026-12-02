@@ -5,9 +5,9 @@ use std::os::raw::{c_char, c_void};
 use hypha_node::safe::{CallOutcome, FedAnswer, HyphaStepCycle, RequestState};
 use hypha_node::status::{Error, HyphaStatus};
 
+use crate::boundary::try_guard;
 use crate::boundary::{borrow_bytes, borrow_str, handle_mut, handle_ref, read_in, write_out};
 use crate::service::{HyphaServiceDesc, declaration};
-use crate::status::try_guard;
 
 /// A delivered request no step has read yet.
 pub const HYPHA_STEP_REQUEST_QUEUED: u32 = 0;

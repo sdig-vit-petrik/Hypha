@@ -325,7 +325,7 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             Ok((id, target))
         }
         Request::Triggered { cycle, silences_nanos, newest, notified } => {
-            let schedule = hypha_runtime::trigger_schedule::TriggerSchedule::new(&silences_nanos)
+            let schedule = hypha_cycle::trigger_schedule::TriggerSchedule::new(&silences_nanos)
                 .ok_or(Error::InvalidArgument)?
                 .newest_only(newest);
             let wake = triggered_wake(set, schedule.shortest(), notified);

@@ -1,7 +1,7 @@
 //! The C ABI wrappers of `hypha_node::log`.
 
+use crate::boundary::try_guard;
 use crate::boundary::{borrow_bytes, borrow_str, require_non_null, write_out};
-use crate::status::try_guard;
 use hypha_log::{Level, ModuleId};
 use hypha_node::HyphaLogModule;
 use hypha_node::status::HyphaStatus;

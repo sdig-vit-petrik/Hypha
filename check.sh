@@ -85,7 +85,7 @@ fi
 # (docs/rust-style.md, "Locks"), not at a call site.
 result_step lock-helpers
 lock_helpers='crates/hypha_core/src/lib.rs crates/hypha_cycle/src/lib.rs crates/hypha_iceoryx2/src/lib.rs
-crates/hypha_log/src/engine.rs crates/hypha_node/src/lib.rs crates/hypha_runtime/src/schema.rs crates/hypha_sdk/src/lib.rs
+crates/hypha_log/src/engine.rs crates/hypha_node/src/lib.rs crates/hypha_sdk/src/lib.rs
 crates/hypha_time/src/registry.rs'
 spelled_out="$(git grep -l 'PoisonError::into_inner' -- 'crates/*/src/*' | grep -vxF -f <(tr ' ' '\n' <<<"$lock_helpers") || true)"
 if [[ -n "$spelled_out" ]]; then
