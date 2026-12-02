@@ -78,7 +78,8 @@ pub trait Dispatcher {
 
     /// The earliest [`Trigger::Timed`] deadline on the host's monotonic clock
     /// ([`hypha_time::steady_now`]), or `None`. A deadline that has passed is due now.
-    fn next_deadline(&mut self) -> Option<hypha_time::Time> {
+    /// `now` is the run loop's reading of that clock before this wait.
+    fn next_deadline(&mut self, _now: hypha_time::Time) -> Option<hypha_time::Time> {
         None
     }
 }

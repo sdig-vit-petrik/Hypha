@@ -68,8 +68,6 @@ pub(crate) struct CycleInputSource {
     pub(crate) replayed: std::sync::atomic::AtomicBool,
     /// Whether the node plays open loop: no round holds a frame across drains.
     open_loop: bool,
-    /// The payload of the newest frame of a keep-newest drain, reused across drains.
-    newest: Mutex<NewestFrame>,
     /// Samples a port of this source could not decode, each counted once.
     pub(crate) undecodable: std::sync::atomic::AtomicU64,
     /// When the undecodable line was last written: at most once per 10 s.
@@ -131,16 +129,6 @@ impl FrameStamps {
 struct HeldFrame {
     payload: Vec<u8>,
     stamps: FrameStamps,
-}
-
-/// The newest frame a keep-newest drain has seen, and how many it replaced.
-#[derive(Default)]
-struct NewestFrame {
-    payload: Vec<u8>,
-    transport_sent_nanos: u64,
-    framework_sent_nanos: u64,
-    origin: hypha_cycle::SampleOrigin,
-    frames: u64,
 }
 
 fn origin_of(frame: &hypha_wire::frame::ParsedFrame<'_>) -> hypha_cycle::SampleOrigin {
@@ -320,8 +308,9 @@ impl CycleInputSource {
     }
 
     /// A host drain for `Latest` bindings only: only the newest frame is pushed. The
-    /// frames it replaced count as accepted. A large newest frame is kept in hand and pushed
-    /// in place; a smaller one is copied once into a reused buffer.
+    /// frames it replaced count as accepted. The newest frame is kept in hand, and a frame
+    /// that replaces it gives its slot back uncopied; at the end a large one is pushed in
+    /// place and a smaller one is copied once into the history.
     fn drain_newest(
         &self,
         subscriber: &HyphaSubscriber,
@@ -329,28 +318,16 @@ impl CycleInputSource {
         limit: usize,
         now: &mut u64,
     ) -> Result<(), Error> {
-        let mut newest = crate::locked(&self.newest);
-        newest.frames = 0;
+        let mut frames = 0_u64;
         let mut in_hand: Option<(crate::subscriber::BackendSample, FrameStamps)> = None;
         drain_at_most(limit, || {
             self.free_a_slot(history, in_hand.is_some());
-            let received = subscriber.receive_validated_with(now, |frame| {
-                let stamps = FrameStamps::of(&frame);
-                let pin = frame.payload().len() >= PIN_MIN_BYTES;
-                if !pin {
-                    newest.payload.clear();
-                    newest.payload.extend_from_slice(frame.payload());
-                    newest.transport_sent_nanos = stamps.transport_sent_nanos;
-                    newest.framework_sent_nanos = stamps.framework_sent_nanos;
-                    newest.origin = stamps.origin;
-                }
-                newest.frames = newest.frames.saturating_add(1);
-                (stamps, pin)
-            });
+            let received = subscriber.receive_validated_with(now, |frame| FrameStamps::of(&frame));
             match received {
-                Ok(Some((sample, (stamps, pin)))) => {
+                Ok(Some((sample, stamps))) => {
                     // The frame before it is replaced: its slot goes back.
-                    in_hand = pin.then_some((sample, stamps));
+                    in_hand = Some((sample, stamps));
+                    frames = frames.saturating_add(1);
                     Ok(DrainStep::Taken)
                 }
                 Err(crate::subscriber::ReceiveFailure::Refused(_)) => Ok(DrainStep::Taken),
@@ -358,20 +335,19 @@ impl CycleInputSource {
                 Err(crate::subscriber::ReceiveFailure::Transport(status)) => Err(status),
             }
         })?;
-        if newest.frames == 0 {
+        let Some((sample, stamps)) = in_hand else {
             return Ok(());
-        }
-        crate::locked(history).count_unstored(newest.frames.saturating_sub(1));
-        if let Some((sample, stamps)) = in_hand {
-            drop(newest);
+        };
+        crate::locked(history).count_unstored(frames.saturating_sub(1));
+        if sample.payload().len() >= PIN_MIN_BYTES {
             self.push_in_place(history, sample, stamps);
             return Ok(());
         }
         crate::locked(history).push_from(
-            &newest.payload,
-            newest.transport_sent_nanos,
-            newest.framework_sent_nanos,
-            newest.origin,
+            sample.payload(),
+            stamps.transport_sent_nanos,
+            stamps.framework_sent_nanos,
+            stamps.origin,
         );
         Ok(())
     }
@@ -476,7 +452,6 @@ fn add_input_source(
         queued_bindings: std::sync::atomic::AtomicUsize::new(0),
         replayed: std::sync::atomic::AtomicBool::new(false),
         open_loop: set.node().open_loop(),
-        newest: Mutex::new(NewestFrame::default()),
         undecodable: std::sync::atomic::AtomicU64::new(0),
         undecodable_logged: Mutex::new(None),
         sim_drain_limit,

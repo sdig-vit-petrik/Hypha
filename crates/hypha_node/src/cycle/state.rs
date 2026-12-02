@@ -40,12 +40,19 @@ pub struct CycleSnapshots {
     pub(crate) name: String,
     pub(crate) period_nanos: i64,
     pub(crate) committed: AtomicBool,
-    pub(crate) health: Mutex<HyphaCycleHealth>,
+    /// The health and binding views of the last finished step, written once per step.
+    pub(crate) last_step: Mutex<LastStep>,
     /// The distribution of the step durations, which `~/state` reports.
     pub(crate) step_times: Mutex<hypha_cycle::StepTimes>,
-    pub(crate) bindings: Mutex<Vec<HyphaCycleBindingView>>,
-    /// The source counters of each input, in binding order, at the last step.
-    pub(crate) input_counts: Mutex<Vec<InputCounts>>,
+}
+
+/// What a cycle reports of its last finished step, under one lock.
+#[derive(Default)]
+pub(crate) struct LastStep {
+    pub(crate) health: HyphaCycleHealth,
+    pub(crate) bindings: Vec<HyphaCycleBindingView>,
+    /// The source counters of each input, in binding order.
+    pub(crate) input_counts: Vec<InputCounts>,
 }
 
 impl CycleSnapshots {

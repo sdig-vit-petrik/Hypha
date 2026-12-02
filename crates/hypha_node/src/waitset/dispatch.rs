@@ -505,9 +505,9 @@ impl Dispatcher for CallbackDispatcher<'_> {
         Progression::Continue
     }
 
-    /// The wait may last until the earliest host deadline. Under simulated time the
-    /// timers hold no host deadline.
-    fn next_deadline(&mut self) -> Option<hypha_time::Time> {
+    /// The wait may last until the earliest host deadline, from `now`, the host monotonic
+    /// reading before the wait. Under simulated time the timers hold no host deadline.
+    fn next_deadline(&mut self, now: hypha_time::Time) -> Option<hypha_time::Time> {
         // What a callback attached takes effect before this wait.
         self.admit_attached();
         // A replay cycle with deadlines its last slice did not reach goes on at once.
@@ -517,7 +517,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
             _ => false,
         });
         if sliced || self.framework_backlog {
-            return Some(hypha_time::steady_now());
+            return Some(now);
         }
         let host_timers = !self.node.on_sim_time();
         let live = self.registrations.iter().filter(|r| !is_detached_in(self.detached, r.id));
@@ -525,8 +525,8 @@ impl Dispatcher for CallbackDispatcher<'_> {
         // The housekeeping's next round, or the rest of one a pass left unfinished: a
         // deadline like a timer's, so the timer that ends the wait ends it for this too.
         let housekeeping =
-            self.node.topic_streams.next_deadline(crate::subscriber::host_now_nanos());
-        let calls = self.service_deadline();
+            self.node.topic_streams.next_deadline(u64::try_from(now.nanos()).unwrap_or(0));
+        let calls = self.service_deadline(now);
         timers.into_iter().chain(housekeeping).chain(calls).min().map(hypha_time::Time::from_nanos)
     }
 }

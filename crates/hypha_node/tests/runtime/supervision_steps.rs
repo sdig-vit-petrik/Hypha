@@ -1,7 +1,7 @@
 //! The supervision a step reads of its input on simulated time: silence, stagnation, the
-//! fault a step ignores, and the log line of each transition. The supervision rules are
-//! tested in `hypha_cycle` (`tests/input_supervision.rs`), the port tables in
-//! `hypha_runtime` (`tests/port_limits.rs`).
+//! fault a step ignores, a sample it rejects, and the log line of each transition. The
+//! supervision rules are tested in `hypha_cycle` (`tests/input_supervision.rs`), the port
+//! tables in `hypha_runtime` (`tests/port_limits.rs`).
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
@@ -38,6 +38,8 @@ struct Flags {
     ignore: AtomicBool,
     /// Applied once, then cleared.
     restore: AtomicBool,
+    /// Rejects the held sample once, then cleared.
+    reject: AtomicBool,
 }
 
 /// A node on simulated time with one supervised `Latest` input `speed` whose table holds
@@ -74,6 +76,10 @@ impl Rig {
                 if flag.swap(false, Ordering::SeqCst) {
                     safe::image_set_ignored(step.image, 0, ignored).expect("an override");
                 }
+            }
+            if applied.reject.swap(false, Ordering::SeqCst) {
+                let held = safe::image_held(step.image, 0).expect("a held sample");
+                safe::image_reject_sample(step.image, 0, held.sequence).expect("a rejection");
             }
             // An unknown binding is refused by every image call.
             let refused = [
@@ -280,4 +286,21 @@ fn the_log_records_each_supervision_transition_once() {
     }
     // Every supervision line names the subject. No other line may.
     assert_eq!(text.lines().filter(|line| line.contains(&subject)).count(), 6, "{text}");
+}
+
+#[test]
+fn a_rejection_reaches_the_cycle_report_and_steps_that_call_nothing_keep_it() {
+    let mut rig = Rig::new("sup_reject", "silence_ms = 1000\n");
+    rig.send();
+    assert!(rig.slices_until(|_| {}, |ticks| ticks.iter().any(|tick| tick.received > 0)));
+    assert_eq!(rig.cycle.binding(0).held.has_held, 1, "the step holds the sample");
+    let flags = Arc::clone(&rig.flags);
+    flags.reject.store(true, Ordering::SeqCst);
+    let rejected = |_: &[Tick]| !flags.reject.load(Ordering::SeqCst);
+    assert!(rig.slices_until(|_| {}, rejected), "the step never ran");
+    assert_eq!(rig.cycle.binding(0).held.has_held, 0, "the runtime applies the rejection");
+    for _ in 0..3 {
+        rig.slice();
+    }
+    assert_eq!(rig.cycle.binding(0).held.has_held, 0, "a step that calls nothing keeps it");
 }

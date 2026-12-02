@@ -40,6 +40,9 @@ pub struct ImageView<'a> {
     /// One supervision copy per binding, in binding order.
     pub(super) supervision: &'a [RefCell<SupervisionCopy>],
     pub(super) is_replay: bool,
+    /// Set when the step called `setAlive` or `setIgnored` or rejected a sample: only
+    /// then has the runtime a supervision update to apply after the step.
+    pub(super) supervised: std::cell::Cell<bool>,
 }
 
 /// The callback-scoped state of one binding. The runtime applies the updates after the step.
@@ -63,8 +66,10 @@ pub(super) struct SupervisionUpdate {
 }
 
 impl SupervisionCopy {
-    /// The sequences the step rejected and how many were new to the source, taken.
+    /// The sequences the step rejected and how many were new to the source, taken, with
+    /// the step's re-judged capture.
     pub(super) fn take_rejected(&mut self) -> (Vec<u64>, u64) {
+        self.rejudged = None;
         let newly = std::mem::take(&mut self.newly_rejected);
         (std::mem::take(&mut self.rejected), newly)
     }
@@ -78,15 +83,13 @@ impl<'a> ImageView<'a> {
         supervision: &'a mut [RefCell<SupervisionCopy>],
         is_replay: bool,
     ) -> Self {
+        // The updates, rejections and re-judged capture of a step are taken after it, when
+        // it set `supervised`; a step that did not set it left them empty.
         for (copy, capture) in supervision.iter_mut().zip(captures) {
-            let copy = copy.get_mut();
-            copy.state = capture.supervision().cloned();
-            copy.update = SupervisionUpdate::default();
-            copy.rejudged = None;
-            copy.rejected.clear();
-            copy.newly_rejected = 0;
+            copy.get_mut().state = capture.supervision().cloned();
         }
-        Self { captures, inputs, input_options, supervision, is_replay }
+        let supervised = std::cell::Cell::new(false);
+        Self { captures, inputs, input_options, supervision, is_replay, supervised }
     }
 }
 
@@ -425,6 +428,7 @@ pub fn image_alive(view: &ImageView<'_>, binding_index: u32, value: u64) -> Resu
     let cell = supervision_copy(view, binding_index).ok_or(Error::InvalidArgument)?;
     let mut copy = cell.try_borrow_mut().map_err(|_| Error::InvalidState)?;
     copy.update.alive = Some(value);
+    view.supervised.set(true);
     if let Some(state) = copy.state.as_mut() {
         state.on_alive(value);
     }
@@ -443,6 +447,7 @@ pub fn image_set_ignored(
     let cell = supervision_copy(view, binding_index).ok_or(Error::InvalidArgument)?;
     let mut copy = cell.try_borrow_mut().map_err(|_| Error::InvalidState)?;
     copy.update.ignored = Some(ignored);
+    view.supervised.set(true);
     if let Some(state) = copy.state.as_mut() {
         state.set_ignored(ignored);
     }
@@ -503,6 +508,7 @@ pub fn image_reject_sample(
     let mut copy = cell.try_borrow_mut().map_err(|_| Error::InvalidState)?;
     let history = crate::locked(history);
     let newly = history_reject(history, sequence, capture, &mut copy);
+    view.supervised.set(true);
     if newly {
         copy.newly_rejected = copy.newly_rejected.wrapping_add(1);
     }

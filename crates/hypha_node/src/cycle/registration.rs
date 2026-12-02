@@ -130,7 +130,7 @@ pub(crate) fn bind_input(
     };
     let index = binding.map_err(Error::from_code)?;
     registration.inputs.push(Arc::clone(&input.inner));
-    crate::locked(&cycle.snapshots.bindings).push(HyphaCycleBindingView::default());
+    crate::locked(&cycle.snapshots.last_step).bindings.push(HyphaCycleBindingView::default());
     registration.input_options.push(selected);
     registration.port_names.push(String::new());
     let role = if selected.optional == 0 {

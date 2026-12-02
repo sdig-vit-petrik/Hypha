@@ -29,6 +29,8 @@ struct StepOutcome {
     duration_nanos: Option<u64>,
     /// The wake-up the step asked for ([`EmissionView::deadline`]).
     deadline: super::types::DeadlineRequest,
+    /// Whether the step changed the supervision of an input ([`ImageView::supervised`]).
+    supervised: bool,
 }
 
 struct StepState<'a> {
@@ -47,6 +49,8 @@ struct StepState<'a> {
     waitset: &'a crate::waitset::HyphaWaitSet,
     /// The loans the step holds, by token (`emission_lend`); empty between steps.
     lent: &'a mut Vec<Option<super::image::LentMessage>>,
+    /// The host monotonic reading when the step returned: the transport stamp of its outputs.
+    returned_at: &'a std::cell::Cell<Option<i64>>,
 }
 
 /// One step of a committed cycle, as `call` asks. `set` is the `WaitSet` that owns `cycle`.
@@ -99,6 +103,7 @@ pub(crate) fn cycle_timer_tick(
     let emissions = &mut state.emissions;
     let cycle_name = cycle.name();
     let mut step_outcome = StepOutcome::default();
+    let returned_at = std::cell::Cell::new(None);
     state.services.begin(step_nanos, replay_cut, Some(&set.node().transport));
     let mut step_state = StepState {
         step,
@@ -112,6 +117,7 @@ pub(crate) fn cycle_timer_tick(
         triggered: trigger_step.is_some(),
         waitset: set,
         lent: &mut state.lent,
+        returned_at: &returned_at,
     };
 
     let mut send_stamps: Option<(u64, u64)> = None;
@@ -123,7 +129,9 @@ pub(crate) fn cycle_timer_tick(
         |captures, time, emissions, budget| {
             run_step(captures, time, emissions, budget, &mut step_state)
         },
-        |index, loan| send_output(outputs, index, loan, step_nanos, &mut send_stamps),
+        |index, loan| {
+            send_output(outputs, index, loan, (returned_at.get(), step_nanos), &mut send_stamps)
+        },
     );
     // Answers and calls leave after the outputs, and only from a step that sent them (FSR-38).
     let answers_leave =
@@ -140,7 +148,8 @@ pub(crate) fn cycle_timer_tick(
         }
         _ => Ok(()),
     };
-    if step_outcome.answer.is_some() {
+    // A step that changed no supervision left nothing to apply.
+    if step_outcome.supervised {
         apply_rejections(cycle_name, inputs, &state.port_names, runtime, supervision);
         apply_supervision(&state.input_rows, &state.input_options, runtime, supervision);
     }
@@ -198,12 +207,16 @@ fn run_step(
         state.is_replay,
     );
     let abi_time = abi_time(time);
-    let called_at = std::time::Instant::now();
+    let called_at = hypha_time::steady_now().nanos();
     let answer = state.step.step(&image, &abi_time, &mut emission);
-    let duration = called_at.elapsed();
+    let returned_at = hypha_time::steady_now().nanos();
+    state.returned_at.set(Some(returned_at));
     state.outcome.answer = Some(answer);
     state.outcome.deadline = emission.deadline;
-    state.outcome.duration_nanos = Some(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX));
+    state.outcome.supervised = image.supervised.get();
+    // The monotonic clock never runs back, so the difference is never negative.
+    let duration = u64::try_from(returned_at.saturating_sub(called_at)).unwrap_or(0);
+    state.outcome.duration_nanos = Some(duration);
     // A reservation the callback did not commit fails the step; a loan it did not send
     // goes back unsent.
     if emission.open && emission.error.is_none() {
@@ -285,7 +298,7 @@ fn apply_supervision(
     updates: &mut [RefCell<SupervisionCopy>],
 ) {
     for (index, copy) in updates.iter_mut().enumerate() {
-        let update = copy.get_mut().update;
+        let update = std::mem::take(&mut copy.get_mut().update);
         if let Some(value) = update.alive {
             runtime.apply_alive(index, value);
         }
@@ -430,14 +443,16 @@ pub(crate) fn report_time_base(cycle: &Cycle, cut_nanos: i64, bound_nanos: u64) 
 ///
 /// The frame takes its sequence number when it is sent, so a message that is never
 /// dispatched leaves no gap. A message whose loan was refused at reserve takes its
-/// sequence number here, and the subscriber counts that loss.
+/// sequence number here, and the subscriber counts that loss. `times` holds the host
+/// monotonic reading when the step returned, if it ran, and the step's framework time.
 fn send_output(
     outputs: &[CycleOutput],
     index: u32,
     loan: Option<HyphaLoan>,
-    step_nanos: i64,
+    times: (Option<i64>, i64),
     stamps: &mut Option<(u64, u64)>,
 ) -> Result<(), OutputError> {
+    let (returned_at, step_nanos) = times;
     let output = outputs
         .get(hypha_cycle::widen(index))
         .ok_or(OutputError::Failure(HyphaStatus::InvalidArgument as i32))?;
@@ -448,7 +463,8 @@ fn send_output(
     let (steady_stamp, framework_stamp) = if let Some(cached) = *stamps {
         cached
     } else {
-        let steady = u64::try_from(hypha_time::steady_now().nanos())
+        let steady = returned_at.unwrap_or_else(|| hypha_time::steady_now().nanos());
+        let steady = u64::try_from(steady)
             .map_err(|_| OutputError::Failure(HyphaStatus::InvalidState as i32))?;
         // A replay cut is refused before the step when negative; the clock reading is not.
         let framework = u64::try_from(step_nanos)
@@ -501,20 +517,18 @@ fn store_health(
     runtime: &CycleRuntime,
     is_replay: bool,
 ) {
-    let mut health = crate::locked(&cycle.snapshots.health);
-    *health = HyphaCycleHealth::from(runtime.health());
-    let mut counts = crate::locked(&cycle.snapshots.input_counts);
-    counts.clear();
+    let mut last_step = crate::locked(&cycle.snapshots.last_step);
+    let last_step = &mut *last_step;
+    last_step.health = HyphaCycleHealth::from(runtime.health());
+    last_step.input_counts.clear();
     for input in inputs {
         let subscriber = input.subscriber.as_deref();
-        counts.push(super::state::InputCounts {
+        last_step.input_counts.push(super::state::InputCounts {
             rejected: subscriber.map_or(0, crate::subscriber::HyphaSubscriber::rejected_frames),
             undecodable: input.undecodable.load(std::sync::atomic::Ordering::Acquire),
         });
     }
-    drop(counts);
-    let mut bindings = crate::locked(&cycle.snapshots.bindings);
-    for (index, item) in bindings.iter_mut().enumerate() {
+    for (index, item) in last_step.bindings.iter_mut().enumerate() {
         let Some(capture) = runtime.binding_capture(index) else {
             continue;
         };
