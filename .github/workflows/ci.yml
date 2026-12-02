@@ -112,8 +112,28 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # sccache wraps rustc and the C and C++ compilers in the image (scripts/in-image.sh
+    # passes these on). It keeps no incremental build, so cargo's is off.
+    env:
+      RUSTC_WRAPPER: sccache
+      CARGO_INCREMENTAL: "0"
+      CMAKE_C_COMPILER_LAUNCHER: sccache
+      CMAKE_CXX_COMPILER_LAUNCHER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/target/sccache
+      SCCACHE_CACHE_SIZE: 3G
     steps:
       - uses: actions/checkout@v7
+
+      # Compiler output and the cargo registry of the newest earlier run: of this branch,
+      # else of develop. Each run saves its own; GitHub drops the least used past 10 GB.
+      - name: The compiler cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            target/sccache
+            target/linux-cargo-registry
+          key: gate-${{ hashFiles('docker/**', 'rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: gate-${{ hashFiles('docker/**', 'rust-toolchain.toml') }}-
 
       # The image of this docker/ definition from the registry; built and pushed once
       # when docker/ changed.
@@ -151,6 +171,17 @@ jobs:
         run: |
           rustup toolchain install --profile minimal
           rustc --version
+
+      # The dependencies stay compiled until Cargo.lock or the toolchain changes.
+      - name: The cargo cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: macos-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
