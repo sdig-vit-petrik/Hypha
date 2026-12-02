@@ -1,13 +1,14 @@
 //! A cycle input reads a large frame in place, where it arrived: a slot goes back once every
 //! binding took its sample, and a sample held past the borrow budget is copied out. On
 //! simulated time an open-loop playback reads in place as host time does, and the lockstep
-//! copies each frame into the history. The ledger rules are tested in `hypha_cycle`
+//! copies each frame into the history. Each step reads every byte of its frames. The ledger rules are tested in `hypha_cycle`
 //! (`tests/pin_ledger.rs`).
 #![expect(clippy::arithmetic_side_effects, reason = "test arithmetic on small known values")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use hypha_cycle::HistorySample;
 use hypha_node::cycle::HyphaCycleInputMode::{self, Latest, Queued};
 use hypha_node::safe::{self, CallbackAction, HyphaInputSource, HyphaPublisher};
 
@@ -16,13 +17,23 @@ use crate::common::{
     Bus, Cycle, MS, clock_publisher, log, publish_clock, run_until, send, source, stepping,
 };
 
-/// Large enough to be read in place (`PIN_MIN_BYTES` is 64 KiB). A frame of value `v`
-/// is `FRAME_BYTES + v` bytes long.
+/// Large enough to be read in place (`PIN_MIN_BYTES` is 64 KiB). A frame of value `v` is
+/// `FRAME_BYTES` bytes, each of them `v`.
 const FRAME_BYTES: usize = 100_000;
 
 /// What one step saw: the value of each sample it read (the held sample last, for a
 /// `Latest` input), and how many samples the source held in place during the step.
 type Read = (Vec<u8>, usize);
+
+/// The value of a frame whose every byte the step read intact; zero for any other.
+fn frame_value(sample: &HistorySample) -> u8 {
+    sample.payload.with_bytes(|bytes| match bytes.first() {
+        Some(&value) if bytes.len() == FRAME_BYTES && bytes.iter().all(|byte| *byte == value) => {
+            value
+        }
+        _ => 0,
+    })
+}
 
 /// A node, a large-frame publisher and a 10 ms cycle with one input of `mode` that records
 /// what each step read.
@@ -43,14 +54,11 @@ impl Rig {
         let reads: Log<Read> = Log::default();
         let (kept, input) = (Arc::clone(&reads), Arc::clone(&source));
         let cycle = stepping(set, 10 * MS, move |step| {
-            let mut values: Vec<usize> =
-                step.samples(0).iter().map(|view| view.payload_len).collect();
+            let mut values: Vec<u8> = step.samples(0).into_iter().map(frame_value).collect();
             if mode == Latest {
-                values.extend(safe::image_held(step.image, 0).map(|view| view.payload_len));
+                values.extend(safe::image_held(step.image, 0).map(|held| frame_value(&held)));
             }
             if !values.is_empty() {
-                let value = |len: usize| u8::try_from(len - FRAME_BYTES).expect("a frame");
-                let values = values.into_iter().map(value).collect();
                 push(&kept, (values, safe::input_source_in_place(&input).0));
             }
             CallbackAction::Continue
@@ -62,7 +70,7 @@ impl Rig {
     }
 
     fn send(&self, value: u8) {
-        send(&self.publisher, &vec![value; FRAME_BYTES + usize::from(value)]);
+        send(&self.publisher, &vec![value; FRAME_BYTES]);
     }
 
     /// Run until a step read `value`.

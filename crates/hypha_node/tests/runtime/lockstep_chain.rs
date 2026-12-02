@@ -67,7 +67,7 @@ pub(crate) struct Record {
 
 /// The publisher sequences binding `index` holds in `step`.
 fn captured(step: &Step<'_, '_, '_, '_>, index: u32) -> Vec<u64> {
-    step.samples(index).iter().map(|view| view.publisher_sequence).collect()
+    step.samples(index).iter().map(|sample| sample.origin.sequence).collect()
 }
 
 /// What a step of `kind` reads, and the word it emits.
@@ -134,13 +134,29 @@ impl Stage {
         outputs: &[&str],
         period: u64,
     ) -> Self {
-        let is_trigger = |input: &Input<'_>| period == 0 && input.silence > 0;
+        let bus = Bus::lockstep_peer(label, &Self::tables(inputs, period));
+        Self::on(bus, kind, inputs, outputs, period)
+    }
+
+    /// The parameter file of a stage: a trigger table per input with a silence limit.
+    pub(crate) fn tables(inputs: &[Input<'_>], period: u64) -> String {
         let limits: Vec<u64> = inputs
             .iter()
-            .filter(|input| is_trigger(input))
+            .filter(|input| period == 0 && input.silence > 0)
             .map(|input| input.silence / MS)
             .collect();
-        let bus = Bus::lockstep_peer(label, &trigger_tables(&limits));
+        trigger_tables(&limits)
+    }
+
+    /// [`Stage::new`] on `bus`, a node of [`Stage::tables`] created before.
+    pub(crate) fn on(
+        bus: Bus,
+        kind: Kind,
+        inputs: &[Input<'_>],
+        outputs: &[&str],
+        period: u64,
+    ) -> Self {
+        let is_trigger = |input: &Input<'_>| period == 0 && input.silence > 0;
         let lease = bus.lease();
         let set = lease.waitset().expect("the WaitSet");
         let publishers: Vec<HyphaPublisher> =
@@ -180,6 +196,11 @@ impl Stage {
 
     pub(crate) fn steps(&self) -> Vec<Record> {
         log(&self.steps)
+    }
+
+    /// The name of the stage's node, as a driver expects it.
+    pub(crate) fn name(&self) -> &str {
+        &self.bus.name
     }
 
     pub(crate) fn deadlines(&self) -> Vec<i64> {

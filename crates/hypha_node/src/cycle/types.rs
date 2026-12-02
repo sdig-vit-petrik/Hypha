@@ -154,6 +154,21 @@ pub struct HyphaCycleSampleView {
     pub publisher_sequence: u64,
 }
 
+impl From<&hypha_cycle::HistorySample> for HyphaCycleSampleView {
+    fn from(sample: &hypha_cycle::HistorySample) -> Self {
+        // Valid for the step: bytes read in place move only between steps.
+        let (payload, payload_len) = sample.payload.raw_parts();
+        Self {
+            payload,
+            payload_len,
+            transport_sent_nanos: sample.transport_sent_nanos,
+            sequence: sample.sequence,
+            publisher_id: sample.origin.publisher_id,
+            publisher_sequence: sample.origin.sequence,
+        }
+    }
+}
+
 /// The held sample facts of one input binding: the newest usable sample it captured.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

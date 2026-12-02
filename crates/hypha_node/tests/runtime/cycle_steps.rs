@@ -117,7 +117,7 @@ fn the_held_sample_and_report_follow_the_newest_usable_sample() {
     let kept = Arc::clone(&ticks);
     let cycle = stepping(set, 10 * MS, move |step| {
         let held = safe::image_held(step.image, 0)
-            .map(|view| (value_of(&view), view.publisher_id, view.publisher_sequence));
+            .map(|held| (value_of(&held), held.origin.publisher_id, held.origin.sequence));
         push(&kept, (held, step.binding(0).ok().map(|view| view.held)));
         CallbackAction::Continue
     });

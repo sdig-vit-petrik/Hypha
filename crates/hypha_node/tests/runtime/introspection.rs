@@ -1,5 +1,6 @@
-//! The cycle, output and input binding rows of the node introspection follow the
-//! registrations and leave with them.
+//! The identity of the node introspection, and its endpoint, cycle, output and input binding
+//! rows, which follow the registrations and leave with them. The C buffer rule stays in
+//! `hypha_ffi/tests/introspection_rows.rs`.
 
 use hypha_node::cycle::HyphaCycleInputMode;
 use hypha_node::safe::msgs::hypha_msgs::{
@@ -147,4 +148,72 @@ fn a_bound_input_shows_its_cycle_and_binding_policy() {
     let gone = [&name, &unwired_name];
     assert!(after.cycles.iter().all(|row| !gone.contains(&&row.name)));
     assert!(after.input_bindings.iter().all(|row| !gone.contains(&&row.cycle)));
+}
+
+/// The (data type, queue depth) of each endpoint row of a topic.
+type Rows = Vec<(String, u32)>;
+
+/// The publisher and subscriber rows of `topic`.
+fn endpoint_rows(bus: &Bus, topic: &str) -> (Rows, Rows) {
+    let rows = |endpoints: Vec<IntrospectedEndpoint>| -> Vec<(String, u32)> {
+        let mine = endpoints.into_iter().filter(|row| row.topic == topic);
+        mine.map(|row| (row.data_type, row.queue_depth)).collect()
+    };
+    let now = snapshot(bus);
+    (rows(now.publishers), rows(now.subscribers))
+}
+
+#[test]
+fn an_endpoint_row_follows_its_endpoint_and_shows_its_type_or_none() {
+    let bus = Bus::new("introspection_rows");
+    let identity = snapshot(&bus);
+    assert_eq!(identity.node, bus.name);
+    assert_eq!(identity.pid, i32::try_from(std::process::id()).expect("pid"));
+    assert_eq!(identity.hypha, env!("CARGO_PKG_VERSION"));
+    assert_ne!(identity.created, "");
+    let (topic, publisher, typed) = bus.topic(4);
+    let typed_row = (crate::common::TYPE.to_owned(), 4);
+    let sender_row = (crate::common::TYPE.to_owned(), 0);
+    assert_eq!(endpoint_rows(&bus, &topic), (vec![sender_row.clone()], vec![typed_row]));
+    // A subscriber without a type opens only a topic someone has opened.
+    drop(typed);
+    let identity = safe::SubscriberIdentity {
+        data_type: "",
+        expected_md5: Some(crate::common::MD5),
+        definition: "",
+    };
+    let settings = safe::SubscriberSettings {
+        depth: 4,
+        no_publisher_warning_after_nanos: 0,
+        request: safe::QosRequest::Undeclared,
+    };
+    let untyped = safe::subscribe_typed(&bus.node, &topic, &identity, settings).expect("a reader");
+    let untyped_row = (String::new(), 4);
+    assert_eq!(endpoint_rows(&bus, &topic), (vec![sender_row], vec![untyped_row]));
+    drop((untyped, publisher));
+    assert_eq!(endpoint_rows(&bus, &topic), (vec![], vec![]), "the rows leave with them");
+}
+
+#[test]
+fn endpoints_created_from_several_threads_all_appear_in_the_next_snapshot() {
+    let bus = Bus::new("introspection_concurrent");
+    let topics: Vec<Vec<String>> = (0..8)
+        .map(|thread| (0..5).map(|index| format!("/concurrent_t{thread}_i{index}")).collect())
+        .collect();
+    let publishers = std::thread::scope(|scope| {
+        let created: Vec<_> = topics
+            .iter()
+            .map(|mine| {
+                scope.spawn(|| {
+                    mine.iter().map(|topic| bus.publisher(topic, 0, 0)).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        created.into_iter().map(|thread| thread.join().expect("a thread")).collect::<Vec<_>>()
+    });
+    let listed: Vec<String> = snapshot(&bus).publishers.into_iter().map(|row| row.topic).collect();
+    for topic in topics.iter().flatten() {
+        assert!(listed.contains(topic), "the snapshot misses {topic}");
+    }
+    drop(publishers);
 }

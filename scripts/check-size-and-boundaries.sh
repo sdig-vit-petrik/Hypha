@@ -73,7 +73,6 @@ SOFT_RATCHET = {
     "crates/hypha_iceoryx2/tests/service_transport.rs": 898,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 853,
     "crates/hypha-cxx/test/test_topic_overloading.cpp": 762,
-    "crates/hypha_ffi/tests/clock_driver.rs": 770,
     "apps/hypha_tools/tests/play_flow_control.rs": 757,
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 753,
     "crates/hypha_msggen/tests/emit_cpp.rs": 715,
@@ -149,9 +148,9 @@ if errors:
 # 4. Ice-cream-cone test pyramid ratchet: forbid top-layer tests (ffi/cxx/tools)
 #    from growing beyond their current share of total test LOC. Lower this ceiling
 #    as pure-core tests grow and top-layer integration monoliths shrink.
-MAX_TOP_TEST_SHARE_PCT = 54.4
+MAX_TOP_TEST_SHARE_PCT = 51.7
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
-MAX_TEST_SLEEPS = 159
+MAX_TEST_SLEEPS = 154
 SLEEP_ALLOWLIST = frozenset({
     "crates/hypha-cxx/companions/test/test_worker_stop.cpp",
     "crates/hypha-cxx/base/test/test_clock.cpp",
@@ -161,6 +160,10 @@ SLEEP_ALLOWLIST = frozenset({
 })
 # 6. #[allow(...)] ratchet in shipped Rust (use #[expect(lint, reason = "...")] per docs/rust-style.md).
 MAX_PROD_ALLOWS = 3
+# 7. Boundary-test ratchet (#527): the tests of the C wrappers stay below this many times
+#    their source. A behaviour test of the node runtime goes to
+#    `crates/hypha_node/tests/runtime/` over the safe functions, not to `hypha_ffi/tests`.
+MAX_FFI_TEST_RATIO = 2.3
 
 import re
 sleep_re = re.compile(r"\b(sleep|sleep_for|usleep|sleep_ms)\s*\(")
@@ -237,6 +240,8 @@ total_test_lines = 0
 top_test_lines = 0
 test_sleeps = 0
 prod_allows = 0
+ffi_test_lines = 0
+ffi_src_lines = 0
 
 for path in files:
     cat = category(path)
@@ -254,9 +259,13 @@ for path in files:
                 top_test_lines += n
         if path not in SLEEP_ALLOWLIST:
             test_sleeps += len(sleep_re.findall(raw.decode("utf-8", errors="ignore")))
+        if path.startswith("crates/hypha_ffi/tests/"):
+            ffi_test_lines += n
     elif cat in ("rust_prod", "ffi_src"):
         text = open(path, "r", encoding="utf-8", errors="ignore").read()
         prod_allows += len(allow_re.findall(text))
+        if cat == "ffi_src":
+            ffi_src_lines += text.count("\n")
 
 if total_test_lines > 0:
     top_share = 100.0 * top_test_lines / total_test_lines
@@ -273,6 +282,12 @@ if test_sleeps > MAX_TEST_SLEEPS:
         f"  sleep calls in tests grew to {test_sleeps} (max {MAX_TEST_SLEEPS}); "
         f"use bounded condition polling instead of raw sleep"
     )
+ffi_ratio = ffi_test_lines / ffi_src_lines if ffi_src_lines else 0.0
+if ffi_ratio > MAX_FFI_TEST_RATIO:
+    ratchet_errors.append(
+        f"  hypha_ffi tests grew to {ffi_ratio:.2f} times its source (max {MAX_FFI_TEST_RATIO:.1f}); "
+        f"test node behaviour in crates/hypha_node/tests/runtime/ over the safe functions"
+    )
 if prod_allows > MAX_PROD_ALLOWS:
     ratchet_errors.append(
         f"  #[allow(...)] in prod Rust grew to {prod_allows} (max {MAX_PROD_ALLOWS}); "
@@ -288,7 +303,8 @@ print(
     f"OK: sizes, boundaries, and antipattern ratchets pass "
     f"({len(PROD_RATCHET)} prod ratcheted, {len(SOFT_RATCHET)} test/doc grandfathered, "
     f"top-test {top_share:.1f}%<={MAX_TOP_TEST_SHARE_PCT:.1f}%, "
-    f"test-sleeps {test_sleeps}<={MAX_TEST_SLEEPS}, prod-allows {prod_allows}<={MAX_PROD_ALLOWS})."
+    f"test-sleeps {test_sleeps}<={MAX_TEST_SLEEPS}, ffi-tests {ffi_ratio:.2f}x<={MAX_FFI_TEST_RATIO:.1f}x, "
+    f"prod-allows {prod_allows}<={MAX_PROD_ALLOWS})."
 )
 PY
 

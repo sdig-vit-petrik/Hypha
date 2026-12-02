@@ -391,7 +391,7 @@ fn newest_only(
     let cycle = stepping(set, period_nanos, move |step| {
         let view = step.binding(0).expect("the input");
         let report = view.health.capture;
-        let newest = step.samples(0).last().map(value_of);
+        let newest = step.samples(0).last().map(|newest| value_of(newest));
         push(
             &kept,
             (

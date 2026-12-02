@@ -28,7 +28,7 @@ pub unsafe extern "C" fn hypha_cycle_image_sample(
     try_guard(|| {
         let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(out)?;
-        let sample = image_sample(view, binding_index, sample_index)?;
+        let sample = HyphaCycleSampleView::from(image_sample(view, binding_index, sample_index)?);
         unsafe { write_out(out, sample) }
     })
 }
@@ -183,7 +183,7 @@ pub unsafe extern "C" fn hypha_cycle_image_held(
     try_guard(|| {
         let image_view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(view)?;
-        let sample = image_held(image_view, binding_index)?;
+        let sample = HyphaCycleSampleView::from(&*image_held(image_view, binding_index)?);
         unsafe { write_out(view, sample) }
     })
 }

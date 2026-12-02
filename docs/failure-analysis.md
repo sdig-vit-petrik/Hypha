@@ -83,7 +83,7 @@ Classes:
 
 | ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
 |---|---|---|---|---|---|---|
-| FM-30 | A callback throws | Application defect | Caught at the C ABI and counted (`node.callback_failures`); the run continues. | NFR-09; `hypha_ffi/node_health`, `cxx:test_callback_failure` | R | AoU-04 |
+| FM-30 | A callback throws | Application defect | Caught at the C ABI and counted (`node.callback_failures`); the run continues. | NFR-09; `hypha_node/runtime` (`waitset_runs`), `cxx:test_callback_failure` | R | AoU-04 |
 | FM-31 | A callback never returns | Application defect, a blocking call | Every callback, timer and cycle of that `WaitSet` stops, and so does the node's `~/state`. Nothing inside the process notices: hypha creates no thread. Other nodes see FM-17. | FSR-14; `execution-model.md` §6.3 | U in the process | AoU-01 |
 | FM-32 | A callback is late | Another callback of the same `WaitSet` runs long; a burst on another topic | Dispatch is bounded per turn, so one busy topic cannot starve the rest; a slow callback is counted and logged. No deadline is guaranteed. | `hypha_core/dispatch_batch_turn`; `execution-model.md` §5, §6.2 | R | AoU-01, AoU-15 |
 | FM-33 | A timer or cycle period is missed | Overload, scheduling | The miss is counted (`Timer::missedCount()`, `CycleTime::missed`). The period is not made up. | FSR-15; `hypha_core/timer_missed_count` | R | AoU-01, AoU-04 |
@@ -110,7 +110,7 @@ Classes:
 | ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
 |---|---|---|---|---|---|---|
 | FM-60 | The wall clock steps | NTP, operator | No effect on timers, ages or timeouts: they use the host monotonic clock. | FSR-16, FSR-37; `hypha_time/clock` | C | |
-| FM-61 | A node runs on simulated time in the field | The simulated-time setting left on | The node waits for `/clock`. Without a clock driver its timers and cycles never run, and it reports no fault. | FSR-17; `hypha_ffi/sim_time_environment` | U | AoU-17 |
+| FM-61 | A node runs on simulated time in the field | The simulated-time setting left on | The node waits for `/clock`. Without a clock driver its timers and cycles never run, and it reports no fault. | FSR-17; `hypha_node/runtime` (`sim_time`) | U | AoU-17 |
 | FM-62 | Send time and receive time are on different clocks | Processes on different hosts or kernels | Outside the assumed system. On one host the monotonic clock is one. | `hypha_time/cross_process_monotonic` | C by assumption | AoU-18 |
 
 ### 3.6 Configuration and build

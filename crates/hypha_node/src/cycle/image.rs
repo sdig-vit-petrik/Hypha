@@ -10,7 +10,6 @@ use super::source::CycleInputSource;
 use super::types::{
     DeadlineRequest, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
     HYPHA_CYCLE_VERDICT_USABLE, HyphaCycleBindingReport, HyphaCycleBindingView,
-    HyphaCycleSampleView,
 };
 use crate::loan::HyphaLoan;
 use crate::status::Error;
@@ -207,19 +206,6 @@ pub(crate) struct LentMessage {
     loan: HyphaLoan,
 }
 
-fn sample_view(sample: &hypha_cycle::HistorySample) -> HyphaCycleSampleView {
-    // Valid for the step: bytes read in place move only between steps.
-    let (payload, payload_len) = sample.payload.raw_parts();
-    HyphaCycleSampleView {
-        payload,
-        payload_len,
-        transport_sent_nanos: sample.transport_sent_nanos,
-        sequence: sample.sequence,
-        publisher_id: sample.origin.publisher_id,
-        publisher_sequence: sample.origin.sequence,
-    }
-}
-
 /// Run `read` on the capture of binding `index` as the step sees it.
 fn with_capture<T>(
     view: &ImageView<'_>,
@@ -241,20 +227,20 @@ fn latch(view: &mut EmissionView<'_, '_>, error: Error) -> Error {
     error
 }
 
-/// Sample `sample_index` of input `binding_index` in the step's image.
+/// Sample `sample_index` of input `binding_index` in the step's image, borrowed for the
+/// step: its payload reads with `with_bytes`; `HyphaCycleSampleView::from` makes its C view.
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown binding; `NotAvailable` for an index past the
 /// samples of the step.
-pub fn image_sample(
-    view: &ImageView<'_>,
+pub fn image_sample<'a>(
+    view: &ImageView<'a>,
     binding_index: u32,
     sample_index: usize,
-) -> Result<HyphaCycleSampleView, Error> {
+) -> Result<&'a hypha_cycle::HistorySample, Error> {
     let index = hypha_cycle::widen(binding_index);
     let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
-    let sample = capture.samples.get(sample_index).ok_or(Error::NotAvailable)?;
-    Ok(sample_view(sample))
+    capture.samples.get(sample_index).map(|sample| &**sample).ok_or(Error::NotAvailable)
 }
 
 /// Reserves `len` bytes of output `output_index` for the next message of the step and
@@ -416,14 +402,18 @@ pub fn emission_commit(view: &mut EmissionView<'_, '_>) -> Result<(), Error> {
 }
 
 /// The sample input `binding_index` holds in the step: the newest one before the cut,
-/// after any rejection of the step.
+/// after any rejection of the step. The capture keeps it too, so its bytes stay put for the
+/// step.
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown binding; `NotAvailable` when it holds none;
 /// `InvalidState` while its supervision is borrowed.
-pub fn image_held(view: &ImageView<'_>, binding_index: u32) -> Result<HyphaCycleSampleView, Error> {
+pub fn image_held(
+    view: &ImageView<'_>,
+    binding_index: u32,
+) -> Result<Arc<hypha_cycle::HistorySample>, Error> {
     let index = hypha_cycle::widen(binding_index);
-    let held = with_capture(view, index, |capture| capture.held().map(|s| sample_view(s)))?;
+    let held = with_capture(view, index, |capture| capture.held().cloned())?;
     held.ok_or(Error::NotAvailable)
 }
 

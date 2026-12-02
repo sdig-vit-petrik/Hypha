@@ -230,7 +230,7 @@ slower. A trigger topic at 1 kHz and a system of more than three nodes were not 
 - Two cycles of one `WaitSet` joined by a topic or a service: the same lines at two chunks
   (`service_lockstep.rs`).
 - A driver, a participant that echoes it and a stage triggered by both: the same steps in either
-  turn order (`clock_driver.rs`).
+  turn order (`hypha_node/tests/runtime/clock_driver.rs`).
 
 Not tested: a topic between two `WaitSet`s of one node, a cycle triggered by its own output, and
 chains longer than three nodes.

@@ -87,7 +87,7 @@ tests = [
   "hypha_core/frame_validation",
   "hypha_wire/sequence_validator",
   "hypha_sdk/subscriber_integrity_stats",
-  "hypha_ffi/delivery_transport_age",
+  "hypha_node/runtime",
   "hypha_cycle/trigger_capture",
 ]
 evidence = "a harness, by hand (corrupt, future, reordered frames from a peer process). A trigger sample of a triggered cycle is judged by age once, by the trigger schedule when its turn drains it (`hypha_runtime::trigger_schedule`, Late: excluded and counted in `age_rejections_total`); the capture delivers it without a second check, so a step that runs later in the turn holds it although the capture judges the port Stale (execution-model §6.6 item 2; `the_firing_sample_is_delivered_even_past_its_limit_at_capture`)."
@@ -102,13 +102,13 @@ tests = [
 
 [[requirement]]
 id = "FSR-12"
-tests = ["hypha_ffi/subscriber_delivery_mode", "cxx:test_subscriber"]
+tests = ["hypha_node/runtime", "hypha_ffi/subscriber_delivery_mode", "cxx:test_subscriber"]
 
 [[requirement]]
 id = "FSR-13"
 tests = [
   "hypha_iceoryx2/notification",
-  "hypha_ffi/waitset_wakeups",
+  "hypha_node/runtime",
   "hypha_iceoryx2/waitset_wake_cadence",
 ]
 
@@ -127,8 +127,7 @@ tests = ["hypha_time/clock", "hypha_time/cross_process_monotonic", "cxx:test_clo
 [[requirement]]
 id = "FSR-17"
 tests = [
-  "hypha_ffi/sim_time_environment",
-  "hypha_ffi/sim_time_waitset_turn",
+  "hypha_node/runtime",
   "cxx:test_clock_driver",
   "cxx:test_time_jump",
 ]
@@ -138,6 +137,7 @@ id = "FSR-18"
 tests = [
   "hypha_core/parameters",
   "hypha_core/parameter_constraints",
+  "hypha_node/runtime",
   "hypha_ffi/parameter_boundary",
   "cxx:test_parameters",
 ]
@@ -158,7 +158,7 @@ evidence = "the installed SDK flow (`scripts/test-installed-sdk.sh`)"
 
 [[requirement]]
 id = "FSR-22"
-tests = ["hypha_tools/echo_plot_cli", "hypha_sdk/stream_follower", "hypha_ffi/introspection_rows"]
+tests = ["hypha_tools/echo_plot_cli", "hypha_sdk/stream_follower", "hypha_node/runtime"]
 
 [[requirement]]
 id = "FSR-23"
@@ -231,7 +231,7 @@ tests = ["hypha_log/*", "cxx:test_log_*"]
 
 [[requirement]]
 id = "FSR-37"
-tests = ["hypha_ffi/sim_time_rewind", "hypha_tools/playback_scenarios", "hypha_core/timer_time_jump", "hypha_node/runtime"]
+tests = ["hypha_tools/playback_scenarios", "hypha_core/timer_time_jump", "hypha_node/runtime"]
 
 [[requirement]]
 id = "FSR-38"
@@ -249,7 +249,7 @@ tests = ["hypha_cycle/input_supervision", "cxx:test_input_supervision"]
 
 [[requirement]]
 id = "FSR-41"
-tests = ["hypha_ffi/introspection_snapshot", "cxx:test_node_introspection"]
+tests = ["hypha_node/runtime", "cxx:test_node_introspection"]
 
 [[requirement]]
 id = "FSR-42"
@@ -325,8 +325,8 @@ gap = "Fuzzing is not in CI and runs by hand."
 
 [[requirement]]
 id = "NFR-09"
-tests = ["hypha_ffi/node_health", "cxx:cycle_step_exception_is_logged"]
-evidence = "`node_health`: a foreign callback status 7; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection"
+tests = ["hypha_node/runtime", "cxx:cycle_step_exception_is_logged"]
+evidence = "`waitset_runs`: a callback failure with the status `Panic` (7) is counted and the run goes on; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection"
 
 [[requirement]]
 id = "NFR-10"

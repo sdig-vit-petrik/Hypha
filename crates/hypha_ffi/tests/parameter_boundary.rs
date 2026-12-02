@@ -1,152 +1,90 @@
-//! Reading parameters through the C ABI: absent, malformed, or the stored kind.
+//! Reading parameters through the C ABI: what each read writes, a text value borrowed from
+//! the configuration, a name that is not UTF-8, and the unread-keys buffer. What a read finds
+//! is tested over the safe functions in `hypha_node/tests/runtime/parameters.rs`.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
-use crate::common::{config_value, create_node_with_file, stored_text, unique};
+use crate::common::{
+    config_list_value, config_value, create_node_with_file, empty_config_value, stored_text, unique,
+};
 
-use std::ffi::CString;
 use std::ptr;
 
 use hypha_ffi::*;
 
-fn create_node(name: &str, parameters: &str) -> *mut HyphaNode {
+const PARAMETERS: &str = "port = 7\nratio = 0.5\nflag = true\ngreeting = 'hello world'\n\
+                          names = [\"imu\", \"gps\"]\n[[sensors]]\ntopic = \"/imu\"\n";
+
+fn create_node(label: &str) -> *mut HyphaNode {
     let path = std::env::temp_dir().join(unique("parameters.toml"));
-    std::fs::write(&path, parameters).expect("write parameter fixture");
-    let node = create_node_with_file(name, Some(&path));
+    std::fs::write(&path, PARAMETERS).expect("write parameter fixture");
+    let node = create_node_with_file(&unique(label), Some(&path));
     std::fs::remove_file(&path).expect("remove parameter fixture");
     node
 }
 
-#[test]
-fn invalid_configuration_is_rejected_before_transport_startup() {
-    let name = CString::new(unique("invalid_config")).expect("node name");
-    let path = std::env::temp_dir().join(unique("invalid_parameters.toml"));
-    std::fs::write(&path, "broken = [\n").expect("write invalid parameter fixture");
-    let path_text = CString::new(path.to_string_lossy().as_bytes()).expect("parameter path");
-    let mut node = ptr::null_mut();
-    let status = unsafe {
-        hypha_node_create(
-            name.as_ptr(),
-            name.as_bytes().len(),
-            path_text.as_ptr(),
-            path_text.as_bytes().len(),
-            ptr::null(),
-            &raw mut node,
-        )
-    };
-    std::fs::remove_file(path).expect("remove invalid parameter fixture");
-    assert_eq!(status, HyphaStatus::InvalidArgument);
-    assert!(node.is_null());
+fn length(config: *const HyphaConfig, list: &[u8]) -> (HyphaParamResult, usize) {
+    let mut out = 77_usize;
+    let result =
+        unsafe { hypha_config_list_len(config, list.as_ptr().cast(), list.len(), &raw mut out) };
+    (result, out)
 }
 
 #[test]
-fn every_scalar_kind_is_returned_as_stored() {
-    let node = create_node(
-        &unique("good"),
-        "flag=true\nsmall=-7\nbig=-9000000000\nratio=0.5\nprecise=0.25\nwhole_float=5.0\n",
-    );
+fn each_read_writes_its_value_with_its_kind() {
+    let node = create_node("kinds");
     let config = unsafe { hypha_node_config(node) };
-
+    let (result, port) = config_value(config, "port");
+    assert_eq!(
+        (result, port.kind, port.int_value),
+        (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_INT, 7)
+    );
+    let (result, ratio) = config_value(config, "ratio");
+    let read = (result, ratio.kind, ratio.float_value);
+    assert_eq!(read, (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_FLOAT, 0.5));
     let (result, flag) = config_value(config, "flag");
     assert_eq!(
         (result, flag.kind, flag.bool_value),
         (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_BOOL, 1)
     );
-
-    let (result, small) = config_value(config, "small");
-    assert_eq!(
-        (result, small.kind, small.int_value),
-        (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_INT, -7)
-    );
-
-    let (result, big) = config_value(config, "big");
-    assert_eq!(
-        (result, big.kind, big.int_value),
-        (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_INT, -9_000_000_000)
-    );
-
-    let (result, ratio) = config_value(config, "ratio");
-    assert_eq!(
-        (result, ratio.kind, ratio.float_value),
-        (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_FLOAT, 0.5)
-    );
-
-    let (result, precise) = config_value(config, "precise");
-    assert_eq!(
-        (result, precise.kind, precise.float_value),
-        (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_FLOAT, 0.25)
-    );
-
-    // A float written as a whole number in TOML is still a float in the value.
-    let (result, whole) = config_value(config, "whole_float");
-    assert_eq!(
-        (result, whole.kind, whole.float_value),
-        (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_FLOAT, 5.0)
-    );
-
+    assert_eq!(length(config, b"names"), (HyphaParamResult::Ok, 2));
+    let (result, topic) = config_list_value(config, "sensors", 0, "topic");
+    assert_eq!((result, topic.kind), (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_TEXT));
+    assert_eq!(stored_text(&topic), b"/imu");
     unsafe { hypha_node_destroy(node) };
 }
 
 #[test]
-fn a_value_of_another_kind_is_returned_as_stored_not_converted() {
-    let node =
-        create_node("kinds", "flag='perhaps'\ncount=-1\nratio=\"one point five\"\nquoted=\"5\"\n");
+fn a_read_that_finds_no_value_writes_nothing() {
+    let node = create_node("nothing");
     let config = unsafe { hypha_node_config(node) };
-
-    let (result, flag) = config_value(config, "flag");
-    assert_eq!((result, flag.kind), (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_TEXT));
-    assert_eq!(stored_text(&flag), b"perhaps");
-
-    let (result, count) = config_value(config, "count");
-    assert_eq!(
-        (result, count.kind, count.int_value),
-        (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_INT, -1)
-    );
-
-    let (result, ratio) = config_value(config, "ratio");
-    assert_eq!((result, ratio.kind), (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_TEXT));
-
-    // Text that looks like a number stays text.
-    let (result, quoted) = config_value(config, "quoted");
-    assert_eq!((result, quoted.kind), (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_TEXT));
-
+    let cases = [
+        (config_value(config, "never_set"), HyphaParamResult::Absent, "an absent scalar"),
+        (config_value(config, "names"), HyphaParamResult::Malformed, "a list read as a scalar"),
+        (config_list_value(config, "names", 2, ""), HyphaParamResult::Absent, "an absent index"),
+        (config_list_value(config, "sensors", 0, ""), HyphaParamResult::Malformed, "a table"),
+    ];
+    for ((result, value), expected, case) in cases {
+        assert_eq!((result, value.kind), (expected, empty_config_value().kind), "{case}");
+    }
+    assert_eq!(length(config, b"port"), (HyphaParamResult::Malformed, 77), "a scalar");
+    assert_eq!(length(config, b"never_set"), (HyphaParamResult::Absent, 77), "an absent list");
+    let not_utf8 = length(config, &[0xff]);
+    assert_eq!(not_utf8, (HyphaParamResult::InvalidArgument, 77), "a name that is not UTF-8");
     unsafe { hypha_node_destroy(node) };
 }
 
 #[test]
-fn a_parameter_nobody_set_is_absent_and_writes_nothing() {
-    let node = create_node(&unique("absent"), "configured=true\n");
-    let name = "never_set";
-    let mut value = crate::common::empty_config_value();
-    value.kind = 99;
-    let result = unsafe {
-        hypha_config_value(
-            hypha_node_config(node),
-            name.as_ptr().cast(),
-            name.len(),
-            &raw mut value,
-        )
-    };
-    assert_eq!(result, HyphaParamResult::Absent);
-    assert_eq!(value.kind, 99, "an absent read writes nothing");
-
-    unsafe { hypha_node_destroy(node) };
-}
-
-#[test]
-fn a_text_parameter_borrows_its_bytes_from_the_configuration() {
-    let node = create_node(&unique("text"), "greeting='hello world'\n");
+fn a_text_value_borrows_its_bytes_from_the_configuration() {
+    let node = create_node("text");
     let config = unsafe { hypha_node_config(node) };
-
     let (result, greeting) = config_value(config, "greeting");
-    assert_eq!(
-        (result, greeting.kind, greeting.text_len),
-        (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_TEXT, 11)
-    );
+    let read = (result, greeting.kind, greeting.text_len);
+    assert_eq!(read, (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_TEXT, 11));
     assert_eq!(stored_text(&greeting), b"hello world");
-    let (absent, _) = config_value(config, "absent_text");
-    assert_eq!(absent, HyphaParamResult::Absent, "a parameter nobody set is absent");
-
+    let (result, name) = config_list_value(config, "names", 0, "");
+    assert_eq!((result, name.text_len), (HyphaParamResult::Ok, 3));
+    assert_eq!(stored_text(&name), b"imu");
     unsafe { hypha_node_destroy(node) };
 }
 
@@ -161,13 +99,11 @@ fn standalone_config_reads_parameters_and_reports_unread_keys() {
     std::fs::remove_file(&path).expect("remove fixture");
     assert_eq!(status, HyphaStatus::Ok);
     assert!(!config.is_null());
-
     let (read_status, rate) = config_value(config, "rate");
     assert_eq!(
         (read_status, rate.kind, rate.int_value),
         (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_INT, 25)
     );
-
     let mut len = 0_usize;
     assert_eq!(
         unsafe {
@@ -190,6 +126,5 @@ fn standalone_config_reads_parameters_and_reports_unread_keys() {
         HyphaStatus::Ok
     );
     assert_eq!(buf.as_slice(), b"ctrl.kp\nctrl.unused");
-
     unsafe { hypha_config_destroy(config) };
 }

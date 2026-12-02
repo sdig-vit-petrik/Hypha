@@ -1,6 +1,5 @@
-//! Fixtures of the tests on simulated time: the clock, publishers and subscribers, and the
-//! frames they send and take.
-//! The clock is process-wide, so a case that moves it holds [`SERIAL`].
+//! Publishers, subscribers and the frames they send and take, for the boundary tests. A case
+//! that changes process-wide state holds [`SERIAL`].
 
 #![allow(
     clippy::expect_used,
@@ -8,42 +7,15 @@
     reason = "a module shared by several test binaries: each uses only some of it"
 )]
 
-use std::fmt::Write as _;
 use std::ptr;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Mutex;
 
 use hypha_ffi::waitset::*;
 use hypha_ffi::*;
 
-use crate::common::{c_text, create_sim_node_with_file};
+use crate::common::c_text;
 
 pub(crate) static SERIAL: Mutex<()> = Mutex::new(());
-
-/// The period of every cycle in these tests, 50 Hz.
-pub(crate) const PERIOD_NANOS: i64 = 20_000_000;
-pub(crate) const MILLISECOND: i64 = 1_000_000;
-
-pub(crate) struct SimulatedClock {
-    _serial: MutexGuard<'static, ()>,
-}
-
-impl SimulatedClock {
-    pub(crate) fn start(nanos: i64) -> Self {
-        let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-        assert_eq!(hypha_clock_enable_sim_time(nanos), HyphaStatus::Ok as i32);
-        Self { _serial: serial }
-    }
-}
-
-pub(crate) fn set_clock(nanos: i64) {
-    assert_eq!(hypha_clock_set_sim_time(nanos), HyphaStatus::Ok as i32);
-}
-
-impl Drop for SimulatedClock {
-    fn drop(&mut self) {
-        assert_eq!(hypha_clock_disable_sim_time(), HyphaStatus::Ok as i32);
-    }
-}
 
 pub(crate) fn run_for(waitset: *mut HyphaWaitSet, nanos: u64) {
     let mut report =
@@ -132,29 +104,6 @@ pub(crate) unsafe fn send_stamped(publisher: *mut HyphaPublisher, value: u8, sta
     assert_eq!(unsafe { hypha_loan_send(loan, stamp_nanos) }, HyphaStatus::Ok);
 }
 
-/// The MD5 of `rosgraph_msgs/Clock`, the identity of `/clock` frames.
-pub(crate) const CLOCK_MD5: &str = "a9c97c1d230cfc112e270351a944ee47";
-
-/// A node that runs on simulated time. The parameter file is written, read, and removed.
-pub(crate) fn create_sim_node(label: &str) -> *mut HyphaNode {
-    create_sim_node_with_triggers(label, &[])
-}
-
-/// A node on simulated time with one trigger table per limit in `silences_ms`
-/// (`crate::common::supervision::trigger_port`).
-pub(crate) fn create_sim_node_with_triggers(label: &str, silences_ms: &[i64]) -> *mut HyphaNode {
-    let path = std::env::temp_dir().join(format!("{label}.toml"));
-    let mut text = String::new();
-    for ms in silences_ms {
-        let port = crate::common::supervision::trigger_port(*ms);
-        writeln!(text, "[ports.inputs.{port}]\nsilence_ms = {ms}").expect("write to a String");
-    }
-    std::fs::write(&path, text).expect("write the parameter file");
-    let node = create_sim_node_with_file(label, Some(&path));
-    std::fs::remove_file(&path).unwrap_or_default();
-    node
-}
-
 /// A publisher of `topic` that declares the test policy, as every test subscriber
 /// does, so either endpoint may open the topic first.
 pub(crate) unsafe fn open_publisher(
@@ -239,20 +188,6 @@ pub(crate) unsafe fn open_subscriber(
     subscriber
 }
 
-pub(crate) unsafe fn clock_publisher(node: *mut HyphaNode) -> *mut HyphaPublisher {
-    unsafe { open_publisher(node, "/clock", "rosgraph_msgs/Clock", CLOCK_MD5, "") }
-}
-
-/// Publish one `/clock` sample that carries `nanos` of simulated time.
-pub(crate) unsafe fn publish_clock(publisher: *mut HyphaPublisher, nanos: u64) {
-    let secs = u32::try_from(nanos / 1_000_000_000).expect("the clock fits ROS time");
-    let subsec = u32::try_from(nanos % 1_000_000_000).expect("the clock fits ROS time");
-    let mut payload = [0_u8; 8];
-    payload[..4].copy_from_slice(&secs.to_le_bytes());
-    payload[4..].copy_from_slice(&subsec.to_le_bytes());
-    unsafe { send_payload(publisher, &payload) };
-}
-
 pub(crate) unsafe fn send_payload(publisher: *mut HyphaPublisher, payload: &[u8]) {
     let mut loan = ptr::null_mut();
     let mut bytes = ptr::null_mut();
@@ -271,13 +206,4 @@ pub(crate) unsafe fn receive_payload(subscriber: *mut HyphaSubscriber) -> Option
     let received = unsafe { crate::common::receive::receive(subscriber) };
     assert!(received.is_ok(), "the receive is refused: {:?}", received.as_ref().err());
     received.ok().flatten().map(|frame| frame.payload)
-}
-
-/// Take the next sample of `subscriber`: its payload and its header send times.
-pub(crate) unsafe fn receive_frame(
-    subscriber: *mut HyphaSubscriber,
-) -> Option<(Vec<u8>, crate::common::receive::SendTimes)> {
-    let received = unsafe { crate::common::receive::receive(subscriber) };
-    assert!(received.is_ok(), "the receive is refused: {:?}", received.as_ref().err());
-    received.ok().flatten().map(|frame| (frame.payload, frame.sent))
 }

@@ -6,8 +6,8 @@ use hypha_node::cycle::HyphaCycleInputMode;
 use hypha_node::safe::{self, CallbackAction, HyphaPublisher, HyphaWaitSet};
 
 use crate::common::{
-    Bus, Cycle, MS, clock_publisher, cycle, cycle_answering, publish_clock, run, run_until, send,
-    set_clock, source, trigger_tables,
+    Bus, Cycle, HANG_LIMIT, MS, clock_publisher, cycle, cycle_answering, publish_clock, run,
+    run_until, send, set_clock, source, trigger_tables,
 };
 
 use HyphaCycleInputMode::{Latest, Queued};
@@ -26,19 +26,32 @@ fn idle_50_hz(
     cycle
 }
 
+/// The steps after which a counted test stops its run: the run ends on a count, not on a
+/// span of host time (#64).
+const STEPS: u64 = 10;
+
+/// Stop at step [`STEPS`].
+fn stop_at_last(step: u64) -> CallbackAction {
+    if step >= STEPS { CallbackAction::Stop } else { CallbackAction::Continue }
+}
+
+/// Run `set` until a step stops it; only a hang reaches the limit.
+fn until_stopped(set: &HyphaWaitSet) {
+    let report = safe::waitset_run(set, Some(HANG_LIMIT)).expect("a run");
+    assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "only a hang ends it otherwise");
+}
+
 #[test]
 fn an_idle_50_hz_cycle_wakes_its_waitset_once_per_step() {
     let bus = Bus::new("wakeups");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let cycle = idle_50_hz(&bus, set, |_| CallbackAction::Continue);
+    let cycle = idle_50_hz(&bus, set, stop_at_last);
     let before = bus.sweeps();
-    assert_eq!(run(set, 1_000 * MS).reason, safe::HYPHA_RUN_REASON_DEADLINE);
+    until_stopped(set);
     let turns = bus.sweeps().saturating_sub(before);
-    // A loaded host runs fewer steps; the wakes per step are the claim, not the count.
-    let steps = cycle.steps();
-    assert!(steps >= 1, "a 50 Hz cycle ran no step in one second");
-    assert!(turns <= 2 * steps + 2, "{turns} turns for {steps} steps: the cycle polls");
+    assert_eq!(cycle.steps(), STEPS);
+    assert!(turns <= 2 * STEPS + 2, "{turns} turns for {STEPS} steps: the cycle polls");
 }
 
 #[test]
@@ -99,15 +112,13 @@ fn an_idle_trigger_wakes_its_waitset_for_its_silence_limit_alone() {
     let bus = Bus::with_parameters("trigger_idle", &trigger_tables(&[50]));
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let cycle = cycle(set, 0);
+    let cycle = cycle_answering(set, 0, stop_at_last);
     let _publishers = triggers(&bus, set, &cycle, &[50]);
     let before = bus.sweeps();
-    run(set, 1_000 * MS);
+    until_stopped(set);
     let turns = bus.sweeps().saturating_sub(before);
-    // A loaded host runs fewer fallbacks; the wakes per fallback are the claim.
-    let fallbacks = cycle.steps();
-    assert!(fallbacks >= 1, "no fallback ran in 1 s");
-    assert!(turns <= 3 * fallbacks + 2, "{turns} turns for {fallbacks} fallbacks");
+    assert_eq!(cycle.steps(), STEPS, "one fallback a silence limit");
+    assert!(turns <= 3 * STEPS + 2, "{turns} turns for {STEPS} fallbacks");
 }
 
 #[test]
@@ -115,7 +126,7 @@ fn a_wildcard_among_triggers_polls_at_a_tenth_of_the_shortest_limit() {
     let bus = Bus::with_parameters("trigger_wild", &trigger_tables(&[100, 10_000]));
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
-    let cycle = cycle(set, 0);
+    let cycle = cycle_answering(set, 0, stop_at_last);
     let (_, _publisher, literal) = bus.topic(8);
     let pattern = format!("/{}/**", hypha_testkit::unique_name("wild"));
     let inputs =
@@ -127,11 +138,13 @@ fn a_wildcard_among_triggers_polls_at_a_tenth_of_the_shortest_limit() {
     }
     safe::cycle_commit(set, cycle.id).expect("a commit");
     let before = bus.sweeps();
-    run(set, 1_000 * MS);
+    until_stopped(set);
     let turns = bus.sweeps().saturating_sub(before);
-    // A 10 ms poll, a tenth of the 100 ms limit: about 100 turns and 10 fallbacks. A poll
-    // at a tenth of the wildcard's own limit gives about 10, one every millisecond 1000.
-    assert!((20..=400).contains(&turns), "{turns} turns in 1 s");
+    // Each fallback of the 100 ms trigger is ten 10 ms polls, a tenth of that limit. A
+    // poll at a tenth of the wildcard's own limit, 1 s, gives one turn a fallback. The
+    // lower bound needs the host to wake a 10 ms wait three times in 100 ms.
+    assert_eq!(cycle.steps(), STEPS);
+    assert!((3 * STEPS..=40 * STEPS).contains(&turns), "{turns} turns for {STEPS} fallbacks");
 }
 
 #[test]

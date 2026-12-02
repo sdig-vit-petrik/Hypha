@@ -8,5 +8,5 @@ This crate holds the C wrappers over `hypha_node::safe` and nothing else. The ro
 - A new `extern "C" fn` needs the owner's approval and a `docs/features.md` row.
 - An ABI change updates the header, `abi.revision`, the C++ backend headers, the Rust bindings and the tests in one change.
 - Beside each changed declaration and wrapper, state the buffer sizes, who owns each pointer, what a null argument does and who destroys what.
-- Tests here cover the boundary contract only: null and invalid arguments, status mapping, ownership and drop. The logic is tested once in the crate that owns it.
+- Tests here cover the boundary contract only: null and invalid arguments, status mapping, buffer sizes, ownership and drop. The logic is tested once in the crate that owns it; node runtime behaviour goes to `crates/hypha_node/tests/runtime/` (`docs/architecture.md` §7).
 - A change to `src/` reaches every C++ test. Run `ctest --test-dir build -R '^test_hypha'` after `./build.sh --tests`, and use the installed SDK flow (`scripts/test-installed-sdk.sh`) when installed headers change.

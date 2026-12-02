@@ -133,13 +133,18 @@ impl Bus {
 
     /// The turns the node's `WaitSet` has run (`node.sweeps`).
     pub(crate) fn sweeps(&self) -> u64 {
-        let mut sweeps = None;
-        safe::node_metrics(Some(&self.node), &mut |name, value| {
-            if name == "node.sweeps" {
-                sweeps = Some(value);
+        self.metric("node.sweeps")
+    }
+
+    /// The node's metric `name`.
+    pub(crate) fn metric(&self, name: &str) -> u64 {
+        let mut found = None;
+        safe::node_metrics(Some(&self.node), &mut |metric, value| {
+            if metric == name {
+                found = Some(value);
             }
         });
-        sweeps.expect("the node counts its sweeps")
+        found.expect("the node emits the metric")
     }
 
     /// A publisher of `topic` under the test policy, with a payload bound of `bound`

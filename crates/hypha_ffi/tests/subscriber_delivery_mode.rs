@@ -1,4 +1,6 @@
-//! One subscriber has one delivery style: the second claim is refused with `InvalidOperation`.
+//! A refused C attach of a subscriber read by owning receives fills no id and keeps its
+//! context. The delivery-style rules are tested over the safe functions in
+//! `hypha_node/tests/runtime/subscriptions.rs`.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
@@ -12,8 +14,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_ffi::waitset::*;
 use hypha_ffi::*;
-
-const MILLISECOND: u64 = 1_000_000;
 
 /// Counts the data deliveries and the context releases of one fixture.
 #[derive(Default)]
@@ -120,17 +120,6 @@ impl Fixture {
         Self { node, publisher, subscriber, waitset, counters: Box::default() }
     }
 
-    fn publish(&self, byte: u8) {
-        let mut loan = ptr::null_mut();
-        let mut bytes = ptr::null_mut();
-        let loaned =
-            unsafe { hypha_publisher_loan_frame(self.publisher, 1, &raw mut loan, &raw mut bytes) };
-        assert_eq!(loaned, HyphaStatus::Ok);
-        unsafe { *bytes = byte };
-        assert_eq!(unsafe { hypha_loan_send(loan, -1) }, HyphaStatus::Ok);
-    }
-
-    /// Attach the subscriber for event-driven dispatch with this fixture's counters.
     fn attach(&self) -> (HyphaStatus, HyphaAttachmentId) {
         let waitset = self.waitset;
         let mut attachment = 99;
@@ -158,14 +147,6 @@ impl Fixture {
             Err(status) => status,
         }
     }
-
-    fn run_for(&self, limit_nanos: u64) -> HyphaWaitSetRunReport {
-        let mut report =
-            HyphaWaitSetRunReport { reason: 9, status: 9, attachment: 9, slow_callbacks: 9 };
-        let status = unsafe { hypha_waitset_run(self.waitset, limit_nanos, &raw mut report) };
-        assert_eq!(status, HyphaStatus::Ok);
-        report
-    }
 }
 
 impl Drop for Fixture {
@@ -174,23 +155,6 @@ impl Drop for Fixture {
         unsafe { hypha_publisher_destroy(self.publisher) };
         unsafe { hypha_node_destroy(self.node) };
     }
-}
-
-#[test]
-fn an_attached_subscriber_refuses_an_owning_receive_and_keeps_the_sample() {
-    let fixture = Fixture::new("attach_receive");
-    assert_eq!(fixture.attach().0, HyphaStatus::Ok);
-    fixture.publish(7);
-
-    assert_eq!(fixture.receive(), HyphaStatus::InvalidOperation);
-
-    let report = fixture.run_for(100 * MILLISECOND);
-    assert_eq!(report.reason, HYPHA_RUN_REASON_DEADLINE);
-    assert_eq!(
-        fixture.counters.deliveries.load(Ordering::SeqCst),
-        1,
-        "the refused receive consumed nothing"
-    );
 }
 
 #[test]
@@ -207,32 +171,4 @@ fn a_subscriber_read_by_owning_receive_refuses_an_attach() {
         0,
         "a refused attach transfers no context"
     );
-}
-
-#[test]
-fn a_subscriber_read_by_hand_still_receives() {
-    let fixture = Fixture::new("hand");
-    fixture.publish(7);
-
-    assert_eq!(fixture.receive(), HyphaStatus::Ok);
-}
-
-#[test]
-fn one_waitset_does_not_attach_one_subscriber_twice() {
-    let fixture = Fixture::new("same_waitset_twice");
-    assert_eq!(fixture.attach().0, HyphaStatus::Ok);
-
-    assert_eq!(fixture.attach().0, HyphaStatus::InvalidState);
-}
-
-#[test]
-fn a_detached_subscriber_can_attach_again() {
-    let fixture = Fixture::new("reattach");
-    let (first, attachment) = fixture.attach();
-    assert_eq!(first, HyphaStatus::Ok);
-    assert_eq!(unsafe { hypha_waitset_detach(fixture.waitset, attachment) }, HyphaStatus::Ok);
-
-    let (second, _) = fixture.attach();
-
-    assert_eq!(second, HyphaStatus::Ok, "dispatch stays the style of this subscriber");
 }

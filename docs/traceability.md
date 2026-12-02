@@ -22,19 +22,19 @@ row from a test run.
 | FSR-06 | `hypha_iceoryx2/payload_capacity`, `hypha_ffi/publisher_payload_capacity`, `cxx:test_publish_receive_status` |  |
 | FSR-07 | `hypha_iceoryx2/latch_history`, `hypha_iceoryx2/latch_publisher_lifetime`, `hypha_iceoryx2/latch_raw_payload`, `hypha_sdk/latch_late_joiner_integrity` |  |
 | FSR-09 | `hypha_wire/mandatory_integrity_footer`, `hypha_wire/frame`, `hypha_wire/publisher_identity` |  |
-| FSR-10 | `hypha_core/frame_validation`, `hypha_wire/sequence_validator`, `hypha_sdk/subscriber_integrity_stats`, `hypha_ffi/delivery_transport_age`, `hypha_cycle/trigger_capture`; a harness, by hand (corrupt, future, reordered frames from a peer process). A trigger sample of a triggered cycle is judged by age once, by the trigger schedule when its turn drains it (`hypha_runtime::trigger_schedule`, Late: excluded and counted in `age_rejections_total`); the capture delivers it without a second check, so a step that runs later in the turn holds it although the capture judges the port Stale (execution-model §6.6 item 2; `the_firing_sample_is_delivered_even_past_its_limit_at_capture`). | The zero-copy window after the check is accepted (architecture §3.4). The trigger schedule's age check is a unit test of `hypha_runtime`, which a test reference cannot name. |
+| FSR-10 | `hypha_core/frame_validation`, `hypha_wire/sequence_validator`, `hypha_sdk/subscriber_integrity_stats`, `hypha_node/runtime`, `hypha_cycle/trigger_capture`; a harness, by hand (corrupt, future, reordered frames from a peer process). A trigger sample of a triggered cycle is judged by age once, by the trigger schedule when its turn drains it (`hypha_runtime::trigger_schedule`, Late: excluded and counted in `age_rejections_total`); the capture delivers it without a second check, so a step that runs later in the turn holds it although the capture judges the port Stale (execution-model §6.6 item 2; `the_firing_sample_is_delivered_even_past_its_limit_at_capture`). | The zero-copy window after the check is accepted (architecture §3.4). The trigger schedule's age check is a unit test of `hypha_runtime`, which a test reference cannot name. |
 | FSR-11 | `hypha_cycle/input_supervision`, `cxx:test_input_supervision` |  |
-| FSR-12 | `hypha_ffi/subscriber_delivery_mode`, `cxx:test_subscriber` |  |
-| FSR-13 | `hypha_iceoryx2/notification`, `hypha_ffi/waitset_wakeups`, `hypha_iceoryx2/waitset_wake_cadence` |  |
+| FSR-12 | `hypha_node/runtime`, `hypha_ffi/subscriber_delivery_mode`, `cxx:test_subscriber` |  |
+| FSR-13 | `hypha_iceoryx2/notification`, `hypha_node/runtime`, `hypha_iceoryx2/waitset_wake_cadence` |  |
 | FSR-14 | `hypha_iceoryx2/housekeeping_creates_no_thread`, `hypha_ffi/waitset_cross_thread_stop` |  |
 | FSR-15 | `hypha_core/timer_missed_count`, `hypha_core/timer_reset`, `hypha_time/cadence_policies` |  |
 | FSR-16 | `hypha_time/clock`, `hypha_time/cross_process_monotonic`, `cxx:test_clock` |  |
-| FSR-17 | `hypha_ffi/sim_time_environment`, `hypha_ffi/sim_time_waitset_turn`, `cxx:test_clock_driver`, `cxx:test_time_jump` |  |
-| FSR-18 | `hypha_core/parameters`, `hypha_core/parameter_constraints`, `hypha_ffi/parameter_boundary`, `cxx:test_parameters` |  |
+| FSR-17 | `hypha_node/runtime`, `cxx:test_clock_driver`, `cxx:test_time_jump` |  |
+| FSR-18 | `hypha_core/parameters`, `hypha_core/parameter_constraints`, `hypha_node/runtime`, `hypha_ffi/parameter_boundary`, `cxx:test_parameters` |  |
 | FSR-19 | `run:check`; `scripts/check-deps.sh` (`check.sh`): only `hypha_node` depends on `hypha_iceoryx2`, and no Rust crate depends on `hypha_ffi`; `check.sh` checks the generated header |  |
 | FSR-20 | `cxx:*`, `hypha_sdk/*` |  |
 | FSR-21 | `hypha_msggen/*`, `hypha_msgs/messages`; the installed SDK flow (`scripts/test-installed-sdk.sh`) |  |
-| FSR-22 | `hypha_tools/echo_plot_cli`, `hypha_sdk/stream_follower`, `hypha_ffi/introspection_rows` |  |
+| FSR-22 | `hypha_tools/echo_plot_cli`, `hypha_sdk/stream_follower`, `hypha_node/runtime` |  |
 | FSR-23 | `hypha_sdk/schema_retention`, `hypha_ffi/schema_hash_resolution`, `hypha_iceoryx2/schema_retention` |  |
 | FSR-24 | `hypha_tools/test_recorder_player_core`, `hypha_tools/record_sync`, `hypha_tools/utc_replay_bus`, `hypha_tools/play_flow_control`, `hypha_node/runtime` |  |
 | FSR-25 | `hypha_iceoryx2/start_order_matrix` |  |
@@ -48,10 +48,10 @@ row from a test run.
 | FSR-32 | `hypha_tools/test_foxglove_protocol` |  |
 | FSR-35 | `hypha_tools/launch_supervisor`, `hypha_tools/launch_session_lifecycle`, `hypha_tools/test_launch_units` |  |
 | FSR-36 | `hypha_log/*`, `cxx:test_log_*` |  |
-| FSR-37 | `hypha_ffi/sim_time_rewind`, `hypha_tools/playback_scenarios`, `hypha_core/timer_time_jump`, `hypha_node/runtime` |  |
+| FSR-37 | `hypha_tools/playback_scenarios`, `hypha_core/timer_time_jump`, `hypha_node/runtime` |  |
 | FSR-38 | `hypha_cycle/*`, `hypha_node/runtime`, `hypha_ffi/cycle_*`, `cxx:test_cycle_node`, `cxx:test_cycle_step_faults` |  |
 | FSR-39 | `hypha_cycle/input_supervision`, `cxx:test_input_supervision` |  |
-| FSR-41 | `hypha_ffi/introspection_snapshot`, `cxx:test_node_introspection` |  |
+| FSR-41 | `hypha_node/runtime`, `cxx:test_node_introspection` |  |
 | FSR-42 | `hypha_iceoryx2/service_transport`, `hypha_sdk/service_calls`, `hypha_tools/service_cli`, `cxx:test_services`, `cxx:test_cycle_services` |  |
 | FSR-43 | `hypha_sdk/service_calls`, `hypha_tools/service_cli`, `cxx:test_services` |  |
 | FSR-44 | `hypha_tools/service_lockstep`, `cxx:test_cycle_services` |  |
@@ -68,7 +68,7 @@ row from a test run.
 | NFR-06 | None | No evidence: the 168 h run has not been made (#7). |
 | NFR-07 | Inspection: iceoryx2 is brokerless; no hypha daemon exists |  |
 | NFR-08 | `hypha_wire/*_properties`, `hypha_msgdef/*_properties`, `hypha_core/*_properties`, `hypha_msgs/*_properties`, `hypha_tools/*_properties`, `run:fuzz`; Workspace lints (panic, indexing, arithmetic); the tests are the property tests of every input parser and decoder; fuzzing, 2026-11-11; `scripts/fuzz.sh` (a `fuzz/` target per parser and decoder) | Fuzzing is not in CI and runs by hand. |
-| NFR-09 | `hypha_ffi/node_health`, `cxx:cycle_step_exception_is_logged`; `node_health`: a foreign callback status 7; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection |  |
+| NFR-09 | `hypha_node/runtime`, `cxx:cycle_step_exception_is_logged`; `waitset_runs`: a callback failure with the status `Panic` (7) is counted and the run goes on; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection |  |
 | NFR-10 | `run:coverage`; `scripts/coverage.sh` (`--fail-under-lines 80` per crate) | The coverage gate runs by hand; the apps, `hypha_node`, `hypha_sdk` and the C++ SDK have none (#15). |
 | NFR-11 | `hypha_ffi/startup_latency`; `startup_latency`: node creation, the publisher and the first send succeed on the first call, with no handshake to wait for | The 100 ms is a speed of the host, which no test asserts (#64); a target until a reference platform exists. |
 | NFR-12 | `hypha_iceoryx2/payload_capacity`, `hypha_ffi/publisher_payload_capacity`; `examples/large_payload` |  |

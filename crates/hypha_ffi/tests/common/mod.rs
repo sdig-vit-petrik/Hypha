@@ -4,7 +4,6 @@
 
 pub(crate) mod attach;
 pub(crate) mod cycle;
-pub(crate) mod introspection;
 pub(crate) mod receive;
 pub(crate) mod replay;
 pub(crate) mod supervision;
@@ -95,47 +94,6 @@ pub(crate) fn create_node_with_file(
     };
     assert_eq!(status, hypha_ffi::HyphaStatus::Ok);
     node
-}
-
-/// Create a node on simulated time, in the replay lockstep. `HYPHA_USE_SIM_TIME` and
-/// `HYPHA_ENABLE_LOCKSTEP` are set for the call only;
-/// the environment is process-wide, so the caller holds its binary's serial lock.
-pub(crate) fn create_sim_node_with_file(
-    name: &str,
-    parameters: Option<&std::path::Path>,
-) -> *mut hypha_ffi::HyphaNode {
-    let _variable = SimTimeVariable::set();
-    create_node_with_file(name, parameters)
-}
-
-/// Sets `HYPHA_USE_SIM_TIME=1` and `HYPHA_ENABLE_LOCKSTEP=1`, and restores the values they
-/// replaced on drop, also when node creation panics.
-struct SimTimeVariable {
-    previous: [Option<std::ffi::OsString>; 2],
-}
-
-impl SimTimeVariable {
-    const NAMES: [&'static str; 2] = ["HYPHA_USE_SIM_TIME", "HYPHA_ENABLE_LOCKSTEP"];
-
-    fn set() -> Self {
-        let previous = Self::NAMES.map(|name| {
-            let previous = std::env::var_os(name);
-            hypha_testkit::set_env(name, "1");
-            previous
-        });
-        Self { previous }
-    }
-}
-
-impl Drop for SimTimeVariable {
-    fn drop(&mut self) {
-        for (name, previous) in Self::NAMES.into_iter().zip(self.previous.iter_mut()) {
-            match previous.take() {
-                Some(value) => hypha_testkit::set_env(name, value),
-                None => hypha_testkit::remove_env(name),
-            }
-        }
-    }
 }
 
 #[allow(clippy::expect_used, reason = "test setup text must be a valid C string")]

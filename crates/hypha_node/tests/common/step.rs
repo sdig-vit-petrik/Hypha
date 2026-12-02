@@ -1,17 +1,15 @@
 //! What a test step gets and the helpers it reads its image with, the record a recording
-//! step keeps, and a timer whose callback is a closure.
-//!
-//! The safe API gives a step the sample views of its image, whose payload is a raw pointer
-//! that safe code cannot read. A test value therefore travels as the payload's length:
-//! [`sample`] builds the payload of a value and [`value_of`] reads it back.
+//! step keeps, and a timer and a subscription whose callback is a closure. A test value
+//! travels as a one-byte payload: [`sample`] builds it and [`value_of`] reads it back.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use hypha_node::cycle::{HyphaCycleBindingView, HyphaCycleSampleView, HyphaCycleTime};
+use hypha_cycle::HistorySample;
+use hypha_node::cycle::{HyphaCycleBindingView, HyphaCycleTime};
 use hypha_node::safe::{
     self, CallbackAction, DeliveryHandler, EmissionView, Error, ForeignCallbacks, HyphaPublisher,
-    HyphaWaitSet, ImageView, IntervalHandler,
+    HyphaSubscriber, HyphaWaitSet, ImageView, IntervalHandler, SampleDelivery, SubscriptionHandler,
 };
 use hypha_node::waitset::{
     HYPHA_ATTACH_TIMER, HyphaAttachment, HyphaAttachmentId, HyphaCallbackResult, HyphaDelivery,
@@ -34,14 +32,14 @@ impl Step<'_, '_, '_, '_> {
     }
 
     /// The samples binding `index` holds in this step; none past the last binding.
-    pub(crate) fn samples(&self, index: u32) -> Vec<HyphaCycleSampleView> {
+    pub(crate) fn samples(&self, index: u32) -> Vec<&HistorySample> {
         let count = self.binding(index).map_or(0, |view| view.health.capture.sample_count);
         (0..count).map(|at| safe::image_sample(self.image, index, at).expect("a sample")).collect()
     }
 
     /// The values of the samples binding `index` holds, oldest first.
     pub(crate) fn values(&self, index: u32) -> Vec<u8> {
-        self.samples(index).iter().map(value_of).collect()
+        self.samples(index).into_iter().map(value_of).collect()
     }
 
     /// Stage `bytes` on output `output`: reserve, copy and commit. A reserve that finds no
@@ -54,14 +52,14 @@ impl Step<'_, '_, '_, '_> {
     }
 }
 
-/// The payload of the test value `value`: `value + 1` bytes, each of them `value`.
+/// The payload of the test value `value`.
 pub(crate) fn sample(value: u8) -> Vec<u8> {
-    vec![value; usize::from(value).saturating_add(1)]
+    vec![value]
 }
 
-/// The test value a sample of [`sample`] carries.
-pub(crate) fn value_of(view: &HyphaCycleSampleView) -> u8 {
-    u8::try_from(view.payload_len.saturating_sub(1)).expect("a test value")
+/// The test value a sample carries: its first byte.
+pub(crate) fn value_of(sample: &HistorySample) -> u8 {
+    sample.payload.with_bytes(|bytes| bytes.first().copied()).expect("a test value")
 }
 
 /// Send the test value `value` stamped with framework time `stamp_nanos`.
@@ -116,6 +114,31 @@ pub(crate) fn recording(set: &HyphaWaitSet, period_nanos: u64) -> (Cycle, Log<Se
         CallbackAction::Continue
     });
     (cycle, seen)
+}
+
+/// A subscription callback that is a closure.
+struct Deliver<F>(F);
+
+impl<F: FnMut(&SampleDelivery<'_>) -> CallbackAction + Send> SubscriptionHandler for Deliver<F> {
+    fn deliver(&mut self, delivery: &SampleDelivery<'_>, _: &HyphaWaitSet) -> CallbackAction {
+        (self.0)(delivery)
+    }
+}
+
+/// A subscription handler whose callback is `deliver`.
+pub(crate) fn handler(
+    deliver: impl FnMut(&SampleDelivery<'_>) -> CallbackAction + Send + 'static,
+) -> Box<dyn SubscriptionHandler> {
+    Box::new(Deliver(deliver))
+}
+
+/// Attach `subscriber` to `set` with the callback `deliver`.
+pub(crate) fn attach_subscription(
+    set: &HyphaWaitSet,
+    subscriber: Arc<HyphaSubscriber>,
+    deliver: impl FnMut(&SampleDelivery<'_>) -> CallbackAction + Send + 'static,
+) -> HyphaAttachmentId {
+    safe::waitset_attach_subscription(set, subscriber, handler(deliver)).expect("a subscription")
 }
 
 /// The timer callback of the attach below: it takes the handler [`attach_timer`] left.

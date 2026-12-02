@@ -341,12 +341,23 @@ type Bound = Result<Option<(u8, u8)>, (Error, &'static str)>;
 /// it declares (silence, stagnation), whether the input is wired, and what the bind gives.
 type BindCase = (&'static str, &'static str, &'static str, (bool, bool), bool, Bound);
 
+/// A port table with a key the port does not know: the refusal names it.
+const UNKNOWN_KEY: BindCase = (
+    "an unknown key, named",
+    "silence_ms = 250\ncolour = \"red\"",
+    "speed",
+    (true, false),
+    true,
+    Err((Error::InvalidArgument, "unknown key 'colour'")),
+);
+
 #[test]
 fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
     use Error::{InvalidArgument, InvalidState, NotAvailable};
     let untagged =
         "an input without a table has no time limit and needs the tag hypha::unsupervised";
-    let cases: [BindCase; 8] = [
+    let cases: [BindCase; 9] = [
+        UNKNOWN_KEY,
         (
             "a declared silence limit",
             "silence_ms = 250",
