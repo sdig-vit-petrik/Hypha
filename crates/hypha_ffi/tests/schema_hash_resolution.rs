@@ -1,4 +1,5 @@
 //! The schema counters of a node: what it owns and what it refused.
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::{create_node, node_metric, schema_counts, unique};
@@ -43,7 +44,12 @@ fn health_counts_what_this_node_owns_and_refused() {
     // A lookup nobody can answer is counted as unavailable, not as an error.
     let missing = format!("/{}", unique("absent"));
     // SAFETY: the node is live until the end of the test.
-    let looked_up = hypha_node::safe::schema_lookup(unsafe { &*node }, &missing, DATA_TYPE, MD5);
+    let looked_up = hypha_node::safe::schema_lookup(
+        unsafe { node.as_ref() }.expect("the node was created"),
+        &missing,
+        DATA_TYPE,
+        MD5,
+    );
     assert_eq!(looked_up.map_err(HyphaStatus::from), Err(HyphaStatus::NotAvailable));
 
     let after = schema_counts(node);

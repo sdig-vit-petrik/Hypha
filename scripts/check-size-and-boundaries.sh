@@ -70,7 +70,6 @@ SOFT_RATCHET = {
     "crates/hypha-cxx/test/test_step_harness.cpp": 1206,
     "crates/hypha-cxx/test/test_cycle_node.cpp": 1359,
     "crates/hypha_ffi/tests/replay_fidelity.rs": 1158,
-    "crates/hypha_ffi/tests/cycle_abi/trigger.rs": 1047,
     "crates/hypha-cxx/test/test_input_supervision.cpp": 851,
     "crates/hypha_iceoryx2/tests/service_transport.rs": 898,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 853,
@@ -81,7 +80,7 @@ SOFT_RATCHET = {
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 753,
     "crates/hypha_msggen/tests/emit_cpp.rs": 715,
     "crates/hypha_ffi/tests/argument_preamble.rs": 700,
-    "crates/hypha_ffi/tests/cycle_emission.rs": 645,
+    "crates/hypha_ffi/tests/cycle_emission.rs": 609,
     "crates/hypha_msgdef/tests/resolve.rs": 670,
     "crates/hypha_cycle/tests/trigger_capture.rs": 616,
     "crates/hypha_runtime/src/trigger_schedule/tests.rs": 614,
@@ -153,9 +152,9 @@ if errors:
 # 4. Ice-cream-cone test pyramid ratchet: forbid top-layer tests (ffi/cxx/tools)
 #    from growing beyond their current share of total test LOC. Lower this ceiling
 #    as pure-core tests grow and top-layer integration monoliths shrink.
-MAX_TOP_TEST_SHARE_PCT = 62.5
+MAX_TOP_TEST_SHARE_PCT = 59.8
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
-MAX_TEST_SLEEPS = 163
+MAX_TEST_SLEEPS = 160
 SLEEP_ALLOWLIST = frozenset({
     "crates/hypha-cxx/companions/test/test_worker_stop.cpp",
     "crates/hypha-cxx/base/test/test_clock.cpp",

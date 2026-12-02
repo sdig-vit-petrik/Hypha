@@ -3,6 +3,7 @@
 #![allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 
 pub(crate) mod attach;
+pub(crate) mod cycle;
 pub(crate) mod in_place;
 pub(crate) mod introspection;
 pub(crate) mod receive;

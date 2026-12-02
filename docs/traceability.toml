@@ -235,7 +235,13 @@ tests = ["hypha_ffi/sim_time_rewind", "hypha_tools/playback_scenarios", "hypha_c
 
 [[requirement]]
 id = "FSR-38"
-tests = ["hypha_cycle/*", "hypha_ffi/cycle_*", "cxx:test_cycle_node", "cxx:test_cycle_step_faults"]
+tests = [
+  "hypha_cycle/*",
+  "hypha_node/runtime",
+  "hypha_ffi/cycle_*",
+  "cxx:test_cycle_node",
+  "cxx:test_cycle_step_faults",
+]
 
 [[requirement]]
 id = "FSR-39"

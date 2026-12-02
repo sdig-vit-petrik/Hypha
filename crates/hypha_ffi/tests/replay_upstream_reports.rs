@@ -105,7 +105,7 @@ extern "C" fn idle_step(
 
 fn progress_publishers(observer: *const HyphaNode) -> usize {
     // SAFETY: the observer is live for the call.
-    let observer = unsafe { &*observer };
+    let observer = unsafe { observer.as_ref() }.expect("the observer was created");
     let mut publishers = 0_usize;
     let mut count = |port: &hypha_node::safe::ListedServicePort<'_>| {
         if port.name.to_bytes() == b"/clock_progress" {

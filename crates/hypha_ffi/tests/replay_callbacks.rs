@@ -28,8 +28,10 @@ fn a_node_with_only_plain_callbacks_is_not_on_the_progress_topic() {
         unsafe { open_subscriber(observer, "/clock_progress", ReplayProgress::SCHEMA_HASH, 8) };
     let publishers = || {
         // SAFETY: the reader is live until it is destroyed below.
-        hypha_node::safe::subscriber_publisher_count(unsafe { &*reader })
-            .expect("the reader counts its publishers")
+        hypha_node::safe::subscriber_publisher_count(
+            unsafe { reader.as_ref() }.expect("the reader was created"),
+        )
+        .expect("the reader counts its publishers")
     };
     let plain = create_sim_node(&unique("plain"));
     let mut waitset = ptr::null_mut();

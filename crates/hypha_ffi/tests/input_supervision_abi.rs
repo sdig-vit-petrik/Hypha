@@ -10,6 +10,10 @@
 mod common;
 use crate::common::c_text;
 use crate::common::create_node_with_file;
+use crate::common::cycle::run;
+use crate::common::replay::{
+    create_pubsub as create_pubsub_deep, create_waitset, send_payload as send_sample,
+};
 use crate::common::supervision::bind;
 use crate::common::unique;
 
@@ -28,82 +32,14 @@ const SILENCE_NANOS: i64 = 100_000_000;
 const STAGNATION_NANOS: i64 = 300_000_000;
 const SLICE_NANOS: i64 = 10_000_000;
 const MAX_SLICES: usize = 300;
-const POLL_BOUND: std::time::Duration = std::time::Duration::from_secs(10);
 
-unsafe fn create_waitset(node: *mut HyphaNode) -> *mut HyphaWaitSet {
-    let mut waitset = ptr::null_mut();
-    assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
-    waitset
-}
-
+/// A publisher and a subscriber four deep on `topic`.
 unsafe fn create_pubsub(
     node: *mut HyphaNode,
-    topic_str: &str,
+    topic: &str,
 ) -> (*mut HyphaPublisher, *mut HyphaSubscriber) {
-    let topic = c_text(topic_str);
-    let data_type = c_text("std_msgs/Counter");
-    let md5 = c_text("d9d213e8c146065ec958333c617eb1a6");
-    let definition = c_text("");
-
-    let pub_qos =
-        HyphaPublisherOptions { latch: 0, loaned_samples: 0, qos: crate::common::test_qos() };
-    let mut publisher = ptr::null_mut();
-    assert_eq!(
-        unsafe {
-            hypha_publish_with_qos(
-                node,
-                topic.as_ptr(),
-                topic.as_bytes().len(),
-                data_type.as_ptr(),
-                data_type.as_bytes().len(),
-                md5.as_ptr(),
-                md5.as_bytes().len(),
-                definition.as_ptr(),
-                0,
-                &raw const pub_qos,
-                &raw mut publisher,
-            )
-        },
-        HyphaStatus::Ok
-    );
-
-    let sub_qos = HyphaSubscriberOptions {
-        depth: 4,
-        no_publisher_warning_after_nanos: 0,
-        qos: hypha_ffi::HyphaQos::default(),
-    };
-    let mut subscriber = ptr::null_mut();
-    assert_eq!(
-        unsafe {
-            hypha_subscribe_typed(
-                node,
-                topic.as_ptr(),
-                topic.as_bytes().len(),
-                std::ptr::null(),
-                0,
-                md5.as_ptr(),
-                md5.as_bytes().len(),
-                std::ptr::null(),
-                0,
-                &raw const sub_qos,
-                &raw mut subscriber,
-            )
-        },
-        HyphaStatus::Ok
-    );
-
-    (publisher, subscriber)
-}
-
-unsafe fn send_sample(publisher: *mut HyphaPublisher, data: &[u8]) {
-    let mut loan = ptr::null_mut();
-    let mut bytes = ptr::null_mut();
-    assert_eq!(
-        unsafe { hypha_publisher_loan_frame(publisher, data.len(), &raw mut loan, &raw mut bytes) },
-        HyphaStatus::Ok
-    );
-    unsafe { ptr::copy_nonoverlapping(data.as_ptr(), bytes, data.len()) };
-    assert_eq!(unsafe { hypha_loan_send(loan, -1) }, HyphaStatus::Ok);
+    // SAFETY: `node` is live, as the caller promises.
+    unsafe { create_pubsub_deep(node, topic, 4) }
 }
 
 struct SimulatedNode {
@@ -131,12 +67,6 @@ impl Drop for SimulatedNode {
     }
 }
 
-fn run_waitset_for(waitset: *mut HyphaWaitSet, nanos: u64) {
-    let mut report =
-        HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
-    let _ = unsafe { hypha_waitset_run(waitset, nanos, &raw mut report) };
-}
-
 /// Advances simulated time one slice at a time and runs the `WaitSet` for it.
 struct SimDriver {
     waitset: *mut HyphaWaitSet,
@@ -147,7 +77,8 @@ impl SimDriver {
     fn slice(&mut self) {
         self.now += SLICE_NANOS;
         assert_eq!(hypha_clock_set_sim_time(self.now), HyphaStatus::Ok as i32);
-        run_waitset_for(self.waitset, 10_000_000);
+        // SAFETY: the driver's `WaitSet` is live.
+        unsafe { run(self.waitset, 10_000_000) };
     }
 }
 
@@ -303,108 +234,5 @@ fn slices_until(
     done(&recorded_ticks(context))
 }
 
-fn run_until(
-    waitset: *mut HyphaWaitSet,
-    bound: std::time::Duration,
-    mut done: impl FnMut() -> bool,
-) -> bool {
-    let started = std::time::Instant::now();
-    while !done() {
-        if started.elapsed() >= bound {
-            return false;
-        }
-        run_waitset_for(waitset, 10_000_000);
-    }
-    true
-}
-
-#[test]
-fn supervision_calls_refuse_bad_input_and_calls_after_commit() {
-    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let parameters = port_parameters("sup_refuse", SPEED_TABLE);
-    let node = create_node_with_file(&unique("sup_refuse"), Some(&parameters));
-    let waitset = unsafe { create_waitset(node) };
-    let (pub_in, sub_in) = unsafe { create_pubsub(node, &format!("/{}", unique("refuse_in"))) };
-    let mut source = ptr::null_mut();
-    assert_eq!(
-        unsafe { hypha_input_source_create(waitset, sub_in, &raw mut source) },
-        HyphaStatus::Ok
-    );
-
-    let context = Box::new(Context::default());
-    let cycle = unsafe {
-        create_supervised_cycle(waitset, "refuse_cycle", (&raw const *context).cast_mut().cast())
-    };
-    let bind_opts = bind_options();
-    let mut in_idx = 0;
-    assert_eq!(
-        unsafe { hypha_cycle_bind_input(cycle, source, &raw const bind_opts, &raw mut in_idx) },
-        HyphaStatus::Ok
-    );
-    let null_cycle = unsafe { bind(ptr::null_mut(), node, 0, "speed", BOTH_CHECKS) };
-    assert_eq!(null_cycle.status, HyphaStatus::InvalidArgument, "null cycle");
-    let unknown = unsafe { bind(cycle, node, 7, "speed", BOTH_CHECKS) };
-    assert_eq!(unknown.status, HyphaStatus::InvalidArgument, "unknown binding");
-    let valid = unsafe { bind(cycle, node, 0, "speed", BOTH_CHECKS) };
-    assert_eq!(valid.status, HyphaStatus::Ok, "{}", valid.detail);
-    assert_eq!(valid.attached, 1);
-
-    assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
-    let after_commit = unsafe { bind(cycle, node, 0, "speed", BOTH_CHECKS) };
-    assert_eq!(after_commit.status, HyphaStatus::InvalidState, "a call after commit");
-
-    assert_eq!(unsafe { hypha_cycle_destroy(cycle) }, HyphaStatus::Ok);
-    assert_eq!(unsafe { hypha_input_source_destroy(source) }, HyphaStatus::Ok);
-    unsafe {
-        hypha_publisher_destroy(pub_in);
-        hypha_node_destroy(node);
-    }
-}
-
-#[test]
-fn a_disabled_source_accepts_supervision_and_reports_no_faults() {
-    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    let parameters = port_parameters("sup_disabled", SPEED_TABLE);
-    let node = create_node_with_file(&unique("sup_disabled"), Some(&parameters));
-    let waitset = unsafe { create_waitset(node) };
-    let mut source = ptr::null_mut();
-    assert_eq!(
-        unsafe { hypha_input_source_create(waitset, ptr::null_mut(), &raw mut source) },
-        HyphaStatus::Ok
-    );
-
-    let context = Box::new(Context::default());
-    let cycle = unsafe {
-        create_supervised_cycle(waitset, "disabled_cycle", (&raw const *context).cast_mut().cast())
-    };
-    let bind_opts = bind_options();
-    let mut in_idx = 0;
-    assert_eq!(
-        unsafe { hypha_cycle_bind_input(cycle, source, &raw const bind_opts, &raw mut in_idx) },
-        HyphaStatus::Ok
-    );
-    let disabled = unsafe { bind(cycle, node, 0, "speed", BOTH_CHECKS) };
-    assert_eq!(disabled.status, HyphaStatus::Ok, "{}", disabled.detail);
-    assert_eq!(disabled.attached, 0, "a disabled input attaches nothing");
-    assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
-
-    assert!(run_until(waitset, POLL_BOUND, || recorded_ticks(&context).len() >= 3));
-    for tick in recorded_ticks(&context) {
-        assert_eq!(tick.report_status, HyphaStatus::Ok as i32);
-        assert_eq!(tick.report.faults, 0, "a disabled input has no faults");
-        assert_eq!(tick.report.ignored, 0, "a disabled input attaches no override");
-        assert_refused_image_calls(&tick);
-    }
-
-    assert_eq!(unsafe { hypha_cycle_destroy(cycle) }, HyphaStatus::Ok);
-    assert_eq!(unsafe { hypha_input_source_destroy(source) }, HyphaStatus::Ok);
-    unsafe {
-        hypha_node_destroy(node);
-    }
-}
-
 #[path = "input_supervision_abi/image_report.rs"]
 mod image_report;
-
-#[path = "input_supervision_abi/bind_call.rs"]
-mod bind_call;

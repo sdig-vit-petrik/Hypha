@@ -61,7 +61,7 @@ unsafe fn advertise(node: *mut HyphaNode, topic: &str) -> *mut HyphaPublisher {
 /// The node's schema lookup, the safe function the Rust SDK calls.
 fn lookup(node: *mut HyphaNode, topic: &str, md5: &str) -> (HyphaStatus, usize) {
     // SAFETY: the node is live for the probe's run.
-    let node = unsafe { &*node };
+    let node = unsafe { node.as_ref() }.expect("the node was created");
     match hypha_node::safe::schema_lookup(node, topic, DATA_TYPE, md5) {
         Ok(definition) => (HyphaStatus::Ok, definition.len()),
         Err(error) => (HyphaStatus::from(error), 0),

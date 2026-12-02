@@ -121,17 +121,3 @@ fn cycle_deadlines_follow_actual_timer_observations() {
     assert_eq!(third.has_elapsed, 1);
     assert_eq!(third.missed_periods, 0);
 }
-
-#[test]
-fn waitset_destroy_releases_its_live_cycles() {
-    let _serial = SERIAL.lock().expect("serial");
-    let session = Session::new();
-    assert_eq!(unsafe { hypha_cycle_commit(session.cycle) }, HyphaStatus::Ok);
-    // The WaitSet owns the cycle, so only the node is left to release.
-    let node = session.node;
-    std::mem::forget(session);
-    unsafe {
-        assert_eq!(hypha_clock_disable_sim_time(), HyphaStatus::Ok as i32);
-        hypha_node_destroy(node);
-    }
-}

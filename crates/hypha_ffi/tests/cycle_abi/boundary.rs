@@ -1,0 +1,153 @@
+//! The arguments the cycle and source calls refuse past their first handle (the first is
+//! in `argument_preamble.rs`), the handles a refusal leaves with the caller, and one
+//! wiring pass of each registration call.
+
+use super::*;
+use crate::common::cycle::{bind_input, bind_output, commit, source};
+
+#[test]
+fn a_cycle_call_refuses_each_null_or_invalid_argument() {
+    let rig = Rig::new("cyc_args");
+    // SAFETY: the rig's handles are live; every pointer below is a live handle, a local or
+    // null, and each call is refused before it reads a null one.
+    unsafe {
+        let input = source(rig.waitset, rig.subscriber);
+        let cycle = super::common::cycle::create(
+            rig.waitset,
+            "args",
+            10_000_000,
+            Some(empty_step),
+            ptr::null_mut(),
+        );
+        let options =
+            HyphaCycleBindingOptions { mode: 0, max_samples_per_iteration: 1, optional: 0 };
+        let name = c"args_other";
+        let (mut out, mut index) = (ptr::null_mut(), 0_u32);
+        let mut health = HyphaCycleHealth::default();
+        let refused = [
+            (
+                "create, a null name",
+                hypha_cycle_create(
+                    rig.waitset,
+                    ptr::null(),
+                    4,
+                    1,
+                    Some(empty_step),
+                    ptr::null_mut(),
+                    None,
+                    &raw mut out,
+                ),
+            ),
+            (
+                "create, no step",
+                hypha_cycle_create(
+                    rig.waitset,
+                    name.as_ptr(),
+                    10,
+                    1,
+                    None,
+                    ptr::null_mut(),
+                    None,
+                    &raw mut out,
+                ),
+            ),
+            (
+                "create, a null out",
+                hypha_cycle_create(
+                    rig.waitset,
+                    name.as_ptr(),
+                    10,
+                    1,
+                    Some(empty_step),
+                    ptr::null_mut(),
+                    None,
+                    ptr::null_mut(),
+                ),
+            ),
+            ("class flag past one", hypha_cycle_set_class_based(cycle, 2)),
+            (
+                "bind input, a null source",
+                hypha_cycle_bind_input(cycle, ptr::null_mut(), &raw const options, &raw mut index),
+            ),
+            (
+                "bind input, null options",
+                hypha_cycle_bind_input(cycle, input, ptr::null(), &raw mut index),
+            ),
+            (
+                "bind input, a null index",
+                hypha_cycle_bind_input(cycle, input, &raw const options, ptr::null_mut()),
+            ),
+            (
+                "bind output, a null publisher",
+                hypha_cycle_bind_output(cycle, ptr::null_mut(), 1, &raw mut index),
+            ),
+            (
+                "bind output, a null index",
+                hypha_cycle_bind_output(cycle, rig.publisher, 1, ptr::null_mut()),
+            ),
+            ("health, a null out", hypha_cycle_health(cycle, ptr::null_mut())),
+            ("binding, a null out", hypha_cycle_binding(cycle, 0, ptr::null_mut())),
+            (
+                "source, a null out",
+                hypha_input_source_create(rig.waitset, ptr::null_mut(), ptr::null_mut()),
+            ),
+        ];
+        for (call, status) in refused {
+            assert_eq!(status, HyphaStatus::InvalidArgument, "{call}");
+        }
+        assert!(out.is_null(), "a refused create writes no handle");
+        assert_eq!(hypha_cycle_health(cycle, &raw mut health), HyphaStatus::Ok);
+        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
+        assert_eq!(hypha_input_source_destroy(input), HyphaStatus::Ok);
+        hypha_publisher_destroy(rig.publisher);
+    }
+}
+
+#[test]
+fn a_refused_bind_leaves_the_handle_with_the_caller_and_writes_the_cleared_index() {
+    let rig = Rig::new("cyc_owner");
+    // SAFETY: the rig's handles are live; the publisher changes owner only on the accepted bind.
+    unsafe {
+        let input = source(rig.waitset, rig.subscriber);
+        let cycle = super::common::cycle::create(
+            rig.waitset,
+            "owner",
+            10_000_000,
+            Some(empty_step),
+            ptr::null_mut(),
+        );
+        let unknown =
+            HyphaCycleBindingOptions { mode: u32::MAX, max_samples_per_iteration: 1, optional: 0 };
+        let mut index = 999_u32;
+        let refused = hypha_cycle_bind_input(cycle, input, &raw const unknown, &raw mut index);
+        assert_eq!((refused, index), (HyphaStatus::InvalidArgument, 0), "an unknown mode");
+        index = 999;
+        let refused = hypha_cycle_bind_output(cycle, rig.publisher, 0, &raw mut index);
+        assert_eq!((refused, index), (HyphaStatus::InvalidArgument, 0), "no message a step");
+        // The publisher stayed with the caller: the next bind takes it, and a second is refused.
+        assert_eq!(bind_output(cycle, rig.publisher, 1), 0);
+        let taken = hypha_cycle_bind_output(cycle, rig.publisher, 1, &raw mut index);
+        assert_eq!(taken, HyphaStatus::InvalidState, "the cycle owns the publisher");
+        assert_eq!(bind_input(cycle, input, HyphaCycleInputMode::Latest, 1), 0);
+        commit(cycle);
+        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
+        assert_eq!(hypha_input_source_destroy(input), HyphaStatus::Ok);
+    }
+}
+
+#[test]
+fn a_source_is_destroyed_before_or_after_its_waitset() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let node = create_node(&unique("cyc_source_life"));
+    // SAFETY: `node` is live until destroyed below; each source is destroyed once.
+    unsafe {
+        let waitset = create_waitset(node);
+        let before = source(waitset, ptr::null_mut());
+        let after = source(waitset, ptr::null_mut());
+        assert_eq!(hypha_input_source_destroy(before), HyphaStatus::Ok);
+        // The node's destruction destroys its `WaitSet`; the caller's source handle stays,
+        // and a destroyed `WaitSet` runs nothing, so the destroy is not refused.
+        hypha_node_destroy(node);
+        assert_eq!(hypha_input_source_destroy(after), HyphaStatus::Ok);
+    }
+}

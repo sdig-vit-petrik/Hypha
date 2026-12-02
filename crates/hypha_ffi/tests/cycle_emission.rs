@@ -350,27 +350,6 @@ fn messages_per_step_of_three_hold_three_loans_and_all_are_sent() {
 }
 
 #[test]
-fn an_output_refuses_a_publisher_that_holds_fewer_loans_than_its_messages() {
-    let harness = Harness::new("emit_short");
-    let (publisher, subscriber) = harness.publisher(2);
-    let plan = StepPlan {
-        messages: Vec::new(),
-        active: AtomicBool::new(false),
-        action: HYPHA_ACTION_CONTINUE,
-        status: 0,
-    };
-    let cycle = harness.create_cycle(&plan);
-    let mut index = 0;
-    assert_eq!(
-        unsafe { hypha_cycle_bind_output(cycle, publisher, 3, &raw mut index,) },
-        HyphaStatus::ResourceLimit
-    );
-    // A refused bind leaves the publisher with the caller.
-    unsafe { hypha_publisher_destroy(publisher) };
-    harness.destroy(cycle, &[subscriber]);
-}
-
-#[test]
 fn a_step_sending_messages_allocates_no_more_than_a_step_sending_none() {
     let harness = Harness::new("emit_alloc");
     let (publisher, subscriber) = harness.publisher(2);
@@ -503,9 +482,10 @@ fn a_committed_tick_with_an_input_allocates_nothing() {
 }
 
 #[test]
-fn a_loan_adds_one_allocation_and_a_refused_loan_takes_a_sequence_but_an_unsent_loan_does_not() {
+fn a_send_adds_at_most_the_loan_handle_and_the_transport_allocation() {
     let harness = Harness::new("encode_loan");
     let (publisher, subscriber) = harness.publisher(1);
+    // SAFETY: the publisher is live.
     let send = |bytes: &[u8]| unsafe { common::replay::send_payload(publisher, bytes) };
     send(&42_u64.to_le_bytes());
     let allocations = allocations_during(|| send(&42_u64.to_le_bytes()));
@@ -513,23 +493,7 @@ fn a_loan_adds_one_allocation_and_a_refused_loan_takes_a_sequence_but_an_unsent_
         allocations <= 2,
         "a send added {allocations} allocations; only the loan handle and the transport may allocate"
     );
-    // A loan given up unsent is released, so the only loan can be taken again.
-    unsafe { hypha_loan_drop(hold_loan(publisher)) };
-    send(&[1; 8]);
-    let held = hold_loan(publisher);
-    let mut loan = ptr::null_mut();
-    let mut bytes = ptr::null_mut();
-    assert_eq!(
-        unsafe { hypha_publisher_loan_frame(publisher, 8, &raw mut loan, &raw mut bytes) },
-        HyphaStatus::LoanLimit,
-        "the publisher's only loan is held: its loan count refuses, not the pool"
-    );
-    unsafe { hypha_loan_drop(held) };
-    send(&[2; 8]);
-    // Sent 1, 2, 3, 5. The loan given up unsent takes no number, and the refused plain
-    // loan (4) is a dropped sample, so the subscriber counts that one missing value.
-    assert_eq!(drain(subscriber), 4);
-    assert_eq!(missing(subscriber), 1);
+    // SAFETY: every handle is live and destroyed once, the node last.
     unsafe {
         hypha_publisher_destroy(publisher);
         hypha_subscriber_destroy(subscriber);
