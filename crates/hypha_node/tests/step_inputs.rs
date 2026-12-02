@@ -40,7 +40,9 @@ fn step(cycle: &mut HyphaStepCycle, now: i64) -> (HyphaCycleBindingView, Vec<Vec
         .step(now, |image, _emission, _at_deadline| {
             let view = image_binding(image, 0).expect("view");
             let samples = (0..view.health.capture.sample_count)
-                .map(|at| image_sample(image, 0, at).expect("sample").payload.with_bytes(<[u8]>::to_vec))
+                .map(|at| {
+                    image_sample(image, 0, at).expect("sample").payload.with_bytes(<[u8]>::to_vec)
+                })
                 .collect();
             seen = Some((view, samples));
             true
