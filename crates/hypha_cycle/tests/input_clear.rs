@@ -127,7 +127,6 @@ fn a_cleared_queued_input_drops_its_backlog_and_takes_only_later_samples() {
     assert_eq!((next.payloads, next.verdict), (vec![6], InputVerdict::Usable));
     let capture = runtime.binding_capture(0).expect("binding");
     assert_eq!(capture.received_total(), 6, "received counts every sample, cleared or not");
-    assert_eq!(capture.delivered_total(), 3, "delivered counts what a step took");
 }
 
 #[test]

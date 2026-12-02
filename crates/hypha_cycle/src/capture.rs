@@ -5,7 +5,7 @@ use std::sync::Arc;
 mod clear;
 mod clock;
 mod report;
-pub use report::{HeldReport, held_report, judge_value};
+pub use report::{HeldReport, held_report};
 mod evictions;
 use clear::{Cleared, LastTake};
 pub use clock::CaptureClock;
@@ -115,7 +115,6 @@ pub struct BindingCapture {
     last_judged: Option<(CaptureClock, u64)>,
     mode: CaptureMode,
     received_total: u64,
-    delivered_total: u64,
     cursor: u64,
     /// Samples a newest-only trigger passed since the last capture, for its report.
     superseded_since_capture: u64,
@@ -186,7 +185,6 @@ impl BindingCapture {
             last_judged: None,
             mode,
             received_total: 0,
-            delivered_total: 0,
             cursor,
             superseded_since_capture: 0,
             passed_from: None,
@@ -299,12 +297,7 @@ impl BindingCapture {
     /// they are, so the step's indices hold.
     pub fn reject(&mut self, history: &CycleHistory, sequence: u64) {
         let held_rejected = self.held.as_ref().is_some_and(|held| held.sequence == sequence);
-        let in_batch = self.samples.iter().any(|sample| sample.sequence == sequence);
-        let queued_delivery = self.mode == CaptureMode::Queued && in_batch;
         let latest_delivery = self.mode == CaptureMode::Latest && held_rejected;
-        if queued_delivery || latest_delivery {
-            self.delivered_total = self.delivered_total.wrapping_sub(1);
-        }
         if latest_delivery {
             self.held = self.previous_held.take();
         }
@@ -402,12 +395,6 @@ impl BindingCapture {
         true
     }
 
-    /// Usable samples this binding has counted, each one once. Wraps.
-    #[must_use]
-    pub const fn delivered_total(&self) -> u64 {
-        self.delivered_total
-    }
-
     /// Samples the history had accepted at the last capture. Wraps.
     #[must_use]
     pub const fn received_total(&self) -> u64 {
@@ -486,12 +473,6 @@ impl BindingCapture {
     pub(crate) fn next_transport_sent_nanos(&self, history: &CycleHistory) -> Option<u64> {
         let start = history.cursor_offset(self.cursor);
         history.samples().get(start).map(|sample| sample.transport_sent_nanos)
-    }
-
-    /// Pending retained samples for this queued binding that `clock` admits.
-    #[must_use]
-    pub fn pending_samples_on(&self, history: &CycleHistory, clock: CaptureClock) -> usize {
-        self.pending_arrivals(history, clock, None)
     }
 
     /// Pending retained samples this queued binding may take: those `clock` admits, and
@@ -725,22 +706,19 @@ impl BindingCapture {
             self.counters.work_limit_drops_total.wrapping_add(dropped);
 
         if let Some(newest) = self.samples.last() {
-            let usable_count = u64::try_from(self.samples.len()).unwrap_or(u64::MAX);
-            self.delivered_total = self.delivered_total.wrapping_add(usable_count);
             self.held = Some(Arc::clone(newest));
         }
         self.backlog_samples = self.pending_arrivals(history, clock, sent_through);
     }
 
     /// A latest binding re-selects the same sample until a newer one arrives; only a new
-    /// one counts as delivered.
+    /// one replaces the held sample.
     fn hold_latest_usable(&mut self, sample: &Arc<HistorySample>) {
         let already_held = self.held.as_ref().is_some_and(|held| held.sequence == sample.sequence);
         if already_held {
             return;
         }
         self.previous_held = self.held.replace(Arc::clone(sample));
-        self.delivered_total = self.delivered_total.wrapping_add(1);
     }
 
     fn latest_unavailable(&mut self) {

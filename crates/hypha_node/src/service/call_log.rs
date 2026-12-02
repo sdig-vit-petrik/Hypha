@@ -71,16 +71,6 @@ fn log_qos(policy: &hypha_core::port::ServicePolicy) -> QosPolicy {
     QosPolicy::new(CALL_LOG_POLICY, publishers, 1, CALL_LOG_DEPTH)
 }
 
-/// The shared memory the call log of one client of `service` under `policy` holds, in
-/// bytes: its pool of samples, each [`record_bound`] long, whether or not anyone reads
-/// the log.
-#[must_use]
-pub fn log_pool_bytes(service: &str, policy: &hypha_core::port::ServicePolicy) -> usize {
-    let qos = log_qos(policy);
-    let readers = hypha_iceoryx2::qos::subscriber_capacity(&call_log_topic(service), &qos);
-    hypha_iceoryx2::qos::pool_samples(&qos, readers, 1).saturating_mul(record_bound(policy))
-}
-
 /// One client's call log.
 pub(crate) struct CallLog {
     publisher: HyphaPublisher,
@@ -189,11 +179,6 @@ impl CallLog {
             }
         }
     }
-
-    /// Records dropped so far.
-    pub(crate) const fn dropped(&self) -> u64 {
-        self.dropped
-    }
 }
 
 /// The first [`MAX_LOGGED_BYTES`] of `half`.
@@ -224,10 +209,19 @@ fn ros_time(nanos: i64) -> RosTime {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_LOGGED_BYTES, SERVICE_CALL_DEFINITION, ServiceCall, bounded_reason, log_pool_bytes,
-        logged, record_bound,
+        MAX_LOGGED_BYTES, SERVICE_CALL_DEFINITION, ServiceCall, bounded_reason, call_log_topic,
+        log_qos, logged, record_bound,
     };
     use hypha_core::port::ServicePolicy;
+
+    /// The shared memory the call log of one client of `service` under `policy` holds, in
+    /// bytes: its pool of samples, each [`record_bound`] long, whether or not anyone reads
+    /// the log.
+    fn log_pool_bytes(service: &str, policy: &ServicePolicy) -> usize {
+        let qos = log_qos(policy);
+        let readers = hypha_iceoryx2::qos::subscriber_capacity(&call_log_topic(service), &qos);
+        hypha_iceoryx2::qos::pool_samples(&qos, readers, 1).saturating_mul(record_bound(policy))
+    }
 
     #[test]
     fn the_definition_is_the_one_of_the_generated_type() {

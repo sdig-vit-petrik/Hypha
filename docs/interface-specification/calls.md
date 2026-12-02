@@ -76,14 +76,9 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   `hypha_publisher_reserve_frame` lends as `hypha_publisher_loan_frame` does, but a refusal
   takes no sequence number: it is for a caller that holds the loan to fill it and may ask
   again, and subscribers count no lost frame.
-- A kept delivery must be released. In a subscription callback,
-  `hypha_delivery_retain(delivery, &sample)` keeps the delivered sample past the call,
-  without a copy: `delivery->payload` stays valid until `hypha_received_sample_release`,
-  which any thread may call. A subscriber's callbacks keep at most its loan budget of
-  samples (`loan_budget`, 1 for a `WaitSet` subscriber: one slot stays free for the next
-  delivery); past it `BorrowLimit`, counted in `loan_refused`, and the sample is released
-  at the return as usual. `HyphaDelivery::holder` is null for a delivery that cannot be
-  kept; a second keep of one sample is `InvalidState`.
+- A delivery lives for its call. In a subscription callback `delivery->payload` is valid
+  until the callback returns; the sample is then released. A callback that needs the bytes
+  later copies them.
 - A cycle loan lives one step. `hypha_cycle_emission_lend` lends a slot of an output
   for a message the step fills in place, named by a token; `hypha_cycle_emission_send`
   stages it with its first `len` bytes, in the order of the step's sends and commits, and
@@ -197,7 +192,7 @@ every rule of a call decided below them, once.
 | `hypha_service_client_create(node, desc, out)` | Creates a client: attached to the default `WaitSet`, or blocking (`desc.blocking`) |
 | `hypha_service_client_destroy(client)` | Detaches it; the outcomes of its calls in flight are dropped uncalled |
 | `hypha_client_call(client, request, len, done, context, release, status)` | Calls; `done` gets the one outcome, later on the run's thread or, for a blocking client, before the call returns |
-| `hypha_client_status(client, out)` | Whether a live server exists now, and the calls pending |
+| `hypha_client_status(client, out)` | Whether a live server exists now |
 | `hypha_client_wait_for_server(client, timeout_nanos, ready)` | Waits for a server; a blocking client only |
 | `hypha_cycle_bind_server(cycle, desc, out_index)` | Gives an uncommitted cycle a server, a `Requests` port; the cycle owns it |
 | `hypha_cycle_bind_client(cycle, desc, out_index)` | Gives an uncommitted cycle a client, a `Calls` port; the cycle owns it |
@@ -245,8 +240,8 @@ every rule of a call decided below them, once.
   client's limit of calls in flight, calls the server still holds after they timed out
   included) or `HYPHA_CALL_TOO_LARGE` to `status`. After `SENT`, `done` runs exactly once
   with a `HyphaCallResult`, borrowed for the call: the outcome (`HYPHA_CALL_ANSWERED`,
-  `_REFUSED`, `_NO_SERVER`, `_NOT_SENT`, `_SERVER_LOST`, `_TIMEOUT`), `may_have_run`,
-  `safe_to_retry`, the response of an answered call, a description of one line, and the
+  `_REFUSED`, `_NO_SERVER`, `_NOT_SENT`, `_SERVER_LOST`, `_TIMEOUT`), the response of an
+  answered call, a description of one line, and the
   framework times of the call and of its outcome. A call made while the stream has no
   server is held in one of the client's slots and sent when a server appears (the graph
   event wakes the run); it ends `NO_SERVER` at its deadline. A call still connected at its

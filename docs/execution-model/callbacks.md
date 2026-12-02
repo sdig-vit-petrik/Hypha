@@ -9,7 +9,7 @@ each send. How the topic is read decides whether that wakes anything:
 
 | Reader | Wakes on a sample? |
 |---|---|
-| Callback subscription (`subscribe`, `subscribeRaw`, Rust `WaitSet::attach_subscription`) | Yes: the `WaitSet` opens a listener. |
+| Callback subscription (`subscribe`, `subscribeRawOfType`, Rust `WaitSet::attach_subscription`) | Yes: the `WaitSet` opens a listener. |
 | A triggered cycle's triggers | Yes: the `WaitSet` listens on each trigger topic. |
 | A rate cycle's inputs | No: drained at the tick, with no listener. |
 | A wildcard pattern | No event service spans a pattern; it is polled (section 8). |
@@ -77,8 +77,8 @@ its `release` runs.
 | Callback | Receives | May you keep it? |
 |---|---|---|
 | Typed (`Subscriber<T>`) | a decoded message in a shared pointer | Yes: an owned copy. |
-| View (`Subscriber<View<M>>`) | a `ViewPtr<M>` over the received bytes | Yes, within the loan budget; past it the bytes are copied once (cpp-api.md §5.0). |
-| Raw (`subscribeRaw`) | `RawSample.bytes`, a span over shared memory | No: copy the bytes during the call. |
+| View (`Subscriber<View<M>>`) | a `ViewPtr<M>` over the received bytes, valid inside the callback | Yes: a copy held at the return owns a copy of the bytes, made once and logged (cpp-api.md §5.0). |
+| Raw (`subscribeRawOfType`) | `RawSample.bytes`, a span over shared memory | No: copy the bytes during the call. |
 
 A raw span lives only for the call, unlike a ROS 1 `ConstPtr`.
 

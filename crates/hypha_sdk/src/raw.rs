@@ -20,18 +20,6 @@ use crate::loan::{RawSubscriber, StreamSubscribeError, subscribe_on, subscribe_s
 use crate::options::{PublisherOptions, SubscriberOptions};
 use crate::status::numbered_error;
 
-/// Why one wait for work of a caller's own wait loop returned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WaitResult {
-    /// A subscription may have queued data.
-    Notified,
-    /// The monotonic timeout elapsed.
-    TimedOut,
-    /// The application ended the wait because its node stopped. The library never
-    /// returns this value.
-    Interrupted,
-}
-
 /// One process registered on the bus.
 #[derive(Debug, Clone)]
 pub struct NodeInfo {
@@ -209,11 +197,6 @@ impl BusNode {
     #[must_use]
     pub fn ok(&self) -> bool {
         ffi::node_ok(&self.node)
-    }
-
-    /// Asks this session to stop, and releases a blocked waiter.
-    pub fn shutdown(&self) {
-        ffi::node_shutdown(&self.node);
     }
 
     /// Every process the bus registry currently knows about, alive or dead.

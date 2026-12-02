@@ -262,14 +262,6 @@ impl Iox2Subscriber {
         single.into_iter().chain(set.into_iter().flatten().map(|(_, _, service)| service))
     }
 
-    /// True when `publisher` sends on a stream this subscriber reads: one of its topics'
-    /// services is the publisher's. Names fixed at open: no lock, no allocation.
-    #[must_use]
-    pub fn reads_stream_of(&self, publisher: &crate::Iox2Publisher) -> bool {
-        let sent = publisher.service.name();
-        self.port_factories().any(|service| service.name() == sent)
-    }
-
     /// Returns the buffer size of this subscriber.
     #[must_use]
     pub fn buffer_size(&self) -> usize {

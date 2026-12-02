@@ -179,22 +179,6 @@ fn the_topic_list_names_another_node_s_ports_and_their_direction() {
 }
 
 #[test]
-fn a_subscriber_reports_the_topic_it_resolved() {
-    let node = create_node("resolved_topic");
-    let node_name = node.name();
-    assert!(node_name.is_ok());
-    let Ok(node_name) = node_name else { return };
-    // The publisher opens the service the subscriber resolves to.
-    let _opener = node.publish_raw("~/resolved", TYPE_NAME, MD5, "");
-    let subscriber =
-        node.subscribe_raw_with_schema("~/resolved", TYPE_NAME, MD5, SubscriberOptions::default());
-    assert!(subscriber.is_ok());
-    let Ok(subscriber) = subscriber else { return };
-
-    assert_eq!(subscriber.topic(), Ok(format!("/{node_name}/resolved")));
-}
-
-#[test]
 fn a_bounded_publisher_refuses_a_zero_limit_and_a_larger_message() {
     let node = create_node("bounded_payload");
     let topic = format!("/test/raw/{}", unique_name("bounded"));

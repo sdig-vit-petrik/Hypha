@@ -152,8 +152,7 @@ A callback runs on the thread that must deliver every other answer, so a call th
 for a round trip would stop the loop that completes it. Such calls are refused inside a
 dispatch with `InvalidState`:
 
-- Schema lookups: resolve before the run (`hypha_schema_lookup`, Rust
-  `BusNode::resolve_schema_hash`). A later lookup of the same type answers from the cache,
+- Schema lookups: resolve before the run (Rust `BusNode::resolve_schema_hash`). A later lookup of the same type answers from the cache,
   also inside a callback.
 - Blocking service calls (`callAndWait()`, `waitForServer()`, FSR-43). In a callback,
   call `call(request, onResult)`; `onResult` runs at a later turn, never inside `call()`

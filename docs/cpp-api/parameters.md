@@ -36,13 +36,8 @@ for (const auto sensor : settings.list("sensors")) {
 - Dotted names: a key in `[section]` is the name `section.key`, so `config().required<T>("section.key")` and `config("section").required<T>("key")` read the same value. Use it to keep a ROS name such as `probability_matrix.free_to_free` unchanged.
 - Types: a value keeps its TOML type: `"5"` is no number, `5` no text, `1` no `bool`. A whole number
   reads as a floating-point type. `${NAME}` always gives text.
-- One of a list. `constraints::oneOf({4800, 9600, 19200})` accepts the listed values
-  (`required<uint32_t>("baud_rate", constraints::oneOf({4800, 9600, 19200}))`, or `oneOf({"fast",
-  "slow"})`), numbers compared exactly whatever the width. It refuses with the list: `hypha: parameter
-  'baud_rate' must be one of 4800, 9600, 19200`. `optional<T>(key, fallback, oneOf(...))` checks the
-  fallback too.
 - Lists: an array is a list of scalars or of tables (`[[name]]`), never mixed and never a list of
-  lists (a matrix is a flat list, below); an empty array has length zero. `list(name)` throws for a
+  lists (a ROS matrix parameter is a flat list: read it with `requiredArray<T>()`); an empty array has length zero. `list(name)` throws for a
   missing or scalar name, `at(index)` past the end. A scalar element reads with the key `""`, a table
   element by field, a nested table by dotted name (`limits.max`). Elements read as `bool`, `int64_t`,
   `double` or `std::string`. A list name may not equal a scalar name or be a dotted prefix of one
@@ -61,27 +56,6 @@ for (const auto sensor : settings.list("sensors")) {
   in both forms, naming the key and the element's index (`hypha: parameter 'voxel_weights[2]': expected
   a number, found "x"`; `hypha: parameter 'extrinsic_t': expected 3 elements, found 4`). An empty array
   is an empty vector (a length error for N > 0). Reading an array marks it read.
-- One value or a list. `cfg.requiredScalarOrArray<T>(key)` returns a `std::vector<T>` for a key
-  given as one value or an array (`topic = "/a"` or `topic = ["/a", "/b"]`), the ROS parameter that
-  takes one or many; `optionalScalarOrArray<T>` is empty only when absent. An array reads as
-  `requiredArray<T>()`; another type throws `ParameterError` naming the key.
-- A matrix: `cfg.requiredMatrix<double>("mixer", rows, cols)` reads the flat row-major list a ROS
-  matrix parameter is (`mixer = [1, 0, 0, 1, 0.5, 0.5]`) into a `hypha::Matrix<T>` (`rows`, `cols`,
-  `values`, `at(row, col)`; `<hypha/config_matrix.h>`, included by `config.h`). A 0 for `rows` or
-  `cols` takes that size from the length: `requiredMatrix<double>("mixer", 0, 6)` is any number of rows
-  of 6. A length that does not fit throws `ParameterError`: `hypha: parameter 'mixer': expected 4 x 2 =
-  8 elements, found 6`. A TOML list of lists (`[[1, 0], [0, 1]]`) is not read; write the flat list, as
-  ROS does. With Eigen,
-  `Eigen::Map<const Eigen::Matrix<double, -1, -1, Eigen::RowMajor>>(m.values.data(), m.rows, m.cols)`
-  views it without a copy.
-- Tables under a scope. `cfg.tables()` is a `std::vector<ConfigView>`, one per table directly under
-  the scope, sorted by name; `key()` is its name. Where ROS reads a parameter namespace, a node reads
-  its tables: `for (const auto& input : hypha::config("ports.inputs").tables()) {
-  priority[input.key()] = input.required<int>("priority"); }`, so the tables are the list and a test
-  file with other inputs works with no second list of names. A key that holds a value or list is no
-  table, and a table with no key is not there. It reads nothing: a key the node does not read stays
-  unread. It works in a list entry too (`sensor.tables()`). C ABI: `hypha_config_table_names(config,
-  prefix, ...)`, names joined by `'\n'` (`abi.revision` 14).
 - A required key that is set in another scope. A key written after a `[table]` header belongs to that
   table. When `required<T>()`, `requiredArray<T>()` or `list()` finds the key unset, but the file sets
   the same last name in other tables, the message names the nearest ones:
@@ -128,8 +102,6 @@ for (const auto sensor : settings.list("sensors")) {
   keys, and its reads are not node parameters. A missing or non-TOML file throws
   `ConfigError` (the loader logs the reason and line). Views borrow the file. C ABI:
   `hypha_config_create` and the configuration readers.
-- An optional file name. `cfg.optionalPath(key)` is `path(key)`, or no value when `key` is not set;
-  a set but empty key throws as `path()` does.
 - Camera calibration (#265, #316). The companion `<hypha/camera_info.h>` reads a calibration into a
   `sensor_msgs::CameraInfo`, from a table of the parameter file or from its own file, both TOML with the
   keys of the ROS calibration file:
@@ -162,8 +134,7 @@ for (const auto sensor : settings.list("sensors")) {
     `hypha::readCameraInfo(hypha::config("camera_info"))`. A file of its own, which `set_camera_info`
     may rewrite at run time, is `hypha::readCameraInfo(hypha::config().path("camera_info_url"),
     &cameraName)`. `readCameraInfoIfPresent(path)` returns no value when nothing is at `path`, so the
-    camera runs uncalibrated as with `camera_info_manager` (the driver logs it), and
-    `config().optionalPath("camera_info_url")` makes the key itself optional.
+    camera runs uncalibrated as with `camera_info_manager` (the driver logs it).
   - `hypha::writeCameraInfo(path, info, cameraName)` writes the same TOML (to `<path>.tmp`, renamed over
     `path`, creating missing directories) and refuses a calibration the reader would refuse; what it
     writes reads back equal. Reading uses the parameter-file loader through `ConfigFile`; the SDK holds
@@ -197,7 +168,7 @@ file>`. One file may appear in two branches with disjoint keys. Node creation fa
 - an include cycle, a chain deeper than 16, or more than 256 included files in one load (a file included
   twice counts twice).
 
-Reference: `hypha/config.h`, `hypha/config_list.h` and `hypha/config_matrix.h`, which it includes.
+Reference: `hypha/config.h` and `hypha/config_list.h`, which it includes.
 
 ### 9.1 Node introspection
 

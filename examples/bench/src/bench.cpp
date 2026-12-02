@@ -5,6 +5,7 @@
 ///   <backend>_bench [duration_seconds]     default 10, must be a finite number above 0
 
 #include "hypha/hypha.h"
+#include "hypha/testing/raw_publisher.h"
 
 #include <algorithm>
 #include <atomic>
@@ -98,14 +99,16 @@ struct LatencyRecorder
 class BenchTick
 {
   public:
-    BenchTick(hypha::RawPublisher rawPublisher, size_t numPayloadBytes, TopicStats& targetStats)
+    BenchTick(
+        hypha::testing::RawPublisher rawPublisher, size_t numPayloadBytes, TopicStats& targetStats
+    )
         : publisher(std::move(rawPublisher)), payloadBytes(numPayloadBytes), stats(targetStats)
     {
     }
 
     void operator()()
     {
-        std::expected<hypha::LoanedBuffer, hypha::Status> loaned =
+        std::expected<hypha::testing::LoanedBuffer, hypha::Status> loaned =
             this->publisher.loan(this->payloadBytes);
         const bool loanRefused = !loaned.has_value();
         if (loanRefused) {
@@ -121,9 +124,9 @@ class BenchTick
     }
 
   private:
-    hypha::RawPublisher publisher;
-    size_t              payloadBytes;
-    TopicStats&         stats;
+    hypha::testing::RawPublisher publisher;
+    size_t                       payloadBytes;
+    TopicStats&                  stats;
 };
 
 double percentile(std::vector<double> sorted, double fraction)
@@ -234,19 +237,20 @@ std::optional<double> parseDuration(const char* text)
 
 int runBench(hypha::Node& node, double durationSeconds)
 {
-    std::vector<hypha::RawPublisher>  publishers;
-    std::vector<hypha::RawSubscriber> subscribers;
-    std::vector<hypha::Timer>         timers;
-    std::vector<TopicStats>           stats(WORKLOAD.size());
+    std::vector<hypha::testing::RawPublisher> publishers;
+    std::vector<hypha::RawSubscriber>         subscribers;
+    std::vector<hypha::Timer>                 timers;
+    std::vector<TopicStats>                   stats(WORKLOAD.size());
 
     for (size_t i = 0; i < WORKLOAD.size(); ++i) {
         const TopicLoad& load = WORKLOAD[i];
 
-        hypha::RawPublisher publisher = hypha::require(
-            hypha::rawPublisher(
-                load.topic,
-                {.dataType = "hypha_bench/Payload", .md5 = std::string(32, '0'), .definition = ""},
-                hypha::maxPayloadDynamic(load.payloadBytes)
+        const hypha::RawType type{
+            .dataType = "hypha_bench/Payload", .md5 = std::string(32, '0'), .definition = ""
+        };
+        hypha::testing::RawPublisher publisher = hypha::require(
+            hypha::testing::rawPublisher(
+                load.topic, type, hypha::maxPayloadDynamic(load.payloadBytes)
             ),
             "benchmark publisher"
         );
@@ -254,7 +258,8 @@ int runBench(hypha::Node& node, double durationSeconds)
 
         subscribers.push_back(
             hypha::require(
-                hypha::subscribeRaw(load.topic, LatencyRecorder(stats[i])), "benchmark subscriber"
+                hypha::subscribeRawOfType(load.topic, type, LatencyRecorder(stats[i])),
+                "benchmark subscriber"
             )
         );
 

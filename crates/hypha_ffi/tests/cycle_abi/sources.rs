@@ -249,7 +249,6 @@ fn a_latest_source_in_host_mode_keeps_the_newest_sample_and_counts_every_one() {
 fn an_arrivals_binding_on_a_source_keeps_every_sample() {
     let view = binding_after_burst(HyphaCycleInputMode::Queued, 4);
     assert_eq!(view.held.received_total, 4);
-    assert_eq!(view.held.delivered_total, 4, "the steps saw every sample");
 }
 
 extern "C" fn ignore_sample(

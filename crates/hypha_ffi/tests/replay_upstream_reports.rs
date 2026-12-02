@@ -4,9 +4,8 @@
 
 use std::sync::PoisonError;
 
-use std::ffi::{CStr, c_void};
+use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hypha_core::message::EncodeInto as _;
 use hypha_msgs::hypha_msgs::ReplayProgress;
@@ -104,26 +103,17 @@ extern "C" fn idle_step(
     HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
 }
 
-extern "C" fn count_progress_publishers(info: *const HyphaServicePortInfo, user_data: *mut c_void) {
-    let info = unsafe { &*info };
-    let name = unsafe { CStr::from_ptr(info.name) };
-    if name.to_bytes() == b"/clock_progress" {
-        let counter = unsafe { &*user_data.cast::<AtomicUsize>() };
-        counter.fetch_add(info.publishers, Ordering::SeqCst);
-    }
-}
-
 fn progress_publishers(observer: *const HyphaNode) -> usize {
-    let counter = AtomicUsize::new(0);
-    let status = unsafe {
-        hypha_list_service_ports(
-            observer,
-            Some(count_progress_publishers),
-            (&raw const counter).cast_mut().cast(),
-        )
+    // SAFETY: the observer is live for the call.
+    let observer = unsafe { &*observer };
+    let mut publishers = 0_usize;
+    let mut count = |port: &hypha_node::safe::ListedServicePort<'_>| {
+        if port.name.to_bytes() == b"/clock_progress" {
+            publishers = publishers.saturating_add(port.publishers);
+        }
     };
-    assert_eq!(status, HyphaStatus::Ok);
-    counter.load(Ordering::SeqCst)
+    hypha_node::safe::list_service_ports(observer, &mut count).expect("the bus lists its ports");
+    publishers
 }
 
 #[test]

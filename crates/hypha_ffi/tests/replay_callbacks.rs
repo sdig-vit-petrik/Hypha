@@ -1,6 +1,7 @@
 //! Plain callbacks take no part in the replay lockstep (#153): only cycles are held,
 //! ordered and reported. A node with only plain callbacks is not on `/clock_progress`,
 //! so the player does not wait for it and no downstream cycle holds a deadline for it.
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::ffi::c_void;
 use std::ptr;
@@ -26,11 +27,9 @@ fn a_node_with_only_plain_callbacks_is_not_on_the_progress_topic() {
     let reader =
         unsafe { open_subscriber(observer, "/clock_progress", ReplayProgress::SCHEMA_HASH, 8) };
     let publishers = || {
-        let mut count = usize::MAX;
-        // SAFETY: the reader is live, and `count` is one writable size_t.
-        let status = unsafe { hypha_subscriber_publisher_count(reader, &raw mut count) };
-        assert_eq!(status, HyphaStatus::Ok);
-        count
+        // SAFETY: the reader is live until it is destroyed below.
+        hypha_node::safe::subscriber_publisher_count(unsafe { &*reader })
+            .expect("the reader counts its publishers")
     };
     let plain = create_sim_node(&unique("plain"));
     let mut waitset = ptr::null_mut();

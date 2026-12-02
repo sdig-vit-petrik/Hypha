@@ -42,22 +42,9 @@ fn health_counts_what_this_node_owns_and_refused() {
 
     // A lookup nobody can answer is counted as unavailable, not as an error.
     let missing = format!("/{}", unique("absent"));
-    let mut needed: usize = 0;
-    let status = unsafe {
-        hypha_schema_lookup(
-            node,
-            missing.as_ptr().cast(),
-            missing.len(),
-            DATA_TYPE.as_ptr().cast(),
-            DATA_TYPE.len(),
-            MD5.as_ptr().cast(),
-            MD5.len(),
-            ptr::null_mut(),
-            0,
-            &raw mut needed,
-        )
-    };
-    assert_eq!(status, HyphaStatus::NotAvailable);
+    // SAFETY: the node is live until the end of the test.
+    let looked_up = hypha_node::safe::schema_lookup(unsafe { &*node }, &missing, DATA_TYPE, MD5);
+    assert_eq!(looked_up.map_err(HyphaStatus::from), Err(HyphaStatus::NotAvailable));
 
     let after = schema_counts(node);
     assert!(

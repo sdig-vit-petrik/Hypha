@@ -415,9 +415,9 @@ const std::optional<std::vector<double>> offsets = hypha::config().optionalArray
 - Each element gets the conversion and range check of `required<T>`, and an error names the element
   (`lidar_extrinsic[2]`). Check the values' range in the application.
 - A list of tables (`[[sensors]]`) is a `ConfigList`, whose entries may hold arrays and lists themselves.
-- A parameter ROS accepts as one value or a list is `requiredScalarOrArray<T>(key)`; a flat list that is a
-  matrix is `requiredMatrix<T>(key, rows, cols)`. A list of lists (`[[1, 0], [0, 1]]`) is not read: write
-  the flat list.
+- A parameter ROS accepts as one value or a list is written as an array in the TOML file (`topic =
+  ["/a"]`) and read with `requiredArray<T>(key)`. A matrix is its flat row-major list, read with
+  `requiredArray<T>(key)`. A list of lists (`[[1, 0], [0, 1]]`) is not read: write the flat list.
 
 ### 10.9 A runnable sensor node and its replay check
 

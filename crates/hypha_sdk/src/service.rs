@@ -116,13 +116,4 @@ impl ServiceClient {
         let now = ffi::clock_now_nanos();
         Ok(CallResult { outcome: CallOutcome::NotSent(why), sent_nanos: now, done_nanos: now })
     }
-
-    /// Wait up to `timeout` for a live server; true when one is there.
-    ///
-    /// # Errors
-    /// A message when the wait is refused on a thread that runs a dispatch.
-    pub fn wait_for_server(&self, timeout: Duration) -> Result<bool, String> {
-        ffi::client_wait_for_server(&self.client, timeout)
-            .map_err(|error| named_error("waitForServer", error))
-    }
 }

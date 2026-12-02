@@ -569,7 +569,6 @@ pub(super) fn binding_view(
         },
         held: HyphaCycleHeldReport {
             received_total: held.received_total,
-            delivered_total: held.delivered_total,
             has_held: u8::from(held.held_sequence.is_some()),
             held_sequence: held.held_sequence.unwrap_or(0),
         },

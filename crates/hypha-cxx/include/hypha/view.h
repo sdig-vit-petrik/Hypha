@@ -6,7 +6,6 @@
 /// slot; ViewPtr<M> owns one, as `M::ConstPtr` owns a message.
 
 #include "hypha/detail/view_fields.h"
-#include "hypha/hypha_ffi.h"
 
 #include <ros/message_traits.h>
 #include <ros/serialization.h>
@@ -31,16 +30,15 @@ concept ViewableMessage = requires { typename View<M>::Message; };
 
 namespace detail {
 
-/// Where the bytes of one View live, and what keeps them: a message, a copy, or the
-/// received sample, which hypha_received_sample_release returns to its publisher.
+/// Where the bytes of one View live, and what keeps them: the received slot, a message or
+/// a copy.
 template <typename M>
 struct ViewState
 {
     View<M>                     view;
     std::shared_ptr<const void> owner;
-    HyphaReceivedSample*        kept{nullptr};
     /// True while the bytes are a slot the library holds only until the callback or the
-    /// step returns: then the library keeps them (kept) or copies them (owner).
+    /// step returns: then a copy still held owns a copy of them (owner).
     bool lent{false};
     /// Set by hypha::keep: the node holds the view past its step on purpose.
     bool deliberate{false};
@@ -48,11 +46,7 @@ struct ViewState
     ViewState() = default;
     ViewState(const ViewState&) = delete;
     ViewState& operator=(const ViewState&) = delete;
-
-    ~ViewState()
-    {
-        hypha_received_sample_release(this->kept);
-    }
+    ~ViewState() = default;
 
     /// Copy the bytes the span reads into memory of this state, and read those.
     void copyBytes()
@@ -77,15 +71,13 @@ class ViewAccess;
 ///        Copies share one view. A subscriber callback or a cycle step that receives one
 ///        reads the message where it arrived, after one CRC check, with no copy.
 ///
-/// Lifetime: the bytes stay valid while any copy lives. A copy still held when the callback
-/// or the step returns keeps them past it: a subscriber's callbacks keep up to the
-/// subscriber's loan budget of received slots (SubscriberMetrics::loanBudget, one), counted
-/// in loanHeld; past the budget, and always past a cycle step, the bytes are copied once at
-/// that return, logged and counted (loanRefused for a subscriber); hypha::keep() marks a
-/// hold on purpose, which a cycle copies without a warning. So a held view is never
-/// lost and never dangles; only a std::span or pointer taken out of it lives no longer than
-/// the ViewPtr it came from. Do not read a ViewPtr on another thread before its callback or
-/// step returns: that return may move its bytes. The bytes are not aligned (the ROS 1
+/// Lifetime: a ViewPtr reads the received slot only inside the callback or the step that
+/// received it. A copy still held when the callback or the step returns owns a copy of the
+/// bytes, made once at that return and logged; hypha::keep() marks a hold on purpose, which
+/// a cycle copies without a warning. So a held view is never lost and never dangles; only a
+/// std::span or pointer taken out of it lives no longer than the ViewPtr it came from. To
+/// keep the data, keep hypha::toMessage(*view). Do not read a ViewPtr on another thread before its
+/// callback or step returns: that return may move its bytes. The bytes are not aligned (the ROS 1
 /// encoding has no padding): sensor_msgs::PointCloud2ConstIterator reads them with
 /// std::memcpy; read the numbers of `data` in any other way with std::memcpy too.
 template <ViewableMessage M>
@@ -203,13 +195,13 @@ ViewPtr<M> keep(const ViewPtr<M>& view)
 
 namespace detail {
 
-/// What the library does with a ViewPtr: make one over lent bytes, and decide at the end of
-/// a callback or a step what keeps the bytes of the copies still held.
+/// What the library does with a ViewPtr: make one over lent bytes, and at the end of a
+/// callback or a step give the bytes of the copies still held a copy of their own.
 template <typename M>
 class ViewAccess
 {
   public:
-    /// A view decoded from @p bytes, which stay valid until settle(); empty when they do
+    /// A view decoded from @p bytes, which stay valid until release(); empty when they do
     /// not decode as @p M.
     static ViewPtr<M> lend(const uint8_t* bytes, size_t length)
     {
@@ -232,27 +224,6 @@ class ViewAccess
         return ViewPtr<M>(std::move(state));
     }
 
-    /// The library's own handle @p view is given up. A copy the application still holds
-    /// keeps the bytes: through @p keep (true when it kept the slot), else by a copy.
-    /// @return True when the bytes were copied.
-    template <typename Keep>
-    static bool settle(ViewPtr<M>& view, Keep&& keep)
-    {
-        std::shared_ptr<ViewState<M>> state = std::move(view.state_);
-        const bool                    held = state && state->lent && state.use_count() > 1;
-        if (!held) {
-            return false;
-        }
-        HyphaReceivedSample* kept = nullptr;
-        if (keep(kept)) {
-            state->kept = kept;
-            state->lent = false;
-            return false;
-        }
-        state->copyBytes();
-        return true;
-    }
-
     static void markKept(const ViewPtr<M>& view)
     {
         if (view.state_) {
@@ -260,8 +231,8 @@ class ViewAccess
         }
     }
 
-    /// The end of a cycle step for its own handle @p view: lent bytes are given up, and a
-    /// copy the step still holds owns a copy of them. A view of a message stays.
+    /// The end of a callback or a cycle step for its own handle @p view: lent bytes are
+    /// given up, and a copy still held owns a copy of them. A view of a message stays.
     /// @return True when the bytes were copied and the hold was not marked with keep().
     static bool release(ViewPtr<M>& view)
     {

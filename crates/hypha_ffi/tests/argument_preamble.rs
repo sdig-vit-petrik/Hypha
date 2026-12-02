@@ -48,7 +48,6 @@ const NO_PREAMBLE: &[(&str, &str)] = &[
     ("hypha_clock_now_nanos", "no argument"),
     ("hypha_clock_steady_now_nanos", "no argument"),
     ("hypha_clock_is_sim_time", "no argument"),
-    ("hypha_clock_is_valid", "no argument"),
     ("hypha_clock_disable_sim_time", "no argument"),
     ("hypha_clock_enable_sim_time", "a negative start is refused; abi_boundary_values"),
     ("hypha_clock_set_sim_time", "a negative time is refused; abi_boundary_values"),
@@ -135,20 +134,6 @@ static ROWS: &[Row] = rows! {
             INVALID
         );
     }
-    hypha_config_table_names => |live| {
-        assert_eq!(
-            unsafe { hypha_config_table_names(null(), null(), 0, null_mut(), 0, &mut 0) },
-            INVALID
-        );
-        assert_eq!(
-            unsafe { hypha_config_table_names(live.config, null(), 0, null_mut(), 0, null_mut()) },
-            INVALID
-        );
-        assert_eq!(
-            unsafe { hypha_config_table_names(live.config, null(), 1, null_mut(), 0, &mut 0) },
-            INVALID
-        );
-    }
     hypha_config_key_hint => |live| {
         let key = "a".as_ptr().cast();
         assert_eq!(
@@ -230,11 +215,6 @@ static ROWS: &[Row] = rows! {
     }
     hypha_cycle_emission_return => |_live| {
         assert_eq!(unsafe { hypha_cycle_emission_return(null_mut(), 0) }, INVALID);
-    }
-    hypha_delivery_retain => |_live| {
-        let mut out = null_mut();
-        assert_eq!(unsafe { hypha_delivery_retain(std::ptr::null(), &raw mut out) }, INVALID);
-        assert!(out.is_null());
     }
     hypha_cycle_emission_set_deadline => |_live| {
         assert_eq!(unsafe { hypha_cycle_emission_set_deadline(null_mut(), 0, 1) }, INVALID);
@@ -410,7 +390,6 @@ static ROWS: &[Row] = rows! {
     }
     hypha_loan_send => |_live| { assert_eq!(unsafe { hypha_loan_send(null_mut(), -1) }, INVALID) }
     hypha_loan_drop => |_live| { unsafe { hypha_loan_drop(null_mut()) } }
-    hypha_received_sample_release => |_live| { unsafe { hypha_received_sample_release(null_mut()) } }
     hypha_loan_shrink => |live| {
         assert_eq!(unsafe { hypha_loan_shrink(null_mut(), 0) }, INVALID);
         let mut loan = null_mut();
@@ -469,14 +448,6 @@ static ROWS: &[Row] = rows! {
     }
     hypha_topic_validate_public_name => |_live| {
         assert_eq!(unsafe { hypha_topic_validate_public_name(null(), 3) }, INVALID);
-    }
-    hypha_list_service_ports => |live| {
-        assert_eq!(unsafe { hypha_list_service_ports(null(), None, null_mut()) }, INVALID);
-        assert_eq!(
-            unsafe { hypha_list_service_ports(live.node, None, null_mut()) },
-            INVALID,
-            "a missing callback"
-        );
     }
     hypha_param_topic => |_live| {
         assert_eq!(
@@ -576,21 +547,6 @@ static ROWS: &[Row] = rows! {
         assert_eq!(unsafe { hypha_publisher_subscriber_count(null(), &raw mut count) }, 0);
         assert_eq!(count, 77, "an unanswered count writes nothing");
     }
-    hypha_publisher_min_subscriber_buffer => |live| {
-        assert_eq!(unsafe { hypha_publisher_min_subscriber_buffer(null(), &mut 0) }, INVALID);
-        assert_eq!(
-            unsafe { hypha_publisher_min_subscriber_buffer(live.publisher, null_mut()) },
-            INVALID
-        );
-    }
-    hypha_schema_lookup => |_live| {
-        assert_eq!(
-            unsafe {
-                hypha_schema_lookup(null(), null(), 0, null(), 0, null(), 0, null_mut(), 0, &mut 0)
-            },
-            INVALID
-        );
-    }
     hypha_subscribe_typed => |_live| {
         assert_eq!(
             unsafe {
@@ -598,13 +554,6 @@ static ROWS: &[Row] = rows! {
                     null_mut(), null(), 0, null(), 0, null(), 0, std::ptr::null(), 0, null(), &mut null_mut(),
                 )
             },
-            INVALID
-        );
-    }
-    hypha_subscriber_publisher_count => |live| {
-        assert_eq!(unsafe { hypha_subscriber_publisher_count(null(), null_mut()) }, INVALID);
-        assert_eq!(
-            unsafe { hypha_subscriber_publisher_count(live.subscriber, null_mut()) },
             INVALID
         );
     }
@@ -826,21 +775,6 @@ static ROWS: &[Row] = rows! {
     }
     hypha_waitset_request_failure => |_live| {
         assert_eq!(unsafe { hypha_waitset_request_failure(null_mut()) }, INVALID);
-    }
-    hypha_waitset_timer_cancel => |_live| {
-        // SAFETY: a null `WaitSet` is the refused argument; nothing is dereferenced.
-        assert_eq!(unsafe { hypha_waitset_timer_cancel(null_mut(), 1) }, INVALID);
-    }
-    hypha_waitset_timer_reset => |_live| {
-        // SAFETY: as for `hypha_waitset_timer_cancel`.
-        assert_eq!(unsafe { hypha_waitset_timer_reset(null_mut(), 1) }, INVALID);
-    }
-    hypha_waitset_timer_state => |live| {
-        let mut state = HyphaTimerState { canceled: false, period_nanos: 0, until_due_nanos: 0 };
-        // SAFETY: a null `WaitSet` is the refused argument; `state` is a writable local.
-        assert_eq!(unsafe { hypha_waitset_timer_state(null(), 1, &raw mut state) }, INVALID);
-        // SAFETY: the `WaitSet` is live; a null `out` is the refused argument.
-        assert_eq!(unsafe { hypha_waitset_timer_state(live.waitset, 1, null_mut()) }, INVALID);
     }
 };
 

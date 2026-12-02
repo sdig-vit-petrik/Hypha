@@ -52,8 +52,8 @@ pub(super) fn timer_due(
     now: hypha_time::Time,
 ) -> Result<Option<Due>, HyphaStatus> {
     match *target {
-        Target::Timer { ref mut timer, ref mut run_anchored, ref control, .. } => {
-            plain_due(node, id, timer, run_anchored, control, now)
+        Target::Timer { ref mut timer, ref mut run_anchored, .. } => {
+            plain_due(node, id, timer, run_anchored, now)
         }
         Target::RateCycle { ref mut timer, cycle, ref mut run_anchored } => {
             let cycle = find_cycle(cycles, cycle)?;
@@ -72,34 +72,21 @@ fn before_first_clock(node: &HyphaNode, run_anchored: bool) -> bool {
     !run_anchored && node.on_sim_time() && !hypha_time::sim_time_has_value()
 }
 
-/// One call of the plain timer `id`: its cancel and reset first, then its period.
+/// One call of the plain timer `id` when its period expired.
 fn plain_due(
     node: &HyphaNode,
     id: AttachmentId,
     timer: &mut hypha_core::timer::Timer,
     run_anchored: &mut bool,
-    control: &super::super::TimerControl,
     now: hypha_time::Time,
 ) -> Result<Option<Due>, HyphaStatus> {
     if before_first_clock(node, *run_anchored) {
         return Ok(None);
     }
-    // A reset or a canceled timer that finds time gone back is a rewind, as for any
-    // timer: the run ends and the process restarts (FSR-37).
-    let followed = control.apply_reset(timer, run_anchored)
-        && (!control.is_canceled()
-            || super::super::TimerControl::follow_while_canceled(timer, now));
-    if !followed {
-        return Err(refuse_timer_rewind(None, id, timer, now));
-    }
-    // A canceled timer calls nothing and counts no missed period.
-    if control.is_canceled() {
-        return Ok(None);
-    }
     anchor_at_first_run(timer, run_anchored, now);
     let (hypha_core::timer::Observation { fired, rewound }, missed_delta) =
         observe_with_delta(timer, now);
-    control.observed(timer.next_due());
+    // Time gone back is a rewind: the run ends and the process restarts (FSR-37).
     if rewound {
         return Err(refuse_timer_rewind(None, id, timer, now));
     }
@@ -238,10 +225,9 @@ impl super::CallbackDispatcher<'_> {
 /// The monotonic deadline of a registration that runs on the host clock, or `None`.
 pub(super) fn host_deadline(target: &Target, host_timers: bool) -> Option<i64> {
     match *target {
-        Target::Timer { ref timer, ref control, .. } if host_timers => {
-            (!control.is_canceled()).then(|| timer.next_due().nanos())
-        }
-        Target::RateCycle { ref timer, .. } | Target::ReplayCycle { ref timer, .. }
+        Target::Timer { ref timer, .. }
+        | Target::RateCycle { ref timer, .. }
+        | Target::ReplayCycle { ref timer, .. }
             if host_timers =>
         {
             Some(timer.next_due().nanos())
@@ -281,32 +267,5 @@ mod timer_subject_tests {
     fn a_rewound_plain_timer_is_named_by_its_attachment_and_period() {
         assert_eq!(timer_subject(7, 1_000_000_000), "timer 7 (period 1000 ms)");
         assert_eq!(timer_subject(2, 2_500_000), "timer 2 (period 2 ms)");
-    }
-}
-
-#[cfg(test)]
-mod host_deadline_tests {
-    use std::sync::Arc;
-
-    use hypha_core::timer::Timer;
-    use hypha_time::{Duration, Time};
-
-    use super::host_deadline;
-    use crate::waitset::Target;
-    use crate::waitset::TimerControl;
-
-    #[test]
-    fn a_canceled_host_timer_holds_no_deadline_and_costs_no_wake_up() {
-        let timer = Timer::new(Duration::from_nanos(100), Time::from_nanos(1_000));
-        let control = TimerControl::new(&timer, false);
-        let target = Target::Timer {
-            timer,
-            callback: None,
-            run_anchored: true,
-            control: Arc::clone(&control),
-        };
-        assert_eq!(host_deadline(&target, true), Some(1_100));
-        control.cancel();
-        assert_eq!(host_deadline(&target, true), None);
     }
 }

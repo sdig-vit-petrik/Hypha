@@ -132,31 +132,6 @@ impl CallbackDispatcher<'_> {
         attaches.held = self.registrations.len();
     }
 
-    /// Apply the resets a call made to plain timers since the dispatcher last looked.
-    fn apply_timer_resets(&mut self) {
-        for registration in self.registrations.iter_mut() {
-            if let Target::Timer { ref mut timer, ref mut run_anchored, ref control, .. } =
-                registration.target
-            {
-                // A reset that finds simulated time gone back stays pending, and the
-                // next due check ends the run for it (`fire_due_timers`).
-                let _applied = control.apply_reset(timer, run_anchored);
-            }
-        }
-    }
-
-    /// Whether a callback canceled or reset the plain timer `attachment` since this turn
-    /// found its call due.
-    fn holds_back(&self, attachment: AttachmentId) -> bool {
-        self.registrations.iter().any(|registration| {
-            registration.id == attachment
-                && matches!(
-                    registration.target,
-                    Target::Timer { ref control, .. } if control.holds_back_due_call()
-                )
-        })
-    }
-
     /// Fire every clock-driven timer that is due.
     ///
     /// The due time is measured against the node's clock, so a timer follows
@@ -192,8 +167,6 @@ impl CallbackDispatcher<'_> {
                 continue;
             }
             let decision = match item {
-                // A callback earlier in this turn may have canceled or reset the timer.
-                Due::Timer { attachment, .. } if self.holds_back(attachment) => continue,
                 Due::Timer { attachment, missed } => {
                     let result = self.invoke_timer(attachment, missed);
                     self.act(attachment, result)
@@ -423,10 +396,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
                             Subject::Topic(&subscriber.topic),
                             budget,
                             warn_interval,
-                            || {
-                                let loans = subscriber.loan_budget();
-                                invoke_data(health, callback, sample, received_nanos, set, loans)
-                            },
+                            || invoke_data(health, callback, &sample, received_nanos, set),
                         );
                         if was_slow {
                             slow = slow.saturating_add(1);
@@ -536,11 +506,10 @@ impl Dispatcher for CallbackDispatcher<'_> {
     }
 
     /// The wait may last until the earliest host deadline. Under simulated time the
-    /// timers hold no host deadline, and a canceled timer holds none.
+    /// timers hold no host deadline.
     fn next_deadline(&mut self) -> Option<hypha_time::Time> {
-        // What a callback attached or reset takes effect before this wait.
+        // What a callback attached takes effect before this wait.
         self.admit_attached();
-        self.apply_timer_resets();
         // A replay cycle with deadlines its last slice did not reach goes on at once.
         let sliced = self.registrations.iter().any(|registration| match registration.target {
             Target::ReplayCycle { ref cycle, .. } => cycle.deferred.is_some(),

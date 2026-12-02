@@ -354,12 +354,10 @@ TEST(CameraInfo, ADriverReadsItsCalibrationFromACameraInfoUrlParameter)
     }
     ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(1000000000)));
     {
-        hypha::Node node("camera_info_driver_test", (root / "node.toml").string());
-        const std::optional<std::string> url = hypha::config().optionalPath("camera_info_url");
-        ASSERT_TRUE(url);
-        EXPECT_EQ(*url, (root / "calib.toml").string());
-        EXPECT_EQ(hypha::readCameraInfo(*url).width, 640U);
-        EXPECT_FALSE(hypha::config().optionalPath("no_such_url"));
+        hypha::Node       node("camera_info_driver_test", (root / "node.toml").string());
+        const std::string url = hypha::config().path("camera_info_url");
+        EXPECT_EQ(url, (root / "calib.toml").string());
+        EXPECT_EQ(hypha::readCameraInfo(url).width, 640U);
         EXPECT_THROW(hypha::readCameraInfo(hypha::config().path("bad_url")), hypha::ConfigError);
     }
     std::filesystem::remove_all(root);

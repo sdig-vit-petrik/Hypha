@@ -9,7 +9,6 @@ Two clocks drive the framework, and the split is deliberate:
 | Framework time (`/clock` under simulated time) | Host monotonic time |
 |---|---|
 | `hypha_waitset_attach` (timer kind) under simulated time | `hypha_waitset_attach` (timer kind) on host time |
-| `hypha_waitset_timer_reset` and `until_due_nanos` of a timer under simulated time | the same for a timer on host time |
 | | `hypha_waitset_run` limits |
 | | schema-lookup timeouts |
 | `node.last_sweep_end_nanos` metric | |
@@ -157,7 +156,7 @@ own subscriber queues and publisher slots, and wakes only its own subscribers.
 |---|---|
 | Publisher | the stream of its MD5 |
 | Subscriber that names an MD5 (every typed C++ endpoint, `subscribeRawOfType`, `subscribe_raw_with_schema`) | the stream of its MD5: a frame of another schema of the topic never reaches it. Like any subscriber it creates the stream only when it declares a policy or reads a framework topic |
-| Subscriber that names no MD5 (`subscribeRaw`, `subscribe_raw`, the tools) | every stream of the topic that exists when it is created, woken by a listener on each; it creates none, follows no stream created later, and is `NotAvailable` when the topic has none. A reader that must follow a name through a migration, as the tools do (`docs/tools.md`, "Following streams"), watches the graph event (`BusNode::graph_watch`) and subscribes to each stream by its schema hash (`BusNode::subscribe_raw_stream`), which needs no MD5 and lists nothing; `hypha_sdk::StreamFollower` does both |
+| Subscriber that names no MD5 (`subscribe_raw` of `hypha_sdk`, the tools) | every stream of the topic that exists when it is created, woken by a listener on each; it creates none, follows no stream created later, and is `NotAvailable` when the topic has none. A reader that must follow a name through a migration, as the tools do (`docs/tools.md`, "Following streams"), watches the graph event (`BusNode::graph_watch`) and subscribes to each stream by its schema hash (`BusNode::subscribe_raw_stream`), which needs no MD5 and lists nothing; `hypha_sdk::StreamFollower` does both |
 | Wildcard subscriber | of each matching topic, the stream of its MD5, or every stream when it names none; read every 1 ms |
 
 A topic name is at most 238 bytes after its `/` (`hypha_core::port::MAX_TOPIC_NAME_BYTES`):
@@ -166,8 +165,8 @@ writes its stream's record in a directory named by the whole topic name in hex, 
 name is at most 126 bytes (`MAX_RECORDED_TOPIC_NAME_BYTES`); the transport refuses a
 longer one with a line that says so.
 
-`hypha_list_service_ports` reports each stream with its `schema_hash` and its publisher
-ports, a dead node's included until a node start reclaims it, so a topic of two schemas is
+The listing of the services (`list_service_ports` of `hypha_node`, which the tools reach
+through `hypha_sdk`) reports each stream with its schema hash and its publisher ports, a dead node's included until a node start reclaims it, so a topic of two schemas is
 two entries. The clock driver, which refuses to start while another process publishes
 `/clock`, asks each listed `/clock` stream for its publishers whose node is alive. Every endpoint that names an
 MD5 writes the record of its stream, `<hex(topic)>/<schema hash>`, after its port exists: its
@@ -179,7 +178,7 @@ domain reclaims a dead node: it then removes every record whose stream is gone. 
 computes the MD5 from the definition, not the type name) share a stream and its policy, as
 their bytes are the same. A node of a hypha build before the streams opens another service
 name and does not see a stream: two release lines do not share a domain
-(release-policy.md §2). A listing of the services (`hypha_list_service_ports`, a wildcard
+(release-policy.md §2). A listing of the services (a wildcard
 or a subscription without an MD5) that meets data services of such a build warns once per
 process: `hypha: <n> topics of another hypha build are in this domain: they are not
 visible to this build`.
@@ -423,7 +422,4 @@ thread. A callback's own detach is deferred to the end of the run (see
 node runs on host time or on its own simulated clock: the timer needs no native
 attachment, joins the dispatch before the run's next wait, and takes an id above every
 id the native set hands out. On a simulated clock driven from outside the node a timer
-is polled natively, so the attach is refused. A callback may also cancel, reset and read
-a timer (`hypha_waitset_timer_cancel`, `hypha_waitset_timer_reset`,
-`hypha_waitset_timer_state`); a cancel or reset holds back a call of that timer still
-due later in the same turn, and a reset takes effect before the next wait.
+is polled natively, so the attach is refused.

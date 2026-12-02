@@ -124,19 +124,6 @@ withKeyHint(std::string text, const std::string& key, const HyphaConfig* own = n
     return text;
 }
 
-/// @brief The names of the tables directly under @p prefix, sorted; none without a
-///        configuration.
-inline std::vector<std::string>
-tableNames(const std::string& prefix, const HyphaConfig* own = nullptr)
-{
-    const HyphaConfig* config = configOr(own);
-    if (config == nullptr) {
-        return {};
-    }
-    const std::expected<std::string, Status> text = readTableNames(config, prefix);
-    return text ? splitLines(*text) : std::vector<std::string>{};
-}
-
 /// @brief Marks @p key, a key or a table, as set on purpose and not read, for @p reason.
 ///        Without a configuration nothing is set, so there is nothing to mark: Ok.
 inline ::HyphaStatus

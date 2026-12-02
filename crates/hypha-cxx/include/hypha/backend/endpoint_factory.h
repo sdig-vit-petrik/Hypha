@@ -153,18 +153,6 @@ inline std::expected<SubscriberHandle, Status> attachSubscription(
     return SubscriberHandle(held);
 }
 
-/// Untyped callback subscriber with @p queueSize pending samples.
-inline std::expected<SubscriberHandle, Status> subscribeRaw(
-    const std::string&                           pattern,
-    std::function<void(const hypha::RawSample&)> callback,
-    size_t                                       queueSize
-)
-{
-    return attachSubscription(
-        pattern, std::move(callback), std::nullopt, "", "", defaultSubscriberQos(queueSize)
-    );
-}
-
 inline std::expected<SubscriberHandle, Status> subscribeTypedWithQos(
     const std::string&                           pattern,
     const std::string&                           dataType,

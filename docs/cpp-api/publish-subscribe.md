@@ -183,7 +183,7 @@ field (section 4) is a byte array: `Image`, `CompressedImage`, `PointCloud2`, `O
 void onCloud(const hypha::ViewPtr<sensor_msgs::PointCloud2>& msg) {
     sensor_msgs::PointCloud2ConstIterator<float> x(*msg, "x");   // reads the slot
     for (; x != x.end(); ++x) { /* ... */ }
-    this->latest_ = msg;               // keeps the slot (one per subscriber), no copy
+    this->latest_ = hypha::toMessage(*msg);   // what outlives the callback is a message
 }
 auto sub = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>("points", onCloud);
 ```
@@ -202,11 +202,9 @@ The lifetime is the ViewPtr's, and it is bounded:
 
 - Copies share one view; the bytes live while any copy lives. A `std::span` or pointer taken from a
   view lives no longer than its ViewPtr.
-- A copy held past its callback keeps the slot, within the subscriber's loan budget of one slot
-  (`metrics().loanBudget`, `loanHeld`; one stays free for the next delivery). So `latest_ = msg;` in
-  each callback keeps every frame in place. Past the budget the held copy's bytes are copied once
-  at that return, logged (at most once in 10 s) and counted in `metrics().loanRefused`. Nothing is
-  dropped and nothing dangles.
+- A subscription callback's view reads the slot only inside the callback. A copy held past it owns
+  a copy of its bytes, made once at that return and logged (at most once in 10 s). Nothing is
+  dropped and nothing dangles. To keep the data, keep `hypha::toMessage(*msg)`.
 - A copy held past a cycle step owns a copy of its bytes from there. The library logs a warning
   for it, because it may be a mistake. A node that holds views on purpose, such as one that groups
   clouds until a set is complete, says so with `held_.push_back(hypha::keep(msg))`: `keep` returns
@@ -318,17 +316,15 @@ bool masks() const  // ROS: hasExpired() || getMessage().data
 
 ## 6. Raw and type-erased API
 
-A recorder, player, bridge or benchmark cannot name its types at compile time, so it sends a topic
-identity and bytes. `examples/large_payload/src/large_source.cpp` publishes loans of a
-`rawPublisher`, `large_sink.cpp` reads them with `subscribeRawOfType`, and
-`examples/bench/src/bench.cpp` uses `subscribeRaw`.
+A test or a benchmark that cannot name its types at compile time sends a topic identity and bytes.
+`hypha::testing::rawPublisher` (`<hypha/testing/raw_publisher.h>`) is the peer side of a test:
+`examples/large_payload/src/large_source.cpp` publishes its loans, and `large_sink.cpp` and
+`examples/bench/src/bench.cpp` read them with `subscribeRawOfType`. An application publishes with
+`Publisher<M>`. A pattern subscription is the tools' (`hypha_sdk`); the C++ SDK has none.
 
 - A `RawType` needs a data type and an md5 of 32 lower-case hex digits. The md5 names the stream, so
-  `subscribeRawOfType(topic, type, ...)` reads `type.md5` alone, and `subscribeRaw` (no type) reads
-  every stream of each matching topic that exists at creation. On a literal topic it wakes on any of
-  them; a pattern is polled every 1 ms (execution-model.md §8).
+  `subscribeRawOfType(topic, type, ...)` reads `type.md5` alone.
 - A raw endpoint without a `hypha::Qos` adopts the stream's service (section 7).
 - A raw callback's bytes are valid only during the callback; copy them to keep them.
 
-Reference: `<hypha/raw_api.h>`, `<hypha/raw.h>`, `LoanedBuffer` in
-`<hypha/backend/raw_publisher.h>`.
+Reference: `<hypha/raw_api.h>`, `<hypha/raw.h>`, `<hypha/testing/raw_publisher.h>`.

@@ -332,14 +332,11 @@ Pace periodic work with a cycle (section 5.4) or `Node::timer()`; there is no bl
 - `/clock`: the framework `/clock` subscriber wakes on every `/clock` publisher's
   notification. `/clock` going back ends a cycle's or timer's run with `ClockRewound`, and
   `runNode` restarts the process.
-- Timers: `cancel()` stops calls until `reset()`; a canceled timer counts no missed period
-  and costs no wake-up. `reset()` puts the next call one period ahead. `state()` returns a
-  `TimerStatus`: `canceled`, `period`, and `untilDue` (empty while canceled), all on the timer's
-  clock (framework time on simulated time, else host monotonic). A cancel or reset from a callback
-  also holds back a call of that timer still due later in the same turn; from another thread
-  during a run each returns `InvalidState`. A callback may create a timer on host time or on the
-  node's own simulated clock; it joins before the run next waits. On a simulated clock the node
-  does not own, `Node::timer()` throws. Reference: `hypha/node.h` (`Timer`, `TimerStatus`).
+- Timers: a timer runs on its clock (framework time on simulated time, else host monotonic)
+  until its last copy goes. To pause one, drop it and create it again, or skip the work in its
+  callback. A callback may create a timer on host time or on the node's own simulated clock; it
+  joins before the run next waits. On a simulated clock the node does not own, `Node::timer()`
+  throws. Reference: `hypha/node.h` (`Timer`).
 - Replay: a plain subscription or timer takes no part in the lockstep: it runs as its sample
   arrives, `hypha::now()` is the clock, and a timer fires once per turn with its missed count
   (execution-model.md §11.2, #153). Only cycles are held, ordered and reported.
@@ -356,7 +353,6 @@ status.header.stamp = hypha::toRosTime(hypha::now());  // in a callback
 status.header.stamp = hypha::rosTimeFromSeconds(packetSeconds);  // or ...FromNanos(n)
 ```
 
-On simulated time `hypha::now()` is a placeholder zero until the clock has a value.
-`hypha::isClockValid()` says whether a stamp from it is a time: true on host time, and on
-simulated time after the first `/clock` sample, `setSimTime` or `enableSimTime`. The run reads
-`/clock`, so a constructor or `setup()` sees false.
+On simulated time `hypha::now()` is a placeholder zero until the clock has a value: the first
+`/clock` sample, `setSimTime` or `enableSimTime`. The run reads `/clock`, so a constructor or
+`setup()` has no clock value yet; take a stamp in a callback or a step.

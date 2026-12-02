@@ -63,7 +63,7 @@ impl StreamSelector {
     /// Whether a stream of `schema` is selected. A stream whose schema is unknown is selected
     /// by no flag: it cannot be told to match.
     #[must_use]
-    pub fn selects(&self, schema: Option<&ResolvedSchema>) -> bool {
+    pub(crate) fn selects(&self, schema: Option<&ResolvedSchema>) -> bool {
         if self.is_open() {
             return true;
         }

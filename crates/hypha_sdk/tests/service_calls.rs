@@ -232,19 +232,19 @@ fn each_finished_call_is_logged_on_the_services_calls_topic() {
     assert_eq!(refused.request, [2]);
     assert_eq!(refused.response, Vec::<u8>::new());
     assert_eq!(results[1].outcome, CallOutcome::Refused("not armed".to_owned()));
-    assert_eq!(hypha_node::safe::client_status(&client).log_dropped, 0);
     hypha_node::safe::service_server_destroy(server);
 }
 
 #[test]
 fn a_large_call_is_logged_truncated_with_its_lengths_and_the_log_stays_small() {
-    use hypha_node::safe::{MAX_LOGGED_BYTES, log_pool_bytes};
     use hypha_sdk::ServicePolicy;
     use hypha_sdk::message::DecodeOwned as _;
     use hypha_sdk::msgs::hypha_msgs::ServiceCall;
     use hypha_sdk::{BusNode, SubscriberOptions};
 
     const MIB: usize = 1 << 20;
+    // A record carries the first 16 KiB of each half of the call (the call log's bound).
+    const MAX_LOGGED_BYTES: usize = 16 * 1024;
     let policy = ServicePolicy {
         name: "bigService".to_owned(),
         max_request_bytes: 4 * MIB,
@@ -252,9 +252,7 @@ fn a_large_call_is_logged_truncated_with_its_lengths_and_the_log_stays_small() {
         timeout: Duration::from_secs(2),
         ..ServicePolicy::default_service()
     };
-    // The log costs no payload bound: a client's pool holds samples of 34 KiB, not 4 MiB.
     let name = format!("/{}", unique_name("big"));
-    assert!(log_pool_bytes(&name, &policy) < MIB, "{} B", log_pool_bytes(&name, &policy));
 
     let large = |bytes: usize| vec![9_u8; bytes];
     let handler = Handler(move |request: &mut HyphaRequest, payload: &[u8]| {
@@ -302,6 +300,5 @@ fn a_large_call_is_logged_truncated_with_its_lengths_and_the_log_stays_small() {
     let small = records.first().expect("the small call");
     assert!(!small.truncated);
     assert_eq!(small.response, large(200));
-    assert_eq!(hypha_node::safe::client_status(&client).log_dropped, 0);
     hypha_node::safe::service_server_destroy(server);
 }

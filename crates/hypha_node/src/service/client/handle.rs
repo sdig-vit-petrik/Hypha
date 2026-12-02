@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use hypha_iceoryx2::Iox2Listener;
 
-use super::super::call_log::CallLog;
 use super::super::outcome::CallStatus;
 use super::super::port::ClientPort;
 use super::super::spec::ServiceDecl;
@@ -36,10 +35,6 @@ struct Blocking {
 pub struct ClientStatus {
     /// A live server of the client's stream exists now.
     pub ready: bool,
-    /// Calls whose outcome is still to come.
-    pub pending: usize,
-    /// Records the call log dropped: no free sample, or a record above its bound.
-    pub log_dropped: u64,
 }
 
 /// Create a client of `decl` on `node`. A `blocking` client is attached to nothing; any
@@ -174,15 +169,11 @@ pub fn client_wait_for_server(client: &HyphaClient, timeout: Duration) -> Result
     }
 }
 
-/// Whether a live server exists now, and how many calls are pending.
+/// Whether a live server exists now.
 #[must_use]
 pub fn client_status(client: &HyphaClient) -> ClientStatus {
     let state = crate::locked(&client.core.state);
-    ClientStatus {
-        ready: state.port.as_ref().is_some_and(ClientPort::server_available),
-        pending: state.calls.len().saturating_add(state.ready.len()),
-        log_dropped: state.log.as_ref().map_or(0, CallLog::dropped),
-    }
+    ClientStatus { ready: state.port.as_ref().is_some_and(ClientPort::server_available) }
 }
 
 fn refuse_in_dispatch(what: &str) -> Result<(), Error> {

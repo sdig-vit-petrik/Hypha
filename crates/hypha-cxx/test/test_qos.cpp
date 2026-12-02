@@ -4,6 +4,7 @@
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
 #include "hypha/raw_api.h"
+#include "hypha/testing/raw_publisher.h"
 #include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
@@ -122,7 +123,7 @@ class QosFixture : public ::testing::Test
 TEST_F(QosFixture, DefaultQosEqualsTheDefaultPolicyOfTheLibrary)
 {
     const std::string topic = testTopic("/library_default");
-    auto              undeclared = hypha::rawPublisher(
+    auto              undeclared = hypha::testing::rawPublisher(
         topic,
         {.dataType = hypha::codec::dataType<Float64>(),
          .md5 = hypha::codec::md5Sum<Float64>(),
@@ -470,9 +471,9 @@ TEST_F(QosFixture, ARawEndpointAdoptsTheTopicUnlessItNamesAPolicy)
     EXPECT_EQ(early.error(), hypha::Status::NotAvailable);
 
     auto typed = this->node->advertise<std_msgs::ColorRGBA>(hypha::Topic{topic});
-    EXPECT_TRUE(hypha::rawPublisher(topic, type).has_value());
-    EXPECT_TRUE(hypha::rawPublisher(topic, type, qos_test::COLOUR).has_value());
-    const auto mismatched = hypha::rawPublisher(topic, type, qos_test::OTHER);
+    EXPECT_TRUE(hypha::testing::rawPublisher(topic, type).has_value());
+    EXPECT_TRUE(hypha::testing::rawPublisher(topic, type, qos_test::COLOUR).has_value());
+    const auto mismatched = hypha::testing::rawPublisher(topic, type, qos_test::OTHER);
     ASSERT_FALSE(mismatched.has_value());
     EXPECT_EQ(mismatched.error(), hypha::Status::QosMismatch);
 }

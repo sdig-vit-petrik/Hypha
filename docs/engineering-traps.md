@@ -231,8 +231,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `payload_len` exceeds the slice, but its bytes are not covered by any CRC yet.
 - A subscriber has two borrowed samples, and a held one takes one of them. iceoryx2
   lets a subscriber borrow `MAX_BORROWED_SAMPLES` (2) samples at once, and a receive needs
-  one free. A `WaitSet` subscriber's callbacks therefore keep at most one delivery
-  (`hypha_delivery_retain`), and a cycle input reads at most one sample in place at a
+  one free. A `WaitSet` subscriber's callbacks therefore keep no delivery past the call,
+  and a cycle input reads at most one sample in place at a
   receive: it gives back the slot of a sample every queued binding took
   (`SamplePayload::mark_taken`, the capture's cursor) and no `Latest` binding holds as the
   newest, and copies the oldest out when that is not enough. A new reader that keeps a

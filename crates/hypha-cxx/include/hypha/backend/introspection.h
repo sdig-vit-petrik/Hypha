@@ -16,27 +16,6 @@
 
 namespace hypha::backend {
 
-inline std::optional<std::string>
-lookupDefinition(const std::string& topic, const std::string& dataType, const std::string& md5)
-{
-    ffi::Session& state = ffi::session();
-    HyphaNode*    node = nullptr;
-    {
-        const std::lock_guard<std::mutex> lock(state.mutex);
-        node = state.node;
-    }
-    if (node == nullptr) {
-        return std::nullopt;
-    }
-
-    const std::expected<std::string, Status> definition =
-        readSchemaLookup(node, topic, dataType, md5);
-    if (!definition) {
-        return std::nullopt;
-    }
-    return *definition;
-}
-
 struct ListNodeCallback
 {
     static void onNode(const HyphaNodeInfo* info, void* user_data)

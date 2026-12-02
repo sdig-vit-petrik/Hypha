@@ -92,13 +92,6 @@ readUnreadKeys(const HyphaConfig* config, std::string_view prefix)
     return readSizedText(::hypha_config_unread_keys, config, prefix.data(), prefix.size());
 }
 
-/// The newline-separated names of the tables directly under @p prefix of @p config.
-inline std::expected<std::string, hypha::Status>
-readTableNames(const HyphaConfig* config, std::string_view prefix)
-{
-    return readSizedText(::hypha_config_table_names, config, prefix.data(), prefix.size());
-}
-
 /// Where @p key, which @p config does not set, is set instead; empty for nowhere.
 inline std::expected<std::string, hypha::Status>
 readKeyHint(const HyphaConfig* config, std::string_view key)
@@ -110,22 +103,6 @@ inline std::expected<std::string, hypha::Status>
 readParamTopic(const HyphaNode* node, uint32_t direction, std::string_view name, uint32_t rule)
 {
     return readGrownText(::hypha_param_topic, 256, node, direction, name.data(), name.size(), rule);
-}
-
-inline std::expected<std::string, hypha::Status> readSchemaLookup(
-    const HyphaNode* node, std::string_view topic, std::string_view dataType, std::string_view md5
-)
-{
-    return readSizedText(
-        ::hypha_schema_lookup,
-        node,
-        topic.data(),
-        topic.size(),
-        dataType.data(),
-        dataType.size(),
-        md5.data(),
-        md5.size()
-    );
 }
 
 inline std::expected<std::string, hypha::Status>

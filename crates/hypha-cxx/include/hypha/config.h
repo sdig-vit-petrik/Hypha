@@ -109,17 +109,6 @@ class ConfigView
         return *value;
     }
 
-    /// @brief path(), or no value when @p key is not set. A key that is set and empty, or
-    ///        not text, throws as path() does.
-    std::optional<std::string> optionalPath(const std::string& key) const
-    {
-        const std::expected<std::string, Status> value = this->read<std::string>(key);
-        if (!value && value.error() == Status::NotAvailable) {
-            return std::nullopt;
-        }
-        return this->path(key);
-    }
-
     /// @brief The required file name @p key, resolved against the directory of the file
     ///        that wrote it; an absolute name stays. @throws ParameterError when unset,
     ///        empty or not text.
@@ -137,15 +126,8 @@ class ConfigView
     }
 
     /// @brief The list @p key, of scalars or of tables, also inside a list entry.
-    /// @throws ParameterError when not a list, or unset (list() only).
-    ConfigList                list(const std::string& key) const;
-    std::optional<ConfigList> optionalList(const std::string& key) const;
-
-    /// @brief The tables directly under this scope, by name order: `config("ports.inputs")`
-    ///        gives `[ports.inputs.a]` and `[ports.inputs.b]`, each a scope with its own
-    ///        key(). A key that holds a value or a list is no table, and a table with no
-    ///        key is not there. Reading nothing, it leaves every key unread.
-    std::vector<ConfigView> tables() const;
+    /// @throws ParameterError when not a list, or unset.
+    ConfigList list(const std::string& key) const;
 
     /// @brief The array @p key of scalars, in file order, each read as required<T> reads.
     /// @throws ParameterError when unset, when not an array, or when an element is not a T;
@@ -194,48 +176,6 @@ class ConfigView
         }
         return detail::toArray<T, N>(*values);
     }
-
-    /// @brief The key @p key as a list of T, given either as one value or as an array of
-    ///        them (`topic = "/a"` or `topic = ["/a", "/b"]`), the ROS idiom of a parameter
-    ///        that takes one or many. An array is read as requiredArray<T>().
-    /// @throws ParameterError when unset, or for an element that is not a T.
-    template <typename T>
-        requires detail::ConfigValueType<T>
-    std::vector<T> requiredScalarOrArray(const std::string& key) const
-    {
-        std::optional<std::vector<T>> values = this->optionalScalarOrArray<T>(key);
-        if (!values) {
-            throw ParameterError(this->notSet(key));
-        }
-        return std::move(*values);
-    }
-
-    /// @brief requiredScalarOrArray<T>(), or no value when @p key is not set.
-    template <typename T>
-        requires detail::ConfigValueType<T>
-    std::optional<std::vector<T>> optionalScalarOrArray(const std::string& key) const
-    {
-        const std::expected<size_t, Status> length =
-            detail::paramListLength(this->name(key), this->config_);
-        const bool isScalar = !length && length.error() == Status::InvalidArgument;
-        if (!isScalar) {
-            return this->readArray<T>(key, std::nullopt);
-        }
-        const std::expected<T, Status> value = this->read<T>(key);
-        if (!value) {
-            this->refuse(key, value.error());
-        }
-        return std::vector<T>{*value};
-    }
-
-    /// @brief The array @p key as a matrix of @p rows x @p cols, row by row: the flat list
-    ///        of a ROS matrix parameter. A 0 for @p rows or @p cols takes it from the length
-    ///        (`requiredMatrix<double>("mixer", 0, 6)`: any number of rows of 6). See
-    ///        config_matrix.h. @throws ParameterError as requiredArray(), and when the length
-    ///        does not fit.
-    template <typename T>
-        requires detail::ConfigValueType<T>
-    Matrix<T> requiredMatrix(const std::string& key, size_t rows, size_t cols) const;
 
     /// @brief The keys under this view that nothing read and nothing ignored, sorted.
     std::vector<std::string> unreadKeys() const
@@ -355,4 +295,3 @@ inline ConfigView config(const std::string& prefix = {})
 
 #include "hypha/config_file.h"
 #include "hypha/config_list.h"
-#include "hypha/config_matrix.h"

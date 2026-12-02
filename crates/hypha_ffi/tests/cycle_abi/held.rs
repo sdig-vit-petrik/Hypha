@@ -176,7 +176,6 @@ fn held_sample_and_report_follow_the_newest_usable_sample() {
     assert_eq!(last.report.has_held, 1);
     assert_eq!(last.report.held_sequence, 1);
     assert_eq!(last.report.received_total, 2);
-    assert_eq!(last.report.delivered_total, 2, "a re-selected sample counts once");
 
     // The view names the frame's publisher and its send sequence: the second sample of
     // one publisher follows the first by one.

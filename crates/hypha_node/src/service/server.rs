@@ -11,7 +11,7 @@
 //! the request: destroying the server ends every slot at once, and its clients see it.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use hypha_core::port::ReplyError;
@@ -27,8 +27,6 @@ pub(crate) struct ServerCore {
     name: String,
     /// `None` once the server was destroyed: every slot ended with it.
     port: Mutex<Option<ServerPort>>,
-    /// Requests left unanswered and refused for it.
-    unanswered: AtomicU64,
     /// Whether the first unanswered request was logged.
     unanswered_logged: AtomicBool,
     /// Whether the server's last receive failed, so a failure is logged when it starts.
@@ -227,7 +225,6 @@ impl HyphaRequest {
         let Some(core) = self.server.upgrade() else {
             return;
         };
-        core.unanswered.fetch_add(1, Ordering::Relaxed);
         if !core.unanswered_logged.swap(true, Ordering::AcqRel) {
             log::warn!(target: "hypha", "hypha: service '{}': {why}; it is refused (logged once per server)", core.name);
         }
@@ -395,12 +392,6 @@ impl Drop for HyphaServer {
     }
 }
 
-/// The number of requests `server` refused because none answered them.
-#[must_use]
-pub fn server_unanswered(server: &HyphaServer) -> u64 {
-    server.core.unanswered.load(Ordering::Relaxed)
-}
-
 /// Run `body` on the server's port, or `None` once the server is gone.
 fn with_port<R>(server: &Weak<ServerCore>, body: impl FnOnce(&mut ServerPort) -> R) -> Option<R> {
     let core = server.upgrade()?;
@@ -490,7 +481,6 @@ impl ServerCore {
         Arc::new(Self {
             name,
             port: Mutex::new(Some(port)),
-            unanswered: AtomicU64::new(0),
             unanswered_logged: AtomicBool::new(false),
             receive_failing: AtomicBool::new(false),
         })

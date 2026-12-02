@@ -9,29 +9,21 @@ use super::{
 };
 
 /// Deliver one validated sample. `received_nanos` is the host time validation
-/// read for it, or zero when validation read no clock. A C callback may keep the sample
-/// within `budget` (`hypha_delivery_retain`); otherwise it is released on return.
+/// read for it, or zero when validation read no clock. The sample is released on return.
 pub(super) fn invoke_data(
     health: &ExecutionHealth,
     callback: &mut DataCallback,
-    sample: hypha_iceoryx2::Iox2Sample,
+    sample: &hypha_iceoryx2::Iox2Sample,
     received_nanos: u64,
     set: &HyphaWaitSet,
-    budget: &std::sync::Arc<crate::subscriber::loan_budget::LoanBudget>,
 ) -> CallbackAction {
     let answer = match callback {
         DataCallback::Foreign(None) => return CallbackAction::Continue,
         DataCallback::Foreign(Some(foreign)) => {
-            // The C view copies the addresses: the payload and the topic stay where they
-            // are when the holder hands the sample to the callback.
-            let mut delivery = HyphaDelivery::from_view(&sample_delivery(&sample, received_nanos));
-            let holder =
-                crate::sample::HyphaDeliveryHolder::new(sample, std::sync::Arc::clone(budget));
-            delivery.holder = &raw const holder;
-            foreign.deliver(&delivery)
+            foreign.deliver(&HyphaDelivery::from_view(&sample_delivery(sample, received_nanos)))
         }
         DataCallback::Native(handler) => {
-            handler.deliver(&sample_delivery(&sample, received_nanos), set)
+            handler.deliver(&sample_delivery(sample, received_nanos), set)
         }
     };
     health.recorded(answer)
@@ -111,7 +103,6 @@ impl HyphaDelivery {
             payload_len: delivery.payload.len(),
             transport_age_nanos: delivery.transport_age_nanos,
             identity: HyphaSampleIdentity::from_view(&delivery.identity),
-            holder: std::ptr::null(),
         }
     }
 }

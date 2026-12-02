@@ -37,8 +37,6 @@ pub(super) fn deliver_result(
     let response = result.outcome.response();
     let view = HyphaCallResult {
         outcome: result.outcome.code(),
-        may_have_run: u8::from(result.outcome.may_have_run()),
-        safe_to_retry: u8::from(result.outcome.safe_to_retry()),
         response: response.map_or(std::ptr::null(), <[u8]>::as_ptr),
         response_len: response.map_or(0, <[u8]>::len),
         description: description.as_ptr().cast(),
@@ -125,8 +123,7 @@ pub unsafe extern "C" fn hypha_client_call(
     })
 }
 
-/// Read whether a live server of the client's stream exists now, and how many of its calls
-/// are pending. Any thread may call it.
+/// Read whether a live server of the client's stream exists now. Any thread may call it.
 ///
 /// # Safety
 /// `client` is live; `out` is writable.
@@ -138,8 +135,7 @@ pub unsafe extern "C" fn hypha_client_status(
     try_guard(|| {
         let client = unsafe { handle_ref(client) }?;
         let status = hypha_node::safe::client_status(client);
-        let pending = u32::try_from(status.pending).unwrap_or(u32::MAX);
-        unsafe { write_out(out, HyphaClientStatus { ready: u8::from(status.ready), pending }) }
+        unsafe { write_out(out, HyphaClientStatus { ready: u8::from(status.ready) }) }
     })
 }
 

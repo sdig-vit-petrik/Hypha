@@ -132,8 +132,10 @@ fn framework_stamp_round_trips_between_cxx_and_rust() {
     {
         let bus = BusNode::new("framework_stamp_rust_publisher").expect("node");
         let topic = unique_topic("rust_to_cxx");
-        hypha_sdk::clock::enable_sim_time(i64::try_from(SIM_STAMP).expect("sim stamp fits i64"))
-            .expect("enable sim time");
+        hypha_node::safe::clock_enable_sim_time(
+            i64::try_from(SIM_STAMP).expect("sim stamp fits i64"),
+        )
+        .expect("enable sim time");
         let mut publisher = bus
             .publish_raw_configured(
                 &topic,
@@ -162,7 +164,7 @@ fn framework_stamp_round_trips_between_cxx_and_rust() {
             "the overridden frame is sent"
         );
         let status = peer.finish();
-        hypha_sdk::clock::disable_sim_time().expect("disable sim time");
+        hypha_node::safe::clock_disable_sim_time();
         assert!(status.success(), "the C++ subscriber saw the wrong framework stamps");
     }
 }

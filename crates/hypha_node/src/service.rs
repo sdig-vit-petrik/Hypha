@@ -17,8 +17,7 @@ mod spec;
 mod step_test;
 
 pub use call_log::{
-    CALL_LOG_POLICY, MAX_LOGGED_BYTES, SERVICE_CALL_DEFINITION, call_log_topic, log_pool_bytes,
-    record_bound,
+    CALL_LOG_POLICY, MAX_LOGGED_BYTES, SERVICE_CALL_DEFINITION, call_log_topic, record_bound,
 };
 pub use client::{
     CallDone, ClientStatus, HyphaClient, client_call, client_status, client_wait_for_server,
@@ -39,7 +38,7 @@ pub use port::{FedAnswer, FedCall};
 pub(crate) use server::ServerCore;
 pub use server::{
     Answer, HyphaRequest, HyphaServer, RequestView, ServeHandler, request_answer, request_defer,
-    server_unanswered, service_serve, service_server_destroy,
+    service_serve, service_server_destroy,
 };
 pub use spec::ServiceDecl;
 pub use step_test::{HyphaStepServices, RequestState, step_services_create};

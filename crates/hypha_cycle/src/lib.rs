@@ -22,7 +22,7 @@ mod trigger;
 
 pub use capture::{
     BindingCapture, BindingCounters, BindingOptions, CaptureClock, CaptureMode, HeldReport,
-    InputVerdict, Passed, QueueOverflowPolicy, held_report, judge_value,
+    InputVerdict, Passed, QueueOverflowPolicy, held_report,
 };
 pub use history::{
     CycleHistory, HistorySample, HistoryStats, PinLedger, PinReaders, PinnedBytes, PinnedPayload,

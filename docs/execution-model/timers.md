@@ -42,8 +42,7 @@ refused (`hypha_cycle_set_clock_driver`, with the range in `hypha_last_error`). 
 - Deadlines are on the grid: whole multiples of the period, the first strictly after the
   first clock value the cycle sees, so the phase does not depend on start time. A clock
   value is a `/clock` sample, `setSimTime`, `advanceSimTime`, or `enableSimTime` with a
-  start. The initial zero is a placeholder that sets no phase; `hypha::isClockValid()` is
-  false until a value arrives.
+  start. The initial zero is a placeholder that sets no phase.
 - One step per expired deadline. When the clock passes `D1 < D2 < … ≤ now`, inputs are
   drained once, then one step runs per deadline, each with `now = Di`, `missed = 0`, and
   outputs and header stamps of `Di`.

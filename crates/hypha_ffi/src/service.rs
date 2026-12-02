@@ -122,10 +122,6 @@ pub struct HyphaRequestView {
 pub struct HyphaCallResult {
     /// One of the `HYPHA_CALL_ANSWERED` ... `HYPHA_CALL_TIMEOUT` outcomes.
     pub outcome: u32,
-    /// 1 when the server may have run the request: answered, server lost, timeout.
-    pub may_have_run: u8,
-    /// 1 when a blind retry is safe: refused, no server, not sent.
-    pub safe_to_retry: u8,
     /// The encoded response of an answered call; null and 0 otherwise.
     pub response: *const u8,
     /// Bytes of `response`.
@@ -146,8 +142,6 @@ pub struct HyphaCallResult {
 pub struct HyphaClientStatus {
     /// 1 when a live server of the client's stream exists now.
     pub ready: u8,
-    /// Calls whose outcome is still to come.
-    pub pending: u32,
 }
 
 /// Called for each request of a server, on the thread that runs the node's `WaitSet`.

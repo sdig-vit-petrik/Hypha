@@ -96,7 +96,6 @@ gap = "The zero-copy window after the check is accepted (architecture §3.4). Th
 [[requirement]]
 id = "FSR-11"
 tests = [
-  "hypha_cycle/input_judgement",
   "hypha_cycle/input_supervision",
   "cxx:test_input_supervision",
 ]
@@ -119,7 +118,7 @@ tests = ["hypha_iceoryx2/housekeeping_creates_no_thread", "hypha_ffi/waitset_cro
 
 [[requirement]]
 id = "FSR-15"
-tests = ["hypha_core/timer_missed_count", "hypha_core/timer_reset", "hypha_time/cadence_policies", "hypha_ffi/waitset_timer_control"]
+tests = ["hypha_core/timer_missed_count", "hypha_core/timer_reset", "hypha_time/cadence_policies"]
 
 [[requirement]]
 id = "FSR-16"
@@ -163,7 +162,7 @@ tests = ["hypha_tools/echo_plot_cli", "hypha_sdk/stream_follower", "hypha_ffi/in
 
 [[requirement]]
 id = "FSR-23"
-tests = ["hypha_ffi/schema", "hypha_ffi/schema_hash_resolution", "hypha_iceoryx2/schema_retention"]
+tests = ["hypha_sdk/schema_retention", "hypha_ffi/schema_hash_resolution", "hypha_iceoryx2/schema_retention"]
 
 [[requirement]]
 id = "FSR-24"
@@ -232,7 +231,7 @@ tests = ["hypha_log/*", "cxx:test_log_*"]
 
 [[requirement]]
 id = "FSR-37"
-tests = ["hypha_ffi/sim_time_rewind", "hypha_tools/playback_scenarios", "hypha_core/timer_time_jump", "hypha_ffi/waitset_timer_control", "hypha_ffi/replay_callbacks"]
+tests = ["hypha_ffi/sim_time_rewind", "hypha_tools/playback_scenarios", "hypha_core/timer_time_jump", "hypha_ffi/replay_callbacks"]
 
 [[requirement]]
 id = "FSR-38"

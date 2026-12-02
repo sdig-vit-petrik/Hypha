@@ -119,7 +119,7 @@ TEST_F(TypedViewFixture, AViewHasTheFieldsTheTypedSubscriberDecodesFromTheSameFr
     ASSERT_EQ(viewed, decoded);
 }
 
-TEST_F(TypedViewFixture, AViewKeptPastItsCallbackKeepsItsSlotThenACopyPastTheBudget)
+TEST_F(TypedViewFixture, AViewHeldPastItsCallbackOwnsACopyOfItsBytes)
 {
     const std::string                  topic = testTopic("/image");
     std::vector<hypha::ViewPtr<Image>> kept;
@@ -130,32 +130,19 @@ TEST_F(TypedViewFixture, AViewKeptPastItsCallbackKeepsItsSlotThenACopyPastTheBud
     );
     auto pub = hypha::Node().advertise<Image>(hypha::Topic{topic});
 
-    ASSERT_TRUE(pub.publish(image(64, 48, 1)));
-    this->deliver();
-    ASSERT_EQ(kept.size(), 1U);
-    EXPECT_EQ(views.metrics().loanHeld, 1U) << "the first view keeps its slot";
-    EXPECT_EQ(views.metrics().loanBudget, 1U);
-
-    ASSERT_TRUE(pub.publish(image(64, 48, 2)));
-    ASSERT_TRUE(pub.publish(image(32, 16, 3)));
-    this->deliver();
+    for (uint8_t seed = 1; seed <= 3; ++seed) {
+        ASSERT_TRUE(pub.publish(seed == 3 ? image(32, 16, 3) : image(64, 48, seed)));
+        this->deliver();
+    }
     ASSERT_EQ(kept.size(), 3U);
-    EXPECT_EQ(views.metrics().loanHeld, 1U) << "past the budget the bytes are copied";
-    EXPECT_EQ(views.metrics().loanRefused, 2U) << "and each copy is counted";
+    EXPECT_EQ(views.metrics().loanHeld, 0U) << "a callback keeps no slot past its return";
     for (uint8_t seed = 1; seed <= 3; ++seed) {
         const Image expected = seed == 3 ? image(32, 16, 3) : image(64, 48, seed);
         EXPECT_EQ(unsequenced(*kept[seed - 1U]), expected) << "frame " << int(seed);
     }
-
-    kept.clear();
-    EXPECT_EQ(views.metrics().loanHeld, 0U) << "the last copy returns the slot";
-    ASSERT_TRUE(pub.publish(image(8, 8, 4)));
-    this->deliver();
-    EXPECT_EQ(views.metrics().loanHeld, 1U) << "a free budget keeps the next view in place";
-    kept.clear();
 }
 
-TEST_F(TypedViewFixture, ReplacingTheKeptViewInTheCallbackKeepsEveryFrameInPlace)
+TEST_F(TypedViewFixture, ReplacingTheHeldViewInTheCallbackKeepsTheNewestFrame)
 {
     const std::string     topic = testTopic("/image");
     hypha::ViewPtr<Image> latest;
@@ -170,9 +157,7 @@ TEST_F(TypedViewFixture, ReplacingTheKeptViewInTheCallbackKeepsEveryFrameInPlace
     for (uint8_t seed = 1; seed <= 5; ++seed) {
         ASSERT_TRUE(pub.publish(image(16, 4, seed)));
         this->deliver();
-        EXPECT_EQ(views.metrics().loanHeld, 1U);
     }
-    EXPECT_EQ(views.metrics().loanRefused, 0U) << "the ROS pattern `latest_ = msg` copies nothing";
     EXPECT_EQ(unsequenced(*latest), image(16, 4, 5));
     EXPECT_EQ(seen.size(), 5U);
 }

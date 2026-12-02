@@ -359,7 +359,6 @@ if(HYPHA_BUILD_TESTS)
     test/test_config_walk.cpp
     test/test_node.cpp
     test/test_node_creation_race.cpp
-    test/test_schema.cpp
     test/test_pipeline.cpp
     test/test_header_seq.cpp
     test/test_run_node_lifecycle.cpp

@@ -125,10 +125,6 @@ struct RawSample
 
     /// 64-bit schema hash prefix derived from the message definition's MD5.
     uint64_t schemaHash{0};
-
-    /// The delivery of a WaitSet callback, which hypha_delivery_retain keeps; null
-    /// elsewhere. Valid only for the duration of the callback.
-    const HyphaDelivery* delivery{nullptr};
 };
 
 /// @brief One process's presence on the bus. Its endpoints are in the manifest each node

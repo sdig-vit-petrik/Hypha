@@ -33,7 +33,6 @@ mod param_topic;
 mod parameter_constraints;
 mod parameter_parse;
 mod publisher;
-mod schema;
 mod service;
 mod status;
 mod step_services;
@@ -43,13 +42,12 @@ pub mod waitset;
 pub use abi::hypha_abi_revision;
 pub use clock::{
     hypha_clock_advance_sim_time, hypha_clock_disable_sim_time, hypha_clock_enable_sim_time,
-    hypha_clock_is_sim_time, hypha_clock_is_valid, hypha_clock_now_nanos, hypha_clock_set_sim_time,
+    hypha_clock_is_sim_time, hypha_clock_now_nanos, hypha_clock_set_sim_time,
     hypha_clock_steady_now_nanos,
 };
 pub use config::{
     hypha_config_create, hypha_config_destroy, hypha_config_ignore, hypha_config_key_hint,
-    hypha_config_resolve_key, hypha_config_table_names, hypha_config_unread_keys,
-    hypha_node_config,
+    hypha_config_resolve_key, hypha_config_unread_keys, hypha_node_config,
 };
 pub use cycle::{HyphaCycle, cycle_timer_tick};
 pub use cycle::{
@@ -78,9 +76,7 @@ pub use hypha_node::log::{HyphaLogLevel, HyphaLogModule};
 pub use hypha_node::metrics::HyphaMetricCallback;
 pub use hypha_node::node::HyphaNode;
 pub use hypha_node::node_checks::HyphaNodeCheck;
-pub use hypha_node::node_discovery::{
-    HyphaNodeCallback, HyphaNodeInfo, HyphaServicePortCallback, HyphaServicePortInfo,
-};
+pub use hypha_node::node_discovery::{HyphaNodeCallback, HyphaNodeInfo};
 pub use hypha_node::safe::HyphaStepServices;
 pub use introspection_abi::hypha_node_introspect;
 pub use last_error::hypha_last_error;
@@ -94,9 +90,7 @@ pub use node::{
     hypha_node_create, hypha_node_destroy, hypha_node_name, hypha_node_ok, hypha_node_shutdown,
 };
 pub use node_checks::hypha_node_set_checks;
-pub use node_discovery::{
-    hypha_list_nodes, hypha_list_service_ports, hypha_topic_validate_public_name,
-};
+pub use node_discovery::{hypha_list_nodes, hypha_topic_validate_public_name};
 pub use node_state::hypha_node_state;
 pub use param_topic::hypha_param_topic;
 
@@ -117,7 +111,6 @@ pub use hypha_node::parameter_parse::{HyphaConfigValue, HyphaParamResult};
 pub use hypha_node::port_limits::HyphaSupervisionRanges;
 pub use hypha_node::publisher::{HyphaPublisher, HyphaPublisherOptions};
 pub use hypha_node::qos::HyphaQos;
-pub use hypha_node::sample::{HyphaDeliveryHolder, HyphaReceivedSample};
 pub use hypha_node::status::HyphaStatus;
 pub use hypha_node::subscriber::{
     HyphaSampleIdentity, HyphaSubscriber, HyphaSubscriberCounters, HyphaSubscriberOptions,
@@ -125,10 +118,8 @@ pub use hypha_node::subscriber::{
 pub use parameter_constraints::{hypha_param_validate_nonempty, hypha_param_validate_number};
 pub use parameter_parse::{hypha_config_list_len, hypha_config_list_value, hypha_config_value};
 pub use publisher::{
-    hypha_publish_with_qos, hypha_publisher_destroy, hypha_publisher_min_subscriber_buffer,
-    hypha_publisher_subscriber_count,
+    hypha_publish_with_qos, hypha_publisher_destroy, hypha_publisher_subscriber_count,
 };
-pub use schema::hypha_schema_lookup;
 pub use service::{
     HYPHA_ANSWER_REFUSE, HYPHA_ANSWER_REPLY, HyphaCallDoneCallback, HyphaCallResult,
     HyphaClientStatus, HyphaRequestView, HyphaServeCallback, HyphaServiceDesc, HyphaServicePolicy,
@@ -147,14 +138,12 @@ pub use step_services::{
     hypha_step_services_request, hypha_step_services_step,
 };
 pub use subscriber::{
-    hypha_delivery_retain, hypha_received_sample_release, hypha_subscribe_typed,
-    hypha_subscriber_counters, hypha_subscriber_destroy, hypha_subscriber_missing_sequences,
-    hypha_subscriber_publisher_count, hypha_subscriber_topic,
+    hypha_subscribe_typed, hypha_subscriber_counters, hypha_subscriber_destroy,
+    hypha_subscriber_missing_sequences, hypha_subscriber_topic,
 };
 pub use waitset::{
     HyphaAttachment, HyphaAttachmentId, HyphaCallbackResult, HyphaContextRelease, HyphaDelivery,
-    HyphaIntervalCallback, HyphaSubscriptionCallback, HyphaTimerState, HyphaWaitSet,
-    HyphaWaitSetRunReport, hypha_node_default_waitset, hypha_waitset_attach, hypha_waitset_detach,
+    HyphaIntervalCallback, HyphaSubscriptionCallback, HyphaWaitSet, HyphaWaitSetRunReport,
+    hypha_node_default_waitset, hypha_waitset_attach, hypha_waitset_detach,
     hypha_waitset_request_failure, hypha_waitset_request_stop, hypha_waitset_run,
-    hypha_waitset_timer_cancel, hypha_waitset_timer_reset, hypha_waitset_timer_state,
 };

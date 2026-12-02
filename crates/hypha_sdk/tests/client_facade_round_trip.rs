@@ -46,8 +46,7 @@ fn node_raw_pub_sub_and_registry_round_trip() {
     assert!(nodes.is_ok());
     let Ok(nodes) = nodes else { return };
     assert!(!nodes.is_empty());
-    node.shutdown();
-    assert!(!node.ok());
+    assert!(node.ok());
 }
 
 #[test]

@@ -11,7 +11,6 @@
 //! above every native one
 //! ([`FIRST_DISPATCHER_IDENTIFIER`](hypha_core::port::dispatch::FIRST_DISPATCHER_IDENTIFIER)).
 
-use super::timer_control::{TimerControl, clock_now};
 use super::{
     Arc, DataCallback, DeliveryHandler, Duration, Error, ForeignCallbacks, HyphaAttachmentId,
     HyphaContextRelease, HyphaIntervalCallback, HyphaSubscriber, HyphaSubscriptionCallback,
@@ -195,10 +194,15 @@ pub(crate) fn attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttach
     // Borrowed before the native attach, so nothing fails after the registration exists.
     let mut live = set.live.try_borrow_mut().map_err(|_| Error::InvalidState)?;
     let (id, target) = register(set, request)?;
-    let registration = Registration::new(id, target);
-    live.push(registration.live_entry());
-    registrations.push(registration);
+    live.push(id);
+    registrations.push(Registration::new(id, target));
     Ok(id)
+}
+
+/// The clock of a plain timer: framework time for a timer on simulated time, which is
+/// the event's time inside a replayed callback, else the host's monotonic scheduling clock.
+fn clock_now(sim_time: bool) -> hypha_time::Time {
+    if sim_time { hypha_time::framework_now() } else { hypha_time::scheduling_now() }
 }
 
 fn registration_limit(set: &HyphaWaitSet) -> usize {
@@ -234,13 +238,11 @@ fn defer_attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentI
     }
     let id = attaches.take_id()?;
     let timer = hypha_core::timer::Timer::new(framework_period, clock_now(sim_time));
-    let control = TimerControl::new(&timer, sim_time);
     // Nothing refuses the attach from here: the C context changes owner.
     let callback = Some(callback.adopt());
-    let target = Target::Timer { timer, callback, run_anchored: true, control };
-    let registration = Registration::new(id, target);
-    live.push(registration.live_entry());
-    attaches.pending.push(registration);
+    let target = Target::Timer { timer, callback, run_anchored: true };
+    live.push(id);
+    attaches.pending.push(Registration::new(id, target));
     Ok(id)
 }
 
@@ -311,13 +313,10 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             // A plain timer made before the first clock value starts on that value, not on
             // the placeholder zero.
             let run_anchored = sim_time && (cycle.is_some() || hypha_time::sim_time_has_value());
-            // The kind is fixed here (#282): a plain timer can be canceled and reset; a cycle
-            // runs at its rate, on the epoch grid when it is attached on simulated time.
+            // The kind is fixed here (#282): a cycle runs at its rate, on the epoch grid when
+            // it is attached on simulated time.
             let target = match cycle {
-                None => {
-                    let control = TimerControl::new(&timer, sim_time);
-                    Target::Timer { timer, callback, run_anchored, control }
-                }
+                None => Target::Timer { timer, callback, run_anchored },
                 Some(cycle) if timer.is_grid() => {
                     Target::ReplayCycle { timer, cycle: super::replay::CycleTimer::new(cycle) }
                 }
@@ -440,10 +439,7 @@ fn defer_detach(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Result<(),
     let Ok(mut pending) = set.pending_detach.try_borrow_mut() else {
         return Err(Error::InvalidState);
     };
-    let known = set
-        .live
-        .try_borrow()
-        .is_ok_and(|live| live.iter().any(|registration| registration.id == attachment));
+    let known = set.live.try_borrow().is_ok_and(|live| live.contains(&attachment));
     if !known {
         return Err(Error::InvalidArgument);
     }
@@ -492,7 +488,7 @@ fn remove_registration(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Res
         registrations.remove(index)
     };
     if let Ok(mut live) = set.live.try_borrow_mut() {
-        live.retain(|registration| registration.id != attachment);
+        live.retain(|id| *id != attachment);
     }
     registration.end_dispatch();
     registration.release_context();

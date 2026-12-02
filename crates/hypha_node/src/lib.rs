@@ -50,7 +50,7 @@ pub mod waitset;
 pub use waitset::{
     HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, HyphaAttachmentId,
     HyphaCallbackResult, HyphaContextRelease, HyphaDelivery, HyphaIntervalCallback,
-    HyphaSubscriptionCallback, HyphaTimerState, HyphaWaitSet, HyphaWaitSetRunReport,
+    HyphaSubscriptionCallback, HyphaWaitSet, HyphaWaitSetRunReport,
 };
 
 pub use config::HyphaConfig;
@@ -69,9 +69,7 @@ pub use loan::HyphaLoan;
 pub use log::{HyphaLogLevel, HyphaLogModule};
 pub use metrics::HyphaMetricCallback;
 pub use node::HyphaNode;
-pub use node_discovery::{
-    HyphaNodeCallback, HyphaNodeInfo, HyphaServicePortCallback, HyphaServicePortInfo,
-};
+pub use node_discovery::{HyphaNodeCallback, HyphaNodeInfo};
 
 pub use param_topic::{
     HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,

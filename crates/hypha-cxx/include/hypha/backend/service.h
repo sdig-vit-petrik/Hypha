@@ -206,7 +206,7 @@ inline UniqueClient createClient(const ServiceDeclaration& declaration)
     return client;
 }
 
-/// The library's status of @p client: whether a live server exists, and pending calls.
+/// The library's status of @p client: whether a live server exists.
 inline HyphaClientStatus clientStatus(const HyphaClient* client)
 {
     HyphaClientStatus status{};

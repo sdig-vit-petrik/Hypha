@@ -92,14 +92,6 @@ pub fn config_unread_keys(config: &HyphaConfig, prefix: &str) -> String {
     config.parameters.unread_keys_under(prefix).join("\n")
 }
 
-/// The names of the tables directly under `prefix` of `config`, sorted and joined by
-/// `'\n'`: `a\nb` for `[ports.inputs.a]` and `[ports.inputs.b]` under `ports.inputs`. An
-/// empty `prefix` is the top level and `sensors[0]` a table element. Reads nothing.
-#[must_use]
-pub fn config_table_names(config: &HyphaConfig, prefix: &str) -> String {
-    config.parameters.table_names(prefix).join("\n")
-}
-
 /// Where `key`, which `config` does not set, is set instead: `found in [height_filter]`,
 /// `found at the top level`, or empty text when `key` is set or no scope sets that name.
 /// Marks nothing as read.

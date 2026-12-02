@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 25
+#define HYPHA_ABI_REVISION 26
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -354,10 +354,6 @@ typedef struct HyphaCycleEmission HyphaCycleEmission;
 // One callback-scoped frozen input image. Opaque to callers.
 typedef struct HyphaCycleImage HyphaCycleImage;
 
-// The sample a subscription callback is delivered, which the callback may keep.
-// Opaque to C: `HyphaDelivery::holder` names it for the call only.
-typedef struct HyphaDeliveryHolder HyphaDeliveryHolder;
-
 // An owned managed input source. Opaque to callers.
 typedef struct HyphaInputSource HyphaInputSource;
 
@@ -382,12 +378,6 @@ typedef struct HyphaNode HyphaNode;
 
 // A sending endpoint. Opaque to the caller.
 typedef struct HyphaPublisher HyphaPublisher;
-
-// An owning sample returned by [`crate::subscriber::subscriber_receive`].
-//
-// It holds one transport sample until it is dropped, may outlive its subscriber,
-// and may be released on another thread.
-typedef struct HyphaReceivedSample HyphaReceivedSample;
 
 // A request of a server: borrowed by a handler for its call or by a cycle step, or
 // deferred and owned by its caller, who may answer it from any thread. Dropped open, it
@@ -497,8 +487,6 @@ typedef struct HyphaCycleBindingHealth {
 typedef struct HyphaCycleHeldReport {
   // Samples the source had accepted at capture. Wraps.
   uint64_t received_total;
-  // Usable samples that became the held sample. Wraps.
-  uint64_t delivered_total;
   // Nonzero when a held sample exists.
   uint8_t has_held;
   // Sequence of the held sample. Zero when `has_held` is zero.
@@ -733,23 +721,6 @@ typedef struct HyphaNodeInfo {
 typedef void (*HyphaNodeCallback)(const struct HyphaNodeInfo *info,
                                   void *user_data);
 
-// Endpoint counts for one stream: one topic and one schema.
-typedef struct HyphaServicePortInfo {
-  // The topic name, NUL-terminated, borrowed for the callback only.
-  const char *name;
-  // The schema hash of the stream's frames: the first eight bytes of the MD5, as
-  // `HyphaSampleIdentity.schema_hash`; 0 for the stream of no schema.
-  uint64_t schema_hash;
-  // Active publisher count.
-  size_t publishers;
-  // Active subscriber count.
-  size_t subscribers;
-} HyphaServicePortInfo;
-
-// Callback used by `hypha_list_service_ports`.
-typedef void (*HyphaServicePortCallback)(const struct HyphaServicePortInfo *info,
-                                         void *user_data);
-
 // A configured value as it is stored. Only the field named by `kind` is
 // meaningful; the others are zero or null. `text` is not NUL-terminated and
 // borrows the configuration until it is destroyed (`hypha_config_destroy`, or
@@ -885,10 +856,6 @@ typedef struct HyphaServiceDesc {
 typedef struct HyphaCallResult {
   // One of the `HYPHA_CALL_ANSWERED` ... `HYPHA_CALL_TIMEOUT` outcomes.
   uint32_t outcome;
-  // 1 when the server may have run the request: answered, server lost, timeout.
-  uint8_t may_have_run;
-  // 1 when a blind retry is safe: refused, no server, not sent.
-  uint8_t safe_to_retry;
   // The encoded response of an answered call; null and 0 otherwise.
   const uint8_t *response;
   // Bytes of `response`.
@@ -917,8 +884,6 @@ typedef struct HyphaCallbackResult (*HyphaCallDoneCallback)(const struct HyphaCa
 typedef struct HyphaClientStatus {
   // 1 when a live server of the client's stream exists now.
   uint8_t ready;
-  // Calls whose outcome is still to come.
-  uint32_t pending;
 } HyphaClientStatus;
 
 // One request, borrowed for the handler's call.
@@ -1048,9 +1013,6 @@ typedef struct HyphaDelivery {
   // Nanoseconds between the send and this delivery, on the host monotonic
   // clock. Zero when `payload` is null.
   uint64_t transport_age_nanos;
-  // The sample, which `hypha_delivery_retain` keeps after the call. Valid only for the
-  // call; null when the delivery cannot be kept.
-  const struct HyphaDeliveryHolder *holder;
 } HyphaDelivery;
 
 // Called for each sample a subscription registration accepts.
@@ -1106,19 +1068,6 @@ typedef struct HyphaWaitSetRunReport {
   uint64_t slow_callbacks;
 } HyphaWaitSetRunReport;
 
-// The state of a plain timer registration, as `hypha_waitset_timer_state` reports it.
-typedef struct HyphaTimerState {
-  // True after a cancel, until the next reset.
-  bool canceled;
-  // The attached period, in nanoseconds.
-  int64_t period_nanos;
-  // Nanoseconds until the next call, on the timer's own clock: simulated framework
-  // time under simulated time, else the host monotonic scheduling clock. Zero when
-  // the call is due now, `INT64_MAX` while canceled. Before the first run of a timer
-  // on host time it counts from the attach; the run starts the period anew.
-  int64_t until_due_nanos;
-} HyphaTimerState;
-
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -1138,12 +1087,6 @@ int64_t hypha_clock_steady_now_nanos(void);
 
 // Return 1 while the active clock is simulated, else 0.
 int32_t hypha_clock_is_sim_time(void);
-
-// Return 1 when framework time holds a time, else 0. Host time always does; simulated
-// time does once it has a value (a `/clock` sample, a set, an advance, or an enable at a
-// value). The zero that a simulated-time node starts with is a placeholder: until the
-// first value `hypha_clock_now_nanos` returns it, and this returns 0.
-int32_t hypha_clock_is_valid(void);
 
 // Enable simulated time at `initial_nanos`, for a test or a tool that owns the
 // simulation; not beside a sim-time node or a clock-driver cycle.
@@ -1199,26 +1142,6 @@ const struct HyphaConfig *hypha_node_config(const struct HyphaNode *node);
 // `config` is live. `prefix` holds `prefix_len` bytes when that is nonzero. `out` is
 // null or `out_capacity` writable bytes. `out_len` points to a writable `usize`.
 HyphaStatus hypha_config_unread_keys(const struct HyphaConfig *config,
-                                     const char *prefix,
-                                     size_t prefix_len,
-                                     char *out,
-                                     size_t out_capacity,
-                                     size_t *out_len);
-
-// Write the names of the tables directly under `prefix` of `config` (the top level for a
-// zero `prefix_len`; `sensors[0]` is a table element), sorted and joined by `'\n'`, to
-// `out`: `a\nb` under `ports.inputs` for `[ports.inputs.a]` and `[ports.inputs.b]`. A name
-// that holds a scalar or a list is no table, a table with no key is not listed, and a
-// prefix that is no table gives empty text. Nothing is marked as read. `TooLarge` when
-// `out_capacity` is too small; `out_len` then holds the byte length.
-//
-// `InvalidArgument`: a null `config` or `out_len`, a null `prefix` with a nonzero length,
-// or a `prefix` that is not UTF-8.
-//
-// # Safety
-// `config` is live. `prefix` holds `prefix_len` bytes when that is nonzero. `out` is
-// null or `out_capacity` writable bytes. `out_len` points to a writable `usize`.
-HyphaStatus hypha_config_table_names(const struct HyphaConfig *config,
                                      const char *prefix,
                                      size_t prefix_len,
                                      char *out,
@@ -1840,17 +1763,6 @@ HyphaStatus hypha_list_nodes(HyphaNodeCallback callback,
 HyphaStatus hypha_topic_validate_public_name(const char *topic,
                                              size_t topic_len);
 
-// List every stream (one topic and one schema) and its active endpoint counts: a topic
-// of two schemas is reported twice, once with each `schema_hash`. `InvalidFrame`: a
-// topic name could not be reported, so the listing is incomplete.
-//
-// # Safety
-// `node` must remain valid for the call. `user_data` is passed through to `callback`
-// unexamined and may be null.
-HyphaStatus hypha_list_service_ports(const struct HyphaNode *node,
-                                     HyphaServicePortCallback callback,
-                                     void *user_data);
-
 // Judge the required inputs of `node` now and copy its state into `out` as a ROS 1
 // serialized `hypha_msgs/NodeState`. It logs and changes nothing.
 //
@@ -1980,34 +1892,6 @@ void hypha_publisher_destroy(struct HyphaPublisher *publisher);
 int32_t hypha_publisher_subscriber_count(const struct HyphaPublisher *publisher,
                                          size_t *count);
 
-// Write the smallest queue size among the subscribers connected to `publisher` into
-// `out`, or 0 when none is connected. `InvalidArgument`, with `out` unwritten, when
-// `publisher` or `out` is null.
-//
-// # Safety
-// `publisher` is live or null. `out` points to a writable `size_t`.
-HyphaStatus hypha_publisher_min_subscriber_buffer(const struct HyphaPublisher *publisher,
-                                                  size_t *out);
-
-// Resolves the message definition of `(topic, data_type, md5)` into `definition`, with
-// no trailing NUL. A null `definition` with zero capacity writes the size to
-// `definition_len` and copies nothing; a short buffer returns `TooLarge`.
-// `NotAvailable`: a missing schema. `InvalidSchema`: a mismatched or invalid one.
-// `InvalidState`: called from a dispatcher callback, unless the node already holds the
-// definition, since it waits for the publisher's answer.
-// # Safety
-// All pointers must be valid for their specified lengths.
-HyphaStatus hypha_schema_lookup(const struct HyphaNode *node,
-                                const char *topic,
-                                size_t topic_len,
-                                const char *data_type,
-                                size_t data_type_len,
-                                const char *md5,
-                                size_t md5_len,
-                                char *definition,
-                                size_t definition_capacity,
-                                size_t *definition_len);
-
 // Create the client `desc` describes. A server need not exist. With `blocking` 0 it is
 // attached to the node's `WaitSet`, whose run delivers its outcomes; create it before
 // the run. With `blocking` 1 it is attached to nothing.
@@ -2050,8 +1934,7 @@ HyphaStatus hypha_client_call(const struct HyphaClient *client,
                               HyphaContextRelease release,
                               uint32_t *status);
 
-// Read whether a live server of the client's stream exists now, and how many of its calls
-// are pending. Any thread may call it.
+// Read whether a live server of the client's stream exists now. Any thread may call it.
 //
 // # Safety
 // `client` is live; `out` is writable.
@@ -2367,14 +2250,6 @@ HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const struct HyphaSubscriberOptions *options,
                                   struct HyphaSubscriber **out);
 
-// Write the number of publishers currently connected to the subscriber's topic to
-// `out`. `InvalidArgument`, with `out` unwritten, when `subscriber` or `out` is null.
-//
-// # Safety
-// `subscriber` is null or live. `out` is null or one writable `size_t`.
-HyphaStatus hypha_subscriber_publisher_count(const struct HyphaSubscriber *subscriber,
-                                             size_t *out);
-
 // Write the nine counters of `subscriber` to `*out`: eight are the values of the
 // subscriber metrics of the same names, and `other_schemas`, which may be
 // `HYPHA_NOT_CHECKED`, has no metric. Each is read atomically, the nine not at one instant. Any
@@ -2413,30 +2288,6 @@ HyphaStatus hypha_subscriber_topic(const struct HyphaSubscriber *subscriber,
 // # Safety
 // `subscriber` must come from `hypha_subscribe_typed` and must not be used afterwards.
 void hypha_subscriber_destroy(struct HyphaSubscriber *subscriber);
-
-// Keep the sample of `delivery` after its callback returns, without a copy: its payload
-// stays valid, at `delivery->payload`, until `hypha_received_sample_release`.
-//
-// A subscriber's callbacks keep at most the subscriber's loan budget of samples at once
-// (`HyphaSubscriberCounters::loan_budget`; one sample stays free for the next delivery).
-// Valid only during the callback that received `delivery`, on its thread. On `Ok`, `*out`
-// is the kept sample; on any other status it is null. `BorrowLimit` while the
-// subscriber's callbacks hold their budget, counted in `loan_refused`: the sample is then
-// released at the return as usual. `InvalidState`: the sample was kept already, or the
-// delivery cannot be kept (`holder` null). `InvalidArgument`: a null `delivery` or `out`.
-//
-// # Safety
-// `delivery` is null or the pointer a subscription callback received, during that call.
-// `out` is null or points to one writable pointer.
-HyphaStatus hypha_delivery_retain(const struct HyphaDelivery *delivery,
-                                  struct HyphaReceivedSample **out);
-
-// Release a sample `hypha_delivery_retain` kept: its slot returns to the publisher and its
-// payload is invalid from here. Any thread may release it. Null does nothing.
-//
-// # Safety
-// `sample` is null or comes from `hypha_delivery_retain` and is not used afterwards.
-void hypha_received_sample_release(struct HyphaReceivedSample *sample);
 
 // Return this node's `WaitSet`, creating it on first use.
 //
@@ -2511,48 +2362,6 @@ HyphaStatus hypha_waitset_request_stop(struct HyphaWaitSet *waitset);
 // `waitset` must be a live handle or null. Any thread may call it on a running
 // `WaitSet`.
 HyphaStatus hypha_waitset_request_failure(struct HyphaWaitSet *waitset);
-
-// Cancel a plain timer: it calls nothing until `hypha_waitset_timer_reset`, counts no
-// missed period and holds no wake-up of the run. Idempotent. From a callback it also
-// holds back a call of the timer still due later in the same dispatch turn. A canceled
-// timer on simulated time still follows its clock: time going back ends the run with
-// `ClockRewound`, as for any timer, and so does a reset to a time earlier than it saw.
-//
-// `InvalidArgument`: null `waitset`, or a `timer` that names no plain timer of it (a
-// cycle's timer, a subscription, an unknown id). `InvalidState`: another thread than
-// the run's during a run.
-//
-// # Safety
-// `waitset` must be null or a live handle.
-HyphaStatus hypha_waitset_timer_cancel(struct HyphaWaitSet *waitset,
-                                       HyphaAttachmentId timer);
-
-// Reset a plain timer: its next call comes one period after now on the clock it was
-// created on (simulated framework time under simulated time, else the host monotonic
-// scheduling clock), and a cancel ends. The time before the reset counts as missed in
-// no call. From a callback it takes effect before the run's next wait and holds back a
-// call of the timer still due later in the same dispatch turn.
-//
-// `InvalidArgument` and `InvalidState` as `hypha_waitset_timer_cancel`.
-//
-// # Safety
-// `waitset` must be null or a live handle.
-HyphaStatus hypha_waitset_timer_reset(struct HyphaWaitSet *waitset,
-                                      HyphaAttachmentId timer);
-
-// Write the state of a plain timer to `out`, read at the call (see `HyphaTimerState`).
-// It does not wait for the run: a callback may read it.
-//
-// `InvalidArgument`: null `waitset` or `out`, or a `timer` that names no plain timer of
-// it. `InvalidState`: another thread than the run's during a run. Only `Ok` writes
-// `out`.
-//
-// # Safety
-// `waitset` must be null or a live handle; `out` null or writable for one
-// `HyphaTimerState`, which the caller owns.
-HyphaStatus hypha_waitset_timer_state(const struct HyphaWaitSet *waitset,
-                                      HyphaAttachmentId timer,
-                                      struct HyphaTimerState *out);
 
 #ifdef __cplusplus
 }  // extern "C"

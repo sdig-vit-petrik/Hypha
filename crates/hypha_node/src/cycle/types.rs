@@ -182,8 +182,6 @@ pub struct HyphaCycleSampleView {
 pub struct HyphaCycleHeldReport {
     /// Samples the source had accepted at capture. Wraps.
     pub received_total: u64,
-    /// Usable samples that became the held sample. Wraps.
-    pub delivered_total: u64,
     /// Nonzero when a held sample exists.
     pub has_held: u8,
     /// Sequence of the held sample. Zero when `has_held` is zero.
