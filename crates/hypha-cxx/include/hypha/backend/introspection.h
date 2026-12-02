@@ -1,79 +1,23 @@
 #pragma once
 
-#include "hypha/backend/session.h"
-#include "hypha/backend/text_readers.h"
 #include "hypha/hypha_ffi.h"
 #include "hypha/raw.h"
+#include "hypha/status.h"
 
-#include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <mutex>
-#include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace hypha::backend {
 
-struct ListNodeCallback
-{
-    static void onNode(const HyphaNodeInfo* info, void* user_data)
-    {
-        const bool missing = info == nullptr || user_data == nullptr;
-        if (missing) {
-            return;
-        }
-        std::vector<hypha::NodeInfo>* list = static_cast<std::vector<hypha::NodeInfo>*>(user_data);
-        hypha::NodeInfo               n;
-        n.name = info->name != nullptr ? info->name : "";
-        n.executable = info->executable != nullptr ? info->executable : "";
-        n.pid = info->pid;
-        n.alive = (info->alive != 0);
-        list->push_back(std::move(n));
-    }
-};
-
-inline std::vector<hypha::NodeInfo> listNodes()
-{
-    std::vector<hypha::NodeInfo> out;
-    ::hypha_list_nodes(ListNodeCallback::onNode, &out);
-    return out;
-}
-
-/// The message that @p call encodes for `node`, retried once with the length TooLarge
-/// reports.
-template <typename Call>
-inline std::expected<std::vector<uint8_t>, Status> readEncoded(Call call, HyphaNode* node)
-{
-    constexpr size_t     FIRST_CAPACITY = 4096;
-    std::vector<uint8_t> bytes(FIRST_CAPACITY);
-    for (int attempt = 0; attempt < READ_ATTEMPTS; ++attempt) {
-        size_t              length = 0;
-        const ::HyphaStatus status = call(node, bytes.data(), bytes.size(), &length);
-        if (status != HYPHA_STATUS_TOO_LARGE) {
-            if (status != HYPHA_STATUS_OK) {
-                return std::unexpected(Status(status));
-            }
-            bytes.resize(length);
-            return bytes;
-        }
-        bytes.resize(length);
-    }
-    return std::unexpected(Status::TooLarge);
-}
+std::vector<hypha::NodeInfo> listNodes();
 
 /// The encoded NodeIntrospection of `node`.
-inline std::expected<std::vector<uint8_t>, Status> readIntrospection(HyphaNode* node)
-{
-    return readEncoded(&hypha_node_introspect, node);
-}
+std::expected<std::vector<uint8_t>, Status> readIntrospection(HyphaNode* node);
 
 /// The encoded NodeState of `node`, judged now.
-inline std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node)
-{
-    return readEncoded(&hypha_node_state, node);
-}
+std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node);
 
 /// One check of the application as the node reports it: a name, the level of
 /// `diagnostic_msgs/DiagnosticStatus` (0 OK, 1 WARN, 2 ERROR, 3 STALE) and a message.
@@ -85,24 +29,6 @@ struct CheckText
 };
 
 /// Replace the checks that @p owner reported to `node` with @p checks; none removes them.
-/// Refused with InvalidArgument (a name of 0 or over 128 bytes, a level over 3) and with
-/// TooLarge (over 64 checks in all); a refusal changes nothing.
-inline Status setChecks(HyphaNode* node, uint64_t owner, const std::vector<CheckText>& checks)
-{
-    std::vector<::HyphaNodeCheck> rows;
-    rows.reserve(checks.size());
-    for (const CheckText& check : checks) {
-        rows.push_back(
-            ::HyphaNodeCheck{
-                .name = check.name.data(),
-                .name_len = check.name.size(),
-                .level = check.level,
-                .message = check.message.data(),
-                .message_len = check.message.size()
-            }
-        );
-    }
-    return Status(::hypha_node_set_checks(node, owner, rows.data(), rows.size()));
-}
+Status setChecks(HyphaNode* node, uint64_t owner, const std::vector<CheckText>& checks);
 
 }  // namespace hypha::backend

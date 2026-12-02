@@ -34,26 +34,7 @@ struct ClockDriverOptions
 namespace detail {
 
 /// @brief Hand @p options to an uncommitted cycle as its clock driver settings.
-inline ::HyphaStatus bindClockDriver(HyphaCycle* cycle, const ClockDriverOptions& options)
-{
-    HyphaClockDriverOptions raw{};
-    raw.start_nanos = options.start.nanos();
-    const int64_t timeout = options.timeout.nanos();
-    raw.timeout_nanos = timeout > 0 ? static_cast<uint64_t>(timeout) : 0;
-    raw.real_time_factor = options.realTimeFactor.value_or(0.0);
-    const bool zeroFactor = options.realTimeFactor.has_value() && *options.realTimeFactor == 0.0;
-    if (zeroFactor) {
-        return HYPHA_STATUS_INVALID_ARGUMENT;
-    }
-    ::HyphaStatus status = hypha_cycle_set_clock_driver(cycle, &raw);
-    for (const std::string& name : options.participants) {
-        if (status != HYPHA_STATUS_OK) {
-            break;
-        }
-        status = hypha_cycle_expect_participant(cycle, name.data(), name.size());
-    }
-    return status;
-}
+::HyphaStatus bindClockDriver(HyphaCycle* cycle, const ClockDriverOptions& options);
 
 }  // namespace detail
 

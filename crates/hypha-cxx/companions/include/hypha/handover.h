@@ -24,6 +24,10 @@
 
 #include "hypha/detail/report.h"
 
+#if !defined(HYPHA_NO_LOGGING)
+#    include <hypha_log/hypha_log.h>
+#endif
+
 #include <array>
 #include <atomic>
 #include <chrono>

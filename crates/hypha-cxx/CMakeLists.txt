@@ -29,32 +29,46 @@ target_include_directories(hypha::ffi INTERFACE "${HYPHA_FFI_HEADER_DIR}")
 find_package(Threads REQUIRED)
 target_link_libraries(hypha::ffi INTERFACE Threads::Threads ${CMAKE_DL_LIBS} m)
 
-add_library(hypha INTERFACE)
-add_library(hypha::sdk ALIAS hypha)
-set_target_properties(hypha PROPERTIES EXPORT_NAME sdk)
-
-target_include_directories(hypha INTERFACE
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/log/include>
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/base/include>
-  # Tier-2 robotics companions: opt-in headers over the SDK, with no C ABI of their own.
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/companions/include>
-  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+add_library(hypha STATIC
+  src/report.cpp
+  src/session.cpp
+  src/endpoints.cpp
+  src/config.cpp
+  src/runtime.cpp
+  src/step_harness.cpp
 )
-target_compile_features(hypha INTERFACE cxx_std_23)
+add_library(hypha::sdk ALIAS hypha)
+set_target_properties(hypha PROPERTIES
+  EXPORT_NAME sdk
+  OUTPUT_NAME hypha_cxx
+  POSITION_INDEPENDENT_CODE ON
+)
+
+target_include_directories(hypha
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/log/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/base/include>
+    # Tier-2 robotics companions: opt-in headers over the SDK, with no C ABI of their own.
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/companions/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_compile_features(hypha PUBLIC cxx_std_23)
 
 if(TARGET hypha_strict_warnings)
-  target_link_libraries(hypha INTERFACE $<BUILD_INTERFACE:hypha_strict_warnings>)
+  target_link_libraries(hypha PUBLIC $<BUILD_INTERFACE:hypha_strict_warnings>)
 endif()
 
 # shm_open() is in librt rather than libc before glibc 2.34.
 include(CheckLibraryExists)
 check_library_exists(rt shm_open "" HYPHA_HAS_LIBRT)
 if(HYPHA_HAS_LIBRT)
-  target_link_libraries(hypha INTERFACE rt)
+  target_link_libraries(hypha PUBLIC rt)
 endif()
 
-target_link_libraries(hypha INTERFACE hypha::ffi)
+target_link_libraries(hypha PUBLIC hypha::ffi)
 
 # ROS 1 wire-compatible message headers, at their ROS 1 path <package>/<Name>.h.
 # This package owns the directory of each standard package: the headers
@@ -62,8 +76,8 @@ target_link_libraries(hypha INTERFACE hypha::ffi)
 # include/hypha_msgs/ros_time.h by hand.
 set(HYPHA_MSGS_INCLUDE_DIR "${CMAKE_BINARY_DIR}/generated/include")
 # The headers appear during the build, so the link is for ordering only.
-target_link_libraries(hypha INTERFACE $<BUILD_INTERFACE:hypha_standard_messages>)
-target_include_directories(hypha INTERFACE
+target_link_libraries(hypha PUBLIC $<BUILD_INTERFACE:hypha_standard_messages>)
+target_include_directories(hypha PUBLIC
   $<BUILD_INTERFACE:${HYPHA_MSGS_INCLUDE_DIR}>
 )
 
@@ -73,7 +87,7 @@ target_include_directories(hypha INTERFACE
 # sensor_msgs.
 set(HYPHA_COMMON_MSGS_INCLUDE_DIR
   "${CMAKE_CURRENT_SOURCE_DIR}/upstream/common_msgs/sensor_msgs/include")
-target_include_directories(hypha SYSTEM INTERFACE
+target_include_directories(hypha SYSTEM PUBLIC
   $<BUILD_INTERFACE:${HYPHA_COMMON_MSGS_INCLUDE_DIR}>
 )
 
@@ -105,7 +119,7 @@ if(HYPHA_BUILD_TESTING_MCAP)
   )
 endif()
 
-install(TARGETS hypha EXPORT hyphaTargets)
+install(TARGETS hypha EXPORT hyphaTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 if(HYPHA_BUILD_TESTING_MCAP)
   install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
   install(TARGETS hypha_testing_mcap EXPORT hyphaTargets)
@@ -406,7 +420,6 @@ if(HYPHA_BUILD_TESTS)
     companions/test/test_handover.cpp
     test/test_step_harness.cpp
     test/test_step_harness_services.cpp
-    companions/test/test_sequence.cpp
     companions/test/test_diagnostic_updater.cpp
     companions/test/test_diagnostic_updater_state.cpp
     test/test_raw_endpoints.cpp
@@ -474,7 +487,7 @@ if(HYPHA_BUILD_TESTS)
     hypha/tf/transform_check.h hypha/tf/rigid.h hypha/tf/frame_tree.h hypha/tf/buffer_core.h
     hypha/tf/transforms.h
     hypha/tf/transform_buffer.h hypha/tf/broadcaster.h hypha/tf/testing.h
-    hypha/sequence.h hypha/sequence_task.h hypha/worker.h hypha/handover.h hypha/camera_info.h)
+    hypha/worker.h hypha/handover.h hypha/camera_info.h)
   if(HYPHA_BUILD_TESTING_MCAP)
     list(APPEND HYPHA_COMPANION_HEADERS hypha/tf/replay.h)
   endif()

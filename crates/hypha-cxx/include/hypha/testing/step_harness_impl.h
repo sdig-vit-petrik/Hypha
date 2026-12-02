@@ -271,41 +271,6 @@ void StepHarness::step(Step&& step, CycleTime time)
     }
 }
 
-inline void StepHarness::collectOutputs(Time stepTime)
-{
-    this->lastSentRaw_.clear();
-
-    struct Collector
-    {
-        std::vector<std::vector<uint8_t>>* last;
-        std::vector<RawMessage>*           history;
-        Time                               step;
-
-        static void onMessage(const uint8_t* bytes, size_t len, void* context)
-        {
-            auto*                c = static_cast<Collector*>(context);
-            std::vector<uint8_t> copy(bytes, bytes + len);
-            c->last->push_back(copy);
-            c->history->push_back(RawMessage{c->step, std::move(copy)});
-        }
-    };
-
-    for (uint32_t idx = 0;; ++idx) {
-        std::vector<std::vector<uint8_t>> last;
-        if (this->historyRaw_.size() <= idx) {
-            this->historyRaw_.resize(static_cast<size_t>(idx) + 1U);
-        }
-        Collector           collector{&last, &this->historyRaw_[idx], stepTime};
-        const ::HyphaStatus status = hypha_step_cycle_sent_outputs(
-            this->stepCycle(), idx, &Collector::onMessage, &collector
-        );
-        if (status != HYPHA_STATUS_OK) {
-            break;
-        }
-        this->lastSentRaw_.push_back(std::move(last));
-    }
-}
-
 template <typename M>
 const std::vector<M>& StepHarness::sent(const Output<M>& port) const
 {
@@ -348,32 +313,6 @@ std::vector<SentMessage<M>> StepHarness::allSent(const Output<M>& port) const
         all.push_back(SentMessage<M>{raw.step, std::move(message)});
     }
     return all;
-}
-
-inline void StepHarness::clearDecodedCache() const noexcept
-{
-    for (const DecodedCache& entry : this->decodedCache_) {
-        entry.destroy(entry.decoded);
-    }
-    this->decodedCache_.clear();
-}
-
-inline void StepHarness::clearSent() noexcept
-{
-    this->clearDecodedCache();
-    this->lastSentRaw_.clear();
-    this->historyRaw_.clear();
-}
-
-inline std::optional<Time> StepHarness::deadline() const noexcept
-{
-    uint8_t             armed = 0;
-    int64_t             nanos = 0;
-    const ::HyphaStatus status = hypha_step_cycle_deadline(this->stepCycle(), &armed, &nanos);
-    if (status != HYPHA_STATUS_OK || armed == 0) {
-        return std::nullopt;
-    }
-    return Time::fromNanos(nanos);
 }
 
 }  // namespace hypha::testing

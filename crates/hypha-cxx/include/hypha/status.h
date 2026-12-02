@@ -145,25 +145,11 @@ namespace detail {
 
 /// @brief The text of a failed call: its context, the name of the status and, when there is
 ///        one, the reason that the library gives for it.
-inline std::string
-failureText(std::string_view context, Status status, std::string_view reason = {})
-{
-    std::string text = "hypha: " + std::string(context) + " failed: " + std::string(status.name());
-    if (!reason.empty()) {
-        text += ": " + std::string(reason);
-    }
-    return text;
-}
+std::string failureText(std::string_view context, Status status, std::string_view reason = {});
 
 /// @brief Throw the failure of @p context: ConfigError for QosMismatch, std::runtime_error
 ///        otherwise.
-[[noreturn]] inline void throwFailure(std::string_view context, Status status)
-{
-    if (status == Status::QosMismatch) {
-        throw ConfigError(failureText(context, status));
-    }
-    throw std::runtime_error(failureText(context, status));
-}
+[[noreturn]] void throwFailure(std::string_view context, Status status);
 
 }  // namespace detail
 
@@ -180,28 +166,13 @@ T require(std::expected<T, Status>&& result, std::string_view context = "setup")
 }
 
 /// @brief Nothing, or the exception of require(std::expected<T, Status>&&).
-inline void require(const std::expected<void, Status>& result, std::string_view context = "setup")
-{
-    if (!result) {
-        detail::throwFailure(context, result.error());
-    }
-}
+void require(const std::expected<void, Status>& result, std::string_view context = "setup");
 
 /// @brief Throw the Cycle::start() error text as std::runtime_error.
-inline void require(const std::expected<void, std::string>& result)
-{
-    if (!result) {
-        throw std::runtime_error(result.error());
-    }
-}
+void require(const std::expected<void, std::string>& result);
 
 /// @brief Nothing for Status::Ok, otherwise the exception of
 ///        require(std::expected<T, Status>&&).
-inline void require(Status status, std::string_view context = "setup")
-{
-    if (status != Status::Ok) {
-        detail::throwFailure(context, status);
-    }
-}
+void require(Status status, std::string_view context = "setup");
 
 }  // namespace hypha

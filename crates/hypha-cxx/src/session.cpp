@@ -1,0 +1,501 @@
+#include "hypha/backend/session.h"
+
+#include "hypha/backend/abi.h"
+#include "hypha/backend/callbacks.h"
+#include "hypha/backend/introspection.h"
+#include "hypha/backend/text_readers.h"
+#include "hypha/detail/report.h"
+#include "hypha/hypha_ffi.h"
+#include "hypha/raw.h"
+#include "hypha/status.h"
+#include "hypha_base/clock.h"
+
+#include "session_internal.h"
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace hypha::backend {
+
+namespace ffi {
+
+Session& session()
+{
+    static Session state;
+    return state;
+}
+
+void releaseSubscription(void* context) noexcept
+{
+    delete static_cast<SubscriptionPtr*>(context);
+}
+
+HyphaCallbackResult deliver(const HyphaDelivery* delivery, void* userData) noexcept
+{
+    SubscriptionPtr* retained = static_cast<SubscriptionPtr*>(userData);
+    const bool       released = retained == nullptr || !*retained;
+    if (released) {
+        return continueRun();
+    }
+    Subscription* subscription = retained->get();
+    const bool    isActive = subscription->active.load(std::memory_order_acquire);
+    const bool    cannotDeliver = !isActive || !subscription->callback;
+    if (cannotDeliver) {
+        return continueRun();
+    }
+    if (delivery == nullptr) {
+        return continueRun();
+    }
+    if (delivery->payload == nullptr) {
+        subscription->notAFrame.note(
+            "dropping a sample on '" + subscription->pattern + "': payload is not an hypha frame"
+        );
+        return continueRun();
+    }
+    try {
+        hypha::RawSample sample;
+        sample.topic = std::string_view(delivery->identity.topic, delivery->identity.topic_len);
+        sample.schemaHash = delivery->identity.schema_hash;
+        sample.bytes = std::span<const uint8_t>(delivery->payload, delivery->payload_len);
+        sample.transportSent =
+            hypha::Time::fromNanos(static_cast<int64_t>(delivery->identity.transport_sent_nanos));
+        sample.frameworkSent =
+            hypha::Time::fromNanos(static_cast<int64_t>(delivery->identity.framework_sent_nanos));
+        sample.transportAge =
+            hypha::Duration::fromNanos(static_cast<int64_t>(delivery->transport_age_nanos));
+        subscription->callback(sample);
+    } catch (...) {
+        subscription->callbackFailures.note(
+            "a subscription callback on '" + subscription->pattern + "' threw; the run failed"
+        );
+        return failRun(HYPHA_STATUS_PANIC);
+    }
+    return continueRun();
+}
+
+void releaseTimerAttachment(void* userData) noexcept
+{
+    TimerState* timer = static_cast<TimerState*>(userData);
+    if (timer == nullptr) {
+        return;
+    }
+    timer->attachmentRef.reset();
+}
+
+HyphaCallbackResult fireTimer(uint64_t missedPeriods, void* userData) noexcept
+{
+    TimerState* timer = static_cast<TimerState*>(userData);
+    if (timer == nullptr) {
+        return continueRun();
+    }
+    if (!timer->active.load(std::memory_order_acquire)) {
+        return continueRun();
+    }
+    timer->missed.fetch_add(missedPeriods, std::memory_order_relaxed);
+    if (!timer->callback) {
+        return continueRun();
+    }
+    try {
+        timer->callback();
+    } catch (...) {
+        timer->callbackFailures.note("a timer callback threw; the run failed");
+        return failRun(HYPHA_STATUS_PANIC);
+    }
+    return continueRun();
+}
+
+}  // namespace ffi
+
+std::string lastError()
+{
+    return readSizedText(&hypha_last_error).value_or(std::string{});
+}
+
+std::expected<std::string, hypha::Status> readNodeName(const HyphaNode* node)
+{
+    return readGrownText(::hypha_node_name, 64, node);
+}
+
+std::expected<std::string, hypha::Status>
+readUnreadKeys(const HyphaConfig* config, std::string_view prefix)
+{
+    return readSizedText(::hypha_config_unread_keys, config, prefix.data(), prefix.size());
+}
+
+std::expected<std::string, hypha::Status>
+readKeyHint(const HyphaConfig* config, std::string_view key)
+{
+    return readSizedText(::hypha_config_key_hint, config, key.data(), key.size());
+}
+
+std::expected<std::string, hypha::Status>
+readParamTopic(const HyphaNode* node, uint32_t direction, std::string_view name, uint32_t rule)
+{
+    return readGrownText(::hypha_param_topic, 256, node, direction, name.data(), name.size(), rule);
+}
+
+std::expected<std::string, hypha::Status> readSubscriberTopic(const HyphaSubscriber* subscriber)
+{
+    return readGrownText(::hypha_subscriber_topic, 256, subscriber);
+}
+
+std::optional<std::string>
+parameterFileConflict(const std::string& requested, const std::string& held)
+{
+    if (requested.empty() || requested == held) {
+        return std::nullopt;
+    }
+    const std::string cannot = "'" + requested + "' is refused: a process reads one parameter file";
+    if (held.empty()) {
+        return "the process runs without a parameter file, so " + cannot
+             + "; name no file to share the process configuration";
+    }
+    return "the process already loaded '" + held + "', so " + cannot + "; name '" + held
+         + "' or no file to share it";
+}
+
+Status init(
+    const std::string& nodeName,
+    const std::string& parameterFile,
+    bool*              created,
+    std::string*       refusal
+)
+{
+    std::string abiDiagnostic;
+    if (!verifyAbi(&abiDiagnostic)) {
+        std::cerr << abiDiagnostic << '\n';
+        return Status::InvalidState;
+    }
+    ffi::Session&                     state = ffi::session();
+    const std::lock_guard<std::mutex> lock(state.mutex);
+    if (state.shuttingDown) {
+        return Status::InvalidState;
+    }
+    if (state.node != nullptr || state.config != nullptr) {
+        if (const auto conflict = parameterFileConflict(parameterFile, state.parameterFile)) {
+            if (refusal != nullptr) {
+                *refusal = *conflict;
+            }
+            return Status::InvalidState;
+        }
+    }
+    if (state.node != nullptr) {
+        ++state.joined;
+        return Status::Ok;
+    }
+    HyphaNode*          node = nullptr;
+    const ::HyphaStatus status = hypha_node_create(
+        nodeName.data(),
+        nodeName.size(),
+        parameterFile.data(),
+        parameterFile.size(),
+        state.config,
+        &node
+    );
+    if (status != HYPHA_STATUS_OK) {
+        return Status(status);
+    }
+    const std::expected<std::string, Status> name = readNodeName(node);
+    if (!name) {
+        hypha_node_destroy(node);
+        return Status::Backend;
+    }
+    state.name = *name;
+    if (state.config == nullptr) {
+        state.parameterFile = parameterFile;
+    }
+    state.node = node;
+    state.joined = 1;
+    if (created != nullptr) {
+        *created = true;
+    }
+    return Status::Ok;
+}
+
+Status initConfig(const std::string& parameterFile, bool* created, std::string* refusal)
+{
+    std::string abiDiagnostic;
+    if (!verifyAbi(&abiDiagnostic)) {
+        std::cerr << abiDiagnostic << '\n';
+        return Status::InvalidState;
+    }
+    ffi::Session&                     state = ffi::session();
+    const std::lock_guard<std::mutex> lock(state.mutex);
+    if (state.shuttingDown) {
+        return Status::InvalidState;
+    }
+    const bool alreadyConfigured = state.node != nullptr || state.config != nullptr;
+    if (alreadyConfigured) {
+        const auto conflict = parameterFileConflict(parameterFile, state.parameterFile);
+        if (conflict && refusal != nullptr) {
+            *refusal = *conflict;
+        }
+        return conflict ? Status::InvalidState : Status::Ok;
+    }
+    HyphaConfig*        config = nullptr;
+    const ::HyphaStatus status =
+        hypha_config_create(parameterFile.data(), parameterFile.size(), &config);
+    if (status != HYPHA_STATUS_OK) {
+        return Status(status);
+    }
+    state.parameterFile = parameterFile;
+    state.config = config;
+    if (created != nullptr) {
+        *created = true;
+    }
+    return Status::Ok;
+}
+
+void shutdownConfig()
+{
+    ffi::Session& state = ffi::session();
+    HyphaConfig*  config = nullptr;
+    {
+        const std::lock_guard<std::mutex> lock(state.mutex);
+        config = state.config;
+        state.config = nullptr;
+        if (state.node == nullptr) {
+            state.parameterFile.clear();
+        }
+    }
+    if (config != nullptr) {
+        hypha_config_destroy(config);
+    }
+}
+
+void shutdown()
+{
+    ffi::Session& state = ffi::session();
+    HyphaNode*    node = nullptr;
+    {
+        const std::lock_guard<std::mutex> lock(state.mutex);
+        if (state.shuttingDown) {
+            return;
+        }
+        state.shuttingDown = true;
+        node = state.node;
+        state.node = nullptr;
+        state.joined = 0;
+        ++state.generation;
+    }
+    if (node != nullptr) {
+        hypha_node_shutdown(node);
+        hypha_node_destroy(node);
+    }
+    {
+        const std::lock_guard<std::mutex> lock(state.mutex);
+        state.name.clear();
+        if (state.config == nullptr) {
+            state.parameterFile.clear();
+        }
+        state.shuttingDown = false;
+    }
+}
+
+void leave()
+{
+    ffi::Session& state = ffi::session();
+    bool          last = false;
+    {
+        const std::lock_guard<std::mutex> lock(state.mutex);
+        if (state.joined == 0) {
+            return;
+        }
+        --state.joined;
+        last = state.joined == 0;
+    }
+    if (last) {
+        shutdown();
+    }
+}
+
+uint64_t sessionGeneration()
+{
+    ffi::Session&                     state = ffi::session();
+    const std::lock_guard<std::mutex> lock(state.mutex);
+    return state.generation;
+}
+
+bool ok()
+{
+    ffi::Session&                     state = ffi::session();
+    const std::lock_guard<std::mutex> lock(state.mutex);
+    return state.node != nullptr && hypha_node_ok(state.node) != 0;
+}
+
+std::string nodeName()
+{
+    ffi::Session&                     state = ffi::session();
+    const std::lock_guard<std::mutex> lock(state.mutex);
+    return state.name;
+}
+
+HyphaNode* nodeHandle()
+{
+    ffi::Session&                     state = ffi::session();
+    const std::lock_guard<std::mutex> lock(state.mutex);
+    return state.node;
+}
+
+const HyphaConfig* configHandle()
+{
+    ffi::Session&                     state = ffi::session();
+    const std::lock_guard<std::mutex> lock(state.mutex);
+    if (state.node != nullptr) {
+        return hypha_node_config(state.node);
+    }
+    return state.config;
+}
+
+HyphaWaitSet* defaultWaitSet()
+{
+    HyphaNode* node = nodeHandle();
+    if (node == nullptr) {
+        return nullptr;
+    }
+    HyphaWaitSet* waitset = nullptr;
+    if (hypha_node_default_waitset(node, &waitset) != HYPHA_STATUS_OK) {
+        return nullptr;
+    }
+    return waitset;
+}
+
+RunResult run()
+{
+    HyphaWaitSet* waitset = defaultWaitSet();
+    if (waitset == nullptr) {
+        return RunResult::apiFailure(HYPHA_STATUS_INVALID_STATE);
+    }
+    HyphaWaitSetRunReport report{};
+    const Status          status = hypha_waitset_run(waitset, 0, &report);
+    if (status != HYPHA_STATUS_OK) {
+        return RunResult::apiFailure(status);
+    }
+    return RunResult::fromReport(report);
+}
+
+RunResult runWaitSetFor(HyphaWaitSet* waitset, Duration limit)
+{
+    if (waitset == nullptr) {
+        return RunResult::apiFailure(HYPHA_STATUS_INVALID_STATE);
+    }
+    if (limit.nanos() <= 0) {
+        return RunResult::apiFailure(HYPHA_STATUS_INVALID_ARGUMENT);
+    }
+    HyphaWaitSetRunReport report{};
+    const Status status = hypha_waitset_run(waitset, static_cast<uint64_t>(limit.nanos()), &report);
+    if (status != HYPHA_STATUS_OK) {
+        return RunResult::apiFailure(status);
+    }
+    return RunResult::fromReport(report);
+}
+
+RunResult runFor(Duration limit)
+{
+    return runWaitSetFor(defaultWaitSet(), limit);
+}
+
+void runStop()
+{
+    HyphaWaitSet* waitset = defaultWaitSet();
+    if (waitset == nullptr) {
+        return;
+    }
+    hypha_waitset_request_stop(waitset);
+}
+
+void runFail()
+{
+    HyphaWaitSet* waitset = defaultWaitSet();
+    if (waitset == nullptr) {
+        return;
+    }
+    hypha_waitset_request_failure(waitset);
+}
+
+namespace {
+
+void onListedNode(const HyphaNodeInfo* info, void* userData)
+{
+    const bool missing = info == nullptr || userData == nullptr;
+    if (missing) {
+        return;
+    }
+    auto*           list = static_cast<std::vector<hypha::NodeInfo>*>(userData);
+    hypha::NodeInfo node;
+    node.name = info->name != nullptr ? info->name : "";
+    node.executable = info->executable != nullptr ? info->executable : "";
+    node.pid = info->pid;
+    node.alive = (info->alive != 0);
+    list->push_back(std::move(node));
+}
+
+template <typename Call>
+std::expected<std::vector<uint8_t>, Status> readEncoded(Call call, HyphaNode* node)
+{
+    constexpr size_t     FIRST_CAPACITY = 4096;
+    std::vector<uint8_t> bytes(FIRST_CAPACITY);
+    for (int attempt = 0; attempt < READ_ATTEMPTS; ++attempt) {
+        size_t              length = 0;
+        const ::HyphaStatus status = call(node, bytes.data(), bytes.size(), &length);
+        if (status != HYPHA_STATUS_TOO_LARGE) {
+            if (status != HYPHA_STATUS_OK) {
+                return std::unexpected(Status(status));
+            }
+            bytes.resize(length);
+            return bytes;
+        }
+        bytes.resize(length);
+    }
+    return std::unexpected(Status::TooLarge);
+}
+
+}  // namespace
+
+std::vector<hypha::NodeInfo> listNodes()
+{
+    std::vector<hypha::NodeInfo> out;
+    ::hypha_list_nodes(onListedNode, &out);
+    return out;
+}
+
+std::expected<std::vector<uint8_t>, Status> readIntrospection(HyphaNode* node)
+{
+    return readEncoded(&hypha_node_introspect, node);
+}
+
+std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node)
+{
+    return readEncoded(&hypha_node_state, node);
+}
+
+Status setChecks(HyphaNode* node, uint64_t owner, const std::vector<CheckText>& checks)
+{
+    std::vector<::HyphaNodeCheck> rows;
+    rows.reserve(checks.size());
+    for (const CheckText& check : checks) {
+        rows.push_back(
+            ::HyphaNodeCheck{
+                .name = check.name.data(),
+                .name_len = check.name.size(),
+                .level = check.level,
+                .message = check.message.data(),
+                .message_len = check.message.size()
+            }
+        );
+    }
+    return Status(::hypha_node_set_checks(node, owner, rows.data(), rows.size()));
+}
+
+}  // namespace hypha::backend

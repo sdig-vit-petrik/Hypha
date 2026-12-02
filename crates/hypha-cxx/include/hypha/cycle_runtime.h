@@ -64,27 +64,10 @@ class Cycle
 
     /// @brief True when every input that counts for health is usable and not stagnant,
     ///        as of the last capture.
-    bool inputsOk() const
-    {
-        return std::ranges::all_of(this->ports_, [](const Port* port) {
-            return port->inputOk();
-        });
-    }
+    bool inputsOk() const;
 
     /// @brief The cumulative health of the cycle. InvalidState before start() and after release.
-    [[nodiscard]] std::expected<CycleHealth, Status> health() const
-    {
-        const bool notRunning = this->cycle_ == nullptr || !this->nodeOwnsCycle();
-        if (notRunning) {
-            return std::unexpected(Status::InvalidState);
-        }
-        CycleHealth         health{};
-        const ::HyphaStatus status = hypha_cycle_health(this->cycle_, &health);
-        if (status != HYPHA_STATUS_OK) {
-            return std::unexpected(Status(status));
-        }
-        return health;
-    }
+    [[nodiscard]] std::expected<CycleHealth, Status> health() const;
 
     /// @brief The name of the cycle. A CycleNode takes the node name at start().
     const std::string& name() const
@@ -138,43 +121,6 @@ class Cycle
     uint64_t                           generation_{0};
     std::shared_ptr<detail::CycleLink> link_;
 };
-
-inline Cycle::Cycle(std::string name) : name_(std::move(name))
-{
-}
-
-inline Cycle::Cycle() : classBased_(true)
-{
-}
-
-inline Cycle::~Cycle()
-{
-    this->release();
-}
-
-inline void Cycle::setRate(Hz rate)
-{
-    this->refuseAfterStart("setRate()");
-    this->rateSet_ = true;
-    this->period_ = detail::periodFromHz(rate);
-}
-
-inline void Cycle::setTrigger(const Port& port)
-{
-    this->refuseAfterStart("setTrigger()");
-    if (std::ranges::find(this->ports_, &port) == this->ports_.end()) {
-        throw std::invalid_argument("hypha: cycle '" + this->name_ + "': foreign trigger port");
-    }
-    if (std::ranges::find(this->triggers_, &port) == this->triggers_.end()) {
-        this->triggers_.push_back(&port);
-    }
-}
-
-inline void Cycle::setClockDriver(ClockDriverOptions options)
-{
-    this->refuseAfterStart("setClockDriver()");
-    this->clockDriver_ = std::move(options);
-}
 
 template <typename Step>
     requires std::invocable<Step&, const CycleTime&>
@@ -277,100 +223,4 @@ std::expected<void, std::string> Cycle::startBound(Node& node, HyphaWaitSet* wai
     return {};
 }
 
-inline bool Cycle::nodeOwnsCycle() const noexcept
-{
-    return backend::nodeHandle() != nullptr && backend::sessionGeneration() == this->generation_;
-}
-
-inline void Cycle::release() noexcept
-{
-    HyphaCycle* cycle = this->cycle_;
-    if (cycle == nullptr) {
-        return;
-    }
-    // Set before the destroy: a refused destroy must not leave ticks that reach the ports.
-    this->link_->released = true;
-    this->link_->ports.clear();
-    this->cycle_ = nullptr;
-    // A session that left the bus, or is shutting down, destroys the cycle itself.
-    if (!this->nodeOwnsCycle()) {
-        return;
-    }
-    const ::HyphaStatus status = hypha_cycle_destroy(cycle);
-    if (status == HYPHA_STATUS_OK) {
-        return;
-    }
-    detail::warn("a cycle was released while its WaitSet runs; it fails at its next tick");
-}
-
-inline Port::Port(Cycle& owner) : owner_(owner)
-{
-    this->owner_.addPort(this);
-}
-
-inline Port::~Port()
-{
-    this->owner_.release();
-    this->owner_.removePort(this);
-}
-
-inline ::HyphaStatus Port::bindInputSource(
-    HyphaCycle*                  cycle,
-    HyphaInputSource*            source,
-    bool                         queued,
-    const detail::InputSettings& settings,
-    uint32_t&                    index
-) const
-{
-    HyphaCycleBindingOptions raw{};
-    raw.mode = !queued             ? HYPHA_CYCLE_INPUT_MODE_LATEST
-             : settings.newestOnly ? HYPHA_CYCLE_INPUT_MODE_NEWEST
-                                   : HYPHA_CYCLE_INPUT_MODE_QUEUED;
-    raw.optional = settings.countsForHealth ? 0 : 1;
-    if (queued) {
-        raw.max_samples_per_iteration = settings.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
-    }
-    return hypha_cycle_bind_input(cycle, source, &raw, &index);
-}
-
-inline void Port::failPerStep(const std::string& output, uint32_t bound)
-{
-    std::optional<detail::StepSamples> busiest;
-    for (const Port* trigger : this->owner_.triggers_) {
-        std::optional<detail::StepSamples> step = trigger->stepSamples();
-        if (step.has_value() && (!busiest.has_value() || step->samples > busiest->samples)) {
-            busiest = std::move(step);
-        }
-    }
-    const detail::StepSamples* named = busiest.has_value() ? &*busiest : nullptr;
-    this->failStep(HYPHA_STATUS_RESOURCE_LIMIT, detail::perStepText(output, bound, named));
-}
-
-inline bool Port::started() const
-{
-    return this->owner_.started_;
-}
-
-inline void Port::refuseAfterStart(const char* call) const
-{
-    if (this->owner_.started_) {
-        throw std::logic_error(
-            std::string("hypha: cycle '") + this->owner_.name_ + "': " + call + " after start()"
-        );
-    }
-}
-
-inline const std::string& Port::cycleName() const
-{
-    return this->owner_.name_;
-}
-
-inline HyphaCycle* Port::liveCycle() const
-{
-    const bool live = this->owner_.cycle_ != nullptr && this->owner_.nodeOwnsCycle();
-    return live ? this->owner_.cycle_ : nullptr;
-}
-
 }  // namespace hypha
-
-#include "hypha/detail/cycle_impl.h"
