@@ -72,10 +72,10 @@ TEST(DiagnosticUpdater, TwoTasksMakeOneArrayWithNamesLevelsValuesAndHardwareId)
         status.add("peer", "192.168.1.201");
         status.add("locked", true);
         status.add("temperature", 41.5);
-        status.addf("packets", "%d of %d", 3, 4);
+        status.add("packets", "3 of 4");
     });
     updater.add("Rate", [](DiagnosticStatusWrapper& status) {
-        status.summaryf(DiagnosticStatus::WARN, "%.1f Hz", 8.5);
+        status.summary(DiagnosticStatus::WARN, "8.5 Hz");
     });
 
     const DiagnosticArray array = forced(updater, sink);
@@ -209,7 +209,7 @@ TEST(DiagnosticUpdater, ATaskThatSetsNothingOrAnInvalidLevelIsAnErrorAndStaleIsK
     EXPECT_EQ(array.status[3].message, "no data for 12 s");
 }
 
-TEST(DiagnosticUpdater, MethodTasksRemovalAndBroadcast)
+TEST(DiagnosticUpdater, MethodTasksAndBroadcast)
 {
     struct Device
     {
@@ -228,13 +228,9 @@ TEST(DiagnosticUpdater, MethodTasksRemovalAndBroadcast)
     });
     EXPECT_EQ(forced(updater, sink).status[0].message, "device ok");
 
-    EXPECT_TRUE(updater.removeByName("Other"));
-    EXPECT_FALSE(updater.removeByName("Other"));
-    EXPECT_EQ(forced(updater, sink).status.size(), 1U);
-
     updater.broadcast(DiagnosticStatus::ERROR, "shutting down", at(11.0));
     const DiagnosticArray& broadcast = sink.sent.back();
-    ASSERT_EQ(broadcast.status.size(), 1U);
+    ASSERT_EQ(broadcast.status.size(), 2U);
     EXPECT_EQ(broadcast.status[0].name, "n: Device");
     EXPECT_EQ(broadcast.status[0].level, DiagnosticStatus::ERROR);
     EXPECT_EQ(broadcast.status[0].message, "shutting down");
@@ -254,9 +250,6 @@ TEST(DiagnosticStatusWrapper, MergeSummaryKeepsTheWorstLevelAndJoinsMessagesOfOn
     status.mergeSummary(DiagnosticStatus::OK, "fine");
     EXPECT_EQ(status.level, DiagnosticStatus::ERROR);
     EXPECT_EQ(status.message, "slow; gone");
-    status.clearSummary();
-    EXPECT_EQ(status.level, DiagnosticStatus::OK);
-    EXPECT_TRUE(status.message.empty());
 }
 
 TEST(DiagnosticUpdater, ACompositeTaskReportsTheWorstOfItsTasks)
@@ -475,9 +468,8 @@ TEST(DiagnosticUpdater, AnAggregatorReceivesTheArrayOfAPublisherOnTheBus)
     hypha::Node node("diagnostics_test");
     auto        publisher =
         node.advertise<DiagnosticArray>(hypha::Topic{hypha_test::testTopic("/diagnostics")});
-    auto subscriber =
-        node.subscribe<DiagnosticArray>(hypha::Topic{hypha_test::testTopic("/diagnostics")});
-    DiagnosticUpdater updater{publisher, "arm"};
+    const hypha_test::Receiver<DiagnosticArray> arrays{hypha_test::testTopic("/diagnostics")};
+    DiagnosticUpdater                           updater{publisher, "arm"};
     updater.setHardwareID("arm-1");
     updater.add("Joint 1", [](DiagnosticStatusWrapper& status) {
         status.summary(DiagnosticStatus::WARN, "hot");
@@ -488,13 +480,13 @@ TEST(DiagnosticUpdater, AnAggregatorReceivesTheArrayOfAPublisherOnTheBus)
     });
 
     updater.forceUpdate(hypha::now());
-    for (int wait = 0; wait < 100 && subscriber.messageCount() == 0U; ++wait) {
+    for (int wait = 0; wait < 100 && arrays.count() == 0U; ++wait) {
         static_cast<void>(node.runFor(hypha::Duration::fromMillis(20)));
     }
 
-    const auto received = subscriber.latestSample();
-    ASSERT_TRUE(received.has_value());
-    const DiagnosticArray& array = *received->message;
+    const auto received = arrays.newest();
+    ASSERT_TRUE(received);
+    const DiagnosticArray& array = *received;
     ASSERT_EQ(array.status.size(), 2U);
     EXPECT_EQ(array.status[0].name, "arm: Joint 1");
     EXPECT_EQ(array.status[0].hardware_id, "arm-1");
@@ -560,7 +552,7 @@ class DocDriver final : public hypha::CycleNode
 TEST(DiagnosticUpdater, TheDocumentedExampleBuildsAndAnOutputRefusesASendOutsideAStep)
 {
     DocDriver driver;
-    EXPECT_EQ(driver.diagnostics.sentCount(), 0U);
+    static_cast<void>(driver);
     Driver outside;
     EXPECT_THROW(outside.updater.forceUpdate(at(1.0)), std::logic_error);
 }

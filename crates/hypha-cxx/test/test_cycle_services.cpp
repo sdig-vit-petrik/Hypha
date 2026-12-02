@@ -174,7 +174,6 @@ TEST_F(CycleServiceFixture, AFailedServerStepLosesTheRequestsItRead)
     EXPECT_EQ(result.outcome(), hypha::CallOutcome::ServerLost) << result.description();
     EXPECT_NE(result.description().find("server step failed"), std::string::npos)
         << result.description();
-    EXPECT_TRUE(result.mayHaveRun());
 }
 
 TEST_F(CycleServiceFixture, ARequestDeferredInAStepIsAnsweredInALaterStep)
@@ -329,7 +328,6 @@ TEST_F(CycleServiceFixture, AFailedClientStepEndsItsCallNotSentInTheNextStep)
     EXPECT_EQ(result.outcome(), hypha::CallOutcome::NotSent) << result.description();
     EXPECT_NE(result.description().find("staged the call failed"), std::string::npos)
         << result.description();
-    EXPECT_TRUE(result.safeToRetry());
     EXPECT_EQ(step, client.calledAt[0] + 1);
     EXPECT_EQ(served, 0);
 }

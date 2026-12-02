@@ -95,18 +95,6 @@ class CallResult
         return this->response_;
     }
 
-    /// True when the server may have run the request: answered, server lost, timeout.
-    bool mayHaveRun() const
-    {
-        return this->mayHaveRun_;
-    }
-
-    /// True when a blind retry is safe: refused, no server, not sent.
-    bool safeToRetry() const
-    {
-        return this->safeToRetry_;
-    }
-
     /// What became of the call, as one line: `refused: not armed`,
     /// `timeout after 1 s (policy defaultService)`.
     const std::string& description() const
@@ -130,8 +118,6 @@ class CallResult
     {
         CallResult result;
         result.outcome_ = static_cast<CallOutcome>(raw.outcome);
-        result.mayHaveRun_ = raw.may_have_run != 0;
-        result.safeToRetry_ = raw.safe_to_retry != 0;
         result.text_.assign(raw.description, raw.description_len);
         result.sent_ = Time::fromNanos(raw.sent_nanos);
         result.done_ = Time::fromNanos(raw.done_nanos);
@@ -139,8 +125,6 @@ class CallResult
             !result.ok() || codec::decode(raw.response, raw.response_len, result.response_);
         if (!decoded) {
             result.outcome_ = CallOutcome::ServerLost;
-            result.mayHaveRun_ = true;
-            result.safeToRetry_ = false;
             result.text_ = std::string("server lost: invalid response: it does not decode as ")
                          + codec::dataType<Response>();
         }
@@ -152,15 +136,12 @@ class CallResult
     {
         CallResult result;
         result.outcome_ = CallOutcome::NotSent;
-        result.safeToRetry_ = true;
         result.text_ = std::string("not sent: ") + toString(status);
         return result;
     }
 
   private:
     CallOutcome outcome_{CallOutcome::NotSent};
-    bool        mayHaveRun_{false};
-    bool        safeToRetry_{true};
     std::string text_;
     Response    response_{};
     Time        sent_{};

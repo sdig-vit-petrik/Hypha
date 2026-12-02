@@ -9,7 +9,7 @@ The type you create decides the style.
 | Style | Type | How you get data |
 |---|---|---|
 | Callback | `Subscriber<M>` with a callback | The run calls you once per sample. |
-| Latest value | `Subscriber<M>` | The run takes every sample; `latestSample()` returns the newest. For tests and tools; a step reads a `Latest<M>` port. |
+| Latest value | `Latest<M>` port of a cycle | The step reads the newest usable value. A callback that wants the newest value stores it. |
 
 A `Subscriber<M>` attaches to the node's `WaitSet` when created. Below the C++ SDK the first
 claim decides: an owning receive (Rust SDK only; the C ABI has none) or a `WaitSet`

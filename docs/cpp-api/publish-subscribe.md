@@ -190,7 +190,7 @@ auto sub = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>("points", onClo
 
 A cycle input reads views too: `Arrivals<View<M>>::samples()` gives a `ViewPtr<M>` per sample (so does
 `visitArrivalsInOrder()`, to its stamp function and its visitor), and
-`Latest<View<M>>` gives a `View<M>` (`*port`, `port->width`) and its ViewPtr (`port.sample()`). On
+`Latest<View<M>>` gives a `View<M>` (`*port`, `port->width`). On
 host time, and in an open-loop playback unless a `Latest` port reads the source, the input keeps a
 message of 64 KiB or more in the subscriber's slot. In the lockstep, or for a smaller message, the
 step reads the input's copy, in place all the same. A
@@ -219,7 +219,7 @@ The lifetime is the ViewPtr's, and it is bounded:
   `reinterpret_cast<const float*>(msg->data.data())` is undefined behaviour (UBSan reports a
   misaligned access).
 - Do not read a ViewPtr on another thread before its callback or step returns: the return may move
-  the bytes into a copy. A view subscriber keeps no `latestSample()` (it would hold the slot).
+  the bytes into a copy.
 
 ### 5.1 Freshness and the latest value
 
@@ -231,10 +231,10 @@ is not source time: a value that needs sensor time carries it in its payload, su
 `Header`. Arrival period and jitter do not decide validity; a tool that needs them measures the
 deliveries.
 
-A step reads a sample's origin from its frame header: `port.sentAt()` (host-monotonic send time),
-`port.sequence()` (its publisher's send sequence) and `port.publisherId()` (the publisher instance).
-On a `Latest` port they describe the held value and are empty unless `has()`. On an `Arrivals` port
-they take an index into `samples()` and throw `std::out_of_range` past the end. The sequence counts
+A step reads the origin of a `Latest` port's held value from its frame header: `port.sentAt()`
+(host-monotonic send time), `port.sequence()` (its publisher's send sequence) and
+`port.publisherId()` (the publisher instance). They are empty unless `has()`. An `Arrivals` port
+has no per-sample origin; a sample that needs one carries it in its payload. The sequence counts
 one publisher's frames and wraps. The library has already refused repeated or older frames and
 counted lost ones ([communication-integrity.md](../communication-integrity.md)), so a step needs no
 sequence check. In a `StepHarness` sequence and publisher read zero; the send time reads zero after
@@ -250,8 +250,8 @@ sequence check. In a `StepHarness` sequence and publisher read zero; the send ti
   at run time. Missing and stale inputs reach the step as verdicts, and the application decides.
   `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` is a software PLC of this kind.
 
-`latestSample()` is for tests and tools. Code that acts on a topic's newest value at a rate is a
-cycle with a `Latest<T>` port; there is no timer-polling pattern. A cycle's timer starts only when
+A `Subscriber<M>` keeps no message; its callback stores what it needs. Code that acts on a topic's
+newest value at a rate is a cycle with a `Latest<T>` port; there is no timer-polling pattern. A cycle's timer starts only when
 its registration commits, and `node.run()` serves it on the calling thread.
 `hypha::require(cycle.health())` and `hypha::require(port.bindingHealth())` read health without
 capturing; the node introspection (section 9.1) lists every cycle's topics, period, modes and
@@ -276,8 +276,8 @@ options and even its name. `scan_cycle.h` declares an optional advisory input.
 | a `hypha::Qos` value | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `diagnostic` | | | ✓ | | |
 
-"port" marks a tag only for a port that names a table: a port on a `hypha::Topic{...}` literal, or
-one that shares another port's topic, takes no `optionalTopic`, and a sharing port takes no `Qos`.
+"port" marks a tag only for a port that names a table: a port on a `hypha::Topic{...}` literal
+takes no `optionalTopic`.
 Any other combination does not compile. What each tag does: `hypha/options.h`.
 
 The `topic` of a port table: without `optionalTopic`, `topic = ""` fails with `InvalidArgument` and

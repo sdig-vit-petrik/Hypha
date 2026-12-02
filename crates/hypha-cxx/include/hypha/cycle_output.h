@@ -67,8 +67,6 @@ class Output final : public Port
         if (!this->enabled_) {
             this->messagesSentThisStep_ += 1;
         }
-        this->sent_ = true;
-        this->sentCount_ += 1;
     }
 
     /// @brief Reserve, in this step, a slot for @p head whose loaned field the step writes in
@@ -150,14 +148,6 @@ class Output final : public Port
         if (sent != HYPHA_STATUS_OK) {
             this->failStep(sent, "hypha: output send of a loan failed");
         }
-        this->sent_ = true;
-        this->sentCount_ += 1;
-    }
-
-    /// @brief True when the current (or last) step sent on this output.
-    bool sent() const
-    {
-        return this->sent_;
     }
 
     /// @brief True when start() bound a publisher. In a testing::StepHarness it is true for
@@ -165,12 +155,6 @@ class Output final : public Port
     bool enabled() const
     {
         return this->enabled_ || this->enabledByHarness();
-    }
-
-    /// @brief The sends accepted across steps, those of a disabled output included. It wraps.
-    uint64_t sentCount() const
-    {
-        return this->sentCount_;
     }
 
     /// Current connected subscriber count after start(); empty for a disabled output or
@@ -222,8 +206,6 @@ class Output final : public Port
             static_cast<std::vector<M>*>(store)->push_back(message);
         }
         this->messagesSentThisStep_ += 1;
-        this->sent_ = true;
-        this->sentCount_ += 1;
     }
 
     Output(Cycle& owner, std::string name, detail::EndpointSettings settings)
@@ -291,7 +273,6 @@ class Output final : public Port
 
     void endStep() override
     {
-        this->sent_ = false;
         this->messagesSentThisStep_ = 0;
     }
 
@@ -354,8 +335,6 @@ class Output final : public Port
     HyphaPublisher*                   endpoint_{nullptr};
     bool                              enabled_{false};
     bool                              tableRefused_{false};
-    bool                              sent_{false};
-    uint64_t                          sentCount_{0};
     uint32_t                          seq_{0};
     uint32_t                          messagesSentThisStep_{0};
     std::shared_ptr<detail::LentLink> link_ = std::make_shared<detail::LentLink>();

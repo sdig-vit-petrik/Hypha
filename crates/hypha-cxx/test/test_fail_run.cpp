@@ -113,14 +113,13 @@ struct StopAfterAStep
 /// Calls hypha::requestStop() once the run has delivered a sample to `probe`. The run
 /// that sends a step's output also delivers it to this process's subscribers, in a
 /// later turn: a stop requested during the step would end the run before that turn.
-template <typename S>
 struct StopAfterADelivery
 {
-    const S* probe;
+    const hypha_test::Received<Float64>* probe;
 
     void operator()() const
     {
-        while (!this->probe->latestSample().has_value()) {
+        while (this->probe->count() == 0U) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         hypha::requestStop();
@@ -138,10 +137,9 @@ void expectApplicationFailure(const hypha::RunResult& result)
 
 TEST_F(FailRunFixture, FailRunInAStepSendsNoneOfTheStepsOutputsAndFailsTheRunResult)
 {
-    hypha::Node probe;
-    auto beforeSub = probe.subscribe<Float64>(hypha::Topic{hypha_test::testTopic("/before")});
-    auto afterSub = probe.subscribe<Float64>(hypha::Topic{hypha_test::testTopic("/after")});
-    FailsInItsStep app;
+    const hypha_test::Receiver<Float64> before{hypha_test::testTopic("/before")};
+    const hypha_test::Receiver<Float64> after{hypha_test::testTopic("/after")};
+    FailsInItsStep                      app;
     app.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(app.start(*this->node).has_value());
 
@@ -151,8 +149,8 @@ TEST_F(FailRunFixture, FailRunInAStepSendsNoneOfTheStepsOutputsAndFailsTheRunRes
 
     expectApplicationFailure(result);
     EXPECT_EQ(app.steps, 1);
-    EXPECT_FALSE(beforeSub.latestSample().has_value());
-    EXPECT_FALSE(afterSub.latestSample().has_value());
+    EXPECT_EQ(before.count(), 0U);
+    EXPECT_EQ(after.count(), 0U);
     EXPECT_NE(output.find("application failed: the step refused"), std::string::npos) << output;
 }
 
@@ -178,9 +176,8 @@ TEST_F(FailRunFixture, FailRunFromAThreadFailsTheResultAndEndsTheRun)
 
 TEST_F(FailRunFixture, AFailureRequestedBeforeTheRunFailsItAtOnce)
 {
-    hypha::Node probe;
-    auto beforeSub = probe.subscribe<Float64>(hypha::Topic{hypha_test::testTopic("/before")});
-    CountsSteps app;
+    const hypha_test::Receiver<Float64> before{hypha_test::testTopic("/before")};
+    CountsSteps                         app;
     app.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(app.start(*this->node).has_value());
 
@@ -189,24 +186,23 @@ TEST_F(FailRunFixture, AFailureRequestedBeforeTheRunFailsItAtOnce)
 
     expectApplicationFailure(result);
     EXPECT_EQ(app.steps.load(), 0);
-    EXPECT_FALSE(beforeSub.latestSample().has_value());
+    EXPECT_EQ(before.count(), 0U);
 }
 
 TEST_F(FailRunFixture, RequestStopStillEndsTheRunAsOk)
 {
     // The probe sees the steps' outputs here, so its silence above is the failure's.
-    hypha::Node probe;
-    auto beforeSub = probe.subscribe<Float64>(hypha::Topic{hypha_test::testTopic("/before")});
-    CountsSteps app;
+    const hypha_test::Receiver<Float64> before{hypha_test::testTopic("/before")};
+    CountsSteps                         app;
     app.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(app.start(*this->node).has_value());
 
-    std::thread            stopper(StopAfterADelivery<decltype(beforeSub)>{&beforeSub});
+    std::thread            stopper(StopAfterADelivery{&before});
     const hypha::RunResult result = this->node->run();
     stopper.join();
 
     EXPECT_TRUE(result.ok());
     EXPECT_EQ(result.reason(), hypha::StopReason::Requested);
     EXPECT_GE(app.steps.load(), 1);
-    EXPECT_TRUE(beforeSub.latestSample().has_value());
+    EXPECT_GT(before.count(), 0U);
 }

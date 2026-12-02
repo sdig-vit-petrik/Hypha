@@ -102,13 +102,6 @@ void StepHarness::keepSamples(Port*)
 }
 
 template <typename M>
-void StepHarness::countSamples(Port* port)
-{
-    Arrivals<M>& arrivals = *static_cast<Arrivals<M>*>(port);
-    arrivals.heldReport_.delivered_total += arrivals.sampleCount_;
-}
-
-template <typename M>
 void StepHarness::dropSamples(Port* port)
 {
     static_cast<Arrivals<M>*>(port)->sampleCount_ = 0;
@@ -157,7 +150,7 @@ template <typename M>
 void StepHarness::setOnce(Arrivals<M>& port)
 {
     this->pending_.push_back(
-        Pending{&port, &StepHarness::countSamples<M>, &StepHarness::dropSamples<M>}
+        Pending{&port, &StepHarness::keepSamples<M>, &StepHarness::dropSamples<M>}
     );
 }
 

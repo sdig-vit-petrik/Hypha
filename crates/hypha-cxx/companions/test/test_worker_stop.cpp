@@ -1,5 +1,5 @@
 // What a worker thread of an ApplicationNode has to end at the node's stop (#263): a sleep
-// that returns early and says so, and a rate on a grid. The worker sleeps for ten seconds;
+// that returns early and says so. The worker sleeps for ten seconds;
 // every test here must be over within a few.
 
 #include "hypha/hypha.h"
@@ -9,7 +9,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <stdexcept>
 #include <stop_token>
@@ -83,16 +82,12 @@ struct WorkerResult
     std::atomic<bool>    started{false};
     std::atomic<bool>    slept{true};
     std::atomic<int64_t> sleepMillis{-1};
-    std::atomic<int>     ticks{0};
-    std::atomic<int64_t> missed{-1};
 
     void reset()
     {
         this->started = false;
         this->slept = true;
         this->sleepMillis = -1;
-        this->ticks = 0;
-        this->missed = -1;
     }
 };
 
@@ -119,36 +114,6 @@ class SleepingWorkerApp final : public hypha::ApplicationNode
             gResult.started = true;
             gResult.slept = hypha::sleepFor(this->stop, seconds(10));
             gResult.sleepMillis = elapsedMillis(start);
-        }
-    };
-
-    Worker worker_;
-    Worker stopper_;
-};
-
-/// A worker that loops on a rate until the node stops.
-class RateWorkerApp final : public hypha::ApplicationNode
-{
-  public:
-    void started(hypha::Node&) override
-    {
-        this->worker_.start(std::thread(Loop{this->stopToken()}));
-        this->stopper_.start(std::thread(StopAfter{milliseconds(550)}));
-    }
-
-  private:
-    struct Loop
-    {
-        std::stop_token stop;
-
-        void operator()() const
-        {
-            hypha::Rate rate(20.0, this->stop);
-            gResult.started = true;
-            do {
-                ++gResult.ticks;
-            } while (rate.sleep());
-            gResult.missed = static_cast<int64_t>(rate.missedCount());
         }
     };
 
@@ -222,19 +187,6 @@ TEST(WorkerStop, ASleepOfTenSecondsEndsWhenTheNodeIsStopped)
     EXPECT_GE(gResult.sleepMillis, 250) << "the sleep ended before the stop was requested";
 }
 
-TEST(WorkerStop, ALoopOnARateEndsWhenTheNodeIsStopped)
-{
-    gResult.reset();
-    const Clock::time_point start = Clock::now();
-    const int               exitCode = runWithoutArguments(&hypha::runNode<RateWorkerApp>);
-    EXPECT_EQ(exitCode, hypha::kExitClean);
-    EXPECT_LT(elapsedMillis(start), kStopBoundMillis);
-    // 20 Hz for about 550 ms: the first pass at once, then one each 50 ms.
-    EXPECT_GE(gResult.ticks, 8);
-    EXPECT_LE(gResult.ticks, 13);
-    EXPECT_EQ(gResult.missed, 0);
-}
-
 TEST(WorkerStop, AFailedStartUpStopsTheWorkerBeforeTheApplicationIsDestroyed)
 {
     gResult.reset();
@@ -302,99 +254,4 @@ TEST(WorkerStop, ASleepOfAnEndlessSpanIsRefusedByNothingAndEndsAtTheStop)
     EXPECT_FALSE(hypha::sleepFor(source.get_token(), hypha::Duration::fromNanos(INT64_MAX)));
     EXPECT_FALSE(hypha::sleepFor(source.get_token(), std::chrono::hours(1000000)));
     stopper.join();
-}
-
-// The grid itself, on time points the test chooses (#331): no host speed is assumed.
-TEST(WorkerStop, ARateTickStaysOnItsGridWhileAPassFitsInAPeriod)
-{
-    const Clock::time_point start{};
-    const milliseconds      period(20);
-    uint64_t                missed = 0;
-    // A pass of 12 ms after the first tick: the wait shortens, the tick stays at 40 ms.
-    EXPECT_EQ(
-        hypha::detail::dueTick(start + period * 2, start + milliseconds(32), period, missed),
-        start + period * 2
-    );
-    // A pass that ends 19 ms past its tick still returns for that tick, at once.
-    EXPECT_EQ(
-        hypha::detail::dueTick(start + period * 2, start + milliseconds(59), period, missed),
-        start + period * 2
-    );
-    EXPECT_EQ(missed, 0U);
-}
-
-TEST(WorkerStop, ARateTickSkipsAndCountsTheWholePeriodsAPassOverran)
-{
-    const Clock::time_point start{};
-    const milliseconds      period(20);
-    uint64_t                missed = 0;
-    // Next tick at 40 ms, the pass ends at 95: the ticks at 40 and 60 are skipped and
-    // counted, the one at 80 is late and is the one returned.
-    EXPECT_EQ(
-        hypha::detail::dueTick(start + milliseconds(40), start + milliseconds(95), period, missed),
-        start + milliseconds(80)
-    );
-    EXPECT_EQ(missed, 2U);
-    // Exactly one period behind is one skipped tick.
-    EXPECT_EQ(
-        hypha::detail::dueTick(
-            start + milliseconds(100), start + milliseconds(120), period, missed
-        ),
-        start + milliseconds(120)
-    );
-    EXPECT_EQ(missed, 3U);
-}
-
-TEST(WorkerStop, ARateWaitsAtLeastItsPeriodsOnTheHostClock)
-{
-    std::stop_source source;
-    hypha::Rate      rate(50.0, source.get_token());
-    EXPECT_EQ(rate.period(), hypha::Duration::fromMillis(20));
-    const Clock::time_point start = Clock::now();
-    for (int i = 0; i < 10; ++i) {
-        EXPECT_TRUE(rate.sleep());
-    }
-    // A sleep never ends early: ten ticks are at least ten periods. How late a loaded host
-    // returns is not asserted (#64).
-    EXPECT_GE(elapsedMillis(start), 200);
-}
-
-TEST(WorkerStop, ARateEndsAtTheStopAndStaysEnded)
-{
-    std::stop_source        source;
-    hypha::Rate             rate(2.0, source.get_token());
-    std::thread             stopper([&source] {
-        std::this_thread::sleep_for(milliseconds(100));
-        source.request_stop();
-    });
-    const Clock::time_point start = Clock::now();
-    EXPECT_FALSE(rate.sleep());
-    EXPECT_LT(elapsedMillis(start), kStopBoundMillis);
-    EXPECT_FALSE(rate.sleep());
-    stopper.join();
-}
-
-TEST(WorkerStop, ARateResetStartsTheGridAgain)
-{
-    std::stop_source source;
-    hypha::Rate      rate(20.0, source.get_token());
-    std::this_thread::sleep_for(milliseconds(120));
-    rate.reset();
-    const Clock::time_point start = Clock::now();
-    EXPECT_TRUE(rate.sleep());
-    EXPECT_GE(elapsedMillis(start), 45);
-    EXPECT_EQ(rate.missedCount(), 0U);
-}
-
-TEST(WorkerStop, ARateRefusesWhatIsNotAPeriod)
-{
-    const std::stop_token stop;
-    EXPECT_THROW(hypha::Rate(0.0, stop), std::invalid_argument);
-    EXPECT_THROW(hypha::Rate(-1.0, stop), std::invalid_argument);
-    EXPECT_THROW(hypha::Rate(std::nan(""), stop), std::invalid_argument);
-    EXPECT_THROW(hypha::Rate(1e12, stop), std::invalid_argument);
-    EXPECT_THROW(hypha::Rate(1e-9, stop), std::invalid_argument);
-    EXPECT_THROW(hypha::Rate(hypha::Duration::fromNanos(0), stop), std::invalid_argument);
-    EXPECT_THROW(hypha::Rate(hypha::Duration::fromMillis(-3), stop), std::invalid_argument);
-    EXPECT_NO_THROW(hypha::Rate(hypha::Duration::fromMillis(3), stop));
 }

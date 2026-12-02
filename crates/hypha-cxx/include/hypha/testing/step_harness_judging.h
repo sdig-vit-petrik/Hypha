@@ -17,7 +17,7 @@ void StepHarness::requireEnabled(const Input<M>& port, const char* call)
     if (port.enabled()) {
         return;
     }
-    const std::string table = port.slot_->topic.describe();
+    const std::string table = port.slot_.topic.describe();
     throw std::logic_error(
         "hypha: " + std::string(call) + " on input " + table
         + ", which is disabled: the parameter file gives [" + table
@@ -77,7 +77,6 @@ void StepHarness::judgeDelivery(Delivery& delivery, Time now, std::vector<Pendin
         port.heldStamp_ = detail::SampleStamp{static_cast<uint64_t>(sent), 0, 0};
         port.hasHeld_ = true;
         port.fresh_ = true;
-        port.heldReport_.delivered_total += 1;
         delivery.unseen = false;
         running.push_back(Pending{&port, &StepHarness::keepFresh<M>, &StepHarness::endFresh<M>});
     }
@@ -97,8 +96,6 @@ void StepHarness::judgeArrivals(Delivery& delivery, Time now, std::vector<Pendin
     const bool    refusesTheSamples = delivery.unseen && !usable;
     if (refusesTheSamples) {
         port.sampleCount_ = 0;
-    } else if (delivery.unseen) {
-        port.heldReport_.delivered_total += port.sampleCount_;
     }
     delivery.unseen = false;
     port.verdict_ = usable ? InputVerdict::Usable : InputVerdict::Stale;
@@ -133,7 +130,6 @@ void StepHarness::makeFresh(Port* port)
 {
     Latest<M>& latest = *static_cast<Latest<M>*>(port);
     latest.fresh_ = true;
-    latest.heldReport_.delivered_total += 1;
 }
 
 template <typename M>

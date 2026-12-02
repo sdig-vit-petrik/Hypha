@@ -295,12 +295,6 @@ TEST_F(OverloadingFixture, TwoTypesOnOneNameAreBothCreatedAndEachSubscriberReads
 
     EXPECT_EQ(readings, (std::vector<int>{1, 2, 3, 4, 5, 6}));
     EXPECT_EQ(commands, (std::vector<double>{0.5, 1.0, 1.5, 2.0, 2.5, 3.0}));
-    EXPECT_EQ(readingSubscriber.messageCount(), static_cast<uint64_t>(FRAMES));
-    EXPECT_EQ(commandSubscriber.messageCount(), static_cast<uint64_t>(FRAMES));
-    ASSERT_TRUE(readingSubscriber.latestSample().has_value());
-    EXPECT_EQ(readingSubscriber.latestSample()->message->value, FRAMES);
-    ASSERT_TRUE(commandSubscriber.latestSample().has_value());
-    EXPECT_DOUBLE_EQ(commandSubscriber.latestSample()->message->target, 3.0);
 }
 
 TEST_F(OverloadingFixture, SubscribersCreatedBeforeThePublishersReadTheirOwnTypeToo)
@@ -343,8 +337,6 @@ TEST_F(OverloadingFixture, ASubscriberOfAnotherTypeThanTheOnlyPublisherMeetsNoFr
     const std::string afterwards = ::testing::internal::GetCapturedStderr();
 
     EXPECT_TRUE(commands.empty());
-    EXPECT_EQ(commandSubscriber.messageCount(), 0U);
-    EXPECT_FALSE(commandSubscriber.latestSample().has_value());
     EXPECT_EQ(afterwards.find("refused a frame"), std::string::npos) << afterwards;
     EXPECT_TRUE(refusedNothing(commandSubscriber.metrics())) << "nothing refused, nothing counted";
 }

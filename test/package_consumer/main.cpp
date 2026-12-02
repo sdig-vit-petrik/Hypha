@@ -2,7 +2,6 @@
 #include <hypha/hypha_ffi.h>
 
 #include "sensor_companions.h"
-#include "short_namespace.h"
 #include "standard_services.h"
 
 #include <consumer_msgs/Reading.h>
@@ -27,7 +26,6 @@ int main()
     const bool ros1NamesUsable = shared->value == 1.5;
 
     const bool consumerOk = validClock && nestedTypeUsable && ros1NamesUsable
-                         && shortNamespaceUsable() && ownGlobalHyUsable()
                          && sensorCompanionsUsable() && standardServicesUsable();
     return consumerOk ? 0 : 1;
 }

@@ -130,7 +130,7 @@ for (const auto sensor : settings.list("sensors")) {
   `hypha_config_create` and the configuration readers.
 - An optional file name. `cfg.optionalPath(key)` is `path(key)`, or no value when `key` is not set;
   a set but empty key throws as `path()` does.
-- Camera calibration (#265, #316). `<hypha/camera_info.h>` reads a calibration into a
+- Camera calibration (#265, #316). The companion `<hypha/camera_info.h>` reads a calibration into a
   `sensor_msgs::CameraInfo`, from a table of the parameter file or from its own file, both TOML with the
   keys of the ROS calibration file:
 
@@ -176,7 +176,7 @@ for (const auto sensor : settings.list("sensors")) {
   - The result's `header` is empty: the driver names the frame and stamps each message. The ROS
     calibration YAML is not read: convert it once by hand
     ([ros1-migration-guide.md](../ros1-migration-guide.md), the `camera_info_manager` row).
-    `crates/hypha-cxx/test/test_camera_info.cpp` tests it.
+    `crates/hypha-cxx/companions/test/test_camera_info.cpp` tests it.
 - Porting: a ROS 1 list parameter, with the fixed-size form:
   [ros1-migration-guide.md](../ros1-migration-guide/application-node.md#108-a-list-of-scalars-in-the-parameter-file).
 - Without a bus: a `hypha::ConfigContext` serves `hypha::config()` in a test;

@@ -28,7 +28,7 @@ Each `hypha::Request<Srv>&` is resolved by `reply(resp)`, `refuse([reason])`, or
 
 `call()` returns `[[nodiscard]] CallStatus`: `Sent`, `Busy` (at outstanding limit, including timed-out calls still held by the server), or `TooLarge`. Every `Sent` call produces exactly one `CallOutcome`:
 
-| Outcome | Cause | `mayHaveRun()` | `safeToRetry()` |
+| Outcome | Cause | May have run | Safe to retry |
 |---|---|---:|---:|
 | `Answered` | Server replied (`ok() == true`) | yes | no |
 | `Refused(reason)` | `refuse()`, unanswered read/dropped `Deferred`, response > bound, invalid request | no | yes |

@@ -4,12 +4,14 @@
 
 #include "hypha/hypha.h"
 #include "hypha/tf/transform_buffer.h"
+#include "hypha/worker.h"
 #include "hypha_log/hypha_log.h"  // test_hypha defines HYPHA_NO_LOGGING; hypha.h includes it
 
 #include <geometry_msgs/PoseStamped.h>
 #include <gtest/gtest.h>
 #include <sensor_msgs/PointCloud2.h>
 
+#include <chrono>
 #include <exception>
 #include <optional>
 #include <stop_token>
@@ -88,7 +90,7 @@ class LidarNode final : public hypha::ApplicationNode
     // The only user of points_ once the thread runs.
     void readLoop(std::stop_token stop)
     {
-        hypha::Rate rate(10.0, stop);  // ros::Rate rate(10)
+        auto next = std::chrono::steady_clock::now();
         do {
             try {
                 const bool sent = this->points_.publish(readFromDevice());
@@ -101,7 +103,8 @@ class LidarNode final : public hypha::ApplicationNode
                 this->failRun(error.what());
                 return;
             }
-        } while (rate.sleep());  // false: the node stopped
+            next += std::chrono::milliseconds(100);  // ros::Rate rate(10)
+        } while (hypha::sleepUntil(stop, next));  // false: the node stopped
     }
 
     hypha::Publisher<sensor_msgs::PointCloud2> points_;

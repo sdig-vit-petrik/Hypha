@@ -212,17 +212,6 @@ class DiagnosticUpdater
         });
     }
 
-    /// @brief Remove the tasks of this name.
-    /// @return Whether there was one.
-    bool removeByName(const std::string& name)
-    {
-        const size_t before = this->tasks_.size();
-        std::erase_if(this->tasks_, [&name](const Entry& entry) {
-            return entry.name == name;
-        });
-        return this->tasks_.size() != before;
-    }
-
     /// @brief Run the tasks and send the array when a period has passed since the last one;
     ///        the first array leaves one period after the first call, as ROS's timer does.
     ///        @p now is the framework time (`CycleTime::now`); the other form reads

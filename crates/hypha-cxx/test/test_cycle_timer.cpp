@@ -19,7 +19,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
-#include <tuple>
+#include <utility>
 #include <vector>
 
 using hypha::CycleTimer;
@@ -46,35 +46,25 @@ using Millis = std::vector<int64_t>;
 TEST(CycleTimer, TheFirstPollAnchorsTheGridAndGivesNoTick)
 {
     CycleTimer timer{10_ms};
-    EXPECT_TRUE(timer.running());
-    EXPECT_FALSE(timer.next().has_value()) << "no grid before the first poll";
 
     EXPECT_FALSE(timer.poll(at(1000)));
-    EXPECT_EQ(timer.next(), Time::fromNanos(1010'000'000));
     EXPECT_FALSE(timer.poll(at(1009)));
     const CycleTimer::Tick tick = timer.poll(at(1010));
     EXPECT_EQ(tick.periods, 1U) << "a step exactly at the instant ticks";
-    EXPECT_EQ(millisOf(tick.expected), 1010);
 }
 
 TEST(CycleTimer, ATenHertzTimerInAHundredHertzCycleTicksOnEveryTenthStep)
 {
     CycleTimer timer{hypha::Hz(10.0)};
-    EXPECT_EQ(timer.period(), 100_ms);
-    Millis ticked;
-    Millis expected;
+    Millis     ticked;
     for (int64_t t = 0; t <= 1000; t += 10) {
         const CycleTimer::Tick tick = timer.poll(at(t));
         if (tick) {
             ASSERT_EQ(tick.periods, 1U);
-            ASSERT_EQ(tick.missed(), 0U);
             ticked.push_back(t);
-            expected.push_back(millisOf(tick.expected));
         }
     }
     EXPECT_EQ(ticked, (Millis{100, 200, 300, 400, 500, 600, 700, 800, 900, 1000}));
-    EXPECT_EQ(expected, ticked);
-    EXPECT_EQ(timer.missedTotal(), 0U);
 }
 
 TEST(CycleTimer, ALongStepCountsItsMissedPeriodsAndTheGridDoesNotDrift)
@@ -86,15 +76,10 @@ TEST(CycleTimer, ALongStepCountsItsMissedPeriodsAndTheGridDoesNotDrift)
     // A step that took 350 ms: the next poll is at 460 ms.
     const CycleTimer::Tick late = timer.poll(at(460));
     EXPECT_EQ(late.periods, 3U) << "200, 300 and 400";
-    EXPECT_EQ(late.missed(), 2U);
-    EXPECT_EQ(millisOf(late.expected), 400) << "the newest instant passed";
-    EXPECT_EQ(timer.missedTotal(), 2U);
 
     EXPECT_FALSE(timer.poll(at(490)));
     const CycleTimer::Tick onGrid = timer.poll(at(500));
     EXPECT_EQ(onGrid.periods, 1U) << "still on multiples of 100";
-    EXPECT_EQ(onGrid.missed(), 0U);
-    EXPECT_EQ(timer.missedTotal(), 2U);
 }
 
 TEST(CycleTimer, AnEarlyStepFindsNoneAndTheNextOneBoth)
@@ -119,64 +104,6 @@ TEST(CycleTimer, APeriodThatTheStepDoesNotDivideTicksInTheFirstStepAtOrAfterEach
     EXPECT_EQ(steps, (Millis{120, 210, 300, 420, 510, 600}));
 }
 
-TEST(CycleTimer, ElapsedIsTheTimeSinceThePreviousTickRan)
-{
-    CycleTimer timer{100_ms};
-    static_cast<void>(timer.poll(at(0)));
-    const CycleTimer::Tick first = timer.poll(at(120));
-    ASSERT_TRUE(first);
-    EXPECT_FALSE(first.elapsed.has_value()) << "no tick before the first one";
-    EXPECT_FALSE(timer.poll(at(120))) << "a second poll at the same time finds nothing";
-    EXPECT_EQ(timer.poll(at(210)).elapsed, 90_ms);
-    EXPECT_EQ(timer.poll(at(440)).elapsed, 230_ms);
-}
-
-TEST(CycleTimer, StopEndsTheTicksAndStartAnchorsTheGridAgain)
-{
-    CycleTimer timer{10_ms};
-    static_cast<void>(timer.poll(at(0)));
-    EXPECT_TRUE(timer.poll(at(10)));
-
-    timer.stop();
-    EXPECT_FALSE(timer.running());
-    EXPECT_FALSE(timer.next().has_value());
-    for (int64_t t = 20; t <= 50; t += 10) {
-        EXPECT_FALSE(timer.poll(at(t)));
-    }
-    EXPECT_EQ(timer.missedTotal(), 0U) << "a stopped timer misses nothing";
-
-    timer.start(at(53));
-    EXPECT_TRUE(timer.running());
-    EXPECT_EQ(timer.next(), Time::fromNanos(63'000'000));
-    EXPECT_FALSE(timer.poll(at(53))) << "no tick at the start itself";
-    const CycleTimer::Tick tick = timer.poll(at(63));
-    EXPECT_EQ(tick.periods, 1U) << "the grid is anchored at the start";
-    EXPECT_FALSE(tick.elapsed.has_value()) << "the first tick after a start has none";
-    EXPECT_EQ(timer.poll(at(73)).periods, 1U);
-}
-
-TEST(CycleTimer, StartWithoutATimeAnchorsAtTheNextPoll)
-{
-    CycleTimer timer{10_ms};
-    timer.stop();  // a timer that activate() starts (ROS autostart = false)
-    for (int64_t t = 0; t <= 100; t += 10) {
-        ASSERT_FALSE(timer.poll(at(t)));
-    }
-    timer.start();
-    EXPECT_FALSE(timer.poll(at(105)));
-    EXPECT_TRUE(timer.poll(at(115)));
-}
-
-TEST(CycleTimer, StartOfARunningTimerChangesNothing)
-{
-    CycleTimer timer{10_ms};
-    static_cast<void>(timer.poll(at(0)));
-    timer.start(at(7));  // as ROS start() of a started timer: no effect
-    timer.start();
-    EXPECT_EQ(timer.next(), Time::fromNanos(10'000'000));
-    EXPECT_TRUE(timer.poll(at(10)));
-}
-
 TEST(CycleTimer, TimeGoingBackAnchorsTheGridAtTheNewTime)
 {
     CycleTimer timer{10_ms};
@@ -185,11 +112,8 @@ TEST(CycleTimer, TimeGoingBackAnchorsTheGridAtTheNewTime)
 
     // A backward step of the host wall clock: no tick, no burst, no freeze.
     EXPECT_FALSE(timer.poll(at(500)));
-    EXPECT_EQ(timer.next(), Time::fromNanos(510'000'000));
-    const CycleTimer::Tick tick = timer.poll(at(510));
-    EXPECT_EQ(tick.periods, 1U);
-    EXPECT_FALSE(tick.elapsed.has_value()) << "no negative elapsed time";
-    EXPECT_EQ(timer.missedTotal(), 0U);
+    EXPECT_FALSE(timer.poll(at(509)));
+    EXPECT_EQ(timer.poll(at(510)).periods, 1U);
 }
 
 TEST(CycleTimer, APeriodOfNothingIsRefused)
@@ -262,67 +186,38 @@ TEST(CycleTimer, CountsThePeriodsOfTheMrsTickerAtEveryStep)
 
 namespace {
 
-/// A 100 Hz control loop with a 10 Hz status timer, and a gains timer that its mode starts
-/// and stops (MRS Se3Controller's activate() and deactivate()).
+/// A 100 Hz control loop with a 10 Hz status timer.
 class Controller final : public hypha::CycleNode
 {
   public:
-    using Record = std::tuple<int64_t, uint64_t, std::optional<int64_t>>;
+    using Record = std::pair<int64_t, uint64_t>;  // (step in ms, periods)
 
     hypha::Latest<std_msgs::Float64> reference{*this, "reference"};
     hypha::Output<std_msgs::Float64> command{*this, "command"};
-    hypha::Latest<std_msgs::Float64> active{*this, "active"};
 
     hypha::CycleTimer   status{hypha::Hz(10.0)};
-    hypha::CycleTimer   gains{hypha::Hz(10.0)};
-    std::vector<Record> statusTicks;  // (step, periods, elapsed) in ms
-    std::vector<Record> gainsTicks;
+    std::vector<Record> statusTicks;
     double              integrated{0.0};
-
-    Controller()
-    {
-        this->gains.stop();  // started by activate()
-    }
 
     void step(const hypha::CycleTime& time) override
     {
         if (const hypha::CycleTimer::Tick tick = this->status.poll(time)) {
-            this->statusTicks.emplace_back(record(time, tick));
+            this->statusTicks.emplace_back(millisOf(time.now), tick.periods);
             this->integrated += static_cast<double>(tick.periods);
-        }
-        if (const hypha::CycleTimer::Tick tick = this->gains.poll(time)) {
-            this->gainsTicks.emplace_back(record(time, tick));
-        }
-        const bool wantActive = this->active.usable() && this->active->data > 0.0;
-        if (wantActive && !this->gains.running()) {
-            this->gains.start(time);  // activate()
-        } else if (!wantActive && this->gains.running()) {
-            this->gains.stop();  // deactivate()
         }
         if (this->reference.usable()) {
             this->command.send({.data = this->reference->data + this->integrated});
         }
-    }
-
-  private:
-    static Record record(const hypha::CycleTime& time, const hypha::CycleTimer::Tick& tick)
-    {
-        std::optional<int64_t> elapsed;
-        if (tick.elapsed) {
-            elapsed = tick.elapsed->nanos() / 1'000'000;
-        }
-        return {millisOf(time.now), tick.periods, elapsed};
     }
 };
 
 struct ControllerRun
 {
     std::vector<Controller::Record> status;
-    std::vector<Controller::Record> gains;
     std::vector<double>             sent;
 };
 
-/// A 100 Hz step from 0 to 1 s with one step 350 ms late, activated from 300 ms to 700 ms.
+/// A 100 Hz step from 0 to 1 s with one step 350 ms late.
 ControllerRun runController()
 {
     Controller                  controller;
@@ -331,9 +226,6 @@ ControllerRun runController()
     ControllerRun run;
     int64_t       t = 0;
     while (t <= 1000) {
-        harness.set(
-            controller.active, std_msgs::Float64{.data = (t >= 300 && t < 700) ? 1.0 : 0.0}
-        );
         harness.step(controller, at(t));
         for (const std_msgs::Float64& sent : harness.sent(controller.command)) {
             run.sent.push_back(sent.data);
@@ -341,32 +233,28 @@ ControllerRun runController()
         t += (t == 410) ? 350 : 10;  // the step at 410 ms took 350 ms
     }
     run.status = controller.statusTicks;
-    run.gains = controller.gainsTicks;
     return run;
 }
 
 }  // namespace
 
-TEST(CycleTimerStepHarness, TheTimersTickOnTheirGridCountTheLongStepAndStartAndStop)
+TEST(CycleTimerStepHarness, TheTimerTicksOnItsGridAndCountsTheLongStep)
 {
     const ControllerRun run = runController();
     using R = Controller::Record;
     EXPECT_EQ(
         run.status,
         (std::vector<R>{
-            {100, 1, std::nullopt},
-            {200, 1, 100},
-            {300, 1, 100},
-            {400, 1, 100},
-            {760, 3, 360},  // 500, 600, 700: two periods missed by the long step
-            {800, 1, 40},
-            {900, 1, 100},
-            {1000, 1, 100},
+            {100, 1},
+            {200, 1},
+            {300, 1},
+            {400, 1},
+            {760, 3},  // 500, 600, 700: two periods missed by the long step
+            {800, 1},
+            {900, 1},
+            {1000, 1},
         })
     );
-    // Started in the step at 300 ms, stopped in the step at 760 ms (the first at or after
-    // 700): it ticks at 400 and catches 500 ... 700 in the long step's successor.
-    EXPECT_EQ(run.gains, (std::vector<R>{{400, 1, std::nullopt}, {760, 3, 360}}));
     ASSERT_FALSE(run.sent.empty());
     EXPECT_DOUBLE_EQ(run.sent.back(), 110.0) << "the step at 1000 ms sends after its tick";
 }
@@ -376,7 +264,6 @@ TEST(CycleTimerStepHarness, TwoRunsAreEqual)
     const ControllerRun first = runController();
     const ControllerRun second = runController();
     EXPECT_EQ(first.status, second.status);
-    EXPECT_EQ(first.gains, second.gains);
     EXPECT_EQ(first.sent, second.sent);
 }
 
@@ -389,7 +276,7 @@ class Divider final : public hypha::CycleNode
 {
   public:
     hypha::CycleTimer                        timer{hypha::Hz(10.0)};
-    std::vector<std::pair<int64_t, int64_t>> ticks;  // (step time, newest instant)
+    std::vector<std::pair<int64_t, int64_t>> ticks;  // (step time, newest instant passed)
     uint64_t                                 periods{0};
     std::optional<Time>                      first;
     std::optional<Time>                      last;
@@ -401,9 +288,12 @@ class Divider final : public hypha::CycleNode
 
     void step(const hypha::CycleTime& time) override
     {
+        // The first poll anchors the grid at the first step and gives no tick.
         if (const hypha::CycleTimer::Tick tick = this->timer.poll(time)) {
-            this->ticks.emplace_back(time.now.nanos(), tick.expected.nanos());
             this->periods += tick.periods;
+            const int64_t instant =
+                this->first->nanos() + static_cast<int64_t>(this->periods) * 100'000'000;
+            this->ticks.emplace_back(time.now.nanos(), instant);
         }
         if (!this->first) {
             this->first = time.now;
@@ -480,8 +370,7 @@ TEST_F(CycleTimerBus, OnHostTimeEveryPeriodOfTheGridIsCounted)
     ASSERT_TRUE(divider.first.has_value());
     for (const auto& [stepAt, instant] : divider.ticks) {
         EXPECT_GE(stepAt, instant) << "a tick runs at or after its instant";
-        EXPECT_EQ((instant - divider.first->nanos()) % 100'000'000, 0)
-            << "on the grid of the first step";
+        EXPECT_LT(stepAt - instant, 100'000'000) << "the newest instant passed is counted";
     }
     // Every instant of the grid up to the last step is in a tick's count.
     const int64_t span = divider.last->nanos() - divider.first->nanos();

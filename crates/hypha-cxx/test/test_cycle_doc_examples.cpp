@@ -3,6 +3,7 @@
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/sequence.h"
 #include "hypha/testing.h"
 #include <hypha_test_srvs/String.h>
 #include <hypha_test_srvs/Vec1.h>
@@ -82,7 +83,6 @@ TEST(StepWithoutABus, ASetInputReachesTheStepAndTheSentMessageIsReadable)
     hypha::CycleTime time;
     time.now = hypha::Time::fromNanos(10'000'000);
     harness.step(controller, time);
-    ASSERT_TRUE(controller.command.sent());
     ASSERT_EQ(harness.sent(controller.command).size(), 1U);
     EXPECT_DOUBLE_EQ(harness.sent(controller.command).front().data, -4.0);
 }
@@ -93,7 +93,6 @@ TEST(StepWithoutABus, AnOutputThatSentNothingHasNoMessage)
     hypha::testing::StepHarness harness{controller};
     harness.setStale(controller.speed);
     harness.step(controller);
-    EXPECT_FALSE(controller.command.sent());
     EXPECT_TRUE(harness.sent(controller.command).empty());
 }
 

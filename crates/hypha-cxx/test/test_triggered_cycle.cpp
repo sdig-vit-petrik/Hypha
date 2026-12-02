@@ -421,37 +421,6 @@ TEST_F(TriggeredFixture, SetTriggerTwiceIsOneTrigger)
 
 namespace {
 
-class SharedTriggers final : public hypha::CycleNode
-{
-  public:
-    SharedTriggers()
-    {
-        this->setTrigger(this->first);
-        this->setTrigger(this->second);
-    }
-
-    hypha::Arrivals<Float64> first{*this, "first"};
-    hypha::Arrivals<Float64> second{*this, "second", hypha::sharing(this->first)};
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-};
-
-}  // namespace
-
-TEST_F(TriggeredFixture, TwoTriggersOnOneSharedHistoryAreRefused)
-{
-    this->init({PortTable{"first", 100}, PortTable{"second", 100}});
-    SharedTriggers cycle;
-    const auto     started = cycle.start(*this->node);
-    ASSERT_FALSE(started.has_value());
-    EXPECT_NE(started.error().find("'second'"), std::string::npos) << started.error();
-    EXPECT_NE(started.error().find("InvalidArgument"), std::string::npos) << started.error();
-}
-
-namespace {
-
 /// A cycle whose first trigger port is destroyed before start().
 class RemovedTrigger final : public hypha::CycleNode
 {

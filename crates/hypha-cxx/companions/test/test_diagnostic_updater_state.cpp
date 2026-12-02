@@ -121,7 +121,7 @@ TEST(DiagnosticUpdaterState, TheSameChecksLeaveOnDiagnosticsWithTheNodeNameAndOn
     EXPECT_EQ(stateNow().checks.at(0).level, hypha_msgs::NodeCheck::WARN);
 }
 
-TEST(DiagnosticUpdaterState, ATaskThatIsRemovedLeavesWithTheNextUpdateAndAGoneUpdaterLeavesAtOnce)
+TEST(DiagnosticUpdaterState, AGoneUpdaterTakesItsRowsAtOnce)
 {
     hypha::Node node("checks_removal");
     {
@@ -139,11 +139,6 @@ TEST(DiagnosticUpdaterState, ATaskThatIsRemovedLeavesWithTheNextUpdateAndAGoneUp
         first.forceUpdate(at(1.0));
         second.forceUpdate(at(1.0));
         EXPECT_EQ(stateNow().checks.size(), 3U) << "two updaters report apart";
-
-        EXPECT_TRUE(first.removeByName("A"));
-        first.forceUpdate(at(2.0));
-        EXPECT_EQ(stateNow().checks.size(), 2U);
-        EXPECT_EQ(checkNamed(stateNow(), "A"), nullptr);
     }
     EXPECT_TRUE(stateNow().checks.empty()) << "an updater that is gone vouches for nothing";
 }

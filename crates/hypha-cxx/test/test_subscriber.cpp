@@ -13,15 +13,14 @@ using namespace hypha::literals;
 
 namespace {
 
-/// Run in short steps until the subscriber holds a usable value. One short run
+/// Run in short steps until the callback received a message. One short run
 /// can end before a loaded machine delivers the sample.
-template <typename SubscriberT>
-void runUntilUsable(hypha::Node& node, SubscriberT& subscriber)
+void runUntilReceived(hypha::Node& node, const hypha_test::Received<Reading>& received)
 {
     constexpr int MAX_STEPS = 500;
     for (int step = 0; step < MAX_STEPS; ++step) {
         (void)node.runFor(hypha::Duration::fromMillis(1));
-        if (subscriber.latestSample().has_value()) {
+        if (received.count() > 0U) {
             return;
         }
     }
@@ -41,15 +40,6 @@ class SubscriberFixture : public ::testing::Test
 
 }  // namespace
 
-TEST_F(SubscriberFixture, StartsWithoutAValue)
-{
-    auto sub = hypha::Node().subscribe<Reading>(hypha::Topic{testTopic("/readings")});
-
-    const auto value = sub.latestSample();
-    ASSERT_FALSE(value.has_value());
-    EXPECT_EQ(value.error(), hypha::Status::NotAvailable);
-}
-
 TEST_F(SubscriberFixture, EmptyTopicIsRefused)
 {
     const std::string refusal = hypha_test::refusalOf([] {
@@ -58,14 +48,11 @@ TEST_F(SubscriberFixture, EmptyTopicIsRefused)
     EXPECT_NE(refusal.find("InvalidArgument"), std::string::npos) << refusal;
 }
 
-TEST_F(SubscriberFixture, DisabledSubscriberIsDisabledAndHasNoValue)
+TEST_F(SubscriberFixture, DefaultSubscriberIsDisabled)
 {
     const hypha::Subscriber<Reading> sub;
 
     EXPECT_FALSE(sub.enabled());
-    const auto value = sub.latestSample();
-    ASSERT_FALSE(value.has_value());
-    EXPECT_EQ(value.error(), hypha::Status::NotAvailable);
 }
 
 TEST_F(SubscriberFixture, TypedWildcardSubscriberReceivesFromAMatchingTopic)
@@ -77,15 +64,15 @@ TEST_F(SubscriberFixture, TypedWildcardSubscriberReceivesFromAMatchingTopic)
     // A wildcard follows the topics that exist when it is created, so the
     // publisher is created first. The subscriber gets the same typed callback
     // a literal topic gets.
-    auto sub = hypha::Node().subscribe<Reading>(hypha::Topic{testTopic("/wild_typed/*")});
-    ASSERT_TRUE(sub.enabled());
+    const hypha_test::Receiver<Reading> received{testTopic("/wild_typed/*")};
+    ASSERT_TRUE(received.enabled());
 
     ASSERT_TRUE(pub.publish(Reading{7, "seven"}));
-    runUntilUsable(*node, sub);
-    const auto value = sub.latestSample();
-    ASSERT_TRUE(value.has_value());
-    EXPECT_EQ(value->message->value, 7);
-    EXPECT_EQ(value->message->label, "seven");
+    runUntilReceived(*node, received);
+    const auto value = received.newest();
+    ASSERT_TRUE(value);
+    EXPECT_EQ(value->value, 7);
+    EXPECT_EQ(value->label, "seven");
 }
 
 TEST_F(SubscriberFixture, TypedWildcardWithAStarInsideASegmentIsRefused)
@@ -102,18 +89,18 @@ TEST_F(SubscriberFixture, TypedWildcardWithAStarInsideASegmentIsRefused)
     EXPECT_NE(refusal.find("InvalidTopic"), std::string::npos) << refusal;
 }
 
-TEST_F(SubscriberFixture, AnArrivalMakesTheValueUsable)
+TEST_F(SubscriberFixture, AnArrivalReachesTheCallbackOnce)
 {
     auto pub = hypha::Node().advertise<Reading>(hypha::Topic{testTopic("/readings")});
-    auto sub = hypha::Node().subscribe<Reading>(hypha::Topic{testTopic("/readings")});
+    const hypha_test::Receiver<Reading> received{testTopic("/readings")};
 
     ASSERT_TRUE(pub.publish(Reading{5, "five"}));
-    runUntilUsable(*node, sub);
+    runUntilReceived(*node, received);
 
-    const auto value = sub.latestSample();
-    ASSERT_TRUE(value.has_value());
-    EXPECT_EQ(value->message->value, 5);
-    EXPECT_EQ(sub.messageCount(), 1U);
+    const auto value = received.newest();
+    ASSERT_TRUE(value);
+    EXPECT_EQ(value->value, 5);
+    EXPECT_EQ(received.count(), 1U);
 }
 
 TEST_F(SubscriberFixture, NodeSubscribeAndAdvertise)
@@ -121,53 +108,13 @@ TEST_F(SubscriberFixture, NodeSubscribeAndAdvertise)
     const std::string topic = testTopic("/node_pub_sub");
     auto              pub = hypha::Node().advertise<Reading>(hypha::Topic{topic});
 
-    struct ObserveReading
-    {
-        int* seen;
-
-        void operator()(const hypha::Subscriber<Reading>::ConstPtr& msg) const
-        {
-            *this->seen = msg->value;
-        }
-    };
-
-    int  seen = 0;
-    auto sub = hypha::Node().subscribe<Reading>(hypha::Topic{topic}, ObserveReading{&seen});
-    ASSERT_TRUE(sub.enabled());
+    const hypha_test::Receiver<Reading> received{topic};
+    ASSERT_TRUE(received.enabled());
     EXPECT_TRUE(pub.publish(Reading{42, "forty-two"}));
     EXPECT_EQ(pub.lastPublishStatus(), hypha::Status::Ok);
-    runUntilUsable(*node, sub);
-    EXPECT_EQ(seen, 42);
-    ASSERT_TRUE(sub.latestSample().has_value());
-    EXPECT_EQ(sub.latestSample()->message->value, 42);
-}
-
-TEST_F(SubscriberFixture, LatestSampleReportsTheSendTimeOfTheNewestSample)
-{
-    const std::string topic = testTopic("/readings_transport_sent");
-    auto              pub = hypha::Node().advertise<Reading>(hypha::Topic{topic});
-    auto              sub = hypha::Node().subscribe<Reading>(hypha::Topic{topic});
-
-    EXPECT_EQ(sub.latestSample().error(), hypha::Status::NotAvailable);
-
-    const hypha::Time beforeFirst = hypha::steadyNow();
-    ASSERT_TRUE(pub.publish(Reading{1, "first"}));
-    runUntilUsable(*node, sub);
-    const hypha::Time afterFirst = hypha::steadyNow();
-    const auto        first = sub.latestSample();
-    ASSERT_TRUE(first.has_value());
-    EXPECT_EQ(first->message->value, 1);
-    EXPECT_GE(first->transportSent.nanos(), beforeFirst.nanos());
-    EXPECT_LE(first->transportSent.nanos(), afterFirst.nanos());
-
-    const hypha::Time beforeSecond = hypha::steadyNow();
-    ASSERT_TRUE(pub.publish(Reading{2, "second"}));
-    (void)node->runFor(hypha::Duration::fromMillis(1));
-    const auto second = sub.latestSample();
-    ASSERT_TRUE(second.has_value());
-    EXPECT_EQ(second->message->value, 2);
-    EXPECT_GE(second->transportSent.nanos(), beforeSecond.nanos());
-    EXPECT_GT(second->transportSent.nanos(), first->transportSent.nanos());
+    runUntilReceived(*node, received);
+    ASSERT_TRUE(received.newest());
+    EXPECT_EQ(received.newest()->value, 42);
 }
 
 TEST(SubscriberNoPublisherWarning, TheDefaultDelayIsFiveSeconds)

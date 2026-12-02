@@ -111,18 +111,6 @@ class ServiceClient
         return backend::clientStatus(this->held_.get()).ready != 0;
     }
 
-    /// The ROS 1 spelling of ready().
-    bool exists() const
-    {
-        return this->ready();
-    }
-
-    /// True while a call's outcome is still to come.
-    bool pending() const
-    {
-        return backend::clientStatus(this->held_.get()).pending != 0;
-    }
-
   private:
     static HyphaCallbackResult deliver(const HyphaCallResult* raw, void* context) noexcept
     {
@@ -196,11 +184,6 @@ class BlockingServiceClient
     bool ready() const
     {
         return backend::clientStatus(this->held_.get()).ready != 0;
-    }
-
-    bool exists() const
-    {
-        return this->ready();
     }
 
   private:

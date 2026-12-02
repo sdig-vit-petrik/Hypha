@@ -7,6 +7,8 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -97,6 +99,73 @@ inline bool runUntilSweepAt(
         limit
     );
 }
+
+/// @brief What a subscriber's callback received: the newest message and the count. Pass
+///        callback() to Node::subscribe(); the record outlives the subscriber.
+template <typename M>
+class Received
+{
+    using ConstPtr = typename hypha::Subscriber<M>::ConstPtr;
+
+    struct State
+    {
+        mutable std::mutex mutex;
+        ConstPtr           newest;
+        uint64_t           count{0};
+    };
+
+    struct Store
+    {
+        std::shared_ptr<State> state;
+
+        void operator()(const ConstPtr& message) const
+        {
+            const std::lock_guard<std::mutex> lock(this->state->mutex);
+            this->state->newest = message;
+            this->state->count += 1U;
+        }
+    };
+
+    std::shared_ptr<State> state_ = std::make_shared<State>();
+
+  public:
+    Store callback() const
+    {
+        return Store{this->state_};
+    }
+
+    /// @brief The newest message, null before one arrives.
+    ConstPtr newest() const
+    {
+        const std::lock_guard<std::mutex> lock(this->state_->mutex);
+        return this->state_->newest;
+    }
+
+    uint64_t count() const
+    {
+        const std::lock_guard<std::mutex> lock(this->state_->mutex);
+        return this->state_->count;
+    }
+};
+
+/// @brief A subscriber on @p topic whose callback keeps what it received.
+template <typename M>
+class Receiver : public Received<M>
+{
+  public:
+    explicit Receiver(const std::string& topic)
+        : subscriber_(hypha::Node().subscribe<M>(hypha::Topic{topic}, this->callback()))
+    {
+    }
+
+    bool enabled() const
+    {
+        return this->subscriber_.enabled();
+    }
+
+  private:
+    hypha::Subscriber<M> subscriber_;
+};
 
 /// @brief A composed cycle whose step is a method, so a test runs several on one node.
 ///        A node has one CycleNode, which takes the node's name; this one has its own.

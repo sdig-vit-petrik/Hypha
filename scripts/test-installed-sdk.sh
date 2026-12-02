@@ -55,7 +55,7 @@ for header in include/std_msgs/Header.h include/hypha_msgs/NodeState.h include/h
   fi
 done
 # The companion headers of sensor_msgs sit beside the generated messages.
-for header in point_cloud2_iterator point_field_conversion image_encodings distortion_models; do
+for header in point_cloud2_iterator image_encodings distortion_models; do
   if [ ! -f "${PREFIX}/include/sensor_msgs/${header}.h" ]; then
     echo "ERROR: installed sensor_msgs/${header}.h is missing." >&2
     exit 1

@@ -1,5 +1,5 @@
-// A cycle input shows where its samples came from: the send time, the publisher and the
-// publisher's send sequence of each frame, read from the frame header. One started cycle
+// A Latest input shows where its value came from: the send time, the publisher and the
+// publisher's send sequence of the frame, read from the frame header. One started cycle
 // on the bus, in host time.
 
 #include "hypha/cycle_node.h"
@@ -9,19 +9,16 @@
 
 #include <gtest/gtest.h>
 #include <std_msgs/Float64.h>
-#include <std_msgs/UInt32.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
 using Float64 = std_msgs::Float64;
-using UInt32 = std_msgs::UInt32;
 
 namespace {
 
@@ -38,11 +35,8 @@ class Watcher final : public hypha::CycleNode
 {
   public:
     Latest<Float64>    level{*this, "level"};
-    Arrivals<UInt32>   marks{*this, "marks"};
     bool               emptyBeforeAValue{true};
     std::vector<Stamp> levels;
-    std::vector<Stamp> markStamps;
-    bool               pastTheEndThrows{false};
 
     void step(const hypha::CycleTime&) override
     {
@@ -62,35 +56,16 @@ class Watcher final : public hypha::CycleNode
                 }
             );
         }
-        const size_t count = this->marks.samples().size();
-        for (size_t index = 0; index < count; ++index) {
-            this->markStamps.push_back(
-                Stamp{
-                    static_cast<double>(this->marks.samples()[index].data),
-                    this->marks.sentAt(index).nanos(),
-                    this->marks.sequence(index),
-                    this->marks.publisherId(index),
-                }
-            );
-        }
-        try {
-            static_cast<void>(this->marks.sentAt(count));
-        } catch (const std::out_of_range&) {
-            this->pastTheEndThrows = true;
-        }
     }
 };
 
 const std::string kParameters = "[ports.inputs.level]\n"
                                 "topic = '/stamp_level'\n"
-                                "silence_ms = 5000\n"
-                                "[ports.inputs.marks]\n"
-                                "topic = '/stamp_marks'\n"
                                 "silence_ms = 5000\n";
 
 }  // namespace
 
-TEST(CycleSampleStamps, AStepReadsTheSendTimeThePublisherAndItsSequenceOfEachSample)
+TEST(CycleSampleStamps, AStepReadsTheSendTimeThePublisherAndItsSequenceOfTheValue)
 {
     const std::filesystem::path path =
         std::filesystem::temp_directory_path() / "hypha_cycle_sample_stamps.toml";
@@ -102,8 +77,6 @@ TEST(CycleSampleStamps, AStepReadsTheSendTimeThePublisherAndItsSequenceOfEachSam
         hypha::Node               node("cycle_sample_stamps", path.string());
         hypha::Publisher<Float64> levels =
             hypha::Node().advertise<Float64>(hypha::Topic{"/stamp_level"});
-        hypha::Publisher<UInt32> marks =
-            hypha::Node().advertise<UInt32>(hypha::Topic{"/stamp_marks"});
         // Five frames nobody reads: the publisher's sequence runs ahead of the count of
         // samples the input has taken, so the two cannot be mistaken for each other.
         for (int unread = 0; unread < 5; ++unread) {
@@ -122,16 +95,8 @@ TEST(CycleSampleStamps, AStepReadsTheSendTimeThePublisherAndItsSequenceOfEachSam
             });
             ASSERT_TRUE(seen) << "level " << value;
         }
-        for (uint32_t mark = 1; mark <= 4; ++mark) {
-            ASSERT_TRUE(marks.publish(UInt32{mark}));
-        }
-        const bool allMarks = hypha_test::runUntil(node, [&watcher]() {
-            return watcher.markStamps.size() >= 4U;
-        });
-        ASSERT_TRUE(allMarks);
 
         EXPECT_TRUE(watcher.emptyBeforeAValue);
-        EXPECT_TRUE(watcher.pastTheEndThrows);
 
         ASSERT_EQ(watcher.levels.size(), 3U);
         EXPECT_GE(watcher.levels.front().sequence, 5U) << "the publisher's own sequence";
@@ -147,19 +112,6 @@ TEST(CycleSampleStamps, AStepReadsTheSendTimeThePublisherAndItsSequenceOfEachSam
                 EXPECT_GT(stamp.sentNanos, watcher.levels[index - 1].sentNanos);
             }
         }
-
-        ASSERT_EQ(watcher.markStamps.size(), 4U);
-        for (size_t index = 0; index < watcher.markStamps.size(); ++index) {
-            const Stamp& stamp = watcher.markStamps[index];
-            EXPECT_DOUBLE_EQ(stamp.value, static_cast<double>(index + 1));
-            EXPECT_EQ(stamp.publisher, watcher.markStamps.front().publisher);
-            EXPECT_EQ(stamp.sequence, watcher.markStamps.front().sequence + index);
-            if (index > 0) {
-                EXPECT_GE(stamp.sentNanos, watcher.markStamps[index - 1].sentNanos);
-            }
-        }
-        // Two publishers are two senders.
-        EXPECT_NE(watcher.levels.front().publisher, watcher.markStamps.front().publisher);
     }
     std::error_code ignored;
     std::filesystem::remove(path, ignored);

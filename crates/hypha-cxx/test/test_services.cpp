@@ -101,8 +101,6 @@ TEST_F(ServiceFixture, AnAnsweredCallDeliversTheResponseAtALaterTurn)
     EXPECT_EQ(result.outcome(), hypha::CallOutcome::Answered);
     EXPECT_TRUE(result.response().success);
     EXPECT_EQ(result.response().message, "armed");
-    EXPECT_TRUE(result.mayHaveRun());
-    EXPECT_FALSE(result.safeToRetry());
 }
 
 TEST_F(ServiceFixture, ARefusalCarriesItsReason)
@@ -117,7 +115,6 @@ TEST_F(ServiceFixture, ARefusalCarriesItsReason)
     const auto result = this->callAndRun(client, {.data = true});
     EXPECT_EQ(result.outcome(), hypha::CallOutcome::Refused);
     EXPECT_EQ(hypha::describe(result), "refused: not armed");
-    EXPECT_TRUE(result.safeToRetry());
     EXPECT_THROW(static_cast<void>(result.response()), std::logic_error);
 }
 
@@ -145,8 +142,6 @@ TEST_F(ServiceFixture, ACallWithoutAServerEndsNoServerAtItsDeadline)
     EXPECT_EQ(result.outcome(), hypha::CallOutcome::NoServer);
     EXPECT_NE(result.description().find("within 150 ms (set in code)"), std::string::npos)
         << result.description();
-    EXPECT_TRUE(result.safeToRetry());
-    EXPECT_FALSE(client.pending());
 }
 
 TEST_F(ServiceFixture, ARequestAboveItsBoundIsTooLargeAndABlockingOneIsNotSent)
@@ -161,7 +156,6 @@ TEST_F(ServiceFixture, ARequestAboveItsBoundIsTooLargeAndABlockingOneIsNotSent)
     );
     const auto result = blocking.callAndWait(large);
     EXPECT_EQ(result.outcome(), hypha::CallOutcome::NotSent);
-    EXPECT_TRUE(result.safeToRetry());
     EXPECT_NE(result.description().find("too large"), std::string::npos) << result.description();
 }
 
@@ -180,7 +174,6 @@ TEST_F(ServiceFixture, ARequestTheServerHoldsPastTheTimeoutEndsTimeout)
     const auto result = this->callAndRun(client, {.data = true});
     EXPECT_EQ(result.outcome(), hypha::CallOutcome::Timeout);
     EXPECT_EQ(result.description(), "timeout after 150 ms (set in code)");
-    EXPECT_TRUE(result.mayHaveRun());
     EXPECT_TRUE(static_cast<bool>(held));
 }
 
@@ -215,8 +208,6 @@ TEST_F(ServiceFixture, AServerDestroyedWithTheRequestEndsServerLostAndItsDeferre
     });
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(result->outcome(), hypha::CallOutcome::ServerLost);
-    EXPECT_TRUE(result->mayHaveRun());
-    EXPECT_FALSE(result->safeToRetry());
 }
 
 TEST_F(ServiceFixture, AHandlerThatThrowsLosesTheCallAndFailsTheRun)
@@ -299,7 +290,6 @@ TEST_F(ServiceFixture, ACallMadeBeforeItsServerExistsIsSentWhenOneAppears)
         ),
         hypha::CallStatus::Sent
     );
-    EXPECT_TRUE(client.pending());
     static_cast<void>(this->node->runFor(hypha::Duration::fromMillis(20)));
     ASSERT_FALSE(result.has_value()) << result->description();
 

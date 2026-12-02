@@ -99,16 +99,18 @@ nothing.
 A thread the application owns (a driver's grab loop) takes the node's stop from
 `this->stopToken()`, a `std::stop_token` that `runNode` stops when the run ends, whatever ended
 it: `hypha::requestStop()`, SIGINT or SIGTERM, `failRun()`, a refused start-up. It stops before
-the application's destructor runs, so the destructor only joins. `hypha/worker.h` replaces
-`ros::ok()`, `ros::Duration::sleep()` and `ros::Rate`:
+the application's destructor runs, so the destructor only joins. The companion `<hypha/worker.h>`
+replaces `ros::ok()` and `ros::Duration::sleep()`; a deadline that advances by one period replaces
+`ros::Rate`:
 
 ```cpp
 void grabLoop(std::stop_token stop)             // this->stopToken(), copied into the thread
 {
-    hypha::Rate rate(30.0, stop);               // ros::Rate rate(30)
+    auto next = std::chrono::steady_clock::now();
     do {
         grabAndPublish();
-    } while (rate.sleep());                     // false: the node stopped
+        next += std::chrono::milliseconds(33);  // ros::Rate rate(30)
+    } while (hypha::sleepUntil(stop, next));    // false: the node stopped
     // after a failed grab: if (!hypha::sleepFor(stop, std::chrono::milliseconds(100))) return;
 }
 ```
@@ -117,12 +119,6 @@ void grabLoop(std::stop_token stop)             // this->stopToken(), copied int
   passed and false when the stop ended the sleep or had already come. They are `[[nodiscard]]`
   because a stopped sleep returns at once every time, so a loop that ignores the result spins.
   `span` is a `std::chrono` duration or a `hypha::Duration`.
-- `Rate(hz, stop)` or `Rate(Duration, stop)` keeps a grid: the first tick is one period after
-  construction; work shortens the wait and never moves the grid. `sleep()` returns true after the
-  tick and false at the stop (not, as in ROS, at an overrun). A pass past a tick returns at once;
-  a pass past whole periods skips them without a burst and adds them to `missedCount()`, as
-  `Timer::missedCount()` does. `reset()` restarts the grid. A rate outside 1 ns to 24 h throws
-  `std::invalid_argument`.
 - This is host steady-clock time, also on simulated time: a thread has no wait for `/clock`. A
   loop that must follow simulated time is a timer or a cycle.
 - The token also ends a `std::condition_variable_any::wait(lock, stop, predicate)` on the worker's
@@ -134,8 +130,8 @@ void grabLoop(std::stop_token stop)             // this->stopToken(), copied int
 
 A vendor SDK that calls back on its own threads (a lidar's cloud, IMU and fault callbacks), or a
 blocking device read, must not publish from there: `Publisher::publish()` runs on one thread at a
-time. `hypha/handover.h` is the bounded queue between those threads and the one worker that owns
-the publishers, as ROS 1's callback queue was:
+time. The companion `<hypha/handover.h>` is the bounded queue between those threads and the one
+worker that owns the publishers, as ROS 1's callback queue was:
 
 ```cpp
 hypha::Handover<Cloud, Imu> queue(8U, this->stopToken());          // 8 of each kind
@@ -285,8 +281,7 @@ class Driver final : public hypha::CycleNode
   names of 1 to 128 bytes; an update that would pass them throws `std::runtime_error` (the array
   still goes out, and no row of that update is kept). The state goes out every second, so a row is
   as old as the last update: shorten the period for a fault that must not wait. A destroyed
-  updater takes its rows away; `removeByName` drops a row at the next update. Without a `Node` (a
-  test of a task) nothing is reported.
+  updater takes its rows away. Without a `Node` (a test of a task) nothing is reported.
 - Level to state: `ERROR` and `STALE` make the node `DEGRADED`, as a failing required input
   does (`WAITING` still wins while an input never arrived). `WARN` and `OK` change nothing else. A
   check that cannot say is not one that passed, so `STALE` counts as `ERROR`.
@@ -307,9 +302,9 @@ class Driver final : public hypha::CycleNode
   replays and simulated clocks decide it. Time that goes back restarts the period.
 - Tasks: `add(name, function)`, `add(name, object, &Class::method)`, `add(task)` (a
   `DiagnosticTask`, `FunctionDiagnosticTask` or `CompositeDiagnosticTask`, which must outlive the
-  updater), `removeByName`, `broadcast(level, message)`. `DiagnosticStatusWrapper` has `summary`,
-  `summaryf`, `mergeSummary`, `clearSummary`, `add` (a bool reads `True` or `False`), `addf`,
-  `clear`, and `now()`, the update's time.
+  updater), `broadcast(level, message)`. `DiagnosticStatusWrapper` has `summary`, `mergeSummary`,
+  `add` (a bool reads `True` or `False`), `clear`, and `now()`, the update's time. ROS's printf
+  forms (`summaryf`, `addf`, `mergeSummaryf`) are not there: format with `std::format`.
 - Rate and stamp checks. `FrequencyStatus` (`tick()` per event; ERROR with no event in the
   window, WARN outside `[min * (1 - tolerance), max * (1 + tolerance)]`); `TimeStampStatus`
   (`tick(stamp)`: each stamp's age since the last update); `TopicDiagnostic` and
@@ -351,7 +346,7 @@ Pace periodic work with a cycle (section 5.4) or `Node::timer()`; there is no bl
 - Seconds as `double` must be finite. `Duration::fromSeconds`, `Time::fromSeconds` and
   `Duration * double` throw `std::invalid_argument` for NaN or infinity (a compile error in a
   constant expression), and clamp finite input outside the int64 nanosecond range. Where a throw is
-  not allowed, such as a step, `Duration::tryFromSeconds` returns an empty `std::optional` (#126).
+  not allowed, such as a step, check `std::isfinite(seconds)` first.
 - Stamps: there is no implicit `Time` to `RosTime` conversion. Never stamp with `steadyNow()`.
   Check a time computed from an input once, where it enters:
 

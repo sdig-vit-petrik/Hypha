@@ -92,7 +92,7 @@ that sends and calls nothing: `Busy` (the client has its limit of calls in fligh
 server still holds after they timed out) or `TooLarge` (above the bound). After `Sent` the callback
 runs exactly once with the outcome, on the run thread at a later turn, never inside `call()`:
 
-| `CallOutcome` | When | `mayHaveRun()` | `safeToRetry()` |
+| `CallOutcome` | When | May have run | Safe to retry |
 |---|---|---|---|
 | `Answered` | the server replied; `ok()` and `response()` | yes | no |
 | `Refused` | `refuse()`, a request left unanswered, a `Deferred` destroyed unanswered, a response above its bound | no | yes |
@@ -105,7 +105,7 @@ runs exactly once with the outcome, on the run thread at a later turn, never ins
   defaultService)`.
 - A client may call before its server exists: the call waits in one of its slots, is sent when a
   server appears, and ends `NoServer` at its deadline. `ready()` (ROS 1 `exists()`) says whether a
-  live server exists now; `pending()` whether an outcome is still to come.
+  live server exists now.
 - Destroying the client drops its in-flight outcomes uncalled.
 - The timeout is the policy's (1 s for `defaultService`). `hypha::timeout(d)` as the last argument of
   `serviceClient()` overrides it in code, and `timeout_ms` in the client's table overrides both:
@@ -215,8 +215,8 @@ class ControlManager final : public hypha::CycleNode {
 
 A callback that calls one service after another and then replies (MRS `uav_manager`'s takeoff,
 `docs/design/native-services.md` §8.2) is a `hypha::Task`, a C++ coroutine that a `hypha::Sequence`
-runs over steps (`hypha/sequence.h`, included by `hypha/cycle_node.h`). It reads in the order of the ROS
-callback, and each failure is a value the code handles.
+runs over steps. It is a tier-2 companion: include `<hypha/sequence.h>`. It reads in the order of the
+ROS callback, and each failure is a value the code handles.
 
 ```cpp
 class UavManager final : public hypha::CycleNode {
@@ -295,5 +295,5 @@ class UavManager final : public hypha::CycleNode {
   allocated per Task called; `advance()` allocates nothing.
 
 `advance()` takes the step's time, not `hypha::now()`, so a sleep counts in step time under a
-`testing::StepHarness` too. `crates/hypha-cxx/test/test_sequence.cpp` tests this takeoff with every
-failure branch, and `test_cycle_doc_examples.cpp` compiles the example.
+`testing::StepHarness` too. `crates/hypha-cxx/companions/test/test_sequence.cpp` tests this takeoff
+with every failure branch, and `test_cycle_doc_examples.cpp` compiles the example.

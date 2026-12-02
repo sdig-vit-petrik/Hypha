@@ -377,11 +377,10 @@ struct ReadUnchecked
 
 TEST_F(CycleStepFaultFixture, AStepThatReadsAnInputThatIsNotUsableFailsTheRunAndSendsNothing)
 {
-    hypha::Node& nodeRef = *this->node;
-    auto         outputSubscriber =
-        hypha::Node().subscribe<Float64>(hypha::Topic{faultTopic("fault_output")});
-    hypha::Cycle           cycle("unchecked_read");
-    hypha::Latest<Float64> input{
+    hypha::Node&                        nodeRef = *this->node;
+    const hypha_test::Receiver<Float64> sent{faultTopic("fault_output")};
+    hypha::Cycle                        cycle("unchecked_read");
+    hypha::Latest<Float64>              input{
         cycle, hypha::Topic{faultTopic("unchecked_input")}, hypha::unsupervised
     };
     hypha::Output<Float64> command{cycle, "command"};
@@ -397,7 +396,7 @@ TEST_F(CycleStepFaultFixture, AStepThatReadsAnInputThatIsNotUsableFailsTheRunAnd
     EXPECT_EQ(run.reason(), hypha::StopReason::RuntimeFailed);
     EXPECT_NE(output.find("step threw: hypha: input 'source' ("), std::string::npos) << output;
     EXPECT_NE(output.find("never arrived"), std::string::npos) << output;
-    EXPECT_FALSE(outputSubscriber.latestSample().has_value());
+    EXPECT_EQ(sent.count(), 0U);
 }
 
 TEST_F(CycleStepFaultFixture, ANonCanonicalRosTrueReachesTheStepAsTrue)

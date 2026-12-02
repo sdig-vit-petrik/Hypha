@@ -18,9 +18,8 @@
 ///    where a start requires a table;
 ///  - the verdict of a delivered input, by the rule of the capture, from `silence_ms`
 ///    (`silence_ms = 0` and the tag unsupervised are no limit, and Input::untimed() says so);
-///  - the counters of an input: received() counts in the next step each sample given to
-///    deliver() or set(), deliveredCount() each one that step takes as usable;
-///    setNeverArrived() sets both to zero;
+///  - the counter of an input: received() counts in the next step each sample given to
+///    deliver() or set(); setNeverArrived() sets it to zero;
 ///  - the bound of perStep() on the sends of a step;
 ///  - the service ports, whose peer is the test (hypha/testing/step_harness_services.h);
 ///  - clear(): later steps find an input NeverArrived;
@@ -149,7 +148,6 @@ class StepHarness final
         this->forget(port);
         this->accept(port, samples.size());
         port.sampleCount_ = samples.size();
-        port.stamps_.assign(samples.size(), detail::SampleStamp{});
         port.samples_ = detail::samplesOf<M>(std::move(samples));
         port.supervision_.silenceNanos_ = silenceNanos;
         this->deliverOnce(port);
@@ -200,7 +198,6 @@ class StepHarness final
         this->forget(port);
         this->accept(port, samples.size());
         port.sampleCount_ = samples.size();
-        port.stamps_.assign(samples.size(), detail::SampleStamp{});
         port.samples_ = detail::samplesOf<M>(std::move(samples));
         port.verdict_ = InputVerdict::Usable;
         StepHarness::judge(port, HYPHA_CYCLE_VERDICT_USABLE, false);
@@ -360,8 +357,6 @@ class StepHarness final
     static void endFresh(Port* port);
     template <typename M>
     static void keepSamples(Port*);
-    template <typename M>
-    static void countSamples(Port* port);
     template <typename M>
     static void dropSamples(Port* port);
     template <typename M>

@@ -160,8 +160,8 @@ Notes:
 The library detects; the application decides what a detected fault means.
 
 1. Give every input that counts for health a `silence_ms`. A plain `hypha::Node`
-   subscriber has no age limit: the node reads the send time of the newest message
-   (`Subscriber::latestSample()`) and judges it itself.
+   subscriber has no age limit: its callback stores the newest message, and the node
+   judges its age itself.
 2. Read the verdict before the value: `usable()` or `*port` of a cycle input. A
    stale input keeps its last value in `lastKnown()`; using it is a decision of the
    step, not a default.

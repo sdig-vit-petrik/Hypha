@@ -3,8 +3,10 @@
 /// heavy work.
 ///   hypha_cloud_processor examples/sensor_pipeline/config/processor.toml
 
+#include <hypha/handover.h>
 #include <hypha/hypha.h>
 #include <hypha/tf/transform_buffer.h>
+#include <hypha/worker.h>
 
 #include "sensor_pipeline_qos.h"
 

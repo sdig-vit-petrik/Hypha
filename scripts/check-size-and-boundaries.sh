@@ -68,20 +68,20 @@ PROD_RATCHET = {
 SOFT_RATCHET = {
     # tests (>600)
     "crates/hypha-cxx/test/test_step_harness.cpp": 1206,
-    "crates/hypha-cxx/test/test_cycle_node.cpp": 1375,
+    "crates/hypha-cxx/test/test_cycle_node.cpp": 1374,
     "crates/hypha_ffi/tests/replay_fidelity.rs": 1215,
     "crates/hypha_ffi/tests/cycle_abi/trigger.rs": 1055,
     "crates/hypha-cxx/test/test_input_supervision.cpp": 851,
     "crates/hypha_iceoryx2/tests/service_transport.rs": 898,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 854,
     "crates/hypha_ffi/tests/replay_upstream.rs": 828,
-    "crates/hypha-cxx/test/test_topic_overloading.cpp": 777,
+    "crates/hypha-cxx/test/test_topic_overloading.cpp": 762,
     "crates/hypha_ffi/tests/clock_driver.rs": 770,
     "apps/hypha_tools/tests/play_flow_control.rs": 757,
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 753,
     "crates/hypha_msggen/tests/emit_cpp.rs": 715,
     "crates/hypha_ffi/tests/argument_preamble.rs": 700,
-    "crates/hypha-cxx/test/test_node.cpp": 691,
+    "crates/hypha-cxx/test/test_node.cpp": 690,
     "crates/hypha_ffi/tests/waitset_timer_control.rs": 683,
     "crates/hypha_ffi/tests/cycle_emission.rs": 683,
     "crates/hypha_msgdef/tests/resolve.rs": 670,
@@ -159,11 +159,11 @@ MAX_TOP_TEST_SHARE_PCT = 66.5
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
 MAX_TEST_SLEEPS = 168
 SLEEP_ALLOWLIST = frozenset({
-    "crates/hypha-cxx/test/test_worker_stop.cpp",
+    "crates/hypha-cxx/companions/test/test_worker_stop.cpp",
     "crates/hypha-cxx/base/test/test_clock.cpp",
     "crates/hypha_ffi/tests/slow_callback_budget.rs",  # the sleep is the overrun under test
     "crates/hypha_sdk/tests/subscriber_missing_sequences.rs",  # a creation race: stagger and pacing are its stimulus
-    "crates/hypha-cxx/test/test_handover.cpp",  # the sleep lets a pop wait before the stop
+    "crates/hypha-cxx/companions/test/test_handover.cpp",  # the sleep lets a pop wait before the stop
 })
 # 6. #[allow(...)] ratchet in shipped Rust (use #[expect(lint, reason = "...")] per docs/rust-style.md).
 MAX_PROD_ALLOWS = 3

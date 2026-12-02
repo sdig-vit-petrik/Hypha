@@ -10,7 +10,7 @@ destroys them with its `WaitSet`.
 
 ## 1. Who this is for
 
-Engineers who know ROS 1 (`ros::spin()`, `spinOnce()`, `AsyncSpinner`, `CallbackQueue`).
+Engineers who know ROS 1 (`ros::spin()`, `ros::spinOnce()`, `AsyncSpinner`, `CallbackQueue`).
 Several hypha functions have ROS names but behave differently. Read section 2 before you
 port a node.
 
@@ -104,7 +104,7 @@ time, which can jump or rewind in a replay.
 requested while nothing runs is kept, so the next run returns at once. The C ABI
 (`hypha_waitset_request_stop`) reports `InvalidState` in that case; C++ returns nothing.
 
-### 4.1 There is no `spinOnce()`
+### 4.1 In place of `ros::spinOnce()`
 
 | You wanted | Do this |
 |---|---|

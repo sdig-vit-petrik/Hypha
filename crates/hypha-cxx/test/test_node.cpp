@@ -278,20 +278,20 @@ TEST_F(NodeFixture, WildcardSubscriptionIsPolled)
     EXPECT_TRUE(polling->isValid());
 }
 
-TEST_F(NodeFixture, NotifiedSubscriberKeepsTheLatestState)
+TEST_F(NodeFixture, NotifiedSubscriberDeliversTheSample)
 {
     hypha::Node node("node_test");
 
     auto pub = hypha::Node().advertise<Reading>(hypha::Topic{testTopic("/wait_state")});
-    auto sub = hypha::Node().subscribe<Reading>(hypha::Topic{testTopic("/wait_state")});
+    const hypha_test::Receiver<Reading> received{testTopic("/wait_state")};
 
     ASSERT_TRUE(pub.publish(Reading{42, "ready"}));
     (void)node.runFor(hypha::Duration::fromMillis(500));
     (void)node.runFor(hypha::Duration::fromMillis(1));
 
-    const auto value = sub.latestSample();
-    ASSERT_TRUE(value.has_value());
-    EXPECT_EQ(value->message->value, 42);
+    const auto value = received.newest();
+    ASSERT_TRUE(value);
+    EXPECT_EQ(value->value, 42);
 }
 
 TEST_F(NodeFixture, DispatchThreadDeliversWithoutManualPolling)
@@ -446,7 +446,6 @@ TEST_F(NodeFixture, PlainMainStyleNodeWorksEndToEnd)
     }
 
     EXPECT_EQ(received, 5);
-    EXPECT_TRUE(sub.latestSample().has_value());
 }
 
 TEST(NodeSetup, TimerWithoutANodePreservesStatus)
