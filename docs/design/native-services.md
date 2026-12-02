@@ -56,7 +56,7 @@ Each `hypha::Request<Srv>&` is resolved by `reply(resp)`, `refuse([reason])`, or
 ### 3.2 Stage 1c part 2, as built
 
 `StepHarness` support for both ports (`crates/hypha_node/src/service/step_test.rs`, `hypha-cxx/include/hypha/testing/step_harness_services.h`) and `hypha::Sequence` (`sequence.h`, `sequence_task.h`). Decisions:
-- **The harness calls the library's rules and copies none (#285):** a server and a client speak through an end, the bus or a fed end a test fills (`service/port.rs`); a harness step runs `cycle.rs` on fed ends as a started cycle on simulated time, tables included. C ABI: `hypha_step_services_*`. A call the test leaves open past its timeout ends `Timeout` and frees its slot.
+- **The harness calls the library's rules and copies none (#285, #535):** a server and a client speak through an end, the bus or a fed end a test fills (`service/port.rs`); a harness step runs `cycle.rs` and `hypha_cycle` together inside `HyphaStepCycle` (`hypha_step_cycle_*`, behind the `testing` feature). A call the test leaves open past its timeout ends `Timeout` and frees its slot.
 - **`answer(port, ...)` and `outcome(port, ...)` end the oldest call in flight**, in call order.
 - **`advance(time)`, not `advance()`**: a sleep counts in step time, so a `Sequence` needs no owner. **`co_await hypha::call(port, request)`**, not `port.call()`, which keeps returning a `CallStatus`. A Task awaits another Task.
 - **A dropped outcome is an error**: the next `advance()` throws `std::logic_error` naming the port and the sequence ends. **A failure ends the sequence** and refuses the request with the reason; the rethrown exception fails the step (`ServerLost`).

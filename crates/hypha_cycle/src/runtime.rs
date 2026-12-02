@@ -4,6 +4,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 mod emission;
+mod headless;
 mod triggers;
 pub use emission::EmissionBudget;
 mod helpers;
@@ -122,6 +123,8 @@ struct BindingSlot {
     /// `None` for a disabled source, which has no history to read.
     history: Option<Arc<Mutex<CycleHistory>>>,
     options: BindingOptions,
+    /// Set by headless step tests (`force_binding_stale`) until the next delivery or reset.
+    forced_stale: bool,
 }
 
 /// Owns the production capture and output-policy state for one cycle.
@@ -214,7 +217,7 @@ impl CycleRuntime {
         options: BindingOptions,
     ) -> Result<u32, i32> {
         let index = u32::try_from(self.bindings.len()).map_err(|_| STATUS_RESOURCE_LIMIT)?;
-        self.bindings.push(BindingSlot { history, options });
+        self.bindings.push(BindingSlot { history, options, forced_stale: false });
         self.captures.push(capture);
         Ok(index)
     }
@@ -402,6 +405,9 @@ impl CycleRuntime {
                     capture.capture_arrivals(&guard, other.options, clock, sent_through);
                 } else {
                     capture.capture_on(&guard, other.options, clock);
+                }
+                if other.forced_stale {
+                    capture.force_stale();
                 }
                 capture.supervise(time.scheduled_nanos);
             }

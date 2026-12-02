@@ -56,12 +56,12 @@ class ServicePort
         return bound;
     }
 
-    /// Bind to the services of a testing::StepHarness, as a server (0) or a client (1).
+    /// Bind to a headless step cycle (testing::StepHarness), as a server (0) or a client (1).
     /// @throws ConfigError for a table a start refuses.
-    void bindStep(HyphaStepServices* services, uint8_t client)
+    void bindStep(HyphaStepCycle* cycle, uint8_t client)
     {
         const HyphaServiceDesc desc = backend::descriptionOf(this->declaration_);
-        const Status bound = hypha_step_services_bind(services, &desc, client, &this->index_);
+        const Status bound = hypha_step_cycle_bind_service(cycle, &desc, client, &this->index_);
         if (bound != Status::Ok) {
             backend::throwServiceFailure(this->declaration_, client ? "clients" : "servers", bound);
         }
@@ -172,10 +172,9 @@ class Requests final
         return this->bindWith(cycle, &hypha_cycle_bind_server);
     }
 
-    bool bindStepServices(HyphaStepServices* services) override
+    void bindHeadless(HyphaStepCycle* cycle) override
     {
-        this->bindStep(services, 0);
-        return true;
+        this->bindStep(cycle, 0);
     }
 
     friend class detail::HarnessServices;
@@ -343,10 +342,9 @@ class Calls final
         return this->bindWith(cycle, &hypha_cycle_bind_client);
     }
 
-    bool bindStepServices(HyphaStepServices* services) override
+    void bindHeadless(HyphaStepCycle* cycle) override
     {
-        this->bindStep(services, 1);
-        return true;
+        this->bindStep(cycle, 1);
     }
 
     friend class detail::HarnessServices;

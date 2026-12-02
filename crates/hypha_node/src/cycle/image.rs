@@ -5,13 +5,15 @@ use std::sync::Arc;
 
 use hypha_cycle::{EmissionBudget, StagedMessage, Supervision};
 
+mod buffer;
+pub(crate) use buffer::{CycleOutputs, OutputBuffer};
+
 use super::registration::CycleOutput;
 use super::source::CycleInputSource;
 use super::types::{
     DeadlineRequest, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
     HYPHA_CYCLE_VERDICT_USABLE, HyphaCycleBindingReport, HyphaCycleBindingView,
 };
-use crate::loan::HyphaLoan;
 use crate::status::Error;
 
 /// One callback-scoped frozen input image. Opaque to callers.
@@ -104,9 +106,9 @@ fn supervision_copy<'view>(
 /// The messages one step has staged, and the budget that admits them.
 pub struct EmissionView<'a, 'b> {
     /// Messages in registration order. `None` is a dropped message: no loan was free.
-    pub(super) emissions: &'a mut Vec<StagedMessage<Option<HyphaLoan>>>,
+    pub(super) emissions: &'a mut Vec<StagedMessage<Option<OutputBuffer>>>,
     /// The cycle's outputs.
-    pub(super) outputs: &'a [CycleOutput],
+    pub(super) outputs: CycleOutputs<'a>,
     /// The output limits, owned and checked by `hypha_cycle`.
     pub(super) budget: &'a mut EmissionBudget<'b>,
     /// True between a reserve and its commit.
@@ -126,8 +128,8 @@ pub struct EmissionView<'a, 'b> {
 impl<'a, 'b> EmissionView<'a, 'b> {
     /// The view of a step that has staged nothing yet.
     pub(super) fn new(
-        emissions: &'a mut Vec<StagedMessage<Option<HyphaLoan>>>,
-        outputs: &'a [CycleOutput],
+        emissions: &'a mut Vec<StagedMessage<Option<OutputBuffer>>>,
+        outputs: CycleOutputs<'a>,
         budget: &'a mut EmissionBudget<'b>,
         services: &'a mut crate::service::CycleServices,
         lent: &'a mut Vec<Option<LentMessage>>,
@@ -144,20 +146,6 @@ impl<'a, 'b> EmissionView<'a, 'b> {
             deadline: DeadlineRequest::Keep,
         }
     }
-}
-
-/// Run `body` with the emission of a step that has services and no output: a step test's
-/// (`hypha::testing::StepHarness`), whose outputs the SDK keeps itself. The service
-/// functions of the C ABI take it as any step's emission.
-pub fn with_service_emission<R>(
-    services: &mut crate::service::CycleServices,
-    body: impl FnOnce(&mut EmissionView<'_, '_>) -> R,
-) -> R {
-    let mut emissions = Vec::new();
-    let mut budget = EmissionBudget::without_outputs();
-    let mut lent = Vec::new();
-    let mut view = EmissionView::new(&mut emissions, &[], &mut budget, services, &mut lent);
-    body(&mut view)
 }
 
 /// The requests the step reads from its server `server` (`docs/design/native-services.md`
@@ -206,7 +194,7 @@ pub fn emission_call(
 /// A loan of an output that the step fills in place and sends by its token.
 pub(crate) struct LentMessage {
     output: u32,
-    loan: HyphaLoan,
+    buffer: OutputBuffer,
 }
 
 /// Run `read` on the capture of binding `index` as the step sees it.
@@ -271,27 +259,52 @@ pub fn emission_reserve<'view>(
     if view.emissions.try_reserve(1).is_err() {
         return Err(latch(view, Error::ResourceLimit));
     }
-    // `admit` checked the index, so the output exists.
-    let Some(output) = Some(hypha_cycle::widen(output_index)).and_then(|i| view.outputs.get(i))
-    else {
-        return Err(latch(view, Error::InvalidArgument));
-    };
-    match crate::loan::lend_with(&output.publisher, len, crate::loan::Fill::Unwritten) {
-        Ok(mut loan) => {
-            if loan.payload_mut().is_none() {
-                return Err(latch(view, Error::InvalidState));
+    let index = hypha_cycle::widen(output_index);
+    match &view.outputs {
+        CycleOutputs::Live(outputs) => {
+            let Some(output) = outputs.get(index) else {
+                return Err(latch(view, Error::InvalidArgument));
+            };
+            match crate::loan::lend_with(&output.publisher, len, crate::loan::Fill::Unwritten) {
+                Ok(mut loan) => {
+                    if loan.payload_mut().is_none() {
+                        return Err(latch(view, Error::InvalidState));
+                    }
+                    view.emissions.push(StagedMessage {
+                        output: output_index,
+                        len,
+                        value: Some(OutputBuffer::Loan(loan)),
+                    });
+                    view.open = true;
+                    let staged =
+                        view.emissions.last_mut().and_then(|message| message.value.as_mut());
+                    Ok(staged.and_then(OutputBuffer::payload_mut))
+                }
+                Err(Error::PoolExhausted | Error::LoanLimit) => {
+                    view.emissions.push(StagedMessage { output: output_index, len, value: None });
+                    Ok(None)
+                }
+                Err(error) => Err(latch(view, error)),
             }
-            view.emissions.push(StagedMessage { output: output_index, len, value: Some(loan) });
+        }
+        CycleOutputs::Fed { count } => {
+            if index >= *count {
+                return Err(latch(view, Error::InvalidArgument));
+            }
+            let mut bytes = Vec::new();
+            if bytes.try_reserve_exact(len).is_err() {
+                return Err(latch(view, Error::ResourceLimit));
+            }
+            bytes.resize(len, 0);
+            view.emissions.push(StagedMessage {
+                output: output_index,
+                len,
+                value: Some(OutputBuffer::Memory(bytes)),
+            });
             view.open = true;
             let staged = view.emissions.last_mut().and_then(|message| message.value.as_mut());
-            Ok(staged.and_then(HyphaLoan::payload_mut))
+            Ok(staged.and_then(OutputBuffer::payload_mut))
         }
-        Err(Error::PoolExhausted | Error::LoanLimit) => {
-            // No loan is free: the output's policy decides at dispatch.
-            view.emissions.push(StagedMessage { output: output_index, len, value: None });
-            Ok(None)
-        }
-        Err(error) => Err(latch(view, error)),
     }
 }
 
@@ -314,28 +327,44 @@ pub fn emission_lend<'view>(
         return Err(error);
     }
     view.budget.admit(output_index, capacity).map_err(Error::from_code)?;
-    let output = Some(hypha_cycle::widen(output_index)).and_then(|i| view.outputs.get(i));
-    let lent = output.ok_or(Error::InvalidArgument).and_then(|output| {
-        view.lent.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
-        view.emissions.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
-        crate::loan::lend_frame(&output.publisher, capacity)
-    });
-    let loan = match lent {
-        Ok(loan) => loan,
+    let index = hypha_cycle::widen(output_index);
+    let lent = match &view.outputs {
+        CycleOutputs::Live(outputs) => {
+            outputs.get(index).ok_or(Error::InvalidArgument).and_then(|o| {
+                view.lent.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
+                view.emissions.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
+                crate::loan::lend_frame(&o.publisher, capacity).map(OutputBuffer::Loan)
+            })
+        }
+        CycleOutputs::Fed { count } => {
+            if index >= *count {
+                Err(Error::InvalidArgument)
+            } else {
+                view.lent.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
+                view.emissions.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
+                let mut bytes = Vec::new();
+                bytes.try_reserve_exact(capacity).map_err(|_| Error::ResourceLimit)?;
+                bytes.resize(capacity, 0);
+                Ok(OutputBuffer::Memory(bytes))
+            }
+        }
+    };
+    let buffer = match lent {
+        Ok(buffer) => buffer,
         Err(error) => {
             view.budget.refund(output_index);
             return Err(error);
         }
     };
     let token = u64::try_from(view.lent.len()).map_err(|_| Error::ResourceLimit)?;
-    view.lent.push(Some(LentMessage { output: output_index, loan }));
-    let buffer = view
+    view.lent.push(Some(LentMessage { output: output_index, buffer }));
+    let bytes = view
         .lent
         .last_mut()
         .and_then(Option::as_mut)
-        .and_then(|lent| lent.loan.payload_mut())
+        .and_then(|lent| lent.buffer.payload_mut())
         .ok_or(Error::InvalidState)?;
-    Ok((token, buffer))
+    Ok((token, bytes))
 }
 
 fn take_lent(view: &mut EmissionView<'_, '_>, token: u64) -> Result<LentMessage, Error> {
@@ -353,12 +382,12 @@ pub fn emission_send(view: &mut EmissionView<'_, '_>, token: u64, len: usize) ->
     if let Some(error) = view.error {
         return Err(error);
     }
-    let LentMessage { output, mut loan } = take_lent(view, token)?;
-    if let Err(error) = crate::loan::loan_shrink(&mut loan, len) {
+    let LentMessage { output, mut buffer } = take_lent(view, token)?;
+    if let Err(error) = buffer.shrink(len) {
         view.budget.refund(output);
         return Err(error);
     }
-    view.emissions.push(StagedMessage { output, len, value: Some(loan) });
+    view.emissions.push(StagedMessage { output, len, value: Some(buffer) });
     Ok(())
 }
 
@@ -368,8 +397,8 @@ pub fn emission_send(view: &mut EmissionView<'_, '_>, token: u64, len: usize) ->
 /// # Errors
 /// `InvalidArgument` for a token the step does not hold.
 pub fn emission_return(view: &mut EmissionView<'_, '_>, token: u64) -> Result<(), Error> {
-    let LentMessage { output, loan } = take_lent(view, token)?;
-    drop(loan);
+    let LentMessage { output, buffer } = take_lent(view, token)?;
+    drop(buffer);
     view.budget.refund(output);
     Ok(())
 }

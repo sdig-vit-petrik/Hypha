@@ -133,12 +133,8 @@ class Transforms final : public Port
         return Status(Status::Ok);
     }
 
-    /// A testing::StepHarness calls it once the step's samples are delivered, by the test or
-    ///        a testing::McapReplay: the harness's capture.
     void endStep() override
     {
-        this->fresh_ = true;
-        this->ingest();
     }
 
     void leaveStep() override
@@ -211,8 +207,7 @@ class Transforms final : public Port
     tf::BufferCore::Lookup
     find(std::string_view target, std::string_view source, std::optional<int64_t> atNanos) const
     {
-        const bool inHarnessStep = this->harnessStore() != nullptr;
-        if (!inHarnessStep && !this->inStep_) {
+        if (!this->inStep_) {
             throw std::logic_error("hypha: Transforms::lookup() outside a step");
         }
         this->ingest();

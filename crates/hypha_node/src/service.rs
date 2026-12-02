@@ -13,7 +13,6 @@ mod outcome;
 mod port;
 mod server;
 mod spec;
-mod step_test;
 
 pub use client::{
     CallDone, ClientStatus, HyphaClient, client_call, client_status, service_client_create,
@@ -30,6 +29,7 @@ pub use outcome::{
     HYPHA_CALL_NO_SERVER, HYPHA_CALL_NOT_SENT, HYPHA_CALL_REFUSED, HYPHA_CALL_SENT,
     HYPHA_CALL_SERVER_LOST, HYPHA_CALL_TIMEOUT, HYPHA_CALL_TOO_LARGE,
 };
+pub(crate) use port::{FED_PEER, FedClient, Slot};
 pub use port::{FedAnswer, FedCall};
 pub(crate) use server::ServerCore;
 pub use server::{
@@ -37,4 +37,3 @@ pub use server::{
     service_serve, service_server_destroy,
 };
 pub use spec::ServiceDecl;
-pub use step_test::{HyphaStepServices, RequestState, step_services_create};

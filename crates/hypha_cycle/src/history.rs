@@ -260,6 +260,30 @@ impl CycleHistory {
         }
     }
 
+    /// Clear all retained samples and counters, keeping capacity and the next sequence.
+    pub fn reset(&mut self) {
+        self.samples.clear();
+        self.stats = HistoryStats::default();
+        self.timestamp_inversions = 0;
+        self.rejected.clear();
+        self.settled_nanos = None;
+        self.newest_evicted_sent_nanos = None;
+        self.newest_evicted_rejected = None;
+    }
+
+    /// Drop retained samples starting at `cursor` so a replacement batch in a headless step
+    /// test does not duplicate uncaptured arrivals.
+    pub fn discard_from(&mut self, cursor: u64) {
+        let offset = self.cursor_offset(cursor);
+        let dropped = self.samples.len().saturating_sub(offset);
+        if dropped == 0 {
+            return;
+        }
+        self.samples.truncate(offset);
+        self.stats.accepted =
+            self.stats.accepted.wrapping_sub(u64::try_from(dropped).unwrap_or(u64::MAX));
+    }
+
     /// Copy a payload into the history, evicting the oldest sample when the history
     /// is full, and return the sequence it assigned.
     pub fn push(

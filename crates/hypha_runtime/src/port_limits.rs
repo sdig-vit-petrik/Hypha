@@ -155,7 +155,11 @@ fn unknown_key(port: Port<'_>, prefix: &str, check_stagnation: bool) -> Option<S
 
 /// Read `silence_ms` of the port entry: zero is an input with no time limit, any other
 /// value nanoseconds from 1 ms to one hour.
-fn read_silence(port: Port<'_>) -> Result<u64, PortError> {
+///
+/// # Errors
+/// Returns [`PortError::Missing`] when `silence_ms` is absent or [`PortError::Invalid`]
+/// when it has the wrong type or is out of range.
+pub fn read_silence(port: Port<'_>) -> Result<u64, PortError> {
     let millis = read_millis(port, "silence_ms")?;
     if millis == 0 {
         return Ok(0);

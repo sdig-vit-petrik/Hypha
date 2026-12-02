@@ -59,22 +59,26 @@ pub(crate) fn table_of(direction: u32) -> Option<&'static str> {
 }
 
 /// The topic of the port entry `entry`, or `None` when none is set or it is switched off.
-fn resolve(
-    node: &HyphaNode,
+fn resolve_in(
+    parameters: &hypha_core::parameters::Parameters,
     entry: &str,
     rule: TopicRule,
     pattern_allowed: bool,
 ) -> Result<Option<String>, Error> {
     let key = format!("{entry}.topic");
-    if node.parameters.has(entry) {
-        log::error!(target: "hypha", "hypha: the entry {entry} must be a table with a `topic` key");
-        return Err(Error::InvalidArgument);
+    if parameters.has(entry) {
+        return Err(crate::last_error::refuse(
+            Error::InvalidArgument,
+            &format!("the entry {entry} must be a table with a `topic` key"),
+        ));
     }
-    let configured = match node.parameters.value(&key) {
+    let configured = match parameters.value(&key) {
         Some(ParamValue::Text(text)) => Some(text.clone()),
         Some(_) => {
-            log::error!(target: "hypha", "hypha: the parameter {key} must be a topic name in text");
-            return Err(Error::InvalidArgument);
+            return Err(crate::last_error::refuse(
+                Error::InvalidSchema,
+                &format!("the parameter {key} must be a topic name in text"),
+            ));
         }
         None => None,
     };
@@ -98,10 +102,26 @@ fn resolve(
         } else {
             String::new()
         };
-        log::error!(target: "hypha", "hypha: the topic '{topic}' of {key} is not a valid topic name{reason}");
-        return Err(Error::InvalidTopic);
+        return Err(crate::last_error::refuse(
+            Error::InvalidTopic,
+            &format!("the topic '{topic}' of {key} is not a valid topic name{reason}"),
+        ));
     }
     Ok(Some(topic))
+}
+
+/// Whether an optional port in `parameters` is enabled, by the exact rule of [`param_topic`].
+/// Returns `InvalidSchema` for a non-text `topic`, `InvalidArgument` for a plain-value entry,
+/// `InvalidTopic` for an invalid topic name.
+pub(crate) fn optional_enabled(
+    parameters: &hypha_core::parameters::Parameters,
+    direction: u32,
+    name: &str,
+) -> Result<bool, Error> {
+    let table = table_of(direction).ok_or(Error::InvalidArgument)?;
+    let entry = format!("ports.{table}.{name}");
+    Ok(resolve_in(parameters, &entry, TopicRule::Optional, direction == HYPHA_PORT_INPUT)?
+        .is_some())
 }
 
 /// The topic of the port `name` of `node`, checked against `rule`. An empty result is a disabled optional port.
@@ -122,5 +142,7 @@ pub fn param_topic(
     let table = table_of(direction).ok_or(Error::InvalidArgument)?;
     let entry = format!("ports.{table}.{name}");
     let rule = TopicRule::from_code(rule).ok_or(Error::InvalidArgument)?;
-    Ok(resolve(node, &entry, rule, direction == HYPHA_PORT_INPUT)?.unwrap_or_default())
+    let resolved = resolve_in(&node.parameters, &entry, rule, direction == HYPHA_PORT_INPUT)
+        .map_err(|err| if err == Error::InvalidSchema { Error::InvalidArgument } else { err })?;
+    Ok(resolved.unwrap_or_default())
 }

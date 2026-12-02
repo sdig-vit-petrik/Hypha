@@ -157,7 +157,7 @@ TEST_F(ConfigViewFixture, RequiredNamesTheOtherScopeThatSetsTheMissingKey)
         "hypha: required parameter not set: gain (found in [controller])"
     );
     EXPECT_EQ(
-        refusal([&settings]() {
+        refusal([]() {
             hypha::config("controller").required<int>("count");
         }),
         "hypha: required parameter not set: controller.count (found at the top level)"

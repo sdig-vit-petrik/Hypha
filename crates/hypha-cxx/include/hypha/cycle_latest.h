@@ -204,6 +204,11 @@ class Latest final : public Input<M>
         return this->bindSource(cycle, false);
     }
 
+    void bindHeadless(HyphaStepCycle* cycle) override
+    {
+        this->bindInputHeadless(cycle, false);
+    }
+
     ::HyphaStatus capture(const HyphaCycleImage* image) override
     {
         HyphaCycleBindingView view{};

@@ -19,39 +19,18 @@ namespace hypha {
 
 namespace detail {
 
-/// @brief The `silence_ms` of the table `ports.inputs.<table>` in nanoseconds, as start()
-///        reads it: zero for `silence_ms = 0`, an input with no time limit. For a
-///        testing::StepHarness, which starts nothing; a start decides it below the C ABI.
-/// @throws std::logic_error without a loaded configuration.
-/// @throws ParameterError when the key is missing, or outside 0 and [1 ms, inputLimitMax].
-inline int64_t tableSilenceNanos(const std::string& table)
+/// @brief Throw the matching exception for a refused headless port table or silence lookup.
+[[noreturn]] inline void throwHeadlessConfigError(::HyphaStatus status, const char* fallback)
 {
-    if (backend::configHandle() == nullptr) {
-        throw std::logic_error(
-            "hypha: input '" + table
-            + "' reads its silence_ms and needs a loaded configuration: a Node or a ConfigContext"
-        );
+    const std::string detail = backend::lastError();
+    const std::string text = detail.empty() ? std::string(fallback) : "hypha: " + detail;
+    if (status == HYPHA_STATUS_INVALID_STATE) {
+        throw std::logic_error(text);
     }
-    const ConfigView             ports("ports.inputs." + table);
-    const std::optional<int64_t> millis = ports.optional<int64_t>("silence_ms");
-    if (!millis.has_value()) {
-        throw ParameterError(
-            "hypha: parameter '" + ports.name("silence_ms")
-            + "' is missing: an input needs a limit, 0 for none, or the tag hypha::unsupervised"
-        );
+    if (status == HYPHA_STATUS_INVALID_SCHEMA || status == HYPHA_STATUS_NOT_AVAILABLE) {
+        throw ParameterError(text);
     }
-    constexpr int64_t nanosPerMilli = 1'000'000;
-    const int64_t     millisMax = inputLimitMax.nanos() / nanosPerMilli;
-    const bool        outOfRange = *millis < 0 || *millis > millisMax;
-    if (outOfRange) {
-        throw ParameterError(
-            "hypha: parameter '" + ports.name("silence_ms")
-            + "' is outside its range: 0 (no "
-              "limit) or [1, "
-            + std::to_string(millisMax) + "] ms"
-        );
-    }
-    return *millis * nanosPerMilli;
+    throw ConfigError(text);
 }
 
 /// @brief The supervision of one input port. Latest and Arrivals hold one by composition.
@@ -191,6 +170,40 @@ class InputSupervision
         this->viewStatus_ = hypha_cycle_image_binding(this->image_, this->index_, &this->view_);
     }
 
+    /// @brief Attach this supervision helper to a headless step cycle.
+    void bindHeadless(HyphaStepCycle* stepCycle, uint32_t index) noexcept
+    {
+        this->stepCycle_ = stepCycle;
+        this->index_ = index;
+    }
+
+    /// @brief Detach from a headless step cycle.
+    void unbindHeadless() noexcept
+    {
+        this->stepCycle_ = nullptr;
+        this->image_ = nullptr;
+        this->silenceNanos_ = 0;
+    }
+
+    /// @brief Query whether the port is untimed on its headless step cycle (calls Rust).
+    bool untimedInHarness() const
+    {
+        if (this->stepCycle_ == nullptr) {
+            return false;
+        }
+        int64_t             nanos = 0;
+        const ::HyphaStatus status =
+            hypha_step_cycle_input_silence(this->stepCycle_, this->index_, &nanos);
+        if (status == HYPHA_STATUS_INVALID_ARGUMENT) {
+            const std::string detail = backend::lastError();
+            throw ParameterError(detail.empty() ? "hypha: invalid silence_ms" : "hypha: " + detail);
+        }
+        if (status != HYPHA_STATUS_OK) {
+            throwHeadlessConfigError(status, "hypha: untimed() failed");
+        }
+        return nanos == 0;
+    }
+
     /// @brief The port text of a start() error, with the failure detail when there is one.
     std::string describe(const TopicSource& topic) const
     {
@@ -216,6 +229,7 @@ class InputSupervision
     int64_t                silenceNanos_{0};
     bool                   decided_{false};
     bool                   untimed_{false};
+    HyphaStepCycle*        stepCycle_{nullptr};
 };
 
 }  // namespace detail
