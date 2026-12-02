@@ -1,7 +1,7 @@
 //! The introspection C ABI: the snapshot of one node.
 
 use hypha_core::introspection::{
-    CycleRow, EndpointRow, InputBindingRow, InputMode, InputRole, OutputFailure, Snapshot,
+    CycleRow, EndpointRow, InputBindingRow, InputMode, InputRole, Snapshot,
 };
 use hypha_msgs::hypha_msgs::{
     IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput, NodeIntrospection,
@@ -32,12 +32,8 @@ fn to_message(snapshot: &Snapshot) -> NodeIntrospection {
 fn endpoint_message(row: &EndpointRow) -> IntrospectedEndpoint {
     let (output_cycle, output_failure) = match &row.output {
         None => (String::new(), IntrospectedEndpoint::OUTPUT_NONE),
-        Some(output) => {
-            let failure = match output.failure {
-                OutputFailure::FailRun => IntrospectedEndpoint::OUTPUT_FAIL_RUN,
-            };
-            (output.cycle.clone(), failure)
-        }
+        // A cycle output fails the run on a refused message.
+        Some(output) => (output.cycle.clone(), IntrospectedEndpoint::OUTPUT_FAIL_RUN),
     };
     IntrospectedEndpoint {
         id: row.id,

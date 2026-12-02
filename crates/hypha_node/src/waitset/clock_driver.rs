@@ -13,7 +13,7 @@ use hypha_runtime::clock_barrier::{
 
 use super::dispatch::{CallbackDispatcher, fail_with, record_action};
 use super::registrations::{Request, attach};
-use super::{AttachmentId, HyphaAttachmentId, invoke_cycle};
+use super::{AttachmentId, HyphaAttachmentId};
 use super::{Progression, ReceiveFailure};
 use crate::cycle::{Cycle, CycleId, DriverSetup};
 use crate::publisher::HyphaPublisher;
@@ -177,7 +177,7 @@ impl CallbackDispatcher<'_> {
                 crate::clock::clock_set_sim_time(deadline)?;
                 crate::cycle::drain_inputs(cycle, crate::cycle::DrainClock::Simulated)?;
                 let call = crate::cycle::StepCall::Replay { deadline_nanos: deadline };
-                let result = invoke_cycle(health, cycle, set, call);
+                let result = health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call));
                 let decision =
                     record_action(node.is_running(), &mut self.failure, attachment, result);
                 if decision != Progression::Continue {

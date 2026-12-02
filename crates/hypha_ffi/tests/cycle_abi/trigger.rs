@@ -1028,15 +1028,7 @@ fn a_partner_sent_by_the_same_upstream_step_is_in_the_trigger_step() {
     for output in outputs {
         let mut index = u32::MAX;
         assert_eq!(
-            unsafe {
-                hypha_cycle_bind_output(
-                    sender,
-                    output,
-                    HyphaCycleOutputFailure::FailRun as u32,
-                    1,
-                    &raw mut index,
-                )
-            },
+            unsafe { hypha_cycle_bind_output(sender, output, 1, &raw mut index,) },
             HyphaStatus::Ok
         );
     }

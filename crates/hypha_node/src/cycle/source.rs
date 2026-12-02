@@ -513,7 +513,7 @@ pub fn input_source_destroy(
     };
     // Claimed, so no run starts while the receiver and the history are freed.
     let claimed = shared.claim();
-    if claimed.is_err() || shared.running.is_running() {
+    if claimed.is_err() || shared.is_running() {
         drop(claimed);
         return Err((Error::InvalidState, source));
     }

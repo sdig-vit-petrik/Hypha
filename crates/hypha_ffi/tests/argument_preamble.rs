@@ -269,7 +269,7 @@ static ROWS: &[Row] = rows! {
     }
     hypha_cycle_bind_output => |_live| {
         assert_eq!(
-            unsafe { hypha_cycle_bind_output(null_mut(), null_mut(), 0, 1, &mut 0) },
+            unsafe { hypha_cycle_bind_output(null_mut(), null_mut(), 1, &mut 0) },
             INVALID
         );
     }

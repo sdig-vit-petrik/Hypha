@@ -79,7 +79,7 @@ class Cycle
             return std::unexpected(Status::InvalidState);
         }
         CycleHealth         health{};
-        const ::HyphaStatus status = backend::cycleHealth(this->cycle_, &health);
+        const ::HyphaStatus status = hypha_cycle_health(this->cycle_, &health);
         if (status != HYPHA_STATUS_OK) {
             return std::unexpected(Status(status));
         }
@@ -231,7 +231,7 @@ std::expected<void, std::string> Cycle::startBound(Node& node, HyphaWaitSet* wai
     HyphaCycle*             raw = *created;
     detail::CycleSetupGuard guard{raw};
 
-    const ::HyphaStatus classBased = backend::cycleSetClassBased(raw, this->classBased_ ? 1 : 0);
+    const ::HyphaStatus classBased = hypha_cycle_set_class_based(raw, this->classBased_ ? 1 : 0);
     if (classBased != HYPHA_STATUS_OK) {
         return std::unexpected(detail::cycleFailure(this->name_, "", classBased));
     }
@@ -253,7 +253,7 @@ std::expected<void, std::string> Cycle::startBound(Node& node, HyphaWaitSet* wai
                 "hypha: cycle '" + this->name_ + "': the trigger must be an Arrivals port"
             );
         }
-        const ::HyphaStatus set = backend::cycleSetTrigger(raw, *index);
+        const ::HyphaStatus set = hypha_cycle_set_trigger(raw, *index);
         if (set != HYPHA_STATUS_OK) {
             return std::unexpected(
                 detail::cycleFailure(this->name_, trigger->describeFailure(), set)
@@ -266,7 +266,7 @@ std::expected<void, std::string> Cycle::startBound(Node& node, HyphaWaitSet* wai
             return std::unexpected(detail::cycleFailure(this->name_, "clock driver", set));
         }
     }
-    const ::HyphaStatus committed = backend::cycleCommit(raw);
+    const ::HyphaStatus committed = hypha_cycle_commit(raw);
     if (committed != HYPHA_STATUS_OK) {
         this->startRefusedByConfiguration_ = committed == HYPHA_STATUS_INVALID_ARGUMENT;
         return std::unexpected(detail::cycleFailure(this->name_, "", committed));
@@ -298,7 +298,7 @@ inline void Cycle::release() noexcept
     if (!this->nodeOwnsCycle()) {
         return;
     }
-    const ::HyphaStatus status = backend::cycleDestroy(cycle);
+    const ::HyphaStatus status = hypha_cycle_destroy(cycle);
     if (status == HYPHA_STATUS_OK) {
         return;
     }
@@ -332,7 +332,7 @@ inline ::HyphaStatus Port::bindInputSource(
     if (queued) {
         raw.max_samples_per_iteration = settings.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
     }
-    return backend::cycleBindInput(cycle, source, &raw, &index);
+    return hypha_cycle_bind_input(cycle, source, &raw, &index);
 }
 
 inline void Port::failPerStep(const std::string& output, uint32_t bound)

@@ -64,10 +64,9 @@ pub use hypha_node::config::HyphaConfig;
 pub use hypha_node::cycle::{
     HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
     HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleEmission, HyphaCycleHealth,
-    HyphaCycleHeldReport, HyphaCycleImage, HyphaCycleInputMode, HyphaCycleOutputFailure,
-    HyphaCycleSampleView, HyphaCycleStep, HyphaCycleTime, HyphaInputSource,
-    HyphaInputSupervisionRequest, HyphaInputSupervisionResult, HyphaSupervisionLimits,
-    HyphaSupervisionReport,
+    HyphaCycleHeldReport, HyphaCycleImage, HyphaCycleInputMode, HyphaCycleSampleView,
+    HyphaCycleStep, HyphaCycleTime, HyphaInputSource, HyphaInputSupervisionRequest,
+    HyphaInputSupervisionResult, HyphaSupervisionLimits, HyphaSupervisionReport,
 };
 
 pub use hypha_node::loan::HyphaLoan;
@@ -105,7 +104,6 @@ pub use abi_constants::{
 };
 pub use hypha_node::parameter_constraints::HyphaNumberConstraint;
 pub use hypha_node::parameter_parse::{HyphaConfigValue, HyphaParamResult};
-pub use hypha_node::port_limits::HyphaSupervisionRanges;
 pub use hypha_node::publisher::{HyphaPublisher, HyphaPublisherOptions};
 pub use hypha_node::qos::HyphaQos;
 pub use hypha_node::status::HyphaStatus;

@@ -78,13 +78,11 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
 }
 
 /// Bind and take exclusive ownership of one publisher, as an output that sends at most
-/// `max_messages_per_step` messages a step under `policy` (`HyphaCycleOutputFailure`, whose
-/// one value `HYPHA_CYCLE_OUTPUT_FAILURE_FAIL_RUN` fails the run on a refused send).
+/// `max_messages_per_step` messages a step; a refused send fails the run.
 /// `out_index` counts outputs from zero, apart from inputs. On `Ok` the cycle owns
 /// `publisher` until `hypha_cycle_destroy`: the caller must not destroy it, but may read
 /// it with `hypha_publisher_subscriber_count`. A refused bind leaves it to the caller.
-/// `InvalidArgument`: a zero count, an unknown policy, a publisher of another
-/// node. `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher another
+/// `InvalidArgument`: a zero count, a publisher of another node. `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher another
 /// cycle owns, a committed cycle or a running `WaitSet`.
 ///
 /// # Safety
@@ -93,7 +91,6 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
 pub unsafe extern "C" fn hypha_cycle_bind_output(
     cycle: *mut HyphaCycle,
     publisher: *mut HyphaPublisher,
-    policy: u32,
     max_messages_per_step: u32,
     out_index: *mut u32,
 ) -> HyphaStatus {
@@ -103,7 +100,7 @@ pub unsafe extern "C" fn hypha_cycle_bind_output(
         unsafe { write_out(out_index, 0) }?;
         let (set, cycle) = unsafe { cycle.waitset() }?;
         let owned = unsafe { take_box(publisher) }.ok_or(HyphaStatus::InvalidArgument)?;
-        match cycle_bind_output(&set, cycle, owned, policy, max_messages_per_step) {
+        match cycle_bind_output(&set, cycle, owned, max_messages_per_step) {
             Ok(index) => unsafe { write_out(out_index, index) },
             Err((error, refused)) => {
                 let _caller_keeps = Box::into_raw(refused);

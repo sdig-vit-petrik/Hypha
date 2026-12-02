@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hypha/backend/config_readers.h"
+#include "hypha/hypha_ffi.h"
 
 #include <algorithm>
 #include <concepts>
@@ -28,7 +28,7 @@ struct Number
     template <std::floating_point T>
     bool accepts(T value) const
     {
-        return backend::paramValidateNumber(value, this->kind, this->minimum, this->maximum)
+        return hypha_param_validate_number(value, this->kind, this->minimum, this->maximum)
             == HYPHA_STATUS_OK;
     }
 };
@@ -136,7 +136,7 @@ struct Nonempty
 
     bool accepts(const std::string& value) const
     {
-        return backend::paramValidateNonempty(value.data(), value.size()) == HYPHA_STATUS_OK;
+        return hypha_param_validate_nonempty(value.data(), value.size()) == HYPHA_STATUS_OK;
     }
 };
 

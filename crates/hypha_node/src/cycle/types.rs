@@ -85,25 +85,6 @@ impl TryFrom<u32> for HyphaCycleInputMode {
     }
 }
 
-/// Handling of one output publication refusal.
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HyphaCycleOutputFailure {
-    /// Fail the owning `WaitSet` on any publication refusal.
-    FailRun = 0,
-}
-
-impl TryFrom<u32> for HyphaCycleOutputFailure {
-    type Error = ();
-
-    fn try_from(value: u32) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::FailRun),
-            _ => Err(()),
-        }
-    }
-}
-
 /// The SDK default of `HyphaCycleBindingOptions::max_samples_per_iteration` for a
 /// queued input that sets no limit of its own: 8 samples per step.
 pub const HYPHA_DEFAULT_ARRIVALS_PER_STEP: usize = 8;

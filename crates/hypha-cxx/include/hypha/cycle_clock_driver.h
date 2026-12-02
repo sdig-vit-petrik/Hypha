@@ -45,12 +45,12 @@ inline ::HyphaStatus bindClockDriver(HyphaCycle* cycle, const ClockDriverOptions
     if (zeroFactor) {
         return HYPHA_STATUS_INVALID_ARGUMENT;
     }
-    ::HyphaStatus status = backend::cycleSetClockDriver(cycle, &raw);
+    ::HyphaStatus status = hypha_cycle_set_clock_driver(cycle, &raw);
     for (const std::string& name : options.participants) {
         if (status != HYPHA_STATUS_OK) {
             break;
         }
-        status = backend::cycleExpectParticipant(cycle, name);
+        status = hypha_cycle_expect_participant(cycle, name.data(), name.size());
     }
     return status;
 }

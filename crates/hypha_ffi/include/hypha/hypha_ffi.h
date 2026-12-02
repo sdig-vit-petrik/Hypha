@@ -253,23 +253,6 @@ typedef uint32_t HyphaCycleInputMode;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-// Handling of one output publication refusal.
-enum HyphaCycleOutputFailure
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint32_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-  // Fail the owning `WaitSet` on any publication refusal.
-  HYPHA_CYCLE_OUTPUT_FAILURE_FAIL_RUN = 0,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum HyphaCycleOutputFailure HyphaCycleOutputFailure;
-#else
-typedef uint32_t HyphaCycleOutputFailure;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
 // The severity of a line. The functions take the level as a plain `u32`, so
 // an invalid value from C is counted and never undefined behaviour.
 enum HyphaLogLevel
@@ -516,28 +499,14 @@ typedef struct HyphaCycleBindingView {
   uint64_t age_nanos;
 } HyphaCycleBindingView;
 
-// Silence and stagnation ranges of one supervised input, in nanoseconds.
-//
-// A limit outside its range is refused, never clamped.
-typedef struct HyphaSupervisionRanges {
-  // Smallest accepted `silence_ms`, in nanoseconds.
-  int64_t silence_min_nanos;
-  // Largest accepted `silence_ms`, in nanoseconds.
-  int64_t silence_max_nanos;
-  // Smallest accepted `stagnation_ms`, in nanoseconds.
-  int64_t stagnation_min_nanos;
-  // Largest accepted `stagnation_ms`, in nanoseconds.
-  int64_t stagnation_max_nanos;
-} HyphaSupervisionRanges;
-
 // What one input's supervision binding reads: the port table, the checks the code
 // It is read for the call only.
 //
 // `silence_ms` is required on an enabled input, advisory or not, unless `unsupervised`
 // is set, and refused with it; `silence_ms = 0` is an input with no time limit, as the
-// tag is. `stagnation_ms` is read when `check_stagnation` is set. A key the request does not
-// allow and a limit out of range are `InvalidArgument`; a declared limit that is
-// missing is `NotAvailable`.
+// tag is. `stagnation_ms` is read when `check_stagnation` is set. A limit is 1 ms to one
+// hour. A key the request does not allow and a limit out of range are `InvalidArgument`;
+// a declared limit that is missing is `NotAvailable`.
 typedef struct HyphaInputSupervisionRequest {
   // The node whose parameter file holds `ports.inputs.<name>`. Not null.
   const struct HyphaNode *node;
@@ -552,8 +521,6 @@ typedef struct HyphaInputSupervisionRequest {
   uint8_t check_stagnation;
   // Nonzero when the port reads its topic from the table, so a `topic` key is allowed.
   uint8_t takes_topic;
-  // The bounds a limit must meet. A limit outside them is refused, never clamped.
-  struct HyphaSupervisionRanges ranges;
 } HyphaInputSupervisionRequest;
 
 // Silence and stagnation limits of one supervised input, in nanoseconds.
@@ -1417,20 +1384,17 @@ HyphaStatus hypha_cycle_bind_input(struct HyphaCycle *cycle,
                                    uint32_t *out_index);
 
 // Bind and take exclusive ownership of one publisher, as an output that sends at most
-// `max_messages_per_step` messages a step under `policy` (`HyphaCycleOutputFailure`, whose
-// one value `HYPHA_CYCLE_OUTPUT_FAILURE_FAIL_RUN` fails the run on a refused send).
+// `max_messages_per_step` messages a step; a refused send fails the run.
 // `out_index` counts outputs from zero, apart from inputs. On `Ok` the cycle owns
 // `publisher` until `hypha_cycle_destroy`: the caller must not destroy it, but may read
 // it with `hypha_publisher_subscriber_count`. A refused bind leaves it to the caller.
-// `InvalidArgument`: a zero count, an unknown policy, a publisher of another
-// node. `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher another
+// `InvalidArgument`: a zero count, a publisher of another node. `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher another
 // cycle owns, a committed cycle or a running `WaitSet`.
 //
 // # Safety
 // `cycle`, `publisher`, and `out_index` must be live pointers.
 HyphaStatus hypha_cycle_bind_output(struct HyphaCycle *cycle,
                                     struct HyphaPublisher *publisher,
-                                    uint32_t policy,
                                     uint32_t max_messages_per_step,
                                     uint32_t *out_index);
 

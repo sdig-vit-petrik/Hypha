@@ -16,17 +16,6 @@
 
 namespace hypha::backend {
 
-inline ::HyphaStatus
-paramValidateNumber(double value, uint32_t constraint, double minimum, double maximum)
-{
-    return hypha_param_validate_number(value, constraint, minimum, maximum);
-}
-
-inline ::HyphaStatus paramValidateNonempty(const char* value, size_t valueLen)
-{
-    return hypha_param_validate_nonempty(value, valueLen);
-}
-
 /// @brief @p own, or the active configuration of the process (configHandle()) when
 ///        @p own is null: the configuration a read without its own file uses.
 inline const HyphaConfig* configOr(const HyphaConfig* own)
@@ -161,11 +150,6 @@ inline Status loadConfigFile(const std::string& path, HyphaConfig** out)
     return Status(::hypha_config_create(path.data(), path.size(), out));
 }
 
-inline void destroyConfigFile(HyphaConfig* config)
-{
-    ::hypha_config_destroy(config);
-}
-
 /// The topic of the port `name` in `ports.inputs.<name>`, or `ports.outputs.<name>` when
 /// @p output is set. Empty text is a disabled endpoint.
 inline std::expected<std::string, Status>
@@ -177,11 +161,6 @@ paramTopic(const std::string& name, uint32_t rule, bool output)
     }
     const uint32_t direction = output ? HYPHA_PORT_OUTPUT : HYPHA_PORT_INPUT;
     return readParamTopic(node, direction, name, rule);
-}
-
-inline ::HyphaStatus validatePublicTopicName(std::string_view topic)
-{
-    return hypha_topic_validate_public_name(topic.data(), topic.size());
 }
 
 }  // namespace hypha::backend

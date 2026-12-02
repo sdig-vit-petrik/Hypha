@@ -66,7 +66,7 @@ class ConfigFile
 
     ~ConfigFile()
     {
-        backend::destroyConfigFile(this->config_);
+        hypha_config_destroy(this->config_);
     }
 
     ConfigFile(const ConfigFile&) = delete;

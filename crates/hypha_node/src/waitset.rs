@@ -12,7 +12,7 @@ pub mod triggered;
 use dispatch::CallbackDispatcher;
 pub mod callbacks;
 pub(crate) use callbacks::apply_sim_clock_sample;
-use callbacks::{invoke_cycle, invoke_data, invoke_interval};
+use callbacks::{invoke_data, invoke_interval};
 pub mod configuration;
 pub(crate) use configuration::WaitSetSlot;
 pub use configuration::{WaitSetLease, node_default_waitset};
@@ -153,7 +153,8 @@ const _: () = {
 /// The part of a `WaitSet` that another thread may touch while it runs: whether it runs,
 /// the native stop, and the failure the application requested.
 pub struct WaitSetShared {
-    pub(crate) running: hypha_runtime::RunState,
+    /// Set while a run owns this `WaitSet` ([`run::waitset_run`]).
+    running: std::sync::atomic::AtomicBool,
     /// The only native state another thread accesses during a run.
     stop: hypha_iceoryx2::waitset::StopHandle,
     /// Set by [`WaitSetShared::request_failure`] from any thread: the current or next run
@@ -175,11 +176,16 @@ impl WaitSetShared {
     /// The state of a new `WaitSet` over the native `stop`: not running, no failure.
     pub(crate) fn new(stop: hypha_iceoryx2::waitset::StopHandle) -> Self {
         Self {
-            running: hypha_runtime::RunState::default(),
+            running: std::sync::atomic::AtomicBool::new(false),
             stop,
             failure: std::sync::atomic::AtomicBool::new(false),
             owner: AtomicU64::new(0),
         }
+    }
+
+    /// Whether a run owns this `WaitSet`. Any thread may read it.
+    pub(crate) fn is_running(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Whether the application asked for the run to fail. Any thread may read it.
@@ -197,7 +203,7 @@ impl WaitSetShared {
     /// # Errors
     /// The transport's error when the stop cannot be signalled.
     pub fn request_stop(&self) -> Result<bool, Error> {
-        let was_running = self.running.is_running();
+        let was_running = self.is_running();
         self.stop.request_stop().map_err(Error::from)?;
         Ok(was_running)
     }
@@ -219,7 +225,7 @@ impl HyphaWaitSet {
     }
 
     pub(crate) fn is_running(&self) -> bool {
-        self.shared.running.is_running()
+        self.shared.is_running()
     }
 
     pub(crate) fn node(&self) -> &HyphaNode {

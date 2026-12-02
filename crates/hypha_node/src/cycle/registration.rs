@@ -7,11 +7,9 @@ use std::sync::atomic::Ordering;
 use super::source::HyphaInputSource;
 pub(crate) use super::state::{Cycle, CycleOutput, CycleStep};
 use super::state::{CycleId, CycleSnapshots, CycleStepHandler};
-use super::types::{
-    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode, HyphaCycleOutputFailure,
-};
+use super::types::{HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode};
 
-use crate::introspection::{IntrospectionRow, Row, input_mode, output_failure};
+use crate::introspection::{IntrospectionRow, Row, input_mode};
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::waitset::HyphaWaitSet;
@@ -162,15 +160,14 @@ pub(crate) fn bind_input(
 /// publisher back with the error.
 ///
 /// # Errors
-/// `InvalidArgument` for a cycle `set` does not hold, a zero message count, an unknown
-/// policy or a publisher of another node; `ResourceLimit` for a publisher with fewer loans than the count;
+/// `InvalidArgument` for a cycle `set` does not hold, a zero message count or a publisher
+/// of another node; `ResourceLimit` for a publisher with fewer loans than the count;
 /// `InvalidState` for a publisher another cycle owns, a committed cycle or a running
 /// `WaitSet`; a refusal of the cycle runtime.
 pub fn cycle_bind_output(
     set: &HyphaWaitSet,
     cycle: CycleId,
     owned: Box<HyphaPublisher>,
-    policy: u32,
     max_messages_per_step: u32,
 ) -> Result<u32, (Error, Box<HyphaPublisher>)> {
     let cycle = match set.cycle(cycle) {
@@ -178,15 +175,14 @@ pub fn cycle_bind_output(
         Err(error) => return Err((error, owned)),
     };
     let cycle: &Cycle = &cycle;
-    let slot = match reserve_output(set, cycle, &owned, policy, max_messages_per_step) {
+    let slot = match reserve_output(set, cycle, &owned, max_messages_per_step) {
         Ok(slot) => slot,
         Err(error) => return Err((error, owned)),
     };
-    let OutputSlot { mut registration, index, policy } = slot;
-    owned.introspection.bind_output(hypha_core::introspection::CycleOutputRow {
-        cycle: cycle.name().to_owned(),
-        failure: output_failure(policy),
-    });
+    let OutputSlot { mut registration, index } = slot;
+    owned
+        .introspection
+        .bind_output(hypha_core::introspection::CycleOutputRow { cycle: cycle.name().to_owned() });
     registration.outputs.push(CycleOutput { publisher: owned });
     cycle.introspection.set_cycle_bindings(registration.inputs.len(), registration.outputs.len());
     Ok(index)
@@ -195,14 +191,12 @@ pub fn cycle_bind_output(
 struct OutputSlot<'cycle> {
     registration: std::cell::RefMut<'cycle, CycleStep>,
     index: u32,
-    policy: HyphaCycleOutputFailure,
 }
 
 fn reserve_output<'cycle>(
     set: &HyphaWaitSet,
     cycle: &'cycle Cycle,
     endpoint: &HyphaPublisher,
-    policy: u32,
     max_messages_per_step: u32,
 ) -> Result<OutputSlot<'cycle>, Error> {
     let mut registration = cycle.configurable(set)?;
@@ -210,7 +204,6 @@ fn reserve_output<'cycle>(
     if max_messages_per_step == 0 {
         return Err(Error::InvalidArgument);
     }
-    let policy = HyphaCycleOutputFailure::try_from(policy).map_err(|()| Error::InvalidArgument)?;
     if endpoint.owner_node != set.node_address() {
         return Err(Error::InvalidArgument);
     }
@@ -227,7 +220,7 @@ fn reserve_output<'cycle>(
         endpoint.cycle_owned.store(false, Ordering::Release);
         Error::from_code(status)
     })?;
-    Ok(OutputSlot { registration, index, policy })
+    Ok(OutputSlot { registration, index })
 }
 
 /// Adds the queued input `binding_index` to the triggers of the uncommitted, period-less

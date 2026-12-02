@@ -10,10 +10,11 @@
 //! which must not set it: an input has no time limit only when it says so (#238).
 //! `silence_ms = 0` is an input with no time limit (a ROS timeout of 0.0), as the tag is.
 //! `topic` is refused on a port that takes a Source. Limits are integer milliseconds
-//! inside their range. `ignored` defaults to false, and `true` on a port with no limit is
+//! from 1 ms to one hour. `ignored` defaults to false, and `true` on a port with no limit is
 //! refused.
 
 use hypha_core::parameters::{ParamValue, Parameters};
+use hypha_cycle::SupervisionLimits;
 
 /// The port entry being read and its table name.
 #[derive(Clone, Copy)]
@@ -22,30 +23,6 @@ pub struct Port<'a> {
     pub parameters: &'a Parameters,
     /// The dotted name of the port table.
     pub entry: &'a str,
-}
-
-/// Silence and stagnation ranges of one supervised input, in nanoseconds.
-///
-/// A limit outside its range is refused, never clamped.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SupervisionRanges {
-    /// Smallest accepted `silence_ms`, in nanoseconds.
-    pub silence_min_nanos: i64,
-    /// Largest accepted `silence_ms`, in nanoseconds.
-    pub silence_max_nanos: i64,
-    /// Smallest accepted `stagnation_ms`, in nanoseconds.
-    pub stagnation_min_nanos: i64,
-    /// Largest accepted `stagnation_ms`, in nanoseconds.
-    pub stagnation_max_nanos: i64,
-}
-
-/// The silence and stagnation limits of one supervised input, in nanoseconds.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SupervisionLimits {
-    /// The most a sample may age after it was sent before the input is stale.
-    pub silence_nanos: i64,
-    /// Time without an alive change before the input is stagnant.
-    pub stagnation_nanos: i64,
 }
 
 /// What the code declared about a port. Whether the port is advisory plays no part: the
@@ -91,6 +68,10 @@ impl PortError {
 }
 
 const NANOS_PER_MILLI: i64 = 1_000_000;
+/// The smallest nonzero limit: one millisecond, in nanoseconds.
+const LIMIT_MIN_NANOS: i64 = NANOS_PER_MILLI;
+/// The largest limit: one hour, in nanoseconds.
+const LIMIT_MAX_NANOS: i64 = 3_600_000 * NANOS_PER_MILLI;
 
 /// Check the keys of the port entry, then read its limits and flag when asked to.
 ///
@@ -98,14 +79,13 @@ const NANOS_PER_MILLI: i64 = 1_000_000;
 ///
 /// # Errors
 /// Returns [`PortError::Invalid`] for an unknown key, a `topic` on a port that
-/// takes no topic, or a key of another type or outside its range. Returns
+/// takes no topic, or a key of another type or outside 1 ms to one hour. Returns
 /// [`PortError::Missing`] for a declared limit key that is absent.
 pub fn supervise(
     port: Port<'_>,
     declared: Declared,
     takes_topic: bool,
     read_limits: bool,
-    ranges: &SupervisionRanges,
 ) -> Result<Supervision, PortError> {
     let prefix = format!("{}.", port.entry);
     if let Some(key) = unknown_key(port, &prefix, declared.stagnation) {
@@ -127,7 +107,7 @@ pub fn supervise(
     }
     let mut limits = SupervisionLimits::default();
     if !declared.unsupervised {
-        limits.silence_nanos = read_silence(port, ranges).map_err(|error| match error {
+        limits.silence_nanos = read_silence(port).map_err(|error| match error {
             PortError::Missing(_) => PortError::Missing(MISSING_SILENCE.to_owned()),
             other @ PortError::Invalid(_) => other,
         })?;
@@ -141,12 +121,7 @@ pub fn supervise(
         return Ok(Supervision::default());
     }
     if declared.stagnation {
-        limits.stagnation_nanos = read_limit(
-            port,
-            "stagnation_ms",
-            ranges.stagnation_min_nanos,
-            ranges.stagnation_max_nanos,
-        )?;
+        limits.stagnation_nanos = within("stagnation_ms", read_millis(port, "stagnation_ms")?)?;
     }
     let ignored = read_ignored(port)?;
     Ok(Supervision { limits, ignored })
@@ -178,20 +153,14 @@ fn unknown_key(port: Port<'_>, prefix: &str, check_stagnation: bool) -> Option<S
     None
 }
 
-/// Read the millisecond key `key` of the port entry, as nanoseconds inside `min..=max`.
-fn read_limit(port: Port<'_>, key: &str, min: i64, max: i64) -> Result<i64, PortError> {
-    let millis = read_millis(port, key)?;
-    within(key, millis, min, max)
-}
-
 /// Read `silence_ms` of the port entry: zero is an input with no time limit, any other
-/// value nanoseconds inside the silence range.
-fn read_silence(port: Port<'_>, ranges: &SupervisionRanges) -> Result<i64, PortError> {
+/// value nanoseconds from 1 ms to one hour.
+fn read_silence(port: Port<'_>) -> Result<u64, PortError> {
     let millis = read_millis(port, "silence_ms")?;
     if millis == 0 {
         return Ok(0);
     }
-    within("silence_ms", millis, ranges.silence_min_nanos, ranges.silence_max_nanos)
+    within("silence_ms", millis)
 }
 
 /// The integer millisecond key `key` of the port entry.
@@ -207,9 +176,13 @@ fn read_millis(port: Port<'_>, key: &str) -> Result<i64, PortError> {
     Ok(millis)
 }
 
-/// `millis` of key `key` as nanoseconds inside `min..=max`, refused, never clamped, outside.
-fn within(key: &str, millis: i64, min: i64, max: i64) -> Result<i64, PortError> {
-    let nanos = millis.checked_mul(NANOS_PER_MILLI).filter(|nanos| (min..=max).contains(nanos));
+/// `millis` of key `key` as nanoseconds from 1 ms to one hour, refused, never clamped,
+/// outside.
+fn within(key: &str, millis: i64) -> Result<u64, PortError> {
+    let nanos = millis
+        .checked_mul(NANOS_PER_MILLI)
+        .filter(|nanos| (LIMIT_MIN_NANOS..=LIMIT_MAX_NANOS).contains(nanos))
+        .and_then(|nanos| u64::try_from(nanos).ok());
     nanos.ok_or_else(|| PortError::Invalid(format!("key '{key}' is outside its range")))
 }
 

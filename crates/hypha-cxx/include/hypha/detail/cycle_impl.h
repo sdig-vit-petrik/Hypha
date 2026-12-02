@@ -50,7 +50,8 @@ inline void Cycle::requestDeadline(const char* call, Time at, bool armed)
     if (emission == nullptr) {
         throw std::logic_error("hypha: cycle '" + this->name_ + "': " + call + " outside a step");
     }
-    const ::HyphaStatus status = backend::cycleEmissionSetDeadline(emission, at.nanos(), armed);
+    const ::HyphaStatus status =
+        hypha_cycle_emission_set_deadline(emission, at.nanos(), armed ? 1 : 0);
     if (status != HYPHA_STATUS_OK) {
         throw std::logic_error(
             "hypha: cycle '" + this->name_ + "': " + call + " needs a triggered cycle"

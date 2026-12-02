@@ -173,15 +173,7 @@ impl Rig {
         assert_eq!(unsafe { hypha_cycle_set_trigger(cycle, index) }, HyphaStatus::Ok);
         let mut out_index = 0_u32;
         assert_eq!(
-            unsafe {
-                hypha_cycle_bind_output(
-                    cycle,
-                    output,
-                    HyphaCycleOutputFailure::FailRun as u32,
-                    1,
-                    &raw mut out_index,
-                )
-            },
+            unsafe { hypha_cycle_bind_output(cycle, output, 1, &raw mut out_index,) },
             HyphaStatus::Ok
         );
         assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);

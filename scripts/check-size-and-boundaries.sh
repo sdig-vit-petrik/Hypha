@@ -70,7 +70,7 @@ SOFT_RATCHET = {
     "crates/hypha-cxx/test/test_step_harness.cpp": 1206,
     "crates/hypha-cxx/test/test_cycle_node.cpp": 1359,
     "crates/hypha_ffi/tests/replay_fidelity.rs": 1215,
-    "crates/hypha_ffi/tests/cycle_abi/trigger.rs": 1055,
+    "crates/hypha_ffi/tests/cycle_abi/trigger.rs": 1047,
     "crates/hypha-cxx/test/test_input_supervision.cpp": 851,
     "crates/hypha_iceoryx2/tests/service_transport.rs": 898,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 854,
@@ -81,7 +81,7 @@ SOFT_RATCHET = {
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 753,
     "crates/hypha_msggen/tests/emit_cpp.rs": 715,
     "crates/hypha_ffi/tests/argument_preamble.rs": 700,
-    "crates/hypha_ffi/tests/cycle_emission.rs": 665,
+    "crates/hypha_ffi/tests/cycle_emission.rs": 645,
     "crates/hypha_msgdef/tests/resolve.rs": 670,
     "crates/hypha_cycle/tests/trigger_capture.rs": 616,
     "crates/hypha_runtime/src/trigger_schedule/tests.rs": 614,
@@ -196,8 +196,39 @@ def unit_cpp_test(path, text):
     return True
 
 allow_re = re.compile(r"#!?\[allow\(")
+# A backend header adds ownership or conversion (crates/hypha-cxx/AGENTS.md). A function
+# whose whole body passes its own parameters, in order, to one C function only renames
+# it: a public header calls that C function directly.
+BACKEND_DIR = "crates/hypha-cxx/include/hypha/backend/"
+RENAME_ONLY = re.compile(
+    r"inline\b[^{;]*?\b(\w+)\s*\(([^{;]*?)\)\s*\{\s*(?:return\s+)?(?:::)?(hypha_\w+)\(([^;]*?)\);\s*\}",
+    re.S,
+)
+
+
+def parameter_names(text):
+    """The names of a C++ parameter list, without types and default values."""
+    names = []
+    for parameter in text.split(","):
+        declaration = parameter.split("=", 1)[0].strip()
+        found = re.search(r"(\w+)\s*$", declaration)
+        if found:
+            names.append(found.group(1))
+    return names
+
 
 ratchet_errors = []
+for path in files:
+    if path.startswith(BACKEND_DIR) and path.endswith(".h"):
+        text = open(path, "r", encoding="utf-8", errors="ignore").read()
+        for found in RENAME_ONLY.finditer(text):
+            name, parameters, c_function, arguments = found.groups()
+            passed = [argument.strip() for argument in arguments.split(",") if argument.strip()]
+            if passed == parameter_names(parameters):
+                ratchet_errors.append(
+                    f"  {path}: {name}() only renames {c_function}(); call the C function "
+                    "from the public header"
+                )
 for path in files:
     if path.startswith(COMPANION_DIR):
         text = open(path, "r", encoding="utf-8", errors="ignore").read()

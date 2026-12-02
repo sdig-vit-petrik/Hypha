@@ -113,7 +113,7 @@ pub fn client_call(
         let now = hypha_time::scheduling_now().nanos();
         return Ok(crate::locked(&client.core.state).call(request, Some(done), now, stamp));
     };
-    refuse_in_dispatch("callAndWait")?;
+    refuse_in_dispatch("call_and_wait")?;
     let _one_at_a_time = crate::locked(&blocking.turn);
     let now = hypha_time::steady_now().nanos();
     let status = crate::locked(&client.core.state).call(request, Some(done), now, stamp);

@@ -105,13 +105,7 @@ extern "C" fn step_exerciser(
     ctx.active_input_bind_status.store(input_status as u32, Ordering::SeqCst);
     let mut output_index = 99;
     let output_status = unsafe {
-        hypha_cycle_bind_output(
-            ctx.pending_cycle,
-            ctx.publisher,
-            HyphaCycleOutputFailure::FailRun as u32,
-            1,
-            &raw mut output_index,
-        )
+        hypha_cycle_bind_output(ctx.pending_cycle, ctx.publisher, 1, &raw mut output_index)
     };
     ctx.active_output_bind_status.store(output_status as u32, Ordering::SeqCst);
     let commit_status = unsafe { hypha_cycle_commit(ctx.pending_cycle) };
@@ -246,15 +240,7 @@ fn cycle_execution_image_emission_and_health_abi() {
 
     let mut out_idx = 0;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                pub_out,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut out_idx,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, pub_out, 1, &raw mut out_idx,) },
         HyphaStatus::Ok
     );
 
@@ -319,15 +305,7 @@ fn cycle_execution_image_emission_and_health_abi() {
     );
     let mut output_index = 99;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                pending_cycle,
-                pending_output,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut output_index,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(pending_cycle, pending_output, 1, &raw mut output_index) },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(pending_cycle) }, HyphaStatus::Ok);

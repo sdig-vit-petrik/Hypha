@@ -131,15 +131,7 @@ fn a_replay_steps_outputs_carry_their_deadline_as_the_send_stamp() {
     );
     let mut output = 0_u32;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                publisher,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut output,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, publisher, 1, &raw mut output,) },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);

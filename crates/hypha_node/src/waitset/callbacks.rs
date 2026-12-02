@@ -66,16 +66,6 @@ pub(super) fn invoke_interval(
     health.recorded(callback.tick(missed))
 }
 
-/// Step `cycle` of `set` once, and count the answer in `health`.
-pub(super) fn invoke_cycle(
-    health: &ExecutionHealth,
-    cycle: &crate::cycle::Cycle,
-    set: &HyphaWaitSet,
-    call: crate::cycle::StepCall,
-) -> CallbackAction {
-    health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call))
-}
-
 /// The delivery of one sample, which the dispatcher has validated.
 fn sample_delivery(sample: &hypha_iceoryx2::Iox2Sample, received_nanos: u64) -> SampleDelivery<'_> {
     let header = sample.header().metadata;

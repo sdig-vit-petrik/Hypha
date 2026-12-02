@@ -432,15 +432,7 @@ impl Stage {
             })
             .collect();
         let mut out_index = 0_u32;
-        let status = unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                publisher,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut out_index,
-            )
-        };
+        let status = unsafe { hypha_cycle_bind_output(cycle, publisher, 1, &raw mut out_index) };
         assert_eq!(status, HyphaStatus::Ok);
         match mode {
             Mode::Rate => {}

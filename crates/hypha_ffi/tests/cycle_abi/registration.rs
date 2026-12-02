@@ -218,58 +218,27 @@ fn cycle_binding_and_output_ownership() {
 
     let mut output_idx = 999;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                ptr::null_mut(),
-                pub2,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut output_idx,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(ptr::null_mut(), pub2, 1, &raw mut output_idx,) },
         HyphaStatus::InvalidArgument
     );
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                ptr::null_mut(),
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut output_idx,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, ptr::null_mut(), 1, &raw mut output_idx,) },
         HyphaStatus::InvalidArgument
     );
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                pub2,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                ptr::null_mut(),
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, pub2, 1, ptr::null_mut(),) },
         HyphaStatus::InvalidArgument
     );
 
-    // Takes ownership of pub2.
+    // A zero count is refused; pub2 stays with the caller.
     assert_eq!(
-        unsafe { hypha_cycle_bind_output(cycle, pub2, u32::MAX, 1, &raw mut output_idx) },
+        unsafe { hypha_cycle_bind_output(cycle, pub2, 0, &raw mut output_idx) },
         HyphaStatus::InvalidArgument
     );
     assert_eq!(output_idx, 0);
+    // Takes ownership of pub2.
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                pub2,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut output_idx,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, pub2, 1, &raw mut output_idx,) },
         HyphaStatus::Ok
     );
     assert_eq!(output_idx, 0);
@@ -277,15 +246,7 @@ fn cycle_binding_and_output_ownership() {
     // Exclusive publisher ownership: binding pub2 again returns InvalidState
     let mut dup_out_idx = 999;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                pub2,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut dup_out_idx,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, pub2, 1, &raw mut dup_out_idx,) },
         HyphaStatus::InvalidState
     );
 

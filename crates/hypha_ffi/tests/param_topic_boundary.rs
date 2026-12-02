@@ -69,15 +69,6 @@ const OPTIONAL: u32 = HYPHA_PORT_TOPIC_OPTIONAL;
 const REQUIRED: u32 = HYPHA_PORT_TOPIC_REQUIRED;
 
 const MILLI: i64 = 1_000_000;
-const HOUR: i64 = 3_600_000 * MILLI;
-
-/// The range a port limit must fall in: one millisecond to one hour.
-const RANGES: HyphaSupervisionRanges = HyphaSupervisionRanges {
-    silence_min_nanos: MILLI,
-    silence_max_nanos: HOUR,
-    stagnation_min_nanos: MILLI,
-    stagnation_max_nanos: HOUR,
-};
 
 /// The checks of one call to `hypha_param_port_supervision`.
 #[derive(Clone, Copy)]
@@ -87,12 +78,10 @@ struct Check {
     stagnation: bool,
     takes_topic: bool,
     read_limits: bool,
-    ranges: HyphaSupervisionRanges,
 }
 
-/// Both checks declared, a port that takes a topic, limits read, the usual range.
-const ALL: Check =
-    Check { silence: true, stagnation: true, takes_topic: true, read_limits: true, ranges: RANGES };
+/// Both checks declared, a port that takes a topic, limits read.
+const ALL: Check = Check { silence: true, stagnation: true, takes_topic: true, read_limits: true };
 
 #[derive(Debug)]
 struct Outcome {
@@ -114,7 +103,6 @@ impl Node {
                 0,
                 name,
                 (check.silence, check.stagnation, check.takes_topic),
-                &check.ranges,
                 capacity,
             )
         };

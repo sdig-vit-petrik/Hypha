@@ -263,16 +263,26 @@ class Input : public Port
         return this->alive_(message);
     }
 
-    ::HyphaStatus captureSupervised(const HyphaCycleImage* image, std::optional<uint64_t> alive)
+    /// @brief Push the @p alive value of a supervised port, then keep @p view, the binding's
+    ///        view of this capture, for the step. The alive value can change the view, so
+    ///        after a push the library is asked again.
+    ::HyphaStatus captureSupervised(
+        const HyphaCycleImage* image, std::optional<uint64_t> alive, HyphaCycleBindingView& view
+    )
     {
         const bool pushAlive = this->supervision_.bound() && alive.has_value();
         if (pushAlive) {
-            const ::HyphaStatus pushed = backend::cycleImageAlive(image, this->index_, *alive);
+            const ::HyphaStatus pushed = hypha_cycle_image_alive(image, this->index_, *alive);
             if (pushed != HYPHA_STATUS_OK) {
                 return pushed;
             }
+            const ::HyphaStatus read = hypha_cycle_image_binding(image, this->index_, &view);
+            if (read != HYPHA_STATUS_OK) {
+                return read;
+            }
         }
-        return this->supervision_.capture(image, this->index_);
+        this->supervision_.capture(image, this->index_, view);
+        return HYPHA_STATUS_OK;
     }
 
     /// @brief The first bind opens the source of the port.

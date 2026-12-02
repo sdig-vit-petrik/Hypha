@@ -1,8 +1,8 @@
 //! The node introspection: the rows of every endpoint and cycle the node holds. A row handle removes its row when it is dropped.
 
-use hypha_core::introspection::{Identity, InputMode, OutputFailure};
+use hypha_core::introspection::{Identity, InputMode};
 
-use crate::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaCycleOutputFailure};
+use crate::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 
 pub(crate) use hypha_core::introspection::{IntrospectionRegistry, IntrospectionRow, Row};
 
@@ -15,13 +15,6 @@ pub(crate) fn input_mode(options: &HyphaCycleBindingOptions) -> InputMode {
         // A newest-only input examines one sample per step.
         Ok(HyphaCycleInputMode::Newest) => InputMode::Queued { max_samples_per_iteration: 1 },
         Ok(HyphaCycleInputMode::Latest) | Err(()) => InputMode::Latest,
-    }
-}
-
-/// The failure handling of a cycle output, from its ABI tag.
-pub(crate) fn output_failure(policy_tag: HyphaCycleOutputFailure) -> OutputFailure {
-    match policy_tag {
-        HyphaCycleOutputFailure::FailRun => OutputFailure::FailRun,
     }
 }
 

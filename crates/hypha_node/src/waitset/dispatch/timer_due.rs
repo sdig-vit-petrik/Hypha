@@ -4,9 +4,7 @@
 use hypha_runtime::timer_schedule::{callback_deadline, replay_periods};
 
 use super::super::replay::{CycleTimer, ReplayDue};
-use super::super::{
-    AttachmentId, HyphaNode, HyphaStatus, Registration, Target, invoke_cycle, invoke_interval,
-};
+use super::super::{AttachmentId, HyphaNode, HyphaStatus, Registration, Target, invoke_interval};
 use super::{Due, Subject, find_cycle, invalid, timed};
 use crate::cycle::{Cycle, CycleId, StepCall};
 use crate::status::Error;
@@ -215,7 +213,7 @@ impl super::CallbackDispatcher<'_> {
         let call = StepCall::Host { scheduled_nanos: deadline, missed_periods: missed };
         let (result, was_slow) =
             timed(warnings, Subject::Cycle(cycle.name()), budget, warn_interval, || {
-                invoke_cycle(health, cycle, set, call)
+                health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call))
             });
         self.count_slow(u64::from(was_slow));
         result

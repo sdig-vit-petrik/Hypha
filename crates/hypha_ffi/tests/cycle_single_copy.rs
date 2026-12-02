@@ -135,15 +135,7 @@ fn staged_bytes_reach_the_subscriber_unchanged_and_in_staging_order() {
     );
     let mut output = 0_u32;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                publisher,
-                HyphaCycleOutputFailure::FailRun as u32,
-                3,
-                &raw mut output,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, publisher, 3, &raw mut output,) },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);

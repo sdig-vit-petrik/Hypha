@@ -23,8 +23,9 @@ namespace hypha {
 /// @return Ok, or InvalidTopic for a name the transport would refuse.
 inline Status validateTopicName(std::string_view topic)
 {
-    return backend::validatePublicTopicName(topic) == HYPHA_STATUS_OK ? Status::Ok
-                                                                      : Status::InvalidTopic;
+    return hypha_topic_validate_public_name(topic.data(), topic.size()) == HYPHA_STATUS_OK
+             ? Status::Ok
+             : Status::InvalidTopic;
 }
 
 /// @brief A topic that code fixes, such as `hypha::Topic{"/tf"}` or `hypha::Topic{"~/state"}`.

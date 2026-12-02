@@ -42,15 +42,7 @@ fn cycle_emission_error_latching_abi() {
 
     let mut out_idx = 0;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                pub_out,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut out_idx,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, pub_out, 1, &raw mut out_idx,) },
         HyphaStatus::Ok
     );
 
@@ -119,15 +111,7 @@ fn null_out_pointer_is_refused_without_latching_abi() {
     );
     let mut output_index = 0;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                publisher,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut output_index,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, publisher, 1, &raw mut output_index,) },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
@@ -230,15 +214,7 @@ fn run_protocol_mistake(label: &str, mistake: ProtocolMistake) -> (i32, u64) {
     );
     let mut output_index = 0;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                publisher,
-                HyphaCycleOutputFailure::FailRun as u32,
-                2,
-                &raw mut output_index,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, publisher, 2, &raw mut output_index,) },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
@@ -326,15 +302,7 @@ fn run_action_cycle(label: &str, action: u32, callback_status: i32) -> (u32, i32
     );
     let mut output_index = 0;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                publisher,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut output_index,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, publisher, 1, &raw mut output_index,) },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);

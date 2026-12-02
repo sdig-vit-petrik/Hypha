@@ -15,15 +15,15 @@ use hypha_ffi::waitset::{
 };
 use hypha_ffi::{
     HyphaCycle, HyphaCycleBindingOptions, HyphaCycleEmission, HyphaCycleImage, HyphaCycleInputMode,
-    HyphaCycleOutputFailure, HyphaCycleSampleView, HyphaCycleTime, HyphaNode, HyphaPublisher,
-    HyphaPublisherOptions, HyphaQos, HyphaStatus, HyphaSubscriber, HyphaSubscriberOptions,
-    HyphaWaitSet, cycle_timer_tick, hypha_clock_disable_sim_time, hypha_clock_enable_sim_time,
-    hypha_cycle_bind_input, hypha_cycle_bind_output, hypha_cycle_commit, hypha_cycle_create,
-    hypha_cycle_destroy, hypha_cycle_emission_commit, hypha_cycle_emission_reserve,
-    hypha_cycle_image_sample, hypha_input_source_create, hypha_input_source_destroy,
-    hypha_loan_send, hypha_node_create, hypha_node_default_waitset, hypha_node_destroy,
-    hypha_publish_with_qos, hypha_publisher_destroy, hypha_publisher_loan_frame,
-    hypha_subscribe_typed, hypha_subscriber_destroy,
+    HyphaCycleSampleView, HyphaCycleTime, HyphaNode, HyphaPublisher, HyphaPublisherOptions,
+    HyphaQos, HyphaStatus, HyphaSubscriber, HyphaSubscriberOptions, HyphaWaitSet, cycle_timer_tick,
+    hypha_clock_disable_sim_time, hypha_clock_enable_sim_time, hypha_cycle_bind_input,
+    hypha_cycle_bind_output, hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy,
+    hypha_cycle_emission_commit, hypha_cycle_emission_reserve, hypha_cycle_image_sample,
+    hypha_input_source_create, hypha_input_source_destroy, hypha_loan_send, hypha_node_create,
+    hypha_node_default_waitset, hypha_node_destroy, hypha_publish_with_qos,
+    hypha_publisher_destroy, hypha_publisher_loan_frame, hypha_subscribe_typed,
+    hypha_subscriber_destroy,
 };
 use hypha_node::safe::subscriber_receive;
 use hypha_testkit::unique_name;
@@ -190,15 +190,7 @@ impl Harness {
             unsafe { hypha_cycle_bind_input(cycle, source, &raw const binding, &raw mut index) };
         assert_eq!(bound, HyphaStatus::Ok, "input binding");
         // SAFETY: `cycle` and `output_publisher` are live; success takes the publisher.
-        let bound = unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                output_publisher,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut index,
-            )
-        };
+        let bound = unsafe { hypha_cycle_bind_output(cycle, output_publisher, 1, &raw mut index) };
         assert_eq!(bound, HyphaStatus::Ok, "output binding");
         // SAFETY: `cycle` is live.
         let committed = unsafe { hypha_cycle_commit(cycle) };

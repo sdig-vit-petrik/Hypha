@@ -36,8 +36,8 @@ pub use types::{
     HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
     HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
     HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
-    HyphaCycleInputMode, HyphaCycleOutputFailure, HyphaCycleSampleView, HyphaCycleStep,
-    HyphaCycleTime, HyphaSupervisionLimits, HyphaSupervisionReport,
+    HyphaCycleInputMode, HyphaCycleSampleView, HyphaCycleStep, HyphaCycleTime,
+    HyphaSupervisionLimits, HyphaSupervisionReport,
 };
 
 pub(crate) use hypha_cycle::TIME_BASE_BOUND_PERIODS;

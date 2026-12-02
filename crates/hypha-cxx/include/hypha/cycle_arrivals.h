@@ -137,7 +137,7 @@ class Arrivals final : public Input<M>
     ::HyphaStatus capture(const HyphaCycleImage* image) override
     {
         HyphaCycleBindingView view{};
-        const ::HyphaStatus   status = backend::cycleImageBinding(image, this->index_, &view);
+        const ::HyphaStatus   status = hypha_cycle_image_binding(image, this->index_, &view);
         if (status != HYPHA_STATUS_OK) {
             return status;
         }
@@ -146,7 +146,7 @@ class Arrivals final : public Input<M>
             return read;
         }
         this->heldReport_ = view.held;
-        return this->captureSupervision(image);
+        return this->captureSupervision(image, view);
     }
 
     /// A sample that does not decode is reported to the library and left out.
@@ -164,7 +164,7 @@ class Arrivals final : public Input<M>
                 detail::readSample(image, this->index_, sampleIndex, this->decoded_[kept], sample);
             if (read == HYPHA_STATUS_INVALID_FRAME) {
                 const ::HyphaStatus rejected =
-                    backend::cycleImageRejectSample(image, this->index_, sample.sequence, &view);
+                    hypha_cycle_image_reject_sample(image, this->index_, sample.sequence, &view);
                 if (rejected != HYPHA_STATUS_OK) {
                     return rejected;
                 }
@@ -187,14 +187,14 @@ class Arrivals final : public Input<M>
     }
 
     /// Pushes the alive value of the newest sample, or the last one when this step has none.
-    ::HyphaStatus captureSupervision(const HyphaCycleImage* image)
+    ::HyphaStatus captureSupervision(const HyphaCycleImage* image, HyphaCycleBindingView& view)
     {
         const std::span<const Sample> batch = this->samples();
         const bool                    sawSample = !batch.empty();
         if (sawSample) {
             this->lastAlive_ = this->aliveOf(detail::valueOf(batch.back()));
         }
-        return this->captureSupervised(image, this->lastAlive_);
+        return this->captureSupervised(image, this->lastAlive_, view);
     }
 
     /// The step's views give up its bytes; one the step kept gets a copy of them.

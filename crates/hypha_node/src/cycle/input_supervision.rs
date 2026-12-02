@@ -4,11 +4,14 @@
 
 use std::os::raw::c_char;
 
+use hypha_cycle::SupervisionLimits;
+use hypha_runtime::port_limits::{Declared, Port, supervise};
+
 use super::registration::CycleStep;
 use super::state::CycleId;
 use super::types::HyphaSupervisionLimits;
 use crate::node::HyphaNode;
-use crate::port_limits::{Declared, HyphaSupervisionRanges, supervise};
+use crate::port_limits::refusal;
 use crate::status::Error;
 
 /// What one input's supervision binding reads: the port table, the checks the code
@@ -16,9 +19,9 @@ use crate::status::Error;
 ///
 /// `silence_ms` is required on an enabled input, advisory or not, unless `unsupervised`
 /// is set, and refused with it; `silence_ms = 0` is an input with no time limit, as the
-/// tag is. `stagnation_ms` is read when `check_stagnation` is set. A key the request does not
-/// allow and a limit out of range are `InvalidArgument`; a declared limit that is
-/// missing is `NotAvailable`.
+/// tag is. `stagnation_ms` is read when `check_stagnation` is set. A limit is 1 ms to one
+/// hour. A key the request does not allow and a limit out of range are `InvalidArgument`;
+/// a declared limit that is missing is `NotAvailable`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct HyphaInputSupervisionRequest {
@@ -35,8 +38,6 @@ pub struct HyphaInputSupervisionRequest {
     pub check_stagnation: u8,
     /// Nonzero when the port reads its topic from the table, so a `topic` key is allowed.
     pub takes_topic: u8,
-    /// The bounds a limit must meet. A limit outside them is refused, never clamped.
-    pub ranges: HyphaSupervisionRanges,
 }
 
 /// What the binding attached.
@@ -83,9 +84,9 @@ pub fn cycle_bind_input_supervision(
         port_name.clone_into(name);
     }
     let entry = format!("ports.inputs.{port_name}");
+    let port = Port { parameters: &session.parameters, entry: &entry };
     let supervision =
-        supervise(session, &entry, declared, request.takes_topic != 0, enabled, &request.ranges)
-            .map_err(|(status, text)| (Error::from_status(status), text))?;
+        supervise(port, declared, request.takes_topic != 0, enabled).map_err(refusal)?;
     let has_limit = supervision.limits.silence_nanos != 0 || declared.stagnation;
     let attach_limits = has_limit && enabled;
     if !attach_limits {
@@ -96,7 +97,7 @@ pub fn cycle_bind_input_supervision(
     Ok(Some(HyphaInputSupervisionResult {
         attached: 1,
         ignored: u8::from(supervision.ignored),
-        limits: supervision.limits,
+        limits: HyphaSupervisionLimits::from(supervision.limits),
     }))
 }
 
@@ -124,18 +125,13 @@ fn unnamed_port(
 fn attach_supervision(
     registration: &mut CycleStep,
     binding_index: u32,
-    limits: HyphaSupervisionLimits,
+    limits: SupervisionLimits,
     ignored: bool,
 ) -> Result<(), Error> {
     let Some(input) = registration.inputs.get(binding_index as usize) else {
         return Err(Error::InvalidArgument);
     };
-    let (Ok(silence_nanos), Ok(stagnation_nanos)) =
-        (u64::try_from(limits.silence_nanos), u64::try_from(limits.stagnation_nanos))
-    else {
-        return Err(Error::InvalidArgument);
-    };
-    let no_check = silence_nanos == 0 && stagnation_nanos == 0;
+    let no_check = limits.silence_nanos == 0 && limits.stagnation_nanos == 0;
     if no_check {
         return Err(Error::InvalidArgument);
     }
@@ -143,10 +139,9 @@ fn attach_supervision(
     if disabled_input {
         return Ok(());
     }
-    let supervision = hypha_cycle::SupervisionLimits { silence_nanos, stagnation_nanos };
     registration
         .runtime
-        .set_supervision(binding_index as usize, supervision, ignored)
+        .set_supervision(binding_index as usize, limits, ignored)
         .map_err(Error::from_code)?;
     super::introspection::refresh_input_row(
         &registration.input_rows,

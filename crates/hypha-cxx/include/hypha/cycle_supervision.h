@@ -105,15 +105,17 @@ class InputSupervision
         return this->untimed_;
     }
 
-    /// @brief The view of this binding: of this step in step(), else of the last finished
-    ///        step of @p cycle. InvalidState before start() and after the cycle stops.
+    /// @brief The view of this binding: of this step in step(), as capture() kept it, else
+    ///        of the last finished step of @p cycle. InvalidState before start() and after
+    ///        the cycle stops.
     ::HyphaStatus view(const HyphaCycle* cycle, HyphaCycleBindingView& out) const
     {
         if (this->image_ != nullptr) {
-            return backend::cycleImageBinding(this->image_, this->index_, &out);
+            out = this->view_;
+            return this->viewStatus_;
         }
         if (cycle != nullptr) {
-            return backend::cycleBinding(cycle, this->index_, &out);
+            return hypha_cycle_binding(cycle, this->index_, &out);
         }
         return HYPHA_STATUS_INVALID_STATE;
     }
@@ -125,9 +127,6 @@ class InputSupervision
         if (node == nullptr) {
             return HYPHA_STATUS_INVALID_STATE;
         }
-        const int64_t                    minNanos = Duration::fromMillis(1).nanos();
-        const int64_t                    maxNanos = inputLimitMax.nanos();
-        const HyphaSupervisionRanges     ranges{minNanos, maxNanos, minNanos, maxNanos};
         const uint8_t                    unsupervised = settings.unsupervised ? 1 : 0;
         const uint8_t                    stagnationFlag = alive ? 1 : 0;
         const uint8_t                    takesTopic = this->readsSource_ ? 0 : 1;
@@ -139,7 +138,6 @@ class InputSupervision
         request.unsupervised = unsupervised;
         request.checkStagnation = stagnationFlag;
         request.takesTopic = takesTopic;
-        request.ranges = ranges;
         const backend::InputSupervisionResult result = backend::bindInputSupervision(request);
         this->detail_ = result.detail;
         if (result.status != HYPHA_STATUS_OK) {
@@ -153,16 +151,15 @@ class InputSupervision
         return HYPHA_STATUS_OK;
     }
 
-    /// @brief Keep @p image for this step, so view() and setIgnored() reach it.
-    ::HyphaStatus capture(const HyphaCycleImage* image, uint32_t index)
+    /// @brief Keep @p image and @p captured, the view of input @p index after its capture,
+    ///        for this step: view() reads it, and setIgnored() asks the library again.
+    void
+    capture(const HyphaCycleImage* image, uint32_t index, const HyphaCycleBindingView& captured)
     {
         this->image_ = image;
         this->index_ = index;
-        if (!this->bound_) {
-            return HYPHA_STATUS_OK;
-        }
-        HyphaCycleBindingView view{};
-        return backend::cycleImageBinding(image, index, &view);
+        this->view_ = captured;
+        this->viewStatus_ = HYPHA_STATUS_OK;
     }
 
     /// @brief The image is valid only inside the step. Called after the step.
@@ -182,7 +179,7 @@ class InputSupervision
         if (unsupervised) {
             throw std::logic_error("hypha: setIgnored() needs a supervised port");
         }
-        const ::HyphaStatus status = backend::cycleImageSetIgnored(
+        const ::HyphaStatus status = hypha_cycle_image_set_ignored(
             this->image_, index, static_cast<uint8_t>(ignore ? 1 : 0)
         );
         if (status != HYPHA_STATUS_OK) {
@@ -190,6 +187,8 @@ class InputSupervision
                 "hypha: setIgnored() failed with status " + std::to_string(static_cast<int>(status))
             );
         }
+        // The flag changes the view: the in-step queries read the library's new one.
+        this->viewStatus_ = hypha_cycle_image_binding(this->image_, this->index_, &this->view_);
     }
 
     /// @brief The port text of a start() error, with the failure detail when there is one.
@@ -211,6 +210,8 @@ class InputSupervision
     bool                   bound_{false};
     uint32_t               index_{0};
     const HyphaCycleImage* image_{nullptr};
+    HyphaCycleBindingView  view_{};
+    ::HyphaStatus          viewStatus_{HYPHA_STATUS_OK};
     std::string            detail_;
     int64_t                silenceNanos_{0};
     bool                   decided_{false};

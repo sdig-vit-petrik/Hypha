@@ -32,20 +32,11 @@ pub enum InputMode {
     },
 }
 
-/// What a cycle output does when its publisher refuses a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutputFailure {
-    /// Fail the run on any refusal.
-    FailRun,
-}
-
-/// The cycle output that owns a publisher.
+/// The cycle output that owns a publisher. A refused message fails the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CycleOutputRow {
     /// The cycle name.
     pub cycle: String,
-    /// What the output does when the publisher refuses a message.
-    pub failure: OutputFailure,
 }
 
 /// One topic endpoint.

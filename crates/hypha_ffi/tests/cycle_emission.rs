@@ -183,26 +183,14 @@ impl Harness {
         cycle
     }
 
-    /// A committed cycle whose outputs are `(publisher, policy, messages per step)`; the
-    /// cycle owns the publishers.
-    fn cycle(
-        &self,
-        plan: &StepPlan,
-        outputs: &[(*mut HyphaPublisher, HyphaCycleOutputFailure, u32)],
-    ) -> *mut HyphaCycle {
+    /// A committed cycle whose outputs are `(publisher, messages per step)`; the cycle owns
+    /// the publishers.
+    fn cycle(&self, plan: &StepPlan, outputs: &[(*mut HyphaPublisher, u32)]) -> *mut HyphaCycle {
         let cycle = self.create_cycle(plan);
-        for (publisher, policy, per_step) in outputs {
+        for (publisher, per_step) in outputs {
             let mut index = 0;
             assert_eq!(
-                unsafe {
-                    hypha_cycle_bind_output(
-                        cycle,
-                        *publisher,
-                        *policy as u32,
-                        *per_step,
-                        &raw mut index,
-                    )
-                },
+                unsafe { hypha_cycle_bind_output(cycle, *publisher, *per_step, &raw mut index,) },
                 HyphaStatus::Ok
             );
         }
@@ -266,7 +254,7 @@ fn a_reserve_that_finds_no_free_loan_fails_the_run_at_dispatch() {
         action: HYPHA_ACTION_CONTINUE,
         status: 0,
     };
-    let cycle = harness.cycle(&plan, &[(publisher, HyphaCycleOutputFailure::FailRun, 1)]);
+    let cycle = harness.cycle(&plan, &[(publisher, 1)]);
 
     // A first tick gives the subscriber the sequence it counts gaps from.
     assert_eq!(tick(cycle).action, HYPHA_ACTION_CONTINUE);
@@ -298,7 +286,7 @@ fn a_failed_step_releases_its_loans_and_sends_nothing() {
         action: HYPHA_ACTION_FAIL,
         status: 9,
     };
-    let cycle = harness.cycle(&plan, &[(publisher, HyphaCycleOutputFailure::FailRun, 2)]);
+    let cycle = harness.cycle(&plan, &[(publisher, 2)]);
 
     let result = tick(cycle);
     assert_eq!(result.action, HYPHA_ACTION_FAIL);
@@ -329,7 +317,7 @@ fn a_fail_without_a_status_is_reported_as_backend() {
         action: HYPHA_ACTION_FAIL,
         status: 0,
     };
-    let cycle = harness.cycle(&plan, &[(publisher, HyphaCycleOutputFailure::FailRun, 2)]);
+    let cycle = harness.cycle(&plan, &[(publisher, 2)]);
 
     let result = tick(cycle);
     assert_eq!(result.action, HYPHA_ACTION_FAIL);
@@ -350,7 +338,7 @@ fn messages_per_step_of_three_hold_three_loans_and_all_are_sent() {
         action: HYPHA_ACTION_CONTINUE,
         status: 0,
     };
-    let cycle = harness.cycle(&plan, &[(publisher, HyphaCycleOutputFailure::FailRun, 3)]);
+    let cycle = harness.cycle(&plan, &[(publisher, 3)]);
 
     let result = tick(cycle);
     assert_eq!(result.action, HYPHA_ACTION_CONTINUE);
@@ -374,15 +362,7 @@ fn an_output_refuses_a_publisher_that_holds_fewer_loans_than_its_messages() {
     let cycle = harness.create_cycle(&plan);
     let mut index = 0;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                publisher,
-                HyphaCycleOutputFailure::FailRun as u32,
-                3,
-                &raw mut index,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, publisher, 3, &raw mut index,) },
         HyphaStatus::ResourceLimit
     );
     // A refused bind leaves the publisher with the caller.
@@ -400,7 +380,7 @@ fn a_step_sending_messages_allocates_no_more_than_a_step_sending_none() {
         action: HYPHA_ACTION_CONTINUE,
         status: 0,
     };
-    let cycle = harness.cycle(&plan, &[(publisher, HyphaCycleOutputFailure::FailRun, 2)]);
+    let cycle = harness.cycle(&plan, &[(publisher, 2)]);
 
     // Warm-up grows every retained buffer to its steady-state size.
     for _ in 0..4 {
@@ -646,7 +626,7 @@ fn a_step_stamp_is_the_same_reading_as_its_callback_time_and_its_frames_carry_it
         action: HYPHA_ACTION_CONTINUE,
         status: 0,
     };
-    let cycle = harness.cycle(&plan, &[(publisher, HyphaCycleOutputFailure::FailRun, 2)]);
+    let cycle = harness.cycle(&plan, &[(publisher, 2)]);
     let result = tick(cycle);
     assert_eq!(result.action, HYPHA_ACTION_CONTINUE);
     let times = STEP_TIMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();

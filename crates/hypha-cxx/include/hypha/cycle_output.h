@@ -240,13 +240,8 @@ class Output final : public Port
         if (endpoint == nullptr) {
             return HYPHA_STATUS_INVALID_STATE;
         }
-        const ::HyphaStatus bound = backend::cycleBindOutput(
-            cycle,
-            endpoint,
-            HYPHA_CYCLE_OUTPUT_FAILURE_FAIL_RUN,
-            this->settings_.perStep,
-            &this->index_
-        );
+        const ::HyphaStatus bound =
+            backend::cycleBindOutput(cycle, endpoint, this->settings_.perStep, &this->index_);
         if (bound != HYPHA_STATUS_OK) {
             return bound;
         }
@@ -294,7 +289,7 @@ class Output final : public Port
             const size_t        length = codec::encodedLength(message);
             uint8_t*            payload = nullptr;
             const ::HyphaStatus reserved =
-                backend::cycleEmissionReserve(emission, this->index_, length, &payload);
+                hypha_cycle_emission_reserve(emission, this->index_, length, &payload);
             if (reserved == HYPHA_STATUS_RESOURCE_LIMIT) {
                 this->failPerStep(this->topic_.paramName, this->settings_.perStep);
             }
@@ -313,7 +308,7 @@ class Output final : public Port
                     "hypha: output message did not serialize to its length"
                 );
             }
-            const ::HyphaStatus committed = backend::cycleEmissionCommit(emission);
+            const ::HyphaStatus committed = hypha_cycle_emission_commit(emission);
             if (committed != HYPHA_STATUS_OK) {
                 throw std::runtime_error(
                     "hypha: output commit failed: " + std::string(Status(committed).name())

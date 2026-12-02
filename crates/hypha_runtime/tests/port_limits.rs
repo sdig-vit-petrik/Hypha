@@ -8,44 +8,11 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hypha_core::parameters::Parameters;
-use hypha_runtime::port_limits::{
-    Declared, Port, PortError, Supervision, SupervisionLimits, SupervisionRanges, supervise,
-};
+use hypha_cycle::SupervisionLimits;
+use hypha_runtime::port_limits::{Declared, Port, PortError, Supervision, supervise};
 
-const MILLI: i64 = 1_000_000;
-const HOUR: i64 = 3_600_000 * MILLI;
-
-/// The range a port limit must fall in: one millisecond to one hour.
-const RANGES: SupervisionRanges = SupervisionRanges {
-    silence_min_nanos: MILLI,
-    silence_max_nanos: HOUR,
-    stagnation_min_nanos: MILLI,
-    stagnation_max_nanos: HOUR,
-};
-
-/// A range that only the i64 overflow of a millisecond value can break.
-const WIDE_RANGES: SupervisionRanges = SupervisionRanges {
-    silence_min_nanos: MILLI,
-    silence_max_nanos: i64::MAX,
-    stagnation_min_nanos: MILLI,
-    stagnation_max_nanos: i64::MAX,
-};
-
-/// Silence keeps the wide range of `RANGES`. Stagnation accepts only 10 ms to 500 ms.
-const NARROW_STAGNATION: SupervisionRanges = SupervisionRanges {
-    silence_min_nanos: MILLI,
-    silence_max_nanos: HOUR,
-    stagnation_min_nanos: 10 * MILLI,
-    stagnation_max_nanos: 500 * MILLI,
-};
-
-/// Every value of a millisecond key that fits an i64 of nanoseconds.
-const FULL_RANGE: SupervisionRanges = SupervisionRanges {
-    silence_min_nanos: 0,
-    silence_max_nanos: i64::MAX,
-    stagnation_min_nanos: 0,
-    stagnation_max_nanos: i64::MAX,
-};
+const MILLI: u64 = 1_000_000;
+const HOUR: u64 = 3_600_000 * MILLI;
 
 // A port needs `silence_ms` unless it is tagged unsupervised, which reads no silence limit.
 const BOTH: Declared = Declared { unsupervised: false, stagnation: true };
@@ -77,12 +44,11 @@ struct Call<'a> {
     declared: Declared,
     takes_topic: bool,
     read_limits: bool,
-    ranges: SupervisionRanges,
 }
 
 impl Call<'_> {
     fn on(source: &'static str, name: &'static str) -> Call<'static> {
-        Call { source, name, declared: BOTH, takes_topic: true, read_limits: true, ranges: RANGES }
+        Call { source, name, declared: BOTH, takes_topic: true, read_limits: true }
     }
 
     fn declared(self, declared: Declared) -> Self {
@@ -97,15 +63,11 @@ impl Call<'_> {
         Self { read_limits: false, ..self }
     }
 
-    fn ranges(self, ranges: SupervisionRanges) -> Self {
-        Self { ranges, ..self }
-    }
-
     fn run(self) -> Result<Supervision, PortError> {
         let parameters = parameters(self.source);
         let entry = format!("ports.inputs.{}", self.name);
         let port = Port { parameters: &parameters, entry: &entry };
-        supervise(port, self.declared, self.takes_topic, self.read_limits, &self.ranges)
+        supervise(port, self.declared, self.takes_topic, self.read_limits)
     }
 }
 
@@ -113,7 +75,7 @@ fn invalid(text: &str) -> Result<Supervision, PortError> {
     Err(PortError::Invalid(text.to_owned()))
 }
 
-fn silence(nanos: i64) -> Result<Supervision, PortError> {
+fn silence(nanos: u64) -> Result<Supervision, PortError> {
     Ok(Supervision {
         limits: SupervisionLimits { silence_nanos: nanos, stagnation_nanos: 0 },
         ..Supervision::default()
@@ -257,7 +219,7 @@ fn a_limit_outside_its_range_is_refused_and_not_clamped() {
     let outside = invalid("key 'silence_ms' is outside its range");
     assert_eq!(Call::on(KEYS, "too_fast").declared(SILENCE).run(), silence(0), "0 is no limit");
     assert_eq!(Call::on(KEYS, "too_slow").declared(SILENCE).run(), outside);
-    assert_eq!(Call::on(KEYS, "huge").declared(SILENCE).ranges(WIDE_RANGES).run(), outside);
+    assert_eq!(Call::on(KEYS, "huge").declared(SILENCE).run(), outside);
 }
 
 #[test]
@@ -367,7 +329,7 @@ fn after_reads(
     }
     let entry = format!("ports.inputs.{name}");
     let port = Port { parameters: &parameters, entry: &entry };
-    let outcome = supervise(port, declared, true, read_limits, &RANGES);
+    let outcome = supervise(port, declared, true, read_limits);
     (outcome, parameters.unread_keys())
 }
 
@@ -410,33 +372,21 @@ fn a_typo_of_a_framework_key_is_refused_beside_an_application_key_that_was_read(
     assert_eq!(outcome, invalid("unknown key 'silence_mss'"));
 }
 
-const BOUNDS: &str = r#"[ports.inputs.stag_low]
+const BOUNDS: &str = r#"[ports.inputs.stag_zero]
 topic = "/a"
-stagnation_ms = 9
+stagnation_ms = 0
 
 [ports.inputs.stag_min]
 topic = "/b"
-stagnation_ms = 10
+stagnation_ms = 1
 
 [ports.inputs.stag_max]
 topic = "/c"
-stagnation_ms = 500
+stagnation_ms = 3600000
 
 [ports.inputs.stag_high]
 topic = "/d"
-stagnation_ms = 501
-
-[ports.inputs.stag_wide]
-topic = "/e"
-stagnation_ms = 2000
-
-[ports.inputs.silence_wide]
-topic = "/f"
-silence_ms = 2000
-
-[ports.inputs.huge_max]
-topic = "/g"
-silence_ms = 9223372036854
+stagnation_ms = 3600001
 
 [ports.inputs.huge_over]
 topic = "/h"
@@ -447,7 +397,7 @@ topic = "/i"
 silence_ms = 18446744073711
 "#;
 
-fn stagnation(nanos: i64) -> Result<Supervision, PortError> {
+fn stagnation(nanos: u64) -> Result<Supervision, PortError> {
     Ok(Supervision {
         limits: SupervisionLimits { silence_nanos: 0, stagnation_nanos: nanos },
         ..Supervision::default()
@@ -455,28 +405,20 @@ fn stagnation(nanos: i64) -> Result<Supervision, PortError> {
 }
 
 #[test]
-fn a_stagnation_limit_is_checked_against_its_own_range_only() {
-    let narrow = |name| Call::on(BOUNDS, name).declared(STAGNATION).ranges(NARROW_STAGNATION).run();
+fn a_stagnation_limit_is_one_millisecond_to_one_hour_and_zero_is_refused() {
+    let bound = |name| Call::on(BOUNDS, name).declared(STAGNATION).run();
     let outside = invalid("key 'stagnation_ms' is outside its range");
-    assert_eq!(narrow("stag_low"), outside);
-    assert_eq!(narrow("stag_min"), stagnation(10 * MILLI));
-    assert_eq!(narrow("stag_max"), stagnation(500 * MILLI));
-    assert_eq!(narrow("stag_high"), outside);
-    assert_eq!(narrow("stag_wide"), outside, "a value valid for silence is refused as stagnation");
-    assert_eq!(
-        Call::on(BOUNDS, "silence_wide").declared(SILENCE).ranges(NARROW_STAGNATION).run(),
-        silence(2000 * MILLI),
-        "silence is checked against the silence range only"
-    );
+    assert_eq!(bound("stag_zero"), outside, "zero turns off silence only");
+    assert_eq!(bound("stag_min"), stagnation(MILLI));
+    assert_eq!(bound("stag_max"), stagnation(HOUR));
+    assert_eq!(bound("stag_high"), outside);
 }
 
 #[test]
-fn a_millisecond_value_whose_nanoseconds_wrap_is_refused_and_the_largest_is_accepted() {
-    let full = |name| Call::on(BOUNDS, name).declared(SILENCE).ranges(FULL_RANGE).run();
+fn a_millisecond_value_whose_nanoseconds_wrap_is_refused() {
     let outside = invalid("key 'silence_ms' is outside its range");
-    assert_eq!(full("huge_over"), outside);
-    assert_eq!(full("wrapped"), outside);
-    assert_eq!(full("huge_max"), silence(9_223_372_036_854_000_000));
+    assert_eq!(Call::on(BOUNDS, "huge_over").declared(SILENCE).run(), outside);
+    assert_eq!(Call::on(BOUNDS, "wrapped").declared(SILENCE).run(), outside);
 }
 
 /// One port with `silence_ms` and one without.
@@ -486,7 +428,7 @@ const RULE: &str =
 const REQUIRED: Declared = Declared { unsupervised: false, stagnation: false };
 const UNSUPERVISED: Declared = Declared { unsupervised: true, stagnation: false };
 
-fn silence_of(result: &Result<Supervision, PortError>) -> Option<i64> {
+fn silence_of(result: &Result<Supervision, PortError>) -> Option<u64> {
     result.as_ref().ok().map(|found| found.limits.silence_nanos)
 }
 

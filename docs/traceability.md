@@ -60,7 +60,7 @@ row from a test run.
 
 | ID | Verified by | Gap |
 |---|---|---|
-| NFR-01 | Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses it through `include/hypha/backend/` |  |
+| NFR-01 | Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses it through its C header `hypha/hypha_ffi.h` |  |
 | NFR-02 | `run:miri`, `run:asan`, `run:tsan`; Rust core; `unsafe` forbidden by lint level outside `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; `hypha_node`, `hypha_sdk` and the tools forbid it; sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport and the node-free `hypha_node` and `hypha_sdk` tests); `scripts/sanitize.sh` (C++ tests) | Miri and the sanitizers are not in CI; Miri cannot run a node, `hypha_ffi` or `hypha_sys`. |
 | NFR-03 | None | The rated-load run (examples/load/rated.toml, scripts/rated-load.sh, measurement `rated_load` of the qualification) checks the 500 µs p99, but on no reference platform, so it verifies nothing yet. No Linux measurement. |
 | NFR-04 | None | The rated-load run (examples/load/rated.toml, scripts/rated-load.sh, measurement `rated_load` of the qualification) checks zero loss at the rated load, but on no reference platform, so it verifies nothing yet; its per-topic split is constructed from the three totals. |

@@ -166,15 +166,7 @@ fn lent_slots_are_sent_shrunk_in_the_order_of_the_sends() {
     );
     let mut output = 0_u32;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                publisher,
-                HyphaCycleOutputFailure::FailRun as u32,
-                3,
-                &raw mut output,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, publisher, 3, &raw mut output,) },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);

@@ -135,15 +135,7 @@ fn held_sample_and_report_follow_the_newest_usable_sample() {
     );
     let mut out_idx = 0;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                pub_out,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut out_idx,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, pub_out, 1, &raw mut out_idx,) },
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);

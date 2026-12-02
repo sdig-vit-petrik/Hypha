@@ -270,7 +270,7 @@ tests = [
 
 [[requirement]]
 id = "NFR-01"
-evidence = "Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses it through `include/hypha/backend/`"
+evidence = "Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses it through its C header `hypha/hypha_ffi.h`"
 
 [[requirement]]
 id = "NFR-02"

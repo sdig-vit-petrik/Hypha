@@ -34,7 +34,7 @@ pub mod node_state;
 pub mod param_topic;
 pub mod parameter_constraints;
 pub mod parameter_parse;
-pub mod port_limits;
+mod port_limits;
 pub mod process_stop;
 pub mod publisher;
 pub mod qos;
@@ -59,10 +59,9 @@ pub use cycle::{
     HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
     HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
     HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleEmission, HyphaCycleHealth,
-    HyphaCycleHeldReport, HyphaCycleImage, HyphaCycleInputMode, HyphaCycleOutputFailure,
-    HyphaCycleSampleView, HyphaCycleStep, HyphaCycleTime, HyphaInputSource,
-    HyphaInputSupervisionRequest, HyphaInputSupervisionResult, HyphaSupervisionLimits,
-    HyphaSupervisionReport,
+    HyphaCycleHeldReport, HyphaCycleImage, HyphaCycleInputMode, HyphaCycleSampleView,
+    HyphaCycleStep, HyphaCycleTime, HyphaInputSource, HyphaInputSupervisionRequest,
+    HyphaInputSupervisionResult, HyphaSupervisionLimits, HyphaSupervisionReport,
 };
 
 pub use loan::HyphaLoan;
@@ -78,7 +77,6 @@ pub use parameter_parse::{
     HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT,
     HYPHA_CONFIG_VALUE_TEXT, HyphaConfigValue, HyphaParamResult,
 };
-pub use port_limits::HyphaSupervisionRanges;
 pub use publisher::{HyphaPublisher, HyphaPublisherOptions};
 pub use qos::HyphaQos;
 pub use sample::HyphaReceivedSample;

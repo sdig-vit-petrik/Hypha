@@ -9,7 +9,7 @@
 use std::time::Instant;
 
 use super::dispatch::CallbackDispatcher;
-use super::{AttachmentId, HyphaStatus, Progression, invoke_cycle};
+use super::{AttachmentId, HyphaStatus, Progression};
 use crate::cycle::{Cycle, CycleId, DrainClock, TIME_BASE_BOUND_PERIODS};
 use hypha_runtime::replay_steps::{Step, Window, join_windows, nth_deadline, window_steps};
 
@@ -126,7 +126,7 @@ impl CallbackDispatcher<'_> {
         deadline: i64,
     ) -> Progression {
         let call = crate::cycle::StepCall::Replay { deadline_nanos: deadline };
-        let result = invoke_cycle(self.health, cycle, self.set, call);
+        let result = self.health.recorded(crate::cycle::cycle_timer_tick(cycle, self.set, call));
         self.act(attachment, result)
     }
 }

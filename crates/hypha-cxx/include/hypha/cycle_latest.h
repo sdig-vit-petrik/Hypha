@@ -207,7 +207,7 @@ class Latest final : public Input<M>
     ::HyphaStatus capture(const HyphaCycleImage* image) override
     {
         HyphaCycleBindingView view{};
-        const ::HyphaStatus   status = backend::cycleImageBinding(image, this->index_, &view);
+        const ::HyphaStatus   status = hypha_cycle_image_binding(image, this->index_, &view);
         if (status != HYPHA_STATUS_OK) {
             return status;
         }
@@ -221,7 +221,7 @@ class Latest final : public Input<M>
             }
             const uint64_t      sequence = view.held.held_sequence;
             const ::HyphaStatus rejected =
-                backend::cycleImageRejectSample(image, this->index_, sequence, &view);
+                hypha_cycle_image_reject_sample(image, this->index_, sequence, &view);
             if (rejected != HYPHA_STATUS_OK) {
                 return rejected;
             }
@@ -246,7 +246,7 @@ class Latest final : public Input<M>
         }
         const std::optional<uint64_t> alive =
             this->hasHeld_ ? this->aliveOf(detail::valueOf(this->held_)) : std::nullopt;
-        return this->captureSupervised(image, alive);
+        return this->captureSupervised(image, alive, view);
     }
 
     ::HyphaStatus captureHeld(const HyphaCycleImage* image, const HyphaCycleHeldReport& report)
@@ -261,7 +261,7 @@ class Latest final : public Input<M>
             return HYPHA_STATUS_OK;
         }
         HyphaCycleSampleView view{};
-        ::HyphaStatus        status = backend::cycleImageHeld(image, this->index_, &view);
+        ::HyphaStatus        status = hypha_cycle_image_held(image, this->index_, &view);
         if (status != HYPHA_STATUS_OK) {
             return status;
         }

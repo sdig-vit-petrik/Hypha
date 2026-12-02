@@ -131,15 +131,7 @@ fn a_cycle_row_follows_its_bindings_and_leaves_on_destruction() {
     let publisher_handle = publish(node, &topic);
     let mut index = 0_u32;
     assert_eq!(
-        unsafe {
-            hypha_cycle_bind_output(
-                cycle,
-                publisher_handle,
-                HyphaCycleOutputFailure::FailRun as u32,
-                1,
-                &raw mut index,
-            )
-        },
+        unsafe { hypha_cycle_bind_output(cycle, publisher_handle, 1, &raw mut index,) },
         HyphaStatus::Ok
     );
     let bound = introspection_text(node);
