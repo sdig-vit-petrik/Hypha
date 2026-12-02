@@ -15,25 +15,8 @@ namespace hypha {
 class ConfigContext
 {
   public:
-    explicit ConfigContext(const std::string& parameterFile)
-    {
-        bool         created = false;
-        std::string  refusal;
-        const Status status = backend::initConfig(parameterFile, &created, &refusal);
-        this->ownsConfig_ = created;
-        if (status != Status::Ok) {
-            const std::string context = "configuration '" + parameterFile + "' loading";
-            throw std::runtime_error(detail::failureText(context, status, refusal));
-        }
-    }
-
-    ~ConfigContext()
-    {
-        if (!this->ownsConfig_) {
-            return;
-        }
-        backend::shutdownConfig();
-    }
+    explicit ConfigContext(const std::string& parameterFile);
+    ~ConfigContext();
 
     ConfigContext(const ConfigContext&) = delete;
     ConfigContext& operator=(const ConfigContext&) = delete;
@@ -54,20 +37,8 @@ class ConfigFile
   public:
     /// @throws ConfigError naming @p path when the file is missing, unreadable or not a
     ///         parameter file the loader accepts (it logs the reason, with the line).
-    explicit ConfigFile(const std::string& path)
-    {
-        const Status status = backend::loadConfigFile(path, &this->config_);
-        if (status != Status::Ok) {
-            throw ConfigError(
-                "hypha: '" + path + "' cannot be read as a TOML file (the reason is logged above)"
-            );
-        }
-    }
-
-    ~ConfigFile()
-    {
-        hypha_config_destroy(this->config_);
-    }
+    explicit ConfigFile(const std::string& path);
+    ~ConfigFile();
 
     ConfigFile(const ConfigFile&) = delete;
     ConfigFile& operator=(const ConfigFile&) = delete;
@@ -75,10 +46,7 @@ class ConfigFile
     ConfigFile& operator=(ConfigFile&&) = delete;
 
     /// @brief The table @p prefix of the file, or the whole file.
-    ConfigView view(const std::string& prefix = {}) const
-    {
-        return ConfigView(this->config_, prefix);
-    }
+    ConfigView view(const std::string& prefix = {}) const;
 
   private:
     HyphaConfig* config_{nullptr};

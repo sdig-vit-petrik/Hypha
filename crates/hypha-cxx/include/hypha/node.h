@@ -32,48 +32,29 @@ class Timer
 {
   public:
     Timer() = default;
+    explicit Timer(backend::TimerHandle handle);
 
-    explicit Timer(backend::TimerHandle handle)
-        : held(std::make_shared<backend::TimerHandle>(std::move(handle)))
-    {
-    }
-
-    bool isValid() const
-    {
-        return this->held && this->held->isValid();
-    }
+    bool isValid() const;
 
     /// @return Periods this timer never fired in, because a callback or the run
     ///         loop ran longer than one period.
-    uint64_t missedCount() const
-    {
-        return this->held ? this->held->missedCount() : 0U;
-    }
+    uint64_t missedCount() const;
 
   private:
     std::shared_ptr<backend::TimerHandle> held;
 };
 
 /// @return False once the process has been asked to stop, e.g. by SIGINT.
-inline bool ok()
-{
-    return backend::ok();
-}
+bool ok();
 
 /// @return The name in effect: the `node.name` key of the parameter file wins over code.
-inline std::string nodeName()
-{
-    return backend::nodeName();
-}
+std::string nodeName();
 
 /// @brief Ask a running Node::run() to return. The node keeps running.
 ///
 /// The one operation another thread may call on a running node. A stop requested before
 /// run() starts is kept: the next run returns at once.
-inline void requestStop()
-{
-    backend::runStop();
-}
+void requestStop();
 
 /// @brief A node handle that cleans up after itself: constructing one joins the bus,
 ///        destroying one leaves it.
@@ -101,21 +82,14 @@ class Node
 
     /// Leaves the bus when this is the last Node that joined the session. Leaving destroys
     /// every cycle of the session; its publishers then refuse to send.
-    ~Node()
-    {
-        if (this->joined_) {
-            backend::leave();
-        }
-    }
+    ~Node();
 
     Node(const Node&) = delete;
     Node& operator=(const Node&) = delete;
     Node(Node&&) = delete;
     Node& operator=(Node&&) = delete;
 
-    explicit Node(const std::string& name) : Node(name, std::string{})
-    {
-    }
+    explicit Node(const std::string& name);
 
     /// A name is `[a-z][a-z0-9_]`, at most 64 characters; the `node.name` key of
     /// @p parameterFile overrides it. A second Node joins the session, keeps the first
@@ -124,17 +98,7 @@ class Node
     /// refused.
     /// @throws std::runtime_error when the node cannot be created; for another parameter
     ///         file than the process holds it names both files.
-    Node(const std::string& name, const std::string& parameterFile)
-    {
-        std::string  refusal;
-        const Status status = backend::init(name, parameterFile, nullptr, &refusal);
-        this->joined_ = status == Status::Ok;
-        if (status != Status::Ok) {
-            throw std::runtime_error(
-                detail::failureText("node '" + name + "' creation", status, refusal)
-            );
-        }
-    }
+    Node(const std::string& name, const std::string& parameterFile);
 
     /// @brief A publisher on the topic of `[ports.outputs.<port>]`. Options: optionalTopic,
     ///        latched, maxPayloadDynamic(), a Qos. With optionalTopic a table without a
@@ -206,10 +170,7 @@ class Node
     /// @throws std::runtime_error when the timer is refused: a period that is not
     ///         positive (InvalidArgument), no session, another thread during a run, or a
     ///         run on a simulated clock the node does not own (InvalidState).
-    [[nodiscard]] Timer timer(Duration period, std::function<void()> callback)
-    {
-        return Timer(require(backend::createTimer(period, std::move(callback)), "timer"));
-    }
+    [[nodiscard]] Timer timer(Duration period, std::function<void()> callback);
 
     /// @brief The server of the service `[ports.servers.<port>]` names. The run calls
     ///        @p handler for each request, which replies, refuses or defers it. Create
@@ -256,18 +217,12 @@ class Node
     /// during a run is refused.
     ///
     /// @return The outcome of both the call and the run; check ok().
-    [[nodiscard]] RunResult run()
-    {
-        return backend::run();
-    }
+    [[nodiscard]] RunResult run();
 
     /// @brief Run this node's callbacks for at most @p limit, then return.
     /// A limit of zero or less is refused with InvalidArgument. Each call sets the wait set
     /// up again, at a cost per registration (cpp-api/nodes.md §2.3): keep slices at 10 ms or more.
-    [[nodiscard]] RunResult runFor(Duration limit)
-    {
-        return backend::runFor(limit);
-    }
+    [[nodiscard]] RunResult runFor(Duration limit);
 
   private:
     template <typename Srv>

@@ -155,8 +155,8 @@ The reference is the doc comments of the public headers; no build runs Doxygen (
 renders them for a reader who has it). Every result type prints as a name: `Status::name()`, and
 `hypha::name()` of a `TransformError`, an `InputVerdict` or a `StopReason`; a value outside the enum
 reads `"Unknown"`. `<hypha/hypha.h>` includes all of them except `hypha/testing.h` and the
-companions: the three `hypha/diagnostic_*.h`, `hypha/tf/*.h`, `hypha/worker.h`, `hypha/handover.h`,
-`hypha/camera_info.h` and `hypha/sequence.h`.
+companions: the three `hypha/diagnostic_*.h`, `hypha/tf/*.h`, `hypha/worker.h`, `hypha/handover.h`
+and `hypha/camera_info.h`.
 
 | Header | Holds |
 |---|---|
@@ -172,7 +172,6 @@ companions: the three `hypha/diagnostic_*.h`, `hypha/tf/*.h`, `hypha/worker.h`, 
 | `hypha/cycle_node.h` | `CycleNode`; it includes `cycle_runtime.h` (`Cycle`), `cycle_latest.h`, `cycle_arrivals.h` (with `cycle_arrivals_merge.h`: `visitArrivalsInOrder`), `cycle_output.h`, `cycle_input.h`, `cycle_supervision.h`, `cycle_port.h` |
 | `hypha/testing.h` | `testing::StepHarness` |
 | `hypha/testing/raw_publisher.h` | `testing::RawPublisher`, `testing::rawPublisher`, `testing::LoanedBuffer`: the raw peer of a test or a benchmark |
-| `hypha/sequence.h` (companion) | `Sequence<Srv>`, `Task<T>`, `call`, `sleepFor`, `until`: a chain of service calls in a step (services.md section 8.6) |
 | `hypha/tf/transforms.h`, `hypha/tf/transform_buffer.h`, `hypha/tf/broadcaster.h`, `hypha/tf/transform_check.h`, `hypha/tf/buffer_core.h`, `hypha/tf/testing.h` | `Transforms`; `TransformBuffer`; `TransformBroadcaster`, `StaticTransformBroadcaster`; `TransformError`, `TransformTopics`, `transformRefusal`; `tf::BufferCore`; `testing::deliver`, `testing::deliverStatic` (section 10) |
 | `hypha/raw_api.h`, `hypha/raw.h` | `subscribeRawOfType`, `RawSubscriber`, `RawType`, `listNodes`; `RawSample`, `NodeInfo` (name, executable, pid, alive; another process's endpoints are in its `~/introspection` manifest), `SubscriberMetrics` |
 | `hypha/diagnostic_updater.h`, `hypha/diagnostic_status.h`, `hypha/diagnostic_functions.h` | `DiagnosticUpdater`, `DiagnosticTask` and its two kinds; `DiagnosticStatusWrapper`; `FrequencyStatus`, `TimeStampStatus`, `TopicDiagnostic`, `HeaderlessTopicDiagnostic` |

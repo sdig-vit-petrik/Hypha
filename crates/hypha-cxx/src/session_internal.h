@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file
-/// The state one process holds: the node, the subscriptions and the timers.
+/// Private process session state and WaitSet callback trampolines compiled into libhypha_cxx.
 
 #include "hypha/backend/handles.h"
 #include "hypha/detail/report.h"
@@ -16,9 +16,7 @@
 #include <mutex>
 #include <string>
 
-namespace hypha::backend {
-
-namespace ffi {
+namespace hypha::backend::ffi {
 
 /// One subscription's state, registered with the executor.
 struct Subscription
@@ -33,7 +31,7 @@ struct Subscription
     UniqueSubscriber subscriber;
 };
 
-using SubscriptionPtr = std::shared_ptr<ffi::Subscription>;
+using SubscriptionPtr = std::shared_ptr<Subscription>;
 
 /// One timer, registered with the executor.
 struct TimerState
@@ -48,7 +46,7 @@ struct TimerState
     std::shared_ptr<TimerState> attachmentRef;
 };
 
-using TimerPtr = std::shared_ptr<ffi::TimerState>;
+using TimerPtr = std::shared_ptr<TimerState>;
 
 /// Everything one process holds. The node's WaitSet owns the cycles.
 struct Session
@@ -65,12 +63,10 @@ struct Session
     bool     shuttingDown{false};
 };
 
-inline Session& session()
-{
-    static Session state;
-    return state;
-}
+Session&            session();
+void                releaseSubscription(void* context) noexcept;
+HyphaCallbackResult deliver(const HyphaDelivery* delivery, void* userData) noexcept;
+void                releaseTimerAttachment(void* userData) noexcept;
+HyphaCallbackResult fireTimer(uint64_t missedPeriods, void* userData) noexcept;
 
-}  // namespace ffi
-
-}  // namespace hypha::backend
+}  // namespace hypha::backend::ffi

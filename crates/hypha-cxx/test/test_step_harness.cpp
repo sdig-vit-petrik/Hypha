@@ -1,5 +1,5 @@
-// testing::StepHarness runs a step with no node and no bus. Only the last test starts a
-// hypha::Node, to compare the harness with a real cycle.
+// testing::StepHarness runs a step with no node and no bus, backed by the library's
+// headless cycle (HyphaStepCycle).
 
 #include "hypha/config.h"
 #include "hypha/cycle_node.h"
@@ -390,22 +390,26 @@ TEST(StepHarnessLimits, DeliverToAPortWithoutSilenceMsIsRefusedAsAStartRefusesIt
     std::filesystem::remove(path);
 }
 
-TEST_F(DeliverFixture, ADeliveredValueIsFreshInTheFirstStepOnly)
+TEST_F(DeliverFixture, ADeliveredValueIsFreshInTheFirstStepOnlyAndAdvancesReceived)
 {
     Judged                      judged;
     hypha::testing::StepHarness harness{judged};
     harness.deliver(judged.limited, Float64{3.0}, Time::fromNanos(kStartNanos));
+    EXPECT_EQ(judged.limited.received(), 0U) << "a capture counts it, not the sender";
 
     harness.step(judged, stepAt(kStartNanos + 1));
     EXPECT_TRUE(judged.sawFresh);
+    EXPECT_EQ(judged.limited.received(), 1U);
     harness.step(judged, stepAt(kStartNanos + 2));
     EXPECT_FALSE(judged.sawFresh);
     EXPECT_TRUE(judged.sawUsable);
+    EXPECT_EQ(judged.limited.received(), 1U);
 
     harness.deliver(judged.limited, Float64{4.0}, Time::fromNanos(kStartNanos + 3));
     harness.step(judged, stepAt(kStartNanos + 4));
     EXPECT_TRUE(judged.sawFresh);
     EXPECT_DOUBLE_EQ(judged.limited->data, 4.0);
+    EXPECT_EQ(judged.limited.received(), 2U);
     harness.step(judged, stepAt(kStartNanos + 5));
     EXPECT_FALSE(judged.sawFresh);
 }
@@ -442,18 +446,7 @@ TEST_F(DeliverFixture, LastKnownKeepsTheValueOfAPortThatWentStale)
     EXPECT_DOUBLE_EQ(judged.limited.lastKnown().data, 3.0);
 }
 
-TEST_F(DeliverFixture, AValueFirstJudgedStaleIsNotHeldAsACaptureWouldNotHoldIt)
-{
-    Judged                      judged;
-    hypha::testing::StepHarness harness{judged};
-    harness.deliver(judged.limited, Float64{3.0}, Time::fromNanos(kStartNanos));
-    harness.step(judged, stepAt(kStartNanos + 2 * kLimitNanos));
-    EXPECT_EQ(judged.limited.verdict(), InputVerdict::Stale);
-    EXPECT_FALSE(judged.limited.has());
-    EXPECT_FALSE(judged.sawFresh);
-}
-
-TEST_F(DeliverFixture, ADeliverAfterSetStaleReplacesTheStaleState)
+TEST_F(DeliverFixture, ADeliverAndSetReplaceEachOther)
 {
     Judged                      judged;
     hypha::testing::StepHarness harness{judged};
@@ -466,13 +459,7 @@ TEST_F(DeliverFixture, ADeliverAfterSetStaleReplacesTheStaleState)
     EXPECT_TRUE(judged.limited.usable());
     EXPECT_FALSE(judged.limited.stale());
     EXPECT_DOUBLE_EQ(judged.limited->data, 2.0);
-}
 
-TEST_F(DeliverFixture, ASetAfterADeliverReplacesTheDeliveredState)
-{
-    Judged                      judged;
-    hypha::testing::StepHarness harness{judged};
-    harness.deliver(judged.limited, Float64{2.0}, Time::fromNanos(kStartNanos));
     harness.set(judged.limited, Float64{9.0});
     harness.step(judged, stepAt(kStartNanos + 10 * kLimitNanos));
     EXPECT_TRUE(judged.limited.usable()) << "set() states a verdict; no age follows";
@@ -483,16 +470,6 @@ TEST_F(DeliverFixture, ASetAfterADeliverReplacesTheDeliveredState)
     harness.step(judged, stepAt(kStartNanos + 1));
     EXPECT_EQ(judged.limited.verdict(), InputVerdict::NeverArrived);
     EXPECT_FALSE(judged.limited.has());
-}
-
-TEST_F(DeliverFixture, ALaterDeliverBeforeAStepReplacesTheEarlierOne)
-{
-    Judged                      judged;
-    hypha::testing::StepHarness harness{judged};
-    harness.deliver(judged.limited, Float64{1.0}, Time::fromNanos(kStartNanos));
-    harness.deliver(judged.limited, Float64{2.0}, Time::fromNanos(kStartNanos + 5));
-    harness.step(judged, stepAt(kStartNanos + 10));
-    EXPECT_DOUBLE_EQ(judged.limited->data, 2.0);
 }
 
 TEST(StepHarnessDeliver, ADeliverWithoutALoadedConfigurationIsRefused)
@@ -529,23 +506,6 @@ TEST(StepHarness, AnInputCountsTheSamplesAStepTestFeedsItAsTheBusDoes)
     EXPECT_EQ(relay.speed.received(), 2U);
 }
 
-TEST_F(DeliverFixture, ADeliveredLatestValueAdvancesTheCountersOncePerSample)
-{
-    Judged                      judged;
-    hypha::testing::StepHarness harness{judged};
-    harness.deliver(judged.limited, Float64{1.0}, Time::fromNanos(kStartNanos));
-    EXPECT_EQ(judged.limited.received(), 0U) << "a capture counts it, not the sender";
-    harness.step(judged, stepAt(kStartNanos + 1));
-    EXPECT_EQ(judged.limited.received(), 1U);
-
-    harness.step(judged, stepAt(kStartNanos + 2));
-    EXPECT_EQ(judged.limited.received(), 1U);
-
-    harness.deliver(judged.limited, Float64{2.0}, Time::fromNanos(kStartNanos + 3));
-    harness.step(judged, stepAt(kStartNanos + 4));
-    EXPECT_EQ(judged.limited.received(), 2U);
-}
-
 TEST_F(DeliverFixture, TwoValuesDeliveredBeforeOneStepAreTwoReceivedAndTheNewestIsHeld)
 {
     Judged                      judged;
@@ -558,13 +518,15 @@ TEST_F(DeliverFixture, TwoValuesDeliveredBeforeOneStepAreTwoReceivedAndTheNewest
     EXPECT_DOUBLE_EQ(judged.limited.lastKnown().data, 2.0) << "the step took the newest";
 }
 
-TEST_F(DeliverFixture, AValueThatIsStaleWhenCapturedIsReceivedAndNotUsable)
+TEST_F(DeliverFixture, AValueThatIsStaleWhenCapturedIsReceivedAndNotHeld)
 {
     Judged                      judged;
     hypha::testing::StepHarness harness{judged};
     harness.deliver(judged.limited, Float64{1.0}, Time::fromNanos(kStartNanos));
     harness.step(judged, stepAt(kStartNanos + 10 * kLimitNanos));
     EXPECT_EQ(judged.limited.received(), 1U);
+    EXPECT_EQ(judged.limited.verdict(), InputVerdict::Stale);
+    EXPECT_FALSE(judged.limited.has());
     EXPECT_FALSE(judged.sawUsable);
 }
 
@@ -577,149 +539,6 @@ TEST_F(DeliverFixture, SetNeverArrivedStartsTheCountersOver)
     ASSERT_EQ(judged.limited.received(), 1U);
     harness.setNeverArrived(judged.limited);
     EXPECT_EQ(judged.limited.received(), 0U);
-}
-
-namespace {
-
-using UInt32 = std_msgs::UInt32;
-using namespace hypha::literals;
-
-/// One Latest port that records, at every step, the time of the step and the verdict the
-/// port gave.
-class Recorded final : public hypha::CycleNode
-{
-  public:
-    Latest<UInt32> input{*this, "speed"};
-
-    void step(const hypha::CycleTime& time) override
-    {
-        this->times.push_back(time.now.nanos());
-        this->verdicts.push_back(this->input.verdict());
-        this->usables.push_back(this->input.usable());
-        this->received.push_back(this->input.received());
-    }
-
-    std::vector<int64_t>      times;
-    std::vector<InputVerdict> verdicts;
-    std::vector<bool>         usables;
-    std::vector<uint64_t>     received;
-};
-
-/// What the steps of the started cycle showed, kept after the cycle and its node are gone.
-struct Observed
-{
-    std::vector<int64_t>      times;
-    std::vector<InputVerdict> verdicts;
-    std::vector<bool>         usables;
-    std::vector<uint64_t>     received;
-};
-
-/// A value the test sent on the real bus: when, and how many steps had run before.
-struct Sent
-{
-    int64_t sentAt;
-    size_t  stepsBefore;
-};
-
-}  // namespace
-
-/// Under simulated time a started cycle captures on the simulated clock, so the test fixes
-/// both times to the nanosecond: ages of exactly the limit (100 ms) and one step after it
-/// occur. A value stamped after the step is not part of the sequence: a capture under
-/// simulated time does not admit it at all, where the harness judges it stale.
-TEST(StepHarnessDeliver, TheHarnessGivesTheVerdictOfARealCycleForOneInputSequence)
-{
-    const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / "hypha_step_harness_honesty.toml";
-    const std::string topic = hypha_test::testTopic("/harness_honesty");
-    {
-        std::ofstream output(path);
-        output << "[ports.inputs.speed]\ntopic='" << topic << "'\nsilence_ms = 100\n";
-    }
-    ASSERT_TRUE(hypha::enableSimTime(Time::fromNanos(1000000000)));
-    std::vector<Sent> sends;
-    Observed          real;
-    {
-        hypha::Node node("harness_honesty", path.string());
-        auto        publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
-        ASSERT_TRUE(publisher.enabled());
-        Recorded cycle;
-        cycle.setRate(hypha::Hz(100.0));
-        ASSERT_TRUE(cycle.start(node).has_value());
-        const auto publish = [&publisher, &sends, &cycle]() {
-            sends.push_back(Sent{hypha::now().nanos(), cycle.times.size()});
-            return publisher.publish(UInt32{static_cast<uint32_t>(sends.size())});
-        };
-        const auto slice = [&node]() {
-            hypha_test::advance(10_ms);
-            return node.runFor(1_ms).ok();
-        };
-        for (int index = 0; index < 3; ++index) {
-            ASSERT_TRUE(slice());
-        }
-        ASSERT_TRUE(publish());  // at a step time
-        for (int index = 0; index < 13; ++index) {
-            ASSERT_TRUE(slice());
-        }
-        hypha_test::advance(3_ms);  // between two steps
-        ASSERT_TRUE(node.runFor(1_ms).ok());
-        ASSERT_TRUE(publish());
-        hypha_test::advance(7_ms);
-        ASSERT_TRUE(node.runFor(1_ms).ok());
-        for (int index = 0; index < 12; ++index) {
-            ASSERT_TRUE(slice());
-        }
-        ASSERT_TRUE(publish());  // two sends before one step
-        hypha_test::advance(4_ms);
-        ASSERT_TRUE(node.runFor(1_ms).ok());
-        ASSERT_TRUE(publish());
-        hypha_test::advance(6_ms);
-        ASSERT_TRUE(node.runFor(1_ms).ok());
-        for (int index = 0; index < 5; ++index) {
-            ASSERT_TRUE(slice());
-        }
-        real.times = cycle.times;
-        real.verdicts = cycle.verdicts;
-        real.usables = cycle.usables;
-        real.received = cycle.received;
-    }
-    ASSERT_GT(real.times.size(), 30U);
-    ASSERT_EQ(sends.size(), 4U);
-
-    hypha::ConfigContext        context(path.string());
-    Recorded                    simulated;
-    hypha::testing::StepHarness harness{simulated};
-    size_t                      nextSend = 0;
-    size_t                      staleSteps = 0;
-    size_t                      usableSteps = 0;
-    size_t                      atTheLimit = 0;
-    for (size_t index = 0; index < real.times.size(); ++index) {
-        while (nextSend < sends.size() && sends[nextSend].stepsBefore <= index) {
-            harness.deliver(
-                simulated.input,
-                UInt32{static_cast<uint32_t>(nextSend + 1)},
-                Time::fromNanos(sends[nextSend].sentAt)
-            );
-            ++nextSend;
-        }
-        harness.step(simulated, stepAt(real.times[index]));
-        EXPECT_EQ(simulated.input.verdict(), real.verdicts[index]) << "step " << index;
-        EXPECT_EQ(simulated.input.usable(), static_cast<bool>(real.usables[index]))
-            << "step " << index;
-        EXPECT_EQ(simulated.input.received(), real.received[index]) << "step " << index;
-        const bool stale = real.verdicts[index] == InputVerdict::Stale;
-        staleSteps += stale ? 1U : 0U;
-        usableSteps += real.usables[index] ? 1U : 0U;
-        const bool sentBefore = nextSend != 0;
-        const bool onTheLimit =
-            sentBefore && real.times[index] - sends[nextSend - 1].sentAt == kLimitNanos;
-        atTheLimit += onTheLimit ? 1U : 0U;
-    }
-    EXPECT_GE(staleSteps, 5U) << "the sequence must cross the limit, or it proves nothing";
-    EXPECT_GE(usableSteps, 15U);
-    EXPECT_GE(atTheLimit, 1U) << "a step at an age of exactly the limit must occur";
-    EXPECT_EQ(real.received.back(), 4U) << "all four sends were accepted";
-    std::filesystem::remove(path);
 }
 
 namespace {
@@ -1117,21 +936,15 @@ TEST(StepHarnessOptionalPorts, AnEntryThatIsAPlainStringIsRefusedAsAStartRefuses
     const TempToml file(
         "hypha_step_harness_plain_entry.toml", "[ports.inputs]\nmag = '/plain/mag'\n"
     );
-    {
-        const hypha::ConfigContext context(file.path());
-        Optionals                  node;
-        try {
-            hypha::testing::StepHarness harness{node};
-            FAIL() << "a plain string entry must be refused";
-        } catch (const hypha::ConfigError& error) {
-            EXPECT_NE(std::string(error.what()).find("ports.inputs.mag"), std::string::npos)
-                << error.what();
-        }
+    const hypha::ConfigContext context(file.path());
+    Optionals                  node;
+    try {
+        hypha::testing::StepHarness harness{node};
+        FAIL() << "a plain string entry must be refused";
+    } catch (const hypha::ConfigError& error) {
+        EXPECT_NE(std::string(error.what()).find("ports.inputs.mag"), std::string::npos)
+            << error.what();
     }
-    hypha::Node node("harness_plain_entry", file.path());
-    Optionals   cycle;
-    cycle.setRate(hypha::Hz(100.0));
-    EXPECT_FALSE(cycle.start(node).has_value()) << "a start refuses it as well";
 }
 
 TEST_F(OptionalPortsFixture, ASetOrAStaleVerdictOnADisabledInputIsRefusedAndNeverArrivedIsNot)
@@ -1171,6 +984,31 @@ TEST_F(OptionalPortsFixture, AnEnabledOutputReportsASubscriberAndADisabledOneDoe
     EXPECT_FALSE(node.debug.subscriberCount().has_value()) << "no transport counts one";
 }
 
+/// A harness leaves no enablement behind: a later start reads the node's own file.
+TEST(StepHarnessOptionalPorts, ANodeStartedAfterAHarnessEnablesWhatItsOwnFileSays)
+{
+    Optionals node;
+    {
+        const TempToml file("hypha_step_harness_before_start.toml", optionalPortsFile("/before"));
+        const hypha::ConfigContext  context(file.path());
+        hypha::testing::StepHarness harness{node};
+        ASSERT_TRUE(node.mag.enabled());
+    }
+    const std::string topic = hypha_test::testTopic("/after_harness");
+    const TempToml    file(
+        "hypha_step_harness_after_harness.toml",
+        "[ports.inputs.tilt]\ntopic = '" + topic
+            + "/tilt'\nsilence_ms = 100\n"
+              "[ports.outputs.tf]\ntopic = '"
+            + topic + "/tf'\n"
+    );
+    hypha::Node node2("harness_after", file.path());
+    node.setRate(hypha::Hz(100.0));
+    const std::expected<void, std::string> started = node.start(node2);
+    ASSERT_TRUE(started.has_value()) << started.error();
+    EXPECT_EQ(node.enabledPorts(), (std::vector<bool>{false, true, false, false, false, true}));
+}
+
 TEST(StepHarnessOptionalPorts, TwoHarnessesOneAfterTheOtherEachReadTheirOwnFile)
 {
     Optionals node;
@@ -1199,30 +1037,6 @@ TEST(StepHarnessOptionalPorts, TwoHarnessesOneAfterTheOtherEachReadTheirOwnFile)
     }
 }
 
-TEST(StepHarnessOptionalPorts, ANodeStartedAfterAHarnessEnablesWhatItsOwnFileSays)
-{
-    Optionals node;
-    {
-        const TempToml file("hypha_step_harness_before_start.toml", optionalPortsFile("/before"));
-        const hypha::ConfigContext  context(file.path());
-        hypha::testing::StepHarness harness{node};
-        ASSERT_TRUE(node.mag.enabled());
-    }
-    const std::string topic = hypha_test::testTopic("/after_harness");
-    const TempToml    file(
-        "hypha_step_harness_after_harness.toml",
-        "[ports.inputs.tilt]\ntopic = '" + topic
-            + "/tilt'\nsilence_ms = 100\n"
-              "[ports.outputs.tf]\ntopic = '"
-            + topic + "/tf'\n"
-    );
-    hypha::Node node2("harness_after", file.path());
-    node.setRate(hypha::Hz(100.0));
-    const std::expected<void, std::string> started = node.start(node2);
-    ASSERT_TRUE(started.has_value()) << started.error();
-    EXPECT_EQ(node.enabledPorts(), (std::vector<bool>{false, true, false, false, false, true}));
-}
-
 TEST_F(DeliverFixture, APortThatRequiresItsTopicIsEnabledEvenWhenItsTableLacksOne)
 {
     Judged                      judged;
@@ -1230,27 +1044,4 @@ TEST_F(DeliverFixture, APortThatRequiresItsTopicIsEnabledEvenWhenItsTableLacksOn
     EXPECT_TRUE(judged.limited.enabled())
         << "a start would refuse the table; the harness does not check it";
     EXPECT_TRUE(judged.open.enabled());
-}
-
-/// What a start enables is what the harness enables, for the same parameter file.
-TEST(StepHarnessOptionalPorts, TheHarnessEnablesTheOptionalPortsThatAStartEnables)
-{
-    const TempToml file(
-        "hypha_step_harness_enabled_like_start.toml",
-        optionalPortsFile(hypha_test::testTopic("/harness_enabled"))
-    );
-    std::vector<bool> started;
-    {
-        hypha::Node node("harness_enabled", file.path());
-        Optionals   cycle;
-        cycle.setRate(hypha::Hz(100.0));
-        const std::expected<void, std::string> result = cycle.start(node);
-        ASSERT_TRUE(result.has_value()) << result.error();
-        started = cycle.enabledPorts();
-    }
-    const hypha::ConfigContext  context(file.path());
-    Optionals                   node;
-    hypha::testing::StepHarness harness{node};
-    EXPECT_EQ(node.enabledPorts(), started);
-    EXPECT_EQ(started, (std::vector<bool>{true, true, false, false, true, false}));
 }

@@ -148,13 +148,7 @@ class Port
 
     /// @brief Record @p status as this step's failure and throw it. The failure stands
     ///        also when the step catches the exception.
-    [[noreturn]] void failStep(::HyphaStatus status, const std::string& what)
-    {
-        if (!this->stepFailure_.has_value()) {
-            this->stepFailure_ = status;
-        }
-        throw detail::StepFailure(status, what);
-    }
+    [[noreturn]] void failStep(::HyphaStatus status, const std::string& what);
 
     /// @brief Refuse a configuration call once the cycle has started.
     void refuseAfterStart(const char* call) const;
@@ -189,27 +183,9 @@ class Port
 namespace detail {
 
 /// @brief The text of a failed start().
-inline std::string cycleFailure(const std::string& cycleName, const std::string& where, int status)
-{
-    std::string text = "hypha: cycle '" + cycleName + "': ";
-    if (!where.empty()) {
-        text += where + ": ";
-    }
-    text += Status(static_cast<::HyphaStatus>(status)).name();
-    const std::string reason = backend::lastError();
-    if (!reason.empty()) {
-        text += ": " + reason;
-    }
-    return text;
-}
+std::string cycleFailure(const std::string& cycleName, const std::string& where, int status);
 
-inline std::string describePort(const char* kind, const TopicSource& topic)
-{
-    if (topic.fromParam()) {
-        return std::string(kind) + " '" + topic.paramName + "'";
-    }
-    return std::string(kind) + " source";
-}
+std::string describePort(const char* kind, const TopicSource& topic);
 
 /// @brief The ports one runner may touch. release() clears it, so no tick reaches a port
 ///        after the cycle was released, even when the C ABI refuses the destroy.
@@ -227,12 +203,7 @@ struct StepLeave
 {
     const std::vector<Port*>& ports;
 
-    ~StepLeave()
-    {
-        for (Port* port : this->ports) {
-            port->leaveStep();
-        }
-    }
+    ~StepLeave();
 };
 
 /// @brief Makes the emission collection available only during the user step.
@@ -240,24 +211,12 @@ struct StepEmission
 {
     CycleLink& link;
 
-    StepEmission(CycleLink& owner, HyphaCycleEmission* emission) : link(owner)
-    {
-        this->link.emission = emission;
-        for (Port* port : this->link.ports) {
-            port->setEmission(emission);
-        }
-    }
+    StepEmission(CycleLink& owner, HyphaCycleEmission* emission);
 
     StepEmission(const StepEmission&) = delete;
     StepEmission& operator=(const StepEmission&) = delete;
 
-    ~StepEmission()
-    {
-        this->link.emission = nullptr;
-        for (Port* port : this->link.ports) {
-            port->setEmission(nullptr);
-        }
-    }
+    ~StepEmission();
 };
 
 /// @brief Runs the ports and the step for one registered cycle on every tick.

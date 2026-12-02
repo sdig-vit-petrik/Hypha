@@ -52,59 +52,19 @@ enum class Failure {
 };
 
 /// @brief The exit code of runNode() for @p failure in @p phase.
-inline int exitCodeFor(std::string_view phase, Failure failure)
-{
-    if (failure == Failure::FailRun) {
-        return kExitRuntime;
-    }
-    if (failure == Failure::FailRunConfiguration) {
-        return kExitConfiguration;
-    }
-    if (failure == Failure::RunResult) {
-        return kExitRuntime;
-    }
-    if (phase == kPhaseRun) {
-        return kExitRuntime;
-    }
-    if (failure == Failure::ConfigError) {
-        return kExitConfiguration;
-    }
-    const bool configurationPhase =
-        phase == kPhaseConfigurationLoading || phase == kPhaseConfigurationCheck;
-    if (configurationPhase) {
-        return kExitConfiguration;
-    }
-    return kExitRuntime;
-}
+int exitCodeFor(std::string_view phase, Failure failure);
 
 /// @brief The first failure an application reports. Thread-safe.
 class RunFailure
 {
   public:
     /// @return True only for the first reason. Later reasons, and their kind, are dropped.
-    bool record(const std::string& reason, Failure kind)
-    {
-        const std::lock_guard<std::mutex> lock(this->mutex_);
-        if (this->reason_.has_value()) {
-            return false;
-        }
-        this->reason_ = reason;
-        this->kind_ = kind;
-        return true;
-    }
+    bool record(const std::string& reason, Failure kind);
 
     /// @return Failure::FailRun or Failure::FailRunConfiguration, as the first report gave.
-    Failure kind() const
-    {
-        const std::lock_guard<std::mutex> lock(this->mutex_);
-        return this->kind_;
-    }
+    Failure kind() const;
 
-    bool failed() const
-    {
-        const std::lock_guard<std::mutex> lock(this->mutex_);
-        return this->reason_.has_value();
-    }
+    bool failed() const;
 
   private:
     mutable std::mutex         mutex_;
@@ -113,30 +73,19 @@ class RunFailure
 };
 
 /// @return The fields of a run outcome, as numbers, for one log line.
-inline std::string describeRun(const RunResult& result)
-{
-    return "call status " + std::string(result.call().name()) + ", stop reason "
-         + std::to_string(static_cast<int>(result.reason())) + ", run status "
-         + std::string(result.status().name()) + ", failed attachment "
-         + std::to_string(result.failedAttachment());
-}
+std::string describeRun(const RunResult& result);
 
 /// @brief Requests a stop when it goes out of scope: runNode() declares it after the
 ///        application, so it runs before the application's destructor joins its threads.
 class StopOnExit
 {
   public:
-    explicit StopOnExit(std::stop_source& source) : source_(source)
-    {
-    }
+    explicit StopOnExit(std::stop_source& source);
 
     StopOnExit(const StopOnExit&) = delete;
     StopOnExit& operator=(const StopOnExit&) = delete;
 
-    ~StopOnExit()
-    {
-        this->source_.request_stop();
-    }
+    ~StopOnExit();
 
   private:
     std::stop_source& source_;
@@ -149,20 +98,7 @@ class NodeReport
   public:
     /// @brief Open both publishers and the timer, and publish.
     /// @throws std::runtime_error when an endpoint or a snapshot is refused.
-    explicit NodeReport(Node& node)
-        : manifest_(
-              node.advertise<hypha_msgs::NodeIntrospection>(Topic{"~/introspection"}, latched)
-          )
-        , state_(node.advertise<hypha_msgs::NodeState>(Topic{"~/state"}))
-        , timer_(node.timer(Duration::fromSeconds(1.0), Tick{this}))
-    {
-        // The publishers above are rows of the manifest, so the snapshot comes last.
-        const bool manifestSent = this->manifest_.publish(require(introspect(), "node manifest"));
-        if (!manifestSent) {
-            require(this->manifest_.lastPublishStatus(), "node manifest");
-        }
-        this->publishState();
-    }
+    explicit NodeReport(Node& node);
 
     NodeReport(const NodeReport&) = delete;
     NodeReport& operator=(const NodeReport&) = delete;
@@ -181,14 +117,7 @@ class NodeReport
         }
     };
 
-    void publishState()
-    {
-        const std::expected<hypha_msgs::NodeState, Status> state = nodeState();
-        if (state) {
-            // A state above the payload bound of `report` is TooLarge: counted and warned.
-            static_cast<void>(this->state_.publishOrWarn(*state));
-        }
-    }
+    void publishState();
 
     Publisher<hypha_msgs::NodeIntrospection> manifest_;
     Publisher<hypha_msgs::NodeState>         state_;
@@ -225,96 +154,36 @@ class ApplicationNode
     /// application runs, so a worker that waits on it, with hypha::sleepFor()
     /// (`hypha/worker.h`) or a `std::condition_variable_any`, is ready to be
     /// joined there. Valid from the constructor on; a worker may take it by copy.
-    std::stop_token stopToken() const
-    {
-        return this->stopSource_.get_token();
-    }
+    std::stop_token stopToken() const;
 
     /// @brief Report a fatal application failure and end the run as failed. Thread-safe.
     ///
     /// The first reason makes runNode return kExitRuntime; later calls do nothing. A cycle
     /// step that returns after the call sends none of its messages. Call it from setup() or
     /// later, including during destruction; join the application's threads in its destructor.
-    void failRun(const std::string& reason)
-    {
-        this->fail(reason, detail::Failure::FailRun);
-    }
+    void failRun(const std::string& reason);
 
     /// @brief Report that the run failed because the configuration is wrong. Thread-safe.
     ///
     /// For a fault of the parameter file that only the running application can establish, such
     /// as a first frame larger than the configured limit. As failRun(const std::string&), but
     /// runNode returns kExitConfiguration, which a supervisor does not restart.
-    void failRun(const ConfigError& error)
-    {
-        this->fail(error.what(), detail::Failure::FailRunConfiguration);
-    }
+    void failRun(const ConfigError& error);
 
   private:
     template <typename App, typename... Args>
     friend int runNode(int argc, char** argv, std::string nodeName, Args&&... args);
 
-    void fail(const std::string& reason, detail::Failure kind)
-    {
-        const bool firstFailure = this->failure_ == nullptr || this->failure_->record(reason, kind);
-        if (!firstFailure) {
-            return;
-        }
-        detail::error("application failed: " + reason);
-        backend::runFail();
-    }
+    void fail(const std::string& reason, detail::Failure kind);
 
-    virtual std::expected<void, std::string> commit(Node&)
-    {
-        return {};
-    }
+    virtual std::expected<void, std::string> commit(Node&);
 
     /// The steps after the application object exists; @p phase names the current one.
     /// @return The exit code of the run, or nothing when simulated time went back. An
     ///         exception goes to the caller.
     static std::optional<int> runLifecycle(
         Node& node, ApplicationNode& lifecycle, detail::RunFailure& failure, const char*& phase
-    )
-    {
-        phase = "setup";
-        lifecycle.setup(node);
-        if (failure.failed()) {
-            return detail::exitCodeFor(phase, failure.kind());
-        }
-        phase = "cycle start";
-        const std::expected<void, std::string> committed = lifecycle.commit(node);
-        if (!committed) {
-            throw std::runtime_error(committed.error());
-        }
-        phase = detail::kPhaseConfigurationCheck;
-        const std::vector<std::string> unread = config().unreadKeys();
-        if (!unread.empty()) {
-            std::string joined;
-            for (const std::string& key : unread) {
-                joined += (joined.empty() ? "" : ", ") + key;
-            }
-            throw std::runtime_error("unread parameter(s): " + joined);
-        }
-        phase = "node report";
-        const detail::NodeReport report(node);
-        phase = "started";
-        lifecycle.started(node);
-        if (failure.failed()) {
-            return detail::exitCodeFor(phase, failure.kind());
-        }
-        // A stop requested during start-up is kept: the run then returns at once.
-        phase = detail::kPhaseRun;
-        const RunResult result = node.run();
-        const bool      rewound = result.status() == Status::ClockRewound;
-        if (rewound) {
-            return std::nullopt;
-        }
-        if (!result.ok()) {
-            detail::error("node run failed: " + detail::describeRun(result));
-            return detail::exitCodeFor(phase, detail::Failure::RunResult);
-        }
-        return kExitClean;
-    }
+    );
 
     /// One start of runNode(). @return The exit code, or nothing when simulated time went back.
     template <typename App, typename... Args>

@@ -74,15 +74,7 @@ class CycleNode
   private:
     /// A refused cycle configuration throws ConfigError; any other refusal stays a runtime
     /// failure.
-    std::expected<void, std::string> commit(Node& node) final
-    {
-        const std::expected<void, std::string> started = this->start(node);
-        const bool configurationRefused = !started && this->startRefusedByConfiguration();
-        if (configurationRefused) {
-            throw ConfigError(started.error());
-        }
-        return started;
-    }
+    std::expected<void, std::string> commit(Node& node) final;
 };
 
 namespace detail {
@@ -98,21 +90,5 @@ struct NodeStep
 };
 
 }  // namespace detail
-
-inline std::expected<void, std::string> CycleNode::start(Node& node)
-{
-    const std::optional<double> rate =
-        config("cycle").optional<double>("rate_hz", constraints::positive());
-    if (rate.has_value()) {
-        if (this->hasRate()) {
-            throw ConfigError(
-                "hypha: cycle node: the rate is set by setRate() and by rate_hz of [cycle]; "
-                "keep one"
-            );
-        }
-        this->setRate(Hz(*rate));
-    }
-    return Cycle::start(node, detail::NodeStep{this});
-}
 
 }  // namespace hypha

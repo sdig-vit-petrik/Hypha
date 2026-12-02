@@ -67,12 +67,11 @@ PROD_RATCHET = {
 # Prefer topic splits (<suite>/<topic>.rs, docs/<doc>/<topic>.md) when adding to these.
 SOFT_RATCHET = {
     # tests (>600)
-    "crates/hypha-cxx/test/test_step_harness.cpp": 1206,
-    "crates/hypha-cxx/test/test_cycle_node.cpp": 1359,
-    "crates/hypha-cxx/test/test_input_supervision.cpp": 851,
+    "crates/hypha-cxx/test/test_step_harness.cpp": 1025,
+    "crates/hypha-cxx/test/test_cycle_node.cpp": 1135,
+    "crates/hypha-cxx/test/test_input_supervision.cpp": 680,
     "crates/hypha_iceoryx2/tests/service_transport.rs": 898,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 853,
-    "crates/hypha-cxx/test/test_topic_overloading.cpp": 762,
     "apps/hypha_tools/tests/play_flow_control.rs": 757,
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 753,
     "crates/hypha_msggen/tests/emit_cpp.rs": 715,
@@ -148,7 +147,7 @@ if errors:
 # 4. Ice-cream-cone test pyramid ratchet: forbid top-layer tests (ffi/cxx/tools)
 #    from growing beyond their current share of total test LOC. Lower this ceiling
 #    as pure-core tests grow and top-layer integration monoliths shrink.
-MAX_TOP_TEST_SHARE_PCT = 51.7
+MAX_TOP_TEST_SHARE_PCT = 51.3
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
 MAX_TEST_SLEEPS = 154
 SLEEP_ALLOWLIST = frozenset({

@@ -171,7 +171,7 @@ class ControlManager final : public hypha::CycleNode {
   during a step of any cycle of the node leaves after that step, and `reply()` returns `Ok` at once. If
   that step then fails, the client reads `ServerLost` (`server step failed`) and the `Deferred` is used
   up. An answer that cannot leave after the step is logged. Answered on another thread or in a plain
-  callback, it leaves at once. A chain of calls is a `hypha::Sequence` (section 8.6).
+  callback, it leaves at once.
 - Calls: `call()` stages a call: `Sent`, `Busy` (the port has `outstanding` calls in flight,
   default 1, this step's included) or `TooLarge`. A sent call leaves after the step, stamped with its
   time. A failed step sends none: each call it staged ends `NotSent`, which the next step reads.
@@ -195,90 +195,3 @@ class ControlManager final : public hypha::CycleNode {
   sent its outputs.
 - A `testing::StepHarness` drives these ports with the test as client and server, by the same rules
   (section 5.4, "Test a step without a bus").
-
-### 8.6 A chain of calls: `hypha::Sequence`
-
-A callback that calls one service after another and then replies (MRS `uav_manager`'s takeoff,
-`docs/design/native-services.md` §8.2) is a `hypha::Task`, a C++ coroutine that a `hypha::Sequence`
-runs over steps. It is a tier-2 companion: include `<hypha/sequence.h>`. It reads in the order of the
-ROS callback, and each failure is a value the code handles.
-
-```cpp
-class UavManager final : public hypha::CycleNode {
-  public:
-    Requests<std_srvs::Trigger> takeoff{*this, "takeoff"};
-    Calls<mrs_msgs::String>     switchController{*this, "switch_controller"};
-    Calls<mrs_msgs::String>     switchTracker{*this, "switch_tracker"};
-    Calls<mrs_msgs::Vec1>       trackerTakeoff{*this, "tracker_takeoff"};
-    Calls<std_srvs::SetBool>    toggleOutput{*this, "toggle_output"};
-    Calls<std_srvs::SetBool>    arming{*this, "arming"};
-    Calls<std_srvs::Trigger>    eland{*this, "eland"};
-
-    void step(const hypha::CycleTime& time) override {
-        for (hypha::Request<std_srvs::Trigger>& request : this->takeoff.requests()) {
-            if (this->takeoffSeq_.running()) {
-                request.reply({.success = false, .message = "takeoff in progress"});
-            } else {
-                this->takeoffSeq_.start(request.defer(), this->runTakeoff());
-            }
-        }
-        this->takeoffSeq_.advance(time);  // in every step while it runs
-    }
-
-  private:
-    hypha::Task<std_srvs::Trigger::Response> runTakeoff() {
-        auto a = co_await hypha::call(this->switchController, {.value = "MpcController"});
-        if (!succeeded(a)) co_return co_await this->disarm("could not activate the controller", a);
-        auto b = co_await hypha::call(this->switchTracker, {.value = "LandoffTracker"});
-        if (!succeeded(b)) co_return co_await this->disarm("could not activate the tracker", b);
-        co_await hypha::sleepFor(hypha::Duration::fromMillis(300));  // the motors ramp up
-        auto c = co_await hypha::call(this->trackerTakeoff, {.goal = this->takeoffHeight_});
-        if (!succeeded(c)) {
-            auto e = co_await hypha::call(this->eland, {});
-            co_return {.success = false,
-                       .message = "takeoff was not successful (" + c.description() + "); eland: "
-                                  + e.description()};
-        }
-        co_return {.success = true, .message = "taking off"};
-    }
-
-    /// Turn the output off, then disarm, and fail the takeoff with the reason.
-    template <typename Srv>
-    hypha::Task<std_srvs::Trigger::Response> disarm(std::string what, hypha::CallResult<Srv> why) {
-        co_await hypha::call(this->toggleOutput, {.data = false});
-        co_await hypha::call(this->arming, {.data = false});
-        co_return {.success = false, .message = what + " (" + why.description() + ")"};
-    }
-
-    template <typename Srv>
-    static bool succeeded(const hypha::CallResult<Srv>& r) { return r.ok() && r.response().success; }
-
-    hypha::Sequence<std_srvs::Trigger> takeoffSeq_;
-    double                             takeoffHeight_{1.5};
-};
-```
-
-- `co_await hypha::call(port, request)` stages the call as `port.call()` does and resumes with its
-  `CallResult` in the first step that reads the outcome (answered, refused, no server, not sent, server
-  lost, timeout). A `Busy` or `TooLarge` call resumes at once as `NotSent` with that status.
-- `co_await hypha::sleepFor(d)` resumes at the first `advance()` at least `d` of step time later;
-  `co_await hypha::until(pred)` once `pred()` holds, checked when reached and at each `advance()`. A Task
-  may `co_await` another Task (`disarm()` above).
-- `start(request.defer(), task)` begins the Task at the next `advance(time)`, which runs it until it
-  waits on something not ready. Its `co_return` answers the request, which leaves after the step.
-  `hypha::Sequence<>` runs a Task that answers nothing, such as work after the answer. `running()`,
-  `waitingFor()` (`the outcome of a call to 'switch_tracker'`, `the end of a sleep`, `a condition`) and
-  `lastAnswer()` show where it is.
-- A Task or an `advance()` that throws ends the sequence, refuses the request with the reason and
-  rethrows: the step fails, and its client reads `ServerLost`. Destroying a running sequence refuses its
-  request.
-- A step that does not read an outcome drops it, so call `advance()` in every step while the sequence
-  runs; otherwise the next `advance()` throws `std::logic_error` naming the port. Read no other outcome
-  of a port the sequence waits on, and keep no reference to step-local data or an input's value across
-  a `co_await`.
-- The sequence follows the step's inputs and time alone, so a replay repeats it. One frame is
-  allocated per Task called; `advance()` allocates nothing.
-
-`advance()` takes the step's time, not `hypha::now()`, so a sleep counts in step time under a
-`testing::StepHarness` too. `crates/hypha-cxx/companions/test/test_sequence.cpp` tests this takeoff
-with every failure branch, and `test_cycle_doc_examples.cpp` compiles the example.

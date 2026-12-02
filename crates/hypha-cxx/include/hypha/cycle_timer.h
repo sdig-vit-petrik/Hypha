@@ -52,46 +52,19 @@ class CycleTimer
 
     /// @brief A timer, anchored at its first poll.
     /// @throws std::invalid_argument for a period that is not positive.
-    explicit CycleTimer(Duration period) : period_(checked(period))
-    {
-    }
+    explicit CycleTimer(Duration period);
 
     /// @brief A timer at @p rate, anchored at its first poll.
     /// @throws std::invalid_argument for a rate that gives no positive period.
-    explicit CycleTimer(Hz rate) : CycleTimer(detail::periodFromHz(rate))
-    {
-    }
+    explicit CycleTimer(Hz rate);
 
     /// @brief The instants that passed by @p time, the step's time. Poll it first in the
     ///        step, before the step reads its ports, as ROS ran a due timer before the next
     ///        callback; and in every step, or the count spans the steps that did not poll.
-    [[nodiscard]] Tick poll(const CycleTime& time)
-    {
-        const Time now = time.now;
-        const bool wentBack = this->anchored_ && now < this->lastPoll_;
-        this->lastPoll_ = now;
-        if (!this->anchored_ || wentBack) {
-            this->anchored_ = true;
-            this->next_ = now + this->period_;
-            return {};
-        }
-        if (now < this->next_) {
-            return {};
-        }
-        const int64_t period = this->period_.nanos();
-        const int64_t passed = (now - this->next_).nanos() / period + 1;
-        this->next_ = this->next_ + Duration::fromNanos(detail::saturatingMul(passed, period));
-        return Tick{static_cast<uint64_t>(passed)};
-    }
+    [[nodiscard]] Tick poll(const CycleTime& time);
 
   private:
-    static Duration checked(Duration period)
-    {
-        if (period.nanos() <= 0) {
-            throw std::invalid_argument("hypha: a CycleTimer period must be positive");
-        }
-        return period;
-    }
+    static Duration checked(Duration period);
 
     Duration period_;
     bool     anchored_{false};

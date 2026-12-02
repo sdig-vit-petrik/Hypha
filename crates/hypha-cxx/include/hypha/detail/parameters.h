@@ -95,29 +95,10 @@ std::optional<T> convertConfigValue(const HyphaConfigValue& value)
     }
 }
 
-[[noreturn]] inline void reportMalformedParameter(const std::string& name)
-{
-    throw ParameterError(
-        "hypha: parameter '" + name
-        + "' is set, but its value has another type than the node asked for, or "
-          "is out of that type's range"
-    );
-}
+[[noreturn]] void reportMalformedParameter(const std::string& name);
 
 /// A missing list, index or field is NotAvailable; a wrong kind is InvalidArgument.
-inline Status listReadStatus(HyphaParamResult result)
-{
-    switch (result) {
-        case HYPHA_PARAM_RESULT_OK:
-            return Status::Ok;
-        case HYPHA_PARAM_RESULT_ABSENT:
-            return Status::NotAvailable;
-        case HYPHA_PARAM_RESULT_MALFORMED:
-        case HYPHA_PARAM_RESULT_INVALID_ARGUMENT:
-            break;
-    }
-    return Status::InvalidArgument;
-}
+Status listReadStatus(HyphaParamResult result);
 
 /// @brief Read the scalar parameter @p name into @p out. A value of another type, or out of
 ///        the range of T, is MALFORMED and leaves @p out unchanged.
@@ -167,16 +148,8 @@ HyphaParamResult readListValue(
 
 /// @brief Number of elements in the TOML array `name`. A missing name is NotAvailable, a
 ///        scalar InvalidArgument.
-inline std::expected<size_t, Status>
-paramListLength(const std::string& name, const HyphaConfig* own = nullptr)
-{
-    size_t                 length = 0;
-    const HyphaParamResult result = backend::paramListLength(name, &length, own);
-    if (result != HYPHA_PARAM_RESULT_OK) {
-        return std::unexpected(listReadStatus(result));
-    }
-    return length;
-}
+std::expected<size_t, Status>
+paramListLength(const std::string& name, const HyphaConfig* own = nullptr);
 
 /// @brief Element `index` of the TOML array `name`, typed as T. A table element is read
 ///        through `field`, a dotted name such as "limits.max". Nested arrays are not
@@ -229,29 +202,7 @@ std::string expectedKindText()
     }
 }
 
-inline std::string storedValueText(const std::pair<HyphaParamResult, HyphaConfigValue>& read)
-{
-    if (read.first == HYPHA_PARAM_RESULT_MALFORMED) {
-        return "a table";
-    }
-    if (read.first != HYPHA_PARAM_RESULT_OK) {
-        return "no value";
-    }
-    const HyphaConfigValue& value = read.second;
-    switch (value.kind) {
-        case HYPHA_CONFIG_VALUE_BOOL:
-            return value.bool_value != 0 ? "true" : "false";
-        case HYPHA_CONFIG_VALUE_INT:
-            return std::format("{}", value.int_value);
-        case HYPHA_CONFIG_VALUE_FLOAT:
-            return std::format("{}", value.float_value);
-        case HYPHA_CONFIG_VALUE_TEXT:
-            return "\"" + std::string(value.text, value.text_len) + "\"";
-        default:
-            break;
-    }
-    return "an unknown value";
-}
+std::string storedValueText(const std::pair<HyphaParamResult, HyphaConfigValue>& read);
 
 template <typename T>
 std::string

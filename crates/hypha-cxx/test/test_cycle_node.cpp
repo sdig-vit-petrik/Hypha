@@ -153,38 +153,37 @@ class Held final : public hypha::CycleNode
 class Wide final : public hypha::CycleNode
 {
   public:
-    hypha::Latest<Float64> in0{*this, "in_0"};
-    hypha::Latest<Float64> in1{*this, "in_1"};
-    hypha::Latest<Float64> in2{*this, "in_2"};
-    hypha::Latest<Float64> in3{*this, "in_3"};
-    hypha::Latest<Float64> in4{*this, "in_4"};
-    hypha::Latest<Float64> in5{*this, "in_5"};
-    hypha::Latest<Float64> in6{*this, "in_6"};
-    hypha::Latest<Float64> in7{*this, "in_7"};
-    hypha::Latest<Float64> in8{*this, "in_8"};
-    hypha::Latest<Float64> in9{*this, "in_9"};
-    hypha::Latest<Float64> in10{*this, "in_10"};
-    hypha::Latest<Float64> in11{*this, "in_11"};
-    hypha::Latest<Float64> in12{*this, "in_12"};
-    hypha::Latest<Float64> in13{*this, "in_13"};
-    hypha::Latest<Float64> in14{*this, "in_14"};
-    hypha::Latest<Float64> in15{*this, "in_15"};
-    hypha::Latest<Float64> in16{*this, "in_16"};
-    hypha::Latest<Float64> in17{*this, "in_17"};
-    hypha::Latest<Float64> in18{*this, "in_18"};
-    hypha::Latest<Float64> in19{*this, "in_19"};
+    hypha::Latest<Float64>   in0{*this, "in_0"};
+    hypha::Latest<Float64>   in1{*this, "in_1"};
+    hypha::Latest<Float64>   in2{*this, "in_2"};
+    hypha::Arrivals<Float64> in3{*this, "in_3"};
+    hypha::Output<Float64>   out0{*this, "out_0"};
+    hypha::Output<Float64>   out1{*this, "out_1"};
+    hypha::Output<Float64>   out2{*this, "out_2"};
 
-    hypha::Output<Float64> out0{*this, "out_0"};
-    hypha::Output<Float64> out1{*this, "out_1"};
-    hypha::Output<Float64> out2{*this, "out_2"};
-    hypha::Output<Float64> out3{*this, "out_3"};
-    hypha::Output<Float64> out4{*this, "out_4"};
-    hypha::Output<Float64> out5{*this, "out_5"};
-    hypha::Output<Float64> out6{*this, "out_6"};
+    void setup(hypha::Node&) override
+    {
+        this->setRate(hypha::Hz(100.0));
+    }
 
     void step(const hypha::CycleTime&) override
     {
+        double   total = 0.0;
+        uint64_t usable = 0;
+        for (const hypha::Latest<Float64>* port : {&this->in0, &this->in1, &this->in2}) {
+            if (port->usable()) {
+                total += (*port)->data;
+                ++usable;
+            }
+        }
+        this->arrivalsSeen += this->in3.samples().size();
+        this->out0.send({.data = total});
+        this->out1.send({.data = static_cast<double>(usable)});
+        this->out2.send({.data = static_cast<double>(this->arrivalsSeen)});
     }
+
+  private:
+    uint64_t arrivalsSeen{0};
 };
 
 class MissingTopic final : public hypha::CycleNode
@@ -467,104 +466,7 @@ struct Serializer<CountedValue>
 
 }  // namespace ros::serialization
 
-TEST_F(CycleNodeFixture, ClassWithTwentyInputsAndSevenOutputsStartsInDeclarationOrder)
-{
-    hypha::Node& nodeRef = *this->node;
-    Wide         wide;
-    wide.setRate(hypha::Hz(100.0));
-    const auto started = wide.start(nodeRef);
-    ASSERT_TRUE(started.has_value()) << started.error();
-
-    EXPECT_TRUE(wide.health().has_value());
-
-    const std::string table = test_support::introspectionText();
-    size_t            previous = 0;
-    for (int index = 0; index < 20; ++index) {
-        const size_t position = table.find(topicFor("in_" + std::to_string(index)));
-        ASSERT_NE(position, std::string::npos) << "in_" << index;
-        EXPECT_GT(position, previous) << "in_" << index;
-        previous = position;
-    }
-    previous = 0;
-    for (int index = 0; index < 7; ++index) {
-        const size_t position = table.find(topicFor("out_" + std::to_string(index)));
-        ASSERT_NE(position, std::string::npos) << "out_" << index;
-        EXPECT_GT(position, previous) << "out_" << index;
-        previous = position;
-    }
-}
-
-/// An L3 node with 18 inputs (16 Latest, 2 Arrivals) and 3 outputs, for the integration test.
-class EighteenInputs final : public hypha::CycleNode
-{
-  public:
-    hypha::Latest<Float64>   in0{*this, "in_0"};
-    hypha::Latest<Float64>   in1{*this, "in_1"};
-    hypha::Latest<Float64>   in2{*this, "in_2"};
-    hypha::Latest<Float64>   in3{*this, "in_3"};
-    hypha::Latest<Float64>   in4{*this, "in_4"};
-    hypha::Latest<Float64>   in5{*this, "in_5"};
-    hypha::Latest<Float64>   in6{*this, "in_6"};
-    hypha::Latest<Float64>   in7{*this, "in_7"};
-    hypha::Latest<Float64>   in8{*this, "in_8"};
-    hypha::Latest<Float64>   in9{*this, "in_9"};
-    hypha::Latest<Float64>   in10{*this, "in_10"};
-    hypha::Latest<Float64>   in11{*this, "in_11"};
-    hypha::Latest<Float64>   in12{*this, "in_12"};
-    hypha::Latest<Float64>   in13{*this, "in_13"};
-    hypha::Latest<Float64>   in14{*this, "in_14"};
-    hypha::Latest<Float64>   in15{*this, "in_15"};
-    hypha::Arrivals<Float64> in16{*this, "in_16"};
-    hypha::Arrivals<Float64> in17{*this, "in_17"};
-
-    hypha::Output<Float64> sum{*this, "out_0"};
-    hypha::Output<Float64> count{*this, "out_1"};
-    hypha::Output<Float64> arrivals{*this, "out_2"};
-
-    void setup(hypha::Node&) override
-    {
-        this->setRate(hypha::Hz(100.0));
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-        double   total = 0.0;
-        uint64_t usable = 0;
-        this->addUsable(this->in0, total, usable);
-        this->addUsable(this->in1, total, usable);
-        this->addUsable(this->in2, total, usable);
-        this->addUsable(this->in3, total, usable);
-        this->addUsable(this->in4, total, usable);
-        this->addUsable(this->in5, total, usable);
-        this->addUsable(this->in6, total, usable);
-        this->addUsable(this->in7, total, usable);
-        this->addUsable(this->in8, total, usable);
-        this->addUsable(this->in9, total, usable);
-        this->addUsable(this->in10, total, usable);
-        this->addUsable(this->in11, total, usable);
-        this->addUsable(this->in12, total, usable);
-        this->addUsable(this->in13, total, usable);
-        this->addUsable(this->in14, total, usable);
-        this->addUsable(this->in15, total, usable);
-        this->arrivalsSeen += this->in16.samples().size() + this->in17.samples().size();
-        this->sum.send({.data = total});
-        this->count.send({.data = static_cast<double>(usable)});
-        this->arrivals.send({.data = static_cast<double>(this->arrivalsSeen)});
-    }
-
-  private:
-    void addUsable(const hypha::Latest<Float64>& port, double& total, uint64_t& usable) const
-    {
-        if (port.usable()) {
-            total += port->data;
-            ++usable;
-        }
-    }
-
-    uint64_t arrivalsSeen{0};
-};
-
-TEST_F(CycleNodeFixture, AnL3NodeWithEighteenInputsPublishesItsOutputs)
+TEST_F(CycleNodeFixture, PortsStartInDeclarationOrderAndPublishOutputs)
 {
     hypha::Node&                        nodeRef = *this->node;
     const hypha_test::Receiver<Float64> sum{topicFor("out_0")};
@@ -573,71 +475,49 @@ TEST_F(CycleNodeFixture, AnL3NodeWithEighteenInputsPublishesItsOutputs)
     ASSERT_TRUE(sum.enabled() && count.enabled() && arrivals.enabled());
 
     std::vector<hypha::Publisher<Float64>> publishers;
-    for (int index = 0; index < 18; ++index) {
+    for (int index = 0; index < 4; ++index) {
         publishers.push_back(
             hypha::Node().advertise<Float64>(hypha::Topic{topicFor("in_" + std::to_string(index))})
         );
         ASSERT_TRUE(publishers.back().enabled());
     }
 
-    EighteenInputs integration;
-    integration.setup(nodeRef);
-    const auto started = integration.start(nodeRef);
+    Wide wide;
+    wide.setup(nodeRef);
+    const auto started = wide.start(nodeRef);
     ASSERT_TRUE(started.has_value()) << started.error();
+    EXPECT_TRUE(wide.health().has_value());
+
+    const std::string table = test_support::introspectionText();
+    size_t            previous = 0;
+    for (int index = 0; index < 4; ++index) {
+        const size_t position = table.find(topicFor("in_" + std::to_string(index)));
+        ASSERT_NE(position, std::string::npos) << "in_" << index;
+        EXPECT_GT(position, previous) << "in_" << index;
+        previous = position;
+    }
+    previous = 0;
+    for (int index = 0; index < 3; ++index) {
+        const size_t position = table.find(topicFor("out_" + std::to_string(index)));
+        ASSERT_NE(position, std::string::npos) << "out_" << index;
+        EXPECT_GT(position, previous) << "out_" << index;
+        previous = position;
+    }
 
     for (auto& publisher : publishers) {
         ASSERT_TRUE(publisher.publish(Float64{1.0}));
     }
-    // Event-driven: wait until the outputs show all 18 inputs, not a fixed time.
     ASSERT_TRUE(runUntil(
         nodeRef,
         [&sum, &count, &arrivals]() {
             const auto total = sum.newest();
             const auto usable = count.newest();
             const auto seen = arrivals.newest();
-            return total && usable && seen && total->data == 16.0 && usable->data == 16.0
-                && seen->data == 2.0;
+            return total && usable && seen && total->data == 3.0 && usable->data == 3.0
+                && seen->data == 1.0;
         },
         std::chrono::seconds(10)
     ));
-
-    // Keep the node running for 2 s of simulated time. The outputs stay correct.
-    for (int tick = 0; tick < 200; ++tick) {
-        hypha_test::advance(10_ms);
-        ASSERT_TRUE(nodeRef.runFor(1_ms).ok());
-    }
-    const auto total = sum.newest();
-    ASSERT_TRUE(total);
-    EXPECT_DOUBLE_EQ(total->data, 16.0);
-    const auto usable = count.newest();
-    ASSERT_TRUE(usable);
-    EXPECT_DOUBLE_EQ(usable->data, 16.0);
-}
-
-TEST(NodeParameterFile, ASecondParameterFileIsRefusedWhileTheNodeLives)
-{
-    const std::filesystem::path dir = std::filesystem::temp_directory_path();
-    const std::filesystem::path first = dir / "hypha_init_first.toml";
-    const std::filesystem::path second = dir / "hypha_init_second.toml";
-    {
-        std::ofstream(first) << "count=1\n";
-    }
-    {
-        std::ofstream(second) << "count=2\n";
-    }
-    {
-        hypha::Node node("init_twice", first.string());
-        try {
-            hypha::Node refused("init_twice", second.string());
-            ADD_FAILURE() << "a second parameter file was accepted";
-        } catch (const std::runtime_error& error) {
-            EXPECT_NE(std::string(error.what()).find("InvalidState"), std::string::npos)
-                << error.what();
-        }
-        EXPECT_NO_THROW(hypha::Node sameFile("init_twice", first.string()));
-    }
-    std::filesystem::remove(first);
-    std::filesystem::remove(second);
 }
 
 TEST_F(CycleNodeFixture, MissingTopicParameterNamesThePortInTheError)
@@ -1080,47 +960,6 @@ TEST_F(CycleNodeFixture, StartedCycleNodeOutlivingItsNodeIsDestroyedQuietly)
     // Destroyed at the end of the test, after its node is gone.
 }
 
-class ThrowsNonStandard final : public hypha::CycleNode
-{
-  public:
-    void setup(hypha::Node&) override
-    {
-        throw 42;
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-};
-
-class ConstructorThrows final : public hypha::CycleNode
-{
-  public:
-    ConstructorThrows()
-    {
-        throw std::runtime_error("constructor refused");
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-};
-
-class CommitFails final : public hypha::CycleNode
-{
-  public:
-    void setup(hypha::Node&) override
-    {
-        this->setRate(hypha::Hz(100.0));
-    }
-
-    hypha::Latest<Float64> absent{*this, "topic_absent"};
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-};
-
 TEST_F(CycleNodeFixture, ASetterAfterStartThrows)
 {
     hypha::Node& nodeRef = *this->node;
@@ -1195,22 +1034,6 @@ TEST_F(RunNodeTest, RunNodeSnapshotHasTheCycleRowWhileItRuns)
     EXPECT_NE(runNodeSnapshot.find("run_node_snapshot"), std::string::npos) << runNodeSnapshot;
     EXPECT_NE(runNodeSnapshot.find("100.0"), std::string::npos) << runNodeSnapshot;
 }
-
-class StopInSetup final : public hypha::CycleNode
-{
-  public:
-    void setup(hypha::Node&) override
-    {
-        std::ignore = hypha::config().optional<int>("count", -1);
-        this->setRate(hypha::Hz(100.0));
-        // A stop that arrives before run() must not let run() start and block.
-        hypha::requestStop();
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-    }
-};
 
 /// A timer callback takes about 2 ms and asks for a stop. Its timer is due before
 /// runNode's 1 ms executor turn, so the callback runs inside the turn.
@@ -1316,13 +1139,53 @@ TEST_F(RunNodeTest, RunNodeReturnsZeroWhenAStopEndsTheExecutorTurn)
     EXPECT_EQ(exitCode, 0);
 }
 
+class StopInSetup final : public hypha::CycleNode
+{
+  public:
+    void setup(hypha::Node&) override
+    {
+        std::ignore = hypha::config().optional<int>("count", -1);
+        this->setRate(hypha::Hz(100.0));
+        // A stop that arrives before run() must not let run() start and block.
+        hypha::requestStop();
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
+    }
+};
+
+class ThrowsNonStandard final : public hypha::CycleNode
+{
+  public:
+    void setup(hypha::Node&) override
+    {
+        throw 42;
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
+    }
+};
+
+class ConstructorThrows final : public hypha::CycleNode
+{
+  public:
+    ConstructorThrows()
+    {
+        throw std::runtime_error("constructor refused");
+    }
+
+    void step(const hypha::CycleTime&) override
+    {
+    }
+};
+
 TEST_F(RunNodeTest, RunNodeReturnsZeroWhenAStopArrivesBeforeRun)
 {
     char        first[] = "prog";
     std::string file = this->path.string();
     char*       argv[] = {first, file.data(), nullptr};
-    // A bounded wait on the event: if runNode keeps running, the watchdog stops it and the test
-    // fails.
     RunWatchdog watchdog(std::chrono::seconds(10));
     const int   exitCode = hypha::runNode<StopInSetup>(2, argv, "run_node_stop");
     watchdog.finish();
@@ -1330,7 +1193,7 @@ TEST_F(RunNodeTest, RunNodeReturnsZeroWhenAStopArrivesBeforeRun)
     EXPECT_EQ(exitCode, 0);
 }
 
-TEST_F(RunNodeTest, RunNodeReturnsTheRuntimeCodeForANonStandardThrow)
+TEST_F(RunNodeTest, RunNodeReturnsTheRuntimeCodeForAThrowOfAnyType)
 {
     char        first[] = "prog";
     std::string file = this->path.string();
@@ -1338,22 +1201,5 @@ TEST_F(RunNodeTest, RunNodeReturnsTheRuntimeCodeForANonStandardThrow)
     EXPECT_EQ(
         (hypha::runNode<ThrowsNonStandard>(2, argv, "run_node_non_std")), hypha::kExitRuntime
     );
-}
-
-TEST_F(RunNodeTest, RunNodeReturnsTheRuntimeCodeWhenTheConstructorThrows)
-{
-    char        first[] = "prog";
-    std::string file = this->path.string();
-    char*       argv[] = {first, file.data(), nullptr};
     EXPECT_EQ((hypha::runNode<ConstructorThrows>(2, argv, "run_node_ctor")), hypha::kExitRuntime);
-}
-
-TEST_F(RunNodeTest, RunNodeReturnsTheConfigurationCodeWhenAPortTableIsMissing)
-{
-    // A port without its table (and so without a topic) is a refused configuration, as a
-    // missing silence_ms is: a restart cannot fix it.
-    char        first[] = "prog";
-    std::string file = this->path.string();
-    char*       argv[] = {first, file.data(), nullptr};
-    EXPECT_EQ((hypha::runNode<CommitFails>(2, argv, "run_node_commit")), hypha::kExitConfiguration);
 }

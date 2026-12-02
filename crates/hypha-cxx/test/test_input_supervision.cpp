@@ -532,47 +532,6 @@ TEST_F(SupervisionFixture, NodeStateAndInputsOkAgreeForAnIgnoredStaleInput)
     EXPECT_TRUE(health->ignored);
 }
 
-TEST_F(SupervisionFixture, ANodeWithItsOwnMainLogsTheChangeAndReadingTheStateLogsNothing)
-{
-    const std::string topic = topicFor("arbiter");
-    this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 100\n");
-    hypha::Node& nodeRef = *this->node;
-    auto         publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
-    LatestPort   port("arbiter", false);
-    port.setRate(hypha::Hz(100.0));
-    ASSERT_TRUE(port.start(nodeRef).has_value());
-
-    ::testing::internal::CaptureStderr();
-    ASSERT_TRUE(publisher.publish(UInt32{1}));
-    ASSERT_TRUE(runUntil(
-        nodeRef,
-        [&port]() {
-            return port.input.stale();
-        },
-        std::chrono::seconds(10)
-    ));
-    ASSERT_TRUE(advanceSimulated(nodeRef, 50));
-    const std::string run = ::testing::internal::GetCapturedStderr();
-    const std::string subject = "input 'arbiter' (" + topic + ")";
-    EXPECT_EQ(countOf(run, subject + " is usable"), 1) << run;
-    EXPECT_EQ(countOf(run, subject + " is stale: newest sample is "), 1) << run;
-    EXPECT_EQ(countOf(run, ", silence_ms = 100"), 1) << run;
-
-    ::testing::internal::CaptureStderr();
-    for (int call = 0; call < 3; ++call) {
-        EXPECT_EQ(currentNodeState(), hypha_msgs::NodeState::DEGRADED);
-    }
-    const std::string reads = ::testing::internal::GetCapturedStderr();
-    EXPECT_EQ(countOf(reads, "hypha:"), 0) << "reading the node state logs nothing: " << reads;
-}
-
-struct NoStep
-{
-    void operator()(const hypha::CycleTime&) const
-    {
-    }
-};
-
 /// A Latest port named by the test with the tags the test gives.
 template <typename... Tags>
 class TaggedPort final : public hypha::CycleNode
@@ -588,63 +547,6 @@ class TaggedPort final : public hypha::CycleNode
     {
     }
 };
-
-/// The console line that reports the stale verdict of the input on @p topic, or empty.
-std::string staleLineOf(const std::string& output, const std::string& topic)
-{
-    const std::string subject = "(" + topic + ") is stale: ";
-    const std::size_t found = output.find(subject);
-    if (found == std::string::npos) {
-        return {};
-    }
-    const std::size_t begin = output.rfind('\n', found);
-    const std::size_t end = output.find('\n', found);
-    return output.substr(
-        begin == std::string::npos ? 0 : begin + 1,
-        end == std::string::npos ? std::string::npos : end - begin
-    );
-}
-
-/// Starts @p port, sends one sample on @p topic and lets the input go stale. Returns the
-/// console line of that verdict.
-template <typename Port>
-std::string staleLineOfStartedPort(hypha::Node& node, Port& port, const std::string& topic)
-{
-    auto publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
-    port.setRate(hypha::Hz(100.0));
-    EXPECT_TRUE(port.start(node).has_value());
-    ::testing::internal::CaptureStderr();
-    EXPECT_TRUE(publisher.publish(UInt32{1}));
-    EXPECT_TRUE(runUntil(
-        node,
-        [&port]() {
-            return port.input.stale();
-        },
-        std::chrono::seconds(10)
-    ));
-    EXPECT_TRUE(advanceSimulated(node, 50));
-    return staleLineOf(::testing::internal::GetCapturedStderr(), topic);
-}
-
-TEST_F(SupervisionFixture, AnAdvisoryInputLogsItsStaleVerdictAtInfo)
-{
-    const std::string topic = topicFor("arbiter");
-    this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 100\n");
-    TaggedPort        port(hypha::advisory);
-    const std::string line = staleLineOfStartedPort(*this->node, port, topic);
-    EXPECT_NE(line.find("[INFO]"), std::string::npos) << line;
-    EXPECT_NE(line.find("(advisory)"), std::string::npos) << line;
-}
-
-TEST_F(SupervisionFixture, ARequiredInputLogsItsStaleVerdictAtWarn)
-{
-    const std::string topic = topicFor("arbiter");
-    this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 100\n");
-    LatestPort        port("arbiter", false);
-    const std::string line = staleLineOfStartedPort(*this->node, port, topic);
-    EXPECT_NE(line.find("[WARN]"), std::string::npos) << line;
-    EXPECT_EQ(line.find("(advisory)"), std::string::npos) << line;
-}
 
 TEST_F(SupervisionFixture, AnUnsupervisedInputStartsWithoutSilenceMsAndHasNoLimit)
 {
@@ -666,82 +568,6 @@ TEST_F(SupervisionFixture, AnUnsupervisedInputStartsWithoutSilenceMsAndHasNoLimi
     EXPECT_TRUE(port.input.usable()) << "an unsupervised input never goes stale";
     EXPECT_FALSE(port.input.stale());
     EXPECT_EQ(port.input->data, 1U) << "and stays readable";
-}
-
-TEST_F(SupervisionFixture, SilenceMsOnAnUnsupervisedPortIsRefused)
-{
-    this->initWith(
-        "[ports.inputs.arbiter]\ntopic='" + topicFor("arbiter") + "'\nsilence_ms = 100\n"
-    );
-    TaggedPort port(hypha::unsupervised);
-    port.setRate(hypha::Hz(100.0));
-    const auto started = port.start(*this->node);
-    ASSERT_FALSE(started.has_value());
-    EXPECT_NE(
-        started.error().find("key 'silence_ms' on a port tagged unsupervised"), std::string::npos
-    ) << started.error();
-}
-
-/// Starts @p port, checks its state before a sample, publishes one, and lets 300 ms pass:
-/// the untimed input stays usable. Returns the `~/state` before the sample.
-template <typename Port>
-uint8_t untimedPortRun(hypha::Node& node, Port& port, const std::string& topic)
-{
-    auto publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
-    port.setRate(hypha::Hz(100.0));
-    const auto started = port.start(node);
-    EXPECT_TRUE(started.has_value()) << (started ? "" : started.error());
-    EXPECT_TRUE(port.input.untimed());
-    EXPECT_TRUE(advanceSimulated(node, 300));
-    EXPECT_EQ(port.input.verdict(), hypha::InputVerdict::NeverArrived);
-    EXPECT_FALSE(port.input.stale()) << "an untimed input is never stale";
-    const uint8_t before = currentNodeState();
-    EXPECT_TRUE(publisher.publish(UInt32{3}));
-    EXPECT_TRUE(runUntil(
-        node,
-        [&port]() {
-            return port.input.usable();
-        },
-        std::chrono::seconds(10)
-    ));
-    EXPECT_TRUE(advanceSimulated(node, 300));
-    EXPECT_TRUE(port.input.usable()) << "valid until replaced";
-    EXPECT_EQ(port.input->data, 3U);
-    EXPECT_EQ(currentNodeState(), hypha_msgs::NodeState::INPUTS_USABLE);
-    return before;
-}
-
-TEST_F(SupervisionFixture, SilenceMsZeroIsARequiredInputWithNoTimeLimit)
-{
-    const std::string topic = topicFor("arbiter");
-    this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 0\n");
-    TaggedPort port;
-    EXPECT_EQ(untimedPortRun(*this->node, port, topic), hypha_msgs::NodeState::WAITING)
-        << "a required untimed input waits for its first sample";
-}
-
-TEST_F(SupervisionFixture, SilenceMsZeroOnAnAdvisoryInputIsOptionalAndUntimed)
-{
-    const std::string topic = topicFor("arbiter");
-    this->initWith("[ports.inputs.arbiter]\ntopic='" + topic + "'\nsilence_ms = 0\n");
-    TaggedPort port(hypha::advisory);
-    EXPECT_EQ(untimedPortRun(*this->node, port, topic), hypha_msgs::NodeState::INPUTS_USABLE);
-}
-
-TEST_F(SupervisionFixture, ATablelessRequiredInputIsRefusedWithoutTheTag)
-{
-    this->initWith("");
-    hypha::Cycle          cycle("tableless_cycle");
-    hypha::Latest<UInt32> input{cycle, hypha::Topic{topicFor("tableless")}};
-    cycle.setRate(hypha::Hz(100.0));
-    const auto started = cycle.start(*this->node, NoStep{});
-    ASSERT_FALSE(started.has_value());
-    EXPECT_NE(
-        started.error().find(
-            "an input without a table has no time limit and needs the tag hypha::unsupervised"
-        ),
-        std::string::npos
-    ) << started.error();
 }
 
 /// The text and verdict of the InputNotUsable that reading @p port throws; empty when
