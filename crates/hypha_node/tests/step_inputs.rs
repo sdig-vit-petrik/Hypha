@@ -142,7 +142,8 @@ fn a_step_that_cannot_run_is_an_error_and_not_a_silent_success() {
 }
 
 #[test]
-fn a_delivery_sent_before_the_epoch_is_refused() {
+fn a_delivery_sent_before_the_epoch_is_taken_as_sent_at_zero() {
     let mut cycle = cycle(HyphaCycleInputMode::Latest);
-    assert_eq!(cycle.deliver_input(0, &[b"a"], -MS), Err(Error::InvalidArgument));
+    assert_eq!(cycle.deliver_input(0, &[b"a"], -MS), Ok(0));
+    assert_eq!(verdict(&step(&mut cycle, MS).0), HYPHA_CYCLE_VERDICT_USABLE);
 }
