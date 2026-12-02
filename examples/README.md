@@ -5,15 +5,14 @@ the core's source files.
 
 ## Which example to copy
 
-Two examples are references: copy their structure, entry point and tests. The others show
-one feature or measure the framework; they are not templates for an application node.
+Two examples are references: copy their structure, entry point and tests. `large_payload`
+measures the framework; it is not a template for an application node.
 
 | Example | Copy it for | What it is |
 |---|---|---|
 | [scan_cycle](scan_cycle/README.md) | a cycle node (`hypha::CycleNode`) | The reference cycle node: a `runNode` entry point, parameters checked in the constructor, the contract of each input stated, the stamp from `CycleTime`, and tests at three levels (logic, `StepHarness`, bus). |
 | [sensor_pipeline](sensor_pipeline/README.md) | an event-driven node (`hypha::ApplicationNode`) | The reference application node: a `runNode` entry point, endpoints created in `setup()`, a worker thread started in `started()` and joined in the destructor, shared QoS policies, loss and timer counters, a start-up exit-code test, and a replay check on a recorded fixture. |
-| `sensor_fusion` | composed `hypha::Cycle`s built from a `[[sensors]]` list | A feature demonstration with a generator and a probe. Its programs return 0 or 1 for its script; an application returns the codes of `hypha/application_node.h`. |
-| `bench`, `large_payload` | nothing | Measurements of the framework, driven by scripts that read 0 or 1. |
+| `large_payload` | nothing | A measurement of large samples and loans, driven by scripts that read 0 or 1; the evidence of NFR-12. |
 | `load` | a workload file of `hypha load` | `smoke.toml`: three processes, a slow reader and the recorder; `hypha load examples/load/smoke.toml --report smoke.json` ([tools.md](../docs/tools.md)). |
 
 What a reference shows, and where the rule is:

@@ -54,12 +54,12 @@ CAPS = {
 # Production files above their cap: strict shrink-only ratchet (hard failure on growth).
 PROD_RATCHET = {
     "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1553,
-    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1346,
+    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1345,
     "apps/hypha_tools/src/load/coordinator.rs": 1057,
     "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 859,
     "crates/hypha_cycle/src/capture.rs": 709,
     "apps/hypha_ros_bridge/src/automatic_runtime.rs": 843,
-    "apps/hypha_tools/src/bin/hypha/top/state.rs": 839,
+    "apps/hypha_tools/src/bin/hypha/top/state.rs": 837,
     "apps/hypha_tools/src/bin/hypha/top/graph_ui.rs": 670,
 }
 

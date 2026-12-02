@@ -128,7 +128,7 @@ then loan; `resize()` of a loan is not offered, since the loan's size is fixed.
 
 To react to each message as it arrives, create a subscriber with a callback,
 `node.subscribe<M>(port | hypha::Topic{"/x"}, callback, options...)`, and run the node
-(`examples/sensor_fusion/src/probe_main.cpp` uses two named functors and `runFor()`). A bare string
+(`examples/sensor_pipeline/src/cloud_processor.cpp` binds two member functions with `hypha::bind`). A bare string
 names `[ports.inputs.<port>]` (section 9). Options: a `hypha::Qos` (section 7) and, for a port,
 `hypha::optionalTopic` (section 5.3). The callback is optional. A literal topic wakes the run per
 sample; a `*` pattern is polled every 1 ms (execution-model.md §7-8). A cycle input port warns about
@@ -242,7 +242,7 @@ sequence check. In a `StepHarness` sequence and publisher read zero; the send ti
 
 - Callback: one call per delivered sample, on the run thread. The run drains each queue and
   calls back once per surviving sample, so the queue depth bounds the backlog. Use a named functor
-  (`probe_main.cpp`). A slow callback is counted and warned about (execution-model.md §5).
+  (`CollectCommands` in `examples/scan_cycle/test/test_scan_cycle_bus.cpp`). A slow callback is counted and warned about (execution-model.md §5).
 - Cycle: one frozen capture of every input per step, then the sent outputs. Use
   `hypha::CycleNode` (section 5.4) for a class, or `hypha::Cycle` (section 5.5) when ports are built
   at run time. Missing and stale inputs reach the step as verdicts, and the application decides.
@@ -316,8 +316,8 @@ bool masks() const  // ROS: hasExpired() || getMessage().data
 
 A test or a benchmark that cannot name its types at compile time sends a topic identity and bytes.
 `hypha::testing::rawPublisher` (`<hypha/testing/raw_publisher.h>`) is the peer side of a test:
-`examples/large_payload/src/large_source.cpp` publishes its loans, and `large_sink.cpp` and
-`examples/bench/src/bench.cpp` read them with `subscribeRawOfType`. An application publishes with
+`examples/large_payload/src/large_source.cpp` publishes its loans, and `large_sink.cpp` reads
+them with `subscribeRawOfType`. An application publishes with
 `Publisher<M>`. A pattern subscription is the tools' (`hypha_sdk`); the C++ SDK has none.
 
 - A `RawType` needs a data type and an md5 of 32 lower-case hex digits. The md5 names the stream, so

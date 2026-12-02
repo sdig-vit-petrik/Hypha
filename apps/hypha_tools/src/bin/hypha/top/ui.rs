@@ -732,7 +732,7 @@ fn draw_node_summary_card(
             Span::styled(format!("{} slow", st.slow_callbacks), slow_style),
         ]));
         for cycle in &st.cycles {
-            let cycle_style = if cycle.overruns > 0 || cycle.output_drops > 0 {
+            let cycle_style = if cycle.overruns > 0 {
                 Style::default().fg(WARN)
             } else {
                 Style::default().fg(FG)
@@ -887,12 +887,12 @@ fn input_flags_text(input: &hypha_sdk::msgs::hypha_msgs::RequiredInput) -> Strin
 
 /// One detail line per cycle: steps, missed periods, the step time in ms as median, 99th
 /// percentile and maximum since the start and over the recent window, the last step,
-/// overruns and output drops.
+/// and overruns.
 fn cycle_line_text(cycle: &hypha_sdk::msgs::hypha_msgs::CycleState) -> String {
     let ms = |nanos: u64| approx_f64(nanos) / 1_000_000.0;
     format!(
         "{}: {} steps, {} missed, step p50/p99/max {:.2}/{:.2}/{:.2} ms, recent {:.2}/{:.2}/{:.2}, \
-         last {:.2}, {} overruns, {} output drops",
+         last {:.2}, {} overruns",
         cycle.name,
         cycle.steps,
         cycle.missed_periods,
@@ -903,8 +903,7 @@ fn cycle_line_text(cycle: &hypha_sdk::msgs::hypha_msgs::CycleState) -> String {
         ms(cycle.recent_step_p99_nanos),
         ms(cycle.recent_step_max_nanos),
         ms(cycle.last_step_nanos),
-        cycle.overruns,
-        cycle.output_drops
+        cycle.overruns
     )
 }
 

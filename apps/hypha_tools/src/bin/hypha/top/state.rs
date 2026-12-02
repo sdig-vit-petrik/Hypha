@@ -655,7 +655,6 @@ mod tests {
                 queue_depth: 5,
                 latched: false,
                 output_cycle: String::new(),
-                output_failure: 0,
             }],
             publishers: vec![IntrospectedEndpoint {
                 id: 2,
@@ -665,7 +664,6 @@ mod tests {
                 queue_depth: 0,
                 latched: true,
                 output_cycle: String::new(),
-                output_failure: 0,
             }],
             cycles: Vec::new(),
             input_bindings: Vec::new(),

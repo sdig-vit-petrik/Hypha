@@ -171,7 +171,7 @@ It resolves frame hashes against each publisher's schema record before showing t
   before `hypha_msgs/NodeState` gained its cycle and counter fields carries the old hash, so its replay
   shows nodes without a state. CLI tool nodes (`_hyphacli_*`), this monitor included, are not listed.
 - Node details: one line per cycle: steps, missed periods, step time in ms (median, 99th percentile
-  and maximum since start and over the last 10 to 20 s), the last step, overruns, output drops. Then the
+  and maximum since start and over the last 10 to 20 s), the last step and overruns. Then the
   log counters, and per input the words `STAGNANT` and `IGNORED` and the `DROP/REJ/UNDEC` counts.
 - Application checks (`hypha::DiagnosticUpdater`, `NodeState.checks`) show under the health line:
   one `Check: <name>: <LEVEL> <message>` line per check that is not `OK`, `ERROR` and `STALE` first in

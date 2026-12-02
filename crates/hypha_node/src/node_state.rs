@@ -166,8 +166,6 @@ fn judge(
             last_step_nanos: health.last_step_nanos,
             max_step_nanos: health.max_step_nanos,
             overruns: health.overruns,
-            // Every output fails the run on a refused send: none drops a message (#516).
-            output_drops: 0,
             step_p50_nanos: steps.p50_nanos,
             step_p90_nanos: steps.p90_nanos,
             step_p99_nanos: steps.p99_nanos,

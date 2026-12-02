@@ -11,6 +11,4 @@ endif()
 
 add_subdirectory(scan_cycle)
 add_subdirectory(large_payload)
-add_subdirectory(bench)
-add_subdirectory(sensor_fusion)
 add_subdirectory(sensor_pipeline)

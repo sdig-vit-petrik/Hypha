@@ -51,8 +51,8 @@ inline std::string endpointFacts(const hypha_msgs::IntrospectedEndpoint& endpoin
     if (endpoint.latched) {
         facts.push_back("latched");
     }
-    if (endpoint.output_failure == hypha_msgs::IntrospectedEndpoint::OUTPUT_FAIL_RUN) {
-        facts.push_back("output=" + endpoint.output_cycle + "/fail_run");
+    if (!endpoint.output_cycle.empty()) {
+        facts.push_back("output=" + endpoint.output_cycle);
     }
     if (facts.empty()) {
         return "-";

@@ -30,11 +30,6 @@ fn to_message(snapshot: &Snapshot) -> NodeIntrospection {
 }
 
 fn endpoint_message(row: &EndpointRow) -> IntrospectedEndpoint {
-    let (output_cycle, output_failure) = match &row.output {
-        None => (String::new(), IntrospectedEndpoint::OUTPUT_NONE),
-        // A cycle output fails the run on a refused message.
-        Some(output) => (output.cycle.clone(), IntrospectedEndpoint::OUTPUT_FAIL_RUN),
-    };
     IntrospectedEndpoint {
         id: row.id,
         topic: row.topic.clone(),
@@ -42,8 +37,7 @@ fn endpoint_message(row: &EndpointRow) -> IntrospectedEndpoint {
         md5: row.md5.clone(),
         queue_depth: u32::try_from(row.queue_depth).unwrap_or(u32::MAX),
         latched: row.latched,
-        output_cycle,
-        output_failure,
+        output_cycle: row.output.as_ref().map(|output| output.cycle.clone()).unwrap_or_default(),
     }
 }
 

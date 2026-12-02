@@ -6,7 +6,7 @@ Part of the [C++ API guide](../cpp-api.md) (sections 9). Section numbers are tho
 
 A node reads its one parameter file (the program argument of `runNode`, or the second argument of
 `Node`) through `hypha::config()`. `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` reads checked
-scalars, `examples/sensor_fusion/src/sensors_main.cpp` a `[[sensors]]` list, and
+scalars, `crates/hypha-cxx/test/test_config_views.cpp` a `[[sensors]]` list, and
 `examples/sensor_pipeline/config/processor_slow.toml` includes another file. The file is read once, at start:
 there is no parameter server and no mutation API.
 

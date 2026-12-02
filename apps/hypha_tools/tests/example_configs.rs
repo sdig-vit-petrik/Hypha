@@ -97,7 +97,7 @@ fn creates_no_cycle(sources: &[String]) -> bool {
 }
 
 /// The sources of the node that reads `config`: those whose file name starts with the
-/// config's name (`fusion.toml` -> `fusion_main.cpp`), else every source of the example's
+/// config's name (`<name>.toml` -> `<name>_main.cpp`), else every source of the example's
 /// directory.
 fn own_sources(config: &Path, code: &[PathBuf]) -> Vec<String> {
     let examples = examples_dir();

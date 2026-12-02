@@ -14,20 +14,20 @@ A node includes `<hypha/hypha.h>`. Opt-in headers: `<hypha/testing.h>` for the s
 | Task | Section | Example |
 |---|---|---|
 | A node that steps over its inputs at a rate | [1](#1-quick-start), [5.4](cpp-api/cycles.md) | `examples/scan_cycle` |
-| A program with its own `main()` and a bounded run | [2](cpp-api/nodes.md) | `examples/sensor_fusion/src/probe_main.cpp` |
+| A program with its own `main()` and a bounded run | [2](cpp-api/nodes.md) | `examples/scan_cycle/test/test_scan_cycle_bus.cpp` |
 | Time, timers, simulated time | [3](cpp-api/nodes.md) | `examples/sensor_pipeline/src/sensor_source.cpp` |
 | Publish outside a cycle | [4](cpp-api/publish-subscribe.md) | `examples/sensor_pipeline/src/sensor_source.cpp` |
-| Handle each message as it arrives | [5](cpp-api/publish-subscribe.md), [5.2](cpp-api/publish-subscribe.md) | `examples/sensor_fusion/src/probe_main.cpp` |
+| Handle each message as it arrives | [5](cpp-api/publish-subscribe.md), [5.2](cpp-api/publish-subscribe.md) | `examples/sensor_pipeline/src/cloud_processor.cpp` |
 | Optional and advisory inputs | [5.3](cpp-api/publish-subscribe.md) | `examples/scan_cycle` |
 | Triggered cycles, a `/clock` driver, latched outputs, `failRun()` | [5.4](cpp-api/cycles.md) | `crates/hypha-cxx/test/test_triggered_cycle.cpp`, `test_clock_driver.cpp` |
-| Ports built at run time | [5.5](cpp-api/cycles.md) | `examples/sensor_fusion` |
-| Raw bytes and loans | [6](cpp-api/publish-subscribe.md) | `examples/large_payload`, `examples/bench` |
+| Ports built at run time | [5.5](cpp-api/cycles.md) | `crates/hypha-cxx/test/test_cycle_doc_examples.cpp` |
+| Raw bytes and loans | [6](cpp-api/publish-subscribe.md) | `examples/large_payload` |
 | A service policy for a topic | [7](cpp-api/qos.md) | `examples/large_payload/inc/large_frame_qos.h` |
 | Services | [8](cpp-api/services.md) | `crates/hypha-cxx/test/test_cycle_services.cpp` |
-| Parameters and lists | [9](cpp-api/parameters.md) | `examples/sensor_fusion`, `examples/scan_cycle` |
+| Parameters and lists | [9](cpp-api/parameters.md) | `examples/scan_cycle`, `crates/hypha-cxx/test/test_config_views.cpp` |
 | Transforms | [10](cpp-api/tf.md) | `crates/hypha-cxx/test/test_transforms_port.cpp` |
 | Logging | [11](cpp-api/logging.md) | `examples/scan_cycle` (`[log]` in `config/*.toml`) |
-| Large payloads and sensor pipelines | [12](cpp-api/pipelines.md) | `examples/large_payload`, `examples/bench` |
+| Large payloads and sensor pipelines | [12](cpp-api/pipelines.md) | `examples/large_payload`, `examples/sensor_pipeline` |
 
 ## 1. Quick start
 

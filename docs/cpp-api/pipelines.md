@@ -6,7 +6,7 @@ Part of the [C++ API guide](../cpp-api.md) (sections 12). Section numbers are th
 
 A sensor pipeline is a chain of processes; each stage is a callback subscriber that publishes (section
 5.2) or a triggered cycle (section 5.4). `examples/large_payload` sends megabyte frames on raw loans;
-`examples/bench` runs a point cloud, an image and a 1 kHz control topic in one process.
+`examples/sensor_pipeline` runs an IMU and point clouds through a worker thread.
 
 ### 12.1 Every publisher notifies; the reader decides
 

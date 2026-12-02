@@ -68,7 +68,7 @@ Exit codes (0, 2, 70, 78; `hypha/application_node.h`; restarts: tools.md, `hypha
   (`replay-flow-control.md` §4.4).
 
 Derive an application that owns worker threads or composes cycles
-(`examples/sensor_fusion/src/fusion_main.cpp`) from `ApplicationNode`, and one that steps at a rate
+(section 5.5) from `ApplicationNode`, and one that steps at a rate
 or on its triggers from `CycleNode`.
 
 - The rate has one source: `rate_hz` under `[cycle]`, `setRate()` in `setup()`, or triggers
@@ -287,7 +287,7 @@ Enabled or disabled is configuration (the port's `topic`, section 5.3); counting
 #### Input values
 
 `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` reads `usable()` and `*port` of a `Latest`
-input, and `examples/sensor_fusion/src/fusion_main.cpp` reads `verdict()`; the headers describe
+input, and `examples/scan_cycle/test/test_scan_cycle_step.cpp` reads `verdict()`; the headers describe
 every accessor. `received()` counts, wrapping, the samples the source accepted, including those the
 age rule refused or the history overwrote.
 
@@ -472,7 +472,7 @@ through a relay (a device driver, the ROS bridge, a gateway), declare its life s
 `arbiter.setAlive(&VehMode::Life_Cnt_Arbiter)` before `start()`. An input from a hypha cycle needs
 none, and an unchanging payload is not stagnant
 ([communication-integrity.md](../communication-integrity.md)).
-`examples/sensor_fusion/config/fusion.toml` sets `silence_ms` and `ignored` per sensor.
+`examples/scan_cycle/config/control.toml` sets `silence_ms` on its speed input.
 
 ```toml
 [ports.inputs.arbiter]
@@ -517,8 +517,7 @@ Each change is logged once (execution-model.md §6.4 lists the lines). Reference
 
 Use `hypha::Cycle` when ports are built at run time, when one state object serves two rates, or when
 the ports are not members of a class. The step is a named functor.
-`examples/sensor_fusion/src/fusion_main.cpp` builds `sensor_count` inputs this way, and
-`examples/sensor_fusion/src/sensors_main.cpp` runs several composed cycles in one node.
+`crates/hypha-cxx/test/test_cycle_doc_examples.cpp` compiles the example below.
 
 ```cpp
 struct Relay {

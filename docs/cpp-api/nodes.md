@@ -7,7 +7,7 @@ Part of the [C++ API guide](../cpp-api.md) (sections 2, 3). Section numbers are 
 An application derives from `hypha::ApplicationNode` or `hypha::CycleNode` and returns
 `hypha::runNode<App>(argc, argv, "name")` from `main` (`examples/scan_cycle`; phases and exit codes
 in section 5.4). A program with its own `main()` constructs a `hypha::Node`, creates its
-endpoints and calls `run()` or `runFor()` (`sensor_fusion/src/probe_main.cpp`). Reference:
+endpoints and calls `run()` or `runFor()` (`examples/scan_cycle/test/test_scan_cycle_bus.cpp`). Reference:
 `hypha/node.h` (`Node`, name rules), `hypha/raw.h` (`RunResult`), `hypha/application_node.h`,
 `hypha/topic.h` (`~/x`); the run is execution-model.md §4.
 

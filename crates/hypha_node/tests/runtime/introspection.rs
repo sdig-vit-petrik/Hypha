@@ -53,7 +53,6 @@ fn a_cycle_row_follows_its_outputs_and_leaves_on_destruction() {
     let owned = snapshot(&bus).publishers.into_iter().find(|row| row.topic == topic);
     let owned = owned.expect("the bound publisher's row");
     assert_eq!(owned.output_cycle, name);
-    assert_eq!(owned.output_failure, IntrospectedEndpoint::OUTPUT_FAIL_RUN);
     assert_eq!(row_named(&bus, &name).map(|row| row.outputs), Some(1));
 
     safe::cycle_destroy(set, cycle.id).expect("a destroy");
