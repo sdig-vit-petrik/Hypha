@@ -287,7 +287,8 @@ impl HyphaStepCycle {
     ///
     /// # Errors
     /// `InvalidState` for a disabled input or missing configuration; `NotAvailable` or
-    /// `InvalidArgument` for a missing or invalid `silence_ms`.
+    /// `InvalidArgument` for a missing or invalid `silence_ms`; `InvalidArgument` for a
+    /// `sent_nanos` before the epoch.
     pub fn deliver_input(
         &mut self,
         binding: u32,
@@ -302,7 +303,7 @@ impl HyphaStepCycle {
         let queued = meta.queued;
         let silence_nanos = self.input_silence_nanos(binding)?;
         let silence_u64 = u64::try_from(silence_nanos).map_err(|_| Error::InvalidArgument)?;
-        let sent_u64 = u64::try_from(sent_nanos).unwrap_or(0);
+        let sent_u64 = u64::try_from(sent_nanos).map_err(|_| Error::InvalidArgument)?;
         self.runtime.set_binding_silence(index, silence_u64).map_err(Error::from_code)?;
         if queued {
             self.runtime.discard_pending_arrivals(index).map_err(Error::from_code)?;
@@ -449,7 +450,8 @@ impl HyphaStepCycle {
     ///
     /// # Errors
     /// Returns any latched emission error (such as `ResourceLimit` past `perStep`) even if
-    /// `body` caught the exception and returned `true`.
+    /// `body` caught the exception and returned `true`. `InvalidArgument` for a `now_nanos`
+    /// before the epoch: no capture is taken and `body` does not run.
     pub fn step(
         &mut self,
         now_nanos: i64,
@@ -490,7 +492,7 @@ impl HyphaStepCycle {
         let mut body_ok = false;
         let mut latched: Option<Error> = None;
 
-        let _ = self.runtime.run_iteration_with_emissions(
+        let ran = self.runtime.run_iteration_with_emissions(
             timing,
             || now_nanos,
             Some(now_nanos),
@@ -531,9 +533,10 @@ impl HyphaStepCycle {
 
         let succeeded = body_ok && latched.is_none();
         self.apply_post_step(supervised, deadline_req, succeeded);
+        // The step latches its own failure; without one, a capture that failed ran no step.
         match latched {
             Some(error) => Err(error),
-            None => Ok(()),
+            None => ran.map_err(Error::from_code),
         }
     }
 
