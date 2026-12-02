@@ -13,14 +13,51 @@ import pathlib, re, shutil, subprocess
 files = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
 exts = (".rs", ".cpp", ".h", ".hpp", ".md", ".py", ".sh", ".cmake")
 
-prod = tests = docs = examples = other = 0
+prod = tests = docs = examples = 0
 top_tests = core_tests = 0
+
+CORE_RUST_CRATES = {
+    "crates/hypha_time/",
+    "crates/hypha_wire/",
+    "crates/hypha_msgdef/",
+    "crates/hypha_msgs/",
+    "crates/hypha_core/",
+    "crates/hypha_cycle/",
+    "crates/hypha_runtime/",
+    "crates/hypha_log/",
+    "crates/hypha_sys/",
+    "crates/hypha_iceoryx2/",
+    "crates/hypha_node/",
+    "crates/hypha_ffi/",
+}
+GENERATED_HEADERS = {
+    "crates/hypha_ffi/include/hypha/hypha_ffi.h",
+    "crates/hypha_testing_mcap/include/hypha/testing/mcap_reader.h",
+}
+CODE_EXTS = (".rs", ".cpp", ".h", ".hpp")
+
+
+def code_lines(path: pathlib.Path) -> int:
+    count = 0
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = line.strip()
+        if not s or s.startswith(("//", "/*", "*", "*/", "# ")):
+            continue
+        count += 1
+    return count
+
+
+core_rust_code = core_rust_raw = 0
+cxx_core_code = cxx_comp_code = cxx_test_code = msggen_code = cxx_raw = 0
+apps_code = apps_raw = 0
+
 for p in files:
     if not (p.endswith(exts) or p.endswith("CMakeLists.txt")):
         continue
     if p.startswith("crates/hypha-cxx/upstream/"):
         continue
-    n = pathlib.Path(p).read_bytes().count(b"\n")
+    path = pathlib.Path(p)
+    n = path.read_bytes().count(b"\n")
     if p.startswith("docs/"):
         docs += n
     elif p.startswith("examples/"):
@@ -33,8 +70,29 @@ for p in files:
             core_tests += n
     elif p.startswith(("crates/", "apps/")):
         prod += n
-    else:
-        other += n
+        if p in GENERATED_HEADERS or not p.endswith(CODE_EXTS):
+            continue
+        c = code_lines(path)
+        if any(p.startswith(prefix) for prefix in CORE_RUST_CRATES):
+            core_rust_code += c
+            core_rust_raw += n
+        elif p.startswith("crates/hypha-cxx/"):
+            cxx_raw += n
+            if p.startswith("crates/hypha-cxx/companions/"):
+                cxx_comp_code += c
+            elif "/testing/" in p or p.endswith("/testing.h"):
+                cxx_test_code += c
+            else:
+                cxx_core_code += c
+        elif p.startswith("crates/hypha_testing_mcap/"):
+            cxx_raw += n
+            cxx_test_code += c
+        elif p.startswith("crates/hypha_msggen/"):
+            cxx_raw += n
+            msggen_code += c
+        elif p.startswith(("apps/", "crates/hypha_sdk/")):
+            apps_code += c
+            apps_raw += n
 
 header = pathlib.Path("crates/hypha_ffi/include/hypha/hypha_ffi.h").read_text()
 abi_fns = len(set(re.findall(r"\b(hypha_[a-z0-9_]+)\(", header)))
@@ -52,10 +110,17 @@ soft_ratchet = len(re.findall(r'^\s+"[^"]+":\s+\d+,', ratchet_src.split("SOFT_RA
 top_pct = (100.0 * top_tests / tests) if tests else 0.0
 core_pct = (100.0 * core_tests / tests) if tests else 0.0
 ratio = (tests / prod) if prod else 0.0
+cxx_total_code = cxx_core_code + cxx_comp_code + cxx_test_code + msggen_code
 
 print("Hypha Repository Health")
 print("=======================")
-print(f"LOC:          prod={prod:,}  tests={tests:,} (ratio {ratio:.2f}x)  docs={docs:,}  examples={examples:,}")
+print(f"Core Rust:    {core_rust_code:,} code ({core_rust_raw:,} raw)  [Tier-1 crates behind libhypha_ffi]")
+print(
+    f"C++ SDK:      {cxx_total_code:,} code ({cxx_raw:,} raw)  "
+    f"[core={cxx_core_code:,}, companions={cxx_comp_code:,}, testing={cxx_test_code:,}, msggen={msggen_code:,}]"
+)
+print(f"Apps & SDK:   {apps_code:,} code ({apps_raw:,} raw)  [hypha_tools, hypha_ros_bridge, hypha_sdk]")
+print(f"All tracked:  prod={prod:,}  tests={tests:,} (ratio {ratio:.2f}x)  docs={docs:,}  examples={examples:,}")
 print(f"Test pyramid: top layers (ffi/cxx/tools)={top_pct:.0f}%  pure core={core_pct:.0f}%  (target: invert upward)")
 print(f"Ratchet debt: {prod_ratchet} prod files (>600 LOC), {soft_ratchet} test/doc monoliths")
 print(f"Public API:   {abi_fns} C ABI functions, {cxx_headers} public C++ headers")
