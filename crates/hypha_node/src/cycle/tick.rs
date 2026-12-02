@@ -9,7 +9,9 @@ use hypha_cycle::{
     counts_losses, is_short_history,
 };
 
-use super::image::{EmissionView, ImageView, SupervisionCopy, binding_report};
+use super::image::{
+    CycleOutputs, EmissionView, ImageView, OutputBuffer, SupervisionCopy, binding_report,
+};
 use super::registration::{Cycle, CycleOutput, CycleStep};
 use super::source::{CycleInputSource, DrainClock};
 use super::state::CycleStepHandler;
@@ -17,7 +19,7 @@ use super::types::{
     HyphaCycleBindingHealth, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
     HyphaCycleTime, HyphaSupervisionReport, StepCall,
 };
-use crate::loan::{HyphaLoan, take_sequence};
+use crate::loan::take_sequence;
 use crate::status::CallbackAction;
 use crate::status::{Error, HyphaStatus};
 
@@ -192,12 +194,17 @@ pub fn cycle_tick(
 fn run_step(
     captures: &[BindingCapture],
     time: CycleTime,
-    emissions: &mut Vec<StagedMessage<Option<HyphaLoan>>>,
+    emissions: &mut Vec<StagedMessage<Option<OutputBuffer>>>,
     budget: &mut EmissionBudget<'_>,
     state: &mut StepState<'_>,
 ) -> Result<(), i32> {
-    let mut emission =
-        EmissionView::new(emissions, state.outputs, budget, state.services, &mut *state.lent);
+    let mut emission = EmissionView::new(
+        emissions,
+        CycleOutputs::Live(state.outputs),
+        budget,
+        state.services,
+        &mut *state.lent,
+    );
     emission.triggered = state.triggered;
     let image = ImageView::new(
         captures,
@@ -448,7 +455,7 @@ pub(crate) fn report_time_base(cycle: &Cycle, cut_nanos: i64, bound_nanos: u64) 
 fn send_output(
     outputs: &[CycleOutput],
     index: u32,
-    loan: Option<HyphaLoan>,
+    loan: Option<OutputBuffer>,
     times: (Option<i64>, i64),
     stamps: &mut Option<(u64, u64)>,
 ) -> Result<(), OutputError> {
@@ -456,7 +463,7 @@ fn send_output(
     let output = outputs
         .get(hypha_cycle::widen(index))
         .ok_or(OutputError::Failure(HyphaStatus::InvalidArgument as i32))?;
-    let Some(mut loan) = loan else {
+    let Some(mut loan) = loan.and_then(OutputBuffer::into_loan) else {
         take_sequence(&output.publisher.next_sequence);
         return Err(OutputError::PoolExhausted);
     };
@@ -547,7 +554,7 @@ pub(super) fn binding_view(
     is_replay: bool,
     supervision: Option<&hypha_cycle::Supervision>,
 ) -> HyphaCycleBindingView {
-    let wired = input.is_some_and(|source| source.subscriber.is_some());
+    let wired = input.is_some_and(|source| source.history.is_some());
     let advisory = options.is_some_and(|options| options.optional != 0);
     let counts = wired && !advisory;
     // A transport gap is a lost sample only for a binding that needs every one,

@@ -9,6 +9,7 @@
 #include "hypha/cycle.h"
 #include "hypha/cycle_port.h"
 #include "hypha/cycle_runtime.h"
+#include "hypha/cycle_supervision.h"
 #include "hypha/loan.h"
 #include "hypha/options.h"
 
@@ -45,11 +46,6 @@ class Output final : public Port
     ///         std::runtime_error and fails the step, also when the step catches it.
     void send(const M& message)
     {
-        detail::CaptureStore* harness = this->harnessStore();
-        if (harness != nullptr) {
-            this->keepForHarness(*harness, message);
-            return;
-        }
         HyphaCycleEmission* emission = this->liveEmission();
         if (emission == nullptr) {
             throw std::logic_error(
@@ -114,10 +110,9 @@ class Output final : public Port
     void send(Loan<M>&& loan, size_t usedBytes)
         requires LoanableMessage<M>
     {
-        Loan<M>               consumed = std::move(loan);
-        detail::CaptureStore* harness = this->harnessStore();
-        const bool            ours = consumed.owner_ == this;
-        const bool live = harness != nullptr ? consumed.link_ == nullptr : consumed.liveInStep();
+        Loan<M>    consumed = std::move(loan);
+        const bool ours = consumed.owner_ == this;
+        const bool live = consumed.liveInStep();
         if (!ours || !live) {
             throw std::logic_error(
                 "hypha: output '" + this->topic_.paramName
@@ -134,14 +129,6 @@ class Output final : public Port
                     + "': a loan sent with a size or a head it was not cut for"
             );
         }
-        if (harness != nullptr) {
-            M message;
-            if (!codec::decode(consumed.bytes_, *total, message)) {
-                this->failStep(HYPHA_STATUS_INVALID_SCHEMA, "hypha: a loan did not decode");
-            }
-            this->keepForHarness(*harness, message);
-            return;
-        }
         consumed.link_.reset();
         const ::HyphaStatus sent =
             hypha_cycle_emission_send(this->liveEmission(), consumed.token_, *total);
@@ -150,11 +137,10 @@ class Output final : public Port
         }
     }
 
-    /// @brief True when start() bound a publisher. In a testing::StepHarness it is true for
-    ///        a port that the parameter file wires, as a start would.
+    /// @brief True when start() bound a publisher or a testing::StepHarness enabled it.
     bool enabled() const
     {
-        return this->enabled_ || this->enabledByHarness();
+        return this->enabled_;
     }
 
     /// Current connected subscriber count after start(); empty for a disabled output or
@@ -184,28 +170,28 @@ class Output final : public Port
     std::expected<Loan<M>, Status> cut(M head, size_t capacityBytes, HyphaCycleEmission* emission)
         requires LoanableMessage<M>;
 
-    static void* newSent()
+    void bindHeadless(HyphaStepCycle* cycle) override
     {
-        return new std::vector<M>();
+        HyphaStepOutputSpec spec{};
+        spec.max_messages_per_step = this->settings_.perStep;
+        spec.port_name = this->topic_.paramName.data();
+        spec.port_name_len = this->topic_.paramName.size();
+        spec.from_param = this->topic_.fromParam() ? 1 : 0;
+        spec.optional_topic = this->topic_.paramOptional ? 1 : 0;
+        uint8_t             enabled = 0;
+        const ::HyphaStatus status =
+            hypha_step_cycle_bind_output(cycle, &spec, &this->index_, &enabled);
+        if (status != HYPHA_STATUS_OK) {
+            detail::throwHeadlessConfigError(status, "hypha: output bind failed");
+        }
+        this->enabled_ = enabled != 0;
+        this->seq_ = 0;
     }
 
-    static void deleteSent(void* sent)
+    void unbindHeadless() noexcept override
     {
-        delete static_cast<std::vector<M>*>(sent);
-    }
-
-    void keepForHarness(detail::CaptureStore& harness, const M& message)
-    {
-        const bool beyondBound = this->messagesSentThisStep_ >= this->settings_.perStep;
-        if (beyondBound) {
-            this->failPerStep(this->topic_.paramName, this->settings_.perStep);
-        }
-        // A disabled output counts the send and keeps nothing, as in a started cycle.
-        if (this->enabled()) {
-            void* store = harness.storeFor(*this, &Output::newSent, &Output::deleteSent);
-            static_cast<std::vector<M>*>(store)->push_back(message);
-        }
-        this->messagesSentThisStep_ += 1;
+        this->enabled_ = false;
+        this->seq_ = 0;
     }
 
     Output(Cycle& owner, std::string name, detail::EndpointSettings settings)

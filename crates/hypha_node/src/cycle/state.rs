@@ -6,13 +6,12 @@ use std::sync::{Arc, Mutex};
 
 use hypha_cycle::StagedMessage;
 
-use super::image::{EmissionView, ImageView};
+use super::image::{EmissionView, ImageView, OutputBuffer};
 use super::source::CycleInputSource;
 use super::types::{
     HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleTime,
 };
 use crate::introspection::IntrospectionRow;
-use crate::loan::HyphaLoan;
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::waitset::{HyphaAttachmentId, HyphaWaitSet};
@@ -110,7 +109,7 @@ pub(crate) struct CycleStep {
     pub(crate) port_names: Vec<String>,
     pub(crate) outputs: Vec<CycleOutput>,
     /// Per-tick emission staging, retained between timer firings. `None` is a dropped message.
-    pub(crate) emissions: Vec<StagedMessage<Option<HyphaLoan>>>,
+    pub(crate) emissions: Vec<StagedMessage<Option<OutputBuffer>>>,
     /// The loans of the step's outputs, by token, retained between steps and empty there.
     pub(crate) lent: Vec<Option<super::image::LentMessage>>,
     /// Callback supervision scratch, allocated once at commit.

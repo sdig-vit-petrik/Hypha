@@ -13,9 +13,9 @@
 use std::time::Duration;
 
 use hypha_node::safe::{
-    Answer, CallOutcome, CallStatus, EmissionView, FedAnswer, HyphaStepServices, RequestState,
+    Answer, CallOutcome, CallStatus, EmissionView, FedAnswer, HyphaStepCycle, RequestState,
     ServiceDecl, emission_call, emission_next_result, emission_requests, emission_unread_results,
-    request_answer, request_defer, step_services_create,
+    request_answer, request_defer, step_cycle_create,
 };
 
 const MS: i64 = 1_000_000;
@@ -33,14 +33,14 @@ fn decl() -> ServiceDecl<'static> {
     }
 }
 
-fn server() -> HyphaStepServices {
-    let mut services = step_services_create(None, "step_rules");
+fn server() -> HyphaStepCycle {
+    let mut services = step_cycle_create(None, "step_rules", false);
     assert_eq!(services.bind_server(&decl()).expect("server"), 0);
     services
 }
 
-fn client() -> HyphaStepServices {
-    let mut services = step_services_create(None, "step_rules");
+fn client() -> HyphaStepCycle {
+    let mut services = step_cycle_create(None, "step_rules", false);
     assert_eq!(services.bind_client(&decl()).expect("client"), 0);
     services
 }
@@ -54,11 +54,11 @@ fn reply_all(view: &mut EmissionView<'_, '_>, ok: bool) -> bool {
     ok
 }
 
-fn state(services: &HyphaStepServices, id: u64) -> RequestState {
+fn state(services: &HyphaStepCycle, id: u64) -> RequestState {
     services.request_state(0, id).expect("state")
 }
 
-fn replied(services: &HyphaStepServices, id: u64) -> Option<(Vec<u8>, i64)> {
+fn replied(services: &HyphaStepCycle, id: u64) -> Option<(Vec<u8>, i64)> {
     match state(services, id) {
         RequestState::Answered(FedAnswer::Replied(bytes), at) => Some((bytes, at)),
         _ => None,
@@ -68,12 +68,12 @@ fn replied(services: &HyphaStepServices, id: u64) -> Option<(Vec<u8>, i64)> {
 #[test]
 fn a_step_reads_the_requests_sent_before_its_time_and_answers_after_it() {
     let mut services = server();
-    let early = services.deliver(0, b"", "mission", Some(5 * MS)).expect("deliver");
-    let now = services.deliver(0, b"", "mission", Some(10 * MS)).expect("deliver");
-    services.step(10 * MS, |view| reply_all(view, true));
+    let early = services.deliver_request(0, b"", "mission", Some(5 * MS)).expect("deliver");
+    let now = services.deliver_request(0, b"", "mission", Some(10 * MS)).expect("deliver");
+    let _ = services.step(10 * MS, |_, view, _| reply_all(view, true));
     assert_eq!(replied(&services, early), Some((b"mission".to_vec(), 10 * MS)));
     assert_eq!(state(&services, now), RequestState::Queued, "sent at the step's time: later");
-    services.step(20 * MS, |view| reply_all(view, true));
+    let _ = services.step(20 * MS, |_, view, _| reply_all(view, true));
     assert_eq!(replied(&services, now).map(|(_, at)| at), Some(20 * MS));
 }
 
@@ -81,10 +81,10 @@ fn a_step_reads_the_requests_sent_before_its_time_and_answers_after_it() {
 fn requests_are_read_in_order_of_send_time_then_client() {
     let mut services = server();
     for (client, at) in [("c", 2), ("b", 1), ("a", 2)] {
-        services.deliver(0, b"", client, Some(at * MS)).expect("deliver");
+        services.deliver_request(0, b"", client, Some(at * MS)).expect("deliver");
     }
     let mut order = Vec::new();
-    services.step(10 * MS, |view| {
+    let _ = services.step(10 * MS, |_, view, _| {
         order = emission_requests(view, 0)
             .expect("requests")
             .iter()
@@ -98,19 +98,19 @@ fn requests_are_read_in_order_of_send_time_then_client() {
 #[test]
 fn a_step_that_does_not_read_leaves_its_requests_queued() {
     let mut services = server();
-    let id = services.deliver(0, b"", "mission", None).expect("deliver");
-    services.step(10 * MS, |_| true);
+    let id = services.deliver_request(0, b"", "mission", None).expect("deliver");
+    let _ = services.step(10 * MS, |_, _, _| true);
     assert_eq!(state(&services, id), RequestState::Queued);
-    services.step(20 * MS, |view| reply_all(view, true));
+    let _ = services.step(20 * MS, |_, view, _| reply_all(view, true));
     assert!(replied(&services, id).is_some());
 }
 
 #[test]
 fn a_refusal_and_a_request_left_alone_are_refused_after_the_step() {
     let mut services = server();
-    let refused = services.deliver(0, b"", "a", Some(MS)).expect("deliver");
-    let left = services.deliver(0, b"", "b", Some(2 * MS)).expect("deliver");
-    services.step(10 * MS, |view| {
+    let refused = services.deliver_request(0, b"", "a", Some(MS)).expect("deliver");
+    let left = services.deliver_request(0, b"", "b", Some(2 * MS)).expect("deliver");
+    let _ = services.step(10 * MS, |_, view, _| {
         let requests = emission_requests(view, 0).expect("requests");
         request_answer(&mut requests[0].request, Answer::Refuse("not armed")).expect("refuse");
         true
@@ -126,15 +126,15 @@ fn a_refusal_and_a_request_left_alone_are_refused_after_the_step() {
 #[test]
 fn a_deferred_request_is_answered_in_a_later_step() {
     let mut services = server();
-    let id = services.deliver(0, b"", "mission", None).expect("deliver");
+    let id = services.deliver_request(0, b"", "mission", None).expect("deliver");
     let mut held = None;
-    services.step(10 * MS, |view| {
+    let _ = services.step(10 * MS, |_, view, _| {
         let requests = emission_requests(view, 0).expect("requests");
         held = Some(request_defer(&mut requests[0].request).expect("defer"));
         true
     });
     assert_eq!(state(&services, id), RequestState::Deferred);
-    services.step(20 * MS, |_| {
+    let _ = services.step(20 * MS, |_, _, _| {
         let mut held = held.take().expect("held");
         request_answer(&mut held, Answer::Reply(b"later")).expect("answer");
         true
@@ -143,9 +143,9 @@ fn a_deferred_request_is_answered_in_a_later_step() {
 }
 
 /// A step at 10 ms that defers the one request it reads; the handle it keeps.
-fn deferred(services: &mut HyphaStepServices) -> hypha_node::safe::HyphaRequest {
+fn deferred(services: &mut HyphaStepCycle) -> hypha_node::safe::HyphaRequest {
     let mut held = None;
-    services.step(10 * MS, |view| {
+    let _ = services.step(10 * MS, |_, view, _| {
         let requests = emission_requests(view, 0).expect("requests");
         held = Some(request_defer(&mut requests[0].request).expect("defer"));
         true
@@ -156,16 +156,16 @@ fn deferred(services: &mut HyphaStepServices) -> hypha_node::safe::HyphaRequest 
 #[test]
 fn a_deferred_answer_given_in_a_failed_step_is_failed_and_a_dropped_one_refused() {
     let mut services = server();
-    let id = services.deliver(0, b"", "mission", None).expect("deliver");
+    let id = services.deliver_request(0, b"", "mission", None).expect("deliver");
     let mut held = Some(deferred(&mut services));
-    services.step(20 * MS, |_| {
+    let _ = services.step(20 * MS, |_, _, _| {
         let mut held = held.take().expect("held");
         request_answer(&mut held, Answer::Reply(b"late")).expect("answer");
         false
     });
     assert!(matches!(state(&services, id), RequestState::Answered(FedAnswer::Failed(_), _)));
 
-    let id = services.deliver(0, b"", "mission", None).expect("deliver");
+    let id = services.deliver_request(0, b"", "mission", None).expect("deliver");
     drop(deferred(&mut services));
     match state(&services, id) {
         RequestState::Answered(FedAnswer::Refused(reason), _) => {
@@ -178,8 +178,8 @@ fn a_deferred_answer_given_in_a_failed_step_is_failed_and_a_dropped_one_refused(
 #[test]
 fn a_failed_step_answers_what_it_read_as_failed() {
     let mut services = server();
-    let id = services.deliver(0, b"", "mission", None).expect("deliver");
-    services.step(10 * MS, |view| reply_all(view, false));
+    let id = services.deliver_request(0, b"", "mission", None).expect("deliver");
+    let _ = services.step(10 * MS, |_, view, _| reply_all(view, false));
     assert_eq!(
         state(&services, id),
         RequestState::Answered(FedAnswer::Failed("server step failed".to_owned()), 10 * MS)
@@ -187,9 +187,9 @@ fn a_failed_step_answers_what_it_read_as_failed() {
 }
 
 /// The outcomes client 0 reads in a step at `now`.
-fn read_outcomes(services: &mut HyphaStepServices, now: i64, ok: bool) -> Vec<CallOutcome> {
+fn read_outcomes(services: &mut HyphaStepCycle, now: i64, ok: bool) -> Vec<CallOutcome> {
     let mut outcomes = Vec::new();
-    services.step(now, |view| {
+    let _ = services.step(now, |_, view, _| {
         while let Some(result) = emission_next_result(view, 0).expect("result") {
             outcomes.push(result.outcome);
         }
@@ -199,9 +199,9 @@ fn read_outcomes(services: &mut HyphaStepServices, now: i64, ok: bool) -> Vec<Ca
 }
 
 /// A step at `now` that stages one call of client 0.
-fn call(services: &mut HyphaStepServices, now: i64, ok: bool) -> CallStatus {
+fn call(services: &mut HyphaStepCycle, now: i64, ok: bool) -> CallStatus {
     let mut status = None;
-    services.step(now, |view| {
+    let _ = services.step(now, |_, view, _| {
         status = Some(emission_call(view, 0, b"req").expect("call"));
         ok
     });
@@ -212,16 +212,16 @@ fn call(services: &mut HyphaStepServices, now: i64, ok: bool) -> CallStatus {
 fn a_call_leaves_after_its_step_and_every_outcome_reaches_a_later_step_in_order() {
     let mut services = client();
     assert_eq!(call(&mut services, 10 * MS, true), CallStatus::Sent);
-    let sent = services.sent(0).expect("sent");
+    let sent = services.sent_calls(0).expect("sent");
     assert_eq!((sent.len(), sent[0].stamp), (1, 10 * MS));
-    services.feed(0, CallOutcome::Answered(b"yes".to_vec()), Some(15 * MS)).expect("feed");
+    services.feed_call(0, CallOutcome::Answered(b"yes".to_vec()), Some(15 * MS)).expect("feed");
     assert_eq!(read_outcomes(&mut services, 15 * MS, true), [], "stamped at the step: later");
     assert_eq!(
         read_outcomes(&mut services, 20 * MS, true),
         [CallOutcome::Answered(b"yes".to_vec())]
     );
     assert_eq!(
-        services.feed(0, CallOutcome::Refused(String::new()), None),
+        services.feed_call(0, CallOutcome::Refused(String::new()), None),
         Err(hypha_node::safe::Error::InvalidState),
         "no call in flight"
     );
@@ -231,7 +231,7 @@ fn a_call_leaves_after_its_step_and_every_outcome_reaches_a_later_step_in_order(
 fn one_call_is_in_flight_by_default() {
     let mut services = client();
     let mut statuses = Vec::new();
-    services.step(10 * MS, |view| {
+    let _ = services.step(10 * MS, |_, view, _| {
         statuses.push(emission_call(view, 0, b"a").expect("call"));
         statuses.push(emission_call(view, 0, b"b").expect("call"));
         true
@@ -243,7 +243,7 @@ fn one_call_is_in_flight_by_default() {
 fn a_call_of_a_failed_step_ends_not_sent_in_the_next_step() {
     let mut services = client();
     call(&mut services, 10 * MS, false);
-    assert!(services.sent(0).expect("sent").is_empty());
+    assert!(services.sent_calls(0).expect("sent").is_empty());
     let outcomes = read_outcomes(&mut services, 20 * MS, true);
     assert!(matches!(outcomes.as_slice(), [CallOutcome::NotSent(_)]), "{outcomes:?}");
 }
@@ -252,17 +252,17 @@ fn a_call_of_a_failed_step_ends_not_sent_in_the_next_step() {
 fn a_failed_step_carries_its_unread_outcomes_and_a_successful_one_drops_and_counts_them() {
     let mut services = client();
     call(&mut services, 10 * MS, true);
-    services.feed(0, CallOutcome::Answered(b"1".to_vec()), None).expect("feed");
-    services.step(20 * MS, |_| false);
+    services.feed_call(0, CallOutcome::Answered(b"1".to_vec()), None).expect("feed");
+    let _ = services.step(20 * MS, |_, _, _| false);
     assert_eq!(read_outcomes(&mut services, 30 * MS, true), [CallOutcome::Answered(b"1".to_vec())]);
 
     call(&mut services, 40 * MS, true);
-    services.feed(0, CallOutcome::Answered(b"2".to_vec()), None).expect("feed");
-    services.step(50 * MS, |_| true);
+    services.feed_call(0, CallOutcome::Answered(b"2".to_vec()), None).expect("feed");
+    let _ = services.step(50 * MS, |_, _, _| true);
     let mut unread = 0;
     let outcomes = {
         let mut outcomes = Vec::new();
-        services.step(60 * MS, |view| {
+        let _ = services.step(60 * MS, |_, view, _| {
             unread = emission_unread_results(view, 0).expect("unread");
             outcomes.extend(emission_next_result(view, 0).expect("result").map(|r| r.outcome));
             true

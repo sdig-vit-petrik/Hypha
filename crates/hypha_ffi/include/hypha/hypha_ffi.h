@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 26
+#define HYPHA_ABI_REVISION 27
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -122,6 +122,21 @@
 
 // Refuse a request: `bytes` is the reason, UTF-8, possibly empty.
 #define HYPHA_ANSWER_REFUSE 1
+
+// Set an input usable with the given payloads (`StepHarness::set`).
+#define HYPHA_STEP_SET_USABLE 0
+
+// Force an input stale (`StepHarness::setStale`).
+#define HYPHA_STEP_SET_STALE 1
+
+// Reset an input to never arrived with zero counters (`StepHarness::setNeverArrived`).
+#define HYPHA_STEP_SET_NEVER_ARRIVED 2
+
+// Force an input stagnant (`StepHarness::setStagnant(port, true)`).
+#define HYPHA_STEP_SET_STAGNANT 3
+
+// Clear forced stagnation (`StepHarness::setStagnant(port, false)`).
+#define HYPHA_STEP_SET_NOT_STAGNANT 4
 
 // A delivered request no step has read yet.
 #define HYPHA_STEP_REQUEST_QUEUED 0
@@ -369,8 +384,8 @@ typedef struct HyphaRequest HyphaRequest;
 // read `ServerLost`, and a deferred handle's later answer is refused with `Disconnected`.
 typedef struct HyphaServer HyphaServer;
 
-// The servers and clients of a cycle under a step test. Opaque to C callers.
-typedef struct HyphaStepServices HyphaStepServices;
+// A headless cycle for step tests: real capture, outputs, deadlines and services with no bus.
+typedef struct HyphaStepCycle HyphaStepCycle;
 
 // A receiving endpoint. Opaque to the caller.
 //
@@ -859,10 +874,55 @@ typedef struct HyphaRequestView {
 typedef struct HyphaCallbackResult (*HyphaServeCallback)(const struct HyphaRequestView *view,
                                                          void *context);
 
-// One step of a test: run it with `emission` and `context`; return 1 when it succeeded,
-// 0 when it failed (it threw, or latched a failure).
-typedef uint8_t (*HyphaStepServicesStep)(struct HyphaCycleEmission *emission,
-                                         void *context);
+// Declaration of one input binding of a [`HyphaStepCycle`].
+typedef struct HyphaStepInputSpec {
+  // Capture options (mode, max samples per step, advisory/optional health flag).
+  struct HyphaCycleBindingOptions options;
+  // Table name under `[ports.inputs.<name>]`, `port_name_len` UTF-8 bytes; empty for none.
+  const char *port_name;
+  // Byte length of `port_name`.
+  size_t port_name_len;
+  // Nonzero when the port reads its topic from `[ports.inputs.<name>]`.
+  uint8_t from_param;
+  // Nonzero when the port is tagged `optionalTopic`.
+  uint8_t optional_topic;
+  // Nonzero when the port is tagged `unsupervised`.
+  uint8_t unsupervised;
+} HyphaStepInputSpec;
+
+// Declaration of one output binding of a [`HyphaStepCycle`].
+typedef struct HyphaStepOutputSpec {
+  // Maximum messages the output may send in one step (`perStep`).
+  uint32_t max_messages_per_step;
+  // Table name under `[ports.outputs.<name>]`, `port_name_len` UTF-8 bytes; empty for none.
+  const char *port_name;
+  // Byte length of `port_name`.
+  size_t port_name_len;
+  // Nonzero when the output reads its topic from `[ports.outputs.<name>]`.
+  uint8_t from_param;
+  // Nonzero when the output is tagged `optionalTopic`.
+  uint8_t optional_topic;
+} HyphaStepOutputSpec;
+
+// One step of a headless test: run it with `image`, `emission`, `at_deadline` and `context`;
+// return 1 when it succeeded, 0 when it threw or failed.
+typedef uint8_t (*HyphaStepCycleStep)(const struct HyphaCycleImage *image,
+                                      struct HyphaCycleEmission *emission,
+                                      uint8_t at_deadline,
+                                      void *context);
+
+// Receives one encoded output payload from the last headless step, borrowed for the callback.
+typedef void (*HyphaStepBytesCallback)(const uint8_t *bytes,
+                                       size_t len,
+                                       void *context);
+
+// One encoded payload slice passed into a headless step input.
+typedef struct HyphaStepPayload {
+  // Serialized ROS 1 payload bytes; may be null only when `len` is 0.
+  const uint8_t *data;
+  // Byte length of `data`.
+  size_t len;
+} HyphaStepPayload;
 
 // What became of a delivered request, borrowed for the callback.
 typedef struct HyphaStepRequestState {
@@ -2005,123 +2065,191 @@ HyphaStatus hypha_request_defer(struct HyphaRequest *request,
 // `request` is null or comes from `hypha_request_defer`, used no more.
 void hypha_request_destroy(struct HyphaRequest *request);
 
-// Create the services of the cycle named `cycle_name` (`cycle_name_len` bytes of UTF-8)
-// for a step test, with no node and no bus. `config` is null or a live configuration that
-// holds the ports' tables (`[ports.servers.<port>]`, `[ports.clients.<port>]`), read when
-// a port is bound as a start reads them; a port without a table keeps the defaults.
+// Create a headless cycle named `cycle_name` (`cycle_name_len` UTF-8 bytes) for a step test,
+// with no node and no bus. `config` is null or a live configuration handle. `triggered` is
+// nonzero for a triggered cycle (which allows `setDeadline()`).
 //
-// `*out` (null on a refusal) is owned by the caller, released with
-// `hypha_step_services_destroy`. `InvalidArgument`: null `out`, a name that is not UTF-8.
+// `*out` (null on refusal) is owned by the caller and freed with `hypha_step_cycle_destroy`.
+// `InvalidArgument`: null `out`, non-UTF-8 name.
 //
 // # Safety
 // `config` is null or live for the call. `cycle_name` holds `cycle_name_len` bytes.
 // `out` is null or writable.
-HyphaStatus hypha_step_services_create(const struct HyphaConfig *config,
-                                       const char *cycle_name,
-                                       size_t cycle_name_len,
-                                       struct HyphaStepServices **out);
+HyphaStatus hypha_step_cycle_create(const struct HyphaConfig *config,
+                                    const char *cycle_name,
+                                    size_t cycle_name_len,
+                                    uint8_t triggered,
+                                    struct HyphaStepCycle **out);
 
-// Destroy `services`: each request it holds ends, and a deferred one answered later is
-// refused with `Disconnected`. Null is accepted.
+// Destroy `cycle` and all its fed inputs, outputs and services. Null is accepted.
 //
 // # Safety
-// `services` is null or a live handle that no thread uses during the call.
-HyphaStatus hypha_step_services_destroy(struct HyphaStepServices *services);
+// `cycle` is null or a live handle that no thread uses during the call.
+HyphaStatus hypha_step_cycle_destroy(struct HyphaStepCycle *cycle);
 
-// Bind the server (`client` 0) or the client (`client` 1) that `desc` describes, as
-// `hypha_cycle_bind_server` and `hypha_cycle_bind_client` bind one to a cycle:
-// `out_index` receives its index among the servers or the clients, from zero, which the
-// step's service functions take. Its table may set `per_step`, or `timeout_ms` and
-// `outstanding`, refused as a start refuses them.
+// Bind an input port described by `spec` to `cycle`. `*out_index` receives its binding index;
+// `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
 //
-// `InvalidArgument`: a null argument, a malformed declaration or table.
+// `InvalidArgument`, `InvalidTopic`, or `InvalidSchema` for a malformed optional port table
+// (with reason recorded in `hypha_last_error`).
 //
 // # Safety
-// `services` is live; `desc` is readable with its texts; `out_index` is writable.
-HyphaStatus hypha_step_services_bind(struct HyphaStepServices *services,
-                                     const struct HyphaServiceDesc *desc,
-                                     uint8_t client,
-                                     uint32_t *out_index);
+// `cycle` is live; `spec` is readable with its name bytes; `out_index` and `out_enabled` are
+// writable.
+HyphaStatus hypha_step_cycle_bind_input(struct HyphaStepCycle *cycle,
+                                        const struct HyphaStepInputSpec *spec,
+                                        uint32_t *out_index,
+                                        uint8_t *out_enabled);
 
-// Deliver the encoded `request` (`len` bytes) from the client node `client_node` to server
-// `server`, sent at `sent_nanos` when `stamped` is 1, or just before the next step when it
-// is 0. A step at T reads the requests sent before T, in step order, at most its
-// `per_step`. `out_id` receives the request's id, for `hypha_step_services_request`.
-//
-// `InvalidArgument`: a null argument, an unknown server, a name that is not UTF-8.
+// Bind an output port described by `spec` to `cycle`. `*out_index` receives its output index;
+// `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
 //
 // # Safety
-// `services` is live; `request` holds `len` bytes (null when `len` is 0); `client_node`
-// holds `client_node_len` bytes; `out_id` is writable.
-HyphaStatus hypha_step_services_deliver(struct HyphaStepServices *services,
-                                        uint32_t server,
-                                        const uint8_t *request,
-                                        size_t len,
-                                        const char *client_node,
-                                        size_t client_node_len,
-                                        int64_t sent_nanos,
-                                        uint8_t stamped,
-                                        uint64_t *out_id);
+// `cycle` is live; `spec` is readable with its name bytes; `out_index` and `out_enabled` are
+// writable.
+HyphaStatus hypha_step_cycle_bind_output(struct HyphaStepCycle *cycle,
+                                         const struct HyphaStepOutputSpec *spec,
+                                         uint32_t *out_index,
+                                         uint8_t *out_enabled);
 
-// End the oldest call in flight of client `client` with `outcome` (`HYPHA_CALL_ANSWERED`
-// ... `HYPHA_CALL_TIMEOUT`): `bytes` is the encoded response of an answered call, else the
-// reason. Its answer is stamped `sent_nanos` when `stamped` is 1, read by the next step
-// whose time is after it; with `stamped` 0 the next step reads it.
+// Run one headless step at framework time `now_nanos`. `step` receives the frozen
+// `HyphaCycleImage`, mutable `HyphaCycleEmission`, `at_deadline` flag and `context`, and
+// returns 1 on success or 0 on failure.
 //
-// `InvalidArgument`: a null argument, an unknown client or outcome, a reason that is not
-// UTF-8. `InvalidState`: the client has no call in flight.
+// Returns any latched emission error (such as `ResourceLimit` past `perStep`), even if `step`
+// caught it and returned 1. `InvalidArgument` for null `cycle` or null `step`.
 //
 // # Safety
-// `services` is live; `bytes` holds `len` bytes (null when `len` is 0).
-HyphaStatus hypha_step_services_feed(struct HyphaStepServices *services,
-                                     uint32_t client,
-                                     uint32_t outcome,
-                                     const uint8_t *bytes,
-                                     size_t len,
-                                     int64_t sent_nanos,
-                                     uint8_t stamped);
+// `cycle` is live; `step` is callable with `context`.
+HyphaStatus hypha_step_cycle_step(struct HyphaStepCycle *cycle,
+                                  int64_t now_nanos,
+                                  HyphaStepCycleStep step,
+                                  void *context);
 
-// Run one step at framework time `now_nanos`: `step` runs once with the step's emission,
-// which the service functions of a cycle step take, and `context`. Before it, the step's
-// requests and outcomes are collected as a started cycle on simulated time collects them;
-// after it, a successful step's answers and calls leave (the calls for
-// `hypha_step_services_calls`), and a failed step answers what it read as failed and ends
-// its calls `NotSent`. The emission takes no output message.
+// Call `on_message` for each encoded payload that output `output` sent in the last step, in
+// send order. Bytes are borrowed for the callback only.
 //
-// `InvalidArgument`: a null argument.
+// `InvalidArgument`: null `cycle`, null `on_message`, or unknown `output`.
 //
 // # Safety
-// `services` is live and used by no other call during the step.
-HyphaStatus hypha_step_services_step(struct HyphaStepServices *services,
-                                     int64_t now_nanos,
-                                     HyphaStepServicesStep step,
-                                     void *context);
+// `cycle` is live; `on_message` is callable with `context`.
+HyphaStatus hypha_step_cycle_sent_outputs(const struct HyphaStepCycle *cycle,
+                                          uint32_t output,
+                                          HyphaStepBytesCallback on_message,
+                                          void *context);
 
-// Read what became of request `id` of server `server`: `done` runs once with it and
-// `context`, its bytes borrowed for the call.
-//
-// `InvalidArgument`: a null argument, an unknown server or request.
+// Read the armed wake-up deadline of `cycle`: `*out_armed` is 1 and `*out_nanos` holds the
+// instant when armed, else `*out_armed` is 0 and `*out_nanos` is 0.
 //
 // # Safety
-// `services` is live.
-HyphaStatus hypha_step_services_request(const struct HyphaStepServices *services,
-                                        uint32_t server,
-                                        uint64_t id,
-                                        HyphaStepRequestStateCallback done,
+// `cycle` is live; `out_armed` and `out_nanos` are writable.
+HyphaStatus hypha_step_cycle_deadline(const struct HyphaStepCycle *cycle,
+                                      uint8_t *out_armed,
+                                      int64_t *out_nanos);
+
+// Resolve the `silence_ms` limit of input `binding` in nanoseconds (0 for untimed).
+//
+// `InvalidState` when the port reads a table and no configuration is loaded; `NotAvailable`
+// when `silence_ms` is missing; `InvalidArgument` for an unknown binding or an invalid limit.
+//
+// # Safety
+// `cycle` is live; `out_silence_nanos` is writable.
+HyphaStatus hypha_step_cycle_input_silence(const struct HyphaStepCycle *cycle,
+                                           uint32_t binding,
+                                           int64_t *out_silence_nanos);
+
+// Deliver `count` encoded `payloads` to input `binding`, sent at `sent_nanos`, judged on the
+// next step by the port's `silence_ms`. When `out_silence_nanos` is non-null it receives the
+// resolved silence limit in nanoseconds.
+//
+// `InvalidState`: disabled input or missing configuration. `NotAvailable` / `InvalidArgument`:
+// missing or invalid `silence_ms`, null `cycle`, null `payloads` with `count > 0`.
+//
+// # Safety
+// `cycle` is live; `payloads` holds `count` valid payload slices; `out_silence_nanos` is null
+// or writable.
+HyphaStatus hypha_step_cycle_deliver_input(struct HyphaStepCycle *cycle,
+                                           uint32_t binding,
+                                           const struct HyphaStepPayload *payloads,
+                                           size_t count,
+                                           int64_t sent_nanos,
+                                           int64_t *out_silence_nanos);
+
+// Apply one direct input state action (`HYPHA_STEP_SET_*`) to input `binding` and write the
+// resulting binding view to `out_view` (when non-null). `payloads` / `count` are read only
+// for `HYPHA_STEP_SET_USABLE`.
+//
+// # Safety
+// `cycle` is live; `payloads` holds `count` valid entries for `HYPHA_STEP_SET_USABLE`;
+// `out_view` is null or writable.
+HyphaStatus hypha_step_cycle_set_input(struct HyphaStepCycle *cycle,
+                                       uint32_t binding,
+                                       uint32_t action,
+                                       const struct HyphaStepPayload *payloads,
+                                       size_t count,
+                                       struct HyphaCycleBindingView *out_view);
+
+// Bind the server (`client` 0) or the client (`client` 1) that `desc` describes to `cycle`.
+// `*out_index` receives its index among servers or clients, from zero.
+//
+// `InvalidArgument`: null argument, malformed declaration or table.
+//
+// # Safety
+// `cycle` is live; `desc` is readable with its texts; `out_index` is writable.
+HyphaStatus hypha_step_cycle_bind_service(struct HyphaStepCycle *cycle,
+                                          const struct HyphaServiceDesc *desc,
+                                          uint8_t client,
+                                          uint32_t *out_index);
+
+// Deliver the encoded `request` (`len` bytes) from `client_node` to server `server`, sent at
+// `sent_nanos` when `stamped` is 1, or just before the next step when 0. `*out_id` receives
+// the request's id for `hypha_step_cycle_request_state`.
+//
+// # Safety
+// `cycle` is live; `request` holds `len` bytes (null when 0); `client_node` holds
+// `client_node_len` bytes; `out_id` is writable.
+HyphaStatus hypha_step_cycle_deliver_request(struct HyphaStepCycle *cycle,
+                                             uint32_t server,
+                                             const uint8_t *request,
+                                             size_t len,
+                                             const char *client_node,
+                                             size_t client_node_len,
+                                             int64_t sent_nanos,
+                                             uint8_t stamped,
+                                             uint64_t *out_id);
+
+// Give the oldest call in flight of client `client` its `outcome` (`HYPHA_CALL_ANSWERED`,
+// `_REFUSED`, `_TIMEOUT`, `_NO_SERVER`, `_SERVER_LOST`, `_NOT_SENT`).
+//
+// # Safety
+// `cycle` is live; `bytes` holds `len` bytes (null when 0).
+HyphaStatus hypha_step_cycle_feed_call(struct HyphaStepCycle *cycle,
+                                       uint32_t client,
+                                       uint32_t outcome,
+                                       const uint8_t *bytes,
+                                       size_t len,
+                                       int64_t stamp_nanos,
+                                       uint8_t stamped);
+
+// Call `on_state` with what became of request `id` of server `server`. The bytes are borrowed
+// for the callback only.
+//
+// # Safety
+// `cycle` is live; `on_state` is callable with `context`.
+HyphaStatus hypha_step_cycle_request_state(const struct HyphaStepCycle *cycle,
+                                           uint32_t server,
+                                           uint64_t id,
+                                           HyphaStepRequestStateCallback on_state,
+                                           void *context);
+
+// Call `on_call` for each call client `client` sent after the last step, in call order.
+//
+// # Safety
+// `cycle` is live; `on_call` is callable with `context`.
+HyphaStatus hypha_step_cycle_sent_calls(const struct HyphaStepCycle *cycle,
+                                        uint32_t client,
+                                        HyphaStepSentCallback on_call,
                                         void *context);
-
-// Read the calls client `client` sent after the last step, in call order: `each` runs
-// once per call with its encoded request, borrowed for the call, its stamp (the step's
-// time) and `context`. A failed step sent none.
-//
-// `InvalidArgument`: a null argument or an unknown client.
-//
-// # Safety
-// `services` is live.
-HyphaStatus hypha_step_services_calls(const struct HyphaStepServices *services,
-                                      uint32_t client,
-                                      HyphaStepSentCallback each,
-                                      void *context);
 
 // Subscribe to `topic` with `options` and record `data_type` (null: empty) in the node
 // introspection. A topic carries one stream for each schema: with `expected_md5` the

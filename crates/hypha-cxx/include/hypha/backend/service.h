@@ -73,18 +73,18 @@ struct HandleRelease<HyphaRequest>
     }
 };
 
-/// The services of a testing::StepHarness.
+/// A headless cycle of a testing::StepHarness.
 template <>
-struct HandleRelease<HyphaStepServices>
+struct HandleRelease<HyphaStepCycle>
 {
-    static void release(HyphaStepServices* handle)
+    static void release(HyphaStepCycle* handle)
     {
-        hypha_step_services_destroy(handle);
+        hypha_step_cycle_destroy(handle);
     }
 };
 
 using UniqueServer = UniqueHandle<HyphaServer>;
-using UniqueStepServices = UniqueHandle<HyphaStepServices>;
+using UniqueStepCycle = UniqueHandle<HyphaStepCycle>;
 using UniqueClient = UniqueHandle<HyphaClient>;
 using UniqueRequest = UniqueHandle<HyphaRequest>;
 

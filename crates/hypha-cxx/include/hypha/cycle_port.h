@@ -33,16 +33,6 @@ class McapReplay;
 
 namespace detail {
 
-/// @brief Where a testing::StepHarness step keeps what each output sends.
-class CaptureStore
-{
-  public:
-    virtual void* storeFor(const Port& port, void* (*make)(), void (*destroy)(void*)) = 0;
-
-  protected:
-    ~CaptureStore() = default;
-};
-
 template <typename Step>
 class CycleRunner;
 struct StepLeave;
@@ -108,25 +98,19 @@ class Port
     }
 
     /// @brief The topic this port reads or publishes; nullptr for a port that has none.
-    ///        A testing::StepHarness decides enabled() from it. Default: none.
     virtual const detail::TopicSource* topicSource() const
     {
         return nullptr;
     }
 
-    /// @brief True while a testing::StepHarness holds the cycle and predicts that a start
-    ///        would enable this port. The harness opens no source and binds no publisher,
-    ///        so enabled() answers `real || enabledByHarness()`.
-    bool enabledByHarness() const
+    /// @brief Bind this port to a headless step cycle (testing::StepHarness). Default: no-op.
+    virtual void bindHeadless(HyphaStepCycle*)
     {
-        return this->enabledByHarness_;
     }
 
-    /// @brief A service port binds itself to the services of a testing::StepHarness and
-    ///        returns true; any other port returns false. Default: false.
-    virtual bool bindStepServices(HyphaStepServices*)
+    /// @brief Release any headless step cycle binding. Default: no-op.
+    virtual void unbindHeadless() noexcept
     {
-        return false;
     }
 
     /// @brief The binding index of a port that can trigger its cycle, once bound.
@@ -160,12 +144,6 @@ class Port
     HyphaCycleEmission* liveEmission() const
     {
         return this->emission_;
-    }
-
-    /// @brief The store of a testing::StepHarness step, or nullptr outside one.
-    detail::CaptureStore* harnessStore() const
-    {
-        return this->harness_;
     }
 
     /// @brief Record @p status as this step's failure and throw it. The failure stands
@@ -205,8 +183,6 @@ class Port
 
     Cycle&                       owner_;
     HyphaCycleEmission*          emission_{nullptr};
-    detail::CaptureStore*        harness_{nullptr};
-    bool                         enabledByHarness_{false};
     std::optional<::HyphaStatus> stepFailure_;
 };
 

@@ -97,11 +97,7 @@ class Input : public Port
         if (this->supervision_.decided()) {
             return this->supervision_.untimed();
         }
-        if (!this->enabledByHarness()) {
-            return false;
-        }
-        const bool noTable = this->supervision_.name().empty() || this->settings_.unsupervised;
-        return noTable || detail::tableSilenceNanos(this->supervision_.name()) == 0;
+        return this->supervision_.untimedInHarness();
     }
 
     /// @brief True when setIgnored(true) hides the fault of this port.
@@ -146,7 +142,7 @@ class Input : public Port
     ///        port that the parameter file wires, as a start would.
     bool enabled() const
     {
-        return this->slot_.source.enabled() || this->enabledByHarness();
+        return this->slot_.source.enabled() || this->headlessEnabled_;
     }
 
     /// @brief The cumulative health of this binding with its supervision report: of this
@@ -245,6 +241,37 @@ class Input : public Port
         return checked;
     }
 
+    void bindInputHeadless(HyphaStepCycle* cycle, bool queued)
+    {
+        HyphaStepInputSpec spec{};
+        spec.options.mode = queued ? (this->settings_.newestOnly ? HYPHA_CYCLE_INPUT_MODE_NEWEST
+                                                                 : HYPHA_CYCLE_INPUT_MODE_QUEUED)
+                                   : HYPHA_CYCLE_INPUT_MODE_LATEST;
+        spec.options.max_samples_per_iteration =
+            queued ? this->settings_.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP) : 1;
+        spec.options.optional = this->settings_.countsForHealth ? 0 : 1;
+        const std::string& name = this->supervision_.name();
+        spec.port_name = name.data();
+        spec.port_name_len = name.size();
+        spec.from_param = this->slot_.topic.fromParam() ? 1 : 0;
+        spec.optional_topic = this->slot_.topic.paramOptional ? 1 : 0;
+        spec.unsupervised = this->settings_.unsupervised ? 1 : 0;
+        uint8_t             enabled = 0;
+        const ::HyphaStatus status =
+            hypha_step_cycle_bind_input(cycle, &spec, &this->index_, &enabled);
+        if (status != HYPHA_STATUS_OK) {
+            detail::throwHeadlessConfigError(status, "hypha: input bind failed");
+        }
+        this->headlessEnabled_ = enabled != 0;
+        this->supervision_.bindHeadless(cycle, this->index_);
+    }
+
+    void unbindHeadless() noexcept override
+    {
+        this->headlessEnabled_ = false;
+        this->supervision_.unbindHeadless();
+    }
+
     bool bindRefusedByConfiguration() const override
     {
         return this->tableRefused_;
@@ -281,6 +308,7 @@ class Input : public Port
                 return read;
             }
         }
+        this->facts_ = view;
         this->supervision_.capture(image, this->index_, view);
         return HYPHA_STATUS_OK;
     }
@@ -332,6 +360,7 @@ class Input : public Port
     uint32_t              depth_{0};
     InputVerdict          verdict_{InputVerdict::NeverArrived};
     bool                  tableRefused_{false};
+    bool                  headlessEnabled_{false};
     HyphaCycleBindingView facts_{
         .health = {}, .held = {}, .supervision = {}, .ok = 1, .age_nanos = 0
     };

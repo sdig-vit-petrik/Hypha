@@ -37,10 +37,6 @@ class PublisherHandle;
 template <typename M>
 class Output;
 
-namespace testing {
-class StepHarness;
-}  // namespace testing
-
 namespace detail {
 
 /// @brief The loaned field's type, a std::vector of numbers; std::vector<std::byte> for a
@@ -266,7 +262,6 @@ class Loan
   private:
     friend class backend::PublisherHandle<M>;
     friend class Output<M>;
-    friend class testing::StepHarness;
 
     Loan(
         M                     head,
@@ -288,7 +283,7 @@ class Loan
     }
 
     /// A loan of a cycle output's step (@p bytes, @p size, @p token of its emission), or,
-    /// without a @p link, of a testing::StepHarness step, in memory of its own.
+    /// without a @p link, a local fallback buffer for sendInPlace().
     Loan(
         M                                 head,
         uint8_t*                          bytes,
@@ -373,7 +368,7 @@ class Loan
 
     M                     head_;
     backend::LoanedBuffer buffer_;
-    /// The bytes of a testing::StepHarness loan.
+    /// Local buffer for sendInPlace() fallback when no transport slot is free.
     std::vector<uint8_t> heap_;
     /// The step of a cycle loan; null for any other.
     std::shared_ptr<detail::LentLink> link_;

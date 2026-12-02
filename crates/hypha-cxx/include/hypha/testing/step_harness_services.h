@@ -2,38 +2,17 @@
 
 /// @file
 /// The service ports in a testing::StepHarness: a test is the client of each Requests port
-/// and the server of each Calls port, with no node and no bus.
-///
-///     auto takeoff = harness.request(node.takeoff, {});      // sent just before the step
-///     harness.step(node, {.now = t});
-///     ASSERT_TRUE(takeoff.deferred()) << takeoff.describe();
-///     ASSERT_EQ(harness.calls(node.arming).size(), 1U);
-///     harness.answer(node.arming, {.success = true});
-///     harness.step(node, {.now = t + period});
-///     EXPECT_TRUE(takeoff.response().success);
-///
-/// The library runs a harness step's services as a started cycle's on simulated time, so
-/// the rules are the same: a step at T reads the requests sent before T, in the order of
-/// send time, client and sequence, at most `per_step`, and only when it calls requests();
-/// answers and calls leave after the step; a request the step read and left alone is
-/// refused; a step that throws answers what it read as failed (the client reads
-/// ServerLost) and its calls end NotSent, read by the next step with the outcomes it did
-/// not read; a successful step drops and counts what it did not read. A call the test
-/// leaves open past its timeout ends Timeout. The tables (`per_step`, `outstanding`,
-/// `timeout_ms`) are read from the configuration a Node or a ConfigContext holds, refused
-/// as a start refuses them; a port without a table keeps the defaults. Included by
-/// hypha/testing.h.
+/// and the server of each Calls port, backed by the same HyphaStepCycle as inputs and outputs.
 
 #include "hypha/backend/service.h"
 #include "hypha/cycle_port.h"
 #include "hypha/cycle_service.h"
 
 #include <cstdint>
-#include <exception>
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <type_traits>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -138,8 +117,8 @@ class RequestProbe
         Time         at{};
     };
 
-    RequestProbe(const HyphaStepServices* services, uint32_t server, uint64_t id)
-        : services_(services), server_(server), id_(id)
+    RequestProbe(const HyphaStepCycle* cycle, uint32_t server, uint64_t id)
+        : cycle_(cycle), server_(server), id_(id)
     {
     }
 
@@ -172,21 +151,21 @@ class RequestProbe
     {
         Answer       answer;
         const Status status =
-            hypha_step_services_request(this->services_, this->server_, this->id_, &keep, &answer);
+            hypha_step_cycle_request_state(this->cycle_, this->server_, this->id_, &keep, &answer);
         hypha::require(status, "StepHarness request probe");
         return answer;
     }
 
-    const HyphaStepServices* services_;
-    uint32_t                 server_;
-    uint64_t                 id_;
+    const HyphaStepCycle* cycle_;
+    uint32_t              server_;
+    uint64_t              id_;
 };
 
 }  // namespace hypha::testing
 
 namespace hypha::detail {
 
-/// @brief The service methods of testing::StepHarness, which derives from it.
+/// @brief The service methods of testing::StepHarness, over its shared HyphaStepCycle.
 class HarnessServices
 {
   public:
@@ -198,8 +177,8 @@ class HarnessServices
     {
         const std::vector<uint8_t> bytes = codec::encode(request);
         uint64_t                   id = 0;
-        const Status               status = hypha_step_services_deliver(
-            this->services_.get(),
+        const Status               status = hypha_step_cycle_deliver_request(
+            this->stepCycle_.get(),
             HarnessServices::indexOf(port),
             bytes.data(),
             bytes.size(),
@@ -211,7 +190,7 @@ class HarnessServices
         );
         hypha::require(status, "StepHarness::request()");
         return testing::RequestProbe<Srv>(
-            this->services_.get(), HarnessServices::indexOf(port), id
+            this->stepCycle_.get(), HarnessServices::indexOf(port), id
         );
     }
 
@@ -221,8 +200,8 @@ class HarnessServices
     std::vector<typename Srv::Request> calls(const Calls<Srv>& port) const
     {
         Sent<Srv>    sent;
-        const Status status = hypha_step_services_calls(
-            this->services_.get(), HarnessServices::indexOf(port), &decodeCall<Srv>, &sent
+        const Status status = hypha_step_cycle_sent_calls(
+            this->stepCycle_.get(), HarnessServices::indexOf(port), &decodeCall<Srv>, &sent
         );
         hypha::require(status, "StepHarness::calls()");
         if (sent.undecoded != 0) {
@@ -262,67 +241,19 @@ class HarnessServices
   protected:
     HarnessServices() = default;
 
-    /// Bind the service ports of the cycle @p name among @p ports.
-    void bindServices(const std::vector<Port*>& ports, const std::string& name)
+    HyphaStepCycle* stepCycle() noexcept
     {
-        HyphaStepServices* created = nullptr;
-        const Status       status =
-            hypha_step_services_create(backend::configHandle(), name.data(), name.size(), &created);
-        hypha::require(status, "StepHarness services");
-        this->services_ = backend::UniqueStepServices(created);
-        for (Port* port : ports) {
-            if (port->bindStepServices(created)) {
-                this->ports_.push_back(port);
-            }
-        }
+        return this->stepCycle_.get();
     }
 
-    /// Run @p body as a step at @p now, its service ports on the step's emission.
-    template <typename Body>
-    void runServices(Time now, Body&& body)
+    const HyphaStepCycle* stepCycle() const noexcept
     {
-        if (this->ports_.empty()) {
-            body();
-            return;
-        }
-        using Step = Run<std::remove_reference_t<Body>>;
-        Step         run{this, &body, nullptr};
-        const Status status =
-            hypha_step_services_step(this->services_.get(), now.nanos(), &Step::step, &run);
-        hypha::require(status, "StepHarness step");
-        if (run.error) {
-            std::rethrow_exception(run.error);
-        }
+        return this->stepCycle_.get();
     }
+
+    backend::UniqueStepCycle stepCycle_;
 
   private:
-    template <typename Body>
-    struct Run
-    {
-        HarnessServices*   owner;
-        Body*              body;
-        std::exception_ptr error;
-
-        static uint8_t step(HyphaCycleEmission* emission, void* context)
-        {
-            auto* run = static_cast<Run*>(context);
-            for (Port* port : run->owner->ports_) {
-                port->setEmission(emission);
-            }
-            uint8_t succeeded = 1;
-            try {
-                (*run->body)();
-            } catch (...) {
-                run->error = std::current_exception();
-                succeeded = 0;
-            }
-            for (Port* port : run->owner->ports_) {
-                port->setEmission(nullptr);
-            }
-            return succeeded;
-        }
-    };
-
     template <typename ServicePortOf>
     static uint32_t indexOf(const ServicePortOf& port)
     {
@@ -356,8 +287,8 @@ class HarnessServices
         std::optional<Time>         at
     )
     {
-        const Status status = hypha_step_services_feed(
-            this->services_.get(),
+        const Status status = hypha_step_cycle_feed_call(
+            this->stepCycle_.get(),
             HarnessServices::indexOf(port),
             static_cast<uint32_t>(outcome),
             bytes.data(),
@@ -374,9 +305,6 @@ class HarnessServices
         }
         hypha::require(status, "StepHarness outcome");
     }
-
-    backend::UniqueStepServices services_;
-    std::vector<Port*>          ports_;
 };
 
 }  // namespace hypha::detail

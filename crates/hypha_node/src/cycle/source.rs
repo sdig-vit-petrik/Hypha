@@ -67,28 +67,28 @@ pub(crate) struct CycleInputSource {
     /// cleared.
     pub(crate) replayed: std::sync::atomic::AtomicBool,
     /// Whether the node plays open loop: no round holds a frame across drains.
-    open_loop: bool,
+    pub(super) open_loop: bool,
     /// Samples a port of this source could not decode, each counted once.
     pub(crate) undecodable: std::sync::atomic::AtomicU64,
     /// When the undecodable line was last written: at most once per 10 s.
     pub(crate) undecodable_logged: Mutex<Option<std::time::Instant>>,
     /// The receives of one simulated-time drain: every publisher queue of the input, plus
     /// one. Fixed at creation: a wildcard resolves its topics once.
-    sim_drain_limit: usize,
+    pub(super) sim_drain_limit: usize,
     /// The node's round bound (`HyphaNode::visible_before`): in the lockstep a drain puts
     /// into the history only the frames sent before it. Zero is no bound.
-    visible_before: Arc<std::sync::atomic::AtomicU64>,
+    pub(super) visible_before: Arc<std::sync::atomic::AtomicU64>,
     /// The frames a drain took that were sent at or after the round bound, oldest first:
     /// the next round's drain puts them into the history.
-    held: Mutex<std::collections::VecDeque<HeldFrame>>,
+    pub(super) held: Mutex<std::collections::VecDeque<HeldFrame>>,
     /// `Latest` bindings ever made on this source. Never decremented.
     pub(crate) latest_bindings: std::sync::atomic::AtomicUsize,
     /// The samples of this source whose bytes the history reads in place, oldest first.
-    pins: Mutex<hypha_cycle::PinLedger>,
+    pub(super) pins: Mutex<hypha_cycle::PinLedger>,
     /// Samples read in place whose bytes a drain copied out, to free a slot for the next.
     pub(crate) pins_copied: std::sync::atomic::AtomicU64,
     /// When the copied line was last written, in host steady nanoseconds: at most once per 10 s.
-    pins_copied_logged: Mutex<Option<i64>>,
+    pub(super) pins_copied_logged: Mutex<Option<i64>>,
 }
 
 /// The smallest message a drain reads in place rather than copies: below it a
@@ -126,7 +126,7 @@ impl FrameStamps {
 }
 
 /// A frame a drain took from its subscriber and keeps for a later round.
-struct HeldFrame {
+pub(super) struct HeldFrame {
     payload: Vec<u8>,
     stamps: FrameStamps,
 }

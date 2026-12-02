@@ -2,7 +2,7 @@
 
 /// @file
 /// testing::StepHarness: run the step of a cycle that was not started, with no node and
-/// no bus, setting what its inputs show and reading what its outputs sent.
+/// no bus, backed by the library's headless cycle (HyphaStepCycle).
 ///
 ///     Controller controller;
 ///     hypha::testing::StepHarness harness{controller};
@@ -10,38 +10,9 @@
 ///     harness.step(controller);
 ///     ASSERT_EQ(harness.sent(controller.command).size(), 1U);
 ///
-/// What a harness step shares with a started cycle:
-///  - which optionalTopic ports are enabled, predicted from the parameter file as a start
-///    decides it: a port is enabled when its table sets a non-empty `topic`; a missing
-///    table, a missing `topic` and `topic = ""` leave it disabled. The constructor throws
-///    ConfigError for a name a start would refuse, or for an entry that is a plain string
-///    where a start requires a table;
-///  - the verdict of a delivered input, by the rule of the capture, from `silence_ms`
-///    (`silence_ms = 0` and the tag unsupervised are no limit, and Input::untimed() says so);
-///  - the counter of an input: received() counts in the next step each sample given to
-///    deliver() or set(); setNeverArrived() sets it to zero;
-///  - the bound of perStep() on the sends of a step;
-///  - the service ports, whose peer is the test (hypha/testing/step_harness_services.h);
-///  - what a disabled port does: deliver(), set(), setStale() and setStagnant() on a
-///    disabled input are refused, since a started cycle gives it no sample and never judges
-///    it (setNeverArrived() is true of it and stays allowed); a disabled output counts the
-///    sends of a step and keeps none.
-/// What it leaves out:
-///  - a port that requires its topic, or sits on a Topic literal, is enabled without a
-///    check of its table or name, where a start refuses a missing, empty or invalid one;
-///  - an enabled output reports a subscriber (hasSubscribers() is true): no transport counts one;
-///  - the node, the transport (no subscriber or publisher is opened, no sample crosses a
-///    bus), the clock, and every key of a table but `topic`, `silence_ms` and the keys of a
-///    service port (`per_step`, `outstanding`, `timeout_ms`). A `topic` that is not text
-///    throws ParameterError, where a start refuses it with InvalidArgument; a start reads
-///    an array `topic` as a disabled port.
-///
-/// The parameter file is read when the harness is built (`topic`, the service tables) and
-/// in deliver() (`silence_ms`), so a Node or a ConfigContext must hold it before the harness
-/// exists; without one every optionalTopic port is disabled. step() moves no clock: in a
-/// harness step hypha::now() returns the process clock. Not part of hypha/hypha.h. The
-/// harness keeps pointers to the cycle and its ports, so declare it after them. A send the
-/// step refused and caught still fails step().
+/// Every capture rule (optional topic enablement, silence_ms parsing, age verdicts, held and
+/// fresh transitions, received() counts, perStep() output bounds, triggered deadlines, and
+/// service request/outcome delivery) runs in the library below the C ABI.
 
 #include "hypha/backend/handles.h"
 #include "hypha/backend/ros1_codec.h"
@@ -55,6 +26,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <exception>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -69,11 +42,9 @@ struct SentMessage;  // Defined in hypha/testing/step_harness_impl.h.
 
 /// @brief Runs the step of a cycle that was not started: no node, no bus.
 ///
-/// Cycle::start() throws while a harness lives. Every send() of a step appends a copy to
+/// Cycle::start() throws while a harness lives. Every send() of a step appends to
 /// sent(port); the next step() clears it. allSent(port) keeps every step's (#419).
-class StepHarness final
-    : private detail::CaptureStore
-    , public detail::HarnessServices
+class StepHarness final : public detail::HarnessServices
 {
   public:
     /// @throws std::logic_error when @p cycle has started or another harness holds it.
@@ -82,40 +53,14 @@ class StepHarness final
     /// @throws ParameterError when that `topic` is not text.
     /// @param nodeName The name of a CycleNode that has none yet, while the harness holds it
     ///        (a start would give it the node's): what a DiagnosticUpdater prefixes (#349).
-    explicit StepHarness(Cycle& cycle, std::string nodeName = "step_harness") : cycle_(cycle)
-    {
-        const bool taken = cycle.started_ || cycle.harnessLive_;
-        if (taken) {
-            throw std::logic_error(
-                "hypha: cycle '" + cycle.name()
-                + "': a StepHarness needs a cycle that was not started"
-            );
-        }
-        this->namedCycle_ = cycle.name_.empty();
-        if (this->namedCycle_) {
-            cycle.name_ = std::move(nodeName);
-        }
-        this->wirePorts();
-        this->bindServices(cycle.ports_, cycle.name());
-        cycle.harnessLive_ = true;
-    }
+    explicit StepHarness(Cycle& cycle, std::string nodeName = "step_harness");
 
     StepHarness(const StepHarness&) = delete;
     StepHarness& operator=(const StepHarness&) = delete;
     StepHarness(StepHarness&&) = delete;
     StepHarness& operator=(StepHarness&&) = delete;
 
-    ~StepHarness()
-    {
-        this->clearSent();
-        for (Port* port : this->cycle_.ports_) {
-            port->enabledByHarness_ = false;
-        }
-        this->cycle_.harnessLive_ = false;
-        if (this->namedCycle_) {
-            this->cycle_.name_.clear();
-        }
-    }
+    ~StepHarness();
 
     /// @brief The port receives @p value, sent at @p sentAt. Each later step() judges it as
     ///        a capture does: usable while (step time - sentAt) <= silence_ms, stale after.
@@ -124,65 +69,22 @@ class StepHarness final
     /// @throws ParameterError when `silence_ms` is missing, or is neither 0 (no limit) nor
     ///         a whole number of milliseconds from 1 to 3600000 (one hour).
     template <typename M>
-    void deliver(Latest<M>& port, detail::MessageOf<M> value, Time sentAt)
-    {
-        StepHarness::requireEnabled(port, "deliver()");
-        const int64_t silenceNanos = StepHarness::silenceOf(port);
-        this->forget(port);
-        this->accept(port, 1);
-        port.candidate_ = detail::sampleOf<M>(std::move(value));
-        port.supervision_.silenceNanos_ = silenceNanos;
-        this->deliveries_.push_back(
-            Delivery{&port, sentAt, silenceNanos, true, &StepHarness::judgeDelivery<M>}
-        );
-    }
+    void deliver(Latest<M>& port, detail::MessageOf<M> value, Time sentAt);
 
     /// @brief The port receives @p samples, oldest first, for the next step only; the newest
     ///        was sent at @p newestSentAt. The refusals are those of deliver(Latest&).
     template <typename M>
-    void deliver(Arrivals<M>& port, std::vector<detail::MessageOf<M>> samples, Time newestSentAt)
-    {
-        StepHarness::requireEnabled(port, "deliver()");
-        const int64_t silenceNanos = StepHarness::silenceOf(port);
-        this->forget(port);
-        this->accept(port, samples.size());
-        port.sampleCount_ = samples.size();
-        port.samples_ = detail::samplesOf<M>(std::move(samples));
-        port.supervision_.silenceNanos_ = silenceNanos;
-        this->deliverOnce(port);
-        this->deliveries_.push_back(
-            Delivery{&port, newestSentAt, silenceNanos, true, &StepHarness::judgeArrivals<M>}
-        );
-    }
+    void deliver(Arrivals<M>& port, std::vector<detail::MessageOf<M>> samples, Time newestSentAt);
 
     /// @brief The port holds @p value: usable, and fresh in the next step only.
     /// @throws std::logic_error when the port is disabled.
     template <typename M>
-    void set(Latest<M>& port, detail::MessageOf<M> value)
-    {
-        StepHarness::requireEnabled(port, "set()");
-        this->forget(port);
-        this->accept(port, 1);
-        port.held_ = detail::sampleOf<M>(std::move(value));
-        port.heldStamp_ = detail::SampleStamp{};
-        port.hasHeld_ = true;
-        port.verdict_ = InputVerdict::Usable;
-        port.ageNanos_ = 0;
-        StepHarness::judge(port, HYPHA_CYCLE_VERDICT_USABLE, false);
-        this->freshNext(port);
-    }
+    void set(Latest<M>& port, detail::MessageOf<M> value);
 
     /// @brief The port is stale; lastKnown() keeps the value last set.
     /// @throws std::logic_error when the port is disabled.
     template <typename M>
-    void setStale(Latest<M>& port)
-    {
-        StepHarness::requireEnabled(port, "setStale()");
-        this->forget(port);
-        port.fresh_ = false;
-        port.verdict_ = InputVerdict::Stale;
-        StepHarness::judge(port, HYPHA_CYCLE_VERDICT_STALE, true);
-    }
+    void setStale(Latest<M>& port);
 
     /// @brief The port has no value at all.
     template <typename M>
@@ -191,29 +93,12 @@ class StepHarness final
     /// @brief The port delivers @p samples, oldest first, to the next step only.
     /// @throws std::logic_error when the port is disabled.
     template <typename M>
-    void set(Arrivals<M>& port, std::vector<detail::MessageOf<M>> samples)
-    {
-        StepHarness::requireEnabled(port, "set()");
-        this->forget(port);
-        this->accept(port, samples.size());
-        port.sampleCount_ = samples.size();
-        port.samples_ = detail::samplesOf<M>(std::move(samples));
-        port.verdict_ = InputVerdict::Usable;
-        StepHarness::judge(port, HYPHA_CYCLE_VERDICT_USABLE, false);
-        this->setOnce(port);
-    }
+    void set(Arrivals<M>& port, std::vector<detail::MessageOf<M>> samples);
 
     /// @brief The port has no sample and is stale.
     /// @throws std::logic_error when the port is disabled.
     template <typename M>
-    void setStale(Arrivals<M>& port)
-    {
-        StepHarness::requireEnabled(port, "setStale()");
-        this->forget(port);
-        port.sampleCount_ = 0;
-        port.verdict_ = InputVerdict::Stale;
-        StepHarness::judge(port, HYPHA_CYCLE_VERDICT_STALE, true);
-    }
+    void setStale(Arrivals<M>& port);
 
     /// @brief The port has no sample and never had one.
     template <typename M>
@@ -233,15 +118,7 @@ class StepHarness final
     /// @brief Run @p step once, as the cycle would: void operator()(const CycleTime&).
     template <typename Step>
         requires(!std::is_base_of_v<CycleNode, std::remove_cvref_t<Step>>)
-    void step(Step&& step, CycleTime time = {})
-    {
-        this->beginStep(time);
-        const EndStep endStep{this};
-        this->runServices(time.now, [&step, &time, this] {
-            std::forward<Step>(step)(time);
-            this->rethrowLatched();
-        });
-    }
+    void step(Step&& step, CycleTime time = {});
 
     /// @brief What the last step sent on @p port, in send order.
     template <typename M>
@@ -257,44 +134,20 @@ class StepHarness final
 
     /// @brief The wake-up the steps asked for (Cycle::setDeadline) and no step spent: a step
     ///        at or after it spends it and sees CycleTime::atDeadline, as a run's step does.
-    std::optional<Time> deadline() const noexcept
-    {
-        return this->deadline_;
-    }
+    std::optional<Time> deadline() const noexcept;
 
   private:
-    struct Store
+    struct DecodedCache
     {
         const Port* port;
-        void*       sent;
+        void*       decoded;
         void (*destroy)(void*);
-        Time step;
     };
 
-    struct Pending
+    struct RawMessage
     {
-        Port* port;
-        void (*begin)(Port*);
-        void (*finish)(Port*);
-    };
-
-    /// A port that deliver() gave a value or samples: judged again in every step.
-    /// `silenceNanos` is zero without a limit.
-    struct Delivery
-    {
-        Port*   port;
-        Time    sentAt;
-        int64_t silenceNanos;
-        bool    unseen;
-        void (*judge)(Delivery&, Time, std::vector<Pending>&);
-    };
-
-    /// The samples a port accepted since the last step, which the next step's capture
-    /// adds to received(). `report` is the held report of the port.
-    struct Intake
-    {
-        HyphaCycleHeldReport* report;
-        uint64_t              accepted;
+        Time                 step;
+        std::vector<uint8_t> bytes;
     };
 
     struct NodeStep
@@ -307,80 +160,108 @@ class StepHarness final
         }
     };
 
-    struct EndStep
+    template <typename Step>
+    struct RunContext
     {
-        explicit EndStep(StepHarness* owner) : harness(owner)
-        {
-        }
+        Cycle*             cycle;
+        Step*              step;
+        CycleTime          time;
+        std::exception_ptr error;
+        ::HyphaStatus      captureError{HYPHA_STATUS_OK};
 
-        StepHarness* harness;
-
-        EndStep(const EndStep&) = delete;
-        EndStep& operator=(const EndStep&) = delete;
-
-        ~EndStep()
-        {
-            this->harness->endStep();
-        }
+        static uint8_t
+        run(const HyphaCycleImage* image,
+            HyphaCycleEmission*    emission,
+            uint8_t                atDeadline,
+            void*                  raw);
     };
 
-    // Defined in hypha/testing/step_harness_impl.h.
-    void        wirePorts();
-    static bool startWouldEnable(const detail::TopicSource& topic);
-    void*       storeFor(const Port& port, void* (*make)(), void (*destroy)(void*)) override;
     template <typename M>
     static void requireEnabled(const Input<M>& port, const char* call);
     template <typename M>
-    static int64_t  silenceOf(const Input<M>& port);
-    static bool     withinSilence(int64_t silenceNanos, int64_t sentNanos, int64_t nowNanos);
-    static uint64_t ageOf(int64_t sentNanos, int64_t nowNanos);
-    template <typename M>
-    static void judgeDelivery(Delivery& delivery, Time now, std::vector<Pending>& running);
-    template <typename M>
-    static void judgeArrivals(Delivery& delivery, Time now, std::vector<Pending>& running);
-    template <typename M>
-    static void judge(Input<M>& port, uint32_t verdict, bool stale);
-    template <typename M>
-    static void rejudge(Input<M>& port);
-    template <typename M>
-    static void makeFresh(Port* port);
-    template <typename M>
-    static void keepFresh(Port*);
-    template <typename M>
-    static void endFresh(Port* port);
-    template <typename M>
-    static void keepSamples(Port*);
-    template <typename M>
-    static void dropSamples(Port* port);
-    template <typename M>
-    void forget(Input<M>& port);
-    void dropPending(const Port& port);
-    template <typename M>
-    void freshNext(Latest<M>& port);
-    template <typename M>
-    void deliverOnce(Arrivals<M>& port);
-    template <typename M>
-    void setOnce(Arrivals<M>& port);
-    template <typename M>
-    void accept(Input<M>& port, uint64_t count);
-    template <typename M>
-    void startCountersOver(Input<M>& port);
-    void takeIntakes();
-    void beginStep(CycleTime& time);
-    void rethrowLatched();
-    void endStep() noexcept;
+    static void applyView(Input<M>& port, const HyphaCycleBindingView& view);
+    static void throwDeliverError(::HyphaStatus status, const char* fallback);
+    void        collectOutputs(Time stepTime);
+    void        clearDecodedCache() const noexcept;
+    void        unbindAll() noexcept;
 
-    Cycle&                cycle_;
-    bool                  namedCycle_{false};
-    std::vector<Store>    stores_;
-    std::vector<Store>    history_;
-    Time                  stepTime_{};
-    std::optional<Time>   deadline_;
-    std::vector<Pending>  pending_;
-    std::vector<Pending>  running_;
-    std::vector<Delivery> deliveries_;
-    std::vector<Intake>   intakes_;
+    Cycle&                                         cycle_;
+    bool                                           namedCycle_{false};
+    std::vector<std::vector<std::vector<uint8_t>>> lastSentRaw_;
+    std::vector<std::vector<RawMessage>>           historyRaw_;
+    mutable std::vector<DecodedCache>              decodedCache_;
 };
+
+inline StepHarness::StepHarness(Cycle& cycle, std::string nodeName) : cycle_(cycle)
+{
+    const bool taken = cycle.started_ || cycle.harnessLive_;
+    if (taken) {
+        throw std::logic_error(
+            "hypha: cycle '" + cycle.name() + "': a StepHarness needs a cycle that was not started"
+        );
+    }
+    this->namedCycle_ = cycle.name_.empty();
+    if (this->namedCycle_) {
+        cycle.name_ = std::move(nodeName);
+    }
+    HyphaStepCycle* created = nullptr;
+    const Status    status = hypha_step_cycle_create(
+        backend::configHandle(),
+        cycle.name_.data(),
+        cycle.name_.size(),
+        cycle.rateSet_ ? 0 : 1,
+        &created
+    );
+    if (status != Status::Ok) {
+        if (this->namedCycle_) {
+            cycle.name_.clear();
+        }
+        hypha::require(status, "StepHarness create");
+    }
+    this->stepCycle_ = backend::UniqueStepCycle(created);
+    try {
+        for (Port* port : cycle.ports_) {
+            port->bindHeadless(created);
+        }
+    } catch (...) {
+        this->unbindAll();
+        if (this->namedCycle_) {
+            cycle.name_.clear();
+        }
+        throw;
+    }
+    cycle.link_ = std::make_shared<detail::CycleLink>(
+        detail::CycleLink{cycle.name_, cycle.ports_, false, nullptr}
+    );
+    cycle.harnessLive_ = true;
+}
+
+inline StepHarness::~StepHarness()
+{
+    this->clearSent();
+    this->unbindAll();
+    this->cycle_.link_.reset();
+    this->cycle_.harnessLive_ = false;
+    if (this->namedCycle_) {
+        this->cycle_.name_.clear();
+    }
+}
+
+inline void StepHarness::unbindAll() noexcept
+{
+    for (Port* port : this->cycle_.ports_) {
+        port->unbindHeadless();
+    }
+}
+
+inline void StepHarness::throwDeliverError(::HyphaStatus status, const char* fallback)
+{
+    if (status == HYPHA_STATUS_INVALID_ARGUMENT) {
+        const std::string detail = backend::lastError();
+        throw ParameterError(detail.empty() ? std::string(fallback) : "hypha: " + detail);
+    }
+    detail::throwHeadlessConfigError(status, fallback);
+}
 
 }  // namespace hypha::testing
 

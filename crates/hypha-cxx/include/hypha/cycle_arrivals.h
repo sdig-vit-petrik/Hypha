@@ -134,6 +134,14 @@ class Arrivals final : public Input<M>
         return this->bindSource(cycle, true);
     }
 
+    void bindHeadless(HyphaStepCycle* cycle) override
+    {
+        const size_t budget = this->settings_.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
+        this->samples_.reserve(budget);
+        this->decoded_.reserve(budget);
+        this->bindInputHeadless(cycle, true);
+    }
+
     ::HyphaStatus capture(const HyphaCycleImage* image) override
     {
         HyphaCycleBindingView view{};

@@ -19,9 +19,8 @@ template <typename M>
 std::expected<Loan<M>, Status> Output<M>::loan(M head, size_t capacityBytes)
     requires LoanableMessage<M>
 {
-    detail::CaptureStore* harness = this->harnessStore();
-    HyphaCycleEmission*   emission = this->liveEmission();
-    if (harness == nullptr && emission == nullptr) {
+    HyphaCycleEmission* emission = this->liveEmission();
+    if (emission == nullptr) {
         throw std::logic_error(
             "hypha: output '" + this->topic_.paramName + "': loan() outside a step"
         );
@@ -29,8 +28,7 @@ std::expected<Loan<M>, Status> Output<M>::loan(M head, size_t capacityBytes)
     if (!this->enabled()) {
         return std::unexpected(Status(HYPHA_STATUS_NOT_AVAILABLE));
     }
-    // A StepHarness loan is memory of the loan's own.
-    return this->cut(std::move(head), capacityBytes, harness == nullptr ? emission : nullptr);
+    return this->cut(std::move(head), capacityBytes, emission);
 }
 
 template <typename M>

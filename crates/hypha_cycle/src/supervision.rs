@@ -30,6 +30,7 @@ pub struct Supervision {
     stale: bool,
     alive: Option<u64>,
     alive_changed_nanos: Option<i64>,
+    forced_faults: u32,
 }
 
 impl Supervision {
@@ -46,7 +47,18 @@ impl Supervision {
             stale: false,
             alive: None,
             alive_changed_nanos: None,
+            forced_faults: 0,
         }
+    }
+
+    /// Update the configured silence limit without dropping existing supervision state.
+    pub const fn set_silence_limit(&mut self, silence_nanos: u64) {
+        self.limits.silence_nanos = silence_nanos;
+    }
+
+    /// Force or clear the stagnant fault directly (used by headless step tests).
+    pub const fn set_forced_stagnant(&mut self, stagnant: bool) {
+        self.forced_faults = if stagnant { FAULT_STAGNANT } else { 0 };
     }
 
     /// Configured silence and stagnation limits.
@@ -127,6 +139,9 @@ impl Supervision {
     }
 
     fn stagnant(&self) -> bool {
+        if self.forced_faults & FAULT_STAGNANT != 0 {
+            return true;
+        }
         let has_limit = self.limits.stagnation_nanos != 0;
         let Some(changed) = self.alive_changed_nanos else {
             return false;
