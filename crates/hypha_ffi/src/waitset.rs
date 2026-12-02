@@ -12,6 +12,7 @@ pub use crate::abi::{
     HYPHA_ATTACH_TIMER, HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED,
     HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED,
 };
+use crate::boundary::{handle_ref, read_in, try_guard, write_out};
 use crate::callbacks::CCallbacks;
 use hypha_node::safe::{
     HyphaNode, WaitSetClaim, WaitSetShared, waitset_attach_foreign, waitset_detach, waitset_run,
@@ -64,9 +65,9 @@ pub(crate) unsafe fn waitset_here<'a>(
     // SAFETY: the caller's contract is this function's.
     let shared = unsafe { shared_of(waitset) }.ok_or(HyphaStatus::InvalidArgument)?;
     let claim = shared.claim().map_err(HyphaStatus::from)?;
-    // SAFETY: non-null and live by the caller; the claim keeps every other thread off it,
-    // which reaches only `shared` meanwhile, until this result drops.
-    let set = unsafe { &*waitset };
+    // SAFETY: live by the caller; the claim keeps every other thread off it, which
+    // reaches only `shared` meanwhile, until this result drops.
+    let set = unsafe { handle_ref(waitset) }?;
     Ok(ClaimedWaitSet { set, _claim: claim })
 }
 
@@ -94,19 +95,18 @@ pub unsafe extern "C" fn hypha_node_default_waitset(
     node: *mut HyphaNode,
     out: *mut *mut HyphaWaitSet,
 ) -> HyphaStatus {
-    let invalid_arguments = node.is_null() || out.is_null();
-    if invalid_arguments {
-        return HyphaStatus::InvalidArgument;
-    }
-    unsafe { out.write(std::ptr::null_mut()) };
-    let shared = unsafe { share_node(node) };
-    match with_default_waitset(&shared, |set| std::ptr::from_ref(set).cast_mut()) {
-        Ok(waitset) => {
-            unsafe { out.write(waitset) };
-            HyphaStatus::Ok
+    try_guard(|| {
+        if node.is_null() {
+            return Err(HyphaStatus::InvalidArgument);
         }
-        Err(error) => HyphaStatus::from(error),
-    }
+        // SAFETY: writable by the caller's contract; null is refused.
+        unsafe { write_out(out, std::ptr::null_mut()) }?;
+        // SAFETY: non-null by the check and live by the caller's contract.
+        let shared = unsafe { share_node(node) };
+        let waitset = with_default_waitset(&shared, |set| std::ptr::from_ref(set).cast_mut())?;
+        // SAFETY: as above.
+        unsafe { write_out(out, waitset) }
+    })
 }
 
 /// Attach a registration of any kind (see `HyphaAttachment`) and write its id to `out`.
@@ -132,28 +132,25 @@ pub unsafe extern "C" fn hypha_waitset_attach(
     attachment: *const HyphaAttachment,
     out: *mut HyphaAttachmentId,
 ) -> HyphaStatus {
-    let refused: bool = waitset.is_null() || attachment.is_null() || out.is_null();
-    if refused {
-        return HyphaStatus::InvalidArgument;
-    }
-    unsafe { out.write(0) };
-
-    let supplied = unsafe { *attachment };
-    // The record is checked before the `WaitSet` is reached. The subscriber handle is an
-    // `Arc`; the registration takes one more owner, which a refused attach drops.
-    // SAFETY: the `WaitSet` is live by the caller's contract.
-    let reach = || unsafe { waitset_here(waitset) }.map_err(|_| Error::InvalidState);
-    let attached = waitset_attach_foreign::<CCallbacks, _>(reach, &supplied, |subscriber| unsafe {
-        Arc::increment_strong_count(subscriber);
-        Arc::from_raw(subscriber.cast_const())
-    });
-    match attached {
-        Ok(id) => {
-            unsafe { out.write(id) };
-            HyphaStatus::Ok
+    try_guard(|| {
+        if waitset.is_null() {
+            return Err(HyphaStatus::InvalidArgument);
         }
-        Err(error) => HyphaStatus::from(error),
-    }
+        // SAFETY: readable and writable by the caller's contract; null is refused, and a
+        // null `attachment` before anything is written.
+        let supplied = unsafe { read_in(attachment) }?;
+        unsafe { write_out(out, 0) }?;
+        // The record is checked before the `WaitSet` is reached. The subscriber handle is an
+        // `Arc`; the registration takes one more owner, which a refused attach drops.
+        // SAFETY: the `WaitSet` is live by the caller's contract.
+        let reach = || unsafe { waitset_here(waitset) }.map_err(|_| Error::InvalidState);
+        let id = waitset_attach_foreign::<CCallbacks, _>(reach, &supplied, |subscriber| unsafe {
+            Arc::increment_strong_count(subscriber);
+            Arc::from_raw(subscriber.cast_const())
+        })?;
+        // SAFETY: as above.
+        unsafe { write_out(out, id) }
+    })
 }
 
 /// Remove a registration and release its context.
