@@ -376,10 +376,10 @@ TEST(DiagnosticUpdater, ATopicDiagnosticAddsItselfAndReportsRateAndStamp)
 
     const DiagnosticArray& array = sink.sent.back();
     ASSERT_EQ(array.status.size(), 2U);
-    EXPECT_EQ(array.status[0].name, "driver: scan");
+    EXPECT_EQ(array.status[0].name, "driver: scan topic status") << "ROS's name";
     EXPECT_EQ(array.status[0].level, DiagnosticStatus::OK);
     EXPECT_EQ(array.status[0].message, "Desired frequency met; Timestamps are reasonable.");
-    EXPECT_EQ(array.status[1].name, "driver: raw");
+    EXPECT_EQ(array.status[1].name, "driver: raw topic status");
     EXPECT_EQ(array.status[1].level, DiagnosticStatus::OK);
 }
 
