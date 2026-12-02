@@ -332,12 +332,7 @@ inline ::HyphaStatus Port::bindInputSource(
     if (queued) {
         raw.max_samples_per_iteration = settings.perStep.value_or(HYPHA_DEFAULT_ARRIVALS_PER_STEP);
     }
-    const ::HyphaStatus bound = backend::cycleBindInput(cycle, source, &raw, &index);
-    const bool          nothingMore = bound != HYPHA_STATUS_OK || !settings.hostClock;
-    if (nothingMore) {
-        return bound;
-    }
-    return backend::cycleSetHostClock(cycle, index);
+    return backend::cycleBindInput(cycle, source, &raw, &index);
 }
 
 inline void Port::failPerStep(const std::string& output, uint32_t bound)

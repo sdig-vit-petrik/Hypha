@@ -42,10 +42,11 @@ its own.
 
 ## Metrics
 
-`hypha_node_metrics` reports named counters, and the Rust SDK's
-`RawSubscriber::metrics` the counters of one subscriber. Each call emits every metric
-in the fixed order of the table below; `hypha_node_metrics` emits them through one
-`HyphaMetricCallback`. The header states the callback, null and partial-output rules.
+The Rust SDK's `WaitSet::metrics` reports named counters of the node and the process,
+and `RawSubscriber::metrics` the counters of one subscriber. Each call emits every metric
+in the fixed order of the table below. No C function emits them (#510): a C or C++
+program reads the node's counters in its `~/state` record (`hypha_node_state`,
+`hypha::nodeState()`) and a subscriber's with `hypha_subscriber_counters`.
 
 `hypha_subscriber_counters` writes the nine subscriber counters as one
 `HyphaSubscriberCounters` struct (one `uint64_t` each, owned by the caller); the eight
@@ -67,10 +68,10 @@ counted by `hypha_subscriber_missing_sequences`.
 
 | Source | Metrics, in order | Emitted by |
 |---|---|---|
-| Node execution | `node.callbacks_invoked`, `node.callback_failures`, `node.slow_callbacks`, `node.sweeps`, `node.last_sweep_end_nanos`, `node.last_callback_status`, `node.is_sim_time` | `hypha_node_metrics` with a node |
-| Transport (process-wide) | `transport.failed_notifications` | `hypha_node_metrics` with a node: sends of this process whose wake notification failed; their samples wait for the next notification of the topic |
-| Schema | `schema.invalid_records`, `schema.unavailable_lookups`, `schema.resource_limit_failures` | `hypha_node_metrics` with a node |
-| Log (process-wide) | `log.lines_written`, `log.write_failures`, `log.rejected_lines` | `hypha_node_metrics`, with or without a node |
+| Node execution | `node.callbacks_invoked`, `node.callback_failures`, `node.slow_callbacks`, `node.sweeps`, `node.last_sweep_end_nanos`, `node.last_callback_status`, `node.is_sim_time` | `WaitSet::metrics` (Rust SDK) |
+| Transport (process-wide) | `transport.failed_notifications` | `WaitSet::metrics`: sends of this process whose wake notification failed; their samples wait for the next notification of the topic |
+| Schema | `schema.invalid_records`, `schema.unavailable_lookups`, `schema.resource_limit_failures` | `WaitSet::metrics` |
+| Log (process-wide) | `log.lines_written`, `log.write_failures`, `log.rejected_lines` | `WaitSet::metrics` |
 | Subscriber | `integrity.invalid_frame`, `integrity.corrupt_payload`, `integrity.schema_mismatch`, `integrity.sequence_gap`, `integrity.invalid_timestamp`, `loan.budget`, `loan.held`, `loan.refused` | `RawSubscriber::metrics` (Rust SDK); `hypha_subscriber_counters` (C ABI, as a struct) |
 
 `loan.budget` is the effective per-subscriber budget of owning samples, or for a
@@ -394,7 +395,7 @@ no user-space buffer; each line is written on the thread that logs.
 
 The library does not serialise calls for the caller. A single endpoint handle
 is used from one thread at a time. The node observation calls (`hypha_node_ok`,
-`hypha_node_shutdown`, `hypha_node_metrics`) are safe to use while another
+`hypha_node_shutdown`) are safe to use while another
 thread runs a `WaitSet`, and so are the cycle snapshots `hypha_cycle_health` and
 `hypha_cycle_binding`. `hypha_node_set_checks` may be called from any thread, as the
 application's checks are read under a lock held for the copy only. Call `hypha_node_state`

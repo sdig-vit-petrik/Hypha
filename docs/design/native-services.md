@@ -23,7 +23,7 @@ Each `hypha::Request<Srv>&` is resolved by `reply(resp)`, `refuse([reason])`, or
 ### Client
 - **Cycle (`hypha::Calls<Srv>`):** `call(req)` stages a request (sent on step success); outcomes arrive in a later step via `result()` / `results()`. Unread outcomes are dropped at step end (`results_unread`).
 - **Plain node (`node.serviceClient<Srv>(name)`):** `call(req, onResult)` sends immediately; `onResult` runs on a later `WaitSet` turn.
-- **Blocking (`node.serviceClient<Srv>(name, hypha::blocking)`):** `callAndWait(req)` and `waitForServer(timeout)` for tools, tests, and worker threads. Refused with `InvalidState` on any `WaitSet` dispatch thread. No library threads (FSR-14).
+- **Blocking:** the Rust SDK's `ServiceClient::call_and_wait` for the tools only. Refused with `InvalidState` on any `WaitSet` dispatch thread. No library threads (FSR-14). The C++ blocking client and `hypha_client_wait_for_server` were removed (#520).
 - **Sequencing (`hypha::Sequence`, Stage 1c):** ~200-line header-only C++23 coroutine (`co_await calls.call(req)`, `co_await hypha::sleepFor(d)`, `co_await hypha::until(pred)`), advanced strictly by `seq.advance()` in `step()`.
 
 `call()` returns `[[nodiscard]] CallStatus`: `Sent`, `Busy` (at outstanding limit, including timed-out calls still held by the server), or `TooLarge`. Every `Sent` call produces exactly one `CallOutcome`:
@@ -73,7 +73,7 @@ Each `hypha::Request<Srv>&` is resolved by `reply(resp)`, `refuse([reason])`, or
 ## 5. Policy, transport, and resources
 
 `hypha::ServicePolicy` (mapped by `ServicePolicyOf<Srv>`, stamped on the service; mismatch → `QosMismatch`):
-- Defaults (`defaultService`): `clients = 8` (+ 3 CLI observer slots for `_hyphacli_*`, counted separately), `outstanding = 2` (cycle `Calls` default 1), `requestBytes`/`responseBytes` = exact encoded size for fixed-size halves else 4 KiB, `timeout = 1 s` (overridable via `timeout_ms` or `hypha::timeout(d)`). Large payloads (>4 KiB) belong on latched topics unless a custom policy is declared.
+- Defaults (`defaultService`): `clients = 8` (+ 3 CLI observer slots for `_hyphacli_*`, counted separately), `outstanding = 2` (cycle `Calls` default 1), `requestBytes`/`responseBytes` = exact encoded size for fixed-size halves else 4 KiB, `timeout = 1 s` (overridable via `timeout_ms`). Large payloads (>4 KiB) belong on latched topics unless a custom policy is declared.
 - **iceoryx2 services per stream:**
   - `hypha/srv/<name>@<hash>` (request-response, `[u8]` payload, frame header as user header)
   - `hypha/srv/<name>@<hash>/request` & `/response` (wake-up events)

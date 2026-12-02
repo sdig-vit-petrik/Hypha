@@ -53,10 +53,6 @@ fn health_counts_what_this_node_owns_and_refused() {
     );
 
     assert_eq!(node_metric(ptr::null(), "schema.invalid_records"), None, "no node, no schema");
-    assert_eq!(
-        unsafe { hypha_node_metrics(node, None, ptr::null_mut()) },
-        HyphaStatus::InvalidArgument
-    );
 
     unsafe { hypha_publisher_destroy(publisher) };
     unsafe { hypha_node_destroy(node) };

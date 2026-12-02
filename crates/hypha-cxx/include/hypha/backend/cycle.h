@@ -80,11 +80,6 @@ inline ::HyphaStatus cycleSetTrigger(HyphaCycle* cycle, uint32_t bindingIndex)
     return hypha_cycle_set_trigger(cycle, bindingIndex);
 }
 
-inline ::HyphaStatus cycleSetHostClock(HyphaCycle* cycle, uint32_t bindingIndex)
-{
-    return hypha_cycle_set_host_clock(cycle, bindingIndex);
-}
-
 inline ::HyphaStatus cycleSetClassBased(HyphaCycle* cycle, uint8_t classBased)
 {
     return hypha_cycle_set_class_based(cycle, classBased);
@@ -193,12 +188,6 @@ inline ::HyphaStatus
 cycleBinding(const HyphaCycle* cycle, uint32_t bindingIndex, HyphaCycleBindingView* out)
 {
     return hypha_cycle_binding(cycle, bindingIndex, out);
-}
-
-/// @brief Clear input @p index when the step returns.
-inline ::HyphaStatus cycleImageClear(const HyphaCycleImage* image, uint32_t index)
-{
-    return hypha_cycle_image_clear(image, index);
 }
 
 inline ::HyphaStatus

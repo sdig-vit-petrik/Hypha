@@ -213,9 +213,9 @@ class CycleNodeConfigTables : public ::testing::Test
     std::filesystem::path path;
 };
 
-TEST_F(CycleNodeConfigTables, AnArrivalBudgetIsAcceptedAndTheQueuedInputReachesTheSnapshot)
+TEST_F(CycleNodeConfigTables, TheQueuedInputReachesTheSnapshot)
 {
-    const int exitCode = this->run("arrival_budget = 3", "");
+    const int exitCode = this->run("", "");
 
     EXPECT_EQ(exitCode, 0);
     // A queued input always drops its oldest work, so the snapshot names no policy.

@@ -281,7 +281,7 @@ fn cycle_binding_and_output_ownership() {
             hypha_cycle_bind_output(
                 cycle,
                 pub2,
-                HyphaCycleOutputFailure::DropPoolExhausted as u32,
+                HyphaCycleOutputFailure::FailRun as u32,
                 1,
                 &raw mut dup_out_idx,
             )

@@ -1,44 +1,21 @@
 #pragma once
 
 /// @file
-/// The endpoints of services: ServiceServer, ServiceClient<Srv> (outcomes on the node's
-/// run thread) and BlockingServiceClient<Srv> (for a worker thread, a test or a tool).
-/// Node::advertiseService and Node::serviceClient create them.
+/// The endpoints of services: ServiceServer and ServiceClient<Srv> (outcomes on the node's
+/// run thread). Node::advertiseService and Node::serviceClient create them.
 
 #include "hypha/backend/callbacks.h"
 #include "hypha/backend/service.h"
 #include "hypha/detail/report.h"
 #include "hypha/service.h"
 
-#include <algorithm>
 #include <functional>
-#include <memory>
-#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace hypha {
-
-/// @brief The tag of a blocking client: `node.serviceClient<Srv>(name, hypha::blocking)`.
-struct Blocking
-{
-};
-
-inline constexpr Blocking blocking{};
-
-/// @brief A client's timeout set in code: `node.serviceClient<Srv>(name, hypha::timeout(d))`.
-///        `timeout_ms` in the client's table wins over it, and it over the policy's.
-struct Timeout
-{
-    Duration value{};
-};
-
-inline Timeout timeout(Duration value)
-{
-    return Timeout{value};
-}
 
 /// @brief A server, created by Node::advertiseService. Move-only; destroying it ends every
 ///        request it holds: their clients read ServerLost.
@@ -130,74 +107,6 @@ class ServiceClient
     static void release(void* context) noexcept
     {
         delete static_cast<OnResult*>(context);
-    }
-
-    backend::UniqueClient held_;
-};
-
-/// @brief A client whose call waits on the calling thread, for a worker thread of an
-///        ApplicationNode, a test or a tool. It is attached to no WaitSet. Move-only.
-template <typename Srv>
-class BlockingServiceClient
-{
-  public:
-    BlockingServiceClient() = default;
-
-    explicit BlockingServiceClient(backend::UniqueClient held) : held_(std::move(held))
-    {
-    }
-
-    /// @brief Send @p request and wait for its outcome: at most the client's timeout, after
-    ///        a server appears or not. A call refused before anything was sent ends NotSent.
-    /// @throws std::runtime_error on a thread that runs the node (InvalidState): that
-    ///         thread must deliver the answer; use ServiceClient::call there.
-    CallResult<Srv> callAndWait(const typename Srv::Request& request)
-    {
-        const std::vector<uint8_t>     bytes = codec::encode(request);
-        std::optional<CallResult<Srv>> result;
-        uint32_t                       status = HYPHA_CALL_BUSY;
-        const Status                   called = hypha_client_call(
-            this->held_.get(), bytes.data(), bytes.size(), &keep, &result, nullptr, &status
-        );
-        if (called != Status::Ok) {
-            backend::throwCallFailure("callAndWait", called);
-        }
-        if (!result) {
-            return CallResult<Srv>::notSent(static_cast<CallStatus>(status));
-        }
-        return std::move(*result);
-    }
-
-    /// @brief Wait up to @p limit for a live server.
-    /// @throws std::runtime_error on a thread that runs the node (InvalidState).
-    bool waitForServer(Duration limit)
-    {
-        uint8_t      ready = 0;
-        const auto   nanos = static_cast<uint64_t>(std::max<int64_t>(limit.nanos(), 0));
-        const Status status = hypha_client_wait_for_server(this->held_.get(), nanos, &ready);
-        if (status != Status::Ok) {
-            backend::throwCallFailure("waitForServer", status);
-        }
-        return ready != 0;
-    }
-
-    bool ready() const
-    {
-        return backend::clientStatus(this->held_.get()).ready != 0;
-    }
-
-  private:
-    static HyphaCallbackResult keep(const HyphaCallResult* raw, void* context) noexcept
-    {
-        auto* result = static_cast<std::optional<CallResult<Srv>>*>(context);
-        if (raw != nullptr && result != nullptr) {
-            try {
-                result->emplace(CallResult<Srv>::of(*raw));
-            } catch (...) {
-                // An allocation failure leaves the result empty: the call reads NotSent.
-            }
-        }
-        return backend::ffi::continueRun();
     }
 
     backend::UniqueClient held_;

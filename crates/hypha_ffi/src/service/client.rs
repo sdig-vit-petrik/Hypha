@@ -1,7 +1,6 @@
 //! The C ABI of a service's client half: create, call, status, wait, destroy.
 
 use std::os::raw::c_void;
-use std::time::Duration;
 
 use hypha_node::HyphaCallbackResult;
 use hypha_node::safe::{CallDone, CallResult, HyphaClient, HyphaNode};
@@ -47,9 +46,8 @@ pub(super) fn deliver_result(
     function(&raw const view, context)
 }
 
-/// Create the client `desc` describes. A server need not exist. With `blocking` 0 it is
-/// attached to the node's `WaitSet`, whose run delivers its outcomes; create it before
-/// the run. With `blocking` 1 it is attached to nothing.
+/// Create the client `desc` describes. A server need not exist. It is attached to the
+/// node's `WaitSet`, whose run delivers its outcomes; create it before the run.
 ///
 /// `InvalidArgument`, `InvalidTopic`, `QosMismatch`, `InvalidState`: as for
 /// `hypha_service_server_create`; `ResourceLimit`: the stream's clients of this kind are
@@ -66,12 +64,12 @@ pub unsafe extern "C" fn hypha_service_client_create(
     try_guard(|| {
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         let desc = unsafe { read_in(desc) }?;
-        if node.is_null() || desc.blocking > 1 {
+        if node.is_null() {
             return Err(HyphaStatus::InvalidArgument);
         }
         let decl = unsafe { declaration(&desc) }?;
         let shared = unsafe { crate::waitset::configuration::share_node(node) };
-        let client = hypha_node::safe::service_client_create(&shared, &decl, desc.blocking == 1)?;
+        let client = hypha_node::safe::service_client_create(&shared, &decl, false)?;
         unsafe { write_out(out, Box::into_raw(Box::new(client))) }
     })
 }
@@ -89,14 +87,10 @@ pub unsafe extern "C" fn hypha_service_client_destroy(client: *mut HyphaClient) 
 }
 
 /// Call with the encoded `request`. `status` receives `HYPHA_CALL_SENT`: `done` runs once
-/// with the outcome, on the `WaitSet` thread at a later turn, or, for a blocking client, on
-/// this thread before the call returns. Or `HYPHA_CALL_BUSY` (the client has its limit of
-/// calls in flight) or `HYPHA_CALL_TOO_LARGE` (the request is above the bound): nothing is
-/// sent and `done` is not called. `release` runs once with `context` in every case.
-///
-/// `InvalidState`: a blocking client called on a thread that runs a `WaitSet` dispatch
-/// (that thread would deliver the answer it waits for; `hypha_last_error` says what to use
-/// instead). `InvalidArgument`: a null argument.
+/// with the outcome, on the `WaitSet` thread at a later turn. Or `HYPHA_CALL_BUSY` (the
+/// client has its limit of calls in flight) or `HYPHA_CALL_TOO_LARGE` (the request is above
+/// the bound): nothing is sent and `done` is not called. `release` runs once with `context`
+/// in every case. `InvalidArgument`: a null argument.
 ///
 /// # Safety
 /// `client` is live; `request` points to `len` readable bytes (null when `len` is 0);
@@ -136,26 +130,5 @@ pub unsafe extern "C" fn hypha_client_status(
         let client = unsafe { handle_ref(client) }?;
         let status = hypha_node::safe::client_status(client);
         unsafe { write_out(out, HyphaClientStatus { ready: u8::from(status.ready) }) }
-    })
-}
-
-/// Wait up to `timeout_nanos` of host time for a live server of a blocking client's
-/// stream; `ready` receives 1 when one exists. `InvalidState`: a client of a `WaitSet`, or
-/// a thread that runs a dispatch.
-///
-/// # Safety
-/// `client` is live; `ready` is writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_client_wait_for_server(
-    client: *const HyphaClient,
-    timeout_nanos: u64,
-    ready: *mut u8,
-) -> HyphaStatus {
-    try_guard(|| {
-        let client = unsafe { handle_ref(client) }?;
-        crate::boundary::require_non_null(ready)?;
-        let found =
-            hypha_node::safe::client_wait_for_server(client, Duration::from_nanos(timeout_nanos))?;
-        unsafe { write_out(ready, u8::from(found)) }
     })
 }

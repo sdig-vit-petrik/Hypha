@@ -24,7 +24,6 @@ mod introspection_abi;
 mod last_error;
 mod loan;
 mod log;
-mod metrics;
 mod node;
 mod node_checks;
 mod node_discovery;
@@ -56,10 +55,10 @@ pub use cycle::{
     hypha_cycle_emission_commit, hypha_cycle_emission_lend, hypha_cycle_emission_reserve,
     hypha_cycle_emission_return, hypha_cycle_emission_send, hypha_cycle_emission_set_deadline,
     hypha_cycle_expect_participant, hypha_cycle_health, hypha_cycle_image_alive,
-    hypha_cycle_image_binding, hypha_cycle_image_clear, hypha_cycle_image_held,
-    hypha_cycle_image_reject_sample, hypha_cycle_image_sample, hypha_cycle_image_set_ignored,
-    hypha_cycle_set_class_based, hypha_cycle_set_clock_driver, hypha_cycle_set_host_clock,
-    hypha_cycle_set_trigger, hypha_input_source_create, hypha_input_source_destroy,
+    hypha_cycle_image_binding, hypha_cycle_image_held, hypha_cycle_image_reject_sample,
+    hypha_cycle_image_sample, hypha_cycle_image_set_ignored, hypha_cycle_set_class_based,
+    hypha_cycle_set_clock_driver, hypha_cycle_set_trigger, hypha_input_source_create,
+    hypha_input_source_destroy,
 };
 pub use hypha_node::config::HyphaConfig;
 pub use hypha_node::cycle::{
@@ -73,7 +72,6 @@ pub use hypha_node::cycle::{
 
 pub use hypha_node::loan::HyphaLoan;
 pub use hypha_node::log::{HyphaLogLevel, HyphaLogModule};
-pub use hypha_node::metrics::HyphaMetricCallback;
 pub use hypha_node::node::HyphaNode;
 pub use hypha_node::node_checks::HyphaNodeCheck;
 pub use hypha_node::node_discovery::{HyphaNodeCallback, HyphaNodeInfo};
@@ -85,7 +83,6 @@ pub use loan::{
     hypha_publisher_reserve_frame,
 };
 pub use log::{hypha_log_enabled, hypha_log_module_register, hypha_log_write};
-pub use metrics::hypha_node_metrics;
 pub use node::{
     hypha_node_create, hypha_node_destroy, hypha_node_name, hypha_node_ok, hypha_node_shutdown,
 };
@@ -123,11 +120,10 @@ pub use publisher::{
 pub use service::{
     HYPHA_ANSWER_REFUSE, HYPHA_ANSWER_REPLY, HyphaCallDoneCallback, HyphaCallResult,
     HyphaClientStatus, HyphaRequestView, HyphaServeCallback, HyphaServiceDesc, HyphaServicePolicy,
-    hypha_client_call, hypha_client_status, hypha_client_wait_for_server, hypha_cycle_bind_client,
-    hypha_cycle_bind_server, hypha_cycle_call, hypha_cycle_next_result, hypha_cycle_requests,
-    hypha_cycle_unread_results, hypha_request_answer, hypha_request_defer, hypha_request_destroy,
-    hypha_service_client_create, hypha_service_client_destroy, hypha_service_server_create,
-    hypha_service_server_destroy,
+    hypha_client_call, hypha_client_status, hypha_cycle_bind_client, hypha_cycle_bind_server,
+    hypha_cycle_call, hypha_cycle_next_result, hypha_cycle_requests, hypha_cycle_unread_results,
+    hypha_request_answer, hypha_request_defer, hypha_request_destroy, hypha_service_client_create,
+    hypha_service_client_destroy, hypha_service_server_create, hypha_service_server_destroy,
 };
 pub use step_services::{
     HYPHA_STEP_REQUEST_DEFERRED, HYPHA_STEP_REQUEST_FAILED, HYPHA_STEP_REQUEST_QUEUED,

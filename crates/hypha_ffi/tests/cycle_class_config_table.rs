@@ -80,18 +80,6 @@ fn budget_commit(table_value: &str, class_based: bool) -> HyphaStatus {
 }
 
 #[test]
-fn a_class_based_cycle_accepts_a_positive_arrival_budget_from_the_table() {
-    assert_eq!(budget_commit("arrival_budget = 3", true), HyphaStatus::Ok);
-}
-
-#[test]
-fn an_invalid_arrival_budget_refuses_the_commit() {
-    for value in ["arrival_budget = 0", "arrival_budget = -4", "arrival_budget = \"many\""] {
-        assert_eq!(budget_commit(value, true), HyphaStatus::InvalidArgument, "{value}");
-    }
-}
-
-#[test]
 fn the_cycle_table_accepts_a_positive_rate_and_refuses_any_other() {
     for value in ["rate_hz = 10", "rate_hz = 2.5"] {
         assert_eq!(budget_commit(value, true), HyphaStatus::Ok, "{value}");
@@ -103,13 +91,15 @@ fn the_cycle_table_accepts_a_positive_rate_and_refuses_any_other() {
 
 #[test]
 fn an_unknown_key_in_the_cycle_table_refuses_the_commit() {
-    assert_eq!(budget_commit("arrival_limit = 3", true), HyphaStatus::InvalidArgument);
+    for value in ["arrival_limit = 3", "arrival_budget = 3"] {
+        assert_eq!(budget_commit(value, true), HyphaStatus::InvalidArgument, "{value}");
+    }
 }
 
 #[test]
 fn a_cycle_that_is_not_class_based_ignores_the_cycle_table() {
-    // A budget of 0 refuses a class-based commit: this one is not read.
-    assert_eq!(budget_commit("arrival_budget = 0", false), HyphaStatus::Ok);
+    // A rate of 0 refuses a class-based commit: this one is not read.
+    assert_eq!(budget_commit("rate_hz = 0", false), HyphaStatus::Ok);
 }
 
 #[test]

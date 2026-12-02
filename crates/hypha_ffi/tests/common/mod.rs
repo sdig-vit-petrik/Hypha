@@ -9,13 +9,9 @@ pub(crate) mod receive;
 pub(crate) mod replay;
 pub(crate) mod supervision;
 
-use std::os::raw::{c_char, c_void};
 use std::sync::atomic::AtomicU64;
 
-use hypha_ffi::{
-    HyphaConfig, HyphaConfigValue, HyphaMetricCallback, HyphaNode, HyphaParamResult, HyphaStatus,
-    HyphaSubscriber,
-};
+use hypha_ffi::{HyphaConfig, HyphaConfigValue, HyphaNode, HyphaParamResult, HyphaSubscriber};
 pub(crate) use hypha_testkit::unique_name as unique;
 
 static NEXT_NAME: AtomicU64 = AtomicU64::new(0);
@@ -157,32 +153,17 @@ pub(crate) fn create_unique_node(label: &str) -> *mut hypha_ffi::HyphaNode {
 }
 
 /// Collects the metrics one call emits. `user_data` points to the list.
-extern "C" fn collect_metric(
-    name: *const c_char,
-    name_len: usize,
-    value: u64,
-    user_data: *mut c_void,
-) {
-    let list = unsafe { &mut *user_data.cast::<Vec<(String, u64)>>() };
-    let bytes = unsafe { std::slice::from_raw_parts(name.cast::<u8>(), name_len) };
-    list.push((String::from_utf8_lossy(bytes).into_owned(), value));
-}
-
-pub(crate) fn collect_metrics(
-    read: impl FnOnce(HyphaMetricCallback, *mut c_void) -> HyphaStatus,
-) -> Result<Vec<(String, u64)>, HyphaStatus> {
-    let mut list = Vec::new();
-    let status = read(Some(collect_metric), (&raw mut list).cast());
-    if status == HyphaStatus::Ok { Ok(list) } else { Err(status) }
-}
-
-/// Every metric of `node`, in emission order. Fails the test when the call fails.
-#[allow(clippy::expect_used, reason = "a failed metrics read is a test setup failure")]
+/// Every metric of `node`, or of the process alone for a null `node`, in emission order,
+/// read through the safe function the Rust SDK uses.
 pub(crate) fn node_metrics(node: *const HyphaNode) -> Vec<(String, u64)> {
-    collect_metrics(|callback, user_data| unsafe {
-        hypha_ffi::hypha_node_metrics(node, callback, user_data)
-    })
-    .expect("hypha_node_metrics succeeds")
+    let mut list = Vec::new();
+    // SAFETY: a test passes null or a live handle from `hypha_node_create`, which points to
+    // the runtime's node.
+    let node = unsafe { node.as_ref() };
+    hypha_node::safe::node_metrics(node, &mut |metric, value| {
+        list.push((metric.to_owned(), value));
+    });
+    list
 }
 
 /// The value of the named metric of `node`, or `None` when the node does not emit that name.

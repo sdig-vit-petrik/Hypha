@@ -7,8 +7,7 @@ use crate::status::try_guard;
 use crate::waitset::access::waitset_here;
 use hypha_node::safe::{
     HyphaInputSource, HyphaPublisher, HyphaWaitSet, cycle_bind_input, cycle_bind_output,
-    cycle_commit, cycle_create, cycle_destroy, cycle_set_class_based, cycle_set_host_clock,
-    cycle_set_trigger,
+    cycle_commit, cycle_create, cycle_destroy, cycle_set_class_based, cycle_set_trigger,
 };
 use hypha_node::status::HyphaStatus;
 use hypha_node::{HyphaContextRelease, HyphaCycleBindingOptions, HyphaCycleStep};
@@ -79,7 +78,8 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
 }
 
 /// Bind and take exclusive ownership of one publisher, as an output that sends at most
-/// `max_messages_per_step` messages a step under `policy` (`HyphaCycleOutputFailure`).
+/// `max_messages_per_step` messages a step under `policy` (`HyphaCycleOutputFailure`, whose
+/// one value `HYPHA_CYCLE_OUTPUT_FAILURE_FAIL_RUN` fails the run on a refused send).
 /// `out_index` counts outputs from zero, apart from inputs. On `Ok` the cycle owns
 /// `publisher` until `hypha_cycle_destroy`: the caller must not destroy it, but may read
 /// it with `hypha_publisher_subscriber_count`. A refused bind leaves it to the caller.
@@ -135,28 +135,8 @@ pub unsafe extern "C" fn hypha_cycle_set_trigger(
     })
 }
 
-/// Capture the latest input `binding_index` of an uncommitted cycle on the host clock,
-/// for data stamped on another clock. Under simulated time a step takes the newest
-/// sample whatever its stamp and judges its silence limit by host time.
-/// `InvalidArgument`: null cycle, unknown or queued binding.
-/// `InvalidState`: committed cycle or running `WaitSet`.
-///
-/// # Safety
-/// `cycle` is null or a live handle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_cycle_set_host_clock(
-    cycle: *mut HyphaCycle,
-    binding_index: u32,
-) -> HyphaStatus {
-    try_guard(|| {
-        let (set, cycle) = unsafe { CycleTarget::of(cycle)?.waitset() }?;
-        Ok(cycle_set_host_clock(&set, cycle, binding_index)?)
-    })
-}
-
 /// Mark a class-based cycle so its `[cycle]` and input tables may override code
-/// defaults. The commit reads `[cycle]` keys `arrival_budget` (optional positive limit
-/// on queued arrivals examined in one step) and `rate_hz`; any other key refuses the
+/// defaults. The commit reads the `[cycle]` key `rate_hz`; any other key refuses the
 /// commit. `InvalidState`: a committed cycle or a running `WaitSet`.
 ///
 /// # Safety

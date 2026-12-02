@@ -5,12 +5,14 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace hypha_test {
 
@@ -81,23 +83,41 @@ bool runUntil(
     return true;
 }
 
-/// @brief Run @p node until a dispatch sweep has ended at simulated time @p nanos.
-///
-/// A sweep runs its timers before it ends, so when this returns true every timer has
-/// observed @p nanos. Use it after advancing or rewinding simulated time, when the
-/// effect of the change is a timer's own decision and not a callback's.
-inline bool runUntilSweepAt(
-    hypha::Node& node, int64_t nanos, std::chrono::milliseconds limit = std::chrono::seconds(20)
-)
+/// @brief The `~/state` record of the session node now; an empty record, and a failed
+///        expectation, when the read fails.
+inline hypha_msgs::NodeState stateNow()
 {
-    return runUntil(
-        node,
-        [&] {
-            const std::optional<uint64_t> sweepEnd = hypha::metric("node.last_sweep_end_nanos");
-            return sweepEnd.has_value() && static_cast<int64_t>(*sweepEnd) == nanos;
-        },
-        limit
-    );
+    const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
+    EXPECT_TRUE(state.has_value());
+    return state.value_or(hypha_msgs::NodeState{});
+}
+
+/// @brief How many times @p pattern occurs in @p text.
+inline size_t occurrences(const std::string& text, const std::string& pattern)
+{
+    size_t count = 0;
+    size_t position = text.find(pattern);
+    while (position != std::string::npos) {
+        count += 1;
+        position = text.find(pattern, position + pattern.size());
+    }
+    return count;
+}
+
+/// @brief What @p write printed to standard error, where the log writes its console lines.
+template <typename Write>
+std::string stderrOf(Write&& write)
+{
+    ::testing::internal::CaptureStderr();
+    std::forward<Write>(write)();
+    return ::testing::internal::GetCapturedStderr();
+}
+
+/// @brief How many times @p text occurs in what @p write printed to standard error.
+template <typename Write>
+size_t printed(const std::string& text, Write&& write)
+{
+    return occurrences(stderrOf(std::forward<Write>(write)), text);
 }
 
 /// @brief What a subscriber's callback received: the newest message and the count. Pass

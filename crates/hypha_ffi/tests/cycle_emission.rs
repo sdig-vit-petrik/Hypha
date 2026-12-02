@@ -257,53 +257,35 @@ fn hold_loan(publisher: *mut HyphaPublisher) -> *mut HyphaLoan {
 }
 
 #[test]
-fn a_drop_pool_exhausted_output_drops_only_its_own_message() {
+fn a_reserve_that_finds_no_free_loan_fails_the_run_at_dispatch() {
     let harness = Harness::new("emit_pool");
-    let (drop_publisher, drop_subscriber) = harness.publisher(1);
-    let (fail_publisher, fail_subscriber) = harness.publisher(1);
+    let (publisher, subscriber) = harness.publisher(1);
     let plan = StepPlan {
-        messages: vec![(0, vec![1]), (1, vec![2, 2])],
+        messages: vec![(0, vec![1])],
         active: AtomicBool::new(true),
         action: HYPHA_ACTION_CONTINUE,
         status: 0,
     };
-    let cycle = harness.cycle(
-        &plan,
-        &[
-            (drop_publisher, HyphaCycleOutputFailure::DropPoolExhausted, 1),
-            (fail_publisher, HyphaCycleOutputFailure::FailRun, 1),
-        ],
-    );
+    let cycle = harness.cycle(&plan, &[(publisher, HyphaCycleOutputFailure::FailRun, 1)]);
 
-    // A first tick gives each subscriber the sequence it counts gaps from.
+    // A first tick gives the subscriber the sequence it counts gaps from.
     assert_eq!(tick(cycle).action, HYPHA_ACTION_CONTINUE);
-    assert_eq!(drain(drop_subscriber), 1);
-    assert_eq!(drain(fail_subscriber), 1);
+    assert_eq!(drain(subscriber), 1);
 
-    // Hold the only loan of the first output. Its reserve then finds no free loan.
-    let held = hold_loan(drop_publisher);
+    // Hold the only loan. The step's reserve then finds no free loan; the step goes on and
+    // the dispatch fails the run.
+    let held = hold_loan(publisher);
     let result = tick(cycle);
-    assert_eq!(result.action, HYPHA_ACTION_CONTINUE);
-    assert_eq!(result.status, 0);
+    assert_eq!(result.action, HYPHA_ACTION_FAIL);
+    assert_eq!(result.status, HyphaStatus::PoolExhausted as i32);
     let health = health(cycle);
-    assert_eq!(health.iterations, 2);
-    assert_eq!(health.output_attempts, 4);
-    assert_eq!(health.output_pool_drops, 1);
+    assert_eq!(health.output_attempts, 2);
     assert_eq!(health.output_failures, 1);
-    assert_eq!(health.output_successes, 3);
-    assert_eq!(drain(drop_subscriber), 0, "the dropped message was not sent");
-    assert_eq!(drain(fail_subscriber), 1);
-
-    // The dropped message took a sequence number, a sample lost to a full pool, so the next
-    // frame of that output arrives one value on. The held loan, given up unsent, took none.
+    assert_eq!(health.output_successes, 1);
+    assert_eq!(drain(subscriber), 0, "the refused message was not sent");
     unsafe { hypha_loan_drop(held) };
-    assert_eq!(tick(cycle).action, HYPHA_ACTION_CONTINUE);
-    assert_eq!(drain(drop_subscriber), 1);
-    assert_eq!(drain(fail_subscriber), 1);
-    assert_eq!(missing(drop_subscriber), 1);
-    assert_eq!(missing(fail_subscriber), 0);
 
-    harness.destroy(cycle, &[drop_subscriber, fail_subscriber]);
+    harness.destroy(cycle, &[subscriber]);
 }
 
 #[test]
@@ -374,7 +356,6 @@ fn messages_per_step_of_three_hold_three_loans_and_all_are_sent() {
     assert_eq!(result.action, HYPHA_ACTION_CONTINUE);
     let health = health(cycle);
     assert_eq!(health.output_successes, 3);
-    assert_eq!(health.output_pool_drops, 0);
     assert_eq!(drain(subscriber), 3);
     assert_eq!(missing(subscriber), 0);
     harness.destroy(cycle, &[subscriber]);
@@ -463,7 +444,6 @@ fn a_steady_state_run_iteration_allocates_nothing() {
     runtime.add_binding(Arc::clone(&shared), options(CaptureMode::Latest)).expect("binding");
     runtime.add_binding(Arc::clone(&other), options(CaptureMode::Queued)).expect("binding");
     runtime.add_disabled_binding(options(CaptureMode::Latest)).expect("binding");
-    runtime.set_arrival_budget(Some(5)).expect("budget");
 
     let mut emissions: Vec<hypha_cycle::StagedMessage<()>> = Vec::new();
     let mut stamp = 0_u64;

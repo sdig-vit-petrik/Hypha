@@ -137,13 +137,6 @@ struct NodeInfo
     bool        alive{true};
 };
 
-/// @brief One named counter of the node or the process. The name is a copy.
-struct Metric
-{
-    std::string name;
-    uint64_t    value{0};
-};
-
 /// @brief The counters of one subscriber, read one by one, not at one instant. Each but
 ///        `loanBudget`, `loanHeld` and `otherSchemas` only grows, and wraps.
 struct SubscriberMetrics

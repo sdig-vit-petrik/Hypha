@@ -181,15 +181,13 @@ TEST_F(L2SupervisionFixture, AStagnationKeyWithSetAliveMakesTheComposedPortStagn
     EXPECT_FALSE(input.stale());
 }
 
-TEST_F(L2SupervisionFixture, ALimitMaxAppliesToAComposedPort)
+TEST_F(L2SupervisionFixture, ASilenceAboveOneHourIsRefusedForAComposedPort)
 {
     this->initWith(
-        "[ports.inputs.l2_range]\ntopic='" + topicFor("l2_range") + "'\nsilence_ms = 500\n"
+        "[ports.inputs.l2_range]\ntopic='" + topicFor("l2_range") + "'\nsilence_ms = 3600001\n"
     );
     hypha::Node& nodeRef = *this->node;
-    const auto   started = startComposed(
-        nodeRef, "l2_range", false, hypha::limitMax(hypha::Duration::fromMillis(250))
-    );
+    const auto   started = startComposed(nodeRef, "l2_range", false);
     ASSERT_FALSE(started.has_value());
     EXPECT_NE(started.error().find("outside its range"), std::string::npos) << started.error();
 }

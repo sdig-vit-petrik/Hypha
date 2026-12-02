@@ -44,7 +44,7 @@ impl ServeHandler for CServe {
 /// runs once with `context`: when the server is destroyed, or at once on a refusal.
 ///
 /// `InvalidArgument`: a null argument, text that is not UTF-8, a policy with a name of
-/// length 0 and a field that is not 0, `blocking` not 0, or a port with no table (the
+/// length 0 and a field that is not 0, or a port with no table (the
 /// reason names the stanza to add); `InvalidTopic`: an invalid service name;
 /// `ResourceLimit`: a live node serves the name (the reason names it); `QosMismatch`: the
 /// service exists with another policy; `InvalidState`: during a run. `hypha_last_error`
@@ -66,7 +66,7 @@ pub unsafe extern "C" fn hypha_service_server_create(
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         let function = serve.ok_or(HyphaStatus::InvalidArgument)?;
         let desc = unsafe { read_in(desc) }?;
-        if node.is_null() || desc.blocking != 0 {
+        if node.is_null() {
             return Err(HyphaStatus::InvalidArgument);
         }
         let decl = unsafe { declaration(&desc) }?;

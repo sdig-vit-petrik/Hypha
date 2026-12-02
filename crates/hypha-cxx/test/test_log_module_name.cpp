@@ -1,12 +1,12 @@
 // A valid module name compiles and registers. An invalid name is refused at
 // compile time: see log_module_name_invalid.cpp, which a CTest must fail to build.
 
-#include <hypha/metrics.h>
 #include <hypha_log/hypha_log.h>
+
+#include "test_types.h"
 
 #include <gtest/gtest.h>
 
-#include <optional>
 #include <string>
 
 HYPHA_LOG_MODULE_INIT("test/log_module_name_Valid_09")
@@ -27,12 +27,10 @@ static_assert(!hypha::log::detail::isValidModuleName(
 
 TEST(LogModuleName, aValidNameRegistersAndALineWrites)
 {
-    const std::optional<uint64_t> before = hypha::metric("log.lines_written");
-    HYPHA_LOG_ERROR("module {}", "test/log_module_name_Valid_09");
-    const std::optional<uint64_t> after = hypha::metric("log.lines_written");
-    ASSERT_TRUE(before.has_value());
-    ASSERT_TRUE(after.has_value());
-    EXPECT_EQ(*after - *before, 1U);
+    const std::string out = hypha_test::stderrOf([] {
+        HYPHA_LOG_ERROR("module {}", "test/log_module_name_Valid_09");
+    });
+    EXPECT_EQ(hypha_test::occurrences(out, "module test/log_module_name_Valid_09"), 1U) << out;
 }
 
 TEST(LogModuleName, theSameNameGivesTheSameModuleIdentifier)

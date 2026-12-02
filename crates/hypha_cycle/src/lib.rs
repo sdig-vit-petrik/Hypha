@@ -33,8 +33,7 @@ pub use replay_fidelity::{
     ReplayFidelity, TIME_BASE_BOUND_PERIODS, counts_losses, is_short_history,
 };
 pub use runtime::{
-    CycleHealth, CycleRuntime, CycleTime, EmissionBudget, OutputError, OutputFailurePolicy,
-    StagedMessage,
+    CycleHealth, CycleRuntime, CycleTime, EmissionBudget, OutputError, StagedMessage,
 };
 pub use step_times::{StepSummary, StepTimes};
 pub use supervision::{FAULT_STAGNANT, FAULT_STALE, Supervision, SupervisionLimits};

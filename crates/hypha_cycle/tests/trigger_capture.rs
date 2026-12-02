@@ -333,25 +333,6 @@ fn a_fallback_step_takes_no_trigger_sample_and_reports_silence() {
 }
 
 #[test]
-fn no_trigger_takes_from_the_arrival_budget() {
-    let mut runtime = CycleRuntime::new();
-    let a = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    let arrivals = history(&[1, 2, 3]);
-    let queue = runtime.add_binding(Arc::clone(&arrivals), queued(8)).expect("binding");
-    let b = runtime.add_binding(history(&[10]), queued(1)).expect("binding");
-    runtime.set_trigger(a as usize).expect("trigger");
-    runtime.set_trigger(b as usize).expect("trigger");
-    runtime.set_arrival_budget(Some(1)).expect("budget");
-    let seen = step(&mut runtime, 10, fires(0));
-    assert_eq!(seen[a as usize].samples.len(), 1);
-    assert_eq!(seen[queue as usize].samples.len(), 1, "the whole budget");
-    push(&arrivals, &[4, 5]);
-    let seen = step(&mut runtime, 10, fires(1));
-    assert_eq!(seen[b as usize].samples.len(), 1);
-    assert_eq!(seen[queue as usize].samples.len(), 1, "the whole budget again");
-}
-
-#[test]
 fn the_trigger_ignores_its_arrivals_limit_and_drops_no_arrival() {
     let mut runtime = CycleRuntime::new();
     let trigger = runtime

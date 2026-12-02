@@ -118,19 +118,13 @@ Arrivals<Imu> imu{
 ```
 
 A sample the age rule refuses still uses a slot. Pending samples beyond a share are the oldest; they
-are dropped and counted (execution-model.md §6.5). A `CycleNode` caps all queued ports together
-with `arrival_budget` (a positive integer, read at commit) in `[cycle]`, beside `rate_hz`:
+are dropped and counted (execution-model.md §6.5).
 
-- Each queued port asks for its pending samples up to its `perStep()`. Asks above the budget share
-  it equally among the ports with work; a port that needs less frees the rest. A remainder smaller
-  than the port count goes one sample each, starting from a port that rotates every step.
-- `Latest` ports, idle ports, triggers and a `Transforms` port take nothing from the budget. Without
-  a budget each port uses only its `perStep()`.
-- `rate_hz` and `arrival_budget` are the only keys of `[cycle]`. Another key or a value out of
-  range fails the commit, and the log names the key and value. Put root-level keys above the first
-  table header. A composed `Cycle` reads none.
+- `rate_hz` is the only key of `[cycle]`. Another key or a value out of range fails the commit,
+  and the log names the key and value. Put root-level keys above the first table header. A
+  composed `Cycle` reads none.
 - Simulated time steps one deadline at a time; in the lockstep the player or a clock driver
-  orders the nodes (execution-model.md §11.1). `hostClock`: `hypha/options.h`.
+  orders the nodes (execution-model.md §11.1).
 
 #### Triggered cycles
 
@@ -187,8 +181,7 @@ newest pending sample and passes the older ones, as twist_mux's subscribers do.
 - On simulated time a step at T sees samples stamped up to T, and a later stamp is its own step, so
   only a second sample stamped T passes the first. Which sample steps follows from the recording,
   not from when the node got its turn (execution-model.md §6.6 item 7).
-- A non-trigger `Arrivals` port with the tag examines one sample per step, the newest, and asks one
-  from the `arrival_budget`.
+- A non-trigger `Arrivals` port with the tag examines one sample per step, the newest.
 - A passed sample is counted, never silent: `work_limit_drops` of the step's report,
   `bindingHealth().work_limit_drops_total`, and `dropped` of a required input's `~/state` row. The
   queue keeps its `perStep()` depth, so a burst between two turns is not a transport loss, and the
@@ -277,7 +270,6 @@ queue evictions: a transport drop shows only as a gap in `overrun_total`.
 | `bindingHealth().overrun_total` | every input | History losses and, for a queued input, transport sequence gaps. A `Latest` input counts neither on host time; on a replay it counts transport gaps and the evictions of execution-model.md §11.1. |
 | `bindingHealth().age_rejections_total` | every input | Samples the age rule refused: received, not lost. |
 | `bindingHealth().work_limit_drops_total`, `.capture.work_limit_drops` | queued inputs | Samples over the step's share, dropped on purpose, and samples a `newestOnly` port passed for a newer one; `capture.` counts the latest step only. |
-| `bindingHealth().cleared_total` | every input | Pending samples a step's `clear()` dropped (below). A rate step leaves none pending. |
 
 #### Topic states of an input port
 
@@ -498,7 +490,7 @@ The parameter file cannot switch supervision off, and code sets no limit value:
 - A missing required key fails `start()` with `NotAvailable`; a `CycleNode` under `runNode` exits 78
   (a composed cycle exits as the application decides):
   `hypha: cycle '<cycle>': input '<port>': missing key 'silence_ms': an input needs a limit, 0 for none, or the tag hypha::unsupervised: NotAvailable`.
-- A limit is 0 (none) or 1 ms to 3600 s; `limitMax(d)` lowers the top for the port. A value outside
+- A limit is 0 (none) or 1 ms to 3600 s. A value outside
   fails `start()`; nothing is clamped. The limit is inclusive: a value exactly `silence_ms` old is
   usable.
 - An unknown key fails `start()`, naming port and key. Known keys: `topic`, `ignored`, `silence_ms`,
@@ -520,32 +512,6 @@ overrides them, as the `~/state` row does, while `stale()` and `stagnant()` hide
 Each change is logged once (execution-model.md §6.4 lists the lines). Reference:
 `<hypha/cycle_input.h>` (`stale()`, `stagnant()`, `setAlive()`, `setIgnored()`),
 `<hypha/cycle_runtime.h>` (`inputsOk()`).
-
-#### A reset: `clear()`
-
-A node that resets (robot_localization's `reset` and `set_pose`, an EKF restart) forgets what its
-inputs and TF input hold with `clear()`, in the step:
-
-```cpp
-void RosEkf::reset()                        // called from step()
-{
-    for (OdomInput& input : this->odom_inputs) {
-        input.port.clear();                 // hypha::Arrivals<nav_msgs::Odometry>
-    }
-    this->transforms.clear();               // tf2's tfBuffer_.clear(); static ones stay
-    this->filter_.reset();                  // the node's own state, as upstream
-}
-```
-
-The clear applies when the step returns; the rest of the step still reads its capture. Later steps
-see only later samples. Until one arrives the input has no value (`has()` false) and is
-`NeverArrived`, and it turns `Stale` when the newest pre-clear sample passes `silence_ms`: a clear
-restarts no timer and hides no silent source. A trigger port cannot be cleared (`std::logic_error`).
-Dropped pending samples count in `bindingHealth().cleared_total`. A `Transforms` port forgets its
-dynamic transforms and keeps the static ones; lookups miss until a new transform arrives. On a
-replay a clear at step T forgets what T's cut admitted, the same in every run and `--chunk`. In a
-`StepHarness`, `harness.cleared(port)` says whether the last step cleared the port. Rules:
-[execution-model.md](../execution-model.md) §6.8.
 
 ### 5.5 Cycle composition (L2)
 

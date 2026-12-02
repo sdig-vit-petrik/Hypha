@@ -25,7 +25,6 @@
 #include "hypha/introspection.h"
 #include "hypha/message_size.h"
 #include "hypha/message_stamp.h"
-#include "hypha/metrics.h"
 #include "hypha/node.h"
 #include "hypha/publisher.h"
 #include "hypha/service.h"

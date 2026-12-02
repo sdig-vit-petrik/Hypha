@@ -239,33 +239,15 @@ class Node
     ///        delivers. A server need not exist. Create clients before run().
     /// @throws As advertiseService().
     template <typename Srv>
-    [[nodiscard]] ServiceClient<Srv> serviceClient(std::string port, Timeout timeout = {})
+    [[nodiscard]] ServiceClient<Srv> serviceClient(std::string port)
     {
-        return ServiceClient<Srv>(clientOf<Srv>(std::move(port), false, timeout, false));
+        return ServiceClient<Srv>(clientOf<Srv>(std::move(port), false));
     }
 
     template <typename Srv>
-    [[nodiscard]] ServiceClient<Srv> serviceClient(Service service, Timeout timeout = {})
+    [[nodiscard]] ServiceClient<Srv> serviceClient(Service service)
     {
-        return ServiceClient<Srv>(clientOf<Srv>(std::move(service.name), true, timeout, false));
-    }
-
-    /// @brief A blocking client, for a worker thread, a test or a tool: its callAndWait()
-    ///        waits on the calling thread, and is refused on the run's thread.
-    template <typename Srv>
-    [[nodiscard]] BlockingServiceClient<Srv>
-    serviceClient(std::string port, Blocking, Timeout timeout = {})
-    {
-        return BlockingServiceClient<Srv>(clientOf<Srv>(std::move(port), false, timeout, true));
-    }
-
-    template <typename Srv>
-    [[nodiscard]] BlockingServiceClient<Srv>
-    serviceClient(Service service, Blocking, Timeout timeout = {})
-    {
-        return BlockingServiceClient<Srv>(
-            clientOf<Srv>(std::move(service.name), true, timeout, true)
-        );
+        return ServiceClient<Srv>(clientOf<Srv>(std::move(service.name), true));
     }
 
     /// @brief Run this node's callbacks on the calling thread until it stops.
@@ -289,14 +271,9 @@ class Node
 
   private:
     template <typename Srv>
-    static backend::UniqueClient
-    clientOf(std::string name, bool literal, Timeout timeout, bool isBlocking)
+    static backend::UniqueClient clientOf(std::string name, bool literal)
     {
-        backend::ServiceDeclaration declaration =
-            detail::declarationOf<Srv>(std::move(name), literal);
-        declaration.timeout = timeout.value;
-        declaration.blocking = isBlocking;
-        return backend::createClient(declaration);
+        return backend::createClient(detail::declarationOf<Srv>(std::move(name), literal));
     }
 
     bool joined_{false};

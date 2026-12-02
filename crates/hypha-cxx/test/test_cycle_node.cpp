@@ -221,9 +221,8 @@ class OptionalAbsent final : public hypha::CycleNode
 class OneInput final : public hypha_test::StepCycle
 {
   public:
-    OneInput(const std::string& table, bool optional)
-        : hypha_test::StepCycle("one_input_" + table)
-        , input(*this, table, hypha::optionalTopic, hypha::advisory(optional))
+    explicit OneInput(const std::string& table)
+        : hypha_test::StepCycle("one_input_" + table), input(*this, table, hypha::optionalTopic)
     {
     }
 
@@ -691,8 +690,8 @@ TEST_F(TopicStateFixture, ADisabledOutputPortStartsAndDropsWhatItIsGiven)
 TEST_F(TopicStateFixture, EnabledTellsADisabledInputFromAnEnabledOne)
 {
     hypha::Node& nodeRef = *this->node;
-    OneInput     live("enabled", false);
-    OneInput     off("empty", false);
+    OneInput     live("enabled");
+    OneInput     off("empty");
     EXPECT_FALSE(live.input.enabled()) << "a port that was not started has no source";
     live.setRate(hypha::Hz(100.0));
     off.setRate(hypha::Hz(100.0));
@@ -958,20 +957,6 @@ TEST_F(CycleNodeFixture, APerStepOfZeroIsRefusedAtConstruction)
     hypha::Cycle cycle("zero_depth");
     EXPECT_THROW(hypha::Arrivals<Float64>(cycle, "in_0", hypha::perStep(0)), std::invalid_argument);
     EXPECT_THROW(hypha::Output<Float64>(cycle, "out_0", hypha::perStep(0)), std::invalid_argument);
-}
-
-TEST_F(CycleNodeFixture, ALatestInputTakesTheHostClock)
-{
-    hypha::Node&      nodeRef = *this->node;
-    const std::string topic = topicFor("host_clock");
-
-    hypha::Cycle           latestCycle("host_clock_latest");
-    hypha::Latest<Float64> latest{
-        latestCycle, hypha::Topic{topic}, hypha::hostClock, hypha::unsupervised
-    };
-    latestCycle.setRate(hypha::Hz(100.0));
-    const auto started = latestCycle.start(nodeRef, NoStep{});
-    ASSERT_TRUE(started.has_value()) << started.error();
 }
 
 TEST_F(CycleNodeFixture, SharedSourceAcceptsArrivalsPerStepBound)

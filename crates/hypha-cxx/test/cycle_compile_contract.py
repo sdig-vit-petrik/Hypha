@@ -49,14 +49,14 @@ int run(int argc, char** argv) { return hypha::runNode<Node>(argc, argv, "node")
 struct Node final : hypha::CycleNode {
   explicit Node(bool required) : required_(required) {}
   bool required_;
-  Latest<Float64> speed{*this, "speed", optionalTopic, unsupervised, hostClock};
-  Latest<Float64> second{*this, "second", advisory(!required_)};
-  Arrivals<String> commands{*this, "commands", perStep(16), limitMax(hypha::Duration::fromMillis(65535))};
-  Output<Float64> status{*this, "status", latched, diagnostic(false), perStep(2), maxPayloadDynamic(1024)};
+  Latest<Float64> speed{*this, "speed", optionalTopic, unsupervised};
+  Latest<Float64> second{*this, "second", advisory, unsupervised(!required_)};
+  Arrivals<String> commands{*this, "commands", perStep(16), hypha::newestOnly(required_)};
+  Output<Float64> status{*this, "status", latched, perStep(2), maxPayloadDynamic(1024)};
   void step(const hypha::CycleTime&) override {}
 };
 void endpoints(hypha::Node& node) {
-  auto pub = node.advertise<Float64>("out", hypha::optionalTopic, hypha::latched(true), hypha::maxPayloadDynamic(0));
+  auto pub = node.advertise<Float64>("out", hypha::optionalTopic, hypha::latched, hypha::maxPayloadDynamic(0));
   auto fixed = node.advertise<Float64>(hypha::Topic{"/out"}, hypha::latched);
   auto sub = node.subscribe<Float64>("in", {}, hypha::optionalTopic);
   (void)pub; (void)fixed; (void)sub;
@@ -117,14 +117,14 @@ void bind(hypha::Cycle& cycle) {
 """,
             ("LatestOption",),
         ),
-        "host_clock_does_not_apply_to_arrivals": (
+        "a_flag_tag_takes_no_value": (
             r"""
 void bind(hypha::Cycle& cycle) {
-  hypha::Arrivals<Float64> port(cycle, "speed", hypha::hostClock);
+  hypha::Latest<Float64> port(cycle, "speed", hypha::advisory(false));
   (void)port;
 }
 """,
-            ("ArrivalsOption",),
+            ("advisory",),
         ),
         "an_input_is_not_latched": (
             r"""

@@ -57,7 +57,7 @@ PROD_RATCHET = {
     "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1355,
     "apps/hypha_tools/src/load/coordinator.rs": 1057,
     "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 859,
-    "crates/hypha_cycle/src/capture.rs": 759,
+    "crates/hypha_cycle/src/capture.rs": 709,
     "apps/hypha_ros_bridge/src/automatic_runtime.rs": 844,
     "apps/hypha_tools/src/bin/hypha/top/state.rs": 840,
     "apps/hypha_tools/src/bin/hypha/top/graph_ui.rs": 670,
@@ -68,7 +68,7 @@ PROD_RATCHET = {
 SOFT_RATCHET = {
     # tests (>600)
     "crates/hypha-cxx/test/test_step_harness.cpp": 1206,
-    "crates/hypha-cxx/test/test_cycle_node.cpp": 1374,
+    "crates/hypha-cxx/test/test_cycle_node.cpp": 1359,
     "crates/hypha_ffi/tests/replay_fidelity.rs": 1215,
     "crates/hypha_ffi/tests/cycle_abi/trigger.rs": 1055,
     "crates/hypha-cxx/test/test_input_supervision.cpp": 851,
@@ -81,7 +81,7 @@ SOFT_RATCHET = {
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 753,
     "crates/hypha_msggen/tests/emit_cpp.rs": 715,
     "crates/hypha_ffi/tests/argument_preamble.rs": 700,
-    "crates/hypha_ffi/tests/cycle_emission.rs": 683,
+    "crates/hypha_ffi/tests/cycle_emission.rs": 665,
     "crates/hypha_msgdef/tests/resolve.rs": 670,
     "crates/hypha_cycle/tests/trigger_capture.rs": 616,
     "crates/hypha_runtime/src/trigger_schedule/tests.rs": 614,

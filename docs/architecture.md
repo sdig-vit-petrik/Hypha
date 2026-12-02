@@ -546,7 +546,7 @@ only to meet a line limit.
 | Age is judged at capture, per binding. | A subscriber that rejects by age cannot serve two ports with different silence limits. |
 | The cycle runs due timers before it dispatches ingress. | Continuous ingress cannot postpone timer work. The price is a phase delay and no deadline guarantee. |
 | The held sample lives below the C ABI. | The C++ SDK then keeps no retention rule. A `Latest` port has no value before the first sample, and `has()` says so. |
-| The output default is to fail the run. | The framework never invents a safe command. A `diagnostic` output, which drops a send that finds the pool exhausted, is an explicit choice. |
+| An output fails the run on a refused send. | The framework never invents a safe command and never drops a send silently (#516). |
 | `CycleNode` is the one model for a cyclic node. | One model replaces the old builder. The builder, its records, `Node::cycle`, `hypha_cycle_describe`, `hypha_node_describe_text` and the untyped subscriber constructor no longer exist. |
 
 ## 7. Onion-layer testing

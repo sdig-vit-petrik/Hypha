@@ -243,8 +243,7 @@ class Output final : public Port
         const ::HyphaStatus bound = backend::cycleBindOutput(
             cycle,
             endpoint,
-            this->settings_.diagnostic ? HYPHA_CYCLE_OUTPUT_FAILURE_DROP_POOL_EXHAUSTED
-                                       : HYPHA_CYCLE_OUTPUT_FAILURE_FAIL_RUN,
+            HYPHA_CYCLE_OUTPUT_FAILURE_FAIL_RUN,
             this->settings_.perStep,
             &this->index_
         );
@@ -305,7 +304,7 @@ class Output final : public Port
                 );
             }
             if (payload == nullptr) {
-                // A diagnostic output had no buffer free.
+                // No loan was free: the message is dropped and the run fails at dispatch.
                 return;
             }
             if (!codec::detail::encodeWithSeq(message, payload, length, this->seq_++)) {

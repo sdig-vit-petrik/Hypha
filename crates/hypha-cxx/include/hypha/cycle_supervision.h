@@ -23,8 +23,8 @@ namespace detail {
 ///        reads it: zero for `silence_ms = 0`, an input with no time limit. For a
 ///        testing::StepHarness, which starts nothing; a start decides it below the C ABI.
 /// @throws std::logic_error without a loaded configuration.
-/// @throws ParameterError when the key is missing, or outside 0 and [1 ms, @p limitMax].
-inline int64_t tableSilenceNanos(const std::string& table, Duration limitMax)
+/// @throws ParameterError when the key is missing, or outside 0 and [1 ms, inputLimitMax].
+inline int64_t tableSilenceNanos(const std::string& table)
 {
     if (backend::configHandle() == nullptr) {
         throw std::logic_error(
@@ -41,7 +41,7 @@ inline int64_t tableSilenceNanos(const std::string& table, Duration limitMax)
         );
     }
     constexpr int64_t nanosPerMilli = 1'000'000;
-    const int64_t     millisMax = limitMax.nanos() / nanosPerMilli;
+    const int64_t     millisMax = inputLimitMax.nanos() / nanosPerMilli;
     const bool        outOfRange = *millis < 0 || *millis > millisMax;
     if (outOfRange) {
         throw ParameterError(
@@ -52,15 +52,6 @@ inline int64_t tableSilenceNanos(const std::string& table, Duration limitMax)
         );
     }
     return *millis * nanosPerMilli;
-}
-
-/// @brief What a testing::StepHarness step's clear() leaves of an input's @p facts: no
-///        sample, NeverArrived, and not ok unless the input does not count for health.
-inline void forgetJudgement(HyphaCycleBindingView& facts, bool countsForHealth)
-{
-    facts.health.capture.verdict = HYPHA_CYCLE_VERDICT_NEVER_ARRIVED;
-    facts.supervision.faults &= ~HYPHA_FAULT_STALE;
-    facts.ok = countsForHealth ? 0 : 1;
 }
 
 /// @brief The supervision of one input port. Latest and Arrivals hold one by composition.
@@ -135,7 +126,7 @@ class InputSupervision
             return HYPHA_STATUS_INVALID_STATE;
         }
         const int64_t                    minNanos = Duration::fromMillis(1).nanos();
-        const int64_t                    maxNanos = settings.limitMax.nanos();
+        const int64_t                    maxNanos = inputLimitMax.nanos();
         const HyphaSupervisionRanges     ranges{minNanos, maxNanos, minNanos, maxNanos};
         const uint8_t                    unsupervised = settings.unsupervised ? 1 : 0;
         const uint8_t                    stagnationFlag = alive ? 1 : 0;
@@ -197,26 +188,6 @@ class InputSupervision
         if (status != HYPHA_STATUS_OK) {
             throw std::runtime_error(
                 "hypha: setIgnored() failed with status " + std::to_string(static_cast<int>(status))
-            );
-        }
-    }
-
-    /// @brief Clear input @p index when the step returns. @throws std::logic_error outside
-    ///        step() or for a trigger port, std::runtime_error when the library refuses.
-    void clear(uint32_t index) const
-    {
-        if (this->image_ == nullptr) {
-            throw std::logic_error("hypha: clear() outside step()");
-        }
-        const ::HyphaStatus status = backend::cycleImageClear(this->image_, index);
-        if (status == HYPHA_STATUS_INVALID_ARGUMENT) {
-            throw std::logic_error(
-                "hypha: clear() on a trigger port: its pending samples are the cycle's steps"
-            );
-        }
-        if (status != HYPHA_STATUS_OK) {
-            throw std::runtime_error(
-                "hypha: clear() failed with status " + std::to_string(static_cast<int>(status))
             );
         }
     }

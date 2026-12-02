@@ -87,12 +87,11 @@ registration, almost all of it iceoryx2's select reactor formatting each attachm
 more, or use `run()` with a timer. A run dispatches each sample as it arrives, so a longer slice
 delays no sample; it only delays the caller's own loop.
 
-### 2.4 Metrics
+### 2.4 Counters
 
-`hypha/metrics.h` reads the counters of interface-specification.md "Metrics" (no C++ wrapper for
-`integrity.*` and `loan.*`). On host time a `node.last_sweep_end_nanos` that stops moving means no
-thread runs the node's `WaitSet`. On simulated time it follows the replay clock, so alone it shows
-nothing.
+`hypha::nodeState()` (`hypha/introspection.h`) returns the node's `~/state` record: its callbacks,
+failed and slow callbacks, cycles and log counters, as `hypha top` shows them. A subscriber's
+counters are `sub.metrics()` ([qos.md](qos.md) §7).
 
 ### 2.5 A worker thread ends at the node's stop
 

@@ -266,13 +266,11 @@ options and even its name. `scan_cycle.h` declares an optional advisory input.
 | Tag | `Latest` | `Arrivals` | `Output` | `advertise` | `subscribe` |
 |---|---|---|---|---|---|
 | `optionalTopic` | port | port | ✓ | port | port |
-| `advisory`, `unsupervised`, `limitMax(d)` | ✓ | ✓ | | | |
-| `hostClock` | ✓ | | | | |
+| `advisory`, `unsupervised` | ✓ | ✓ | | | |
 | `perStep(n)` | | ✓ | ✓ | | |
 | `newestOnly` | | ✓ | | | |
 | `latched`, `maxPayloadDynamic(b)` | | | ✓ | ✓ | |
 | a `hypha::Qos` value | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `diagnostic` | | | ✓ | | |
 
 "port" marks a tag only for a port that names a table: a port on a `hypha::Topic{...}` literal
 takes no `optionalTopic`.

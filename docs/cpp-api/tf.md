@@ -46,7 +46,7 @@ The buffer (`tf::BufferCore`) answers every lookup with a transform or a `Transf
   Descendants and static transforms keep theirs. Logged once per frame and message batch:
   `hypha: <owner>: '<child>' in '<parent>' is stamped <d> s before its newest transform, more than the <c>
   s buffer: its older transforms are dropped`.
-- `clear()` forgets every dynamic transform, as tf2's `BufferCore::clear()`, and keeps the static ones.
+- `tf::BufferCore::clearDynamic()` forgets every dynamic transform, as tf2's `BufferCore::clear()`, and keeps the static ones.
 
 ### 10.1 Looking transforms up in a cycle
 
@@ -67,8 +67,7 @@ const auto found = this->tf.lookupLatest("map", "base_link");  // in step(): bas
   only, for a node whose lookups need no dynamic transform: it has no `/tf` input
   (`dynamicInput()` is null) and so takes no part in the `/tf` of other nodes, which in a replay
   lockstep would otherwise hold it (#404). `TransformBuffer` takes the same topics.
-- `tf.clear()` in a step forgets the dynamic transforms when the step returns and keeps the static ones
-  (§5.4, a reset). A lookup or a clear outside a step throws `std::logic_error`.
+- A lookup outside a step throws `std::logic_error`.
 - A topic that a tool or a raw endpoint created first with the `default` policy refuses the start with
   `QosMismatch`.
 
@@ -82,7 +81,6 @@ harness.step(node);  // the step's lookups find both, as a started cycle's would
 ```
 
 Each call adds one `TFMessage` for the next step; the buffer keeps what earlier steps took.
-`harness.cleared(node.tf)` tells of a `clear()` in the last step.
 
 ### 10.2 Looking transforms up in a plain node, and sending transforms
 

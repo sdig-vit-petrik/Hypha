@@ -1,7 +1,6 @@
-// Services through the C++ SDK: each call ends in exactly one outcome (FSR-42), a
-// blocking call is refused on the run's thread (FSR-43), a deferred request is answered
-// from another thread, refused when destroyed unanswered, and disconnected when it
-// outlives its server.
+// Services through the C++ SDK: each call ends in exactly one outcome (FSR-42), a call
+// carries its timeout (FSR-43), a deferred request is answered from another thread,
+// refused when destroyed unanswered, and disconnected when it outlives its server.
 
 #include <hypha_test_srvs/Echo.h>
 
@@ -17,6 +16,8 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -41,8 +42,6 @@ namespace {
 using hypha_test::testTopic;
 using SetBool = std_srvs::SetBool;
 
-constexpr hypha::Duration SHORT = hypha::Duration::fromMillis(150);
-
 class ServiceFixture : public ::testing::Test
 {
   protected:
@@ -50,6 +49,26 @@ class ServiceFixture : public ::testing::Test
     {
         static_cast<void>(hypha::disableSimTime());
         this->node.emplace("service_test");
+    }
+
+    void TearDown() override
+    {
+        this->node.reset();
+        if (!this->path.empty()) {
+            std::filesystem::remove(this->path);
+        }
+    }
+
+    /// Make the node again with a parameter file whose client port @p port calls
+    /// @p service with `timeout_ms = 150`.
+    void withShortClient(const std::string& port, const std::string& service)
+    {
+        this->path =
+            std::filesystem::temp_directory_path() / ("hypha_test_services_" + port + ".toml");
+        std::ofstream(this->path) << "[ports.clients." << port << "]\nservice = \"" << service
+                                  << "\"\ntimeout_ms = 150\n";
+        this->node.reset();
+        this->node.emplace("service_test", this->path.string());
     }
 
     /// Run in short slices until @p done holds, for at most 5 s.
@@ -85,6 +104,7 @@ class ServiceFixture : public ::testing::Test
     }
 
     std::optional<hypha::Node> node;
+    std::filesystem::path      path;
 };
 
 TEST_F(ServiceFixture, AnAnsweredCallDeliversTheResponseAtALaterTurn)
@@ -134,46 +154,39 @@ TEST_F(ServiceFixture, ARequestTheHandlerLeavesUnansweredIsRefused)
 
 TEST_F(ServiceFixture, ACallWithoutAServerEndsNoServerAtItsDeadline)
 {
-    auto client = this->node->serviceClient<SetBool>(
-        hypha::Service{this->name("nobody")}, hypha::timeout(SHORT)
-    );
+    this->withShortClient("nobody", this->name("nobody"));
+    auto client = this->node->serviceClient<SetBool>("nobody");
 
     const auto result = this->callAndRun(client, {.data = true});
     EXPECT_EQ(result.outcome(), hypha::CallOutcome::NoServer);
-    EXPECT_NE(result.description().find("within 150 ms (set in code)"), std::string::npos)
-        << result.description();
+    EXPECT_NE(
+        result.description().find("within 150 ms (timeout_ms of [ports.clients.nobody])"),
+        std::string::npos
+    ) << result.description();
 }
 
-TEST_F(ServiceFixture, ARequestAboveItsBoundIsTooLargeAndABlockingOneIsNotSent)
+TEST_F(ServiceFixture, ARequestAboveItsBoundIsTooLarge)
 {
     auto client =
         this->node->serviceClient<hypha_test_srvs::Echo>(hypha::Service{this->name("echo")});
     const hypha_test_srvs::Echo::Request large{.text = std::string(100, 'x')};
     EXPECT_EQ(client.call(large, {}), hypha::CallStatus::TooLarge);
-
-    auto blocking = this->node->serviceClient<hypha_test_srvs::Echo>(
-        hypha::Service{this->name("echo")}, hypha::blocking
-    );
-    const auto result = blocking.callAndWait(large);
-    EXPECT_EQ(result.outcome(), hypha::CallOutcome::NotSent);
-    EXPECT_NE(result.description().find("too large"), std::string::npos) << result.description();
 }
 
 TEST_F(ServiceFixture, ARequestTheServerHoldsPastTheTimeoutEndsTimeout)
 {
+    this->withShortClient("slow", this->name("slow"));
     hypha::Deferred<SetBool> held;
     auto                     server = this->node->advertiseService<SetBool>(
         hypha::Service{this->name("slow")}, [&held](hypha::Request<SetBool>& request) {
             held = request.defer();
         }
     );
-    auto client = this->node->serviceClient<SetBool>(
-        hypha::Service{this->name("slow")}, hypha::timeout(SHORT)
-    );
+    auto client = this->node->serviceClient<SetBool>("slow");
 
     const auto result = this->callAndRun(client, {.data = true});
     EXPECT_EQ(result.outcome(), hypha::CallOutcome::Timeout);
-    EXPECT_EQ(result.description(), "timeout after 150 ms (set in code)");
+    EXPECT_EQ(result.description(), "timeout after 150 ms (timeout_ms of [ports.clients.slow])");
     EXPECT_TRUE(static_cast<bool>(held));
 }
 
@@ -307,29 +320,6 @@ TEST_F(ServiceFixture, ACallMadeBeforeItsServerExistsIsSentWhenOneAppears)
     EXPECT_EQ(result->response().message, "here now");
 }
 
-TEST_F(ServiceFixture, ABlockingCallOnTheRunThreadIsRefusedWithWhatToUseInstead)
-{
-    auto blocking =
-        this->node->serviceClient<SetBool>(hypha::Service{this->name("blocked")}, hypha::blocking);
-    std::string refusal;
-    auto        timer = this->node->timer(hypha::Duration::fromMillis(1), [&blocking, &refusal] {
-        if (!refusal.empty()) {
-            return;
-        }
-        try {
-            static_cast<void>(blocking.callAndWait({.data = true}));
-            refusal = "not refused";
-        } catch (const std::runtime_error& error) {
-            refusal = error.what();
-        }
-    });
-    this->runUntil([&refusal] {
-        return !refusal.empty();
-    });
-    EXPECT_NE(refusal.find("InvalidState"), std::string::npos) << refusal;
-    EXPECT_NE(refusal.find("call(request, onResult)"), std::string::npos) << refusal;
-}
-
 TEST_F(ServiceFixture, ASecondServerOfTheNameIsRefusedNamingTheHolder)
 {
     auto first = this->node->advertiseService<SetBool>(
@@ -442,34 +432,23 @@ class FakeCamera : public hypha::ApplicationNode
     std::thread             worker_;
 };
 
-TEST_F(ServiceFixture, TheCameraWorkerAnswersSettersCalledByABlockingClient)
+TEST_F(ServiceFixture, TheCameraWorkerAnswersSettersCalledByAClient)
 {
     FakeCamera camera;
     camera.setup(*this->node);
-    std::atomic<bool>                                                  done{false};
-    std::optional<hypha::CallResult<SetBool>>                          enabled;
-    std::optional<hypha::CallResult<camera_control_msgs::SetExposure>> exposed;
-    std::thread                                                        operatorThread([&] {
-        auto enable = this->node->serviceClient<SetBool>(
-            hypha::Service{testTopic("/camera/set_enabled")}, hypha::blocking
-        );
-        auto exposure = this->node->serviceClient<camera_control_msgs::SetExposure>(
-            hypha::Service{testTopic("/camera/set_exposure")}, hypha::blocking
-        );
-        EXPECT_TRUE(enable.waitForServer(hypha::Duration::fromSeconds(2.0)));
-        enabled = enable.callAndWait({.data = true});
-        exposed = exposure.callAndWait({.target_exposure = 20000.0F});
-        done = true;
-    });
-    this->runUntil([&done] {
-        return done.load();
-    });
-    operatorThread.join();
-    ASSERT_TRUE(enabled.has_value() && enabled->ok()) << (enabled ? enabled->description() : "");
-    EXPECT_EQ(enabled->response().message, "streaming");
-    ASSERT_TRUE(exposed.has_value() && exposed->ok()) << (exposed ? exposed->description() : "");
-    EXPECT_FLOAT_EQ(exposed->response().reached_exposure, 10000.0F);
-    EXPECT_FALSE(exposed->response().success);
+    auto enable =
+        this->node->serviceClient<SetBool>(hypha::Service{testTopic("/camera/set_enabled")});
+    auto exposure = this->node->serviceClient<camera_control_msgs::SetExposure>(
+        hypha::Service{testTopic("/camera/set_exposure")}
+    );
+    const hypha::CallResult<SetBool> enabled = this->callAndRun(enable, {.data = true});
+    const hypha::CallResult<camera_control_msgs::SetExposure> exposed =
+        this->callAndRun(exposure, {.target_exposure = 20000.0F});
+    ASSERT_TRUE(enabled.ok()) << enabled.description();
+    EXPECT_EQ(enabled.response().message, "streaming");
+    ASSERT_TRUE(exposed.ok()) << exposed.description();
+    EXPECT_FLOAT_EQ(exposed.response().reached_exposure, 10000.0F);
+    EXPECT_FALSE(exposed.response().success);
 }
 
 #ifdef HYPHA_TEST_HYPHA_TOOL

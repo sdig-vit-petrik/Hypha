@@ -35,9 +35,6 @@ fn endpoint_message(row: &EndpointRow) -> IntrospectedEndpoint {
         Some(output) => {
             let failure = match output.failure {
                 OutputFailure::FailRun => IntrospectedEndpoint::OUTPUT_FAIL_RUN,
-                OutputFailure::DropPoolExhausted => {
-                    IntrospectedEndpoint::OUTPUT_DROP_POOL_EXHAUSTED
-                }
             };
             (output.cycle.clone(), failure)
         }

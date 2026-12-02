@@ -223,8 +223,6 @@ impl Refused {
         // SAFETY: as above.
         assert_eq!(unsafe { hypha_cycle_set_trigger(cycle, 0) }, invalid_state);
         // SAFETY: as above.
-        assert_eq!(unsafe { hypha_cycle_set_host_clock(cycle, 0) }, invalid_state);
-        // SAFETY: as above.
         assert_eq!(unsafe { hypha_cycle_set_class_based(cycle, 1) }, invalid_state);
         let driver = HyphaClockDriverOptions {
             start_nanos: 0,

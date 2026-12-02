@@ -143,7 +143,6 @@ pub(crate) fn cycle_timer_tick(
     if step_outcome.answer.is_some() {
         apply_rejections(cycle_name, inputs, &state.port_names, runtime, supervision);
         apply_supervision(&state.input_rows, &state.input_options, runtime, supervision);
-        super::image::apply_clears(cycle_name, inputs, &state.port_names, runtime, supervision);
     }
     if let Some(duration_nanos) = step_outcome.duration_nanos {
         // An overrun is a host-time fact: under simulated time a slow step slows the clock.
@@ -348,10 +347,6 @@ fn report_replay_fidelity(
     let mut lost_any = false;
     for (index, source) in inputs.iter().enumerate() {
         let capture = runtime.binding_capture(index);
-        // Data on another clock is captured in host time: no replay losses.
-        if capture.is_some_and(BindingCapture::host_clock) {
-            continue;
-        }
         let lost = capture.map_or(0, |capture| capture.lost_since_capture);
         let missing_total = source.missing_sequences();
         let mut fidelity = crate::locked(&source.fidelity);
@@ -421,11 +416,7 @@ pub(crate) fn report_time_base(cycle: &Cycle, cut_nanos: i64, bound_nanos: u64) 
         return;
     };
     let now = Instant::now();
-    for (index, source) in step.inputs.iter().enumerate() {
-        // Data on another clock is stamped on that clock: no time-base warning.
-        if step.runtime.binding_capture(index).is_some_and(BindingCapture::host_clock) {
-            continue;
-        }
+    for source in &step.inputs {
         let Some(history) = source.history.as_ref() else {
             continue;
         };
@@ -551,7 +542,7 @@ pub(super) fn binding_view(
     let counts = wired && !advisory;
     // A transport gap is a lost sample only for a binding that needs every one,
     // or any binding in replay.
-    let transport_gaps = if counts_losses(capture.mode(), is_replay && !capture.host_clock()) {
+    let transport_gaps = if counts_losses(capture.mode(), is_replay) {
         input.map_or(0, CycleInputSource::missing_sequences)
     } else {
         0
@@ -565,7 +556,6 @@ pub(super) fn binding_view(
             age_rejections_total: capture.counters.age_rejections_total,
             latest_unavailable_iterations: capture.counters.latest_unavailable_iterations,
             usable_to_stale_transitions: capture.counters.usable_to_stale_transitions,
-            cleared_total: capture.counters.cleared_total,
         },
         held: HyphaCycleHeldReport {
             received_total: held.received_total,

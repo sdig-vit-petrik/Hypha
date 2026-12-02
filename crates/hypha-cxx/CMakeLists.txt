@@ -371,7 +371,6 @@ if(HYPHA_BUILD_TESTS)
     test/test_result_names.cpp
     test/test_callback_failure.cpp
     test/test_node_health.cpp
-    test/test_metrics.cpp
     test/test_cycle_step_faults.cpp
     test/test_cycle_shutdown.cpp
     test/test_cycle_node.cpp
@@ -380,7 +379,6 @@ if(HYPHA_BUILD_TESTS)
     test/test_cycle_timer.cpp
     test/test_twist_mux_shape.cpp
     test/test_newest_only.cpp
-    test/test_cycle_clear.cpp
     test/test_subscriber_diagnostics.cpp
     test/test_cycle_sample_stamps.cpp
     test/test_clock_driver.cpp

@@ -28,8 +28,8 @@ use super::spec::{Role, ServiceDecl};
 
 mod handle;
 pub use handle::{
-    ClientStatus, HyphaClient, client_call, client_status, client_wait_for_server,
-    service_client_create, service_client_destroy,
+    ClientStatus, HyphaClient, client_call, client_status, service_client_create,
+    service_client_destroy,
 };
 
 /// What runs once with the outcome of one call. A failing result fails the run of the

@@ -1,17 +1,9 @@
-//! Named counters of a node and of a subscriber, read through one callback.
+//! Named counters of a node and of a subscriber, for the Rust SDK and the tests.
 //!
-//! Each call emits every metric in a fixed order. A status other than `Ok` can follow
-//! metrics already emitted.
-
-use std::os::raw::{c_char, c_void};
+//! Each call emits every metric in a fixed order.
 
 use crate::node::HyphaNode;
 use crate::subscriber::{HyphaSubscriber, emit_subscriber_metrics};
-
-/// Receives one metric. `name` points to `name_len` UTF-8 bytes and is valid
-/// only during the call. `user_data` is the pointer passed to the reader.
-pub type HyphaMetricCallback =
-    Option<extern "C" fn(name: *const c_char, name_len: usize, value: u64, user_data: *mut c_void)>;
 
 /// Emit the metrics of `node` to `emit`: its execution counters, its schema counters and
 /// the process-wide log counters, in that order. Without a node, only the log counters.

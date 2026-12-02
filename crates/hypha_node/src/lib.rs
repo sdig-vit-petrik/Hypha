@@ -67,7 +67,6 @@ pub use cycle::{
 
 pub use loan::HyphaLoan;
 pub use log::{HyphaLogLevel, HyphaLogModule};
-pub use metrics::HyphaMetricCallback;
 pub use node::HyphaNode;
 pub use node_discovery::{HyphaNodeCallback, HyphaNodeInfo};
 

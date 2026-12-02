@@ -261,8 +261,6 @@ enum HyphaCycleOutputFailure
  {
   // Fail the owning `WaitSet` on any publication refusal.
   HYPHA_CYCLE_OUTPUT_FAILURE_FAIL_RUN = 0,
-  // Drop and count only pool exhaustion; fail on every other refusal.
-  HYPHA_CYCLE_OUTPUT_FAILURE_DROP_POOL_EXHAUSTED = 1,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -479,8 +477,6 @@ typedef struct HyphaCycleBindingHealth {
   uint64_t latest_unavailable_iterations;
   // Transitions from usable to stale latest value.
   uint64_t usable_to_stale_transitions;
-  // Cumulative pending samples that a step's clear dropped (`hypha_cycle_image_clear`).
-  uint64_t cleared_total;
 } HyphaCycleBindingHealth;
 
 // The held sample facts of one input binding: the newest usable sample it captured.
@@ -591,10 +587,8 @@ typedef struct HyphaCycleHealth {
   uint64_t output_attempts;
   // Successful output sends.
   uint64_t output_successes;
-  // Failed output sends, including explicitly dropped pool pressure.
+  // Failed output sends.
   uint64_t output_failures;
-  // Pool-exhausted outputs dropped under the diagnostic policy.
-  uint64_t output_pool_drops;
   // Framework time of the latest capture.
   int64_t observed_framework_nanos;
   // Host steady time of the latest capture.
@@ -681,13 +675,6 @@ typedef struct HyphaCycleBindingOptions {
 
 // The identifier of a registered module.
 typedef uint32_t HyphaLogModule;
-
-// Receives one metric. `name` points to `name_len` UTF-8 bytes and is valid
-// only during the call. `user_data` is the pointer passed to the reader.
-typedef void (*HyphaMetricCallback)(const char *name,
-                                    size_t name_len,
-                                    uint64_t value,
-                                    void *user_data);
 
 // One check as the C ABI passes it: borrowed for the call that receives it and copied
 // before that call returns. A null pointer is allowed only for a length of zero.
@@ -833,13 +820,9 @@ typedef struct HyphaServiceDesc {
   const char *md5;
   // Bytes of `md5`: 32.
   size_t md5_len;
-  // The limits, which both ends of the service declare alike.
+  // The limits, which both ends of the service declare alike. A client's timeout is the
+  // policy's unless its table's `timeout_ms` sets one.
   struct HyphaServicePolicy policy;
-  // A client's timeout; 0 for the policy's. A client table's `timeout_ms` wins over both.
-  uint64_t timeout_nanos;
-  // A client: 1 for a blocking client, attached to nothing, whose call waits on the
-  // calling thread. 0 for a client of the node's `WaitSet`. A server: 0.
-  uint8_t blocking;
   // A server: the definition of the request half (`<type>Request`) with its
   // dependencies, registered in the schema store so tools can encode a request. Null
   // with length 0 for none. A client: unused.
@@ -871,9 +854,8 @@ typedef struct HyphaCallResult {
   int64_t done_nanos;
 } HyphaCallResult;
 
-// Called once with the outcome of a call. For a client of the node's `WaitSet` it runs on
-// that `WaitSet`'s thread, and a failing result fails the run; for a blocking client it
-// runs on the calling thread before `hypha_client_call` returns, and its result is ignored.
+// Called once with the outcome of a call, on the thread of the node's `WaitSet`; a failing
+// result fails the run.
 //
 // # Safety
 // Must not unwind. `result` is valid only for the call.
@@ -1342,17 +1324,6 @@ HyphaStatus hypha_cycle_image_set_ignored(const struct HyphaCycleImage *image,
                                           uint32_t binding_index,
                                           uint8_t ignore);
 
-// Clear, when the step returns, the input binding `index`: it forgets its held sample and
-// the pending samples its capture admitted, counted in `cleared_total`. The rest of the
-// step still reads what it captured; a repeat in one step clears once. Valid only during
-// the step callback. `InvalidArgument` for a null `image`, an unknown index, or a trigger
-// port, whose pending samples are the cycle's steps.
-//
-// # Safety
-// `image` must be a callback-live pointer.
-HyphaStatus hypha_cycle_image_clear(const struct HyphaCycleImage *image,
-                                    uint32_t index);
-
 // Fill `out` with the health, held sample and supervision of binding `binding_index`
 // at this step. `InvalidArgument` for a null pointer or an index past the last binding;
 // `out` is unchanged on an error.
@@ -1446,7 +1417,8 @@ HyphaStatus hypha_cycle_bind_input(struct HyphaCycle *cycle,
                                    uint32_t *out_index);
 
 // Bind and take exclusive ownership of one publisher, as an output that sends at most
-// `max_messages_per_step` messages a step under `policy` (`HyphaCycleOutputFailure`).
+// `max_messages_per_step` messages a step under `policy` (`HyphaCycleOutputFailure`, whose
+// one value `HYPHA_CYCLE_OUTPUT_FAILURE_FAIL_RUN` fails the run on a refused send).
 // `out_index` counts outputs from zero, apart from inputs. On `Ok` the cycle owns
 // `publisher` until `hypha_cycle_destroy`: the caller must not destroy it, but may read
 // it with `hypha_publisher_subscriber_count`. A refused bind leaves it to the caller.
@@ -1476,20 +1448,8 @@ HyphaStatus hypha_cycle_bind_output(struct HyphaCycle *cycle,
 HyphaStatus hypha_cycle_set_trigger(struct HyphaCycle *cycle,
                                     uint32_t binding_index);
 
-// Capture the latest input `binding_index` of an uncommitted cycle on the host clock,
-// for data stamped on another clock. Under simulated time a step takes the newest
-// sample whatever its stamp and judges its silence limit by host time.
-// `InvalidArgument`: null cycle, unknown or queued binding.
-// `InvalidState`: committed cycle or running `WaitSet`.
-//
-// # Safety
-// `cycle` is null or a live handle.
-HyphaStatus hypha_cycle_set_host_clock(struct HyphaCycle *cycle,
-                                       uint32_t binding_index);
-
 // Mark a class-based cycle so its `[cycle]` and input tables may override code
-// defaults. The commit reads `[cycle]` keys `arrival_budget` (optional positive limit
-// on queued arrivals examined in one step) and `rate_hz`; any other key refuses the
+// defaults. The commit reads the `[cycle]` key `rate_hz`; any other key refuses the
 // commit. `InvalidState`: a committed cycle or a running `WaitSet`.
 //
 // # Safety
@@ -1659,18 +1619,6 @@ void hypha_log_write(HyphaLogModule module,
                      uint32_t level,
                      const char *text,
                      size_t text_len);
-
-// Emit the metrics of `node`, once each, before the call returns. A null `node` emits
-// only the process-wide log counters. A null `callback` returns `InvalidArgument` and
-// calls nothing. `user_data` is passed to every callback unchanged and may be null;
-// the library keeps no copy of either.
-//
-// # Safety
-// `node` must be null or come from `hypha_node_create`. `callback` must be
-// safe to call from this thread with `user_data`.
-HyphaStatus hypha_node_metrics(const struct HyphaNode *node,
-                               HyphaMetricCallback callback,
-                               void *user_data);
 
 // Write the name of `node` (`node.name` when the parameter file sets it) to `out`.
 // `TooLarge` when `capacity` is too small; `out_len` then holds the length, and no
@@ -1892,9 +1840,8 @@ void hypha_publisher_destroy(struct HyphaPublisher *publisher);
 int32_t hypha_publisher_subscriber_count(const struct HyphaPublisher *publisher,
                                          size_t *count);
 
-// Create the client `desc` describes. A server need not exist. With `blocking` 0 it is
-// attached to the node's `WaitSet`, whose run delivers its outcomes; create it before
-// the run. With `blocking` 1 it is attached to nothing.
+// Create the client `desc` describes. A server need not exist. It is attached to the
+// node's `WaitSet`, whose run delivers its outcomes; create it before the run.
 //
 // `InvalidArgument`, `InvalidTopic`, `QosMismatch`, `InvalidState`: as for
 // `hypha_service_server_create`; `ResourceLimit`: the stream's clients of this kind are
@@ -1914,14 +1861,10 @@ HyphaStatus hypha_service_client_create(struct HyphaNode *node,
 void hypha_service_client_destroy(struct HyphaClient *client);
 
 // Call with the encoded `request`. `status` receives `HYPHA_CALL_SENT`: `done` runs once
-// with the outcome, on the `WaitSet` thread at a later turn, or, for a blocking client, on
-// this thread before the call returns. Or `HYPHA_CALL_BUSY` (the client has its limit of
-// calls in flight) or `HYPHA_CALL_TOO_LARGE` (the request is above the bound): nothing is
-// sent and `done` is not called. `release` runs once with `context` in every case.
-//
-// `InvalidState`: a blocking client called on a thread that runs a `WaitSet` dispatch
-// (that thread would deliver the answer it waits for; `hypha_last_error` says what to use
-// instead). `InvalidArgument`: a null argument.
+// with the outcome, on the `WaitSet` thread at a later turn. Or `HYPHA_CALL_BUSY` (the
+// client has its limit of calls in flight) or `HYPHA_CALL_TOO_LARGE` (the request is above
+// the bound): nothing is sent and `done` is not called. `release` runs once with `context`
+// in every case. `InvalidArgument`: a null argument.
 //
 // # Safety
 // `client` is live; `request` points to `len` readable bytes (null when `len` is 0);
@@ -1941,16 +1884,6 @@ HyphaStatus hypha_client_call(const struct HyphaClient *client,
 HyphaStatus hypha_client_status(const struct HyphaClient *client,
                                 struct HyphaClientStatus *out);
 
-// Wait up to `timeout_nanos` of host time for a live server of a blocking client's
-// stream; `ready` receives 1 when one exists. `InvalidState`: a client of a `WaitSet`, or
-// a thread that runs a dispatch.
-//
-// # Safety
-// `client` is live; `ready` is writable.
-HyphaStatus hypha_client_wait_for_server(const struct HyphaClient *client,
-                                         uint64_t timeout_nanos,
-                                         uint8_t *ready);
-
 // Bind the server `desc` describes to an uncommitted cycle, as a `Requests` port: the
 // cycle's steps read its requests with `hypha_cycle_requests` and answer them, and each
 // answer leaves after the step (`docs/design/native-services.md` §2). `out_index`
@@ -1959,7 +1892,7 @@ HyphaStatus hypha_client_wait_for_server(const struct HyphaClient *client,
 // The cycle owns the server: destroying the cycle ends every request it holds.
 //
 // The errors of `hypha_service_server_create`, and `InvalidState` for a committed cycle
-// or a running `WaitSet`. `desc->blocking` must be 0.
+// or a running `WaitSet`.
 //
 // # Safety
 // `cycle` is a live handle; `desc` is readable with its texts; `out_index` is writable.
@@ -1975,7 +1908,7 @@ HyphaStatus hypha_cycle_bind_server(struct HyphaCycle *cycle,
 // else one. A server need not exist.
 //
 // The errors of `hypha_service_client_create`, and `InvalidState` for a committed cycle
-// or a running `WaitSet`. `desc->blocking` must be 0.
+// or a running `WaitSet`.
 //
 // # Safety
 // `cycle` is a live handle; `desc` is readable with its texts; `out_index` is writable.
@@ -2053,7 +1986,7 @@ HyphaStatus hypha_cycle_unread_results(struct HyphaCycleEmission *emission,
 // runs once with `context`: when the server is destroyed, or at once on a refusal.
 //
 // `InvalidArgument`: a null argument, text that is not UTF-8, a policy with a name of
-// length 0 and a field that is not 0, `blocking` not 0, or a port with no table (the
+// length 0 and a field that is not 0, or a port with no table (the
 // reason names the stanza to add); `InvalidTopic`: an invalid service name;
 // `ResourceLimit`: a live node serves the name (the reason names it); `QosMismatch`: the
 // service exists with another policy; `InvalidState`: during a run. `hypha_last_error`

@@ -117,10 +117,8 @@ history evicted a sample stamped before D, a `Latest` binding logs `all N retain
 chunk`. An input whose first samples all come after D logs nothing.
 
 Foreign clocks: a topic relayed from another domain carries that domain's simulated clock,
-which this node's deadlines cannot cut. The `hostClock` option (C ABI
-`hypha_cycle_set_host_clock`, `Latest` inputs only) captures it as a host-time step does: the
-newest sample whatever its stamp, judged by host time (so on one host), with no replay loss or
-time-base check. The step then depends on arrival timing, so its replay is not deterministic.
+which this node's deadlines cannot cut. A replay step reads it by its stamps like any input
+(#516 removed the host-clock capture).
 
 Sizing: `hypha play --clock` waits for the nodes and a node drains its replay inputs every
 turn, so a queue holds one chunk, which the player splits to fit. A replay fails only when an

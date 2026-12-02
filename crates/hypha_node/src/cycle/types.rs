@@ -91,8 +91,6 @@ impl TryFrom<u32> for HyphaCycleInputMode {
 pub enum HyphaCycleOutputFailure {
     /// Fail the owning `WaitSet` on any publication refusal.
     FailRun = 0,
-    /// Drop and count only pool exhaustion; fail on every other refusal.
-    DropPoolExhausted = 1,
 }
 
 impl TryFrom<u32> for HyphaCycleOutputFailure {
@@ -101,7 +99,6 @@ impl TryFrom<u32> for HyphaCycleOutputFailure {
     fn try_from(value: u32) -> Result<Self, Self::Error> {
         match value {
             0 => Ok(Self::FailRun),
-            1 => Ok(Self::DropPoolExhausted),
             _ => Err(()),
         }
     }
@@ -226,10 +223,8 @@ pub struct HyphaCycleHealth {
     pub output_attempts: u64,
     /// Successful output sends.
     pub output_successes: u64,
-    /// Failed output sends, including explicitly dropped pool pressure.
+    /// Failed output sends.
     pub output_failures: u64,
-    /// Pool-exhausted outputs dropped under the diagnostic policy.
-    pub output_pool_drops: u64,
     /// Framework time of the latest capture.
     pub observed_framework_nanos: i64,
     /// Host steady time of the latest capture.
@@ -264,8 +259,6 @@ pub struct HyphaCycleBindingHealth {
     pub latest_unavailable_iterations: u64,
     /// Transitions from usable to stale latest value.
     pub usable_to_stale_transitions: u64,
-    /// Cumulative pending samples that a step's clear dropped (`hypha_cycle_image_clear`).
-    pub cleared_total: u64,
 }
 
 /// Everything one input binding reports: in a step from the image
@@ -312,7 +305,6 @@ impl From<hypha_cycle::CycleHealth> for HyphaCycleHealth {
             output_attempts: health.output_attempts,
             output_successes: health.output_successes,
             output_failures: health.output_failures,
-            output_pool_drops: health.output_pool_drops,
             observed_framework_nanos: health.observed_framework_nanos,
             observed_steady_nanos: health.observed_steady_nanos,
             steps: health.steps,

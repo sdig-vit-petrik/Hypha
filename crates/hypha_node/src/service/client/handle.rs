@@ -145,30 +145,6 @@ pub fn client_call(
     }
 }
 
-/// Wait up to `timeout` for a live server of a blocking client's stream.
-///
-/// # Errors
-/// `InvalidState` for a client attached to a `WaitSet`, or on a thread that runs a dispatch.
-pub fn client_wait_for_server(client: &HyphaClient, timeout: Duration) -> Result<bool, Error> {
-    if client.blocking.is_none() {
-        return crate::last_error::refuse(
-            Err(Error::InvalidState),
-            "waitForServer is for a blocking client (hypha::blocking); a client in a node calls and reads the outcome",
-        );
-    }
-    refuse_in_dispatch("waitForServer")?;
-    let started = std::time::Instant::now();
-    loop {
-        if client_status(client).ready {
-            return Ok(true);
-        }
-        if started.elapsed() >= timeout {
-            return Ok(false);
-        }
-        std::thread::sleep(Duration::from_millis(1).min(timeout.saturating_sub(started.elapsed())));
-    }
-}
-
 /// Whether a live server exists now.
 #[must_use]
 pub fn client_status(client: &HyphaClient) -> ClientStatus {

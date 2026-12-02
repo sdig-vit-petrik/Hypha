@@ -68,34 +68,6 @@ inline void* StepHarness::storeFor(const Port& port, void* (*make)(), void (*des
     return this->stores_.back().sent;
 }
 
-inline void StepHarness::clearAfterStep(Port& port, void (*clear)(Port&))
-{
-    this->clears_.emplace_back(&port, clear);
-}
-
-inline bool StepHarness::cleared(const Port& port) const
-{
-    for (const std::pair<Port*, void (*)(Port&)>& clear : this->clears_) {
-        if (clear.first == &port) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/// Applies the clears of the step that returned: a port forgets its delivery and value.
-inline void StepHarness::applyClears()
-{
-    for (const std::pair<Port*, void (*)(Port&)>& clear : this->clears_) {
-        Port* const port = clear.first;
-        this->dropPending(*port);
-        std::erase_if(this->deliveries_, [port](const Delivery& item) {
-            return item.port == port;
-        });
-        clear.second(*port);
-    }
-}
-
 template <typename M>
 void StepHarness::keepSamples(Port*)
 {
@@ -199,7 +171,6 @@ inline void StepHarness::beginStep(CycleTime& time)
     this->history_.insert(this->history_.end(), this->stores_.begin(), this->stores_.end());
     this->stores_.clear();
     this->stepTime_ = now;
-    this->clears_.clear();
     this->running_ = std::move(this->pending_);
     this->pending_.clear();
     for (Pending& item : this->running_) {

@@ -2,13 +2,12 @@
 
 mod common;
 use common::RunIteration;
-use hypha_cycle::{CycleRuntime, CycleTime, OutputError, OutputFailurePolicy};
+use hypha_cycle::{CycleRuntime, CycleTime, OutputError};
 
 fn runtime(output_count: usize, per_output_limit: u32, payload_limit: usize) -> CycleRuntime {
     let mut runtime = CycleRuntime::new();
     for _ in 0..output_count {
-        let added =
-            runtime.add_output(OutputFailurePolicy::FailRun, payload_limit, per_output_limit);
+        let added = runtime.add_output(payload_limit, per_output_limit);
         assert!(added.is_ok(), "output binding failed: {added:?}");
     }
     runtime

@@ -12,8 +12,7 @@
 /// The next step() puts what was delivered into the port's buffer, which keeps it as a
 /// started cycle's does: dynamic transforms for the cache, static ones until the end.
 /// A transform the buffer refuses is left out, and a lookup on its frame answers
-/// TransformError::Refused. Transforms::clear() in a step forgets the dynamic ones when
-/// the step returns, and harness.cleared(port) is true for that step.
+/// TransformError::Refused.
 
 #include "hypha/testing.h"
 #include "hypha/tf/transforms.h"

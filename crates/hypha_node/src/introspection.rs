@@ -22,7 +22,6 @@ pub(crate) fn input_mode(options: &HyphaCycleBindingOptions) -> InputMode {
 pub(crate) fn output_failure(policy_tag: HyphaCycleOutputFailure) -> OutputFailure {
     match policy_tag {
         HyphaCycleOutputFailure::FailRun => OutputFailure::FailRun,
-        HyphaCycleOutputFailure::DropPoolExhausted => OutputFailure::DropPoolExhausted,
     }
 }
 

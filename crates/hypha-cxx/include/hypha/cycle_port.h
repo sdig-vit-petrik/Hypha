@@ -33,14 +33,11 @@ class McapReplay;
 
 namespace detail {
 
-/// @brief Where a testing::StepHarness step keeps what each output sends, and the clears
-///        it applies when the step returns.
+/// @brief Where a testing::StepHarness step keeps what each output sends.
 class CaptureStore
 {
   public:
     virtual void* storeFor(const Port& port, void* (*make)(), void (*destroy)(void*)) = 0;
-    /// Clear @p port when the step returns: @p forget drops what the port holds.
-    virtual void clearAfterStep(Port& port, void (*clear)(Port&)) = 0;
 
   protected:
     ~CaptureStore() = default;

@@ -222,8 +222,8 @@ class Requests final
 /// outcome, which one later step reads with result() or results(); an outcome a successful
 /// step does not read is dropped and counted (unreadResults()), and a failed step passes it
 /// on. The calls in flight are at most `outstanding` of the table (default 1): another
-/// call() returns Busy. The timeout is the policy's (1 s),
-/// hypha::timeout() in code, or `timeout_ms` of the table, counted in framework time.
+/// call() returns Busy. The timeout is the policy's (1 s) or `timeout_ms` of the table,
+/// counted in framework time.
 template <typename Srv>
 class Calls final
     : public Port
@@ -231,14 +231,14 @@ class Calls final
 {
   public:
     /// A client of the service `[ports.clients.<port>]` names.
-    Calls(detail::OwnerRef owner, std::string port, Timeout timeout = {})
-        : Port(owner), ServicePort(declared(std::move(port), false, timeout))
+    Calls(detail::OwnerRef owner, std::string port)
+        : Port(owner), ServicePort(detail::declarationOf<Srv>(std::move(port), false))
     {
     }
 
     /// A client of a service fixed in code.
-    Calls(detail::OwnerRef owner, Service service, Timeout timeout = {})
-        : Port(owner), ServicePort(declared(std::move(service.name), true, timeout))
+    Calls(detail::OwnerRef owner, Service service)
+        : Port(owner), ServicePort(detail::declarationOf<Srv>(std::move(service.name), true))
     {
     }
 
@@ -327,14 +327,6 @@ class Calls final
     }
 
   private:
-    static backend::ServiceDeclaration declared(std::string name, bool literal, Timeout timeout)
-    {
-        backend::ServiceDeclaration declaration =
-            detail::declarationOf<Srv>(std::move(name), literal);
-        declaration.timeout = timeout.value;
-        return declaration;
-    }
-
     static HyphaCallbackResult keep(const HyphaCallResult* raw, void* context) noexcept
     {
         auto* next = static_cast<std::optional<CallResult<Srv>>*>(context);

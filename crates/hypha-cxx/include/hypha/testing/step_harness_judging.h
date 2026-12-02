@@ -36,7 +36,7 @@ int64_t StepHarness::silenceOf(const Input<M>& port)
     if (noTable) {
         return 0;
     }
-    return detail::tableSilenceNanos(table, port.settings_.limitMax);
+    return detail::tableSilenceNanos(table);
 }
 
 /// The rule of `value_usable_within` in crates/hypha_cycle/src/capture/clock.rs. Keep it

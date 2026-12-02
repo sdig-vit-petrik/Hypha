@@ -55,7 +55,6 @@ fn endpoint_facts(endpoint: &IntrospectedEndpoint) -> String {
     }
     let failure = match endpoint.output_failure {
         IntrospectedEndpoint::OUTPUT_FAIL_RUN => Some("fail_run"),
-        IntrospectedEndpoint::OUTPUT_DROP_POOL_EXHAUSTED => Some("drop_pool_exhausted"),
         _ => None,
     };
     if let Some(failure) = failure {

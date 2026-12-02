@@ -97,8 +97,6 @@ struct ServiceDeclaration
     std::string   typeName;
     std::string   md5;
     ServicePolicy policy;
-    Duration      timeout{};
-    bool          blocking{false};
     /// A server's request and response definitions, which it registers for the tools.
     std::string_view requestDefinition;
     std::string_view responseDefinition;
@@ -130,8 +128,6 @@ inline HyphaServiceDesc descriptionOf(const ServiceDeclaration& declaration)
     desc.policy.request_bytes = policy.requestBytes;
     desc.policy.response_bytes = policy.responseBytes;
     desc.policy.timeout_nanos = static_cast<uint64_t>(std::max<int64_t>(policy.timeout.nanos(), 0));
-    desc.timeout_nanos = static_cast<uint64_t>(std::max<int64_t>(declaration.timeout.nanos(), 0));
-    desc.blocking = declaration.blocking ? 1 : 0;
     desc.request_definition = declaration.requestDefinition.data();
     desc.request_definition_len = declaration.requestDefinition.size();
     desc.response_definition = declaration.responseDefinition.data();

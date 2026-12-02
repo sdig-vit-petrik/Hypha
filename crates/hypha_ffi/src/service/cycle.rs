@@ -22,7 +22,7 @@ use crate::status::try_guard;
 /// The cycle owns the server: destroying the cycle ends every request it holds.
 ///
 /// The errors of `hypha_service_server_create`, and `InvalidState` for a committed cycle
-/// or a running `WaitSet`. `desc->blocking` must be 0.
+/// or a running `WaitSet`.
 ///
 /// # Safety
 /// `cycle` is a live handle; `desc` is readable with its texts; `out_index` is writable.
@@ -36,9 +36,6 @@ pub unsafe extern "C" fn hypha_cycle_bind_server(
         unsafe { write_out(out_index, 0) }?;
         let cycle = unsafe { CycleTarget::of(cycle) }?;
         let desc = unsafe { read_in(desc) }?;
-        if desc.blocking != 0 {
-            return Err(HyphaStatus::InvalidArgument);
-        }
         let decl = unsafe { declaration(&desc) }?;
         let (set, cycle) = unsafe { cycle.waitset() }?;
         let index = hypha_node::safe::cycle_bind_server(&set, cycle, &decl)?;
@@ -54,7 +51,7 @@ pub unsafe extern "C" fn hypha_cycle_bind_server(
 /// else one. A server need not exist.
 ///
 /// The errors of `hypha_service_client_create`, and `InvalidState` for a committed cycle
-/// or a running `WaitSet`. `desc->blocking` must be 0.
+/// or a running `WaitSet`.
 ///
 /// # Safety
 /// `cycle` is a live handle; `desc` is readable with its texts; `out_index` is writable.
@@ -68,9 +65,6 @@ pub unsafe extern "C" fn hypha_cycle_bind_client(
         unsafe { write_out(out_index, 0) }?;
         let cycle = unsafe { CycleTarget::of(cycle) }?;
         let desc = unsafe { read_in(desc) }?;
-        if desc.blocking != 0 {
-            return Err(HyphaStatus::InvalidArgument);
-        }
         let decl = unsafe { declaration(&desc) }?;
         let (set, cycle) = unsafe { cycle.waitset() }?;
         let index = hypha_node::safe::cycle_bind_client(&set, cycle, &decl)?;

@@ -37,8 +37,6 @@ pub enum InputMode {
 pub enum OutputFailure {
     /// Fail the run on any refusal.
     FailRun,
-    /// Drop and count pool exhaustion; fail on every other refusal.
-    DropPoolExhausted,
 }
 
 /// The cycle output that owns a publisher.

@@ -234,9 +234,6 @@ static ROWS: &[Row] = rows! {
     hypha_cycle_image_alive => |_live| {
         assert_eq!(unsafe { hypha_cycle_image_alive(null(), 0, 0) }, INVALID);
     }
-    hypha_cycle_image_clear => |_live| {
-        assert_eq!(unsafe { hypha_cycle_image_clear(null(), 0) }, INVALID);
-    }
     hypha_cycle_image_set_ignored => |_live| {
         assert_eq!(unsafe { hypha_cycle_image_set_ignored(null(), 0, 0) }, INVALID);
     }
@@ -278,9 +275,6 @@ static ROWS: &[Row] = rows! {
     }
     hypha_cycle_set_trigger => |_live| {
         assert_eq!(unsafe { hypha_cycle_set_trigger(null_mut(), 0) }, INVALID);
-    }
-    hypha_cycle_set_host_clock => |_live| {
-        assert_eq!(unsafe { hypha_cycle_set_host_clock(null_mut(), 0) }, INVALID);
     }
     hypha_cycle_set_class_based => |_live| {
         assert_eq!(unsafe { hypha_cycle_set_class_based(null_mut(), 1) }, INVALID);
@@ -408,14 +402,6 @@ static ROWS: &[Row] = rows! {
         assert_eq!(
             unsafe { hypha_log_module_register(c"abc".as_ptr(), 3, null_mut()) },
             INVALID
-        );
-    }
-    hypha_node_metrics => |live| {
-        assert_eq!(unsafe { hypha_node_metrics(null(), None, null_mut()) }, INVALID);
-        assert_eq!(
-            unsafe { hypha_node_metrics(live.node, None, null_mut()) },
-            INVALID,
-            "a missing callback"
         );
     }
     hypha_node_name => |live| {
@@ -608,11 +594,9 @@ static ROWS: &[Row] = rows! {
     hypha_request_destroy => |_live| { unsafe { hypha_request_destroy(null_mut()) } }
     hypha_service_client_create => |live| {
         // SAFETY: every field of a description accepts all-zero bits.
-        let mut desc: HyphaServiceDesc = unsafe { std::mem::zeroed() };
+        let desc: HyphaServiceDesc = unsafe { std::mem::zeroed() };
         assert_eq!(unsafe { hypha_service_client_create(null_mut(), &raw const desc, &mut null_mut()) }, INVALID);
         assert_eq!(unsafe { hypha_service_client_create(live.node, null(), &mut null_mut()) }, INVALID);
-        desc.blocking = 2;
-        assert_eq!(unsafe { hypha_service_client_create(live.node, &raw const desc, &mut null_mut()) }, INVALID);
     }
     hypha_service_client_destroy => |_live| { unsafe { hypha_service_client_destroy(null_mut()) } }
     hypha_client_call => |_live| {
@@ -627,9 +611,6 @@ static ROWS: &[Row] = rows! {
     }
     hypha_client_status => |_live| {
         assert_eq!(unsafe { hypha_client_status(null(), null_mut()) }, INVALID);
-    }
-    hypha_client_wait_for_server => |_live| {
-        assert_eq!(unsafe { hypha_client_wait_for_server(null(), 0, null_mut()) }, INVALID);
     }
     hypha_cycle_bind_server => |_live| {
         // SAFETY: every field of a description accepts all-zero bits.
