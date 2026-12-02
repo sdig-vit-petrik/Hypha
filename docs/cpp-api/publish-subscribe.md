@@ -5,8 +5,8 @@ Part of the [C++ API guide](../cpp-api.md) (sections 4 to 6). Section numbers ar
 ## 4. Publishing
 
 Outside a cycle, `node.advertise<M>(port | hypha::Topic{...}, options...)` creates a
-`hypha::Publisher<M>` (`examples/sim_twin/src/sim_clock.cpp`; in a cycle, an `Output`). `node`
-may be `hypha::Node()` once a named `Node` exists (section 1); before that `advertise` throws
+`hypha::Publisher<M>` (`examples/sensor_pipeline/src/sensor_source.cpp`; in a cycle, an
+`Output`). `node` may be `hypha::Node()` once a named `Node` exists (section 1); before that `advertise` throws
 `... InvalidState: no session exists`. Reference: `hypha/node.h`, `hypha/publisher.h`,
 `hypha/topic.h`, `hypha/options.h`.
 
@@ -224,8 +224,8 @@ The lifetime is the ViewPtr's, and it is bounded:
 Every frame carries its publisher's host-monotonic send time. Only cycle inputs judge freshness, at
 capture, below the C ABI, against each port's `silence_ms` ("Input supervision"). One topic can
 serve ports with different limits, and a callback subscriber never discards a frame for its age
-(execution-model.md §6). `examples/speed/src/speed_monitor.cpp` acts on the verdict. Transport time
-is not source time: a value that needs sensor time carries it in its payload, such as a ROS
+(execution-model.md §6). `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` acts on the verdict.
+Transport time is not source time: a value that needs sensor time carries it in its payload, such as a ROS
 `Header`. Arrival period and jitter do not decide validity; a tool that needs them measures the
 deliveries.
 

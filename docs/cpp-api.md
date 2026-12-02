@@ -13,10 +13,10 @@ A node includes `<hypha/hypha.h>`. Opt-in headers: `<hypha/testing.h>` for the s
 
 | Task | Section | Example |
 |---|---|---|
-| A node that steps over its inputs at a rate | [1](#1-quick-start), [5.4](cpp-api/cycles.md) | `examples/speed`, `examples/scan_cycle` |
+| A node that steps over its inputs at a rate | [1](#1-quick-start), [5.4](cpp-api/cycles.md) | `examples/scan_cycle` |
 | A program with its own `main()` and a bounded run | [2](cpp-api/nodes.md) | `examples/sensor_fusion/src/probe_main.cpp` |
-| Time, timers, simulated time | [3](cpp-api/nodes.md) | `examples/sim_twin` |
-| Publish outside a cycle | [4](cpp-api/publish-subscribe.md) | `examples/sim_twin/src/sim_clock.cpp` |
+| Time, timers, simulated time | [3](cpp-api/nodes.md) | `examples/sensor_pipeline/src/sensor_source.cpp` |
+| Publish outside a cycle | [4](cpp-api/publish-subscribe.md) | `examples/sensor_pipeline/src/sensor_source.cpp` |
 | Handle each message as it arrives | [5](cpp-api/publish-subscribe.md), [5.2](cpp-api/publish-subscribe.md) | `examples/sensor_fusion/src/probe_main.cpp` |
 | Optional and advisory inputs | [5.3](cpp-api/publish-subscribe.md) | `examples/scan_cycle` |
 | Triggered cycles, a `/clock` driver, latched outputs, `failRun()` | [5.4](cpp-api/cycles.md) | `crates/hypha-cxx/test/test_triggered_cycle.cpp`, `test_clock_driver.cpp` |
@@ -26,14 +26,14 @@ A node includes `<hypha/hypha.h>`. Opt-in headers: `<hypha/testing.h>` for the s
 | Services | [8](cpp-api/services.md) | `crates/hypha-cxx/test/test_cycle_services.cpp` |
 | Parameters and lists | [9](cpp-api/parameters.md) | `examples/sensor_fusion`, `examples/scan_cycle` |
 | Transforms | [10](cpp-api/tf.md) | `crates/hypha-cxx/test/test_transforms_port.cpp` |
-| Logging | [11](cpp-api/logging.md) | `examples/speed`, `examples/scan_cycle` (`[log]` in `config/*.toml`) |
+| Logging | [11](cpp-api/logging.md) | `examples/scan_cycle` (`[log]` in `config/*.toml`) |
 | Large payloads and sensor pipelines | [12](cpp-api/pipelines.md) | `examples/large_payload`, `examples/bench` |
 
 ## 1. Quick start
 
 A node whose work is one step over its inputs is a `hypha::CycleNode`: ports are members,
 `step()` is a method, and the ports read their topics from the parameter file
-(`examples/speed/src/speed_monitor.cpp` is a full one):
+(`examples/scan_cycle/inc/scan_cycle/scan_cycle.h` is a full one):
 
 ```cpp
 #include <hypha/hypha.h>

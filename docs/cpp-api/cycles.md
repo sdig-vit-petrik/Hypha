@@ -6,10 +6,9 @@ Part of the [C++ API guide](../cpp-api.md) (sections 5.4, 5.5). Section numbers 
 
 A `hypha::CycleNode` is a class: ports are members and `step()` is a method. Use it for a fixed
 set of topics, one rate or set of triggers, and state in one object. The cycle has the node's name.
-`examples/speed/src/speed_monitor.cpp` and `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` are
-cycle nodes. `scan_cycle` is the reference one: its [README](../../examples/scan_cycle/README.md)
-states each input's contract and has a test at three levels (the logic alone, the step through
-`StepHarness`, the started cycle on the bus).
+`examples/scan_cycle/inc/scan_cycle/scan_cycle.h` is the reference cycle node: its
+[README](../../examples/scan_cycle/README.md) states each input's contract and has a test at three
+levels (the logic alone, the step through `StepHarness`, the started cycle on the bus).
 
 ```cpp
 #include <hypha/hypha.h>
@@ -287,9 +286,10 @@ Enabled or disabled is configuration (the port's `topic`, section 5.3); counting
 
 #### Input values
 
-`examples/speed/src/speed_monitor.cpp` reads `usable()`, `verdict()` and `*port` of a `Latest`
-input; the headers describe every accessor. `received()` counts, wrapping, the samples the source
-accepted, including those the age rule refused or the history overwrote.
+`examples/scan_cycle/inc/scan_cycle/scan_cycle.h` reads `usable()` and `*port` of a `Latest`
+input, and `examples/sensor_fusion/src/fusion_main.cpp` reads `verdict()`; the headers describe
+every accessor. `received()` counts, wrapping, the samples the source accepted, including those the
+age rule refused or the history overwrote.
 
 An output's `send()` serializes into one of its `perStep()` loans at once; the messages go out after
 the step returns, in `send()` order (execution-model.md §6.1, failures §6.3). The log (module
@@ -518,7 +518,7 @@ Each change is logged once (execution-model.md §6.4 lists the lines). Reference
 Use `hypha::Cycle` when ports are built at run time, when one state object serves two rates, or when
 the ports are not members of a class. The step is a named functor.
 `examples/sensor_fusion/src/fusion_main.cpp` builds `sensor_count` inputs this way, and
-`examples/sim_twin/src/sim_twin.cpp` runs three composed cycles on `/clock`.
+`examples/sensor_fusion/src/sensors_main.cpp` runs several composed cycles in one node.
 
 ```cpp
 struct Relay {

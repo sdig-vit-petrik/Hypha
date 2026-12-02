@@ -5,7 +5,7 @@ Part of the [C++ API guide](../cpp-api.md) (sections 2, 3). Section numbers are 
 ## 2. Node lifecycle
 
 An application derives from `hypha::ApplicationNode` or `hypha::CycleNode` and returns
-`hypha::runNode<App>(argc, argv, "name")` from `main` (`examples/speed`; phases and exit codes
+`hypha::runNode<App>(argc, argv, "name")` from `main` (`examples/scan_cycle`; phases and exit codes
 in section 5.4). A program with its own `main()` constructs a `hypha::Node`, creates its
 endpoints and calls `run()` or `runFor()` (`sensor_fusion/src/probe_main.cpp`). Reference:
 `hypha/node.h` (`Node`, name rules), `hypha/raw.h` (`RunResult`), `hypha/application_node.h`,
@@ -75,8 +75,8 @@ while (hypha::ok()) {
 }
 ```
 
-A timer with `node.run()` serves it too (`examples/sim_twin/src/sim_clock.cpp`). A schema needs
-no executor: the publisher writes its schema record when it is created.
+A timer with `node.run()` serves it too (`examples/sensor_pipeline/src/sensor_source.cpp`). A
+schema needs no executor: the publisher writes its schema record when it is created.
 
 Each `runFor()` builds the node's wait set and attaches every subscription, timer and service to
 it, then takes them down when it returns (#201). A run that finds nothing to do measured, on
@@ -324,7 +324,7 @@ started node's name (#349).
 ## 3. Time and clock
 
 Pace periodic work with a cycle (section 5.4) or `Node::timer()`; there is no blocking wait.
-`examples/sim_twin` runs cycles and a timer on the `/clock` of its `sim_clock.cpp`. Reference:
+`examples/sensor_pipeline/src/sensor_source.cpp` paces its sensors with a timer. Reference:
 `hypha_base/time.h`, `hypha_base/clock.h`, `hypha/message_stamp.h`, `hypha/cycle.h`
 (`CycleTime`, `Hz`); simulated time is execution-model.md §11.
 

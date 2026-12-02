@@ -228,7 +228,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      simulated time it is the trigger sample's send time T (a fallback's own time). On
      host time it is the wall time when the step starts, as for a rate step, so outputs do
      not carry the trigger's stamp: a node that needs it copies the payload's
-     `header.stamp` or reads `sentAt(index)` of the trigger port. (`scheduled_nanos` in
+     `header.stamp`. (`scheduled_nanos` in
      the C ABI is T on simulated time, and the trigger's monotonic send time on host time.)
    - The trigger sample is delivered without a second age check: the schedule judged it
      once (item 3). The step is empty only if the sample does not decode. Each trigger port

@@ -65,7 +65,7 @@ bus; compare `hz` (the publish rate) with how often your callback runs.
 
 | Example | What it shows |
 |---|---|
-| [`speed`](../../examples/speed) | Two `CycleNode`s, a source and a monitor: the ordinary shape. |
+| [`scan_cycle`](../../examples/scan_cycle/README.md) | One `CycleNode` with a required and an optional input: the ordinary shape. |
 
 A slow callback gets no extra thread: the framework counts it and reports it in the run
 result. Move the work to a thread you own, behind a queue with a bound you chose, and keep the

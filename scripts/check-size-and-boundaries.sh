@@ -53,13 +53,13 @@ CAPS = {
 
 # Production files above their cap: strict shrink-only ratchet (hard failure on growth).
 PROD_RATCHET = {
-    "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1554,
-    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1355,
+    "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1553,
+    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1346,
     "apps/hypha_tools/src/load/coordinator.rs": 1057,
     "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 859,
     "crates/hypha_cycle/src/capture.rs": 709,
-    "apps/hypha_ros_bridge/src/automatic_runtime.rs": 844,
-    "apps/hypha_tools/src/bin/hypha/top/state.rs": 840,
+    "apps/hypha_ros_bridge/src/automatic_runtime.rs": 843,
+    "apps/hypha_tools/src/bin/hypha/top/state.rs": 839,
     "apps/hypha_tools/src/bin/hypha/top/graph_ui.rs": 670,
 }
 
@@ -69,11 +69,11 @@ SOFT_RATCHET = {
     # tests (>600)
     "crates/hypha-cxx/test/test_step_harness.cpp": 1206,
     "crates/hypha-cxx/test/test_cycle_node.cpp": 1359,
-    "crates/hypha_ffi/tests/replay_fidelity.rs": 1215,
+    "crates/hypha_ffi/tests/replay_fidelity.rs": 1158,
     "crates/hypha_ffi/tests/cycle_abi/trigger.rs": 1047,
     "crates/hypha-cxx/test/test_input_supervision.cpp": 851,
     "crates/hypha_iceoryx2/tests/service_transport.rs": 898,
-    "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 854,
+    "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 853,
     "crates/hypha_ffi/tests/replay_upstream.rs": 828,
     "crates/hypha-cxx/test/test_topic_overloading.cpp": 762,
     "crates/hypha_ffi/tests/clock_driver.rs": 770,
@@ -153,9 +153,9 @@ if errors:
 # 4. Ice-cream-cone test pyramid ratchet: forbid top-layer tests (ffi/cxx/tools)
 #    from growing beyond their current share of total test LOC. Lower this ceiling
 #    as pure-core tests grow and top-layer integration monoliths shrink.
-MAX_TOP_TEST_SHARE_PCT = 66.5
+MAX_TOP_TEST_SHARE_PCT = 62.5
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
-MAX_TEST_SLEEPS = 168
+MAX_TEST_SLEEPS = 163
 SLEEP_ALLOWLIST = frozenset({
     "crates/hypha-cxx/companions/test/test_worker_stop.cpp",
     "crates/hypha-cxx/base/test/test_clock.cpp",

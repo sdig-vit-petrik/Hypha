@@ -20,5 +20,5 @@ Documentation:
 - [Doxygen reference](../../docs/Doxyfile) — generate with `doxygen docs/Doxyfile`
 - [Architecture](../../docs/architecture.md) — where this sits in the stack
 
-The [speed example](../../examples/speed)
+The [scan_cycle example](../../examples/scan_cycle/README.md)
 is a complete node package built against the SDK.
