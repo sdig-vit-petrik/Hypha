@@ -1,5 +1,4 @@
 //! A sink file is locked while a process holds it.
-#![allow(clippy::expect_used, clippy::arithmetic_side_effects)]
 
 mod support;
 

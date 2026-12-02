@@ -1,24 +1,14 @@
+// test-layer: unit (no node, no bus, no C function; #336)
 /// @file
 /// The names of the result enums: every enumerator by its own name, "Unknown" for a value
 /// outside the enum, as Status::name() gives.
 
 #include <hypha/cycle.h>
 #include <hypha/raw.h>
-#include <hypha/transform_types.h>
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
-
-TEST(ResultNames, EveryTransformErrorHasItsName)
-{
-    EXPECT_EQ(hypha::name(hypha::TransformError::InvalidFrame), "InvalidFrame");
-    EXPECT_EQ(hypha::name(hypha::TransformError::UnknownFrame), "UnknownFrame");
-    EXPECT_EQ(hypha::name(hypha::TransformError::NotConnected), "NotConnected");
-    EXPECT_EQ(hypha::name(hypha::TransformError::BeforeBuffer), "BeforeBuffer");
-    EXPECT_EQ(hypha::name(hypha::TransformError::AfterBuffer), "AfterBuffer");
-    EXPECT_EQ(hypha::name(static_cast<hypha::TransformError>(99)), "Unknown");
-}
 
 TEST(ResultNames, EveryInputVerdictHasItsName)
 {
@@ -38,6 +28,5 @@ TEST(ResultNames, EveryStopReasonHasItsName)
 }
 
 // The names are constant expressions, as Status::name() is.
-static_assert(hypha::name(hypha::TransformError::AfterBuffer) == "AfterBuffer");
 static_assert(hypha::name(hypha::InputVerdict::Stale) == "Stale");
 static_assert(hypha::name(hypha::StopReason::Deadline) == "Deadline");

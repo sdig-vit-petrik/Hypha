@@ -9,14 +9,18 @@
 #include "hypha/cycle.h"
 #include "hypha/cycle_port.h"
 #include "hypha/cycle_runtime.h"
+#include "hypha/cycle_supervision.h"
+#include "hypha/loan.h"
 #include "hypha/options.h"
 
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -30,22 +34,18 @@ class Output final : public Port
   public:
     /// @brief An output that reads its topic from `[ports.outputs.<name>]`.
     template <OutputOption... Options>
-    Output(Cycle& owner, std::string name, Options... options)
+    Output(detail::OwnerRef owner, std::string name, Options... options)
         : Output(owner, std::move(name), detail::settingsOf<detail::EndpointSettings>(options...))
     {
     }
 
     /// @brief Register @p message for this step. The sent bytes, not @p message, carry
-    ///        the next `header.seq`. A step sends at most perStep() messages (default 1).
+    ///        the next `header.seq`. A step sends at most perStep() messages (default 1; an
+    ///        output that sends once per sample of a trigger declares the trigger's perStep).
     /// @throws std::logic_error outside a step. A send past perStep() throws a
     ///         std::runtime_error and fails the step, also when the step catches it.
     void send(const M& message)
     {
-        detail::CaptureStore* harness = this->harnessStore();
-        if (harness != nullptr) {
-            this->keepForHarness(*harness, message);
-            return;
-        }
         HyphaCycleEmission* emission = this->liveEmission();
         if (emission == nullptr) {
             throw std::logic_error(
@@ -55,9 +55,7 @@ class Output final : public Port
         const bool disabledOutputExceeded =
             !this->enabled_ && this->messagesSentThisStep_ >= this->settings_.perStep;
         if (disabledOutputExceeded) {
-            this->failStep(
-                HYPHA_STATUS_RESOURCE_LIMIT, "hypha: output exceeded its perStep() bound"
-            );
+            this->failPerStep(this->topic_.paramName, this->settings_.perStep);
         }
         if (this->enabled_) {
             this->stage(emission, message);
@@ -65,26 +63,84 @@ class Output final : public Port
         if (!this->enabled_) {
             this->messagesSentThisStep_ += 1;
         }
-        this->sent_ = true;
-        this->sentCount_ += 1;
     }
 
-    /// @brief True when the current (or last) step sent on this output.
-    bool sent() const
+    /// @brief Reserve, in this step, a slot for @p head whose loaned field the step writes in
+    ///        place (data(), @p capacityBytes), as Publisher<M>::loan() does. send(Loan&&)
+    ///        registers it, shrunk, in the order of the step's sends, sent after a successful
+    ///        step. It counts against perStep() until sent or dropped; dropped, or kept past
+    ///        the step, it returns its slot. Several loans may be held beside send(const M&).
+    /// @return The loan, or the refusal, which loses no message and does not fail the step:
+    ///         PoolExhausted, LoanLimit, ResourceLimit past perStep(), TooLarge,
+    ///         InvalidArgument for a filled loaned field, NotAvailable when disabled.
+    /// @throws std::logic_error outside a step.
+    [[nodiscard]] std::expected<Loan<M>, Status> loan(M head, size_t capacityBytes)
+        requires LoanableMessage<M>;
+
+    /// @brief Write one message in place with one path: loan a slot for @p head (as loan()),
+    ///        call @p fill with the loan, and send the first bytes it returns, as
+    ///        send(Loan&&, used) does. A slot that is not free (PoolExhausted, LoanLimit,
+    ///        ResourceLimit, TooLarge) is no failure: @p fill writes memory of its own of the
+    ///        same shape, and the same bytes go out through send(const M&), which handles
+    ///        a refusal as it always does (counted, the frame lost). @p fill sees a Loan<M>
+    ///        either way: write data() or iterators over it (`PointCloud2Iterator<float>
+    ///        x(loan, "x")`), set the numbers of `loan.message()`, return the bytes used
+    ///        (at most capacity(), whole elements), or std::nullopt to send nothing (a
+    ///        refused input). @p fill runs once and, on a disabled output, still runs. The
+    ///        lengths of @p head's strings and arrays are fixed.
+    /// @return True when the bytes were written in the slot, false when in memory of its own.
+    /// @throws std::logic_error outside a step; a step failure for the errors of
+    ///         send(Loan&&, used), and for a @p head whose loaned field is filled.
+    template <typename Fill>
+        requires LoanableMessage<M> && std::is_invocable_r_v<std::optional<size_t>, Fill&, Loan<M>&>
+    bool sendInPlace(const M& head, size_t capacityBytes, Fill&& fill);
+
+    /// @brief Register @p loan for this step with all capacity() bytes of its loaned field.
+    void send(Loan<M>&& loan)
+        requires LoanableMessage<M>
     {
-        return this->sent_;
+        const size_t capacity = loan.capacity();
+        this->send(std::move(loan), capacity);
     }
 
-    /// @brief True when start() bound a publisher.
+    /// @brief Register @p loan with the first @p usedBytes of its loaned field: the bytes of
+    ///        send(const M&) for the same message, the next `header.seq`. It is consumed.
+    /// @throws std::logic_error for a loan of another output or step. A size past capacity()
+    ///         or of part of an element, or a head changed in length, fails the step.
+    void send(Loan<M>&& loan, size_t usedBytes)
+        requires LoanableMessage<M>
+    {
+        Loan<M>    consumed = std::move(loan);
+        const bool ours = consumed.owner_ == this;
+        const bool live = consumed.liveInStep();
+        if (!ours || !live) {
+            throw std::logic_error(
+                "hypha: output '" + this->topic_.paramName
+                + "': send() of a loan of another output or of an earlier step"
+            );
+        }
+        const std::expected<size_t, Status> total = consumed.seal(usedBytes, [this] {
+            return this->seq_++;
+        });
+        if (!total.has_value()) {
+            this->failStep(
+                static_cast<::HyphaStatus>(total.error()),
+                "hypha: output '" + this->topic_.paramName
+                    + "': a loan sent with a size or a head it was not cut for"
+            );
+        }
+        consumed.link_.reset();
+        const ::HyphaStatus sent =
+            hypha_cycle_emission_send(this->liveEmission(), consumed.token_, *total);
+        if (sent != HYPHA_STATUS_OK) {
+            this->failStep(sent, "hypha: output send of a loan failed");
+        }
+    }
+
+    /// @brief True when start() bound a publisher or a testing::StepHarness enabled it.
     bool enabled() const
     {
         return this->enabled_;
-    }
-
-    /// @brief The sends accepted across steps, those of a disabled output included. It wraps.
-    uint64_t sentCount() const
-    {
-        return this->sentCount_;
     }
 
     /// Current connected subscriber count after start(); empty for a disabled output or
@@ -103,35 +159,39 @@ class Output final : public Port
     ///        building a message nobody reads.
     bool hasSubscribers() const
     {
-        return this->enabled_ && this->subscriberCount().value_or(1U) > 0U;
+        return this->enabled() && this->subscriberCount().value_or(1U) > 0U;
     }
 
   private:
     friend class testing::StepHarness;
 
-    static void* newSent()
-    {
-        return new std::vector<M>();
-    }
+    /// A loan of @p head with a slot of the step's emission; without an @p emission, in
+    /// memory of its own.
+    std::expected<Loan<M>, Status> cut(M head, size_t capacityBytes, HyphaCycleEmission* emission)
+        requires LoanableMessage<M>;
 
-    static void deleteSent(void* sent)
+    void bindHeadless(HyphaStepCycle* cycle) override
     {
-        delete static_cast<std::vector<M>*>(sent);
-    }
-
-    void keepForHarness(detail::CaptureStore& harness, const M& message)
-    {
-        const bool beyondBound = this->messagesSentThisStep_ >= this->settings_.perStep;
-        if (beyondBound) {
-            this->failStep(
-                HYPHA_STATUS_RESOURCE_LIMIT, "hypha: output exceeded its perStep() bound"
-            );
+        HyphaStepOutputSpec spec{};
+        spec.max_messages_per_step = this->settings_.perStep;
+        spec.port_name = this->topic_.paramName.data();
+        spec.port_name_len = this->topic_.paramName.size();
+        spec.from_param = this->topic_.fromParam() ? 1 : 0;
+        spec.optional_topic = this->topic_.paramOptional ? 1 : 0;
+        uint8_t             enabled = 0;
+        const ::HyphaStatus status =
+            hypha_step_cycle_bind_output(cycle, &spec, &this->index_, &enabled);
+        if (status != HYPHA_STATUS_OK) {
+            detail::throwHeadlessConfigError(status, "hypha: output bind failed");
         }
-        void* store = harness.storeFor(*this, &Output::newSent, &Output::deleteSent);
-        static_cast<std::vector<M>*>(store)->push_back(message);
-        this->messagesSentThisStep_ += 1;
-        this->sent_ = true;
-        this->sentCount_ += 1;
+        this->enabled_ = enabled != 0;
+        this->seq_ = 0;
+    }
+
+    void unbindHeadless() noexcept override
+    {
+        this->enabled_ = false;
+        this->seq_ = 0;
     }
 
     Output(Cycle& owner, std::string name, detail::EndpointSettings settings)
@@ -166,14 +226,8 @@ class Output final : public Port
         if (endpoint == nullptr) {
             return HYPHA_STATUS_INVALID_STATE;
         }
-        const ::HyphaStatus bound = backend::cycleBindOutput(
-            cycle,
-            endpoint,
-            this->settings_.diagnostic ? HYPHA_CYCLE_OUTPUT_FAILURE_DROP_POOL_EXHAUSTED
-                                       : HYPHA_CYCLE_OUTPUT_FAILURE_FAIL_RUN,
-            this->settings_.perStep,
-            &this->index_
-        );
+        const ::HyphaStatus bound =
+            backend::cycleBindOutput(cycle, endpoint, this->settings_.perStep, &this->index_);
         if (bound != HYPHA_STATUS_OK) {
             return bound;
         }
@@ -187,6 +241,11 @@ class Output final : public Port
         return this->tableRefused_;
     }
 
+    const detail::TopicSource* topicSource() const override
+    {
+        return &this->topic_;
+    }
+
     ::HyphaStatus capture(const HyphaCycleImage*) override
     {
         return HYPHA_STATUS_OK;
@@ -194,8 +253,14 @@ class Output final : public Port
 
     void endStep() override
     {
-        this->sent_ = false;
         this->messagesSentThisStep_ = 0;
+    }
+
+    /// The step's loans are over: one kept past it finds another generation.
+    void leaveStep() override
+    {
+        this->link_->emission = nullptr;
+        this->link_->generation += 1;
     }
 
     std::string describeFailure() const override
@@ -210,14 +275,17 @@ class Output final : public Port
             const size_t        length = codec::encodedLength(message);
             uint8_t*            payload = nullptr;
             const ::HyphaStatus reserved =
-                backend::cycleEmissionReserve(emission, this->index_, length, &payload);
+                hypha_cycle_emission_reserve(emission, this->index_, length, &payload);
+            if (reserved == HYPHA_STATUS_RESOURCE_LIMIT) {
+                this->failPerStep(this->topic_.paramName, this->settings_.perStep);
+            }
             if (reserved != HYPHA_STATUS_OK) {
                 throw std::runtime_error(
                     "hypha: output send failed: " + std::string(Status(reserved).name())
                 );
             }
             if (payload == nullptr) {
-                // A diagnostic output had no buffer free.
+                // No loan was free: the message is dropped and the run fails at dispatch.
                 return;
             }
             if (!codec::detail::encodeWithSeq(message, payload, length, this->seq_++)) {
@@ -226,7 +294,7 @@ class Output final : public Port
                     "hypha: output message did not serialize to its length"
                 );
             }
-            const ::HyphaStatus committed = backend::cycleEmissionCommit(emission);
+            const ::HyphaStatus committed = hypha_cycle_emission_commit(emission);
             if (committed != HYPHA_STATUS_OK) {
                 throw std::runtime_error(
                     "hypha: output commit failed: " + std::string(Status(committed).name())
@@ -241,16 +309,17 @@ class Output final : public Port
         }
     }
 
-    detail::TopicSource      topic_;
-    detail::EndpointSettings settings_;
-    uint32_t                 index_{0};
-    HyphaPublisher*          endpoint_{nullptr};
-    bool                     enabled_{false};
-    bool                     tableRefused_{false};
-    bool                     sent_{false};
-    uint64_t                 sentCount_{0};
-    uint32_t                 seq_{0};
-    uint32_t                 messagesSentThisStep_{0};
+    detail::TopicSource               topic_;
+    detail::EndpointSettings          settings_;
+    uint32_t                          index_{0};
+    HyphaPublisher*                   endpoint_{nullptr};
+    bool                              enabled_{false};
+    bool                              tableRefused_{false};
+    uint32_t                          seq_{0};
+    uint32_t                          messagesSentThisStep_{0};
+    std::shared_ptr<detail::LentLink> link_ = std::make_shared<detail::LentLink>();
 };
 
 }  // namespace hypha
+
+#include "hypha/detail/cycle_output_impl.h"

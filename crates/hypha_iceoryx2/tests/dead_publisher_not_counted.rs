@@ -1,7 +1,5 @@
 //! A crashed publisher is not counted as connected.
 
-#![allow(clippy::expect_used)]
-
 use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -11,7 +9,7 @@ use hypha_iceoryx2::Iox2Transport;
 use hypha_testkit::unique_name;
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_crashed_publisher_stops_being_counted() {
     let topic = format!("/{}", unique_name("dead_pub_topic"));
     let node = unique_name("dead_pub_node");

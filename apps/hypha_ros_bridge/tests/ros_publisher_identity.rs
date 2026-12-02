@@ -1,6 +1,6 @@
 //! Validation of the type identity a ROS 1 publisher announces in its connection header.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_ros_bridge::publisher_identity::{
     RosIdentity, agreed_identity, encode_probe_header, identity_from_header,

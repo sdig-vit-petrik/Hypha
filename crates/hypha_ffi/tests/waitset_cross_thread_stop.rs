@@ -1,6 +1,9 @@
 //! A running `WaitSet` is stopped from another thread while a cycle steps and a
 //! subscription callback delivers samples.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+#![expect(
+    clippy::expect_used,
+    reason = "a failed test setup should stop the test with its message"
+)]
 
 mod common;
 use common::attach;

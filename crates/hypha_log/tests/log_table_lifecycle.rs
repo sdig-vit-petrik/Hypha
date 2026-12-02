@@ -1,5 +1,5 @@
 //! The process holds one logging configuration; each test starts from the default.
-#![allow(clippy::expect_used, clippy::arithmetic_side_effects)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 

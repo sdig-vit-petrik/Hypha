@@ -5,10 +5,11 @@ use std::process::Command;
 
 const HYPHA: &str = env!("CARGO_BIN_EXE_hypha");
 
-const TOOLS: [&str; 11] = [
+const TOOLS: [&str; 13] = [
     "topic",
     "top",
     "node",
+    "service",
     "record",
     "play",
     "convert",
@@ -17,10 +18,11 @@ const TOOLS: [&str; 11] = [
     "launch",
     "param",
     "clean",
+    "load",
 ];
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn hypha_binary_has_one_entry_per_tool() {
     let help = Command::new(HYPHA).arg("--help").output().expect("run hypha --help");
     assert!(help.status.success());
@@ -36,7 +38,7 @@ fn hypha_binary_has_one_entry_per_tool() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn each_tool_answers_help_as_a_subcommand() {
     for tool in TOOLS {
         let help = Command::new(HYPHA).args([tool, "--help"]).output().expect("run the tool");
@@ -47,7 +49,7 @@ fn each_tool_answers_help_as_a_subcommand() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn an_unknown_tool_or_no_tool_is_refused_with_the_tool_list() {
     for arguments in [vec!["bogus"], Vec::new()] {
         let output = Command::new(HYPHA).args(&arguments).output().expect("run hypha");
@@ -61,7 +63,7 @@ fn an_unknown_tool_or_no_tool_is_refused_with_the_tool_list() {
 struct Links(PathBuf);
 
 impl Links {
-    #[allow(clippy::expect_used)]
+    #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
     fn new(test: &str, names: &[String]) -> Self {
         let directory =
             std::env::temp_dir().join(format!("hypha_multicall_{test}_{}", std::process::id()));
@@ -85,7 +87,7 @@ impl Drop for Links {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_start_as_hy_tool_runs_that_tool_and_names_it_hypha_tool() {
     let names: Vec<String> = TOOLS.iter().map(|tool| format!("hy{tool}")).collect();
     let links = Links::new("short", &names);
@@ -103,7 +105,7 @@ fn a_start_as_hy_tool_runs_that_tool_and_names_it_hypha_tool() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn hy_is_hypha() {
     let links = Links::new("hy", &["hy".to_owned()]);
     let help = Command::new(links.path("hy")).arg("--help").output().expect("run hy --help");
@@ -116,7 +118,7 @@ fn hy_is_hypha() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn an_old_hypha_tool_name_runs_no_tool() {
     let links = Links::new("old", &["hypha_play".to_owned()]);
     let output = Command::new(links.path("hypha_play")).output().expect("run hypha_play");

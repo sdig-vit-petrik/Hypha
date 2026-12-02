@@ -1,15 +1,15 @@
-//! Simulated time going back ends the process; nothing rewinds in place.
+//! Simulated time going back ends the run; nothing rewinds in place.
 //!
 //! A `/clock` sample lower than the node's last one, and a rewound timer or cycle, end
-//! the run with `ClockRewound`; `hypha launch` restarts
-//! the process, which waits on its first node ([`rejoin`]) for a `/clock` sample of the
-//! new timeline before it opens any port of its own.
+//! the run with `ClockRewound`. The process then builds its node again (`hypha::runNode`
+//! does, with a new application object), and in the lockstep the new node waits at its
+//! creation ([`rejoin`]) for a `/clock` sample of the new timeline before it opens any
+//! port of its own.
 
-use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
-use hypha_runtime::clock_barrier::NAMED_START_TIMEOUT;
-use hypha_runtime::process_restart::{REJOIN_ENV, RestartState, parse_rejoin_marker};
+use hypha_cycle::clock_barrier::NAMED_START_TIMEOUT;
+use hypha_cycle::process_restart::RewindMarker;
 
 use crate::node::HyphaNode;
 use crate::node_progress::{self, ClockRead};
@@ -19,40 +19,38 @@ use crate::subscriber::ReceiveFailure;
 /// How often the rejoin looks for the next `/clock` sample.
 const REJOIN_POLL: Duration = Duration::from_millis(1);
 
-/// The rewinds this process has refused. The rules are in `hypha_runtime::process_restart`.
-static RESTART: RestartState = RestartState::new();
+/// The `/clock` rewind this process refused and has not built a node for yet.
+static REWOUND: RewindMarker = RewindMarker::new();
 
 /// Refuse a rewind of simulated time to `now_nanos` seen by `subject` (a cycle or a timer).
 pub(crate) fn refuse_rewind(subject: &str, now_nanos: i64) -> HyphaStatus {
-    log::error!(target: "hypha", "hypha: {subject} saw simulated time go back to {now_nanos} ns: a running cycle never rewinds; the process exits 75 for a backward seek");
+    log::error!(target: "hypha", "hypha: {subject} saw simulated time go back to {now_nanos} ns: a running cycle never rewinds; the run ends, and the process builds its node again for a backward seek");
     HyphaStatus::ClockRewound
 }
 
-/// Refuse a `/clock` sample of `to_nanos` that `node` read after it applied `from_nanos`.
-pub(crate) fn refuse_clock_rewind(node: &str, from_nanos: u64, to_nanos: u64) -> HyphaStatus {
-    log::error!(target: "hypha", "hypha: '{node}' saw /clock go back from {from_nanos} ns to {to_nanos} ns: nothing rewinds in place; the process exits 75 for a backward seek");
+/// Refuse the `/clock` sample `to`, which `node` read after it applied `from_nanos`, and
+/// mark the process: the node it creates next starts on the new timeline.
+pub(crate) fn refuse_clock_rewind(node: &str, from_nanos: u64, to: ClockRead) -> HyphaStatus {
+    REWOUND.note(to.sent_nanos);
+    log::warn!(target: "hypha", "hypha: '{node}' saw /clock go back from {from_nanos} ns to {} ns: nothing rewinds in place; the run ends, and the process builds its node again for a backward seek", to.nanos);
     HyphaStatus::ClockRewound
 }
 
-/// In a restarted process, wait on `node`'s first creation for a `/clock` sample sent
-/// after the one that rewound the old process, and start the node's timeline there.
-/// Older `/clock` samples are dropped. Nothing to do in a process that did not restart.
+/// The send time of the `/clock` sample that rewound this process, once: for the node it
+/// creates next on simulated time.
+pub(crate) fn take_rewind() -> Option<u64> {
+    REWOUND.take()
+}
+
+/// In a process that a rewind restarted, wait on `node`'s creation for a `/clock` sample
+/// sent after `after`, the one that rewound it, and start the node's timeline there.
+/// Older `/clock` samples are dropped.
 ///
 /// # Errors
-/// `InvalidArgument` for a malformed marker, `Timeout` when no such sample comes within
-/// [`NAMED_START_TIMEOUT`], `InvalidState` when the process is asked to stop first, and
-/// the status of a `/clock` sample that cannot be applied.
-pub(crate) fn rejoin(node: &HyphaNode) -> Result<(), Error> {
-    let Some(marker) = std::env::var_os(REJOIN_ENV) else {
-        return Ok(());
-    };
-    if !RESTART.claim_rejoin() {
-        return Ok(());
-    }
-    let Some(after) = marker.to_str().and_then(parse_rejoin_marker) else {
-        log::error!(target: "hypha", "hypha: {REJOIN_ENV} is not a send time: {}", marker.to_string_lossy());
-        return Err(Error::InvalidArgument);
-    };
+/// `Timeout` when no such sample comes within [`NAMED_START_TIMEOUT`], `InvalidState`
+/// when the process is asked to stop first, and the status of a `/clock` sample that
+/// cannot be applied.
+pub(crate) fn rejoin(node: &HyphaNode, after: u64) -> Result<(), Error> {
     let started = Instant::now();
     loop {
         if let Some(read) = clock_sent_after(node, after)? {
@@ -74,10 +72,8 @@ pub(crate) fn rejoin(node: &HyphaNode) -> Result<(), Error> {
 
 /// Apply the first queued `/clock` sample sent after `after` and drop the ones before it.
 fn clock_sent_after(node: &HyphaNode, after: u64) -> Result<Option<ClockRead>, Error> {
-    let mut guard = node.sim_clock_subscriber.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(subscriber) = guard.as_deref_mut() else {
-        return Err(Error::InvalidState);
-    };
+    let sim = node.sim.as_ref().ok_or(Error::InvalidState)?;
+    let subscriber = crate::locked(&sim.clock);
     loop {
         match subscriber.receive_validated() {
             Ok(Some(sample)) if sample.header().metadata.transport_sent_nanos > after => {

@@ -11,8 +11,6 @@ use super::{c_text, create_node_with_file, unique};
 
 const DATA_TYPE: &str = "std_msgs/Counter";
 const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
-const ONE_MILLI: i64 = 1_000_000;
-const ONE_HOUR: i64 = 3_600_000_000_000;
 
 pub(crate) fn node_with_parameter_text(label: &str, text: &str) -> *mut HyphaNode {
     let dir = std::env::temp_dir().join(unique("supervision_params"));
@@ -20,15 +18,6 @@ pub(crate) fn node_with_parameter_text(label: &str, text: &str) -> *mut HyphaNod
     let path = dir.join("params.toml");
     std::fs::write(&path, text).expect("write parameter fixture");
     create_node_with_file(&unique(label), Some(&path))
-}
-
-pub(crate) fn ranges() -> HyphaSupervisionRanges {
-    HyphaSupervisionRanges {
-        silence_min_nanos: ONE_MILLI,
-        silence_max_nanos: ONE_HOUR,
-        stagnation_min_nanos: ONE_MILLI,
-        stagnation_max_nanos: ONE_HOUR,
-    }
 }
 
 /// The outputs of one bind call. `detail` is empty when `length` is larger than the buffer.
@@ -52,7 +41,6 @@ pub(crate) unsafe fn bind_with_capacity(
     binding: u32,
     name: &str,
     checks: (bool, bool, bool),
-    selected: &HyphaSupervisionRanges,
     capacity: usize,
 ) -> Bound {
     let name_c = c_text(name);
@@ -67,7 +55,6 @@ pub(crate) unsafe fn bind_with_capacity(
         unsupervised: u8::from(!silence),
         check_stagnation: u8::from(stagnation),
         takes_topic: u8::from(takes_topic),
-        ranges: *selected,
     };
     let mut result = HyphaInputSupervisionResult::default();
     let status = unsafe {
@@ -98,8 +85,7 @@ pub(crate) unsafe fn bind(
     name: &str,
     checks: (bool, bool, bool),
 ) -> Bound {
-    let selected = ranges();
-    unsafe { bind_with_capacity(cycle, node, binding, name, checks, &selected, 256) }
+    unsafe { bind_with_capacity(cycle, node, binding, name, checks, 256) }
 }
 
 /// The input port whose table [`node_with_triggers`] gives a silence limit of `silence_ms`.

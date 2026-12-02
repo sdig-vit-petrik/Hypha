@@ -2,9 +2,9 @@
 
 // The introspection snapshot of this node as plain lines, for assertions. A
 // test aid, not a table format: one line per section header and one indented
-// line per row, cells joined by two spaces. An empty cell is `-`, an empty
-// configuration value is `""`. The typed facts of an endpoint or a binding are
-// one cell of comma-joined tokens, such as `depth=4` or `queued=16`.
+// line per row, cells joined by two spaces. An empty cell is `-`. The typed
+// facts of an endpoint or a binding are one cell of comma-joined tokens, such
+// as `depth=4` or `queued=16`.
 
 #include <hypha/introspection.h>
 
@@ -18,29 +18,6 @@ namespace test_support {
 inline std::string cellText(const std::string& text)
 {
     return text.empty() ? std::string("-") : text;
-}
-
-inline std::string valueText(const std::string& text)
-{
-    return text.empty() ? std::string("\"\"") : text;
-}
-
-inline const char* sourceText(uint8_t source)
-{
-    switch (source) {
-        case hypha_msgs::IntrospectedConfig::SOURCE_PARAMETER:
-            return "parameter";
-        case hypha_msgs::IntrospectedConfig::SOURCE_APPLICATION:
-            return "application";
-        case hypha_msgs::IntrospectedConfig::SOURCE_COMMAND_LINE:
-            return "command line";
-        case hypha_msgs::IntrospectedConfig::SOURCE_DEFAULT:
-            return "default";
-        case hypha_msgs::IntrospectedConfig::SOURCE_IGNORED:
-            return "ignored";
-        default:
-            return "?";
-    }
 }
 
 using Row = std::vector<std::string>;
@@ -74,11 +51,8 @@ inline std::string endpointFacts(const hypha_msgs::IntrospectedEndpoint& endpoin
     if (endpoint.latched) {
         facts.push_back("latched");
     }
-    if (endpoint.output_failure == hypha_msgs::IntrospectedEndpoint::OUTPUT_FAIL_RUN) {
-        facts.push_back("output=" + endpoint.output_cycle + "/fail_run");
-    }
-    if (endpoint.output_failure == hypha_msgs::IntrospectedEndpoint::OUTPUT_DROP_POOL_EXHAUSTED) {
-        facts.push_back("output=" + endpoint.output_cycle + "/drop_pool_exhausted");
+    if (!endpoint.output_cycle.empty()) {
+        facts.push_back("output=" + endpoint.output_cycle);
     }
     if (facts.empty()) {
         return "-";
@@ -124,15 +98,7 @@ inline std::vector<Row> endpointRows(const std::vector<hypha_msgs::IntrospectedE
 
 inline std::string dump(const hypha_msgs::NodeIntrospection& snapshot)
 {
-    std::string      out = "hypha node " + cellText(snapshot.node) + "\n";
-    std::vector<Row> configuration;
-    for (const hypha_msgs::IntrospectedConfig& row : snapshot.configuration) {
-        const std::string defaultText = row.has_default ? valueText(row.default_value) : "-";
-        configuration.push_back(
-            {cellText(row.key), valueText(row.value), defaultText, sourceText(row.source)}
-        );
-    }
-    pushSection(out, "configuration  value  default  source", configuration);
+    std::string out = "hypha node " + cellText(snapshot.node) + "\n";
     pushSection(out, "subscribers  type  facts", endpointRows(snapshot.subscribers));
     pushSection(out, "publishers  type  facts", endpointRows(snapshot.publishers));
     std::vector<Row> cycles;

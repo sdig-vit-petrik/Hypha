@@ -26,15 +26,16 @@ fi
 export MIRIFLAGS="${MIRIFLAGS:--Zmiri-disable-isolation}"
 export CARGO_INCREMENTAL=0
 
-packages=(hypha_time hypha_wire hypha_msgdef hypha_cycle hypha_core hypha_runtime hypha_log
-          hypha_msgs hypha_node)
+packages=(hypha_time hypha_wire hypha_msgdef hypha_cycle hypha_core hypha_log
+          hypha_msgs hypha_node hypha_sdk)
 args=()
 for package in "${packages[@]}"; do
   args+=(-p "$package")
 done
-node_tests='kind(lib) | binary(endpoint_options) | binary(topic_pattern_matching)'
-node_tests+=' | (binary(clock) & test(=the_clock_reads_the_host_clock_until_simulated_time_is_enabled))'
-filter="not package(hypha_node) | (package(hypha_node) & ($node_tests))"
+sdk_tests='kind(lib) | binary(endpoint_options) | binary(topic_pattern_matching)'
+sdk_tests+=' | (binary(clock) & test(=the_clock_reads_the_host_clock_until_simulated_time_is_enabled))'
+filter="(not package(hypha_node) & not package(hypha_sdk))"
+filter+=" | (package(hypha_node) & kind(lib)) | (package(hypha_sdk) & ($sdk_tests))"
 
 # nextest runs each test in a Miri process of its own, in parallel; libtest under
 # Miri would run them one after another.

@@ -49,7 +49,8 @@ fn encoded_len_field(field: &Field) -> String {
         Multiplicity::Variable => {
             let item_is_used = matches!(field_type, FieldType::Text | FieldType::Message(_));
             let item = if item_is_used { "item" } else { "_item" };
-            add_to_total("4") + &encoded_len_loop(item, field, &item_len(field_type, "item"))
+            [add_to_total("4"), encoded_len_loop(item, field, &item_len(field_type, "item"))]
+                .concat()
         }
         Multiplicity::Fixed(count) => match (fixed_width(field_type), field_type) {
             (Some(width), _) => add_to_total(&count.saturating_mul(width).to_string()),
@@ -83,15 +84,14 @@ fn encode_field(field: &Field) -> String {
         Multiplicity::Variable => {
             let length = format!("writer.write_array_len({place}.len())?;\n        ");
             if is_unsigned_byte(field_type) {
-                length + &format!("writer.write_bytes(&{place})?;")
+                format!("{length}writer.write_bytes(&{place})?;")
             } else if is_signed_byte(field_type) {
                 // The bytes are converted into one temporary slice, written with one call.
-                length
-                    + &format!(
-                        "writer.write_bytes(&{place}.iter().map(|&value| u8::from_ne_bytes(value.to_ne_bytes())).collect::<::alloc::vec::Vec<u8>>())?;"
-                    )
+                format!(
+                    "{length}writer.write_bytes(&{place}.iter().map(|&value| u8::from_ne_bytes(value.to_ne_bytes())).collect::<::alloc::vec::Vec<u8>>())?;"
+                )
             } else {
-                length + &encode_loop(&place, field_type)
+                [length, encode_loop(&place, field_type)].concat()
             }
         }
         Multiplicity::Fixed(_) => {

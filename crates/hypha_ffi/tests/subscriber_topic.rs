@@ -1,5 +1,5 @@
 //! `hypha_subscriber_topic` gives the topic a subscriber resolved at creation.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::unique;
@@ -45,8 +45,8 @@ impl Fixture {
                 topic.as_bytes().len(),
                 c"hypha_test/Data".as_ptr(),
                 "hypha_test/Data".len(),
-                ptr::null(),
-                0,
+                c"d9d213e8c146065ec958333c617eb1a6".as_ptr(),
+                32,
                 std::ptr::null(),
                 0,
                 &raw const options,

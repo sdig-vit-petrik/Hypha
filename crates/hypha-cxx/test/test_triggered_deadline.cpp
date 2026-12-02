@@ -1,0 +1,170 @@
+// A step of a triggered cycle asks for its next wake-up at an instant of its own (#465).
+// Host time here; the simulated-time proof is crates/hypha_node/tests/runtime/trigger_steps.rs.
+
+#include "hypha/cycle_node.h"
+#include "hypha/hypha.h"
+#include "hypha/testing.h"
+
+#include "test_types.h"
+
+#include <gtest/gtest.h>
+#include <std_msgs/Float64.h>
+
+#include <chrono>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using Float64 = std_msgs::Float64;
+using namespace hypha::literals;
+
+namespace {
+
+struct Seen
+{
+    size_t samples{0};
+    bool   stale{false};
+    bool   atDeadline{false};
+};
+
+/// What the first step does with its wake-up.
+enum class Ask { Set, SetThenClear };
+
+/// A triggered cycle with an unsupervised trigger: no fallback runs, so a second step can
+/// only come from the deadline.
+class Asking final : public hypha::CycleNode
+{
+  public:
+    Asking(const std::string& topic, Ask ask)
+        : trigger(*this, "trig", hypha::Topic{topic}, unsupervised), ask_(ask)
+    {
+        this->setTrigger(this->trigger);
+    }
+
+    hypha::Arrivals<Float64> trigger;
+    std::vector<Seen>        seen;
+
+    void step(const hypha::CycleTime& time) override
+    {
+        this->seen.push_back(
+            Seen{this->trigger.samples().size(), this->trigger.stale(), time.atDeadline}
+        );
+        if (this->seen.size() != 1) {
+            return;
+        }
+        this->setDeadline(time.now + 30_ms);
+        if (this->ask_ == Ask::SetThenClear) {
+            this->clearDeadline();
+        }
+    }
+
+  private:
+    Ask ask_;
+};
+
+bool runUntil(hypha::Node& node, const Asking& cycle, size_t steps)
+{
+    const auto bound = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (cycle.seen.size() < steps) {
+        if (std::chrono::steady_clock::now() >= bound || !node.runFor(1_ms).ok()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// A rate cycle, which has no samples to wake and so refuses a deadline.
+class RateAsking final : public hypha::CycleNode
+{
+  public:
+    RateAsking()
+    {
+        this->setRate(hypha::Hz(100.0));
+    }
+
+    std::vector<std::string> refusals;
+
+    void step(const hypha::CycleTime& time) override
+    {
+        try {
+            this->setDeadline(time.now + 30_ms);
+        } catch (const std::logic_error& error) {
+            this->refusals.emplace_back(error.what());
+        }
+    }
+};
+
+}  // namespace
+
+TEST(TriggeredDeadline, AStepRunsAtItsInstantWithNoSampleAndNoStaleTrigger)
+{
+    hypha::Node node("triggered_deadline_test");
+    const auto  topic = hypha_test::testTopic("/deadline_in");
+    Asking      cycle(topic, Ask::Set);
+    ASSERT_TRUE(cycle.start(node));
+    auto publisher = node.advertise<Float64>(hypha::Topic{topic});
+    ASSERT_TRUE(publisher.publish(Float64{1.0}));
+    ASSERT_TRUE(runUntil(node, cycle, 2));
+
+    EXPECT_EQ(cycle.seen[0].samples, 1U);
+    EXPECT_FALSE(cycle.seen[0].atDeadline);
+    EXPECT_EQ(cycle.seen[1].samples, 0U);
+    EXPECT_TRUE(cycle.seen[1].atDeadline);
+    EXPECT_FALSE(cycle.seen[1].stale);
+    // The request is spent by its step: nothing wakes the cycle again.
+    ASSERT_TRUE(node.runFor(60_ms).ok());
+    EXPECT_EQ(cycle.seen.size(), 2U);
+}
+
+TEST(TriggeredDeadline, AClearedRequestRunsNoStep)
+{
+    hypha::Node node("triggered_deadline_clear_test");
+    const auto  topic = hypha_test::testTopic("/deadline_clear_in");
+    Asking      cycle(topic, Ask::SetThenClear);
+    ASSERT_TRUE(cycle.start(node));
+    auto publisher = node.advertise<Float64>(hypha::Topic{topic});
+    ASSERT_TRUE(publisher.publish(Float64{1.0}));
+    ASSERT_TRUE(runUntil(node, cycle, 1));
+    ASSERT_TRUE(node.runFor(80_ms).ok());
+    EXPECT_EQ(cycle.seen.size(), 1U);
+}
+
+TEST(TriggeredDeadline, ARateCycleRefusesADeadline)
+{
+    hypha::Node node("rate_deadline_test");
+    RateAsking  cycle;
+    ASSERT_TRUE(cycle.start(node));
+    ASSERT_TRUE(node.runFor(30_ms).ok());
+    ASSERT_FALSE(cycle.refusals.empty());
+    EXPECT_NE(cycle.refusals.front().find("needs a triggered cycle"), std::string::npos)
+        << cycle.refusals.front();
+}
+
+TEST(TriggeredDeadline, ADeadlineOutsideAStepIsRefused)
+{
+    hypha::Node node("outside_deadline_test");
+    const auto  topic = hypha_test::testTopic("/deadline_outside_in");
+    Asking      cycle(topic, Ask::Set);
+    EXPECT_THROW(cycle.setDeadline(hypha::Time::fromNanos(1)), std::logic_error);
+    ASSERT_TRUE(cycle.start(node));
+    EXPECT_THROW(cycle.clearDeadline(), std::logic_error);
+}
+
+TEST(TriggeredDeadline, AStepHarnessKeepsTheRequestAndSpendsItAtTheInstant)
+{
+    Asking                      cycle("/deadline_harness_in", Ask::Set);
+    hypha::testing::StepHarness harness(cycle);
+    const hypha::Time           start = hypha::Time::fromNanos(1'000'000'000);
+    harness.deliver(cycle.trigger, std::vector<Float64>{Float64{1.0}}, start);
+    harness.step(cycle, hypha::CycleTime{.now = start});
+    ASSERT_EQ(harness.deadline(), start + 30_ms);
+    harness.step(cycle, hypha::CycleTime{.now = start + 10_ms});
+    EXPECT_EQ(harness.deadline(), start + 30_ms) << "a step before the instant leaves it";
+    harness.step(cycle, hypha::CycleTime{.now = start + 30_ms});
+    ASSERT_EQ(cycle.seen.size(), 3U);
+    EXPECT_FALSE(cycle.seen[1].atDeadline);
+    EXPECT_TRUE(cycle.seen[2].atDeadline) << "the step at the instant spends it";
+    EXPECT_FALSE(harness.deadline().has_value());
+    EXPECT_THROW(cycle.setDeadline(start), std::logic_error) << "outside a step";
+}

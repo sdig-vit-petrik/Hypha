@@ -1,5 +1,5 @@
 //! Two endpoints reaching one event service while a third tears it down.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

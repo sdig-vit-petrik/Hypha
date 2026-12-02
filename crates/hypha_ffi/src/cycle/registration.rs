@@ -1,18 +1,24 @@
-//! The C ABI wrappers of `hypha_node::cycle::registration`.
+//! The C ABI wrappers of `hypha_node::cycle` registration, input sources and supervision.
+
+use std::os::raw::{c_char, c_void};
+use std::sync::Arc;
 
 use super::{CycleTarget, HyphaCycle};
-use crate::boundary::{borrow_str, handle_ref, read_in, require_non_null, take_box, write_out};
+use crate::boundary::{
+    borrow_str, handle_ref, read_in, require_non_null, take_box, try_guard, write_out, write_text,
+};
 use crate::callbacks::CStep;
-use crate::status::try_guard;
-use crate::waitset::access::waitset_here;
+use crate::waitset::waitset_here;
 use hypha_node::safe::{
-    HyphaInputSource, HyphaPublisher, HyphaWaitSet, cycle_bind_input, cycle_bind_output,
-    cycle_commit, cycle_create, cycle_destroy, cycle_set_class_based, cycle_set_host_clock,
-    cycle_set_trigger,
+    HyphaInputSource, HyphaPublisher, HyphaSubscriber, HyphaWaitSet, cycle_bind_input,
+    cycle_bind_input_supervision, cycle_bind_output, cycle_commit, cycle_create, cycle_destroy,
+    cycle_set_class_based, cycle_set_trigger, input_source_create, input_source_destroy,
 };
 use hypha_node::status::HyphaStatus;
-use hypha_node::{HyphaContextRelease, HyphaCycleBindingOptions, HyphaCycleStep};
-use std::os::raw::{c_char, c_void};
+use hypha_node::{
+    HyphaContextRelease, HyphaCycleBindingOptions, HyphaCycleStep, HyphaInputSupervisionRequest,
+    HyphaInputSupervisionResult,
+};
 
 /// Create an uncommitted cycle registration, owned by `waitset`.
 ///
@@ -37,18 +43,13 @@ pub unsafe extern "C" fn hypha_cycle_create(
     out: *mut *mut HyphaCycle,
 ) -> HyphaStatus {
     try_guard(|| {
-        require_non_null(waitset)?;
         if callback.is_none() {
             return Err(HyphaStatus::InvalidArgument);
         }
         let name = unsafe { borrow_str(name, name_len) }?;
         unsafe { write_out(out, std::ptr::null_mut()) }?;
-        // Mirror `cycle_create`: clear the last error and refuse arguments before the run check.
-        hypha_node::last_error::clear();
-        let refused_argument = i64::try_from(period_nanos).is_err() || name.is_empty();
-        if refused_argument {
-            return Err(HyphaStatus::InvalidArgument);
-        }
+        // `cycle_create` clears the last error and refuses the name and the period; a claim
+        // refused for another thread records its own reason.
         let set = unsafe { waitset_here(waitset) }?;
         let mut handle = std::ptr::null_mut();
         let adopt = CStep::adopter(callback, context, release, waitset, &mut handle);
@@ -83,13 +84,57 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
     })
 }
 
+/// Check, read and attach the supervision of input `binding_index` in one call.
+///
+/// A disabled input reads its keys and attaches nothing. `out` receives what attached,
+/// and a refusal writes its cause to `detail` (`detail_capacity` bytes; `detail_len`
+/// receives the length; a short buffer returns `TooLarge`). `InvalidState`: the cycle is
+/// committed or its `WaitSet` runs.
+/// # Safety
+/// `cycle` is live; `request`, `out` and `detail_len` are non-null; the request's `node`
+/// is live and `name` holds `name_len` bytes. `detail` is null or `detail_capacity`
+/// writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_cycle_bind_input_supervision(
+    cycle: *mut HyphaCycle,
+    binding_index: u32,
+    request: *const HyphaInputSupervisionRequest,
+    out: *mut HyphaInputSupervisionResult,
+    detail: *mut c_char,
+    detail_capacity: usize,
+    detail_len: *mut usize,
+) -> HyphaStatus {
+    try_guard(|| {
+        let cycle = unsafe { CycleTarget::of(cycle) }?;
+        let request = unsafe { read_in(request) }?;
+        let session = unsafe { handle_ref(request.node) }?;
+        unsafe {
+            write_out(out, HyphaInputSupervisionResult::default())?;
+            write_out(detail_len, 0)?;
+        }
+        let port_name = unsafe { borrow_str(request.name, request.name_len) }?;
+        let (set, cycle) = unsafe { cycle.waitset() }?;
+        let bound =
+            cycle_bind_input_supervision(&set, cycle, session, &request, port_name, binding_index);
+        let (status, detail_text, result) = match bound {
+            Ok(Some(result)) => (Ok(()), String::new(), Some(result)),
+            Ok(None) => (Ok(()), String::new(), None),
+            Err((error, text)) => (Err(HyphaStatus::from(error)), text, None),
+        };
+        unsafe { write_text(&detail_text, detail, detail_capacity, detail_len) }?;
+        if let Some(result) = result {
+            unsafe { write_out(out, result) }?;
+        }
+        status
+    })
+}
+
 /// Bind and take exclusive ownership of one publisher, as an output that sends at most
-/// `max_messages_per_step` messages a step under `policy` (`HyphaCycleOutputFailure`).
+/// `max_messages_per_step` messages a step; a refused send fails the run.
 /// `out_index` counts outputs from zero, apart from inputs. On `Ok` the cycle owns
 /// `publisher` until `hypha_cycle_destroy`: the caller must not destroy it, but may read
 /// it with `hypha_publisher_subscriber_count`. A refused bind leaves it to the caller.
-/// `InvalidArgument`: a zero count, an unknown policy, a publisher of another
-/// node. `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher another
+/// `InvalidArgument`: a zero count, a publisher of another node. `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher another
 /// cycle owns, a committed cycle or a running `WaitSet`.
 ///
 /// # Safety
@@ -98,7 +143,6 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
 pub unsafe extern "C" fn hypha_cycle_bind_output(
     cycle: *mut HyphaCycle,
     publisher: *mut HyphaPublisher,
-    policy: u32,
     max_messages_per_step: u32,
     out_index: *mut u32,
 ) -> HyphaStatus {
@@ -108,7 +152,7 @@ pub unsafe extern "C" fn hypha_cycle_bind_output(
         unsafe { write_out(out_index, 0) }?;
         let (set, cycle) = unsafe { cycle.waitset() }?;
         let owned = unsafe { take_box(publisher) }.ok_or(HyphaStatus::InvalidArgument)?;
-        match cycle_bind_output(&set, cycle, owned, policy, max_messages_per_step) {
+        match cycle_bind_output(&set, cycle, owned, max_messages_per_step) {
             Ok(index) => unsafe { write_out(out_index, index) },
             Err((error, refused)) => {
                 let _caller_keeps = Box::into_raw(refused);
@@ -118,11 +162,14 @@ pub unsafe extern "C" fn hypha_cycle_bind_output(
     })
 }
 
-/// Make an uncommitted cycle, created with `period_nanos == 0`, run one step per sample
-/// of its queued, wired input `binding_index`; the trigger drops no arrival. Commit
-/// requires the binding's silence limit to be positive; after that limit without a
-/// sample a fallback step runs. `InvalidArgument`: null cycle, unknown, latest or unwired
-/// binding. `InvalidState`: committed cycle or running `WaitSet`.
+/// Add the queued, wired input `binding_index` to the triggers of an uncommitted cycle
+/// created with `period_nanos == 0`: the cycle runs one step per sample of any trigger,
+/// in send-stamp order, a tie in binding order. Each call adds one trigger, a repeat adds
+/// nothing, and the order of the calls has no meaning; a trigger drops no arrival.
+/// Commit requires each trigger's silence limit to be positive; after the shortest limit
+/// without a step a fallback step runs. `InvalidArgument`: null cycle, unknown, latest or
+/// unwired binding, or a binding whose source another trigger reads. `ResourceLimit`:
+/// more than 64 triggers. `InvalidState`: committed cycle or running `WaitSet`.
 ///
 /// # Safety
 /// `cycle` is null or a live handle.
@@ -137,28 +184,8 @@ pub unsafe extern "C" fn hypha_cycle_set_trigger(
     })
 }
 
-/// Capture the latest input `binding_index` of an uncommitted cycle on the host clock,
-/// for data stamped on another clock. Under simulated time a step takes the newest
-/// sample whatever its stamp and judges its silence limit by host time.
-/// `InvalidArgument`: null cycle, unknown or queued binding.
-/// `InvalidState`: committed cycle or running `WaitSet`.
-///
-/// # Safety
-/// `cycle` is null or a live handle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_cycle_set_host_clock(
-    cycle: *mut HyphaCycle,
-    binding_index: u32,
-) -> HyphaStatus {
-    try_guard(|| {
-        let (set, cycle) = unsafe { CycleTarget::of(cycle)?.waitset() }?;
-        Ok(cycle_set_host_clock(&set, cycle, binding_index)?)
-    })
-}
-
 /// Mark a class-based cycle so its `[cycle]` and input tables may override code
-/// defaults. The commit reads `[cycle]` keys `arrival_budget` (optional positive limit
-/// on queued arrivals examined in one step) and `rate_hz`; any other key refuses the
+/// defaults. The commit reads the `[cycle]` key `rate_hz`; any other key refuses the
 /// commit. `InvalidState`: a committed cycle or a running `WaitSet`.
 ///
 /// # Safety
@@ -180,9 +207,10 @@ pub unsafe extern "C" fn hypha_cycle_set_class_based(
     })
 }
 
-/// Atomically attach the cycle timer, trigger or clock driver after all bindings; an
+/// Atomically attach the cycle timer, triggers or clock driver after all bindings; an
 /// uncommitted cycle never runs. `InvalidArgument`: neither a period nor a trigger, both,
-/// a trigger binding without a positive silence limit, or a refused `[cycle]` key.
+/// or a refused `[cycle]` key. A trigger binding without a silence limit is untimed: it
+/// runs no fallback of its own, and a cycle of untimed triggers runs no fallback.
 /// `InvalidState`: a committed cycle, a running `WaitSet`, any cycle on a CLI tool node
 /// or on a node with a clock driver, and a driver in a process already on simulated
 /// time, on a node with another cycle, or while another process publishes `/clock`. A
@@ -193,8 +221,6 @@ pub unsafe extern "C" fn hypha_cycle_set_class_based(
 pub unsafe extern "C" fn hypha_cycle_commit(cycle: *mut HyphaCycle) -> HyphaStatus {
     try_guard(|| {
         let cycle = unsafe { CycleTarget::of(cycle) }?;
-        // Mirror `cycle_commit`, which clears the last error first.
-        hypha_node::last_error::clear();
         let (set, cycle) = unsafe { cycle.waitset() }?;
         Ok(cycle_commit(&set, cycle)?)
     })
@@ -212,5 +238,63 @@ pub unsafe extern "C" fn hypha_cycle_destroy(cycle: *mut HyphaCycle) -> HyphaSta
     try_guard(|| {
         let (set, cycle) = unsafe { CycleTarget::of(cycle)?.waitset() }?;
         Ok(cycle_destroy(&set, cycle)?)
+    })
+}
+
+/// Open a managed receiver that stores accepted message bytes in bounded shared
+/// history. Success transfers `subscriber`; failure leaves it to the caller. A null
+/// `subscriber` makes an unwired input, which captures as `NeverArrived`.
+///
+/// `InvalidArgument`: null `waitset` or `out`, or a subscriber of another node.
+/// `InvalidOperation`: the subscriber is attached to a `WaitSet`, was read by an owning
+/// receive, or belongs to another input source. `InvalidState`: the `WaitSet` runs.
+/// `ResourceLimit`: no room for another source. The caller destroys the handle with
+/// `hypha_input_source_destroy`.
+///
+/// # Safety
+/// `waitset` must be live, `subscriber` null or live, and `out` writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_input_source_create(
+    waitset: *mut HyphaWaitSet,
+    subscriber: *mut HyphaSubscriber,
+    out: *mut *mut HyphaInputSource,
+) -> HyphaStatus {
+    try_guard(|| {
+        require_non_null(waitset)?;
+        unsafe { write_out(out, std::ptr::null_mut()) }?;
+        let set = unsafe { waitset_here(waitset) }?;
+        // SAFETY: a non-null handle is one `Arc` owner of the subscriber; a refusal hands
+        // it back below.
+        let offered =
+            (!subscriber.is_null()).then(|| unsafe { Arc::from_raw(subscriber.cast_const()) });
+        match input_source_create(&set, offered) {
+            Ok(source) => unsafe { write_out(out, Box::into_raw(source)) },
+            Err((error, refused)) => {
+                let _caller_keeps = refused.map(Arc::into_raw);
+                Err(HyphaStatus::from(error))
+            }
+        }
+    })
+}
+
+/// Release the source handle. A cycle that binds the source keeps its subscriber and
+/// history alive until that cycle is destroyed, so the handle of a bound source is
+/// released at any time. For a source no cycle binds, a running `WaitSet` refuses with
+/// `InvalidState` and keeps the handle valid.
+///
+/// # Safety
+/// `source` must be a live source handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_input_source_destroy(source: *mut HyphaInputSource) -> HyphaStatus {
+    try_guard(|| {
+        unsafe { handle_ref(source) }?;
+        let owned = unsafe { take_box(source) }.ok_or(HyphaStatus::InvalidArgument)?;
+        match input_source_destroy(owned) {
+            Ok(()) => Ok(()),
+            Err((error, refused)) => {
+                let _caller_keeps = Box::into_raw(refused);
+                Err(HyphaStatus::from(error))
+            }
+        }
     })
 }

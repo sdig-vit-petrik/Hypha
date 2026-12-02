@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Tests of scripts/affected.py. Run: python3 -I scripts/test_affected.py
+
+Each case is a changed path and the commands its plan must hold (and must not).
+The workspace is a fixed table, so no case depends on cargo metadata.
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import affected
+
+WORKSPACE = {
+    "crates/hypha_core": {"name": "hypha_core", "deps": set()},
+    "crates/hypha_node": {"name": "hypha_node", "deps": {"hypha_core"}},
+    "crates/hypha_ffi": {"name": "hypha_ffi", "deps": {"hypha_node", "hypha_core"}},
+    "apps/hypha_tools": {"name": "hypha_tools", "deps": {"hypha_sdk"}},
+}
+
+CASES = [
+    # (changed path, commands that must appear, commands that must not)
+    (
+        "crates/hypha_core/src/lib.rs",
+        [
+            "cargo nextest run --locked -p hypha_core",
+            "cargo check --locked --all-targets -p hypha_ffi -p hypha_node",
+            "cargo clippy --locked --all-targets -p hypha_core -- -D warnings",
+            "./check.sh",
+        ],
+        ["./build.sh --tests"],
+    ),
+    (
+        "crates/hypha_ffi/tests/argument_preamble.rs",
+        ["cargo nextest run --locked -p hypha_ffi --test argument_preamble"],
+        ["cargo nextest run --locked -p hypha_ffi", "cargo clippy"],
+    ),
+    (
+        # A module of the topic-split test target tests/cycle_abi.rs.
+        "crates/hypha_ffi/tests/cycle_abi/emission.rs",
+        ["cargo nextest run --locked -p hypha_ffi --test cycle_abi"],
+        [],
+    ),
+    (
+        # Shared helpers reach every test target of the crate.
+        "crates/hypha_ffi/tests/common/mod.rs",
+        ["cargo nextest run --locked -p hypha_ffi"],
+        [],
+    ),
+    (
+        "crates/hypha_ffi/src/node.rs",
+        ["./build.sh --tests", "ctest --test-dir build -R '^test_hypha' --output-on-failure"],
+        [],
+    ),
+    (
+        "crates/hypha-cxx/test/test_cycle_node.cpp",
+        ["./build.sh --tests"],
+        ["ctest --test-dir build -R '^test_hypha' --output-on-failure"],
+    ),
+    (
+        "examples/scan_cycle/config/cycle.toml",
+        [
+            "cargo nextest run --locked -p hypha_tools --test example_configs",
+            "ctest --test-dir build -R '^scan_cycle' --output-on-failure",
+        ],
+        [],
+    ),
+    ("scripts/agent-hooks/hypha_hooks.py", ["python3 -I scripts/agent-hooks/test_hooks.py"], []),
+    ("scripts/traceability.py", ["python3 -I scripts/test_traceability.py"], []),
+    ("docs/features.md", ["./check.sh"], ["cargo", "./build.sh"]),
+]
+
+
+class Plans(unittest.TestCase):
+    def test_each_path_gets_its_checks(self) -> None:
+        for path, present, absent in CASES:
+            with self.subTest(path=path):
+                commands = [c for c, _ in affected.plan([path], WORKSPACE).steps]
+                for command in present:
+                    self.assertTrue(
+                        any(c.startswith(command) for c in commands), f"{command}: {commands}"
+                    )
+                for command in absent:
+                    self.assertFalse(any(c == command for c in commands), f"{command}: {commands}")
+
+    def test_the_cxx_suites_are_the_ones_the_file_defines(self) -> None:
+        commands = [
+            c
+            for c, _ in affected.plan(
+                ["crates/hypha-cxx/test/test_cycle_node.cpp"], WORKSPACE
+            ).steps
+        ]
+        gtest = next(c for c in commands if c.startswith(affected.TEST_HYPHA))
+        self.assertIn("CycleNodeFixture.*", gtest)
+
+    def test_check_sh_comes_last(self) -> None:
+        commands = [c for c, _ in affected.plan(["crates/hypha_core/src/lib.rs"], WORKSPACE).steps]
+        self.assertEqual(commands[-1], "./check.sh")
+
+    def test_a_crate_run_replaces_its_test_target_runs(self) -> None:
+        paths = ["crates/hypha_ffi/src/node.rs", "crates/hypha_ffi/tests/argument_preamble.rs"]
+        commands = [c for c, _ in affected.plan(paths, WORKSPACE).steps]
+        self.assertNotIn(
+            "cargo nextest run --locked -p hypha_ffi --test argument_preamble", commands
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

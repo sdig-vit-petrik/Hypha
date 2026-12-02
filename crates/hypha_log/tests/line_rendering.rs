@@ -1,5 +1,5 @@
 //! The text of a rendered line.
-#![allow(clippy::expect_used, clippy::arithmetic_side_effects)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 

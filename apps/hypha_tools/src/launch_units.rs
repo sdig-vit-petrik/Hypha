@@ -49,6 +49,9 @@ pub struct UnitConfig {
     pub restart_delay_seconds: f64,
     /// Names of units that must be started before this unit.
     pub after: Vec<String>,
+    /// How the node is scheduled: `nice`, and on Linux `scheduler`, `priority` and `cpus`
+    /// (#369). The supervisor sets it in the node's process before it runs.
+    pub scheduling: hypha_sdk::sys::Scheduling,
 }
 
 /// Scrollback lines per unit window when `[session]` sets no `historyLimit`.
@@ -96,6 +99,85 @@ struct RawUnitConfig {
     #[serde(rename = "restartDelaySeconds")]
     restart_delay_seconds: Option<f64>,
     after: Option<Vec<String>>,
+    nice: Option<i64>,
+    scheduler: Option<String>,
+    priority: Option<i64>,
+    cpus: Option<Vec<i64>>,
+    qos: Option<String>,
+}
+
+/// The scheduling keys of unit `name` (#369), checked against the platform. A key this
+/// platform does not have is refused with its name, as an unknown key is.
+fn scheduling_from(name: &str, raw: &RawUnitConfig) -> Result<hypha_sdk::sys::Scheduling, String> {
+    use hypha_sdk::sys::{Policy, Scheduling};
+    if raw.qos.is_some() {
+        return Err(format!(
+            "unit '{name}': qos is not supported: macOS refuses a QoS class set in the child before it runs; lower a unit with nice"
+        ));
+    }
+    let linux = cfg!(target_os = "linux");
+    for (key, set) in [
+        ("scheduler", raw.scheduler.is_some()),
+        ("priority", raw.priority.is_some()),
+        ("cpus", raw.cpus.is_some()),
+    ] {
+        if set && !linux {
+            return Err(format!(
+                "unit '{name}': {key} is a Linux key; this platform has no such setting"
+            ));
+        }
+    }
+    let nice = raw
+        .nice
+        .map(|nice| {
+            i32::try_from(nice)
+                .ok()
+                .filter(|nice| (-20..=19).contains(nice))
+                .ok_or_else(|| format!("unit '{name}': nice {nice} is not in -20..=19"))
+        })
+        .transpose()?;
+    let priority = raw
+        .priority
+        .map(|priority| {
+            i32::try_from(priority)
+                .ok()
+                .filter(|priority| (1..=99).contains(priority))
+                .ok_or_else(|| format!("unit '{name}': priority {priority} is not in 1..=99"))
+        })
+        .transpose()?;
+    let policy = match (raw.scheduler.as_deref(), priority) {
+        (None, None) => None,
+        (None, Some(_)) => {
+            return Err(format!("unit '{name}': priority needs scheduler = \"fifo\" or \"rr\""));
+        }
+        (Some("other"), None) => Some(Policy::Other),
+        (Some("other"), Some(_)) => {
+            return Err(format!("unit '{name}': scheduler \"other\" takes no priority; use nice"));
+        }
+        (Some("fifo"), Some(priority)) => Some(Policy::Fifo(priority)),
+        (Some("rr"), Some(priority)) => Some(Policy::RoundRobin(priority)),
+        (Some(kind @ ("fifo" | "rr")), None) => {
+            return Err(format!("unit '{name}': scheduler \"{kind}\" needs a priority, 1..=99"));
+        }
+        (Some(other), _) => {
+            return Err(format!(
+                "unit '{name}': scheduler '{other}' is not one of other, fifo, rr"
+            ));
+        }
+    };
+    let mut cpus = Vec::new();
+    for cpu in raw.cpus.iter().flatten() {
+        let index = usize::try_from(*cpu)
+            .map_err(|_| format!("unit '{name}': cpu {cpu} is no CPU index"))?;
+        if cpus.contains(&index) {
+            return Err(format!("unit '{name}': cpu {cpu} is listed twice"));
+        }
+        cpus.push(index);
+    }
+    if raw.cpus.as_ref().is_some_and(Vec::is_empty) {
+        return Err(format!("unit '{name}': cpus is empty; leave it out to run on every CPU"));
+    }
+    Ok(Scheduling { nice, policy, cpus })
 }
 
 /// Returns true when `name` holds only ASCII letters, digits, `_` and `-`.
@@ -141,8 +223,8 @@ pub fn parse_units_file<P: AsRef<Path>>(path: P) -> Result<ParsedUnits, String> 
     let mut units = Vec::new();
     let mut seen_names = HashMap::new();
 
-    for (idx, raw_unit) in raw_units.into_iter().enumerate() {
-        let Some(name) = raw_unit.name else {
+    for (idx, mut raw_unit) in raw_units.into_iter().enumerate() {
+        let Some(name) = raw_unit.name.take() else {
             return Err("a unit is missing a 'name'".to_string());
         };
         if !is_valid_launch_name(&name) {
@@ -150,6 +232,7 @@ pub fn parse_units_file<P: AsRef<Path>>(path: P) -> Result<ParsedUnits, String> 
                 "unit name '{name}' must be non-empty and hold only ASCII letters, digits, '_' and '-'"
             ));
         }
+        let scheduling = scheduling_from(&name, &raw_unit)?;
         if seen_names.contains_key(&name) {
             return Err(format!("duplicate unit name '{name}'"));
         }
@@ -183,15 +266,19 @@ pub fn parse_units_file<P: AsRef<Path>>(path: P) -> Result<ParsedUnits, String> 
             ));
         }
 
+        let env = expand_unit_env(&name, raw_unit.env.unwrap_or_default(), |variable| {
+            std::env::var(variable).ok()
+        })?;
         units.push(UnitConfig {
             name,
             exec,
             args: raw_unit.args.unwrap_or_default(),
-            env: raw_unit.env.unwrap_or_default(),
+            env,
             working_directory: raw_unit.working_directory.unwrap_or_default(),
             restart,
             restart_delay_seconds,
             after: raw_unit.after.unwrap_or_default(),
+            scheduling,
         });
     }
 
@@ -201,6 +288,68 @@ pub fn parse_units_file<P: AsRef<Path>>(path: P) -> Result<ParsedUnits, String> 
 
     let start_order = order_by_dependencies(&units)?;
     Ok(ParsedUnits { units, start_order, history_limit })
+}
+
+/// The `env` values of unit `name` with `${VAR}` and `${VAR:-default}` replaced from
+/// `lookup` (the environment of `hypha launch`), and `$$` by `$` (#407). An unset or empty
+/// variable takes the default; one with no default is an error, as is a `${` that is not
+/// closed or names no variable. Any other `$` stays as written.
+///
+/// # Errors
+/// Returns an error naming the unit, the key and the reason.
+pub fn expand_unit_env(
+    name: &str,
+    env: impl IntoIterator<Item = (String, String)>,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<HashMap<String, String>, String> {
+    env.into_iter()
+        .map(|(key, value)| {
+            expand_value(&value, &lookup)
+                .map(|expanded| (key.clone(), expanded))
+                .map_err(|reason| format!("unit '{name}': env {key} = '{value}': {reason}"))
+        })
+        .collect()
+}
+
+fn expand_value(value: &str, lookup: &impl Fn(&str) -> Option<String>) -> Result<String, String> {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find('$') {
+        out.push_str(rest.get(..at).unwrap_or(""));
+        let after = rest.get(at.saturating_add(1)..).unwrap_or("");
+        if let Some(tail) = after.strip_prefix('$') {
+            out.push('$');
+            rest = tail;
+        } else if let Some(inner) = after.strip_prefix('{') {
+            let close = inner.find('}').ok_or("a '${' has no closing '}'")?;
+            let reference = inner.get(..close).unwrap_or("");
+            let (variable, default) = match reference.split_once(":-") {
+                Some((variable, default)) => (variable, Some(default)),
+                None => (reference, None),
+            };
+            let valid =
+                variable.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                    && variable.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !valid {
+                return Err(format!("'${{{reference}}}' does not name a variable"));
+            }
+            match (lookup(variable).filter(|text| !text.is_empty()), default) {
+                (Some(text), _) => out.push_str(&text),
+                (None, Some(default)) => out.push_str(default),
+                (None, None) => {
+                    return Err(format!(
+                        "{variable} is not set in the environment of hypha launch; give a default with ${{{variable}:-...}}"
+                    ));
+                }
+            }
+            rest = inner.get(close.saturating_add(1)..).unwrap_or("");
+        } else {
+            out.push('$');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// Computes topological dependency ordering for unit start.

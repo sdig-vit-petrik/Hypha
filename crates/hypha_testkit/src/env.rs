@@ -3,7 +3,7 @@
 //! `std::env::set_var` and `remove_var` are `unsafe`: a write races with any other
 //! thread that reads or writes the environment. Call these only before the test starts
 //! such a thread or after joining it, one test per process (`cargo nextest`).
-#![allow(unsafe_code, reason = "std::env::set_var and remove_var are unsafe since edition 2024")]
+#![expect(unsafe_code, reason = "std::env::set_var and remove_var are unsafe since edition 2024")]
 
 use std::ffi::OsStr;
 

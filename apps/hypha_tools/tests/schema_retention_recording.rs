@@ -1,10 +1,10 @@
 //! Recorder schema-retention integration tests.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::time::Duration;
 
-use hypha_node::sdk::{BusNode, SampleIdentity};
+use hypha_sdk::{BusNode, SampleIdentity};
 use hypha_testkit::unique_name;
 use hypha_tools::record_session::RecorderSession;
 use hypha_tools::recorder::Recorder;
@@ -24,9 +24,9 @@ fn unresolved_schema_never_creates_a_non_self_describing_record() {
     };
     let bytes = vec![1, 2, 3];
 
-    session.on_sample(&sample, &bytes);
+    session.on_sample(&sample, &bytes, None);
     std::thread::sleep(Duration::from_millis(1_100));
-    session.on_sample(&sample, &bytes);
+    session.on_sample(&sample, &bytes, None);
 
     assert_eq!(session.recorder().counters().len(), 0);
     drop(session.finish());

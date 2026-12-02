@@ -15,16 +15,43 @@ if(NOT HYPHA_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
     "CMAKE_BUILD_TYPE is empty. Configure with -DCMAKE_BUILD_TYPE=Release or Debug.")
 endif()
 
-# cargo builds for the host it runs on; arm64 builds natively on an arm64 host.
-if(CMAKE_CROSSCOMPILING)
+set(HYPHA_RUST_TARGET "" CACHE STRING
+  "Rust target triple cargo builds for, e.g. aarch64-unknown-linux-gnu. Empty builds for the host.")
+
+# cargo builds for the host it runs on unless HYPHA_RUST_TARGET names the target.
+if(CMAKE_CROSSCOMPILING AND NOT HYPHA_RUST_TARGET)
   message(FATAL_ERROR
-    "hypha does not cross-compile. Build natively on the target architecture, "
-    "e.g. in hypha-builder for that platform.")
+    "Cross-compiling needs HYPHA_RUST_TARGET, the Rust triple of the target, "
+    "e.g. aarch64-unknown-linux-gnu.")
 endif()
 if(DEFINED ENV{CARGO_BUILD_TARGET})
   message(FATAL_ERROR
     "CARGO_BUILD_TARGET is set in the environment. It moves cargo's output to a "
     "directory this project does not look in.")
+endif()
+
+# Where cargo writes its output: the one place every CMake file takes it from, and the
+# directory the cargo call is given with --target-dir, so the path CMake looks in and the
+# one cargo writes to cannot differ (CARGO_TARGET_DIR, a build.target-dir of a cargo
+# config). The environment's CARGO_TARGET_DIR when set, else <source>/target.
+if(DEFINED ENV{CARGO_TARGET_DIR} AND NOT "$ENV{CARGO_TARGET_DIR}" STREQUAL "")
+  set(HYPHA_CARGO_TARGET_DIR "$ENV{CARGO_TARGET_DIR}")
+  if(NOT IS_ABSOLUTE "${HYPHA_CARGO_TARGET_DIR}")
+    message(FATAL_ERROR
+      "CARGO_TARGET_DIR is the relative path '${HYPHA_CARGO_TARGET_DIR}'. Cargo would "
+      "resolve it against the directory of each call; give an absolute path.")
+  endif()
+else()
+  set(HYPHA_CARGO_TARGET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/target")
+endif()
+cmake_path(NORMAL_PATH HYPHA_CARGO_TARGET_DIR)
+
+# A cross build goes to a subdirectory named after the target triple.
+set(HYPHA_CARGO_ARTIFACT_DIR "${HYPHA_CARGO_TARGET_DIR}")
+set(HYPHA_CARGO_TARGET_FLAGS "")
+if(HYPHA_RUST_TARGET)
+  set(HYPHA_CARGO_ARTIFACT_DIR "${HYPHA_CARGO_TARGET_DIR}/${HYPHA_RUST_TARGET}")
+  set(HYPHA_CARGO_TARGET_FLAGS --target "${HYPHA_RUST_TARGET}")
 endif()
 
 option(HYPHA_BUILD_TESTS "Build tests" ON)
@@ -56,8 +83,12 @@ set(GTEST_USE_STATIC_LIBS ON)
 
 enable_testing()
 
-# Everything cargo builds, in one call (crates/hypha_ffi).
-set(HYPHA_CARGO_PACKAGE_FLAGS -p hypha_ffi -p hypha_msggen)
+# Everything cargo builds, in one call (crates/hypha_ffi). A cross build compiles the
+# generator hypha_msggen for the build machine separately (crates/hypha_msggen).
+set(HYPHA_CARGO_PACKAGE_FLAGS -p hypha_ffi)
+if(NOT HYPHA_RUST_TARGET)
+  list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_msggen)
+endif()
 if(HYPHA_BUILD_APPS)
   list(APPEND HYPHA_CARGO_PACKAGE_FLAGS -p hypha_tools -p hypha_ros_bridge)
 endif()

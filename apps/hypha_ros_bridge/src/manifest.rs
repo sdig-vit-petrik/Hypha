@@ -190,7 +190,7 @@ fn validate_route(route: &BridgeRoute) -> Result<(), BridgeError> {
     let Some(ros_md5) = route.ros_md5.as_deref() else {
         return Ok(());
     };
-    if !hypha_node::sdk::is_valid_md5(ros_md5) {
+    if !hypha_sdk::is_valid_md5(ros_md5) {
         return Err(route_error(
             route,
             "has a malformed ros_md5: expected 32 lower-case hexadecimal characters",

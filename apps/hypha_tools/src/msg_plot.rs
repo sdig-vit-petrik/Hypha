@@ -4,8 +4,8 @@
 //! array element the name `field0`, `field1`, and so on, and a `time` or
 //! `duration` the two columns `field.secs` and `field.nsecs`.
 use crate::msg_reflect::{MessageSchema, ReflectedField, is_builtin_type};
-use hypha_node::sdk::codec::{CodecError, Reader};
-use hypha_node::sdk::msgdef::spec::MAX_NESTING_DEPTH;
+use hypha_sdk::codec::{CodecError, Reader};
+use hypha_sdk::msgdef::spec::MAX_NESTING_DEPTH;
 
 /// One column of a row: the flattened field name and the printed value.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -12,8 +12,11 @@
 #   target_link_libraries(app PRIVATE geometry_msgs)
 #
 # The package name is the one given here; the directory names carry no meaning.
-# MSG_DIR and SRV_DIR each hold the definitions directly; a subdirectory is not
-# read. A repository with several packages gets one call per package.
+# MSG_DIR and SRV_DIR are read with their subdirectories, as rosidl reads a ROS 2
+# package's msg/<topic>/Name.msg (#415). The subdirectory is not part of the type
+# name, so one name found twice is refused. A symbolic link to a directory is not
+# followed. A repository with several packages gets one call per package: a
+# MSG_DIR above another package's definitions would read them too.
 #
 # DEPENDS names the packages whose types this package's fields refer to. Each
 # one is declared by an earlier call, or is one of hypha's standard packages
@@ -32,28 +35,23 @@
 #
 # Each package directory has one owner. hypha's standard packages belong to the
 # installed SDK, so a second declaration of one from another directory is
-# refused, as is any package declared twice.
+# refused, as is a package declared from two directories. Several ports of one
+# build may each declare a package they share: a second call from the same
+# directories adds nothing.
 #
-# hypha_generate_ros2_headers(<target> PACKAGES <package>... [OUT_DIR <dir>])
+# An application adds to a standard package by naming it with its own definitions:
 #
-# Generates ROS 2 alias headers for declared or standard packages: for each
-# message <package>/msg/<name>.hpp, for each service <package>/srv/<name>.hpp,
-# with <name> the rosidl spelling (Vector3Stamped is vector3_stamped). Each
-# includes the ROS 1 header and declares <package>::msg (and ::srv) as a name of
-# <package>, for its package and every package its fields reach; a service
-# header adds <Name>_Request and <Name>_Response. A type that reaches a time or
-# duration field also names those types builtin_interfaces::msg::Time and
-# Duration. The type stays the ROS 1 one, with its fields, its time stamps and
-# its Ptr, ConstPtr, SharedPtr, UniquePtr and <Name>_<Allocator> names. It
-# defines <target>, an INTERFACE
-# library with the include path; link it beside the packages:
+#   hypha_generate_messages(PACKAGE sensor_msgs
+#     SRV_DIR ${CMAKE_SOURCE_DIR}/srv/sensor_msgs)      # a SetExposure.srv of its own
+#   target_link_libraries(app PRIVATE sensor_msgs_additions)
 #
-#   hypha_generate_ros2_headers(app_ros2_headers PACKAGES std_msgs app_msgs)
-#   target_link_libraries(app PRIVATE app_ros2_headers)
-#   #include <std_msgs/msg/header.hpp>      // std_msgs::msg::Header
-#
-# The headers are the application's own: hypha installs none. OUT_DIR defaults
-# to ${CMAKE_CURRENT_BINARY_DIR}/generated/ros2.
+# The SDK's definitions of the package are read (the added ones may name
+# sensor_msgs/CameraInfo without DEPENDS) and are not emitted again; one of the
+# application's of a name the package has is refused, whatever its kind. The headers
+# land in <OUT_DIR>/<package>/ beside, not among, the SDK's, and the target is
+# <package>_additions: the package's own target belongs to the SDK. A package is added
+# to by one call. DEPENDS on the package, in a later call, names the SDK's definitions of
+# it only, not the added ones.
 
 # Every declared package is recorded by name, so DEPENDS can find its
 # definitions and the packages those definitions refer to in turn.
@@ -62,8 +60,10 @@ function(_hypha_register_message_package package msg_dir closure)
   get_property(known GLOBAL PROPERTY HYPHA_MSG_DIR_${package})
   if(known AND NOT known STREQUAL msg_dir)
     message(FATAL_ERROR
-      "hypha_generate_messages: package '${package}' is declared twice: "
-      "'${known}' and '${msg_dir}'")
+      "hypha_generate_messages: package '${package}' is declared from two directories: "
+      "'${known}' and '${msg_dir}'. Keep its definitions in one directory that its users "
+      "share (as ports/${package}/), declare it from there, and link '${package}' where it "
+      "is used.")
   endif()
   set_property(GLOBAL PROPERTY HYPHA_MSG_DIR_${package} "${msg_dir}")
   set_property(GLOBAL PROPERTY HYPHA_MSG_CLOSURE_${package} "${closure}")
@@ -86,6 +86,8 @@ if(HYPHA_STANDARD_MSG_DIR AND IS_DIRECTORY "${HYPHA_STANDARD_MSG_DIR}")
     list(REMOVE_ITEM standard_closure "${standard_name}")
     _hypha_register_message_package(
       "${standard_name}" "${HYPHA_STANDARD_MSG_DIR}/${standard_name}" "${standard_closure}")
+    get_filename_component(standard_real "${HYPHA_STANDARD_MSG_DIR}/${standard_name}" REALPATH)
+    set_property(GLOBAL PROPERTY HYPHA_STANDARD_DIR_${standard_name} "${standard_real}")
   endforeach()
 endif()
 
@@ -111,18 +113,103 @@ function(hypha_generate_messages)
     set(ARG_OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
   endif()
 
+  # A standard package named with definitions that are not its own is added to.
+  set(additive FALSE)
+  get_property(standard_dir GLOBAL PROPERTY HYPHA_STANDARD_DIR_${ARG_PACKAGE})
+  if(standard_dir)
+    set(additive TRUE)
+    foreach(definitions_dir ${ARG_MSG_DIR} ${ARG_SRV_DIR})
+      get_filename_component(definitions_real "${definitions_dir}" REALPATH)
+      if(definitions_real STREQUAL standard_dir)
+        set(additive FALSE)
+      endif()
+    endforeach()
+  endif()
+  set(target ${ARG_PACKAGE})
+  if(additive)
+    if(ARG_PACKAGE IN_LIST ARG_DEPENDS)
+      message(FATAL_ERROR
+        "hypha_generate_messages: ${ARG_PACKAGE} is a package of the SDK and is added to: "
+        "its definitions are read already. Remove it from DEPENDS.")
+    endif()
+    get_property(added GLOBAL PROPERTY HYPHA_ADDED_TO_${ARG_PACKAGE})
+    if(added)
+      message(FATAL_ERROR
+        "hypha_generate_messages: the SDK's package '${ARG_PACKAGE}' is added to by "
+        "one call, and an earlier one did. Put the definitions in one call.")
+    endif()
+    set(target ${ARG_PACKAGE}_additions)
+  endif()
+
+  # A package is declared once per build, but several ports may each name one they share:
+  # a second call from the same directories adds nothing (#397).
+  if(NOT additive AND TARGET ${target})
+    set(this_dirs "")
+    foreach(definitions_dir ${ARG_MSG_DIR} ${ARG_SRV_DIR})
+      get_filename_component(definitions_real "${definitions_dir}" REALPATH)
+      list(APPEND this_dirs "${definitions_real}")
+    endforeach()
+    get_property(declared_dirs GLOBAL PROPERTY HYPHA_DECLARED_DIRS_${ARG_PACKAGE})
+    if(declared_dirs STREQUAL this_dirs)
+      return()
+    endif()
+  endif()
+
   set(msg_files "")
   if(ARG_MSG_DIR)
-    file(GLOB msg_files CONFIGURE_DEPENDS "${ARG_MSG_DIR}/*.msg")
+    file(GLOB_RECURSE msg_files CONFIGURE_DEPENDS "${ARG_MSG_DIR}/*.msg")
   endif()
   set(srv_files "")
   if(ARG_SRV_DIR)
-    file(GLOB srv_files CONFIGURE_DEPENDS "${ARG_SRV_DIR}/*.srv")
+    file(GLOB_RECURSE srv_files CONFIGURE_DEPENDS "${ARG_SRV_DIR}/*.srv")
   endif()
+  # The type name is the file name alone: two files of one name in two subdirectories
+  # would be one type.
+  set(definition_names "")
+  foreach(definition ${msg_files} ${srv_files})
+    get_filename_component(name "${definition}" NAME_WE)
+    if(name IN_LIST definition_names)
+      message(FATAL_ERROR
+        "hypha_generate_messages: ${ARG_PACKAGE}/${name} is defined twice ('${definition}' "
+        "and an earlier file of that name); the subdirectory is not part of the type name.")
+    endif()
+    list(APPEND definition_names "${name}")
+  endforeach()
   if(NOT msg_files AND NOT srv_files)
     message(FATAL_ERROR
       "hypha_generate_messages: no .msg or .srv files for package ${ARG_PACKAGE} "
       "in '${ARG_MSG_DIR}' '${ARG_SRV_DIR}'")
+  endif()
+
+  if(additive)
+    # A name the SDK's package has is refused here, where the application reads the error,
+    # and again by the generator.
+    set(taken "")
+    file(GLOB base_msgs "${standard_dir}/*.msg")
+    file(GLOB base_srvs "${standard_dir}/*.srv")
+    foreach(definition ${base_msgs})
+      get_filename_component(name "${definition}" NAME_WE)
+      list(APPEND taken "${name}")
+    endforeach()
+    foreach(definition ${base_srvs})
+      get_filename_component(name "${definition}" NAME_WE)
+      list(APPEND taken "${name}" "${name}Request" "${name}Response")
+    endforeach()
+    foreach(definition ${msg_files} ${srv_files})
+      get_filename_component(name "${definition}" NAME_WE)
+      set(own_names "${name}")
+      if(definition MATCHES "\\.srv$")
+        list(APPEND own_names "${name}Request" "${name}Response")
+      endif()
+      foreach(own_name ${own_names})
+        if(own_name IN_LIST taken)
+          message(FATAL_ERROR
+            "hypha_generate_messages: ${ARG_PACKAGE}/${own_name} is already defined by the "
+            "SDK ('${definition}'). A call that names a package of the SDK adds to it with "
+            "names of its own; it does not declare the package again.")
+        endif()
+      endforeach()
+    endforeach()
   endif()
 
   set(generated_headers "")
@@ -139,6 +226,9 @@ function(hypha_generate_messages)
   endforeach()
 
   set(generator_args --package "${ARG_PACKAGE}" --out-dir "${ARG_OUT_DIR}")
+  if(additive)
+    list(APPEND generator_args --base-dir "${standard_dir}")
+  endif()
   if(ARG_MSG_DIR)
     list(APPEND generator_args --msg-dir "${ARG_MSG_DIR}")
   endif()
@@ -159,24 +249,37 @@ function(hypha_generate_messages)
     get_property(dependency_closure GLOBAL PROPERTY HYPHA_MSG_CLOSURE_${dependency})
     list(APPEND closure "${dependency}" ${dependency_closure})
   endforeach()
+  if(additive)
+    # The SDK's other packages are what the package's own definitions refer to.
+    get_property(standard_closure GLOBAL PROPERTY HYPHA_MSG_CLOSURE_${ARG_PACKAGE})
+    list(APPEND closure ${standard_closure})
+  endif()
   list(REMOVE_DUPLICATES closure)
 
   set(dependency_files "")
   foreach(dependency ${closure})
     get_property(dependency_dir GLOBAL PROPERTY HYPHA_MSG_DIR_${dependency})
     list(APPEND generator_args --dependency "${dependency}=${dependency_dir}")
-    file(GLOB dependency_msgs CONFIGURE_DEPENDS "${dependency_dir}/*.msg")
+    file(GLOB_RECURSE dependency_msgs CONFIGURE_DEPENDS "${dependency_dir}/*.msg")
     list(APPEND dependency_files ${dependency_msgs})
   endforeach()
 
-  if(ARG_MSG_DIR)
-    _hypha_register_message_package("${ARG_PACKAGE}" "${ARG_MSG_DIR}" "${closure}")
-  endif()
-  # For hypha_generate_ros2_headers(); DEPENDS reads the .msg definitions alone.
-  if(ARG_SRV_DIR)
-    get_filename_component(srv_dir "${ARG_SRV_DIR}" ABSOLUTE)
-    set_property(GLOBAL PROPERTY HYPHA_SRV_DIR_${ARG_PACKAGE} "${srv_dir}")
-    set_property(GLOBAL PROPERTY HYPHA_SRV_CLOSURE_${ARG_PACKAGE} "${closure}")
+  if(additive)
+    # Recorded apart: the package stays the SDK's for DEPENDS and for its own headers.
+    # The package's own definitions change when the SDK does.
+    file(GLOB base_definitions CONFIGURE_DEPENDS "${standard_dir}/*.msg" "${standard_dir}/*.srv")
+    list(APPEND dependency_files ${base_definitions})
+    set_property(GLOBAL PROPERTY HYPHA_ADDED_TO_${ARG_PACKAGE} TRUE)
+  else()
+    if(ARG_MSG_DIR)
+      _hypha_register_message_package("${ARG_PACKAGE}" "${ARG_MSG_DIR}" "${closure}")
+    endif()
+    set(declared_dirs "")
+    foreach(definitions_dir ${ARG_MSG_DIR} ${ARG_SRV_DIR})
+      get_filename_component(definitions_real "${definitions_dir}" REALPATH)
+      list(APPEND declared_dirs "${definitions_real}")
+    endforeach()
+    set_property(GLOBAL PROPERTY HYPHA_DECLARED_DIRS_${ARG_PACKAGE} "${declared_dirs}")
   endif()
 
   # hypha_msggen_cargo exists in the hypha source tree only: there, the
@@ -186,7 +289,7 @@ function(hypha_generate_messages)
     set(generator_dependency hypha_msggen_cargo)
   endif()
 
-  set(inputs_file "${CMAKE_CURRENT_BINARY_DIR}/hypha_msggen/${ARG_PACKAGE}.inputs")
+  set(inputs_file "${CMAKE_CURRENT_BINARY_DIR}/hypha_msggen/${target}.inputs")
   string(REPLACE ";" "\n" inputs_text
     "$<TARGET_FILE:hypha::msggen>;${generator_args};${msg_files};${srv_files};${dependency_files}")
   file(GENERATE OUTPUT "${inputs_file}" CONTENT "${inputs_text}\n")
@@ -196,114 +299,23 @@ function(hypha_generate_messages)
     COMMAND hypha::msggen ${generator_args}
     DEPENDS ${msg_files} ${srv_files} ${dependency_files} ${generator_dependency}
             "$<TARGET_FILE:hypha::msggen>" "${inputs_file}"
-    COMMENT "Generating the ${ARG_PACKAGE} C++ message and service headers"
+    COMMENT "Generating the ${target} C++ message and service headers"
     VERBATIM)
 
   # ALL, not the INTERFACE library's dependency alone: an INTERFACE library is
   # not itself built, so nothing would pull the generation in for a consumer
   # that only carries the headers on its include path.
-  add_custom_target(${ARG_PACKAGE}_generate ALL DEPENDS ${generated_headers})
+  add_custom_target(${target}_generate ALL DEPENDS ${generated_headers})
 
-  add_library(${ARG_PACKAGE} INTERFACE)
-  target_include_directories(${ARG_PACKAGE} INTERFACE $<BUILD_INTERFACE:${ARG_OUT_DIR}>)
-  # The headers this call generates, and nothing else of OUT_DIR: what an install
-  # names, so that a file an earlier build left there is never installed.
-  set_target_properties(${ARG_PACKAGE} PROPERTIES HYPHA_GENERATED_HEADERS "${generated_headers}")
-  add_dependencies(${ARG_PACKAGE} ${ARG_PACKAGE}_generate)
-  foreach(dependency ${ARG_DEPENDS})
-    if(TARGET ${dependency})
-      target_link_libraries(${ARG_PACKAGE} INTERFACE ${dependency})
-    endif()
-  endforeach()
-endfunction()
-
-# The stem of a ROS 2 header, by rosidl's rule; hypha_msggen's ros2_header_stem
-# is the same rule.
-function(_hypha_ros2_header_stem name out_var)
-  string(REGEX REPLACE "(.)([A-Z][a-z]+)" "\\1_\\2" stem "${name}")
-  string(REGEX REPLACE "([a-z0-9])([A-Z])" "\\1_\\2" stem "${stem}")
-  string(TOLOWER "${stem}" stem)
-  set(${out_var} "${stem}" PARENT_SCOPE)
-endfunction()
-
-function(hypha_generate_ros2_headers target)
-  cmake_parse_arguments(ARG "" "OUT_DIR" "PACKAGES" ${ARGN})
-  if(NOT ARG_PACKAGES)
-    message(FATAL_ERROR "hypha_generate_ros2_headers: ${target} needs PACKAGES")
-  endif()
-  if(ARG_UNPARSED_ARGUMENTS)
-    message(FATAL_ERROR
-      "hypha_generate_ros2_headers: unrecognised argument(s): ${ARG_UNPARSED_ARGUMENTS}")
-  endif()
-  if(NOT TARGET hypha::msggen)
-    message(FATAL_ERROR "hypha_generate_ros2_headers: the hypha_msggen generator was not found.")
-  endif()
-  if(NOT ARG_OUT_DIR)
-    set(ARG_OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/ros2")
-  endif()
-  set(generator_dependency "")
-  if(TARGET hypha_msggen_cargo)
-    set(generator_dependency hypha_msggen_cargo)
-  endif()
-
-  set(all_headers "")
-  set(package_targets "")
-  foreach(package ${ARG_PACKAGES})
-    get_property(msg_dir GLOBAL PROPERTY HYPHA_MSG_DIR_${package})
-    get_property(srv_dir GLOBAL PROPERTY HYPHA_SRV_DIR_${package})
-    if(NOT msg_dir AND NOT srv_dir)
-      message(FATAL_ERROR
-        "hypha_generate_ros2_headers: '${package}' is not a declared message package. "
-        "Declare it with hypha_generate_messages() before this call.")
-    endif()
-    set(generator_args --package "${package}" --out-dir "${ARG_OUT_DIR}" --language ros2)
-    set(definition_files "")
-    set(headers "")
-    if(msg_dir)
-      get_property(closure GLOBAL PROPERTY HYPHA_MSG_CLOSURE_${package})
-      list(APPEND generator_args --msg-dir "${msg_dir}")
-      file(GLOB msg_files CONFIGURE_DEPENDS "${msg_dir}/*.msg")
-      list(APPEND definition_files ${msg_files})
-      foreach(msg_file ${msg_files})
-        get_filename_component(name "${msg_file}" NAME_WE)
-        _hypha_ros2_header_stem("${name}" stem)
-        list(APPEND headers "${ARG_OUT_DIR}/${package}/msg/${stem}.hpp")
-      endforeach()
-    else()
-      get_property(closure GLOBAL PROPERTY HYPHA_SRV_CLOSURE_${package})
-    endif()
-    if(srv_dir)
-      list(APPEND generator_args --srv-dir "${srv_dir}")
-      file(GLOB srv_files CONFIGURE_DEPENDS "${srv_dir}/*.srv")
-      list(APPEND definition_files ${srv_files})
-      foreach(srv_file ${srv_files})
-        get_filename_component(name "${srv_file}" NAME_WE)
-        _hypha_ros2_header_stem("${name}" stem)
-        list(APPEND headers "${ARG_OUT_DIR}/${package}/srv/${stem}.hpp")
-      endforeach()
-    endif()
-    foreach(dependency ${closure})
-      get_property(dependency_dir GLOBAL PROPERTY HYPHA_MSG_DIR_${dependency})
-      list(APPEND generator_args --dependency "${dependency}=${dependency_dir}")
-      file(GLOB dependency_msgs CONFIGURE_DEPENDS "${dependency_dir}/*.msg")
-      list(APPEND definition_files ${dependency_msgs})
-    endforeach()
-
-    add_custom_command(
-      OUTPUT ${headers}
-      COMMAND hypha::msggen ${generator_args}
-      DEPENDS ${definition_files} ${generator_dependency} "$<TARGET_FILE:hypha::msggen>"
-      COMMENT "Generating the ${package} ROS 2 alias headers"
-      VERBATIM)
-    list(APPEND all_headers ${headers})
-    if(TARGET ${package})
-      list(APPEND package_targets ${package})
-    endif()
-  endforeach()
-
-  add_custom_target(${target}_generate ALL DEPENDS ${all_headers})
   add_library(${target} INTERFACE)
   target_include_directories(${target} INTERFACE $<BUILD_INTERFACE:${ARG_OUT_DIR}>)
+  # The headers this call generates, and nothing else of OUT_DIR: what an install
+  # names, so that a file an earlier build left there is never installed.
+  set_target_properties(${target} PROPERTIES HYPHA_GENERATED_HEADERS "${generated_headers}")
   add_dependencies(${target} ${target}_generate)
-  target_link_libraries(${target} INTERFACE ${package_targets})
+  foreach(dependency ${ARG_DEPENDS})
+    if(TARGET ${dependency})
+      target_link_libraries(${target} INTERFACE ${dependency})
+    endif()
+  endforeach()
 endfunction()

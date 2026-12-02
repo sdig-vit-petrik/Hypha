@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -145,6 +146,24 @@ TEST_F(ConfigViewFixture, RequiredRefusesAMissingValueAndNamesIt)
     EXPECT_TRUE(contains(text, "required parameter not set: absent")) << text;
 }
 
+TEST_F(ConfigViewFixture, RequiredNamesTheOtherScopeThatSetsTheMissingKey)
+{
+    const hypha::ConfigView settings = hypha::config();
+    // A key after a [table] header belongs to that table (#448).
+    EXPECT_EQ(
+        refusal([&settings]() {
+            settings.required<double>("gain");
+        }),
+        "hypha: required parameter not set: gain (found in [controller])"
+    );
+    EXPECT_EQ(
+        refusal([]() {
+            hypha::config("controller").required<int>("count");
+        }),
+        "hypha: required parameter not set: controller.count (found at the top level)"
+    );
+}
+
 TEST_F(ConfigViewFixture, RequiredRefusesAValueOfAnotherType)
 {
     const hypha::ConfigView settings = hypha::config();
@@ -248,13 +267,13 @@ TEST_F(ConfigViewFixture, AListRefusesAMissingNameAScalarAndAnIndexPastTheEnd)
     EXPECT_TRUE(contains(past, "sensors[3]")) << past;
 }
 
-TEST_F(ConfigViewFixture, AListInsideAListEntryIsRefused)
+TEST_F(ConfigViewFixture, AListNotSetInAListEntryIsNamedByItsEntry)
 {
     const hypha::ConfigList sensors = hypha::config().list("sensors");
     const std::string       text = refusal([&sensors]() {
         sensors.at(0).list("inner");
     });
-    EXPECT_TRUE(contains(text, "nested lists are not supported")) << text;
+    EXPECT_TRUE(contains(text, "required list not set: sensors[0].inner")) << text;
 }
 
 TEST(ConfigConstraints, NumberConstraintsRefuseNonFiniteAndOutOfRangeValues)
@@ -434,4 +453,33 @@ TEST(ConfigContextTest, RefusesAnInvalidFileAndAConflictingContext)
     }
     std::filesystem::remove(firstPath);
     std::filesystem::remove(secondPath);
+}
+
+TEST(ConfigFileTest, ReadsAFileApartFromTheConfigurationOfTheProcess)
+{
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "hypha_config_file_test";
+    std::filesystem::create_directories(directory);
+    {
+        std::ofstream(directory / "node.toml") << "count = 1\n";
+        std::ofstream(directory / "other.toml") << "count = 2\n"
+                                                   "model = 'm.bin'\n"
+                                                   "[limits]\n"
+                                                   "max = [1.0, 2.0]\n";
+    }
+    {
+        hypha::ConfigContext    context((directory / "node.toml").string());
+        const hypha::ConfigFile file((directory / "other.toml").string());
+        EXPECT_EQ(file.view().required<int64_t>("count"), 2);
+        EXPECT_EQ(hypha::config().required<int64_t>("count"), 1);
+        EXPECT_EQ(file.view().path("model"), (directory / "m.bin").string());
+        EXPECT_EQ(file.view("limits").unreadKeys(), (std::vector<std::string>{"limits.max"}));
+        EXPECT_EQ(
+            (file.view("limits").requiredArray<double, 2>("max")), (std::array<double, 2>{1.0, 2.0})
+        );
+        EXPECT_TRUE(file.view().unreadKeys().empty());
+        EXPECT_TRUE(hypha::config().unreadKeys().empty());
+    }
+    EXPECT_THROW(hypha::ConfigFile((directory / "absent.toml").string()), hypha::ConfigError);
+    std::filesystem::remove_all(directory);
 }

@@ -4,33 +4,35 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use hypha_cycle::StagedMessage;
+use hypha_core::introspection::Supervision;
+use hypha_cycle::clock_barrier::check_clock_value;
+use hypha_cycle::{CycleRuntime, StagedMessage};
 
-use super::image::{HyphaCycleEmission, HyphaCycleImage};
+use super::image::{EmissionView, ImageView, OutputBuffer};
 use super::source::CycleInputSource;
 use super::types::{
-    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleTime,
+    HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth,
+    HyphaCycleTime,
 };
-use crate::introspection::IntrospectionRow;
-use crate::loan::HyphaLoan;
+use crate::introspection::{IntrospectionRow, input_mode};
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
-use crate::waitset::{HyphaAttachmentId, HyphaCallbackResult, HyphaWaitSet};
+use crate::waitset::{HyphaAttachmentId, HyphaWaitSet};
 
 /// Names one cycle of a `WaitSet`: never zero, and never the id of another cycle of
 /// that `WaitSet`, live or destroyed.
 pub type CycleId = u64;
 
-/// The C step callback of a cycle and its context, owned by the cycle until its
-/// destruction. Its drop releases the context, once, after no step can run again.
+/// The step of a cycle and its context, owned by the cycle until its destruction. Its
+/// drop releases the context, once, after no step can run again.
 pub trait CycleStepHandler: Send {
-    /// Run one step.
+    /// Run one step on the frozen `image`, at `time`, staging its messages in `emission`.
     fn step(
         &mut self,
-        image: *const HyphaCycleImage,
-        time: *const HyphaCycleTime,
-        emission: *mut HyphaCycleEmission,
-    ) -> HyphaCallbackResult;
+        image: &ImageView<'_>,
+        time: &HyphaCycleTime,
+        emission: &mut EmissionView<'_, '_>,
+    ) -> crate::status::CallbackAction;
 }
 
 /// What any thread may read of one cycle, while a step runs too. `hypha_cycle_health`
@@ -40,10 +42,27 @@ pub struct CycleSnapshots {
     pub(crate) name: String,
     pub(crate) period_nanos: i64,
     pub(crate) committed: AtomicBool,
-    pub(crate) health: Mutex<HyphaCycleHealth>,
-    pub(crate) bindings: Mutex<Vec<HyphaCycleBindingView>>,
-    /// The source counters of each input, in binding order, at the last step.
-    pub(crate) input_counts: Mutex<Vec<InputCounts>>,
+    /// The health and binding views of the last finished step, written once per step.
+    pub(crate) last_step: Mutex<LastStep>,
+    /// The distribution of the step durations, which `~/state` reports.
+    pub(crate) step_times: Mutex<hypha_cycle::StepTimes>,
+}
+
+/// What a cycle reports of its last finished step, under one lock.
+#[derive(Default)]
+pub(crate) struct LastStep {
+    pub(crate) health: HyphaCycleHealth,
+    pub(crate) bindings: Vec<HyphaCycleBindingView>,
+    /// The source counters of each input, in binding order.
+    pub(crate) input_counts: Vec<InputCounts>,
+}
+
+impl CycleSnapshots {
+    /// Count a step of `duration_nanos` whose capture began at host monotonic `steady_nanos`.
+    pub(crate) fn record_step_time(&self, duration_nanos: u64, steady_nanos: i64) {
+        let steady = u64::try_from(steady_nanos).unwrap_or(0);
+        crate::locked(&self.step_times).record(duration_nanos, steady);
+    }
 }
 
 // Another thread reads it during a run (`hypha_cycle_health`, `hypha_cycle_binding`).
@@ -79,9 +98,9 @@ pub(crate) struct InputCounts {
 #[derive(Default)]
 pub(crate) struct CycleStep {
     pub(crate) attachment: HyphaAttachmentId,
-    /// The listener registration that wakes a triggered cycle. Zero for a rate cycle, and
-    /// for a wildcard trigger.
-    pub(crate) trigger_attachment: HyphaAttachmentId,
+    /// The listener registrations that wake a triggered cycle, one per trigger topic that
+    /// has a listener (a wildcard has none). Empty for a rate cycle.
+    pub(crate) trigger_attachments: Vec<HyphaAttachmentId>,
     /// The step callback with its context. `None` only while the cycle drops.
     pub(crate) callback: Option<Box<dyn CycleStepHandler>>,
     pub(crate) runtime: hypha_cycle::CycleRuntime,
@@ -92,22 +111,19 @@ pub(crate) struct CycleStep {
     /// The port name of each input, in binding order, empty for a port without a table.
     pub(crate) port_names: Vec<String>,
     pub(crate) outputs: Vec<CycleOutput>,
-    /// The TF inputs, each over two of the input bindings, in bind order.
-    pub(crate) transforms: Vec<super::transforms::TfInput>,
     /// Per-tick emission staging, retained between timer firings. `None` is a dropped message.
-    pub(crate) emissions: Vec<StagedMessage<Option<HyphaLoan>>>,
+    pub(crate) emissions: Vec<StagedMessage<Option<OutputBuffer>>>,
+    /// The loans of the step's outputs, by token, retained between steps and empty there.
+    pub(crate) lent: Vec<Option<super::image::LentMessage>>,
     /// Callback supervision scratch, allocated once at commit.
     pub(super) supervision: Vec<RefCell<super::image::SupervisionCopy>>,
     pub(crate) class_based: bool,
-    pub(crate) scheduled_nanos: i64,
-    /// The data-time cut of the replay step that runs next, set by the dispatcher. `None`
-    /// for a step in host time, which drains its own inputs.
-    pub(crate) input_cut: Option<i64>,
-    /// The trigger samples the next step of a triggered cycle takes: one for a trigger
-    /// step, zero for a fallback step.
-    pub(crate) trigger_take: Option<usize>,
     /// The `/clock` driver settings of a simulator cycle. `None` for any other cycle.
     pub(crate) driver: Option<super::DriverSetup>,
+    /// The cycle's servers (`Requests` ports) and clients (`Calls` ports).
+    pub(crate) services: crate::service::CycleServices,
+    /// What the last step asked of its wake-up instant. The dispatcher takes it after the step.
+    pub(crate) deadline_request: super::types::DeadlineRequest,
 }
 
 impl Cycle {
@@ -159,4 +175,107 @@ impl Drop for Cycle {
     fn drop(&mut self) {
         drop(self.step.get_mut().callback.take());
     }
+}
+
+/// The driver settings of an uncommitted cycle.
+#[derive(Debug, Clone)]
+pub(crate) struct DriverSetup {
+    pub(crate) options: HyphaClockDriverOptions,
+    pub(crate) expected: Vec<String>,
+}
+
+/// Makes the uncommitted rate cycle `cycle` of `set` drive `/clock` with `options`.
+///
+/// # Errors
+/// `InvalidArgument` for a cycle `set` does not hold, a start `/clock` cannot carry (negative,
+/// or 2^32 seconds or more: the reason is then the thread's `hypha_last_error`), a zero
+/// timeout, a negative or non-finite factor, a triggered cycle; `InvalidState` for a committed
+/// cycle or a running `WaitSet`.
+pub fn cycle_set_clock_driver(
+    set: &HyphaWaitSet,
+    cycle: CycleId,
+    options: HyphaClockDriverOptions,
+) -> Result<(), Error> {
+    let cycle = set.cycle(cycle)?;
+    let mut registration = cycle.configurable(set)?;
+    let factor = options.real_time_factor;
+    if let Err(reason) = check_clock_value(options.start_nanos) {
+        return Err(crate::last_error::refuse(Error::InvalidArgument, &reason));
+    }
+    let refused = options.timeout_nanos == 0
+        || !factor.is_finite()
+        || factor < 0.0
+        || cycle.period_nanos() == 0
+        || !registration.runtime.triggers().is_empty();
+    if refused {
+        return Err(Error::InvalidArgument);
+    }
+    let expected = registration.driver.take().map(|setup| setup.expected).unwrap_or_default();
+    registration.driver = Some(DriverSetup { options, expected });
+    Ok(())
+}
+
+/// Adds `name` to the participants the clock driver of the cycle `cycle` of `set` waits for.
+///
+/// # Errors
+/// `InvalidArgument` for a cycle `set` does not hold, an empty name or a cycle that
+/// drives no clock; `InvalidState`
+/// for a committed cycle or a running `WaitSet`.
+pub fn cycle_expect_participant(
+    set: &HyphaWaitSet,
+    cycle: CycleId,
+    name: &str,
+) -> Result<(), Error> {
+    let cycle = set.cycle(cycle)?;
+    let mut registration = cycle.configurable(set)?;
+    if name.is_empty() {
+        return Err(Error::InvalidArgument);
+    }
+    let setup = registration.driver.as_mut().ok_or(Error::InvalidArgument)?;
+    if !setup.expected.iter().any(|known| known == name) {
+        setup.expected.push(name.to_owned());
+    }
+    Ok(())
+}
+
+/// The health counters of the cycle of `snapshots` now.
+#[must_use]
+pub fn cycle_health(snapshots: &CycleSnapshots) -> HyphaCycleHealth {
+    crate::locked(&snapshots.last_step).health
+}
+
+/// The view of input `binding_index` of the cycle of `snapshots` after its last step.
+///
+/// # Errors
+/// `InvalidArgument` for an unknown binding.
+pub fn cycle_binding(
+    snapshots: &CycleSnapshots,
+    binding_index: u32,
+) -> Result<HyphaCycleBindingView, Error> {
+    let index = hypha_cycle::widen(binding_index);
+    let last_step = crate::locked(&snapshots.last_step);
+    last_step.bindings.get(index).copied().ok_or(Error::InvalidArgument)
+}
+
+/// Copy the capture options and the current supervision of input `index` into its row.
+pub(super) fn refresh_input_row(
+    rows: &[IntrospectionRow],
+    options: &[HyphaCycleBindingOptions],
+    runtime: &CycleRuntime,
+    index: usize,
+) {
+    let Some((row, selected)) = rows.get(index).zip(options.get(index)) else {
+        return;
+    };
+    row.set_input_capture(input_mode(selected));
+    let supervision = runtime.binding_capture(index).and_then(|capture| capture.supervision());
+    let facts = supervision.map(|supervision| {
+        let limits = supervision.limits();
+        Supervision {
+            silence_nanos: limits.silence_nanos,
+            stagnation_nanos: limits.stagnation_nanos,
+            ignored: supervision.ignored(),
+        }
+    });
+    row.set_input_supervision(facts);
 }

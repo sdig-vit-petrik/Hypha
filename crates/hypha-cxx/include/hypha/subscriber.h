@@ -22,7 +22,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -38,8 +37,11 @@ class Node;
 
 /// @brief Typed subscriber that the node's WaitSet drives. Node::subscribe() creates one.
 ///
-/// The run delivers every sample to the callback and keeps the newest one for
-/// latestSample(). It delivers only frames whose schema hash is that of M.
+/// The run delivers every sample to the callback; a callback that wants the newest value
+/// stores it. It reads the stream of M's MD5 on the topic: a topic carries one stream
+/// for each type, and each version of a type, so the frames of another type never reach it.
+/// Without a publisher of M after 5 s it logs a warning that names the types published
+/// on the topic instead.
 ///
 /// A topic with `*` is a pattern: `*` is a whole segment (`/a/*`), `**` only the last
 /// one (`/a/**`). It resolves once, at creation, to the topics that exist then.
@@ -57,10 +59,10 @@ class Subscriber
     {
         std::shared_ptr<State> state;
 
-        void operator()(const ConstPtr& message, uint64_t transportSentNanos) const
+        void operator()(const ConstPtr& message, uint64_t /*transportSentNanos*/) const
         {
-            if (this->state) {
-                this->state->onMessage(message, transportSentNanos);
+            if (this->state && this->state->userCallback) {
+                this->state->userCallback(message);
             }
         }
     };
@@ -82,32 +84,6 @@ class Subscriber
         return this->shared->topicName;
     }
 
-    /// The newest delivered message and its transport send time.
-    struct LatestSample
-    {
-        ConstPtr message;
-        Time     transportSent;
-    };
-
-    /// @brief The newest message and its transport send time, from one delivery.
-    /// @return The sample, or NotAvailable before one arrives or when disabled.
-    std::expected<LatestSample, Status> latestSample() const
-    {
-        const std::lock_guard<std::mutex> lock(this->shared->mutex);
-        const bool                        nothingHeld = !this->handle || !this->shared->latest;
-        if (nothingHeld) {
-            return std::unexpected(Status::NotAvailable);
-        }
-        return LatestSample{this->shared->latest, this->shared->latestSent};
-    }
-
-    /// @brief Messages this subscription delivered. Unsigned, so it wraps.
-    uint64_t messageCount() const
-    {
-        const std::lock_guard<std::mutex> lock(this->shared->mutex);
-        return this->shared->count;
-    }
-
     /// @brief Frames this subscriber lost before it read them, a queue overflow among them.
     ///        Any thread may read it while the node runs.
     /// @throws std::runtime_error when the library refuses the read.
@@ -126,7 +102,8 @@ class Subscriber
   private:
     friend class Node;
 
-    /// @throws std::runtime_error naming the port or topic when the endpoint is refused.
+    /// @throws ConfigError when its port table is missing or refused, or the policy
+    ///         mismatches (QosMismatch); std::runtime_error for any other refusal.
     Subscriber(
         const detail::TopicSource&      source,
         Callback                        callback,
@@ -134,22 +111,19 @@ class Subscriber
     )
         : shared(std::make_shared<State>())
     {
-        const std::expected<std::string, Status> topic = source.resolve();
-        if (!topic) {
-            throw std::runtime_error(detail::failureText(source.describe(), topic.error()));
-        }
+        const std::string topic = source.resolveOrThrow();
         this->shared->userCallback = std::move(callback);
-        if (topic->empty()) {
+        if (topic.empty()) {
             return;
         }
-        const bool isPattern = topic->find('*') != std::string::npos;
+        const bool isPattern = topic.find('*') != std::string::npos;
         if (!isPattern) {
-            require(validateTopicName(*topic), source.describe());
+            require(validateTopicName(topic), source.describe());
         }
-        this->shared->topicName = *topic;
+        this->shared->topicName = topic;
         this->handle = std::make_shared<backend::SubscriberHandle>(require(
             backend::subscribeWithQos<M>(
-                *topic,
+                topic,
                 backend::declaredSubscriberOptions(backend::policyOf<M>(settings.qos), 0),
                 MessageForwarder{this->shared}
             ),
@@ -163,29 +137,12 @@ class Subscriber
         }
     }
 
+    /// The callback never changes after attach, so the run calls it without a lock.
     struct State
     {
-        mutable std::mutex mutex;
-        ConstPtr           latest;
-        Time               latestSent;
-        uint64_t           count{0};
-        std::string        topicName;
-        Callback           userCallback;
-        bool               connected{false};
-
-        void onMessage(const ConstPtr& message, uint64_t transportSentNanos)
-        {
-            {
-                const std::lock_guard<std::mutex> lock(this->mutex);
-                this->latest = message;
-                this->latestSent = Time::fromNanos(static_cast<int64_t>(transportSentNanos));
-                this->count += 1U;
-            }
-            // The callback never changes after attach, so it is called without the lock.
-            if (this->userCallback) {
-                this->userCallback(message);
-            }
-        }
+        std::string topicName;
+        Callback    userCallback;
+        bool        connected{false};
     };
 
     std::shared_ptr<State>                     shared;

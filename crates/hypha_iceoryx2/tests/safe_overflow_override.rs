@@ -1,6 +1,6 @@
 //! A host iceoryx2.toml with `enable-safe-overflow = false` has no effect on hypha.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 use support::sealed_send;

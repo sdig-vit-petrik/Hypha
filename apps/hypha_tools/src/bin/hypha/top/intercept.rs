@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use hypha_node::sdk::message::DecodeOwned as _;
+use hypha_sdk::message::DecodeOwned as _;
 use hypha_tools::intercept_doc::{
     BackendState, InterceptConfig, InterceptionSpec, InterceptionState, OverrideSpec, load_config,
     parse_config, write_config_atomic,
@@ -16,7 +16,7 @@ use hypha_tools::msg_patch::{
 };
 use hypha_tools::msg_reflect::{MessageSchema, WalkEvent, is_byte_array, walk};
 
-use crate::top::state::TopicStats;
+use crate::top::state::Topics;
 
 /// A backend whose state has not arrived for this long is shown offline.
 pub(crate) const OFFLINE_AFTER: Duration = Duration::from_secs(2);
@@ -415,22 +415,19 @@ fn name_from_topic(topic: &str) -> String {
 /// The topic hints of the focused form field: the topics on the bus whose name
 /// contains the typed text, prefix matches first, each with its type. The name
 /// field has none.
-pub(crate) fn suggestions<'t>(
-    form: &NewForm,
-    topics: &'t BTreeMap<String, TopicStats>,
-) -> Vec<(&'t str, &'t str)> {
+pub(crate) fn suggestions<'t>(form: &NewForm, topics: &'t Topics) -> Vec<(&'t str, &'t str)> {
     if form.field == FormField::Name {
         return Vec::new();
     }
     let typed = form.text(form.field).to_lowercase();
+    // A name of several streams is one hint, with the type of its first.
     let mut hits: Vec<(bool, &str, &str)> = topics
-        .iter()
-        .filter(|(topic, _)| !is_state_topic(topic))
-        .filter_map(|(topic, stats)| {
+        .names()
+        .filter(|topic| !is_state_topic(topic))
+        .filter_map(|topic| {
             let lower = topic.to_lowercase();
-            lower
-                .contains(&typed)
-                .then(|| (!lower.starts_with(&typed), topic.as_str(), stats.data_type.as_str()))
+            let data_type = topics.get(topic).map_or("", |stats| stats.data_type.as_str());
+            lower.contains(&typed).then(|| (!lower.starts_with(&typed), topic, data_type))
         })
         .collect();
     hits.sort_by_key(|(later, _, _)| *later);
@@ -508,7 +505,7 @@ impl InterceptView {
 
     /// Takes one state document.
     pub(crate) fn on_state(&mut self, payload: &[u8], now: Instant) {
-        let decoded = hypha_node::sdk::msgs::std_msgs::String::decode_from(payload)
+        let decoded = hypha_sdk::msgs::std_msgs::String::decode_from(payload)
             .map_err(|error| error.to_string())
             .and_then(|message| {
                 toml::from_str::<BackendState>(&message.data).map_err(|error| error.to_string())
@@ -568,10 +565,10 @@ impl InterceptView {
             .is_none_or(|seen| now.saturating_duration_since(seen) >= OFFLINE_AFTER);
         StatusLine {
             armed: spec.map(|spec| spec.armed),
-            last_error: applied.map_or_default(|state| state.last_error.clone()),
+            last_error: applied.map(|state| state.last_error.clone()).unwrap_or_default(),
             pending: backend.is_some_and(|state| state.applied_revision < self.written_revision),
             offline,
-            config_error: backend.map_or_default(|state| state.config_error.clone()),
+            config_error: backend.map(|state| state.config_error.clone()).unwrap_or_default(),
             message: self.message.clone(),
         }
     }
@@ -588,7 +585,7 @@ impl InterceptView {
         &mut self,
         code: KeyCode,
         modifiers: KeyModifiers,
-        topics: &BTreeMap<String, TopicStats>,
+        topics: &Topics,
         default_input: Option<&str>,
     ) -> bool {
         if self.form.is_some() {
@@ -641,7 +638,7 @@ impl InterceptView {
         true
     }
 
-    fn focus_pane(&mut self, pane: Pane, topics: &BTreeMap<String, TopicStats>) {
+    fn focus_pane(&mut self, pane: Pane, topics: &Topics) {
         self.focus = Some(pane);
         if pane == Pane::Editor {
             self.open_edit(topics);
@@ -693,7 +690,7 @@ impl InterceptView {
         }
     }
 
-    fn open_edit(&mut self, topics: &BTreeMap<String, TopicStats>) {
+    fn open_edit(&mut self, topics: &Topics) {
         let Some(TreeRow { path, kind: RowKind::Scalar { type_name, span }, .. }) =
             self.selected_row().cloned()
         else {
@@ -710,7 +707,7 @@ impl InterceptView {
             .and_then(|wire| read_scalar(&type_name, wire).ok());
         let width = integer_width(&type_name).map_or(0, |bytes| bytes.saturating_mul(8));
         let mut bits = vec![BitState::Keep; width];
-        let mut text = current.as_ref().map_or_default(edit_text);
+        let mut text = current.as_ref().map(edit_text).unwrap_or_default();
         match stored {
             Some(OverrideSpec::Value { value }) => text = value,
             Some(OverrideSpec::Bits { set, clear }) => {
@@ -877,7 +874,7 @@ impl InterceptView {
         self.edit = None;
     }
 
-    fn form_key(&mut self, code: KeyCode, topics: &BTreeMap<String, TopicStats>) {
+    fn form_key(&mut self, code: KeyCode, topics: &Topics) {
         let Some(form) = self.form.as_mut() else { return };
         let hints: Vec<String> =
             suggestions(form, topics).into_iter().map(|(topic, _)| topic.to_owned()).collect();
@@ -1020,16 +1017,16 @@ fn remove_char(text: &mut String, at: usize) {
 }
 
 #[cfg(test)]
-#[allow(
+#[expect(
     clippy::expect_used,
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
+    reason = "a failing test stops with its message"
 )]
 pub(crate) mod tests {
     use super::*;
     use crate::top::state::AppState;
-    use hypha_node::sdk::message::EncodeInto as _;
+    use hypha_sdk::message::EncodeInto as _;
     use hypha_tools::intercept_doc::InterceptionState;
 
     pub(crate) const ROOT: &str = "test_msgs/Battery";
@@ -1060,8 +1057,7 @@ MSG: test_msgs/Cell\nfloat32 voltage\n";
                 ..InterceptionState::default()
             }],
         };
-        let message =
-            hypha_node::sdk::msgs::std_msgs::String { data: toml::to_string(&state).unwrap() };
+        let message = hypha_sdk::msgs::std_msgs::String { data: toml::to_string(&state).unwrap() };
         let mut buffer = vec![0; message.encoded_len()];
         message.encode_into(&mut buffer).unwrap();
         buffer
@@ -1437,7 +1433,7 @@ MSG: test_msgs/Cell\nfloat32 voltage\n";
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 mod guard_tests {
     use super::*;
 

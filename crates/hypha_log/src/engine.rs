@@ -384,8 +384,10 @@ impl Engine {
 fn in_context(error: LogError, file: &Path, sink: &str) -> LogError {
     let prefix = format!("{}: [log.sink.{sink}] path: ", file.display());
     match error {
-        LogError::InvalidArgument(message) => LogError::InvalidArgument(prefix + &message),
-        LogError::InvalidState(message) => LogError::InvalidState(prefix + &message),
+        LogError::InvalidArgument(message) => {
+            LogError::InvalidArgument(format!("{prefix}{message}"))
+        }
+        LogError::InvalidState(message) => LogError::InvalidState(format!("{prefix}{message}")),
         LogError::ResourceLimit => LogError::ResourceLimit,
     }
 }
@@ -427,6 +429,15 @@ pub fn prepare(table: &toml::Table, parameter_file: &Path) -> Result<PreparedCon
         }
         LogError::ResourceLimit => {}
     })
+}
+
+/// Validate `table`, the `log` table of `parameter_file`, without opening a file.
+///
+/// # Errors
+///
+/// `InvalidArgument` for an invalid table.
+pub fn validate(table: &toml::Table, parameter_file: &Path) -> Result<(), LogError> {
+    config::parse(table, parameter_file).map(drop)
 }
 
 /// Make a prepared configuration the process configuration until the process ends.

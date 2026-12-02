@@ -1,5 +1,5 @@
 //! Helpers shared by the integration tests.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 
 use std::error::Error;
 use std::path::{Path, PathBuf};

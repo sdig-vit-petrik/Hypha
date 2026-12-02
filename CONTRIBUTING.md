@@ -6,17 +6,17 @@ framework would accept. Simple and robust comes before clever or fast.
 
 ## How a change is made
 
-1. **An issue first.** Every change has one, except a typo-sized fix. It states the
+1. An issue first: every change has one, except a typo-sized fix. It states the
    problem, the proposal, what was rejected and when it is done. The issue forms ask for
    exactly that.
-2. **A branch from `develop`**, named `<type>/<issue>-<slug>` (`fix/126-invalid-data`).
+2. A branch from `develop`, named `<type>/<issue>-<slug>` (`fix/126-invalid-data`).
    `main` holds releases only ([docs/release-policy.md](docs/release-policy.md) §7).
-3. **The smallest complete change.** Reproduce a defect in a test before fixing it.
+3. Make the smallest complete change. Reproduce a defect in a test before fixing it.
    Replace an old mechanism instead of keeping a compatibility path. Update the
    documents the change affects in the same pull request.
-4. **Commits** name the issue in a trailer: `Refs #N` while the work goes on,
+4. Commits name the issue in a trailer: `Refs #N` while the work goes on,
    `Fixes #N` in the commit that finishes it.
-5. **A pull request into `develop`** that says what changed, which checks ran with
+5. A pull request into `develop` that says what changed, which checks ran with
    their results, and what did not run.
 
 ## Checks
@@ -31,6 +31,16 @@ framework would accept. Simple and robust comes before clever or fast.
 `./test.sh` cleans only its own test domains (`hypha clean --domain t_`), so it runs
 beside a running hypha system. A change to the C ABI, the transport, the build or the
 installation needs the full `./test.sh`.
+
+## Moving the Rust toolchain
+
+One version, in three places that `check.sh` keeps equal: `channel` in
+`rust-toolchain.toml`, `ARG HYPHA_RUST_VERSION` in `docker/Dockerfile`, and, as its
+major.minor, `rust-version` in `Cargo.toml`. The version is the highest `rust-version` of
+the dependencies: no older than they allow, no newer than needed, so the compiler every
+build uses is the MSRV that Cargo promises. `check.sh` fails when a dependency update
+raises it. Then move all three in one change, fix what the new lints report, and run
+`./check.sh` and `./test.sh`, and rebuild the builder image (`./docker/build.sh builder`).
 
 ## Rules worth knowing before you start
 

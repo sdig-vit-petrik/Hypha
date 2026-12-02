@@ -344,7 +344,7 @@ fn a_type_shared_by_many_paths_is_hashed_once() {
 
 /// The identity of `definition_text` as `type_name`, computed by the resolver so the refusal
 /// keeps its reason.
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn resolver_result(type_name: &str, definition_text: &str) -> Result<String, ResolveError> {
     let (package, name) = type_name.split_once('/').expect("type name has a package");
     let root = TypeName::new(package, name);

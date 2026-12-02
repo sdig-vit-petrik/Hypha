@@ -20,10 +20,13 @@
 # On Linux they are the host's directories; the registry is target/linux-cargo-registry.
 #
 # Environment: HYPHA_BUILDER_IMAGE uses that image instead of building one.
+# RUSTC_WRAPPER, CARGO_INCREMENTAL, SCCACHE_DIR, SCCACHE_CACHE_SIZE and
+# CMAKE_<C|CXX>_COMPILER_LAUNCHER reach the command when set: the image has sccache,
+# and SCCACHE_DIR must be a path inside the checkout.
 set -euo pipefail
 
 if [[ $# -eq 0 ]]; then
-  sed -n '2,22p' "$0" >&2
+  sed -n '2,25p' "$0" >&2
   exit 2
 fi
 
@@ -65,7 +68,13 @@ jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-$((memory_gb / 2 > 0 ? memory_gb / 2 : 1))}"
 tty=()
 [[ -t 0 && -t 1 ]] && tty=(-it)
 
-docker run --rm "${tty[@]}" "${mounts[@]}" -w "$PWD" \
+# The compiler cache of the caller, when it sets one (CI does: .github/workflows/ci.yml).
+cache=()
+for name in RUSTC_WRAPPER CARGO_INCREMENTAL SCCACHE_DIR SCCACHE_CACHE_SIZE \
+            CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER; do
+  [[ -n "${!name:-}" ]] && cache+=(-e "$name")
+done
+docker run --rm "${tty[@]}" "${mounts[@]}" "${cache[@]}" -w "$PWD" \
   --user "$(id -u):$(id -g)" -e HOME=/tmp -e CMAKE_BUILD_PARALLEL_LEVEL="$jobs" \
   -e CTEST_PARALLEL_LEVEL="${CTEST_PARALLEL_LEVEL:-$jobs}" \
   -e HYPHA_BUILDER_IMAGE="$image" -e HYPHA_BUILDER_IMAGE_ID="$image_id" \

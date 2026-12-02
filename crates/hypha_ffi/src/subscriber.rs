@@ -1,26 +1,24 @@
 //! The C ABI wrappers of `hypha_node::subscriber`.
 
-use crate::status::try_guard;
-use hypha_node::HyphaSubscriberOptions;
-use hypha_node::qos::read_declaration;
-use hypha_node::safe::{
-    HyphaNode, HyphaSubscriber, SubscriberIdentity, SubscriberSettings, subscribe_typed,
-    subscriber_publisher_count,
-};
-use hypha_node::status::HyphaStatus;
-mod counters;
-mod missing;
-mod read;
-pub use counters::hypha_subscriber_counters;
-pub use missing::hypha_subscriber_missing_sequences;
-pub use read::{hypha_subscriber_destroy, hypha_subscriber_topic};
-
-use crate::boundary::{borrow_str, handle_ref, read_in, require_non_null, write_out};
 use std::os::raw::c_char;
 use std::sync::Arc;
 
+use crate::boundary::{
+    borrow_str, handle_ref, qos_name, read_in, require_non_null, try_guard, write_out, write_text,
+};
+use hypha_node::qos::read_declaration;
+use hypha_node::safe::{
+    HyphaNode, HyphaSubscriber, SubscriberIdentity, SubscriberSettings, subscribe_typed,
+    subscriber_counters, subscriber_topic,
+};
+use hypha_node::status::HyphaStatus;
+use hypha_node::{HyphaSubscriberCounters, HyphaSubscriberOptions};
+
 /// Subscribe to `topic` with `options` and record `data_type` (null: empty) in the node
-/// introspection. `definition` (length 0: none) is the definition of `expected_md5`
+/// introspection. A topic carries one stream for each schema: with `expected_md5` the
+/// subscriber reads that schema's stream alone, and without one (length 0) every stream of
+/// the topic that exists at creation, polled, creating none (`NotAvailable` when there is
+/// none). `definition` (length 0: none) is the definition of `expected_md5`
 /// (length 0: none); with one, a non-empty `data_type` and a valid `expected_md5` are
 /// required (`InvalidSchema` otherwise). `InvalidArgument`: a null `node`, `options` or
 /// `out`. `InvalidTopic`: a `~/` topic on a CLI tool node.
@@ -29,7 +27,6 @@ use std::sync::Arc;
 /// `options` points to an initialized [`HyphaSubscriberOptions`]. The caller releases the
 /// subscriber with `hypha_subscriber_destroy`.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn hypha_subscribe_typed(
     node: *mut HyphaNode,
     topic: *const c_char,
@@ -61,7 +58,7 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
         require_non_null(out)?;
         let topic = unsafe { borrow_str(topic, topic_len) }?;
         let identity = SubscriberIdentity { data_type, expected_md5, definition };
-        let qos_name = unsafe { crate::boundary::qos_name(&options.qos) }?;
+        let qos_name = unsafe { qos_name(&options.qos) }?;
         let declaration = read_declaration(&options.qos, qos_name)?;
         let settings = SubscriberSettings {
             depth: options.depth,
@@ -74,18 +71,76 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
     })
 }
 
-/// Write the number of publishers currently connected to the subscriber's topic to
-/// `out`. `InvalidArgument`, with `out` unwritten, when `subscriber` or `out` is null.
+/// Write the nine counters of `subscriber` to `*out`: eight are the values of the
+/// subscriber metrics of the same names, and `other_schemas`, which may be
+/// `HYPHA_NOT_CHECKED`, has no metric. Each is read atomically, the nine not at one instant. Any
+/// thread may call it. `InvalidArgument`, with `*out` unwritten, when `subscriber` or
+/// `out` is null.
 ///
 /// # Safety
-/// `subscriber` is null or live. `out` is null or one writable `size_t`.
+/// `subscriber` is null or live for the call. `out` is null or one writable
+/// `HyphaSubscriberCounters`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_subscriber_publisher_count(
+pub unsafe extern "C" fn hypha_subscriber_counters(
     subscriber: *const HyphaSubscriber,
-    out: *mut usize,
+    out: *mut HyphaSubscriberCounters,
 ) -> HyphaStatus {
     try_guard(|| {
-        let count = subscriber_publisher_count(unsafe { handle_ref(subscriber) }?)?;
-        unsafe { write_out(out, count) }
+        require_non_null(out)?;
+        // SAFETY: `subscriber` is null or live by the caller's contract.
+        let endpoint = unsafe { handle_ref(subscriber) }?;
+        let counters = subscriber_counters(endpoint);
+        // SAFETY: `out` is non-null (checked above) and writable by the caller's contract.
+        unsafe { write_out(out, counters) }
     })
+}
+
+/// Write the cumulative count of frames this subscriber lost before it read them (the
+/// sequence values skipped between accepted frames, per publisher) to `out`.
+/// `InvalidArgument`, with `out` unwritten, when `subscriber` or `out` is null.
+///
+/// # Safety
+/// `subscriber` is null or live. `out` is null or one writable `uint64_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_subscriber_missing_sequences(
+    subscriber: *const HyphaSubscriber,
+    out: *mut u64,
+) -> HyphaStatus {
+    try_guard(|| {
+        let missing = unsafe { handle_ref(subscriber) }?.missing_sequences();
+        unsafe { write_out(out, missing) }
+    })
+}
+
+/// Write the topic `subscriber` resolved at creation, and its length to `out_len`.
+/// `TooLarge` when `capacity` is too small; `out_len` then holds the length.
+///
+/// # Safety
+/// `subscriber` is null or live. `out` is null or `capacity` writable bytes. `out_len`
+/// points to a writable `size_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_subscriber_topic(
+    subscriber: *const HyphaSubscriber,
+    out: *mut c_char,
+    capacity: usize,
+    out_len: *mut usize,
+) -> HyphaStatus {
+    try_guard(|| {
+        let endpoint = unsafe { handle_ref(subscriber) }?;
+        unsafe { write_text(subscriber_topic(endpoint), out, capacity, out_len) }
+    })
+}
+
+/// Release the caller's subscriber handle; a `WaitSet` registration that shares it keeps
+/// it alive until the detach. Null does nothing.
+///
+/// # Safety
+/// `subscriber` must come from `hypha_subscribe_typed` and must not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_subscriber_destroy(subscriber: *mut HyphaSubscriber) {
+    if subscriber.is_null() {
+        return;
+    }
+    // SAFETY: the handle is one `Arc` owner, used no more by the caller.
+    drop(unsafe { Arc::from_raw(subscriber.cast_const()) });
 }

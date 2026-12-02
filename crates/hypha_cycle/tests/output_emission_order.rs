@@ -2,13 +2,12 @@
 
 mod common;
 use common::RunIteration;
-use hypha_cycle::{CycleRuntime, CycleTime, OutputError, OutputFailurePolicy};
+use hypha_cycle::{CycleRuntime, CycleTime, OutputError};
 
 fn runtime(output_count: usize, per_output_limit: u32, payload_limit: usize) -> CycleRuntime {
     let mut runtime = CycleRuntime::new();
     for _ in 0..output_count {
-        let added =
-            runtime.add_output(OutputFailurePolicy::FailRun, payload_limit, per_output_limit);
+        let added = runtime.add_output(payload_limit, per_output_limit);
         assert!(added.is_ok(), "output binding failed: {added:?}");
     }
     runtime
@@ -136,4 +135,14 @@ fn output_send_failure_keeps_prior_successes_in_call_order() {
     assert_eq!(result, Err(6));
     assert_eq!(sent, [(1, vec![11]), (0, vec![21])]);
     assert_eq!(runtime.health().output_attempts, 2);
+}
+
+/// The text a refused send carries into the step's report (#193).
+#[test]
+fn a_refused_send_names_its_cause() {
+    assert_eq!(
+        OutputError::PoolExhausted.to_string(),
+        "transport refused a loan because its pool is currently exhausted"
+    );
+    assert_eq!(OutputError::Failure(6).to_string(), "publication failed with status code 6");
 }

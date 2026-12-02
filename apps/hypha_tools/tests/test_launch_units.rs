@@ -1,13 +1,10 @@
 //! Tests for launch units file parsing, validation, and topological sorting.
 
-#![allow(clippy::unwrap_used)]
-#![allow(clippy::indexing_slicing)]
-#![allow(clippy::cast_possible_truncation)]
-#![allow(clippy::cast_sign_loss)]
-#![allow(clippy::cast_precision_loss)]
+#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
+#![expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
 
 use hypha_tools::launch_units::{
-    DEFAULT_HISTORY_LIMIT, RestartPolicy, is_valid_launch_name, parse_units_file,
+    DEFAULT_HISTORY_LIMIT, RestartPolicy, expand_unit_env, is_valid_launch_name, parse_units_file,
 };
 use std::fs;
 
@@ -314,5 +311,111 @@ fn accepts_zero_restart_delay() {
     );
     let parsed = parse_units_file(&path).unwrap();
     assert!(parsed.units[0].restart_delay_seconds.abs() < 1e-9);
+    let _ = fs::remove_file(path);
+}
+
+/// The keys of a unit's scheduling (#369): what each platform takes, and every refusal.
+#[test]
+fn scheduling_keys_parse_on_their_platform_and_refuse_with_their_name() {
+    use hypha_sdk::sys::{Policy, Scheduling};
+    let unit = |keys: &str| format!("[[units]]\nname = \"u\"\nexec = \"/bin/u\"\n{keys}\n");
+    let parse = |keys: &str| {
+        let path = write_temp_toml("scheduling", &unit(keys));
+        let parsed = parse_units_file(&path);
+        let _ = fs::remove_file(&path);
+        parsed.map(|parsed| parsed.units[0].scheduling.clone())
+    };
+    assert_eq!(parse("").unwrap(), Scheduling::default());
+    assert_eq!(parse("nice = 5").unwrap(), Scheduling { nice: Some(5), ..Scheduling::default() });
+    assert_eq!(parse("nice = -20").unwrap().nice, Some(-20));
+    let linux = cfg!(target_os = "linux");
+    // (keys, the text of the refusal; "" when the platform takes them)
+    let cases: [(&str, &str, &str); 11] = [
+        ("nice = 20", "nice 20 is not in -20..=19", "nice 20 is not in -20..=19"),
+        ("qos = \"utility\"", "qos is not supported", "qos is not supported"),
+        ("scheduler = \"fifo\"\npriority = 20", "", "scheduler is a Linux key"),
+        ("scheduler = \"rr\"\npriority = 99", "", "scheduler is a Linux key"),
+        ("scheduler = \"other\"", "", "scheduler is a Linux key"),
+        ("scheduler = \"fifo\"", "needs a priority", "scheduler is a Linux key"),
+        ("priority = 10", "priority needs scheduler", "priority is a Linux key"),
+        (
+            "scheduler = \"fifo\"\npriority = 100",
+            "priority 100 is not in 1..=99",
+            "scheduler is a Linux key",
+        ),
+        ("scheduler = \"idle\"", "scheduler 'idle' is not one of", "scheduler is a Linux key"),
+        ("cpus = [2, 3]", "", "cpus is a Linux key"),
+        ("cpus = [2, 2]", "cpu 2 is listed twice", "cpus is a Linux key"),
+    ];
+    for (keys, on_linux, elsewhere) in cases {
+        let expected = if linux { on_linux } else { elsewhere };
+        match parse(keys) {
+            Ok(_) => assert!(expected.is_empty(), "{keys}: accepted, expected '{expected}'"),
+            Err(error) => {
+                assert!(!expected.is_empty(), "{keys}: refused: {error}");
+                assert!(error.contains(expected), "{keys}: '{error}' does not say '{expected}'");
+                assert!(error.contains("unit 'u'"), "{keys}: '{error}' names no unit");
+            }
+        }
+    }
+    if linux {
+        let scheduling = parse("scheduler = \"fifo\"\npriority = 20\ncpus = [0]").unwrap();
+        assert_eq!(scheduling.policy, Some(Policy::Fifo(20)));
+        assert_eq!(scheduling.cpus, vec![0]);
+    }
+}
+
+/// `${VAR}` and `${VAR:-default}` in env values come from the environment of
+/// `hypha launch`; `$$` is one `$`; a broken or unset reference names the unit and key (#407).
+#[test]
+fn env_values_expand_variables_and_refuse_an_unset_one() {
+    let lookup = |variable: &str| match variable {
+        "LOCKSTEP" => Some("1".to_string()),
+        "EMPTY" => Some(String::new()),
+        _ => None,
+    };
+    let expanded = [
+        ("${LOCKSTEP:-0}", "1"),
+        ("${UNSET:-0}", "0"),
+        ("${EMPTY:-0}", "0"),
+        ("${UNSET:-}", ""),
+        ("a${LOCKSTEP}b${LOCKSTEP}", "a1b1"),
+        ("$$", "$"),
+        ("$${LOCKSTEP}", "${LOCKSTEP}"),
+        ("$HOME and $", "$HOME and $"),
+        ("plain", "plain"),
+    ];
+    for (value, want) in expanded {
+        let env = expand_unit_env("ekf", [("V".to_string(), value.to_string())], lookup);
+        assert_eq!(env.unwrap().get("V").map(String::as_str), Some(want), "{value}");
+    }
+    let refused = [
+        ("${UNSET}", "UNSET is not set in the environment of hypha launch"),
+        ("${EMPTY}", "EMPTY is not set"),
+        ("${LOCKSTEP", "has no closing"),
+        ("${}", "does not name a variable"),
+        ("${1X:-0}", "does not name a variable"),
+    ];
+    for (value, reason) in refused {
+        let env = expand_unit_env("ekf", [("V".to_string(), value.to_string())], lookup);
+        let error = env.unwrap_err();
+        assert!(error.starts_with(&format!("unit 'ekf': env V = '{value}': ")), "{error}");
+        assert!(error.contains(reason), "{value}: {error}");
+    }
+}
+
+/// The units file reads the environment of the process that parses it.
+#[test]
+fn a_units_file_expands_env_and_refuses_an_unset_variable() {
+    let unit = |value: &str| {
+        format!("[[units]]\nname = \"ekf\"\nexec = \"/bin/ekf\"\n[units.env]\nX = \"{value}\"\n")
+    };
+    let path = write_temp_toml("env_expansion", &unit("${HYPHA_TEST_407_NEVER_SET:-0}"));
+    let parsed = parse_units_file(&path).unwrap();
+    assert_eq!(parsed.units[0].env.get("X").map(String::as_str), Some("0"));
+
+    fs::write(&path, unit("${HYPHA_TEST_407_NEVER_SET}")).unwrap();
+    let error = parse_units_file(&path).unwrap_err();
+    assert!(error.contains("HYPHA_TEST_407_NEVER_SET is not set"), "{error}");
     let _ = fs::remove_file(path);
 }

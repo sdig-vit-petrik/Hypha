@@ -12,6 +12,10 @@ repository.workspace = true
 name = "hypha_ffi"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["testing"]
+testing = []
+
 [dependencies]
 hypha_node = { path = "../hypha_node" }
 hypha_core = { path = "../hypha_core" }
@@ -22,7 +26,6 @@ log = { workspace = true }
 [dev-dependencies]
 hypha_testkit = { path = "../hypha_testkit" }
 hypha_cycle = { path = "../hypha_cycle" }
-hypha_runtime = { path = "../hypha_runtime" }
 hypha_wire = { path = "../hypha_wire" }
 libc = "0.2"
 hypha_msggen = { path = "../hypha_msggen" }

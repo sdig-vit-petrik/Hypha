@@ -2,8 +2,8 @@
 //! ends the current run, so a report wakes a wait at once instead of being found by a poll.
 
 use crate::lock;
-use hypha_node::sdk::waitset::Delivery;
-use hypha_node::sdk::{RawSubscriber, WaitSet};
+use hypha_sdk::waitset::Delivery;
+use hypha_sdk::{RawSubscriber, WaitSet};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -19,9 +19,9 @@ pub(super) struct ReportQueue {
 
 /// The most reports the queue holds between two drains: the player's input depth for
 /// each of the 32 publishers a framework topic admits.
-const QUEUE_LIMIT: usize = hypha_node::sdk::clock_barrier::PROGRESS_DEPTH * 32;
+const QUEUE_LIMIT: usize = hypha_sdk::clock_barrier::PROGRESS_DEPTH * 32;
 
-/// The attachment callback: queue each report, dropping (and counting) beyond the limit.
+/// The attachment callback: queue each report; a full queue drops (and counts) its oldest.
 struct QueueReports {
     queue: Arc<Mutex<ReportQueue>>,
 }
@@ -33,12 +33,19 @@ impl QueueReports {
             queue.malformed = true;
             return;
         };
-        let full = queue.payloads.len() >= QUEUE_LIMIT;
-        if full {
-            queue.dropped = queue.dropped.saturating_add(1);
-            return;
+        queue.keep(payload.to_vec());
+    }
+}
+
+impl ReportQueue {
+    /// Queue `payload`. A full queue drops its oldest report and counts it: a report
+    /// carries its node's whole clock, so the newest one of each node decides.
+    fn keep(&mut self, payload: Vec<u8>) {
+        if self.payloads.len() >= QUEUE_LIMIT {
+            self.payloads.pop_front();
+            self.dropped = self.dropped.saturating_add(1);
         }
-        queue.payloads.push_back(payload.to_vec());
+        self.payloads.push_back(payload);
     }
 }
 
@@ -71,5 +78,23 @@ pub(super) fn take(queue: &Mutex<ReportQueue>) -> Taken {
         payloads: std::mem::take(&mut queue.payloads),
         dropped: std::mem::take(&mut queue.dropped),
         malformed: std::mem::take(&mut queue.malformed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{QUEUE_LIMIT, ReportQueue};
+
+    #[test]
+    fn a_full_queue_keeps_the_newest_reports_and_counts_the_dropped() {
+        let mut queue = ReportQueue::default();
+        for report in 0..QUEUE_LIMIT.saturating_add(2) {
+            queue.keep(report.to_le_bytes().to_vec());
+        }
+        assert_eq!(queue.payloads.len(), QUEUE_LIMIT);
+        assert_eq!(queue.dropped, 2);
+        let newest = QUEUE_LIMIT.saturating_add(1).to_le_bytes().to_vec();
+        assert_eq!(queue.payloads.back(), Some(&newest), "the newest report is kept");
+        assert_eq!(queue.payloads.front(), Some(&2_usize.to_le_bytes().to_vec()));
     }
 }

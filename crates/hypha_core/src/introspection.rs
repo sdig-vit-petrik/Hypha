@@ -20,34 +20,6 @@ pub struct Identity {
     pub hypha: String,
 }
 
-/// Where a configuration value came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigSource {
-    /// Read by hypha from the parameter file.
-    Parameter,
-    /// Set by application code, such as a policy the code chose.
-    Application,
-    /// Given on the command line.
-    CommandLine,
-    /// Taken from its default, because the source did not set it.
-    Default,
-    /// Set on purpose and not read; the row's value is the reason.
-    Ignored,
-}
-
-/// One configuration value. `default` is `None` when no default exists.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConfigRow {
-    /// The configuration key.
-    pub key: String,
-    /// The value in use, as text.
-    pub value: String,
-    /// The default, as text, or `None` when no default exists.
-    pub default: Option<String>,
-    /// Where the value came from.
-    pub source: ConfigSource,
-}
-
 /// How an input binding captures its samples.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
@@ -60,22 +32,11 @@ pub enum InputMode {
     },
 }
 
-/// What a cycle output does when its publisher refuses a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutputFailure {
-    /// Fail the run on any refusal.
-    FailRun,
-    /// Drop and count pool exhaustion; fail on every other refusal.
-    DropPoolExhausted,
-}
-
-/// The cycle output that owns a publisher.
+/// The cycle output that owns a publisher. A refused message fails the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CycleOutputRow {
     /// The cycle name.
     pub cycle: String,
-    /// What the output does when the publisher refuses a message.
-    pub failure: OutputFailure,
 }
 
 /// One topic endpoint.
@@ -87,6 +48,9 @@ pub struct EndpointRow {
     pub topic: String,
     /// The message type, such as `std_msgs/Empty`.
     pub data_type: String,
+    /// The MD5 of the message definition, which with the topic names the endpoint's
+    /// stream; empty for an endpoint that names none.
+    pub md5: String,
     /// The receive queue depth of a subscriber; 0 otherwise.
     pub queue_depth: usize,
     /// A publisher that latches its last message.
@@ -103,6 +67,7 @@ impl EndpointRow {
             id: 0,
             topic: topic.into(),
             data_type: data_type.into(),
+            md5: String::new(),
             queue_depth: 0,
             latched: false,
             output: None,
@@ -121,8 +86,8 @@ pub struct CycleRow {
     pub inputs: usize,
     /// The number of output bindings.
     pub outputs: usize,
-    /// The topic a triggered cycle runs on, `None` for a rate cycle.
-    pub trigger: Option<String>,
+    /// The topics a triggered cycle runs on, in port order; empty for a rate cycle.
+    pub triggers: Vec<String>,
 }
 
 /// Required or optional role of one cycle input binding.
@@ -170,8 +135,6 @@ pub struct InputBindingRow {
 pub struct Snapshot {
     /// The identity block.
     pub identity: Identity,
-    /// The configuration rows.
-    pub configuration: Vec<ConfigRow>,
     /// The subscriber rows.
     pub subscribers: Vec<EndpointRow>,
     /// The publisher rows.

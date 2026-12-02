@@ -7,15 +7,15 @@
 
 use std::time::Duration;
 
-use hypha_node::sdk::codec::Reader;
-use hypha_node::sdk::message::EncodeInto;
+use hypha_sdk::codec::Reader;
+use hypha_sdk::message::EncodeInto;
 
 /// The topic on which each participant reports how far its replay has run.
 pub const PROGRESS_TOPIC: &str = "/clock_progress";
 /// The message type of [`PROGRESS_TOPIC`], as the generator names it.
 pub const PROGRESS_DATA_TYPE: &str = Progress::TYPE_NAME;
 /// The resolved definition of [`PROGRESS_DATA_TYPE`]. Its MD5 identifies the type.
-pub const PROGRESS_DEFINITION: &str = "string node\nuint64 clock_nanos\nuint64 clock_sent_nanos";
+pub const PROGRESS_DEFINITION: &str = hypha_sdk::clock_barrier::PROGRESS_DEFINITION;
 
 /// Data time of one chunk unless `--chunk` says otherwise, in nanoseconds.
 pub const DEFAULT_CHUNK_NANOS: u64 = 100_000_000;
@@ -115,7 +115,7 @@ pub fn parse_chunk_nanos(text: &str) -> Result<u64, String> {
 }
 
 /// One node's report: the `/clock` sample it has run to, and that sample's send time.
-pub use hypha_node::sdk::msgs::hypha_msgs::ReplayProgress as Progress;
+pub use hypha_sdk::msgs::hypha_msgs::ReplayProgress as Progress;
 
 /// Decodes one `hypha_msgs/ReplayProgress` payload.
 ///
@@ -153,21 +153,22 @@ pub fn clock_payload(log_time_nanos: u64) -> Result<[u8; 8], String> {
     let out_of_range = || "UTC timestamp exceeds the ROS clock range".to_string();
     let secs = u32::try_from(log_time_nanos / NANOS_PER_SECOND).map_err(|_| out_of_range())?;
     let nsecs = u32::try_from(log_time_nanos % NANOS_PER_SECOND).map_err(|_| out_of_range())?;
-    let clock = hypha_node::sdk::msgs::rosgraph_msgs::Clock {
-        clock: hypha_node::sdk::RosTime { secs, nsecs },
-    };
+    let clock = hypha_sdk::msgs::rosgraph_msgs::Clock { clock: hypha_sdk::RosTime { secs, nsecs } };
     let mut bytes = [0; 8];
     clock.encode_into(&mut bytes).map_err(|_| out_of_range())?;
     Ok(bytes)
 }
 
-/// The chunk boundaries of a replay pass.
-///
-/// A boundary `B` closes once every message stamped before `B` has been published. The
-/// player then sends `/clock = B` and waits for the participants before it goes on.
+/// The chunk boundaries of a replay pass, by the rule of `docs/replay-flow-control.md`
+/// §4.3: a chunk closed at `T` holds every message stamped at or before `T`, except at the
+/// first instant of a pass, whose `/clock` is the start barrier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkPlan {
     chunk_nanos: u64,
+    /// The earliest stamp the open chunk can hold: the start of the pass, then one
+    /// nanosecond past the last close.
+    opened: u64,
+    /// The next boundary on the grid of `chunk_nanos` from the start.
     boundary: u64,
 }
 
@@ -183,34 +184,47 @@ impl ChunkPlan {
         let boundary = start
             .checked_add(chunk_nanos)
             .ok_or_else(|| "the replay runs past the end of time".to_string())?;
-        Ok(Self { chunk_nanos, boundary })
+        Ok(Self { chunk_nanos, opened: start, boundary })
     }
 
-    /// The boundary after the last message of the pass. Closed at the end of the pass.
+    /// The next boundary on the grid: the first at or after every message given to
+    /// [`Self::next_closed_before`] so far.
     #[must_use]
     pub fn boundary(&self) -> u64 {
         self.boundary
     }
 
-    /// Closes the next boundary when it is at or before `log_time`, the next message to
+    /// Closes the next boundary when it is before `log_time`, the next message to
     /// publish, and returns it. Call again until it returns `None`: a gap closes each of its
     /// boundaries, empty chunks included, one at a time.
     ///
     /// # Errors
     /// Returns a message when the boundary after it runs past the end of time.
     pub fn next_closed_before(&mut self, log_time: u64) -> Result<Option<u64>, String> {
-        if log_time < self.boundary {
+        if log_time <= self.boundary {
             return Ok(None);
         }
+        let past_the_end = || "the replay runs past the end of time".to_string();
         let closed = self.boundary;
-        self.boundary = closed
-            .checked_add(self.chunk_nanos)
-            .ok_or_else(|| "the replay runs past the end of time".to_string())?;
+        self.boundary = closed.checked_add(self.chunk_nanos).ok_or_else(past_the_end)?;
+        self.opened = closed.checked_add(1).ok_or_else(past_the_end)?;
         Ok(Some(closed))
     }
 
-    /// The boundary that ends the pass. It is capped at `range_end`, the exclusive end of the
-    /// UTC window: the final `/clock` never passes the window.
+    /// Closes the open chunk off the grid, before `log_time`, the next message to publish:
+    /// one nanosecond before it, so the chunk still holds every message stamped at or before
+    /// its close. Returns `None` when every message the chunk can hold is stamped
+    /// `log_time`: no close comes between the messages of one instant. Call it once
+    /// [`Self::next_closed_before`] has closed the boundaries before `log_time`.
+    pub fn shorten_before(&mut self, log_time: u64) -> Option<u64> {
+        let closed = log_time.checked_sub(1).filter(|closed| *closed >= self.opened)?;
+        self.opened = log_time;
+        Some(closed)
+    }
+
+    /// The boundary that ends the pass, once the boundaries up to its last message have
+    /// closed: the first one after that message. It is capped at `range_end`, the exclusive
+    /// end of the UTC window: the final `/clock` never passes the window.
     #[must_use]
     pub fn end_boundary(&self, range_end: Option<u64>) -> u64 {
         range_end.map_or(self.boundary, |end| self.boundary.min(end))
@@ -218,5 +232,9 @@ impl ChunkPlan {
 }
 
 #[cfg(test)]
-#[allow(clippy::arithmetic_side_effects, clippy::expect_used, clippy::unwrap_used)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "a failing test stops with its message"
+)]
 mod tests;

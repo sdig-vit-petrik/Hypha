@@ -10,8 +10,9 @@
 //! `ApplicationFailed`, and clears it. A cycle step that returns while it is recorded sends
 //! none of its staged messages.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use hypha_core::port::dispatch::RunReport;
-use hypha_runtime::RunDriver;
 
 use super::{
     AttachmentId, CallbackDispatcher, Duration, Error, HYPHA_RUN_REASON_DEADLINE,
@@ -19,70 +20,78 @@ use super::{
     HyphaStatus, HyphaWaitSet, HyphaWaitSetRunReport, IN_DISPATCH, StopReason, in_dispatch,
 };
 
-/// Runs the native wait set of one handle for the safe run policy.
-struct NativeRun<'a> {
-    set: &'a HyphaWaitSet,
+/// What one dispatch of the native wait set reports: the transport's report, the slow
+/// callbacks and the first callback failure.
+struct Dispatched {
+    report: RunReport,
     slow_callbacks: u64,
     callback_failure: Option<(AttachmentId, HyphaStatus)>,
 }
 
-impl RunDriver for NativeRun<'_> {
-    fn dispatch(&mut self, budget: u32, limit: Option<Duration>) -> RunReport {
-        let set = self.set;
-        // The run claimed `running`: a live borrow here is a caller that runs and
-        // configures one `WaitSet` at once.
-        let (Ok(mut registrations), Ok(cycles), Ok(mut native)) = (
-            set.registrations.try_borrow_mut(),
-            set.cycles.try_borrow(),
-            set.native.try_borrow_mut(),
-        ) else {
-            return RunReport {
-                reason: StopReason::SetupFailed,
-                error: Some(hypha_core::port::PortError::InvalidState),
-                attachment: None,
-            };
-        };
-        IN_DISPATCH.with(|active| active.set(true));
-        if let Ok(mut attaches) = set.run_attaches.try_borrow_mut() {
-            attaches.held = registrations.len();
-        }
-        let due = Vec::with_capacity(registrations.len());
-        let mut dispatcher = CallbackDispatcher {
-            registrations: &mut registrations,
-            cycles: &cycles,
-            waitset: std::ptr::from_ref(set) as usize,
-            set,
-            node: set.node(),
-            batch_size: set.limits.batch_size(),
-            warn_nanos: set.warn_nanos,
-            warn_interval_nanos: set.warn_interval_nanos,
-            slow_callbacks: 0,
-            failure: None,
-            health: &set.health,
-            due,
-            detached: &set.pending_detach,
-        };
-        let report = match limit {
-            Some(limit) => native.run_for(budget, limit, &mut dispatcher),
-            None => native.run(budget, &mut dispatcher),
-        };
-        self.slow_callbacks = dispatcher.slow_callbacks;
-        self.callback_failure = dispatcher.failure;
-        drop(dispatcher);
-        // A timer a callback attached after the last wait joins for the next run, before
-        // the deferred detaches, which may name it.
-        if let Ok(mut attaches) = set.run_attaches.try_borrow_mut() {
-            registrations.append(&mut attaches.pending);
-        }
-        drop(registrations);
-        drop(cycles);
-        drop(native);
-        // Still inside the run, so a release that tries to run it again is refused as a
-        // nested run.
-        super::registrations::finish_deferred_detaches(set);
-        IN_DISPATCH.with(|active| active.set(false));
-        report
+/// Clears the running flag of a `WaitSet` when the run ends, also by a panic.
+struct RunningGuard<'a>(&'a AtomicBool);
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
+}
+
+/// Run the native wait set of `set` with `budget` callbacks a wake, for at most `limit`.
+fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatched {
+    // The run claimed `running`: a live borrow here is a caller that runs and
+    // configures one `WaitSet` at once.
+    let (Ok(mut registrations), Ok(cycles), Ok(mut native)) =
+        (set.registrations.try_borrow_mut(), set.cycles.try_borrow(), set.native.try_borrow_mut())
+    else {
+        let report = RunReport {
+            reason: StopReason::SetupFailed,
+            error: Some(hypha_core::port::PortError::InvalidState),
+            attachment: None,
+        };
+        return Dispatched { report, slow_callbacks: 0, callback_failure: None };
+    };
+    IN_DISPATCH.with(|active| active.set(true));
+    if let Ok(mut attaches) = set.run_attaches.try_borrow_mut() {
+        attaches.held = registrations.len();
+    }
+    let due = Vec::with_capacity(registrations.len());
+    let mut dispatcher = CallbackDispatcher {
+        due_index: 0,
+        registrations: &mut registrations,
+        cycles: &cycles,
+        waitset: std::ptr::from_ref(set) as usize,
+        set,
+        node: set.node(),
+        batch_size: set.limits.batch_size(),
+        framework_backlog: false,
+        warn_interval_nanos: set.warn_interval_nanos,
+        slow_callbacks: 0,
+        failure: None,
+        health: &set.health,
+        due,
+        detached: &set.pending_detach,
+    };
+    let report = match limit {
+        Some(limit) => native.run_for(budget, limit, &mut dispatcher),
+        None => native.run(budget, &mut dispatcher),
+    };
+    let slow_callbacks = dispatcher.slow_callbacks;
+    let callback_failure = dispatcher.failure;
+    drop(dispatcher);
+    // A timer a callback attached after the last wait joins for the next run, before
+    // the deferred detaches, which may name it.
+    if let Ok(mut attaches) = set.run_attaches.try_borrow_mut() {
+        registrations.append(&mut attaches.pending);
+    }
+    drop(registrations);
+    drop(cycles);
+    drop(native);
+    // Still inside the run, so a release that tries to run it again is refused as a
+    // nested run.
+    super::registrations::finish_deferred_detaches(set);
+    IN_DISPATCH.with(|active| active.set(false));
+    Dispatched { report, slow_callbacks, callback_failure }
 }
 
 /// Run `set` on the calling thread until a stop or a failure, or for at most `limit` of
@@ -100,11 +109,15 @@ pub fn waitset_run(
     }
     // Held for the whole run: a call or a run another thread starts meanwhile is refused.
     let _claim = set.shared.claim()?;
-    let mut driver = NativeRun { set, slow_callbacks: 0, callback_failure: None };
-    let report =
-        set.shared.running.run(set.limits, limit, &mut driver).map_err(|_| Error::InvalidState)?;
-    let slow_callbacks = driver.slow_callbacks;
-    let callback_failure = driver.callback_failure;
+    let running = &set.shared.running;
+    running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .map_err(|_| Error::InvalidState)?;
+    let dispatched = {
+        let _running = RunningGuard(running);
+        dispatch(set, set.limits.dispatch_budget(), limit)
+    };
+    let Dispatched { report, slow_callbacks, callback_failure } = dispatched;
 
     // The application's failure request wins over whatever ended the loop.
     let failure_requested = set.shared.take_failure();

@@ -14,9 +14,9 @@ fn a_live_frame_goes_stale_and_a_lasting_frame_does_not() {
 }
 
 fn tf_static(pairs: &[(&str, &str)], stamp_secs: u32) -> Vec<u8> {
-    use hypha_node::sdk::message::EncodeInto;
-    use hypha_node::sdk::msgs::geometry_msgs::TransformStamped;
-    use hypha_node::sdk::msgs::tf2_msgs::TFMessage;
+    use hypha_sdk::message::EncodeInto;
+    use hypha_sdk::msgs::geometry_msgs::TransformStamped;
+    use hypha_sdk::msgs::tf2_msgs::TFMessage;
     let mut message = TFMessage::default();
     for (parent, child) in pairs {
         let mut transform = TransformStamped::default();

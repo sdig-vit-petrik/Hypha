@@ -43,12 +43,32 @@ cmake --build "${WORK_DIR}/consumer"
 
 # Message headers sit at their ROS 1 path, <package>/<Name>.h, with no prefix.
 echo "==> Checking the installed message header layout..."
-for header in include/std_msgs/Header.h include/hypha_msgs/NodeState.h include/hypha_msgs/ros_time.h; do
+for header in include/std_msgs/Header.h include/hypha_msgs/NodeState.h include/hypha_msgs/ros_time.h \
+    include/std_srvs/SetBool.h include/std_srvs/Trigger.h include/std_srvs/Empty.h \
+    include/nav_msgs/GetMap.h include/nav_msgs/GetMapResponse.h include/nav_msgs/LoadMap.h \
+    include/sensor_msgs/SetCameraInfo.h include/diagnostic_msgs/SelfTest.h \
+    include/tf2_msgs/FrameGraph.h share/hypha/msg/nav_msgs/GetMap.srv \
+    share/hypha/msg/sensor_msgs/SetCameraInfo.srv; do
   if [ ! -f "${PREFIX}/${header}" ]; then
     echo "ERROR: installed ${header} is missing." >&2
     exit 1
   fi
 done
+# The companion headers of sensor_msgs sit beside the generated messages.
+for header in point_cloud2_iterator image_encodings distortion_models; do
+  if [ ! -f "${PREFIX}/include/sensor_msgs/${header}.h" ]; then
+    echo "ERROR: installed sensor_msgs/${header}.h is missing." >&2
+    exit 1
+  fi
+done
+if [ ! -f "${PREFIX}/include/sensor_msgs/impl/point_cloud2_iterator.h" ]; then
+  echo "ERROR: installed sensor_msgs/impl/point_cloud2_iterator.h is missing." >&2
+  exit 1
+fi
+if [ -e "${PREFIX}/include/sensor_msgs/vendor.toml" ] || [ -e "${PREFIX}/include/vendor.toml" ]; then
+  echo "ERROR: a vendor manifest was installed." >&2
+  exit 1
+fi
 if [ -e "${PREFIX}/include/hypha_msgs/std_msgs" ]; then
   echo "ERROR: message headers are still installed under the hypha_msgs/ prefix." >&2
   exit 1
@@ -60,8 +80,9 @@ if [ -e "${PREFIX}/include/std_msgs/RemovedMessage.h" ]; then
   exit 1
 fi
 
-# The SDK owns the directory of each standard package: an application that declares
-# std_msgs from a directory of its own is refused at configure time.
+# The SDK owns the definitions of each standard package: a call that names std_msgs with
+# a definition of a name the package has is refused at configure time. A call with names of
+# its own adds to the package (the consumer above does, to sensor_msgs).
 echo "==> Checking that a second declaration of a standard package is refused..."
 readonly REDECLARE_DIR="${WORK_DIR}/redeclare-src"
 mkdir -p "${REDECLARE_DIR}/std_msgs"
@@ -82,9 +103,43 @@ if [ "${redeclare_status}" -eq 0 ]; then
   exit 1
 fi
 # CMake wraps a long message, so the lines are joined before the match.
-if ! tr -s '[:space:]' ' ' <<<"${redeclare_output}" | grep -q "package 'std_msgs' is declared twice"; then
+if ! tr -s '[:space:]' ' ' <<<"${redeclare_output}" | grep -q "std_msgs/Float64 is already defined by the SDK"; then
   echo "ERROR: the second declaration of std_msgs failed for another reason:" >&2
   echo "${redeclare_output}" >&2
+  exit 1
+fi
+
+# Several ports of one build may each declare a package they share (#397): a second call
+# from the same directory adds nothing, and one from another directory is refused with
+# what to do.
+echo "==> Checking that a shared package is declared once and two directories are refused..."
+readonly SHARED_DIR="${WORK_DIR}/shared-src"
+mkdir -p "${SHARED_DIR}/shared_msgs" "${SHARED_DIR}/copy/shared_msgs"
+printf 'bool data\n' >"${SHARED_DIR}/shared_msgs/Flag.msg"
+cp "${SHARED_DIR}/shared_msgs/Flag.msg" "${SHARED_DIR}/copy/shared_msgs/Flag.msg"
+cat >"${SHARED_DIR}/CMakeLists.txt" <<'EOF_SHARED'
+cmake_minimum_required(VERSION 3.20)
+project(hypha_shared LANGUAGES CXX)
+find_package(hypha CONFIG REQUIRED)
+hypha_generate_messages(PACKAGE shared_msgs MSG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shared_msgs")
+hypha_generate_messages(PACKAGE shared_msgs MSG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shared_msgs")
+if(SECOND_DIRECTORY)
+  hypha_generate_messages(PACKAGE shared_msgs MSG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/copy/shared_msgs")
+endif()
+EOF_SHARED
+cmake -S "${SHARED_DIR}" -B "${WORK_DIR}/shared" -DCMAKE_PREFIX_PATH="${PREFIX}" >/dev/null
+set +e
+shared_output="$(cmake -S "${SHARED_DIR}" -B "${WORK_DIR}/shared-two" -DSECOND_DIRECTORY=ON \
+  -DCMAKE_PREFIX_PATH="${PREFIX}" 2>&1)"
+shared_status=$?
+set -e
+if [ "${shared_status}" -eq 0 ]; then
+  echo "ERROR: a package declared from two directories was accepted." >&2
+  exit 1
+fi
+if ! tr -s '[:space:]' ' ' <<<"${shared_output}" | grep -q "declared from two directories"; then
+  echo "ERROR: the second directory failed for another reason:" >&2
+  echo "${shared_output}" >&2
   exit 1
 fi
 
@@ -115,8 +170,8 @@ if [ -n "${old_links}" ]; then
   exit 1
 fi
 readonly SHORT_DOMAIN="t_$$_sdk_hy"
-HYPHA_DOMAIN="${SHORT_DOMAIN}" "${PREFIX}/bin/hy" topic list --timeout 0.2
-HYPHA_DOMAIN="${SHORT_DOMAIN}" "${PREFIX}/bin/hytopic" list --timeout 0.2
+HYPHA_DOMAIN="${SHORT_DOMAIN}" "${PREFIX}/bin/hy" topic list
+HYPHA_DOMAIN="${SHORT_DOMAIN}" "${PREFIX}/bin/hytopic" list
 "${PREFIX}/bin/hy" clean --domain "${SHORT_DOMAIN}"
 
 # The installed hypha clean removes a domain nobody uses, then has nothing to remove.
@@ -186,7 +241,6 @@ add_executable(hypha_log_consumer main.cpp)
 target_link_libraries(hypha_log_consumer PRIVATE hypha::sdk)
 EOF_LOG_CONSUMER
 cat >"${LOG_CONSUMER_DIR}/main.cpp" <<'EOF_LOG_CONSUMER'
-#include <hypha/metrics.h>
 #include <hypha_log/hypha_log.h>
 
 HYPHA_LOG_MODULE_INIT("log_consumer")
@@ -194,45 +248,56 @@ HYPHA_LOG_MODULE_INIT("log_consumer")
 int main()
 {
     HYPHA_LOG_INFO("consumer started: value={}", 1);
-    const std::optional<uint64_t> lines = hypha::metric("log.lines_written");
-    const bool written = lines.has_value() && *lines == 1;
-    return written ? 0 : 1;
+    return 0;
 }
 EOF_LOG_CONSUMER
 cmake -S "${LOG_CONSUMER_DIR}" -B "${WORK_DIR}/log-consumer" \
   -DCMAKE_PREFIX_PATH="${PREFIX}"
 cmake --build "${WORK_DIR}/log-consumer"
-"${WORK_DIR}/log-consumer/hypha_log_consumer"
+log_consumer_output="$("${WORK_DIR}/log-consumer/hypha_log_consumer" 2>&1)"
+if ! grep -q 'consumer started: value=1' <<<"${log_consumer_output}"; then
+  echo "the logging consumer wrote no line: ${log_consumer_output}" >&2
+  exit 1
+fi
 
-echo "==> Building and running a runNode program from the install prefix..."
+echo "==> Building, installing, and running a hypha_add_node() program from the install prefix..."
 readonly RUN_NODE_DIR="${WORK_DIR}/run-node-src"
 mkdir -p "${RUN_NODE_DIR}"
 cat >"${RUN_NODE_DIR}/CMakeLists.txt" <<'EOF_RUN_NODE'
 cmake_minimum_required(VERSION 3.20)
 project(hypha_run_node_probe LANGUAGES CXX)
 find_package(hypha CONFIG REQUIRED)
-add_executable(run_node_probe main.cpp)
-target_link_libraries(run_node_probe PRIVATE hypha::sdk)
+hypha_add_node(run_node_probe main.cpp)
+install(TARGETS run_node_probe RUNTIME DESTINATION bin)
 EOF_RUN_NODE
 cat >"${RUN_NODE_DIR}/main.cpp" <<'EOF_RUN_NODE'
 #include <hypha/hypha.h>
+#include <std_srvs/SetBool.h>
 
-// The probe stops its own run from a timer, so it needs no other process.
-struct StopRun
-{
-    void operator()() const
-    {
-        hypha::requestStop();
-    }
-};
-
+// The probe calls a service of its own and stops its run on the answer, so it needs no
+// other process; any other outcome (none comes later than the 1 s timeout) fails it.
 class Probe final : public hypha::CycleNode
 {
   public:
     void setup(hypha::Node& node) override
     {
         this->setRate(hypha::Hz(100.0));
-        this->stop = node.timer(hypha::Duration::fromMillis(20), StopRun{});
+        this->server = node.advertiseService<std_srvs::SetBool>(
+            hypha::Service{"~/set_enabled"}, [](hypha::Request<std_srvs::SetBool>& request) {
+                static_cast<void>(request.reply({.success = request->data, .message = "on"}));
+            });
+        this->client = node.serviceClient<std_srvs::SetBool>(hypha::Service{"~/set_enabled"});
+        const hypha::CallStatus status = this->client.call(
+            {.data = true}, [this](const hypha::CallResult<std_srvs::SetBool>& result) {
+                if (result.ok() && result.response().success) {
+                    hypha::requestStop();
+                } else {
+                    this->failRun("set_enabled: " + hypha::describe(result));
+                }
+            });
+        if (status != hypha::CallStatus::Sent) {
+            this->failRun(std::string("set_enabled: ") + hypha::toString(status));
+        }
     }
 
     void step(const hypha::CycleTime&) override
@@ -240,7 +305,8 @@ class Probe final : public hypha::CycleNode
     }
 
   private:
-    hypha::Timer stop;
+    hypha::ServiceServer                       server;
+    hypha::ServiceClient<std_srvs::SetBool> client;
 };
 
 int main(int argc, char** argv)
@@ -250,9 +316,10 @@ int main(int argc, char** argv)
 EOF_RUN_NODE
 cmake -S "${RUN_NODE_DIR}" -B "${WORK_DIR}/run-node" -DCMAKE_PREFIX_PATH="${PREFIX}"
 cmake --build "${WORK_DIR}/run-node"
-"${WORK_DIR}/run-node/run_node_probe"
+cmake --install "${WORK_DIR}/run-node" --prefix "${WORK_DIR}/run-node-installed"
+"${WORK_DIR}/run-node-installed/bin/run_node_probe"
 set +e
-"${WORK_DIR}/run-node/run_node_probe" first.toml extra.toml >/dev/null 2>&1
+"${WORK_DIR}/run-node-installed/bin/run_node_probe" first.toml extra.toml >/dev/null 2>&1
 readonly RUN_NODE_USAGE=$?
 set -e
 if [ "${RUN_NODE_USAGE}" -ne 2 ]; then

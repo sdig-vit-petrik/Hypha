@@ -1,12 +1,16 @@
 //! `hypha play --clock --rate max` replays in lockstep with a participant that answers at
 //! once. That a report wakes the player's wait, rather than a poll, is tested where the
-//! wait lives: `hypha_node/waitset_attach` (a waking subscription ends the run early).
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic, clippy::arithmetic_side_effects)]
+//! wait lives: `hypha_sdk/waitset_attach` (a waking subscription ends the run early).
+#![expect(
+    clippy::expect_used,
+    clippy::arithmetic_side_effects,
+    reason = "a failing test stops with its message"
+)]
 
 mod common;
 
 use common::Responder;
-use hypha_node::sdk::BusNode;
+use hypha_sdk::BusNode;
 use hypha_tools::utc_time::parse_utc_nanos;
 use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};
@@ -32,8 +36,7 @@ fn write_recording(path: &Path, start: u64) {
     )
     .expect("a writer");
     let schema = writer.add_schema("std_msgs/UInt8", "ros1msg", b"uint8 data\n").expect("schema");
-    let md5 =
-        hypha_node::sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
+    let md5 = hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let metadata = BTreeMap::from([("md5sum".to_string(), md5)]);
     let channel = writer.add_channel(schema, DATA_TOPIC, "ros1", &metadata).expect("channel");
     for step in 0..STEPS {
@@ -61,6 +64,7 @@ fn a_replay_against_a_participant_that_answers_at_once_completes_in_lockstep() {
     let bus = BusNode::new(PARTICIPANT).expect("the participant's bus");
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)

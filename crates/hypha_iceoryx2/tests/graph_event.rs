@@ -8,7 +8,7 @@ use hypha_testkit::unique_name as unique;
 use hypha_wire::frame::FrameMetadata;
 
 /// Send one sample whose payload is `value`, sent now.
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn send(publisher: &mut Iox2Publisher, sequence: u64, value: u8) {
     let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
     let mut loan = publisher.loan(1).expect("loan");
@@ -27,7 +27,7 @@ fn send(publisher: &mut Iox2Publisher, sequence: u64, value: u8) {
 }
 
 /// The payload byte of every pending sample.
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn drain(subscriber: &mut Iox2Subscriber) -> Vec<u8> {
     let mut values = Vec::new();
     while let Some(sample) = subscriber.try_receive().expect("receive") {
@@ -37,7 +37,7 @@ fn drain(subscriber: &mut Iox2Subscriber) -> Vec<u8> {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn creating_a_subscriber_fires_the_graph_event() {
     let transport = Iox2Transport::with_name(&unique("graph_fires")).expect("transport");
     let listener = transport.graph_listener().expect("graph listener");
@@ -52,7 +52,7 @@ fn creating_a_subscriber_fires_the_graph_event() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_late_subscriber_receives_the_latched_sample_once_the_graph_event_fires() {
     let transport = Iox2Transport::with_name(&unique("graph_latch")).expect("transport");
     let listener = transport.graph_listener().expect("graph listener");

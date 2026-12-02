@@ -7,6 +7,11 @@ import subprocess
 import tempfile
 
 
+# Cases whose build output holds exactly one error: a port of a node with one bad member
+# must not add "no known conversion from 'Node' to 'Cycle &'" for every port (#450).
+ONE_ERROR = {"one_bad_member_is_the_only_error_of_a_node"}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--compiler", required=True)
@@ -44,14 +49,14 @@ int run(int argc, char** argv) { return hypha::runNode<Node>(argc, argv, "node")
 struct Node final : hypha::CycleNode {
   explicit Node(bool required) : required_(required) {}
   bool required_;
-  Latest<Float64> speed{*this, "speed", optionalTopic, unsupervised, hostClock};
-  Latest<Float64> shared{*this, "shared", hypha::sharing(speed), advisory(!required_)};
-  Arrivals<String> commands{*this, "commands", perStep(16), limitMax(hypha::Duration::fromMillis(65535))};
-  Output<Float64> status{*this, "status", latched, diagnostic(false), perStep(2), maxPayloadDynamic(1024)};
+  Latest<Float64> speed{*this, "speed", optionalTopic, unsupervised};
+  Latest<Float64> second{*this, "second", advisory, unsupervised(!required_)};
+  Arrivals<String> commands{*this, "commands", perStep(16), hypha::newestOnly(required_)};
+  Output<Float64> status{*this, "status", latched, perStep(2), maxPayloadDynamic(1024)};
   void step(const hypha::CycleTime&) override {}
 };
 void endpoints(hypha::Node& node) {
-  auto pub = node.advertise<Float64>("out", hypha::optionalTopic, hypha::latched(true), hypha::maxPayloadDynamic(0));
+  auto pub = node.advertise<Float64>("out", hypha::optionalTopic, hypha::latched, hypha::maxPayloadDynamic(0));
   auto fixed = node.advertise<Float64>(hypha::Topic{"/out"}, hypha::latched);
   auto sub = node.subscribe<Float64>("in", {}, hypha::optionalTopic);
   (void)pub; (void)fixed; (void)sub;
@@ -112,23 +117,14 @@ void bind(hypha::Cycle& cycle) {
 """,
             ("LatestOption",),
         ),
-        "host_clock_does_not_apply_to_arrivals": (
+        "a_flag_tag_takes_no_value": (
             r"""
 void bind(hypha::Cycle& cycle) {
-  hypha::Arrivals<Float64> port(cycle, "speed", hypha::hostClock);
+  hypha::Latest<Float64> port(cycle, "speed", hypha::advisory(false));
   (void)port;
 }
 """,
-            ("ArrivalsOption",),
-        ),
-        "a_sharing_port_has_no_optional_topic": (
-            r"""
-void bind(hypha::Cycle& cycle, hypha::Latest<Float64>& first) {
-  hypha::Latest<Float64> port(cycle, "second", hypha::sharing(first), hypha::optionalTopic);
-  (void)port;
-}
-""",
-            ("FixedTopicOption",),
+            ("advisory",),
         ),
         "an_input_is_not_latched": (
             r"""
@@ -197,15 +193,6 @@ void endpoints(hypha::Node& node) {
 """,
             None,
         ),
-        "a_sharing_port_has_no_qos": (
-            r"""
-void bind(hypha::Cycle& cycle, hypha::Latest<Float64>& first) {
-  hypha::Latest<Float64> port(cycle, "second", hypha::sharing(first), hypha::defaultQos);
-  (void)port;
-}
-""",
-            ("SharingOption",),
-        ),
         "the_default_per_step_must_fit_the_policy_of_the_type": (
             r"""
 template <>
@@ -255,16 +242,15 @@ struct App final : hypha::CycleNode {
 """,
             ("final",),
         ),
-        "ports_that_share_a_topic": (
+        "sharing_is_gone": (
             r"""
 void share(hypha::Cycle& cycle) {
   hypha::Latest<Float64> latest(cycle, hypha::Topic{"/speed"});
   hypha::Arrivals<Float64> arrivals(cycle, hypha::sharing(latest));
-  hypha::Latest<Float64> limited(cycle, "limited", hypha::sharing(arrivals));
-  (void)limited;
+  (void)arrivals;
 }
 """,
-            None,
+            ("sharing",),
         ),
         "a_node_forwards_constructor_arguments": (
             r"""
@@ -292,24 +278,6 @@ std::expected<void, std::string> start(hypha::Node& node, hypha::Cycle& cycle) {
 """,
             None,
         ),
-        "latest_of_another_message_type": (
-            r"""
-void bind(hypha::Cycle& cycle, hypha::Latest<String>& other) {
-  hypha::Latest<Float64> port(cycle, hypha::sharing(other));
-  (void)port;
-}
-""",
-            ("Float64", "String"),
-        ),
-        "arrivals_of_another_message_type": (
-            r"""
-void bind(hypha::Cycle& cycle, hypha::Arrivals<String>& other) {
-  hypha::Arrivals<Float64> port(cycle, hypha::sharing(other));
-  (void)port;
-}
-""",
-            ("Float64", "String"),
-        ),
         "output_without_a_topic": (
             r"""
 void bind(hypha::Cycle& cycle) {
@@ -327,6 +295,18 @@ void bind(hypha::Cycle& cycle) {
 }
 """,
             ("Latest",),
+        ),
+        "one_bad_member_is_the_only_error_of_a_node": (
+            r"""
+struct Node final : hypha::CycleNode {
+  hypha::Latest<Float64> speed{*this, "topic_speed"};
+  hypha::Arrivals<String> commands{*this, "topic_commands"};
+  hypha::Output<Float64> status{*this, "topic_status"};
+  DoesNotExist broken_;
+  void step(const hypha::CycleTime&) override {}
+};
+""",
+            ("DoesNotExist",),
         ),
         "cycle_node_without_step": (
             r"""
@@ -348,9 +328,9 @@ void publishOne(hypha::Publisher<Float64>& p) {
         "raw_publish_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/raw_api.h"
+#include "hypha/testing/raw_publisher.h"
 #include <vector>
-void sendRaw(const hypha::RawPublisher& p) {
+void sendRaw(const hypha::testing::RawPublisher& p) {
   p.publish(std::vector<uint8_t>{0x01});
 }
 """,
@@ -359,9 +339,9 @@ void sendRaw(const hypha::RawPublisher& p) {
         "publish_loan_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/raw_api.h"
-void sendLoan(hypha::RawPublisher& p) {
-  std::expected<hypha::LoanedBuffer, hypha::Status> loaned = p.loan(8);
+#include "hypha/testing/raw_publisher.h"
+void sendLoan(hypha::testing::RawPublisher& p) {
+  std::expected<hypha::testing::LoanedBuffer, hypha::Status> loaned = p.loan(8);
   if (!loaned) {
     return;
   }
@@ -373,8 +353,8 @@ void sendLoan(hypha::RawPublisher& p) {
         "loan_result_cannot_be_discarded": (
             r"""
 #pragma GCC diagnostic error "-Wunused-result"
-#include "hypha/raw_api.h"
-void reserveLoan(const hypha::RawPublisher& p) {
+#include "hypha/testing/raw_publisher.h"
+void reserveLoan(const hypha::testing::RawPublisher& p) {
   p.loan(8);
 }
 """,
@@ -411,6 +391,8 @@ void reserveLoan(const hypha::RawPublisher& p) {
             else:
                 tokens = diagnostic if isinstance(diagnostic, tuple) else (diagnostic,)
                 valid = not accepted and all(token in result.stdout for token in tokens)
+                if name in ONE_ERROR:
+                    valid = valid and result.stdout.count("error:") == 1
             if valid:
                 return True, f"PASS {name}"
             expectation = (

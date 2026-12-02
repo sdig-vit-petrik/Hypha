@@ -11,9 +11,9 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use hypha_node::sdk::message::{DecodeOwned as _, EncodeInto as _};
-use hypha_node::sdk::msgdef::spec::TypeName;
-use hypha_node::sdk::msgs::sensor_msgs::PointCloud2;
+use hypha_sdk::message::{DecodeOwned as _, EncodeInto as _};
+use hypha_sdk::msgdef::spec::TypeName;
+use hypha_sdk::msgs::sensor_msgs::PointCloud2;
 
 use crate::cdr;
 use crate::msg_library::{MessageLibrary, Resolved, ros1_type_of};
@@ -208,7 +208,7 @@ fn record_one(
     let mut bytes = cdr::transcode(library.specs(), &plan.root, message.data, sequence)
         .map_err(|error| at(error.to_string()))?;
     if plan.xyzirc {
-        let (rewritten, highest) = rewrite_xyzirc(&bytes).map_err(&at)?;
+        let (rewritten, highest) = rewrite_xyzirc(&bytes).map_err(at)?;
         bytes = rewritten;
         let before = plan.highest_intensity.unwrap_or(0.0);
         plan.highest_intensity = Some(before.max(highest));
@@ -221,6 +221,7 @@ fn record_one(
         bytes: &bytes,
         log_time_nanos: time,
         publish_time_nanos: time,
+        policy: None,
     };
     if !recorder.record(&sample) {
         return Err(at(String::from("the recording could not take it")));

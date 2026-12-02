@@ -43,18 +43,14 @@ struct InputSource
     }
 };
 
-/// @brief The topic of one or more input ports of messages @p M and the source that
-///        reads it. The port that binds first opens the source.
+/// @brief The topic of one input port of messages @p M and the source that reads it.
+///        The first bind of the port opens the source.
 template <typename M>
 struct SourceSlot
 {
     TopicSource topic;
     InputSource source;
     Qos         policy{};
-    /// The deepest queue a port of this topic asks for.
-    uint32_t depth{0};
-    /// The queue depth the source was opened with. Zero before it is open.
-    uint32_t openedDepth{0};
 };
 
 /// @brief Open a source on @p topic for messages @p M with subscriber @p qos. An empty
@@ -68,9 +64,12 @@ openSource(HyphaWaitSet* waitset, const std::string& topic, const HyphaSubscribe
     }
     HyphaSubscriber* subscriber = nullptr;
     if (!topic.empty()) {
-        const Status topicStatus = validateTopicName(topic);
-        if (topicStatus != Status::Ok) {
-            return std::unexpected(topicStatus);
+        // A pattern (`/*/state`) follows each matching topic; the runtime checks it (#359).
+        if (topic.find('*') == std::string::npos) {
+            const Status topicStatus = validateTopicName(topic);
+            if (topicStatus != Status::Ok) {
+                return std::unexpected(topicStatus);
+            }
         }
         backend::LoanedRawSubscriberHandle opened = backend::subscribeLoanedTypedWithQos(
             topic, codec::dataType<M>(), codec::md5Sum<M>(), codec::definition<M>(), qos

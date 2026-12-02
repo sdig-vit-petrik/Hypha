@@ -1,8 +1,7 @@
-// Compile-only check: the cycle examples of the documentation build as written.
-// Nothing here runs. A missing overload or a renamed call fails the build.
+// The cycle examples of the documentation build as written: a missing overload or a
+// renamed call fails the build. The tests run the step tests of cpp-api section 5.4.
 
 #include "hypha/cycle_node.h"
-#include "hypha/cycle_transforms.h"
 #include "hypha/hypha.h"
 #include "hypha/testing.h"
 
@@ -16,28 +15,6 @@
 #include <vector>
 
 namespace {
-
-// cpp-api 10.1: a TF lookup in a step.
-class Planner final : public hypha::CycleNode
-{
-  public:
-    Planner()
-    {
-        this->setRate(hypha::Hz(50.0));
-    }
-
-    hypha::Transforms tf{*this};  // 10 s of history per frame
-    double            baseX{0.0};
-
-    void step(const hypha::CycleTime&) override
-    {
-        // The latest time common to the chain.
-        const auto found = this->tf.lookupLatest("map", "base_link");
-        if (found) {
-            this->baseX = found->transform.translation.x;  // base_link in map
-        }
-    }
-};
 
 // Spec 4.4 and cpp-api 5.5: the level 2 cycle with a deque of ports.
 struct Relay
@@ -101,7 +78,6 @@ TEST(StepWithoutABus, ASetInputReachesTheStepAndTheSentMessageIsReadable)
     hypha::CycleTime time;
     time.now = hypha::Time::fromNanos(10'000'000);
     harness.step(controller, time);
-    ASSERT_TRUE(controller.command.sent());
     ASSERT_EQ(harness.sent(controller.command).size(), 1U);
     EXPECT_DOUBLE_EQ(harness.sent(controller.command).front().data, -4.0);
 }
@@ -112,7 +88,6 @@ TEST(StepWithoutABus, AnOutputThatSentNothingHasNoMessage)
     hypha::testing::StepHarness harness{controller};
     harness.setStale(controller.speed);
     harness.step(controller);
-    EXPECT_FALSE(controller.command.sent());
     EXPECT_TRUE(harness.sent(controller.command).empty());
 }
 

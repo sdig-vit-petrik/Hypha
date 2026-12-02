@@ -18,9 +18,11 @@ ENV RUSTUP_HOME=/usr/local/rustup
 ENV CARGO_HOME=/usr/local/cargo
 ENV PATH=/usr/local/cargo/bin:$PATH
 
-# Rust is not pinned: the image takes the latest stable when it is built, as
-# rust-toolchain.toml selects it everywhere else.
-ARG HYPHA_RUST_VERSION=stable
+# The exact version rust-toolchain.toml selects everywhere else; check.sh fails when
+# the two differ. Moving it changes docker/, so the image is built once under a new tag.
+ARG HYPHA_RUST_VERSION=1.89.0
+# Only builds the dev tools below (cargo-deny 0.22.0 needs 1.95.0); it is not kept in the image.
+ARG HYPHA_TOOLS_RUST_VERSION=1.95.0
 ARG HYPHA_CHISEL_VERSION=v1.5.0
 # scripts/format.sh accepts exactly this clang-format major. The PyPI wheel
 # tracks the LLVM release on every host, the apt package does not.
@@ -34,9 +36,8 @@ RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries \
     && echo 'precedence ::ffff:0:0/96  100' >> /etc/gai.conf
 
 # lsof lets clean-shm.sh find the processes that still hold shared memory;
-# tmux runs hypha launch sessions; patch applies the Autoware port's edits. The
-# examples' libraries come in a layer of their own below, after Rust, so a new one
-# does not rebuild the toolchain.
+# tmux runs hypha launch sessions. The C++ test libraries come in a layer of their
+# own below, after Rust, so a new one does not rebuild the toolchain.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         binutils \
         bzip2 \
@@ -50,12 +51,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libssl-dev \
         lsof \
         make \
-        patch \
         pkgconf \
         python3 \
         python3-pip \
         ripgrep \
         rustup \
+        sccache \
         shellcheck \
         tmux \
     && update-ca-certificates \
@@ -80,8 +81,10 @@ RUN mkdir -p "$CARGO_HOME" "$RUSTUP_HOME" \
     && rustup component add llvm-tools-preview \
     && rustup toolchain install "$(cat /usr/local/share/hypha/rust-nightly)" --profile minimal \
          -c miri -c rust-src \
-    && cargo install --locked cbindgen@0.29.4 cargo-nextest@0.9.152 cargo-llvm-cov@0.9.1 \
-         cargo-deny@0.22.0 cargo-fuzz@0.13.2 \
+    && rustup toolchain install "${HYPHA_TOOLS_RUST_VERSION}" --profile minimal \
+    && cargo "+${HYPHA_TOOLS_RUST_VERSION}" install --locked cbindgen@0.29.4 cargo-nextest@0.9.152 \
+         cargo-llvm-cov@0.9.1 cargo-deny@0.22.0 cargo-fuzz@0.13.2 \
+    && rustup toolchain uninstall "${HYPHA_TOOLS_RUST_VERSION}" \
     && rm -rf "$CARGO_HOME/registry" "$CARGO_HOME/git" \
     && chmod -R a+rwX "$CARGO_HOME" "$RUSTUP_HOME"
 
@@ -98,22 +101,9 @@ RUN set -eux; \
     rm -f "${file}" "${file}.sha384"; \
     chisel version
 
-# The C++ libraries: GoogleTest builds the C++ tests (GoogleMock the map projection
-# loader's, a separate package on Debian), Eigen the MRS example that test.sh
-# flies; PCL, GeographicLib, pugixml, yaml-cpp, OpenCV (shape estimation; only
-# libopencv-dev ships its CMake config) and Boost's filesystem and serialization build the
-# Autoware port (examples/autoware).
+# The C++ libraries: GoogleTest builds the C++ tests.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libboost-filesystem-dev \
-        libboost-serialization-dev \
-        libeigen3-dev \
-        libgeographiclib-dev \
-        libgmock-dev \
         libgtest-dev \
-        libopencv-dev \
-        libpcl-dev \
-        libpugixml-dev \
-        libyaml-cpp-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /work

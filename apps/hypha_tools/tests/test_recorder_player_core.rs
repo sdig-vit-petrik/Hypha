@@ -1,11 +1,9 @@
 //! Tests for pure MCAP recording and replay core functionality across all compression modes.
 
-#![allow(clippy::unwrap_used)]
-#![allow(clippy::indexing_slicing)]
-#![allow(clippy::cast_possible_truncation)]
-#![allow(clippy::cast_sign_loss)]
-#![allow(clippy::cast_precision_loss)]
+#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
+#![expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
 
+use hypha_sdk::QosPolicy;
 use hypha_tools::player::Player;
 use hypha_tools::recorder::{McapCompression, RecordSample, Recorder};
 use hypha_tools::utc_time::UtcRange;
@@ -40,6 +38,7 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             bytes: &odom_bytes_a,
             log_time_nanos: 1_000_000,
             publish_time_nanos: 1_000_000,
+            policy: None,
         };
         assert!(rec.record(&sample_a));
 
@@ -51,6 +50,7 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             bytes: &odom_bytes_b,
             log_time_nanos: 1_500_000,
             publish_time_nanos: 1_500_000,
+            policy: None,
         };
         assert!(rec.record(&sample_b));
 
@@ -62,13 +62,15 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             bytes: &gripper_bytes,
             log_time_nanos: 1_200_000,
             publish_time_nanos: 1_200_000,
+            policy: None,
         };
         assert!(rec.record(&sample_sw));
 
         let counts = rec.counters();
         assert_eq!(counts.len(), 2);
-        assert_eq!(counts[0], ("/odom_speed".to_string(), 2));
-        assert_eq!(counts[1], ("/gripper_report".to_string(), 1));
+        assert_eq!((counts[0].topic.as_str(), counts[0].messages), ("/odom_speed", 2));
+        assert_eq!((counts[1].topic.as_str(), counts[1].messages), ("/gripper_report", 1));
+        assert_eq!(counts[0].label, "std_msgs/Float64 (fdb28210)");
 
         assert_eq!(rec.finish(), Ok(()));
     }
@@ -81,7 +83,7 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
         let mut items = Vec::new();
         let delivered = player
             .for_each_item(&[], UtcRange::default(), |item| {
-                items.push((item.topic.to_owned(), item.bytes.to_vec(), item.delay_nanos));
+                items.push((item.stream.topic.clone(), item.bytes.to_vec(), item.delay_nanos));
                 true
             })
             .unwrap();
@@ -125,6 +127,7 @@ fn roundtrips_zstd_and_uncompressed() {
                 bytes: &[1, 2, 3, 4, 5],
                 log_time_nanos: 500_000,
                 publish_time_nanos: 500_000,
+                policy: None,
             };
             assert!(rec.record(&sample));
             assert_eq!(rec.finish(), Ok(()));
@@ -136,7 +139,7 @@ fn roundtrips_zstd_and_uncompressed() {
             let mut count = 0;
             player
                 .for_each_item(&[], UtcRange::default(), |item| {
-                    assert_eq!(item.topic, "/imu/data");
+                    assert_eq!(item.stream.topic, "/imu/data");
                     assert_eq!(item.bytes, &[1, 2, 3, 4, 5]);
                     count += 1;
                     true
@@ -164,6 +167,7 @@ fn topics_filter_excludes_unlisted_channels() {
             bytes: &[1],
             log_time_nanos: 10_000,
             publish_time_nanos: 10_000,
+            policy: None,
         };
         assert!(rec.record(&kept));
 
@@ -175,6 +179,7 @@ fn topics_filter_excludes_unlisted_channels() {
             bytes: &[0],
             log_time_nanos: 10_100,
             publish_time_nanos: 10_100,
+            policy: None,
         };
         assert!(rec.record(&dropped));
 
@@ -186,6 +191,7 @@ fn topics_filter_excludes_unlisted_channels() {
             bytes: &[1],
             log_time_nanos: 10_900,
             publish_time_nanos: 10_900,
+            policy: None,
         };
         assert!(rec.record(&kept_again));
         assert_eq!(rec.finish(), Ok(()));
@@ -198,7 +204,7 @@ fn topics_filter_excludes_unlisted_channels() {
         let mut items = Vec::new();
         let delivered = player
             .for_each_item(&["/kept".to_string()], UtcRange::default(), |item| {
-                items.push((item.topic.to_owned(), item.bytes.to_vec(), item.delay_nanos));
+                items.push((item.stream.topic.clone(), item.bytes.to_vec(), item.delay_nanos));
                 true
             })
             .unwrap();
@@ -234,6 +240,7 @@ fn channels_are_listed_in_recording_order() {
                 bytes: &[0; 8],
                 log_time_nanos: time,
                 publish_time_nanos: time,
+                policy: None,
             }));
         }
         assert_eq!(rec.finish(), Ok(()));
@@ -246,4 +253,96 @@ fn channels_are_listed_in_recording_order() {
     assert_eq!(listed, topics);
 
     let _ = fs::remove_file(path);
+}
+
+#[test]
+fn a_stream_policy_is_recorded_on_its_channel_and_read_back() {
+    let path = temp_mcap_path("policy", "mcap");
+    let definition = "float64 data\n";
+    let md5 = "fdb28210bfa9d7c91146260178d9a584";
+    let policy = QosPolicy::new("twist", 2, 4, 100);
+    {
+        let mut rec = Recorder::new(&path);
+        assert!(rec.is_open(), "error: {}", rec.open_error());
+        let sample = RecordSample {
+            topic: "/twist",
+            data_type: "std_msgs/Float64",
+            md5,
+            definition,
+            bytes: &[0; 8],
+            log_time_nanos: 1,
+            publish_time_nanos: 1,
+            policy: Some(&policy),
+        };
+        assert!(rec.record(&sample));
+        assert_eq!(rec.finish(), Ok(()));
+    }
+    let player = Player::new(&path);
+    assert!(player.is_open(), "error: {}", player.open_error());
+    assert_eq!(player.channels()[0].policy, Some(policy));
+    let _ = fs::remove_file(&path);
+}
+
+/// Replay reads each chunk into the one buffer it keeps, whatever the compression: the
+/// payload of the first message of each chunk after the first starts at the same address, so a chunk
+/// costs no new buffer and a message costs no copy.
+#[test]
+fn replay_reads_every_chunk_into_one_reused_buffer() {
+    const MESSAGES: usize = 48;
+    const PAYLOAD_BYTES: usize = 64 * 1024;
+    let definition = "uint8[] data\n";
+    let md5 = "fdb28210bfa9d7c91146260178d9a584";
+    for (name, compression) in [
+        ("none", McapCompression::None),
+        ("lz4", McapCompression::Lz4),
+        ("zstd", McapCompression::Zstd),
+    ] {
+        let path = temp_mcap_path(&format!("reuse_{name}"), "mcap");
+        {
+            let mut rec = Recorder::with_compression(&path, compression);
+            assert!(rec.is_open(), "{name}: {}", rec.open_error());
+            let mut payload = vec![0u8; PAYLOAD_BYTES];
+            for index in 0..MESSAGES {
+                payload[0] = u8::try_from(index).unwrap();
+                let time = 1_000_000 * (index as u64 + 1);
+                assert!(rec.record(&RecordSample {
+                    topic: "/lidar",
+                    data_type: "std_msgs/UInt8MultiArray",
+                    md5,
+                    definition,
+                    bytes: &payload,
+                    log_time_nanos: time,
+                    publish_time_nanos: time,
+                    policy: None,
+                }));
+            }
+            assert_eq!(rec.finish(), Ok(()));
+        }
+
+        let player = Player::new(&path);
+        assert!(player.is_open(), "{name}: {}", player.open_error());
+        let mut chunk_starts: Vec<usize> = Vec::new();
+        let mut previous = usize::MAX;
+        let delivered = player
+            .for_each_item(&[], UtcRange::default(), |item| {
+                assert_eq!(item.bytes.len(), PAYLOAD_BYTES);
+                let address = item.bytes.as_ptr() as usize;
+                // Within a chunk the payloads rise through the buffer; a drop starts a chunk.
+                if address <= previous {
+                    chunk_starts.push(address);
+                }
+                previous = address;
+                true
+            })
+            .unwrap();
+        assert_eq!(delivered, MESSAGES, "{name}");
+        assert!(chunk_starts.len() >= 3, "{name}: the bag must span several chunks");
+        // The first chunk also holds the schema and channel records, so its payloads start
+        // later in the buffer; the chunks after it start at one address.
+        assert!(
+            chunk_starts[1..].windows(2).all(|pair| pair[0] == pair[1]),
+            "{name}: chunks were read into different buffers: {chunk_starts:x?}"
+        );
+        let _ = fs::remove_file(path);
+    }
 }

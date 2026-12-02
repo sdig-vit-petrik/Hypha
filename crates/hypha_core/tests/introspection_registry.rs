@@ -1,39 +1,25 @@
-//! Introspection rows follow their handle lifetime, and configuration rows are replaced by key.
+//! Introspection rows follow their handle lifetime.
 
 use hypha_core::introspection::{
-    ConfigRow, ConfigSource, CycleOutputRow, EndpointRow, Identity, InputBindingRow, InputMode,
-    InputRole, IntrospectionRegistry, IntrospectionRow, OutputFailure, Row, Supervision,
+    CycleOutputRow, EndpointRow, Identity, InputBindingRow, InputMode, InputRole,
+    IntrospectionRegistry, IntrospectionRow, Row, Supervision,
 };
 
 #[test]
-fn endpoint_rows_follow_handle_lifetime_and_updates_replace_by_key() {
+fn endpoint_rows_follow_handle_lifetime() {
     let registry =
         IntrospectionRegistry::shared(Identity { node: "test_node".into(), ..Identity::default() });
-    registry.record_config(ConfigRow {
-        key: "rate".into(),
-        value: "10".into(),
-        default: Some("10".into()),
-        source: ConfigSource::Default,
-    });
-    registry.record_config(ConfigRow {
-        key: "rate".into(),
-        value: "20".into(),
-        default: None,
-        source: ConfigSource::Parameter,
-    });
     let row = IntrospectionRow::new(
         &registry,
         Row::Publisher(EndpointRow::new("/out", "std_msgs/Float64")),
     );
-    row.bind_output(CycleOutputRow { cycle: "drive".into(), failure: OutputFailure::FailRun });
+    row.bind_output(CycleOutputRow { cycle: "drive".into() });
     let snapshot = registry.snapshot();
-    assert_eq!(snapshot.configuration.len(), 1);
-    assert_eq!(snapshot.configuration.first().map(|row| row.value.as_str()), Some("20"));
     let publisher = snapshot.publishers.first();
     assert_eq!(publisher.map(|row| row.id), Some(row.id()));
     assert_eq!(
         publisher.and_then(|row| row.output.clone()),
-        Some(CycleOutputRow { cycle: "drive".into(), failure: OutputFailure::FailRun })
+        Some(CycleOutputRow { cycle: "drive".into() })
     );
     drop(row);
     assert_eq!(registry.snapshot().publishers.len(), 0);

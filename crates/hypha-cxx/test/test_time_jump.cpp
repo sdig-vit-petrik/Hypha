@@ -66,8 +66,9 @@ TEST_F(TimeJumpFixture, ARewindEndsTheRunWithClockRewound)
     ASSERT_TRUE(timer.isValid());
 
     hypha_test::advance(150_ms);
-    ASSERT_TRUE(hypha_test::runUntilSweepAt(*node, hypha::now().nanos()));
-    ASSERT_EQ(fired, 1);
+    ASSERT_TRUE(hypha_test::runUntil(*node, [&fired] {
+        return fired == 1;
+    }));
 
     // Nothing rewinds in place: the timer that sees simulated time go back ends the run, and
     // runNode restarts the process.
@@ -95,7 +96,7 @@ TEST_F(TimeJumpFixture, ASimulatedTimeJumpDuringACallbackIsNotASlowCallback)
     ASSERT_EQ(calls, 1);
     EXPECT_EQ(diagnostics.find("exceeded"), std::string::npos) << diagnostics;
     EXPECT_EQ(diagnostics.find("callback took"), std::string::npos) << diagnostics;
-    EXPECT_EQ(hypha::metric("node.slow_callbacks"), 0U) << "a callback is timed on the host clock";
+    EXPECT_EQ(hypha_test::stateNow().slow_callbacks, 0U) << "a callback is timed on the host clock";
 }
 
 }  // namespace

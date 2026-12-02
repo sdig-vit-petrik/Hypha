@@ -1,3 +1,5 @@
+#include "hypha/testing/raw_publisher.h"
+
 #include "test_types.h"
 
 #include <geometry_msgs/Pose.h>
@@ -87,10 +89,10 @@ TEST_F(PublisherFixture, LatchedPublisherPublishesWithoutSubscriberSoLateSubscri
 
 /// A raw publisher of @p M's identity with the payload limit @p limit.
 template <typename M>
-std::expected<hypha::RawPublisher, hypha::Status>
+std::expected<hypha::testing::RawPublisher, hypha::Status>
 rawPublisherOf(const std::string& topic, uint64_t limit)
 {
-    return hypha::rawPublisher(
+    return hypha::testing::rawPublisher(
         testTopic(topic),
         {.dataType = hypha::codec::dataType<M>(),
          .md5 = hypha::codec::md5Sum<M>(),
@@ -105,7 +107,7 @@ TEST_F(PublisherFixture, AFixedSizeTypeIsBoundedToItsEncodedSize)
 {
     static_assert(ros::message_traits::IsFixedSize<geometry_msgs::Pose>::value);
     // No bound on purpose: the fixed size still bounds the publisher to 56 bytes.
-    auto pub = hypha::rawPublisher(
+    auto pub = hypha::testing::rawPublisher(
         testTopic("/bounded_raw_pose"),
         {.dataType = hypha::codec::dataType<geometry_msgs::Pose>(),
          .md5 = hypha::codec::md5Sum<geometry_msgs::Pose>(),

@@ -11,10 +11,12 @@
 //! | `HYPHA_PORT_TOPIC_OPTIONAL` | `Ok`, length 0 | `Ok`, length 0 |
 //!
 //! Length 0 tells the SDK to open a disabled endpoint. A `~/` name is returned as written.
+//! An input may name a subscription pattern (`/*/state`, `/robot/**`; a `*` is a whole
+//! segment): it follows every topic that matches when it is created (#359). An output names
+//! one topic.
 //! Returns `TooLarge` when `out_capacity` is too small; `out_len` then holds the length.
 //!
 
-use hypha_core::introspection::{ConfigRow, ConfigSource};
 use hypha_core::parameters::ParamValue;
 
 use crate::node::HyphaNode;
@@ -56,57 +58,78 @@ pub(crate) fn table_of(direction: u32) -> Option<&'static str> {
     }
 }
 
-/// The topic and where it came from. `from_file` is false when no topic is set.
-struct Resolution {
-    key: String,
-    topic: Option<String>,
-    from_file: bool,
-}
-
-fn resolve(node: &HyphaNode, entry: &str, rule: TopicRule) -> Result<Resolution, Error> {
+/// The topic of the port entry `entry`, or `None` when none is set or it is switched off.
+fn resolve_in(
+    parameters: &hypha_core::parameters::Parameters,
+    entry: &str,
+    rule: TopicRule,
+    pattern_allowed: bool,
+) -> Result<Option<String>, Error> {
     let key = format!("{entry}.topic");
-    if node.parameters.has(entry) {
-        log::error!(target: "hypha", "hypha: the entry {entry} must be a table with a `topic` key");
-        return Err(Error::InvalidArgument);
+    if parameters.has(entry) {
+        return Err(crate::last_error::refuse(
+            Error::InvalidArgument,
+            &format!("the entry {entry} must be a table with a `topic` key"),
+        ));
     }
-    let configured = match node.parameters.value(&key) {
+    let configured = match parameters.value(&key) {
         Some(ParamValue::Text(text)) => Some(text.clone()),
         Some(_) => {
-            log::error!(target: "hypha", "hypha: the parameter {key} must be a topic name in text");
-            return Err(Error::InvalidArgument);
+            return Err(crate::last_error::refuse(
+                Error::InvalidSchema,
+                &format!("the parameter {key} must be a topic name in text"),
+            ));
         }
         None => None,
     };
-    let from_file = configured.is_some();
     let switched_off = configured.as_deref() == Some("");
     if switched_off {
         if rule == TopicRule::Required {
             log::error!(target: "hypha", "hypha: the port {entry} is required; {key} must not be empty");
             return Err(Error::InvalidArgument);
         }
-        return Ok(Resolution { key, topic: None, from_file });
+        return Ok(None);
     }
     let Some(topic) = configured else {
-        return if rule == TopicRule::Optional {
-            Ok(Resolution { key, topic: None, from_file })
-        } else {
-            Err(Error::NotAvailable)
-        };
+        return if rule == TopicRule::Optional { Ok(None) } else { Err(Error::NotAvailable) };
     };
-    if !hypha_core::port::is_valid_topic_name(&topic) {
-        log::error!(target: "hypha", "hypha: the topic '{topic}' of {key} is not a valid topic name");
-        return Err(Error::InvalidTopic);
+    let pattern =
+        pattern_allowed && topic.contains('*') && hypha_core::port::is_valid_topic_pattern(&topic);
+    if !pattern && !hypha_core::port::is_valid_topic_name(&topic) {
+        let too_long = topic.trim_start_matches('/').len() > hypha_core::port::MAX_TOPIC_NAME_BYTES;
+        let reason = if too_long {
+            format!(": longer than {} bytes after its '/'", hypha_core::port::MAX_TOPIC_NAME_BYTES)
+        } else {
+            String::new()
+        };
+        return Err(crate::last_error::refuse(
+            Error::InvalidTopic,
+            &format!("the topic '{topic}' of {key} is not a valid topic name{reason}"),
+        ));
     }
-    Ok(Resolution { key, topic: Some(topic), from_file })
+    Ok(Some(topic))
 }
 
-/// The topic of the port `name` of `node`, checked against `rule` and recorded as an
-/// introspection row. An empty result is a disabled optional port.
+/// Whether an optional port in `parameters` is enabled, by the exact rule of [`param_topic`].
+/// Returns `InvalidSchema` for a non-text `topic`, `InvalidArgument` for a plain-value entry,
+/// `InvalidTopic` for an invalid topic name.
+pub(crate) fn optional_enabled(
+    parameters: &hypha_core::parameters::Parameters,
+    direction: u32,
+    name: &str,
+) -> Result<bool, Error> {
+    let table = table_of(direction).ok_or(Error::InvalidArgument)?;
+    let entry = format!("ports.{table}.{name}");
+    Ok(resolve_in(parameters, &entry, TopicRule::Optional, direction == HYPHA_PORT_INPUT)?
+        .is_some())
+}
+
+/// The topic of the port `name` of `node`, checked against `rule`. An empty result is a disabled optional port.
 ///
 /// # Errors
 /// `InvalidArgument` for an empty name, an unknown direction or rule, or a malformed
 /// entry; `NotAvailable` for a required port with no topic; `InvalidTopic` for an
-/// invalid topic name.
+/// invalid topic name, or a pattern of an output port.
 pub fn param_topic(
     node: &HyphaNode,
     direction: u32,
@@ -119,26 +142,7 @@ pub fn param_topic(
     let table = table_of(direction).ok_or(Error::InvalidArgument)?;
     let entry = format!("ports.{table}.{name}");
     let rule = TopicRule::from_code(rule).ok_or(Error::InvalidArgument)?;
-    let resolution = resolve(node, &entry, rule)?;
-    record_topic_row(node, &resolution);
-    Ok(resolution.topic.unwrap_or_default())
-}
-
-/// Record the introspection row `<key>`: the topic, and source `parameter` when the
-/// file set the topic, else `default`.
-fn record_topic_row(node: &HyphaNode, resolution: &Resolution) {
-    let source = if resolution.from_file { ConfigSource::Parameter } else { ConfigSource::Default };
-    let value = resolution.topic.clone().unwrap_or_default();
-    record_key_row(node, resolution.key.clone(), value, None, source);
-}
-
-/// Record an introspection row of a port key: its value, its default and its source.
-pub(crate) fn record_key_row(
-    node: &HyphaNode,
-    key: String,
-    value: String,
-    default: Option<String>,
-    source: ConfigSource,
-) {
-    node.introspection.record_config(ConfigRow { key, value, default, source });
+    let resolved = resolve_in(&node.parameters, &entry, rule, direction == HYPHA_PORT_INPUT)
+        .map_err(|err| if err == Error::InvalidSchema { Error::InvalidArgument } else { err })?;
+    Ok(resolved.unwrap_or_default())
 }

@@ -68,7 +68,7 @@ pub fn identity_from_header(header: &[u8]) -> Result<RosIdentity, BridgeError> {
             "ROS publisher reports message type '{type_name}'"
         )));
     }
-    if !hypha_node::sdk::is_valid_md5(&md5) {
+    if !hypha_sdk::is_valid_md5(&md5) {
         return Err(BridgeError::Identity(format!(
             "ROS publisher reports md5 '{md5}', not 32 lower-case hexadecimal digits"
         )));

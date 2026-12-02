@@ -2,7 +2,7 @@
 
 use crate::cli::parse_cli;
 use clap::Parser;
-use hypha_node::sdk::clean::{CleanOutcome, CleanReport, DomainSelection, clean, domain_label};
+use hypha_sdk::clean::{CleanOutcome, CleanReport, DomainSelection, clean, domain_label};
 use std::process::ExitCode;
 
 /// Remove the shared memory of the bus domains nobody uses. Kills nothing.
@@ -72,7 +72,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
     };
     let selection = match cli.domain {
         Some(prefix) => DomainSelection::prefix(&prefix),
-        None => hypha_node::sdk::domain().map(DomainSelection::Exact),
+        None => hypha_sdk::domain().map(DomainSelection::Exact),
     };
     let selection = match selection {
         Ok(selection) => selection,

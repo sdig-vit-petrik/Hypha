@@ -7,9 +7,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use hypha_node::sdk::msgdef::parse::parse_message;
-use hypha_node::sdk::msgdef::resolve::{SpecSet, definition_text, message_identity};
-use hypha_node::sdk::msgdef::spec::TypeName;
+use hypha_sdk::msgdef::parse::parse_message;
+use hypha_sdk::msgdef::resolve::{SpecSet, definition_text, message_identity};
+use hypha_sdk::msgdef::spec::TypeName;
 
 /// What a recording needs of one type: its full ROS 1 definition and its MD5.
 #[derive(Debug, Clone, PartialEq, Eq)]

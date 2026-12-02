@@ -3,7 +3,7 @@
 //! processes. Every assertion is on the player's lines and exit code, never on its speed.
 #![expect(clippy::expect_used, reason = "a refused setup step is a failed test")]
 
-use hypha_node::sdk::BusNode;
+use hypha_sdk::BusNode;
 use hypha_tools::utc_time::parse_utc_nanos;
 use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};
@@ -40,8 +40,7 @@ fn write_recording(path: &Path) {
     )
     .expect("a writer");
     let schema = writer.add_schema("std_msgs/UInt8", "ros1msg", b"uint8 data\n").expect("schema");
-    let md5 =
-        hypha_node::sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
+    let md5 = hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("MD5");
     let metadata = BTreeMap::from([("md5sum".to_string(), md5)]);
     let channel = writer.add_channel(schema, "/waits_data", "ros1", &metadata).expect("channel");
     let time = start.checked_add(10_000_000).expect("a time in the window");
@@ -53,6 +52,7 @@ fn write_recording(path: &Path) {
 
 fn spawn_player(recording: &Path, extra: &[&str]) -> Killed {
     let player = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(recording)
@@ -103,6 +103,7 @@ fn spawn_peer(parameters: &Path) -> Killed {
     let peer = Command::new(PEER)
         .arg(parameters)
         .env("HYPHA_USE_SIM_TIME", "1")
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -136,8 +137,10 @@ fn a_loop_of_two_triggered_cycles_stops_the_player_and_both_are_named() {
 
     assert!(!status.success(), "a loop the lockstep cannot run fails the replay: {stderr}");
     let last = stderr.lines().last().unwrap_or_default();
-    assert!(last.contains(&format!("'{a}' reports")), "{stderr}");
-    assert!(last.contains(&format!("'{b}' reports")), "{stderr}");
-    assert!(last.contains("no rate cycle as its delay element"), "{stderr}");
-    assert!(last.contains("HYPHA_REPLAY_LOCKSTEP=0"), "{stderr}");
+    // The value never settles: each round both send or hold. The player says so at the
+    // round bound, long before `--timeout`, and names the two.
+    assert!(last.contains("does not settle"), "{stderr}");
+    assert!(last.contains(&format!("'{a}'")), "{stderr}");
+    assert!(last.contains(&format!("'{b}'")), "{stderr}");
+    assert!(last.contains("a loop with no delay"), "{stderr}");
 }

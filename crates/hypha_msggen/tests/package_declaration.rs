@@ -1,7 +1,7 @@
 //! `--package`, `--msg-dir`, `--srv-dir` and `--dependency <package>=<dir>`; the
 //! directory names carry no meaning.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -135,30 +135,6 @@ fn a_dependency_with_the_name_of_the_owned_package_refuses() {
     ]);
 
     assert!(!generated, "one package name was owned and read at once");
-    std::fs::remove_dir_all(scratch).expect("remove scratch directory");
-}
-
-#[test]
-fn a_definition_directory_is_read_flat() {
-    let scratch = scratch_dir("flat");
-    let msgs = scratch.join("flat_msgs");
-    std::fs::create_dir_all(msgs.join("nested")).expect("create nested directory");
-    std::fs::write(msgs.join("Top.msg"), "int32 value\n").expect("write top message");
-    std::fs::write(msgs.join("nested/Inner.msg"), "int32 value\n").expect("write nested message");
-    let out = scratch.join("out");
-
-    let generated = run_generator(&[
-        "--package",
-        "flat_msgs",
-        "--msg-dir",
-        utf8(&msgs),
-        "--out-dir",
-        utf8(&out),
-    ]);
-
-    assert!(generated);
-    assert!(out.join("flat_msgs/Top.h").is_file());
-    assert!(!out.join("flat_msgs/Inner.h").exists(), "a subdirectory was read as definitions");
     std::fs::remove_dir_all(scratch).expect("remove scratch directory");
 }
 

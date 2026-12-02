@@ -1,8 +1,13 @@
 //! Helpers of the replay tests: a `/clock` participant and the ROS clock decoder.
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "a module shared by several test binaries: each uses only some of it"
+)]
 
-use hypha_node::sdk::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES;
-use hypha_node::sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber};
+use hypha_sdk::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES;
+use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber};
 use hypha_tools::replay_sync::{
     PROGRESS_DATA_TYPE, PROGRESS_DEFINITION, PROGRESS_TOPIC, Progress, encode_progress,
 };
@@ -64,7 +69,7 @@ pub(crate) struct Responder<'bus> {
 
 /// The progress publisher of a participant.
 fn progress_publisher(bus: &BusNode) -> RawPublisher {
-    let md5 = hypha_node::sdk::md5::md5_from_definition(PROGRESS_DATA_TYPE, PROGRESS_DEFINITION)
+    let md5 = hypha_sdk::md5::md5_from_definition(PROGRESS_DATA_TYPE, PROGRESS_DEFINITION)
         .expect("the progress definition hashes");
     bus.publish_raw_configured(
         PROGRESS_TOPIC,
@@ -82,9 +87,9 @@ impl<'bus> Responder<'bus> {
         let clock = bus
             .subscribe_raw_with_schema(
                 "/clock",
-                "rosgraph_msgs/Clock",
-                "",
-                hypha_node::sdk::SubscriberOptions::default().keeping(8),
+                hypha_sdk::msgs::rosgraph_msgs::Clock::TYPE_NAME,
+                hypha_sdk::msgs::rosgraph_msgs::Clock::SCHEMA_HASH,
+                hypha_sdk::SubscriberOptions::default().keeping(8),
             )
             .expect("a clock subscriber");
         Self {
@@ -105,8 +110,8 @@ impl<'bus> Responder<'bus> {
         if self.leaving_since.is_some_and(|since| since.elapsed() >= self.leave_delay) {
             self.leaving_since = None;
             self.progress = None;
-            let now = u64::try_from(hypha_node::sdk::clock::steady_now_nanos())
-                .expect("a monotonic time");
+            let now =
+                u64::try_from(hypha_sdk::clock::steady_now_nanos()).expect("a monotonic time");
             self.left_at.push(now);
         }
     }
@@ -146,6 +151,8 @@ impl<'bus> Responder<'bus> {
             node: self.name.clone(),
             clock_nanos: sample.nanos,
             clock_sent_nanos: sample.sent,
+            next_nanos: hypha_sdk::clock_barrier::NO_NEXT_EVENT,
+            sent: 0,
         };
         let payload = encode_progress(&report).expect("a progress report");
         assert!(progress.publish(&payload), "the progress report was sent");

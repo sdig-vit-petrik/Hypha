@@ -20,21 +20,21 @@ host's `/dev/shm`.
 
 Every container of one system also has:
 
-- **The same numeric `user:`** (UID and GID). iceoryx2 creates its files
+- The same numeric `user:` (UID and GID). iceoryx2 creates its files
   `0600` and its directories `0750`, so a process of another UID cannot use
   them.
-- **The same `HYPHA_DOMAIN`.** A domain is one system. Processes in different
+- The same `HYPHA_DOMAIN`: a domain is one system. Processes in different
   domains do not see each other, even on the same volumes.
-- **`HYPHA_BOUNDED_MEMORY=1` for a fixed shared-memory budget.** In a bounded
+- `HYPHA_BOUNDED_MEMORY=1` for a fixed shared-memory budget. In a bounded
   deployment a publisher without a payload limit is refused, and so is one whose
   segment does not fit into the free space of `/dev/shm` (`ResourceLimit`). `0` or
   no variable leaves it off; any other value is refused.
-- **The same service policies.** A topic's creator declares its policy (`HyphaQos`, from the
+- The same service policies. A topic's creator declares its policy (`HyphaQos`, from the
   C ABI or the SDK that wraps it); an opener that declares a different policy is refused with
   `QosMismatch`. A process that publishes a topic without declaring one gives it hypha's
   `default` policy when no process has opened it. A subscriber that declares nothing never
   creates a topic (a framework topic excepted): it waits until a publisher opens it.
-- **The same hypha build.** The first endpoint of a topic fixes the service
+- The same hypha build. The first endpoint of a topic fixes the service
   layout, and a different build can refuse to open it.
 
 ## 2. Example: three Compose projects
@@ -188,9 +188,13 @@ segments.
   Size the volume from those numbers, or lower the topic's payload limit
   (`hypha::maxPayloadDynamic(bytes)`) or the limits of its policy (`hypha::Qos`).
 - Growable publishers (a variable-size message without `maxPayloadDynamic`) create
-  segments later and are not checked.
+  segments later and are not checked; a bounded deployment (`HYPHA_BOUNDED_MEMORY=1`)
+  refuses them. hypha's own topics are bounded, so every node starts there: per publisher,
+  `~/state` and `~/introspection` take 1.2 MB (64 KiB, 18 slots) and `/tf` and `/tf_static`
+  19.7 MB (16 KiB, 1193 slots). A larger message is refused (`TooLarge`), not grown
+  (`docs/cpp-api/qos.md` §7.1).
 - The `size=` of a tmpfs volume is a cap, not a reservation.
-- **Memory limits.** A tmpfs page counts against the memory limit (`mem_limit`)
+- Memory limits: a tmpfs page counts against the memory limit (`mem_limit`)
   of the container whose process wrote it. That is the publisher, for its
   samples. Include the written part of its segments in that limit.
 - `hypha-iox` holds small files and sockets; 64 MB is ample.
@@ -217,7 +221,7 @@ stop every project of the domain and reset the volumes (§5) first.
 ### Host reboot, or a restart of Docker
 
 A tmpfs volume keeps its **definition** across reboots, but not its
-**contents**. The contents exist while at least one container mounts the
+contents. The contents exist while at least one container mounts the
 volume, and vanish when the last one unmounts it.
 
 After a reboot:
@@ -259,9 +263,9 @@ together; one reset alone is refused (§6).
 
 Any process that can write to `hypha-shm` can change a sample:
 
-- **before its publisher seals it.** The frame CRC then certifies the changed
+- before its publisher seals it. The frame CRC then certifies the changed
   bytes.
-- **after a subscriber validated it**, while the application reads it in place.
+- after a subscriber validated it, while the application reads it in place.
   Delivery is zero-copy.
 
 The frame CRC detects neither change (`docs/architecture.md` §3.4). iceoryx2
@@ -287,6 +291,8 @@ Every node logs to its container's stderr (`docker compose logs <service>`).
 | `domain '<d>' belongs to uid <a>, this process runs as uid <b>` (node creation fails with `InvalidState`) | a container runs with another `user:` | give every container of the domain the same numeric `user:` |
 | `/dev/shm and /tmp/iceoryx2 are not shared by the same processes (markers … vs …)` | a container lacks one of the two mounts, or only one volume was reset | mount both volumes everywhere; reset both together (§4) |
 | `no publisher connected to topic '<t>' in domain '<d>' after <n> ms` | the publisher is not running, runs in another domain, or is on another `hypha-shm` | check `HYPHA_DOMAIN` and that every container mounts the same `hypha-shm` |
+| `topic '<t>' has publishers, none of type <T> (<md5>): published are <U> (<md5>)` | the publishers send another type or another version of the type (another MD5) | rebuild one side against the same message definition, or publish both versions during a migration |
+| `<n> topics of another hypha build are in this domain: they are not visible to this build` | containers run hypha builds from before and after the streams of #209 | use one hypha build in all containers; reset the bus |
 | exit code 135, `ending on SIGBUS, most likely because shared memory (/dev/shm) is full` at the crash | SIGBUS: `hypha-shm` is full | look for `may need <n> bytes of shared memory` at start; enlarge `size=` |
 | `depth <d> exceeds the <n> the service's QoS policy allows` | a subscriber asks for a queue deeper than the topic's policy allows | use depth 0 (the service's depth) or at most `<n>`; a deeper queue needs a creator that declares a deeper policy |
 | `topic '<t>' refused a frame: CRC mismatch` | something writes into `hypha-shm` | see §5 |
@@ -296,11 +302,11 @@ Every node logs to its container's stderr (`docker compose logs <service>`).
 
 ## 7. Setups that do not work across projects
 
-- **`tmpfs:`, `--tmpfs` or `shm_size:` on each service.** Every container gets
+- `tmpfs:`, `--tmpfs` or `shm_size:` on each service. Every container gets
   its own private tmpfs, so nothing is shared.
-- **`ipc: shareable` with `ipc: container:<x>`.** This shares `/dev/shm`
+- `ipc: shareable` with `ipc: container:<x>`. This shares `/dev/shm`
   through one container's IPC namespace. Every other project then depends on
   that container, and `/tmp/iceoryx2` still needs a shared volume.
-- **The host's `/dev/shm` and `/tmp/iceoryx2` as bind mounts.** This works, but
+- The host's `/dev/shm` and `/tmp/iceoryx2` as bind mounts. This works, but
   it exposes the bus to every host process with the UID and mixes it with
   other iceoryx2 users. Prefer the tmpfs volumes.

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use hypha_node::sdk::ResolvedSchema;
+use hypha_sdk::ResolvedSchema;
 use roslibrust::ros1::{PublisherAny, SubscriberAny};
 use tokio::sync::watch;
 
@@ -102,7 +102,7 @@ pub(crate) async fn forward_from_ros(
             log::debug!("dropping a ROS sample on {topic} while its identity is read again");
             continue;
         };
-        let Ok(stamp_nanos) = u64::try_from(hypha_node::sdk::clock::now_nanos()) else {
+        let Ok(stamp_nanos) = u64::try_from(hypha_sdk::clock::now_nanos()) else {
             log::warn!("dropping a ROS sample on {topic}: the hypha clock is negative");
             continue;
         };

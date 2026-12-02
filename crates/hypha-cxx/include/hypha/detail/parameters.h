@@ -95,63 +95,19 @@ std::optional<T> convertConfigValue(const HyphaConfigValue& value)
     }
 }
 
-/// Record a parameter read with its fallback as the default.
-template <typename T>
-void recordParameter(const std::string& name, const T& value, const T& fallback)
-{
-    backend::recordParameterRow(
-        name, std::format("{}", value), std::format("{}", fallback), HYPHA_CONFIG_SOURCE_PARAMETER
-    );
-}
-
-/// Record a parameter read that took its fallback.
-template <typename T>
-void recordDefaultParameter(const std::string& name, const T& fallback)
-{
-    backend::recordParameterRow(
-        name, std::format("{}", fallback), std::format("{}", fallback), HYPHA_CONFIG_SOURCE_DEFAULT
-    );
-}
-
-template <typename T>
-void recordRequiredParameter(const std::string& name, const T& value)
-{
-    backend::recordParameterRow(
-        name, std::format("{}", value), std::nullopt, HYPHA_CONFIG_SOURCE_PARAMETER
-    );
-}
-
-[[noreturn]] inline void reportMalformedParameter(const std::string& name)
-{
-    throw ParameterError(
-        "hypha: parameter '" + name
-        + "' is set, but its value has another type than the node asked for, or "
-          "is out of that type's range"
-    );
-}
+[[noreturn]] void reportMalformedParameter(const std::string& name);
 
 /// A missing list, index or field is NotAvailable; a wrong kind is InvalidArgument.
-inline Status listReadStatus(HyphaParamResult result)
-{
-    switch (result) {
-        case HYPHA_PARAM_RESULT_OK:
-            return Status::Ok;
-        case HYPHA_PARAM_RESULT_ABSENT:
-            return Status::NotAvailable;
-        case HYPHA_PARAM_RESULT_MALFORMED:
-        case HYPHA_PARAM_RESULT_INVALID_ARGUMENT:
-            break;
-    }
-    return Status::InvalidArgument;
-}
+Status listReadStatus(HyphaParamResult result);
 
 /// @brief Read the scalar parameter @p name into @p out. A value of another type, or out of
 ///        the range of T, is MALFORMED and leaves @p out unchanged.
 template <typename T>
-HyphaParamResult readParameterValue(const std::string& name, T& out)
+HyphaParamResult
+readParameterValue(const std::string& name, T& out, const HyphaConfig* own = nullptr)
 {
     using Read = std::pair<HyphaParamResult, HyphaConfigValue>;
-    const Read              read = backend::readConfigValue(name);
+    const Read              read = backend::readConfigValue(name, own);
     const HyphaParamResult  result = read.first;
     const HyphaConfigValue& stored = read.second;
     if (result != HYPHA_PARAM_RESULT_OK) {
@@ -167,11 +123,16 @@ HyphaParamResult readParameterValue(const std::string& name, T& out)
 
 /// @brief Read element @p index of the list @p name, or its @p field, as readParameterValue.
 template <typename T>
-HyphaParamResult
-readListValue(const std::string& name, size_t index, const std::string& field, T& out)
+HyphaParamResult readListValue(
+    const std::string& name,
+    size_t             index,
+    const std::string& field,
+    T&                 out,
+    const HyphaConfig* own = nullptr
+)
 {
     using Read = std::pair<HyphaParamResult, HyphaConfigValue>;
-    const Read              read = backend::readListConfigValue(name, index, field);
+    const Read              read = backend::readListConfigValue(name, index, field, own);
     const HyphaParamResult  result = read.first;
     const HyphaConfigValue& stored = read.second;
     if (result != HYPHA_PARAM_RESULT_OK) {
@@ -187,30 +148,27 @@ readListValue(const std::string& name, size_t index, const std::string& field, T
 
 /// @brief Number of elements in the TOML array `name`. A missing name is NotAvailable, a
 ///        scalar InvalidArgument.
-inline std::expected<size_t, Status> paramListLength(const std::string& name)
-{
-    size_t                 length = 0;
-    const HyphaParamResult result = backend::paramListLength(name, &length);
-    if (result != HYPHA_PARAM_RESULT_OK) {
-        return std::unexpected(listReadStatus(result));
-    }
-    return length;
-}
+std::expected<size_t, Status>
+paramListLength(const std::string& name, const HyphaConfig* own = nullptr);
 
 /// @brief Element `index` of the TOML array `name`, typed as T. A table element is read
 ///        through `field`, a dotted name such as "limits.max". Nested arrays are not
 ///        supported. A missing index or field is NotAvailable; a wrong kind or range
 ///        InvalidArgument.
 template <typename T>
-std::expected<T, Status>
-paramListAt(const std::string& name, size_t index, const std::string& field = {})
+std::expected<T, Status> paramListAt(
+    const std::string& name,
+    size_t             index,
+    const std::string& field = {},
+    const HyphaConfig* own = nullptr
+)
 {
     static_assert(
         ConfigValueType<T>,
         "ConfigView element reads take bool, an integer, float, double or std::string"
     );
     T                      value{};
-    const HyphaParamResult result = readListValue<T>(name, index, field, value);
+    const HyphaParamResult result = readListValue<T>(name, index, field, value, own);
     if (result != HYPHA_PARAM_RESULT_OK) {
         return std::unexpected(listReadStatus(result));
     }
@@ -244,35 +202,14 @@ std::string expectedKindText()
     }
 }
 
-inline std::string storedValueText(const std::pair<HyphaParamResult, HyphaConfigValue>& read)
-{
-    if (read.first == HYPHA_PARAM_RESULT_MALFORMED) {
-        return "a table";
-    }
-    if (read.first != HYPHA_PARAM_RESULT_OK) {
-        return "no value";
-    }
-    const HyphaConfigValue& value = read.second;
-    switch (value.kind) {
-        case HYPHA_CONFIG_VALUE_BOOL:
-            return value.bool_value != 0 ? "true" : "false";
-        case HYPHA_CONFIG_VALUE_INT:
-            return std::format("{}", value.int_value);
-        case HYPHA_CONFIG_VALUE_FLOAT:
-            return std::format("{}", value.float_value);
-        case HYPHA_CONFIG_VALUE_TEXT:
-            return "\"" + std::string(value.text, value.text_len) + "\"";
-        default:
-            break;
-    }
-    return "an unknown value";
-}
+std::string storedValueText(const std::pair<HyphaParamResult, HyphaConfigValue>& read);
 
 template <typename T>
-std::string arrayElementRefusal(const std::string& list, size_t index)
+std::string
+arrayElementRefusal(const std::string& list, size_t index, const HyphaConfig* own = nullptr)
 {
     const std::pair<HyphaParamResult, HyphaConfigValue> read =
-        backend::readListConfigValue(list, index, std::string{});
+        backend::readListConfigValue(list, index, std::string{}, own);
     return "hypha: parameter '" + list + "[" + std::to_string(index) + "]': expected "
          + expectedKindText<T>() + ", found " + storedValueText(read);
 }
@@ -286,19 +223,6 @@ std::array<T, N> toArray(const std::vector<T>& values)
         result[index] = values[index];
     }
     return result;
-}
-
-template <typename T>
-std::string arrayText(const std::vector<T>& values)
-{
-    std::string text = "[";
-    for (size_t index = 0; index < values.size(); ++index) {
-        if (index != 0) {
-            text += ", ";
-        }
-        text += std::format("{}", static_cast<T>(values[index]));
-    }
-    return text + "]";
 }
 
 }  // namespace detail

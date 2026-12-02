@@ -1,21 +1,22 @@
 //! App state: topic/bus stats, sort/tab/filter state, and value formatting.
 
+use hypha_sdk::StreamKey;
 use hypha_tools::approx_f64;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
 /// Whether a frame with `schema_hash` carries a message of type `M`: the frame's hash is
 /// the compact hash of `M`'s MD5. A zero hash names no schema, so it matches no type.
-fn carries<M: hypha_node::sdk::message::MessageIdentity>(schema_hash: u64) -> bool {
+fn carries<M: hypha_sdk::message::MessageIdentity>(schema_hash: u64) -> bool {
     let known: bool = schema_hash != 0;
-    let expected: Option<u64> = hypha_node::sdk::schema_hash_from_md5(M::SCHEMA_HASH);
+    let expected: Option<u64> = hypha_sdk::schema_hash_from_md5(M::SCHEMA_HASH);
     known && expected == Some(schema_hash)
 }
 
 /// Interval between rate/bandwidth recalculation ticks.
 pub(crate) const RATE_TICK: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// Per-topic traffic counters and last-seen payload for the message inspector.
+/// Per-stream traffic counters and last-seen payload for the message inspector.
 pub(crate) struct TopicStats {
     pub data_type: String,
     pub md5: String,
@@ -47,16 +48,7 @@ impl TopicStats {
         }
     }
 
-    fn record_sample(&mut self, schema_hash: u64, payload: &[u8]) {
-        let schema_changed =
-            self.schema_hash != 0 && schema_hash != 0 && self.schema_hash != schema_hash;
-        if schema_changed {
-            self.data_type.clear();
-            self.md5.clear();
-        }
-        if schema_hash != 0 {
-            self.schema_hash = schema_hash;
-        }
+    fn record_sample(&mut self, payload: &[u8]) {
         let byte_len = payload.len() as u64;
         self.total_messages = self.total_messages.saturating_add(1);
         self.total_bytes = self.total_bytes.saturating_add(byte_len);
@@ -130,10 +122,65 @@ impl Tab {
     }
 }
 
+/// The streams the monitor has seen traffic on, by topic name and schema hash: a topic of two
+/// schemas is two entries. Looked up by name, a topic is its first stream.
+#[derive(Default)]
+pub(crate) struct Topics(BTreeMap<StreamKey, TopicStats>);
+
+impl Topics {
+    /// The first stream seen on `topic`, for a view that works by topic name.
+    pub(crate) fn get(&self, topic: &str) -> Option<&TopicStats> {
+        self.streams_of(topic).next().map(|(_, stats)| stats)
+    }
+
+    /// The stream of `topic` with the MD5 `md5`.
+    pub(crate) fn stream(&self, topic: &str, md5: &str) -> Option<&TopicStats> {
+        self.streams_of(topic).map(|(_, stats)| stats).find(|stats| stats.md5 == md5)
+    }
+
+    /// Every stream of `topic`, in schema hash order.
+    pub(crate) fn streams_of<'a>(
+        &'a self,
+        topic: &str,
+    ) -> impl Iterator<Item = (&'a StreamKey, &'a TopicStats)> + use<'a> {
+        let from = StreamKey { topic: topic.to_owned(), schema_hash: 0 };
+        let topic = topic.to_owned();
+        self.0.range(from..).take_while(move |(key, _)| key.topic == topic)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&StreamKey, &TopicStats)> {
+        self.0.iter()
+    }
+
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut TopicStats> {
+        self.0.values_mut()
+    }
+
+    /// The streams seen.
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Each topic name once, in order.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        let mut previous: Option<&str> = None;
+        self.0.keys().filter_map(move |key| {
+            let fresh = previous != Some(key.topic.as_str());
+            previous = Some(key.topic.as_str());
+            fresh.then_some(key.topic.as_str())
+        })
+    }
+}
+
 /// All mutable application state: bus-wide and per-topic traffic stats, UI selection, and
 /// filter/sort/pause toggles.
 pub(crate) struct AppState {
-    pub topics: BTreeMap<String, TopicStats>,
+    pub topics: Topics,
+    /// The publishers of each stream at the last listing, which tell another version apart.
+    live_publishers: BTreeMap<StreamKey, usize>,
+    /// What the monitor has to say about the bus or itself, for the header: the screen is the
+    /// terminal's, so nothing goes to standard error while it runs.
+    pub notice: Option<String>,
     pub sort_by: SortColumn,
     pub active_tab: Tab,
     pub selected_topic: usize,
@@ -154,8 +201,8 @@ pub(crate) struct AppState {
 
     /// The newest `/clock` value in seconds, once one arrived.
     pub sim_clock_sec: Option<f64>,
-    pub node_states: BTreeMap<String, (hypha_node::sdk::msgs::hypha_msgs::NodeState, Instant)>,
-    pub node_introspections: BTreeMap<String, hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection>,
+    pub node_states: BTreeMap<String, (hypha_sdk::msgs::hypha_msgs::NodeState, Instant)>,
+    pub node_introspections: BTreeMap<String, hypha_sdk::msgs::hypha_msgs::NodeIntrospection>,
     /// The Intercept tab.
     pub intercept: crate::top::intercept::InterceptView,
     /// Scroll position of the topics table; it keeps the selected row in view.
@@ -163,18 +210,20 @@ pub(crate) struct AppState {
     /// Scroll position of the node list.
     pub nodes_table: ratatui::widgets::TableState,
     /// CPU and memory of the node processes.
-    pub proc_usage: crate::top::proc_usage::ProcSampler,
+    pub proc_usage: hypha_tools::proc_usage::ProcSampler,
     /// The Graph tab.
     pub graph: crate::top::graph_ui::GraphView,
     /// Every node seen in the registry since start, by name. A node that left the
     /// registry, as one that exits on Ctrl+C does, stays shown as dead.
-    seen_nodes: BTreeMap<String, hypha_node::sdk::NodeInfo>,
+    seen_nodes: BTreeMap<String, hypha_sdk::NodeInfo>,
 }
 
 impl AppState {
     pub(crate) fn new() -> Self {
         Self {
-            topics: BTreeMap::new(),
+            topics: Topics::default(),
+            live_publishers: BTreeMap::new(),
+            notice: None,
             sort_by: SortColumn::Name,
             active_tab: Tab::TopicsBus,
             selected_topic: 0,
@@ -197,10 +246,30 @@ impl AppState {
             intercept: crate::top::intercept::InterceptView::default(),
             topics_table: ratatui::widgets::TableState::default(),
             nodes_table: ratatui::widgets::TableState::default(),
-            proc_usage: crate::top::proc_usage::ProcSampler::default(),
+            proc_usage: hypha_tools::proc_usage::ProcSampler::default(),
             graph: crate::top::graph_ui::GraphView::default(),
             seen_nodes: BTreeMap::new(),
         }
+    }
+
+    /// Records the publishers each followed stream had at the last listing.
+    pub(crate) fn set_live_publishers(&mut self, live: BTreeMap<StreamKey, usize>) {
+        self.live_publishers = live;
+    }
+
+    /// The other versions of `topic` beside its stream of MD5 `md5`, by the last listing.
+    pub(crate) fn other_schemas(&self, topic: &str, md5: &str) -> Vec<String> {
+        let known = |stream: &StreamKey| self.topics.0.get(stream).filter(|s| !s.md5.is_empty());
+        let schema_of = |stream: &StreamKey| known(stream).map(|s| (&*s.data_type, &*s.md5));
+        hypha_tools::stream::other_versions(&self.live_publishers, topic, md5, schema_of)
+    }
+
+    /// Whether `stream` has a live publisher according to the last listing. A stream the
+    /// listing did not show, or has not been shown yet, has none.
+    pub(crate) fn has_publisher(&self, topic: &str, md5: &str) -> bool {
+        let Some(schema_hash) = hypha_sdk::schema_hash_from_md5(md5) else { return false };
+        let key = StreamKey { topic: topic.to_owned(), schema_hash };
+        self.live_publishers.get(&key).is_some_and(|publishers| *publishers > 0)
     }
 
     /// The nodes to show: the registry's `listed` nodes, then every node seen
@@ -209,11 +278,11 @@ impl AppState {
     /// `_hyphacli_<tool>` and this monitor among them, are not shown.
     pub(crate) fn track_nodes(
         &mut self,
-        registry: Vec<hypha_node::sdk::NodeInfo>,
-    ) -> Vec<hypha_node::sdk::NodeInfo> {
-        let mut listed: Vec<hypha_node::sdk::NodeInfo> = Vec::with_capacity(registry.len());
+        registry: Vec<hypha_sdk::NodeInfo>,
+    ) -> Vec<hypha_sdk::NodeInfo> {
+        let mut listed: Vec<hypha_sdk::NodeInfo> = Vec::with_capacity(registry.len());
         for node in registry {
-            if !hypha_node::sdk::is_cli_node_name(&node.name) {
+            if !hypha_sdk::is_cli_node_name(&node.name) {
                 listed.push(node);
             }
         }
@@ -221,7 +290,7 @@ impl AppState {
         for node in &listed {
             listed_names.insert(node.name.as_str());
         }
-        let mut shown: Vec<hypha_node::sdk::NodeInfo> = Vec::with_capacity(listed.len());
+        let mut shown: Vec<hypha_sdk::NodeInfo> = Vec::with_capacity(listed.len());
         for (name, node) in &self.seen_nodes {
             let left_registry = !listed_names.contains(name.as_str());
             if left_registry {
@@ -252,7 +321,7 @@ impl AppState {
         self.window_bus_messages = self.window_bus_messages.saturating_add(1);
 
         if topic == "/clock"
-            && let Some(time) = hypha_node::sdk::RosTime::decode_clock(payload)
+            && let Some(time) = hypha_sdk::RosTime::decode_clock(payload)
         {
             self.sim_clock_sec = Some(f64::from(time.secs) + f64::from(time.nsecs) / 1e9);
         }
@@ -260,20 +329,20 @@ impl AppState {
         // A topic's name is not its type: a `/<x>/state` of another type is no node. Each
         // decode is gated by the frame's schema hash, the identity of the message type.
         let is_intercept_state: bool = crate::top::intercept::is_state_topic(topic)
-            && carries::<hypha_node::sdk::msgs::std_msgs::String>(schema_hash);
+            && carries::<hypha_sdk::msgs::std_msgs::String>(schema_hash);
         let is_node_state: bool = topic.ends_with("/state")
             && !crate::top::intercept::is_state_topic(topic)
-            && carries::<hypha_node::sdk::msgs::hypha_msgs::NodeState>(schema_hash);
+            && carries::<hypha_sdk::msgs::hypha_msgs::NodeState>(schema_hash);
         let is_node_introspection: bool = topic.ends_with("/introspection")
-            && carries::<hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection>(schema_hash);
+            && carries::<hypha_sdk::msgs::hypha_msgs::NodeIntrospection>(schema_hash);
 
         if is_intercept_state {
             self.intercept.on_state(payload, Instant::now());
         } else if is_node_state
             && let Some(candidate) = topic.strip_prefix('/').and_then(|t| t.strip_suffix("/state"))
         {
-            use hypha_node::sdk::message::DecodeOwned as _;
-            if let Ok(st) = hypha_node::sdk::msgs::hypha_msgs::NodeState::decode_from(payload) {
+            use hypha_sdk::message::DecodeOwned as _;
+            if let Ok(st) = hypha_sdk::msgs::hypha_msgs::NodeState::decode_from(payload) {
                 let key = if st.node.is_empty() { candidate.to_string() } else { st.node.clone() };
                 self.node_states.insert(key, (st, Instant::now()));
             }
@@ -283,9 +352,9 @@ impl AppState {
             && let Some(candidate) =
                 topic.strip_prefix('/').and_then(|t| t.strip_suffix("/introspection"))
         {
-            use hypha_node::sdk::message::DecodeOwned as _;
+            use hypha_sdk::message::DecodeOwned as _;
             if let Ok(snapshot) =
-                hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection::decode_from(payload)
+                hypha_sdk::msgs::hypha_msgs::NodeIntrospection::decode_from(payload)
             {
                 let key = if snapshot.node.is_empty() {
                     candidate.to_string()
@@ -296,9 +365,9 @@ impl AppState {
             }
         }
 
-        let stats =
-            self.topics.entry(topic.to_string()).or_insert_with(|| TopicStats::new(schema_hash));
-        stats.record_sample(schema_hash, payload);
+        let stream = StreamKey { topic: topic.to_owned(), schema_hash };
+        let stats = self.topics.0.entry(stream).or_insert_with(|| TopicStats::new(schema_hash));
+        stats.record_sample(payload);
     }
 
     /// Returns one topic whose retained schema identity is still unresolved.
@@ -307,12 +376,12 @@ impl AppState {
         retry_at: &std::collections::BTreeMap<(String, u64), Instant>,
         now: Instant,
     ) -> Option<(String, u64)> {
-        self.topics.iter().find_map(|(topic, stats)| {
-            let key = (topic.clone(), stats.schema_hash);
+        self.topics.iter().find_map(|(stream, stats)| {
+            let key = (stream.topic.clone(), stream.schema_hash);
             let unresolved = stats.schema_hash != 0
                 && (stats.data_type.is_empty() || stats.md5.is_empty())
                 && retry_at.get(&key).is_none_or(|deadline| *deadline <= now);
-            unresolved.then(|| (topic.clone(), stats.schema_hash))
+            unresolved.then_some(key)
         })
     }
 
@@ -324,12 +393,10 @@ impl AppState {
         data_type: &str,
         md5: &str,
     ) {
-        let Some(stats) = self.topics.get_mut(topic) else {
+        let stream = StreamKey { topic: topic.to_owned(), schema_hash };
+        let Some(stats) = self.topics.0.get_mut(&stream) else {
             return;
         };
-        if stats.schema_hash != schema_hash {
-            return;
-        }
         data_type.clone_into(&mut stats.data_type);
         md5.clone_into(&mut stats.md5);
     }
@@ -362,14 +429,14 @@ impl AppState {
         }
     }
 
-    /// Topics visible under the current filter, sorted by the active `sort_by` column.
-    pub(crate) fn visible_topics(&self) -> Vec<(&String, &TopicStats)> {
+    /// Streams visible under the current filter, sorted by the active `sort_by` column.
+    pub(crate) fn visible_topics(&self) -> Vec<(&StreamKey, &TopicStats)> {
         let query = self.filter_query.as_str();
-        let mut list: Vec<(&String, &TopicStats)> = self
+        let mut list: Vec<(&StreamKey, &TopicStats)> = self
             .topics
             .iter()
-            .filter(|(topic, stats)| {
-                query.is_empty() || topic.contains(query) || stats.data_type.contains(query)
+            .filter(|(stream, stats)| {
+                query.is_empty() || stream.topic.contains(query) || stats.data_type.contains(query)
             })
             .collect();
 
@@ -381,7 +448,7 @@ impl AppState {
                 b.rate_hz.partial_cmp(&a.rate_hz).unwrap_or(std::cmp::Ordering::Equal)
             }),
             SortColumn::Messages => list.sort_by_key(|(_, s)| std::cmp::Reverse(s.total_messages)),
-            SortColumn::Name => list.sort_by_key(|(t, _)| (*t).clone()),
+            SortColumn::Name => list.sort_by_key(|(stream, _)| (*stream).clone()),
         }
         list
     }
@@ -390,7 +457,7 @@ impl AppState {
     pub(crate) fn node_state(
         &self,
         node_name: &str,
-    ) -> Option<&(hypha_node::sdk::msgs::hypha_msgs::NodeState, Instant)> {
+    ) -> Option<&(hypha_sdk::msgs::hypha_msgs::NodeState, Instant)> {
         self.node_states.get(node_name)
     }
 
@@ -398,14 +465,14 @@ impl AppState {
     pub(crate) fn node_introspection(
         &self,
         node_name: &str,
-    ) -> Option<&hypha_node::sdk::msgs::hypha_msgs::NodeIntrospection> {
+    ) -> Option<&hypha_sdk::msgs::hypha_msgs::NodeIntrospection> {
         self.node_introspections.get(node_name)
     }
 
-    /// Active topics whose names begin with `/<node_name>/`.
-    pub(crate) fn node_scoped_topics(&self, node_name: &str) -> Vec<(&String, &TopicStats)> {
+    /// Active streams whose topic names begin with `/<node_name>/`.
+    pub(crate) fn node_scoped_topics(&self, node_name: &str) -> Vec<(&StreamKey, &TopicStats)> {
         let prefix = format!("/{node_name}/");
-        self.topics.iter().filter(|(topic, _)| topic.starts_with(&prefix)).collect()
+        self.topics.iter().filter(|(stream, _)| stream.topic.starts_with(&prefix)).collect()
     }
 }
 
@@ -445,24 +512,18 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
-#[allow(clippy::indexing_slicing)]
-#[allow(clippy::cast_possible_truncation)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#[expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
 mod tests {
     use super::*;
 
     /// The frame hash of message type `M`, as the bus carries it.
-    fn identity_hash<M: hypha_node::sdk::message::MessageIdentity>() -> u64 {
-        hypha_node::sdk::schema_hash_from_md5(M::SCHEMA_HASH).expect("a valid MD5")
+    fn identity_hash<M: hypha_sdk::message::MessageIdentity>() -> u64 {
+        hypha_sdk::schema_hash_from_md5(M::SCHEMA_HASH).expect("a valid MD5")
     }
 
-    fn node(name: &str, pid: i32, is_alive: bool) -> hypha_node::sdk::NodeInfo {
-        hypha_node::sdk::NodeInfo {
-            name: name.to_string(),
-            executable: String::new(),
-            pid,
-            is_alive,
-        }
+    fn node(name: &str, pid: i32, is_alive: bool) -> hypha_sdk::NodeInfo {
+        hypha_sdk::NodeInfo { name: name.to_string(), executable: String::new(), pid, is_alive }
     }
 
     #[test]
@@ -480,7 +541,7 @@ mod tests {
 
         // `b` joins again in a new process: it is shown once, alive.
         let shown = state.track_nodes(vec![node("a", 1, true), node("b", 3, true)]);
-        let bs: Vec<&hypha_node::sdk::NodeInfo> = shown.iter().filter(|n| n.name == "b").collect();
+        let bs: Vec<&hypha_sdk::NodeInfo> = shown.iter().filter(|n| n.name == "b").collect();
         assert_eq!(bs.len(), 1);
         assert!(bs[0].is_alive);
         assert_eq!(bs[0].pid, 3);
@@ -506,7 +567,8 @@ mod tests {
         for topic in ["/zeta", "/alpha", "/mid"] {
             state.on_sample(topic, 1, &[0]);
         }
-        let names: Vec<&str> = state.visible_topics().iter().map(|(t, _)| t.as_str()).collect();
+        let names: Vec<&str> =
+            state.visible_topics().iter().map(|(t, _)| t.topic.as_str()).collect();
         assert_eq!(names, ["/alpha", "/mid", "/zeta"]);
         assert_eq!(state.sort_by.next(), SortColumn::Bandwidth);
     }
@@ -524,8 +586,8 @@ mod tests {
 
     #[test]
     fn hypha_top_ignores_a_state_sample_of_another_layout() {
-        use hypha_node::sdk::message::EncodeInto as _;
-        use hypha_node::sdk::msgs::hypha_msgs::{NodeState, RequiredInput};
+        use hypha_sdk::message::EncodeInto as _;
+        use hypha_sdk::msgs::hypha_msgs::{NodeState, RequiredInput};
 
         let mut state = AppState::new();
         let node_st = NodeState { node: "old_layout".to_string(), ..NodeState::default() };
@@ -539,8 +601,8 @@ mod tests {
 
     #[test]
     fn on_sample_tracks_node_state() {
-        use hypha_node::sdk::message::EncodeInto as _;
-        use hypha_node::sdk::msgs::hypha_msgs::{NodeState, RequiredInput};
+        use hypha_sdk::message::EncodeInto as _;
+        use hypha_sdk::msgs::hypha_msgs::{NodeState, RequiredInput};
 
         let mut state = AppState::new();
         let node_st = NodeState {
@@ -575,8 +637,8 @@ mod tests {
 
     #[test]
     fn on_sample_tracks_node_introspection() {
-        use hypha_node::sdk::message::EncodeInto as _;
-        use hypha_node::sdk::msgs::hypha_msgs::{IntrospectedEndpoint, NodeIntrospection};
+        use hypha_sdk::message::EncodeInto as _;
+        use hypha_sdk::msgs::hypha_msgs::{IntrospectedEndpoint, NodeIntrospection};
 
         let mut state = AppState::new();
         let intro = NodeIntrospection {
@@ -585,24 +647,23 @@ mod tests {
             pid: 4321,
             created: "2026-11-04T12:00:00Z".to_string(),
             hypha: "0.1.0".to_string(),
-            configuration: Vec::new(),
             subscribers: vec![IntrospectedEndpoint {
                 id: 1,
                 topic: "/plan_request".to_string(),
                 data_type: "std_msgs/String".to_string(),
+                md5: "992ce8a1687cec8c8bd883ec73ca41d1".to_string(),
                 queue_depth: 5,
                 latched: false,
                 output_cycle: String::new(),
-                output_failure: 0,
             }],
             publishers: vec![IntrospectedEndpoint {
                 id: 2,
                 topic: "/plan_reply".to_string(),
                 data_type: "std_msgs/String".to_string(),
+                md5: "992ce8a1687cec8c8bd883ec73ca41d1".to_string(),
                 queue_depth: 0,
                 latched: true,
                 output_cycle: String::new(),
-                output_failure: 0,
             }],
             cycles: Vec::new(),
             input_bindings: Vec::new(),
@@ -629,7 +690,7 @@ mod tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tab_tests {
     use super::*;
 
@@ -682,18 +743,18 @@ mod tab_tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod identity_tests {
     use super::*;
-    use hypha_node::sdk::msgs::hypha_msgs::{NodeIntrospection, NodeState};
-    use hypha_node::sdk::msgs::std_msgs::String as StdString;
+    use hypha_sdk::msgs::hypha_msgs::{NodeIntrospection, NodeState};
+    use hypha_sdk::msgs::std_msgs::String as StdString;
     use std::path::Path;
 
-    fn identity_hash<M: hypha_node::sdk::message::MessageIdentity>() -> u64 {
-        hypha_node::sdk::schema_hash_from_md5(M::SCHEMA_HASH).expect("a valid MD5")
+    fn identity_hash<M: hypha_sdk::message::MessageIdentity>() -> u64 {
+        hypha_sdk::schema_hash_from_md5(M::SCHEMA_HASH).expect("a valid MD5")
     }
 
-    fn encoded<M: hypha_node::sdk::message::EncodeInto>(message: &M) -> Vec<u8> {
+    fn encoded<M: hypha_sdk::message::EncodeInto>(message: &M) -> Vec<u8> {
         let mut buffer = vec![0_u8; message.encoded_len()];
         let length = message.encode_into(&mut buffer).expect("the message encodes");
         buffer.truncate(length);

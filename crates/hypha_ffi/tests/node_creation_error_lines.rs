@@ -1,6 +1,6 @@
 //! Every refusal of `hypha_node_create` names its cause in one error line. Each refusal
 //! runs in a child process: the log engine is process-wide.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::process::Command;
 use std::ptr;

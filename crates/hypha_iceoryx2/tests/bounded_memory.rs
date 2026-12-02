@@ -3,7 +3,11 @@
 //! limit is refused, and so is one whose segment cannot fit into the free space of
 //! `/dev/shm`; a publisher with a limit that fits is created as before.
 #![cfg(target_os = "linux")]
-#![allow(clippy::expect_used, clippy::arithmetic_side_effects)]
+#![allow(
+    clippy::expect_used,
+    clippy::arithmetic_side_effects,
+    reason = "a failing test stops with its message; clippy::arithmetic_side_effects fires on macOS only"
+)]
 
 use std::path::PathBuf;
 

@@ -62,17 +62,15 @@ fn decode_variable(field: &Field) -> String {
         "{{\n            let {id}_len = reader.read_array_len_bounded({element_bytes})?;\n"
     );
     if is_unsigned_byte(field_type) {
-        return length
-            + &format!(
-                "            ::alloc::vec::Vec::from(reader.read_bytes({id}_len)?)\n        }}"
-            );
+        return format!(
+            "{length}            ::alloc::vec::Vec::from(reader.read_bytes({id}_len)?)\n        }}"
+        );
     }
     if is_signed_byte(field_type) {
         // One slice read of the bytes the count covers, each converted to `i8`.
-        return length
-            + &format!(
-                "            reader.read_bytes({id}_len)?.iter().map(|&byte| i8::from_ne_bytes([byte])).collect::<::alloc::vec::Vec<i8>>()\n        }}"
-            );
+        return format!(
+            "{length}            reader.read_bytes({id}_len)?.iter().map(|&byte| i8::from_ne_bytes([byte])).collect::<::alloc::vec::Vec<i8>>()\n        }}"
+        );
     }
     // A message element has no known width: the count is held to the element budget and
     // nothing is reserved. A known width bounds the count by the bytes that remain.
@@ -83,10 +81,9 @@ fn decode_variable(field: &Field) -> String {
         "::alloc::vec::Vec::new()".to_string()
     };
     let item = decode_item(field_type);
-    length
-        + &format!(
-            "            let mut {id} = {allocation};\n            for _ in 0..{id}_len {{\n                {id}.push({item});\n            }}\n            {id}\n        }}"
-        )
+    format!(
+        "{length}            let mut {id} = {allocation};\n            for _ in 0..{id}_len {{\n                {id}.push({item});\n            }}\n            {id}\n        }}"
+    )
 }
 
 fn decode_fixed(field: &Field, count: usize) -> String {

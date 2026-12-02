@@ -13,7 +13,10 @@
 // Exit status 0 means the check held. Any other status names the failure on stderr.
 
 #include "hypha/hypha.h"
+#include "hypha/testing/raw_publisher.h"
 #include "hypha_base/clock.h"
+
+#include <std_msgs/UInt8.h>
 
 #include <chrono>
 #include <cstdint>
@@ -54,12 +57,13 @@ int publishMode(
         return fail("cannot enable simulated time");
     }
     hypha::Node node("framework_stamp_peer_publish");
-    auto        created =
-        hypha::rawPublisher(topic, {.dataType = DATA_TYPE, .md5 = md5, .definition = DEFINITION});
+    auto        created = hypha::testing::rawPublisher(
+        topic, {.dataType = DATA_TYPE, .md5 = md5, .definition = DEFINITION}
+    );
     if (!created) {
         return fail("cannot create the publisher");
     }
-    hypha::RawPublisher publisher = *created;
+    hypha::testing::RawPublisher publisher = *created;
 
     // Frames sent before a subscriber connects are not delivered to it.
     const auto deadline = std::chrono::steady_clock::now() + WAIT_LIMIT;
@@ -98,8 +102,12 @@ int receiveMode(const std::string& topic, int64_t expectedFirst, int64_t expecte
 {
     std::vector<int64_t> stamps;
     hypha::Node          node("framework_stamp_peer_receive");
-    auto                 subscription = hypha::subscribeRaw(
+    const hypha::RawType type{
+        .dataType = DATA_TYPE, .md5 = ros::message_traits::MD5Sum<std_msgs::UInt8>::value()
+    };
+    auto subscription = hypha::subscribeRawOfType(
         topic,
+        type,
         [&stamps](const hypha::RawSample& sample) {
             stamps.push_back(sample.frameworkSent.nanos());
         },

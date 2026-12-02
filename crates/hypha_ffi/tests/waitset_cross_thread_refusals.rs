@@ -1,12 +1,14 @@
 //! While a `WaitSet` runs on one thread, calls from another that would run, detach,
 //! destroy or configure are refused with `InvalidState` and change nothing.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+#![expect(
+    clippy::expect_used,
+    reason = "a failed test setup should stop the test with its message"
+)]
 
 mod common;
 use common::attach;
 use common::replay::{create_pubsub, create_waitset, send_payload};
-use common::supervision::ranges;
-use common::{create_node, unique};
+use common::{create_node, last_error, unique};
 
 use std::ffi::{CString, c_void};
 use std::ptr;
@@ -31,15 +33,6 @@ extern "C" fn count_step(
 
 extern "C" fn count_release(_context: *mut c_void) {
     RELEASES.fetch_add(1, Ordering::SeqCst);
-}
-
-fn last_error() -> String {
-    let mut text = [0_u8; 256];
-    let mut length = 0_usize;
-    // SAFETY: `text` and `length` are locals of the sizes given.
-    let read = unsafe { hypha_last_error(text.as_mut_ptr().cast(), text.len(), &raw mut length) };
-    assert_eq!(read, HyphaStatus::Ok);
-    String::from_utf8(text.get(..length).expect("the length fits").to_vec()).expect("UTF-8")
 }
 
 extern "C" fn no_tick(_missed: u64, _context: *mut c_void) -> HyphaCallbackResult {
@@ -130,7 +123,6 @@ struct Refused {
     node: *mut HyphaNode,
     pending: *mut HyphaCycle,
     running: *mut HyphaCycle,
-    source: *mut HyphaInputSource,
     unwired: *mut HyphaInputSource,
     output: *mut HyphaPublisher,
     timer: HyphaAttachmentId,
@@ -180,7 +172,12 @@ impl Refused {
         let (created, cycle) = unsafe { create_cycle(self.waitset, "late", 1_000_000) };
         assert_eq!(created, invalid_state);
         assert!(cycle.is_null(), "a refused create writes no handle");
-        assert_eq!(last_error(), "", "a create clears the reason on entry");
+        // No older reason survives: the claim refused for the other thread names itself.
+        let reason = last_error();
+        assert!(
+            reason.contains("in use on another thread"),
+            "the refusal names itself: '{reason}'"
+        );
         // SAFETY: as above.
         let (created, source) = unsafe { create_source(self.waitset, ptr::null_mut()) };
         assert_eq!(created, invalid_state);
@@ -196,7 +193,11 @@ impl Refused {
         unsafe { self.record_a_reason() };
         // SAFETY: as above.
         assert_eq!(unsafe { hypha_cycle_commit(self.pending) }, invalid_state);
-        assert_eq!(last_error(), "", "a commit clears the reason on entry");
+        let reason = last_error();
+        assert!(
+            reason.contains("in use on another thread"),
+            "the refusal names itself: '{reason}'"
+        );
         // SAFETY: as above.
         assert_eq!(unsafe { hypha_cycle_destroy(self.pending) }, invalid_state);
         // SAFETY: as above.
@@ -216,12 +217,10 @@ impl Refused {
         assert_eq!((bound, index), (invalid_state, 0));
         index = 9;
         // SAFETY: as above; a refused bind leaves the publisher to the caller.
-        let bound = unsafe { hypha_cycle_bind_output(cycle, self.output, 0, 1, &raw mut index) };
+        let bound = unsafe { hypha_cycle_bind_output(cycle, self.output, 1, &raw mut index) };
         assert_eq!((bound, index), (invalid_state, 0));
         // SAFETY: as above.
         assert_eq!(unsafe { hypha_cycle_set_trigger(cycle, 0) }, invalid_state);
-        // SAFETY: as above.
-        assert_eq!(unsafe { hypha_cycle_set_host_clock(cycle, 0) }, invalid_state);
         // SAFETY: as above.
         assert_eq!(unsafe { hypha_cycle_set_class_based(cycle, 1) }, invalid_state);
         let driver = HyphaClockDriverOptions {
@@ -240,12 +239,6 @@ impl Refused {
             hypha_cycle_expect_participant(cycle, participant.as_ptr().cast(), participant.len())
         };
         assert_eq!(expected, invalid_state);
-        index = 9;
-        // SAFETY: as above.
-        let bound = unsafe {
-            hypha_cycle_bind_transforms(cycle, self.source, self.unwired, 1_000_000, &raw mut index)
-        };
-        assert_eq!((bound, index), (invalid_state, 0));
         let port = b"port";
         let request = HyphaInputSupervisionRequest {
             node: self.node,
@@ -254,7 +247,6 @@ impl Refused {
             unsupervised: 1,
             check_stagnation: 0,
             takes_topic: 0,
-            ranges: ranges(),
         };
         let mut result = HyphaInputSupervisionResult::default();
         let mut detail_len = 9;
@@ -345,7 +337,6 @@ fn another_thread_reads_cycle_snapshots_and_is_refused_every_other_call_during_a
         node,
         pending,
         running,
-        source,
         unwired,
         output: output_publisher,
         timer,

@@ -5,10 +5,14 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace hypha_test {
 
@@ -79,24 +83,109 @@ bool runUntil(
     return true;
 }
 
-/// @brief Run @p node until a dispatch sweep has ended at simulated time @p nanos.
-///
-/// A sweep runs its timers before it ends, so when this returns true every timer has
-/// observed @p nanos. Use it after advancing or rewinding simulated time, when the
-/// effect of the change is a timer's own decision and not a callback's.
-inline bool runUntilSweepAt(
-    hypha::Node& node, int64_t nanos, std::chrono::milliseconds limit = std::chrono::seconds(20)
-)
+/// @brief The `~/state` record of the session node now; an empty record, and a failed
+///        expectation, when the read fails.
+inline hypha_msgs::NodeState stateNow()
 {
-    return runUntil(
-        node,
-        [&] {
-            const std::optional<uint64_t> sweepEnd = hypha::metric("node.last_sweep_end_nanos");
-            return sweepEnd.has_value() && static_cast<int64_t>(*sweepEnd) == nanos;
-        },
-        limit
-    );
+    const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
+    EXPECT_TRUE(state.has_value());
+    return state.value_or(hypha_msgs::NodeState{});
 }
+
+/// @brief How many times @p pattern occurs in @p text.
+inline size_t occurrences(const std::string& text, const std::string& pattern)
+{
+    size_t count = 0;
+    size_t position = text.find(pattern);
+    while (position != std::string::npos) {
+        count += 1;
+        position = text.find(pattern, position + pattern.size());
+    }
+    return count;
+}
+
+/// @brief What @p write printed to standard error, where the log writes its console lines.
+template <typename Write>
+std::string stderrOf(Write&& write)
+{
+    ::testing::internal::CaptureStderr();
+    std::forward<Write>(write)();
+    return ::testing::internal::GetCapturedStderr();
+}
+
+/// @brief How many times @p text occurs in what @p write printed to standard error.
+template <typename Write>
+size_t printed(const std::string& text, Write&& write)
+{
+    return occurrences(stderrOf(std::forward<Write>(write)), text);
+}
+
+/// @brief What a subscriber's callback received: the newest message and the count. Pass
+///        callback() to Node::subscribe(); the record outlives the subscriber.
+template <typename M>
+class Received
+{
+    using ConstPtr = typename hypha::Subscriber<M>::ConstPtr;
+
+    struct State
+    {
+        mutable std::mutex mutex;
+        ConstPtr           newest;
+        uint64_t           count{0};
+    };
+
+    struct Store
+    {
+        std::shared_ptr<State> state;
+
+        void operator()(const ConstPtr& message) const
+        {
+            const std::lock_guard<std::mutex> lock(this->state->mutex);
+            this->state->newest = message;
+            this->state->count += 1U;
+        }
+    };
+
+    std::shared_ptr<State> state_ = std::make_shared<State>();
+
+  public:
+    Store callback() const
+    {
+        return Store{this->state_};
+    }
+
+    /// @brief The newest message, null before one arrives.
+    ConstPtr newest() const
+    {
+        const std::lock_guard<std::mutex> lock(this->state_->mutex);
+        return this->state_->newest;
+    }
+
+    uint64_t count() const
+    {
+        const std::lock_guard<std::mutex> lock(this->state_->mutex);
+        return this->state_->count;
+    }
+};
+
+/// @brief A subscriber on @p topic whose callback keeps what it received.
+template <typename M>
+class Receiver : public Received<M>
+{
+  public:
+    explicit Receiver(const std::string& topic)
+        : subscriber_(hypha::Node().subscribe<M>(hypha::Topic{topic}, this->callback()))
+    {
+    }
+
+    bool enabled() const
+    {
+        return this->subscriber_.enabled();
+    }
+
+  private:
+    hypha::Subscriber<M> subscriber_;
+};
 
 /// @brief A composed cycle whose step is a method, so a test runs several on one node.
 ///        A node has one CycleNode, which takes the node's name; this one has its own.

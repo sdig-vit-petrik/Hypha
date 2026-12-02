@@ -94,12 +94,14 @@ class OverflowCycle final : public hypha::CycleNode
 {
   public:
     Output<Float64> output{*this, "out", perStep(2)};
+    uint32_t        accepted{0};
 
     void step(const hypha::CycleTime&) override
     {
         for (double value : {1.0, 2.0, 3.0}) {
             try {
                 this->output.send(Float64{value});
+                this->accepted += 1;
             } catch (const std::runtime_error&) {
                 // The callback catches the refusal. The emission must still fail atomically.
             }
@@ -111,12 +113,14 @@ class DisabledOverflowCycle final : public hypha::CycleNode
 {
   public:
     Output<Float64> output{*this, "disabled", optionalTopic};
+    uint32_t        accepted{0};
 
     void step(const hypha::CycleTime&) override
     {
         for (int call = 0; call < 2; ++call) {
             try {
                 this->output.send(Float64{1.0});
+                this->accepted += 1;
             } catch (const std::runtime_error&) {
                 // The callback catches the refusal. The limit still fails the step.
             }
@@ -225,7 +229,6 @@ TEST_F(CycleOutputSnapshotFixture, DefaultLimitResetsForEachStep)
     ASSERT_EQ(values.size(), 2U);
     EXPECT_EQ(values[0], 1.0);
     EXPECT_EQ(values[1], 2.0);
-    EXPECT_EQ(cycle.output.sentCount(), 2U);
 }
 
 TEST_F(CycleOutputSnapshotFixture, ThreeMessagesPerStepArriveInSendOrder)
@@ -251,7 +254,6 @@ TEST_F(CycleOutputSnapshotFixture, ThreeMessagesPerStepArriveInSendOrder)
     ASSERT_GE(values.size(), 6U);
     const std::vector<double> firstTwoSteps(values.begin(), values.begin() + 6);
     EXPECT_EQ(firstTwoSteps, (std::vector<double>{11.0, 12.0, 13.0, 21.0, 22.0, 23.0}));
-    EXPECT_EQ(cycle.triple.sentCount(), cycle.steps * 3U);
 }
 
 TEST_F(CycleOutputSnapshotFixture, EachOutputKeepsSendOrderAndMessageSnapshots)
@@ -282,8 +284,6 @@ TEST_F(CycleOutputSnapshotFixture, EachOutputKeepsSendOrderAndMessageSnapshots)
     EXPECT_EQ(firstValues[0], 1.0);
     EXPECT_EQ(firstValues[1], 3.0);
     EXPECT_EQ(secondValues[0], 2.0);
-    EXPECT_EQ(cycle.first.sentCount(), 2U);
-    EXPECT_EQ(cycle.second.sentCount(), 1U);
 }
 
 TEST_F(CycleOutputSnapshotFixture, OverflowAfterAcceptedSendsFailsTheWholeStep)
@@ -302,7 +302,7 @@ TEST_F(CycleOutputSnapshotFixture, OverflowAfterAcceptedSendsFailsTheWholeStep)
 
     EXPECT_FALSE(run.ok());
     EXPECT_EQ(run.status(), hypha::Status::ResourceLimit);
-    EXPECT_EQ(cycle.output.sentCount(), 2U);
+    EXPECT_EQ(cycle.accepted, 2U);
     const auto health = cycle.health();
     ASSERT_TRUE(health.has_value());
     EXPECT_EQ(health->output_attempts, 0U);
@@ -324,7 +324,7 @@ TEST_F(CycleOutputSnapshotFixture, DisabledOutputStillEnforcesItsPerStepLimit)
 
     EXPECT_FALSE(run.ok());
     EXPECT_EQ(run.status(), hypha::Status::ResourceLimit);
-    EXPECT_EQ(cycle.output.sentCount(), 1U);
+    EXPECT_EQ(cycle.accepted, 1U);
     const auto health = cycle.health();
     ASSERT_TRUE(health.has_value());
     EXPECT_EQ(health->output_attempts, 0U);

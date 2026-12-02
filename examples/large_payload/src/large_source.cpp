@@ -2,6 +2,7 @@
 ///
 ///   large_source --size-mb 2 --rate 200 --count 2000
 
+#include "hypha/testing/raw_publisher.h"
 #include <hypha/hypha.h>
 
 #include "bench_util.h"
@@ -47,9 +48,9 @@ Options parseOptions(int argc, char** argv)
 /// One publish per timer period, with the cost of each stage recorded.
 struct Source
 {
-    hypha::Node&        node;
-    const Options&      options;
-    hypha::RawPublisher publisher;
+    hypha::Node&                 node;
+    const Options&               options;
+    hypha::testing::RawPublisher publisher;
 
     std::vector<int64_t> loanNs;
     std::vector<int64_t> fillNs;
@@ -69,7 +70,7 @@ struct Source
         const int     current = this->sequence++;
         const int64_t loanStarted = hypha_bench::wallNowNanos();
 
-        std::expected<hypha::LoanedBuffer, hypha::Status> loaned =
+        std::expected<hypha::testing::LoanedBuffer, hypha::Status> loaned =
             this->publisher.loan(this->options.sizeBytes);
         if (!loaned.has_value()) {
             HYPHA_LOG_WARN_THROTTLE(
@@ -114,16 +115,14 @@ int runSource(hypha::Node& node, const Options& options)
         "large_source: {} MB at {} Hz", options.sizeBytes / (1024 * 1024), options.rateHz
     );
 
-    // A raw identity needs a data type and a 32-digit lower-case hex md5.
-    std::expected<hypha::RawPublisher, hypha::Status> created = hypha::rawPublisher(
-        "/large_frames",
-        {.dataType = "hypha/LargeFrame",
-         .md5 = "0123456789abcdef0123456789abcdef",
-         .definition = ""},
-        hypha_bench::LARGE_FRAME_QOS,
-        // Bound the payload to the frame size: the pool is then one fixed segment.
-        hypha::maxPayloadDynamic(options.sizeBytes)
-    );
+    std::expected<hypha::testing::RawPublisher, hypha::Status> created =
+        hypha::testing::rawPublisher(
+            "/large_frames",
+            hypha_bench::LARGE_FRAME_TYPE,
+            hypha_bench::LARGE_FRAME_QOS,
+            // Bound the payload to the frame size: the pool is then one fixed segment.
+            hypha::maxPayloadDynamic(options.sizeBytes)
+        );
     if (!created) {
         HYPHA_LOG_ERROR(
             "large_source: publisher creation failed with status {}", created.error().asInt()

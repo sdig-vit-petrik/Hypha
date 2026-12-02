@@ -1,5 +1,4 @@
 //! Public topic name validation across the C ABI.
-#![allow(clippy::expect_used)]
 
 use std::os::raw::c_char;
 

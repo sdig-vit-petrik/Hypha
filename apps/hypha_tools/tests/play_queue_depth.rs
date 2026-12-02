@@ -1,10 +1,15 @@
 //! The transport queue of a replayed topic.
-#![allow(clippy::expect_used, clippy::panic, clippy::arithmetic_side_effects)]
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects,
+    reason = "a failing test stops with its message"
+)]
 
 mod common;
 
 use common::Responder;
-use hypha_node::sdk::{BusNode, RawSubscriber, SubscriberOptions};
+use hypha_sdk::{BusNode, QosPolicy, RawSubscriber, StreamKey, SubscriberOptions};
 use hypha_tools::play_session::{channel_publisher_options, publish_channel};
 use hypha_tools::player::ChannelResolution;
 use hypha_tools::utc_time::parse_utc_nanos;
@@ -27,7 +32,7 @@ fn unique_topic(label: &str) -> String {
 fn a_node_with_subscriber_starts_after_the_player_publishes() {
     let bus = BusNode::new("play_queue_player_first").expect("node");
     let topic = unique_topic("player_first");
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
     let _player = bus
         .publish_raw_configured(
             &topic,
@@ -46,20 +51,47 @@ fn a_node_with_subscriber_starts_after_the_player_publishes() {
 fn a_topic_opened_before_its_subscriber_is_still_published() {
     let bus = BusNode::new("play_queue_opened_first").expect("node");
     let topic = unique_topic("opened_first");
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
     // A subscriber that declares no policy never creates its topic, so this test opens it.
     let _opener = bus.publish_raw(&topic, DATA_TYPE, &md5, DEFINITION).expect("the topic's opener");
     let _subscriber = bus
         .subscribe_raw_with_schema(&topic, DATA_TYPE, &md5, SubscriberOptions::default().keeping(4))
         .expect("the subscriber joins the opened topic");
     let channel = ChannelResolution {
+        stream: StreamKey { topic: topic.clone(), schema_hash: 0 },
         topic: topic.clone(),
         data_type: DATA_TYPE.to_string(),
         md5,
         definition: DEFINITION.to_string(),
         max_payload: None,
+        policy: None,
     };
     let _player = publish_channel(&bus, &channel, false).expect("the topic is published");
+}
+
+#[test]
+fn a_replayed_topic_is_created_under_the_policy_it_was_recorded_with() {
+    let player_bus = BusNode::new("play_queue_policy_player").expect("node");
+    let observer = BusNode::new("play_queue_policy_observer").expect("node");
+    let topic = unique_topic("policy");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+    let policy = QosPolicy::new("twist", 2, 4, 100);
+    let channel = ChannelResolution {
+        stream: StreamKey { topic: topic.clone(), schema_hash: 0 },
+        topic: topic.clone(),
+        data_type: DATA_TYPE.to_string(),
+        md5,
+        definition: DEFINITION.to_string(),
+        max_payload: None,
+        policy: Some(policy.clone()),
+    };
+    let _player = publish_channel(&player_bus, &channel, false).expect("the topic is published");
+
+    // Without the declared policy the topic would be created as `default`, and a node
+    // that subscribes under `twist` would be refused.
+    let listed = observer.list_topics().expect("the topics are listed");
+    let stream = listed.iter().find(|info| info.name == topic).expect("the topic is listed");
+    assert_eq!(stream.policy, Some(policy));
 }
 
 const PARTICIPANT: &str = "play_queue_participant";
@@ -75,7 +107,7 @@ fn write_burst(path: &std::path::Path, topic: &str, start: u64) {
     )
     .expect("a writer");
     let schema = writer.add_schema(DATA_TYPE, "ros1msg", DEFINITION.as_bytes()).expect("schema");
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
     let metadata = BTreeMap::from([("md5sum".to_string(), md5)]);
     let channel = writer.add_channel(schema, topic, "ros1", &metadata).expect("channel");
     for value in 0..BURST {
@@ -110,13 +142,14 @@ fn a_chunk_is_split_so_a_small_subscriber_queue_keeps_every_sample() {
 
     let bus = BusNode::new("play_queue_split_participant").expect("node");
     // The test opens the topic first: a subscriber that declares no policy never creates it.
-    let md5 = hypha_node::sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
+    let md5 = hypha_sdk::md5::md5_from_definition(DATA_TYPE, DEFINITION).expect("md5");
     let _opener = bus.publish_raw(&topic, DATA_TYPE, &md5, DEFINITION).expect("the topic's opener");
     let mut data = bus
         .subscribe_raw_with_schema(&topic, DATA_TYPE, "", SubscriberOptions::default().keeping(4))
         .expect("a subscriber of queue 4");
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)
@@ -129,10 +162,16 @@ fn a_chunk_is_split_so_a_small_subscriber_queue_keeps_every_sample() {
     // The subscriber drains its queue before it answers each clock sample.
     let began = Instant::now();
     let mut values = Vec::new();
+    let mut clock_values: Vec<u64> = Vec::new();
     let status = loop {
         let exited = child.try_wait().expect("the child status");
         let clocks = responder.receive();
         drain_values(&mut data, &mut values);
+        for clock in &clocks {
+            if clock_values.last() != Some(&clock.nanos) {
+                clock_values.push(clock.nanos);
+            }
+        }
         if let Some(newest) = clocks.last().copied() {
             responder.answer(newest);
         }
@@ -152,4 +191,10 @@ fn a_chunk_is_split_so_a_small_subscriber_queue_keeps_every_sample() {
 
     assert_eq!(values, (0..BURST).collect::<Vec<u8>>(), "every message arrives, in order");
     assert_eq!(data.missing_sequences().expect("the sequence count"), 0);
+    // The fifth and the ninth message would overflow the queue of 4: each shortened chunk
+    // closes one nanosecond before it, so it holds every message stamped at or before its
+    // clock. The grid boundary at 100 ms ends the pass.
+    let millis = |ms: u64| start + ms * 1_000_000;
+    let expected = vec![start, millis(5) - 1, millis(9) - 1, millis(100)];
+    assert_eq!(clock_values, expected, "the chunks close before the messages that overflow");
 }

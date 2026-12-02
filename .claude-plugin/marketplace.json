@@ -1,0 +1,11 @@
+{
+  "name": "hypha",
+  "owner": { "name": "hypha maintainers" },
+  "plugins": [
+    {
+      "name": "hypha-hud",
+      "source": "./scripts/claude-hud",
+      "description": "Status line and /hud pane for hypha work: context fill, cost, branch, PR and CI, Rust and C++ checks, stack, tasks."
+    }
+  ]
+}

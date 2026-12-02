@@ -28,7 +28,7 @@ threads-required = "num-cpus"
 retries = 3
 
 [[profile.default.overrides]]
-filter = '(binary(sim_time_environment) & test(/wakes_a_sim_time_cycle_promptly$/)) | test(=cycle::wakeup_tests::an_idle_50_hz_cycle_wakes_its_waitset_about_fifty_times_a_second)'
+filter = 'test(=cycle::wakeup_tests::an_idle_50_hz_cycle_wakes_its_waitset_about_fifty_times_a_second)'
 threads-required = "num-cpus"
 
 # A replay's step rate: the test asserts steps per second.

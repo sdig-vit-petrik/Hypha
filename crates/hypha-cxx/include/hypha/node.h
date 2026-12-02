@@ -8,6 +8,7 @@
 #include "hypha/publisher.h"
 #include "hypha/raw.h"
 #include "hypha/raw_api.h"
+#include "hypha/service_client.h"
 #include "hypha/status.h"
 #include "hypha/subscriber.h"
 #include "hypha/topic.h"
@@ -24,111 +25,36 @@
 
 namespace hypha {
 
-/// What Timer::state() reads.
-struct TimerStatus
-{
-    /// True after cancel(), until the next reset().
-    bool canceled{false};
-    /// The period the timer was created with.
-    Duration period{};
-    /// The time until the next call on the timer's clock: framework time under simulated
-    /// time, else host monotonic time. Zero when the call is due; empty while canceled.
-    std::optional<Duration> untilDue{};
-};
-
 /// A periodic callback on framework time (Node::timer). Copies share one timer, which
-/// stops when the last copy goes. cancel(), reset() and state() may be called from a
-/// callback of the running node or, between runs, from any thread; from another thread
-/// during a run they return InvalidState and change nothing.
+/// stops when the last copy goes. To pause it, drop every copy and create it again, or
+/// skip the work in the callback.
 class Timer
 {
   public:
     Timer() = default;
+    explicit Timer(backend::TimerHandle handle);
 
-    explicit Timer(backend::TimerHandle handle)
-        : held(std::make_shared<backend::TimerHandle>(std::move(handle)))
-    {
-    }
-
-    bool isValid() const
-    {
-        return this->held && this->held->isValid();
-    }
+    bool isValid() const;
 
     /// @return Periods this timer never fired in, because a callback or the run
     ///         loop ran longer than one period.
-    uint64_t missedCount() const
-    {
-        return this->held ? this->held->missedCount() : 0U;
-    }
-
-    /// Stop calling until reset(). A canceled timer counts no missed period and costs no
-    /// wake-up. From a callback it also holds back a call of this timer still due later in
-    /// the same dispatch turn. Idempotent.
-    /// @return InvalidState for a timer that is not valid, or from another thread while the
-    ///         node runs.
-    [[nodiscard]] std::expected<void, Status> cancel()
-    {
-        if (!this->held) {
-            return std::unexpected(Status::InvalidState);
-        }
-        return this->held->cancel();
-    }
-
-    /// Restart the period from now: the next call comes one period after this call, on
-    /// the timer's clock, and a cancel ends. From a callback it holds back a call of this
-    /// timer still due later in the same dispatch turn.
-    /// @return As cancel().
-    [[nodiscard]] std::expected<void, Status> reset()
-    {
-        if (!this->held) {
-            return std::unexpected(Status::InvalidState);
-        }
-        return this->held->reset();
-    }
-
-    /// The timer's state, read at the call.
-    /// @return As cancel().
-    [[nodiscard]] std::expected<TimerStatus, Status> state() const
-    {
-        if (!this->held) {
-            return std::unexpected(Status::InvalidState);
-        }
-        return this->held->state().transform([](const HyphaTimerState& state) {
-            TimerStatus status;
-            status.canceled = state.canceled;
-            status.period = Duration::fromNanos(state.period_nanos);
-            if (!state.canceled) {
-                status.untilDue = Duration::fromNanos(state.until_due_nanos);
-            }
-            return status;
-        });
-    }
+    uint64_t missedCount() const;
 
   private:
     std::shared_ptr<backend::TimerHandle> held;
 };
 
 /// @return False once the process has been asked to stop, e.g. by SIGINT.
-inline bool ok()
-{
-    return backend::ok();
-}
+bool ok();
 
 /// @return The name in effect: the `node.name` key of the parameter file wins over code.
-inline std::string nodeName()
-{
-    return backend::nodeName();
-}
+std::string nodeName();
 
 /// @brief Ask a running Node::run() to return. The node keeps running.
 ///
 /// The one operation another thread may call on a running node. A stop requested before
 /// run() starts is kept: the next run returns at once.
-inline void requestStop()
-{
-    backend::runStop();
-}
+void requestStop();
 
 /// @brief A node handle that cleans up after itself: constructing one joins the bus,
 ///        destroying one leaves it.
@@ -150,43 +76,35 @@ class Node
 {
   public:
     /// A handle that joins no session; its members use the process session when one exists.
+    /// Create a named Node first: without a session `advertise` and `subscribe` throw
+    /// `InvalidState: no session exists`.
     Node() = default;
 
     /// Leaves the bus when this is the last Node that joined the session. Leaving destroys
     /// every cycle of the session; its publishers then refuse to send.
-    ~Node()
-    {
-        if (this->joined_) {
-            backend::leave();
-        }
-    }
+    ~Node();
 
     Node(const Node&) = delete;
     Node& operator=(const Node&) = delete;
     Node(Node&&) = delete;
     Node& operator=(Node&&) = delete;
 
-    explicit Node(const std::string& name) : Node(name, std::string{})
-    {
-    }
+    explicit Node(const std::string& name);
 
     /// A name is `[a-z][a-z0-9_]`, at most 64 characters; the `node.name` key of
-    /// @p parameterFile overrides it. A second Node joins the session and keeps the
-    /// first name.
-    /// @throws std::runtime_error when the node cannot be created.
-    Node(const std::string& name, const std::string& parameterFile)
-    {
-        const Status status = backend::init(name, parameterFile);
-        this->joined_ = status == Status::Ok;
-        if (status != Status::Ok) {
-            throw std::runtime_error(detail::failureText("node '" + name + "' creation", status));
-        }
-    }
+    /// @p parameterFile overrides it. A second Node joins the session, keeps the first
+    /// name and shares the process configuration: a process reads one parameter file, so
+    /// the second Node names no file or the first Node's file, and any other file is
+    /// refused.
+    /// @throws std::runtime_error when the node cannot be created; for another parameter
+    ///         file than the process holds it names both files.
+    Node(const std::string& name, const std::string& parameterFile);
 
     /// @brief A publisher on the topic of `[ports.outputs.<port>]`. Options: optionalTopic,
     ///        latched, maxPayloadDynamic(), a Qos. With optionalTopic a table without a
     ///        topic gives a disabled publisher. Create endpoints before run().
-    /// @throws std::runtime_error naming the port when the endpoint is refused.
+    /// @throws ConfigError when its port table is missing or refused, or the policy
+    ///         mismatches (QosMismatch); std::runtime_error for any other refusal.
     template <typename M, PublisherOption... Options>
     [[nodiscard]] Publisher<M> advertise(std::string port, Options... options)
     {
@@ -199,7 +117,8 @@ class Node
 
     /// @brief A publisher on a topic that code fixes: `advertise<M>(hypha::Topic{"/tf"})`.
     ///        Options: latched, maxPayloadDynamic(), a Qos.
-    /// @throws std::runtime_error naming the topic when the endpoint is refused.
+    /// @throws ConfigError for a policy mismatch (QosMismatch); std::runtime_error for any
+    ///         other refusal.
     template <typename M, PublisherOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
     [[nodiscard]] Publisher<M> advertise(Topic topic, Options... options)
@@ -214,7 +133,8 @@ class Node
     ///        @p callback for each sample. Options: optionalTopic, a Qos. With
     ///        optionalTopic a table without a topic gives a disabled subscriber. Create
     ///        endpoints before run().
-    /// @throws std::runtime_error naming the port when the endpoint is refused.
+    /// @throws ConfigError when its port table is missing or refused, or the policy
+    ///         mismatches (QosMismatch); std::runtime_error for any other refusal.
     template <typename M, SubscriberOption... Options>
     [[nodiscard]] Subscriber<M>
     subscribe(std::string port, typename Subscriber<M>::Callback callback = {}, Options... options)
@@ -229,7 +149,8 @@ class Node
     }
 
     /// @brief A subscriber on a topic, or a wildcard pattern, that code fixes. Option: a Qos.
-    /// @throws std::runtime_error naming the topic when the endpoint is refused.
+    /// @throws ConfigError for a policy mismatch (QosMismatch); std::runtime_error for any
+    ///         other refusal.
     template <typename M, SubscriberOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
     [[nodiscard]] Subscriber<M>
@@ -249,9 +170,45 @@ class Node
     /// @throws std::runtime_error when the timer is refused: a period that is not
     ///         positive (InvalidArgument), no session, another thread during a run, or a
     ///         run on a simulated clock the node does not own (InvalidState).
-    [[nodiscard]] Timer timer(Duration period, std::function<void()> callback)
+    [[nodiscard]] Timer timer(Duration period, std::function<void()> callback);
+
+    /// @brief The server of the service `[ports.servers.<port>]` names. The run calls
+    ///        @p handler for each request, which replies, refuses or defers it. Create
+    ///        servers before run().
+    /// @throws ConfigError for a missing or refused table, or a policy mismatch;
+    ///         std::runtime_error for any other refusal, a live server of the name among them.
+    template <typename Srv>
+    [[nodiscard]] ServiceServer
+    advertiseService(std::string port, std::function<void(Request<Srv>&)> handler)
     {
-        return Timer(require(backend::createTimer(period, std::move(callback)), "timer"));
+        return detail::serve<Srv>(
+            detail::declarationOf<Srv>(std::move(port), false), std::move(handler)
+        );
+    }
+
+    /// @brief The server of a service that code fixes: `hypha::Service{"~/set_exposure"}`.
+    template <typename Srv>
+    [[nodiscard]] ServiceServer
+    advertiseService(Service service, std::function<void(Request<Srv>&)> handler)
+    {
+        return detail::serve<Srv>(
+            detail::declarationOf<Srv>(std::move(service.name), true), std::move(handler)
+        );
+    }
+
+    /// @brief A client of the service `[ports.clients.<port>]` names, whose outcomes the run
+    ///        delivers. A server need not exist. Create clients before run().
+    /// @throws As advertiseService().
+    template <typename Srv>
+    [[nodiscard]] ServiceClient<Srv> serviceClient(std::string port)
+    {
+        return ServiceClient<Srv>(clientOf<Srv>(std::move(port), false));
+    }
+
+    template <typename Srv>
+    [[nodiscard]] ServiceClient<Srv> serviceClient(Service service)
+    {
+        return ServiceClient<Srv>(clientOf<Srv>(std::move(service.name), true));
     }
 
     /// @brief Run this node's callbacks on the calling thread until it stops.
@@ -260,19 +217,20 @@ class Node
     /// during a run is refused.
     ///
     /// @return The outcome of both the call and the run; check ok().
-    [[nodiscard]] RunResult run()
-    {
-        return backend::run();
-    }
+    [[nodiscard]] RunResult run();
 
     /// @brief Run this node's callbacks for at most @p limit, then return.
-    /// A limit of zero or less is refused with InvalidArgument.
-    [[nodiscard]] RunResult runFor(Duration limit)
-    {
-        return backend::runFor(limit);
-    }
+    /// A limit of zero or less is refused with InvalidArgument. Each call sets the wait set
+    /// up again, at a cost per registration (cpp-api/nodes.md §2.3): keep slices at 10 ms or more.
+    [[nodiscard]] RunResult runFor(Duration limit);
 
   private:
+    template <typename Srv>
+    static backend::UniqueClient clientOf(std::string name, bool literal)
+    {
+        return backend::createClient(detail::declarationOf<Srv>(std::move(name), literal));
+    }
+
     bool joined_{false};
 };
 

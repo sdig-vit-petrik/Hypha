@@ -1,6 +1,6 @@
 //! One freshness verdict per binding, and the `ok` bit derived from it.
 
-#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, InputVerdict,

@@ -1,5 +1,9 @@
 //! Native TOML arrays: a list of tables or of scalars, read by name and index.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a failing test stops with its message"
+)]
 
 use std::path::PathBuf;
 
@@ -8,7 +12,7 @@ mod common;
 use hypha_core::parameters::{ListElement, ParamValue, ParameterLoadError, Parameters};
 
 const TOPIC_VARIABLE: &str = "HYPHA_TEST_LIST_TOPIC";
-const NESTED_REASON: &str = "lists inside list elements are not supported";
+const NESTED_REASON: &str = "a list cannot hold a list; put it in a field of a table element";
 const MIXED_REASON: &str = "a list cannot mix scalars and tables";
 const CONFLICT_REASON: &str = "conflicts with scalar";
 
@@ -173,10 +177,88 @@ fn an_array_inside_a_scalar_element_is_refused() {
 }
 
 #[test]
-fn an_array_inside_a_table_element_is_refused() {
-    let err = refused("[[sensors]]\ninner = [1]\n");
-    assert_eq!(err.key, "sensors[0].inner");
+fn an_array_inside_a_table_element_is_read_by_the_name_of_its_element() {
+    let params = load(
+        "[[sensors]]\nname = \"a\"\ngains = [1.5, 2.5]\n[[sensors]]\nname = \"b\"\ngains = [3.0]\n",
+    );
+    assert!(params.has_list("sensors[0].gains"));
+    assert_eq!(params.list_len("sensors[0].gains"), Some(2));
+    assert_eq!(params.list_len("sensors[1].gains"), Some(1));
+    assert_eq!(params.list_len("sensors[2].gains"), None);
+    assert_eq!(params.list_len("sensors[0].absent"), None);
+    let second = params.list_element("sensors[0].gains", 1).and_then(ListElement::scalar);
+    assert_eq!(second, Some(&ParamValue::Float(2.5)));
+    assert!(params.list_element("sensors[0].gains", 2).is_none());
+}
+
+#[test]
+fn a_scalar_of_a_table_element_is_read_by_the_name_of_its_element() {
+    let params = load("[[sensors]]\ntopic = \"/imu\"\n[sensors.limits]\nmax = 5\n");
+    assert!(params.has("sensors[0].topic"));
+    assert!(!params.has("sensors[0].absent"));
+    assert!(!params.has("sensors[1].topic"));
+    assert_eq!(params.value("sensors[0].limits.max"), Some(&ParamValue::Int(5)));
+    assert_eq!(params.value("sensors[0].topic"), Some(&text("/imu")));
+    assert!(params.value("sensors[1].topic").is_none());
+    assert!(params.unread_keys().is_empty(), "the reads marked the keys of the element");
+}
+
+#[test]
+fn a_list_of_tables_inside_a_table_element_is_read_the_same_way() {
+    let params = load(
+        "[[goals]]\nname = \"pick\"\n[[goals.waypoints]]\nx = 1.0\n[[goals.waypoints]]\nx = 2.0\n",
+    );
+    assert_eq!(params.list_len("goals[0].waypoints"), Some(2));
+    let second = table_element(&params, "goals[0].waypoints", 1);
+    assert_eq!(second.value("x"), Some(&ParamValue::Float(2.0)));
+}
+
+#[test]
+fn unread_keys_name_an_array_inside_a_table_element() {
+    let params = load("[[sensors]]\nname = \"a\"\ngains = [1.5, 2.5]\nunused = [7]\n");
+    assert_eq!(params.list_len("sensors[0].gains"), Some(2));
+    assert!(params.list_element("sensors[0].gains", 0).is_some());
+    assert_eq!(
+        params.unread_keys(),
+        vec!["sensors[0].gains[1]", "sensors[0].name", "sensors[0].unused"]
+    );
+}
+
+#[test]
+fn an_array_inside_an_array_inside_a_table_element_is_refused_with_the_full_key() {
+    let err = refused("[[sensors]]\ninner = [[1]]\n");
+    assert_eq!(err.key, "sensors[0].inner[0]");
     assert_eq!(err.reason, NESTED_REASON);
+    let err = refused("[[sensors]]\ninner = [1, { x = 1 }]\n");
+    assert_eq!(err.key, "sensors[0].inner");
+    assert_eq!(err.reason, MIXED_REASON);
+}
+
+#[test]
+fn key_hint_names_the_nearest_scopes_that_set_the_key_and_reads_nothing() {
+    // `max_queue_size` after a `[table]` header belongs to that table (#448).
+    let params = load(
+        "[height_filter]\nmax_queue_size = 3\nrate = 1\n[a.b]\nrate = 2\n[c]\nrate = 3\n\
+         weights = [1]\n[[sensors]]\nid = 1\n[sensors.limits]\nmax = 2\n",
+    );
+    let cases: [(&str, Option<&str>); 9] = [
+        ("max_queue_size", Some("found in [height_filter]")),
+        ("rate", Some("found in [c] and in [height_filter]")),
+        ("filter.rate", Some("found in [c] and in [height_filter]")),
+        ("a.b.rate", None),
+        ("c.weights", None),
+        ("weights", Some("found in [c]")),
+        ("height_filter.max", None),
+        ("sensors[0].max", Some("found in [limits]")),
+        ("sensors[0].id", None),
+    ];
+    for (name, hint) in cases {
+        assert_eq!(params.key_hint(name).as_deref(), hint, "{name}");
+    }
+    let top = load("rate = 1\n[c]\nother = 3\n");
+    assert_eq!(top.key_hint("c.rate").as_deref(), Some("found at the top level"));
+    assert_eq!(top.key_hint("c.never"), None);
+    assert_eq!(top.unread_keys().len(), 2, "the hint reads no key");
 }
 
 #[test]

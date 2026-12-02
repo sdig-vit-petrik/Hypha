@@ -167,8 +167,17 @@ fn constant_line() -> impl Strategy<Value = Line> {
     let float32 = any::<f32>()
         .prop_filter("finite", |value| value.is_finite())
         .prop_map(|value| ("float32", FieldType::Float32, format!("{value}")));
-    // A string constant is the rest of the line: `#` and `=` are part of it.
-    let text = "[ -~]{0,24}".prop_map(|value| ("string", FieldType::Text, value));
+    // A string constant is the rest of the line: `#` and `=` are part of it. One wrapped in
+    // a pair of quotes is refused (#396), so the model writes none.
+    let text = "[ -~]{0,24}"
+        .prop_filter("a string constant in quotes is refused", |value| {
+            let trimmed = value.trim();
+            let wrapped = |quote: char| {
+                trimmed.len() >= 2 && trimmed.starts_with(quote) && trimmed.ends_with(quote)
+            };
+            !wrapped('"') && !wrapped('\'')
+        })
+        .prop_map(|value| ("string", FieldType::Text, value));
     (
         prop_oneof![4 => integer, 1 => boolean, 1 => float64, 1 => float32, 1 => text],
         proptest::option::of(comment()),

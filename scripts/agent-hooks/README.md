@@ -19,7 +19,7 @@ The vendors' payload field names are the likely place to need a fix.
 
 ## What the hooks do
 
-- **Before every tool call:**
+- Before every tool call:
   - Block any path outside the repository, unless it is built in or listed in
     `.agent-allowed-paths` (committed) or `.agent-allowed-paths.local` (personal,
     git-ignored).
@@ -38,6 +38,20 @@ The vendors' payload field names are the likely place to need a fix.
     the package managers, a download piped into an interpreter.
   - Block `cargo update` without `-p`, `cargo publish`, and `pkill`/`killall`
     (a name could match the owner's running stack; kill by pid).
+  - Block a branch cut from a remote branch without `--no-track`
+    (`git switch -c`, `checkout -b`, `branch <name> <start>`, `worktree add -b`):
+    it would track `develop`, and a plain push would go there.
+  - Block `gh pr create` without `--draft` (or `--web`).
+  - Block a plain `cargo test` (not `--doc`) while a hypha stack runs, unless the
+    command sets `HYPHA_DOMAIN`: its nodes would join the stack's bus domain.
+    `cargo nextest` puts each test in a domain of its own and passes.
+  - Block `check.sh` and `format.sh` while an untracked `.rs`, `.cpp`, `.cc`, `.h`,
+    `.hpp` or `.py` file exists: both read tracked files only. The message names
+    the `git add -N` to run.
+  - Refuse `gh pr create` and `gh pr edit` with an inline `--body`, `--fill` or no body:
+    the body comes from `--body-file`, and the file has every section heading of
+    `.github/PULL_REQUEST_TEMPLATE.md` and a `Fixes #N` or `Refs #N` line (`--web` passes:
+    the browser fills the template).
   - Block `clean-shm.sh --force` and `test.sh` while a hypha stack is running:
     both clear its shared memory. A stack is running when `hypha launch` runs or any
     process has `libhypha_ffi` mapped (read from `/proc`); no application is named.
@@ -45,29 +59,40 @@ The vendors' payload field names are the likely place to need a fix.
     (the main session frees the disk when it decides to); block `git commit`, `switch`, branch `checkout`, `merge`,
     `branch` (but listing), `tag`, `cherry-pick`, `revert`, and edits of the
     `hypha-audit-*` files. The main session may do these.
-- **After an edit of `Cargo.toml` or `clippy.toml`:** report any added line that
-  sets a lint to `allow` or `warn`.
-- **After an edit of a `.rs` file:** run `rustfmt` on the file, then report any
+- After an edit of `Cargo.toml` or `clippy.toml`: report any added line that
+  sets a lint to `allow` or `warn`, and in `Cargo.toml` any added dependency that
+  `Cargo.lock` does not hold yet (a new dependency needs the owner's yes).
+- After an edit of a test source (`tests/`, `test/`, `#[cfg(test)]`): report an
+  added sleep on host time or an assertion on elapsed host time (#64).
+- After any edit, Claude Code gets notes that never block: a new file to
+  `git add -N`, the example tests after an `examples/` change, the ABI checklist
+  after a C ABI change.
+- When a Claude Code session starts: print the branch, a warning if it tracks
+  `develop` or `main`, its issue and pull request from GitHub, and whether a
+  hypha stack runs.
+- After an edit of a `.rs` file: run `rustfmt` on the file, then report any
   added line with `#[allow]` without a reason, `unsafe {` without a
-  `// SAFETY:` comment, or `unwrap()`/`expect(` in shipped code.
-- **When a subagent hands back** (Claude Code and Codex): refuse while
+  `// SAFETY:` comment, `unwrap()`/`expect(` in shipped code, `thread::spawn` /
+  `thread::Builder` or unapproved `env::var` in `crates/*/src/`, or a new
+  `extern "C" fn` in `crates/hypha_ffi/src/` (owner approval + `docs/features.md`).
+- When a subagent hands back (Claude Code and Codex): refuse while
   `cargo clippy` is red on the crates changed in the working tree, three times
   at most.
 
 ## Limits
 
-- **Fail open:** a hook that fails on its own error lets the call through and
+- Fail open: a hook that fails on its own error lets the call through and
   prints a warning to stderr.
-- **Files, not the network:** the fence covers paths. `curl`, `git fetch` and the
+- Files, not the network: the fence covers paths. `curl`, `git fetch` and the
   web tools of an agent are not blocked, except a download piped into an interpreter.
-- **Accidents only:** the hooks catch accidents, not an agent that hides a path
+- Accidents only: the hooks catch accidents, not an agent that hides a path
   in a variable or `$(...)`. AGENTS.md stays the rule.
-- **Bus names are not paths:** an absolute word whose first component does not
+- Bus names are not paths: an absolute word whose first component does not
   exist under `/` (`/clock`, `/fusion/sensor/imu`) is a topic or node name.
-- **Data is not a command:** the command rules read the words of each simple
+- Data is not a command: the command rules read the words of each simple
   command (`bash -c '...'` is unpacked). Quoted arguments and heredoc bodies are
   data, so a commit message or a heredoc that mentions `git push` passes. A
   program inside a heredoc (a Python script that calls `git push`) is not checked.
-- **Copilot's cloud agent** reads hooks from the default branch only.
-- **Codex** runs a hook only after it has been trusted in `/hooks`.
-- **Antigravity's** allow-all/bypass mode switches hooks off: do not use it here.
+- Copilot's cloud agent reads hooks from the default branch only.
+- Codex runs a hook only after it has been trusted in `/hooks`.
+- Antigravity's allow-all/bypass mode switches hooks off: do not use it here.

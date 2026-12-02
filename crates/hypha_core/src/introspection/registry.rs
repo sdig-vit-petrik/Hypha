@@ -1,10 +1,10 @@
 //! Safe registry for one node's introspection rows.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::{
-    ConfigRow, CycleOutputRow, CycleRow, EndpointRow, Identity, InputBindingRow, InputMode,
-    Snapshot, Supervision,
+    CycleOutputRow, CycleRow, EndpointRow, Identity, InputBindingRow, InputMode, Snapshot,
+    Supervision,
 };
 
 /// One row the registry holds, by the section it belongs to.
@@ -22,7 +22,6 @@ pub enum Row {
 
 #[derive(Default)]
 struct State {
-    configuration: Vec<ConfigRow>,
     rows: Vec<(u64, Row)>,
     next_id: u64,
 }
@@ -47,7 +46,7 @@ impl IntrospectionRegistry {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::locked(&self.state)
     }
 
     fn add(&self, row: Row) -> u64 {
@@ -69,24 +68,11 @@ impl IntrospectionRegistry {
         self.state().rows.retain(|(row_id, _)| *row_id != id);
     }
 
-    /// Record or replace a configuration value by key.
-    pub fn record_config(&self, row: ConfigRow) {
-        let mut state = self.state();
-        match state.configuration.iter_mut().find(|known| known.key == row.key) {
-            Some(known) => *known = row,
-            None => state.configuration.push(row),
-        }
-    }
-
     /// Take a point-in-time copy of the current rows.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         let state = self.state();
-        let mut snapshot = Snapshot {
-            identity: self.identity.clone(),
-            configuration: state.configuration.clone(),
-            ..Snapshot::default()
-        };
+        let mut snapshot = Snapshot { identity: self.identity.clone(), ..Snapshot::default() };
         for (id, row) in &state.rows {
             match row {
                 Row::Subscriber(endpoint) => snapshot.subscribers.push(with_id(endpoint, *id)),
@@ -163,11 +149,12 @@ impl IntrospectionRow {
         });
     }
 
-    /// Record the trigger topic of a cycle row. Other rows are left unchanged.
-    pub fn set_cycle_trigger(&self, topic: &str) {
+    /// Record the trigger topics of a cycle row, in port order. Other rows are left
+    /// unchanged.
+    pub fn set_cycle_triggers(&self, topics: Vec<String>) {
         self.registry.update(self.id, |row| {
             if let Row::Cycle(cycle) = row {
-                cycle.trigger = Some(topic.to_owned());
+                cycle.triggers = topics;
             }
         });
     }

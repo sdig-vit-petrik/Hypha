@@ -1,7 +1,5 @@
 //! `hypha_msggen`: generates C++ or Rust types from ROS `.msg` and `.srv` definitions
-//! for one package, or with `--language ros2` the ROS 2 alias headers of the C++ ones.
-//! Called by `hypha_generate_messages` and `hypha_generate_ros2_headers` in `CMake`,
-//! not by hand.
+//! for one package. Called by `hypha_generate_messages` in `CMake`, not by hand.
 
 use std::env;
 use std::error::Error;
@@ -13,15 +11,12 @@ use hypha_msgdef::parse::{parse_message, parse_service};
 use hypha_msgdef::resolve::{SpecSet, definition_text, message_identity, service_identity};
 use hypha_msgdef::spec::{ServiceSpec, TypeName};
 use hypha_msggen::emit_cpp::emit_message_with_definition;
-use hypha_msggen::emit_ros2::{emit_message_alias, emit_service_alias};
-use hypha_msggen::naming::{camel_to_snake, ros2_header_stem};
+use hypha_msggen::naming::camel_to_snake;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Language {
     Cpp,
     Rust,
-    /// `<pkg>/msg/<name>.hpp` and `<pkg>/srv/<name>.hpp` over the C++ headers.
-    Ros2,
 }
 
 struct Dependency {
@@ -33,13 +28,16 @@ struct Cli {
     package: String,
     msg_dir: Option<PathBuf>,
     srv_dir: Option<PathBuf>,
+    /// The definitions the package already has (an SDK package the application adds to):
+    /// read for resolution, never emitted, and not to be defined again.
+    base_dir: Option<PathBuf>,
     dependencies: Vec<Dependency>,
     out_dir: PathBuf,
     language: Language,
 }
 
 const USAGE: &str = "usage: hypha_msggen --package <name> [--msg-dir <dir>] [--srv-dir <dir>] \
-[--dependency <package>=<dir>...] --out-dir <dir> [--language cpp|rust|ros2]";
+[--base-dir <dir>] [--dependency <package>=<dir>...] --out-dir <dir> [--language cpp|rust]";
 
 /// A package name becomes a directory and a C++ namespace, so it holds no path.
 fn is_package_name(name: &str) -> bool {
@@ -61,6 +59,7 @@ fn parse_args() -> Result<Cli, Box<dyn Error>> {
     let mut package = None;
     let mut msg_dir = None;
     let mut srv_dir = None;
+    let mut base_dir = None;
     let mut dependencies = Vec::new();
     let mut out_dir = None;
     let mut language = Language::Cpp;
@@ -77,6 +76,9 @@ fn parse_args() -> Result<Cli, Box<dyn Error>> {
             "--srv-dir" => {
                 srv_dir = Some(PathBuf::from(args.next().ok_or("--srv-dir needs a value")?));
             }
+            "--base-dir" => {
+                base_dir = Some(PathBuf::from(args.next().ok_or("--base-dir needs a value")?));
+            }
             "--dependency" => {
                 let value = args.next().ok_or("--dependency needs a value")?;
                 dependencies.push(parse_dependency(&value)?);
@@ -85,9 +87,8 @@ fn parse_args() -> Result<Cli, Box<dyn Error>> {
                 language = match args.next().as_deref() {
                     Some("cpp") => Language::Cpp,
                     Some("rust") => Language::Rust,
-                    Some("ros2") => Language::Ros2,
                     Some(value) => return Err(format!("unsupported language '{value}'").into()),
-                    None => return Err("--language needs cpp, rust or ros2".into()),
+                    None => return Err("--language needs cpp or rust".into()),
                 };
             }
             "--out-dir" => {
@@ -124,7 +125,7 @@ fn parse_args() -> Result<Cli, Box<dyn Error>> {
             );
         }
     }
-    Ok(Cli { package, msg_dir, srv_dir, dependencies, out_dir, language })
+    Ok(Cli { package, msg_dir, srv_dir, base_dir, dependencies, out_dir, language })
 }
 
 struct MessageSource {
@@ -133,27 +134,51 @@ struct MessageSource {
     path: PathBuf,
 }
 
-/// The definitions of one package: every `extension` file directly in `dir`.
+/// The definitions of one package: every `extension` file in `dir` and its subdirectories,
+/// as rosidl reads `msg/<topic>/Name.msg` (#415). The subdirectory is not part of the type
+/// name, so one name found twice is refused. A symbolic link to a directory is not followed.
 fn discover_in_dir(
     package: &str,
     dir: &Path,
     extension: &str,
 ) -> Result<Vec<MessageSource>, Box<dyn Error>> {
-    let mut sources = Vec::new();
-    let entries =
-        fs::read_dir(dir).map_err(|error| format!("reading {}: {error}", dir.display()))?;
-    for entry in entries {
-        let path = entry?.path();
-        let is_definition =
-            path.is_file() && path.extension().and_then(OsStr::to_str) == Some(extension);
-        if !is_definition {
-            continue;
+    let mut sources: Vec<MessageSource> = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let entries = fs::read_dir(&current)
+            .map_err(|error| format!("reading {}: {error}", current.display()))?;
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let is_definition =
+                path.is_file() && path.extension().and_then(OsStr::to_str) == Some(extension);
+            if !is_definition {
+                continue;
+            }
+            let Some(name) = path.file_stem().and_then(OsStr::to_str) else {
+                continue;
+            };
+            if let Some(earlier) = sources.iter().find(|source| source.name == name) {
+                return Err(format!(
+                    "{package}/{name} is defined twice: '{}' and '{}'; the subdirectory is not \
+part of the type name",
+                    earlier.path.display(),
+                    path.display()
+                )
+                .into());
+            }
+            sources.push(MessageSource {
+                package: package.to_string(),
+                name: name.to_string(),
+                path,
+            });
         }
-        let Some(name) = path.file_stem().and_then(OsStr::to_str) else {
-            continue;
-        };
-        sources.push(MessageSource { package: package.to_string(), name: name.to_string(), path });
     }
+    sources.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(sources)
 }
 
@@ -197,6 +222,20 @@ fn run() -> Result<(), Box<dyn Error>> {
         None => Vec::new(),
     };
 
+    // The package's existing definitions: read for resolution only, and not defined again.
+    let mut base_sources = Vec::new();
+    if let Some(base_dir) = &cli.base_dir {
+        base_sources = discover_in_dir(&cli.package, base_dir, "msg")?;
+        let base_services = discover_in_dir(&cli.package, base_dir, "srv")?;
+        refuse_redefinition(
+            &cli,
+            base_dir,
+            (&sources, &service_sources),
+            &base_sources,
+            &base_services,
+        )?;
+    }
+
     // Read for resolution only; their own package emits their headers.
     let mut dependency_sources = Vec::new();
     for dependency in &cli.dependencies {
@@ -209,6 +248,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let mut specs = SpecSet::new();
     parse_into_specs(&mut specs, &sources)?;
+    parse_into_specs(&mut specs, &base_sources)?;
     parse_into_specs(&mut specs, &dependency_sources)?;
 
     let mut services: Vec<ServiceSpec> = Vec::new();
@@ -230,10 +270,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         let generated = match cli.language {
             Language::Cpp => emit_message_with_definition(spec, &md5, &def),
             Language::Rust => hypha_msggen::emit_rust::emit_message(spec, &md5),
-            Language::Ros2 => emit_message_alias(&specs, spec)?,
         };
 
-        let target_dir = package_dir(&cli, &src.package, "msg");
+        let target_dir = package_dir(&cli, &src.package);
         fs::create_dir_all(&target_dir)
             .map_err(|error| format!("creating {}: {error}", target_dir.display()))?;
 
@@ -249,13 +288,48 @@ fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The type names one definition takes in its package: a message its own, a service its own
+/// and those of its two halves (each has a header `<package>/<name>.h`).
+fn taken_names(messages: &[MessageSource], services: &[MessageSource]) -> Vec<String> {
+    let messages = messages.iter().map(|source| source.name.clone());
+    let services = services.iter().flat_map(|source| {
+        let name = &source.name;
+        [name.clone(), format!("{name}Request"), format!("{name}Response")]
+    });
+    messages.chain(services).collect()
+}
+
+/// Defining a type of the package again would put two headers at one path, and two
+/// types of one name and MD5 in one process: refused, naming the type.
+fn refuse_redefinition(
+    cli: &Cli,
+    base_dir: &Path,
+    (messages, services): (&[MessageSource], &[MessageSource]),
+    base_messages: &[MessageSource],
+    base_services: &[MessageSource],
+) -> Result<(), Box<dyn Error>> {
+    let existing = taken_names(base_messages, base_services);
+    for name in taken_names(messages, services) {
+        if existing.contains(&name) {
+            return Err(format!(
+                "{}/{name} is already defined by '{}': a definition added to a package of \
+the SDK needs a name of its own",
+                cli.package,
+                base_dir.display()
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
 fn generate_services(
     cli: &Cli,
     specs: &SpecSet,
     services: &[ServiceSpec],
 ) -> Result<(), Box<dyn Error>> {
     for service in services {
-        let target_dir = package_dir(cli, &service.type_name.package, "srv");
+        let target_dir = package_dir(cli, &service.type_name.package);
         fs::create_dir_all(&target_dir)?;
         let name = &service.type_name.name;
         let halves = || [format!("{name}Request"), format!("{name}Response"), name.clone()];
@@ -276,7 +350,6 @@ fn generate_services(
                     .zip([output.request, output.response, output.service])
                     .collect()
             }
-            Language::Ros2 => vec![(name.clone(), emit_service_alias(specs, service)?)],
         };
         for (file_name, generated) in files {
             let stem = output_stem(cli.language, &file_name);
@@ -289,17 +362,15 @@ fn generate_services(
     Ok(())
 }
 
-/// `<out>/<package>`, or for a ROS 2 alias `<out>/<package>/<kind>` (`msg` or `srv`).
-fn package_dir(cli: &Cli, package: &str, kind: &str) -> PathBuf {
-    let dir = cli.out_dir.join(package);
-    if cli.language == Language::Ros2 { dir.join(kind) } else { dir }
+/// `<out>/<package>`.
+fn package_dir(cli: &Cli, package: &str) -> PathBuf {
+    cli.out_dir.join(package)
 }
 
 fn extension(language: Language) -> &'static str {
     match language {
         Language::Cpp => "h",
         Language::Rust => "rs",
-        Language::Ros2 => "hpp",
     }
 }
 
@@ -307,6 +378,5 @@ fn output_stem(language: Language, name: &str) -> String {
     match language {
         Language::Cpp => name.to_string(),
         Language::Rust => camel_to_snake(name),
-        Language::Ros2 => ros2_header_stem(name),
     }
 }

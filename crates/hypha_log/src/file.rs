@@ -215,7 +215,7 @@ impl LogFile {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, reason = "an instant past the test start is a setup failure")]
+#[expect(clippy::expect_used, reason = "an instant past the test start is a setup failure")]
 mod tests {
     use super::{ROLL_RETRY, RollRetry};
     use std::time::{Duration, Instant};

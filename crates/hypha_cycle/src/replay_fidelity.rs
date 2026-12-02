@@ -148,7 +148,7 @@ impl ReplayFidelity {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tests {
     use super::*;
 

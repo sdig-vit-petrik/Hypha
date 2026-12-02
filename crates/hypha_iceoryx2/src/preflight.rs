@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::expect_used)]
+    #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
     fn the_first_check_writes_equal_markers_and_a_different_one_is_refused() {
         let dir = fresh_dir("first");
         let (meta, shm) = (dir.join("root/marker"), dir.join("shm_marker"));
@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::expect_used)]
+    #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
     fn existing_markers_are_read_without_writing() {
         use std::os::unix::fs::PermissionsExt as _;
 
@@ -259,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::expect_used)]
+    #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
     fn racing_first_checks_agree_on_one_marker() {
         let dir = fresh_dir("race");
         let (meta, shm) = (dir.join("root/marker"), dir.join("shm_marker"));

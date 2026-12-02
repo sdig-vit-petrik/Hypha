@@ -6,6 +6,7 @@
 #include "hypha/backend/callbacks.h"
 #include "hypha/backend/text_readers.h"
 #include "hypha/cycle.h"
+#include "hypha/detail/owner_ref.h"
 #include "hypha/detail/report.h"
 #include "hypha/options.h"
 #include "hypha/topic.h"
@@ -32,20 +33,11 @@ class McapReplay;
 
 namespace detail {
 
-/// @brief Where a testing::StepHarness step keeps what each output sends.
-class CaptureStore
-{
-  public:
-    virtual void* storeFor(const Port& port, void* (*make)(), void (*destroy)(void*)) = 0;
-
-  protected:
-    ~CaptureStore() = default;
-};
-
 template <typename Step>
 class CycleRunner;
 struct StepLeave;
 struct StepEmission;
+class HarnessServices;
 
 /// @brief A failure of the step with the status the run reports. An output throws it
 ///        when a send is refused before the message reaches the library.
@@ -61,7 +53,8 @@ struct StepFailure : std::runtime_error
 
 }  // namespace detail
 
-/// @brief The base of every cycle port: Latest, Arrivals, Output and Transforms.
+/// @brief The base of every cycle port: Latest, Arrivals, Output and the ports of a
+///        companion such as hypha::Transforms.
 ///
 /// A port registers with its cycle by address, so it is neither copied nor moved.
 class Port
@@ -72,6 +65,9 @@ class Port
     Port(Port&&) = delete;
     Port& operator=(Port&&) = delete;
     virtual ~Port();
+
+    /// @brief The name of the cycle that owns the port; empty before a CycleNode starts.
+    const std::string& cycleName() const;
 
   protected:
     explicit Port(Cycle& owner);
@@ -101,12 +97,37 @@ class Port
         return false;
     }
 
+    /// @brief The topic this port reads or publishes; nullptr for a port that has none.
+    virtual const detail::TopicSource* topicSource() const
+    {
+        return nullptr;
+    }
+
+    /// @brief Bind this port to a headless step cycle (testing::StepHarness). Default: no-op.
+    virtual void bindHeadless(HyphaStepCycle*)
+    {
+    }
+
+    /// @brief Release any headless step cycle binding. Default: no-op.
+    virtual void unbindHeadless() noexcept
+    {
+    }
+
     /// @brief The binding index of a port that can trigger its cycle, once bound.
     ///        Default: none.
     virtual std::optional<uint32_t> triggerIndex() const
     {
         return std::nullopt;
     }
+
+    /// @brief A trigger port's name, samples of this step and perStep. Default: none.
+    virtual std::optional<detail::StepSamples> stepSamples() const
+    {
+        return std::nullopt;
+    }
+
+    /// @brief Fail the step of an output past perStep(@p bound), naming the busiest trigger.
+    [[noreturn]] void failPerStep(const std::string& output, uint32_t bound);
 
     ::HyphaStatus bindInputSource(
         HyphaCycle*                  cycle,
@@ -125,21 +146,9 @@ class Port
         return this->emission_;
     }
 
-    /// @brief The store of a testing::StepHarness step, or nullptr outside one.
-    detail::CaptureStore* harnessStore() const
-    {
-        return this->harness_;
-    }
-
     /// @brief Record @p status as this step's failure and throw it. The failure stands
     ///        also when the step catches the exception.
-    [[noreturn]] void failStep(::HyphaStatus status, const std::string& what)
-    {
-        if (!this->stepFailure_.has_value()) {
-            this->stepFailure_ = status;
-        }
-        throw detail::StepFailure(status, what);
-    }
+    [[noreturn]] void failStep(::HyphaStatus status, const std::string& what);
 
     /// @brief Refuse a configuration call once the cycle has started.
     void refuseAfterStart(const char* call) const;
@@ -153,6 +162,7 @@ class Port
     friend class detail::CycleRunner;
     friend struct detail::StepLeave;
     friend struct detail::StepEmission;
+    friend class detail::HarnessServices;
     friend class testing::StepHarness;
 
     void setEmission(HyphaCycleEmission* emission)
@@ -167,34 +177,15 @@ class Port
 
     Cycle&                       owner_;
     HyphaCycleEmission*          emission_{nullptr};
-    detail::CaptureStore*        harness_{nullptr};
     std::optional<::HyphaStatus> stepFailure_;
 };
 
 namespace detail {
 
 /// @brief The text of a failed start().
-inline std::string cycleFailure(const std::string& cycleName, const std::string& where, int status)
-{
-    std::string text = "hypha: cycle '" + cycleName + "': ";
-    if (!where.empty()) {
-        text += where + ": ";
-    }
-    text += Status(static_cast<::HyphaStatus>(status)).name();
-    const std::string reason = backend::lastError();
-    if (!reason.empty()) {
-        text += ": " + reason;
-    }
-    return text;
-}
+std::string cycleFailure(const std::string& cycleName, const std::string& where, int status);
 
-inline std::string describePort(const char* kind, const TopicSource& topic)
-{
-    if (topic.fromParam()) {
-        return std::string(kind) + " '" + topic.paramName + "'";
-    }
-    return std::string(kind) + " source";
-}
+std::string describePort(const char* kind, const TopicSource& topic);
 
 /// @brief The ports one runner may touch. release() clears it, so no tick reaches a port
 ///        after the cycle was released, even when the C ABI refuses the destroy.
@@ -203,6 +194,8 @@ struct CycleLink
     std::string        name;
     std::vector<Port*> ports;
     bool               released{false};
+    /// The emission of the step that runs now; null between steps (Cycle::setDeadline).
+    HyphaCycleEmission* emission{nullptr};
 };
 
 /// @brief Calls leaveStep() on every port when it goes out of scope.
@@ -210,36 +203,20 @@ struct StepLeave
 {
     const std::vector<Port*>& ports;
 
-    ~StepLeave()
-    {
-        for (Port* port : this->ports) {
-            port->leaveStep();
-        }
-    }
+    ~StepLeave();
 };
 
 /// @brief Makes the emission collection available only during the user step.
 struct StepEmission
 {
-    const std::vector<Port*>& ports;
+    CycleLink& link;
 
-    StepEmission(const std::vector<Port*>& selectedPorts, HyphaCycleEmission* emission)
-        : ports(selectedPorts)
-    {
-        for (Port* port : this->ports) {
-            port->setEmission(emission);
-        }
-    }
+    StepEmission(CycleLink& owner, HyphaCycleEmission* emission);
 
     StepEmission(const StepEmission&) = delete;
     StepEmission& operator=(const StepEmission&) = delete;
 
-    ~StepEmission()
-    {
-        for (Port* port : this->ports) {
-            port->setEmission(nullptr);
-        }
-    }
+    ~StepEmission();
 };
 
 /// @brief Runs the ports and the step for one registered cycle on every tick.
@@ -267,13 +244,20 @@ class CycleRunner
         if (invalidArguments) {
             return backend::ffi::failRun(HYPHA_STATUS_INVALID_ARGUMENT);
         }
+        auto* runner = static_cast<CycleRunner*>(userData);
         try {
-            return static_cast<CycleRunner*>(userData)->invoke(image, *time, emission);
+            return runner->invoke(image, *time, emission);
         } catch (const StepFailure& failure) {
+            runner->logThrow(failure.what());
             return backend::ffi::failRun(failure.status);
-        } catch (const std::bad_alloc&) {
+        } catch (const std::bad_alloc& error) {
+            runner->logThrow(error.what());
             return backend::ffi::failRun(HYPHA_STATUS_RESOURCE_LIMIT);
+        } catch (const std::exception& error) {
+            runner->logThrow(error.what());
+            return backend::ffi::failRun(HYPHA_STATUS_PANIC);
         } catch (...) {
+            runner->logThrow(nullptr);
             return backend::ffi::failRun(HYPHA_STATUS_PANIC);
         }
     }
@@ -300,8 +284,8 @@ class CycleRunner
             }
         }
         {
-            const StepEmission emissionScope{this->link_->ports, emission};
-            this->invokeStep(*time);
+            const StepEmission emissionScope{*this->link_, emission};
+            this->step_(*time);
         }
         // A send the step refused and caught still fails the step.
         for (Port* port : this->link_->ports) {
@@ -313,20 +297,17 @@ class CycleRunner
     }
 
   private:
-    /// @brief Call the step; an exception is logged, then rethrown.
-    void invokeStep(const CycleTime& time)
+    /// @brief Log that the step threw @p what, or, when null, an exception that is not a
+    ///        std::exception. A failure to log is dropped: the run reports the step's failure.
+    void logThrow(const char* what) const noexcept
     {
         try {
-            this->step_(time);
-        } catch (const std::exception& error) {
-            detail::error("hypha: cycle '" + this->link_->name + "': step threw: " + error.what());
-            throw;
+            const std::string text = what != nullptr
+                                       ? std::string("step threw: ") + what
+                                       : "step threw an exception that is not a std::exception";
+            detail::error("hypha: cycle '" + this->link_->name + "': " + text);
         } catch (...) {
-            detail::error(
-                "hypha: cycle '" + this->link_->name
-                + "': step threw an exception that is not a std::exception"
-            );
-            throw;
+            return;
         }
     }
 

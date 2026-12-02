@@ -1,7 +1,12 @@
 //! The bus-independent relay of one interception.
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a failing test stops with its message"
+)]
 
-use hypha_node::sdk::ResolvedSchema;
+use hypha_sdk::ResolvedSchema;
 use hypha_tools::intercept_doc::{InterceptionSpec, OverrideSpec, RelayState};
 use hypha_tools::intercept_relay::{Forward, Relay};
 

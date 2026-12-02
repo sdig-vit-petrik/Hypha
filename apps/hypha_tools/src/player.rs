@@ -1,9 +1,10 @@
 //! Pure core of `hypha play`: opens MCAP containers, resolves schemas & MD5s, and generates playback decisions.
 
 use crate::approx_f64;
-use crate::recorder::MD5_METADATA_KEY;
+use crate::recorder::{MD5_METADATA_KEY, read_policy};
 use crate::utc_time::UtcRange;
-use hypha_node::sdk::md5::md5_from_definition;
+use hypha_sdk::md5::md5_from_definition;
+use hypha_sdk::{QosPolicy, StreamKey};
 use mcap::MessageStream;
 use mcap::sans_io::indexed_reader::{IndexedReadEvent, IndexedReader, IndexedReaderOptions};
 use std::collections::HashMap;
@@ -25,6 +26,9 @@ fn read_failure(source: &str, chunk_offset: Option<u64>, error: impl Display) ->
 pub struct ChannelResolution {
     /// Topic name.
     pub topic: String,
+    /// The stream the channel replays on: its topic and the schema hash of its MD5, 0 when
+    /// the channel has none. Two channels of one topic with two MD5s are two streams.
+    pub stream: StreamKey,
     /// Data type name.
     pub data_type: String,
     /// 32-hex MD5 digest (empty if unresolved).
@@ -34,6 +38,9 @@ pub struct ChannelResolution {
     /// The largest message of the channel in the recording, from its message
     /// indexes; `None` when the recording has none.
     pub max_payload: Option<usize>,
+    /// The service policy the stream was recorded under; `None` when the recording
+    /// holds none.
+    pub policy: Option<QosPolicy>,
 }
 
 /// One message of the fallback scan: its log time, its channel and its payload.
@@ -43,8 +50,8 @@ type CandidateMessage<'a> = (u64, &'a ChannelResolution, Vec<u8>);
 /// recording; the channel's identity is in [`Player::channels`].
 #[derive(Debug, Clone, Copy)]
 pub struct PlaybackItem<'a> {
-    /// Topic name.
-    pub topic: &'a str,
+    /// The stream the message is published on.
+    pub stream: &'a StreamKey,
     /// Payload bytes.
     pub bytes: &'a [u8],
     /// Delay in nanoseconds relative to previous delivered message.
@@ -89,7 +96,7 @@ fn topic_allowed(topics_filter: &[String], topic: &str) -> bool {
 pub struct Player {
     /// The path as given, named in every read failure.
     source: String,
-    storage: Option<hypha_node::sdk::sys::ReadOnlyMap>,
+    storage: Option<hypha_sdk::sys::ReadOnlyMap>,
     channels: Vec<ChannelResolution>,
     channel_map: HashMap<u16, ChannelResolution>,
     opened: bool,
@@ -106,7 +113,7 @@ impl Player {
         // Mapped, because a recording can be larger than memory. The map is sound only
         // for a complete recording that nothing changes while it is replayed.
         let storage_res = std::fs::File::open(path.as_ref())
-            .and_then(|file| hypha_node::sdk::sys::map_read_only(&file));
+            .and_then(|file| hypha_sdk::sys::map_read_only(&file));
 
         match storage_res {
             Ok(storage) => {
@@ -174,9 +181,9 @@ impl Player {
             .and_then(|summary| max_payloads(storage, summary))
             .unwrap_or_default();
 
-        let mut process_channel = |ch: &mcap::Channel<'_>| {
+        let mut process_channel = |ch: &mcap::Channel<'_>| -> Result<(), String> {
             if self.channel_map.contains_key(&ch.id) {
-                return;
+                return Ok(());
             }
 
             let (data_type, definition) = if let Some(ref schema) = ch.schema {
@@ -196,16 +203,22 @@ impl Player {
             }
 
             let max_payload = max_payloads.get(&ch.id).copied();
+            let schema_hash = hypha_sdk::schema_hash_from_md5(&md5).unwrap_or(0);
+            let policy = read_policy(&ch.metadata)
+                .map_err(|cause| format!("channel '{}': {cause}", ch.topic))?;
             let resolution = ChannelResolution {
                 topic: ch.topic.clone(),
+                stream: StreamKey { topic: ch.topic.clone(), schema_hash },
                 data_type,
                 md5,
                 definition,
                 max_payload,
+                policy,
             };
 
             self.channels.push(resolution.clone());
             self.channel_map.insert(ch.id, resolution);
+            Ok(())
         };
 
         if let Some(summary) = &summary_opt {
@@ -219,7 +232,8 @@ impl Player {
             let mut channels: Vec<_> = summary.channels.iter().collect();
             channels.sort_unstable_by_key(|(id, _)| **id);
             for (_, ch) in channels {
-                process_channel(ch.as_ref());
+                process_channel(ch.as_ref())
+                    .map_err(|error| read_failure(&self.source, None, error))?;
             }
         } else {
             // Fallback: sequential scan
@@ -227,7 +241,8 @@ impl Player {
                 .map_err(|error| read_failure(&self.source, None, error))?;
             for message in messages {
                 let msg = message.map_err(|error| read_failure(&self.source, None, error))?;
-                process_channel(&msg.channel);
+                process_channel(&msg.channel)
+                    .map_err(|error| read_failure(&self.source, None, error))?;
             }
         }
         Ok(())
@@ -323,7 +338,7 @@ impl Player {
                     first = false;
 
                     let item = PlaybackItem {
-                        topic: &channel.topic,
+                        stream: &channel.stream,
                         bytes: data,
                         delay_nanos,
                         log_time_nanos: header.log_time,
@@ -400,7 +415,7 @@ impl Player {
             first = false;
 
             let item = PlaybackItem {
-                topic: &channel.topic,
+                stream: &channel.stream,
                 bytes: &bytes,
                 delay_nanos,
                 log_time_nanos: log_time,

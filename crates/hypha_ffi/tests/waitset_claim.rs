@@ -3,9 +3,12 @@
 //! `InvalidState` and changes nothing. Before the claim that race was undetected (AoU-22).
 //!
 //! Thread A detaches a timer; the timer's context release runs inside that detach, on A,
-//! and there another thread B tries a run and a timer read on the same `WaitSet`. No step
+//! and there another thread B tries a run and a detach on the same `WaitSet`. No step
 //! depends on timing: B runs to completion while A waits for it inside the call.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+#![expect(
+    clippy::expect_used,
+    reason = "a failed test setup should stop the test with its message"
+)]
 
 mod common;
 use common::attach;
@@ -17,12 +20,22 @@ use std::sync::Mutex;
 use hypha_ffi::waitset::*;
 use hypha_ffi::*;
 
-/// What thread B saw from inside thread A's detach: the run's status and the timer read's.
-static SEEN_FROM_B: Mutex<Option<(HyphaStatus, HyphaStatus)>> = Mutex::new(None);
+/// What thread B saw from inside thread A's detach: the statuses of its run, detach and create.
+static SEEN_FROM_B: Mutex<Option<(HyphaStatus, HyphaStatus, HyphaStatus, String)>> =
+    Mutex::new(None);
 /// The `WaitSet` and the timer B uses, as addresses.
 static TARGET: Mutex<Option<(usize, HyphaAttachmentId)>> = Mutex::new(None);
 
 extern "C" fn tick(_missed: u64, _context: *mut c_void) -> HyphaCallbackResult {
+    HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
+}
+
+extern "C" fn step(
+    _image: *const HyphaCycleImage,
+    _time: *const HyphaCycleTime,
+    _emission: *mut HyphaCycleEmission,
+    _context: *mut c_void,
+) -> HyphaCallbackResult {
     HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
 }
 
@@ -35,11 +48,25 @@ extern "C" fn release_while_b_tries(_context: *mut c_void) {
             HyphaWaitSetRunReport { reason: 9, status: 9, attachment: 9, slow_callbacks: 9 };
         // SAFETY: the node, and its `WaitSet`, outlive this thread, which A joins below.
         let run = unsafe { hypha_waitset_run(waitset, 1_000_000, &raw mut report) };
-        // SAFETY: every field of the plain C record accepts all-zero bits.
-        let mut state: HyphaTimerState = unsafe { std::mem::zeroed() };
-        // SAFETY: as above; `state` is a local.
-        let read = unsafe { hypha_waitset_timer_state(waitset, timer, &raw mut state) };
-        (run, read)
+        // SAFETY: as above.
+        let read = unsafe { hypha_waitset_detach(waitset, timer) };
+        // An empty name is refused too, but for the claim first (#390): the reason says so.
+        let mut cycle = std::ptr::null_mut();
+        let empty = c"";
+        // SAFETY: as above; `empty` is a live, empty name and `cycle` is a local.
+        let create = unsafe {
+            hypha_cycle_create(
+                waitset,
+                empty.as_ptr(),
+                0,
+                0,
+                Some(step),
+                std::ptr::null_mut(),
+                None,
+                &raw mut cycle,
+            )
+        };
+        (run, read, create, common::last_error())
     })
     .join()
     .expect("thread B ends");
@@ -78,13 +105,15 @@ fn a_run_or_a_call_from_another_thread_inside_a_call_is_refused() {
     let status = unsafe { hypha_waitset_detach(waitset, detached) };
     assert_eq!(status, HyphaStatus::Ok);
     let seen = SEEN_FROM_B.lock().expect("the result lock").take();
+    let (run, read, create, reason) = seen.expect("thread B reported");
     assert_eq!(
-        seen,
-        Some((HyphaStatus::InvalidState, HyphaStatus::InvalidState)),
-        "a run and a timer read beside a call on another thread are refused"
+        (run, read, create),
+        (HyphaStatus::InvalidState, HyphaStatus::InvalidState, HyphaStatus::InvalidState),
+        "a run, a detach and a create beside a call on another thread are refused"
     );
+    assert!(reason.contains("in use on another thread"), "the refusal names itself: '{reason}'");
 
-    // Once the call returned, the claim is released: another thread runs and reads.
+    // Once the call returned, the claim is released: another thread runs and detaches.
     let handle = waitset as usize;
     let after = std::thread::spawn(move || {
         let waitset = handle as *mut HyphaWaitSet;
@@ -92,10 +121,8 @@ fn a_run_or_a_call_from_another_thread_inside_a_call_is_refused() {
             HyphaWaitSetRunReport { reason: 9, status: 9, attachment: 9, slow_callbacks: 9 };
         // SAFETY: the node outlives this thread, which the test joins.
         let run = unsafe { hypha_waitset_run(waitset, 1_000_000, &raw mut report) };
-        // SAFETY: every field of the plain C record accepts all-zero bits.
-        let mut state: HyphaTimerState = unsafe { std::mem::zeroed() };
-        // SAFETY: as above; `state` is a local.
-        let read = unsafe { hypha_waitset_timer_state(waitset, kept, &raw mut state) };
+        // SAFETY: as above.
+        let read = unsafe { hypha_waitset_detach(waitset, kept) };
         (run, read)
     })
     .join()

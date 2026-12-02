@@ -1,6 +1,8 @@
 //! Automatic same-name route discovery and reconciliation primitives.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+use hypha_sdk::StreamKey;
 
 /// The two cross-side data paths that automatic mode can create.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +41,22 @@ pub struct HyphaTopicState {
     pub subscribed: bool,
 }
 
+/// The hypha graph state of each topic name, from the state of each of its streams: a name is
+/// published, or subscribed, when any of its streams is. A stream's flags are its own: a
+/// stream nobody subscribes to does not hide the subscriber of another.
+#[must_use]
+pub fn topic_states(
+    streams: &BTreeMap<StreamKey, HyphaTopicState>,
+) -> BTreeMap<String, HyphaTopicState> {
+    let mut topics: BTreeMap<String, HyphaTopicState> = BTreeMap::new();
+    for (stream, state) in streams {
+        let topic = topics.entry(stream.topic.clone()).or_default();
+        topic.published |= state.published;
+        topic.subscribed |= state.subscribed;
+    }
+    topics
+}
+
 /// Returns the cross-side pipes required by two graph snapshots.
 #[must_use]
 pub fn desired_flows(ros: &RosTopicState, hypha: &HyphaTopicState) -> Vec<AutoFlow> {
@@ -57,7 +75,7 @@ pub fn desired_flows(ros: &RosTopicState, hypha: &HyphaTopicState) -> Vec<AutoFl
 pub struct RecentSample {
     /// Topic the bridge published on.
     pub topic: std::sync::Arc<str>,
-    /// Publish timestamp written into the frame.
+    /// Framework send time written into the frame: the framework clock at ROS receive.
     pub stamp_nanos: u64,
     /// Frame payload, without the hypha header.
     pub bytes: Vec<u8>,
@@ -117,5 +135,27 @@ impl RecentSamples {
         };
         let _ = self.entries.remove(index);
         true
+    }
+
+    /// Publishes `sample` on the bus with `publisher`, stamped with its `stamp_nanos` as the
+    /// frame's framework send time, and remembers it. False when the publish is refused;
+    /// nothing is remembered then.
+    pub fn publish_remembered(
+        &mut self,
+        publisher: &mut hypha_sdk::RawPublisher,
+        sample: RecentSample,
+    ) -> bool {
+        if !publisher.publish_at_framework_nanos(&sample.bytes, sample.stamp_nanos) {
+            return false;
+        }
+        self.remember(sample);
+        true
+    }
+
+    /// Removes and reports a frame the bridge published itself, as a subscriber of the bus
+    /// reads it back: by the framework send time the bridge wrote (#228). The transport
+    /// send time is the host monotonic clock at the send, which the bridge never saw.
+    pub fn take_echo(&mut self, identity: &hypha_sdk::SampleIdentity<'_>, bytes: &[u8]) -> bool {
+        self.take(identity.topic, identity.framework_sent_nanos, bytes)
     }
 }

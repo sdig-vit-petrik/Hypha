@@ -1,5 +1,5 @@
 //! Module registration and level selection.
-#![allow(clippy::expect_used, clippy::arithmetic_side_effects)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 

@@ -9,7 +9,7 @@ repository.workspace = true
 description = "ROS 1 to hypha migration bridge."
 
 [dependencies]
-hypha_node = { path = "../../crates/hypha_node" }
+hypha_sdk = { path = "../../crates/hypha_sdk" }
 clap = { workspace = true }
 log = "0.4"
 roslibrust = { version = "=0.21.0", features = ["ros1"] }

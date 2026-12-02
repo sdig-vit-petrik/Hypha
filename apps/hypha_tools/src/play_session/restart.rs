@@ -4,7 +4,7 @@
 //! it never meets a process or a sample of the old timeline.
 
 use super::{CONTROL_POLL_INTERVAL, Flow, Session, create_channel_publishers};
-use hypha_node::sdk::clock_barrier::{NAMED_START_TIMEOUT, Participants, unacknowledged};
+use hypha_sdk::clock_barrier::{NAMED_START_TIMEOUT, Participants, unacknowledged};
 use std::time::Instant;
 
 impl Session<'_> {
@@ -32,15 +32,15 @@ impl Session<'_> {
             }
             if started.elapsed() >= NAMED_START_TIMEOUT {
                 return Err(format!(
-                    "{left} participant(s) still on /clock_progress {NAMED_START_TIMEOUT:?} after /clock went back; a backward seek restarts every participant (hypha_node::sdk::runNode does)"
+                    "{left} participant(s) still on /clock_progress {NAMED_START_TIMEOUT:?} after /clock went back; a backward seek restarts every participant (hypha_sdk::runNode does)"
                 ));
             }
             self.idle(CONTROL_POLL_INTERVAL)?;
         }
         // A latched sample of the old pass would reach a restarted subscriber.
         self.publishers.clear();
-        let (publishers, _) = create_channel_publishers(self.bus, self.player, &self.config)?;
-        self.publishers = publishers;
+        self.publishers =
+            create_channel_publishers(self.bus, self.player, &self.config)?.publishers;
         self.limits.clear();
         self.participants = Participants::new(Instant::now());
         self.config.sync.nodes = names;

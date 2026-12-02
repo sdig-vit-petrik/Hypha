@@ -1,6 +1,6 @@
-//! `missed` of a timer callback is a per-call delta: the periods skipped since the last
-//! call, not since the first. The clock is simulated, so the counts are exact.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
+//! A host timer starts its periods at the run, not at the attach: the time before the first
+//! run is not missed. It needs host time to pass before the run, so it stays here; the
+//! per-call delta on simulated time is `hypha_node/tests/runtime/waitset_runs.rs`.
 
 mod common;
 
@@ -63,41 +63,6 @@ fn missed_per_call(stall_at: usize, before_run: Duration) -> Vec<u64> {
 }
 
 /// Run one turn: a run always takes its first turn, which serves the due timers.
-fn one_turn(waitset: *mut HyphaWaitSet) {
-    let mut report =
-        HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
-    assert_eq!(unsafe { hypha_waitset_run(waitset, 1_000_000, &raw mut report) }, HyphaStatus::Ok);
-}
-
-#[test]
-fn a_timer_reports_missed_as_a_per_call_delta() {
-    const START: i64 = 1_000_000_000;
-    let _clock = common::replay::SimulatedClock::start(START);
-    let node = common::create_node(&unique("missed_delta_sim"));
-    let mut waitset = ptr::null_mut();
-    assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
-    let recorder =
-        Recorder { missed: Mutex::new(Vec::new()), stall_at: usize::MAX, stall: Duration::ZERO };
-    let context = ptr::from_ref(&recorder).cast_mut().cast::<c_void>();
-    let record = attach::timer(PERIOD_NANOS, Some(record_missed), context, None);
-    let mut attachment = 0;
-    assert_eq!(
-        unsafe { hypha_waitset_attach(waitset, &raw const record, &raw mut attachment) },
-        HyphaStatus::Ok
-    );
-    one_turn(waitset);
-    // Two periods on time, a jump of 55 ms, and one more period.
-    for offset_ms in [10, 20, 75, 80] {
-        common::replay::set_clock(START + offset_ms * 1_000_000);
-        one_turn(waitset);
-    }
-    unsafe { hypha_node_destroy(node) };
-    let missed = recorder.missed.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-    // On time at 10 and 20 ms; the call at 75 ms skipped the deadlines at 30 to 60 ms;
-    // the next is on time again: a delta, not a running total.
-    assert_eq!(missed, [0, 0, 4, 0]);
-}
-
 #[test]
 fn a_host_timer_does_not_count_the_time_before_its_first_run_as_missed() {
     // 60 ms before the run, six periods: the first call misses none of them. Later calls

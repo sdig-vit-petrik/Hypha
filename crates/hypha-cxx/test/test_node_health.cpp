@@ -1,4 +1,4 @@
-// A node reads its own execution health through the node.* metrics.
+// A node reports its execution health in its ~/state record (hypha::nodeState()).
 
 #include <hypha_msgs/NodeState.h>
 
@@ -45,14 +45,13 @@ struct CountingReader
 
 TEST_F(NodeHealthFixture, ANewNodeReportsNothingYet)
 {
-    EXPECT_EQ(hypha::metric("node.callbacks_invoked"), 0U);
-    EXPECT_EQ(hypha::metric("node.callback_failures"), 0U);
-    EXPECT_EQ(hypha::metric("node.last_callback_status"), 0U);
-    EXPECT_EQ(hypha::metric("node.slow_callbacks"), 0U);
-    EXPECT_EQ(hypha::metric("node.last_sweep_end_nanos"), 0U);
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
+    EXPECT_EQ(state.callbacks_invoked, 0U);
+    EXPECT_EQ(state.callback_failures, 0U);
+    EXPECT_EQ(state.slow_callbacks, 0U);
 }
 
-TEST_F(NodeHealthFixture, ACleanRunReportsNoFailureAndTheSweepEndInFrameworkTime)
+TEST_F(NodeHealthFixture, ACleanRunReportsNoFailure)
 {
     const std::string topic = testTopic("/counting_reader");
     int               calls = 0;
@@ -63,22 +62,10 @@ TEST_F(NodeHealthFixture, ACleanRunReportsNoFailureAndTheSweepEndInFrameworkTime
     ASSERT_TRUE(node->runFor(20_ms).ok());
 
     ASSERT_EQ(calls, 1);
-    EXPECT_EQ(hypha::metric("node.callbacks_invoked"), 1U);
-    EXPECT_EQ(hypha::metric("node.callback_failures"), 0U);
-    EXPECT_EQ(hypha::metric("node.last_callback_status"), 0U);
-    EXPECT_EQ(hypha::metric("node.is_sim_time"), 1U) << "the test clock drives framework time";
-    EXPECT_EQ(
-        hypha::metric("node.last_sweep_end_nanos"), static_cast<uint64_t>(TEST_CLOCK_START_NANOS)
-    );
-}
-
-TEST_F(NodeHealthFixture, NodeMetricsAreAbsentWithoutANode)
-{
-    this->node.reset();
-
-    EXPECT_EQ(hypha::metric("node.callbacks_invoked"), std::nullopt);
-    EXPECT_TRUE(hypha::metric("log.lines_written").has_value())
-        << "the process-wide log counters exist without a node";
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
+    EXPECT_EQ(state.callbacks_invoked, 1U);
+    EXPECT_EQ(state.callback_failures, 0U);
+    EXPECT_TRUE(state.sim_time) << "the test clock drives framework time";
 }
 
 }  // namespace
@@ -108,13 +95,6 @@ class TimedCycle final : public hypha_test::StepCycle
     std::chrono::milliseconds sleepFirst_;
 };
 
-hypha_msgs::NodeState stateNow()
-{
-    const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
-    EXPECT_TRUE(state.has_value());
-    return state.value_or(hypha_msgs::NodeState{});
-}
-
 }  // namespace
 
 TEST(NodeStateCycles, OneRowPerCycleInCreationOrderCountsStepsAndMeasuresASlowStep)
@@ -128,9 +108,13 @@ TEST(NodeStateCycles, OneRowPerCycleInCreationOrderCountsStepsAndMeasuresASlowSt
     ASSERT_TRUE(slow.start(node).has_value());
     ASSERT_TRUE(fast.start(node).has_value());
 
-    ASSERT_TRUE(node.runFor(100_ms).ok());
+    // Run until each cycle has counted five steps, however fast the host steps them (#344);
+    // the cap only ends a run that never steps.
+    for (int slice = 0; slice < 500 && (slow.steps < 5 || fast.steps < 5); ++slice) {
+        ASSERT_TRUE(node.runFor(10_ms).ok());
+    }
 
-    const hypha_msgs::NodeState state = stateNow();
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
     ASSERT_EQ(state.cycles.size(), 2U);
     EXPECT_EQ(state.cycles[0].name, "slow");
     EXPECT_EQ(state.cycles[1].name, "fast");
@@ -139,6 +123,14 @@ TEST(NodeStateCycles, OneRowPerCycleInCreationOrderCountsStepsAndMeasuresASlowSt
     EXPECT_GE(row.max_step_nanos, 15'000'000U) << "the first step slept 15 ms";
     EXPECT_GE(row.max_step_nanos, row.last_step_nanos);
     EXPECT_GE(row.overruns, 1U) << "the 15 ms step is longer than the 10 ms period";
+    // The distribution of the step times (#232): one slow step among at least five.
+    EXPECT_GE(row.steps, 5U);
+    EXPECT_LE(row.step_p50_nanos, row.step_p90_nanos);
+    EXPECT_LE(row.step_p90_nanos, row.step_p99_nanos);
+    EXPECT_GE(row.step_p99_nanos, 15'000'000U) << "the p99 of so few steps is the slow one";
+    EXPECT_LE(row.step_p99_nanos, row.max_step_nanos);
+    EXPECT_GE(row.recent_step_max_nanos, 15'000'000U) << "the slow step is within the last 10 s";
+    EXPECT_LE(row.recent_step_p50_nanos, row.recent_step_p99_nanos);
     EXPECT_FALSE(state.sim_time);
     EXPECT_EQ(state.state, hypha_msgs::NodeState::INPUTS_USABLE)
         << "a missed period or an overrun does not change the state";
@@ -156,7 +148,7 @@ TEST(NodeStateCycles, ASlowStepUnderSimulatedTimeCountsNoOverrun)
         ASSERT_TRUE(node.runFor(1_ms).ok());
     }
 
-    const hypha_msgs::NodeState state = stateNow();
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
     ASSERT_EQ(state.cycles.size(), 1U);
     EXPECT_GE(state.cycles[0].steps, 1U);
     EXPECT_GE(state.cycles[0].max_step_nanos, 15'000'000U);

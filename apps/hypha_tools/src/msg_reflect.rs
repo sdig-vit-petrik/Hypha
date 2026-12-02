@@ -5,10 +5,10 @@ use std::fmt::Write as FmtWrite;
 use std::ops::Range;
 use std::sync::Arc;
 
-use hypha_node::sdk::codec::{CodecError, Reader};
-use hypha_node::sdk::msgdef::definition::parse_definition;
-use hypha_node::sdk::msgdef::resolve::SpecSet;
-use hypha_node::sdk::msgdef::spec::{Field, MAX_NESTING_DEPTH, Multiplicity, TypeName};
+use hypha_sdk::codec::{CodecError, Reader};
+use hypha_sdk::msgdef::definition::parse_definition;
+use hypha_sdk::msgdef::resolve::SpecSet;
+use hypha_sdk::msgdef::spec::{Field, MAX_NESTING_DEPTH, Multiplicity, TypeName};
 
 /// Builtin scalar and primitive types in ROS 1.
 pub const BUILTIN_TYPES: &[&str] = &[
@@ -58,7 +58,7 @@ impl MessageSchema {
         let root = TypeName::new(package, name);
         let specs = parse_definition(&root, definition_text).map_err(|error| error.to_string())?;
         // The decoders walk the definition per message: bound that walk once here.
-        hypha_node::sdk::msgdef::resolve::check_expansion(&specs, &root)
+        hypha_sdk::msgdef::resolve::check_expansion(&specs, &root)
             .map_err(|error| error.to_string())?;
         Ok(Self { specs, cache: HashMap::new() })
     }
@@ -94,7 +94,7 @@ impl SchemaCache {
     /// `Some(Err)` with the reason when the definition does not parse.
     pub fn get(
         &mut self,
-        bus: &hypha_node::sdk::BusNode,
+        bus: &hypha_sdk::BusNode,
         topic: &str,
         data_type: &str,
         md5: &str,
@@ -152,12 +152,24 @@ pub fn decode_message(
     schema: &mut MessageSchema,
     bytes: &[u8],
 ) -> bool {
+    decode_message_limited(out, type_name, schema, bytes, MAX_ARRAY_PRINT_ELEMENTS)
+}
+
+/// Like [`decode_message`], but shows at most `limit` elements of each array.
+/// `usize::MAX` shows every element.
+pub fn decode_message_limited(
+    out: &mut String,
+    type_name: &str,
+    schema: &mut MessageSchema,
+    bytes: &[u8],
+    limit: usize,
+) -> bool {
     if schema.fields_for(type_name).is_none() {
         let _ = writeln!(out, "<unresolved type {type_name}>");
         return false;
     }
     let walked = {
-        let mut printer = Printer { out: &mut *out, bytes, stack: Vec::new() };
+        let mut printer = Printer { out: &mut *out, bytes, limit, stack: Vec::new() };
         walk(schema, type_name, bytes, &mut |event| printer.on(event))
     };
     match walked {
@@ -450,19 +462,21 @@ struct Frame {
 }
 
 /// Turns [`walk`] events into the indented dump. Elements past
-/// [`MAX_ARRAY_PRINT_ELEMENTS`] are walked, so later offsets stay right, and not shown.
+/// `limit` are walked, so later offsets stay right, and not shown.
 struct Printer<'o, 'b> {
     out: &'o mut String,
     bytes: &'b [u8],
+    limit: usize,
     stack: Vec<Frame>,
 }
 
 impl Printer<'_, '_> {
     /// True when a message-array element in `stack[..depth]` is past the cap.
     fn hidden(&self, depth: usize) -> bool {
-        self.stack.iter().take(depth).any(|frame| {
-            frame.kind == FrameKind::MessageArray && frame.index >= MAX_ARRAY_PRINT_ELEMENTS
-        })
+        self.stack
+            .iter()
+            .take(depth)
+            .any(|frame| frame.kind == FrameKind::MessageArray && frame.index >= self.limit)
     }
 
     fn child_indent(&self) -> String {
@@ -506,7 +520,7 @@ impl Printer<'_, '_> {
                 let hidden = self.hidden(below);
                 let Some(frame) = self.stack.last_mut() else { return };
                 frame.index = index;
-                if hidden || index >= MAX_ARRAY_PRINT_ELEMENTS {
+                if hidden || index >= self.limit {
                     return;
                 }
                 match frame.kind {
@@ -519,8 +533,7 @@ impl Printer<'_, '_> {
             }
             WalkEvent::Scalar { type_name, span } => {
                 let Some(frame) = self.stack.last() else { return };
-                let shown =
-                    frame.kind == FrameKind::Scalar || frame.index < MAX_ARRAY_PRINT_ELEMENTS;
+                let shown = frame.kind == FrameKind::Scalar || frame.index < self.limit;
                 if shown && !self.hidden(below) {
                     let wire = self.bytes.get(span).unwrap_or_default();
                     let _ = print_scalar(self.out, type_name, &mut Reader::new(wire));
@@ -540,7 +553,7 @@ impl Printer<'_, '_> {
                 }
                 let Some(frame) = self.stack.last() else { return };
                 let count = frame.count;
-                let over = count > MAX_ARRAY_PRINT_ELEMENTS;
+                let over = count > self.limit;
                 match frame.kind {
                     FrameKind::ScalarArray => {
                         if over {

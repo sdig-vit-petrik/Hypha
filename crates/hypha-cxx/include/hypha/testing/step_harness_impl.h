@@ -1,257 +1,318 @@
 #pragma once
 
 /// @file
-/// The member functions of testing::StepHarness. Included by hypha/testing.h.
+/// Thin member definitions of testing::StepHarness over HyphaStepCycle. Included by
+/// hypha/testing.h.
 
 #include "hypha/testing.h"
 
 namespace hypha::testing {
 
-inline void* StepHarness::storeFor(const Port& port, void* (*make)(), void (*destroy)(void*))
-{
-    for (Store& store : this->stores_) {
-        if (store.port == &port) {
-            return store.sent;
-        }
-    }
-    this->stores_.push_back(Store{&port, make(), destroy});
-    return this->stores_.back().sent;
-}
-
-/// @brief The silence limit of @p port in nanoseconds; zero when it has none.
+/// @brief One message an output sent in a StepHarness step, and the time of that step.
 template <typename M>
-int64_t StepHarness::silenceOf(const Input<M>& port)
+struct SentMessage
 {
-    const std::string& table = port.supervision_.name();
-    const bool         noTable = table.empty() || port.settings_.unsupervised;
-    if (noTable) {
-        return 0;
-    }
-    const bool noConfiguration = backend::configHandle() == nullptr;
-    if (noConfiguration) {
-        throw std::logic_error(
-            "hypha: deliver() on input '" + table
-            + "' reads its silence_ms and needs a loaded configuration: a Node or a "
-              "ConfigContext"
-        );
-    }
-    const ConfigView             ports("ports.inputs." + table);
-    const std::optional<int64_t> millis = ports.optional<int64_t>("silence_ms");
-    if (!millis.has_value()) {
-        return 0;
-    }
-    constexpr int64_t nanosPerMilli = 1'000'000;
-    const int64_t     millisMax = port.settings_.limitMax.nanos() / nanosPerMilli;
-    const bool        outOfRange = *millis < 1 || *millis > millisMax;
-    if (outOfRange) {
-        throw ParameterError(
-            "hypha: parameter '" + ports.name("silence_ms") + "' is outside its range [1, "
-            + std::to_string(millisMax) + "] ms"
-        );
-    }
-    return *millis * nanosPerMilli;
-}
+    Time step;
+    M    message;
+};
 
-/// The rule of `value_usable_within` in crates/hypha_cycle/src/capture/clock.rs. Keep it
-/// equal to that function.
-inline bool StepHarness::withinSilence(int64_t silenceNanos, int64_t sentNanos, int64_t nowNanos)
-{
-    const bool sentInTheFuture = sentNanos > nowNanos;
-    if (sentInTheFuture) {
-        return false;
-    }
-    const bool hasLimit = silenceNanos != 0;
-    if (!hasLimit) {
-        return true;
-    }
-    const uint64_t age = StepHarness::ageOf(sentNanos, nowNanos);
-    return age <= static_cast<uint64_t>(silenceNanos);
-}
-
-inline uint64_t StepHarness::ageOf(int64_t sentNanos, int64_t nowNanos)
-{
-    const bool sentInTheFuture = sentNanos > nowNanos;
-    if (sentInTheFuture) {
-        return 0;
-    }
-    return static_cast<uint64_t>(nowNanos) - static_cast<uint64_t>(sentNanos);
-}
-
-/// Judges the value of a delivery at @p now as the capture of a Latest port does.
 template <typename M>
-void StepHarness::judgeDelivery(Delivery& delivery, Time now, std::vector<Pending>& running)
+void StepHarness::requireEnabled(const Input<M>& port, const char* call)
 {
-    Latest<M>&    port = *static_cast<Latest<M>*>(delivery.port);
-    const int64_t sent = delivery.sentAt.nanos();
-    const bool    usable = StepHarness::withinSilence(delivery.silenceNanos, sent, now.nanos());
-    const bool    takesTheValue = usable && delivery.unseen;
-    if (takesTheValue) {
-        std::swap(port.held_, port.candidate_);
-        port.heldStamp_ = detail::SampleStamp{static_cast<uint64_t>(sent), 0, 0};
-        port.hasHeld_ = true;
-        port.fresh_ = true;
-        delivery.unseen = false;
-        running.push_back(Pending{&port, &StepHarness::keepFresh<M>, &StepHarness::endFresh<M>});
+    if (port.enabled()) {
+        return;
     }
-    port.usable_ = usable;
-    port.verdict_ = usable ? InputVerdict::Usable : InputVerdict::Stale;
-    port.ageNanos_ = StepHarness::ageOf(sent, now.nanos());
-    StepHarness::judge(
-        port, usable ? HYPHA_CYCLE_VERDICT_USABLE : HYPHA_CYCLE_VERDICT_STALE, !usable
+    const std::string table = port.slot_.topic.describe();
+    throw std::logic_error(
+        "hypha: " + std::string(call) + " on input " + table
+        + ", which is disabled: the parameter file gives [" + table
+        + "] no non-empty `topic`, so a started cycle would give it no sample; set `topic` "
+          "there, in the file that a Node or a ConfigContext holds before the harness is built"
     );
 }
 
 template <typename M>
-void StepHarness::judgeArrivals(Delivery& delivery, Time now, std::vector<Pending>&)
+void StepHarness::applyView(Input<M>& port, const HyphaCycleBindingView& view)
 {
-    Arrivals<M>&  port = *static_cast<Arrivals<M>*>(delivery.port);
-    const int64_t sent = delivery.sentAt.nanos();
-    const bool    usable = StepHarness::withinSilence(delivery.silenceNanos, sent, now.nanos());
-    const bool    refusesTheSamples = delivery.unseen && !usable;
-    if (refusesTheSamples) {
-        port.sampleCount_ = 0;
+    port.facts_ = view;
+    const auto mapped = detail::verdictFromRaw(view.health.capture.verdict);
+    if (mapped.has_value()) {
+        port.verdict_ = *mapped;
     }
-    delivery.unseen = false;
-    port.verdict_ = usable ? InputVerdict::Usable : InputVerdict::Stale;
-    StepHarness::judge(
-        port, usable ? HYPHA_CYCLE_VERDICT_USABLE : HYPHA_CYCLE_VERDICT_STALE, !usable
+}
+
+template <typename M>
+void StepHarness::deliver(Latest<M>& port, detail::MessageOf<M> value, Time sentAt)
+{
+    StepHarness::requireEnabled(port, "deliver()");
+    const std::vector<uint8_t> encoded = codec::encode(value);
+    const HyphaStepPayload     payload{encoded.data(), encoded.size()};
+    int64_t                    silenceNanos = 0;
+    const ::HyphaStatus        status = hypha_step_cycle_deliver_input(
+        this->stepCycle(), port.index_, &payload, 1, sentAt.nanos(), &silenceNanos
     );
-}
-
-template <typename M>
-void StepHarness::judge(Input<M>& port, uint32_t verdict, bool stale)
-{
-    port.facts_.health.capture.verdict = verdict;
-    HyphaSupervisionReport& report = port.facts_.supervision;
-    const uint8_t           others = report.faults & ~HYPHA_FAULT_STALE;
-    report.faults = static_cast<uint8_t>(others | (stale ? HYPHA_FAULT_STALE : 0U));
-    StepHarness::rejudge(port);
-}
-
-/// The ok bit, by the library's rule.
-template <typename M>
-void StepHarness::rejudge(Input<M>& port)
-{
-    const HyphaCycleBindingView& facts = port.facts_;
-    const bool usable = facts.health.capture.verdict == HYPHA_CYCLE_VERDICT_USABLE;
-    const bool stagnant = (facts.supervision.faults & HYPHA_FAULT_STAGNANT) != 0;
-    const bool ok = !port.settings_.countsForHealth || (usable && !stagnant);
-    port.facts_.ok = ok ? 1 : 0;
-}
-
-template <typename M>
-void StepHarness::makeFresh(Port* port)
-{
-    static_cast<Latest<M>*>(port)->fresh_ = true;
-}
-
-template <typename M>
-void StepHarness::keepFresh(Port*)
-{
-}
-
-template <typename M>
-void StepHarness::endFresh(Port* port)
-{
-    static_cast<Latest<M>*>(port)->fresh_ = false;
-}
-
-template <typename M>
-void StepHarness::keepSamples(Port*)
-{
-}
-
-template <typename M>
-void StepHarness::dropSamples(Port* port)
-{
-    static_cast<Arrivals<M>*>(port)->sampleCount_ = 0;
-}
-
-template <typename M>
-void StepHarness::forget(Input<M>& port)
-{
-    this->dropPending(port);
-    std::vector<Delivery> kept;
-    for (const Delivery& item : this->deliveries_) {
-        if (item.port != &port) {
-            kept.push_back(item);
-        }
+    if (status != HYPHA_STATUS_OK) {
+        StepHarness::throwDeliverError(status, "hypha: deliver() failed");
     }
-    this->deliveries_ = std::move(kept);
+    port.supervision_.silenceNanos_ = silenceNanos;
+}
+
+template <typename M>
+void StepHarness::deliver(
+    Arrivals<M>& port, std::vector<detail::MessageOf<M>> samples, Time newestSentAt
+)
+{
+    StepHarness::requireEnabled(port, "deliver()");
+    std::vector<std::vector<uint8_t>> encoded;
+    std::vector<HyphaStepPayload>     payloads;
+    encoded.reserve(samples.size());
+    payloads.reserve(samples.size());
+    for (const auto& msg : samples) {
+        encoded.push_back(codec::encode(msg));
+        const auto& bytes = encoded.back();
+        payloads.push_back(HyphaStepPayload{bytes.data(), bytes.size()});
+    }
+    int64_t             silenceNanos = 0;
+    const ::HyphaStatus status = hypha_step_cycle_deliver_input(
+        this->stepCycle(),
+        port.index_,
+        payloads.empty() ? nullptr : payloads.data(),
+        payloads.size(),
+        newestSentAt.nanos(),
+        &silenceNanos
+    );
+    if (status != HYPHA_STATUS_OK) {
+        StepHarness::throwDeliverError(status, "hypha: deliver() failed");
+    }
+    port.supervision_.silenceNanos_ = silenceNanos;
+    // Keep the staged batch visible to helpers (e.g. hypha::testing::deliver(Transforms)) that
+    // accumulate multiple deliveries before step().
+    port.sampleCount_ = samples.size();
+    port.samples_ = detail::samplesOf<M>(std::move(samples));
+}
+
+template <typename M>
+void StepHarness::set(Latest<M>& port, detail::MessageOf<M> value)
+{
+    StepHarness::requireEnabled(port, "set()");
+    const std::vector<uint8_t> encoded = codec::encode(value);
+    const HyphaStepPayload     payload{encoded.data(), encoded.size()};
+    HyphaCycleBindingView      view{};
+    const ::HyphaStatus        status = hypha_step_cycle_set_input(
+        this->stepCycle(), port.index_, HYPHA_STEP_SET_USABLE, &payload, 1, &view
+    );
+    hypha::require(Status(status), "StepHarness::set()");
+    port.held_ = detail::sampleOf<M>(std::move(value));
+    port.heldStamp_ = detail::SampleStamp{};
+    port.hasHeld_ = true;
+    port.decodedHeld_ = false;
+    port.ageNanos_ = 0;
     port.supervision_.silenceNanos_ = 0;
-}
-
-inline void StepHarness::dropPending(const Port& port)
-{
-    std::vector<Pending> kept;
-    for (const Pending& item : this->pending_) {
-        if (item.port != &port) {
-            kept.push_back(item);
-        }
-    }
-    this->pending_ = std::move(kept);
+    StepHarness::applyView(port, view);
 }
 
 template <typename M>
-void StepHarness::freshNext(Latest<M>& port)
+void StepHarness::setStale(Latest<M>& port)
 {
-    this->pending_.push_back(Pending{&port, &StepHarness::makeFresh<M>, &StepHarness::endFresh<M>});
-}
-
-template <typename M>
-void StepHarness::deliverOnce(Arrivals<M>& port)
-{
-    this->pending_.push_back(
-        Pending{&port, &StepHarness::keepSamples<M>, &StepHarness::dropSamples<M>}
+    StepHarness::requireEnabled(port, "setStale()");
+    HyphaCycleBindingView view{};
+    const ::HyphaStatus   status = hypha_step_cycle_set_input(
+        this->stepCycle(), port.index_, HYPHA_STEP_SET_STALE, nullptr, 0, &view
     );
+    hypha::require(Status(status), "StepHarness::setStale()");
+    port.fresh_ = false;
+    StepHarness::applyView(port, view);
 }
 
-/// Clears the last step's messages and routes every send() of the cycle's ports here.
-inline void StepHarness::beginStep(Time now)
+template <typename M>
+void StepHarness::setNeverArrived(Latest<M>& port)
 {
-    for (Store& store : this->stores_) {
-        store.destroy(store.sent);
+    HyphaCycleBindingView view{};
+    const ::HyphaStatus   status = hypha_step_cycle_set_input(
+        this->stepCycle(), port.index_, HYPHA_STEP_SET_NEVER_ARRIVED, nullptr, 0, &view
+    );
+    hypha::require(Status(status), "StepHarness::setNeverArrived()");
+    port.hasHeld_ = false;
+    port.decodedHeld_ = false;
+    port.fresh_ = false;
+    port.heldReport_ = view.held;
+    port.supervision_.silenceNanos_ = 0;
+    StepHarness::applyView(port, view);
+}
+
+template <typename M>
+void StepHarness::set(Arrivals<M>& port, std::vector<detail::MessageOf<M>> samples)
+{
+    StepHarness::requireEnabled(port, "set()");
+    std::vector<std::vector<uint8_t>> encoded;
+    std::vector<HyphaStepPayload>     payloads;
+    encoded.reserve(samples.size());
+    payloads.reserve(samples.size());
+    for (const auto& msg : samples) {
+        encoded.push_back(codec::encode(msg));
+        const auto& bytes = encoded.back();
+        payloads.push_back(HyphaStepPayload{bytes.data(), bytes.size()});
     }
-    this->stores_.clear();
-    this->running_ = std::move(this->pending_);
-    this->pending_.clear();
-    for (Pending& item : this->running_) {
-        item.begin(item.port);
-    }
-    for (Delivery& delivery : this->deliveries_) {
-        delivery.judge(delivery, now, this->running_);
-    }
-    for (Port* port : this->cycle_.ports_) {
+    HyphaCycleBindingView view{};
+    const ::HyphaStatus   status = hypha_step_cycle_set_input(
+        this->stepCycle(),
+        port.index_,
+        HYPHA_STEP_SET_USABLE,
+        payloads.empty() ? nullptr : payloads.data(),
+        payloads.size(),
+        &view
+    );
+    hypha::require(Status(status), "StepHarness::set()");
+    port.sampleCount_ = samples.size();
+    port.samples_ = detail::samplesOf<M>(std::move(samples));
+    port.supervision_.silenceNanos_ = 0;
+    StepHarness::applyView(port, view);
+}
+
+template <typename M>
+void StepHarness::setStale(Arrivals<M>& port)
+{
+    StepHarness::requireEnabled(port, "setStale()");
+    HyphaCycleBindingView view{};
+    const ::HyphaStatus   status = hypha_step_cycle_set_input(
+        this->stepCycle(), port.index_, HYPHA_STEP_SET_STALE, nullptr, 0, &view
+    );
+    hypha::require(Status(status), "StepHarness::setStale()");
+    port.sampleCount_ = 0;
+    StepHarness::applyView(port, view);
+}
+
+template <typename M>
+void StepHarness::setNeverArrived(Arrivals<M>& port)
+{
+    HyphaCycleBindingView view{};
+    const ::HyphaStatus   status = hypha_step_cycle_set_input(
+        this->stepCycle(), port.index_, HYPHA_STEP_SET_NEVER_ARRIVED, nullptr, 0, &view
+    );
+    hypha::require(Status(status), "StepHarness::setNeverArrived()");
+    port.sampleCount_ = 0;
+    port.heldReport_ = view.held;
+    port.supervision_.silenceNanos_ = 0;
+    StepHarness::applyView(port, view);
+}
+
+template <typename M>
+void StepHarness::setStagnant(Input<M>& port, bool stagnant)
+{
+    StepHarness::requireEnabled(port, "setStagnant()");
+    HyphaCycleBindingView view{};
+    const uint32_t        action = stagnant ? HYPHA_STEP_SET_STAGNANT : HYPHA_STEP_SET_NOT_STAGNANT;
+    const ::HyphaStatus   status =
+        hypha_step_cycle_set_input(this->stepCycle(), port.index_, action, nullptr, 0, &view);
+    hypha::require(Status(status), "StepHarness::setStagnant()");
+    StepHarness::applyView(port, view);
+}
+
+template <typename Step>
+uint8_t StepHarness::RunContext<Step>::run(
+    const HyphaCycleImage* image, HyphaCycleEmission* emission, uint8_t atDeadline, void* raw
+)
+{
+    auto*                   ctx = static_cast<RunContext*>(raw);
+    const detail::StepLeave leave{ctx->cycle->ports_};
+    for (Port* port : ctx->cycle->ports_) {
         port->endStep();
         static_cast<void>(port->takeStepFailure());
-        port->harness_ = this;
     }
+    for (Port* port : ctx->cycle->ports_) {
+        const ::HyphaStatus status = port->capture(image);
+        if (status != HYPHA_STATUS_OK) {
+            ctx->captureError = status;
+            return 0;
+        }
+    }
+    if (atDeadline != 0) {
+        ctx->time.atDeadline = true;
+    }
+    uint8_t succeeded = 1;
+    try {
+        const detail::StepEmission emissionScope{*ctx->cycle->link_, emission};
+        (*ctx->step)(ctx->time);
+    } catch (...) {
+        ctx->error = std::current_exception();
+        succeeded = 0;
+    }
+    return succeeded;
 }
 
-/// A send refused in the step fails it, also when the step caught the exception.
-inline void StepHarness::rethrowLatched()
+template <typename Step>
+    requires(!std::is_base_of_v<CycleNode, std::remove_cvref_t<Step>>)
+void StepHarness::step(Step&& step, CycleTime time)
 {
+    this->clearDecodedCache();
+    using Fn = std::remove_reference_t<Step>;
+    RunContext<Fn>      ctx{&this->cycle_, &step, time, nullptr, HYPHA_STATUS_OK};
+    const ::HyphaStatus status =
+        hypha_step_cycle_step(this->stepCycle(), time.now.nanos(), &RunContext<Fn>::run, &ctx);
+    this->collectOutputs(time.now);
+    if (ctx.captureError != HYPHA_STATUS_OK) {
+        hypha::require(Status(ctx.captureError), "StepHarness capture");
+    }
+    if (ctx.error) {
+        std::rethrow_exception(ctx.error);
+    }
     for (Port* port : this->cycle_.ports_) {
-        const std::optional<::HyphaStatus> failure = port->takeStepFailure();
-        if (failure.has_value()) {
+        if (const std::optional<::HyphaStatus> failure = port->takeStepFailure()) {
             throw detail::StepFailure(
                 *failure,
                 "hypha: the step latched a failure: " + std::string(Status(*failure).name())
             );
         }
     }
+    if (status != HYPHA_STATUS_OK) {
+        throw detail::StepFailure(
+            status, "hypha: the step latched a failure: " + std::string(Status(status).name())
+        );
+    }
 }
 
-inline void StepHarness::endStep() noexcept
+template <typename M>
+const std::vector<M>& StepHarness::sent(const Output<M>& port) const
 {
-    for (Port* port : this->cycle_.ports_) {
-        port->harness_ = nullptr;
-        static_cast<void>(port->takeStepFailure());
+    for (const DecodedCache& entry : this->decodedCache_) {
+        if (entry.port == &port) {
+            return *static_cast<const std::vector<M>*>(entry.decoded);
+        }
     }
-    for (Pending& item : this->running_) {
-        item.finish(item.port);
+    auto* decoded = new std::vector<M>();
+    if (port.index_ < this->lastSentRaw_.size()) {
+        decoded->reserve(this->lastSentRaw_[port.index_].size());
+        for (const std::vector<uint8_t>& raw : this->lastSentRaw_[port.index_]) {
+            M message{};
+            if (!codec::decode(raw.data(), raw.size(), message)) {
+                delete decoded;
+                throw std::logic_error("hypha: StepHarness::sent() failed to decode output");
+            }
+            decoded->push_back(std::move(message));
+        }
     }
-    this->running_.clear();
+    this->decodedCache_.push_back(DecodedCache{&port, decoded, [](void* ptr) {
+                                                   delete static_cast<std::vector<M>*>(ptr);
+                                               }});
+    return *decoded;
+}
+
+template <typename M>
+std::vector<SentMessage<M>> StepHarness::allSent(const Output<M>& port) const
+{
+    std::vector<SentMessage<M>> all;
+    if (port.index_ >= this->historyRaw_.size()) {
+        return all;
+    }
+    all.reserve(this->historyRaw_[port.index_].size());
+    for (const RawMessage& raw : this->historyRaw_[port.index_]) {
+        M message{};
+        if (!codec::decode(raw.bytes.data(), raw.bytes.size(), message)) {
+            throw std::logic_error("hypha: StepHarness::allSent() failed to decode output");
+        }
+        all.push_back(SentMessage<M>{raw.step, std::move(message)});
+    }
+    return all;
 }
 
 }  // namespace hypha::testing

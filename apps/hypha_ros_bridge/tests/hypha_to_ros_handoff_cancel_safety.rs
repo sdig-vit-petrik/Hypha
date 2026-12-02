@@ -1,6 +1,6 @@
 //! Cancel safety of the hypha to ROS 1 message handoff.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -12,7 +12,7 @@ fn message(topic: &str) -> BridgeMsg {
     BridgeMsg {
         route_id: Some(0),
         topic: topic.into(),
-        identity: std::sync::Arc::new(hypha_node::sdk::ResolvedSchema {
+        identity: std::sync::Arc::new(hypha_sdk::ResolvedSchema {
             data_type: "std_msgs/Float64".to_owned(),
             md5: "fdb28210bfa9d7c91146260178d9a584".to_owned(),
             definition: "float64 data".to_owned(),

@@ -1,5 +1,7 @@
 // Raw endpoints on the Rust core: bytes, identity, transport age and schema lookup.
 
+#include "hypha/testing/raw_publisher.h"
+
 #include "test_types.h"
 
 #include <gtest/gtest.h>
@@ -54,13 +56,13 @@ struct SelfRemovingCollector
     }
 };
 
-hypha::RawPublisher bytesPublisher(const std::string& topic)
+const hypha::RawType BYTES{
+    .dataType = "t/Bytes", .md5 = "00000000000000000000000000000000", .definition = ""
+};
+
+hypha::testing::RawPublisher bytesPublisher(const std::string& topic)
 {
-    return hypha::rawPublisher(
-               topic,
-               {.dataType = "t/Bytes", .md5 = "00000000000000000000000000000000", .definition = ""}
-    )
-        .value();
+    return hypha::testing::rawPublisher(topic, BYTES).value();
 }
 
 class RawEndpoints : public ::testing::Test
@@ -81,8 +83,7 @@ TEST_F(RawEndpoints, ARawSampleCarriesItsTransportAge)
 
     std::vector<int64_t> ages;
     auto                 subscriber =
-        hypha::subscribeRawOfType(topic, "t/Bytes", AgeCollector{&ages}, 0, hypha::defaultQos)
-            .value();
+        hypha::subscribeRawOfType(topic, BYTES, AgeCollector{&ages}, 0, hypha::defaultQos).value();
     auto publisher = bytesPublisher(topic);
 
     ASSERT_EQ(publisher.publish(bytesOf("aged")), hypha::Status::Ok);
@@ -95,33 +96,12 @@ TEST_F(RawEndpoints, ARawSampleCarriesItsTransportAge)
     EXPECT_LT(ages[0], IMPLAUSIBLE_AGE_NANOS) << "the age is a delay, not a raw clock value";
 }
 
-TEST_F(RawEndpoints, TheDefinitionIsResolvable)
-{
-    const std::string          topic = testTopic("/raw/schema");
-    hypha::RawPublisher        publisher = hypha::rawPublisher(
-                                               topic,
-                                               {.dataType = "std_msgs/Bool",
-                                                .md5 = "8b94c1b53db61fb6aed406028ad6332a",
-                                                .definition = "bool data\n"}
-    )
-                                               .value();
-    std::optional<std::string> found;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (!found.has_value() && std::chrono::steady_clock::now() < deadline) {
-        found = hypha::lookupDefinition(topic, "std_msgs/Bool", "8b94c1b53db61fb6aed406028ad6332a");
-        if (!found.has_value()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        }
-    }
-    EXPECT_EQ(found.value_or(""), "bool data\n");
-}
-
 TEST_F(RawEndpoints, EveryByteValueAndAnEmptyPayloadSurvive)
 {
     const std::string        topic = testTopic("/raw/bytes");
     std::vector<std::string> seen;
     auto                     subscriber =
-        hypha::subscribeRawOfType(topic, "t/Bytes", Collector{&seen}, 0, hypha::defaultQos).value();
+        hypha::subscribeRawOfType(topic, BYTES, Collector{&seen}, 0, hypha::defaultQos).value();
     auto publisher = bytesPublisher(topic);
 
     std::vector<uint8_t> payload(256);
@@ -144,7 +124,7 @@ TEST_F(RawEndpoints, ACallbackMayDestroyItsOwnSubscriber)
     std::optional<hypha::RawSubscriber> subscriber;
     subscriber.emplace(
         hypha::subscribeRawOfType(
-            topic, "t/Bytes", SelfRemovingCollector{&subscriber, &deliveries}, 2, hypha::defaultQos
+            topic, BYTES, SelfRemovingCollector{&subscriber, &deliveries}, 2, hypha::defaultQos
         )
             .value()
     );

@@ -1,6 +1,6 @@
 //! A process whose `/dev/shm` marker differs from the domain's is refused.
 #![cfg(target_os = "linux")]
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_core::port::PortError;
 use hypha_iceoryx2::Iox2Transport;

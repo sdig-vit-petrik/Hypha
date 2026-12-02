@@ -1,14 +1,18 @@
 //! Production cycle capture, emission validation, and output failure policy.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
-mod arrivals;
+mod emission;
+mod headless;
+mod triggers;
+pub use emission::EmissionBudget;
 mod helpers;
-use helpers::{message_stamp_fits_ros_time, shares_history};
+use helpers::{message_stamp_fits_ros_time, settle_history, shares_history};
 
 use super::{
     BindingCapture, BindingOptions, CaptureClock, CycleHistory, Supervision, SupervisionLimits,
+    TriggerStep,
 };
 
 const STATUS_INVALID_ARGUMENT: i32 = 1;
@@ -22,7 +26,7 @@ const NANOS_PER_SECOND: i64 = 1_000_000_000;
 ///
 ///
 /// The caller sets `scheduled_nanos`, `capture_steady_nanos`, `missed_periods`,
-/// `replay_cut_nanos` and `trigger_samples`; the runtime derives the rest.
+/// `replay_cut_nanos` and `trigger_step`; the runtime derives the rest.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CycleTime {
     /// Framework time the timer was scheduled to fire. Set by the caller.
@@ -43,12 +47,12 @@ pub struct CycleTime {
     /// True when the message stamp is present and a `RosTime` can hold it. Derived.
     pub message_stamp_valid: bool,
     /// The data-time cut of a replay step, in framework nanoseconds: only samples stamped
-    /// before it are admitted, and ages count from it. `None` judges in host time.
+    /// before it are admitted, or at it in a step of a triggered cycle, and ages count from
+    /// it. `None` judges in host time.
     pub replay_cut_nanos: Option<u64>,
-    /// The trigger samples a step takes: `Some(1)` for a trigger step, `Some(0)` for a
-    /// fallback, `None` for a rate cycle. Under a replay cut the trigger stamped at the cut
-    /// is taken.
-    pub trigger_samples: Option<usize>,
+    /// What the trigger ports hold in a step of a triggered cycle; `None` for a rate cycle.
+    /// Under a replay cut every input of such a step admits its samples through the cut.
+    pub trigger_step: Option<TriggerStep>,
 }
 
 /// Cumulative cycle counters.
@@ -64,10 +68,8 @@ pub struct CycleHealth {
     pub output_attempts: u64,
     /// Successful output sends.
     pub output_successes: u64,
-    /// Failed output sends, including explicitly dropped pool pressure.
+    /// Failed output sends.
     pub output_failures: u64,
-    /// Pool-exhausted outputs dropped under the diagnostic policy.
-    pub output_pool_drops: u64,
     /// Framework time of the latest capture.
     pub observed_framework_nanos: i64,
     /// Host steady time of the latest capture.
@@ -80,15 +82,6 @@ pub struct CycleHealth {
     pub max_step_nanos: u64,
     /// Steps longer than the cycle period, counted on host time only.
     pub overruns: u64,
-}
-
-/// Handling of one output publication refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutputFailurePolicy {
-    /// Every publication refusal fails the owning `WaitSet`.
-    FailRun,
-    /// Only `PoolExhausted` is recorded and dropped; all other errors fail.
-    DropPoolExhausted,
 }
 
 /// A publication result classified without depending on the C ABI status enum.
@@ -130,8 +123,8 @@ struct BindingSlot {
     /// `None` for a disabled source, which has no history to read.
     history: Option<Arc<Mutex<CycleHistory>>>,
     options: BindingOptions,
-    /// Takes its own arrivals limit outside the cycle's arrival budget.
-    exempt: bool,
+    /// Set by headless step tests (`force_binding_stale`) until the next delivery or reset.
+    forced_stale: bool,
 }
 
 /// Owns the production capture and output-policy state for one cycle.
@@ -143,61 +136,19 @@ pub struct CycleRuntime {
     captures: Vec<BindingCapture>,
     outputs: Vec<OutputBinding>,
     output_counts: Vec<u32>,
-    arrival_budget: Option<usize>,
-    arrival_rotation: usize,
-    /// Per-tick scratch for the arrival budget; reused, so a steady iteration allocates nothing.
-    capacities: Vec<usize>,
-    assignments: Vec<usize>,
-    active: Vec<usize>,
     /// The framework time of the previous step's entry, for `elapsed_nanos` under simulated time.
     last_callback_start: Option<i64>,
     /// The monotonic capture time of the previous step, for `elapsed_nanos` on host time.
     last_capture_steady: Option<i64>,
     health: CycleHealth,
-    /// The binding a triggered cycle runs on, outside the arrival budget.
-    trigger: Option<usize>,
+    /// The trigger bindings of a triggered cycle, in binding order. A trigger port is named
+    /// by its position here.
+    triggers: Vec<usize>,
 }
 
 struct OutputBinding {
-    policy: OutputFailurePolicy,
     max_payload_bytes: usize,
     max_messages_per_iteration: u32,
-}
-
-/// The output limits of one step, which admits each message as the step stages it.
-///
-///
-/// A message over its output's count gets `STATUS_RESOURCE_LIMIT`, one over its
-/// payload limit `STATUS_TOO_LARGE`, and an unknown output `STATUS_INVALID_ARGUMENT`.
-pub struct EmissionBudget<'a> {
-    outputs: &'a [OutputBinding],
-    counts: &'a mut [u32],
-}
-
-impl<'a> EmissionBudget<'a> {
-    fn new(outputs: &'a [OutputBinding], counts: &'a mut Vec<u32>) -> Self {
-        counts.resize(outputs.len(), 0);
-        counts.fill(0);
-        Self { outputs, counts }
-    }
-
-    /// Count one message of `len` payload bytes on `output`.
-    ///
-    /// # Errors
-    /// The status code of the limit the message breaks, as documented on the type.
-    pub fn admit(&mut self, output: u32, len: usize) -> Result<(), i32> {
-        let index = usize::try_from(output).map_err(|_| STATUS_INVALID_ARGUMENT)?;
-        let limits = self.outputs.get(index).ok_or(STATUS_INVALID_ARGUMENT)?;
-        let count = self.counts.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
-        if *count >= limits.max_messages_per_iteration {
-            return Err(STATUS_RESOURCE_LIMIT);
-        }
-        if len > limits.max_payload_bytes {
-            return Err(STATUS_TOO_LARGE);
-        }
-        *count = count.checked_add(1).ok_or(STATUS_RESOURCE_LIMIT)?;
-        Ok(())
-    }
 }
 
 impl CycleRuntime {
@@ -209,11 +160,6 @@ impl CycleRuntime {
             captures: Vec::new(),
             outputs: Vec::new(),
             output_counts: Vec::new(),
-            arrival_budget: None,
-            arrival_rotation: 0,
-            capacities: Vec::new(),
-            assignments: Vec::new(),
-            active: Vec::new(),
             last_callback_start: None,
             last_capture_steady: None,
             health: CycleHealth {
@@ -223,7 +169,6 @@ impl CycleRuntime {
                 output_attempts: 0,
                 output_successes: 0,
                 output_failures: 0,
-                output_pool_drops: 0,
                 observed_framework_nanos: 0,
                 observed_steady_nanos: 0,
                 steps: 0,
@@ -231,92 +176,8 @@ impl CycleRuntime {
                 max_step_nanos: 0,
                 overruns: 0,
             },
-            trigger: None,
+            triggers: Vec::new(),
         }
-    }
-
-    /// Set the cycle-wide queued-sample budget. `None` leaves only per-binding limits.
-    ///
-    /// # Errors
-    ///
-    /// Returns `STATUS_INVALID_ARGUMENT` when the supplied budget is zero.
-    pub fn set_arrival_budget(&mut self, budget: Option<usize>) -> Result<(), i32> {
-        if budget == Some(0) {
-            return Err(STATUS_INVALID_ARGUMENT);
-        }
-        self.arrival_budget = budget;
-        Ok(())
-    }
-
-    /// Make `index` the trigger binding of a triggered cycle. Each step then takes
-    /// exactly [`CycleTime::trigger_samples`] samples of it, outside its limits and the
-    /// arrival budget.
-    ///
-    /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` unless the binding exists, is queued and has a
-    /// source.
-    pub fn set_trigger(&mut self, index: usize) -> Result<(), i32> {
-        let slot = self.bindings.get(index).ok_or(STATUS_INVALID_ARGUMENT)?;
-        if slot.options.mode != super::CaptureMode::Queued || slot.history.is_none() {
-            return Err(STATUS_INVALID_ARGUMENT);
-        }
-        self.trigger = Some(index);
-        Ok(())
-    }
-
-    /// Capture latest binding `index` on the host clock, also in a replay step: see
-    /// [`BindingCapture::host_clock`].
-    ///
-    /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` unless the binding exists and is latest.
-    pub fn set_host_clock(&mut self, index: usize) -> Result<(), i32> {
-        let slot = self.bindings.get(index).ok_or(STATUS_INVALID_ARGUMENT)?;
-        if slot.options.mode != super::CaptureMode::Latest {
-            return Err(STATUS_INVALID_ARGUMENT);
-        }
-        self.captures.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?.set_host_clock();
-        Ok(())
-    }
-
-    /// Let queued binding `index` take up to its own arrivals limit outside the arrival
-    /// budget. A TF input needs every transform.
-    ///
-    /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` unless the binding exists and is queued.
-    pub fn exempt_from_budget(&mut self, index: usize) -> Result<(), i32> {
-        let slot = self.bindings.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
-        if slot.options.mode != super::CaptureMode::Queued {
-            return Err(STATUS_INVALID_ARGUMENT);
-        }
-        slot.exempt = true;
-        Ok(())
-    }
-
-    /// The trigger binding, if this is a triggered cycle.
-    #[must_use]
-    pub const fn trigger(&self) -> Option<usize> {
-        self.trigger
-    }
-
-    /// Replace `out` with the framework send stamps of the trigger samples not yet
-    /// taken, oldest first. Empty when no trigger is set.
-    ///
-    /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` for a stamp beyond `i64::MAX`.
-    pub fn pending_trigger_stamps(&self, out: &mut Vec<i64>) -> Result<(), i32> {
-        out.clear();
-        let Some(index) = self.trigger else {
-            return Ok(());
-        };
-        let history = self.bindings.get(index).and_then(|slot| slot.history.as_ref());
-        let (Some(history), Some(capture)) = (history, self.captures.get(index)) else {
-            return Err(STATUS_INVALID_ARGUMENT);
-        };
-        let history = history.lock().unwrap_or_else(PoisonError::into_inner);
-        for stamp in capture.pending_stamps(&history) {
-            out.push(i64::try_from(stamp).map_err(|_| STATUS_INVALID_ARGUMENT)?);
-        }
-        Ok(())
     }
 
     /// Add a live source binding, starting its cursor at current retained data.
@@ -330,7 +191,7 @@ impl CycleRuntime {
         history: Arc<Mutex<CycleHistory>>,
         options: BindingOptions,
     ) -> Result<u32, i32> {
-        let held = history.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = crate::locked(&history);
         let capture = BindingCapture::new(&held, options.mode, options.max_samples_per_iteration)
             .ok_or(STATUS_INVALID_ARGUMENT)?;
         drop(held);
@@ -356,19 +217,19 @@ impl CycleRuntime {
         options: BindingOptions,
     ) -> Result<u32, i32> {
         let index = u32::try_from(self.bindings.len()).map_err(|_| STATUS_RESOURCE_LIMIT)?;
-        self.bindings.push(BindingSlot { history, options, exempt: false });
+        self.bindings.push(BindingSlot { history, options, forced_stale: false });
         self.captures.push(capture);
         Ok(index)
     }
 
-    /// Add an output policy and return its declaration-order index.
+    /// Add an output and return its declaration-order index. Every publication refusal
+    /// of an output fails the owning `WaitSet`.
     ///
     /// # Errors
     ///
     /// Returns an error status code if the maximum number of outputs is exceeded.
     pub fn add_output(
         &mut self,
-        policy: OutputFailurePolicy,
         max_payload_bytes: usize,
         max_messages_per_iteration: u32,
     ) -> Result<u32, i32> {
@@ -376,7 +237,7 @@ impl CycleRuntime {
             return Err(STATUS_INVALID_ARGUMENT);
         }
         let index = u32::try_from(self.outputs.len()).map_err(|_| STATUS_RESOURCE_LIMIT)?;
-        self.outputs.push(OutputBinding { policy, max_payload_bytes, max_messages_per_iteration });
+        self.outputs.push(OutputBinding { max_payload_bytes, max_messages_per_iteration });
         Ok(index)
     }
 
@@ -411,14 +272,10 @@ impl CycleRuntime {
         let Ok(capture_steady_u64) = u64::try_from(time.capture_steady_nanos) else {
             return self.fail(STATUS_INVALID_ARGUMENT);
         };
-        let clock = match time.replay_cut_nanos {
-            Some(cut_nanos) => CaptureClock::Replay { cut_nanos },
-            None => CaptureClock::Host { steady_nanos: capture_steady_u64 },
-        };
-        if let Err(status) = self.arrival_assignments(clock) {
-            return self.fail(status);
-        }
-        if let Err(status) = self.capture_bindings(clock, time) {
+        let triggered = time.trigger_step.is_some();
+        let clock = CaptureClock::of_step(time.replay_cut_nanos, triggered, capture_steady_u64);
+        let sent_through = self.firing_sent_nanos(clock, time);
+        if let Err(status) = self.capture_bindings(clock, sent_through, time) {
             return self.fail(status);
         }
         let callback_start_nanos = callback_start();
@@ -474,15 +331,6 @@ impl CycleRuntime {
                 continue;
             };
             self.health.output_failures = self.health.output_failures.wrapping_add(1);
-            let drops_pool_exhausted = error == OutputError::PoolExhausted
-                && self
-                    .outputs
-                    .get(usize::try_from(index).unwrap_or(usize::MAX))
-                    .is_some_and(|output| output.policy == OutputFailurePolicy::DropPoolExhausted);
-            if drops_pool_exhausted {
-                self.health.output_pool_drops = self.health.output_pool_drops.wrapping_add(1);
-                continue;
-            }
             return Self::failure(match error {
                 OutputError::PoolExhausted => STATUS_POOL_EXHAUSTED,
                 OutputError::Failure(status) => status,
@@ -497,9 +345,34 @@ impl CycleRuntime {
         emissions.iter().try_for_each(|staged| budget.admit(staged.output, staged.len))
     }
 
+    /// Host monotonic send time of the sample a trigger step on host time fires on; `None`
+    /// for a fallback, a rate step and a replay step.
+    ///
+    /// It bounds what the step's queued inputs that are no trigger take: the samples sent
+    /// up to it. One sent after it belongs to a later step, so the trigger samples drained
+    /// in one turn each find their own arrivals, as they do under a replay cut. A sample
+    /// sent with the firing one, by one step of one upstream cycle, carries the same send
+    /// time and is taken.
+    fn firing_sent_nanos(&self, clock: CaptureClock, time: CycleTime) -> Option<u64> {
+        let (CaptureClock::Host { .. }, Some(TriggerStep::Sample { port })) =
+            (clock, time.trigger_step)
+        else {
+            return None;
+        };
+        let index = *self.triggers.get(port)?;
+        let history = self.bindings.get(index)?.history.as_ref()?;
+        self.captures.get(index)?.next_transport_sent_nanos(&crate::locked(history))
+    }
+
     /// Capture every binding. A shared history is locked once, so all read one snapshot.
-    fn capture_bindings(&mut self, clock: CaptureClock, time: CycleTime) -> Result<(), i32> {
-        let trigger = self.trigger;
+    /// With `sent_through`, the queued inputs that are no trigger take the samples sent up
+    /// to it ([`Self::firing_sent_nanos`]).
+    fn capture_bindings(
+        &mut self,
+        clock: CaptureClock,
+        sent_through: Option<u64>,
+        time: CycleTime,
+    ) -> Result<(), i32> {
         for (first, slot) in self.bindings.iter().enumerate() {
             let Some(history) = slot.history.as_ref() else {
                 if let Some(capture) = self.captures.get_mut(first) {
@@ -511,41 +384,30 @@ impl CycleRuntime {
             if self.bindings.iter().take(first).any(|earlier| shares_history(earlier, slot)) {
                 continue;
             }
-            let guard = history.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut guard = crate::locked(history);
+            settle_history(&mut guard, clock);
             for (index, (other, capture)) in
                 self.bindings.iter().zip(&mut self.captures).enumerate().skip(first)
             {
                 if !shares_history(slot, other) {
                     continue;
                 }
-                if trigger == Some(index) {
-                    let take = time.trigger_samples.ok_or(STATUS_INVALID_ARGUMENT)?;
-                    let options = BindingOptions {
-                        max_samples_per_iteration: take.max(1),
-                        overflow_policy: super::QueueOverflowPolicy::Carry,
-                        ..other.options
-                    };
-                    let clock = match clock {
-                        CaptureClock::Replay { cut_nanos } => CaptureClock::Replay {
-                            cut_nanos: cut_nanos.checked_add(1).ok_or(STATUS_INVALID_ARGUMENT)?,
-                        },
-                        host @ CaptureClock::Host { .. } => host,
-                    };
-                    capture.capture_assigned_on(&guard, options, take, clock);
-                    if take == 0 {
-                        // The capture clock may differ a little from the schedule's, so the fallback states
-                        // the trigger stale.
+                if let Some(port) = self.triggers.iter().position(|&trigger| trigger == index) {
+                    let step = time.trigger_step.ok_or(STATUS_INVALID_ARGUMENT)?;
+                    let options = other.options;
+                    capture.capture_trigger(&guard, options, step.fires(port), clock);
+                    // The schedule found the port silent; the capture clock may read a
+                    // little earlier than the schedule's.
+                    if step.is_due(port) {
                         capture.mark_stale(options.silence_nanos);
                     }
                 } else if other.options.mode == super::CaptureMode::Queued {
-                    let assigned = self.assignments.get(index).copied().unwrap_or_default();
-                    capture.capture_assigned_on(&guard, other.options, assigned, clock);
-                } else if capture.host_clock() {
-                    let steady_nanos = u64::try_from(time.capture_steady_nanos)
-                        .map_err(|_| STATUS_INVALID_ARGUMENT)?;
-                    capture.capture_on(&guard, other.options, CaptureClock::Host { steady_nanos });
+                    capture.capture_arrivals(&guard, other.options, clock, sent_through);
                 } else {
                     capture.capture_on(&guard, other.options, clock);
+                }
+                if other.forced_stale {
+                    capture.force_stale();
                 }
                 capture.supervise(time.scheduled_nanos);
             }
@@ -571,30 +433,6 @@ impl CycleRuntime {
         let capture = self.captures.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
         capture.set_supervision(Some(supervision));
         Ok(())
-    }
-
-    /// Start the silence count of a binding at `clock_nanos` on its capture clock, unless
-    /// a capture started it. Ignored when the index is unknown.
-    pub fn start_silence(&mut self, index: usize, clock_nanos: u64) {
-        if let Some(capture) = self.captures.get_mut(index) {
-            capture.start_at(clock_nanos);
-        }
-    }
-
-    /// Consume the oldest pending trigger sample without a step, and count it as an age
-    /// rejection.
-    ///
-    /// # Errors
-    ///
-    /// Returns `STATUS_INVALID_ARGUMENT` without a trigger or a pending sample.
-    pub fn refuse_trigger(&mut self) -> Result<(), i32> {
-        let index = self.trigger.ok_or(STATUS_INVALID_ARGUMENT)?;
-        let history = self.bindings.get(index).and_then(|slot| slot.history.as_ref());
-        let (Some(history), Some(capture)) = (history, self.captures.get_mut(index)) else {
-            return Err(STATUS_INVALID_ARGUMENT);
-        };
-        let history = history.lock().unwrap_or_else(PoisonError::into_inner);
-        if capture.refuse_pending(&history) { Ok(()) } else { Err(STATUS_INVALID_ARGUMENT) }
     }
 
     /// Report the alive counter of a binding's newest accepted sample.
@@ -643,7 +481,7 @@ impl CycleRuntime {
         let Some(capture) = self.captures.get_mut(index) else {
             return;
         };
-        let history = history.lock().unwrap_or_else(PoisonError::into_inner);
+        let history = crate::locked(history);
         capture.reject(&history, sequence);
     }
 

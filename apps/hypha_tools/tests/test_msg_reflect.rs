@@ -1,10 +1,12 @@
 //! Tests for dynamic message reflection and wire decoding.
 
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::fmt::Write as _;
 
-use hypha_tools::msg_reflect::{MessageSchema, WalkEvent, decode_message, walk};
+use hypha_tools::msg_reflect::{
+    MessageSchema, WalkEvent, decode_message, decode_message_limited, walk,
+};
 
 fn append_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());
@@ -19,7 +21,7 @@ fn append_f32(buf: &mut Vec<u8>, v: f32) {
 }
 
 fn append_string(buf: &mut Vec<u8>, s: &str) {
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(clippy::cast_possible_truncation, reason = "a failing test stops with its message")]
     let len = s.len() as u32;
     append_u32(buf, len);
     buf.extend_from_slice(s.as_bytes());
@@ -314,6 +316,39 @@ float32 y
     assert_eq!(out, expected);
 }
 
+#[test]
+fn an_unlimited_decode_shows_every_element_of_every_array() {
+    let definition = "int32[] many
+test_msgs/Point[] cells
+int16 tail
+================================================================================
+MSG: test_msgs/Point
+float32 x
+";
+    let mut schema =
+        MessageSchema::from_definition("test_msgs/All", definition).expect("definition parses");
+    let mut wire = Vec::new();
+    append_u32(&mut wire, 20);
+    for value in 0..20_i32 {
+        wire.extend_from_slice(&value.to_le_bytes());
+    }
+    append_u32(&mut wire, 18);
+    for _ in 0..18 {
+        append_f32(&mut wire, 1.0);
+    }
+    wire.extend_from_slice(&5_i16.to_le_bytes());
+    let mut out = String::new();
+    assert!(decode_message_limited(&mut out, "test_msgs/All", &mut schema, &wire, usize::MAX));
+    let numbers: Vec<String> = (0..20).map(|value| value.to_string()).collect();
+    let mut expected = format!("many: [{}]\ncells:\n", numbers.join(", "));
+    for _ in 0..18 {
+        expected.push_str("  -\n    x: 1\n");
+    }
+    expected.push_str("tail: 5\n");
+    assert_eq!(out, expected);
+    assert!(!out.contains("total"));
+}
+
 const MIX_TRUNCATED_OUTPUT: &str = "name: \"ab\"\nxyz: [1, 2, 3]\ncells:\n  -\n    x: 0.5\n    y: -1\n  -\n    x: 0.5\n    y: -1\nblob: <3 bytes>\nmany:<payload does not match the schema: field length 18 out of range for remaining buffer>\n";
 
 /// Guard for the ROS 1 rule: `byte` is int8, `char` is uint8. The reflective printer already
@@ -351,7 +386,7 @@ fn a_recursive_definition_is_refused_not_overflowed() {
 /// A walk accepts the deepest nesting it allows and refuses one level more.
 #[test]
 fn nesting_is_limited_to_max_nesting_depth() {
-    use hypha_node::sdk::msgdef::spec::MAX_NESTING_DEPTH;
+    use hypha_sdk::msgdef::spec::MAX_NESTING_DEPTH;
     // `levels` nested messages below the root: pkg/T1 .. pkg/T{levels}.
     let chain = |levels: usize| {
         let separator = "=".repeat(80);
@@ -395,7 +430,7 @@ fn shared_chain_schema(levels: usize) -> Result<MessageSchema, String> {
 
 #[test]
 fn a_shared_chain_past_the_nesting_limit_is_refused_by_the_walk() {
-    use hypha_node::sdk::msgdef::spec::MAX_NESTING_DEPTH;
+    use hypha_sdk::msgdef::spec::MAX_NESTING_DEPTH;
     // The deepest path is checked when the schema is built, before any walk.
     let refused = shared_chain_schema(200).map(|_| ()).expect_err("too deep");
     assert!(

@@ -1,6 +1,6 @@
 //! A refused frame is logged once per subscriber per second. Each test needs its own
 //! process (nextest): the logging configuration is process-wide.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::{c_text, create_node_with_file, unique};

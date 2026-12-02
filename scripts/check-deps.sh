@@ -4,8 +4,9 @@
 # The dependency rules of the workspace, checked on `cargo metadata`. A rule names
 # a crate and the workspace packages that may depend on it, with any kind of
 # dependency (normal, dev, build); "-" means none. A crate of LEAF_CRATES depends
-# on no workspace crate. A package under apps/ may depend on the workspace crates of
-# APP_CRATES only. Without an argument the
+# on no workspace crate. A package of ONLY_RULES depends on the workspace crates it
+# names alone. A package under apps/ may depend on the workspace crates of APP_CRATES
+# only, and on those of APP_DEV_CRATES as a dev-dependency. Without an argument the
 # metadata of this workspace is read; a file argument checks that metadata instead
 # (the fixture test).
 set -euo pipefail
@@ -17,14 +18,30 @@ RULES=(
     "hypha_iceoryx2 hypha_node"
     "hypha_sys      hypha_node"
     "hypha_ffi      -"
-    "hypha_node     hypha_ffi hypha_tools hypha_ros_bridge"
+    "hypha_node     hypha_ffi hypha_sdk hypha_tools"
+    "hypha_sdk      hypha_tools hypha_ros_bridge"
+    "hypha_cycle    hypha_node hypha_ffi"
     "hypha_testing_mcap -"
 )
-# The test-only MCAP reader of the C++ testing component stands alone.
-LEAF_CRATES=("hypha_testing_mcap")
-# The workspace crates an application or tool may use: hypha_node (its Rust SDK is
-# hypha_node::sdk), and the test helpers.
-APP_CRATES=("hypha_node" "hypha_testkit")
+# Leaf crates depend on no workspace crate.
+LEAF_CRATES=(
+    "hypha_msgdef"
+    "hypha_sys"
+    "hypha_testing_mcap"
+    "hypha_testkit"
+    "hypha_time"
+    "hypha_wire"
+)
+# package        the workspace crates it may depend on (a dev-dependency: after "dev:")
+ONLY_RULES=(
+    "hypha_cycle    hypha_core hypha_msgs hypha_time hypha_wire dev:hypha_msgdef"
+    "hypha_sdk      hypha_node dev:hypha_testkit"
+)
+# The workspace crates an application or tool may use: the Rust SDK hypha_sdk, and
+# the test helpers. A tool's test may take hypha_node as a dev-dependency, to stand up
+# what the SDK has not, such as a service server.
+APP_CRATES=("hypha_sdk" "hypha_testkit")
+APP_DEV_CRATES=("hypha_node")
 
 if [[ $# -ge 1 ]]; then
     metadata="$(cat "$1")"
@@ -32,7 +49,8 @@ else
     metadata="$(cargo metadata --format-version 1 --locked --offline --no-deps)"
 fi
 
-# One line per edge between workspace packages: "<package> <dependency> <manifest>".
+# One line per edge between workspace packages: "<package> <dependency> <kind> <manifest>",
+# the kind "normal", "dev" or "build".
 edges="$(python3 -I -c '
 import json, sys
 metadata = json.load(sys.stdin)
@@ -40,7 +58,8 @@ members = {package["name"] for package in metadata["packages"]}
 for package in metadata["packages"]:
     for dependency in package["dependencies"]:
         if dependency["name"] in members:
-            print(package["name"], dependency["name"], package["manifest_path"])
+            kind = dependency.get("kind") or "normal"
+            print(package["name"], dependency["name"], kind, package["manifest_path"])
 ' <<< "$metadata")"
 
 echo "dependency rules:"
@@ -51,10 +70,14 @@ done
 for leaf in "${LEAF_CRATES[@]}"; do
     echo "  $leaf depends on: -"
 done
-echo "  apps/*: workspace crates ${APP_CRATES[*]}"
+for rule in "${ONLY_RULES[@]}"; do
+    read -r package allowed <<< "$rule"
+    echo "  $package depends on: ${allowed}"
+done
+echo "  apps/*: workspace crates ${APP_CRATES[*]}, as a dev-dependency ${APP_DEV_CRATES[*]}"
 
 failures=0
-while read -r package dependency manifest; do
+while read -r package dependency kind manifest; do
     [[ -n "$package" ]] || continue
     for rule in "${RULES[@]}"; do
         read -r crate allowed <<< "$rule"
@@ -76,6 +99,20 @@ while read -r package dependency manifest; do
             failures=$((failures + 1))
         fi
     done
+    for rule in "${ONLY_RULES[@]}"; do
+        read -r only allowed <<< "$rule"
+        [[ "$package" == "$only" ]] || continue
+        permitted=false
+        for name in $allowed; do
+            if [[ "$dependency" == "$name" || ( "$kind" == dev && "dev:$dependency" == "$name" ) ]]; then
+                permitted=true
+            fi
+        done
+        if [[ "$permitted" == false ]]; then
+            echo "FAIL: $package depends on $dependency ($kind); it depends on ${allowed} alone" >&2
+            failures=$((failures + 1))
+        fi
+    done
     if [[ "$manifest" == */apps/* ]]; then
         permitted=false
         for name in "${APP_CRATES[@]}"; do
@@ -83,8 +120,15 @@ while read -r package dependency manifest; do
                 permitted=true
             fi
         done
+        if [[ "$kind" == dev ]]; then
+            for name in "${APP_DEV_CRATES[@]}"; do
+                if [[ "$dependency" == "$name" ]]; then
+                    permitted=true
+                fi
+            done
+        fi
         if [[ "$permitted" == false ]]; then
-            echo "FAIL: $package (apps/) depends on $dependency; an application uses ${APP_CRATES[*]}" >&2
+            echo "FAIL: $package (apps/) depends on $dependency ($kind); an application uses ${APP_CRATES[*]}, its tests also ${APP_DEV_CRATES[*]}" >&2
             failures=$((failures + 1))
         fi
     fi

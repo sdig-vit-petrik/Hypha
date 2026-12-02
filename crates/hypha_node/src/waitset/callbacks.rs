@@ -1,29 +1,30 @@
 //! `WaitSet` callbacks ownership and C ABI implementation.
 
 use crate::node_progress::ClockRead;
+use crate::status::CallbackAction;
 
 use super::{
-    DataCallback, ExecutionHealth, FrameIdentity, HyphaCallbackResult, HyphaDelivery,
-    HyphaSampleIdentity, HyphaWaitSet, IntervalHandler, SampleDelivery, host_now_nanos,
+    DataCallback, ExecutionHealth, FrameIdentity, HyphaDelivery, HyphaSampleIdentity, HyphaWaitSet,
+    IntervalHandler, SampleDelivery, host_now_nanos,
 };
 
 /// Deliver one validated sample. `received_nanos` is the host time validation
-/// read for it, or zero when validation read no clock.
+/// read for it, or zero when validation read no clock. The sample is released on return.
 pub(super) fn invoke_data(
     health: &ExecutionHealth,
     callback: &mut DataCallback,
     sample: &hypha_iceoryx2::Iox2Sample,
     received_nanos: u64,
     set: &HyphaWaitSet,
-) -> HyphaCallbackResult {
-    let view = sample_delivery(sample, received_nanos);
+) -> CallbackAction {
     let answer = match callback {
-        DataCallback::Foreign(None) => return HyphaCallbackResult::continue_run(),
+        DataCallback::Foreign(None) => return CallbackAction::Continue,
         DataCallback::Foreign(Some(foreign)) => {
-            let delivery = HyphaDelivery::from_view(&view);
-            foreign.deliver(&delivery)
+            foreign.deliver(&HyphaDelivery::from_view(&sample_delivery(sample, received_nanos)))
         }
-        DataCallback::Native(handler) => handler.deliver(&view, set).as_result(),
+        DataCallback::Native(handler) => {
+            handler.deliver(&sample_delivery(sample, received_nanos), set)
+        }
     };
     health.recorded(answer)
 }
@@ -58,21 +59,11 @@ pub(super) fn invoke_interval(
     health: &ExecutionHealth,
     callback: &mut Option<Box<dyn IntervalHandler>>,
     missed: u64,
-) -> HyphaCallbackResult {
+) -> CallbackAction {
     let Some(callback) = callback.as_mut() else {
-        return HyphaCallbackResult::continue_run();
+        return CallbackAction::Continue;
     };
     health.recorded(callback.tick(missed))
-}
-
-/// Step `cycle` of `set` once, and count the answer in `health`.
-pub(super) fn invoke_cycle(
-    health: &ExecutionHealth,
-    cycle: &crate::cycle::Cycle,
-    set: &HyphaWaitSet,
-    missed: u64,
-) -> HyphaCallbackResult {
-    health.recorded(crate::cycle::cycle_timer_tick(cycle, set, missed))
 }
 
 /// The delivery of one sample, which the dispatcher has validated.

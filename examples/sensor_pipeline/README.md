@@ -1,26 +1,30 @@
-# Sensor pipeline: an event-driven node on a plain `hypha::Node`, and a replay check
+# Sensor pipeline: an event-driven `ApplicationNode`, and a replay check
 
 Two programs and one policy header, in the shape of a ported ROS 1 LiDAR node:
 
-- `hypha_sensor_source` publishes a synthetic IMU, LiDAR and odometry stream.
-- `hypha_cloud_processor` is a plain `hypha::Node` (no cycle). It subscribes to the IMU
+- `hypha_sensor_source` is a `hypha::ApplicationNode` that publishes a synthetic IMU, LiDAR
+  and odometry stream.
+- `hypha_cloud_processor` is a `hypha::ApplicationNode` (no cycle). It subscribes to the IMU
   and the point clouds, runs one timer, hands each cloud to one worker thread, looks the
   transform up at the cloud's stamp from that worker, and publishes the centroid of the
   cloud in the `odom` frame from that worker.
 - `inc/sensor_pipeline_qos.h` holds the policies of both sensor topics. Both programs
   include it.
 
-`sensor_pipeline_compare` and `replay_check.sh` are the replay recipe: they replay a
-recorded fixture into the processor on simulated time and compare two outputs by header
-stamp. The porting rules behind the code are in
-[ros1-migration-guide.md §10](../../docs/ros1-migration-guide.md#10-porting-an-event-driven-node-to-a-plain-hyphanode).
+Both programs are started by `hypha::runNode`, so each publishes `~/introspection` and
+`~/state` and exits 78 for a missing or malformed parameter file or a missing `[ports.*]`
+table; `startup_exit_code.cmake` checks the exit code. `sensor_pipeline_compare` and
+`replay_check.sh` are the replay recipe: they replay a recorded fixture into the processor
+on simulated time and compare two outputs by header stamp. The porting rules behind the code are in
+[ros1-migration-guide.md §10](../../docs/ros1-migration-guide/application-node.md#10-porting-an-event-driven-node-an-applicationnode).
 
 | File | Holds |
 |---|---|
 | `src/sensor_source.cpp` | the source: one timer at `tick_hz` publishes every output |
 | `src/cloud_processor.cpp` | the processor: run() thread, hand-over queue, worker |
+| `startup_exit_code.cmake` | the start-up check: a missing or malformed parameter file, or no `[ports.*]` table, gives exit 78; ctest runs it for each node |
 | `src/compare_by_stamp.cpp` | the comparison of two recordings by header stamp |
-| `inc/sensor_pipeline_qos.h` | the `imu` and `lidar_cloud` policies, mapped with `hypha::QosOf<M>` |
+| `inc/sensor_pipeline_qos.h` | the `imu` policy, mapped with `hypha::QosOf<M>`, and the `lidar_cloud` policy, a port option |
 | `config/source.toml`, `config/processor.toml` | the live parameters |
 | `config/source_fixture.toml` | the source as it recorded the fixture |
 | `config/processor_slow.toml` | the processor in slow mode |
@@ -65,8 +69,8 @@ HYPHA_DOMAIN=demo build/examples/sensor_pipeline/hypha_cloud_processor examples/
 
 Either may start first: both declare the same policies. `Ctrl-C` (SIGINT) or SIGTERM
 stops each one; the processor then prints its `final` lines. A parameter key that nothing
-read stops the processor with exit code 78 (`unread parameter(s): <key>`), and a missing
-argument with exit code 2.
+read stops the processor with exit code 78 (`unread parameter(s): <key>`), as does a
+missing or malformed parameter file, and a second argument stops it with exit code 2.
 
 ## Threads and ownership
 
@@ -76,31 +80,33 @@ The processor has two threads:
 
 | Thread | Runs |
 |---|---|
-| the run() thread (`main`) | `ImuCounter::onImu`, `CloudForwarder::onCloud`, `Reporter::onTick`; it fills the `TransformBuffer` from `/tf` and `/tf_static` |
+| the run() thread (`runNode`) | `ImuCounter::onImu`, `CloudForwarder::onCloud`, `Reporter::onTick`; it fills the `TransformBuffer` from `/tf` and `/tf_static` |
 | the worker (`CloudWorker`) | takes a cloud from the hand-over queue, computes its centroid, `TransformBuffer::lookup()` at the cloud's stamp, `Publisher::publish()` of the result |
 
 The rules the headers give, and how the code follows them:
 
-- `publisher.h`: "Threading: publish() runs on one thread at a time." `main()` creates
-  the result publisher before the run and moves it into the worker. The worker owns it;
-  no other thread touches it, so it needs no lock.
-- `transform_buffer.h`: "lookup() and lookupLatest() may be called from any thread at any
-  time while the object lives". The buffer is created before the run and destroyed after
+- `publisher.h`: "Threading: publish() runs on one thread at a time." `setup()` creates
+  the result publisher before the run, and `started()` moves it into the worker. The worker
+  owns it; no other thread touches it, so it needs no lock.
+- `tf/transform_buffer.h`: "lookup() and lookupLatest() may be called from any thread while
+  the object lives". The buffer is created before the run and destroyed after
   it, on the main thread, as the same comment requires.
 - `subscriber.h`: `missingSequences()` and `metrics()`: "Any thread may read". The
   Reporter reads them on the run() thread.
 - `node.h`: `requestStop()` "is the one operation another thread may call on a running
   node." The worker calls nothing on the node.
 
-The hand-over is one bounded FIFO (`CloudHandover`, `handover_depth` clouds), one mutex
-and one condition variable. The run() thread never waits on it: when it is full, the
-oldest cloud is dropped and counted. At SIGINT or SIGTERM `run()` returns, `main()` stops
-the queue, the worker processes what is queued and returns, and `main()` joins it before
-the endpoints and the Node are destroyed.
+The hand-over is a `hypha::Handover<CloudPtr>` (`handover_depth` clouds), built with the
+node's `stopToken()`. The run() thread never waits on it: when it is full, the oldest cloud
+is dropped and counted (`dropped()`, a warning in the log). At SIGINT or SIGTERM `runNode`
+stops the token before the application's destructor runs; the worker's `pop()` returns
+what is queued, then empty, and the destructor joins it before the endpoints and the Node
+are destroyed. The worker's pauses are `hypha::sleepFor(stop, ...)`, which the same stop
+ends.
 
 ## Diagnostics
 
-The timer prints four lines every `report_period_ms` (500 ms), and `main()` prints them
+The timer prints four lines every `report_period_ms` (500 ms), and the destructor prints them
 once more at exit with `final` in place of `report`:
 
 ```text
@@ -114,7 +120,7 @@ report t=<s> tf static_base_link_lidar=<found|error> lookup_failed invalid_frame
   simulated time.
 - `received` counts the callbacks. `missing` is `missingSequences()`: frames lost before
   the subscriber read them, so a queue overflow. The other fields are
-  `hypha::SubscriberMetrics` ([cpp-api.md §7](../../docs/cpp-api.md#7-service-limits-and-endpoint-queues)).
+  `hypha::SubscriberMetrics` ([cpp-api.md §7](../../docs/cpp-api/qos.md#7-service-limits-and-endpoint-queues)).
 - `timer_missed` is `Timer::missedCount()`: the periods the timer never fired in.
 - `handover_dropped` counts the clouds the hand-over queue dropped.
 - `lookup_failed` counts the worker's lookups by `hypha::TransformError`. An
@@ -123,14 +129,14 @@ report t=<s> tf static_base_link_lidar=<found|error> lookup_failed invalid_frame
   run() thread's queue.
 - `static_base_link_lidar` is a `lookupLatest()` of the static transform each report.
 
-**Normal mode** (`processor.toml`). Every count except `received`, `processed` and
+Normal mode (`processor.toml`). Every count except `received`, `processed` and
 `published` stays at 0, and `published` equals the clouds received. In a run of 5.5 s:
 `imu received=2218 missing=0`, `cloud received=56 missing=0`, `timer_missed=0
 handover_dropped=0 processed=56 published=56`. The processor started 1 s after the
 source still reports `static_base_link_lidar=found`: `/tf_static` is latched, and the
 source sends both static transforms in one message (`StaticTransformBroadcaster`).
 
-**Slow mode** (`processor_slow.toml`, `[slow] enabled = true`). The worker waits
+Slow mode (`processor_slow.toml`, `[slow] enabled = true`). The worker waits
 `worker_delay_ms` (300 ms) per cloud, three cloud periods, and the timer callback blocks
 the run() thread for `stall_ms` (1500 ms). `imu missing`, `cloud missing`,
 `timer_missed` and `handover_dropped` grow; `published` stays below `cloud received`.
@@ -148,14 +154,16 @@ The IMU queue holds 200 samples, 0.5 s at 400 Hz, so a stall of 1.5 s loses samp
 ## Policies and start order
 
 `sensor_pipeline_qos.h` declares `imu` (`maxDepth = 200`, the `queue_size` of the ROS
-node) and `lidar_cloud` (`maxDepth = 4`, `maxPayloadDynamic = 270000` bytes). Every
-typed endpoint of these types declares them through `hypha::QosOf<M>`, so the source and
-the processor agree whichever starts first. `/tf` and `/tf_static` carry hypha's own
+node, `maxPayloadDynamic = 512` bytes) and `lidar_cloud` (`maxDepth = 4`,
+`maxPayloadDynamic = 270000` bytes); the processor bounds `centroid` to 256 bytes. Every
+publisher names a bound, so both nodes also run with `HYPHA_BOUNDED_MEMORY=1`. Every
+typed `imu` endpoint declares it through `hypha::QosOf<M>`, and both ends of `lidar_cloud` pass it
+as the port option, so the source and the processor agree whichever starts first. `/tf` and `/tf_static` carry hypha's own
 `tf` policy.
 
 A player or a bridge declares no policy: when it opens a topic first, it creates the
 topic with `default` (depth 32), and a typed endpoint with another policy is then refused
-with `QosMismatch` ([cpp-api.md §7](../../docs/cpp-api.md#7-service-limits-and-endpoint-queues)).
+with `QosMismatch` ([cpp-api.md §7](../../docs/cpp-api/qos.md#7-service-limits-and-endpoint-queues)).
 Try the wrong order:
 
 ```sh
@@ -166,7 +174,7 @@ HYPHA_DOMAIN=demo build/examples/sensor_pipeline/hypha_cloud_processor examples/
 The processor exits with code 78:
 
 ```text
-[ERROR] [hypha/transport] hypha_iceoryx2: topic '/imu': the declared QoS policy 'imu' (max_publishers 2, max_subscribers 4, max_depth 200) differs from the policy 'default' (max_publishers 8, max_subscribers 16, max_depth 32) its service was created with; this endpoint is refused
+[ERROR] [hypha/transport] hypha_iceoryx2: topic '/imu': the declared QoS policy 'imu' (max_publishers 2, max_subscribers 4, max_depth 200) differs from the policy 'default' (max_publishers 8, max_subscribers 16, max_depth 32) of the service, created by node 'hypha_play'; this endpoint is refused
 [ERROR] [cloud_processor] hypha: ports.inputs.imu failed: QosMismatch
 ```
 
@@ -186,6 +194,9 @@ examples/sensor_pipeline/replay_check.sh          # or: ctest --test-dir build -
 
 One replay, as the script runs it:
 
+The script exports `HYPHA_ENABLE_LOCKSTEP=1` for every process, so the player waits for
+the recorder.
+
 1. The processor first, on simulated time:
    `HYPHA_USE_SIM_TIME=1 hypha_cloud_processor config/processor.toml`. The script waits
    for its line `cloud_processor: ready`. It then owns the topics' policies.
@@ -193,7 +204,7 @@ One replay, as the script runs it:
    `hypha record --sync --topics /cloud_processor/centroid --compression none -o run_a.mcap`.
    The script waits for its line `Following`. With `--sync` the recorder takes part in
    the replay: it holds each chunk until it is written
-   ([tools.md](../../docs/tools.md#hypha-record--capture-to-mcap)).
+   ([tools.md](../../docs/tools/recording.md#hypha-record--capture-to-mcap)).
 3. The player, in the foreground, with the input topics only:
    `hypha play --input fixture/sensor_inputs.mcap --clock --rate 1 --settle 0.5 --nodes hypha_record --topics /imu /lidar/points /tf /tf_static`.
    `--clock` publishes `/clock` from the recording's time, and every replayed frame
@@ -234,24 +245,24 @@ replay_check: passed
 
 What the lines show:
 
-- **Source stamps.** `t` is the replayed time, a time of the recording, and the compared
+- Source stamps: `t` is the replayed time, a time of the recording, and the compared
   stamps are those of the recorded clouds. A centroid carries its cloud's
   `header.stamp`, never the host time.
-- **Retained transforms.** The processor started after the fixture was recorded and
+- Retained transforms: the processor started after the fixture was recorded and
   still found `base_link` to `lidar`: the player replays the recorded `/tf_static` message
   and publishes that topic latched. Live, a processor started after the source finds it the
   same way. The first report of a replay is written at the first `/clock`, before any
   data, and shows `static_base_link_lidar=UnknownFrame`.
-- **Loss.** None on a quiet host at `--rate 1`: the processor keeps up. Nothing waits
+- Loss: none on a quiet host at `--rate 1`: the processor keeps up. Nothing waits
   for it, so a stalled processor loses samples as it does live.
-- **QoS mismatch.** The wrong start order of the previous section, with the fixture.
+- QoS mismatch: the wrong start order of the previous section, with the fixture.
 
 ### What the replay paces
 
 Only the recorder. The processor follows `/clock` with plain callbacks, which take no
 part in the replay lockstep (#153): they run as their samples arrive, and the player
 does not wait for the processor
-([execution-model.md §11.2](../../docs/execution-model.md#112-plain-callbacks-in-a-replay)).
+([execution-model.md §11.2](../../docs/execution-model/timers.md#112-plain-callbacks-in-a-replay)).
 Its two runs match when it keeps up, which `--rate 1` leaves room for; a node that
 needs a deterministic replay at any rate is built from cycles. A centroid carries its
 cloud's stamp, so the comparison by stamp holds.

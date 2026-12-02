@@ -9,7 +9,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <iterator>
 #include <optional>
 #include <stdexcept>
@@ -21,8 +20,14 @@
 namespace hypha {
 
 class ConfigList;
+template <typename T>
+struct Matrix;
 
-/// A scalar configuration scope, or one indexed table entry.
+class ConfigFile;
+class ConfigList;
+
+/// A scalar configuration scope, or one indexed table entry, of the process's configuration
+/// or of a ConfigFile.
 class ConfigView
 {
   public:
@@ -49,6 +54,16 @@ class ConfigView
         return result;
     }
 
+    /// @brief The last segment of this scope's name, `cmd_vel` for
+    ///        `config("ports.inputs.cmd_vel")`; the index in brackets for a list entry.
+    std::string key() const
+    {
+        if (this->index_) {
+            return "[" + std::to_string(*this->index_) + "]";
+        }
+        return this->prefix_.substr(this->prefix_.rfind('.') + 1);
+    }
+
     template <typename T, typename Constraint = detail::Unconstrained>
     T required(const std::string& key, const Constraint& constraint = {}) const
     {
@@ -57,7 +72,6 @@ class ConfigView
             this->refuse(key, value.error());
         }
         this->validate(key, *value, constraint);
-        detail::recordRequiredParameter(this->name(key), *value);
         return *value;
     }
 
@@ -75,7 +89,6 @@ class ConfigView
             this->refuse(key, value.error());
         }
         this->validate(key, *value, constraint);
-        detail::recordRequiredParameter(this->name(key), *value);
         return *value;
     }
 
@@ -90,11 +103,9 @@ class ConfigView
                 this->refuse(key, value.error());
             }
             this->validate(key, defaultValue, constraint);
-            detail::recordDefaultParameter(this->name(key), defaultValue);
             return defaultValue;
         }
         this->validate(key, *value, constraint);
-        detail::recordParameter(this->name(key), *value, defaultValue);
         return *value;
     }
 
@@ -105,7 +116,7 @@ class ConfigView
     {
         const std::string name = this->required<std::string>(key, constraints::nonempty());
         const std::expected<std::string, Status> resolved =
-            backend::resolveConfigKey(this->name(key));
+            backend::resolveConfigKey(this->name(key), this->config_);
         if (!resolved) {
             throw ParameterError(
                 "hypha: parameter '" + this->name(key) + "' is not a usable file name"
@@ -114,9 +125,9 @@ class ConfigView
         return *resolved;
     }
 
-    /// @brief The list @p key. @throws ParameterError when not a list, or unset (list() only).
-    ConfigList                list(const std::string& key) const;
-    std::optional<ConfigList> optionalList(const std::string& key) const;
+    /// @brief The list @p key, of scalars or of tables, also inside a list entry.
+    /// @throws ParameterError when not a list, or unset.
+    ConfigList list(const std::string& key) const;
 
     /// @brief The array @p key of scalars, in file order, each read as required<T> reads.
     /// @throws ParameterError when unset, when not an array, or when an element is not a T;
@@ -127,7 +138,7 @@ class ConfigView
     {
         std::optional<std::vector<T>> values = this->readArray<T>(key, std::nullopt);
         if (!values) {
-            throw ParameterError("hypha: required parameter not set: " + this->name(key));
+            throw ParameterError(this->notSet(key));
         }
         return std::move(*values);
     }
@@ -140,7 +151,7 @@ class ConfigView
     {
         const std::optional<std::vector<T>> values = this->readArray<T>(key, N);
         if (!values) {
-            throw ParameterError("hypha: required parameter not set: " + this->name(key));
+            throw ParameterError(this->notSet(key));
         }
         return detail::toArray<T, N>(*values);
     }
@@ -169,16 +180,16 @@ class ConfigView
     /// @brief The keys under this view that nothing read and nothing ignored, sorted.
     std::vector<std::string> unreadKeys() const
     {
-        return backend::unreadParameterKeys(this->name());
+        return backend::unreadParameterKeys(this->name(), this->config_);
     }
 
     /// @brief Marks the key or table @p keyOrPrefix as read by a branch the code did not
-    ///        take: it leaves unreadKeys() and is an ignored manifest row with @p reason.
-    ///        An absent key is fine. @throws ParameterError for an empty key or reason.
+    ///        take, for @p reason: it leaves unreadKeys(), logged once at info. An
+    ///        absent key is fine. @throws ParameterError for an empty key or reason.
     void ignore(const std::string& keyOrPrefix, const std::string& reason) const
     {
         const std::string key = this->name(keyOrPrefix);
-        if (backend::ignoreParameter(key, reason) != HYPHA_STATUS_OK) {
+        if (backend::ignoreParameter(key, reason, this->config_) != HYPHA_STATUS_OK) {
             throw ParameterError(
                 "hypha: parameter '" + key + "' needs a key and a reason to ignore"
             );
@@ -186,15 +197,21 @@ class ConfigView
     }
 
   private:
+    friend class ConfigFile;
+    friend class ConfigList;
+
+    ConfigView(const HyphaConfig* config, std::string prefix, std::optional<size_t> index = {})
+        : prefix_(std::move(prefix)), index_(index), config_(config)
+    {
+    }
+
     template <typename T>
     std::optional<std::vector<T>>
     readArray(const std::string& key, std::optional<size_t> expected) const
     {
-        if (this->index_) {
-            throw ParameterError("hypha: nested lists are not supported: " + this->name(key));
-        }
         const std::string                   listName = this->name(key);
-        const std::expected<size_t, Status> length = detail::paramListLength(listName);
+        const std::expected<size_t, Status> length =
+            detail::paramListLength(listName, this->config_);
         if (!length) {
             if (length.error() == Status::NotAvailable) {
                 return std::nullopt;
@@ -211,13 +228,15 @@ class ConfigView
         std::vector<T> values;
         values.reserve(*length);
         for (size_t index = 0; index < *length; ++index) {
-            const std::expected<T, Status> element = detail::paramListAt<T>(listName, index);
+            const std::expected<T, Status> element =
+                detail::paramListAt<T>(listName, index, {}, this->config_);
             if (!element) {
-                throw ParameterError(detail::arrayElementRefusal<T>(listName, index));
+                throw ParameterError(
+                    detail::arrayElementRefusal<T>(listName, index, this->config_)
+                );
             }
             values.push_back(*element);
         }
-        detail::recordRequiredParameter(listName, detail::arrayText(values));
         return values;
     }
 
@@ -225,20 +244,28 @@ class ConfigView
     std::expected<T, Status> read(const std::string& key) const
     {
         if (this->index_) {
-            return detail::paramListAt<T>(this->prefix_, *this->index_, key);
+            return detail::paramListAt<T>(this->prefix_, *this->index_, key, this->config_);
         }
         T                      value{};
-        const HyphaParamResult result = detail::readParameterValue<T>(this->name(key), value);
+        const HyphaParamResult result =
+            detail::readParameterValue<T>(this->name(key), value, this->config_);
         if (result != HYPHA_PARAM_RESULT_OK) {
             return std::unexpected(detail::listReadStatus(result));
         }
         return value;
     }
 
+    std::string notSet(const std::string& key) const
+    {
+        return backend::withKeyHint(
+            "hypha: required parameter not set: " + this->name(key), this->name(key), this->config_
+        );
+    }
+
     [[noreturn]] void refuse(const std::string& key, Status status) const
     {
         if (status == Status::NotAvailable) {
-            throw ParameterError("hypha: required parameter not set: " + this->name(key));
+            throw ParameterError(this->notSet(key));
         }
         detail::reportMalformedParameter(this->name(key));
     }
@@ -255,139 +282,8 @@ class ConfigView
 
     std::string           prefix_;
     std::optional<size_t> index_;
-};
-
-/// Immutable list views retain TOML order and label failures with the entry index.
-class ConfigList
-{
-  public:
-    class Iterator
-    {
-      public:
-        using value_type = ConfigView;
-        using difference_type = std::ptrdiff_t;
-        using iterator_category = std::input_iterator_tag;
-
-        Iterator(std::string list, size_t index) : list_(std::move(list)), index_(index)
-        {
-        }
-
-        ConfigView operator*() const
-        {
-            return ConfigView(this->list_, this->index_);
-        }
-
-        Iterator& operator++()
-        {
-            ++this->index_;
-            return *this;
-        }
-
-        void operator++(int)
-        {
-            ++*this;
-        }
-
-        bool operator==(const Iterator& other) const
-        {
-            return this->index_ == other.index_;
-        }
-
-      private:
-        std::string list_;
-        size_t      index_;
-    };
-
-    explicit ConfigList(std::string name) : name_(std::move(name))
-    {
-        const std::expected<size_t, Status> length = detail::paramListLength(this->name_);
-        if (!length) {
-            if (length.error() == Status::NotAvailable) {
-                throw ParameterError("hypha: required list not set: " + this->name_);
-            }
-            throw ParameterError("hypha: parameter '" + this->name_ + "' is not a list");
-        }
-        this->size_ = *length;
-    }
-
-    size_t size() const
-    {
-        return this->size_;
-    }
-
-    ConfigView at(size_t index) const
-    {
-        if (index >= this->size_) {
-            const std::string entry = this->name_ + "[" + std::to_string(index) + "]";
-            throw ParameterError("hypha: list entry not set: " + entry);
-        }
-        return ConfigView(this->name_, index);
-    }
-
-    Iterator begin() const
-    {
-        return Iterator(this->name_, 0);
-    }
-
-    Iterator end() const
-    {
-        return Iterator(this->name_, this->size_);
-    }
-
-  private:
-    std::string name_;
-    size_t      size_{0};
-};
-
-inline ConfigList ConfigView::list(const std::string& key) const
-{
-    if (this->index_) {
-        throw ParameterError("hypha: nested lists are not supported: " + this->name(key));
-    }
-    return ConfigList(this->name(key));
-}
-
-inline std::optional<ConfigList> ConfigView::optionalList(const std::string& key) const
-{
-    const std::expected<size_t, Status> length = detail::paramListLength(this->name(key));
-    const bool                          notSet = !length && length.error() == Status::NotAvailable;
-    if (notSet) {
-        return std::nullopt;
-    }
-    return this->list(key);
-}
-
-/// A standalone parameter configuration scope that does not join the bus.
-class ConfigContext
-{
-  public:
-    explicit ConfigContext(const std::string& parameterFile)
-    {
-        bool         created = false;
-        const Status status = backend::initConfig(parameterFile, &created);
-        this->ownsConfig_ = created;
-        if (status != Status::Ok) {
-            throw std::runtime_error(
-                detail::failureText("configuration '" + parameterFile + "' loading", status)
-            );
-        }
-    }
-
-    ~ConfigContext()
-    {
-        if (!this->ownsConfig_) {
-            return;
-        }
-        backend::shutdownConfig();
-    }
-
-    ConfigContext(const ConfigContext&) = delete;
-    ConfigContext& operator=(const ConfigContext&) = delete;
-    ConfigContext(ConfigContext&&) = delete;
-    ConfigContext& operator=(ConfigContext&&) = delete;
-
-  private:
-    bool ownsConfig_{false};
+    /// The ConfigFile read, or null for the configuration of the process.
+    const HyphaConfig* config_{nullptr};
 };
 
 inline ConfigView config(const std::string& prefix = {})
@@ -396,3 +292,6 @@ inline ConfigView config(const std::string& prefix = {})
 }
 
 }  // namespace hypha
+
+#include "hypha/config_file.h"
+#include "hypha/config_list.h"

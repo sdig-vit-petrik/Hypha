@@ -1,11 +1,11 @@
 //! The real CLI replays the customer's UTC window with its clock before data.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;
 
 use common::Responder;
-use hypha_node::sdk::BusNode;
+use hypha_sdk::BusNode;
 use hypha_tools::utc_time::parse_utc_nanos;
 use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};
@@ -43,8 +43,8 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
     let bus = BusNode::new(PARTICIPANT).expect("observer");
     // The replay opens its topics when it starts; the observer opens this one first,
     // because a subscriber that declares no policy never creates its topic.
-    let incident_md5 = hypha_node::sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n")
-        .expect("data MD5");
+    let incident_md5 =
+        hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("data MD5");
     let _incident_opener = bus
         .publish_raw("/utc_incident", "std_msgs/UInt8", &incident_md5, "uint8 data\n")
         .expect("the incident topic's opener");
@@ -53,11 +53,12 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
             "/utc_incident",
             "std_msgs/UInt8",
             "",
-            hypha_node::sdk::SubscriberOptions::default().keeping(8),
+            hypha_sdk::SubscriberOptions::default().keeping(8),
         )
         .expect("data subscription");
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)
@@ -103,15 +104,23 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
         "recorded /clock must not overwrite UTC"
     );
     assert!(clock_data.iter().any(|(utc, _)| *utc == start), "clock starts at requested UTC");
-    // Each message is preceded by the newest clock at or before its time, which was sent
-    // before the message went out.
+    // Each message goes out after the newest clock before its time and before the first
+    // clock at or after it: a chunk closed at T holds every message stamped at or before T.
     for ((_, sent), stamped) in data.iter().zip([first, second]) {
-        let covering = clock_data
+        // A value goes out more than once (a round, or again once the chunk's data is out,
+        // for the next events): its first sample opens the chunk.
+        let opening = clock_data
             .iter()
-            .filter(|(utc, _)| *utc <= stamped)
-            .max_by_key(|(utc, _)| *utc)
-            .expect("a clock covers the message");
-        assert!(covering.1 < *sent, "UTC clock must be sent before its data payload");
+            .filter(|(utc, _)| *utc < stamped)
+            .max_by_key(|(utc, sent)| (*utc, std::cmp::Reverse(*sent)))
+            .expect("a clock opens the message's chunk");
+        assert!(opening.1 < *sent, "UTC clock must be sent before its data payload");
+        let closing = clock_data
+            .iter()
+            .filter(|(utc, _)| *utc >= stamped)
+            .min_by_key(|(utc, _)| *utc)
+            .expect("a clock closes the message's chunk");
+        assert!(*sent < closing.1, "the clock that closes a chunk follows its data");
     }
     assert!(
         clock_data.iter().any(|(utc, _)| *utc > start && *utc < first),
@@ -130,8 +139,7 @@ fn write_fixture(path: &Path, start: u64, [first, second, end]: [u64; 3]) {
     let schema = writer.add_schema("std_msgs/UInt8", "ros1msg", b"uint8 data\n").expect("schema");
     let metadata = BTreeMap::from([(
         "md5sum".to_string(),
-        hypha_node::sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n")
-            .expect("data MD5"),
+        hypha_sdk::md5::md5_from_definition("std_msgs/UInt8", "uint8 data\n").expect("data MD5"),
     )]);
     let channel = writer.add_channel(schema, "/utc_incident", "ros1", &metadata).expect("channel");
     for (time, value) in
@@ -151,9 +159,8 @@ fn write_fixture(path: &Path, start: u64, [first, second, end]: [u64; 3]) {
     }
     let clock_schema =
         writer.add_schema("rosgraph_msgs/Clock", "ros1msg", b"time clock\n").expect("clock schema");
-    let clock_md5 =
-        hypha_node::sdk::md5::md5_from_definition("rosgraph_msgs/Clock", "time clock\n")
-            .expect("clock MD5");
+    let clock_md5 = hypha_sdk::md5::md5_from_definition("rosgraph_msgs/Clock", "time clock\n")
+        .expect("clock MD5");
     let clock_meta = BTreeMap::from([("md5sum".to_string(), clock_md5)]);
     let clock_channel =
         writer.add_channel(clock_schema, "/clock", "ros1", &clock_meta).expect("clock channel");

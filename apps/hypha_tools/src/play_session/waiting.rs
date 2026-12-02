@@ -3,7 +3,7 @@
 //! advanced its clock for the timeout ends the wait, whether it went quiet or keeps
 //! reporting a clock it never raises.
 
-use hypha_node::sdk::clock_barrier::Participants;
+use hypha_sdk::clock_barrier::Participants;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 pub(super) const WAIT_NOTICE: Duration = Duration::from_secs(1);
 
 /// The closing advice of every message that ends a lockstep wait.
-pub(super) const LOCKSTEP_ADVICE: &str = "only nodes with a rate or triggered cycle on simulated time take part in the lockstep; a system the lockstep cannot run plays with HYPHA_REPLAY_LOCKSTEP=0 (replay-flow-control.md §4.6)";
+pub(super) const LOCKSTEP_ADVICE: &str = "only nodes with a rate or triggered cycle on simulated time take part in the lockstep; a system the lockstep cannot run plays in the open loop, without HYPHA_ENABLE_LOCKSTEP (replay-flow-control.md §4.6)";
 
 /// One wait of the player for the acknowledgements of one `/clock` value.
 pub(super) struct AckWait {
@@ -187,7 +187,7 @@ mod tests {
         );
         assert!(message.contains("'b' reports 999 ns"), "{message}");
         assert!(message.contains("no rate cycle as its delay element"), "{message}");
-        assert!(message.contains("HYPHA_REPLAY_LOCKSTEP=0"), "{message}");
+        assert!(message.contains("HYPHA_ENABLE_LOCKSTEP"), "{message}");
     }
 
     #[test]

@@ -81,7 +81,7 @@ impl Cadence {
 
     /// Decide one step at `now` and update the state.
     // Division, not a loop, so a `now` far past the deadline costs one call.
-    #[allow(
+    #[expect(
         clippy::arithmetic_side_effects,
         reason = "Time and Duration operators saturate; the widened i128 period arithmetic cannot overflow"
     )]
@@ -116,7 +116,7 @@ impl Cadence {
 
 /// The deadline one period after `now`, and whether it is exact.
 /// An inexact deadline saturates at the bound it overflowed toward.
-#[allow(
+#[expect(
     clippy::arithmetic_side_effects,
     reason = "Time and Duration operators saturate; the checked add reports the overflow"
 )]
@@ -131,7 +131,7 @@ fn deadline_after(now: Time, period: Duration) -> (Time, bool) {
 ///
 /// A `now` on the grid is not its own deadline. A period that is not positive uses
 /// [`deadline_after`].
-#[allow(
+#[expect(
     clippy::arithmetic_side_effects,
     reason = "the widened i128 grid arithmetic cannot overflow for an i64 period"
 )]

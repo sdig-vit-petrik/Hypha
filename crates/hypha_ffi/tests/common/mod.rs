@@ -1,23 +1,24 @@
 //! Shared helpers for independent C ABI integration-test binaries.
 // Each test binary uses only some helpers.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 
 pub(crate) mod attach;
-pub(crate) mod introspection;
+pub(crate) mod cycle;
 pub(crate) mod receive;
 pub(crate) mod replay;
 pub(crate) mod supervision;
 
-use std::os::raw::{c_char, c_void};
 use std::sync::atomic::AtomicU64;
 
-use hypha_ffi::{
-    HyphaConfig, HyphaConfigValue, HyphaMetricCallback, HyphaNode, HyphaParamResult, HyphaStatus,
-    HyphaSubscriber,
-};
+use hypha_ffi::{HyphaConfig, HyphaConfigValue, HyphaNode, HyphaParamResult, HyphaSubscriber};
 pub(crate) use hypha_testkit::unique_name as unique;
 
 static NEXT_NAME: AtomicU64 = AtomicU64::new(0);
+
+/// How long a test that waits for progress across shared memory waits before it calls the
+/// wait a hang. Only a hang reaches it: under the load of a full parallel run, progress can
+/// take seconds, so a tighter bound would test the host's speed (#64, #391).
+pub(crate) const HANG_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The service policy every test publisher declares: 32 publishers, 32 subscribers and
 /// a queue depth of 32; the `default` policy admits 8 publishers and 16 subscribers.
@@ -95,41 +96,6 @@ pub(crate) fn create_node_with_file(
     node
 }
 
-/// Create a node on simulated time. `HYPHA_USE_SIM_TIME` is set for the call only;
-/// the environment is process-wide, so the caller holds its binary's serial lock.
-pub(crate) fn create_sim_node_with_file(
-    name: &str,
-    parameters: Option<&std::path::Path>,
-) -> *mut hypha_ffi::HyphaNode {
-    let _variable = SimTimeVariable::set();
-    create_node_with_file(name, parameters)
-}
-
-/// Sets `HYPHA_USE_SIM_TIME=1` and restores the value it replaced on drop, also when
-/// node creation panics.
-struct SimTimeVariable {
-    previous: Option<std::ffi::OsString>,
-}
-
-impl SimTimeVariable {
-    const NAME: &'static str = "HYPHA_USE_SIM_TIME";
-
-    fn set() -> Self {
-        let previous = std::env::var_os(Self::NAME);
-        hypha_testkit::set_env(Self::NAME, "1");
-        Self { previous }
-    }
-}
-
-impl Drop for SimTimeVariable {
-    fn drop(&mut self) {
-        match self.previous.take() {
-            Some(value) => hypha_testkit::set_env(Self::NAME, value),
-            None => hypha_testkit::remove_env(Self::NAME),
-        }
-    }
-}
-
 #[allow(clippy::expect_used, reason = "test setup text must be a valid C string")]
 pub(crate) fn c_text(text: &str) -> std::ffi::CString {
     std::ffi::CString::new(text).expect("valid C string")
@@ -145,32 +111,17 @@ pub(crate) fn create_unique_node(label: &str) -> *mut hypha_ffi::HyphaNode {
 }
 
 /// Collects the metrics one call emits. `user_data` points to the list.
-extern "C" fn collect_metric(
-    name: *const c_char,
-    name_len: usize,
-    value: u64,
-    user_data: *mut c_void,
-) {
-    let list = unsafe { &mut *user_data.cast::<Vec<(String, u64)>>() };
-    let bytes = unsafe { std::slice::from_raw_parts(name.cast::<u8>(), name_len) };
-    list.push((String::from_utf8_lossy(bytes).into_owned(), value));
-}
-
-pub(crate) fn collect_metrics(
-    read: impl FnOnce(HyphaMetricCallback, *mut c_void) -> HyphaStatus,
-) -> Result<Vec<(String, u64)>, HyphaStatus> {
-    let mut list = Vec::new();
-    let status = read(Some(collect_metric), (&raw mut list).cast());
-    if status == HyphaStatus::Ok { Ok(list) } else { Err(status) }
-}
-
-/// Every metric of `node`, in emission order. Fails the test when the call fails.
-#[allow(clippy::expect_used, reason = "a failed metrics read is a test setup failure")]
+/// Every metric of `node`, or of the process alone for a null `node`, in emission order,
+/// read through the safe function the Rust SDK uses.
 pub(crate) fn node_metrics(node: *const HyphaNode) -> Vec<(String, u64)> {
-    collect_metrics(|callback, user_data| unsafe {
-        hypha_ffi::hypha_node_metrics(node, callback, user_data)
-    })
-    .expect("hypha_node_metrics succeeds")
+    let mut list = Vec::new();
+    // SAFETY: a test passes null or a live handle from `hypha_node_create`, which points to
+    // the runtime's node.
+    let node = unsafe { node.as_ref() };
+    hypha_node::safe::node_metrics(node, &mut |metric, value| {
+        list.push((metric.to_owned(), value));
+    });
+    list
 }
 
 /// The value of the named metric of `node`, or `None` when the node does not emit that name.
@@ -264,4 +215,20 @@ pub(crate) fn stored_text(value: &HyphaConfigValue) -> &[u8] {
         return &[];
     }
     unsafe { std::slice::from_raw_parts(value.text.cast::<u8>(), value.text_len) }
+}
+
+/// The reason of the last refusal on the calling thread (`hypha_last_error`).
+pub(crate) fn last_error() -> String {
+    let mut length = 0_usize;
+    let sized = unsafe { hypha_ffi::hypha_last_error(std::ptr::null_mut(), 0, &raw mut length) };
+    assert!(sized == hypha_ffi::HyphaStatus::Ok || sized == hypha_ffi::HyphaStatus::TooLarge);
+    let mut buffer = vec![0_u8; length];
+    assert_eq!(
+        unsafe {
+            hypha_ffi::hypha_last_error(buffer.as_mut_ptr().cast(), buffer.len(), &raw mut length)
+        },
+        hypha_ffi::HyphaStatus::Ok
+    );
+    buffer.truncate(length);
+    String::from_utf8_lossy(&buffer).into_owned()
 }

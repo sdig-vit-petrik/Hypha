@@ -1,6 +1,5 @@
 //! A publisher whose node was destroyed sends nothing: its loan and its send are refused
 //! with `InvalidState` (#97). Before, it went on reporting sends after its node left.
-#![allow(clippy::expect_used, reason = "a failed test setup should stop the test with its message")]
 
 mod common;
 use common::replay::{create_pubsub, send_payload};

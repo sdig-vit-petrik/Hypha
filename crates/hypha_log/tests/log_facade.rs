@@ -1,5 +1,5 @@
 //! Records of the `log` crate reach the engine, and the module level decides.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
 
@@ -48,6 +48,11 @@ fn a_log_record_reaches_a_sink_only_at_the_module_level_body() -> TestResult {
         content.contains("[WARN] [iceoryx2/service] origin with a module path\n"),
         "module path was not mapped to an engine name: {content}"
     );
+    // A caller that asks first gets the same answer the record gets (#193).
+    let asks = |level| log::Metadata::builder().level(level).target("hypha/test_facade").build();
+    assert!(log::logger().enabled(&asks(log::Level::Warn)));
+    assert!(!log::logger().enabled(&asks(log::Level::Trace)));
+    log::logger().flush();
     Ok(())
 }
 

@@ -209,7 +209,10 @@ impl FoxgloveServer {
     }
 
     // Each handle has a distinct synchronization role and is shared with the listener thread.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the worker takes its socket, queue and counters; a struct would bundle them for one call only"
+    )]
     fn run_client_worker(
         client_id: usize,
         mut ws: WebSocket<TcpStream>,
@@ -476,8 +479,8 @@ impl Drop for FoxgloveServer {
 /// The (parent, child) frame pairs a `tf2_msgs/TFMessage` payload carries, or
 /// `None` when it does not decode.
 fn tf_frame_pairs(payload: &[u8]) -> Option<Vec<(String, String)>> {
-    use hypha_node::sdk::message::DecodeOwned;
-    let message = hypha_node::sdk::msgs::tf2_msgs::TFMessage::decode_from(payload).ok()?;
+    use hypha_sdk::message::DecodeOwned;
+    let message = hypha_sdk::msgs::tf2_msgs::TFMessage::decode_from(payload).ok()?;
     let mut pairs: Vec<_> = message
         .transforms
         .into_iter()

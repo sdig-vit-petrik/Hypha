@@ -1,10 +1,11 @@
 //! The C ABI wrappers of `hypha_node::cycle::image`.
 
+use crate::boundary::try_guard;
 use crate::boundary::{handle_mut, handle_ref, require_non_null, write_out};
-use crate::status::try_guard;
 use hypha_node::safe::{
-    EmissionView, ImageView, emission_commit, emission_reserve, image_alive, image_binding,
-    image_held, image_reject_sample, image_sample, image_set_ignored,
+    EmissionView, ImageView, emission_commit, emission_lend, emission_reserve, emission_return,
+    emission_send, emission_set_deadline, image_alive, image_binding, image_held,
+    image_reject_sample, image_sample, image_set_ignored,
 };
 use hypha_node::status::HyphaStatus;
 use hypha_node::{
@@ -27,14 +28,15 @@ pub unsafe extern "C" fn hypha_cycle_image_sample(
     try_guard(|| {
         let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(out)?;
-        let sample = image_sample(view, binding_index, sample_index)?;
+        let sample = HyphaCycleSampleView::from(image_sample(view, binding_index, sample_index)?);
         unsafe { write_out(out, sample) }
     })
 }
 
 /// Reserve a transport loan of `len` payload bytes for one message of `output_index`. On
 /// `HYPHA_STATUS_OK`, `*out` is exactly `len` writable bytes, owned by the library until
-/// `hypha_cycle_emission_commit` or the end of the step. A null `*out` with
+/// `hypha_cycle_emission_commit` or the end of the step. The bytes are unspecified until
+/// written: the caller writes every byte of the message. A null `*out` with
 /// `HYPHA_STATUS_OK` means the message was dropped: write nothing and do not commit. An
 /// unknown index, a `len` above the payload limit, a message past the per-step count, an
 /// allocation failure or a reserve while one is open is latched and returned. A null
@@ -75,6 +77,97 @@ pub unsafe extern "C" fn hypha_cycle_emission_commit(
     })
 }
 
+/// Ask that the triggered cycle runs a step with no sample at framework time `at_nanos`, in
+/// nanoseconds on the clock of the step's `HyphaCycleTime` (simulated time, else wall time), or with
+/// `armed` zero drop the request and ignore `at_nanos`. A request replaces the earlier one;
+/// the step at it clears it, a sample before it leaves it, and an instant not after the
+/// current step runs on the next turn. `InvalidState` in the step of a rate cycle, nothing
+/// else is latched; `InvalidArgument` for a null `emission`.
+///
+/// # Safety
+/// `emission` must be valid for the current callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_cycle_emission_set_deadline(
+    emission: *mut HyphaCycleEmission,
+    at_nanos: i64,
+    armed: u8,
+) -> HyphaStatus {
+    try_guard(|| {
+        let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
+        Ok(emission_set_deadline(view, (armed != 0).then_some(at_nanos))?)
+    })
+}
+
+/// Lend `capacity` payload bytes of output `output_index` for one message the step writes
+/// in place, as `hypha_publisher_reserve_frame` does for a publisher. On `Ok`, `*out` points
+/// to `capacity` writable bytes, zeros, never an earlier frame's, and `*token` names the loan
+/// for `hypha_cycle_emission_send` or `hypha_cycle_emission_return`; the bytes are valid
+/// until one of them or the end of the step, which returns the loan unsent. A step may hold
+/// several loans, of any outputs, beside a reserve. The message counts against the output's
+/// per-step count from here. Nothing latches: `PoolExhausted` and `LoanLimit` when no loan is
+/// free (a refusal is no lost message and counts nothing), `ResourceLimit` past the count,
+/// `TooLarge` past the payload limit, `InvalidArgument` for an unknown output or a null
+/// pointer; `*out` is null and `*token` zero on any of them. The latched error of the step
+/// is returned as such.
+/// # Safety
+/// `emission` must be valid for the current callback. `out` and `token` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_cycle_emission_lend(
+    emission: *mut HyphaCycleEmission,
+    output_index: u32,
+    capacity: usize,
+    out: *mut *mut u8,
+    token: *mut u64,
+) -> HyphaStatus {
+    try_guard(|| {
+        let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
+        unsafe {
+            write_out(out, std::ptr::null_mut())?;
+            write_out(token, 0)?;
+        }
+        let (lent, buffer) = emission_lend(view, output_index, capacity)?;
+        unsafe {
+            write_out(out, buffer.as_mut_ptr())?;
+            write_out(token, lent)
+        }
+    })
+}
+
+/// Stage the loan `token` for dispatch after the step with its first `len` bytes: the
+/// message is sent shrunk to them, in the order of the step's sends and commits, after a
+/// successful step. The loan is consumed either way. `InvalidArgument`, nothing staged, for
+/// a token the step does not hold (sent, returned, or of another step) or a `len` past the
+/// loan; the latched error of the step as such.
+/// # Safety
+/// `emission` must be valid for the current callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_cycle_emission_send(
+    emission: *mut HyphaCycleEmission,
+    token: u64,
+    len: usize,
+) -> HyphaStatus {
+    try_guard(|| {
+        let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
+        Ok(emission_send(view, token, len)?)
+    })
+}
+
+/// Return the loan `token` unsent: its slot goes back to the pool and it no longer counts
+/// against the output's per-step count. `InvalidArgument` for a token the step does not
+/// hold.
+/// # Safety
+/// `emission` must be valid for the current callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_cycle_emission_return(
+    emission: *mut HyphaCycleEmission,
+    token: u64,
+) -> HyphaStatus {
+    try_guard(|| {
+        let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
+        Ok(emission_return(view, token)?)
+    })
+}
+
 /// Read the held sample of one image binding: the newest usable sample it captured. The
 /// payload is valid only during the callback. `NotAvailable` while `has_held` is zero;
 /// `InvalidArgument` for a null pointer or an unknown binding.
@@ -90,7 +183,7 @@ pub unsafe extern "C" fn hypha_cycle_image_held(
     try_guard(|| {
         let image_view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(view)?;
-        let sample = image_held(image_view, binding_index)?;
+        let sample = HyphaCycleSampleView::from(&*image_held(image_view, binding_index)?);
         unsafe { write_out(view, sample) }
     })
 }

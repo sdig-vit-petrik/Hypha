@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use hypha_node::sdk::codec::{CodecError, Reader};
+use hypha_sdk::codec::{CodecError, Reader};
 
 use crate::msg_reflect::{MessageSchema, WalkEvent, format_significant, walk};
 
@@ -335,7 +335,10 @@ pub fn encode_scalar(type_name: &str, value: &ScalarValue) -> Result<Vec<u8>, St
                 return Err(format!("{number} is out of range for float32"));
             }
             // The range is checked above; the narrowing rounds to the nearest float32.
-            #[allow(clippy::cast_possible_truncation)]
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a float32 field is written as f32: the narrowing is the field's own type"
+            )]
             let narrow = *number as f32;
             Ok(narrow.to_le_bytes().to_vec())
         }

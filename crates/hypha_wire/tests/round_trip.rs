@@ -1,9 +1,8 @@
 //! A sealed frame carrying codec-written payload round-trips through the codec.
-#![allow(
+#![expect(
     clippy::expect_used,
-    clippy::unwrap_used,
     clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
+    reason = "a failing test stops with its message"
 )]
 
 use hypha_wire::codec::Reader;
@@ -48,7 +47,8 @@ fn a_truncated_payload_is_refused() {
     let header = seal(topic(), metadata(), 0, &payload);
     assert_eq!(
         verify(topic(), &header, &payload[..payload.len() - 1]),
-        Err(ParseError::CrcMismatch)
+        Err(ParseError::LengthMismatch),
+        "the header's payload_len is one byte past the slice"
     );
 }
 

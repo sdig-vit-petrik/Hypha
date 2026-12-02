@@ -1,5 +1,5 @@
 //! Tests for the `hypha topic echo -p` row format.
-#![allow(clippy::expect_used)]
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::fmt::Write as _;
 
@@ -111,7 +111,7 @@ fn a_recursive_definition_is_refused_at_the_depth_limit() {
 /// A plot accepts the deepest nesting it allows and refuses one level more.
 #[test]
 fn nesting_is_limited_to_max_nesting_depth() {
-    use hypha_node::sdk::msgdef::spec::MAX_NESTING_DEPTH;
+    use hypha_sdk::msgdef::spec::MAX_NESTING_DEPTH;
     // `levels` nested messages below the root: pkg/T1 .. pkg/T{levels}.
     let chain = |levels: usize| {
         let separator = "=".repeat(80);

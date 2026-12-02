@@ -11,12 +11,14 @@
 #include "hypha/hypha.h"
 #include "hypha/testing.h"
 #include "hypha/testing/mcap_replay.h"
+#include "hypha/tf/replay.h"
 
 #include "test_types.h"
 
 #include <gtest/gtest.h>
 #include <std_msgs/Float64.h>
 #include <std_msgs/UInt32.h>
+#include <std_msgs/UInt8MultiArray.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -431,6 +433,48 @@ TEST_F(McapReplayTest, ALiteralTopicNeedsOnlyAConfigContextForItsLimit)
     EXPECT_EQ(literal.verdicts, wanted);
 }
 
+TEST_F(McapReplayTest, AViewPortIsFedThePlainMessageOfItsTopic)
+{
+    using Blob = std_msgs::UInt8MultiArray;
+    const ParameterFile viewFile(
+        "hypha_mcap_replay_view.toml",
+        "[ports.inputs.latest]\nsilence_ms = 1000\n[ports.inputs.arrivals]\nsilence_ms = 1000\n"
+    );
+    const hypha::ConfigContext context(viewFile.path());
+
+    /// `/blob` read in place, as a point-cloud pipeline reads its clouds (#398).
+    class Viewer final : public hypha::CycleNode
+    {
+      public:
+        Latest<hypha::View<Blob>>         latest{*this, "latest", hypha::Topic{"/blob"}};
+        Arrivals<hypha::View<Blob>>       arrivals{*this, "arrivals", hypha::Topic{"/blob"}};
+        std::vector<std::vector<uint8_t>> latestSeen;
+        std::vector<std::vector<uint8_t>> arrived;
+
+        void step(const hypha::CycleTime&) override
+        {
+            if (this->latest.fresh()) {
+                this->latestSeen.emplace_back(this->latest->data.begin(), this->latest->data.end());
+            }
+            for (const hypha::ViewPtr<Blob>& sample : this->arrivals.samples()) {
+                this->arrived.emplace_back(sample->data.begin(), sample->data.end());
+            }
+        }
+    };
+
+    Viewer      viewer;
+    StepHarness harness{viewer};
+    McapReplay  replay{kFixture, kRate};
+    replay.feed(viewer.latest);
+    replay.feed(viewer.arrivals);
+    while (replay.stepDue()) {
+        harness.step(viewer, replay.next(harness));
+    }
+    const std::vector<std::vector<uint8_t>> recorded{{1, 2}, {3, 4, 5}};
+    EXPECT_EQ(viewer.latestSeen, recorded);
+    EXPECT_EQ(viewer.arrived, recorded);
+}
+
 TEST(McapReplayRefusal, AFileThatDoesNotOpenIsRefusedWithTheReadersText)
 {
     const std::string missing = std::string(HYPHA_TEST_DATA_DIR) + "/no_such_fixture.mcap";
@@ -615,6 +659,44 @@ TEST_F(McapReplayTest, AnEndTimeBeforeTheLastFedSampleChangesNothing)
     this->useParameters(kTrackerParameters);
     const Replayed replayed = replayTracker(kFixture, Time::fromNanos(kBase + 100 * kMilli));
     EXPECT_EQ(replayed.steps.size(), expectedSteps().size());
+}
+
+/// Looks up `map` -> `base` at the fixture's two TF stamps and between them, each step.
+class TfReader final : public hypha::CycleNode
+{
+  public:
+    hypha::Transforms tf{*this};
+
+    std::optional<double> atFirst;
+    std::optional<double> atSecond;
+    std::optional<double> between;
+
+    void step(const hypha::CycleTime&) override
+    {
+        const auto x = [this](int64_t ms) -> std::optional<double> {
+            const auto found = this->tf.lookup("map", "base", Time::fromNanos(kBase + ms * kMilli));
+            return found ? std::optional<double>(found->transform.translation.x) : std::nullopt;
+        };
+        this->atFirst = x(20);
+        this->atSecond = x(120);
+        this->between = x(70);
+    }
+};
+
+TEST_F(McapReplayTest, ATransformsPortIsFedTheTfOfTheRecording)
+{
+    TfReader    reader;
+    StepHarness harness{reader};
+    McapReplay  replay{kFixture, kRate};
+    hypha::testing::feed(replay, reader.tf);
+    // The first step after B+120, the second transform's send time, finds both.
+    while (replay.stepDue() && !reader.atSecond.has_value()) {
+        harness.step(reader, replay.next(harness));
+    }
+    ASSERT_TRUE(reader.atSecond.has_value()) << "the recording's second /tf reached the port";
+    EXPECT_EQ(reader.atFirst, std::optional<double>(1.0));
+    EXPECT_EQ(reader.atSecond, std::optional<double>(2.0));
+    EXPECT_EQ(reader.between, std::optional<double>(1.5)) << "interpolated between the stamps";
 }
 
 TEST_F(McapReplayTest, NextAfterTheEndTimeIsRefused)

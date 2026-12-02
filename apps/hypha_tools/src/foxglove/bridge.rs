@@ -4,8 +4,8 @@
 
 use super::server::{FoxgloveServer, ServerOptions, epoch_nanos_now};
 use crate::{CLOCK_TOPIC, lock};
-use hypha_node::sdk::SchemaIdentityCache;
-use hypha_node::sdk::{BusNode, SampleIdentity};
+use hypha_sdk::SchemaIdentityCache;
+use hypha_sdk::{BusNode, SampleIdentity};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -49,7 +49,9 @@ struct PendingSample {
 
 #[derive(Default)]
 struct BridgeState {
-    channel_by_topic: HashMap<String, u32>,
+    /// The channel of each topic and the schema hash of the stream it carries: the first
+    /// stream seen on the name, since a Foxglove channel is one topic of one schema.
+    channel_by_topic: HashMap<String, (u32, u64)>,
     /// The one most recent sample seen on a topic whose schema has not yet
     /// resolved.
     pending_by_topic: HashMap<String, PendingSample>,
@@ -117,7 +119,7 @@ impl FoxgloveBridge {
                 .config
                 .topics
                 .iter()
-                .any(|pattern| hypha_node::sdk::topic_matches_pattern(pattern, topic))
+                .any(|pattern| hypha_sdk::topic_matches_pattern(pattern, topic))
     }
 
     /// Reports a schema failure once per topic.
@@ -137,7 +139,7 @@ impl FoxgloveBridge {
             return;
         }
         let Some(clock_ns) =
-            hypha_node::sdk::RosTime::decode_clock(bytes).map(hypha_node::sdk::RosTime::as_nanos)
+            hypha_sdk::RosTime::decode_clock(bytes).map(hypha_sdk::RosTime::as_nanos)
         else {
             return;
         };
@@ -183,8 +185,14 @@ impl FoxgloveBridge {
             return false;
         }
         let now_ns = epoch_nanos_now();
-        #[allow(clippy::cast_possible_truncation)]
-        #[allow(clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a positive rate gives a whole, non-negative interval in nanoseconds"
+        )]
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "a positive rate gives a whole, non-negative interval in nanoseconds"
+        )]
         let min_interval_ns = (1e9 / max_rate).floor() as u64;
 
         let mut state = lock(&self.state);
@@ -211,8 +219,18 @@ impl FoxgloveBridge {
         timestamp_ns: u64,
         payload: &Arc<[u8]>,
     ) -> Option<u32> {
-        if let Some(id) = self.lock_state().channel_by_topic.get(topic).copied() {
-            return Some(id);
+        let known = self.lock_state().channel_by_topic.get(topic).copied();
+        if let Some((id, stream)) = known {
+            if stream == schema_hash {
+                return Some(id);
+            }
+            self.warn_unresolved(
+                topic,
+                &format!(
+                    "its channel carries the first stream seen on the name; the samples of the stream of schema {schema_hash:016x} are not served"
+                ),
+            );
+            return None;
         }
 
         // The state is not locked here: a report takes that lock itself.
@@ -232,7 +250,7 @@ impl FoxgloveBridge {
 
         let new_id = self.server.add_channel(topic, &identity.data_type, &identity.definition);
         let mut state = self.lock_state();
-        state.channel_by_topic.insert(topic.to_owned(), new_id);
+        state.channel_by_topic.insert(topic.to_owned(), (new_id, schema_hash));
         if let Some(pending) = state.pending_by_topic.remove(topic) {
             drop(state);
             self.latch(topic, new_id, pending.timestamp_ns, pending.payload);

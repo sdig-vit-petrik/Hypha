@@ -15,7 +15,7 @@ mode = "safe"
 "#;
 
 #[test]
-#[allow(clippy::unwrap_used, clippy::float_cmp)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn scalar_parameters_are_flattened_and_typed() {
     let params = common::from_text(VALID, "test.toml").unwrap();
     assert_eq!(params.value("enabled"), Some(&ParamValue::Bool(true)));
@@ -32,7 +32,7 @@ fn malformed_toml_and_non_scalars_are_rejected() {
 }
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn environment_references_are_substituted_in_string_values() {
     let params =
         common::from_text("home = '${PATH}/hypha'\nunchanged = '$PATH'\n", "environment.toml")
@@ -44,7 +44,7 @@ fn environment_references_are_substituted_in_string_values() {
 }
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn an_unset_variable_is_refused_naming_file_key_and_variable() {
     let source = "[ports.inputs.x]\ntopic = '${HYPHA_TEST_VARIABLE_THAT_MUST_NOT_EXIST}'\n";
     let missing = common::from_text(source, "missing.toml").unwrap_err();
@@ -60,7 +60,7 @@ fn an_unset_variable_is_refused_naming_file_key_and_variable() {
 }
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn an_empty_variable_is_refused_naming_file_key_and_variable() {
     hypha_testkit::set_env("HYPHA_TEST_EMPTY_VARIABLE_K2", "");
     let source = "[[sensors]]\ntopic = '/imu${HYPHA_TEST_EMPTY_VARIABLE_K2}'\n";
@@ -72,7 +72,7 @@ fn an_empty_variable_is_refused_naming_file_key_and_variable() {
 }
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn invalid_environment_references_are_rejected() {
     let unterminated = common::from_text("value = '${PATH'\n", "unterminated.toml").unwrap_err();
     assert_eq!(unterminated.reason, "unterminated environment reference");
@@ -82,7 +82,7 @@ fn invalid_environment_references_are_rejected() {
 }
 
 #[test]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn configuration_can_be_loaded_from_a_file() {
     let path =
         std::env::temp_dir().join(format!("hypha_core_parameters_{}.toml", std::process::id()));
@@ -94,7 +94,7 @@ fn configuration_can_be_loaded_from_a_file() {
 }
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn a_value_keeps_the_type_the_file_gave_it() {
     let params =
         common::from_text("quoted = \"5\"\nnumber = 5\nflag = true\n", "typed.toml").unwrap();
@@ -117,7 +117,7 @@ max_size = 1048576
 "#;
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn the_log_table_stays_out_of_the_flat_parameters() {
     let params = common::from_text(WITH_LOG, "log.toml").unwrap();
     assert!(!params.has("log.level"));
@@ -128,7 +128,7 @@ fn the_log_table_stays_out_of_the_flat_parameters() {
 }
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn the_log_table_is_returned_unchanged() {
     let params = common::from_text(WITH_LOG, "log.toml").unwrap();
     let parsed: toml::Table = toml::from_str(WITH_LOG).unwrap();
@@ -136,14 +136,14 @@ fn the_log_table_is_returned_unchanged() {
 }
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn a_file_without_a_log_table_gives_none() {
     let params = common::from_text(VALID, "plain.toml").unwrap();
     assert!(params.log_table().is_none());
 }
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn a_log_value_that_is_not_a_table_is_refused() {
     let error = common::from_text("log = \"debug\"\n", "bad.toml").unwrap_err();
     assert_eq!(error.key, "log");
@@ -152,7 +152,7 @@ fn a_log_value_that_is_not_a_table_is_refused() {
 }
 
 #[test]
-#[allow(clippy::unwrap_used)]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 fn reserved_names_are_node_name_only() {
     let source = r#"
 use_sim_time = true
@@ -177,4 +177,28 @@ ki = 0.2
     );
     assert_eq!(params.unread_keys_under("controller"), vec!["controller.ki"]);
     assert_eq!(params.unread_keys_under("node"), vec!["node.unexpected"]);
+}
+
+#[test]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
+fn is_read_reports_a_read_without_making_one() {
+    let params = common::from_text("kp = 1.0\nki = 0.2\n", "is_read.toml").unwrap();
+    assert!(params.value("kp").is_some());
+
+    assert!(params.is_read("kp"));
+    assert!(!params.is_read("ki"));
+    assert!(!params.is_read("absent"));
+    assert_eq!(params.unread_keys(), vec!["ki"]);
+}
+
+/// The debug form of a parameter set shows the keys it read and ignored (#193).
+#[test]
+#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
+fn the_debug_form_lists_the_read_and_the_ignored_keys() {
+    let params = common::from_text(VALID, "test.toml").unwrap();
+    assert!(params.value("count").is_some());
+    assert!(params.ignore("drive", "set for a later release"));
+    let debug = format!("{params:?}");
+    assert!(debug.contains("\"count\""), "{debug}");
+    assert!(debug.contains("set for a later release"), "{debug}");
 }

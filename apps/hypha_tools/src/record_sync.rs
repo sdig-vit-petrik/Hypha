@@ -5,12 +5,12 @@
 
 use std::time::Instant;
 
-use hypha_node::sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber};
+use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber};
 
 use crate::CLOCK_TOPIC;
 use crate::replay_bus;
 use crate::replay_sync::{self, PROGRESS_DATA_TYPE, PROGRESS_DEFINITION, PROGRESS_TOPIC, Progress};
-use hypha_node::sdk::clock_barrier::{self, PROGRESS_MAX_PAYLOAD_BYTES, Participants};
+use hypha_sdk::clock_barrier::{self, PROGRESS_MAX_PAYLOAD_BYTES, Participants};
 
 /// Samples of [`CLOCK_TOPIC`] the recorder keeps while it drains them.
 const CLOCK_DEPTH: usize = 8;
@@ -69,9 +69,14 @@ impl SyncState {
         }
     }
 
-    /// The report to send now, when the newest sample has not been reported and every
-    /// participant has acknowledged it. Its clock is the sample's value, which the
-    /// recorder can claim only because it has drained the followed topics first.
+    /// The report to send now: the newest sample, once, when it has not been reported. Its
+    /// clock is the sample's value, which the recorder can claim only because it has
+    /// drained the followed topics first.
+    ///
+    /// The recorder waits for no other participant. The player sends a value again while
+    /// any participant sent a sample in the round, and settles it only by a round in which
+    /// none did: the recorder drained in that round what the rounds before it sent, so every
+    /// output up to a settled value is recorded (replay-flow-control.md §4.3).
     #[must_use]
     pub fn due(&self) -> Option<Progress> {
         let (clock_nanos, sent) = self.newest?;
@@ -83,13 +88,13 @@ impl SyncState {
         {
             return None;
         }
-        let required = self.participants.names();
-        if !clock_barrier::unacknowledged(&self.participants, &required, sent, clock_nanos)
-            .is_empty()
-        {
-            return None;
-        }
-        Some(Progress { node: self.own.clone(), clock_nanos, clock_sent_nanos: sent })
+        Some(Progress {
+            node: self.own.clone(),
+            clock_nanos,
+            clock_sent_nanos: sent,
+            next_nanos: clock_barrier::NO_NEXT_EVENT,
+            sent: 0,
+        })
     }
 
     fn has_reported(&self) -> bool {
@@ -134,9 +139,9 @@ impl SyncParticipant {
         let clock = bus
             .subscribe_raw_with_schema(
                 CLOCK_TOPIC,
-                hypha_node::sdk::msgs::rosgraph_msgs::Clock::TYPE_NAME,
-                hypha_node::sdk::msgs::rosgraph_msgs::Clock::SCHEMA_HASH,
-                hypha_node::sdk::SubscriberOptions::default().keeping(CLOCK_DEPTH),
+                hypha_sdk::msgs::rosgraph_msgs::Clock::TYPE_NAME,
+                hypha_sdk::msgs::rosgraph_msgs::Clock::SCHEMA_HASH,
+                hypha_sdk::SubscriberOptions::default().keeping(CLOCK_DEPTH),
             )
             .map_err(|error| format!("cannot read {CLOCK_TOPIC}: {error}"))?;
         let progress_in = replay_bus::progress_subscriber(bus)
@@ -175,8 +180,13 @@ impl SyncParticipant {
 
     fn announce(&mut self) -> Result<(), String> {
         self.last_hello = Instant::now();
-        let hello =
-            Progress { node: self.state.own().to_string(), clock_nanos: 0, clock_sent_nanos: 0 };
+        let hello = Progress {
+            node: self.state.own().to_string(),
+            clock_nanos: 0,
+            clock_sent_nanos: 0,
+            next_nanos: clock_barrier::NO_NEXT_EVENT,
+            sent: 0,
+        };
         let payload = replay_sync::encode_progress(&hello)?;
         if self.progress_out.publish(&payload) {
             Ok(())
@@ -199,8 +209,8 @@ impl SyncParticipant {
         {
             let bytes =
                 received.bytes().ok_or_else(|| format!("a malformed sample on {CLOCK_TOPIC}"))?;
-            let nanos = hypha_node::sdk::RosTime::decode_clock(bytes)
-                .map(hypha_node::sdk::RosTime::as_nanos)
+            let nanos = hypha_sdk::RosTime::decode_clock(bytes)
+                .map(hypha_sdk::RosTime::as_nanos)
                 .ok_or_else(|| format!("{CLOCK_TOPIC}: not one ROS time under a second"))?;
             let sent = received
                 .identity()
@@ -238,14 +248,20 @@ impl SyncParticipant {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tests {
     use super::*;
 
     const OWN: &str = "hypha_record";
 
     fn report(node: &str, clock_nanos: u64, clock_sent_nanos: u64) -> Progress {
-        Progress { node: node.to_string(), clock_nanos, clock_sent_nanos }
+        Progress {
+            node: node.to_string(),
+            clock_nanos,
+            clock_sent_nanos,
+            next_nanos: clock_barrier::NO_NEXT_EVENT,
+            sent: 0,
+        }
     }
 
     fn state() -> SyncState {
@@ -260,13 +276,15 @@ mod tests {
     }
 
     #[test]
-    fn it_waits_for_another_participant_to_acknowledge_the_sample() {
+    fn it_answers_a_sample_without_waiting_for_another_participant() {
         let mut sync = state();
         sync.on_report(&report("node_a", 50, 900), Instant::now());
         sync.on_clock(100, 1_000, Instant::now());
-        assert_eq!(sync.due(), None, "node_a has not reached the sample");
-        sync.on_report(&report("node_a", 100, 1_000), Instant::now());
-        assert_eq!(sync.due(), Some(report(OWN, 100, 1_000)));
+        assert_eq!(
+            sync.due(),
+            Some(report(OWN, 100, 1_000)),
+            "the player's rounds wait for node_a"
+        );
     }
 
     #[test]
@@ -286,17 +304,6 @@ mod tests {
         sync.on_report(&report(OWN, 0, 0), Instant::now());
         sync.on_clock(100, 1_000, Instant::now());
         assert_eq!(sync.due(), Some(report(OWN, 100, 1_000)));
-    }
-
-    #[test]
-    fn a_partial_report_does_not_release_the_sample() {
-        let mut sync = state();
-        sync.on_report(&report("node_a", 100, 1_000), Instant::now());
-        sync.on_clock(200, 2_000, Instant::now());
-        sync.on_report(&report("node_a", 150, 2_000), Instant::now());
-        assert_eq!(sync.due(), None, "node_a holds deadlines below 200");
-        sync.on_report(&report("node_a", 200, 2_000), Instant::now());
-        assert_eq!(sync.due(), Some(report(OWN, 200, 2_000)));
     }
 
     #[test]

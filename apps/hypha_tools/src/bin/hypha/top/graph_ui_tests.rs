@@ -1,9 +1,9 @@
 //! Drawing tests of the Graph tab, on a `TestBackend`.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 
 use super::*;
-use hypha_node::sdk::message::EncodeInto as _;
-use hypha_node::sdk::msgs::hypha_msgs::{
+use hypha_sdk::message::EncodeInto as _;
+use hypha_sdk::msgs::hypha_msgs::{
     IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput, NodeIntrospection,
 };
 use ratatui::Terminal;
@@ -25,7 +25,7 @@ fn manifest(name: &str, input: &str, output: &str) -> NodeIntrospection {
         }],
         cycles: vec![IntrospectedCycle {
             name: "on_input".to_string(),
-            trigger: input.to_string(),
+            triggers: vec![input.to_string()],
             ..IntrospectedCycle::default()
         }],
         input_bindings: vec![IntrospectedInput {
@@ -41,7 +41,7 @@ fn receive(state: &mut AppState, manifest: &NodeIntrospection) {
     let mut buffer = vec![0_u8; manifest.encoded_len()];
     let length = manifest.encode_into(&mut buffer).unwrap();
     buffer.truncate(length);
-    let hash = hypha_node::sdk::schema_hash_from_md5(NodeIntrospection::SCHEMA_HASH).unwrap();
+    let hash = hypha_sdk::schema_hash_from_md5(NodeIntrospection::SCHEMA_HASH).unwrap();
     state.on_sample(&format!("/{}/introspection", manifest.node), hash, &buffer);
 }
 

@@ -3,7 +3,7 @@
 
 use crate::cli::parse_cli;
 use clap::{Parser, Subcommand};
-use hypha_node::sdk::parameters::{ParamValue, Parameters};
+use hypha_sdk::parameters::{ParamValue, Parameters};
 use std::path::Path;
 use std::process::ExitCode;
 
