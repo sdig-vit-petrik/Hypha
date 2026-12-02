@@ -1,6 +1,6 @@
 //! What a triggered cycle registers on its `WaitSet`, and that only a destroy after the run
 //! detaches it. The trigger rules are tested in `hypha_cycle` (`tests/trigger_capture.rs`)
-//! and `hypha_runtime` (`trigger_schedule`); the node's refusals and wake-ups in
+//! and `hypha_cycle` (`trigger_schedule`); the node's refusals and wake-ups in
 //! `hypha_node/tests/runtime`.
 
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};

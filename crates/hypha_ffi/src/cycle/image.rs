@@ -1,7 +1,7 @@
 //! The C ABI wrappers of `hypha_node::cycle::image`.
 
+use crate::boundary::try_guard;
 use crate::boundary::{handle_mut, handle_ref, require_non_null, write_out};
-use crate::status::try_guard;
 use hypha_node::safe::{
     EmissionView, ImageView, emission_commit, emission_lend, emission_reserve, emission_return,
     emission_send, emission_set_deadline, image_alive, image_binding, image_held,

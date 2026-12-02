@@ -1,6 +1,6 @@
 //! A `WaitSet` run with timers and subscriptions: how it ends and why, when a timer fires
 //! and what it missed, what wakes it, the age of a delivery, and the execution metrics of
-//! its node. The schedules are tested in `hypha_core` (`timer`) and `hypha_runtime`
+//! its node. The schedules are tested in `hypha_core` (`timer`) and `hypha_cycle`
 //! (`timer_schedule`), the answer rules in `hypha_node`'s `waitset/dispatch/answer_tests.rs`.
 //! The slow-callback counts need a callback that takes host time: they stay in
 //! `hypha_ffi/tests/slow_callback_budget.rs`.

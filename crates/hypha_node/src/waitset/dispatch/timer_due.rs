@@ -1,7 +1,7 @@
 //! When a timer registration is due: the host-clock timers, a cycle's replay grid, and the
 //! rewind that ends the run (FSR-37).
 
-use hypha_runtime::timer_schedule::{callback_deadline, replay_periods};
+use hypha_cycle::timer_schedule::{callback_deadline, replay_periods};
 
 use super::super::replay::{CycleTimer, ReplayDue};
 use super::super::{AttachmentId, HyphaNode, HyphaStatus, Registration, Target, invoke_interval};

@@ -9,7 +9,7 @@
 //! the pending stamps of each port here as plain values. A port is named by its position in
 //! the cycle's trigger list, which is in binding order.
 
-use hypha_cycle::TriggerPorts;
+use crate::TriggerPorts;
 use hypha_time::{FrameworkTime, MonotonicTime};
 
 use crate::replay_steps::ScheduleError;

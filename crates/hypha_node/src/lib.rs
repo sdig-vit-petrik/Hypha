@@ -10,9 +10,9 @@
 //! - `publisher` / `subscriber` / `loan` / `sample` / `qos` / `topic_streams`: endpoints, loans, multi-MD5 stream tracking
 //! - `waitset`: single-threaded event loop, timers, subscriptions, lockstep progress
 //! - `cycle`: cycle registration, sources, tick execution, clock driver
-//! - `config` / `param_topic` / `parameter_parse` / `parameter_constraints` / `port_limits`: TOML parameter & port wiring
+//! - `config` / `param_topic` / `parameter_parse`: TOML parameter & port wiring
 //! - `clock` / `replay_restart` / `node_progress`: framework clock and rewind restarts
-//! - `schema` / `introspection` / `node_state` / `node_health` / `node_discovery` / `metrics` / `log`: schemas, reporting, logging
+//! - `schema` / `introspection` / `node_state` / `node_discovery` / `metrics` / `log`: schemas, reporting, logging
 
 pub mod clean;
 pub mod clock;
@@ -20,7 +20,6 @@ pub mod config;
 pub mod cycle;
 pub mod domain;
 pub mod introspection;
-pub mod introspection_abi;
 pub mod last_error;
 pub mod loan;
 pub mod log;
@@ -28,13 +27,10 @@ pub mod metrics;
 pub mod node;
 pub mod node_checks;
 pub mod node_discovery;
-pub mod node_health;
 pub mod node_progress;
 pub mod node_state;
 pub mod param_topic;
-pub mod parameter_constraints;
 pub mod parameter_parse;
-mod port_limits;
 pub mod process_stop;
 pub mod publisher;
 pub mod qos;
@@ -72,10 +68,9 @@ pub use node_discovery::{HyphaNodeCallback, HyphaNodeInfo};
 pub use param_topic::{
     HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
 };
-pub use parameter_constraints::HyphaNumberConstraint;
 pub use parameter_parse::{
     HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT,
-    HYPHA_CONFIG_VALUE_TEXT, HyphaConfigValue, HyphaParamResult,
+    HYPHA_CONFIG_VALUE_TEXT, HyphaConfigValue, HyphaNumberConstraint, HyphaParamResult,
 };
 pub use publisher::{HyphaPublisher, HyphaPublisherOptions};
 pub use qos::HyphaQos;

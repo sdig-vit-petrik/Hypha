@@ -24,7 +24,7 @@ pub use crate::cycle::{
     input_source_destroy, input_source_in_place, step_cycle_create,
 };
 pub use crate::domain::domain;
-pub use crate::introspection_abi::node_introspect;
+pub use crate::introspection::node_introspect;
 pub use crate::last_error::last_error;
 pub use crate::loan::{
     HyphaLoan, loan_send, loan_shrink, publisher_loan_frame, publisher_reserve_frame,
@@ -74,10 +74,10 @@ pub use hypha_core::port::{
     is_cli_node_name, topic_matches_pattern,
 };
 pub use hypha_core::{message, parameters};
+pub use hypha_cycle::{ResolvedIdentity, clock_barrier};
 pub use hypha_iceoryx2::qos::{DEFAULT_MAX_DEPTH, PoolSize, RESERVED_OBSERVER_SUBSCRIBERS};
 pub use hypha_msgdef as msgdef;
 pub use hypha_msgs as msgs;
-pub use hypha_runtime::{ResolvedIdentity, clock_barrier};
 #[cfg(target_os = "linux")]
 pub use hypha_sys::set_parent_death_signal;
 pub use hypha_sys::{Policy, ReadOnlyMap, Scheduling, map_read_only, set_scheduling};

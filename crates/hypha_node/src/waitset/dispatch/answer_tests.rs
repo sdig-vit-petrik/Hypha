@@ -4,8 +4,8 @@
 
 use super::super::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP};
 use super::super::{HyphaCallbackResult, HyphaStatus, Progression};
-use super::record_action;
-use crate::node_health::ExecutionHealth;
+use super::{Subject, record_action};
+use crate::node_state::ExecutionHealth;
 use crate::status::CallbackAction;
 
 /// What the run loop makes of one answer.
@@ -117,4 +117,16 @@ fn a_step_refuses_an_unknown_action_and_every_answer_round_trips_through_c() {
         assert_eq!(CallbackAction::from(HyphaCallbackResult::from(action)), action, "{action:?}");
         assert_eq!(action.sends_outputs(), action == CallbackAction::Continue, "{action:?}");
     }
+}
+
+#[test]
+fn a_slow_callback_is_named_by_its_topic_its_timer_period_or_its_cycle() {
+    assert_eq!(
+        Subject::Topic("/sensing/lidar/points").to_string(),
+        "topic '/sensing/lidar/points'"
+    );
+    assert_eq!(Subject::Timer(100_000_000).to_string(), "timer 100 ms");
+    assert_eq!(Subject::Timer(2_500_000).to_string(), "timer 2.5 ms");
+    assert_eq!(Subject::Cycle("ekf").to_string(), "cycle 'ekf'");
+    assert_eq!(Subject::Service("/reset").to_string(), "service '/reset'");
 }

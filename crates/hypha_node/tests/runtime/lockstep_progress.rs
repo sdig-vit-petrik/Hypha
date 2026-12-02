@@ -1,6 +1,6 @@
 //! The progress a node in the replay lockstep reports on `/clock_progress`: one report per
 //! `/clock` sample with its send time, after the outputs of its steps, never before a
-//! deadline it names has stepped. The report's fields are computed in `hypha_runtime`
+//! deadline it names has stepped. The report's fields are computed in `hypha_cycle`
 //! (`replay_progress`).
 #![expect(clippy::indexing_slicing, reason = "a test asserts on known values and fails loudly")]
 
@@ -213,7 +213,7 @@ fn a_progress_input_keeps_one_report_of_each_publisher_and_counts_a_burst_past_i
     let message = (
         ReplayProgress::TYPE_NAME,
         ReplayProgress::SCHEMA_HASH,
-        hypha_runtime::replay_progress::REPLAY_PROGRESS_DEFINITION,
+        hypha_cycle::replay_progress::REPLAY_PROGRESS_DEFINITION,
     );
     let drain = |input: &HyphaSubscriber| {
         (std::iter::from_fn(|| receive(input)).count(), input.missing_sequences())

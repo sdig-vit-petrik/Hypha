@@ -42,7 +42,7 @@ pub struct HyphaNode {
     /// (`hypha_core::dispatch::callback_budget`).
     pub(crate) slow_callback_ms: Option<u32>,
     /// Execution counters every `WaitSet` on this node adds to.
-    pub(crate) health: std::sync::Arc<crate::node_health::ExecutionHealth>,
+    pub(crate) health: std::sync::Arc<crate::node_state::ExecutionHealth>,
     /// The checks the application reports about itself, for `~/state`.
     pub(crate) checks: std::sync::Mutex<crate::node_checks::NodeChecks>,
     /// The rows of the node introspection. Endpoints keep a handle to it.
@@ -77,7 +77,7 @@ static SIM_TIME_WARNED: AtomicBool = AtomicBool::new(false);
 /// `1` or `true` simulated time. Any other value is an error: a wrong deployment setting
 /// must stop the node.
 fn sim_time_requested() -> Result<bool, String> {
-    hypha_runtime::clock_barrier::switch_from_env(SIM_TIME_VARIABLE)
+    hypha_cycle::clock_barrier::switch_from_env(SIM_TIME_VARIABLE)
 }
 
 fn warn_sim_time_once() {
@@ -251,8 +251,8 @@ pub fn node_create(
     let config = node_config(parameter_file, config)?;
     let parameters = &*config;
     let parameter_path = config.parameter_file.as_deref();
-    let lockstep = hypha_runtime::clock_barrier::lockstep_from_env()
-        .map_err(|cause| report_invalid(&cause))?;
+    let lockstep =
+        hypha_cycle::clock_barrier::lockstep_from_env().map_err(|cause| report_invalid(&cause))?;
     let use_sim_time = sim_time_requested().map_err(|cause| report_invalid(&cause))?;
     let open_loop = use_sim_time && !lockstep;
     let node_name = effective_node_name(name, parameters)?;

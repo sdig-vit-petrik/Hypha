@@ -1,7 +1,7 @@
 //! The supervision a step reads of its input on simulated time: silence, stagnation, the
 //! fault a step ignores, a sample it rejects, and the log line of each transition. The
 //! supervision rules are tested in `hypha_cycle` (`tests/input_supervision.rs`), the port
-//! tables in `hypha_runtime` (`tests/port_limits.rs`).
+//! tables in `hypha_cycle` (`tests/port_limits.rs`).
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,

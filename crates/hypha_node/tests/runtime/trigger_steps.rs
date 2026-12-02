@@ -1,7 +1,7 @@
 //! The time of a triggered step, the send stamp of its outputs (#239), the wake-up a step
 //! asks for (#465) and a newest-only input (#210). On host time a step is stamped with the
 //! wall time at its start; on simulated time it runs at the trigger sample's send time T and
-//! its outputs carry T. Which sample steps is decided in `hypha_runtime::trigger_schedule`,
+//! its outputs carry T. Which sample steps is decided in `hypha_cycle::trigger_schedule`,
 //! the count of the passed samples in `hypha_cycle`. Every bound below holds by construction.
 #![expect(
     clippy::indexing_slicing,

@@ -539,9 +539,5 @@ pub(super) fn is_detached_in(
 }
 
 #[cfg(test)]
-#[path = "dispatch/subject_tests.rs"]
-mod slow_callback_subject_tests;
-
-#[cfg(test)]
 #[path = "dispatch/answer_tests.rs"]
 mod answer_tests;

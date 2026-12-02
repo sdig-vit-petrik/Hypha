@@ -554,7 +554,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   shared runners are too noisy.
 - Miri runs the Rust that needs no transport, and no node. `scripts/miri.sh`
   runs the tests of `hypha_time`, `hypha_wire`, `hypha_msgdef`, `hypha_cycle`,
-  `hypha_core`, `hypha_runtime`, `hypha_log`, `hypha_msgs` and the node-free tests of
+  `hypha_core`, `hypha_log`, `hypha_msgs` and the node-free tests of
   `hypha_node` under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
   `target-miri/`, with isolation off (the crates read the wall clock and write temp
   files). It finds undefined behaviour, data races and leaks in Rust only: no

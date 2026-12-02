@@ -1,13 +1,13 @@
 //! The node's side of the replay progress contract: the publisher of `/clock_progress`,
 //! the reads of `/clock` the node has seen and the offers of its `WaitSet`s. The rules are
-//! in `hypha_runtime::replay_progress`.
+//! in `hypha_cycle::replay_progress`.
 
 use std::sync::MutexGuard;
 
 use hypha_msgs::hypha_msgs::ReplayProgress;
 
-use hypha_runtime::replay_progress::{self as runtime, REPLAY_PROGRESS_DEFINITION};
-pub(crate) use hypha_runtime::replay_progress::{ClockRead, PROGRESS_TOPIC};
+use hypha_cycle::replay_progress::{self as runtime, REPLAY_PROGRESS_DEFINITION};
+pub(crate) use hypha_cycle::replay_progress::{ClockRead, PROGRESS_TOPIC};
 
 use crate::node::HyphaNode;
 use crate::publisher::{HyphaPublisher, PublisherSettings, open_publisher, send_frame_with};
@@ -170,7 +170,7 @@ fn open_progress_publisher(node: &HyphaNode) -> Result<HyphaPublisher, HyphaStat
         loaned_samples: 0,
         // The report of the longest node name; the node name makes the type variable.
         declaration: Declaration::undeclared(hypha_core::port::PayloadCapacity::Bounded(
-            hypha_runtime::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES,
+            hypha_cycle::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES,
         )),
     };
     let publisher = open_publisher(

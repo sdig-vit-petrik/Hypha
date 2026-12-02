@@ -1,7 +1,7 @@
 //! The simulated-time half of a `WaitSet` run: the `/clock` and `/clock_progress` drains,
 //! and the progress that the cycle's turn offers.
 
-use hypha_runtime::replay_progress::{ProgressTurn, progress_turn};
+use hypha_cycle::replay_progress::{ProgressTurn, progress_turn};
 
 use super::dispatch::{fail_with, is_detached_in};
 use super::{BatchStep, BatchTurn, CallbackDispatcher, Progression, ReceiveFailure, Target};
@@ -137,7 +137,7 @@ impl CallbackDispatcher<'_> {
             ProgressTurn::Withdraw => node_progress::withdraw_progress(self.node, self.waitset),
             ProgressTurn::Offer(read) => {
                 let next = self.next_event().and_then(|nanos| u64::try_from(nanos).ok());
-                let next = next.unwrap_or(hypha_runtime::replay_progress::NO_NEXT_EVENT);
+                let next = next.unwrap_or(hypha_cycle::replay_progress::NO_NEXT_EVENT);
                 node_progress::report_progress(self.node, self.waitset, read, next);
             }
         }

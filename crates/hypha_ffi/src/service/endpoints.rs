@@ -1,18 +1,141 @@
-//! The C ABI of a service's server half: create, answer, defer, destroy.
+//! The C ABI of service clients and servers: create, call, status, answer, defer, destroy.
 
 use std::os::raw::c_void;
 
 use hypha_node::HyphaCallbackResult;
-use hypha_node::safe::{Answer, HyphaNode, HyphaRequest, HyphaServer, RequestView, ServeHandler};
+use hypha_node::safe::{
+    Answer, CallDone, CallResult, HyphaClient, HyphaNode, HyphaRequest, HyphaServer, RequestView,
+    ServeHandler,
+};
 use hypha_node::status::HyphaStatus;
 use hypha_node::waitset::HyphaContextRelease;
 
 use super::{
-    Context, HYPHA_ANSWER_REFUSE, HYPHA_ANSWER_REPLY, HyphaRequestView, HyphaServeCallback,
-    HyphaServiceDesc, declaration,
+    Context, HYPHA_ANSWER_REFUSE, HYPHA_ANSWER_REPLY, HyphaCallDoneCallback, HyphaCallResult,
+    HyphaClientStatus, HyphaRequestView, HyphaServeCallback, HyphaServiceDesc, declaration,
 };
-use crate::boundary::{borrow_bytes, handle_mut, read_in, take_box, write_out};
-use crate::status::try_guard;
+use crate::boundary::{
+    borrow_bytes, handle_mut, handle_ref, read_in, require_non_null, take_box, try_guard, write_out,
+};
+
+struct CDone {
+    function: extern "C" fn(*const HyphaCallResult, *mut c_void) -> HyphaCallbackResult,
+    context: Context,
+}
+
+impl CallDone for CDone {
+    fn done(self: Box<Self>, result: &CallResult) -> hypha_node::safe::CallbackAction {
+        let pointer = self.context.pointer;
+        hypha_node::safe::CallbackAction::from(deliver_result(self.function, result, pointer))
+    }
+}
+
+/// Call `function` with the C view of `result` and `context`.
+pub(super) fn deliver_result(
+    function: extern "C" fn(*const HyphaCallResult, *mut c_void) -> HyphaCallbackResult,
+    result: &CallResult,
+    context: *mut c_void,
+) -> HyphaCallbackResult {
+    let description = result.outcome.to_string();
+    let response = result.outcome.response();
+    let view = HyphaCallResult {
+        outcome: result.outcome.code(),
+        response: response.map_or(std::ptr::null(), <[u8]>::as_ptr),
+        response_len: response.map_or(0, <[u8]>::len),
+        description: description.as_ptr().cast(),
+        description_len: description.len(),
+        sent_nanos: result.sent_nanos,
+        done_nanos: result.done_nanos,
+    };
+    function(&raw const view, context)
+}
+
+/// Create the client `desc` describes. A server need not exist. It is attached to the
+/// node's `WaitSet`, whose run delivers its outcomes; create it before the run.
+///
+/// `InvalidArgument`, `InvalidTopic`, `QosMismatch`, `InvalidState`: as for
+/// `hypha_service_server_create`; `ResourceLimit`: the stream's clients of this kind are
+/// at their limit (a tool node takes one of three slots of its own).
+///
+/// # Safety
+/// `node` is live; `desc` is readable with its texts; `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_service_client_create(
+    node: *mut HyphaNode,
+    desc: *const HyphaServiceDesc,
+    out: *mut *mut HyphaClient,
+) -> HyphaStatus {
+    try_guard(|| {
+        unsafe { write_out(out, std::ptr::null_mut()) }?;
+        let desc = unsafe { read_in(desc) }?;
+        if node.is_null() {
+            return Err(HyphaStatus::InvalidArgument);
+        }
+        let decl = unsafe { declaration(&desc) }?;
+        let shared = unsafe { crate::waitset::share_node(node) };
+        let client = hypha_node::safe::service_client_create(&shared, &decl, false)?;
+        unsafe { write_out(out, Box::into_raw(Box::new(client))) }
+    })
+}
+
+/// Destroy a client. The outcomes of its calls in flight are dropped uncalled, and their
+/// contexts released. Null does nothing.
+///
+/// # Safety
+/// `client` is null or comes from `hypha_service_client_create`, used no more.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_service_client_destroy(client: *mut HyphaClient) {
+    if let Some(client) = unsafe { take_box(client) } {
+        hypha_node::safe::service_client_destroy(*client);
+    }
+}
+
+/// Call with the encoded `request`. `status` receives `HYPHA_CALL_SENT`: `done` runs once
+/// with the outcome, on the `WaitSet` thread at a later turn. Or `HYPHA_CALL_BUSY` (the
+/// client has its limit of calls in flight) or `HYPHA_CALL_TOO_LARGE` (the request is above
+/// the bound): nothing is sent and `done` is not called. `release` runs once with `context`
+/// in every case. `InvalidArgument`: a null argument.
+///
+/// # Safety
+/// `client` is live; `request` points to `len` readable bytes (null when `len` is 0);
+/// `status` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_client_call(
+    client: *const HyphaClient,
+    request: *const u8,
+    len: usize,
+    done: HyphaCallDoneCallback,
+    context: *mut c_void,
+    release: HyphaContextRelease,
+    status: *mut u32,
+) -> HyphaStatus {
+    let context = Context { pointer: context, release };
+    try_guard(|| {
+        let client = unsafe { handle_ref(client) }?;
+        let function = done.ok_or(HyphaStatus::InvalidArgument)?;
+        require_non_null(status)?;
+        let request = if len == 0 { &[][..] } else { unsafe { borrow_bytes(request, len) }? };
+        let called =
+            hypha_node::safe::client_call(client, request, Box::new(CDone { function, context }))?;
+        unsafe { write_out(status, called.code()) }
+    })
+}
+
+/// Read whether a live server of the client's stream exists now. Any thread may call it.
+///
+/// # Safety
+/// `client` is live; `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_client_status(
+    client: *const HyphaClient,
+    out: *mut HyphaClientStatus,
+) -> HyphaStatus {
+    try_guard(|| {
+        let client = unsafe { handle_ref(client) }?;
+        let status = hypha_node::safe::client_status(client);
+        unsafe { write_out(out, HyphaClientStatus { ready: u8::from(status.ready) }) }
+    })
+}
 
 struct CServe {
     function: extern "C" fn(*const HyphaRequestView, *mut c_void) -> HyphaCallbackResult,
@@ -70,7 +193,7 @@ pub unsafe extern "C" fn hypha_service_server_create(
             return Err(HyphaStatus::InvalidArgument);
         }
         let decl = unsafe { declaration(&desc) }?;
-        let shared = unsafe { crate::waitset::configuration::share_node(node) };
+        let shared = unsafe { crate::waitset::share_node(node) };
         let handler = Box::new(CServe { function, context });
         let server = hypha_node::safe::service_serve(&shared, &decl, handler)?;
         unsafe { write_out(out, Box::into_raw(Box::new(server))) }

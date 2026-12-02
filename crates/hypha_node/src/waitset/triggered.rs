@@ -1,8 +1,8 @@
 //! Triggered cycles: one step per sample of any trigger port, and a fallback step when the
-//! triggers fall silent. The schedule rules are in `hypha_runtime::trigger_schedule`.
+//! triggers fall silent. The schedule rules are in `hypha_cycle::trigger_schedule`.
 
 use hypha_cycle::TriggerStep;
-use hypha_runtime::trigger_schedule::{TriggerAdmit, TriggerClock, TriggerEvent, TriggerSchedule};
+use hypha_cycle::trigger_schedule::{TriggerAdmit, TriggerClock, TriggerEvent, TriggerSchedule};
 
 use super::dispatch::{CallbackDispatcher, fail_with, record_action};
 use super::{AttachmentId, Progression};
@@ -10,9 +10,9 @@ use crate::cycle::types::DeadlineRequest;
 use crate::cycle::{Cycle, CycleId, DrainClock};
 use crate::status::Error;
 
-impl From<hypha_runtime::replay_steps::ScheduleError> for Error {
+impl From<hypha_cycle::replay_steps::ScheduleError> for Error {
     /// Every refusal of a schedule is an invalid state of the cycle.
-    fn from(_: hypha_runtime::replay_steps::ScheduleError) -> Self {
+    fn from(_: hypha_cycle::replay_steps::ScheduleError) -> Self {
         Error::InvalidState
     }
 }

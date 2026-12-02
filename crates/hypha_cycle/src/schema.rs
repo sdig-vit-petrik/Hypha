@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use hypha_core::port::{PortError, SchemaSelector, TopicSpec};
@@ -99,10 +99,7 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedCache<K, V> {
     }
 }
 
-/// Lock `mutex`; a poisoned cache or counter still holds valid data, so it is used as is.
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
+use crate::locked;
 
 fn is_resource_limit(cause: &PortError) -> bool {
     matches!(

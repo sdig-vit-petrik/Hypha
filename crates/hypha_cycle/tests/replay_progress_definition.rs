@@ -23,7 +23,7 @@ fn the_replay_progress_definition_matches_the_generator() {
     let root = TypeName { package: "hypha_msgs".to_string(), name: "ReplayProgress".to_string() };
     assert_eq!(
         definition_text(&specs, &root).expect("definition"),
-        hypha_runtime::replay_progress::REPLAY_PROGRESS_DEFINITION
+        hypha_cycle::replay_progress::REPLAY_PROGRESS_DEFINITION
     );
     assert_eq!(
         message_identity(&specs, &root).expect("identity"),

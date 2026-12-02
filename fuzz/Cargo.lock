@@ -877,6 +877,10 @@ dependencies = [
 name = "hypha_cycle"
 version = "0.3.0"
 dependencies = [
+ "hypha_core",
+ "hypha_msgs",
+ "hypha_time",
+ "hypha_wire",
  "log",
 ]
 
@@ -948,20 +952,7 @@ dependencies = [
  "hypha_log",
  "hypha_msgdef",
  "hypha_msgs",
- "hypha_runtime",
  "hypha_sys",
- "hypha_time",
- "hypha_wire",
- "log",
-]
-
-[[package]]
-name = "hypha_runtime"
-version = "0.3.0"
-dependencies = [
- "hypha_core",
- "hypha_cycle",
- "hypha_msgs",
  "hypha_time",
  "hypha_wire",
  "log",

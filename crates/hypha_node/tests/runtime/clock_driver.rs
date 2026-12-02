@@ -1,6 +1,6 @@
 //! A cycle that drives `/clock` for a simulator: what it refuses to become, and a driver
 //! that steps once its participants acknowledged the last value, in any turn order. Its
-//! schedule (start value, resends, timeouts, pace, open loop) is tested in `hypha_runtime`
+//! schedule (start value, resends, timeouts, pace, open loop) is tested in `hypha_cycle`
 //! (`clock_barrier/tests/driver.rs`). The participants are the lockstep stages of
 //! [`crate::lockstep_chain`]; a step identifies a sample by its publisher sequence.
 #![expect(clippy::arithmetic_side_effects, reason = "test arithmetic on small known values")]

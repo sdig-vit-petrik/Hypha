@@ -1,6 +1,6 @@
 //! What the node refuses when a cycle is created, bound, configured and committed, and while
 //! its `WaitSet` runs. The trigger rules of one capture are tested in `hypha_cycle`
-//! (`tests/trigger_capture.rs`) and the port tables in `hypha_runtime` (`tests/port_limits.rs`).
+//! (`tests/trigger_capture.rs`) and the port tables in `hypha_cycle` (`tests/port_limits.rs`).
 
 use std::sync::{Arc, Mutex};
 

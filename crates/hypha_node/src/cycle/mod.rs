@@ -1,10 +1,7 @@
 //! Shared input history and cycle execution across the C ABI.
 
-pub mod driver;
 pub mod image;
 pub mod input_supervision;
-pub mod inspect;
-pub mod introspection;
 pub mod registration;
 pub mod source;
 pub(crate) use source::{DrainClock, DrainStep, drain_at_most};
@@ -13,8 +10,6 @@ pub mod step_cycle;
 pub mod tick;
 pub mod types;
 
-pub(crate) use driver::DriverSetup;
-pub use driver::{cycle_expect_participant, cycle_set_clock_driver};
 pub use image::{
     EmissionView, HyphaCycleEmission, HyphaCycleImage, ImageView, emission_call, emission_commit,
     emission_lend, emission_next_result, emission_requests, emission_reserve, emission_return,
@@ -24,7 +19,6 @@ pub use image::{
 pub use input_supervision::{
     HyphaInputSupervisionRequest, HyphaInputSupervisionResult, cycle_bind_input_supervision,
 };
-pub use inspect::{cycle_binding, cycle_health};
 pub use registration::{
     cycle_bind_input, cycle_bind_output, cycle_commit, cycle_create, cycle_destroy,
     cycle_set_class_based, cycle_set_trigger,
@@ -44,8 +38,11 @@ pub use types::{
 pub(crate) use hypha_cycle::TIME_BASE_BOUND_PERIODS;
 pub(crate) use source::CycleInputSource;
 pub(crate) use source::{check_input_publishers, drain_inputs};
-pub(crate) use state::{Cycle, InputCounts};
-pub use state::{CycleId, CycleSnapshots, CycleStepHandler};
+pub(crate) use state::{Cycle, DriverSetup, InputCounts};
+pub use state::{
+    CycleId, CycleSnapshots, CycleStepHandler, cycle_binding, cycle_expect_participant,
+    cycle_health, cycle_set_clock_driver,
+};
 pub use step_cycle::{
     HyphaStepCycle, RequestState, StepInputSpec, StepOutputSpec, step_cycle_create,
 };

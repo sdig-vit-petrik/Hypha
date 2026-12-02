@@ -5,13 +5,12 @@
 use std::os::raw::c_char;
 
 use hypha_cycle::SupervisionLimits;
-use hypha_runtime::port_limits::{Declared, Port, supervise};
+use hypha_cycle::port_limits::{Declared, Port, PortError, supervise};
 
 use super::registration::CycleStep;
 use super::state::CycleId;
 use super::types::HyphaSupervisionLimits;
 use crate::node::HyphaNode;
-use crate::port_limits::refusal;
 use crate::status::Error;
 
 /// What one input's supervision binding reads: the port table, the checks the code
@@ -143,11 +142,31 @@ fn attach_supervision(
         .runtime
         .set_supervision(binding_index as usize, limits, ignored)
         .map_err(Error::from_code)?;
-    super::introspection::refresh_input_row(
+    super::state::refresh_input_row(
         &registration.input_rows,
         &registration.input_options,
         &registration.runtime,
         binding_index as usize,
     );
     Ok(())
+}
+
+impl From<SupervisionLimits> for HyphaSupervisionLimits {
+    /// The port table reads a limit of one hour at most, so it fits an `i64`; a larger
+    /// value saturates rather than wraps.
+    fn from(limits: SupervisionLimits) -> Self {
+        Self {
+            silence_nanos: i64::try_from(limits.silence_nanos).unwrap_or(i64::MAX),
+            stagnation_nanos: i64::try_from(limits.stagnation_nanos).unwrap_or(i64::MAX),
+        }
+    }
+}
+
+/// The status and the detail text that a refused port table reports.
+fn refusal(error: PortError) -> (Error, String) {
+    let status = match error {
+        PortError::Missing(_) => Error::NotAvailable,
+        PortError::Invalid(_) => Error::InvalidArgument,
+    };
+    (status, error.message().to_owned())
 }

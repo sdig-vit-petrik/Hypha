@@ -318,7 +318,7 @@ fn apply_supervision(
             if before == Some(ignored) {
                 continue;
             }
-            super::introspection::refresh_input_row(rows, options, runtime, index);
+            super::state::refresh_input_row(rows, options, runtime, index);
         }
     }
 }
