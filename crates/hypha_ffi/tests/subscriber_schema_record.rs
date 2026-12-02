@@ -1,5 +1,6 @@
 //! A typed subscriber that passes its definition puts the schema record in the
 //! domain's store.
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::{create_unique_node, unique};
@@ -52,24 +53,14 @@ fn a_typed_subscriber_alone_makes_its_schema_resolvable() {
     let (status, subscriber) = subscribe(subscriber_node, &topic, MD5, DEFINITION);
     assert_eq!(status, HyphaStatus::Ok);
 
-    let mut buffer = vec![0_u8; 256];
-    let mut length = 0_usize;
-    let status = unsafe {
-        hypha_schema_lookup(
-            reader_node,
-            topic.as_ptr().cast(),
-            topic.len(),
-            DATA_TYPE.as_ptr().cast(),
-            DATA_TYPE.len(),
-            MD5.as_ptr().cast(),
-            MD5.len(),
-            buffer.as_mut_ptr().cast(),
-            buffer.len(),
-            &raw mut length,
-        )
-    };
-    assert_eq!(status, HyphaStatus::Ok);
-    assert_eq!(buffer.get(..length), Some(DEFINITION.as_bytes()));
+    // SAFETY: the reader node is live until the end of the test.
+    let definition = hypha_node::safe::schema_lookup(
+        unsafe { reader_node.as_ref() }.expect("the reader node was created"),
+        &topic,
+        DATA_TYPE,
+        MD5,
+    );
+    assert_eq!(definition.as_deref(), Ok(DEFINITION));
     unsafe { hypha_subscriber_destroy(subscriber) };
     unsafe { hypha_node_destroy(reader_node) };
     unsafe { hypha_node_destroy(subscriber_node) };

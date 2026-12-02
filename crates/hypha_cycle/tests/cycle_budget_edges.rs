@@ -37,7 +37,6 @@ fn policy_drops_and_history_eviction_remain_distinct_across_sequence_wrap() {
         history.push(&[2], 1, 1);
         history.push(&[3], 1, 1);
     }
-    runtime.set_arrival_budget(Some(1)).expect("budget");
     runtime
         .run_iteration(
             CycleTime { capture_steady_nanos: 2, ..CycleTime::default() },

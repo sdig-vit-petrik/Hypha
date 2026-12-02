@@ -6,12 +6,11 @@
 //! - `timer_schedule` / `trigger_schedule`: deadline grids and triggered-cycle scheduling
 //! - `clock_barrier` / `replay_progress` / `replay_steps`: lockstep `/clock` replay rules
 //! - `process_restart`: the marker of a `/clock` rewind that the next node restarts for
-//! - `execution` / `executor`: execution counters, snapshots, and run-state helpers
+//! - `execution`: execution counters and snapshots
 
 /// Acknowledgement rules of a lockstep `/clock`: the player and the clock driver.
 pub mod clock_barrier;
 mod execution;
-mod executor;
 pub mod port_limits;
 pub mod process_restart;
 pub mod replay_progress;
@@ -22,5 +21,4 @@ pub mod timer_schedule;
 pub mod trigger_schedule;
 
 pub use execution::{ExecutionCounters, ExecutionSnapshot};
-pub use executor::{RunDriver, RunError, RunState};
 pub use schema::{ResolvedIdentity, SchemaFailure, SchemaHealth, SchemaState, SchemaTransport};

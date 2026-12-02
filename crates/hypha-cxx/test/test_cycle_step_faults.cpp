@@ -3,6 +3,7 @@
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
+#include "hypha/testing/raw_publisher.h"
 #include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
@@ -188,9 +189,9 @@ TEST_F(CycleStepFaultFixture, AnAllocationFailureInTheStepReportsResourceLimit)
 }
 
 /// A raw publisher of Float64 frames on @p topic, which sends any bytes.
-hypha::RawPublisher float64Raw(const std::string& topic)
+hypha::testing::RawPublisher float64Raw(const std::string& topic)
 {
-    return hypha::rawPublisher(
+    return hypha::testing::rawPublisher(
                topic,
                {.dataType = hypha::codec::dataType<Float64>(),
                 .md5 = hypha::codec::md5Sum<Float64>(),
@@ -377,11 +378,10 @@ struct ReadUnchecked
 
 TEST_F(CycleStepFaultFixture, AStepThatReadsAnInputThatIsNotUsableFailsTheRunAndSendsNothing)
 {
-    hypha::Node& nodeRef = *this->node;
-    auto         outputSubscriber =
-        hypha::Node().subscribe<Float64>(hypha::Topic{faultTopic("fault_output")});
-    hypha::Cycle           cycle("unchecked_read");
-    hypha::Latest<Float64> input{
+    hypha::Node&                        nodeRef = *this->node;
+    const hypha_test::Receiver<Float64> sent{faultTopic("fault_output")};
+    hypha::Cycle                        cycle("unchecked_read");
+    hypha::Latest<Float64>              input{
         cycle, hypha::Topic{faultTopic("unchecked_input")}, hypha::unsupervised
     };
     hypha::Output<Float64> command{cycle, "command"};
@@ -397,14 +397,14 @@ TEST_F(CycleStepFaultFixture, AStepThatReadsAnInputThatIsNotUsableFailsTheRunAnd
     EXPECT_EQ(run.reason(), hypha::StopReason::RuntimeFailed);
     EXPECT_NE(output.find("step threw: hypha: input 'source' ("), std::string::npos) << output;
     EXPECT_NE(output.find("never arrived"), std::string::npos) << output;
-    EXPECT_FALSE(outputSubscriber.latestSample().has_value());
+    EXPECT_EQ(sent.count(), 0U);
 }
 
 TEST_F(CycleStepFaultFixture, ANonCanonicalRosTrueReachesTheStepAsTrue)
 {
     hypha::Node&      nodeRef = *this->node;
     const std::string inputTopic = faultTopic("flag");
-    auto              raw = hypha::rawPublisher(
+    auto              raw = hypha::testing::rawPublisher(
                                 inputTopic,
                                 {.dataType = hypha::codec::dataType<std_msgs::Bool>(),
                                  .md5 = hypha::codec::md5Sum<std_msgs::Bool>(),

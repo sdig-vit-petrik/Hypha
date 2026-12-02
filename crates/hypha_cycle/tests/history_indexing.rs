@@ -29,7 +29,6 @@ fn replay_cuts_keep_equal_stamps_for_the_next_step_across_cursor_wrap() {
         }
         let mut capture = BindingCapture::new(&history, CaptureMode::Queued, 1).expect("capture");
         let clock = CaptureClock::Replay { cut_nanos: 20 };
-        assert_eq!(capture.pending_samples_on(&history, clock), 2);
         capture.capture_on(&history, queued(policy), clock);
         let sequence =
             if policy == QueueOverflowPolicy::DropOldest { u64::MAX } else { u64::MAX - 1 };
@@ -58,7 +57,6 @@ fn an_unordered_replay_queue_stops_at_the_first_unadmitted_arrival() {
     }
     let mut capture = BindingCapture::new(&history, CaptureMode::Queued, 1).expect("capture");
     let clock = CaptureClock::Replay { cut_nanos: 25 };
-    assert_eq!(capture.pending_samples_on(&history, clock), 2);
     capture.capture_on(&history, queued(QueueOverflowPolicy::Carry), clock);
     assert_eq!(capture.samples[0].framework_sent_nanos, 10);
     assert_eq!(capture.backlog_samples, 1);

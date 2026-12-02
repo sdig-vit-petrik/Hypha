@@ -61,6 +61,6 @@ impl WaitSetShared {
     /// Whether a run is in progress on the calling thread: the run holds the claim for its
     /// whole length, so a call from one of its callbacks is the only one that sees it.
     pub(crate) fn runs_on_this_thread(&self) -> bool {
-        self.running.is_running() && self.owner.load(Ordering::Acquire) == claim_token()
+        self.is_running() && self.owner.load(Ordering::Acquire) == claim_token()
     }
 }

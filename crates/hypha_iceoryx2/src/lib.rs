@@ -117,7 +117,6 @@ pub use discovery::{DiscoveredNode, DiscoveredService, list_nodes, list_service_
 pub use domain::MAX_BORROWED_SAMPLES;
 pub use endpoint::{Iox2Loan, Iox2Publisher, Iox2Sample};
 pub use notification::failed_notifications;
-pub use publisher_nodes::node_names;
 pub use schema::{
     RecordedStream, ServiceHalf, ServiceSchema, invalid_record_count, lookup_schema,
     lookup_service_schema, schema_file_path, service_schema_key, topic_records,

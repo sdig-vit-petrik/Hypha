@@ -242,17 +242,20 @@ another thread while the node runs.
 The application starts a worker in `started()` and joins it in its destructor. The node's stop is
 `this->stopToken()`, a `std::stop_token` that `runNode` stops when the run ends, before the destructor,
 whatever ended it (`requestStop()`, a signal, `failRun()`, a refused start-up). The worker takes it by
-copy and ends its waits on it: `hypha::sleepFor()` and `hypha::Rate` of `<hypha/worker.h>`
-([cpp-api.md](../cpp-api/nodes.md#25-a-worker-thread-ends-at-the-nodes-stop)) return `false` at the stop, so a
+copy and ends its waits on it: `hypha::sleepFor()` and `hypha::sleepUntil()` of the companion
+`<hypha/worker.h>` ([cpp-api.md](../cpp-api/nodes.md#25-a-worker-thread-ends-at-the-nodes-stop)) return
+`false` at the stop, so a
 ten-second wait ends with the node. A blocking read in the loop takes a timeout that returns to the loop
 check; a read with no timeout never sees the stop, and the join waits forever. A failing thread calls
 `failRun()`:
 
 ```cpp
 #include <hypha/hypha.h>
+#include <hypha/worker.h>
 
 #include <sensor_msgs/PointCloud2.h>
 
+#include <chrono>
 #include <exception>
 #include <stop_token>
 #include <thread>
@@ -283,7 +286,7 @@ class LidarNode final : public hypha::ApplicationNode
     // The only user of points_ once the thread runs.
     void readLoop(std::stop_token stop)
     {
-        hypha::Rate rate(10.0, stop);  // ros::Rate rate(10)
+        auto next = std::chrono::steady_clock::now();
         do {
             try {
                 const bool sent = this->points_.publish(readFromDevice());
@@ -296,7 +299,8 @@ class LidarNode final : public hypha::ApplicationNode
                 this->failRun(error.what());
                 return;
             }
-        } while (rate.sleep());  // false: the node stopped
+            next += std::chrono::milliseconds(100);  // ros::Rate rate(10)
+        } while (hypha::sleepUntil(stop, next));  // false: the node stopped
     }
 
     hypha::Publisher<sensor_msgs::PointCloud2> points_;
@@ -306,7 +310,7 @@ class LidarNode final : public hypha::ApplicationNode
 
 A vendor SDK that calls back on its own threads (a lidar's cloud, IMU and fault callbacks) may not publish
 from them, since a publisher belongs to one thread. The callbacks push into a `hypha::Handover<Kinds...>`
-(`<hypha/handover.h>`), and the one worker pops and publishes: ROS's callback queue, bounded, with drops
+(the companion `<hypha/handover.h>`), and the one worker pops and publishes: ROS's callback queue, bounded, with drops
 counted.
 
 ```cpp
@@ -411,9 +415,9 @@ const std::optional<std::vector<double>> offsets = hypha::config().optionalArray
 - Each element gets the conversion and range check of `required<T>`, and an error names the element
   (`lidar_extrinsic[2]`). Check the values' range in the application.
 - A list of tables (`[[sensors]]`) is a `ConfigList`, whose entries may hold arrays and lists themselves.
-- A parameter ROS accepts as one value or a list is `requiredScalarOrArray<T>(key)`; a flat list that is a
-  matrix is `requiredMatrix<T>(key, rows, cols)`. A list of lists (`[[1, 0], [0, 1]]`) is not read: write
-  the flat list.
+- A parameter ROS accepts as one value or a list is written as an array in the TOML file (`topic =
+  ["/a"]`) and read with `requiredArray<T>(key)`. A matrix is its flat row-major list, read with
+  `requiredArray<T>(key)`. A list of lists (`[[1, 0], [0, 1]]`) is not read: write the flat list.
 
 ### 10.9 A runnable sensor node and its replay check
 

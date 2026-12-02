@@ -5,9 +5,9 @@ Part of the [C++ API guide](../cpp-api.md) (sections 11). Section numbers are th
 ## 11. Logging
 
 Log with the `HYPHA_LOG_*` macros of `<hypha_log/hypha_log.h>`, one `HYPHA_LOG_MODULE_INIT("name")` per
-translation unit, and set levels and files in the `[log]` table. `examples/speed/src/speed_monitor.cpp`
-uses the throttled and `_WHEN` forms; `examples/scan_cycle/config/control.toml` has a rotating file
-sink. The macro families and their evaluation rules are in the comment of `hypha_log/hypha_log.h`.
+translation unit, and set levels and files in the `[log]` table.
+`examples/scan_cycle/inc/scan_cycle/scan_cycle.h` uses the throttled and `_WHEN` forms;
+`examples/scan_cycle/config/control.toml` has a rotating file sink. The macro families and their evaluation rules are in the comment of `hypha_log/hypha_log.h`.
 
 The engine is in `libhypha_ffi`. It is synchronous, with no thread and no buffer, so a slow disk delays
 the logging thread and nothing needs cleaning up. Rust code logs through the `log` crate, which node

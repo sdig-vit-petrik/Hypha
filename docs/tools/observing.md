@@ -171,7 +171,7 @@ It resolves frame hashes against each publisher's schema record before showing t
   before `hypha_msgs/NodeState` gained its cycle and counter fields carries the old hash, so its replay
   shows nodes without a state. CLI tool nodes (`_hyphacli_*`), this monitor included, are not listed.
 - Node details: one line per cycle: steps, missed periods, step time in ms (median, 99th percentile
-  and maximum since start and over the last 10 to 20 s), the last step, overruns, output drops. Then the
+  and maximum since start and over the last 10 to 20 s), the last step and overruns. Then the
   log counters, and per input the words `STAGNANT` and `IGNORED` and the `DROP/REJ/UNDEC` counts.
 - Application checks (`hypha::DiagnosticUpdater`, `NodeState.checks`) show under the health line:
   one `Check: <name>: <LEVEL> <message>` line per check that is not `OK`, `ERROR` and `STALE` first in
@@ -282,7 +282,7 @@ cannot supply is printed as unavailable, never invented.
 
 ```text
 hypha service list                               one line per service: name, type, MD5, server, clients
-hypha service info <service>                     its type, server, clients, policy, call log and definitions
+hypha service info <service>                     its type, server, clients, policy and definitions
 hypha service call <service> '<toml>' ...        call it and print the response
 hypha service call <service>                     print the request's template
 ```
@@ -350,22 +350,7 @@ $ hypha service call /move_to 'goal.x = 1.0' 'goal.y = 2.0'
 Not yet: per-service counts of answered, refused and timed-out calls (they come with the `~/state` rows
 of stage 2), and a notice that a server on simulated time waits for a paused `/clock`.
 
-The call log: each client publishes a `hypha_msgs/ServiceCall` on `<service>/calls` as each call
-ends: service, type and MD5, the client's node and port, the request's sequence, the outcome and reason,
-the sent and done stamps, and the request and response bytes.
-
-- A record is encoded only while the topic has a subscriber (one subscriber-count read per call). It
-  never holds a call up: a record that finds no free sample is dropped, counted and logged, and readers
-  see the gap in the frame sequence.
-- It carries the first 16 KiB of request and response, whatever the policy allows, so the log costs no
-  payload bound. `request_len` and `response_len` are the lengths before the cut; `truncated` is set
-  when a half was cut (a cut half is not a decodable message).
-- Size: at most 2 KiB plus the two halves as the policy bounds them or 16 KiB each (10 KiB under
-  `defaultService`, 34 KiB under a policy of 4 MiB each way). A reader queues at most 4 records, and each
-  client's log holds 26 in shared memory: 260 KiB under `defaultService`, 884 KiB under that 4 MiB policy.
-- Read it with `hypha topic echo /camera/set_enabled/calls`. `hypha record` records it like any topic;
-  `hypha play` never publishes it again, so a recording never calls a live server. The services
-  themselves are not recorded.
+`hypha record` does not record service calls.
 
 ### Following streams
 

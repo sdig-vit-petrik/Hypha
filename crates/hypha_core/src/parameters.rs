@@ -329,29 +329,6 @@ impl Parameters {
         Some((element, inner))
     }
 
-    /// The names of the tables directly under `prefix` (`ports.inputs`; the empty prefix
-    /// is the top level, and `sensors[0]` is a table element), sorted: `["a", "b"]` for
-    /// `[ports.inputs.a]` and `[ports.inputs.b]`. A name that holds a scalar or a list is
-    /// no table, and a table with no key is not there. Marks nothing as read.
-    #[must_use]
-    pub fn table_names(&self, prefix: &str) -> Vec<String> {
-        if let Some((element, inner)) = self.element_of(prefix, false) {
-            return element.table_names(inner);
-        }
-        let mut names = BTreeSet::new();
-        for key in self.values.keys().chain(self.lists.keys()) {
-            let below = if prefix.is_empty() {
-                Some(key.as_str())
-            } else {
-                key.strip_prefix(prefix).and_then(|rest| rest.strip_prefix('.'))
-            };
-            if let Some((table, _)) = below.and_then(|rest| rest.split_once('.')) {
-                names.insert(table.to_string());
-            }
-        }
-        names.into_iter().collect()
-    }
-
     /// Where a key that is not set is set instead: the nearest scopes that hold a scalar
     /// or a list of the same last name, as `found at the top level` or
     /// `found in [height_filter]` (`found in [a] and [b]` for a tie). Nearest means the

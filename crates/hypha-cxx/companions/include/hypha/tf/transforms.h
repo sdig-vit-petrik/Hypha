@@ -88,22 +88,6 @@ class Transforms final : public Port
         return this->find(target, source, std::nullopt);
     }
 
-    /// @brief Forget the dynamic transforms when the step returns, as tf2's Buffer::clear()
-    ///        does; the static ones stay, since their publishers send them once. Lookups miss
-    ///        until a new transform arrives; the rest of this step still finds the old ones.
-    /// @throws std::logic_error outside a step.
-    void clear()
-    {
-        if (detail::CaptureStore* const harness = this->harnessStore()) {
-            harness->clearAfterStep(*this, &Transforms::forgetDynamic);
-            return;
-        }
-        if (!this->inStep_) {
-            throw std::logic_error("hypha: Transforms::clear() outside a step");
-        }
-        this->clearRequested_ = true;
-    }
-
     /// @brief Transforms refused since the port was made (the buffer's error log line names
     ///        each reason; a lookup on the frame answers TransformError::Refused).
     uint64_t refused() const
@@ -161,28 +145,11 @@ class Transforms final : public Port
     {
         this->ingest();
         this->inStep_ = false;
-        if (std::exchange(this->clearRequested_, false)) {
-            this->forgetDynamicNow();
-        }
     }
 
     std::string describeFailure() const override
     {
         return "Transforms (" + this->topics_.tf + ", " + this->topics_.tfStatic + ")";
-    }
-
-    static void forgetDynamic(Port& port)
-    {
-        static_cast<Transforms&>(port).forgetDynamicNow();
-    }
-
-    void forgetDynamicNow()
-    {
-        const size_t frames = this->core_.clearDynamic();
-        detail::info(
-            "hypha: " + this->owner() + " cleared: " + std::to_string(frames)
-            + " dynamic frame(s) forgotten, static transforms kept"
-        );
     }
 
     std::string owner() const
@@ -261,7 +228,6 @@ class Transforms final : public Port
     TransformTopics                topics_;
     bool                           inStep_{false};
     mutable bool                   fresh_{false};
-    bool                           clearRequested_{false};
     mutable detail::RecurringFault refusals_;
     mutable detail::RecurringFault drops_;
 };

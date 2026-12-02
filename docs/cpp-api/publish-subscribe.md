@@ -5,8 +5,8 @@ Part of the [C++ API guide](../cpp-api.md) (sections 4 to 6). Section numbers ar
 ## 4. Publishing
 
 Outside a cycle, `node.advertise<M>(port | hypha::Topic{...}, options...)` creates a
-`hypha::Publisher<M>` (`examples/sim_twin/src/sim_clock.cpp`; in a cycle, an `Output`). `node`
-may be `hypha::Node()` once a named `Node` exists (section 1); before that `advertise` throws
+`hypha::Publisher<M>` (`examples/sensor_pipeline/src/sensor_source.cpp`; in a cycle, an
+`Output`). `node` may be `hypha::Node()` once a named `Node` exists (section 1); before that `advertise` throws
 `... InvalidState: no session exists`. Reference: `hypha/node.h`, `hypha/publisher.h`,
 `hypha/topic.h`, `hypha/options.h`.
 
@@ -128,7 +128,7 @@ then loan; `resize()` of a loan is not offered, since the loan's size is fixed.
 
 To react to each message as it arrives, create a subscriber with a callback,
 `node.subscribe<M>(port | hypha::Topic{"/x"}, callback, options...)`, and run the node
-(`examples/sensor_fusion/src/probe_main.cpp` uses two named functors and `runFor()`). A bare string
+(`examples/sensor_pipeline/src/cloud_processor.cpp` binds two member functions with `hypha::bind`). A bare string
 names `[ports.inputs.<port>]` (section 9). Options: a `hypha::Qos` (section 7) and, for a port,
 `hypha::optionalTopic` (section 5.3). The callback is optional. A literal topic wakes the run per
 sample; a `*` pattern is polled every 1 ms (execution-model.md §7-8). A cycle input port warns about
@@ -183,14 +183,14 @@ field (section 4) is a byte array: `Image`, `CompressedImage`, `PointCloud2`, `O
 void onCloud(const hypha::ViewPtr<sensor_msgs::PointCloud2>& msg) {
     sensor_msgs::PointCloud2ConstIterator<float> x(*msg, "x");   // reads the slot
     for (; x != x.end(); ++x) { /* ... */ }
-    this->latest_ = msg;               // keeps the slot (one per subscriber), no copy
+    this->latest_ = hypha::toMessage(*msg);   // what outlives the callback is a message
 }
 auto sub = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>("points", onCloud);
 ```
 
 A cycle input reads views too: `Arrivals<View<M>>::samples()` gives a `ViewPtr<M>` per sample (so does
 `visitArrivalsInOrder()`, to its stamp function and its visitor), and
-`Latest<View<M>>` gives a `View<M>` (`*port`, `port->width`) and its ViewPtr (`port.sample()`). On
+`Latest<View<M>>` gives a `View<M>` (`*port`, `port->width`). On
 host time, and in an open-loop playback unless a `Latest` port reads the source, the input keeps a
 message of 64 KiB or more in the subscriber's slot. In the lockstep, or for a smaller message, the
 step reads the input's copy, in place all the same. A
@@ -202,11 +202,9 @@ The lifetime is the ViewPtr's, and it is bounded:
 
 - Copies share one view; the bytes live while any copy lives. A `std::span` or pointer taken from a
   view lives no longer than its ViewPtr.
-- A copy held past its callback keeps the slot, within the subscriber's loan budget of one slot
-  (`metrics().loanBudget`, `loanHeld`; one stays free for the next delivery). So `latest_ = msg;` in
-  each callback keeps every frame in place. Past the budget the held copy's bytes are copied once
-  at that return, logged (at most once in 10 s) and counted in `metrics().loanRefused`. Nothing is
-  dropped and nothing dangles.
+- A subscription callback's view reads the slot only inside the callback. A copy held past it owns
+  a copy of its bytes, made once at that return and logged (at most once in 10 s). Nothing is
+  dropped and nothing dangles. To keep the data, keep `hypha::toMessage(*msg)`.
 - A copy held past a cycle step owns a copy of its bytes from there. The library logs a warning
   for it, because it may be a mistake. A node that holds views on purpose, such as one that groups
   clouds until a set is complete, says so with `held_.push_back(hypha::keep(msg))`: `keep` returns
@@ -219,22 +217,22 @@ The lifetime is the ViewPtr's, and it is bounded:
   `reinterpret_cast<const float*>(msg->data.data())` is undefined behaviour (UBSan reports a
   misaligned access).
 - Do not read a ViewPtr on another thread before its callback or step returns: the return may move
-  the bytes into a copy. A view subscriber keeps no `latestSample()` (it would hold the slot).
+  the bytes into a copy.
 
 ### 5.1 Freshness and the latest value
 
 Every frame carries its publisher's host-monotonic send time. Only cycle inputs judge freshness, at
 capture, below the C ABI, against each port's `silence_ms` ("Input supervision"). One topic can
 serve ports with different limits, and a callback subscriber never discards a frame for its age
-(execution-model.md §6). `examples/speed/src/speed_monitor.cpp` acts on the verdict. Transport time
-is not source time: a value that needs sensor time carries it in its payload, such as a ROS
+(execution-model.md §6). `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` acts on the verdict.
+Transport time is not source time: a value that needs sensor time carries it in its payload, such as a ROS
 `Header`. Arrival period and jitter do not decide validity; a tool that needs them measures the
 deliveries.
 
-A step reads a sample's origin from its frame header: `port.sentAt()` (host-monotonic send time),
-`port.sequence()` (its publisher's send sequence) and `port.publisherId()` (the publisher instance).
-On a `Latest` port they describe the held value and are empty unless `has()`. On an `Arrivals` port
-they take an index into `samples()` and throw `std::out_of_range` past the end. The sequence counts
+A step reads the origin of a `Latest` port's held value from its frame header: `port.sentAt()`
+(host-monotonic send time), `port.sequence()` (its publisher's send sequence) and
+`port.publisherId()` (the publisher instance). They are empty unless `has()`. An `Arrivals` port
+has no per-sample origin; a sample that needs one carries it in its payload. The sequence counts
 one publisher's frames and wraps. The library has already refused repeated or older frames and
 counted lost ones ([communication-integrity.md](../communication-integrity.md)), so a step needs no
 sequence check. In a `StepHarness` sequence and publisher read zero; the send time reads zero after
@@ -244,14 +242,14 @@ sequence check. In a `StepHarness` sequence and publisher read zero; the send ti
 
 - Callback: one call per delivered sample, on the run thread. The run drains each queue and
   calls back once per surviving sample, so the queue depth bounds the backlog. Use a named functor
-  (`probe_main.cpp`). A slow callback is counted and warned about (execution-model.md §5).
+  (`CollectCommands` in `examples/scan_cycle/test/test_scan_cycle_bus.cpp`). A slow callback is counted and warned about (execution-model.md §5).
 - Cycle: one frozen capture of every input per step, then the sent outputs. Use
   `hypha::CycleNode` (section 5.4) for a class, or `hypha::Cycle` (section 5.5) when ports are built
   at run time. Missing and stale inputs reach the step as verdicts, and the application decides.
   `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` is a software PLC of this kind.
 
-`latestSample()` is for tests and tools. Code that acts on a topic's newest value at a rate is a
-cycle with a `Latest<T>` port; there is no timer-polling pattern. A cycle's timer starts only when
+A `Subscriber<M>` keeps no message; its callback stores what it needs. Code that acts on a topic's
+newest value at a rate is a cycle with a `Latest<T>` port; there is no timer-polling pattern. A cycle's timer starts only when
 its registration commits, and `node.run()` serves it on the calling thread.
 `hypha::require(cycle.health())` and `hypha::require(port.bindingHealth())` read health without
 capturing; the node introspection (section 9.1) lists every cycle's topics, period, modes and
@@ -268,16 +266,14 @@ options and even its name. `scan_cycle.h` declares an optional advisory input.
 | Tag | `Latest` | `Arrivals` | `Output` | `advertise` | `subscribe` |
 |---|---|---|---|---|---|
 | `optionalTopic` | port | port | ✓ | port | port |
-| `advisory`, `unsupervised`, `limitMax(d)` | ✓ | ✓ | | | |
-| `hostClock` | ✓ | | | | |
+| `advisory`, `unsupervised` | ✓ | ✓ | | | |
 | `perStep(n)` | | ✓ | ✓ | | |
 | `newestOnly` | | ✓ | | | |
 | `latched`, `maxPayloadDynamic(b)` | | | ✓ | ✓ | |
 | a `hypha::Qos` value | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `diagnostic` | | | ✓ | | |
 
-"port" marks a tag only for a port that names a table: a port on a `hypha::Topic{...}` literal, or
-one that shares another port's topic, takes no `optionalTopic`, and a sharing port takes no `Qos`.
+"port" marks a tag only for a port that names a table: a port on a `hypha::Topic{...}` literal
+takes no `optionalTopic`.
 Any other combination does not compile. What each tag does: `hypha/options.h`.
 
 The `topic` of a port table: without `optionalTopic`, `topic = ""` fails with `InvalidArgument` and
@@ -318,17 +314,15 @@ bool masks() const  // ROS: hasExpired() || getMessage().data
 
 ## 6. Raw and type-erased API
 
-A recorder, player, bridge or benchmark cannot name its types at compile time, so it sends a topic
-identity and bytes. `examples/large_payload/src/large_source.cpp` publishes loans of a
-`rawPublisher`, `large_sink.cpp` reads them with `subscribeRawOfType`, and
-`examples/bench/src/bench.cpp` uses `subscribeRaw`.
+A test or a benchmark that cannot name its types at compile time sends a topic identity and bytes.
+`hypha::testing::rawPublisher` (`<hypha/testing/raw_publisher.h>`) is the peer side of a test:
+`examples/large_payload/src/large_source.cpp` publishes its loans, and `large_sink.cpp` reads
+them with `subscribeRawOfType`. An application publishes with
+`Publisher<M>`. A pattern subscription is the tools' (`hypha_sdk`); the C++ SDK has none.
 
 - A `RawType` needs a data type and an md5 of 32 lower-case hex digits. The md5 names the stream, so
-  `subscribeRawOfType(topic, type, ...)` reads `type.md5` alone, and `subscribeRaw` (no type) reads
-  every stream of each matching topic that exists at creation. On a literal topic it wakes on any of
-  them; a pattern is polled every 1 ms (execution-model.md §8).
+  `subscribeRawOfType(topic, type, ...)` reads `type.md5` alone.
 - A raw endpoint without a `hypha::Qos` adopts the stream's service (section 7).
 - A raw callback's bytes are valid only during the callback; copy them to keep them.
 
-Reference: `<hypha/raw_api.h>`, `<hypha/raw.h>`, `LoanedBuffer` in
-`<hypha/backend/raw_publisher.h>`.
+Reference: `<hypha/raw_api.h>`, `<hypha/raw.h>`, `<hypha/testing/raw_publisher.h>`.

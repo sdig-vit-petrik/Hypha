@@ -1,10 +1,9 @@
 //! The C ABI of services: the C wrappers of `hypha_node::service`.
 //!
 //! The boundary is coarse on purpose. A server is one create with its handler; a request
-//! is answered, deferred or destroyed; a client is one create and one call, whose kind
-//! (attached or blocking) the client decides. Every rule of a call (port tables, local
-//! refusals, outcomes, timeouts, the refusal of a blocking call on a dispatch thread, the
-//! refusal of an unanswered request) is decided below this layer, once.
+//! is answered, deferred or destroyed; a client is one create and one call. Every rule of
+//! a call (port tables, local refusals, outcomes, timeouts, the refusal of an unanswered
+//! request) is decided below this layer, once.
 //!
 //! A context passed with a `release` is owned by the library from the call on, and
 //! `release` runs exactly once, also when the call is refused.
@@ -24,8 +23,8 @@ mod client;
 mod cycle;
 mod server;
 pub use client::{
-    hypha_client_call, hypha_client_status, hypha_client_wait_for_server,
-    hypha_service_client_create, hypha_service_client_destroy,
+    hypha_client_call, hypha_client_status, hypha_service_client_create,
+    hypha_service_client_destroy,
 };
 pub use cycle::{
     hypha_cycle_bind_client, hypha_cycle_bind_server, hypha_cycle_call, hypha_cycle_next_result,
@@ -82,13 +81,9 @@ pub struct HyphaServiceDesc {
     pub md5: *const c_char,
     /// Bytes of `md5`: 32.
     pub md5_len: usize,
-    /// The limits, which both ends of the service declare alike.
+    /// The limits, which both ends of the service declare alike. A client's timeout is the
+    /// policy's unless its table's `timeout_ms` sets one.
     pub policy: HyphaServicePolicy,
-    /// A client's timeout; 0 for the policy's. A client table's `timeout_ms` wins over both.
-    pub timeout_nanos: u64,
-    /// A client: 1 for a blocking client, attached to nothing, whose call waits on the
-    /// calling thread. 0 for a client of the node's `WaitSet`. A server: 0.
-    pub blocking: u8,
     /// A server: the definition of the request half (`<type>Request`) with its
     /// dependencies, registered in the schema store so tools can encode a request. Null
     /// with length 0 for none. A client: unused.
@@ -122,10 +117,6 @@ pub struct HyphaRequestView {
 pub struct HyphaCallResult {
     /// One of the `HYPHA_CALL_ANSWERED` ... `HYPHA_CALL_TIMEOUT` outcomes.
     pub outcome: u32,
-    /// 1 when the server may have run the request: answered, server lost, timeout.
-    pub may_have_run: u8,
-    /// 1 when a blind retry is safe: refused, no server, not sent.
-    pub safe_to_retry: u8,
     /// The encoded response of an answered call; null and 0 otherwise.
     pub response: *const u8,
     /// Bytes of `response`.
@@ -146,8 +137,6 @@ pub struct HyphaCallResult {
 pub struct HyphaClientStatus {
     /// 1 when a live server of the client's stream exists now.
     pub ready: u8,
-    /// Calls whose outcome is still to come.
-    pub pending: u32,
 }
 
 /// Called for each request of a server, on the thread that runs the node's `WaitSet`.
@@ -160,9 +149,8 @@ pub type HyphaServeCallback = Option<
     extern "C" fn(view: *const HyphaRequestView, context: *mut c_void) -> HyphaCallbackResult,
 >;
 
-/// Called once with the outcome of a call. For a client of the node's `WaitSet` it runs on
-/// that `WaitSet`'s thread, and a failing result fails the run; for a blocking client it
-/// runs on the calling thread before `hypha_client_call` returns, and its result is ignored.
+/// Called once with the outcome of a call, on the thread of the node's `WaitSet`; a failing
+/// result fails the run.
 ///
 /// # Safety
 /// Must not unwind. `result` is valid only for the call.
@@ -177,7 +165,7 @@ struct Context {
 }
 
 // SAFETY: by the caller's contract the context may be used from the thread that runs the
-// `WaitSet`, or, for a blocking client, the calling thread; one at a time.
+// `WaitSet`; one at a time.
 unsafe impl Send for Context {}
 
 impl Drop for Context {
@@ -230,6 +218,6 @@ pub(crate) unsafe fn declaration(desc: &HyphaServiceDesc) -> Result<ServiceDecl<
         request_definition: optional(desc.request_definition, desc.request_definition_len)?,
         response_definition: optional(desc.response_definition, desc.response_definition_len)?,
         policy,
-        timeout: (desc.timeout_nanos != 0).then(|| Duration::from_nanos(desc.timeout_nanos)),
+        timeout: None,
     })
 }

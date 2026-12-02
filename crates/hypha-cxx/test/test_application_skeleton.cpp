@@ -196,31 +196,3 @@ TEST_F(PublishOrWarn, ADisabledPublisherSendsNothingAndSaysNothing)
     EXPECT_FALSE(disabled.publishOrWarn(Reading{1, "a"}));
     EXPECT_EQ(countOccurrences(::testing::internal::GetCapturedStderr(), "not sent"), 0);
 }
-
-TEST(ClockValid, IsTrueOnHostTime)
-{
-    ASSERT_TRUE(hypha::disableSimTime());
-    EXPECT_TRUE(hypha::isClockValid());
-}
-
-TEST(ClockValid, IsFalseOnSimulatedTimeUntilItHasAValue)
-{
-    ASSERT_TRUE(hypha::disableSimTime());
-    ASSERT_EQ(::setenv("HYPHA_USE_SIM_TIME", "1", 1), 0);
-    {
-        hypha::Node node("clock_valid_test");
-        EXPECT_TRUE(hypha::isSimTime());
-        EXPECT_FALSE(hypha::isClockValid()) << "the node's clock is the placeholder zero";
-        ASSERT_TRUE(hypha::setSimTime(hypha::Time::fromNanos(2'000'000'000)));
-        EXPECT_TRUE(hypha::isClockValid());
-    }
-    ASSERT_EQ(::unsetenv("HYPHA_USE_SIM_TIME"), 0);
-    ASSERT_TRUE(hypha::disableSimTime());
-}
-
-TEST(ClockValid, IsTrueWhenSimulatedTimeIsEnabledAtAValue)
-{
-    ASSERT_TRUE(hypha::enableSimTime(hypha::Time::fromNanos(1'000'000'000)));
-    EXPECT_TRUE(hypha::isClockValid());
-    ASSERT_TRUE(hypha::disableSimTime());
-}

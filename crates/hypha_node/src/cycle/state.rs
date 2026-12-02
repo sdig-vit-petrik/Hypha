@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use hypha_cycle::StagedMessage;
 
-use super::image::{HyphaCycleEmission, HyphaCycleImage};
+use super::image::{EmissionView, ImageView};
 use super::source::CycleInputSource;
 use super::types::{
     HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleTime,
@@ -21,15 +21,15 @@ use crate::waitset::{HyphaAttachmentId, HyphaWaitSet};
 /// that `WaitSet`, live or destroyed.
 pub type CycleId = u64;
 
-/// The C step callback of a cycle and its context, owned by the cycle until its
-/// destruction. Its drop releases the context, once, after no step can run again.
+/// The step of a cycle and its context, owned by the cycle until its destruction. Its
+/// drop releases the context, once, after no step can run again.
 pub trait CycleStepHandler: Send {
-    /// Run one step.
+    /// Run one step on the frozen `image`, at `time`, staging its messages in `emission`.
     fn step(
         &mut self,
-        image: *const HyphaCycleImage,
-        time: *const HyphaCycleTime,
-        emission: *mut HyphaCycleEmission,
+        image: &ImageView<'_>,
+        time: &HyphaCycleTime,
+        emission: &mut EmissionView<'_, '_>,
     ) -> crate::status::CallbackAction;
 }
 
@@ -40,12 +40,19 @@ pub struct CycleSnapshots {
     pub(crate) name: String,
     pub(crate) period_nanos: i64,
     pub(crate) committed: AtomicBool,
-    pub(crate) health: Mutex<HyphaCycleHealth>,
+    /// The health and binding views of the last finished step, written once per step.
+    pub(crate) last_step: Mutex<LastStep>,
     /// The distribution of the step durations, which `~/state` reports.
     pub(crate) step_times: Mutex<hypha_cycle::StepTimes>,
-    pub(crate) bindings: Mutex<Vec<HyphaCycleBindingView>>,
-    /// The source counters of each input, in binding order, at the last step.
-    pub(crate) input_counts: Mutex<Vec<InputCounts>>,
+}
+
+/// What a cycle reports of its last finished step, under one lock.
+#[derive(Default)]
+pub(crate) struct LastStep {
+    pub(crate) health: HyphaCycleHealth,
+    pub(crate) bindings: Vec<HyphaCycleBindingView>,
+    /// The source counters of each input, in binding order.
+    pub(crate) input_counts: Vec<InputCounts>,
 }
 
 impl CycleSnapshots {

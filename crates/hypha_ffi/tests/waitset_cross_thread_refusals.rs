@@ -8,7 +8,6 @@
 mod common;
 use common::attach;
 use common::replay::{create_pubsub, create_waitset, send_payload};
-use common::supervision::ranges;
 use common::{create_node, last_error, unique};
 
 use std::ffi::{CString, c_void};
@@ -218,12 +217,10 @@ impl Refused {
         assert_eq!((bound, index), (invalid_state, 0));
         index = 9;
         // SAFETY: as above; a refused bind leaves the publisher to the caller.
-        let bound = unsafe { hypha_cycle_bind_output(cycle, self.output, 0, 1, &raw mut index) };
+        let bound = unsafe { hypha_cycle_bind_output(cycle, self.output, 1, &raw mut index) };
         assert_eq!((bound, index), (invalid_state, 0));
         // SAFETY: as above.
         assert_eq!(unsafe { hypha_cycle_set_trigger(cycle, 0) }, invalid_state);
-        // SAFETY: as above.
-        assert_eq!(unsafe { hypha_cycle_set_host_clock(cycle, 0) }, invalid_state);
         // SAFETY: as above.
         assert_eq!(unsafe { hypha_cycle_set_class_based(cycle, 1) }, invalid_state);
         let driver = HyphaClockDriverOptions {
@@ -250,7 +247,6 @@ impl Refused {
             unsupervised: 1,
             check_stagnation: 0,
             takes_topic: 0,
-            ranges: ranges(),
         };
         let mut result = HyphaInputSupervisionResult::default();
         let mut detail_len = 9;

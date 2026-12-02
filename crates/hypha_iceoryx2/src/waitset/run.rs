@@ -82,8 +82,10 @@ impl Iox2WaitSet {
             let Some(wait_slice) = next_wait_slice(deadline, has_pending_work, first) else {
                 return RunReport::deadline();
             };
-            let due = dispatcher.next_deadline();
-            let wait_slice = due.map_or(wait_slice, |due| wait_slice.min(time_until(due)));
+            // One reading before the wait, for the deadlines and the wait until them.
+            let now = hypha_time::steady_now();
+            let due = dispatcher.next_deadline(now);
+            let wait_slice = due.map_or(wait_slice, |due| wait_slice.min(time_until(due, now)));
             // The timer ends a blocking wait at `due`, which the wait's timeout may overshoot.
             if !wait_slice.is_zero()
                 && let Err(cause) = self.timer.arm(due)
@@ -177,9 +179,9 @@ fn next_wait_slice(
     Some(slice.min(remaining))
 }
 
-/// How long from now until `deadline` on the host's monotonic clock; zero once it passed.
-fn time_until(deadline: hypha_time::Time) -> Duration {
-    let remaining = deadline.nanos().saturating_sub(hypha_time::steady_now().nanos());
+/// How long from `now` until `deadline` on the host's monotonic clock; zero once it passed.
+fn time_until(deadline: hypha_time::Time, now: hypha_time::Time) -> Duration {
+    let remaining = deadline.nanos().saturating_sub(now.nanos());
     Duration::from_nanos(u64::try_from(remaining).unwrap_or(0))
 }
 

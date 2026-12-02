@@ -25,22 +25,9 @@
 
 namespace hypha {
 
-/// What Timer::state() reads.
-struct TimerStatus
-{
-    /// True after cancel(), until the next reset().
-    bool canceled{false};
-    /// The period the timer was created with.
-    Duration period{};
-    /// The time until the next call on the timer's clock: framework time under simulated
-    /// time, else host monotonic time. Zero when the call is due; empty while canceled.
-    std::optional<Duration> untilDue{};
-};
-
 /// A periodic callback on framework time (Node::timer). Copies share one timer, which
-/// stops when the last copy goes. cancel(), reset() and state() may be called from a
-/// callback of the running node or, between runs, from any thread; from another thread
-/// during a run they return InvalidState and change nothing.
+/// stops when the last copy goes. To pause it, drop every copy and create it again, or
+/// skip the work in the callback.
 class Timer
 {
   public:
@@ -61,49 +48,6 @@ class Timer
     uint64_t missedCount() const
     {
         return this->held ? this->held->missedCount() : 0U;
-    }
-
-    /// Stop calling until reset(). A canceled timer counts no missed period and costs no
-    /// wake-up. From a callback it also holds back a call of this timer still due later in
-    /// the same dispatch turn. Idempotent.
-    /// @return InvalidState for a timer that is not valid, or from another thread while the
-    ///         node runs.
-    [[nodiscard]] std::expected<void, Status> cancel()
-    {
-        if (!this->held) {
-            return std::unexpected(Status::InvalidState);
-        }
-        return this->held->cancel();
-    }
-
-    /// Restart the period from now: the next call comes one period after this call, on
-    /// the timer's clock, and a cancel ends. From a callback it holds back a call of this
-    /// timer still due later in the same dispatch turn.
-    /// @return As cancel().
-    [[nodiscard]] std::expected<void, Status> reset()
-    {
-        if (!this->held) {
-            return std::unexpected(Status::InvalidState);
-        }
-        return this->held->reset();
-    }
-
-    /// The timer's state, read at the call.
-    /// @return As cancel().
-    [[nodiscard]] std::expected<TimerStatus, Status> state() const
-    {
-        if (!this->held) {
-            return std::unexpected(Status::InvalidState);
-        }
-        return this->held->state().transform([](const HyphaTimerState& state) {
-            TimerStatus status;
-            status.canceled = state.canceled;
-            status.period = Duration::fromNanos(state.period_nanos);
-            if (!state.canceled) {
-                status.untilDue = Duration::fromNanos(state.until_due_nanos);
-            }
-            return status;
-        });
     }
 
   private:
@@ -295,33 +239,15 @@ class Node
     ///        delivers. A server need not exist. Create clients before run().
     /// @throws As advertiseService().
     template <typename Srv>
-    [[nodiscard]] ServiceClient<Srv> serviceClient(std::string port, Timeout timeout = {})
+    [[nodiscard]] ServiceClient<Srv> serviceClient(std::string port)
     {
-        return ServiceClient<Srv>(clientOf<Srv>(std::move(port), false, timeout, false));
+        return ServiceClient<Srv>(clientOf<Srv>(std::move(port), false));
     }
 
     template <typename Srv>
-    [[nodiscard]] ServiceClient<Srv> serviceClient(Service service, Timeout timeout = {})
+    [[nodiscard]] ServiceClient<Srv> serviceClient(Service service)
     {
-        return ServiceClient<Srv>(clientOf<Srv>(std::move(service.name), true, timeout, false));
-    }
-
-    /// @brief A blocking client, for a worker thread, a test or a tool: its callAndWait()
-    ///        waits on the calling thread, and is refused on the run's thread.
-    template <typename Srv>
-    [[nodiscard]] BlockingServiceClient<Srv>
-    serviceClient(std::string port, Blocking, Timeout timeout = {})
-    {
-        return BlockingServiceClient<Srv>(clientOf<Srv>(std::move(port), false, timeout, true));
-    }
-
-    template <typename Srv>
-    [[nodiscard]] BlockingServiceClient<Srv>
-    serviceClient(Service service, Blocking, Timeout timeout = {})
-    {
-        return BlockingServiceClient<Srv>(
-            clientOf<Srv>(std::move(service.name), true, timeout, true)
-        );
+        return ServiceClient<Srv>(clientOf<Srv>(std::move(service.name), true));
     }
 
     /// @brief Run this node's callbacks on the calling thread until it stops.
@@ -345,14 +271,9 @@ class Node
 
   private:
     template <typename Srv>
-    static backend::UniqueClient
-    clientOf(std::string name, bool literal, Timeout timeout, bool isBlocking)
+    static backend::UniqueClient clientOf(std::string name, bool literal)
     {
-        backend::ServiceDeclaration declaration =
-            detail::declarationOf<Srv>(std::move(name), literal);
-        declaration.timeout = timeout.value;
-        declaration.blocking = isBlocking;
-        return backend::createClient(declaration);
+        return backend::createClient(detail::declarationOf<Srv>(std::move(name), literal));
     }
 
     bool joined_{false};

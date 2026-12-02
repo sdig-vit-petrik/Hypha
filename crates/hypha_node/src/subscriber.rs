@@ -296,15 +296,7 @@ impl HyphaSubscriber {
         if self.attached.swap(true, Ordering::AcqRel) {
             return Err(Error::InvalidState);
         }
-        // A delivery borrows one sample while its callback runs, so a callback may keep
-        // the others.
-        self.budget.budget.store(MAX_BORROWED_SAMPLES.saturating_sub(1), Ordering::Release);
         Ok(previous)
-    }
-
-    /// The budget of the samples this subscriber's readers hold.
-    pub(crate) fn loan_budget(&self) -> &Arc<LoanBudget> {
-        &self.budget
     }
 
     /// Undo [`HyphaSubscriber::attach_for_dispatch`] for an attach that failed.

@@ -57,7 +57,7 @@ impl Dispatcher for TimerDispatcher {
         Progression::Continue
     }
 
-    fn next_deadline(&mut self) -> Option<Time> {
+    fn next_deadline(&mut self, _now: Time) -> Option<Time> {
         Some(self.next_due)
     }
 }

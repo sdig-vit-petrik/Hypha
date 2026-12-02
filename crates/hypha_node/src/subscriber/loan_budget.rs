@@ -5,8 +5,7 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 pub(crate) struct LoanBudget {
-    /// The samples the subscriber may hold at once: its owning receives, or, once a
-    /// `WaitSet` dispatches it, the deliveries its callbacks retain.
+    /// The samples the subscriber's owning receives may hold at once.
     pub(crate) budget: AtomicUsize,
     pub(crate) held: AtomicUsize,
     pub(crate) refused: AtomicU64,

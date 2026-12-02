@@ -25,7 +25,7 @@ CLI and Antigravity use these same rules.
 ## Architecture
 
 - `crates/hypha_node` alone depends on `hypha_iceoryx2`, and no Rust crate depends on `hypha_ffi`; `scripts/check-deps.sh` checks the rules. It holds the node runtime as safe Rust functions; `crates/hypha_ffi` holds only the C wrappers over them. Nodes, apps, tools, examples, and the C++ SDK must use framework APIs.
-- Shared runtime logic belongs below the C ABI in Rust. Public C++ headers use the C ABI through `include/hypha/backend/`; C++ stays a thin facade. Keep the dynamic `libhypha_ffi` as the deliverable.
+- Shared runtime logic belongs below the C ABI in Rust. A backend header under `include/hypha/backend/` exists where it adds ownership or conversion, and a public C++ header may call a C function whose arguments it already holds; C++ stays a thin facade. Keep the dynamic `libhypha_ffi` as the deliverable.
 - C++ SDK ergonomics and performance take priority. Keep existing Rust bindings correct when the ABI changes, but new capabilities need no matching Rust facade in the same change.
 - Replace old mechanisms rather than add compatibility paths. An ABI change updates the header, `abi.revision`, affected SDKs, and tests together.
 - One process uses one SDK: never load the C++ SDK's `libhypha_ffi` and link the Rust SDK in the same process. Each copy would hold its own simulated clock, log engine and signal handler.

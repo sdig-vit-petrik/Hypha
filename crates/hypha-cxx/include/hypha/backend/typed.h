@@ -220,8 +220,8 @@ struct TypedSampleHandler
     }
 };
 
-/// Views of the sample in place: the callback reads the slot, and copies it still holds at
-/// the return keep it within the subscriber's loan budget, or own a copy of its bytes.
+/// Views of the sample in place: the callback reads the slot, and a copy it still holds at
+/// the return owns a copy of the bytes, which is logged.
 template <typename M>
 struct TypedSampleHandler<View<M>>
 {
@@ -252,16 +252,11 @@ struct TypedSampleHandler<View<M>>
 
     void settle(ViewPtr<M>& view, const hypha::RawSample& sample) const
     {
-        const bool copiedBytes =
-            hypha::detail::ViewAccess<M>::settle(view, [&sample](HyphaReceivedSample*& kept) {
-                return sample.delivery != nullptr
-                    && hypha_delivery_retain(sample.delivery, &kept) == HYPHA_STATUS_OK;
-            });
-        if (copiedBytes) {
+        if (hypha::detail::ViewAccess<M>::release(view)) {
             this->copied->note(
                 "a view of '" + std::string(sample.topic)
-                + "' outlived its callback past the subscriber's loan budget; its bytes were "
-                  "copied"
+                + "' outlived its callback; its bytes were copied (keep a message with "
+                  "hypha::toMessage(view))"
             );
         }
     }

@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use hypha_iceoryx2::Iox2Listener;
 
-use super::super::call_log::CallLog;
 use super::super::outcome::CallStatus;
 use super::super::port::ClientPort;
 use super::super::spec::ServiceDecl;
@@ -36,10 +35,6 @@ struct Blocking {
 pub struct ClientStatus {
     /// A live server of the client's stream exists now.
     pub ready: bool,
-    /// Calls whose outcome is still to come.
-    pub pending: usize,
-    /// Records the call log dropped: no free sample, or a record above its bound.
-    pub log_dropped: u64,
 }
 
 /// Create a client of `decl` on `node`. A `blocking` client is attached to nothing; any
@@ -118,7 +113,7 @@ pub fn client_call(
         let now = hypha_time::scheduling_now().nanos();
         return Ok(crate::locked(&client.core.state).call(request, Some(done), now, stamp));
     };
-    refuse_in_dispatch("callAndWait")?;
+    refuse_in_dispatch("call_and_wait")?;
     let _one_at_a_time = crate::locked(&blocking.turn);
     let now = hypha_time::steady_now().nanos();
     let status = crate::locked(&client.core.state).call(request, Some(done), now, stamp);
@@ -150,39 +145,11 @@ pub fn client_call(
     }
 }
 
-/// Wait up to `timeout` for a live server of a blocking client's stream.
-///
-/// # Errors
-/// `InvalidState` for a client attached to a `WaitSet`, or on a thread that runs a dispatch.
-pub fn client_wait_for_server(client: &HyphaClient, timeout: Duration) -> Result<bool, Error> {
-    if client.blocking.is_none() {
-        return crate::last_error::refuse(
-            Err(Error::InvalidState),
-            "waitForServer is for a blocking client (hypha::blocking); a client in a node calls and reads the outcome",
-        );
-    }
-    refuse_in_dispatch("waitForServer")?;
-    let started = std::time::Instant::now();
-    loop {
-        if client_status(client).ready {
-            return Ok(true);
-        }
-        if started.elapsed() >= timeout {
-            return Ok(false);
-        }
-        std::thread::sleep(Duration::from_millis(1).min(timeout.saturating_sub(started.elapsed())));
-    }
-}
-
-/// Whether a live server exists now, and how many calls are pending.
+/// Whether a live server exists now.
 #[must_use]
 pub fn client_status(client: &HyphaClient) -> ClientStatus {
     let state = crate::locked(&client.core.state);
-    ClientStatus {
-        ready: state.port.as_ref().is_some_and(ClientPort::server_available),
-        pending: state.calls.len().saturating_add(state.ready.len()),
-        log_dropped: state.log.as_ref().map_or(0, CallLog::dropped),
-    }
+    ClientStatus { ready: state.port.as_ref().is_some_and(ClientPort::server_available) }
 }
 
 fn refuse_in_dispatch(what: &str) -> Result<(), Error> {

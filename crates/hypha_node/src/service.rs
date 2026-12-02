@@ -6,7 +6,6 @@
 //! refused on a dispatch thread, and that an unanswered request is refused. The C ABI and
 //! the SDKs only carry bytes and callbacks across.
 
-mod call_log;
 mod client;
 mod cycle;
 mod listing;
@@ -16,13 +15,9 @@ mod server;
 mod spec;
 mod step_test;
 
-pub use call_log::{
-    CALL_LOG_POLICY, MAX_LOGGED_BYTES, SERVICE_CALL_DEFINITION, call_log_topic, log_pool_bytes,
-    record_bound,
-};
 pub use client::{
-    CallDone, ClientStatus, HyphaClient, client_call, client_status, client_wait_for_server,
-    service_client_create, service_client_destroy,
+    CallDone, ClientStatus, HyphaClient, client_call, client_status, service_client_create,
+    service_client_destroy,
 };
 pub(crate) use client::{ClientCore, Finished};
 pub use cycle::{
@@ -39,7 +34,7 @@ pub use port::{FedAnswer, FedCall};
 pub(crate) use server::ServerCore;
 pub use server::{
     Answer, HyphaRequest, HyphaServer, RequestView, ServeHandler, request_answer, request_defer,
-    server_unanswered, service_serve, service_server_destroy,
+    service_serve, service_server_destroy,
 };
 pub use spec::ServiceDecl;
 pub use step_test::{HyphaStepServices, RequestState, step_services_create};

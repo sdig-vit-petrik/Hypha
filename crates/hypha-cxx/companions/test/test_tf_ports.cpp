@@ -57,8 +57,7 @@ tf2_msgs::TFMessage message(const geometry_msgs::TransformStamped& item)
     return result;
 }
 
-/// Asks its Transforms port for the latest map <- base and base <- lidar every step, and
-/// clears the port when told to.
+/// Asks its Transforms port for the latest map <- base and base <- lidar every step.
 class Mapper final : public hypha::CycleNode
 {
   public:
@@ -69,8 +68,6 @@ class Mapper final : public hypha::CycleNode
 
     hypha::Transforms   tf;
     std::vector<Looked> answers;
-    bool                clearNext{false};
-    bool                foundAfterClear{false};
     int                 steps{0};
 
     void step(const hypha::CycleTime&) override
@@ -78,10 +75,6 @@ class Mapper final : public hypha::CycleNode
         this->answers = {
             this->tf.lookupLatest("map", "base"), this->tf.lookupLatest("base", "lidar")
         };
-        if (std::exchange(this->clearNext, false)) {
-            this->tf.clear();
-            this->foundAfterClear = this->tf.lookupLatest("map", "base").has_value();
-        }
         ++this->steps;
     }
 
@@ -93,7 +86,7 @@ class Mapper final : public hypha::CycleNode
 
 }  // namespace
 
-TEST(TfHarness, DeliveredTransformsAreLookedUpAndClearKeepsOnlyTheStaticOnes)
+TEST(TfHarness, DeliveredTransformsAreLookedUpAndKeptForLaterSteps)
 {
     Mapper                      mapper;
     hypha::testing::StepHarness harness{mapper};
@@ -112,17 +105,10 @@ TEST(TfHarness, DeliveredTransformsAreLookedUpAndClearKeepsOnlyTheStaticOnes)
     harness.step(mapper);
     EXPECT_TRUE(mapper.found(0)) << "the buffer keeps what earlier steps took";
 
-    mapper.clearNext = true;
-    harness.step(mapper);
-    EXPECT_TRUE(mapper.foundAfterClear) << "the clearing step still finds the old ones";
-    EXPECT_TRUE(harness.cleared(mapper.tf));
-    harness.step(mapper);
-    EXPECT_FALSE(mapper.found(0));
-    EXPECT_TRUE(mapper.found(1)) << "a clear keeps the static transforms";
-
     hypha::testing::deliver(harness, mapper.tf, {transform("map", "base", 3, 1.0)});
     harness.step(mapper);
-    EXPECT_TRUE(mapper.found(0));
+    ASSERT_TRUE(mapper.found(0));
+    EXPECT_EQ(mapper.answers[0]->header.stamp.secs, 3U) << "a later transform is the latest";
 }
 
 TEST(TfHarness, AStaticOnlyPortReadsNoTfAndFindsTheStaticTransforms)
@@ -156,13 +142,12 @@ TEST(TfHarness, ARefusedTransformIsLeftOutCountedAndItsFrameAnswersRefused)
     EXPECT_EQ(mapper.tf.refused(), 1U);
 }
 
-TEST(TfHarness, ALookupOrAClearOutsideAStepThrowsAndSoDoesANonPositiveCache)
+TEST(TfHarness, ALookupOutsideAStepThrowsAndSoDoesANonPositiveCache)
 {
     Mapper                      mapper;
     hypha::testing::StepHarness harness{mapper};
     hypha::testing::deliver(harness, mapper.tf, {transform("map", "base", 1, 1.0)});
     EXPECT_THROW(static_cast<void>(mapper.tf.lookupLatest("map", "base")), std::logic_error);
-    EXPECT_THROW(mapper.tf.clear(), std::logic_error);
 
     class NoCache final : public hypha::CycleNode
     {
@@ -181,7 +166,7 @@ TEST(TfHarness, ALookupOrAClearOutsideAStepThrowsAndSoDoesANonPositiveCache)
     EXPECT_THROW(static_cast<void>(NoCache{}), std::invalid_argument);
 }
 
-TEST(TfPort, AStepFindsAPublishedAndALatchedTransformAndAClearForgetsOnlyTheDynamicOne)
+TEST(TfPort, AStepFindsAPublishedAndALatchedTransform)
 {
     hypha::Node node("tf_port_bus");
     auto        statics = hypha::Node().advertise<tf2_msgs::TFMessage>(
@@ -194,31 +179,14 @@ TEST(TfPort, AStepFindsAPublishedAndALatchedTransformAndAClearForgetsOnlyTheDyna
     const auto started = mapper.start(node);
     ASSERT_TRUE(started.has_value()) << started.error();
     EXPECT_THROW(static_cast<void>(mapper.tf.lookupLatest("map", "base")), std::logic_error);
-    auto     publisher = hypha::Node().advertise<tf2_msgs::TFMessage>(hypha::Topic{topics().tf});
-    uint64_t published = 0;
+    auto publisher = hypha::Node().advertise<tf2_msgs::TFMessage>(hypha::Topic{topics().tf});
     ASSERT_TRUE(hypha_test::runUntil(node, [&] {
-        if (publisher.publish(message(transform("map", "base", 2, 1.5)))) {
-            ++published;
-        }
+        static_cast<void>(publisher.publish(message(transform("map", "base", 2, 1.5))));
         return mapper.found(0) && mapper.found(1);
     }));
     EXPECT_EQ(mapper.answers[0]->header.stamp.secs, 2U);
     EXPECT_EQ(mapper.answers[0]->transform.translation.x, 1.5);
     EXPECT_EQ(mapper.answers[1]->header.stamp.secs, 0U) << "a static chain holds at time 0";
-
-    // Nothing is sent any more. Count, not time (#372): the clear waits until the port's
-    // `/tf` input received every transform sent, so none arrives after it.
-    ASSERT_TRUE(hypha_test::runUntil(node, [&] {
-        return mapper.tf.dynamicInput()->received() >= published;
-    }));
-    const int sent = mapper.steps;
-    mapper.clearNext = true;
-    ASSERT_TRUE(hypha_test::runUntil(node, [&] {
-        return !mapper.clearNext && mapper.steps >= sent + 4;
-    }));
-    EXPECT_TRUE(mapper.foundAfterClear);
-    EXPECT_FALSE(mapper.found(0)) << "the dynamic transform is forgotten";
-    EXPECT_TRUE(mapper.found(1)) << "the static one stays";
 }
 
 TEST(TransformBuffer, ABroadcastAndALateStaticSetReachABufferAndARefusalSendsNothing)

@@ -7,8 +7,7 @@ use crate::status::try_guard;
 use crate::waitset::access::waitset_here;
 use hypha_node::safe::{
     HyphaInputSource, HyphaPublisher, HyphaWaitSet, cycle_bind_input, cycle_bind_output,
-    cycle_commit, cycle_create, cycle_destroy, cycle_set_class_based, cycle_set_host_clock,
-    cycle_set_trigger,
+    cycle_commit, cycle_create, cycle_destroy, cycle_set_class_based, cycle_set_trigger,
 };
 use hypha_node::status::HyphaStatus;
 use hypha_node::{HyphaContextRelease, HyphaCycleBindingOptions, HyphaCycleStep};
@@ -79,12 +78,11 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
 }
 
 /// Bind and take exclusive ownership of one publisher, as an output that sends at most
-/// `max_messages_per_step` messages a step under `policy` (`HyphaCycleOutputFailure`).
+/// `max_messages_per_step` messages a step; a refused send fails the run.
 /// `out_index` counts outputs from zero, apart from inputs. On `Ok` the cycle owns
 /// `publisher` until `hypha_cycle_destroy`: the caller must not destroy it, but may read
 /// it with `hypha_publisher_subscriber_count`. A refused bind leaves it to the caller.
-/// `InvalidArgument`: a zero count, an unknown policy, a publisher of another
-/// node. `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher another
+/// `InvalidArgument`: a zero count, a publisher of another node. `ResourceLimit`: fewer loans than the count. `InvalidState`: a publisher another
 /// cycle owns, a committed cycle or a running `WaitSet`.
 ///
 /// # Safety
@@ -93,7 +91,6 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
 pub unsafe extern "C" fn hypha_cycle_bind_output(
     cycle: *mut HyphaCycle,
     publisher: *mut HyphaPublisher,
-    policy: u32,
     max_messages_per_step: u32,
     out_index: *mut u32,
 ) -> HyphaStatus {
@@ -103,7 +100,7 @@ pub unsafe extern "C" fn hypha_cycle_bind_output(
         unsafe { write_out(out_index, 0) }?;
         let (set, cycle) = unsafe { cycle.waitset() }?;
         let owned = unsafe { take_box(publisher) }.ok_or(HyphaStatus::InvalidArgument)?;
-        match cycle_bind_output(&set, cycle, owned, policy, max_messages_per_step) {
+        match cycle_bind_output(&set, cycle, owned, max_messages_per_step) {
             Ok(index) => unsafe { write_out(out_index, index) },
             Err((error, refused)) => {
                 let _caller_keeps = Box::into_raw(refused);
@@ -135,28 +132,8 @@ pub unsafe extern "C" fn hypha_cycle_set_trigger(
     })
 }
 
-/// Capture the latest input `binding_index` of an uncommitted cycle on the host clock,
-/// for data stamped on another clock. Under simulated time a step takes the newest
-/// sample whatever its stamp and judges its silence limit by host time.
-/// `InvalidArgument`: null cycle, unknown or queued binding.
-/// `InvalidState`: committed cycle or running `WaitSet`.
-///
-/// # Safety
-/// `cycle` is null or a live handle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_cycle_set_host_clock(
-    cycle: *mut HyphaCycle,
-    binding_index: u32,
-) -> HyphaStatus {
-    try_guard(|| {
-        let (set, cycle) = unsafe { CycleTarget::of(cycle)?.waitset() }?;
-        Ok(cycle_set_host_clock(&set, cycle, binding_index)?)
-    })
-}
-
 /// Mark a class-based cycle so its `[cycle]` and input tables may override code
-/// defaults. The commit reads `[cycle]` keys `arrival_budget` (optional positive limit
-/// on queued arrivals examined in one step) and `rate_hz`; any other key refuses the
+/// defaults. The commit reads the `[cycle]` key `rate_hz`; any other key refuses the
 /// commit. `InvalidState`: a committed cycle or a running `WaitSet`.
 ///
 /// # Safety

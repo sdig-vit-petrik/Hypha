@@ -252,7 +252,7 @@ template <typename M>
     HyphaCycleSampleView&  view
 )
 {
-    const ::HyphaStatus status = backend::cycleImageSample(image, binding, sampleIndex, &view);
+    const ::HyphaStatus status = hypha_cycle_image_sample(image, binding, sampleIndex, &view);
     if (status != HYPHA_STATUS_OK) {
         return status;
     }
@@ -320,7 +320,7 @@ struct CycleSetupGuard
         if (!this->armed) {
             return;
         }
-        const ::HyphaStatus status = backend::cycleDestroy(this->cycle);
+        const ::HyphaStatus status = hypha_cycle_destroy(this->cycle);
         if (status != HYPHA_STATUS_OK) {
             detail::warn(
                 "cycle setup rollback failed with status "

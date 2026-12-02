@@ -1,7 +1,7 @@
 # Native services
 
 Design for #132: typed request/response between nodes from ROS 1 `.srv` definitions.
-Status: accepted design. **Stage 1a** (transport, `crates/hypha_iceoryx2/src/service/`) and the runtime, C ABI and C++ endpoints of **Stage 1b** (`crates/hypha_node/src/service/`, `crates/hypha_ffi/src/service/`, `crates/hypha-cxx/include/hypha/service*.h`) are implemented, and so are the rest of Stage 1b: the call log (`crates/hypha_node/src/service/call_log.rs`), the servers' definitions in the schema store and `hypha service list|info|call` (`apps/hypha_tools/src/bin/hypha/service.rs`). Stage 1c is implemented too (§3.1, §3.2); the stages above are pending.
+Status: accepted design. **Stage 1a** (transport, `crates/hypha_iceoryx2/src/service/`) and the runtime, C ABI and C++ endpoints of **Stage 1b** (`crates/hypha_node/src/service/`, `crates/hypha_ffi/src/service/`, `crates/hypha-cxx/include/hypha/service*.h`) are implemented, and so are the rest of Stage 1b: the servers' definitions in the schema store and `hypha service list|info|call` (`apps/hypha_tools/src/bin/hypha/service.rs`). Stage 1c is implemented too (§3.1, §3.2); the stages above are pending.
 
 ## 1. Identity and discovery
 
@@ -23,12 +23,12 @@ Each `hypha::Request<Srv>&` is resolved by `reply(resp)`, `refuse([reason])`, or
 ### Client
 - **Cycle (`hypha::Calls<Srv>`):** `call(req)` stages a request (sent on step success); outcomes arrive in a later step via `result()` / `results()`. Unread outcomes are dropped at step end (`results_unread`).
 - **Plain node (`node.serviceClient<Srv>(name)`):** `call(req, onResult)` sends immediately; `onResult` runs on a later `WaitSet` turn.
-- **Blocking (`node.serviceClient<Srv>(name, hypha::blocking)`):** `callAndWait(req)` and `waitForServer(timeout)` for tools, tests, and worker threads. Refused with `InvalidState` on any `WaitSet` dispatch thread. No library threads (FSR-14).
+- **Blocking:** the Rust SDK's `ServiceClient::call_and_wait` for the tools only. Refused with `InvalidState` on any `WaitSet` dispatch thread. No library threads (FSR-14). The C++ blocking client and `hypha_client_wait_for_server` were removed (#520).
 - **Sequencing (`hypha::Sequence`, Stage 1c):** ~200-line header-only C++23 coroutine (`co_await calls.call(req)`, `co_await hypha::sleepFor(d)`, `co_await hypha::until(pred)`), advanced strictly by `seq.advance()` in `step()`.
 
 `call()` returns `[[nodiscard]] CallStatus`: `Sent`, `Busy` (at outstanding limit, including timed-out calls still held by the server), or `TooLarge`. Every `Sent` call produces exactly one `CallOutcome`:
 
-| Outcome | Cause | `mayHaveRun()` | `safeToRetry()` |
+| Outcome | Cause | May have run | Safe to retry |
 |---|---|---:|---:|
 | `Answered` | Server replied (`ok() == true`) | yes | no |
 | `Refused(reason)` | `refuse()`, unanswered read/dropped `Deferred`, response > bound, invalid request | no | yes |
@@ -40,7 +40,7 @@ Each `hypha::Request<Srv>&` is resolved by `reply(resp)`, `refuse([reason])`, or
 ## 3. Time, lockstep, recording, replay
 
 - **Stamps & lockstep:** requests carry client `framework_sent_nanos`; responses carry server step/callback time. A server step at deadline `D` admits requests strictly `< D`, ordered by `(stamp, client_node, client_port, sequence)`. Participant clients and servers are mutual lockstep upstreams with strict cuts (no deadlock, even within one `WaitSet`). `execution-model.md` §6.6 widens so an upstream that feeds a step only requests or responses reports `T - 1 ns`; one that feeds it a topic still reports `T`, since a triggered step reads its topic inputs through `T` (#231). Timeouts trigger at the first client step with `D >= S + timeout`.
-- **Recording:** `hypha record` does **not** record request-response services (prevents replaying calls into live servers). Instead, clients publish `hypha_msgs/ServiceCall` to a call-log topic when subscribed (one atomic check when idle); `hypha record` records it, `hypha play` never republishes it, and `hypha top` reads it. `--serve` / `--call` replay modes wait for Stage 4.
+- **Recording:** `hypha record` does **not** record request-response services (prevents replaying calls into live servers). The call log of Stage 1b was deleted (#526). `--serve` / `--call` replay modes wait for Stage 4.
 
 ### 3.1 Stage 1c part 1, as built
 
@@ -73,7 +73,7 @@ Each `hypha::Request<Srv>&` is resolved by `reply(resp)`, `refuse([reason])`, or
 ## 5. Policy, transport, and resources
 
 `hypha::ServicePolicy` (mapped by `ServicePolicyOf<Srv>`, stamped on the service; mismatch → `QosMismatch`):
-- Defaults (`defaultService`): `clients = 8` (+ 3 CLI observer slots for `_hyphacli_*`, counted separately), `outstanding = 2` (cycle `Calls` default 1), `requestBytes`/`responseBytes` = exact encoded size for fixed-size halves else 4 KiB, `timeout = 1 s` (overridable via `timeout_ms` or `hypha::timeout(d)`). Large payloads (>4 KiB) belong on latched topics unless a custom policy is declared.
+- Defaults (`defaultService`): `clients = 8` (+ 3 CLI observer slots for `_hyphacli_*`, counted separately), `outstanding = 2` (cycle `Calls` default 1), `requestBytes`/`responseBytes` = exact encoded size for fixed-size halves else 4 KiB, `timeout = 1 s` (overridable via `timeout_ms`). Large payloads (>4 KiB) belong on latched topics unless a custom policy is declared.
 - **iceoryx2 services per stream:**
   - `hypha/srv/<name>@<hash>` (request-response, `[u8]` payload, frame header as user header)
   - `hypha/srv/<name>@<hash>/request` & `/response` (wake-up events)
@@ -87,7 +87,7 @@ Each `hypha::Request<Srv>&` is resolved by `reply(resp)`, `refuse([reason])`, or
 - `[ports.clients.<port>]`: `service`, `timeout_ms`, `outstanding` (default 1).
 - SDK ships `std_srvs` (`Empty`, `Trigger`, `SetBool`) and, unchanged under their ROS names, the ROS 1 services of the packages it ships messages for (`nav_msgs/GetMap`, `sensor_msgs/SetCameraInfo`, ..., #315); a deleted `call(Srv&)` overload guides ROS 1 porters.
 
-**As built (Stage 1b):** coarser than the sketch, ten functions (interface-specification.md, Services). A server's create attaches it to the node's `WaitSet`; one `hypha_request_answer` replies or refuses, from the handler or deferred (a deferred request is the same handle, released by `hypha_request_destroy`); a client's `blocking` field decides whether its one `hypha_client_call` delivers the outcome at a later turn or before it returns; the outcome reaches a per-call callback with `may_have_run`/`safe_to_retry` decided; `ready` and `pending` are one `hypha_client_status`; a context's `release` runs exactly once. The cycle functions stay for Stage 1c.
+**As built (Stage 1b):** coarser than the sketch, ten functions (interface-specification.md, Services). A server's create attaches it to the node's `WaitSet`; one `hypha_request_answer` replies or refuses, from the handler or deferred (a deferred request is the same handle, released by `hypha_request_destroy`); a client's `blocking` field decides whether its one `hypha_client_call` delivers the outcome at a later turn or before it returns; the outcome reaches a per-call callback; `ready` is `hypha_client_status`; a context's `release` runs exactly once. The cycle functions stay for Stage 1c.
 
 **C ABI sketch** (bumps `abi.revision` by 1; `HyphaStatus` 19 stays retired; `HyphaCallStatus` / `HyphaCallOutcome` are separate enums):
 
@@ -115,7 +115,6 @@ void        hypha_deferred_destroy(HyphaDeferred*);
 ```
 
 - **CLI (`hypha service`, Stage 1b):** `list`, `info <s>`, `call <s> [toml]` (TOML only: no body calls a request of no fields and prints the template of any other; uses the CLI observer slot; the server logs CLI calls at INFO with pid). Exit codes: 0 answered, 1 a tool failure, 2–6 refused, no server, not sent, server lost, timeout. Not built: per-outcome counts in `list` (Stage 2) and the paused-clock notice.
-- **Call log (Stage 1b, as built):** topic `<service>/calls` under policy `serviceCalls` (the service's clients and tools publish, depth 4); a record holds at most 2 KiB besides the first 16 KiB of the request and of the response (lower when the policy's bound is), with the original lengths and a `truncated` flag, its reason cut at 1 KiB.
 - **Rust SDK:** blocking `hypha_sdk::ServiceClient::call_and_wait` only (for tools).
 - **`StepHarness` (Stage 1c):** `request(port, req)`, `calls(port)`, `answer(port, resp)`, `outcome(port, ...)`.
 
@@ -124,9 +123,9 @@ void        hypha_deferred_destroy(HyphaDeferred*);
 | Stage | Scope | Status |
 |---|---|---|
 | **1a Transport** | `hypha_iceoryx2::service`: ports, name lock, dead reclaim, role CRC sealing, slot table, liveness probe, listing | Done (`#270`) |
-| **1b Runtime, C ABI, C++, CLI** | `hypha_node` runtime, blocking clients, C ABI, `advertiseService`/`serviceClient`, `std_srvs`, call log, `hypha service` | Done (#286, #297) |
+| **1b Runtime, C ABI, C++, CLI** | `hypha_node` runtime, blocking clients, C ABI, `advertiseService`/`serviceClient`, `std_srvs`, `hypha service` | Done (#286, #297) |
 | **1c Cycles & lockstep** | `Requests<Srv>`, `Calls<Srv>`, strict-cut lockstep + §6.6 amendment, `StepHarness`, `hypha::Sequence` | Done (#311, #314) |
-| **1d Migration** | The MRS host and the Autoware shim left this repository (#329); delete `ServiceCall` | Pending |
+| **1d Migration** | The MRS host and the Autoware shim left this repository (#329); delete `ServiceCall` (#526) | Done |
 | **2–6 Follow-ups** | Introspection/`hypha top` (2), `Requests` trigger (3), `hypha play --serve/--call` (4), ROS 1 bridge (5), typed loans (6) | Pending |
 
 **Requirements:** **FSR-42** (typed `.srv` request/response, single server per name, 6 distinct outcomes, no silent loss), **FSR-43** (framework-time timeout, blocking refused on dispatch thread), **FSR-44** (deterministic strict-cut replay); widens FSR-09/10/13/22/24/26/41 and NFR-05.

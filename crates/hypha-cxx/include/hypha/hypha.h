@@ -22,11 +22,9 @@
 #include "hypha/config.h"
 #include "hypha/cycle_node.h"
 #include "hypha/cycle_timer.h"
-#include "hypha/handover.h"
 #include "hypha/introspection.h"
 #include "hypha/message_size.h"
 #include "hypha/message_stamp.h"
-#include "hypha/metrics.h"
 #include "hypha/node.h"
 #include "hypha/publisher.h"
 #include "hypha/service.h"
@@ -34,9 +32,7 @@
 #include "hypha/status.h"
 #include "hypha/subscriber.h"
 #include "hypha/view.h"
-#include "hypha/worker.h"
 #include "hypha_base/clock.h"
-#include "hypha_base/short_namespace.h"
 #include "hypha_base/time.h"
 
 #if !defined(HYPHA_NO_LOGGING)

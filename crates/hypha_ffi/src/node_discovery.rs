@@ -1,12 +1,10 @@
 //! The C ABI wrappers of `hypha_node::node_discovery`.
 
-use crate::boundary::{borrow_str, handle_ref};
+use crate::boundary::borrow_str;
 use crate::status::{status_of, try_guard};
-use hypha_node::safe::{HyphaNode, ListedNode, ListedServicePort, list_nodes, list_service_ports};
+use hypha_node::safe::{ListedNode, list_nodes};
 use hypha_node::status::HyphaStatus;
-use hypha_node::{
-    HyphaNodeCallback, HyphaNodeInfo, HyphaServicePortCallback, HyphaServicePortInfo,
-};
+use hypha_node::{HyphaNodeCallback, HyphaNodeInfo};
 
 /// List every node registered on the bus: `callback` runs once for each, before the
 /// call returns. `InvalidArgument`: a null `callback`. `Backend`: the node registry
@@ -49,36 +47,6 @@ pub unsafe extern "C" fn hypha_topic_validate_public_name(
         if !hypha_core::port::is_valid_topic_name(topic_str) {
             return Err(HyphaStatus::InvalidTopic);
         }
-        Ok(())
-    })
-}
-
-/// List every stream (one topic and one schema) and its active endpoint counts: a topic
-/// of two schemas is reported twice, once with each `schema_hash`. `InvalidFrame`: a
-/// topic name could not be reported, so the listing is incomplete.
-///
-/// # Safety
-/// `node` must remain valid for the call. `user_data` is passed through to `callback`
-/// unexamined and may be null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_list_service_ports(
-    node: *const HyphaNode,
-    callback: HyphaServicePortCallback,
-    user_data: *mut std::os::raw::c_void,
-) -> HyphaStatus {
-    try_guard(|| {
-        let session = unsafe { handle_ref(node) }?;
-        let callback = callback.ok_or(HyphaStatus::InvalidArgument)?;
-        let mut report = |service: &ListedServicePort<'_>| {
-            let info = HyphaServicePortInfo {
-                name: service.name.as_ptr(),
-                schema_hash: service.schema_hash,
-                publishers: service.publishers,
-                subscribers: service.subscribers,
-            };
-            callback(&raw const info, user_data);
-        };
-        list_service_ports(session, &mut report)?;
         Ok(())
     })
 }

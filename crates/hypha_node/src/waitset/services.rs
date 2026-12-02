@@ -191,9 +191,9 @@ impl CallbackDispatcher<'_> {
         Progression::Continue
     }
 
-    /// The earliest deadline of a client's call, on the host clock; `None` on simulated
-    /// time, whose clock wakes the run.
-    pub(super) fn service_deadline(&self) -> Option<i64> {
+    /// The earliest deadline of a client's call, on the host clock and not before `now`;
+    /// `None` on simulated time, whose clock wakes the run.
+    pub(super) fn service_deadline(&self, now: hypha_time::Time) -> Option<i64> {
         if self.node.on_sim_time() {
             return None;
         }
@@ -203,7 +203,7 @@ impl CallbackDispatcher<'_> {
             _ => None,
         })
         .min()
-        .map(|deadline| deadline.max(hypha_time::steady_now().nanos()))
+        .map(|deadline| deadline.max(now.nanos()))
     }
 }
 

@@ -177,72 +177,8 @@ fn a_port_reads_its_table_and_a_port_without_one_is_refused_with_the_stanza() {
 }
 
 #[test]
-fn each_finished_call_is_logged_on_the_services_calls_topic() {
-    use hypha_sdk::message::DecodeOwned as _;
-    use hypha_sdk::msgs::hypha_msgs::ServiceCall;
-    use hypha_sdk::{BusNode, SubscriberOptions};
-
-    let server_node = node("logged_srv");
-    let name = format!("/{}", unique_name("logged"));
-    let handler = Handler(|request: &mut HyphaRequest, payload: &[u8]| match payload {
-        [1] => request_reply(request, b"ok"),
-        _ => drop(hypha_node::safe::request_answer(request, Answer::Refuse("not armed"))),
-    });
-    let server = service_serve(&server_node, &decl(&name), Box::new(handler)).expect("server");
-    let client_node = node("logging_cli");
-    let client = service_client_create(&client_node, &decl(&name), true).expect("client");
-    let topic = hypha_node::safe::call_log_topic(&name);
-    assert_eq!(topic, format!("{name}/calls"));
-    let reader = BusNode::new(&unique_name("log_reader")).expect("reader");
-    let mut log = reader
-        .subscribe_raw_with_schema(
-            &topic,
-            ServiceCall::TYPE_NAME,
-            ServiceCall::SCHEMA_HASH,
-            SubscriberOptions::default().keeping(4),
-        )
-        .expect("the log topic exists once the client does");
-    let results = while_running(&server_node, Duration::from_secs(2), || {
-        [call_and_wait(&client, &[1]), call_and_wait(&client, &[2])]
-    });
-    let mut records = Vec::new();
-    while let Some(sample) = log.try_receive().expect("receive") {
-        let bytes = sample.bytes().expect("a payload");
-        records.push(ServiceCall::decode_from(bytes).expect("a ServiceCall"));
-    }
-    assert_eq!(records.len(), 2, "{records:?}");
-    let answered = records.first().expect("the answered call's record");
-    let refused = records.get(1).expect("the refused call's record");
-    for record in &records {
-        assert_eq!(record.service, name);
-        assert_eq!(record.r#type, SET_BOOL);
-        assert_eq!(record.md5, SET_BOOL_MD5);
-        assert!(record.client_node.starts_with("logging_cli"), "{}", record.client_node);
-        assert_eq!(record.client_port, name, "a literal client is labelled by its service");
-        assert!(record.sent.as_nanos() <= record.done.as_nanos());
-    }
-    assert_eq!((answered.sequence, answered.outcome), (1, ServiceCall::ANSWERED));
-    assert_eq!(answered.reason, "answered");
-    assert_eq!(
-        (answered.request.as_slice(), answered.response.as_slice()),
-        (&[1_u8][..], &b"ok"[..])
-    );
-    assert_eq!((refused.sequence, refused.outcome), (2, ServiceCall::REFUSED));
-    assert_eq!(refused.reason, "refused: not armed");
-    assert_eq!(refused.request, [2]);
-    assert_eq!(refused.response, Vec::<u8>::new());
-    assert_eq!(results[1].outcome, CallOutcome::Refused("not armed".to_owned()));
-    assert_eq!(hypha_node::safe::client_status(&client).log_dropped, 0);
-    hypha_node::safe::service_server_destroy(server);
-}
-
-#[test]
-fn a_large_call_is_logged_truncated_with_its_lengths_and_the_log_stays_small() {
-    use hypha_node::safe::{MAX_LOGGED_BYTES, log_pool_bytes};
+fn a_call_above_the_default_bound_is_answered_under_a_policy_that_allows_it() {
     use hypha_sdk::ServicePolicy;
-    use hypha_sdk::message::DecodeOwned as _;
-    use hypha_sdk::msgs::hypha_msgs::ServiceCall;
-    use hypha_sdk::{BusNode, SubscriberOptions};
 
     const MIB: usize = 1 << 20;
     let policy = ServicePolicy {
@@ -252,9 +188,7 @@ fn a_large_call_is_logged_truncated_with_its_lengths_and_the_log_stays_small() {
         timeout: Duration::from_secs(2),
         ..ServicePolicy::default_service()
     };
-    // The log costs no payload bound: a client's pool holds samples of 34 KiB, not 4 MiB.
     let name = format!("/{}", unique_name("big"));
-    assert!(log_pool_bytes(&name, &policy) < MIB, "{} B", log_pool_bytes(&name, &policy));
 
     let large = |bytes: usize| vec![9_u8; bytes];
     let handler = Handler(move |request: &mut HyphaRequest, payload: &[u8]| {
@@ -265,15 +199,6 @@ fn a_large_call_is_logged_truncated_with_its_lengths_and_the_log_stays_small() {
     let server = service_serve(&server_node, &big, Box::new(handler)).expect("server");
     let client_node = node("big_cli");
     let client = service_client_create(&client_node, &big, true).expect("client");
-    let reader = BusNode::new(&unique_name("big_reader")).expect("reader");
-    let mut log = reader
-        .subscribe_raw_with_schema(
-            &hypha_node::safe::call_log_topic(&name),
-            ServiceCall::TYPE_NAME,
-            ServiceCall::SCHEMA_HASH,
-            SubscriberOptions::default().keeping(4),
-        )
-        .expect("the log topic exists once the client does");
     let sizes = [100, 20_000, 100_000];
     let results = while_running(&server_node, Duration::from_secs(4), || {
         sizes.map(|size| call_and_wait(&client, &large(size)))
@@ -286,22 +211,5 @@ fn a_large_call_is_logged_truncated_with_its_lengths_and_the_log_stays_small() {
             result.outcome
         );
     }
-    let mut records = Vec::new();
-    while let Some(sample) = log.try_receive().expect("receive") {
-        records.push(ServiceCall::decode_from(sample.bytes().expect("a payload")).expect("record"));
-    }
-    assert_eq!(records.len(), 3, "{records:?}");
-    for (record, size) in records.iter().zip(sizes) {
-        let cut = size > MAX_LOGGED_BYTES;
-        assert_eq!(record.truncated, cut || size * 2 > MAX_LOGGED_BYTES, "{size}");
-        assert_eq!(record.request_len, u64::try_from(size).expect("fits"));
-        assert_eq!(record.response_len, u64::try_from(size * 2).expect("fits"));
-        assert_eq!(record.request.len(), size.min(MAX_LOGGED_BYTES));
-        assert_eq!(record.response.len(), (size * 2).min(MAX_LOGGED_BYTES));
-    }
-    let small = records.first().expect("the small call");
-    assert!(!small.truncated);
-    assert_eq!(small.response, large(200));
-    assert_eq!(hypha_node::safe::client_status(&client).log_dropped, 0);
     hypha_node::safe::service_server_destroy(server);
 }

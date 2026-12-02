@@ -10,6 +10,16 @@ fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| (*name).to_string()).collect()
 }
 
+fn first_silent(
+    participants: &Participants,
+    pending: &[String],
+    since: Instant,
+    now: Instant,
+    timeout: Duration,
+) -> Option<Silent> {
+    first_silent_among(participants, pending.iter(), since, now, timeout)
+}
+
 #[test]
 fn a_node_is_a_participant_from_its_first_report() {
     let start = Instant::now();

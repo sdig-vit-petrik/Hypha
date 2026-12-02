@@ -76,14 +76,9 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   `hypha_publisher_reserve_frame` lends as `hypha_publisher_loan_frame` does, but a refusal
   takes no sequence number: it is for a caller that holds the loan to fill it and may ask
   again, and subscribers count no lost frame.
-- A kept delivery must be released. In a subscription callback,
-  `hypha_delivery_retain(delivery, &sample)` keeps the delivered sample past the call,
-  without a copy: `delivery->payload` stays valid until `hypha_received_sample_release`,
-  which any thread may call. A subscriber's callbacks keep at most its loan budget of
-  samples (`loan_budget`, 1 for a `WaitSet` subscriber: one slot stays free for the next
-  delivery); past it `BorrowLimit`, counted in `loan_refused`, and the sample is released
-  at the return as usual. `HyphaDelivery::holder` is null for a delivery that cannot be
-  kept; a second keep of one sample is `InvalidState`.
+- A delivery lives for its call. In a subscription callback `delivery->payload` is valid
+  until the callback returns; the sample is then released. A callback that needs the bytes
+  later copies them.
 - A cycle loan lives one step. `hypha_cycle_emission_lend` lends a slot of an output
   for a message the step fills in place, named by a token; `hypha_cycle_emission_send`
   stages it with its first `len` bytes, in the order of the step's sends and commits, and
@@ -194,11 +189,10 @@ every rule of a call decided below them, once.
 | `hypha_request_answer(request, kind, bytes, len)` | Replies (`HYPHA_ANSWER_REPLY`, the encoded response) or refuses (`HYPHA_ANSWER_REFUSE`, the reason) |
 | `hypha_request_defer(request, out)` | Takes the handler's request over, to answer later from any thread |
 | `hypha_request_destroy(request)` | Releases a deferred request; one still unanswered is refused |
-| `hypha_service_client_create(node, desc, out)` | Creates a client: attached to the default `WaitSet`, or blocking (`desc.blocking`) |
+| `hypha_service_client_create(node, desc, out)` | Creates a client attached to the default `WaitSet` |
 | `hypha_service_client_destroy(client)` | Detaches it; the outcomes of its calls in flight are dropped uncalled |
-| `hypha_client_call(client, request, len, done, context, release, status)` | Calls; `done` gets the one outcome, later on the run's thread or, for a blocking client, before the call returns |
-| `hypha_client_status(client, out)` | Whether a live server exists now, and the calls pending |
-| `hypha_client_wait_for_server(client, timeout_nanos, ready)` | Waits for a server; a blocking client only |
+| `hypha_client_call(client, request, len, done, context, release, status)` | Calls; `done` gets the one outcome, later on the run's thread |
+| `hypha_client_status(client, out)` | Whether a live server exists now |
 | `hypha_cycle_bind_server(cycle, desc, out_index)` | Gives an uncommitted cycle a server, a `Requests` port; the cycle owns it |
 | `hypha_cycle_bind_client(cycle, desc, out_index)` | Gives an uncommitted cycle a client, a `Calls` port; the cycle owns it |
 | `hypha_cycle_requests(emission, server, each, context)` | In a step: calls `each` with each request the step reads |
@@ -217,9 +211,8 @@ every rule of a call decided below them, once.
 - Declaration: `HyphaServiceDesc` names a port (`literal` 0: the `service` key of
   `[ports.servers.<port>]` or `[ports.clients.<port>]`) or the service (`literal` 1:
   absolute, relative or `~/`), the `.srv` type and MD5, a `HyphaServicePolicy`
-  (`name_len` 0 and every field 0 for `defaultService`), a client's timeout
-  (`timeout_nanos`, 0 for the policy's; the table's `timeout_ms` wins), for a client,
-  `blocking`, and, for a server, the definitions of the `.srv`'s two halves
+  (`name_len` 0 and every field 0 for `defaultService`; a client's timeout is the policy's
+  unless the table's `timeout_ms` sets one), and, for a server, the definitions of the `.srv`'s two halves
   (`request_definition`, `response_definition` with their lengths; null with length 0
   for none; a half of no fields is an empty text, and two empty texts register only under the MD5 of the empty service, `d41d8cd98f00b204e9800998ecf8427e`). A server registers those definitions in the schema store while it stands,
   so a tool encodes a request of a type it was not built with; a server without them
@@ -245,22 +238,16 @@ every rule of a call decided below them, once.
   client's limit of calls in flight, calls the server still holds after they timed out
   included) or `HYPHA_CALL_TOO_LARGE` to `status`. After `SENT`, `done` runs exactly once
   with a `HyphaCallResult`, borrowed for the call: the outcome (`HYPHA_CALL_ANSWERED`,
-  `_REFUSED`, `_NO_SERVER`, `_NOT_SENT`, `_SERVER_LOST`, `_TIMEOUT`), `may_have_run`,
-  `safe_to_retry`, the response of an answered call, a description of one line, and the
+  `_REFUSED`, `_NO_SERVER`, `_NOT_SENT`, `_SERVER_LOST`, `_TIMEOUT`), the response of an
+  answered call, a description of one line, and the
   framework times of the call and of its outcome. A call made while the stream has no
   server is held in one of the client's slots and sent when a server appears (the graph
   event wakes the run); it ends `NO_SERVER` at its deadline. A call still connected at its
   deadline probes the server's node, at most once a second per service: a dead node ends
   it `SERVER_LOST`, a live one `TIMEOUT`. Deadlines are on the scheduling clock: simulated
   time when the process is on it, else the host monotonic clock.
-- Blocking clients (FSR-43): a blocking client's `hypha_client_call` waits on the
-  calling thread, on the client's own response event, and calls `done` before it
-  returns; `hypha_client_wait_for_server` polls the stream for a live server. Both are
-  `InvalidState` on a thread that runs a `WaitSet` dispatch, with a reason that names
-  what to use instead, and `hypha_client_wait_for_server` is `InvalidState` for a client
-  of a `WaitSet`. A blocking client makes one call at a time; concurrent calls queue.
 - Ports of a cycle. A cycle's server and clients are created at bind, with the
-  declaration rules above (`desc.blocking` 0), and attached to nothing: the cycle's steps
+  declaration rules above, and attached to nothing: the cycle's steps
   drive them. A server's table may set `per_step` (default 8, at most its slots); a
   client's `outstanding` defaults to 1. In a step, `hypha_cycle_requests` gives the step
   its requests on its first call (on simulated time those stamped before the step's time,

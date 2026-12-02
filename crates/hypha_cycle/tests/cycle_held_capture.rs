@@ -108,7 +108,6 @@ fn a_new_binding_has_no_held_sample_and_a_disabled_binding_never_has_one() {
     let history = CycleHistory::new(4).expect("valid limits");
     let fresh = BindingCapture::new(&history, CaptureMode::Latest, 1).expect("binding");
     assert!(fresh.held().is_none());
-    assert_eq!(fresh.delivered_total(), 0);
     assert_eq!(fresh.received_total(), 0);
 
     let mut runtime = CycleRuntime::new();
@@ -126,7 +125,6 @@ fn a_new_binding_has_no_held_sample_and_a_disabled_binding_never_has_one() {
     assert_eq!(result, Ok(()));
     let capture = runtime.binding_capture(0).expect("capture");
     assert!(capture.held().is_none());
-    assert_eq!(capture.delivered_total(), 0);
 }
 
 #[test]
@@ -148,15 +146,14 @@ fn received_total_is_the_accepted_count_at_the_capture_high_water_mark() {
 }
 
 #[test]
-fn delivered_total_counts_usable_samples_only_and_matches_the_retain_counter() {
-    // History depth two overwrites B and C before the binding reads them.
-    // E is stale. The retain counter counts usable arrivals in order: A, D.
+fn a_queued_capture_counts_the_overwritten_and_the_stale_samples() {
+    // History depth two overwrites B and C before the binding reads them. E is stale.
     let mut history = CycleHistory::new(2).expect("valid limits");
     let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
 
     let _ = history.push(&[1], 100, 100);
     binding.capture(&history, queued(8, 10), 105);
-    assert_eq!(binding.delivered_total(), 1);
+    assert_eq!(binding.samples.len(), 1);
 
     let _ = history.push(&[2], 100, 100);
     let _ = history.push(&[3], 100, 100);
@@ -167,7 +164,6 @@ fn delivered_total_counts_usable_samples_only_and_matches_the_retain_counter() {
     assert_eq!(binding.lost_since_capture, 2);
     assert_eq!(binding.samples.len(), 1);
     assert_eq!(binding.stale_since_capture, 1);
-    assert_eq!(binding.delivered_total(), 2);
     assert_eq!(binding.received_total(), 5);
 }
 

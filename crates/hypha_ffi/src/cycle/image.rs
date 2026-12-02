@@ -4,7 +4,7 @@ use crate::boundary::{handle_mut, handle_ref, require_non_null, write_out};
 use crate::status::try_guard;
 use hypha_node::safe::{
     EmissionView, ImageView, emission_commit, emission_lend, emission_reserve, emission_return,
-    emission_send, emission_set_deadline, image_alive, image_binding, image_clear, image_held,
+    emission_send, emission_set_deadline, image_alive, image_binding, image_held,
     image_reject_sample, image_sample, image_set_ignored,
 };
 use hypha_node::status::HyphaStatus;
@@ -28,7 +28,7 @@ pub unsafe extern "C" fn hypha_cycle_image_sample(
     try_guard(|| {
         let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(out)?;
-        let sample = image_sample(view, binding_index, sample_index)?;
+        let sample = HyphaCycleSampleView::from(image_sample(view, binding_index, sample_index)?);
         unsafe { write_out(out, sample) }
     })
 }
@@ -183,7 +183,7 @@ pub unsafe extern "C" fn hypha_cycle_image_held(
     try_guard(|| {
         let image_view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(view)?;
-        let sample = image_held(image_view, binding_index)?;
+        let sample = HyphaCycleSampleView::from(&*image_held(image_view, binding_index)?);
         unsafe { write_out(view, sample) }
     })
 }
@@ -221,25 +221,6 @@ pub unsafe extern "C" fn hypha_cycle_image_set_ignored(
     try_guard(|| {
         let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         Ok(image_set_ignored(view, binding_index, ignore != 0)?)
-    })
-}
-
-/// Clear, when the step returns, the input binding `index`: it forgets its held sample and
-/// the pending samples its capture admitted, counted in `cleared_total`. The rest of the
-/// step still reads what it captured; a repeat in one step clears once. Valid only during
-/// the step callback. `InvalidArgument` for a null `image`, an unknown index, or a trigger
-/// port, whose pending samples are the cycle's steps.
-///
-/// # Safety
-/// `image` must be a callback-live pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_cycle_image_clear(
-    image: *const HyphaCycleImage,
-    index: u32,
-) -> HyphaStatus {
-    try_guard(|| {
-        let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
-        Ok(image_clear(view, index)?)
     })
 }
 

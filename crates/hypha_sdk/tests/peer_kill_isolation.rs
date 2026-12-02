@@ -18,11 +18,10 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use hypha_node::cycle::{
-    CycleSnapshots, CycleStepHandler, HYPHA_CYCLE_VERDICT_STALE, HyphaCycleBindingOptions,
-    HyphaCycleBindingView, HyphaCycleEmission, HyphaCycleImage, HyphaCycleInputMode,
-    HyphaCycleTime, HyphaInputSupervisionRequest,
+    CycleSnapshots, CycleStepHandler, EmissionView, HYPHA_CYCLE_VERDICT_STALE,
+    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode, HyphaCycleTime,
+    HyphaInputSupervisionRequest, ImageView,
 };
-use hypha_node::port_limits::HyphaSupervisionRanges;
 use hypha_node::safe;
 use hypha_node::safe::CallbackAction;
 use hypha_sdk::{BusNode, RawPublisher, RawSubscriber};
@@ -289,9 +288,9 @@ struct EmptyStep;
 impl CycleStepHandler for EmptyStep {
     fn step(
         &mut self,
-        _image: *const HyphaCycleImage,
-        _time: *const HyphaCycleTime,
-        _emission: *mut HyphaCycleEmission,
+        _image: &ImageView<'_>,
+        _time: &HyphaCycleTime,
+        _emission: &mut EmissionView<'_, '_>,
     ) -> CallbackAction {
         CallbackAction::Continue
     }
@@ -351,12 +350,6 @@ fn bind_supervised_input(
         unsupervised: 0,
         check_stagnation: 0,
         takes_topic: 0,
-        ranges: HyphaSupervisionRanges {
-            silence_min_nanos: 1_000_000,
-            silence_max_nanos: 3_600_000_000_000,
-            stagnation_min_nanos: 1_000_000,
-            stagnation_max_nanos: 3_600_000_000_000,
-        },
     };
     let attached = safe::cycle_bind_input_supervision(set, cycle, node, &request, port, binding);
     assert!(attached.expect("supervision bound").is_some(), "the silence limit of '{port}'");

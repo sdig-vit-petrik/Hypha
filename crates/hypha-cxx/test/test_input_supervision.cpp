@@ -199,12 +199,12 @@ int countOf(const std::string& output, const std::string& text)
     return count;
 }
 
-/// Two Latest ports that read one topic, each with its own silence limit.
-class SharedSourcePorts final : public hypha::CycleNode
+/// Two Latest ports on one topic, each with its own subscriber and silence limit.
+class OneTopicPorts final : public hypha::CycleNode
 {
   public:
-    explicit SharedSourcePorts(hypha::Topic topic)
-        : fast(*this, "fast", std::move(topic)), slow(*this, "slow", hypha::sharing(fast))
+    explicit OneTopicPorts(const hypha::Topic& topic)
+        : fast(*this, "fast", topic), slow(*this, "slow", topic)
     {
     }
 
@@ -371,7 +371,7 @@ TEST_F(SupervisionFixture, ARepeatedPayloadIsStagnantAndAChangedCounterClearsIt)
     ));
 }
 
-TEST_F(SupervisionFixture, TwoPortsOfOneCycleShareOneSourceWithTheirOwnLimits)
+TEST_F(SupervisionFixture, TwoPortsOfOneCycleOnOneTopicKeepTheirOwnLimits)
 {
     const std::string topic = topicFor("shared");
     this->initWith(
@@ -381,7 +381,7 @@ TEST_F(SupervisionFixture, TwoPortsOfOneCycleShareOneSourceWithTheirOwnLimits)
     hypha::Node& nodeRef = *this->node;
     auto         publisher = hypha::Node().advertise<UInt32>(hypha::Topic{topic});
     ASSERT_TRUE(publisher.enabled());
-    SharedSourcePorts ports(hypha::Topic{topic});
+    OneTopicPorts ports(hypha::Topic{topic});
     ports.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(ports.start(nodeRef).has_value());
 

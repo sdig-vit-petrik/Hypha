@@ -6,8 +6,6 @@ From https://github.com/ros/common_msgs, tag `1.13.2` (the last ROS 1 Noetic rel
 - `sensor_msgs/include/sensor_msgs/point_cloud2_iterator.h` and its
   `impl/point_cloud2_iterator.h`: `PointCloud2Modifier`, `PointCloud2Iterator`,
   `PointCloud2ConstIterator`;
-- `point_field_conversion.h`: `readPointCloud2BufferValue`, `writePointCloud2BufferValue` and
-  the datatype to type maps;
 - `image_encodings.h`, `distortion_models.h`: the constants and small functions every ROS 1
   camera node includes.
 
@@ -41,5 +39,5 @@ A fresh `scripts/vendor.py vendor` drops the edits: apply them again.
 scripts/vendor.py verify` (run by `./check.sh`) checks them. To fetch them
 again: `python3 -I scripts/vendor.py vendor common_msgs`.
 
-Not vendored: `fill_image.h` (no port uses it) and `point_cloud_conversion.h` (it needs
-`sensor_msgs/PointCloud`, which the SDK does not ship).
+Not vendored: `fill_image.h` and `point_field_conversion.h` (no port uses them) and
+`point_cloud_conversion.h` (it needs `sensor_msgs/PointCloud`, which the SDK does not ship).

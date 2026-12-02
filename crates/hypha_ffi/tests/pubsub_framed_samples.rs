@@ -139,9 +139,7 @@ fn publisher_and_subscriber_exchange_framed_samples() {
     let received = unsafe { crate::common::receive::receive(owner_subscriber) };
     let frame = received.ok().flatten().expect("the sent frame is queued");
     assert_eq!(frame.payload.len(), 7);
-    let host_now = u64::try_from(hypha_clock_steady_now_nanos()).unwrap_or(0);
-    assert!(frame.sent.transport_sent_nanos > 0, "the publisher writes the send time");
-    assert!(frame.sent.transport_sent_nanos <= host_now, "the send time is not in the future");
+    // The send time of the header: hypha_sdk `sample_transport_timing.rs`.
     assert!(
         unsafe { subscriber_metric(owner_subscriber, "loan.budget") }
             .is_some_and(|budget| budget > 0)

@@ -67,8 +67,6 @@ class Output final : public Port
         if (!this->enabled_) {
             this->messagesSentThisStep_ += 1;
         }
-        this->sent_ = true;
-        this->sentCount_ += 1;
     }
 
     /// @brief Reserve, in this step, a slot for @p head whose loaned field the step writes in
@@ -150,14 +148,6 @@ class Output final : public Port
         if (sent != HYPHA_STATUS_OK) {
             this->failStep(sent, "hypha: output send of a loan failed");
         }
-        this->sent_ = true;
-        this->sentCount_ += 1;
-    }
-
-    /// @brief True when the current (or last) step sent on this output.
-    bool sent() const
-    {
-        return this->sent_;
     }
 
     /// @brief True when start() bound a publisher. In a testing::StepHarness it is true for
@@ -165,12 +155,6 @@ class Output final : public Port
     bool enabled() const
     {
         return this->enabled_ || this->enabledByHarness();
-    }
-
-    /// @brief The sends accepted across steps, those of a disabled output included. It wraps.
-    uint64_t sentCount() const
-    {
-        return this->sentCount_;
     }
 
     /// Current connected subscriber count after start(); empty for a disabled output or
@@ -222,8 +206,6 @@ class Output final : public Port
             static_cast<std::vector<M>*>(store)->push_back(message);
         }
         this->messagesSentThisStep_ += 1;
-        this->sent_ = true;
-        this->sentCount_ += 1;
     }
 
     Output(Cycle& owner, std::string name, detail::EndpointSettings settings)
@@ -258,14 +240,8 @@ class Output final : public Port
         if (endpoint == nullptr) {
             return HYPHA_STATUS_INVALID_STATE;
         }
-        const ::HyphaStatus bound = backend::cycleBindOutput(
-            cycle,
-            endpoint,
-            this->settings_.diagnostic ? HYPHA_CYCLE_OUTPUT_FAILURE_DROP_POOL_EXHAUSTED
-                                       : HYPHA_CYCLE_OUTPUT_FAILURE_FAIL_RUN,
-            this->settings_.perStep,
-            &this->index_
-        );
+        const ::HyphaStatus bound =
+            backend::cycleBindOutput(cycle, endpoint, this->settings_.perStep, &this->index_);
         if (bound != HYPHA_STATUS_OK) {
             return bound;
         }
@@ -291,7 +267,6 @@ class Output final : public Port
 
     void endStep() override
     {
-        this->sent_ = false;
         this->messagesSentThisStep_ = 0;
     }
 
@@ -314,7 +289,7 @@ class Output final : public Port
             const size_t        length = codec::encodedLength(message);
             uint8_t*            payload = nullptr;
             const ::HyphaStatus reserved =
-                backend::cycleEmissionReserve(emission, this->index_, length, &payload);
+                hypha_cycle_emission_reserve(emission, this->index_, length, &payload);
             if (reserved == HYPHA_STATUS_RESOURCE_LIMIT) {
                 this->failPerStep(this->topic_.paramName, this->settings_.perStep);
             }
@@ -324,7 +299,7 @@ class Output final : public Port
                 );
             }
             if (payload == nullptr) {
-                // A diagnostic output had no buffer free.
+                // No loan was free: the message is dropped and the run fails at dispatch.
                 return;
             }
             if (!codec::detail::encodeWithSeq(message, payload, length, this->seq_++)) {
@@ -333,7 +308,7 @@ class Output final : public Port
                     "hypha: output message did not serialize to its length"
                 );
             }
-            const ::HyphaStatus committed = backend::cycleEmissionCommit(emission);
+            const ::HyphaStatus committed = hypha_cycle_emission_commit(emission);
             if (committed != HYPHA_STATUS_OK) {
                 throw std::runtime_error(
                     "hypha: output commit failed: " + std::string(Status(committed).name())
@@ -354,8 +329,6 @@ class Output final : public Port
     HyphaPublisher*                   endpoint_{nullptr};
     bool                              enabled_{false};
     bool                              tableRefused_{false};
-    bool                              sent_{false};
-    uint64_t                          sentCount_{0};
     uint32_t                          seq_{0};
     uint32_t                          messagesSentThisStep_{0};
     std::shared_ptr<detail::LentLink> link_ = std::make_shared<detail::LentLink>();

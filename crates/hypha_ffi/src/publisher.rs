@@ -4,8 +4,7 @@ use crate::boundary::{borrow_str, handle_ref, read_in, require_non_null, take_bo
 use crate::status::try_guard;
 use hypha_node::HyphaPublisherOptions;
 use hypha_node::safe::{
-    HyphaNode, HyphaPublisher, PublisherSettings, publish_with_qos,
-    publisher_min_subscriber_buffer, publisher_subscriber_count,
+    HyphaNode, HyphaPublisher, PublisherSettings, publish_with_qos, publisher_subscriber_count,
 };
 use hypha_node::status::HyphaStatus;
 use std::os::raw::c_char;
@@ -75,21 +74,4 @@ pub unsafe extern "C" fn hypha_publisher_subscriber_count(
         return 0;
     };
     i32::from(unsafe { write_out(count, subscriber_count) }.is_ok())
-}
-
-/// Write the smallest queue size among the subscribers connected to `publisher` into
-/// `out`, or 0 when none is connected. `InvalidArgument`, with `out` unwritten, when
-/// `publisher` or `out` is null.
-///
-/// # Safety
-/// `publisher` is live or null. `out` points to a writable `size_t`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_publisher_min_subscriber_buffer(
-    publisher: *const HyphaPublisher,
-    out: *mut usize,
-) -> HyphaStatus {
-    try_guard(|| {
-        let smallest = publisher_min_subscriber_buffer(unsafe { handle_ref(publisher) }?);
-        unsafe { write_out(out, smallest) }
-    })
 }

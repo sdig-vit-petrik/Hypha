@@ -1,11 +1,12 @@
 // A line that no target takes does not evaluate its arguments.
 
-#include <hypha/metrics.h>
 #include <hypha_log/hypha_log.h>
+
+#include "test_types.h"
 
 #include <gtest/gtest.h>
 
-#include <optional>
+#include <string>
 
 HYPHA_LOG_MODULE_INIT("test/log_lazy_arguments")
 
@@ -50,10 +51,8 @@ TEST(LogLazyArguments, aThrottledLineEvaluatesItsArgumentsOnlyWhenItWrites)
 
 TEST(LogLazyArguments, aLineWithoutArgumentsWrites)
 {
-    const std::optional<uint64_t> before = hypha::metric("log.lines_written");
-    HYPHA_LOG_ERROR("plain text with {{braces}}");
-    const std::optional<uint64_t> after = hypha::metric("log.lines_written");
-    ASSERT_TRUE(before.has_value());
-    ASSERT_TRUE(after.has_value());
-    EXPECT_EQ(*after - *before, 1U);
+    const std::string out = hypha_test::stderrOf([] {
+        HYPHA_LOG_ERROR("plain text with {{braces}}");
+    });
+    EXPECT_EQ(hypha_test::occurrences(out, "plain text with {braces}"), 1U) << out;
 }

@@ -34,9 +34,6 @@ impl CycleRuntime {
             return Err(STATUS_RESOURCE_LIMIT);
         }
         self.triggers.insert(position, index);
-        if let Some(capture) = self.captures.get_mut(index) {
-            capture.set_trigger();
-        }
         Ok(())
     }
 

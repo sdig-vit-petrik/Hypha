@@ -331,18 +331,6 @@ pub struct Silent {
 
 /// The node of `pending` quiet the longest past `timeout`, counted from `since` or its
 /// last report, whichever is later. A tie goes to the earlier node of `pending`.
-#[must_use]
-pub fn first_silent(
-    participants: &Participants,
-    pending: &[String],
-    since: Instant,
-    now: Instant,
-    timeout: Duration,
-) -> Option<Silent> {
-    first_silent_among(participants, pending.iter(), since, now, timeout)
-}
-
-/// [`first_silent`] over any run of names, so that a caller need not collect them.
 fn first_silent_among<'a>(
     participants: &Participants,
     pending: impl Iterator<Item = &'a String>,

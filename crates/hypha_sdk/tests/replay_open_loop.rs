@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hypha_node::cycle::{
-    CycleSnapshots, CycleStepHandler, HyphaCycleBindingOptions, HyphaCycleEmission,
-    HyphaCycleImage, HyphaCycleInputMode, HyphaCycleTime,
+    CycleSnapshots, CycleStepHandler, EmissionView, HyphaCycleBindingOptions, HyphaCycleInputMode,
+    HyphaCycleTime, ImageView,
 };
 use hypha_node::safe;
 use hypha_node::safe::CallbackAction;
@@ -156,9 +156,9 @@ struct CountSteps(Arc<AtomicUsize>);
 impl CycleStepHandler for CountSteps {
     fn step(
         &mut self,
-        _image: *const HyphaCycleImage,
-        _time: *const HyphaCycleTime,
-        _emission: *mut HyphaCycleEmission,
+        _image: &ImageView<'_>,
+        _time: &HyphaCycleTime,
+        _emission: &mut EmissionView<'_, '_>,
     ) -> CallbackAction {
         self.0.fetch_add(1, Ordering::Relaxed);
         CallbackAction::Continue

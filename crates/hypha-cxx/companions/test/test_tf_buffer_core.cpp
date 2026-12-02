@@ -313,26 +313,6 @@ TEST(TfBufferCore, ATransformMoreThanTheCacheBehindItsFrameStartsANewHistory)
     expectAnswers(buffer, {{"map", "base", {}, {}, {3.0, 0.0, 0.0}, 71 * SECOND}});
 }
 
-TEST(TfBufferCore, AClearForgetsTheDynamicTransformsAndKeepsTheStaticOnes)
-{
-    hypha::tf::BufferCore buffer = filled({
-        {"map", "base", 100 * SECOND, {1.0, 0.0, 0.0}},
-        {"base", "lidar", 0, {0.0, 0.0, 1.0}, true},
-    });
-    EXPECT_EQ(buffer.clearDynamic(), 1U);
-    expectAnswers(
-        buffer,
-        {
-            {"map", "base", {}, TransformError::UnknownFrame},
-            {"base", "lidar", {}, {}, {0.0, 0.0, 1.0}, 0},
-        }
-    );
-    // An earlier stamp is a new history, not one more than the cache behind.
-    EXPECT_FALSE(buffer.insert(stamped({"map", "base", 50 * SECOND, {2.0, 0.0, 0.0}}), false)
-                     .droppedNewestNanos);
-    expectAnswers(buffer, {{"map", "lidar", {}, {}, {2.0, 0.0, 1.0}, 50 * SECOND}});
-}
-
 TEST(TfBufferCore, ACacheThatIsNotPositiveIsRefusedAndAStampPastARosTimeThrows)
 {
     EXPECT_THROW(

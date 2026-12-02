@@ -1,7 +1,5 @@
 #pragma once
 
-#include "hypha_base/short_namespace.h"
-
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -137,23 +135,12 @@ class Duration
     /// @brief Construct from seconds, rounded to the nearest nanosecond (ties away from
     ///        zero) without losing what the double holds. Out-of-range input clamps.
     /// @throws std::invalid_argument for NaN or infinite seconds; in a constant
-    ///         expression that is a compile error. tryFromSeconds() does not throw.
+    ///         expression that is a compile error.
     static constexpr Duration fromSeconds(double seconds)
     {
         const bool secondsAreFinite = std::isfinite(seconds);
         if (!secondsAreFinite) {
             throw std::invalid_argument("hypha::Duration::fromSeconds: seconds are not finite");
-        }
-        return Duration(detail::nanosFromSeconds(seconds));
-    }
-
-    /// @brief fromSeconds() for a path that does not throw: empty for NaN or infinite
-    ///        seconds. Finite seconds convert and clamp as fromSeconds() does.
-    static constexpr std::optional<Duration> tryFromSeconds(double seconds)
-    {
-        const bool secondsAreFinite = std::isfinite(seconds);
-        if (!secondsAreFinite) {
-            return std::nullopt;
         }
         return Duration(detail::nanosFromSeconds(seconds));
     }

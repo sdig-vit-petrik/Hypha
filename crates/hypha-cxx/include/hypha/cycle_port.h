@@ -33,14 +33,11 @@ class McapReplay;
 
 namespace detail {
 
-/// @brief Where a testing::StepHarness step keeps what each output sends, and the clears
-///        it applies when the step returns.
+/// @brief Where a testing::StepHarness step keeps what each output sends.
 class CaptureStore
 {
   public:
     virtual void* storeFor(const Port& port, void* (*make)(), void (*destroy)(void*)) = 0;
-    /// Clear @p port when the step returns: @p forget drops what the port holds.
-    virtual void clearAfterStep(Port& port, void (*clear)(Port&)) = 0;
 
   protected:
     ~CaptureStore() = default;
@@ -312,13 +309,20 @@ class CycleRunner
         if (invalidArguments) {
             return backend::ffi::failRun(HYPHA_STATUS_INVALID_ARGUMENT);
         }
+        auto* runner = static_cast<CycleRunner*>(userData);
         try {
-            return static_cast<CycleRunner*>(userData)->invoke(image, *time, emission);
+            return runner->invoke(image, *time, emission);
         } catch (const StepFailure& failure) {
+            runner->logThrow(failure.what());
             return backend::ffi::failRun(failure.status);
-        } catch (const std::bad_alloc&) {
+        } catch (const std::bad_alloc& error) {
+            runner->logThrow(error.what());
             return backend::ffi::failRun(HYPHA_STATUS_RESOURCE_LIMIT);
+        } catch (const std::exception& error) {
+            runner->logThrow(error.what());
+            return backend::ffi::failRun(HYPHA_STATUS_PANIC);
         } catch (...) {
+            runner->logThrow(nullptr);
             return backend::ffi::failRun(HYPHA_STATUS_PANIC);
         }
     }
@@ -346,7 +350,7 @@ class CycleRunner
         }
         {
             const StepEmission emissionScope{*this->link_, emission};
-            this->invokeStep(*time);
+            this->step_(*time);
         }
         // A send the step refused and caught still fails the step.
         for (Port* port : this->link_->ports) {
@@ -358,20 +362,17 @@ class CycleRunner
     }
 
   private:
-    /// @brief Call the step; an exception is logged, then rethrown.
-    void invokeStep(const CycleTime& time)
+    /// @brief Log that the step threw @p what, or, when null, an exception that is not a
+    ///        std::exception. A failure to log is dropped: the run reports the step's failure.
+    void logThrow(const char* what) const noexcept
     {
         try {
-            this->step_(time);
-        } catch (const std::exception& error) {
-            detail::error("hypha: cycle '" + this->link_->name + "': step threw: " + error.what());
-            throw;
+            const std::string text = what != nullptr
+                                       ? std::string("step threw: ") + what
+                                       : "step threw an exception that is not a std::exception";
+            detail::error("hypha: cycle '" + this->link_->name + "': " + text);
         } catch (...) {
-            detail::error(
-                "hypha: cycle '" + this->link_->name
-                + "': step threw an exception that is not a std::exception"
-            );
-            throw;
+            return;
         }
     }
 

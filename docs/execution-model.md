@@ -10,7 +10,7 @@ destroys them with its `WaitSet`.
 
 ## 1. Who this is for
 
-Engineers who know ROS 1 (`ros::spin()`, `spinOnce()`, `AsyncSpinner`, `CallbackQueue`).
+Engineers who know ROS 1 (`ros::spin()`, `ros::spinOnce()`, `AsyncSpinner`, `CallbackQueue`).
 Several hypha functions have ROS names but behave differently. Read section 2 before you
 port a node.
 
@@ -104,7 +104,7 @@ time, which can jump or rewind in a replay.
 requested while nothing runs is kept, so the next run returns at once. The C ABI
 (`hypha_waitset_request_stop`) reports `InvalidState` in that case; C++ returns nothing.
 
-### 4.1 There is no `spinOnce()`
+### 4.1 In place of `ros::spinOnce()`
 
 | You wanted | Do this |
 |---|---|
@@ -152,12 +152,11 @@ A callback runs on the thread that must deliver every other answer, so a call th
 for a round trip would stop the loop that completes it. Such calls are refused inside a
 dispatch with `InvalidState`:
 
-- Schema lookups: resolve before the run (`hypha_schema_lookup`, Rust
-  `BusNode::resolve_schema_hash`). A later lookup of the same type answers from the cache,
+- Schema lookups: resolve before the run (Rust `BusNode::resolve_schema_hash`). A later lookup of the same type answers from the cache,
   also inside a callback.
-- Blocking service calls (`callAndWait()`, `waitForServer()`, FSR-43). In a callback,
-  call `call(request, onResult)`; `onResult` runs at a later turn, never inside `call()`
-  ([cpp-api.md](cpp-api.md) §8). A server's handler also runs on the run thread; it answers
+- Waiting service calls (FSR-43; the Rust SDK's `call_and_wait` of the tools). In a
+  callback, call `call(request, onResult)`; `onResult` runs at a later turn, never inside
+  `call()` ([cpp-api.md](cpp-api.md) §8). A server's handler also runs on the run thread; it answers
   there or defers the request to a thread that may wait.
 
 ## Parts

@@ -16,27 +16,6 @@
 
 namespace hypha::backend {
 
-inline std::optional<std::string>
-lookupDefinition(const std::string& topic, const std::string& dataType, const std::string& md5)
-{
-    ffi::Session& state = ffi::session();
-    HyphaNode*    node = nullptr;
-    {
-        const std::lock_guard<std::mutex> lock(state.mutex);
-        node = state.node;
-    }
-    if (node == nullptr) {
-        return std::nullopt;
-    }
-
-    const std::expected<std::string, Status> definition =
-        readSchemaLookup(node, topic, dataType, md5);
-    if (!definition) {
-        return std::nullopt;
-    }
-    return *definition;
-}
-
 struct ListNodeCallback
 {
     static void onNode(const HyphaNodeInfo* info, void* user_data)
@@ -124,30 +103,6 @@ inline Status setChecks(HyphaNode* node, uint64_t owner, const std::vector<Check
         );
     }
     return Status(::hypha_node_set_checks(node, owner, rows.data(), rows.size()));
-}
-
-struct MetricCallback
-{
-    static void onMetric(const char* name, size_t nameLength, uint64_t value, void* user_data)
-    {
-        const bool missing = name == nullptr || user_data == nullptr;
-        if (missing) {
-            return;
-        }
-        std::vector<hypha::Metric>* list = static_cast<std::vector<hypha::Metric>*>(user_data);
-        list->push_back(hypha::Metric{std::string(name, nameLength), value});
-    }
-};
-
-/// Every metric of `node`, or of the process alone when `node` is null, in emission order.
-inline std::expected<std::vector<hypha::Metric>, Status> readMetrics(HyphaNode* node)
-{
-    std::vector<hypha::Metric> list;
-    const Status               status = hypha_node_metrics(node, MetricCallback::onMetric, &list);
-    if (status != HYPHA_STATUS_OK) {
-        return std::unexpected(status);
-    }
-    return list;
 }
 
 }  // namespace hypha::backend

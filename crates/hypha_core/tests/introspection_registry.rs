@@ -2,7 +2,7 @@
 
 use hypha_core::introspection::{
     CycleOutputRow, EndpointRow, Identity, InputBindingRow, InputMode, InputRole,
-    IntrospectionRegistry, IntrospectionRow, OutputFailure, Row, Supervision,
+    IntrospectionRegistry, IntrospectionRow, Row, Supervision,
 };
 
 #[test]
@@ -13,13 +13,13 @@ fn endpoint_rows_follow_handle_lifetime() {
         &registry,
         Row::Publisher(EndpointRow::new("/out", "std_msgs/Float64")),
     );
-    row.bind_output(CycleOutputRow { cycle: "drive".into(), failure: OutputFailure::FailRun });
+    row.bind_output(CycleOutputRow { cycle: "drive".into() });
     let snapshot = registry.snapshot();
     let publisher = snapshot.publishers.first();
     assert_eq!(publisher.map(|row| row.id), Some(row.id()));
     assert_eq!(
         publisher.and_then(|row| row.output.clone()),
-        Some(CycleOutputRow { cycle: "drive".into(), failure: OutputFailure::FailRun })
+        Some(CycleOutputRow { cycle: "drive".into() })
     );
     drop(row);
     assert_eq!(registry.snapshot().publishers.len(), 0);

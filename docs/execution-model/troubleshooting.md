@@ -9,7 +9,7 @@ The type you create decides the style.
 | Style | Type | How you get data |
 |---|---|---|
 | Callback | `Subscriber<M>` with a callback | The run calls you once per sample. |
-| Latest value | `Subscriber<M>` | The run takes every sample; `latestSample()` returns the newest. For tests and tools; a step reads a `Latest<M>` port. |
+| Latest value | `Latest<M>` port of a cycle | The step reads the newest usable value. A callback that wants the newest value stores it. |
 
 A `Subscriber<M>` attaches to the node's `WaitSet` when created. Below the C++ SDK the first
 claim decides: an owning receive (Rust SDK only; the C ABI has none) or a `WaitSet`
@@ -33,7 +33,7 @@ destroyed.
 - A loop of triggered cycles alone fails with `Timeout` on simulated time. Put a rate cycle in
   the loop (section 6.6).
 - A callback that throws does not reach `main`: the run counts `Panic` and goes on
-  (`hypha::metric("node.callback_failures")`).
+  (`callback_failures` of `hypha::nodeState()`).
 - `run()` returns a result; ignoring it is a compiler diagnostic.
 - `subscriberCount()` shows a connected subscriber, not a delivered sample.
 
@@ -65,7 +65,7 @@ bus; compare `hz` (the publish rate) with how often your callback runs.
 
 | Example | What it shows |
 |---|---|
-| [`speed`](../../examples/speed) | Two `CycleNode`s, a source and a monitor: the ordinary shape. |
+| [`scan_cycle`](../../examples/scan_cycle/README.md) | One `CycleNode` with a required and an optional input: the ordinary shape. |
 
 A slow callback gets no extra thread: the framework counts it and reports it in the run
 result. Move the work to a thread you own, behind a queue with a bound you chose, and keep the

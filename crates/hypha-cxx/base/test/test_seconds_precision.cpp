@@ -137,17 +137,6 @@ TEST(FromSecondsPrecision, DurationKeepsWhatTheDoubleHoldsNearThePresent)
                               << " ns; first: " << tally.firstWrong;
 }
 
-TEST(FromSecondsPrecision, TryFromSecondsAgreesWithFromSeconds)
-{
-    Tally tally;
-    for (const double seconds : nearThePresent()) {
-        record(tally, seconds, Duration::tryFromSeconds(seconds)->nanos());
-    }
-    EXPECT_EQ(tally.wrong, 0) << tally.wrong << " of " << tally.checked
-                              << " spans are off, by up to " << tally.worstError
-                              << " ns; first: " << tally.firstWrong;
-}
-
 TEST(FromSecondsPrecision, NegativeValuesAndValuesJustBelowAWholeSecond)
 {
     EXPECT_EQ(Time::fromSeconds(-0.5).nanos(), -500000000);
@@ -190,7 +179,6 @@ TEST(FromSecondsPrecision, KeepsItsRefusalsAndClamps)
     EXPECT_THROW(static_cast<void>(Time::fromSeconds(nan)), std::invalid_argument);
     EXPECT_THROW(static_cast<void>(Time::fromSeconds(-inf)), std::invalid_argument);
     EXPECT_THROW(static_cast<void>(Duration::fromSeconds(inf)), std::invalid_argument);
-    EXPECT_FALSE(Duration::tryFromSeconds(nan).has_value());
     EXPECT_EQ(Time::fromSeconds(9.3e9).nanos(), std::numeric_limits<int64_t>::max());
     EXPECT_EQ(Time::fromSeconds(-9.3e9).nanos(), std::numeric_limits<int64_t>::min());
     // Just past the int64 range, inside the last whole second the range holds.

@@ -9,29 +9,21 @@ use super::{
 };
 
 /// Deliver one validated sample. `received_nanos` is the host time validation
-/// read for it, or zero when validation read no clock. A C callback may keep the sample
-/// within `budget` (`hypha_delivery_retain`); otherwise it is released on return.
+/// read for it, or zero when validation read no clock. The sample is released on return.
 pub(super) fn invoke_data(
     health: &ExecutionHealth,
     callback: &mut DataCallback,
-    sample: hypha_iceoryx2::Iox2Sample,
+    sample: &hypha_iceoryx2::Iox2Sample,
     received_nanos: u64,
     set: &HyphaWaitSet,
-    budget: &std::sync::Arc<crate::subscriber::loan_budget::LoanBudget>,
 ) -> CallbackAction {
     let answer = match callback {
         DataCallback::Foreign(None) => return CallbackAction::Continue,
         DataCallback::Foreign(Some(foreign)) => {
-            // The C view copies the addresses: the payload and the topic stay where they
-            // are when the holder hands the sample to the callback.
-            let mut delivery = HyphaDelivery::from_view(&sample_delivery(&sample, received_nanos));
-            let holder =
-                crate::sample::HyphaDeliveryHolder::new(sample, std::sync::Arc::clone(budget));
-            delivery.holder = &raw const holder;
-            foreign.deliver(&delivery)
+            foreign.deliver(&HyphaDelivery::from_view(&sample_delivery(sample, received_nanos)))
         }
         DataCallback::Native(handler) => {
-            handler.deliver(&sample_delivery(&sample, received_nanos), set)
+            handler.deliver(&sample_delivery(sample, received_nanos), set)
         }
     };
     health.recorded(answer)
@@ -74,16 +66,6 @@ pub(super) fn invoke_interval(
     health.recorded(callback.tick(missed))
 }
 
-/// Step `cycle` of `set` once, and count the answer in `health`.
-pub(super) fn invoke_cycle(
-    health: &ExecutionHealth,
-    cycle: &crate::cycle::Cycle,
-    set: &HyphaWaitSet,
-    call: crate::cycle::StepCall,
-) -> CallbackAction {
-    health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call))
-}
-
 /// The delivery of one sample, which the dispatcher has validated.
 fn sample_delivery(sample: &hypha_iceoryx2::Iox2Sample, received_nanos: u64) -> SampleDelivery<'_> {
     let header = sample.header().metadata;
@@ -111,7 +93,6 @@ impl HyphaDelivery {
             payload_len: delivery.payload.len(),
             transport_age_nanos: delivery.transport_age_nanos,
             identity: HyphaSampleIdentity::from_view(&delivery.identity),
-            holder: std::ptr::null(),
         }
     }
 }

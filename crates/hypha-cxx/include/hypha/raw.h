@@ -12,7 +12,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace hypha {
 
@@ -126,36 +125,16 @@ struct RawSample
 
     /// 64-bit schema hash prefix derived from the message definition's MD5.
     uint64_t schemaHash{0};
-
-    /// The delivery of a WaitSet callback, which hypha_delivery_retain keeps; null
-    /// elsewhere. Valid only for the duration of the callback.
-    const HyphaDelivery* delivery{nullptr};
 };
 
-/// @brief Description of a published or subscribed topic endpoint on a node.
-struct TopicEndpoint
-{
-    std::string topic;
-    std::string dataType;
-    std::string md5;
-};
-
-/// @brief One process's presence on the bus and its published endpoints.
+/// @brief One process's presence on the bus. Its endpoints are in the manifest each node
+///        under runNode publishes on `~/introspection` (hypha_msgs/NodeIntrospection).
 struct NodeInfo
 {
-    std::string                name;  ///< Empty when the backend could not resolve it.
-    std::string                executable;  ///< Empty when the backend could not resolve it.
-    int32_t                    pid{0};
-    bool                       alive{true};
-    std::vector<TopicEndpoint> publications;
-    std::vector<TopicEndpoint> subscriptions;
-};
-
-/// @brief One named counter of the node or the process. The name is a copy.
-struct Metric
-{
-    std::string name;
-    uint64_t    value{0};
+    std::string name;  ///< Empty when the backend could not resolve it.
+    std::string executable;  ///< Empty when the backend could not resolve it.
+    int32_t     pid{0};
+    bool        alive{true};
 };
 
 /// @brief The counters of one subscriber, read one by one, not at one instant. Each but

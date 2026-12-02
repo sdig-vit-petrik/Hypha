@@ -11,15 +11,14 @@ pub(crate) use hypha_node::safe::{
     HyphaPublisher, HyphaReceivedSample, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport,
     ListedNode, ListedServicePort, PublisherSettings, QosRequest, SampleDelivery, ServiceDecl,
     SubscriberIdentity, SubscriberSettings, SubscriptionHandler, WaitSetLease, client_call,
-    client_wait_for_server, clock_disable_sim_time, clock_enable_sim_time, clock_now_nanos,
-    clock_steady_now_nanos, domain, graph_watch, last_error, list_nodes, list_service_ports,
-    list_services, loan_send, node_create, node_default_waitset, node_destroy, node_metrics,
-    node_name, node_ok, node_shutdown, publish_with_qos, publisher_loan_frame,
+    clock_now_nanos, clock_steady_now_nanos, domain, graph_watch, last_error, list_nodes,
+    list_service_ports, list_services, loan_send, node_create, node_default_waitset, node_destroy,
+    node_metrics, node_name, node_ok, node_shutdown, publish_with_qos, publisher_loan_frame,
     publisher_min_subscriber_buffer, sample_identity, sample_payload, schema_lookup,
     schema_resolve_hash, schema_resolve_hash_now, service_client_create, service_definitions,
     subscribe_stream, subscribe_typed, subscriber_counters, subscriber_metrics,
-    subscriber_publisher_count, subscriber_receive, subscriber_topic, waitset_attach_subscription,
-    waitset_detach, waitset_request_stop, waitset_run,
+    subscriber_publisher_count, subscriber_receive, waitset_attach_subscription, waitset_detach,
+    waitset_request_stop, waitset_run,
 };
 
 pub(crate) const HYPHA_STATUS_OK: i32 = HyphaStatus::Ok as i32;

@@ -10,7 +10,6 @@ use super::source::CycleInputSource;
 use super::types::{
     DeadlineRequest, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
     HYPHA_CYCLE_VERDICT_USABLE, HyphaCycleBindingReport, HyphaCycleBindingView,
-    HyphaCycleSampleView,
 };
 use crate::loan::HyphaLoan;
 use crate::status::Error;
@@ -41,6 +40,9 @@ pub struct ImageView<'a> {
     /// One supervision copy per binding, in binding order.
     pub(super) supervision: &'a [RefCell<SupervisionCopy>],
     pub(super) is_replay: bool,
+    /// Set when the step called `setAlive` or `setIgnored` or rejected a sample: only
+    /// then has the runtime a supervision update to apply after the step.
+    pub(super) supervised: std::cell::Cell<bool>,
 }
 
 /// The callback-scoped state of one binding. The runtime applies the updates after the step.
@@ -61,13 +63,13 @@ pub(super) struct SupervisionCopy {
 pub(super) struct SupervisionUpdate {
     pub(super) alive: Option<u64>,
     pub(super) ignored: Option<bool>,
-    /// The step cleared the input: applied after it returns.
-    pub(super) clear: bool,
 }
 
 impl SupervisionCopy {
-    /// The sequences the step rejected and how many were new to the source, taken.
+    /// The sequences the step rejected and how many were new to the source, taken, with
+    /// the step's re-judged capture.
     pub(super) fn take_rejected(&mut self) -> (Vec<u64>, u64) {
+        self.rejudged = None;
         let newly = std::mem::take(&mut self.newly_rejected);
         (std::mem::take(&mut self.rejected), newly)
     }
@@ -81,15 +83,13 @@ impl<'a> ImageView<'a> {
         supervision: &'a mut [RefCell<SupervisionCopy>],
         is_replay: bool,
     ) -> Self {
+        // The updates, rejections and re-judged capture of a step are taken after it, when
+        // it set `supervised`; a step that did not set it left them empty.
         for (copy, capture) in supervision.iter_mut().zip(captures) {
-            let copy = copy.get_mut();
-            copy.state = capture.supervision().cloned();
-            copy.update = SupervisionUpdate::default();
-            copy.rejudged = None;
-            copy.rejected.clear();
-            copy.newly_rejected = 0;
+            copy.get_mut().state = capture.supervision().cloned();
         }
-        Self { captures, inputs, input_options, supervision, is_replay }
+        let supervised = std::cell::Cell::new(false);
+        Self { captures, inputs, input_options, supervision, is_replay, supervised }
     }
 }
 
@@ -209,19 +209,6 @@ pub(crate) struct LentMessage {
     loan: HyphaLoan,
 }
 
-fn sample_view(sample: &hypha_cycle::HistorySample) -> HyphaCycleSampleView {
-    // Valid for the step: bytes read in place move only between steps.
-    let (payload, payload_len) = sample.payload.raw_parts();
-    HyphaCycleSampleView {
-        payload,
-        payload_len,
-        transport_sent_nanos: sample.transport_sent_nanos,
-        sequence: sample.sequence,
-        publisher_id: sample.origin.publisher_id,
-        publisher_sequence: sample.origin.sequence,
-    }
-}
-
 /// Run `read` on the capture of binding `index` as the step sees it.
 fn with_capture<T>(
     view: &ImageView<'_>,
@@ -243,20 +230,20 @@ fn latch(view: &mut EmissionView<'_, '_>, error: Error) -> Error {
     error
 }
 
-/// Sample `sample_index` of input `binding_index` in the step's image.
+/// Sample `sample_index` of input `binding_index` in the step's image, borrowed for the
+/// step: its payload reads with `with_bytes`; `HyphaCycleSampleView::from` makes its C view.
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown binding; `NotAvailable` for an index past the
 /// samples of the step.
-pub fn image_sample(
-    view: &ImageView<'_>,
+pub fn image_sample<'a>(
+    view: &ImageView<'a>,
     binding_index: u32,
     sample_index: usize,
-) -> Result<HyphaCycleSampleView, Error> {
+) -> Result<&'a hypha_cycle::HistorySample, Error> {
     let index = hypha_cycle::widen(binding_index);
     let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
-    let sample = capture.samples.get(sample_index).ok_or(Error::NotAvailable)?;
-    Ok(sample_view(sample))
+    capture.samples.get(sample_index).map(|sample| &**sample).ok_or(Error::NotAvailable)
 }
 
 /// Reserves `len` bytes of output `output_index` for the next message of the step and
@@ -418,14 +405,18 @@ pub fn emission_commit(view: &mut EmissionView<'_, '_>) -> Result<(), Error> {
 }
 
 /// The sample input `binding_index` holds in the step: the newest one before the cut,
-/// after any rejection of the step.
+/// after any rejection of the step. The capture keeps it too, so its bytes stay put for the
+/// step.
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown binding; `NotAvailable` when it holds none;
 /// `InvalidState` while its supervision is borrowed.
-pub fn image_held(view: &ImageView<'_>, binding_index: u32) -> Result<HyphaCycleSampleView, Error> {
+pub fn image_held(
+    view: &ImageView<'_>,
+    binding_index: u32,
+) -> Result<Arc<hypha_cycle::HistorySample>, Error> {
     let index = hypha_cycle::widen(binding_index);
-    let held = with_capture(view, index, |capture| capture.held().map(|s| sample_view(s)))?;
+    let held = with_capture(view, index, |capture| capture.held().cloned())?;
     held.ok_or(Error::NotAvailable)
 }
 
@@ -437,6 +428,7 @@ pub fn image_alive(view: &ImageView<'_>, binding_index: u32, value: u64) -> Resu
     let cell = supervision_copy(view, binding_index).ok_or(Error::InvalidArgument)?;
     let mut copy = cell.try_borrow_mut().map_err(|_| Error::InvalidState)?;
     copy.update.alive = Some(value);
+    view.supervised.set(true);
     if let Some(state) = copy.state.as_mut() {
         state.on_alive(value);
     }
@@ -455,26 +447,10 @@ pub fn image_set_ignored(
     let cell = supervision_copy(view, binding_index).ok_or(Error::InvalidArgument)?;
     let mut copy = cell.try_borrow_mut().map_err(|_| Error::InvalidState)?;
     copy.update.ignored = Some(ignored);
+    view.supervised.set(true);
     if let Some(state) = copy.state.as_mut() {
         state.set_ignored(ignored);
     }
-    Ok(())
-}
-
-/// Asks to clear input `index` when the step returns; a repeat in one step asks once.
-/// The rest of the step still reads what it captured.
-///
-/// # Errors
-/// `InvalidArgument` for an unknown index or a trigger port; `InvalidState` while the
-/// binding is borrowed.
-pub fn image_clear(view: &ImageView<'_>, index: u32) -> Result<(), Error> {
-    let capture = Some(hypha_cycle::widen(index)).and_then(|i| view.captures.get(i));
-    // The pending samples of a trigger port are the steps its schedule plans.
-    if capture.is_none_or(hypha_cycle::BindingCapture::is_trigger) {
-        return Err(Error::InvalidArgument);
-    }
-    let cell = supervision_copy(view, index).ok_or(Error::InvalidArgument)?;
-    cell.try_borrow_mut().map_err(|_| Error::InvalidState)?.update.clear = true;
     Ok(())
 }
 
@@ -532,6 +508,7 @@ pub fn image_reject_sample(
     let mut copy = cell.try_borrow_mut().map_err(|_| Error::InvalidState)?;
     let history = crate::locked(history);
     let newly = history_reject(history, sequence, capture, &mut copy);
+    view.supervised.set(true);
     if newly {
         copy.newly_rejected = copy.newly_rejected.wrapping_add(1);
     }
@@ -574,27 +551,5 @@ pub(super) fn binding_report(capture: &hypha_cycle::BindingCapture) -> HyphaCycl
         lost_total: capture.counters.overrun_total,
         stale_since_capture: capture.stale_since_capture,
         stale_total: capture.counters.age_rejections_total,
-    }
-}
-
-/// Clear each input the finished step asked to clear, and log it once per clear.
-pub(super) fn apply_clears(
-    cycle_name: &str,
-    inputs: &[std::sync::Arc<super::source::CycleInputSource>],
-    port_names: &[String],
-    runtime: &mut hypha_cycle::CycleRuntime,
-    copies: &mut [std::cell::RefCell<SupervisionCopy>],
-) {
-    for (index, copy) in copies.iter_mut().enumerate() {
-        if !std::mem::take(&mut copy.get_mut().update.clear) {
-            continue;
-        }
-        let Ok(dropped) = runtime.clear_binding(index) else {
-            continue;
-        };
-        let topic = inputs.get(index).map_or("", |source| source.topic.as_str());
-        let port = port_names.get(index).map_or("", String::as_str);
-        let subject = super::tick::input_subject(cycle_name, port, topic);
-        log::info!(target: "hypha", "hypha: {subject} cleared: {dropped} pending sample(s) dropped");
     }
 }

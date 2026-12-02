@@ -129,3 +129,23 @@ pub(super) fn accepted_on(history: &CycleHistory, clock: CaptureClock) -> u64 {
     );
     accepted.wrapping_sub(u64::try_from(retained_after_cut).unwrap_or(u64::MAX))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::value_usable_within;
+
+    #[test]
+    fn a_value_is_usable_within_its_silence_limit_and_never_from_the_future() {
+        // (silence limit, sent, now, usable)
+        let rows = [
+            (500, 600, 1_000, true),
+            (500, 500, 1_000, true),  // the limit is inclusive
+            (500, 499, 1_000, false), // past the limit
+            (0, 1, 1_000_000, true),  // a zero limit keeps every earlier value
+            (0, 1_001, 1_000, false), // sent after the instant
+        ];
+        for (silence, sent, now, usable) in rows {
+            assert_eq!(value_usable_within(silence, sent, now), usable, "{silence} {sent} {now}");
+        }
+    }
+}

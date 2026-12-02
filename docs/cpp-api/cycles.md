@@ -6,10 +6,9 @@ Part of the [C++ API guide](../cpp-api.md) (sections 5.4, 5.5). Section numbers 
 
 A `hypha::CycleNode` is a class: ports are members and `step()` is a method. Use it for a fixed
 set of topics, one rate or set of triggers, and state in one object. The cycle has the node's name.
-`examples/speed/src/speed_monitor.cpp` and `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` are
-cycle nodes. `scan_cycle` is the reference one: its [README](../../examples/scan_cycle/README.md)
-states each input's contract and has a test at three levels (the logic alone, the step through
-`StepHarness`, the started cycle on the bus).
+`examples/scan_cycle/inc/scan_cycle/scan_cycle.h` is the reference cycle node: its
+[README](../../examples/scan_cycle/README.md) states each input's contract and has a test at three
+levels (the logic alone, the step through `StepHarness`, the started cycle on the bus).
 
 ```cpp
 #include <hypha/hypha.h>
@@ -69,15 +68,15 @@ Exit codes (0, 2, 70, 78; `hypha/application_node.h`; restarts: tools.md, `hypha
   (`replay-flow-control.md` §4.4).
 
 Derive an application that owns worker threads or composes cycles
-(`examples/sensor_fusion/src/fusion_main.cpp`) from `ApplicationNode`, and one that steps at a rate
+(section 5.5) from `ApplicationNode`, and one that steps at a rate
 or on its triggers from `CycleNode`.
 
 - The rate has one source: `rate_hz` under `[cycle]`, `setRate()` in `setup()`, or triggers
   (`setTrigger(port)` once per trigger port). `rate_hz` with `setRate()` fails the start (`keep
   one`), and so does none (`neither a rate nor a trigger`).
-- Port topics. An input takes `{cycle, "name"}`, `{cycle, hypha::Topic{"/x"}}`,
-  `{cycle, "name", hypha::Topic{"/x"}}` or `{cycle, ["name",] hypha::sharing(other)}`, then its
-  options; an `Output` takes a port name only (`hypha/cycle_latest.h`).
+- Port topics. An input takes `{cycle, "name"}`, `{cycle, hypha::Topic{"/x"}}` or
+  `{cycle, "name", hypha::Topic{"/x"}}`, then its options; an `Output` takes a port name only
+  (`hypha/cycle_latest.h`).
 - Start. `start()` binds the ports in declaration order. A failure names cycle, port and status:
   `hypha: cycle 'controller_node': input 'topic_speed': NotAvailable`.
 - One `CycleNode` per process. A second step is a composed `hypha::Cycle` (5.5); a second rate
@@ -89,10 +88,10 @@ or on its triggers from `CycleNode`.
   (section 7), on each topic; a pattern port queues at most `maxDepth` on each topic it matches. The cycle history is sized below the ABI (`buffer_size + 1` for `Latest`,
   `buffer_size + perStep` for `Arrivals`) and counts samples, not bytes.
 
-#### Sharing a topic
+#### Ports on one topic
 
-`hypha::sharing(first)` makes a port a second view of another port's samples, with its own limit
-keys and cursor, in any cycle (`hypha/cycle_input.h`).
+Two ports may read one topic. Each port has its own subscriber, limit keys and cursor. The
+default policy allows 16 subscribers on a topic.
 
 #### Queued work, budget and overflow
 
@@ -118,19 +117,13 @@ Arrivals<Imu> imu{
 ```
 
 A sample the age rule refuses still uses a slot. Pending samples beyond a share are the oldest; they
-are dropped and counted (execution-model.md §6.5). A `CycleNode` caps all queued ports together
-with `arrival_budget` (a positive integer, read at commit) in `[cycle]`, beside `rate_hz`:
+are dropped and counted (execution-model.md §6.5).
 
-- Each queued port asks for its pending samples up to its `perStep()`. Asks above the budget share
-  it equally among the ports with work; a port that needs less frees the rest. A remainder smaller
-  than the port count goes one sample each, starting from a port that rotates every step.
-- `Latest` ports, idle ports, triggers and a `Transforms` port take nothing from the budget. Without
-  a budget each port uses only its `perStep()`.
-- `rate_hz` and `arrival_budget` are the only keys of `[cycle]`. Another key or a value out of
-  range fails the commit, and the log names the key and value. Put root-level keys above the first
-  table header. A composed `Cycle` reads none.
+- `rate_hz` is the only key of `[cycle]`. Another key or a value out of range fails the commit,
+  and the log names the key and value. Put root-level keys above the first table header. A
+  composed `Cycle` reads none.
 - Simulated time steps one deadline at a time; in the lockstep the player or a clock driver
-  orders the nodes (execution-model.md §11.1). `hostClock`: `hypha/options.h`.
+  orders the nodes (execution-model.md §11.1).
 
 #### Triggered cycles
 
@@ -145,8 +138,7 @@ nothing and order does not matter. The rules are in execution-model.md §6.6;
 - Time: `CycleTime::now`, and so every output's send stamp, is the trigger sample's send time T
   on simulated time (a fallback's own time), and the wall time at the step's start on host time. On
   host time an output therefore does not carry the trigger's stamp: copy the sample's
-  `header.stamp`, or read `port.sentAt(0)`, its host-monotonic send time (not a wall time)
-  (execution-model.md §6.6 item 2).
+  `header.stamp` (execution-model.md §6.6 item 2).
 - Limits and fallback: each trigger has its own `silence_ms`; `usable()` and `stale()` of every
   trigger judge its newest sample against it in every step. After the shortest `silence_ms` with no
   step, a fallback step runs with every trigger empty, and each trigger past its own limit is
@@ -178,8 +170,7 @@ nothing and order does not matter. The rules are in execution-model.md §6.6;
   including those one upstream step sent with it; a later one is in a later step. On simulated time
   that is every sample stamped at or before T, on every port.
 - Refused at `start()`: a rate with a trigger ("a rate and a trigger exclude each other"), a
-  `Latest` trigger ("the trigger must be an Arrivals port"), and two triggers on one topic through
-  `sharing()`.
+  `Latest` trigger ("the trigger must be an Arrivals port").
 
 Newest only: ROS's `queue_size` 1: `Arrivals<Twist> cmd{*this, "cmd", newestOnly}` steps on the
 newest pending sample and passes the older ones, as twist_mux's subscribers do.
@@ -189,8 +180,7 @@ newest pending sample and passes the older ones, as twist_mux's subscribers do.
 - On simulated time a step at T sees samples stamped up to T, and a later stamp is its own step, so
   only a second sample stamped T passes the first. Which sample steps follows from the recording,
   not from when the node got its turn (execution-model.md §6.6 item 7).
-- A non-trigger `Arrivals` port with the tag examines one sample per step, the newest, and asks one
-  from the `arrival_budget`.
+- A non-trigger `Arrivals` port with the tag examines one sample per step, the newest.
 - A passed sample is counted, never silent: `work_limit_drops` of the step's report,
   `bindingHealth().work_limit_drops_total`, and `dropped` of a required input's `~/state` row. The
   queue keeps its `perStep()` depth, so a burst between two turns is not a transport loss, and the
@@ -236,33 +226,29 @@ it ticks the same on host time, simulated time, in a replay and in a `StepHarnes
 give the same ticks. It adds nothing to the C ABI and allocates nothing.
 
 ```cpp
-hypha::CycleTimer status{hypha::Hz(10.0)};                  // running; anchored at its first poll
-hypha::CycleTimer gains{hypha::Hz(10.0)};                   // gains.stop() in the constructor
+hypha::CycleTimer status{hypha::Hz(10.0)};                  // anchored at its first poll
 hypha::CycleTimer loop{hypha::Duration::fromMillis(10)};    // upstream's 100 Hz timer body
 
 void step(const hypha::CycleTime& time) override {
-    if (const auto tick = this->status.poll(time)) {        // first, before the ports
-        this->publishStatus(tick.missed());                 // once, missed periods counted
+    if (this->status.poll(time)) {                          // first, before the ports
+        this->publishStatus();                              // once
     }
     for (auto n = this->loop.poll(time).periods; n > 0; --n) {
         this->onLoop();                                     // or once per period
     }
-    // ... then read the ports; activate() calls gains.start(time), deactivate() gains.stop()
+    // ... then read the ports
 }
 ```
 
-- `poll(time)` returns a `Tick`: `periods`, the grid instants in (previous poll, now]; `expected`,
-  the newest of them (ROS `current_expected`); `elapsed`, the time since the previous tick's step
-  (ROS `current_real - last_real`), empty for the first tick after anchoring. A `Tick` is true when
-  `periods` is not 0.
+- `poll(time)` returns a `Tick`: `periods`, the grid instants in (previous poll, now]. A `Tick` is
+  true when `periods` is not 0. `poll()` is the whole interface.
 - The first poll anchors the grid at the step's time and gives no tick. An early step gets none, a
-  late one more than one; the grid never drifts. Periods beyond the first are missed:
-  `tick.missed()`, and `missedTotal()` since construction. Running the body once is the hypha timer
-  rule (execution-model.md §11); once per period is what a ROS timer did after a slow callback, and
-  what a port that must match upstream step for step writes. The count has no cap; the body chooses.
-- `stop()` ends the ticks, and a stopped timer misses nothing. `start(time)` starts a stopped timer
-  one period after `time`; `start()` anchors it at its next poll. On a running timer either changes
-  nothing, as ROS `start()`; `stop()` then `start(time)` re-anchors it.
+  late one more than one; the grid never drifts. Running the body once is the hypha timer rule
+  (execution-model.md §11); once per period is what a ROS timer did after a slow callback, and what
+  a port that must match upstream step for step writes. The count has no cap; the body chooses.
+- A timer that a mode starts and stops is a `CycleTimer` the step polls only while the mode is on.
+  To start it again on a fresh grid, assign a new one (`gains = hypha::CycleTimer{period};`): its
+  next poll anchors it.
 - Poll it first, in every step, as ROS ran a due timer before the next callback; a step that does
   not poll leaves its periods to the next poll's count. Time that goes back (a host wall-clock step)
   re-anchors the grid.
@@ -279,11 +265,10 @@ queue evictions: a transport drop shows only as a gap in `overrun_total`.
 
 | Counter | Reads | Counts |
 |---|---|---|
-| `lost()` | `Arrivals` | Samples the history overwrote before this port read them. |
+| `bindingHealth().capture.lost_total` | `Arrivals` | Samples the history overwrote before this port read them. |
 | `bindingHealth().overrun_total` | every input | History losses and, for a queued input, transport sequence gaps. A `Latest` input counts neither on host time; on a replay it counts transport gaps and the evictions of execution-model.md §11.1. |
 | `bindingHealth().age_rejections_total` | every input | Samples the age rule refused: received, not lost. |
 | `bindingHealth().work_limit_drops_total`, `.capture.work_limit_drops` | queued inputs | Samples over the step's share, dropped on purpose, and samples a `newestOnly` port passed for a newer one; `capture.` counts the latest step only. |
-| `bindingHealth().cleared_total` | every input | Pending samples a step's `clear()` dropped (below). A rate step leaves none pending. |
 
 #### Topic states of an input port
 
@@ -301,13 +286,10 @@ Enabled or disabled is configuration (the port's `topic`, section 5.3); counting
 
 #### Input values
 
-`examples/speed/src/speed_monitor.cpp` reads `usable()`, `verdict()` and `*port` of a `Latest`
-input; the headers describe every accessor. Two counters on every input, both wrapping:
-
-- `received()`: samples the source accepted, including those the age rule refused or the history
-  overwrote.
-- `deliveredCount()`: usable samples that became the value (one per new `Latest` value, each usable
-  `Arrivals` sample). Use it as a message counter.
+`examples/scan_cycle/inc/scan_cycle/scan_cycle.h` reads `usable()` and `*port` of a `Latest`
+input, and `examples/scan_cycle/test/test_scan_cycle_step.cpp` reads `verdict()`; the headers describe
+every accessor. `received()` counts, wrapping, the samples the source accepted, including those the
+age rule refused or the history overwrote.
 
 An output's `send()` serializes into one of its `perStep()` loans at once; the messages go out after
 the step returns, in `send()` order (execution-model.md §6.1, failures §6.3). The log (module
@@ -392,9 +374,8 @@ Feeding inputs
   its first judged step is never held. A `sentAt` after the step time is stale with age 0 until then
   (a real cycle on simulated time does not admit such a sample at all).
 - `set()`, `setStale()` and `setNeverArrived()` state a verdict directly; a later `set()` or
-  `deliver()` replaces it. Counters advance as on the bus: the next step counts each given value in
-  `received()` and each usable one in `deliveredCount()`, so two values before one step are two
-  received, one delivered. `setNeverArrived()` zeroes both.
+  `deliver()` replaces it. The counter advances as on the bus: the next step counts each given value
+  in `received()`, so two values before one step are two received. `setNeverArrived()` zeroes it.
 - `harness.deliver(port, samples, newestSentAt)` does the same for an `Arrivals` port: the samples go
   to the next step only, and each later step judges the port by `newestSentAt`, so a stopped publisher
   gives `Stale` steps. Samples whose newest is already stale in the taking step are not delivered.
@@ -491,7 +472,7 @@ through a relay (a device driver, the ROS bridge, a gateway), declare its life s
 `arbiter.setAlive(&VehMode::Life_Cnt_Arbiter)` before `start()`. An input from a hypha cycle needs
 none, and an unchanging payload is not stagnant
 ([communication-integrity.md](../communication-integrity.md)).
-`examples/sensor_fusion/config/fusion.toml` sets `silence_ms` and `ignored` per sensor.
+`examples/scan_cycle/config/control.toml` sets `silence_ms` on its speed input.
 
 ```toml
 [ports.inputs.arbiter]
@@ -509,13 +490,13 @@ The parameter file cannot switch supervision off, and code sets no limit value:
 - A missing required key fails `start()` with `NotAvailable`; a `CycleNode` under `runNode` exits 78
   (a composed cycle exits as the application decides):
   `hypha: cycle '<cycle>': input '<port>': missing key 'silence_ms': an input needs a limit, 0 for none, or the tag hypha::unsupervised: NotAvailable`.
-- A limit is 0 (none) or 1 ms to 3600 s; `limitMax(d)` lowers the top for the port. A value outside
+- A limit is 0 (none) or 1 ms to 3600 s. A value outside
   fails `start()`; nothing is clamped. The limit is inclusive: a value exactly `silence_ms` old is
   usable.
 - An unknown key fails `start()`, naming port and key. Known keys: `topic`, `ignored`, `silence_ms`,
   `stagnation_ms` with `setAlive()`, and any key the application read before `start()` (section 9,
   port tables).
-- A sharing port has no `topic` key. An enabled port without a table name reads no limit and needs
+- An enabled port without a table name reads no limit and needs
   `unsupervised`, else `start()` fails with `an input without a table has no time limit and needs the
   tag hypha::unsupervised`.
 - A port with no silence limit and no `setAlive()` is never stale. A disabled port needs no limits.
@@ -532,38 +513,11 @@ Each change is logged once (execution-model.md §6.4 lists the lines). Reference
 `<hypha/cycle_input.h>` (`stale()`, `stagnant()`, `setAlive()`, `setIgnored()`),
 `<hypha/cycle_runtime.h>` (`inputsOk()`).
 
-#### A reset: `clear()`
-
-A node that resets (robot_localization's `reset` and `set_pose`, an EKF restart) forgets what its
-inputs and TF input hold with `clear()`, in the step:
-
-```cpp
-void RosEkf::reset()                        // called from step()
-{
-    for (OdomInput& input : this->odom_inputs) {
-        input.port.clear();                 // hypha::Arrivals<nav_msgs::Odometry>
-    }
-    this->transforms.clear();               // tf2's tfBuffer_.clear(); static ones stay
-    this->filter_.reset();                  // the node's own state, as upstream
-}
-```
-
-The clear applies when the step returns; the rest of the step still reads its capture. Later steps
-see only later samples. Until one arrives the input has no value (`has()` false) and is
-`NeverArrived`, and it turns `Stale` when the newest pre-clear sample passes `silence_ms`: a clear
-restarts no timer and hides no silent source. A trigger port cannot be cleared (`std::logic_error`).
-Dropped pending samples count in `bindingHealth().cleared_total`. A `Transforms` port forgets its
-dynamic transforms and keeps the static ones; lookups miss until a new transform arrives. On a
-replay a clear at step T forgets what T's cut admitted, the same in every run and `--chunk`. In a
-`StepHarness`, `harness.cleared(port)` says whether the last step cleared the port. Rules:
-[execution-model.md](../execution-model.md) §6.8.
-
 ### 5.5 Cycle composition (L2)
 
 Use `hypha::Cycle` when ports are built at run time, when one state object serves two rates, or when
 the ports are not members of a class. The step is a named functor.
-`examples/sensor_fusion/src/fusion_main.cpp` builds `sensor_count` inputs this way, and
-`examples/sim_twin/src/sim_twin.cpp` runs three composed cycles on `/clock`.
+`crates/hypha-cxx/test/test_cycle_doc_examples.cpp` compiles the example below.
 
 ```cpp
 struct Relay {

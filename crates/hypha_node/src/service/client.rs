@@ -21,15 +21,14 @@ use crate::node::HyphaNode;
 use crate::status::CallbackAction;
 use crate::status::Error;
 
-use super::call_log::{CallLog, Entry};
 use super::outcome::{CallOutcome, CallResult, CallStatus};
 use super::port::{ClientPort, FedClient, Polled};
 use super::spec::{Role, ServiceDecl};
 
 mod handle;
 pub use handle::{
-    ClientStatus, HyphaClient, client_call, client_status, client_wait_for_server,
-    service_client_create, service_client_destroy,
+    ClientStatus, HyphaClient, client_call, client_status, service_client_create,
+    service_client_destroy,
 };
 
 /// What runs once with the outcome of one call. A failing result fails the run of the
@@ -56,7 +55,7 @@ pub(crate) type Finished = (Option<Box<dyn CallDone>>, CallResult, u64);
 struct Call {
     /// The transport's call, or `None` while no server took it.
     sent: Option<CallId>,
-    /// The request, kept for the call log.
+    /// The request, kept to send a held call when a server appears.
     request: Vec<u8>,
     /// Framework time at the call.
     sent_nanos: i64,
@@ -95,12 +94,10 @@ pub(crate) struct ClientState {
     next_order: u64,
     /// Outcomes found outside a turn, delivered at the next one.
     ready: Vec<Finished>,
-    /// The call log on `<service>/calls`; `None` when it could not be opened.
-    log: Option<CallLog>,
 }
 
 /// The state of a new client of `decl` on `node`: its port, its limit of calls in flight
-/// (the table's `outstanding`, else `outstanding`, else the policy's) and its call log.
+/// (the table's `outstanding`, else `outstanding`, else the policy's).
 /// `label` names the client to its server (by default the node's name): a cycle's client
 /// gives its cycle and port, so the order of requests from one node has no tie.
 pub(crate) fn open_state(
@@ -116,13 +113,11 @@ pub(crate) fn open_state(
         .transport
         .service_client(spec, limit, label)
         .map_err(|cause| super::spec::refuse_spec(&spec.name, &cause))?;
-    let client_port = if decl.literal { spec.name.as_str() } else { decl.name };
-    let log = CallLog::open(node, spec, client_port);
-    Ok(ClientState::of(&resolved, ClientPort::Bus(Box::new(port)), limit, log))
+    Ok(ClientState::of(&resolved, ClientPort::Bus(Box::new(port)), limit))
 }
 
 /// The state of a client of `decl` whose server is a test (`super::port::FedClient`): its
-/// table read from `config` as a start reads it, with no node, no bus and no call log.
+/// table read from `config` as a start reads it, with no node and no bus.
 pub(crate) fn open_fed_state(
     config: Option<&crate::config::HyphaConfig>,
     decl: &ServiceDecl<'_>,
@@ -131,16 +126,11 @@ pub(crate) fn open_fed_state(
     let resolved = super::spec::resolve_fed(config, decl, Role::Client)?;
     let limit = resolved.outstanding.or(outstanding);
     let port = ClientPort::Fed(FedClient::new(resolved.spec.policy.clone()));
-    Ok(ClientState::of(&resolved, port, limit, None))
+    Ok(ClientState::of(&resolved, port, limit))
 }
 
 impl ClientState {
-    fn of(
-        resolved: &super::spec::Resolved,
-        port: ClientPort,
-        limit: Option<usize>,
-        log: Option<CallLog>,
-    ) -> Self {
+    fn of(resolved: &super::spec::Resolved, port: ClientPort, limit: Option<usize>) -> Self {
         let spec = &resolved.spec;
         Self {
             identity: Identity {
@@ -155,7 +145,6 @@ impl ClientState {
             calls: Vec::new(),
             next_order: 0,
             ready: Vec::new(),
-            log,
         }
     }
 
@@ -245,7 +234,7 @@ impl ClientState {
             Ok(()) => self.calls.push(call),
             Err(CallSendError::Busy { .. }) => return CallStatus::Busy,
             Err(CallSendError::TooLarge { .. }) => return CallStatus::TooLarge,
-            Err(cause) => self.ready.push(finish(call, not_sent(&cause), &mut self.log)),
+            Err(cause) => self.ready.push(finish(call, not_sent(&cause))),
         }
         CallStatus::Sent
     }
@@ -277,7 +266,7 @@ impl ClientState {
         self.calls = kept;
         for mut call in due {
             if let Some((outcome, _)) = call.arrived.take() {
-                finished.push(finish(call, outcome, &mut self.log));
+                finished.push(finish(call, outcome));
             }
         }
         let mut reports = Vec::new();
@@ -292,7 +281,7 @@ impl ClientState {
                 }
                 _ => {
                     let call = self.calls.remove(index);
-                    finished.push(finish(call, outcome, &mut self.log));
+                    finished.push(finish(call, outcome));
                 }
             }
         }
@@ -305,7 +294,7 @@ impl ClientState {
                 match send(port, &mut call, stamp) {
                     // Held until the server takes it, or its deadline.
                     Ok(()) | Err(CallSendError::Busy { .. }) => kept.push(call),
-                    Err(cause) => finished.push(finish(call, not_sent(&cause), &mut self.log)),
+                    Err(cause) => finished.push(finish(call, not_sent(&cause))),
                 }
             }
             self.calls = kept;
@@ -325,25 +314,25 @@ impl ClientState {
                 )),
                 (Some(id), false) => expire(port, id, &self.timeout_text),
             };
-            finished.push(finish(call, outcome, &mut self.log));
+            finished.push(finish(call, outcome));
         }
         finished
     }
 
-    /// End a call that a failed step staged as `NotSent`, recorded in the call log.
-    pub(crate) fn not_sent(&mut self, request: Vec<u8>, reason: &str, stamp: i64) -> Finished {
+    /// End a call that a failed step staged as `NotSent`.
+    pub(crate) fn not_sent(&mut self, reason: &str, stamp: i64) -> Finished {
         let order = self.next_order;
         self.next_order = order.wrapping_add(1);
         let call = Call {
             sent: None,
-            request,
+            request: Vec::new(),
             sent_nanos: stamp,
             deadline_nanos: 0,
             order,
             done: None,
             arrived: None,
         };
-        finish(call, CallOutcome::NotSent(reason.to_owned()), &mut self.log)
+        finish(call, CallOutcome::NotSent(reason.to_owned()))
     }
 
     fn next_deadline(&self) -> Option<i64> {
@@ -423,14 +412,10 @@ fn expire(port: &mut ClientPort, id: CallId, timeout_text: &str) -> CallOutcome 
     }
 }
 
-/// End `call` in `outcome`, recorded in the call log.
-fn finish(call: Call, outcome: CallOutcome, log: &mut Option<CallLog>) -> Finished {
+/// End `call` in `outcome`.
+fn finish(call: Call, outcome: CallOutcome) -> Finished {
     let done_nanos = hypha_time::now().nanos();
     let result = CallResult { outcome, sent_nanos: call.sent_nanos, done_nanos };
-    if let Some(log) = log.as_mut() {
-        let sequence = call.sent.map_or(0, |id| id.0);
-        log.record(&Entry { sequence, request: &call.request, result: &result });
-    }
     (call.done, result, call.order)
 }
 

@@ -1,7 +1,7 @@
 // test-layer: unit (no node, no bus, no C function; #336)
 // The companion headers of sensor_msgs that ship beside the messages, ros/common_msgs
-// unchanged: the PointCloud2 iterators and modifier, the PointField conversions, the
-// image encodings and the distortion models, under their ROS 1 names.
+// unchanged: the PointCloud2 iterators and modifier, the image encodings and the distortion
+// models, under their ROS 1 names.
 
 #include <gtest/gtest.h>
 #include <sensor_msgs/PointCloud2.h>
@@ -9,7 +9,6 @@
 #include <sensor_msgs/distortion_models.h>
 #include <sensor_msgs/image_encodings.h>
 #include <sensor_msgs/point_cloud2_iterator.h>
-#include <sensor_msgs/point_field_conversion.h>
 
 #include <array>
 #include <cstddef>
@@ -17,7 +16,6 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
-#include <type_traits>
 
 namespace {
 
@@ -169,66 +167,6 @@ TEST(PointCloud2Iterator, RefusesAFieldTheCloudDoesNotHave)
 {
     PointCloud2 cloud = xyzCloud(1);
     EXPECT_THROW(PointCloud2Iterator<float>(cloud, "intensity"), std::runtime_error);
-}
-
-// Every PointField datatype, through its own value and through float and double.
-template <typename T, int Datatype>
-void roundTripsAField(T value)
-{
-    std::array<unsigned char, sizeof(T)> buffer{};
-    sensor_msgs::writePointCloud2BufferValue<Datatype, T>(buffer.data(), value);
-    EXPECT_EQ((sensor_msgs::readPointCloud2BufferValue<Datatype, T>(buffer.data())), value);
-
-    std::array<unsigned char, sizeof(T)> by_tag{};
-    sensor_msgs::writePointCloud2BufferValue<T>(by_tag.data(), Datatype, value);
-    EXPECT_EQ(buffer, by_tag);
-    EXPECT_EQ(sensor_msgs::readPointCloud2BufferValue<T>(by_tag.data(), Datatype), value);
-}
-
-TEST(PointFieldConversion, ReadsAndWritesAFieldOfEveryDatatype)
-{
-    roundTripsAField<int8_t, PointField::INT8>(-100);
-    roundTripsAField<uint8_t, PointField::UINT8>(200);
-    roundTripsAField<int16_t, PointField::INT16>(-30000);
-    roundTripsAField<uint16_t, PointField::UINT16>(60000);
-    roundTripsAField<int32_t, PointField::INT32>(-2'000'000'000);
-    roundTripsAField<uint32_t, PointField::UINT32>(4'000'000'000U);
-    roundTripsAField<float, PointField::FLOAT32>(1.5F);
-    roundTripsAField<double, PointField::FLOAT64>(-2.25);
-}
-
-TEST(PointFieldConversion, ConvertsTheStoredTypeToTheRequestedOne)
-{
-    std::array<unsigned char, sizeof(float)> buffer{};
-    sensor_msgs::writePointCloud2BufferValue<PointField::FLOAT32, float>(buffer.data(), 3.0F);
-    EXPECT_EQ(
-        sensor_msgs::readPointCloud2BufferValue<double>(buffer.data(), PointField::FLOAT32), 3.0
-    );
-    EXPECT_EQ(
-        sensor_msgs::readPointCloud2BufferValue<int32_t>(buffer.data(), PointField::FLOAT32), 3
-    );
-
-    std::array<unsigned char, sizeof(uint16_t)> narrow{};
-    sensor_msgs::writePointCloud2BufferValue<uint16_t>(narrow.data(), PointField::UINT16, 513.0);
-    EXPECT_EQ(
-        (sensor_msgs::readPointCloud2BufferValue<PointField::UINT16, uint16_t>(narrow.data())), 513U
-    );
-}
-
-TEST(PointFieldConversion, MapsADatatypeToItsTypeAndBack)
-{
-    static_assert(
-        std::is_same_v<sensor_msgs::pointFieldTypeAsType<PointField::INT8>::type, int8_t>
-    );
-    static_assert(
-        std::is_same_v<sensor_msgs::pointFieldTypeAsType<PointField::FLOAT64>::type, double>
-    );
-    // Copied first: the upstream header declares `value` without a definition, so
-    // EXPECT_EQ, which takes references, cannot bind to it under g++.
-    const uint8_t uint16Type = sensor_msgs::typeAsPointFieldType<uint16_t>::value;
-    const uint8_t float32Type = sensor_msgs::typeAsPointFieldType<float>::value;
-    EXPECT_EQ(uint16Type, PointField::UINT16);
-    EXPECT_EQ(float32Type, PointField::FLOAT32);
 }
 
 TEST(ImageEncodings, GivesTheStandardNamesTheirDepthAndChannels)

@@ -1,5 +1,7 @@
 // Raw endpoints on the Rust core: bytes, identity, transport age and schema lookup.
 
+#include "hypha/testing/raw_publisher.h"
+
 #include "test_types.h"
 
 #include <gtest/gtest.h>
@@ -58,9 +60,9 @@ const hypha::RawType BYTES{
     .dataType = "t/Bytes", .md5 = "00000000000000000000000000000000", .definition = ""
 };
 
-hypha::RawPublisher bytesPublisher(const std::string& topic)
+hypha::testing::RawPublisher bytesPublisher(const std::string& topic)
 {
-    return hypha::rawPublisher(topic, BYTES).value();
+    return hypha::testing::rawPublisher(topic, BYTES).value();
 }
 
 class RawEndpoints : public ::testing::Test
@@ -92,27 +94,6 @@ TEST_F(RawEndpoints, ARawSampleCarriesItsTransportAge)
     ASSERT_EQ(ages.size(), 1U);
     EXPECT_GE(ages[0], QUEUED_NANOS) << "the age covers the time in the queue";
     EXPECT_LT(ages[0], IMPLAUSIBLE_AGE_NANOS) << "the age is a delay, not a raw clock value";
-}
-
-TEST_F(RawEndpoints, TheDefinitionIsResolvable)
-{
-    const std::string          topic = testTopic("/raw/schema");
-    hypha::RawPublisher        publisher = hypha::rawPublisher(
-                                               topic,
-                                               {.dataType = "std_msgs/Bool",
-                                                .md5 = "8b94c1b53db61fb6aed406028ad6332a",
-                                                .definition = "bool data\n"}
-    )
-                                               .value();
-    std::optional<std::string> found;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (!found.has_value() && std::chrono::steady_clock::now() < deadline) {
-        found = hypha::lookupDefinition(topic, "std_msgs/Bool", "8b94c1b53db61fb6aed406028ad6332a");
-        if (!found.has_value()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        }
-    }
-    EXPECT_EQ(found.value_or(""), "bool data\n");
 }
 
 TEST_F(RawEndpoints, EveryByteValueAndAnEmptyPayloadSurvive)

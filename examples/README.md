@@ -5,16 +5,14 @@ the core's source files.
 
 ## Which example to copy
 
-Two examples are references: copy their structure, entry point and tests. The others show
-one feature or measure the framework; they are not templates for an application node.
+Two examples are references: copy their structure, entry point and tests. `large_payload`
+measures the framework; it is not a template for an application node.
 
 | Example | Copy it for | What it is |
 |---|---|---|
 | [scan_cycle](scan_cycle/README.md) | a cycle node (`hypha::CycleNode`) | The reference cycle node: a `runNode` entry point, parameters checked in the constructor, the contract of each input stated, the stamp from `CycleTime`, and tests at three levels (logic, `StepHarness`, bus). |
 | [sensor_pipeline](sensor_pipeline/README.md) | an event-driven node (`hypha::ApplicationNode`) | The reference application node: a `runNode` entry point, endpoints created in `setup()`, a worker thread started in `started()` and joined in the destructor, shared QoS policies, loss and timer counters, a start-up exit-code test, and a replay check on a recorded fixture. |
-| `speed` | a second cycle node beside `scan_cycle` | A source and a monitor. The monitor tells never-arrived and stale apart with `verdict()` and withholds its Bool rather than send a false all-clear. No tests of its own. |
-| `sensor_fusion` | composed `hypha::Cycle`s built from a `[[sensors]]` list | A feature demonstration with a generator and a probe. Its programs return 0 or 1 for its script; an application returns the codes of `hypha/application_node.h`. |
-| `sim_twin`, `bench`, `large_payload` | nothing | Measurements of the framework, driven by scripts that read 0 or 1. |
+| `large_payload` | nothing | A measurement of large samples and loans, driven by scripts that read 0 or 1; the evidence of NFR-12. |
 | `load` | a workload file of `hypha load` | `smoke.toml`: three processes, a slow reader and the recorder; `hypha load examples/load/smoke.toml --report smoke.json` ([tools.md](../docs/tools.md)). |
 
 What a reference shows, and where the rule is:
@@ -31,7 +29,7 @@ What a reference shows, and where the rule is:
    for recorded fixtures); a small bus test. They assert output content and stamps, health and
    loss.
 
-## Run the speed pair and the scan cycle
+## Run the scan cycle
 
 ```sh
 cmake -S examples -B build/examples -DCMAKE_PREFIX_PATH=/path/to/installed/hypha
@@ -41,32 +39,27 @@ cmake --build build/examples
 Then, from the repository root, in separate terminals:
 
 ```sh
-HYPHA_DOMAIN=demo build/examples/speed/hypha_speed_source examples/speed/config/source.toml
-HYPHA_DOMAIN=demo build/examples/speed/hypha_speed_monitor examples/speed/config/monitor.toml
 HYPHA_DOMAIN=demo build/examples/scan_cycle/hypha_scan_cycle examples/scan_cycle/config/control.toml
+HYPHA_DOMAIN=demo hypha topic pub /odom_speed 'data = 5.0' --type std_msgs/Float64 --rate 20
 ```
 
-All three are `hypha::CycleNode` classes started with `hypha::runNode`, with their inputs
-(`Latest`) and outputs (`Output`) as members. The runtime freezes every input before it calls
+`scan_cycle` is a `hypha::CycleNode` class started with `hypha::runNode`, with its inputs
+(`Latest`) and output (`Output`) as members. The runtime freezes every input before it calls
 `step()`, and an output publishes only when `step()` calls `send()` on it.
 
 - `scan_cycle` commands zero for missing or stale speed, and uses its fallback setpoint when
   the optional setpoint is switched off or not usable.
-- The monitor withholds its Bool status when speed is unavailable: false must not mean an
-  all-clear without a measurement. `debug_enabled = true` turns on its `~/debug` speed output,
-  and the `topic` key of `[ports.outputs.debug]` can move it. Its warnings show a bitmask in
-  hexadecimal: `0x1` over the limit, `0x2` stale input, `0x4` input never seen.
-- Each program takes one TOML file. An input reads its topic from `[ports.inputs.<name>]`, an
+- The program takes one TOML file. An input reads its topic from `[ports.inputs.<name>]`, an
   output from `[ports.outputs.<name>]`, and a missing `topic` fails the start. `topic = ""`
   switches off a port declared `optionalTopic`, on purpose; `scan_cycle` then uses its fallback
   setpoint.
-- `[node].name` sets the instance name; `~/command`, `~/status` and `~/debug` resolve beneath it.
-  Give simultaneous instances distinct names and topic mappings.
+- `[node].name` sets the instance name; `~/command` resolves beneath it. Give simultaneous
+  instances distinct names and topic mappings.
 - Every process that talks, the observation tools included, uses the same `HYPHA_DOMAIN`; an
   independent system on the same host uses another.
-- The `[log]` tables log to the console and to rotating files beside each TOML file.
-  SIGINT and SIGTERM stop the run and release the node. Stopping the source leaves the control
-  nodes with stale-input verdicts after their limits.
+- The `[log]` table logs to the console and to rotating files beside the TOML file.
+  SIGINT and SIGTERM stop the run and release the node. Stopping the publisher leaves the node
+  with a stale-input verdict after its limit.
 
 `sensor_pipeline` is an `hypha::ApplicationNode`: a 400 Hz IMU, 10 Hz point clouds, one timer,
 and a worker thread that looks transforms up and publishes. It prints its loss, timer and

@@ -10,7 +10,7 @@ mod common;
 use common::RunIteration;
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, CycleRuntime,
-    CycleTime, InputVerdict, OutputError, OutputFailurePolicy, QueueOverflowPolicy, SampleOrigin,
+    CycleTime, InputVerdict, OutputError, QueueOverflowPolicy, SampleOrigin,
 };
 use std::sync::{Arc, Mutex};
 
@@ -188,8 +188,8 @@ fn production_driver_injects_time_and_dispatches_outputs_in_send_order() {
             },
         )
         .expect("binding");
-    let _ = runtime.add_output(OutputFailurePolicy::FailRun, 16, 1).expect("output");
-    let _ = runtime.add_output(OutputFailurePolicy::FailRun, 16, 1).expect("output");
+    let _ = runtime.add_output(16, 1).expect("output");
+    let _ = runtime.add_output(16, 1).expect("output");
     let mut sent = Vec::new();
     let result = runtime.run_iteration(
         CycleTime {
@@ -221,7 +221,7 @@ fn production_driver_injects_time_and_dispatches_outputs_in_send_order() {
 #[test]
 fn production_driver_latches_ignored_emission_error_before_any_send() {
     let mut runtime = CycleRuntime::new();
-    let _ = runtime.add_output(OutputFailurePolicy::FailRun, 16, 1).expect("output");
+    let _ = runtime.add_output(16, 1).expect("output");
     let mut send_count = 0;
     let result = runtime.run_iteration(
         CycleTime {
@@ -248,38 +248,10 @@ fn production_driver_latches_ignored_emission_error_before_any_send() {
 }
 
 #[test]
-fn production_driver_drops_only_configured_pool_pressure_and_continues() {
-    let mut runtime = CycleRuntime::new();
-    let _ = runtime.add_output(OutputFailurePolicy::DropPoolExhausted, 16, 1).expect("output");
-    let _ = runtime.add_output(OutputFailurePolicy::FailRun, 16, 1).expect("output");
-    let mut attempts = Vec::new();
-    let result = runtime.run_iteration(
-        CycleTime {
-            scheduled_nanos: 1,
-            capture_steady_nanos: 1,
-            missed_periods: 0,
-            ..CycleTime::default()
-        },
-        || 1,
-        Some(0),
-        |_, _| Ok(vec![(0, vec![1]), (1, vec![2])]),
-        |index, _| {
-            attempts.push(index);
-            if index == 0 { Err(OutputError::PoolExhausted) } else { Ok(()) }
-        },
-    );
-    assert_eq!(result, Ok(()));
-    assert_eq!(attempts, [0, 1]);
-    assert_eq!(runtime.health().output_pool_drops, 1);
-    assert_eq!(runtime.health().output_failures, 1);
-    assert_eq!(runtime.health().output_successes, 1);
-}
-
-#[test]
 fn publication_failure_preserves_prior_sends_without_counting_a_callback_failure() {
     let mut runtime = CycleRuntime::new();
     for _ in 0..3 {
-        runtime.add_output(OutputFailurePolicy::FailRun, 8, 1).expect("output");
+        runtime.add_output(8, 1).expect("output");
     }
     let mut sends = Vec::new();
     let result = runtime.run_iteration(
@@ -367,8 +339,8 @@ fn negative_capture_time_and_any_oversized_output_fail_before_dispatch() {
             },
         )
         .expect("binding");
-    let _ = runtime.add_output(OutputFailurePolicy::FailRun, 4, 1).expect("output");
-    let _ = runtime.add_output(OutputFailurePolicy::FailRun, 1, 1).expect("output");
+    let _ = runtime.add_output(4, 1).expect("output");
+    let _ = runtime.add_output(1, 1).expect("output");
     let mut sends = 0;
 
     assert_eq!(

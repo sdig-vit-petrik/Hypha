@@ -7,11 +7,9 @@ use std::sync::atomic::Ordering;
 use super::source::HyphaInputSource;
 pub(crate) use super::state::{Cycle, CycleOutput, CycleStep};
 use super::state::{CycleId, CycleSnapshots, CycleStepHandler};
-use super::types::{
-    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode, HyphaCycleOutputFailure,
-};
+use super::types::{HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode};
 
-use crate::introspection::{IntrospectionRow, Row, input_mode, output_failure};
+use crate::introspection::{IntrospectionRow, Row, input_mode};
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::waitset::HyphaWaitSet;
@@ -132,7 +130,7 @@ pub(crate) fn bind_input(
     };
     let index = binding.map_err(Error::from_code)?;
     registration.inputs.push(Arc::clone(&input.inner));
-    crate::locked(&cycle.snapshots.bindings).push(HyphaCycleBindingView::default());
+    crate::locked(&cycle.snapshots.last_step).bindings.push(HyphaCycleBindingView::default());
     registration.input_options.push(selected);
     registration.port_names.push(String::new());
     let role = if selected.optional == 0 {
@@ -162,15 +160,14 @@ pub(crate) fn bind_input(
 /// publisher back with the error.
 ///
 /// # Errors
-/// `InvalidArgument` for a cycle `set` does not hold, a zero message count, an unknown
-/// policy or a publisher of another node; `ResourceLimit` for a publisher with fewer loans than the count;
+/// `InvalidArgument` for a cycle `set` does not hold, a zero message count or a publisher
+/// of another node; `ResourceLimit` for a publisher with fewer loans than the count;
 /// `InvalidState` for a publisher another cycle owns, a committed cycle or a running
 /// `WaitSet`; a refusal of the cycle runtime.
 pub fn cycle_bind_output(
     set: &HyphaWaitSet,
     cycle: CycleId,
     owned: Box<HyphaPublisher>,
-    policy: u32,
     max_messages_per_step: u32,
 ) -> Result<u32, (Error, Box<HyphaPublisher>)> {
     let cycle = match set.cycle(cycle) {
@@ -178,15 +175,14 @@ pub fn cycle_bind_output(
         Err(error) => return Err((error, owned)),
     };
     let cycle: &Cycle = &cycle;
-    let slot = match reserve_output(set, cycle, &owned, policy, max_messages_per_step) {
+    let slot = match reserve_output(set, cycle, &owned, max_messages_per_step) {
         Ok(slot) => slot,
         Err(error) => return Err((error, owned)),
     };
-    let OutputSlot { mut registration, index, policy } = slot;
-    owned.introspection.bind_output(hypha_core::introspection::CycleOutputRow {
-        cycle: cycle.name().to_owned(),
-        failure: output_failure(policy),
-    });
+    let OutputSlot { mut registration, index } = slot;
+    owned
+        .introspection
+        .bind_output(hypha_core::introspection::CycleOutputRow { cycle: cycle.name().to_owned() });
     registration.outputs.push(CycleOutput { publisher: owned });
     cycle.introspection.set_cycle_bindings(registration.inputs.len(), registration.outputs.len());
     Ok(index)
@@ -195,14 +191,12 @@ pub fn cycle_bind_output(
 struct OutputSlot<'cycle> {
     registration: std::cell::RefMut<'cycle, CycleStep>,
     index: u32,
-    policy: HyphaCycleOutputFailure,
 }
 
 fn reserve_output<'cycle>(
     set: &HyphaWaitSet,
     cycle: &'cycle Cycle,
     endpoint: &HyphaPublisher,
-    policy: u32,
     max_messages_per_step: u32,
 ) -> Result<OutputSlot<'cycle>, Error> {
     let mut registration = cycle.configurable(set)?;
@@ -210,7 +204,6 @@ fn reserve_output<'cycle>(
     if max_messages_per_step == 0 {
         return Err(Error::InvalidArgument);
     }
-    let policy = HyphaCycleOutputFailure::try_from(policy).map_err(|()| Error::InvalidArgument)?;
     if endpoint.owner_node != set.node_address() {
         return Err(Error::InvalidArgument);
     }
@@ -222,22 +215,12 @@ fn reserve_output<'cycle>(
     if endpoint.cycle_owned.swap(true, Ordering::AcqRel) {
         return Err(Error::InvalidState);
     }
-    let core_policy = match policy {
-        HyphaCycleOutputFailure::FailRun => hypha_cycle::OutputFailurePolicy::FailRun,
-        HyphaCycleOutputFailure::DropPoolExhausted => {
-            hypha_cycle::OutputFailurePolicy::DropPoolExhausted
-        }
-    };
-    let added = registration.runtime.add_output(
-        core_policy,
-        endpoint.max_payload_bytes,
-        max_messages_per_step,
-    );
+    let added = registration.runtime.add_output(endpoint.max_payload_bytes, max_messages_per_step);
     let index = added.map_err(|status| {
         endpoint.cycle_owned.store(false, Ordering::Release);
         Error::from_code(status)
     })?;
-    Ok(OutputSlot { registration, index, policy })
+    Ok(OutputSlot { registration, index })
 }
 
 /// Adds the queued input `binding_index` to the triggers of the uncommitted, period-less
@@ -257,23 +240,6 @@ pub fn cycle_set_trigger(
     let mut registration = cycle.configurable(set)?;
     let index = hypha_cycle::widen(binding_index);
     registration.runtime.set_trigger(index).map_err(Error::from_code)
-}
-
-/// Captures the latest input `binding_index` of the uncommitted cycle `cycle` of `set`
-/// on the host clock.
-///
-/// # Errors
-/// `InvalidArgument` for a cycle `set` does not hold, an unknown or queued binding;
-/// `InvalidState` for a committed cycle or a running `WaitSet`.
-pub fn cycle_set_host_clock(
-    set: &HyphaWaitSet,
-    cycle: CycleId,
-    binding_index: u32,
-) -> Result<(), Error> {
-    let cycle = set.cycle(cycle)?;
-    let mut registration = cycle.configurable(set)?;
-    let index = hypha_cycle::widen(binding_index);
-    registration.runtime.set_host_clock(index).map_err(Error::from_code)
 }
 
 /// Marks the cycle `cycle` of `set` class-based, so its `[cycle]` and input tables
@@ -317,7 +283,7 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
         ));
     }
     if registration.class_based {
-        apply_cycle_config(&mut registration, node)?;
+        check_cycle_config(node)?;
     }
     let silences = trigger_silences(cycle, &registration)?;
     let driver = registration.driver.is_some();
@@ -481,12 +447,9 @@ fn input_name(registration: &CycleStep, index: usize) -> String {
     format!("({topic})")
 }
 
-/// Apply the `[cycle]` table of a class-based cycle. `rate_hz` is only checked here: the
-/// SDK passes the period to `hypha_cycle_create`.
-fn apply_cycle_config(
-    registration: &mut CycleStep,
-    node: &crate::node::HyphaNode,
-) -> Result<(), Error> {
+/// Check the `[cycle]` table of a class-based cycle. Its one key, `rate_hz`, is only
+/// checked here: the SDK passes the period to `hypha_cycle_create`.
+fn check_cycle_config(node: &crate::node::HyphaNode) -> Result<(), Error> {
     use hypha_core::parameters::ParamValue;
 
     for key in node.parameters.names() {
@@ -496,32 +459,17 @@ fn apply_cycle_config(
         let Some(value) = node.parameters.value(key) else {
             return Err(Error::InvalidArgument);
         };
-        if suffix == "rate_hz" {
-            let positive = match value {
-                ParamValue::Int(rate) => *rate > 0,
-                ParamValue::Float(rate) => rate.is_finite() && *rate > 0.0,
-                _ => false,
-            };
-            if !positive {
-                return Err(refuse_cycle_key(key, value, "must be a positive number"));
-            }
-            continue;
+        if suffix != "rate_hz" {
+            return Err(refuse_cycle_key(key, value, "is not a cycle key; the key is rate_hz"));
         }
-        if suffix != "arrival_budget" {
-            return Err(refuse_cycle_key(
-                key,
-                value,
-                "is not a cycle key; the keys are rate_hz and arrival_budget",
-            ));
+        let positive = match value {
+            ParamValue::Int(rate) => *rate > 0,
+            ParamValue::Float(rate) => rate.is_finite() && *rate > 0.0,
+            _ => false,
+        };
+        if !positive {
+            return Err(refuse_cycle_key(key, value, "must be a positive number"));
         }
-        let ParamValue::Int(budget) = value else {
-            return Err(refuse_cycle_key(key, value, "must be a whole number"));
-        };
-        let positive_budget = usize::try_from(*budget).ok().filter(|budget| *budget > 0);
-        let Some(budget) = positive_budget else {
-            return Err(refuse_cycle_key(key, value, "must be a positive whole number"));
-        };
-        registration.runtime.set_arrival_budget(Some(budget)).map_err(Error::from_code)?;
     }
     Ok(())
 }

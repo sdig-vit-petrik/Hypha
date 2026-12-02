@@ -78,7 +78,7 @@ impl Dispatcher for DeadlineDispatcher {
         if self.lateness.len() >= self.wakes { Progression::Stop } else { Progression::Continue }
     }
 
-    fn next_deadline(&mut self) -> Option<Time> {
+    fn next_deadline(&mut self, _now: Time) -> Option<Time> {
         Some(self.deadline)
     }
 }

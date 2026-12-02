@@ -108,7 +108,7 @@ diagnostics; reading them does not move the capture.
 | The step throws | The step fails with `Panic` (`ResourceLimit` for `std::bad_alloc`). Nothing is sent. |
 | A payload passes CRC and schema checks but does not decode | Counted (`RequiredInput.undecodable`), logged at most once per 10 s per input, judged without it. The run goes on. |
 | A send is refused, or a payload exceeds its publisher's bound | Checked at reserve and before the first send. The step fails and nothing is sent. |
-| No free loan (`PoolExhausted`) | The message is dropped and the step goes on. The run fails at dispatch unless the output is `diagnostic` (C ABI `DropPoolExhausted`), which counts `output_pool_drops`. The dropped message takes its sequence number, so subscribers count the loss. |
+| No free loan (`PoolExhausted`) | The message is dropped and the step goes on. The run fails at dispatch. The dropped message takes its sequence number, so subscribers count the loss. |
 | `Disconnected`, `Backend`, or a send's `InvalidArgument` or `InvalidState` | The run fails. |
 
 - The `WaitSet` is one failure domain. A terminal failure stops the run and every
@@ -186,11 +186,9 @@ at INFO instead of WARN. Ages and limits are whole milliseconds.
 | `setIgnored(true)` while faulted | WARN | `<in> fault is ignored` |
 | `setIgnored(false)` while faulted | WARN | `<in> fault counts again` |
 
-### 6.5 Queued work: budget, overflow and loss counters
+### 6.5 Queued work: share, overflow and loss counters
 
-A queued input examines at most its share per step (`perStep()`, default 8). An optional
-cycle budget (`arrival_budget` in `[cycle]`) caps all queued inputs together and is shared
-among those with pending samples; idle and `Latest` inputs take none.
+A queued input examines at most its share per step (`perStep()`, default 8).
 
 There is one overflow rule: the pending samples beyond the share are the oldest, so the
 input discards them, examines the newest, and counts each discard. A `newestOnly` input
@@ -205,7 +203,6 @@ Each cause of loss has its own counter:
 2. Age rejection: the input read it and the age rule refused it (`age_rejections_total`).
 3. Overflow discard: beyond the share, or passed by a `newestOnly` trigger for a newer one
    (`work_limit_drops_total`, section 6.6 item 7).
-4. Clear: a step's `clear()` dropped an admitted pending sample (`cleared_total`, section 6.8).
 
 Health queries read the transport's missing-sequence count atomically, without taking the
 history locks. Fields, TOML keys and rules: [cpp-api.md](../cpp-api.md) §5.4.
@@ -217,8 +214,7 @@ at start with `InvalidArgument` and one log line. A trigger is one of the cycle'
 `Arrivals` inputs (`Cycle::setTrigger(port)`, C ABI `hypha_cycle_set_trigger` on a cycle
 created with period 0). Each call adds one trigger; a repeat adds nothing; order does not
 matter; at most 64. A trigger has its own silence limit, or none (an untimed trigger, section
-6.4, which has no fallback, is never stale and never late). Two triggers may not share one
-topic through `sharing()`, since each sample would step twice (`InvalidArgument`).
+6.4, which has no fallback, is never stale and never late).
 
 1. One step per trigger sample. All trigger samples run in one order: framework send
    stamp, then port (the binding index, which is construction order in C++), then arrival
@@ -232,7 +228,7 @@ topic through `sharing()`, since each sample would step twice (`InvalidArgument`
      simulated time it is the trigger sample's send time T (a fallback's own time). On
      host time it is the wall time when the step starts, as for a rate step, so outputs do
      not carry the trigger's stamp: a node that needs it copies the payload's
-     `header.stamp` or reads `sentAt(index)` of the trigger port. (`scheduled_nanos` in
+     `header.stamp`. (`scheduled_nanos` in
      the C ABI is T on simulated time, and the trigger's monotonic send time on host time.)
    - The trigger sample is delivered without a second age check: the schedule judged it
      once (item 3). The step is empty only if the sample does not decode. Each trigger port
@@ -382,54 +378,12 @@ an explicit result and never waits.
    simulated time, fails the replay step with `SequenceGap`; lost samples are never
    interpolated over. A step takes at most 32 samples per topic; more pending drops the oldest as
    work-limit drops (`work_limit_drops` of the input's `bindingHealth()`, logged by the port), the
-   same in every run of a replay. The two inputs share the cycle's `arrival_budget` with the other
-   queued inputs; a cycle that sets one leaves room for TF.
+   same in every run of a replay.
 7. Loops: every `/tf` publisher is an upstream of the cycle. Two triggered cycles that
    feed each other through TF form the loop of section 6.6 item 6.
-8. Clear: `clear()` forgets the dynamic transforms and keeps the static ones (section 6.8).
 
 A plain node uses the same buffer through `hypha::TransformBuffer`, over two ordinary subscribers.
 The node's run puts each `TFMessage` into the buffer as it arrives, with no cut, on either clock. A
 lookup may come from any thread; one lock guards the buffer per message or lookup, and no lookup waits
 on the transport. An undecodable message is the subscriber's to count and fails nothing; a `/tf` loss
 is the subscriber's missing-sequence count.
-
-### 6.8 Clearing an input or the TF input (a reset)
-
-A node that resets (robot_localization's `reset` and `set_pose`, an EKF restart, a tracker
-reset) forgets what it received. A step calls `clear()` on an input (C ABI
-`hypha_cycle_image_clear`) or on its `Transforms` port. The rules of an input are below the C ABI
-(`hypha_cycle::BindingCapture::clear`); the TF port's are the companion's (item 6).
-
-1. Applied when the step returns, like `setIgnored()` and the outputs. The rest of the
-   step still reads what it captured (`*port`, `samples()`, every lookup). Two clears of one port in one step are one.
-2. What an input forgets: its value (`has()` and `lastKnown()` of a `Latest` port turn
-   false and throw), and the samples the step's capture admitted and left pending. A rate
-   step leaves none pending; a host-time triggered step can leave those sent after its
-   trigger (section 6.6 item 2), and they are dropped. A sample the capture did not admit
-   stays (on host time one that arrived after capture, on simulated time one sent at or
-   after the step's time). So a clear at step T drops exactly what was pending at T, in
-   every run and every `--chunk`.
-3. A trigger port cannot be cleared: its pending samples are planned steps. `clear()`
-   throws `std::logic_error` (C ABI `InvalidArgument`).
-4. Supervision: until a sample after the clear arrives, the input has no value and is
-   `NeverArrived`. Silence keeps counting from the newest sample before the clear: the input turns `Stale` on
-   the schedule it had without the clear, so a clear never hides a stopped source and logs
-   nothing for one that keeps sending. Stagnation keeps its
-   value and timer; `received()` and `deliveredCount()` keep counting. The next usable
-   sample logs `<in> is usable again`.
-5. Counters and log: dropped samples count in `cleared_total` of `bindingHealth()`
-   (cause 4 of section 6.5), in no loss counter, and not in `~/state`'s `dropped`: a clear
-   is the application's choice. Each clear logs one INFO line: `hypha: <in> cleared: <n>
-   pending sample(s) dropped`.
-6. The TF input: `Transforms::clear()` forgets every dynamic transform, like tf2's
-   `Buffer::clear()`, and keeps the static ones. A lookup through a forgotten frame answers
-   `UnknownFrame` (or `Refused` if its newest transform was refused) until a new transform
-   arrives, and an earlier stamp then starts a new history. Logged: `hypha: cycle '<cycle>'
-   TF input cleared: <n> dynamic frame(s) forgotten, static transforms kept`. The port's two
-   inputs are not cleared: the step already took what they admitted.
-7. Replay: a reset at step T forgets the samples stamped before T, and the step at
-   T + period sees those stamped in [T, T + period). A `testing::StepHarness` step records
-   the clear (`cleared(port)`) and applies it when the step returns: the input is
-   `NeverArrived` until the test gives it a value, and a Transforms port keeps only its
-   static transforms.

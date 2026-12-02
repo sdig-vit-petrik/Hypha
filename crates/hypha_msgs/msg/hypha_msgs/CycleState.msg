@@ -10,7 +10,6 @@ uint64 last_step_nanos
 # The longest step since the cycle was committed.
 uint64 max_step_nanos
 uint64 overruns
-uint64 output_drops
 # The median, the 90th and the 99th percentile of every step since the cycle was committed.
 uint64 step_p50_nanos
 uint64 step_p90_nanos

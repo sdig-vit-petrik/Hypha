@@ -9,10 +9,6 @@ endif()
 # CMakeLists.txt that finds hypha when it is not already part of a larger
 # build.
 
-add_subdirectory(speed)
 add_subdirectory(scan_cycle)
 add_subdirectory(large_payload)
-add_subdirectory(bench)
-add_subdirectory(sim_twin)
-add_subdirectory(sensor_fusion)
 add_subdirectory(sensor_pipeline)

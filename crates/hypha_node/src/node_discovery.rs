@@ -142,21 +142,3 @@ pub struct HyphaNodeInfo {
 /// Called once per node registered on the bus, by `hypha_list_nodes`.
 pub type HyphaNodeCallback =
     Option<extern "C" fn(info: *const HyphaNodeInfo, user_data: *mut std::os::raw::c_void)>;
-
-/// Endpoint counts for one stream: one topic and one schema.
-#[repr(C)]
-pub struct HyphaServicePortInfo {
-    /// The topic name, NUL-terminated, borrowed for the callback only.
-    pub name: *const std::os::raw::c_char,
-    /// The schema hash of the stream's frames: the first eight bytes of the MD5, as
-    /// `HyphaSampleIdentity.schema_hash`; 0 for the stream of no schema.
-    pub schema_hash: u64,
-    /// Active publisher count.
-    pub publishers: usize,
-    /// Active subscriber count.
-    pub subscribers: usize,
-}
-
-/// Callback used by `hypha_list_service_ports`.
-pub type HyphaServicePortCallback =
-    Option<extern "C" fn(info: *const HyphaServicePortInfo, user_data: *mut std::os::raw::c_void)>;

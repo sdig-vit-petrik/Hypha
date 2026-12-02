@@ -13,7 +13,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   that the test moves (`common::replay::SimulatedClock`), count turns or wakes per
   event, or let a callback end the run and assert the stop reason. A time limit may only
   guard against a hang, in whole seconds; nextest ends a test after 180 s. A latency
-  figure is a measurement (`examples/bench`), not a pass/fail test, and a flaky timing
+  figure is a measurement (`hypha load`, `cargo bench`), not a pass/fail test, and a flaky timing
   test is rewritten, never given a wider window or a per-platform one (#64).
 - Every limit has one source: the domain `Config`, a service policy or `EventLimits`. Any other builder that calls a limit setter is a bug.
   Publish-subscribe, event and RPC limits, safe overflow with `DiscardData`, the one-sample
@@ -231,8 +231,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `payload_len` exceeds the slice, but its bytes are not covered by any CRC yet.
 - A subscriber has two borrowed samples, and a held one takes one of them. iceoryx2
   lets a subscriber borrow `MAX_BORROWED_SAMPLES` (2) samples at once, and a receive needs
-  one free. A `WaitSet` subscriber's callbacks therefore keep at most one delivery
-  (`hypha_delivery_retain`), and a cycle input reads at most one sample in place at a
+  one free. A `WaitSet` subscriber's callbacks therefore keep no delivery past the call,
+  and a cycle input reads at most one sample in place at a
   receive: it gives back the slot of a sample every queued binding took
   (`SamplePayload::mark_taken`, the capture's cursor) and no `Latest` binding holds as the
   newest, and copies the oldest out when that is not enough. A new reader that keeps a

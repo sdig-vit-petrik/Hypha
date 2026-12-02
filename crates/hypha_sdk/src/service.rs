@@ -9,9 +9,7 @@ use crate::ffi;
 use crate::status::named_error;
 
 pub use hypha_node::safe::ServicePolicy;
-pub use hypha_node::safe::{
-    CallOutcome, CallResult, ListedService, ServiceDefinitions, call_log_topic,
-};
+pub use hypha_node::safe::{CallOutcome, CallResult, ListedService, ServiceDefinitions};
 
 /// A blocking client of one service stream: each call waits on the calling thread for its
 /// one outcome. Made by [`BusNode::service_client`].
@@ -115,14 +113,5 @@ impl ServiceClient {
         };
         let now = ffi::clock_now_nanos();
         Ok(CallResult { outcome: CallOutcome::NotSent(why), sent_nanos: now, done_nanos: now })
-    }
-
-    /// Wait up to `timeout` for a live server; true when one is there.
-    ///
-    /// # Errors
-    /// A message when the wait is refused on a thread that runs a dispatch.
-    pub fn wait_for_server(&self, timeout: Duration) -> Result<bool, String> {
-        ffi::client_wait_for_server(&self.client, timeout)
-            .map_err(|error| named_error("waitForServer", error))
     }
 }

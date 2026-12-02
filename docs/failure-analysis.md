@@ -51,7 +51,7 @@ Classes:
 
 | ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
 |---|---|---|---|---|---|---|
-| FM-01 | No free sample for a publish | Readers hold samples; the publisher outruns its pool | The call returns `PoolExhausted` at once and never blocks. In a cycle the run fails, unless the output is declared `diagnostic`: then the message is dropped and counted. | FSR-06; `hypha_ffi/publisher_payload_capacity`, `hypha_ffi/cycle_transport_drops` | R | AoU-05 |
+| FM-01 | No free sample for a publish | Readers hold samples; the publisher outruns its pool | The call returns `PoolExhausted` at once and never blocks. In a cycle the run fails. | FSR-06; `hypha_ffi/publisher_payload_capacity`, `hypha_ffi/cycle_emission` | R | AoU-05 |
 | FM-02 | Message larger than the topic's limit | Wrong sizing | The publish is refused. In a cycle the iteration fails and sends nothing. | FSR-06, NFR-12; `hypha_iceoryx2/payload_capacity` | R | AoU-05 |
 | FM-03 | Memory of a topic grows | A publisher of a variable-size message without a payload limit | The segment grows in powers of two. Nothing compares it with the volume. Ends as FM-50. | NFR-05 holds for bounded topics only | U | AoU-06 |
 | FM-04 | Wrong content is sent with a valid checksum | The application filled the loan wrongly, or a second thread of the publisher changed it before the send | The checksum is computed at the send over what the loan holds. | `architecture.md` §3.4 | U | AoU-10 |
@@ -83,7 +83,7 @@ Classes:
 
 | ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
 |---|---|---|---|---|---|---|
-| FM-30 | A callback throws | Application defect | Caught at the C ABI and counted (`node.callback_failures`); the run continues. | NFR-09; `hypha_ffi/node_health`, `cxx:test_callback_failure` | R | AoU-04 |
+| FM-30 | A callback throws | Application defect | Caught at the C ABI and counted (`node.callback_failures`); the run continues. | NFR-09; `hypha_node/runtime` (`waitset_runs`), `cxx:test_callback_failure` | R | AoU-04 |
 | FM-31 | A callback never returns | Application defect, a blocking call | Every callback, timer and cycle of that `WaitSet` stops, and so does the node's `~/state`. Nothing inside the process notices: hypha creates no thread. Other nodes see FM-17. | FSR-14; `execution-model.md` §6.3 | U in the process | AoU-01 |
 | FM-32 | A callback is late | Another callback of the same `WaitSet` runs long; a burst on another topic | Dispatch is bounded per turn, so one busy topic cannot starve the rest; a slow callback is counted and logged. No deadline is guaranteed. | `hypha_core/dispatch_batch_turn`; `execution-model.md` §5, §6.2 | R | AoU-01, AoU-15 |
 | FM-33 | A timer or cycle period is missed | Overload, scheduling | The miss is counted (`Timer::missedCount()`, `CycleTime::missed`). The period is not made up. | FSR-15; `hypha_core/timer_missed_count` | R | AoU-01, AoU-04 |
@@ -110,7 +110,7 @@ Classes:
 | ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
 |---|---|---|---|---|---|---|
 | FM-60 | The wall clock steps | NTP, operator | No effect on timers, ages or timeouts: they use the host monotonic clock. | FSR-16, FSR-37; `hypha_time/clock` | C | |
-| FM-61 | A node runs on simulated time in the field | The simulated-time setting left on | The node waits for `/clock`. Without a clock driver its timers and cycles never run, and it reports no fault. | FSR-17; `hypha_ffi/sim_time_environment` | U | AoU-17 |
+| FM-61 | A node runs on simulated time in the field | The simulated-time setting left on | The node waits for `/clock`. Without a clock driver its timers and cycles never run, and it reports no fault. | FSR-17; `hypha_node/runtime` (`sim_time`) | U | AoU-17 |
 | FM-62 | Send time and receive time are on different clocks | Processes on different hosts or kernels | Outside the assumed system. On one host the monotonic clock is one. | `hypha_time/cross_process_monotonic` | C by assumption | AoU-18 |
 
 ### 3.6 Configuration and build
@@ -135,7 +135,7 @@ together with section 6 they are what an integrator needs from hypha.
 | AoU-02 | Every input of a safety function is a supervised cycle input with a `silence_ms`. The step reads the verdict before the value and treats `Stale` and `NeverArrived` as defined cases. |
 | AoU-03 | A plain `hypha::Node` subscriber is not used for an input of a safety function, or the application judges age and loss itself from the sample's send time and `missingSequences()`. |
 | AoU-04 | The system reads the counters and `~/state` of every safety-related node in operation and treats a growing fault counter as a finding. |
-| AoU-05 | A refused publish is a defined case of the application. No output of a safety function is declared `diagnostic`. |
+| AoU-05 | A refused publish is a defined case of the application. |
 | AoU-06 | Every topic of the domain has a payload limit, and the shared-memory volume holds the sum of all segments at their limits. |
 | AoU-07 | Queue depth and step budget are sized for the worst-case rate. A counted loss on an input of a safety function is a fault of the system. |
 | AoU-08 | Data that reaches hypha through a relay carries a life sign in its payload, declared with `setAlive()` and `stagnation_ms`. |

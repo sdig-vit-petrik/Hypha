@@ -27,7 +27,7 @@ Two failures follow from the same root and have no clean fix in this design:
   `replay not faithful`. A flow control added on top of the hold made it pass and cost a
   factor of 15 to 30 in replay speed; it was reverted.
 - The rules exist four times: in the node, in `hypha play`, in `record_sync.rs` and in
-  the test harness of `replay_upstream.rs`.
+  the test harness of `hypha_node/tests/runtime/lockstep_chain.rs`.
 
 ## 2. The design in one paragraph
 
@@ -224,13 +224,13 @@ slower. A trigger topic at 1 kHz and a system of more than three nodes were not 
 - The chain of three nodes over two topics at chunks of 50 and 200 ms: the same lines
   (`a_topic_chain_across_three_nodes_repeats_exactly`).
 - Two rate stages that tie at every deadline and a cycle triggered by both, in either turn order
-  and at three chunks: the same output, in port order (`replay_upstream.rs`).
+  and at three chunks: the same output, in port order (`lockstep_triggers.rs`).
 - A loop of two triggered cycles: the player stops at the round bound and names them
   (`play_lockstep_waits.rs`); the driver's schedule does the same (`clock_barrier/tests.rs`).
 - Two cycles of one `WaitSet` joined by a topic or a service: the same lines at two chunks
   (`service_lockstep.rs`).
 - A driver, a participant that echoes it and a stage triggered by both: the same steps in either
-  turn order (`clock_driver.rs`).
+  turn order (`hypha_node/tests/runtime/clock_driver.rs`).
 
 Not tested: a topic between two `WaitSet`s of one node, a cycle triggered by its own output, and
 chains longer than three nodes.

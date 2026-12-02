@@ -1,142 +1,12 @@
-//! The node introspection rows and the snapshot call.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+//! The size rule of `hypha_node_introspect`. The rows of the snapshot are tested over the
+//! safe function in `hypha_node/tests/runtime/introspection.rs`.
 
 mod common;
-use crate::common::c_text;
-use crate::common::create_node;
-use crate::common::introspection::introspection_text;
-use crate::common::unique;
+use crate::common::{create_node, unique};
 
 use std::ptr;
 
 use hypha_ffi::*;
-
-const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
-const DATA_TYPE: &str = "std_msgs/Counter";
-
-/// The line of `text` that starts with `topic`, split into its cells.
-fn row_cells(text: &str, topic: &str) -> Option<Vec<String>> {
-    text.lines()
-        .find(|line| line.trim_start().starts_with(topic) && line.starts_with("  "))
-        .map(|line| line.split_whitespace().map(str::to_owned).collect())
-}
-
-fn publish(node: *mut HyphaNode, topic: &str) -> *mut HyphaPublisher {
-    let topic = c_text(topic);
-    let data_type = c_text(DATA_TYPE);
-    let md5 = c_text(MD5);
-    let definition = c_text("");
-    let qos = HyphaPublisherOptions { latch: 0, loaned_samples: 0, qos: crate::common::test_qos() };
-    let mut publisher = ptr::null_mut();
-    let status = unsafe {
-        hypha_publish_with_qos(
-            node,
-            topic.as_ptr(),
-            topic.as_bytes().len(),
-            data_type.as_ptr(),
-            data_type.as_bytes().len(),
-            md5.as_ptr(),
-            md5.as_bytes().len(),
-            definition.as_ptr(),
-            0,
-            &raw const qos,
-            &raw mut publisher,
-        )
-    };
-    assert_eq!(status, HyphaStatus::Ok);
-    publisher
-}
-
-fn subscriber_options() -> HyphaSubscriberOptions {
-    HyphaSubscriberOptions {
-        depth: 4,
-        no_publisher_warning_after_nanos: 0,
-        qos: crate::common::test_qos(),
-    }
-}
-
-fn subscribe_typed(node: *mut HyphaNode, topic: &str) -> *mut HyphaSubscriber {
-    let topic = c_text(topic);
-    let data_type = c_text(DATA_TYPE);
-    let md5 = c_text(MD5);
-    let qos = subscriber_options();
-    let mut subscriber = ptr::null_mut();
-    let status = unsafe {
-        hypha_subscribe_typed(
-            node,
-            topic.as_ptr(),
-            topic.as_bytes().len(),
-            data_type.as_ptr(),
-            data_type.as_bytes().len(),
-            md5.as_ptr(),
-            md5.as_bytes().len(),
-            std::ptr::null(),
-            0,
-            &raw const qos,
-            &raw mut subscriber,
-        )
-    };
-    assert_eq!(status, HyphaStatus::Ok);
-    subscriber
-}
-
-fn subscribe_untyped(node: *mut HyphaNode, topic: &str) -> *mut HyphaSubscriber {
-    let topic = c_text(topic);
-    let md5 = c_text(MD5);
-    let qos = subscriber_options();
-    let mut subscriber = ptr::null_mut();
-    let status = unsafe {
-        hypha_subscribe_typed(
-            node,
-            topic.as_ptr(),
-            topic.as_bytes().len(),
-            std::ptr::null(),
-            0,
-            md5.as_ptr(),
-            md5.as_bytes().len(),
-            std::ptr::null(),
-            0,
-            &raw const qos,
-            &raw mut subscriber,
-        )
-    };
-    assert_eq!(status, HyphaStatus::Ok);
-    subscriber
-}
-
-#[test]
-fn a_publisher_row_appears_on_creation_and_leaves_on_destruction() {
-    let node = create_node(&unique("introspection_pub"));
-    let topic = format!("/{}", unique("pub"));
-    assert!(row_cells(&introspection_text(node), &topic).is_none());
-    let publisher = publish(node, &topic);
-    let cells = row_cells(&introspection_text(node), &topic).expect("publisher row");
-    assert_eq!(cells, [topic.as_str(), DATA_TYPE, "-"]);
-    unsafe { hypha_publisher_destroy(publisher) };
-    assert!(row_cells(&introspection_text(node), &topic).is_none());
-    unsafe { hypha_node_destroy(node) };
-}
-
-#[test]
-fn a_typed_subscriber_row_shows_its_message_type_and_an_untyped_one_shows_a_dash() {
-    let node = create_node(&unique("introspection_sub"));
-    let typed_topic = format!("/{}", unique("typed"));
-    let untyped_topic = format!("/{}", unique("untyped"));
-    let typed = subscribe_typed(node, &typed_topic);
-    // A subscriber without a type opens only a topic someone has opened.
-    let untyped_publisher = publish(node, &untyped_topic);
-    let untyped = subscribe_untyped(node, &untyped_topic);
-    let text = introspection_text(node);
-    let typed_cells = row_cells(&text, &typed_topic).expect("typed subscriber row");
-    assert_eq!(typed_cells, [typed_topic.as_str(), DATA_TYPE, "depth=4"]);
-    let untyped_cells = row_cells(&text, &untyped_topic).expect("untyped subscriber row");
-    assert_eq!(untyped_cells, [untyped_topic.as_str(), "-", "depth=4"]);
-    unsafe { hypha_subscriber_destroy(typed) };
-    assert!(row_cells(&introspection_text(node), &typed_topic).is_none());
-    unsafe { hypha_subscriber_destroy(untyped) };
-    unsafe { hypha_publisher_destroy(untyped_publisher) };
-    unsafe { hypha_node_destroy(node) };
-}
 
 #[test]
 fn the_snapshot_call_reports_the_required_length_when_the_buffer_is_too_small() {
@@ -154,17 +24,13 @@ fn the_snapshot_call_reports_the_required_length_when_the_buffer_is_too_small() 
         HyphaStatus::TooLarge
     );
     assert_eq!(reported, required);
-    unsafe { hypha_node_destroy(node) };
-}
-
-#[test]
-fn the_snapshot_names_the_node_and_its_process() {
-    let name = unique("introspection_identity");
-    let node = create_node(&name);
-    let snapshot = crate::common::introspection::snapshot(node);
-    assert_eq!(snapshot.node, name);
-    assert_eq!(snapshot.pid, i32::try_from(std::process::id()).expect("pid"));
-    assert_eq!(snapshot.hypha, env!("CARGO_PKG_VERSION"));
-    assert_ne!(snapshot.created, "");
+    let mut buffer = vec![0_u8; required];
+    assert_eq!(
+        unsafe {
+            hypha_node_introspect(node, buffer.as_mut_ptr(), buffer.len(), &raw mut reported)
+        },
+        HyphaStatus::Ok
+    );
+    assert_eq!(reported, required);
     unsafe { hypha_node_destroy(node) };
 }

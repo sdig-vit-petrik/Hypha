@@ -99,7 +99,7 @@ replay (4.3, 4.5). On each `/clock` sample a `WaitSet` that holds a replay cycle
   fallback. A step cuts its inputs by stamp, as before: strictly before a rate deadline, through
   the time of a triggered step.
 - It publishes the outputs of a step before it reports. On one host, iceoryx2 places a sample in
-  each subscriber's queue during `send`, so the next round finds them. `tests/replay_progress.rs`
+  each subscriber's queue during `send`, so the next round finds them. `hypha_node/tests/runtime/lockstep_progress.rs`
   checks the order, including from another thread.
 - It reports once per sample, identified by the sample's host send time. A report is never
   skipped because the clock value equals an earlier one: a round or a later pass reuses values.

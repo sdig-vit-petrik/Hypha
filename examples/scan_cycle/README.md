@@ -80,14 +80,14 @@ cmake -S examples/scan_cycle -B build/scan_cycle -DCMAKE_PREFIX_PATH=/path/to/in
 cmake --build build/scan_cycle && ctest --test-dir build/scan_cycle
 ```
 
-Run it with the speed source of [the speed pair](../README.md), in one `HYPHA_DOMAIN`:
+Run it with `hypha topic pub` as the speed source, in one `HYPHA_DOMAIN`:
 
 ```sh
-HYPHA_DOMAIN=demo build/examples/speed/hypha_speed_source examples/speed/config/source.toml
+HYPHA_DOMAIN=demo target/release/hypha topic pub /odom_speed 'data = 5.0' --type std_msgs/Float64 --rate 20
 HYPHA_DOMAIN=demo build/examples/scan_cycle/hypha_scan_cycle examples/scan_cycle/config/control.toml
 HYPHA_DOMAIN=demo target/release/hypha topic echo /scan_cycle/command
 HYPHA_DOMAIN=demo target/release/hypha topic echo /scan_cycle/state
 ```
 
-Stop the source: after 200 ms the command is 0.0 and `~/state` shows `DEGRADED`. Start
+Stop the publisher: after 200 ms the command is 0.0 and `~/state` shows `DEGRADED`. Start
 it again: the command and the state recover.

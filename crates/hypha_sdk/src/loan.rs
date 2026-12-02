@@ -98,14 +98,6 @@ impl RawSubscriber {
         }
     }
 
-    /// The topic this subscriber resolved at creation, such as `/<node>/x` for `~/x`.
-    ///
-    /// # Errors
-    /// Never fails: the topic is fixed at creation.
-    pub fn topic(&self) -> Result<String, String> {
-        Ok(ffi::subscriber_topic(&self.subscriber).to_owned())
-    }
-
     /// Every metric of this subscriber, in the order the runtime emits them.
     ///
     /// # Errors

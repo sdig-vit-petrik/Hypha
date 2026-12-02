@@ -23,8 +23,7 @@ namespace hypha {
 /// newest value that was ever usable. setIgnored(true) does not make a stale value readable.
 ///
 /// `Latest<View<M>>` reads the value in place (hypha/view.h): `*port` is a View<M> of the
-/// bytes the step's input holds, valid in the step. sample() gives its ViewPtr; one kept
-/// past the step owns a copy of its bytes from the step's end, which is logged.
+/// bytes the step's input holds, valid in the step.
 template <typename M>
 class Latest final : public Input<M>
 {
@@ -67,37 +66,7 @@ class Latest final : public Input<M>
     {
     }
 
-    /// @brief A port that reads the topic of another port (sharing()), with its limit keys
-    ///        in `[ports.inputs.<name>]`.
-    template <LatestOption... Options>
-        requires(detail::SharingOption<Options> && ...)
-    Latest(detail::OwnerRef owner, std::string name, SharedWith<M> shared, Options... options)
-        : Base(
-              owner,
-              std::move(name),
-              std::move(shared),
-              detail::settingsOf<detail::InputSettings>(options...),
-              false
-          )
-    {
-    }
-
-    /// @brief A port that reads the topic of another port (sharing()). It has no table,
-    ///        so no limit keys.
-    template <LatestOption... Options>
-        requires(detail::SharingOption<Options> && ...)
-    Latest(detail::OwnerRef owner, SharedWith<M> shared, Options... options)
-        : Base(
-              owner,
-              std::string{},
-              std::move(shared),
-              detail::settingsOf<detail::InputSettings>(options...),
-              false
-          )
-    {
-    }
-
-    /// @brief True once a usable value was captured, and not cleared since (clear()).
+    /// @brief True once a usable value was captured.
     bool has() const
     {
         return this->hasHeld_;
@@ -112,26 +81,14 @@ class Latest final : public Input<M>
         return this->heldValue();
     }
 
-    /// @brief The ViewPtr of the value of a Latest<View<M>>, usable in this step: to pass
-    ///        to code that takes a `ConstPtr`. @throws InputNotUsable unless usable().
-    const Sample& sample() const
-        requires(detail::IsView<M>::value)
-    {
-        if (!this->usable()) {
-            this->throwNotUsable();
-        }
-        static_cast<void>(this->heldValue());
-        return this->held_;
-    }
-
     /// @throws InputNotUsable unless usable().
     const M* operator->() const
     {
         return &**this;
     }
 
-    /// @brief The newest value that was usable since the start or the last clear(), also when
-    ///        the input is stale now.
+    /// @brief The newest value that was usable since the start, also when the input is
+    ///        stale now.
     /// @throws std::logic_error unless has().
     const M& lastKnown() const
     {
@@ -216,8 +173,8 @@ class Latest final : public Input<M>
     {
         const std::string&                       table = this->supervision_.name();
         const std::string                        port = table.empty() ? "source" : table;
-        const std::expected<std::string, Status> topic = this->slot_->topic.resolve();
-        const std::string topicText = topic ? *topic : this->slot_->topic.describe();
+        const std::expected<std::string, Status> topic = this->slot_.topic.resolve();
+        const std::string topicText = topic ? *topic : this->slot_.topic.describe();
         const std::string subject = "hypha: input '" + port + "' (" + topicText + ")";
         const std::string ageMs = std::to_string(this->ageNanos_ / 1'000'000U);
         const bool        stale = this->verdict_ == InputVerdict::Stale;
@@ -225,7 +182,7 @@ class Latest final : public Input<M>
             const std::string limitMs =
                 std::to_string(this->supervision_.silenceNanos() / 1'000'000);
             const std::string hint = this->hasHeld_ ? "; read lastKnown() to use the old value"
-                                                    : "; it has no value since clear()";
+                                                    : "; it has had no usable value";
             throw InputNotUsable(
                 subject + " is stale: its newest sample is " + ageMs
                     + " ms old, silence_ms = " + limitMs + hint,
@@ -250,7 +207,7 @@ class Latest final : public Input<M>
     ::HyphaStatus capture(const HyphaCycleImage* image) override
     {
         HyphaCycleBindingView view{};
-        const ::HyphaStatus   status = backend::cycleImageBinding(image, this->index_, &view);
+        const ::HyphaStatus   status = hypha_cycle_image_binding(image, this->index_, &view);
         if (status != HYPHA_STATUS_OK) {
             return status;
         }
@@ -264,7 +221,7 @@ class Latest final : public Input<M>
             }
             const uint64_t      sequence = view.held.held_sequence;
             const ::HyphaStatus rejected =
-                backend::cycleImageRejectSample(image, this->index_, sequence, &view);
+                hypha_cycle_image_reject_sample(image, this->index_, sequence, &view);
             if (rejected != HYPHA_STATUS_OK) {
                 return rejected;
             }
@@ -289,15 +246,7 @@ class Latest final : public Input<M>
         }
         const std::optional<uint64_t> alive =
             this->hasHeld_ ? this->aliveOf(detail::valueOf(this->held_)) : std::nullopt;
-        return this->captureSupervised(image, alive);
-    }
-
-    void forgetCleared() override
-    {
-        this->hasHeld_ = false;
-        this->fresh_ = false;
-        this->verdict_ = InputVerdict::NeverArrived;
-        detail::forgetJudgement(this->facts_, this->settings_.countsForHealth);
+        return this->captureSupervised(image, alive, view);
     }
 
     ::HyphaStatus captureHeld(const HyphaCycleImage* image, const HyphaCycleHeldReport& report)
@@ -312,7 +261,7 @@ class Latest final : public Input<M>
             return HYPHA_STATUS_OK;
         }
         HyphaCycleSampleView view{};
-        ::HyphaStatus        status = backend::cycleImageHeld(image, this->index_, &view);
+        ::HyphaStatus        status = hypha_cycle_image_held(image, this->index_, &view);
         if (status != HYPHA_STATUS_OK) {
             return status;
         }

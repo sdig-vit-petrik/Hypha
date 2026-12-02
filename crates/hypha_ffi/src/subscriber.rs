@@ -5,17 +5,14 @@ use hypha_node::HyphaSubscriberOptions;
 use hypha_node::qos::read_declaration;
 use hypha_node::safe::{
     HyphaNode, HyphaSubscriber, SubscriberIdentity, SubscriberSettings, subscribe_typed,
-    subscriber_publisher_count,
 };
 use hypha_node::status::HyphaStatus;
 mod counters;
 mod missing;
 mod read;
-mod retain;
 pub use counters::hypha_subscriber_counters;
 pub use missing::hypha_subscriber_missing_sequences;
 pub use read::{hypha_subscriber_destroy, hypha_subscriber_topic};
-pub use retain::{hypha_delivery_retain, hypha_received_sample_release};
 
 use crate::boundary::{borrow_str, handle_ref, read_in, require_non_null, write_out};
 use std::os::raw::c_char;
@@ -75,21 +72,5 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
         let subscriber = subscribe_typed(session, topic, &identity, settings)?;
         // An `Arc`: a `WaitSet` registration shares the subscriber.
         unsafe { write_out(out, Arc::into_raw(subscriber).cast_mut()) }
-    })
-}
-
-/// Write the number of publishers currently connected to the subscriber's topic to
-/// `out`. `InvalidArgument`, with `out` unwritten, when `subscriber` or `out` is null.
-///
-/// # Safety
-/// `subscriber` is null or live. `out` is null or one writable `size_t`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_subscriber_publisher_count(
-    subscriber: *const HyphaSubscriber,
-    out: *mut usize,
-) -> HyphaStatus {
-    try_guard(|| {
-        let count = subscriber_publisher_count(unsafe { handle_ref(subscriber) }?)?;
-        unsafe { write_out(out, count) }
     })
 }

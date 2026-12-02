@@ -111,24 +111,4 @@ inline ConfigList ConfigView::list(const std::string& key) const
     return ConfigList(this->name(key), this->config_);
 }
 
-inline std::optional<ConfigList> ConfigView::optionalList(const std::string& key) const
-{
-    const std::expected<size_t, Status> length =
-        detail::paramListLength(this->name(key), this->config_);
-    const bool notSet = !length && length.error() == Status::NotAvailable;
-    if (notSet) {
-        return std::nullopt;
-    }
-    return this->list(key);
-}
-
-inline std::vector<ConfigView> ConfigView::tables() const
-{
-    std::vector<ConfigView> found;
-    for (const std::string& table : backend::tableNames(this->name(), this->config_)) {
-        found.push_back(ConfigView(this->config_, this->name(table)));
-    }
-    return found;
-}
-
 }  // namespace hypha

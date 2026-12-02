@@ -1,25 +1,27 @@
-//! A subscriber names the alive nodes that publish on its topic.
+//! A subscriber lists the ids of the nodes that publish on its topic.
 
 use hypha_core::port::{QosPolicy, QosRequest, TopicSpec};
 use hypha_iceoryx2::Iox2Transport;
 use hypha_testkit::unique_name;
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
-fn publisher_nodes(subscriber: &hypha_iceoryx2::Iox2Subscriber) -> Vec<String> {
+fn publisher_nodes(subscriber: &hypha_iceoryx2::Iox2Subscriber) -> Vec<u128> {
     let mut ids = Vec::new();
     subscriber.publisher_node_ids(&mut ids);
-    let mut names: Vec<String> =
-        hypha_iceoryx2::node_names(&ids).expect("names").into_values().collect();
-    names.sort();
-    names.dedup();
-    names
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn id_of(transport: &Iox2Transport) -> u128 {
+    transport.node_id().expect("an open session")
 }
 
 #[test]
 #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn subscriber_names_the_node_that_publishes_and_forgets_it_after_the_publisher_drops() {
-    let publisher_node = unique_name("pn_pub");
-    let publishing = Iox2Transport::with_name(&publisher_node).expect("publishing transport");
+    let publishing =
+        Iox2Transport::with_name(&unique_name("pn_pub")).expect("publishing transport");
     let listening = Iox2Transport::with_name(&unique_name("pn_sub")).expect("listening transport");
     let topic = format!("/{}", unique_name("pn_topic"));
     let spec = TopicSpec::new(&topic).with_type("std_msgs/String").keeping(2);
@@ -28,22 +30,20 @@ fn subscriber_names_the_node_that_publishes_and_forgets_it_after_the_publisher_d
     let declared = TopicSpec::new(&topic).with_type("std_msgs/String").keeping(2);
     let declared = declared.with_qos(QosRequest::Declared(QosPolicy::new("pn", 8, 16, 8)));
     let subscriber = listening.subscribe(&declared).expect("subscriber");
-    assert_eq!(publisher_nodes(&subscriber), Vec::<String>::new());
+    assert_eq!(publisher_nodes(&subscriber), Vec::<u128>::new());
 
     let publisher = publishing.publish(&spec).expect("publisher");
-    assert_eq!(publisher_nodes(&subscriber), vec![publisher_node.clone()]);
+    assert_eq!(publisher_nodes(&subscriber), vec![id_of(&publishing)]);
 
     drop(publisher);
-    assert_eq!(publisher_nodes(&subscriber), Vec::<String>::new());
+    assert_eq!(publisher_nodes(&subscriber), Vec::<u128>::new());
 }
 
 #[test]
 #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
-fn two_publishers_on_one_topic_are_named_once_each_in_sorted_order() {
-    let first_node = unique_name("pn_first");
-    let second_node = unique_name("pn_second");
-    let first = Iox2Transport::with_name(&first_node).expect("first transport");
-    let second = Iox2Transport::with_name(&second_node).expect("second transport");
+fn two_publishers_on_one_topic_are_listed_once_each() {
+    let first = Iox2Transport::with_name(&unique_name("pn_first")).expect("first transport");
+    let second = Iox2Transport::with_name(&unique_name("pn_second")).expect("second transport");
     let listening = Iox2Transport::with_name(&unique_name("pn_listen")).expect("listening");
     let topic = format!("/{}", unique_name("pn_two"));
     let spec = TopicSpec::new(&topic).with_type("std_msgs/String").keeping(2);
@@ -51,18 +51,16 @@ fn two_publishers_on_one_topic_are_named_once_each_in_sorted_order() {
     let _first_publisher = first.publish(&spec).expect("first publisher");
     let _second_publisher = second.publish(&spec).expect("second publisher");
     let subscriber = listening.subscribe(&spec).expect("subscriber");
-    let mut expected = vec![first_node, second_node];
-    expected.sort();
+    let mut expected = vec![id_of(&first), id_of(&second)];
+    expected.sort_unstable();
     assert_eq!(publisher_nodes(&subscriber), expected);
 }
 
 #[test]
 #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_publisher_that_leaves_and_another_that_joins_change_the_ids_at_equal_count() {
-    let leaving_node = unique_name("pn_leave");
-    let joining_node = unique_name("pn_join");
-    let leaving = Iox2Transport::with_name(&leaving_node).expect("leaving transport");
-    let joining = Iox2Transport::with_name(&joining_node).expect("joining transport");
+    let leaving = Iox2Transport::with_name(&unique_name("pn_leave")).expect("leaving transport");
+    let joining = Iox2Transport::with_name(&unique_name("pn_join")).expect("joining transport");
     let listening = Iox2Transport::with_name(&unique_name("pn_watch")).expect("listening");
     let topic = format!("/{}", unique_name("pn_swap"));
     let spec = TopicSpec::new(&topic).with_type("std_msgs/String").keeping(2);
@@ -78,6 +76,6 @@ fn a_publisher_that_leaves_and_another_that_joins_change_the_ids_at_equal_count(
     subscriber.publisher_node_ids(&mut after);
     assert_eq!(after.len(), 1, "the count stays at one");
     assert_ne!(before, after, "the set of publisher nodes changed");
-    assert_eq!(publisher_nodes(&subscriber), vec![joining_node]);
+    assert_eq!(publisher_nodes(&subscriber), vec![id_of(&joining)]);
     drop(second);
 }

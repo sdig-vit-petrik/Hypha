@@ -12,7 +12,7 @@ pub mod triggered;
 use dispatch::CallbackDispatcher;
 pub mod callbacks;
 pub(crate) use callbacks::apply_sim_clock_sample;
-use callbacks::{invoke_cycle, invoke_data, invoke_interval};
+use callbacks::{invoke_data, invoke_interval};
 pub mod configuration;
 pub(crate) use configuration::WaitSetSlot;
 pub use configuration::{WaitSetLease, node_default_waitset};
@@ -29,11 +29,6 @@ mod claim;
 pub use claim::WaitSetClaim;
 mod services;
 pub(crate) use services::{ServiceTarget, attach_server_wakes, attach_service, detach_service};
-pub mod timer_control;
-use timer_control::TimerControl;
-pub use timer_control::{
-    HyphaTimerState, waitset_timer_cancel, waitset_timer_reset, waitset_timer_state,
-};
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::os::raw::c_void;
@@ -71,9 +66,6 @@ pub struct HyphaDelivery {
     /// Nanoseconds between the send and this delivery, on the host monotonic
     /// clock. Zero when `payload` is null.
     pub transport_age_nanos: u64,
-    /// The sample, which `hypha_delivery_retain` keeps after the call. Valid only for the
-    /// call; null when the delivery cannot be kept.
-    pub holder: *const crate::sample::HyphaDeliveryHolder,
 }
 
 /// The `WaitSet` of one node, which owns it. Opaque to the caller.
@@ -114,10 +106,9 @@ pub struct HyphaWaitSet {
     pending_detach: RefCell<Vec<AttachmentId>>,
     /// The timers a callback attached during the current run, not borrowed by the run.
     run_attaches: RefCell<RunAttaches>,
-    /// The live registrations that `attach` recorded, with the control of each plain
-    /// timer. Not borrowed by a run, so a callback's detach, cancel, reset or state read
-    /// can tell a known registration from an unknown one.
-    live: RefCell<Vec<LiveRegistration>>,
+    /// The ids of the live registrations that `attach` recorded. Not borrowed by a run, so
+    /// a callback's detach can tell a known registration from an unknown one.
+    live: RefCell<Vec<AttachmentId>>,
     input_sources: RefCell<Vec<Weak<crate::cycle::CycleInputSource>>>,
     /// The node's execution counters, shared from this `WaitSet`'s creation.
     pub(crate) health: Arc<ExecutionHealth>,
@@ -152,13 +143,6 @@ impl RunAttaches {
     }
 }
 
-/// One entry of the registry of live registrations, which no run borrows.
-struct LiveRegistration {
-    id: AttachmentId,
-    /// The control of a plain timer; `None` for any other registration.
-    timer: Option<Arc<TimerControl>>,
-}
-
 // `Send` by its fields: the C ABI lets its caller run it, and destroy its node, on any
 // thread, one thread at a time. It stays `!Sync`: its configuration lives in `RefCell`s.
 const _: () = {
@@ -169,7 +153,8 @@ const _: () = {
 /// The part of a `WaitSet` that another thread may touch while it runs: whether it runs,
 /// the native stop, and the failure the application requested.
 pub struct WaitSetShared {
-    pub(crate) running: hypha_runtime::RunState,
+    /// Set while a run owns this `WaitSet` ([`run::waitset_run`]).
+    running: std::sync::atomic::AtomicBool,
     /// The only native state another thread accesses during a run.
     stop: hypha_iceoryx2::waitset::StopHandle,
     /// Set by [`WaitSetShared::request_failure`] from any thread: the current or next run
@@ -191,11 +176,16 @@ impl WaitSetShared {
     /// The state of a new `WaitSet` over the native `stop`: not running, no failure.
     pub(crate) fn new(stop: hypha_iceoryx2::waitset::StopHandle) -> Self {
         Self {
-            running: hypha_runtime::RunState::default(),
+            running: std::sync::atomic::AtomicBool::new(false),
             stop,
             failure: std::sync::atomic::AtomicBool::new(false),
             owner: AtomicU64::new(0),
         }
+    }
+
+    /// Whether a run owns this `WaitSet`. Any thread may read it.
+    pub(crate) fn is_running(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Whether the application asked for the run to fail. Any thread may read it.
@@ -213,7 +203,7 @@ impl WaitSetShared {
     /// # Errors
     /// The transport's error when the stop cannot be signalled.
     pub fn request_stop(&self) -> Result<bool, Error> {
-        let was_running = self.running.is_running();
+        let was_running = self.is_running();
         self.stop.request_stop().map_err(Error::from)?;
         Ok(was_running)
     }
@@ -235,7 +225,7 @@ impl HyphaWaitSet {
     }
 
     pub(crate) fn is_running(&self) -> bool {
-        self.shared.running.is_running()
+        self.shared.is_running()
     }
 
     pub(crate) fn node(&self) -> &HyphaNode {
@@ -450,13 +440,11 @@ enum Target {
     SimClock,
     /// A timer of the application, due against framework time. On host time `run_anchored`
     /// is false until the first run turn re-anchors the timer, so the time before the first
-    /// run is not counted as missed. Its `control`, shared with the registry, is what its
-    /// cancel and reset change during a run.
+    /// run is not counted as missed.
     Timer {
         timer: hypha_core::timer::Timer,
         callback: Option<Box<dyn IntervalHandler>>,
         run_anchored: bool,
-        control: Arc<TimerControl>,
     },
     /// The timer of a rate cycle on host time; `run_anchored` as for `Timer`.
     RateCycle { timer: hypha_core::timer::Timer, cycle: crate::cycle::CycleId, run_anchored: bool },
@@ -492,15 +480,6 @@ struct Registration {
 impl Registration {
     fn new(id: AttachmentId, target: Target) -> Self {
         Self { id, target, warnings: CallbackWarnings::default(), transport_failing: false }
-    }
-
-    /// The entry of this registration in the registry of live registrations.
-    fn live_entry(&self) -> LiveRegistration {
-        let timer = match self.target {
-            Target::Timer { ref control, .. } => Some(Arc::clone(control)),
-            _ => None,
-        };
-        LiveRegistration { id: self.id, timer }
     }
 
     /// Tell a dispatched subscriber that this registration no longer drains it. Runs

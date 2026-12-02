@@ -9,7 +9,6 @@
 #include "hypha/cycle.h"
 #include "hypha/cycle_port.h"
 #include "hypha/cycle_runtime.h"
-#include "hypha/cycle_sharing.h"
 #include "hypha/cycle_supervision.h"
 #include "hypha/detail/report.h"
 #include "hypha/options.h"
@@ -19,7 +18,6 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -69,11 +67,6 @@ class Input : public Port
         return this->heldReport_.received_total;
     }
 
-    uint64_t deliveredCount() const
-    {
-        return this->heldReport_.delivered_total;
-    }
-
     /// @brief True when the newest sample was sent longer than `silence_ms` ago, or none
     ///        arrived for that long. False while setIgnored(true) hides the fault.
     bool stale() const
@@ -108,8 +101,7 @@ class Input : public Port
             return false;
         }
         const bool noTable = this->supervision_.name().empty() || this->settings_.unsupervised;
-        return noTable
-            || detail::tableSilenceNanos(this->supervision_.name(), this->settings_.limitMax) == 0;
+        return noTable || detail::tableSilenceNanos(this->supervision_.name()) == 0;
     }
 
     /// @brief True when setIgnored(true) hides the fault of this port.
@@ -123,21 +115,6 @@ class Input : public Port
     void setIgnored(bool ignore)
     {
         this->supervision_.setIgnored(this->index_, ignore);
-    }
-
-    /// @brief Forget, when the step returns, the value and the pending samples this step
-    ///        admitted (`cleared_total`): later steps see later samples only, NeverArrived
-    ///        until one comes, Stale once the last one before is older than `silence_ms`.
-    /// @throws std::logic_error outside step(), or on a trigger port.
-    void clear()
-    {
-        if (detail::CaptureStore* const harness = this->harnessStore()) {
-            harness->clearAfterStep(*this, [](Port& port) {
-                static_cast<Input<M>&>(port).forgetCleared();
-            });
-            return;
-        }
-        this->supervision_.clear(this->index_);
     }
 
     /// @brief Declare the stagnation check: an end-to-end life sign, an integral member of
@@ -169,7 +146,7 @@ class Input : public Port
     ///        port that the parameter file wires, as a start would.
     bool enabled() const
     {
-        return this->slot_->source.enabled() || this->enabledByHarness();
+        return this->slot_.source.enabled() || this->enabledByHarness();
     }
 
     /// @brief The cumulative health of this binding with its supervision report: of this
@@ -201,32 +178,11 @@ class Input : public Port
         detail::InputSettings settings,
         bool                  queued
     )
-        : Port(owner)
-        , slot_(std::make_shared<detail::SourceSlot<M>>())
-        , settings_(settings)
-        , supervision_(std::move(name), !topic.fromParam())
+        : Port(owner), settings_(settings), supervision_(std::move(name), !topic.fromParam())
     {
-        this->slot_->topic = std::move(topic);
-        this->slot_->policy = backend::policyOf<M>(settings.qos);
-        this->depth_ = queueDepth(settings, queued, this->slot_->policy);
-        this->claimDepth();
-    }
-
-    /// @brief A port that reads the topic of another port.
-    /// @throws std::invalid_argument when the queue exceeds the topic's maxDepth.
-    Input(
-        Cycle&                owner,
-        std::string           name,
-        SharedWith<M>         shared,
-        detail::InputSettings settings,
-        bool                  queued
-    )
-        : Port(owner)
-        , slot_(std::move(shared.slot))
-        , settings_(settings)
-        , supervision_(std::move(name), true)
-    {
-        this->depth_ = queueDepth(settings, queued, this->slot_->policy);
+        this->slot_.topic = std::move(topic);
+        this->slot_.policy = backend::policyOf<M>(settings.qos);
+        this->depth_ = queueDepth(settings, queued, this->slot_.policy);
         this->claimDepth();
     }
 
@@ -246,8 +202,6 @@ class Input : public Port
         return detail::TopicSource::ofPort(name, false, settings.optionalTopic);
     }
 
-    virtual void forgetCleared() = 0;  ///< A testing::StepHarness step's clear() returned.
-
     /// @brief The library's ok bit of this binding: usable and not stagnant, or not
     ///        counted (disabled, advisory) or ignored. True before start().
     bool inputOk() const override
@@ -257,7 +211,7 @@ class Input : public Port
 
     std::string describeFailure() const override
     {
-        return this->supervision_.describe(this->slot_->topic);
+        return this->supervision_.describe(this->slot_.topic);
     }
 
     void endStep() override
@@ -277,7 +231,7 @@ class Input : public Port
             return opened;
         }
         const ::HyphaStatus bound = this->bindInputSource(
-            cycle, this->slot_->source.native(), queued, this->settings_, this->index_
+            cycle, this->slot_.source.native(), queued, this->settings_, this->index_
         );
         if (bound != HYPHA_STATUS_OK) {
             return bound;
@@ -298,7 +252,7 @@ class Input : public Port
 
     const detail::TopicSource* topicSource() const override
     {
-        return &this->slot_->topic;
+        return &this->slot_.topic;
     }
 
     std::optional<uint64_t> aliveOf(const M& message) const
@@ -309,42 +263,49 @@ class Input : public Port
         return this->alive_(message);
     }
 
-    ::HyphaStatus captureSupervised(const HyphaCycleImage* image, std::optional<uint64_t> alive)
+    /// @brief Push the @p alive value of a supervised port, then keep @p view, the binding's
+    ///        view of this capture, for the step. The alive value can change the view, so
+    ///        after a push the library is asked again.
+    ::HyphaStatus captureSupervised(
+        const HyphaCycleImage* image, std::optional<uint64_t> alive, HyphaCycleBindingView& view
+    )
     {
         const bool pushAlive = this->supervision_.bound() && alive.has_value();
         if (pushAlive) {
-            const ::HyphaStatus pushed = backend::cycleImageAlive(image, this->index_, *alive);
+            const ::HyphaStatus pushed = hypha_cycle_image_alive(image, this->index_, *alive);
             if (pushed != HYPHA_STATUS_OK) {
                 return pushed;
             }
+            const ::HyphaStatus read = hypha_cycle_image_binding(image, this->index_, &view);
+            if (read != HYPHA_STATUS_OK) {
+                return read;
+            }
         }
-        return this->supervision_.capture(image, this->index_);
+        this->supervision_.capture(image, this->index_, view);
+        return HYPHA_STATUS_OK;
     }
 
-    /// @brief The first port of a topic to bind opens its source.
+    /// @brief The first bind opens the source of the port.
     ::HyphaStatus ensureSource();
 
     std::string portText() const
     {
-        const detail::TopicSource& topic = this->slot_->topic;
+        const detail::TopicSource& topic = this->slot_.topic;
         return this->supervision_.describe(topic) + " on " + topic.describe();
     }
 
     /// @throws std::invalid_argument when the depth exceeds the maxDepth of the policy on
     ///         one topic. A pattern (`/*/state`) keeps a queue of at most maxDepth on each
     ///         topic it matches, so its perStep bounds the step across them (#359).
-    void claimDepth()
+    void claimDepth() const
     {
-        detail::SourceSlot<M>& slot = *this->slot_;
+        const detail::SourceSlot<M>& slot = this->slot_;
         if (this->depth_ > slot.policy.maxDepth && !slot.topic.namesPattern()) {
             throw std::invalid_argument(
                 "hypha: " + this->portText() + ": a queue of " + std::to_string(this->depth_)
                 + " samples per step (perStep) exceeds the maxDepth of its QoS policy "
                 + detail::describeQos(slot.policy)
             );
-        }
-        if (this->depth_ > slot.depth) {
-            slot.depth = this->depth_;
         }
     }
 
@@ -366,15 +327,12 @@ class Input : public Port
     friend class testing::StepHarness;
     friend class testing::McapReplay;
 
-    template <typename T>
-    friend SharedWith<T> sharing(const Input<T>& port);
-
-    std::shared_ptr<detail::SourceSlot<M>> slot_;
-    detail::InputSettings                  settings_;
-    uint32_t                               depth_{0};
-    InputVerdict                           verdict_{InputVerdict::NeverArrived};
-    bool                                   tableRefused_{false};
-    HyphaCycleBindingView                  facts_{
+    detail::SourceSlot<M> slot_;
+    detail::InputSettings settings_;
+    uint32_t              depth_{0};
+    InputVerdict          verdict_{InputVerdict::NeverArrived};
+    bool                  tableRefused_{false};
+    HyphaCycleBindingView facts_{
         .health = {}, .held = {}, .supervision = {}, .ok = 1, .age_nanos = 0
     };
     uint32_t                          index_{0};

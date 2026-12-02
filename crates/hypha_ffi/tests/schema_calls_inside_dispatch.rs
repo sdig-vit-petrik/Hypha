@@ -1,5 +1,5 @@
 //! Schema calls from a dispatcher callback: one that waits for a round trip is refused
-//! with `InvalidState`; `hypha_schema_lookup` of a definition the node holds is not.
+//! with `InvalidState`; a lookup of a definition the node holds is not.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
@@ -23,10 +23,10 @@ const MILLISECOND: u64 = 1_000_000;
 /// What the timer callback saw. Each field is one call made inside the run.
 #[derive(Debug, Clone, Copy)]
 struct Observed {
-    /// `hypha_schema_lookup` for a definition the node holds.
+    /// The lookup of a definition the node holds.
     held: HyphaStatus,
     held_len: usize,
-    /// `hypha_schema_lookup` for a definition nobody serves.
+    /// The lookup of a definition nobody serves.
     unheld: HyphaStatus,
 }
 
@@ -58,23 +58,14 @@ unsafe fn advertise(node: *mut HyphaNode, topic: &str) -> *mut HyphaPublisher {
     publisher
 }
 
+/// The node's schema lookup, the safe function the Rust SDK calls.
 fn lookup(node: *mut HyphaNode, topic: &str, md5: &str) -> (HyphaStatus, usize) {
-    let mut length = 0_usize;
-    let status = unsafe {
-        hypha_schema_lookup(
-            node,
-            topic.as_ptr().cast(),
-            topic.len(),
-            DATA_TYPE.as_ptr().cast(),
-            DATA_TYPE.len(),
-            md5.as_ptr().cast(),
-            md5.len(),
-            ptr::null_mut(),
-            0,
-            &raw mut length,
-        )
-    };
-    (status, length)
+    // SAFETY: the node is live for the probe's run.
+    let node = unsafe { node.as_ref() }.expect("the node was created");
+    match hypha_node::safe::schema_lookup(node, topic, DATA_TYPE, md5) {
+        Ok(definition) => (HyphaStatus::Ok, definition.len()),
+        Err(error) => (HyphaStatus::from(error), 0),
+    }
 }
 
 impl Probe {

@@ -1,5 +1,5 @@
 // A step of a triggered cycle asks for its next wake-up at an instant of its own (#465).
-// Host time here; the simulated-time proof is crates/hypha_ffi/tests/trigger_step_stamp.rs.
+// Host time here; the simulated-time proof is crates/hypha_node/tests/runtime/trigger_steps.rs.
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"

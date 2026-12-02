@@ -21,9 +21,6 @@ messages, at the same paths:
 
 - `<sensor_msgs/point_cloud2_iterator.h>`: `PointCloud2Modifier`, `PointCloud2Iterator<T>`,
   `PointCloud2ConstIterator<T>`;
-- `<sensor_msgs/point_field_conversion.h>`: `readPointCloud2BufferValue`,
-  `writePointCloud2BufferValue`, `pointFieldTypeAsType`, `typeAsPointFieldType` (include
-  `<sensor_msgs/PointField.h>` or `PointCloud2.h` first, as upstream);
 - `<sensor_msgs/image_encodings.h>`: the encoding names, `bitDepth`, `numChannels`, `isColor`,
   `isMono`, `isBayer`, `hasAlpha`;
 - `<sensor_msgs/distortion_models.h>`.
@@ -41,10 +38,11 @@ they give a `hypha::UnalignedRef<T>` (`hypha/unaligned.h`), which converts to `T
 `std::max<float>`); `printf("%f", *it)` (read into a `float` first). `auto v = *it` on a mutable
 iterator is the reference, not a copy.
 
-Left out: `fill_image.h`, and `point_cloud_conversion.h` (it needs the deprecated
-`sensor_msgs/PointCloud`). There is no `camera_info_manager` (it needs a `NodeHandle`, a
-service and a URL scheme): `hypha::readCameraInfo()` and `hypha::writeCameraInfo()` read and
-write the calibration in TOML (section 9, *Camera calibration*).
+Left out: `fill_image.h`, `point_field_conversion.h`, and `point_cloud_conversion.h` (it needs
+the deprecated `sensor_msgs/PointCloud`). There is no `camera_info_manager` (it needs a
+`NodeHandle`, a service and a URL scheme): `hypha::readCameraInfo()` and
+`hypha::writeCameraInfo()` of the companion `<hypha/camera_info.h>` read and write the
+calibration in TOML (section 9, *Camera calibration*).
 `crates/hypha-cxx/test/test_sensor_msgs_companions.cpp` tests the companions.
 
 Your own messages: one `hypha_generate_messages()` call per package generates its `.msg`

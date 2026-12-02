@@ -68,9 +68,9 @@ target_include_directories(hypha INTERFACE
 )
 
 # The companion headers of sensor_msgs that ROS 1 ships beside the messages
-# (point_cloud2_iterator.h, point_field_conversion.h, image_encodings.h,
-# distortion_models.h): ros/common_msgs unchanged, in upstream/common_msgs, which the
-# SDK installs into the include directory of sensor_msgs.
+# (point_cloud2_iterator.h, image_encodings.h, distortion_models.h): ros/common_msgs
+# unchanged, in upstream/common_msgs, which the SDK installs into the include directory of
+# sensor_msgs.
 set(HYPHA_COMMON_MSGS_INCLUDE_DIR
   "${CMAKE_CURRENT_SOURCE_DIR}/upstream/common_msgs/sensor_msgs/include")
 target_include_directories(hypha SYSTEM INTERFACE
@@ -353,14 +353,12 @@ if(HYPHA_BUILD_TESTS)
     test/test_services.cpp
     test/test_cycle_services.cpp
     test/test_standard_services.cpp
-    test/subscriber_latest_pair_is_consistent.cpp
     test/test_parameters.cpp
     test/test_parameter_lists.cpp
     test/test_config_views.cpp
     test/test_config_walk.cpp
     test/test_node.cpp
     test/test_node_creation_race.cpp
-    test/test_schema.cpp
     test/test_pipeline.cpp
     test/test_header_seq.cpp
     test/test_run_node_lifecycle.cpp
@@ -373,7 +371,6 @@ if(HYPHA_BUILD_TESTS)
     test/test_result_names.cpp
     test/test_callback_failure.cpp
     test/test_node_health.cpp
-    test/test_metrics.cpp
     test/test_cycle_step_faults.cpp
     test/test_cycle_shutdown.cpp
     test/test_cycle_node.cpp
@@ -382,7 +379,6 @@ if(HYPHA_BUILD_TESTS)
     test/test_cycle_timer.cpp
     test/test_twist_mux_shape.cpp
     test/test_newest_only.cpp
-    test/test_cycle_clear.cpp
     test/test_subscriber_diagnostics.cpp
     test/test_cycle_sample_stamps.cpp
     test/test_clock_driver.cpp
@@ -406,11 +402,11 @@ if(HYPHA_BUILD_TESTS)
     test/test_stop_signal.cpp
     test/test_fail_run.cpp
     test/test_application_skeleton.cpp
-    test/test_worker_stop.cpp
-    test/test_handover.cpp
+    companions/test/test_worker_stop.cpp
+    companions/test/test_handover.cpp
     test/test_step_harness.cpp
     test/test_step_harness_services.cpp
-    test/test_sequence.cpp
+    companions/test/test_sequence.cpp
     companions/test/test_diagnostic_updater.cpp
     companions/test/test_diagnostic_updater_state.cpp
     test/test_raw_endpoints.cpp
@@ -418,7 +414,7 @@ if(HYPHA_BUILD_TESTS)
     test/test_qos_map.cpp
     test/test_topic_overloading.cpp
     test/test_sensor_msgs_companions.cpp
-    test/test_camera_info.cpp
+    companions/test/test_camera_info.cpp
     companions/test/test_point_cloud2_unaligned.cpp
     companions/test/test_tf_buffer_core.cpp
     companions/test/test_tf_ports.cpp
@@ -471,15 +467,14 @@ if(HYPHA_BUILD_TESTS)
   target_compile_definitions(test_hypha_header_contract PRIVATE HYPHA_NO_LOGGING)
   add_dependencies(test_hypha test_hypha_header_contract)
 
-  # The companion headers of sensor_msgs compile on their own, first in their unit.
-  # Upstream's point_field_conversion.h does not include PointField.h (in ROS 1 neither);
-  # its unit does.
+  # The companion headers compile on their own, first in their unit.
   set(HYPHA_COMPANION_HEADERS
-    sensor_msgs/point_cloud2_iterator.h sensor_msgs/point_field_conversion.h
+    sensor_msgs/point_cloud2_iterator.h
     sensor_msgs/image_encodings.h sensor_msgs/distortion_models.h
     hypha/tf/transform_check.h hypha/tf/rigid.h hypha/tf/frame_tree.h hypha/tf/buffer_core.h
     hypha/tf/transforms.h
-    hypha/tf/transform_buffer.h hypha/tf/broadcaster.h hypha/tf/testing.h)
+    hypha/tf/transform_buffer.h hypha/tf/broadcaster.h hypha/tf/testing.h
+    hypha/sequence.h hypha/sequence_task.h hypha/worker.h hypha/handover.h hypha/camera_info.h)
   if(HYPHA_BUILD_TESTING_MCAP)
     list(APPEND HYPHA_COMPANION_HEADERS hypha/tf/replay.h)
   endif()
@@ -487,11 +482,7 @@ if(HYPHA_BUILD_TESTS)
   foreach(header IN LISTS HYPHA_COMPANION_HEADERS)
     string(MAKE_C_IDENTIFIER "${header}" unit)
     set(unit "${CMAKE_CURRENT_BINARY_DIR}/header_contract/companion_${unit}.cpp")
-    set(prelude "")
-    if(header STREQUAL "sensor_msgs/point_field_conversion.h")
-      set(prelude "#include <sensor_msgs/PointField.h>\n")
-    endif()
-    file(CONFIGURE OUTPUT "${unit}" CONTENT "${prelude}#include <${header}>\n")
+    file(CONFIGURE OUTPUT "${unit}" CONTENT "#include <${header}>\n")
     list(APPEND HYPHA_COMPANION_UNITS "${unit}")
   endforeach()
   add_library(test_hypha_companion_headers OBJECT ${HYPHA_COMPANION_UNITS})

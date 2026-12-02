@@ -56,17 +56,6 @@ struct ThrowingTick
     }
 };
 
-size_t occurrences(const std::string& text, const std::string& pattern)
-{
-    size_t count = 0;
-    size_t position = text.find(pattern);
-    while (position != std::string::npos) {
-        count += 1;
-        position = text.find(pattern, position + pattern.size());
-    }
-    return count;
-}
-
 TEST_F(CallbackFailureFixture, AThrowingSubscriptionFailsTheRunBeforeLaterSamples)
 {
     const std::string  topic = testTopic("/throwing_reader");
@@ -92,12 +81,10 @@ TEST_F(CallbackFailureFixture, AThrowingSubscriptionFailsTheRunBeforeLaterSample
     EXPECT_EQ(result.reason(), hypha::StopReason::RuntimeFailed);
     EXPECT_EQ(result.status(), hypha::Status::Panic);
     EXPECT_EQ(calls, 1) << "failure stops this run before later queued samples";
-    EXPECT_EQ(occurrences(diagnostics, "run failed"), 1U) << diagnostics;
-    EXPECT_EQ(hypha::metric("node.callbacks_invoked"), 1U);
-    EXPECT_EQ(hypha::metric("node.callback_failures"), 1U);
-    EXPECT_EQ(
-        hypha::metric("node.last_callback_status"), static_cast<uint64_t>(hypha::Status::Panic)
-    );
+    EXPECT_EQ(hypha_test::occurrences(diagnostics, "run failed"), 1U) << diagnostics;
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
+    EXPECT_EQ(state.callbacks_invoked, 1U);
+    EXPECT_EQ(state.callback_failures, 1U);
 
     subscriber = {};
     publisher = {};
@@ -123,8 +110,8 @@ TEST_F(CallbackFailureFixture, AThrowingTimerFailsTheRunAtItsFirstFire)
     EXPECT_EQ(result.reason(), hypha::StopReason::RuntimeFailed);
     EXPECT_EQ(result.status(), hypha::Status::Panic);
     EXPECT_EQ(calls, 1) << "the timer callback is terminal after it throws";
-    EXPECT_EQ(occurrences(diagnostics, "run failed"), 1U) << diagnostics;
-    EXPECT_EQ(hypha::metric("node.callback_failures"), 1U);
+    EXPECT_EQ(hypha_test::occurrences(diagnostics, "run failed"), 1U) << diagnostics;
+    EXPECT_EQ(hypha_test::stateNow().callback_failures, 1U);
     timer = {};
     EXPECT_TRUE(weakLifetime.expired());
 }

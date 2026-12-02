@@ -157,7 +157,7 @@ fn judge(
         if !cycle.is_committed() {
             continue;
         }
-        let health = *crate::locked(&cycle.snapshots.health);
+        let health = crate::locked(&cycle.snapshots.last_step).health;
         let steps = crate::locked(&cycle.snapshots.step_times).summary();
         rows.push(CycleState {
             name: cycle.name().to_owned(),
@@ -166,7 +166,6 @@ fn judge(
             last_step_nanos: health.last_step_nanos,
             max_step_nanos: health.max_step_nanos,
             overruns: health.overruns,
-            output_drops: health.output_pool_drops,
             step_p50_nanos: steps.p50_nanos,
             step_p90_nanos: steps.p90_nanos,
             step_p99_nanos: steps.p99_nanos,
@@ -179,10 +178,9 @@ fn judge(
     let view_of = |row: &InputBindingRow, subscriber: &EndpointRow| -> Option<Judged> {
         let cycle = cycles.as_ref()?.iter().find(|cycle| cycle.name() == row.cycle)?;
         let index = hypha_cycle::widen(row.index);
-        let views = crate::locked(&cycle.snapshots.bindings);
-        let view = views.get(index)?;
-        let counts = crate::locked(&cycle.snapshots.input_counts);
-        let source = counts.get(index).copied().unwrap_or_default();
+        let last_step = crate::locked(&cycle.snapshots.last_step);
+        let view = last_step.bindings.get(index)?;
+        let source = last_step.input_counts.get(index).copied().unwrap_or_default();
         Some(judged_from(row, subscriber, view, source))
     };
     let mut judged = Vec::new();

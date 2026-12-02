@@ -18,12 +18,10 @@
 ///    where a start requires a table;
 ///  - the verdict of a delivered input, by the rule of the capture, from `silence_ms`
 ///    (`silence_ms = 0` and the tag unsupervised are no limit, and Input::untimed() says so);
-///  - the counters of an input: received() counts in the next step each sample given to
-///    deliver() or set(), deliveredCount() each one that step takes as usable;
-///    setNeverArrived() sets both to zero;
+///  - the counter of an input: received() counts in the next step each sample given to
+///    deliver() or set(); setNeverArrived() sets it to zero;
 ///  - the bound of perStep() on the sends of a step;
 ///  - the service ports, whose peer is the test (hypha/testing/step_harness_services.h);
-///  - clear(): later steps find an input NeverArrived;
 ///  - what a disabled port does: deliver(), set(), setStale() and setStagnant() on a
 ///    disabled input are refused, since a started cycle gives it no sample and never judges
 ///    it (setNeverArrived() is true of it and stays allowed); a disabled output counts the
@@ -124,7 +122,7 @@ class StepHarness final
     /// @throws std::logic_error when the port is disabled, or reads a table and no
     ///         configuration is loaded.
     /// @throws ParameterError when `silence_ms` is missing, or is neither 0 (no limit) nor
-    ///         a whole number of milliseconds from 1 to the limitMax() of the port.
+    ///         a whole number of milliseconds from 1 to 3600000 (one hour).
     template <typename M>
     void deliver(Latest<M>& port, detail::MessageOf<M> value, Time sentAt)
     {
@@ -149,7 +147,6 @@ class StepHarness final
         this->forget(port);
         this->accept(port, samples.size());
         port.sampleCount_ = samples.size();
-        port.stamps_.assign(samples.size(), detail::SampleStamp{});
         port.samples_ = detail::samplesOf<M>(std::move(samples));
         port.supervision_.silenceNanos_ = silenceNanos;
         this->deliverOnce(port);
@@ -200,7 +197,6 @@ class StepHarness final
         this->forget(port);
         this->accept(port, samples.size());
         port.sampleCount_ = samples.size();
-        port.stamps_.assign(samples.size(), detail::SampleStamp{});
         port.samples_ = detail::samplesOf<M>(std::move(samples));
         port.verdict_ = InputVerdict::Usable;
         StepHarness::judge(port, HYPHA_CYCLE_VERDICT_USABLE, false);
@@ -243,7 +239,6 @@ class StepHarness final
         const EndStep endStep{this};
         this->runServices(time.now, [&step, &time, this] {
             std::forward<Step>(step)(time);
-            this->applyClears();
             this->rethrowLatched();
         });
     }
@@ -259,9 +254,6 @@ class StepHarness final
 
     /// @brief Forget what the steps sent: sent() and allSent() are empty until a step sends.
     void clearSent() noexcept;
-
-    /// @brief True when the last step called clear() on @p port.
-    bool cleared(const Port& port) const;
 
     /// @brief The wake-up the steps asked for (Cycle::setDeadline) and no step spent: a step
     ///        at or after it spends it and sees CycleTime::atDeadline, as a run's step does.
@@ -336,8 +328,6 @@ class StepHarness final
     void        wirePorts();
     static bool startWouldEnable(const detail::TopicSource& topic);
     void*       storeFor(const Port& port, void* (*make)(), void (*destroy)(void*)) override;
-    void        clearAfterStep(Port& port, void (*clear)(Port&)) override;
-    void        applyClears();
     template <typename M>
     static void requireEnabled(const Input<M>& port, const char* call);
     template <typename M>
@@ -361,8 +351,6 @@ class StepHarness final
     template <typename M>
     static void keepSamples(Port*);
     template <typename M>
-    static void countSamples(Port* port);
-    template <typename M>
     static void dropSamples(Port* port);
     template <typename M>
     void forget(Input<M>& port);
@@ -382,17 +370,16 @@ class StepHarness final
     void rethrowLatched();
     void endStep() noexcept;
 
-    Cycle&                                         cycle_;
-    bool                                           namedCycle_{false};
-    std::vector<Store>                             stores_;
-    std::vector<Store>                             history_;
-    Time                                           stepTime_{};
-    std::optional<Time>                            deadline_;
-    std::vector<Pending>                           pending_;
-    std::vector<Pending>                           running_;
-    std::vector<Delivery>                          deliveries_;
-    std::vector<Intake>                            intakes_;
-    std::vector<std::pair<Port*, void (*)(Port&)>> clears_;
+    Cycle&                cycle_;
+    bool                  namedCycle_{false};
+    std::vector<Store>    stores_;
+    std::vector<Store>    history_;
+    Time                  stepTime_{};
+    std::optional<Time>   deadline_;
+    std::vector<Pending>  pending_;
+    std::vector<Pending>  running_;
+    std::vector<Delivery> deliveries_;
+    std::vector<Intake>   intakes_;
 };
 
 }  // namespace hypha::testing

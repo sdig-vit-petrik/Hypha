@@ -55,7 +55,7 @@ for header in include/std_msgs/Header.h include/hypha_msgs/NodeState.h include/h
   fi
 done
 # The companion headers of sensor_msgs sit beside the generated messages.
-for header in point_cloud2_iterator point_field_conversion image_encodings distortion_models; do
+for header in point_cloud2_iterator image_encodings distortion_models; do
   if [ ! -f "${PREFIX}/include/sensor_msgs/${header}.h" ]; then
     echo "ERROR: installed sensor_msgs/${header}.h is missing." >&2
     exit 1
@@ -241,7 +241,6 @@ add_executable(hypha_log_consumer main.cpp)
 target_link_libraries(hypha_log_consumer PRIVATE hypha::sdk)
 EOF_LOG_CONSUMER
 cat >"${LOG_CONSUMER_DIR}/main.cpp" <<'EOF_LOG_CONSUMER'
-#include <hypha/metrics.h>
 #include <hypha_log/hypha_log.h>
 
 HYPHA_LOG_MODULE_INIT("log_consumer")
@@ -249,15 +248,17 @@ HYPHA_LOG_MODULE_INIT("log_consumer")
 int main()
 {
     HYPHA_LOG_INFO("consumer started: value={}", 1);
-    const std::optional<uint64_t> lines = hypha::metric("log.lines_written");
-    const bool written = lines.has_value() && *lines == 1;
-    return written ? 0 : 1;
+    return 0;
 }
 EOF_LOG_CONSUMER
 cmake -S "${LOG_CONSUMER_DIR}" -B "${WORK_DIR}/log-consumer" \
   -DCMAKE_PREFIX_PATH="${PREFIX}"
 cmake --build "${WORK_DIR}/log-consumer"
-"${WORK_DIR}/log-consumer/hypha_log_consumer"
+log_consumer_output="$("${WORK_DIR}/log-consumer/hypha_log_consumer" 2>&1)"
+if ! grep -q 'consumer started: value=1' <<<"${log_consumer_output}"; then
+  echo "the logging consumer wrote no line: ${log_consumer_output}" >&2
+  exit 1
+fi
 
 echo "==> Building, installing, and running a hypha_add_node() program from the install prefix..."
 readonly RUN_NODE_DIR="${WORK_DIR}/run-node-src"

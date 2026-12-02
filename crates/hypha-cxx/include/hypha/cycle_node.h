@@ -13,7 +13,6 @@
 #include "hypha/cycle_service.h"
 #include "hypha/node.h"
 #include "hypha/options.h"
-#include "hypha/sequence.h"
 
 #include <expected>
 #include <optional>
@@ -54,9 +53,7 @@ class CycleNode
     static constexpr OptionalTopic optionalTopic{};
     static constexpr Advisory      advisory{};
     static constexpr Unsupervised  unsupervised{};
-    static constexpr HostClock     hostClock{};
     static constexpr Latched       latched{};
-    static constexpr Diagnostic    diagnostic{};
 
     static constexpr PerStep perStep(uint32_t count)
     {
@@ -66,11 +63,6 @@ class CycleNode
     static constexpr MaxPayloadDynamic maxPayloadDynamic(uint64_t bytes)
     {
         return hypha::maxPayloadDynamic(bytes);
-    }
-
-    static constexpr LimitMax limitMax(Duration max)
-    {
-        return hypha::limitMax(max);
     }
 
     virtual void step(const CycleTime& time) = 0;

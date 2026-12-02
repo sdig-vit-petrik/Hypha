@@ -11,34 +11,29 @@ A node includes `<hypha/hypha.h>`. Opt-in headers: `<hypha/testing.h>` for the s
 (section 5.4), and the tier-2 companions, such as the TF tools under `<hypha/tf/...>`
 (section 10).
 
-`hy` is a namespace alias of `hypha` (`hy::Node` is `hypha::Node`), declared in
-`hypha_base/short_namespace.h`. Types, lookup, specializations (`hypha::QosOf`) and compiler
-messages keep the name `hypha`. A program with its own global `hy` defines
-`HYPHA_NO_SHORT_NAMESPACE` before the first hypha include. This guide writes `hypha::`.
-
 | Task | Section | Example |
 |---|---|---|
-| A node that steps over its inputs at a rate | [1](#1-quick-start), [5.4](cpp-api/cycles.md) | `examples/speed`, `examples/scan_cycle` |
-| A program with its own `main()` and a bounded run | [2](cpp-api/nodes.md) | `examples/sensor_fusion/src/probe_main.cpp` |
-| Time, timers, simulated time | [3](cpp-api/nodes.md) | `examples/sim_twin` |
-| Publish outside a cycle | [4](cpp-api/publish-subscribe.md) | `examples/sim_twin/src/sim_clock.cpp` |
-| Handle each message as it arrives | [5](cpp-api/publish-subscribe.md), [5.2](cpp-api/publish-subscribe.md) | `examples/sensor_fusion/src/probe_main.cpp` |
+| A node that steps over its inputs at a rate | [1](#1-quick-start), [5.4](cpp-api/cycles.md) | `examples/scan_cycle` |
+| A program with its own `main()` and a bounded run | [2](cpp-api/nodes.md) | `examples/scan_cycle/test/test_scan_cycle_bus.cpp` |
+| Time, timers, simulated time | [3](cpp-api/nodes.md) | `examples/sensor_pipeline/src/sensor_source.cpp` |
+| Publish outside a cycle | [4](cpp-api/publish-subscribe.md) | `examples/sensor_pipeline/src/sensor_source.cpp` |
+| Handle each message as it arrives | [5](cpp-api/publish-subscribe.md), [5.2](cpp-api/publish-subscribe.md) | `examples/sensor_pipeline/src/cloud_processor.cpp` |
 | Optional and advisory inputs | [5.3](cpp-api/publish-subscribe.md) | `examples/scan_cycle` |
 | Triggered cycles, a `/clock` driver, latched outputs, `failRun()` | [5.4](cpp-api/cycles.md) | `crates/hypha-cxx/test/test_triggered_cycle.cpp`, `test_clock_driver.cpp` |
-| Ports built at run time | [5.5](cpp-api/cycles.md) | `examples/sensor_fusion` |
-| Raw bytes and loans | [6](cpp-api/publish-subscribe.md) | `examples/large_payload`, `examples/bench` |
+| Ports built at run time | [5.5](cpp-api/cycles.md) | `crates/hypha-cxx/test/test_cycle_doc_examples.cpp` |
+| Raw bytes and loans | [6](cpp-api/publish-subscribe.md) | `examples/large_payload` |
 | A service policy for a topic | [7](cpp-api/qos.md) | `examples/large_payload/inc/large_frame_qos.h` |
 | Services | [8](cpp-api/services.md) | `crates/hypha-cxx/test/test_cycle_services.cpp` |
-| Parameters and lists | [9](cpp-api/parameters.md) | `examples/sensor_fusion`, `examples/scan_cycle` |
+| Parameters and lists | [9](cpp-api/parameters.md) | `examples/scan_cycle`, `crates/hypha-cxx/test/test_config_views.cpp` |
 | Transforms | [10](cpp-api/tf.md) | `crates/hypha-cxx/test/test_transforms_port.cpp` |
-| Logging | [11](cpp-api/logging.md) | `examples/speed`, `examples/scan_cycle` (`[log]` in `config/*.toml`) |
-| Large payloads and sensor pipelines | [12](cpp-api/pipelines.md) | `examples/large_payload`, `examples/bench` |
+| Logging | [11](cpp-api/logging.md) | `examples/scan_cycle` (`[log]` in `config/*.toml`) |
+| Large payloads and sensor pipelines | [12](cpp-api/pipelines.md) | `examples/large_payload`, `examples/sensor_pipeline` |
 
 ## 1. Quick start
 
 A node whose work is one step over its inputs is a `hypha::CycleNode`: ports are members,
 `step()` is a method, and the ports read their topics from the parameter file
-(`examples/speed/src/speed_monitor.cpp` is a full one):
+(`examples/scan_cycle/inc/scan_cycle/scan_cycle.h` is a full one):
 
 ```cpp
 #include <hypha/hypha.h>
@@ -160,29 +155,31 @@ The reference is the doc comments of the public headers; no build runs Doxygen (
 renders them for a reader who has it). Every result type prints as a name: `Status::name()`, and
 `hypha::name()` of a `TransformError`, an `InputVerdict` or a `StopReason`; a value outside the enum
 reads `"Unknown"`. `<hypha/hypha.h>` includes all of them except `hypha/testing.h` and the
-companions: the three `hypha/diagnostic_*.h` and `hypha/tf/*.h`.
+companions: the three `hypha/diagnostic_*.h`, `hypha/tf/*.h`, `hypha/worker.h`, `hypha/handover.h`,
+`hypha/camera_info.h` and `hypha/sequence.h`.
 
 | Header | Holds |
 |---|---|
 | `hypha/node.h` | `Node`, `RunResult`, `StopReason`, `Timer`, `ok`, `nodeName`, `requestStop` |
 | `hypha/application_node.h` | `ApplicationNode`, `runNode`, `failRun`, `stopToken`, the exit codes |
-| `hypha/worker.h` | `sleepFor`, `sleepUntil`, `Rate`: a worker's sleep and rate, ended by the node's stop |
-| `hypha/handover.h` | `Handover<Kinds...>`: the bounded queue from foreign threads to the publishing worker, with counted drop-oldest |
+| `hypha/worker.h` (companion) | `sleepFor`, `sleepUntil`: a worker's sleep, ended by the node's stop |
+| `hypha/handover.h` (companion) | `Handover<Kinds...>`: the bounded queue from foreign threads to the publishing worker, with counted drop-oldest |
 | `hypha/callback.h`, `hypha/topic.h` | `bind<&Class::method>(object)`; `Topic`, `validateTopicName` |
 | `hypha/options.h`, `hypha/qos.h` | The option tags; `Qos`, `QosOf`, `defaultQos`, `tfQos`, `imageQos`, `cloudQos`, `mapQos` |
 | `hypha/message_size.h` | `serializedSize(message)`, `serializedSize(head, loanedBytes)`: the bound of a payload |
 | `hypha/publisher.h`, `hypha/subscriber.h` | `Publisher<M>`, `Subscriber<M>`, `MessagePtr<M>` |
 | `hypha/cycle.h` | `Hz`, `CycleTime`, `InputVerdict`, `CycleHealth`, `BindingHealth` |
-| `hypha/cycle_node.h` | `CycleNode`; it includes `cycle_runtime.h` (`Cycle`), `cycle_latest.h`, `cycle_arrivals.h` (with `cycle_arrivals_merge.h`: `visitArrivalsInOrder`), `cycle_output.h`, `cycle_input.h` (with `cycle_sharing.h`: `sharing`), `cycle_supervision.h`, `cycle_port.h` |
+| `hypha/cycle_node.h` | `CycleNode`; it includes `cycle_runtime.h` (`Cycle`), `cycle_latest.h`, `cycle_arrivals.h` (with `cycle_arrivals_merge.h`: `visitArrivalsInOrder`), `cycle_output.h`, `cycle_input.h`, `cycle_supervision.h`, `cycle_port.h` |
 | `hypha/testing.h` | `testing::StepHarness` |
+| `hypha/testing/raw_publisher.h` | `testing::RawPublisher`, `testing::rawPublisher`, `testing::LoanedBuffer`: the raw peer of a test or a benchmark |
+| `hypha/sequence.h` (companion) | `Sequence<Srv>`, `Task<T>`, `call`, `sleepFor`, `until`: a chain of service calls in a step (services.md section 8.6) |
 | `hypha/tf/transforms.h`, `hypha/tf/transform_buffer.h`, `hypha/tf/broadcaster.h`, `hypha/tf/transform_check.h`, `hypha/tf/buffer_core.h`, `hypha/tf/testing.h` | `Transforms`; `TransformBuffer`; `TransformBroadcaster`, `StaticTransformBroadcaster`; `TransformError`, `TransformTopics`, `transformRefusal`; `tf::BufferCore`; `testing::deliver`, `testing::deliverStatic` (section 10) |
-| `hypha/raw_api.h`, `hypha/raw.h` | Raw endpoints, `lookupDefinition`, `listNodes`; `RawSample`, `NodeInfo`, `Metric`, `SubscriberMetrics` |
+| `hypha/raw_api.h`, `hypha/raw.h` | `subscribeRawOfType`, `RawSubscriber`, `RawType`, `listNodes`; `RawSample`, `NodeInfo` (name, executable, pid, alive; another process's endpoints are in its `~/introspection` manifest), `SubscriberMetrics` |
 | `hypha/diagnostic_updater.h`, `hypha/diagnostic_status.h`, `hypha/diagnostic_functions.h` | `DiagnosticUpdater`, `DiagnosticTask` and its two kinds; `DiagnosticStatusWrapper`; `FrequencyStatus`, `TimeStampStatus`, `TopicDiagnostic`, `HeaderlessTopicDiagnostic` |
 | `hypha/status.h` | `Status`, `ConfigError`, `require` |
-| `hypha/config.h` | `config()`, `ConfigView`, `ParameterError`; it includes `config_file.h` (`ConfigContext`, `ConfigFile`), `config_list.h` (`ConfigList`), `config_matrix.h` (`Matrix`) and `constraints.h` (`constraints`) |
-| `hypha/camera_info.h` | `readCameraInfo`, `readCameraInfoIfPresent`, `writeCameraInfo`: the calibration in TOML as `sensor_msgs::CameraInfo` |
-| `hypha/introspection.h`, `hypha/metrics.h` | `introspect`, `nodeState`, `reportChecks`, `HealthCheck`; `metrics`, `metric` |
-| `hypha_base/time.h`, `hypha_base/clock.h`, `hypha/message_stamp.h` | `Duration`, `Time`, literals; `now`, `isClockValid`, `steadyNow`, simulated time; `toRosTime`, `rosTimeFromSeconds`, `rosTimeFromNanos`, `fromRosTime` |
-| `hypha_base/short_namespace.h` | the alias `hy` of `hypha`; `HYPHA_NO_SHORT_NAMESPACE` leaves it out |
+| `hypha/config.h` | `config()`, `ConfigView`, `ParameterError`; it includes `config_file.h` (`ConfigContext`, `ConfigFile`), `config_list.h` (`ConfigList`) and `constraints.h` (`constraints`) |
+| `hypha/camera_info.h` (companion) | `readCameraInfo`, `readCameraInfoIfPresent`, `writeCameraInfo`: the calibration in TOML as `sensor_msgs::CameraInfo` |
+| `hypha/introspection.h` | `introspect`, `nodeState`, `reportChecks`, `HealthCheck` |
+| `hypha_base/time.h`, `hypha_base/clock.h`, `hypha/message_stamp.h` | `Duration`, `Time`, literals; `now`, `steadyNow`, simulated time; `toRosTime`, `rosTimeFromSeconds`, `rosTimeFromNanos`, `fromRosTime` |
 | `hypha_log/hypha_log.h` | The `HYPHA_LOG_*` macros |
 | `hypha/hypha_ffi.h` | The C ABI below them all: [interface-specification.md](interface-specification.md) |

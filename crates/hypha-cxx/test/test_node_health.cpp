@@ -1,4 +1,4 @@
-// A node reads its own execution health through the node.* metrics.
+// A node reports its execution health in its ~/state record (hypha::nodeState()).
 
 #include <hypha_msgs/NodeState.h>
 
@@ -45,14 +45,13 @@ struct CountingReader
 
 TEST_F(NodeHealthFixture, ANewNodeReportsNothingYet)
 {
-    EXPECT_EQ(hypha::metric("node.callbacks_invoked"), 0U);
-    EXPECT_EQ(hypha::metric("node.callback_failures"), 0U);
-    EXPECT_EQ(hypha::metric("node.last_callback_status"), 0U);
-    EXPECT_EQ(hypha::metric("node.slow_callbacks"), 0U);
-    EXPECT_EQ(hypha::metric("node.last_sweep_end_nanos"), 0U);
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
+    EXPECT_EQ(state.callbacks_invoked, 0U);
+    EXPECT_EQ(state.callback_failures, 0U);
+    EXPECT_EQ(state.slow_callbacks, 0U);
 }
 
-TEST_F(NodeHealthFixture, ACleanRunReportsNoFailureAndTheSweepEndInFrameworkTime)
+TEST_F(NodeHealthFixture, ACleanRunReportsNoFailure)
 {
     const std::string topic = testTopic("/counting_reader");
     int               calls = 0;
@@ -63,22 +62,10 @@ TEST_F(NodeHealthFixture, ACleanRunReportsNoFailureAndTheSweepEndInFrameworkTime
     ASSERT_TRUE(node->runFor(20_ms).ok());
 
     ASSERT_EQ(calls, 1);
-    EXPECT_EQ(hypha::metric("node.callbacks_invoked"), 1U);
-    EXPECT_EQ(hypha::metric("node.callback_failures"), 0U);
-    EXPECT_EQ(hypha::metric("node.last_callback_status"), 0U);
-    EXPECT_EQ(hypha::metric("node.is_sim_time"), 1U) << "the test clock drives framework time";
-    EXPECT_EQ(
-        hypha::metric("node.last_sweep_end_nanos"), static_cast<uint64_t>(TEST_CLOCK_START_NANOS)
-    );
-}
-
-TEST_F(NodeHealthFixture, NodeMetricsAreAbsentWithoutANode)
-{
-    this->node.reset();
-
-    EXPECT_EQ(hypha::metric("node.callbacks_invoked"), std::nullopt);
-    EXPECT_TRUE(hypha::metric("log.lines_written").has_value())
-        << "the process-wide log counters exist without a node";
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
+    EXPECT_EQ(state.callbacks_invoked, 1U);
+    EXPECT_EQ(state.callback_failures, 0U);
+    EXPECT_TRUE(state.sim_time) << "the test clock drives framework time";
 }
 
 }  // namespace
@@ -108,13 +95,6 @@ class TimedCycle final : public hypha_test::StepCycle
     std::chrono::milliseconds sleepFirst_;
 };
 
-hypha_msgs::NodeState stateNow()
-{
-    const std::expected<hypha_msgs::NodeState, hypha::Status> state = hypha::nodeState();
-    EXPECT_TRUE(state.has_value());
-    return state.value_or(hypha_msgs::NodeState{});
-}
-
 }  // namespace
 
 TEST(NodeStateCycles, OneRowPerCycleInCreationOrderCountsStepsAndMeasuresASlowStep)
@@ -134,7 +114,7 @@ TEST(NodeStateCycles, OneRowPerCycleInCreationOrderCountsStepsAndMeasuresASlowSt
         ASSERT_TRUE(node.runFor(10_ms).ok());
     }
 
-    const hypha_msgs::NodeState state = stateNow();
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
     ASSERT_EQ(state.cycles.size(), 2U);
     EXPECT_EQ(state.cycles[0].name, "slow");
     EXPECT_EQ(state.cycles[1].name, "fast");
@@ -168,7 +148,7 @@ TEST(NodeStateCycles, ASlowStepUnderSimulatedTimeCountsNoOverrun)
         ASSERT_TRUE(node.runFor(1_ms).ok());
     }
 
-    const hypha_msgs::NodeState state = stateNow();
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
     ASSERT_EQ(state.cycles.size(), 1U);
     EXPECT_GE(state.cycles[0].steps, 1U);
     EXPECT_GE(state.cycles[0].max_step_nanos, 15'000'000U);

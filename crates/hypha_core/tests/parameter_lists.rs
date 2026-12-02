@@ -235,23 +235,6 @@ fn an_array_inside_an_array_inside_a_table_element_is_refused_with_the_full_key(
 }
 
 #[test]
-fn table_names_lists_the_tables_under_a_prefix_and_reads_nothing() {
-    let params = load(
-        "rate = 1\n[ports.inputs.b]\ntopic = \"/b\"\n[ports.inputs.a]\ntopic = \"/a\"\n\
-         [ports.inputs.c]\nlist = [1]\n[ports.outputs.o]\ntopic = \"/o\"\n[ports.flat]\nx = 1\n\
-         [[sensors]]\nid = 1\n[sensors.limits]\nmax = 2\n",
-    );
-    assert_eq!(params.table_names("ports.inputs"), ["a", "b", "c"]);
-    assert_eq!(params.table_names("ports"), ["flat", "inputs", "outputs"]);
-    assert_eq!(params.table_names(""), ["ports"]);
-    assert_eq!(params.table_names("ports.inputs.a"), Vec::<String>::new(), "a key is no table");
-    assert_eq!(params.table_names("never_set"), Vec::<String>::new());
-    assert_eq!(params.table_names("sensors[0]"), ["limits"]);
-    assert_eq!(params.table_names("sensors[1]"), Vec::<String>::new());
-    assert_eq!(params.unread_keys().len(), 8, "listing the tables reads no key");
-}
-
-#[test]
 fn key_hint_names_the_nearest_scopes_that_set_the_key_and_reads_nothing() {
     // `max_queue_size` after a `[table]` header belongs to that table (#448).
     let params = load(

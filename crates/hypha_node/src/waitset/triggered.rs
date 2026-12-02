@@ -5,11 +5,10 @@ use hypha_cycle::TriggerStep;
 use hypha_runtime::trigger_schedule::{TriggerAdmit, TriggerClock, TriggerEvent, TriggerSchedule};
 
 use super::dispatch::{CallbackDispatcher, fail_with, record_action};
-use super::{AttachmentId, ExecutionHealth, Progression, invoke_cycle};
+use super::{AttachmentId, Progression};
 use crate::cycle::types::DeadlineRequest;
 use crate::cycle::{Cycle, CycleId, DrainClock};
 use crate::status::Error;
-use crate::waitset::HyphaWaitSet;
 
 impl From<hypha_runtime::replay_steps::ScheduleError> for Error {
     /// Every refusal of a schedule is an invalid state of the cycle.
@@ -168,7 +167,9 @@ impl CallbackDispatcher<'_> {
                     continue;
                 }
             };
-            let result = step_triggered(cycle, set, health, time, trigger, sim);
+            // Under simulated time the step reads its inputs through `time`.
+            let call = crate::cycle::StepCall::Triggered { time_nanos: time, trigger, cut: sim };
+            let result = health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call));
             take_deadline(cycle, &mut state.schedule, sim)?;
             decision = record_action(node.is_running(), &mut self.failure, attachment, result);
             if decision != Progression::Continue {
@@ -197,18 +198,4 @@ fn take_deadline(cycle: &Cycle, schedule: &mut TriggerSchedule, sim: bool) -> Re
     };
     schedule.set_deadline(at);
     Ok(())
-}
-
-/// Run one step of `cycle` at `time`, its trigger ports holding `trigger`; under simulated
-/// time its inputs are read through `time`.
-fn step_triggered(
-    cycle: &Cycle,
-    set: &HyphaWaitSet,
-    health: &ExecutionHealth,
-    time: i64,
-    trigger: TriggerStep,
-    sim: bool,
-) -> crate::status::CallbackAction {
-    let call = crate::cycle::StepCall::Triggered { time_nanos: time, trigger, cut: sim };
-    invoke_cycle(health, cycle, set, call)
 }

@@ -85,28 +85,6 @@ impl TryFrom<u32> for HyphaCycleInputMode {
     }
 }
 
-/// Handling of one output publication refusal.
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HyphaCycleOutputFailure {
-    /// Fail the owning `WaitSet` on any publication refusal.
-    FailRun = 0,
-    /// Drop and count only pool exhaustion; fail on every other refusal.
-    DropPoolExhausted = 1,
-}
-
-impl TryFrom<u32> for HyphaCycleOutputFailure {
-    type Error = ();
-
-    fn try_from(value: u32) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::FailRun),
-            1 => Ok(Self::DropPoolExhausted),
-            _ => Err(()),
-        }
-    }
-}
-
 /// The SDK default of `HyphaCycleBindingOptions::max_samples_per_iteration` for a
 /// queued input that sets no limit of its own: 8 samples per step.
 pub const HYPHA_DEFAULT_ARRIVALS_PER_STEP: usize = 8;
@@ -176,14 +154,27 @@ pub struct HyphaCycleSampleView {
     pub publisher_sequence: u64,
 }
 
+impl From<&hypha_cycle::HistorySample> for HyphaCycleSampleView {
+    fn from(sample: &hypha_cycle::HistorySample) -> Self {
+        // Valid for the step: bytes read in place move only between steps.
+        let (payload, payload_len) = sample.payload.raw_parts();
+        Self {
+            payload,
+            payload_len,
+            transport_sent_nanos: sample.transport_sent_nanos,
+            sequence: sample.sequence,
+            publisher_id: sample.origin.publisher_id,
+            publisher_sequence: sample.origin.sequence,
+        }
+    }
+}
+
 /// The held sample facts of one input binding: the newest usable sample it captured.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaCycleHeldReport {
     /// Samples the source had accepted at capture. Wraps.
     pub received_total: u64,
-    /// Usable samples that became the held sample. Wraps.
-    pub delivered_total: u64,
     /// Nonzero when a held sample exists.
     pub has_held: u8,
     /// Sequence of the held sample. Zero when `has_held` is zero.
@@ -228,10 +219,8 @@ pub struct HyphaCycleHealth {
     pub output_attempts: u64,
     /// Successful output sends.
     pub output_successes: u64,
-    /// Failed output sends, including explicitly dropped pool pressure.
+    /// Failed output sends.
     pub output_failures: u64,
-    /// Pool-exhausted outputs dropped under the diagnostic policy.
-    pub output_pool_drops: u64,
     /// Framework time of the latest capture.
     pub observed_framework_nanos: i64,
     /// Host steady time of the latest capture.
@@ -266,8 +255,6 @@ pub struct HyphaCycleBindingHealth {
     pub latest_unavailable_iterations: u64,
     /// Transitions from usable to stale latest value.
     pub usable_to_stale_transitions: u64,
-    /// Cumulative pending samples that a step's clear dropped (`hypha_cycle_image_clear`).
-    pub cleared_total: u64,
 }
 
 /// Everything one input binding reports: in a step from the image
@@ -314,7 +301,6 @@ impl From<hypha_cycle::CycleHealth> for HyphaCycleHealth {
             output_attempts: health.output_attempts,
             output_successes: health.output_successes,
             output_failures: health.output_failures,
-            output_pool_drops: health.output_pool_drops,
             observed_framework_nanos: health.observed_framework_nanos,
             observed_steady_nanos: health.observed_steady_nanos,
             steps: health.steps,

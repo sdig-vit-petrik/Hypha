@@ -53,7 +53,7 @@ hypha_add_test(my_node_test)
 hypha_add_test(my_flight COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/fly.sh" my_node_test)
 ```
 
-Start a new node package from `examples/speed`; its `CMakeLists.txt` shows the wiring. The
+Start a new node package from `examples/scan_cycle`; its `CMakeLists.txt` shows the wiring. The
 C++ API is in [cpp-api.md](cpp-api.md). The Rust SDK is documented in its crate:
 `cargo doc --open -p hypha_sdk`.
 

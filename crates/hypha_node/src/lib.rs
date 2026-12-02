@@ -34,7 +34,7 @@ pub mod node_state;
 pub mod param_topic;
 pub mod parameter_constraints;
 pub mod parameter_parse;
-pub mod port_limits;
+mod port_limits;
 pub mod process_stop;
 pub mod publisher;
 pub mod qos;
@@ -50,7 +50,7 @@ pub mod waitset;
 pub use waitset::{
     HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, HyphaAttachmentId,
     HyphaCallbackResult, HyphaContextRelease, HyphaDelivery, HyphaIntervalCallback,
-    HyphaSubscriptionCallback, HyphaTimerState, HyphaWaitSet, HyphaWaitSetRunReport,
+    HyphaSubscriptionCallback, HyphaWaitSet, HyphaWaitSetRunReport,
 };
 
 pub use config::HyphaConfig;
@@ -59,19 +59,15 @@ pub use cycle::{
     HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
     HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
     HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleEmission, HyphaCycleHealth,
-    HyphaCycleHeldReport, HyphaCycleImage, HyphaCycleInputMode, HyphaCycleOutputFailure,
-    HyphaCycleSampleView, HyphaCycleStep, HyphaCycleTime, HyphaInputSource,
-    HyphaInputSupervisionRequest, HyphaInputSupervisionResult, HyphaSupervisionLimits,
-    HyphaSupervisionReport,
+    HyphaCycleHeldReport, HyphaCycleImage, HyphaCycleInputMode, HyphaCycleSampleView,
+    HyphaCycleStep, HyphaCycleTime, HyphaInputSource, HyphaInputSupervisionRequest,
+    HyphaInputSupervisionResult, HyphaSupervisionLimits, HyphaSupervisionReport,
 };
 
 pub use loan::HyphaLoan;
 pub use log::{HyphaLogLevel, HyphaLogModule};
-pub use metrics::HyphaMetricCallback;
 pub use node::HyphaNode;
-pub use node_discovery::{
-    HyphaNodeCallback, HyphaNodeInfo, HyphaServicePortCallback, HyphaServicePortInfo,
-};
+pub use node_discovery::{HyphaNodeCallback, HyphaNodeInfo};
 
 pub use param_topic::{
     HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
@@ -81,7 +77,6 @@ pub use parameter_parse::{
     HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT,
     HYPHA_CONFIG_VALUE_TEXT, HyphaConfigValue, HyphaParamResult,
 };
-pub use port_limits::HyphaSupervisionRanges;
 pub use publisher::{HyphaPublisher, HyphaPublisherOptions};
 pub use qos::HyphaQos;
 pub use sample::HyphaReceivedSample;

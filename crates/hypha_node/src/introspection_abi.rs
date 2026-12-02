@@ -1,7 +1,7 @@
 //! The introspection C ABI: the snapshot of one node.
 
 use hypha_core::introspection::{
-    CycleRow, EndpointRow, InputBindingRow, InputMode, InputRole, OutputFailure, Snapshot,
+    CycleRow, EndpointRow, InputBindingRow, InputMode, InputRole, Snapshot,
 };
 use hypha_msgs::hypha_msgs::{
     IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput, NodeIntrospection,
@@ -30,18 +30,6 @@ fn to_message(snapshot: &Snapshot) -> NodeIntrospection {
 }
 
 fn endpoint_message(row: &EndpointRow) -> IntrospectedEndpoint {
-    let (output_cycle, output_failure) = match &row.output {
-        None => (String::new(), IntrospectedEndpoint::OUTPUT_NONE),
-        Some(output) => {
-            let failure = match output.failure {
-                OutputFailure::FailRun => IntrospectedEndpoint::OUTPUT_FAIL_RUN,
-                OutputFailure::DropPoolExhausted => {
-                    IntrospectedEndpoint::OUTPUT_DROP_POOL_EXHAUSTED
-                }
-            };
-            (output.cycle.clone(), failure)
-        }
-    };
     IntrospectedEndpoint {
         id: row.id,
         topic: row.topic.clone(),
@@ -49,8 +37,7 @@ fn endpoint_message(row: &EndpointRow) -> IntrospectedEndpoint {
         md5: row.md5.clone(),
         queue_depth: u32::try_from(row.queue_depth).unwrap_or(u32::MAX),
         latched: row.latched,
-        output_cycle,
-        output_failure,
+        output_cycle: row.output.as_ref().map(|output| output.cycle.clone()).unwrap_or_default(),
     }
 }
 

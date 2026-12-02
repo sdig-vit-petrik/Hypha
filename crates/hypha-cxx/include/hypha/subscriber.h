@@ -22,7 +22,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -38,8 +37,8 @@ class Node;
 
 /// @brief Typed subscriber that the node's WaitSet drives. Node::subscribe() creates one.
 ///
-/// The run delivers every sample to the callback and keeps the newest one for
-/// latestSample(). It reads the stream of M's MD5 on the topic: a topic carries one stream
+/// The run delivers every sample to the callback; a callback that wants the newest value
+/// stores it. It reads the stream of M's MD5 on the topic: a topic carries one stream
 /// for each type, and each version of a type, so the frames of another type never reach it.
 /// Without a publisher of M after 5 s it logs a warning that names the types published
 /// on the topic instead.
@@ -60,10 +59,10 @@ class Subscriber
     {
         std::shared_ptr<State> state;
 
-        void operator()(const ConstPtr& message, uint64_t transportSentNanos) const
+        void operator()(const ConstPtr& message, uint64_t /*transportSentNanos*/) const
         {
-            if (this->state) {
-                this->state->onMessage(message, transportSentNanos);
+            if (this->state && this->state->userCallback) {
+                this->state->userCallback(message);
             }
         }
     };
@@ -83,34 +82,6 @@ class Subscriber
     std::string topic() const
     {
         return this->shared->topicName;
-    }
-
-    /// The newest delivered message and its transport send time.
-    struct LatestSample
-    {
-        ConstPtr message;
-        Time     transportSent;
-    };
-
-    /// @brief The newest message and its transport send time, from one delivery. A
-    ///        subscriber of views keeps none: it would hold a slot of the loan budget.
-    /// @return The sample, or NotAvailable before one arrives or when disabled.
-    std::expected<LatestSample, Status> latestSample() const
-        requires(!detail::IsView<M>::value)
-    {
-        const std::lock_guard<std::mutex> lock(this->shared->mutex);
-        const bool                        nothingHeld = !this->handle || !this->shared->latest;
-        if (nothingHeld) {
-            return std::unexpected(Status::NotAvailable);
-        }
-        return LatestSample{this->shared->latest, this->shared->latestSent};
-    }
-
-    /// @brief Messages this subscription delivered. Unsigned, so it wraps.
-    uint64_t messageCount() const
-    {
-        const std::lock_guard<std::mutex> lock(this->shared->mutex);
-        return this->shared->count;
     }
 
     /// @brief Frames this subscriber lost before it read them, a queue overflow among them.
@@ -166,31 +137,12 @@ class Subscriber
         }
     }
 
+    /// The callback never changes after attach, so the run calls it without a lock.
     struct State
     {
-        mutable std::mutex mutex;
-        ConstPtr           latest;
-        Time               latestSent;
-        uint64_t           count{0};
-        std::string        topicName;
-        Callback           userCallback;
-        bool               connected{false};
-
-        void onMessage(const ConstPtr& message, uint64_t transportSentNanos)
-        {
-            {
-                const std::lock_guard<std::mutex> lock(this->mutex);
-                if constexpr (!detail::IsView<M>::value) {
-                    this->latest = message;
-                }
-                this->latestSent = Time::fromNanos(static_cast<int64_t>(transportSentNanos));
-                this->count += 1U;
-            }
-            // The callback never changes after attach, so it is called without the lock.
-            if (this->userCallback) {
-                this->userCallback(message);
-            }
-        }
+        std::string topicName;
+        Callback    userCallback;
+        bool        connected{false};
     };
 
     std::shared_ptr<State>                     shared;

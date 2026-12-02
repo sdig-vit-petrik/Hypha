@@ -92,12 +92,12 @@ that sends and calls nothing: `Busy` (the client has its limit of calls in fligh
 server still holds after they timed out) or `TooLarge` (above the bound). After `Sent` the callback
 runs exactly once with the outcome, on the run thread at a later turn, never inside `call()`:
 
-| `CallOutcome` | When | `mayHaveRun()` | `safeToRetry()` |
+| `CallOutcome` | When | May have run | Safe to retry |
 |---|---|---|---|
 | `Answered` | the server replied; `ok()` and `response()` | yes | no |
 | `Refused` | `refuse()`, a request left unanswered, a `Deferred` destroyed unanswered, a response above its bound | no | yes |
 | `NoServer` | no live server of the stream until the timeout | no | yes |
-| `NotSent` | nothing was sent: the transport refused the request, or a blocking call was `Busy` or `TooLarge` | no | yes |
+| `NotSent` | nothing was sent: the transport refused the request, or the step that staged the call failed | no | yes |
 | `ServerLost` | the server exited, crashed or was destroyed; its handler threw; its answer did not verify | yes | no |
 | `Timeout` | no answer within the timeout | yes | no |
 
@@ -105,10 +105,10 @@ runs exactly once with the outcome, on the run thread at a later turn, never ins
   defaultService)`.
 - A client may call before its server exists: the call waits in one of its slots, is sent when a
   server appears, and ends `NoServer` at its deadline. `ready()` (ROS 1 `exists()`) says whether a
-  live server exists now; `pending()` whether an outcome is still to come.
+  live server exists now.
 - Destroying the client drops its in-flight outcomes uncalled.
-- The timeout is the policy's (1 s for `defaultService`). `hypha::timeout(d)` as the last argument of
-  `serviceClient()` overrides it in code, and `timeout_ms` in the client's table overrides both:
+- The timeout is the policy's (1 s for `defaultService`). `timeout_ms` in the client's table
+  overrides it:
 
 ```toml
 [ports.clients.trigger]
@@ -117,29 +117,14 @@ timeout_ms = 2000
 outstanding = 1                    # calls in flight, at most the policy's
 ```
 
-### 8.3 A blocking client: a worker thread, a test, a tool
+### 8.3 Calling from a test or the shell
 
-```cpp
-auto takeoff = node.serviceClient<std_srvs::Trigger>(hypha::Service{"/uav1/uav_manager/takeoff"}, hypha::blocking);
-if (!takeoff.waitForServer(hypha::Duration::fromSeconds(5))) { /* no server */ }
-const hypha::CallResult<std_srvs::Trigger> r = takeoff.callAndWait({});
-```
-
-A blocking client is attached to no `WaitSet`: `callAndWait()` waits on the calling thread and returns
-the outcome; a call refused before sending reads `NotSent`. On the run thread, in any callback,
-`callAndWait()` and `waitForServer()` throw `InvalidState`, since that thread must deliver the answer;
-the message says to use `call(request, onResult)`. The library starts no thread for it.
-`callAndWait()` and `waitForServer()` count their timeout on the host's monotonic clock, also under
-`HYPHA_USE_SIM_TIME=1`: a `/clock` that stops or never starts does not hold the calling thread. A
-client of a node's `WaitSet` counts its timeout on the node's clock, simulated or not.
+A client counts its timeout on the node's clock, simulated or not. A test or a tool calls with
+`call(request, onResult)` and runs the node (`runFor()`) until `onResult` has run.
 
 From the shell, `hypha service call <service> '<toml>'` (`'data = true'`) is the operator's `rosservice
 call`. A server registers its `.srv` definitions when created, so the tool encodes the request, prints
-the response, and exits with a code per outcome ([tools.md](../tools.md), `hypha service`). Every client,
-the tool's included, logs each finished call as a `hypha_msgs/ServiceCall` on `<service>/calls` while
-someone reads it (`hypha topic echo /camera/set_enabled/calls`; recorded by `hypha record`). A record
-carries the first 16 KiB of request and response, their lengths and a `truncated` flag, so logging
-needs no payload bound.
+the response, and exits with a code per outcome ([tools.md](../tools.md), `hypha service`).
 
 ### 8.4 Limits, and services in a cycle
 
@@ -215,8 +200,8 @@ class ControlManager final : public hypha::CycleNode {
 
 A callback that calls one service after another and then replies (MRS `uav_manager`'s takeoff,
 `docs/design/native-services.md` §8.2) is a `hypha::Task`, a C++ coroutine that a `hypha::Sequence`
-runs over steps (`hypha/sequence.h`, included by `hypha/cycle_node.h`). It reads in the order of the ROS
-callback, and each failure is a value the code handles.
+runs over steps. It is a tier-2 companion: include `<hypha/sequence.h>`. It reads in the order of the
+ROS callback, and each failure is a value the code handles.
 
 ```cpp
 class UavManager final : public hypha::CycleNode {
@@ -295,5 +280,5 @@ class UavManager final : public hypha::CycleNode {
   allocated per Task called; `advance()` allocates nothing.
 
 `advance()` takes the step's time, not `hypha::now()`, so a sleep counts in step time under a
-`testing::StepHarness` too. `crates/hypha-cxx/test/test_sequence.cpp` tests this takeoff with every
-failure branch, and `test_cycle_doc_examples.cpp` compiles the example.
+`testing::StepHarness` too. `crates/hypha-cxx/companions/test/test_sequence.cpp` tests this takeoff
+with every failure branch, and `test_cycle_doc_examples.cpp` compiles the example.

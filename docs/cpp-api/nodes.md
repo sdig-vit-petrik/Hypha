@@ -5,9 +5,9 @@ Part of the [C++ API guide](../cpp-api.md) (sections 2, 3). Section numbers are 
 ## 2. Node lifecycle
 
 An application derives from `hypha::ApplicationNode` or `hypha::CycleNode` and returns
-`hypha::runNode<App>(argc, argv, "name")` from `main` (`examples/speed`; phases and exit codes
+`hypha::runNode<App>(argc, argv, "name")` from `main` (`examples/scan_cycle`; phases and exit codes
 in section 5.4). A program with its own `main()` constructs a `hypha::Node`, creates its
-endpoints and calls `run()` or `runFor()` (`sensor_fusion/src/probe_main.cpp`). Reference:
+endpoints and calls `run()` or `runFor()` (`examples/scan_cycle/test/test_scan_cycle_bus.cpp`). Reference:
 `hypha/node.h` (`Node`, name rules), `hypha/raw.h` (`RunResult`), `hypha/application_node.h`,
 `hypha/topic.h` (`~/x`); the run is execution-model.md §4.
 
@@ -75,8 +75,8 @@ while (hypha::ok()) {
 }
 ```
 
-A timer with `node.run()` serves it too (`examples/sim_twin/src/sim_clock.cpp`). A schema needs
-no executor: the publisher writes its schema record when it is created.
+A timer with `node.run()` serves it too (`examples/sensor_pipeline/src/sensor_source.cpp`). A
+schema needs no executor: the publisher writes its schema record when it is created.
 
 Each `runFor()` builds the node's wait set and attaches every subscription, timer and service to
 it, then takes them down when it returns (#201). A run that finds nothing to do measured, on
@@ -87,28 +87,29 @@ registration, almost all of it iceoryx2's select reactor formatting each attachm
 more, or use `run()` with a timer. A run dispatches each sample as it arrives, so a longer slice
 delays no sample; it only delays the caller's own loop.
 
-### 2.4 Metrics
+### 2.4 Counters
 
-`hypha/metrics.h` reads the counters of interface-specification.md "Metrics" (no C++ wrapper for
-`integrity.*` and `loan.*`). On host time a `node.last_sweep_end_nanos` that stops moving means no
-thread runs the node's `WaitSet`. On simulated time it follows the replay clock, so alone it shows
-nothing.
+`hypha::nodeState()` (`hypha/introspection.h`) returns the node's `~/state` record: its callbacks,
+failed and slow callbacks, cycles and log counters, as `hypha top` shows them. A subscriber's
+counters are `sub.metrics()` ([qos.md](qos.md) §7).
 
 ### 2.5 A worker thread ends at the node's stop
 
 A thread the application owns (a driver's grab loop) takes the node's stop from
 `this->stopToken()`, a `std::stop_token` that `runNode` stops when the run ends, whatever ended
 it: `hypha::requestStop()`, SIGINT or SIGTERM, `failRun()`, a refused start-up. It stops before
-the application's destructor runs, so the destructor only joins. `hypha/worker.h` replaces
-`ros::ok()`, `ros::Duration::sleep()` and `ros::Rate`:
+the application's destructor runs, so the destructor only joins. The companion `<hypha/worker.h>`
+replaces `ros::ok()` and `ros::Duration::sleep()`; a deadline that advances by one period replaces
+`ros::Rate`:
 
 ```cpp
 void grabLoop(std::stop_token stop)             // this->stopToken(), copied into the thread
 {
-    hypha::Rate rate(30.0, stop);               // ros::Rate rate(30)
+    auto next = std::chrono::steady_clock::now();
     do {
         grabAndPublish();
-    } while (rate.sleep());                     // false: the node stopped
+        next += std::chrono::milliseconds(33);  // ros::Rate rate(30)
+    } while (hypha::sleepUntil(stop, next));    // false: the node stopped
     // after a failed grab: if (!hypha::sleepFor(stop, std::chrono::milliseconds(100))) return;
 }
 ```
@@ -117,12 +118,6 @@ void grabLoop(std::stop_token stop)             // this->stopToken(), copied int
   passed and false when the stop ended the sleep or had already come. They are `[[nodiscard]]`
   because a stopped sleep returns at once every time, so a loop that ignores the result spins.
   `span` is a `std::chrono` duration or a `hypha::Duration`.
-- `Rate(hz, stop)` or `Rate(Duration, stop)` keeps a grid: the first tick is one period after
-  construction; work shortens the wait and never moves the grid. `sleep()` returns true after the
-  tick and false at the stop (not, as in ROS, at an overrun). A pass past a tick returns at once;
-  a pass past whole periods skips them without a burst and adds them to `missedCount()`, as
-  `Timer::missedCount()` does. `reset()` restarts the grid. A rate outside 1 ns to 24 h throws
-  `std::invalid_argument`.
 - This is host steady-clock time, also on simulated time: a thread has no wait for `/clock`. A
   loop that must follow simulated time is a timer or a cycle.
 - The token also ends a `std::condition_variable_any::wait(lock, stop, predicate)` on the worker's
@@ -134,8 +129,8 @@ void grabLoop(std::stop_token stop)             // this->stopToken(), copied int
 
 A vendor SDK that calls back on its own threads (a lidar's cloud, IMU and fault callbacks), or a
 blocking device read, must not publish from there: `Publisher::publish()` runs on one thread at a
-time. `hypha/handover.h` is the bounded queue between those threads and the one worker that owns
-the publishers, as ROS 1's callback queue was:
+time. The companion `<hypha/handover.h>` is the bounded queue between those threads and the one
+worker that owns the publishers, as ROS 1's callback queue was:
 
 ```cpp
 hypha::Handover<Cloud, Imu> queue(8U, this->stopToken());          // 8 of each kind
@@ -285,8 +280,7 @@ class Driver final : public hypha::CycleNode
   names of 1 to 128 bytes; an update that would pass them throws `std::runtime_error` (the array
   still goes out, and no row of that update is kept). The state goes out every second, so a row is
   as old as the last update: shorten the period for a fault that must not wait. A destroyed
-  updater takes its rows away; `removeByName` drops a row at the next update. Without a `Node` (a
-  test of a task) nothing is reported.
+  updater takes its rows away. Without a `Node` (a test of a task) nothing is reported.
 - Level to state: `ERROR` and `STALE` make the node `DEGRADED`, as a failing required input
   does (`WAITING` still wins while an input never arrived). `WARN` and `OK` change nothing else. A
   check that cannot say is not one that passed, so `STALE` counts as `ERROR`.
@@ -307,9 +301,9 @@ class Driver final : public hypha::CycleNode
   replays and simulated clocks decide it. Time that goes back restarts the period.
 - Tasks: `add(name, function)`, `add(name, object, &Class::method)`, `add(task)` (a
   `DiagnosticTask`, `FunctionDiagnosticTask` or `CompositeDiagnosticTask`, which must outlive the
-  updater), `removeByName`, `broadcast(level, message)`. `DiagnosticStatusWrapper` has `summary`,
-  `summaryf`, `mergeSummary`, `clearSummary`, `add` (a bool reads `True` or `False`), `addf`,
-  `clear`, and `now()`, the update's time.
+  updater), `broadcast(level, message)`. `DiagnosticStatusWrapper` has `summary`, `mergeSummary`,
+  `add` (a bool reads `True` or `False`), `clear`, and `now()`, the update's time. ROS's printf
+  forms (`summaryf`, `addf`, `mergeSummaryf`) are not there: format with `std::format`.
 - Rate and stamp checks. `FrequencyStatus` (`tick()` per event; ERROR with no event in the
   window, WARN outside `[min * (1 - tolerance), max * (1 + tolerance)]`); `TimeStampStatus`
   (`tick(stamp)`: each stamp's age since the last update); `TopicDiagnostic` and
@@ -330,28 +324,25 @@ started node's name (#349).
 ## 3. Time and clock
 
 Pace periodic work with a cycle (section 5.4) or `Node::timer()`; there is no blocking wait.
-`examples/sim_twin` runs cycles and a timer on the `/clock` of its `sim_clock.cpp`. Reference:
+`examples/sensor_pipeline/src/sensor_source.cpp` paces its sensors with a timer. Reference:
 `hypha_base/time.h`, `hypha_base/clock.h`, `hypha/message_stamp.h`, `hypha/cycle.h`
 (`CycleTime`, `Hz`); simulated time is execution-model.md §11.
 
 - `/clock`: the framework `/clock` subscriber wakes on every `/clock` publisher's
   notification. `/clock` going back ends a cycle's or timer's run with `ClockRewound`, and
   `runNode` restarts the process.
-- Timers: `cancel()` stops calls until `reset()`; a canceled timer counts no missed period
-  and costs no wake-up. `reset()` puts the next call one period ahead. `state()` returns a
-  `TimerStatus`: `canceled`, `period`, and `untilDue` (empty while canceled), all on the timer's
-  clock (framework time on simulated time, else host monotonic). A cancel or reset from a callback
-  also holds back a call of that timer still due later in the same turn; from another thread
-  during a run each returns `InvalidState`. A callback may create a timer on host time or on the
-  node's own simulated clock; it joins before the run next waits. On a simulated clock the node
-  does not own, `Node::timer()` throws. Reference: `hypha/node.h` (`Timer`, `TimerStatus`).
+- Timers: a timer runs on its clock (framework time on simulated time, else host monotonic)
+  until its last copy goes. To pause one, drop it and create it again, or skip the work in its
+  callback. A callback may create a timer on host time or on the node's own simulated clock; it
+  joins before the run next waits. On a simulated clock the node does not own, `Node::timer()`
+  throws. Reference: `hypha/node.h` (`Timer`).
 - Replay: a plain subscription or timer takes no part in the lockstep: it runs as its sample
   arrives, `hypha::now()` is the clock, and a timer fires once per turn with its missed count
   (execution-model.md §11.2, #153). Only cycles are held, ordered and reported.
 - Seconds as `double` must be finite. `Duration::fromSeconds`, `Time::fromSeconds` and
   `Duration * double` throw `std::invalid_argument` for NaN or infinity (a compile error in a
   constant expression), and clamp finite input outside the int64 nanosecond range. Where a throw is
-  not allowed, such as a step, `Duration::tryFromSeconds` returns an empty `std::optional` (#126).
+  not allowed, such as a step, check `std::isfinite(seconds)` first.
 - Stamps: there is no implicit `Time` to `RosTime` conversion. Never stamp with `steadyNow()`.
   Check a time computed from an input once, where it enters:
 
@@ -361,7 +352,6 @@ status.header.stamp = hypha::toRosTime(hypha::now());  // in a callback
 status.header.stamp = hypha::rosTimeFromSeconds(packetSeconds);  // or ...FromNanos(n)
 ```
 
-On simulated time `hypha::now()` is a placeholder zero until the clock has a value.
-`hypha::isClockValid()` says whether a stamp from it is a time: true on host time, and on
-simulated time after the first `/clock` sample, `setSimTime` or `enableSimTime`. The run reads
-`/clock`, so a constructor or `setup()` sees false.
+On simulated time `hypha::now()` is a placeholder zero until the clock has a value: the first
+`/clock` sample, `setSimTime` or `enableSimTime`. The run reads `/clock`, so a constructor or
+`setup()` has no clock value yet; take a stamp in a callback or a step.

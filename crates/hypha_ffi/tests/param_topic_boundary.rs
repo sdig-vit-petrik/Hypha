@@ -1,4 +1,6 @@
-//! `hypha_param_topic` and `hypha_param_port_supervision`: an endpoint's port table.
+//! The buffer and out-parameter rules of `hypha_param_topic` and
+//! `hypha_cycle_bind_input_supervision`. The port-table rules are tested over the safe
+//! functions in `hypha_node/tests/runtime/ports.rs` and `cycle_rules.rs`.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
@@ -65,19 +67,7 @@ impl Node {
     }
 }
 
-const OPTIONAL: u32 = HYPHA_PORT_TOPIC_OPTIONAL;
 const REQUIRED: u32 = HYPHA_PORT_TOPIC_REQUIRED;
-
-const MILLI: i64 = 1_000_000;
-const HOUR: i64 = 3_600_000 * MILLI;
-
-/// The range a port limit must fall in: one millisecond to one hour.
-const RANGES: HyphaSupervisionRanges = HyphaSupervisionRanges {
-    silence_min_nanos: MILLI,
-    silence_max_nanos: HOUR,
-    stagnation_min_nanos: MILLI,
-    stagnation_max_nanos: HOUR,
-};
 
 /// The checks of one call to `hypha_param_port_supervision`.
 #[derive(Clone, Copy)]
@@ -87,12 +77,10 @@ struct Check {
     stagnation: bool,
     takes_topic: bool,
     read_limits: bool,
-    ranges: HyphaSupervisionRanges,
 }
 
-/// Both checks declared, a port that takes a topic, limits read, the usual range.
-const ALL: Check =
-    Check { silence: true, stagnation: true, takes_topic: true, read_limits: true, ranges: RANGES };
+/// Both checks declared, a port that takes a topic, limits read.
+const ALL: Check = Check { silence: true, stagnation: true, takes_topic: true, read_limits: true };
 
 #[derive(Debug)]
 struct Outcome {
@@ -114,7 +102,6 @@ impl Node {
                 0,
                 name,
                 (check.silence, check.stagnation, check.takes_topic),
-                &check.ranges,
                 capacity,
             )
         };
@@ -134,155 +121,54 @@ impl Drop for Node {
     }
 }
 
-const PARAMETERS: &str = r#"[ports.inputs]
-legacy = "/odom_speed"
-
-[ports.inputs.speed]
-topic = "/odom_speed"
-
-[ports.inputs.count]
-topic = 5
-
-[ports.inputs.flag]
-topic = true
-
-[ports.inputs.spaced]
-topic = "/has space"
-
-[ports.inputs.own]
-topic = "~/state_in"
-
-[ports.inputs.switched_off]
-topic = ""
-
-[ports.inputs.bare]
-silence_ms = 250
-
-[ports.inputs.every_state]
-topic = "/*/state"
-
-[ports.inputs.half_star]
-topic = "/robot*/state"
-
-[ports.outputs]
-legacy = "/odom_out"
-
-[ports.outputs.command]
-topic = "/speed_command"
-
-[ports.outputs.speed]
-topic = "/odom_out"
-"#;
-
-#[test]
-fn a_valid_topic_in_the_table_is_returned() {
-    let node = Node::with_parameters(PARAMETERS);
-    assert_eq!(
-        node.topic(HYPHA_PORT_INPUT, "speed", REQUIRED, 64),
-        (HyphaStatus::Ok, "/odom_speed".to_string(), 11)
-    );
-}
-
-#[test]
-fn a_required_port_refuses_an_empty_entry_and_an_absent_key() {
-    let node = Node::with_parameters(PARAMETERS);
-    assert_eq!(
-        node.topic(HYPHA_PORT_INPUT, "switched_off", REQUIRED, 64),
-        (HyphaStatus::InvalidArgument, String::new(), 0)
-    );
-    assert_eq!(node.topic(HYPHA_PORT_INPUT, "command", REQUIRED, 64).0, HyphaStatus::NotAvailable);
-    assert_eq!(
-        node.topic(HYPHA_PORT_INPUT, "speed", REQUIRED, 64),
-        (HyphaStatus::Ok, "/odom_speed".to_string(), 11)
-    );
-}
-
-#[test]
-fn an_unknown_topic_rule_is_refused() {
-    let node = Node::with_parameters(PARAMETERS);
-    assert_eq!(node.topic(HYPHA_PORT_INPUT, "speed", 2, 64).0, HyphaStatus::InvalidArgument);
-    assert_eq!(node.topic(HYPHA_PORT_INPUT, "speed", u32::MAX, 64).0, HyphaStatus::InvalidArgument);
-}
-
-#[test]
-fn an_output_reads_the_outputs_table_and_an_input_reads_the_inputs_table() {
-    let node = Node::with_parameters(PARAMETERS);
-    assert_eq!(node.topic(HYPHA_PORT_OUTPUT, "speed", REQUIRED, 64).1, "/odom_out");
-    assert_eq!(node.topic(HYPHA_PORT_INPUT, "speed", REQUIRED, 64).1, "/odom_speed");
-}
-
-#[test]
-fn a_name_in_the_other_table_is_not_found() {
-    let node = Node::with_parameters(PARAMETERS);
-    assert_eq!(node.topic(HYPHA_PORT_INPUT, "command", REQUIRED, 64).0, HyphaStatus::NotAvailable);
-    assert_eq!(node.topic(HYPHA_PORT_OUTPUT, "own", REQUIRED, 64).0, HyphaStatus::NotAvailable);
-}
-
-#[test]
-fn an_unknown_direction_is_refused() {
-    let node = Node::with_parameters(PARAMETERS);
-    assert_eq!(node.topic(7, "speed", REQUIRED, 64).0, HyphaStatus::InvalidArgument);
-}
-
-#[test]
-fn a_number_or_a_bool_is_refused() {
-    let node = Node::with_parameters(PARAMETERS);
-    assert_eq!(node.topic(HYPHA_PORT_INPUT, "count", REQUIRED, 64).0, HyphaStatus::InvalidArgument);
-    assert_eq!(node.topic(HYPHA_PORT_INPUT, "flag", OPTIONAL, 64).0, HyphaStatus::InvalidArgument);
-}
-
-#[test]
-fn an_invalid_topic_name_is_refused() {
-    let node = Node::with_parameters(PARAMETERS);
-    assert_eq!(node.topic(HYPHA_PORT_INPUT, "spaced", REQUIRED, 64).0, HyphaStatus::InvalidTopic);
-}
-
-#[test]
-fn an_input_may_name_a_pattern_and_an_output_may_not() {
-    let node = Node::with_parameters(PARAMETERS);
-    assert_eq!(
-        node.topic(HYPHA_PORT_INPUT, "every_state", REQUIRED, 64),
-        (HyphaStatus::Ok, "/*/state".to_string(), 8)
-    );
-    let refused = node.topic(HYPHA_PORT_INPUT, "half_star", REQUIRED, 64).0;
-    assert_eq!(refused, HyphaStatus::InvalidTopic, "a `*` is a whole segment");
-    let output = Node::with_parameters("[ports.outputs.every_state]\ntopic = \"/*/state\"\n");
-    let refused = output.topic(HYPHA_PORT_OUTPUT, "every_state", REQUIRED, 64).0;
-    assert_eq!(refused, HyphaStatus::InvalidTopic, "an output names one topic");
-}
+const PARAMETERS: &str = "[ports.inputs.speed]\ntopic = \"/odom_speed\"\n";
 
 #[test]
 fn a_too_small_buffer_reports_the_length() {
     let node = Node::with_parameters(PARAMETERS);
     let (status, _, length) = node.topic(HYPHA_PORT_INPUT, "speed", REQUIRED, 4);
     assert_eq!((status, length), (HyphaStatus::TooLarge, 11));
-}
-
-#[test]
-fn a_node_scoped_name_is_returned_as_written() {
-    let node = Node::with_parameters(PARAMETERS);
-    let (status, topic, _) = node.topic(HYPHA_PORT_INPUT, "own", REQUIRED, 64);
-    assert_eq!((status, topic.as_str()), (HyphaStatus::Ok, "~/state_in"));
-}
-
-#[test]
-fn a_string_entry_is_refused_because_the_entry_must_be_a_table() {
-    let node = Node::with_parameters(PARAMETERS);
     assert_eq!(
-        node.topic(HYPHA_PORT_INPUT, "legacy", REQUIRED, 64),
-        (HyphaStatus::InvalidArgument, String::new(), 0)
+        node.topic(HYPHA_PORT_INPUT, "speed", REQUIRED, 64),
+        (HyphaStatus::Ok, "/odom_speed".to_string(), 11)
     );
 }
 
+const KEYS_PARAMETERS: &str = r#"[ports.inputs.colour_port]
+topic = "/colour"
+colour = "red"
+
+[ports.inputs.unlimited]
+topic = "/unlimited"
+"#;
+
 #[test]
-fn a_table_without_topic_is_not_found() {
-    let node = Node::with_parameters(PARAMETERS);
-    assert_eq!(node.topic(HYPHA_PORT_INPUT, "bare", REQUIRED, 64).0, HyphaStatus::NotAvailable);
-    assert_eq!(
-        node.topic(HYPHA_PORT_INPUT, "bare", OPTIONAL, 64),
-        (HyphaStatus::Ok, String::new(), 0)
-    );
+fn a_too_small_buffer_for_a_detail_reports_the_length() {
+    let node = Node::with_parameters(KEYS_PARAMETERS);
+    let outcome = node.supervision(HYPHA_PORT_INPUT, "colour_port", ALL, 3);
+    assert_eq!((outcome.status, outcome.length), (HyphaStatus::TooLarge, 20));
+    let outcome = node.supervision(HYPHA_PORT_INPUT, "colour_port", ALL, 128);
+    assert_eq!(outcome.detail, "unknown key 'colour'");
 }
 
-#[path = "param_topic_boundary/port_keys.rs"]
-mod port_keys;
+/// Call with every output filled with a value that a correct call must overwrite.
+fn call_over_garbage(node: &Node, name: &str) -> (HyphaStatus, HyphaSupervisionLimits, u8, usize) {
+    let outcome = node.supervision(HYPHA_PORT_INPUT, name, ALL, 128);
+    (outcome.status, outcome.limits, outcome.ignored, outcome.length)
+}
+
+#[test]
+fn a_refusal_leaves_the_limits_and_flag_zero_and_reports_its_detail_length() {
+    let node = Node::with_parameters(KEYS_PARAMETERS);
+    let (status, limits, ignored, length) = call_over_garbage(&node, "");
+    assert_eq!(status, HyphaStatus::InvalidArgument);
+    let reason = "supervision needs a named port";
+    assert_eq!((limits, ignored, length), (HyphaSupervisionLimits::default(), 0, reason.len()));
+    let (status, limits, ignored, length) = call_over_garbage(&node, "colour_port");
+    assert_eq!(status, HyphaStatus::InvalidArgument);
+    assert_eq!((limits, ignored, length), (HyphaSupervisionLimits::default(), 0, 20));
+    let (status, limits, ignored, length) = call_over_garbage(&node, "unlimited");
+    assert_eq!(status, HyphaStatus::NotAvailable);
+    assert_eq!((limits, ignored), (HyphaSupervisionLimits::default(), 0));
+    assert!(length > 0);
+}
