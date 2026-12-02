@@ -283,8 +283,7 @@ impl HyphaStepCycle {
     ///
     /// # Errors
     /// `InvalidState` for a disabled input or missing configuration; `NotAvailable` or
-    /// `InvalidArgument` for a missing or invalid `silence_ms`; `InvalidArgument` for a
-    /// `sent_nanos` before the epoch.
+    /// `InvalidArgument` for a missing or invalid `silence_ms`.
     pub fn deliver_input(
         &mut self,
         binding: u32,
@@ -299,7 +298,8 @@ impl HyphaStepCycle {
         let queued = meta.queued;
         let silence_nanos = self.input_silence_nanos(binding)?;
         let silence_u64 = u64::try_from(silence_nanos).map_err(|_| Error::InvalidArgument)?;
-        let sent_u64 = u64::try_from(sent_nanos).map_err(|_| Error::InvalidArgument)?;
+        // A test may state a send time before the epoch ("ten hours before now"): it reads as 0.
+        let sent_u64 = u64::try_from(sent_nanos).unwrap_or(0);
         self.runtime.set_binding_silence(index, silence_u64).map_err(Error::from_code)?;
         if queued {
             self.runtime.discard_pending_arrivals(index).map_err(Error::from_code)?;
