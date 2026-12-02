@@ -77,6 +77,7 @@ Rust crate docs: `cargo doc --workspace --no-deps --open`.
 | [communication-integrity.md](communication-integrity.md) | The frame checks, the faults they cover, and the application's part |
 | [failure-analysis.md](failure-analysis.md) | Failure modes, assumptions of use, and how to use hypha in a safety function |
 | [dependency-assessment.md](dependency-assessment.md) | What hypha requires of its dependencies, and what shows it |
+| [usage-evidence.md](usage-evidence.md) | How much of hypha the playground's ports use: the census, its limits, and the sizes before and after the pruning |
 | [release-policy.md](release-policy.md) | Versions, what a release line freezes, upgrade and rollback, branches |
 | [releases/](releases/) | Release notes |
 
