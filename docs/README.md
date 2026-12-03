@@ -19,7 +19,7 @@ IEC 61508-3:2010 and IEC 61784-3 are background references; hypha claims complia
 | Size a queue or the shared memory of a large message | [cpp-api.md](cpp-api.md) §7, §7.1 |
 | Replay a recording, deterministically or not | [replay-flow-control.md](replay-flow-control.md), [tools.md](tools.md) (`hypha play`) |
 | See what runs on the bus | [tools.md](tools.md) (`hypha top`, `hypha topic`) |
-| Use hypha in a safety function | [failure-analysis.md](failure-analysis.md) §4, §6 |
+| Use hypha in a safety function | [failure-analysis.md](failure-analysis.md) §4, §6; the certification scope is §6.6, the safety subset of the C ABI §6.7 |
 | Change the C ABI or the transport | [architecture.md](architecture.md), [interface-specification.md](interface-specification.md), [engineering-traps.md](engineering-traps.md) |
 | Fix a failure I do not understand | [engineering-traps.md](engineering-traps.md), [getting-started.md](getting-started.md) ("When something goes wrong") |
 

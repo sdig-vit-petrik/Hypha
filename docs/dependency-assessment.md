@@ -52,12 +52,14 @@ does not cover.
 | TR-08 | creates no thread | `hypha_iceoryx2/housekeeping_creates_no_thread` | |
 | TR-09 | wakes a waiting reader on every send | `hypha_iceoryx2/notification`, `hypha_iceoryx2/waitset_wake_cadence` | A failed notification is counted (`transport.failed_notifications`); nothing polls |
 | TR-10 | maps a publisher's data segment read-only in its readers | Inspection of iceoryx2 (`AccessMode::Read`), [architecture.md](architecture.md) §3.4 | No test |
-| TR-11 | does not corrupt the memory of the process that hosts it, whatever its shared state holds | — | **Nothing.** A stray write into a connection segment, which every participant can write, has not been injected ([failure-analysis.md](failure-analysis.md) O-1) |
+| TR-11 | does not corrupt the memory of the process that hosts it, whatever its shared state holds | — | **Nothing.** A stray write into a connection segment, which every participant can write, has not been injected, and no test is planned ([failure-analysis.md](failure-analysis.md) O-1) |
 | TR-12 | returns from every call in bounded time | — | **Nothing.** No worst-case analysis |
 
-TR-11 and TR-12 decide how far the black-channel argument reaches. Without them the
-honest statement is: a fault inside the transport can stop or crash a node, and the
-system must then reach its safe state by the watchdog (AoU-01).
+TR-11 and TR-12 decide how far the black-channel argument reaches. Neither is shown,
+and the decision of 2026-12-03 is to leave them so: a fault inside the transport can
+stop or crash a node, and the system must then reach its safe state by the watchdog
+(AoU-01). The scope statement that follows from this is
+[failure-analysis.md](failure-analysis.md) §6.6.
 
 The vendored patch (`vendor/README.md`) lowers one limit of `iceoryx2-cal` and
 changes no algorithm.
@@ -74,15 +76,29 @@ changes no algorithm.
 
 ## 5. Functions that are present and not needed
 
-Not analysed. iceoryx2 is built without its default features, with `std` and `log`
-only. hypha uses its publish-subscribe and event services; whether another service
-type or a configuration path is linked and unreachable has not been checked.
+hypha's own C ABI: [failure-analysis.md](failure-analysis.md) §6.7 marks each of its
+functions `subset` or `not needed`. 54 are in the safety subset and 56 are not needed
+by a safety function. All 110 are linked into the one build of `libhypha_ffi`, apart
+from the 15 of the test harness, which a build without the `testing` feature omits.
+
+The dependencies, by what needs them:
+
+| Part | Needed by the subset | Present and not needed |
+|---|---|---|
+| iceoryx2 and what it pulls in | Publish-subscribe and event services | Not analysed: whether another service type or a configuration path is linked and unreachable has not been checked. iceoryx2 is built without its default features, with `std` and `log` only. It is out of scope as an untrusted channel, so this gap does not enter the argument. |
+| `crc-fast` | Yes, on every send and receive | `digest`, `crypto-common`, `generic-array` and `typenum`: its `std` feature pulls them in and hypha does not call them |
+| `toml`, `serde`, `winnow` and the other crates of the row "Configuration" in §2 | No, when the node is created without a parameter file | All of them. They stay linked, and `hypha_node_create` reaches the parser only when a file is named. |
+| Operating-system crates, containers and errors, Rust `std` | Yes | Not analysed per function |
+
+Nothing is compiled out today. A minimal build that removes the functions marked
+`not needed` and the configuration crates is step 2 of #531 and is not started.
 
 ## 6. Ways to close the gaps
 
 In order of cost:
 
-1. A fault-injection test for TR-11 (#12).
+1. A fault-injection test for TR-11, for the connection segment only. #12 asked for the
+   wider test and was closed as not planned; an integrator who needs TR-11 shown starts here.
 2. A list of the system calls in use, from the operating-system crates.
 3. For TR-11 and TR-12: an assessment of iceoryx2 as pre-existing software, or a
    certified variant from its vendor if one exists, or the system-level argument

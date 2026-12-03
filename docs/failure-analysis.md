@@ -2,7 +2,8 @@
 
 The failure modes of hypha as a software element, what hypha does about each, and
 what the integrator must do about the rest. One author wrote it; nobody else has
-reviewed it. Section 6 is what an integrator needs to use hypha in a safety function.
+reviewed it. Section 6 is what an integrator needs to use hypha in a safety function: the claim, the
+certification scope (§6.6) and the C functions a safety function may call (§6.7).
 
 Readers: an integrator who writes the safety case of a system that uses hypha.
 
@@ -158,7 +159,7 @@ together with section 6 they are what an integrator needs from hypha.
 
 | ID | Item | From |
 |---|---|---|
-| O-1 | The effect of damage to iceoryx2's connection and discovery segments on a surviving node: can it block, crash or deliver wrong data past the frame checks? Needs a fault-injection test (#12). | FM-23 |
+| O-1 | The effect of damage to iceoryx2's connection and discovery segments on a surviving node: can it block, crash or deliver wrong data past the frame checks? No test injects it, and none is planned: #12 was closed as not planned on 2026-11-29. The safety argument does not rest on the answer; it treats any transport fault as a node failure (§6.6). The item stays open for an integrator whose system must keep running through a transport fault. | FM-23 |
 | O-2 | Behaviour when allocation fails, in the library and in the C++ SDK. | FM-53 |
 | O-3 | Behaviour of two hypha versions in one domain beyond the frame format: service creation, discovery, limits. | FM-72 |
 | O-4 | Closed 2026-11-25. The two kill cases, a publisher with an unsent loan and a kill between two sends of one step, are tested (`hypha_node/peer_kill_isolation`). The second is a peer that reproduces a cycle's emission on the bus: a cycle itself offers no point to kill it between two sends. | FM-40 |
@@ -231,3 +232,63 @@ No latency, load or endurance figure has been measured on a reference platform
 A defect that lets an application use wrong, old or missing data without a fault
 indication is reported privately ([SECURITY.md](../SECURITY.md)). State the release, the
 ABI revision, the platform and the counters of the affected node.
+
+### 6.6 Certification scope
+
+This section states what an assessment of hypha for a claim above SIL 0 would cover.
+No such assessment exists.
+
+| | |
+|---|---|
+| In scope | hypha's own crates in `libhypha_ffi`, the `hypha_iceoryx2` adapter and its one unsafe function `loan_slice_unwritten` included. `crc-fast`, because it computes the CRC-32C that the black-channel argument rests on. The configuration parser (`toml`, `serde`, `winnow`) while it is linked. |
+| Out of scope, untrusted | iceoryx2 and the crates it pulls in. hypha treats it as a black channel for the data ([communication-integrity.md](communication-integrity.md)). |
+| Not assessed by this project | The Rust `std`, the compiler, the operating-system crates and the C++ runtime ([dependency-assessment.md](dependency-assessment.md) §4). |
+
+The argument is fail-stop:
+
+- A fault of the transport that the frame checks do not catch is treated as a failure of the node: it may hang, crash or stop.
+- The system then reaches its safe state by the watchdog outside the hypha processes (AoU-01). No message from hypha is needed for that.
+- TR-11 and TR-12 ([dependency-assessment.md](dependency-assessment.md) §3) therefore stay unshown. The safety case rests on AoU-01 for them, not on evidence about iceoryx2.
+
+The limit of this argument: iceoryx2 runs in the same address space as the checks.
+A transport fault can corrupt the memory of the code that checks, so the checks give no guarantee against it.
+The argument holds only where stopping is safe.
+It does not cover a system that must keep running through a transport fault; such a system needs an assessment of iceoryx2 ([dependency-assessment.md](dependency-assessment.md) §6).
+
+### 6.7 The safety subset
+
+The safety subset is the list of C functions a safety function may call.
+Every function of `hypha/hypha_ffi.h` has one mark below: `subset`, or `not needed`.
+`scripts/check-features.sh` (run by `./check.sh`) fails when a function has no mark, two marks, or a mark for a function that no longer exists.
+
+| Area | Mark | Functions |
+|---|---|---|
+| ABI revision and status text | subset | `hypha_abi_revision` `hypha_last_error` |
+| Time | subset | `hypha_clock_now_nanos` `hypha_clock_steady_now_nanos` `hypha_clock_is_sim_time` |
+| Node | subset | `hypha_node_create` `hypha_node_destroy` `hypha_node_name` `hypha_node_ok` `hypha_node_shutdown` `hypha_topic_validate_public_name` |
+| Publisher and loans | subset | `hypha_publish_with_qos` `hypha_publisher_destroy` `hypha_publisher_subscriber_count` `hypha_publisher_loan_frame` `hypha_publisher_reserve_frame` `hypha_loan_shrink` `hypha_loan_send` `hypha_loan_drop` |
+| Subscriber | subset | `hypha_subscribe_typed` `hypha_subscriber_counters` `hypha_subscriber_missing_sequences` `hypha_subscriber_topic` `hypha_subscriber_destroy` |
+| WaitSet | subset | `hypha_node_default_waitset` `hypha_waitset_attach` `hypha_waitset_detach` `hypha_waitset_run` `hypha_waitset_request_stop` `hypha_waitset_request_failure` |
+| Cycle registration | subset | `hypha_cycle_create` `hypha_cycle_bind_input` `hypha_cycle_bind_input_supervision` `hypha_cycle_bind_output` `hypha_cycle_set_trigger` `hypha_cycle_commit` `hypha_cycle_destroy` `hypha_input_source_create` `hypha_input_source_destroy` |
+| Cycle step: inputs and supervision | subset | `hypha_cycle_image_sample` `hypha_cycle_image_held` `hypha_cycle_image_alive` `hypha_cycle_image_set_ignored` `hypha_cycle_image_binding` `hypha_cycle_image_reject_sample` |
+| Cycle step: outputs | subset | `hypha_cycle_emission_reserve` `hypha_cycle_emission_commit` `hypha_cycle_emission_set_deadline` `hypha_cycle_emission_lend` `hypha_cycle_emission_send` `hypha_cycle_emission_return` |
+| Cycle health and node state | subset | `hypha_cycle_health` `hypha_cycle_binding` `hypha_node_state` |
+| Services | not needed | `hypha_service_client_create` `hypha_service_client_destroy` `hypha_client_call` `hypha_client_status` `hypha_service_server_create` `hypha_service_server_destroy` `hypha_request_answer` `hypha_request_defer` `hypha_request_destroy` `hypha_cycle_bind_server` `hypha_cycle_bind_client` `hypha_cycle_requests` `hypha_cycle_next_result` `hypha_cycle_call` `hypha_cycle_unread_results` |
+| Simulated clock and replay | not needed | `hypha_clock_enable_sim_time` `hypha_clock_disable_sim_time` `hypha_clock_set_sim_time` `hypha_clock_advance_sim_time` `hypha_cycle_set_clock_driver` `hypha_cycle_expect_participant` |
+| Parameter file | not needed | `hypha_config_create` `hypha_config_destroy` `hypha_node_config` `hypha_config_unread_keys` `hypha_config_key_hint` `hypha_config_ignore` `hypha_config_resolve_key` `hypha_config_value` `hypha_config_list_len` `hypha_config_list_value` `hypha_param_topic` `hypha_param_validate_number` `hypha_param_validate_nonempty` `hypha_cycle_set_class_based` |
+| Introspection, discovery, reported checks | not needed | `hypha_node_introspect` `hypha_node_set_checks` `hypha_list_nodes` |
+| Log engine | not needed | `hypha_log_module_register` `hypha_log_enabled` `hypha_log_write` |
+| Headless step cycle (test harness) | not needed | `hypha_step_cycle_create` `hypha_step_cycle_destroy` `hypha_step_cycle_bind_input` `hypha_step_cycle_bind_output` `hypha_step_cycle_bind_service` `hypha_step_cycle_step` `hypha_step_cycle_sent_outputs` `hypha_step_cycle_sent_calls` `hypha_step_cycle_deadline` `hypha_step_cycle_input_silence` `hypha_step_cycle_deliver_input` `hypha_step_cycle_deliver_request` `hypha_step_cycle_set_input` `hypha_step_cycle_feed_call` `hypha_step_cycle_request_state` |
+
+Notes on the marks:
+
+- `hypha_clock_is_sim_time` is in the subset so that an application can check AoU-17 at start.
+- `hypha_node_state` is in the subset because AoU-04 needs the state of the node; the application publishes or reads it.
+- `hypha_node_create` is called with a null `config` and no parameter file. The limits of a supervised input are then set in code with `hypha_cycle_bind_input_supervision`.
+- The headless step cycle is behind the Cargo feature `testing` of `hypha_ffi`. A build with `--no-default-features` does not export it.
+
+What the subset does not show:
+
+- It limits what the application calls, not what the library runs. A subset call still runs code of the areas marked `not needed`: `hypha_node_create` installs the log engine, creates the introspection registry and reads the simulated-time setting, and publishers and subscribers register in that registry. That code is in scope (§6.6) until a build compiles it out. No such build exists (#531, step 2).
+- It is a C-level list. The C++ SDK is not inside it: its library `libhypha.a` calls `hypha_config_create` at start and the log functions from its headers, and one object file of it (`session.cpp`) references subset and other functions together.
+- The usage census ([usage-evidence.md](usage-evidence.md)) shows that applications use most of the functions marked `not needed`. The mark says a safety function can do without them, not that they are unused.
