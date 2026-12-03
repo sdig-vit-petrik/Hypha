@@ -1,6 +1,6 @@
 //! A node on simulated time never rewinds in place (#130): a `/clock` sample lower than
 //! the last one the node applied ends its `WaitSet` run with `ClockRewound`, whatever is
-//! attached, in the lockstep and in an open-loop playback (no `HYPHA_ENABLE_LOCKSTEP`).
+//! attached, in the lockstep and in an open-loop playback (`HYPHA_OPEN_LOOP=1`).
 #![expect(clippy::expect_used, reason = "a test fails on a refused setup step")]
 
 use std::time::Duration;
@@ -27,13 +27,13 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(label: &str, lockstep: &str) -> Self {
+    fn new(label: &str, open_loop: &str) -> Self {
         hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
-        hypha_testkit::set_env("HYPHA_ENABLE_LOCKSTEP", lockstep);
+        hypha_testkit::set_env("HYPHA_OPEN_LOOP", open_loop);
         let node: &'static BusNode =
             Box::leak(Box::new(BusNode::new(&unique_name(label)).expect("node")));
         hypha_testkit::remove_env("HYPHA_USE_SIM_TIME");
-        hypha_testkit::remove_env("HYPHA_ENABLE_LOCKSTEP");
+        hypha_testkit::remove_env("HYPHA_OPEN_LOOP");
         let clock_node = BusNode::new(&unique_name("clock")).expect("clock node");
         let clock = clock_node
             .publish_raw_configured(
@@ -81,7 +81,7 @@ fn assert_rewound(result: &hypha_sdk::RunResult) {
 
 #[test]
 fn an_open_loop_node_with_only_a_subscription_ends_its_run_on_a_backward_clock() {
-    let mut rig = Rig::new("open_loop_rewind", "false");
+    let mut rig = Rig::new("open_loop_rewind", "true");
     rig.clock(100 * SECOND);
     let first = rig.run();
     assert!(first.ok(), "{:?}", first.err());
@@ -95,7 +95,7 @@ fn an_open_loop_node_with_only_a_subscription_ends_its_run_on_a_backward_clock()
 
 #[test]
 fn a_lockstep_node_with_only_a_subscription_ends_its_run_on_a_backward_clock() {
-    let mut rig = Rig::new("lockstep_rewind", "1");
+    let mut rig = Rig::new("lockstep_rewind", "0");
     rig.clock(100 * SECOND);
     let first = rig.run();
     assert!(first.ok(), "{:?}", first.err());

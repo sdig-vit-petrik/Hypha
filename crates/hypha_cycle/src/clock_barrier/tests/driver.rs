@@ -293,14 +293,14 @@ fn the_clock_payload_is_seconds_then_nanoseconds_little_endian() {
 #[test]
 fn a_switch_reads_one_true_zero_or_false_in_any_case_and_refuses_the_rest() {
     for on in ["1", "true", "TRUE", "True"] {
-        assert_eq!(parse_switch(LOCKSTEP_VARIABLE, on), Ok(true), "{on}");
+        assert_eq!(parse_switch(OPEN_LOOP_VARIABLE, on), Ok(true), "{on}");
     }
     for off in ["0", "false", "FALSE", "False"] {
-        assert_eq!(parse_switch(LOCKSTEP_VARIABLE, off), Ok(false), "{off}");
+        assert_eq!(parse_switch(OPEN_LOOP_VARIABLE, off), Ok(false), "{off}");
     }
     for refused in ["", "yes", "no", "2", "follow", " true"] {
-        let refusal = parse_switch(LOCKSTEP_VARIABLE, refused);
-        assert!(refusal.is_err_and(|text| text.contains(LOCKSTEP_VARIABLE)), "'{refused}'");
+        let refusal = parse_switch(OPEN_LOOP_VARIABLE, refused);
+        assert!(refusal.is_err_and(|text| text.contains(OPEN_LOOP_VARIABLE)), "'{refused}'");
     }
 }
 

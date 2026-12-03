@@ -58,8 +58,8 @@ start_limit_s=30
 # A domain of its own under the test root, which `hypha clean --domain t_` clears.
 domain="t_$$_sp"
 export HYPHA_DOMAIN="${domain}"
-# The replay lockstep, set once for the player, the recorder and the node.
-export HYPHA_ENABLE_LOCKSTEP=1
+# The replay lockstep, the default, for the player, the recorder and the node.
+unset HYPHA_OPEN_LOOP
 
 started_pids=()
 

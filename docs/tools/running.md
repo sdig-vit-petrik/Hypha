@@ -77,7 +77,7 @@ A `[units.env]` value may name a variable of that environment (#407):
 
 ```toml
 [units.env]
-HYPHA_ENABLE_LOCKSTEP = "${AUTOWARE_EKF_LOCKSTEP:-0}"
+HYPHA_OPEN_LOOP = "${AUTOWARE_EKF_OPEN_LOOP:-0}"
 ```
 
 - `${VAR}` is the variable's value. `${VAR:-default}` is the default when the variable is unset or

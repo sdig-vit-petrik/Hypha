@@ -20,7 +20,7 @@ pub(crate) struct SimSession {
     /// The framework input on `/clock`.
     pub(crate) clock: std::sync::Mutex<Box<crate::subscriber::HyphaSubscriber>>,
     /// Whether the node takes part in the replay lockstep; `false` in an open-loop
-    /// playback (no `HYPHA_ENABLE_LOCKSTEP`).
+    /// playback (`HYPHA_OPEN_LOOP=1`).
     pub(crate) lockstep: bool,
 }
 
@@ -146,7 +146,7 @@ fn send_due(node: &HyphaNode, reporter: &mut NodeProgress) {
 
 /// Open the progress publisher unless it is open already, so that an upstream is visible
 /// to its downstream before its first report.
-/// A node in an open-loop playback (no `HYPHA_ENABLE_LOCKSTEP`) opens none: it reports nothing.
+/// A node in an open-loop playback (`HYPHA_OPEN_LOOP=1`) opens none: it reports nothing.
 pub(crate) fn ensure_publisher(node: &HyphaNode) -> Result<(), HyphaStatus> {
     if node.open_loop() {
         return Ok(());

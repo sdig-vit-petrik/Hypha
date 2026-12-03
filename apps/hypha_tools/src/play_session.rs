@@ -73,7 +73,7 @@ pub struct SyncConfig {
     pub settle: Duration,
     /// How long a node may report nothing while the replay waits for it.
     pub timeout: Duration,
-    /// Wait for the participants at each chunk. `false` (no `HYPHA_ENABLE_LOCKSTEP`) is an
+    /// Wait for the participants at each chunk. `false` (`HYPHA_OPEN_LOOP=1`) is an
     /// open-loop playback: `/clock` and the data on the `--rate` schedule, with no barrier,
     /// no acknowledgement and no restart of the participants.
     pub lockstep: bool,

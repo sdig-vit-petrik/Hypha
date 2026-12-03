@@ -60,7 +60,7 @@ Exit codes (0, 2, 70, 78; `hypha/application_node.h`; restarts: tools.md, `hypha
   `failRun(hypha::ConfigError("..."))` from any thread, for a configuration fault only the running
   application can see (a first frame over the configured limit, a pixel format the device lacks),
   so a supervisor does not restart it. The first report decides the code.
-- 70: `failRun(reason)`; a bad `HYPHA_USE_SIM_TIME` or `HYPHA_ENABLE_LOCKSTEP`, a set `HYPHA_REPLAY_LOCKSTEP`, a node name given in
+- 70: `failRun(reason)`; a bad `HYPHA_USE_SIM_TIME` or `HYPHA_OPEN_LOOP`, a set `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`, a node name given in
   code, or a name another process holds (all fail *node creation*).
 - No exit for `ClockRewound`: `runNode` destroys the application and the node and builds both
   again in the same process, from the same constructor arguments, which it copies. Static and

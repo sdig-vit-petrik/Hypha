@@ -1,7 +1,7 @@
 //! The playback scenarios that must always work (#149), with real binaries: `hypha play`, the
 //! C++ participant `replay_restart_peer` under `hypha launch unit`, and `hypha record`. Each
 //! scenario runs in the lockstep and, where it applies, in the open loop
-//! (no `HYPHA_ENABLE_LOCKSTEP`). Assertions are on counts and exit codes, never on host speed;
+//! (`HYPHA_OPEN_LOOP=1`). Assertions are on counts and exit codes, never on host speed;
 //! the wait limit only ends a run that never gets there.
 
 #![expect(clippy::expect_used, reason = "test setup must succeed")]
@@ -300,7 +300,7 @@ fn the_player_runs_as_a_launch_unit() {
     let mut text = read(&units);
     let _ = write!(
         text,
-        "\n[[units]]\nname = \"player\"\nexec = \"{}\"\nargs = [{}]\n[units.env]\nHYPHA_ENABLE_LOCKSTEP = \"1\"\n",
+        "\n[[units]]\nname = \"player\"\nexec = \"{}\"\nargs = [{}]\n",
         playback::HYPHA,
         quoted.join(", ")
     );

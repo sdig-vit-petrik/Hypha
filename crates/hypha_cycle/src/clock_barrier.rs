@@ -30,13 +30,14 @@ const CLOCK_SECONDS_LIMIT: i64 = 1 << 32;
 /// node name, three `u64` and one `u32`.
 pub const PROGRESS_MAX_PAYLOAD_BYTES: usize = 4 + hypha_core::port::MAX_NODE_NAME_LENGTH + 28;
 
-/// The environment variable that turns the replay lockstep on for a whole launch: the
-/// player and every node on simulated time read it. Unset, `0` or `false` is an open-loop
-/// playback.
-pub const LOCKSTEP_VARIABLE: &str = "HYPHA_ENABLE_LOCKSTEP";
-/// The variable that [`LOCKSTEP_VARIABLE`] replaced. Its default was the opposite, so a
-/// launch that still sets it is refused instead of changing mode in silence.
-pub const RETIRED_LOCKSTEP_VARIABLE: &str = "HYPHA_REPLAY_LOCKSTEP";
+/// The environment variable that turns the replay lockstep off for a whole launch: the
+/// player and every node on simulated time read it. Unset, `0` or `false` is the lockstep;
+/// `1` or `true` is an open-loop playback.
+pub const OPEN_LOOP_VARIABLE: &str = "HYPHA_OPEN_LOOP";
+/// The variables that [`OPEN_LOOP_VARIABLE`] replaced. A launch that still sets one is
+/// refused instead of changing mode in silence.
+pub const RETIRED_LOCKSTEP_VARIABLES: [&str; 2] =
+    ["HYPHA_ENABLE_LOCKSTEP", "HYPHA_REPLAY_LOCKSTEP"];
 
 /// The value `text` of the on/off environment variable `variable`: `1` or `true` is on,
 /// `0` or `false` is off, in any letter case.
@@ -66,21 +67,22 @@ pub fn switch_from_env(variable: &str) -> Result<bool, String> {
     }
 }
 
-/// Whether the environment turns the replay lockstep on ([`LOCKSTEP_VARIABLE`]); unset is
-/// off.
+/// Whether the environment keeps the replay lockstep: on unless [`OPEN_LOOP_VARIABLE`]
+/// turns it off.
 ///
 /// # Errors
-/// The message of [`switch_from_env`], or one that names [`LOCKSTEP_VARIABLE`] when
-/// [`RETIRED_LOCKSTEP_VARIABLE`] is set.
+/// The message of [`switch_from_env`], or one that names [`OPEN_LOOP_VARIABLE`] when one of
+/// [`RETIRED_LOCKSTEP_VARIABLES`] is set.
 pub fn lockstep_from_env() -> Result<bool, String> {
-    if std::env::var_os(RETIRED_LOCKSTEP_VARIABLE).is_some() {
+    if let Some(retired) =
+        RETIRED_LOCKSTEP_VARIABLES.into_iter().find(|name| std::env::var_os(name).is_some())
+    {
         return Err(format!(
-            "{RETIRED_LOCKSTEP_VARIABLE} is gone: the open loop is now the default; set \
-             {LOCKSTEP_VARIABLE}=1 for the whole launch to play in the lockstep, and remove \
-             {RETIRED_LOCKSTEP_VARIABLE}"
+            "{retired} is gone: the lockstep is now the default; set {OPEN_LOOP_VARIABLE}=1 \
+             for the whole launch to play in the open loop, and remove {retired}"
         ));
     }
-    switch_from_env(LOCKSTEP_VARIABLE)
+    switch_from_env(OPEN_LOOP_VARIABLE).map(|open_loop| !open_loop)
 }
 
 /// Whether `/clock` can carry `nanos`: a driver's start value and every step after it.

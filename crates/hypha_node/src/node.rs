@@ -10,13 +10,14 @@ use crate::status::Error;
 ///
 /// `hypha_node_create` reads two on/off variables, each `1` or `true` for on and `0`,
 /// `false` or unset for off, in any letter case; any other value is `InvalidArgument`.
-/// `HYPHA_USE_SIM_TIME` puts the node on simulated time. `HYPHA_ENABLE_LOCKSTEP` puts a
-/// node on simulated time in the replay lockstep; without it the node follows `/clock` in
-/// an open-loop playback. A node on host time ignores it. A refused parameter file or
-/// `[log]` table is `InvalidArgument`, or `InvalidState` for a sink lock another process
-/// holds or a second, different `[log]`
-/// table. Each `WaitSet` on the node co-owns it, so the node outlives it whatever order
-/// (or thread) the caller destroys them in.
+/// `HYPHA_USE_SIM_TIME` puts the node on simulated time, in the replay lockstep.
+/// `HYPHA_OPEN_LOOP` takes a node on simulated time out of the lockstep: it then follows
+/// `/clock` in an open-loop playback. A node on host time ignores it. A set
+/// `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP` is `InvalidArgument`. A refused
+/// parameter file or `[log]` table is `InvalidArgument`, or `InvalidState` for a sink lock
+/// another process holds or a second, different `[log]` table. Each `WaitSet` on the node
+/// co-owns it, so the node outlives it whatever order (or thread) the caller destroys them
+/// in.
 pub struct HyphaNode {
     /// The node name: from code, or from the `node.name` parameter.
     pub(crate) name: String,
@@ -173,7 +174,7 @@ impl HyphaNode {
         self.sim.is_some()
     }
 
-    /// On simulated time in an open-loop playback (no `HYPHA_ENABLE_LOCKSTEP`): the node
+    /// On simulated time in an open-loop playback (`HYPHA_OPEN_LOOP=1`): the node
     /// reports no progress, so no player or node waits for it, it holds no event for
     /// another node's report, and a replay input that lost samples is warned of instead of
     /// failing the run.
@@ -182,7 +183,7 @@ impl HyphaNode {
     }
 
     /// True when the node takes part in the replay lockstep: on its own simulated time,
-    /// with `HYPHA_ENABLE_LOCKSTEP`.
+    /// without `HYPHA_OPEN_LOOP`.
     pub(crate) fn in_lockstep(&self) -> bool {
         self.sim.as_ref().is_some_and(|sim| sim.lockstep)
     }
@@ -235,12 +236,12 @@ pub fn node_name(node: &HyphaNode) -> &str {
 /// Create a node called `name`. `config` supplies the parameters; `parameter_file` must
 /// then name its file. Without `config` the node loads `parameter_file`, or no file.
 ///
-/// `HYPHA_USE_SIM_TIME=1` alone is a ROS-style open-loop playback (#102);
-/// `HYPHA_ENABLE_LOCKSTEP=1` with it puts the node in the replay lockstep.
+/// `HYPHA_USE_SIM_TIME=1` alone puts the node in the replay lockstep;
+/// `HYPHA_OPEN_LOOP=1` with it is a ROS-style open-loop playback (#102).
 ///
 /// # Errors
 /// `InvalidArgument` for an invalid name, file, parameter, `HYPHA_USE_SIM_TIME` or
-/// `HYPHA_ENABLE_LOCKSTEP`, or a set `HYPHA_REPLAY_LOCKSTEP`;
+/// `HYPHA_OPEN_LOOP`, or a set `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`;
 /// `InvalidState` for a name an alive node holds; the transport's error otherwise.
 pub fn node_create(
     name: &str,
