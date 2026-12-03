@@ -14,8 +14,7 @@
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use hypha_core::port::CallSendError;
-use hypha_iceoryx2::{CallId, Iox2Listener, Iox2Transport, Liveness};
+use hypha_iceoryx2::{CallId, CallSendError, Iox2Listener, Iox2Transport, Liveness};
 
 use crate::node::HyphaNode;
 use crate::status::CallbackAction;

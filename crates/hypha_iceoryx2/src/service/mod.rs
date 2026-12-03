@@ -21,14 +21,20 @@ mod key;
 mod listing;
 mod open;
 mod server;
+mod spec;
 
 pub use client::{CallEvent, CallId, CallReport, ClientCounters, Iox2Client, Liveness};
 pub use listing::DiscoveredServiceStream;
 pub use server::{Iox2Server, ReceivedRequest, RequestHandle, ServerCounters, response_too_large};
+pub use spec::{
+    CallSendError, DEFAULT_SERVICE_PAYLOAD, MAX_POLICY_CLIENTS, MAX_POLICY_OUTSTANDING,
+    MAX_SERVICE_NAME_BYTES, MAX_SERVICE_PAYLOAD, MAX_SERVICE_TIMEOUT, ReplyError,
+    SERVICE_OBSERVER_CLIENTS, ServerHolder, ServiceError, ServicePolicy, ServiceSpec,
+};
 
 use std::time::{Duration, Instant};
 
-use hypha_core::port::{PortError, ServerHolder, ServiceError, ServiceSpec, is_cli_node_name};
+use hypha_core::port::{PortError, is_cli_node_name};
 use iceoryx2::node::{NodeState, NodeView as _};
 use iceoryx2::port::port_name::PortName;
 use iceoryx2::prelude::*;
@@ -180,7 +186,7 @@ impl Iox2Transport {
     /// which the server sees with each request. A server need not exist.
     ///
     /// A client of a CLI tool node (`_hyphacli_*`) takes one of the
-    /// [`SERVICE_OBSERVER_CLIENTS`](hypha_core::port::SERVICE_OBSERVER_CLIENTS) observer
+    /// [`SERVICE_OBSERVER_CLIENTS`] observer
     /// slots, any other client one of the policy's: neither kind takes the other's. A
     /// client slot held by a dead node is reclaimed first, as a dead server's is.
     ///
@@ -239,7 +245,7 @@ impl Iox2Transport {
         // Counted with this client in, so two created at once cannot both take the last slot.
         let (declared, observers) = live_clients(&service)?;
         let (taken, limit, kind) = if is_cli_node_name(node_name.as_str()) {
-            (observers, hypha_core::port::SERVICE_OBSERVER_CLIENTS, "tool")
+            (observers, SERVICE_OBSERVER_CLIENTS, "tool")
         } else {
             (declared, spec.policy.max_clients, "declared")
         };

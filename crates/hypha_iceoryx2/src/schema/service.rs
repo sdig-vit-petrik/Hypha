@@ -107,7 +107,7 @@ const EMPTY_SERVICE_MD5: &str = "d41d8cd98f00b204e9800998ecf8427e";
 /// # Errors
 /// The reason when a record cannot be built or written; the server stands without one.
 pub(crate) fn write_service_schema(
-    spec: &hypha_core::port::ServiceSpec,
+    spec: &crate::service::ServiceSpec,
 ) -> Result<Option<ServiceSchemaRelease>, String> {
     let none_given = spec.request_definition.is_empty() && spec.response_definition.is_empty();
     if none_given && spec.md5 != EMPTY_SERVICE_MD5 {

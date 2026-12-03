@@ -1,12 +1,10 @@
 //! What a caller asks of a service: request and response between nodes, typed by a
 //! ROS 1 `.srv` (`docs/design/native-services.md`).
 
-use alloc::string::{String, ToString as _};
-use core::fmt;
-use core::time::Duration;
+use std::fmt;
+use std::time::Duration;
 
-use crate::port::error::PortError;
-use crate::port::spec::{TopicSpec, check_policy_count, is_policy_name};
+use hypha_core::port::{PortError, TopicSpec, check_policy_count, is_policy_name};
 
 /// The longest service name, in bytes.
 ///
@@ -231,7 +229,7 @@ pub enum ServiceError {
     Port(PortError),
 }
 
-impl core::error::Error for ServiceError {}
+impl std::error::Error for ServiceError {}
 
 impl From<PortError> for ServiceError {
     fn from(cause: PortError) -> Self {
@@ -284,7 +282,7 @@ pub enum CallSendError {
     Port(PortError),
 }
 
-impl core::error::Error for CallSendError {}
+impl std::error::Error for CallSendError {}
 
 impl fmt::Display for CallSendError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -324,7 +322,7 @@ pub enum ReplyError {
     Port(PortError),
 }
 
-impl core::error::Error for ReplyError {}
+impl std::error::Error for ReplyError {}
 
 impl fmt::Display for ReplyError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -341,7 +339,9 @@ impl fmt::Display for ReplyError {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SERVICE_NAME_BYTES, ServiceError, ServicePolicy, ServiceSpec};
+    use hypha_core::port::PortError;
+
+    use super::{MAX_SERVICE_NAME_BYTES, ReplyError, ServiceError, ServicePolicy, ServiceSpec};
 
     const MD5: &str = "09fb03525b03e7ea1fd3992bafd87e16";
 
@@ -379,7 +379,7 @@ mod tests {
             Err(ServiceError::InvalidIdentity)
         );
         let zero_timeout = ServicePolicy {
-            timeout: core::time::Duration::ZERO,
+            timeout: std::time::Duration::ZERO,
             ..ServicePolicy::default_service()
         };
         assert!(matches!(
@@ -393,5 +393,26 @@ mod tests {
         let policy = ServicePolicy::default_service();
         assert_eq!(policy.validate(), Ok(()));
         assert_eq!(policy.admitted_clients(), 11);
+    }
+
+    /// A reply refusal as text, and the transport cause a service refusal keeps (#193).
+    #[test]
+    fn a_reply_refusal_formats_each_variant_and_a_service_refusal_keeps_its_cause() {
+        let cases = [
+            (ReplyError::UnknownRequest, "no such request"),
+            (
+                ReplyError::TooLarge { requested: 9, limit: 8 },
+                "the response has 9 bytes, above the bound of 8",
+            ),
+            (ReplyError::Disconnected, "the client is gone"),
+            (ReplyError::Port(PortError::Backend(3)), "the transport failed with code 3"),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(error.to_string(), expected);
+        }
+        assert_eq!(
+            ServiceError::from(PortError::Disconnected),
+            ServiceError::Port(PortError::Disconnected)
+        );
     }
 }

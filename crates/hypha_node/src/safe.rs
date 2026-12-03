@@ -78,9 +78,11 @@ pub use crate::waitset::{
 // takes: it depends on `hypha_node` alone.
 pub use hypha_core::message;
 pub use hypha_core::port::{
-    PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosPolicy, QosRequest, ServicePolicy,
-    is_cli_node_name, topic_matches_pattern,
+    PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosPolicy, QosRequest, is_cli_node_name,
+    topic_matches_pattern,
 };
+#[cfg(feature = "services")]
+pub use hypha_iceoryx2::ServicePolicy;
 pub use hypha_iceoryx2::qos::{DEFAULT_MAX_DEPTH, PoolSize, RESERVED_OBSERVER_SUBSCRIBERS};
 pub use hypha_msgdef as msgdef;
 pub use hypha_msgs as msgs;

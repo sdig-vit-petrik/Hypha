@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use hypha_core::port::ServicePolicy;
+use hypha_iceoryx2::ServicePolicy;
 
 use crate::node::HyphaNode;
 use crate::status::Error;

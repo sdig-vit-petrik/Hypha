@@ -128,6 +128,12 @@ pub use service::{
     CallEvent, CallId, CallReport, ClientCounters, DiscoveredServiceStream, Iox2Client, Iox2Server,
     Liveness, ReceivedRequest, RequestHandle, ServerCounters, response_too_large,
 };
+#[cfg(feature = "services")]
+pub use service::{
+    CallSendError, DEFAULT_SERVICE_PAYLOAD, MAX_POLICY_CLIENTS, MAX_POLICY_OUTSTANDING,
+    MAX_SERVICE_NAME_BYTES, MAX_SERVICE_PAYLOAD, MAX_SERVICE_TIMEOUT, ReplyError,
+    SERVICE_OBSERVER_CLIENTS, ServerHolder, ServiceError, ServicePolicy, ServiceSpec,
+};
 pub use stream::stream_service_name;
 pub use subscriber::Iox2Subscriber;
 pub use transport::{GRAPH_EVENT, GraphWatch, Iox2Transport};

@@ -29,8 +29,7 @@
 use std::io::{BufRead as _, Write as _};
 use std::time::Duration;
 
-use hypha_core::port::ServiceSpec;
-use hypha_iceoryx2::Iox2Transport;
+use hypha_iceoryx2::{Iox2Transport, ServicePolicy, ServiceSpec};
 
 const V1: &str = "09fb03525b03e7ea1fd3992bafd87e16";
 const V2: &str = "29fb03525b03e7ea1fd3992bafd87e16";
@@ -48,11 +47,11 @@ fn main() {
     let md5 = if version == "v2" { V2 } else { V1 };
     let mut spec = ServiceSpec::new(service, "std_srvs/SetBool", md5);
     if std::env::var_os("HELPER_TIGHT").is_some() {
-        spec = spec.with_policy(hypha_core::port::ServicePolicy {
+        spec = spec.with_policy(ServicePolicy {
             name: "tight".to_owned(),
             max_clients: 1,
             max_outstanding: 1,
-            ..hypha_core::port::ServicePolicy::default_service()
+            ..ServicePolicy::default_service()
         });
     }
     if mode == "descriptors" {

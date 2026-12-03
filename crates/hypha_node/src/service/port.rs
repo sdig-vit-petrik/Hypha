@@ -9,8 +9,11 @@
 
 use std::collections::VecDeque;
 
-use hypha_core::port::{CallSendError, PortError, ReplyError, ServicePolicy};
-use hypha_iceoryx2::{CallEvent, CallId, Iox2Client, Iox2Server, Liveness, RequestHandle};
+use hypha_core::port::PortError;
+use hypha_iceoryx2::{
+    CallEvent, CallId, CallSendError, Iox2Client, Iox2Server, Liveness, ReplyError, RequestHandle,
+    ServicePolicy,
+};
 
 use super::outcome::CallOutcome;
 

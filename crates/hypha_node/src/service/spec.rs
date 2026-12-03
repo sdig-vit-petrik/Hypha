@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use hypha_core::port::{ServiceError, ServicePolicy, ServiceSpec};
+use hypha_iceoryx2::{ServiceError, ServicePolicy, ServiceSpec};
 use hypha_support::parameters::ParamValue;
 
 use crate::config::HyphaConfig;

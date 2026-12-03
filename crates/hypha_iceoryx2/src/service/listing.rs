@@ -1,9 +1,10 @@
 //! The service streams of a domain, for the tools (`hypha service list`).
 
-use hypha_core::port::{PortError, ServicePolicy};
+use hypha_core::port::PortError;
 use iceoryx2::prelude::*;
 use iceoryx2::service::static_config::messaging_pattern::MessagingPattern;
 
+use super::ServicePolicy;
 use super::key::public_name_of_stream;
 use super::open::{MD5_ATTRIBUTE, POLICY_ATTRIBUTE, TYPE_ATTRIBUTE, attribute, parse_stamp};
 use crate::discovery::DiscoveredNode;

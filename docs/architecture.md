@@ -52,7 +52,7 @@ flowchart TD
     subgraph CORE_LAYER["Core Middleware Engine (memory-safe Rust, no backend)"]
         SUPPORT["hypha_support<br/>parameter file, port limits, schema cache,<br/>replay rules, clock barrier, introspection registry"]
         CYCLE["hypha_cycle<br/>cycle history, capture, verdict, supervision, scheduling"]
-        CORE["hypha_core<br/>frame validation, message traits, dispatch limits,<br/>timers, port values"]
+        CORE["hypha_core<br/>frame validation, message traits, dispatch limits,<br/>timers, topic port values"]
         MSGS["hypha_msgs<br/>canonical ROS 1 messages"]
         MSGDEF["hypha_msgdef<br/>.msg and .srv parser, MD5 identity"]
         LOG["hypha_log<br/>logging engine"]
@@ -151,7 +151,7 @@ down.
 
 | Crate | Owns | Depends on |
 |---|---|---|
-| `hypha_core` | Message traits, frame validation, dispatch limits, timers, and the transport values and rules in `hypha_core::port` (topic specs, names, pattern matcher, errors). | the leaf crates (`hypha_time`, `hypha_wire`) |
+| `hypha_core` | Message traits, frame validation, dispatch limits, timers, and the transport values and rules of a topic in `hypha_core::port` (topic specs, names, pattern matcher, policy name and count rules, errors). The service specs and policies are in `hypha_iceoryx2`, under its `services` feature. | the leaf crates (`hypha_time`, `hypha_wire`) |
 | `hypha_cycle` | Bounded sample history, capture, the held sample, input verdicts, supervision, queued-work budget, overflow discard, iteration order, output policy, execution counters, and the schedules of a cycle (`timer_schedule`, `trigger_schedule`, `replay_steps`). `#![forbid(unsafe_code)]`. | `hypha_core`, `hypha_time`, `hypha_wire`, `log` |
 | `hypha_support` | The pure rules outside the safety layer ([failure-analysis.md](failure-analysis.md) §6.6): the parameter file (`parameters`, `parameter_constraints`), the limits of an input port read from it (`port_limits`), replay fidelity, the schema and identity caches (generic over `SchemaTransport`), the lockstep replay rules (`clock_barrier`, `replay_progress`, `process_restart`), and the node introspection rows (typed facts, no text) and the registry that holds them (`introspection`). `#![forbid(unsafe_code)]`. | `hypha_core`, `hypha_cycle`, `hypha_wire`, `toml` |
 | `hypha_msgdef` | ROS 1 message definitions: the `.msg` and `.srv` parser, the dependency walk over a set of definitions, the definition-text reader and the MD5 identity rule. The only message parser in the workspace; `hypha_msggen`, the SDK and the tools use it. | `std` only |

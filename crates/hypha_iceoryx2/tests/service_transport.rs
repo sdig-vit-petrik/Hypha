@@ -14,10 +14,11 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use hypha_core::port::{
-    CallSendError, PortError, ReplyError, ServiceError, ServicePolicy, ServiceSpec,
+use hypha_core::port::PortError;
+use hypha_iceoryx2::{
+    CallEvent, CallReport, CallSendError, Iox2Client, Iox2Transport, Liveness, ReplyError,
+    ServiceError, ServicePolicy, ServiceSpec,
 };
-use hypha_iceoryx2::{CallEvent, CallReport, Iox2Client, Iox2Transport, Liveness};
 use hypha_testkit::unique_name;
 use iceoryx2::prelude::*;
 
@@ -922,7 +923,7 @@ fn abandoning_a_call_a_live_server_holds_leaves_the_server_receiving() {
 fn tools_take_only_the_observer_slots() {
     let name = service_name();
     let policy = ServicePolicy::default_service();
-    let tools: Vec<Iox2Transport> = (0..=hypha_core::port::SERVICE_OBSERVER_CLIENTS)
+    let tools: Vec<Iox2Transport> = (0..=hypha_iceoryx2::SERVICE_OBSERVER_CLIENTS)
         .map(|_| Iox2Transport::with_name(&unique_name("_hyphacli_svc")).expect("a CLI node"))
         .collect();
     let (last, admitted) = tools.split_last().expect("tools");

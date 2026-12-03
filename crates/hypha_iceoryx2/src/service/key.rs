@@ -4,8 +4,9 @@
 //! is a topic name and the hash of its message MD5 (PR #266). This is the one place that
 //! spells the key, so it can be unified with the topic streams when #266 lands.
 
-use hypha_core::port::{ServiceError, ServiceSpec};
 use hypha_wire::frame::TopicCode;
+
+use super::{ServiceError, ServiceSpec};
 
 /// The separator of the roles in a frame's code: a control character, never part of a name.
 const ROLE: char = '\u{1f}';
@@ -101,7 +102,7 @@ mod tests {
     #![expect(clippy::unwrap_used, reason = "a test of known-valid specs")]
 
     use super::{StreamKey, public_name_of_stream};
-    use hypha_core::port::{MAX_SERVICE_NAME_BYTES, ServiceSpec};
+    use crate::service::{MAX_SERVICE_NAME_BYTES, ServiceSpec};
 
     const MD5: &str = "09fb03525b03e7ea1fd3992bafd87e16";
 

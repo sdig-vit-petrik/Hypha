@@ -11,9 +11,8 @@
 use std::os::raw::{c_char, c_void};
 use std::time::Duration;
 
-use hypha_core::port::ServicePolicy;
 use hypha_node::HyphaCallbackResult;
-use hypha_node::safe::{HyphaRequest, ServiceDecl};
+use hypha_node::safe::{HyphaRequest, ServiceDecl, ServicePolicy};
 use hypha_node::status::HyphaStatus;
 use hypha_node::waitset::HyphaContextRelease;
 

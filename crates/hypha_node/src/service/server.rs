@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use hypha_core::port::ReplyError;
+use hypha_iceoryx2::ReplyError;
 
 use crate::node::HyphaNode;
 use crate::status::Error;

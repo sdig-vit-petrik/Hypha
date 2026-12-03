@@ -5,7 +5,7 @@
 //! itself: dropping the server ends every slot at once, and its clients see the
 //! disconnect (`docs/design/native-services.md` §2).
 
-use hypha_core::port::{PortError, ReplyError, ServicePolicy};
+use hypha_core::port::PortError;
 use hypha_wire::frame::{FLAG_FAILED, FLAG_REFUSED, FrameHeader, FrameMetadata};
 use iceoryx2::port::listener::Listener;
 use iceoryx2::port::notifier::Notifier;
@@ -13,6 +13,7 @@ use iceoryx2::prelude::{CallbackProgression, PortFactory as _};
 
 use super::key::StreamKey;
 use super::open::StreamFactory;
+use super::{ReplyError, ServicePolicy};
 use crate::header::Iox2FrameHeader;
 use crate::transport::{Ipc, SharedNode};
 

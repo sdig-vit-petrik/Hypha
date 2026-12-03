@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use hypha_core::port::{CallSendError, PortError, ServicePolicy};
+use hypha_core::port::PortError;
 use hypha_wire::frame::{FLAG_FAILED, FLAG_REFUSED, FrameHeader, FrameMetadata};
 use iceoryx2::identifiers::UniqueNodeId;
 use iceoryx2::port::listener::Listener;
@@ -18,6 +18,7 @@ use iceoryx2::prelude::{CallbackProgression, PortFactory as _};
 
 use super::key::StreamKey;
 use super::open::StreamFactory;
+use super::{CallSendError, ServicePolicy};
 use crate::header::Iox2FrameHeader;
 use crate::transport::{Ipc, SharedNode};
 

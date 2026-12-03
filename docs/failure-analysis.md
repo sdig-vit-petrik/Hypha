@@ -170,7 +170,7 @@ together with section 6 they are what an integrator needs from hypha.
 | O-9 | Closed 2026-11-20 as false reports. ThreadSanitizer reported two data races on memory allocated inside the library; both blocks are guarded by a mutex in safe Rust, which the sanitizer cannot see because the library is not instrumented. `scripts/tsan-suppressions.txt` ignores calls made from inside the library. Open: no ThreadSanitizer run with an instrumented Rust build exists. | Sanitizer run |
 | O-7 | This analysis has one author. It needs a review by a second person and by an integrator with a real hazard list. | 1 |
 | O-10 | No `unsafe` site of hypha has an independent review: every row of `docs/unsafe-review.tsv` reads `not reviewed`. Each site has a `// SAFETY:` comment by its author ([rust-style.md](rust-style.md)). | §6.6 |
-| O-11 | The claim on the safety layer alone rests on two duties of the carrier (§6.6). Open: a way for the application to tell that a value passed the checks which the carrier cannot skip. Also open: the service ports and the schema record are still in crates of the safety layer (#531). | §6.6 |
+| O-11 | The claim on the safety layer alone rests on two duties of the carrier (§6.6). Open: a way for the application to tell that a value passed the checks which the carrier cannot skip. | §6.6 |
 
 ## 6. Using hypha in a safety function
 
@@ -255,8 +255,10 @@ The clause numbers below are those of EN 50128:2011; this project has not checke
 
 The safety layer is four crates: `hypha_wire`, `hypha_time`, `hypha_core` and `hypha_cycle`.
 
-- They hold about 5,300 code lines, without tests, comments and blank lines.
-- About 420 of those lines are not the safety layer and are still to move: the service ports in `hypha_core` and the schema record in `hypha_wire` (O-11).
+- They hold about 5,000 code lines, without tests, comments and blank lines.
+- The service ports are not among them: they are in `hypha_iceoryx2`, under its `services` feature, so the minimal build holds none of them.
+- About 190 of those lines are the schema record in `hypha_wire`: a codec with a CRC that the safety function does not use. FSR-04 rests on the schema hash in the frame; the record lets a tool find the definition of that hash.
+- The schema record stays in `hypha_wire`, which owns codecs and CRCs. The transport's schema store writes and reads it and the schema cache of `hypha_support` parses it, and `hypha_wire` is the lowest crate both can see. It is fuzzed and property-tested there. Moving it would put a codec in the transport or make the transport depend on `hypha_support`.
 - From outside the workspace they use `crc-fast` (`hypha_wire`), `rustix` for the clock call (`hypha_time`) and the `log` facade (`hypha_cycle`). `hypha_core` uses none.
 - None of them depends on iceoryx2, on a crate of the carrier or on `hypha_support`, which holds the pure rules outside the safety layer: the parameter file with its parser, the replay rules, the clock barrier, the schema cache and the introspection registry.
 - `scripts/check-deps.sh` (run by `./check.sh`) fails when one of the four gains a dependency, inside the workspace or outside it.
@@ -344,7 +346,6 @@ The two-library layout (prototype):
 - A node on the minimal library and a node on the full library share one bus: the frame and its checks are the same code. The same script shows it for one topic, in both directions. AoU-12 and AoU-13 still apply to what else runs in the domain of a safety function.
 - Not done: the `[log]` table reaches no engine in this layout, the engine's lines carry no simulated time (it has its own copy of `hypha_time`), `libhypha_ext` is not installed, and the C++ SDK does not use it.
 - It is not installed and no C++ target links it. The tests of `hypha_node` and `hypha_iceoryx2` run against it with `--no-default-features`; the tests of `hypha_ffi` and the C++ tests do not.
-- The service types of `hypha_core` (`port/service.rs`, policy values with no code path into them) are still compiled.
 
 What the subset does not show:
 

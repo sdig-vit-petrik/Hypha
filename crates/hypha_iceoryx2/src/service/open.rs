@@ -3,7 +3,7 @@
 
 use core::time::Duration;
 
-use hypha_core::port::{PortError, ServerHolder, ServiceError, ServicePolicy, ServiceSpec};
+use hypha_core::port::PortError;
 use iceoryx2::node::{NodeState, NodeView as _};
 use iceoryx2::port::notifier::{Notifier, NotifierCreateError};
 use iceoryx2::port::port_name::PortName;
@@ -15,6 +15,7 @@ use iceoryx2::service::builder::request_response::{
 };
 
 use super::key::StreamKey;
+use super::{ServerHolder, ServiceError, ServicePolicy, ServiceSpec};
 use crate::header::Iox2FrameHeader;
 use crate::notification::EventLimits;
 use crate::transport::{Ipc, SharedNode};
