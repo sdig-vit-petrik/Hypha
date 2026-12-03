@@ -28,6 +28,6 @@ hypha_generate_messages(PACKAGE sensor_msgs
   MSG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/msgs/sensor_msgs"
   SRV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/srvs/sensor_msgs")
 
-add_executable(hypha_package_consumer main.cpp sensor_companions.cpp standard_services.cpp)
+add_executable(hypha_package_consumer main.cpp standard_services.cpp)
 target_link_libraries(hypha_package_consumer PRIVATE
   hypha::sdk consumer_msgs sensor_msgs_additions)

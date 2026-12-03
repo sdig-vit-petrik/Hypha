@@ -53,8 +53,8 @@ struct StepFailure : std::runtime_error
 
 }  // namespace detail
 
-/// @brief The base of every cycle port: Latest, Arrivals, Output and the ports of a
-///        companion such as hypha::Transforms.
+/// @brief The base of every cycle port: Latest, Arrivals, Output and a port an application
+///        builds from them.
 ///
 /// A port registers with its cycle by address, so it is neither copied nor moved.
 class Port
