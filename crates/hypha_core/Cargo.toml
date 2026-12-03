@@ -1,6 +1,6 @@
 [package]
 name = "hypha_core"
-description = "Shared message traits, frame validation, ports, dispatch limits, timers, and node introspection."
+description = "Shared message traits, frame validation, ports, dispatch limits and timers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

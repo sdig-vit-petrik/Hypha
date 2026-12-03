@@ -41,9 +41,9 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 | Wire frame, codec, CRC | `hypha_wire` | `hypha_iceoryx2`, `hypha_node`, `hypha-cxx` |
 | Time, duration, cadence, clocks | `hypha_time` | ad-hoc clock math in `hypha_ffi` / `hypha-cxx` / `apps/` |
 | `.msg`/`.srv` parsing, MD5, codegen | `hypha_msgdef`, `hypha_msggen` | runtime crates or `apps/` |
-| Frame validation, ports, introspection | `hypha_core` | `hypha_ffi`, `hypha-cxx`, `apps/` |
+| Frame validation, ports | `hypha_core` | `hypha_ffi`, `hypha-cxx`, `apps/` |
 | Cycle history, capture, input supervision, cycle schedules | `hypha_cycle` | `hypha_ffi`, `hypha-cxx` |
-| Params, input port limits, schema cache, replay rules, clock barrier | `hypha_support` (outside the safety layer) | `hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_ffi`, `hypha-cxx` |
+| Params, input port limits, schema cache, replay rules, clock barrier, introspection | `hypha_support` (outside the safety layer) | `hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_ffi`, `hypha-cxx` |
 | Logging engine | `hypha_log` | `hypha_ffi`, `apps/` |
 | iceoryx2 services, QoS, loans | `hypha_iceoryx2` | any other crate or `apps/` |
 | Node runtime, WaitSet, safe Rust API | `hypha_node` (`safe`) | `hypha_ffi` (C wrappers only) |

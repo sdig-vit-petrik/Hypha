@@ -1,17 +1,17 @@
 //! The node introspection: endpoint/cycle rows and the serialized snapshot of one node.
 //! A row handle removes its row when it is dropped.
 
-use hypha_core::introspection::{
-    CycleRow, EndpointRow, Identity, InputBindingRow, InputMode, InputRole, Snapshot,
-};
 use hypha_msgs::hypha_msgs::{
     IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput, NodeIntrospection,
+};
+use hypha_support::introspection::{
+    CycleRow, EndpointRow, Identity, InputBindingRow, InputMode, InputRole, Snapshot,
 };
 
 use crate::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 use crate::node::HyphaNode;
 
-pub(crate) use hypha_core::introspection::{IntrospectionRegistry, IntrospectionRow, Row};
+pub(crate) use hypha_support::introspection::{IntrospectionRegistry, IntrospectionRow, Row};
 
 /// The capture mode of an input binding, from its ABI options.
 pub(crate) fn input_mode(options: &HyphaCycleBindingOptions) -> InputMode {
@@ -87,7 +87,7 @@ fn input_message(row: &InputBindingRow) -> IntrospectedInput {
             (IntrospectedInput::MODE_QUEUED, samples)
         }
     };
-    let supervision = row.supervision.unwrap_or(hypha_core::introspection::Supervision {
+    let supervision = row.supervision.unwrap_or(hypha_support::introspection::Supervision {
         silence_nanos: 0,
         stagnation_nanos: 0,
         ignored: false,

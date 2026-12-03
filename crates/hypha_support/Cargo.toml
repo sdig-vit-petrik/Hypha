@@ -1,6 +1,6 @@
 [package]
 name = "hypha_support"
-description = "Pure rules that no safety function needs: the parameter file, the replay rules, the clock barrier and the schema cache."
+description = "Pure rules that no safety function needs: the parameter file, the replay rules, the clock barrier, the schema cache and node introspection."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

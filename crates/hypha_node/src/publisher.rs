@@ -168,10 +168,10 @@ pub(crate) fn open_publisher(
         node_sent: None,
         introspection: crate::introspection::IntrospectionRow::new(
             &node.introspection,
-            crate::introspection::Row::Publisher(hypha_core::introspection::EndpointRow {
+            crate::introspection::Row::Publisher(hypha_support::introspection::EndpointRow {
                 latched: settings.latch,
                 md5: md5.to_owned(),
-                ..hypha_core::introspection::EndpointRow::new(name, data_type)
+                ..hypha_support::introspection::EndpointRow::new(name, data_type)
             }),
         ),
     })

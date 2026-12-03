@@ -81,10 +81,10 @@ fn create_framework_subscriber(
         rejection_report: super::RejectionReport::default(),
         introspection: crate::introspection::IntrospectionRow::new(
             introspection,
-            crate::introspection::Row::Subscriber(hypha_core::introspection::EndpointRow {
+            crate::introspection::Row::Subscriber(hypha_support::introspection::EndpointRow {
                 queue_depth: depth,
                 md5: md5.to_owned(),
-                ..hypha_core::introspection::EndpointRow::new(topic, data_type)
+                ..hypha_support::introspection::EndpointRow::new(topic, data_type)
             }),
         ),
     }))

@@ -6,13 +6,11 @@
 //! - `message`: message trait and schema identity abstractions
 //! - `dispatch`: `WaitSet` dispatch limits and fairness budgets
 //! - `timer`: polled timer cadence state
-//! - `introspection`: node manifest and configuration introspection records
 
 extern crate alloc;
 
 pub mod dispatch;
 pub mod frame_validation;
-pub mod introspection;
 pub mod message;
 pub mod port;
 pub mod timer;

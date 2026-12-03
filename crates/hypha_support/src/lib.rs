@@ -3,14 +3,15 @@
 //! The safety layer is `hypha_wire`, `hypha_time`, `hypha_core` and `hypha_cycle`
 //! (`docs/failure-analysis.md` §6.6). This crate holds the transport-independent rules of
 //! the areas outside it: the parameter file and the limits of an input port read from it,
-//! the replay rules, the acknowledgement rules of a lockstep `/clock`, and the schema
-//! cache. It depends on the safety layer; no crate of the safety layer depends on it
+//! the replay rules, the acknowledgement rules of a lockstep `/clock`, the schema cache,
+//! and the introspection rows and registry of a node. It depends on the safety layer; no crate of the safety layer depends on it
 //! (`scripts/check-deps.sh`).
 
 #![forbid(unsafe_code)]
 
 /// Acknowledgement rules of a lockstep `/clock`: the player and the clock driver.
 pub mod clock_barrier;
+pub mod introspection;
 pub mod parameter_constraints;
 pub mod parameters;
 mod parameters_load;

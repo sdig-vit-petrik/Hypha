@@ -47,7 +47,7 @@ pub fn cycle_create(
         snapshots,
         introspection: IntrospectionRow::new(
             &node.introspection,
-            Row::Cycle(hypha_core::introspection::CycleRow {
+            Row::Cycle(hypha_support::introspection::CycleRow {
                 name: name.to_owned(),
                 period_nanos: u64::try_from(period_nanos).ok().filter(|period| *period > 0),
                 inputs: 0,
@@ -134,14 +134,14 @@ pub(crate) fn bind_input(
     registration.input_options.push(selected);
     registration.port_names.push(String::new());
     let role = if selected.optional == 0 {
-        hypha_core::introspection::InputRole::Required
+        hypha_support::introspection::InputRole::Required
     } else {
-        hypha_core::introspection::InputRole::Optional
+        hypha_support::introspection::InputRole::Optional
     };
     let subscriber_row = input.inner.subscriber.as_deref().map(|s| s.introspection.id());
     registration.input_rows.push(IntrospectionRow::new(
         &set.node().introspection,
-        Row::InputBinding(hypha_core::introspection::InputBindingRow {
+        Row::InputBinding(hypha_support::introspection::InputBindingRow {
             cycle: cycle.name().to_owned(),
             index,
             topic: input.inner.topic.clone(),
@@ -180,9 +180,9 @@ pub fn cycle_bind_output(
         Err(error) => return Err((error, owned)),
     };
     let OutputSlot { mut registration, index } = slot;
-    owned
-        .introspection
-        .bind_output(hypha_core::introspection::CycleOutputRow { cycle: cycle.name().to_owned() });
+    owned.introspection.bind_output(hypha_support::introspection::CycleOutputRow {
+        cycle: cycle.name().to_owned(),
+    });
     registration.outputs.push(CycleOutput { publisher: owned });
     cycle.introspection.set_cycle_bindings(registration.inputs.len(), registration.outputs.len());
     Ok(index)

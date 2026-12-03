@@ -170,7 +170,7 @@ together with section 6 they are what an integrator needs from hypha.
 | O-9 | Closed 2026-11-20 as false reports. ThreadSanitizer reported two data races on memory allocated inside the library; both blocks are guarded by a mutex in safe Rust, which the sanitizer cannot see because the library is not instrumented. `scripts/tsan-suppressions.txt` ignores calls made from inside the library. Open: no ThreadSanitizer run with an instrumented Rust build exists. | Sanitizer run |
 | O-7 | This analysis has one author. It needs a review by a second person and by an integrator with a real hazard list. | 1 |
 | O-10 | No `unsafe` site of hypha has an independent review: every row of `docs/unsafe-review.tsv` reads `not reviewed`. Each site has a `// SAFETY:` comment by its author ([rust-style.md](rust-style.md)). | §6.6 |
-| O-11 | The claim on the safety layer alone rests on two duties of the carrier (§6.6). Open: a way for the application to tell that a value passed the checks which the carrier cannot skip. Also open: the introspection registry, the service ports and the schema record are still in crates of the safety layer (#531). | §6.6 |
+| O-11 | The claim on the safety layer alone rests on two duties of the carrier (§6.6). Open: a way for the application to tell that a value passed the checks which the carrier cannot skip. Also open: the service ports and the schema record are still in crates of the safety layer (#531). | §6.6 |
 
 ## 6. Using hypha in a safety function
 
@@ -255,10 +255,10 @@ The clause numbers below are those of EN 50128:2011; this project has not checke
 
 The safety layer is four crates: `hypha_wire`, `hypha_time`, `hypha_core` and `hypha_cycle`.
 
-- They hold about 5,500 code lines, without tests, comments and blank lines.
-- About 630 of those lines are not the safety layer and are still to move: the introspection registry and the service ports in `hypha_core`, and the schema record in `hypha_wire` (O-11).
+- They hold about 5,300 code lines, without tests, comments and blank lines.
+- About 420 of those lines are not the safety layer and are still to move: the service ports in `hypha_core` and the schema record in `hypha_wire` (O-11).
 - From outside the workspace they use `crc-fast` (`hypha_wire`), `rustix` for the clock call (`hypha_time`) and the `log` facade (`hypha_cycle`). `hypha_core` uses none.
-- None of them depends on iceoryx2, on a crate of the carrier or on `hypha_support`, which holds the pure rules outside the safety layer: the parameter file with its parser, the replay rules, the clock barrier and the schema cache.
+- None of them depends on iceoryx2, on a crate of the carrier or on `hypha_support`, which holds the pure rules outside the safety layer: the parameter file with its parser, the replay rules, the clock barrier, the schema cache and the introspection registry.
 - `scripts/check-deps.sh` (run by `./check.sh`) fails when one of the four gains a dependency, inside the workspace or outside it.
 - Capture and the schedules still have a replay case: a capture on replay time (`CaptureClock::Replay`) and the deadlines of a replay window (`replay_steps`). That code is in the safety layer and runs only on simulated time (AoU-17).
 

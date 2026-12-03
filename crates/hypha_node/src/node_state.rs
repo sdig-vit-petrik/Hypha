@@ -9,9 +9,9 @@
 //! arrived. A `WARN` check shows in the state and changes nothing else. Reading the state
 //! has no side effect.
 
-use hypha_core::introspection::{EndpointRow, InputBindingRow, InputRole};
 use hypha_cycle::ExecutionCounters;
 use hypha_msgs::hypha_msgs::{CycleState, NodeCheck, NodeState, RequiredInput};
+use hypha_support::introspection::{EndpointRow, InputBindingRow, InputRole};
 
 use crate::cycle::InputCounts;
 use crate::cycle::{

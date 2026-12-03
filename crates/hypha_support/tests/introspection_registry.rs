@@ -1,6 +1,6 @@
 //! Introspection rows follow their handle lifetime.
 
-use hypha_core::introspection::{
+use hypha_support::introspection::{
     CycleOutputRow, EndpointRow, Identity, InputBindingRow, InputMode, InputRole,
     IntrospectionRegistry, IntrospectionRow, Row, Supervision,
 };

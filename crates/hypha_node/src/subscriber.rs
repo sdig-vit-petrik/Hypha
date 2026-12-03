@@ -491,10 +491,10 @@ fn open(
         rejection_report: RejectionReport::default(),
         introspection: crate::introspection::IntrospectionRow::new(
             &node.introspection,
-            crate::introspection::Row::Subscriber(hypha_core::introspection::EndpointRow {
+            crate::introspection::Row::Subscriber(hypha_support::introspection::EndpointRow {
                 queue_depth: depth,
                 md5: md5.to_owned(),
-                ..hypha_core::introspection::EndpointRow::new(&name, data_type)
+                ..hypha_support::introspection::EndpointRow::new(&name, data_type)
             }),
         ),
     }))
