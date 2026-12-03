@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use hypha_core::parameters::Parameters;
+use hypha_support::parameters::Parameters;
 use libfuzzer_sys::fuzz_target;
 
 fn root() -> &'static PathBuf {

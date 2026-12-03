@@ -50,8 +50,9 @@ flowchart TD
     SDK --> NODE
 
     subgraph CORE_LAYER["Core Middleware Engine (memory-safe Rust, no backend)"]
-        CYCLE["hypha_cycle<br/>cycle history, capture, supervision, schema cache, replay rules"]
-        CORE["hypha_core<br/>frame validation, message traits, dispatch limits,<br/>parameters, timers, introspection registry, port values"]
+        SUPPORT["hypha_support<br/>parameter file, port limits, schema cache,<br/>replay rules, clock barrier"]
+        CYCLE["hypha_cycle<br/>cycle history, capture, verdict, supervision, scheduling"]
+        CORE["hypha_core<br/>frame validation, message traits, dispatch limits,<br/>timers, introspection registry, port values"]
         MSGS["hypha_msgs<br/>canonical ROS 1 messages"]
         MSGDEF["hypha_msgdef<br/>.msg and .srv parser, MD5 identity"]
         LOG["hypha_log<br/>logging engine"]
@@ -61,13 +62,15 @@ flowchart TD
         end
     end
 
+    NODE --> SUPPORT
     NODE --> CYCLE
     NODE --> CORE
     NODE --> MSGS
     NODE --> MSGDEF
     NODE --> LOG
+    SUPPORT --> CYCLE
+    SUPPORT --> CORE
     CYCLE --> CORE
-    CYCLE --> MSGS
     MSGS --> CORE
     CORE --> TIME
     CORE --> WIRE
@@ -148,8 +151,9 @@ down.
 
 | Crate | Owns | Depends on |
 |---|---|---|
-| `hypha_core` | Message traits, frame validation, dispatch limits, parameter parsing, timers, the node introspection rows (typed facts, no text) and the registry that holds them, and the transport values and rules in `hypha_core::port` (topic specs, names, pattern matcher, errors). | the leaf crates (`hypha_time`, `hypha_wire`) and `toml` |
-| `hypha_cycle` | Bounded sample history, capture, the held sample, input verdicts, supervision, queued-work budget, overflow discard, iteration order, output policy, replay fidelity, schema and identity caches (generic over `SchemaTransport`), port table rules, execution counters, and lockstep replay scheduling (`clock_barrier`, `timer_schedule`, `trigger_schedule`, `replay_progress`, `replay_steps`, `process_restart`). `#![forbid(unsafe_code)]`. | `hypha_core`, `hypha_msgs`, `hypha_time`, `hypha_wire`, `log` |
+| `hypha_core` | Message traits, frame validation, dispatch limits, timers, the node introspection rows (typed facts, no text) and the registry that holds them, and the transport values and rules in `hypha_core::port` (topic specs, names, pattern matcher, errors). | the leaf crates (`hypha_time`, `hypha_wire`) |
+| `hypha_cycle` | Bounded sample history, capture, the held sample, input verdicts, supervision, queued-work budget, overflow discard, iteration order, output policy, execution counters, and the schedules of a cycle (`timer_schedule`, `trigger_schedule`, `replay_steps`). `#![forbid(unsafe_code)]`. | `hypha_core`, `hypha_time`, `hypha_wire`, `log` |
+| `hypha_support` | The pure rules outside the safety layer ([failure-analysis.md](failure-analysis.md) §6.6): the parameter file (`parameters`, `parameter_constraints`), the limits of an input port read from it (`port_limits`), replay fidelity, the schema and identity caches (generic over `SchemaTransport`), and the lockstep replay rules (`clock_barrier`, `replay_progress`, `process_restart`). `#![forbid(unsafe_code)]`. | `hypha_core`, `hypha_cycle`, `hypha_wire`, `toml` |
 | `hypha_msgdef` | ROS 1 message definitions: the `.msg` and `.srv` parser, the dependency walk over a set of definitions, the definition-text reader and the MD5 identity rule. The only message parser in the workspace; `hypha_msggen`, the SDK and the tools use it. | `std` only |
 | `hypha_sys` | The operating-system calls that need `unsafe`, behind safe functions: the SIGINT, SIGTERM and SIGBUS handlers and the process stop flag they set, a read-only file map (`map_read_only`, the player's recording), a child's parent-death signal (`set_parent_death_signal`, the launch supervisor). | `libc` |
 | `hypha_node` | The node runtime as safe Rust functions (`hypha_node::safe`): nodes, publishers, subscribers, the `WaitSet`, cycles, configuration, the publishers and subscribers of the replay progress topic, and the node state. The C types of the ABI, which its functions take; the C callbacks reach it as trait objects (`DeliveryHandler`, `IntervalHandler`, `CycleStepHandler`) that `hypha_ffi` builds. It names the backend once, implements `SchemaTransport` for it and owns the run of a `WaitSet`. `safe` also re-exports the items of the crates below that the Rust SDK names, such as the two `hypha_sys` calls a tool needs. | all of the above, `hypha_iceoryx2`, `hypha_sys` |
@@ -159,7 +163,8 @@ down.
 | `hypha_testing_mcap` | Test only, not below the C ABI: the MCAP reader of the C++ testing component's golden-sample replay (`hypha::testing::McapReplay`). A safe `Reader` (whole file in memory, at most 1 GiB, every CRC checked; channels with type name, encodings and the recorder's `md5sum` metadata; selected topics in log-time order, ties in file order) and a thin C API `hypha_mcap_*` in `src/ffi.rs`, header `include/hypha/testing/mcap_reader.h` (cbindgen, `scripts/gen-mcap-reader-header.sh`). A static library; not in `libhypha_ffi`, and no workspace crate depends on it. | `mcap` (the version and features `hypha_tools` locks), no workspace crate |
 
 - `hypha_cycle` never names a backend and never depends back
-  on `hypha_node`. `hypha_node` never depends on `hypha_ffi`, and contains no
+  on `hypha_node`. No crate of the safety layer (`hypha_wire`, `hypha_time`, `hypha_core`,
+  `hypha_cycle`) depends on `hypha_support`. `hypha_node` never depends on `hypha_ffi`, and contains no
   `extern "C"` function of the ABI.
 - `unsafe` is only in `hypha_ffi` (the C boundary, the owners of the C callbacks and
   their contexts, and the cycle handle), `hypha_ext` (the C boundary of the second
@@ -178,7 +183,9 @@ down.
   `hypha_node` depends on `hypha_iceoryx2` and on `hypha_sys`; only `hypha_ffi` and `hypha_sdk` on
   `hypha_node` (and a tool's test, as a dev-dependency); `hypha_sdk` on `hypha_node` alone;
   nothing on `hypha_ffi` or `hypha_ext`; `hypha_testing_mcap` on no workspace crate and nothing on it; and a
-  package under `apps/` uses `hypha_sdk` and `hypha_testkit` alone. `check.sh` runs it, and once more on a forbidden edge it must refuse.
+  package under `apps/` uses `hypha_sdk` and `hypha_testkit` alone. Each crate of the safety layer
+  names the workspace crates and the crates from outside it may use: `hypha_wire` `crc-fast`,
+  `hypha_time` `rustix`, `hypha_core` none, `hypha_cycle` `log`. `check.sh` runs it, and once more on a forbidden edge it must refuse.
 - A `WaitSet` co-owns its node (`Arc<HyphaNode>`), so the node outlives every
   `WaitSet` on it. `hypha_node_destroy` drops the node's default `WaitSet` first,
   because that `WaitSet` holds a share of the node that would otherwise keep it alive.
@@ -553,7 +560,7 @@ Each ring tests only what it adds and trusts the inner rings to have tested thei
 
 | Ring | Crates | What its tests own | What it must not re-test |
 |---|---|---|---|
-| **1. Pure core** | `hypha_wire`, `hypha_time`, `hypha_msgdef`, `hypha_msggen`, `hypha_core`, `hypha_cycle`, `hypha_log` | All logic matrices, edge cases, state machines, and `proptest` invariants (codecs, clocks, TOML rules, supervision, triggers, replay cuts). | — |
+| **1. Pure core** | `hypha_wire`, `hypha_time`, `hypha_msgdef`, `hypha_msggen`, `hypha_core`, `hypha_cycle`, `hypha_support`, `hypha_log` | All logic matrices, edge cases, state machines, and `proptest` invariants (codecs, clocks, TOML rules, supervision, triggers, replay cuts). | — |
 | **2. Transport** | `hypha_iceoryx2` | IPC mechanics only: SHM loans, service open races, dead-node reclaim, QoS stamping, WaitSet wakes, crash/SIGKILL handling. | Wire/codec edge cases, cycle or TOML rules. |
 | **3. Node runtime** | `hypha_node`, `hypha_sdk` | Orchestration between core and transport: WaitSet loop, lockstep `/clock_progress`, stream discovery, rewind/shutdown lifecycle. | Pure state-machine permutations already proven in `hypha_cycle`. |
 | **4. C ABI** | `hypha_ffi` | FFI boundary contracts only: null/invalid args, buffer-too-small, status mapping, ownership/drop, 1 smoke call per symbol (`argument_preamble`). | Cycle or replay permutation matrices. |

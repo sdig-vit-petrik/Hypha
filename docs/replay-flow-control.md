@@ -144,7 +144,7 @@ settles the last value again, so that every participant reports its next event (
 that data. Then each value is the earliest `next_nanos` of the participants, at most the chunk's
 value, and is settled before the next. A cycle therefore runs one event time per value: a chunk of
 many deadlines no longer reaches the next node as one burst. The rules are
-`round_state` and `next_value` of `hypha_cycle::clock_barrier`; the design and its measurements
+`round_state` and `next_value` of `hypha_support::clock_barrier`; the design and its measurements
 are in [design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md).
 
 Data in flight is bounded by one chunk. The rule: **a chunk closed at `T` holds every message
@@ -227,7 +227,7 @@ at the first deadline it has not run, so the player keeps waiting for it instead
 A simulator that publishes `/clock` itself is the scheduler, as the player is. This section is the
 lockstep (`HYPHA_ENABLE_LOCKSTEP=1`); without it the driver runs open loop (4.6). Its step is a rate
 cycle marked as clock driver (`Cycle::setClockDriver`, C ABI `hypha_cycle_set_clock_driver`); the
-cycle's period is the driver's step. The rules live once, in `hypha_cycle::clock_barrier`;
+cycle's period is the driver's step. The rules live once, in `hypha_support::clock_barrier`;
 `hypha play` reaches them through `hypha::clock_barrier`.
 
 - Rounds: the driver settles each value as the player does (4.3, step 4). Required participants

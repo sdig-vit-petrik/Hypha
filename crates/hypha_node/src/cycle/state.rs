@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hypha_core::introspection::Supervision;
-use hypha_cycle::clock_barrier::check_clock_value;
 use hypha_cycle::{CycleRuntime, StagedMessage};
+use hypha_support::clock_barrier::check_clock_value;
 
 use super::image::{EmissionView, ImageView, OutputBuffer};
 use super::source::CycleInputSource;

@@ -30,7 +30,7 @@ row from a test run.
 | FSR-15 | `hypha_core/timer_missed_count`, `hypha_core/timer_reset`, `hypha_time/cadence_policies` |  |
 | FSR-16 | `hypha_time/clock`, `hypha_time/cross_process_monotonic`, `cxx:test_clock` |  |
 | FSR-17 | `hypha_node/runtime`, `cxx:test_clock_driver`, `cxx:test_time_jump` |  |
-| FSR-18 | `hypha_core/parameters`, `hypha_core/parameter_constraints`, `hypha_node/runtime`, `hypha_ffi/parameter_boundary`, `cxx:test_parameters` |  |
+| FSR-18 | `hypha_support/parameters`, `hypha_support/parameter_constraints`, `hypha_node/runtime`, `hypha_ffi/parameter_boundary`, `cxx:test_parameters` |  |
 | FSR-19 | `run:check`; `scripts/check-deps.sh` (`check.sh`): only `hypha_node` depends on `hypha_iceoryx2`, and no Rust crate depends on `hypha_ffi`; `check.sh` checks the generated header |  |
 | FSR-20 | `cxx:*`, `hypha_sdk/*` |  |
 | FSR-21 | `hypha_msggen/*`, `hypha_msgs/messages`; the installed SDK flow (`scripts/test-installed-sdk.sh`) |  |

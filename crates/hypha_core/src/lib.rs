@@ -4,7 +4,6 @@
 //! - `port`: topic specs, reserved names (`/hypha/`), wildcards, `QoS` values, port errors
 //! - `frame_validation`: frame header/CRC/sequence/timestamp validation rules
 //! - `message`: message trait and schema identity abstractions
-//! - `parameters` / `parameters_load` / `parameter_constraints`: TOML config loader, `${ENV}`, `include`, range checks
 //! - `dispatch`: `WaitSet` dispatch limits and fairness budgets
 //! - `timer`: polled timer cadence state
 //! - `introspection`: node manifest and configuration introspection records
@@ -15,9 +14,6 @@ pub mod dispatch;
 pub mod frame_validation;
 pub mod introspection;
 pub mod message;
-pub mod parameter_constraints;
-pub mod parameters;
-mod parameters_load;
 pub mod port;
 pub mod timer;
 

@@ -11,7 +11,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use hypha_cycle::clock_barrier::{Activity, DriverAction, DriverOptions, DriverSchedule};
+use hypha_support::clock_barrier::{Activity, DriverAction, DriverOptions, DriverSchedule};
 
 /// Counts the allocations made by the thread that has counting switched on.
 struct CountingAllocator;

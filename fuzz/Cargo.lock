@@ -870,7 +870,6 @@ version = "0.3.0"
 dependencies = [
  "hypha_time",
  "hypha_wire",
- "toml",
 ]
 
 [[package]]
@@ -878,7 +877,6 @@ name = "hypha_cycle"
 version = "0.3.0"
 dependencies = [
  "hypha_core",
- "hypha_msgs",
  "hypha_time",
  "hypha_wire",
  "log",
@@ -892,6 +890,7 @@ dependencies = [
  "hypha_core",
  "hypha_msgdef",
  "hypha_msgs",
+ "hypha_support",
  "hypha_tools",
  "hypha_wire",
  "libfuzzer-sys",
@@ -952,6 +951,7 @@ dependencies = [
  "hypha_log",
  "hypha_msgdef",
  "hypha_msgs",
+ "hypha_support",
  "hypha_sys",
  "hypha_time",
  "hypha_wire",
@@ -963,6 +963,16 @@ name = "hypha_sdk"
 version = "0.3.0"
 dependencies = [
  "hypha_node",
+]
+
+[[package]]
+name = "hypha_support"
+version = "0.3.0"
+dependencies = [
+ "hypha_core",
+ "hypha_cycle",
+ "hypha_wire",
+ "toml",
 ]
 
 [[package]]

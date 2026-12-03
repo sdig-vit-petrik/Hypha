@@ -5,7 +5,7 @@
 use std::os::raw::c_char;
 
 use hypha_cycle::SupervisionLimits;
-use hypha_cycle::port_limits::{Declared, Port, PortError, supervise};
+use hypha_support::port_limits::{Declared, Port, PortError, supervise};
 
 use super::registration::CycleStep;
 use super::state::CycleId;

@@ -135,8 +135,8 @@ tests = [
 [[requirement]]
 id = "FSR-18"
 tests = [
-  "hypha_core/parameters",
-  "hypha_core/parameter_constraints",
+  "hypha_support/parameters",
+  "hypha_support/parameter_constraints",
   "hypha_node/runtime",
   "hypha_ffi/parameter_boundary",
   "cxx:test_parameters",

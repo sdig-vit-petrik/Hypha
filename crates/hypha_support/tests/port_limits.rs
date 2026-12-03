@@ -7,9 +7,9 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hypha_core::parameters::Parameters;
 use hypha_cycle::SupervisionLimits;
-use hypha_cycle::port_limits::{Declared, Port, PortError, Supervision, supervise};
+use hypha_support::parameters::Parameters;
+use hypha_support::port_limits::{Declared, Port, PortError, Supervision, supervise};
 
 const MILLI: u64 = 1_000_000;
 const HOUR: u64 = 3_600_000 * MILLI;
@@ -198,11 +198,11 @@ fn the_first_unknown_key_in_sorted_order_is_reported_as_one_dotted_name() {
 fn a_declared_limit_that_is_absent_is_missing() {
     assert_eq!(
         Call::on(KEYS, "unlimited").declared(SILENCE).run(),
-        Err(PortError::Missing(hypha_cycle::port_limits::MISSING_SILENCE.to_owned()))
+        Err(PortError::Missing(hypha_support::port_limits::MISSING_SILENCE.to_owned()))
     );
     assert_eq!(
         Call::on(KEYS, "stalled").run(),
-        Err(PortError::Missing(hypha_cycle::port_limits::MISSING_SILENCE.to_owned()))
+        Err(PortError::Missing(hypha_support::port_limits::MISSING_SILENCE.to_owned()))
     );
 }
 
@@ -438,7 +438,7 @@ fn the_rule_is_decided_from_unsupervised_alone() {
     let required = Call::on(RULE, "bare").declared(REQUIRED).run();
     assert_eq!(
         required,
-        Err(PortError::Missing(hypha_cycle::port_limits::MISSING_SILENCE.to_owned()))
+        Err(PortError::Missing(hypha_support::port_limits::MISSING_SILENCE.to_owned()))
     );
     assert_eq!(silence_of(&Call::on(RULE, "limited").declared(REQUIRED).run()), Some(200 * MILLI));
     // An unsupervised input: never a limit, and the key is refused.

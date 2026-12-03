@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::CaptureMode;
+use hypha_cycle::CaptureMode;
 
 /// How far ahead of its cut, in periods, a sample may be stamped before a replay
 /// step reports it as a time-base mismatch.

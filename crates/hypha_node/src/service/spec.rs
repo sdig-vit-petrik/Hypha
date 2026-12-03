@@ -8,8 +8,8 @@
 
 use std::time::Duration;
 
-use hypha_core::parameters::ParamValue;
 use hypha_core::port::{ServiceError, ServicePolicy, ServiceSpec};
+use hypha_support::parameters::ParamValue;
 
 use crate::config::HyphaConfig;
 use crate::node::HyphaNode;

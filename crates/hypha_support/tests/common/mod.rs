@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hypha_core::parameters::{ParameterLoadError, Parameters};
+use hypha_support::parameters::{ParameterLoadError, Parameters};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 

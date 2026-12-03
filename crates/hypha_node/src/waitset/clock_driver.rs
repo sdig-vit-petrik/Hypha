@@ -6,10 +6,10 @@
 use std::time::{Duration, Instant};
 
 use hypha_core::message::DecodeOwned as _;
-use hypha_cycle::clock_barrier::{
+use hypha_msgs::hypha_msgs::ReplayProgress;
+use hypha_support::clock_barrier::{
     Activity, DriverAction, DriverOptions, DriverSchedule, clock_payload,
 };
-use hypha_msgs::hypha_msgs::ReplayProgress;
 
 use super::dispatch::{CallbackDispatcher, fail_with, record_action};
 use super::registrations::{Request, attach};
@@ -48,7 +48,7 @@ pub(crate) fn attach_driver_cycle(
 ) -> Result<HyphaAttachmentId, Error> {
     let registration = cycle;
     let factor = setup.options.real_time_factor;
-    let lockstep = hypha_cycle::clock_barrier::lockstep_from_env().map_err(|reason| {
+    let lockstep = hypha_support::clock_barrier::lockstep_from_env().map_err(|reason| {
         log::error!(target: "hypha", "hypha: clock driver '{}' is refused: {reason}", registration.name());
         Error::InvalidArgument
     })?;
@@ -162,7 +162,7 @@ impl CallbackDispatcher<'_> {
                 Ok(Progression::Continue)
             }
             DriverAction::Unsettled { busy } => {
-                log::error!(target: "hypha", "hypha: clock driver '{}': a /clock value does not settle: '{}' still send or hold steps at it after {} rounds, and no clock rises: a loop with no delay", cycle.name(), busy.join("', '"), hypha_cycle::clock_barrier::MAX_FRUITLESS_ROUNDS);
+                log::error!(target: "hypha", "hypha: clock driver '{}': a /clock value does not settle: '{}' still send or hold steps at it after {} rounds, and no clock rises: a loop with no delay", cycle.name(), busy.join("', '"), hypha_support::clock_barrier::MAX_FRUITLESS_ROUNDS);
                 Err(Error::Timeout)
             }
             DriverAction::Fail { silent, last_clock_nanos } => {

@@ -213,7 +213,7 @@ fn a_progress_input_keeps_one_report_of_each_publisher_and_counts_a_burst_past_i
     let message = (
         ReplayProgress::TYPE_NAME,
         ReplayProgress::SCHEMA_HASH,
-        hypha_cycle::replay_progress::REPLAY_PROGRESS_DEFINITION,
+        hypha_support::replay_progress::REPLAY_PROGRESS_DEFINITION,
     );
     let drain = |input: &HyphaSubscriber| {
         (std::iter::from_fn(|| receive(input)).count(), input.missing_sequences())

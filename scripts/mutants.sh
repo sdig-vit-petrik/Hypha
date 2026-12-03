@@ -20,6 +20,7 @@ CORE_CRATES=(
   hypha_msgdef
   hypha_core
   hypha_cycle
+  hypha_support
 )
 
 if [[ "${1:-}" == "--diff" ]]; then

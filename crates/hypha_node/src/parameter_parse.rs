@@ -6,7 +6,7 @@
 use std::os::raw::c_char;
 use std::ptr;
 
-use hypha_core::parameters::{ListElement, ParamValue, Parameters};
+use hypha_support::parameters::{ListElement, ParamValue, Parameters};
 
 use crate::config::HyphaConfig;
 

@@ -6,7 +6,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use hypha_core::parameters::Parameters;
+use hypha_support::parameters::Parameters;
 
 /// A directory under the system temp directory. It is removed when the test ends.
 struct Fixture {

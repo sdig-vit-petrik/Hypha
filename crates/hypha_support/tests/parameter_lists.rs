@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 mod common;
 
-use hypha_core::parameters::{ListElement, ParamValue, ParameterLoadError, Parameters};
+use hypha_support::parameters::{ListElement, ParamValue, ParameterLoadError, Parameters};
 
 const TOPIC_VARIABLE: &str = "HYPHA_TEST_LIST_TOPIC";
 const NESTED_REASON: &str = "a list cannot hold a list; put it in a field of a table element";

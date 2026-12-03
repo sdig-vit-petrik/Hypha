@@ -17,7 +17,7 @@
 //! Returns `TooLarge` when `out_capacity` is too small; `out_len` then holds the length.
 //!
 
-use hypha_core::parameters::ParamValue;
+use hypha_support::parameters::ParamValue;
 
 use crate::node::HyphaNode;
 use crate::status::Error;
@@ -60,7 +60,7 @@ pub(crate) fn table_of(direction: u32) -> Option<&'static str> {
 
 /// The topic of the port entry `entry`, or `None` when none is set or it is switched off.
 fn resolve_in(
-    parameters: &hypha_core::parameters::Parameters,
+    parameters: &hypha_support::parameters::Parameters,
     entry: &str,
     rule: TopicRule,
     pattern_allowed: bool,
@@ -115,7 +115,7 @@ fn resolve_in(
 /// `InvalidTopic` for an invalid topic name.
 #[cfg(feature = "services")]
 pub(crate) fn optional_enabled(
-    parameters: &hypha_core::parameters::Parameters,
+    parameters: &hypha_support::parameters::Parameters,
     direction: u32,
     name: &str,
 ) -> Result<bool, Error> {

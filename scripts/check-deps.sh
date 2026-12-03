@@ -9,6 +9,9 @@
 # only, and on those of APP_DEV_CRATES as a dev-dependency. Without an argument the
 # metadata of this workspace is read; a file argument checks that metadata instead
 # (the fixture test).
+#
+# The crates of the safety layer (docs/failure-analysis.md §6.6) also name the crates from
+# outside the workspace they may use, as a normal dependency: SAFETY_LAYER. A new one fails.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -21,7 +24,8 @@ RULES=(
     "hypha_ext      -"
     "hypha_node     hypha_ffi hypha_sdk hypha_tools"
     "hypha_sdk      hypha_tools hypha_ros_bridge"
-    "hypha_cycle    hypha_node hypha_ffi"
+    "hypha_cycle    hypha_support hypha_node hypha_ffi"
+    "hypha_support  hypha_node hypha_ffi"
     "hypha_testing_mcap -"
 )
 # Leaf crates depend on no workspace crate.
@@ -35,8 +39,17 @@ LEAF_CRATES=(
 )
 # package        the workspace crates it may depend on (a dev-dependency: after "dev:")
 ONLY_RULES=(
-    "hypha_cycle    hypha_core hypha_msgs hypha_time hypha_wire dev:hypha_msgdef"
+    "hypha_core     hypha_time hypha_wire"
+    "hypha_cycle    hypha_core hypha_time hypha_wire"
+    "hypha_support  hypha_core hypha_cycle hypha_wire dev:hypha_msgdef dev:hypha_msgs dev:hypha_testkit"
     "hypha_sdk      hypha_node dev:hypha_testkit"
+)
+# crate          the crates from outside the workspace it may use ("-": none)
+SAFETY_LAYER=(
+    "hypha_wire     crc-fast"
+    "hypha_time     rustix"
+    "hypha_core     -"
+    "hypha_cycle    log"
 )
 # The workspace crates an application or tool may use: the Rust SDK hypha_sdk, and
 # the test helpers. A tool's test may take hypha_node as a dev-dependency, to stand up
@@ -62,6 +75,16 @@ for package in metadata["packages"]:
             kind = dependency.get("kind") or "normal"
             print(package["name"], dependency["name"], kind, package["manifest_path"])
 ' <<< "$metadata")"
+# One line per normal dependency on a crate from outside the workspace: "<package> <crate>".
+outside="$(python3 -I -c '
+import json, sys
+metadata = json.load(sys.stdin)
+members = {package["name"] for package in metadata["packages"]}
+for package in metadata["packages"]:
+    for dependency in package["dependencies"]:
+        if dependency["name"] not in members and not dependency.get("kind"):
+            print(package["name"], dependency["name"])
+' <<< "$metadata")"
 
 echo "dependency rules:"
 for rule in "${RULES[@]}"; do
@@ -74,6 +97,10 @@ done
 for rule in "${ONLY_RULES[@]}"; do
     read -r package allowed <<< "$rule"
     echo "  $package depends on: ${allowed}"
+done
+for rule in "${SAFETY_LAYER[@]}"; do
+    read -r package allowed <<< "$rule"
+    echo "  $package (safety layer) uses from outside the workspace: ${allowed}"
 done
 echo "  apps/*: workspace crates ${APP_CRATES[*]}, as a dev-dependency ${APP_DEV_CRATES[*]}"
 
@@ -134,6 +161,23 @@ while read -r package dependency kind manifest; do
         fi
     fi
 done <<< "$edges"
+while read -r package crate; do
+    [[ -n "$package" ]] || continue
+    for rule in "${SAFETY_LAYER[@]}"; do
+        read -r layer allowed <<< "$rule"
+        [[ "$package" == "$layer" ]] || continue
+        permitted=false
+        for name in $allowed; do
+            if [[ "$crate" == "$name" ]]; then
+                permitted=true
+            fi
+        done
+        if [[ "$permitted" == false ]]; then
+            echo "FAIL: $package (safety layer) depends on $crate; from outside the workspace it uses ${allowed} alone" >&2
+            failures=$((failures + 1))
+        fi
+    done
+done <<< "$outside"
 
 if [[ "$failures" -gt 0 ]]; then
     exit 1

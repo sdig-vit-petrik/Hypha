@@ -8,8 +8,8 @@
 
 use std::time::{Duration, Instant};
 
-use hypha_cycle::clock_barrier::NAMED_START_TIMEOUT;
-use hypha_cycle::process_restart::RewindMarker;
+use hypha_support::clock_barrier::NAMED_START_TIMEOUT;
+use hypha_support::process_restart::RewindMarker;
 
 use crate::node::HyphaNode;
 use crate::node_progress::{self, ClockRead};

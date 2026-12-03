@@ -77,7 +77,7 @@ static SIM_TIME_WARNED: AtomicBool = AtomicBool::new(false);
 /// `1` or `true` simulated time. Any other value is an error: a wrong deployment setting
 /// must stop the node.
 fn sim_time_requested() -> Result<bool, String> {
-    hypha_cycle::clock_barrier::switch_from_env(SIM_TIME_VARIABLE)
+    hypha_support::clock_barrier::switch_from_env(SIM_TIME_VARIABLE)
 }
 
 fn warn_sim_time_once() {
@@ -96,11 +96,11 @@ fn report_invalid(cause: &str) -> Error {
 
 /// The `node.name` parameter, or `None` when the file does not set it.
 pub(crate) fn configured_node_name(
-    parameters: &hypha_core::parameters::Parameters,
+    parameters: &hypha_support::parameters::Parameters,
 ) -> Result<Option<&str>, Error> {
     match parameters.value("node.name") {
         None => Ok(None),
-        Some(hypha_core::parameters::ParamValue::Text(text)) => Ok(Some(text.as_str())),
+        Some(hypha_support::parameters::ParamValue::Text(text)) => Ok(Some(text.as_str())),
         Some(_) => {
             log::error!(target: "hypha", "hypha: the parameter node.name must be text");
             Err(Error::InvalidArgument)
@@ -125,7 +125,7 @@ pub(crate) fn check_node_name(node_name: &str) -> Result<(), Error> {
 /// domain holds; a CLI tool name is never held.
 fn effective_node_name(
     code_name: &str,
-    parameters: &hypha_core::parameters::Parameters,
+    parameters: &hypha_support::parameters::Parameters,
 ) -> Result<String, Error> {
     let node_name = configured_node_name(parameters)?.unwrap_or(code_name);
     check_node_name(node_name)?;
@@ -253,8 +253,8 @@ pub fn node_create(
     let parameters = &*config;
     #[cfg(feature = "log-engine")]
     let parameter_path = config.parameter_file.as_deref();
-    let lockstep =
-        hypha_cycle::clock_barrier::lockstep_from_env().map_err(|cause| report_invalid(&cause))?;
+    let lockstep = hypha_support::clock_barrier::lockstep_from_env()
+        .map_err(|cause| report_invalid(&cause))?;
     let use_sim_time = sim_time_requested().map_err(|cause| report_invalid(&cause))?;
     let open_loop = use_sim_time && !lockstep;
     let node_name = effective_node_name(name, parameters)?;

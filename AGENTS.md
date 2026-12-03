@@ -41,8 +41,9 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 | Wire frame, codec, CRC | `hypha_wire` | `hypha_iceoryx2`, `hypha_node`, `hypha-cxx` |
 | Time, duration, cadence, clocks | `hypha_time` | ad-hoc clock math in `hypha_ffi` / `hypha-cxx` / `apps/` |
 | `.msg`/`.srv` parsing, MD5, codegen | `hypha_msgdef`, `hypha_msggen` | runtime crates or `apps/` |
-| Frame validation, params, ports, introspection | `hypha_core` | `hypha_ffi`, `hypha-cxx`, `apps/` |
-| Cycle history, capture, input supervision, schema cache, replay rules | `hypha_cycle` | `hypha_ffi`, `hypha-cxx` |
+| Frame validation, ports, introspection | `hypha_core` | `hypha_ffi`, `hypha-cxx`, `apps/` |
+| Cycle history, capture, input supervision, cycle schedules | `hypha_cycle` | `hypha_ffi`, `hypha-cxx` |
+| Params, input port limits, schema cache, replay rules, clock barrier | `hypha_support` (outside the safety layer) | `hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_ffi`, `hypha-cxx` |
 | Logging engine | `hypha_log` | `hypha_ffi`, `apps/` |
 | iceoryx2 services, QoS, loans | `hypha_iceoryx2` | any other crate or `apps/` |
 | Node runtime, WaitSet, safe Rust API | `hypha_node` (`safe`) | `hypha_ffi` (C wrappers only) |
@@ -60,7 +61,7 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 ## Quality checks
 
 - For a bug, reproduce the wrong behavior before changing it. Keep a focused regression test when it can catch the failure again. Test the relevant error path as well as success when behavior changes.
-- **Testing pyramid (onion layers, `docs/architecture.md` §7):** each ring tests only what it adds — test logic matrices and state machines once at the lowest pure layer (`hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`), using table-driven tests or `proptest` over copy-pasted scenarios. Keep `hypha_ffi` and `hypha-cxx` tests to boundary contracts (null/invalid args, status mapping, ownership/drop) and thin wiring smoke tests; do not repeat the same permutation matrix across layers. Reuse shared fixtures in `hypha_testkit` and lean on fuzzing, Miri, and sanitizers for malformed-input and memory-safety coverage.
+- **Testing pyramid (onion layers, `docs/architecture.md` §7):** each ring tests only what it adds — test logic matrices and state machines once at the lowest pure layer (`hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_support`), using table-driven tests or `proptest` over copy-pasted scenarios. Keep `hypha_ffi` and `hypha-cxx` tests to boundary contracts (null/invalid args, status mapping, ownership/drop) and thin wiring smoke tests; do not repeat the same permutation matrix across layers. Reuse shared fixtures in `hypha_testkit` and lean on fuzzing, Miri, and sanitizers for malformed-input and memory-safety coverage.
 - Every test gives the same result on any host and under any load (#64). Assert what the code computes or counts, never how soon the OS answers: drive time with the simulated `/clock`, count wake-ups, test the computed deadline. Never put elapsed time in an assertion. Fix a flaky timing test by rewriting it to one of these forms, never by widening its window.
 - Inspect the final diff for unintended API, dependency, and documentation changes. Do not weaken lint rules to make a change pass.
 - Always run tests outside a sandbox environment.

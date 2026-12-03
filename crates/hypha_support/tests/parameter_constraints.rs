@@ -1,6 +1,6 @@
 //! Numeric and text checks for typed configuration values.
 
-use hypha_core::parameter_constraints::{NumberConstraint, nonempty};
+use hypha_support::parameter_constraints::{NumberConstraint, nonempty};
 
 #[test]
 fn numeric_constraints_refuse_nonfinite_values() {

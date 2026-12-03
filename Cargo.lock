@@ -1467,11 +1467,9 @@ dependencies = [
 name = "hypha_core"
 version = "0.3.0"
 dependencies = [
- "hypha_testkit",
  "hypha_time",
  "hypha_wire",
  "proptest",
- "toml",
 ]
 
 [[package]]
@@ -1480,8 +1478,6 @@ version = "0.3.0"
 dependencies = [
  "criterion",
  "hypha_core",
- "hypha_msgdef",
- "hypha_msgs",
  "hypha_time",
  "hypha_wire",
  "log",
@@ -1506,6 +1502,7 @@ dependencies = [
  "hypha_msggen",
  "hypha_msgs",
  "hypha_node",
+ "hypha_support",
  "hypha_testkit",
  "hypha_wire",
  "libc",
@@ -1577,6 +1574,7 @@ dependencies = [
  "hypha_msgdef",
  "hypha_msggen",
  "hypha_msgs",
+ "hypha_support",
  "hypha_sys",
  "hypha_testkit",
  "hypha_time",
@@ -1609,6 +1607,20 @@ dependencies = [
  "criterion",
  "hypha_node",
  "hypha_testkit",
+]
+
+[[package]]
+name = "hypha_support"
+version = "0.3.0"
+dependencies = [
+ "hypha_core",
+ "hypha_cycle",
+ "hypha_msgdef",
+ "hypha_msgs",
+ "hypha_testkit",
+ "hypha_wire",
+ "proptest",
+ "toml",
 ]
 
 [[package]]

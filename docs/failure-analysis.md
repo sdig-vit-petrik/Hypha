@@ -119,7 +119,7 @@ Classes:
 
 | ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
 |---|---|---|---|---|---|---|
-| FM-70 | A parameter is missing, malformed or unknown | Configuration error | Node creation fails with an explicit error. | FSR-18; `hypha_core/parameters` | C at start | |
+| FM-70 | A parameter is missing, malformed or unknown | Configuration error | Node creation fails with an explicit error. | FSR-18; `hypha_support/parameters` | C at start | |
 | FM-71 | Application and library have different ABI revisions | Deployment of mixed builds | Refused before any other call. | `cxx:abi_revision_mismatch_is_refused` | C at start | |
 | FM-72 | Two hypha versions in one domain | Rolling update | A frame of another format is refused (FM-11). Other effects are *not analysed*. | — | U | AoU-19, open item O-3 |
 | FM-73 | A node is in the wrong domain, or uses a wrong topic name | Configuration error | An invalid domain name is an error. A valid wrong name connects to nothing: the input stays `NeverArrived`, and a subscriber without a publisher is logged. | FSR-40; `hypha_ffi/subscriber_no_publisher_warning` | R | AoU-02 |
@@ -170,7 +170,7 @@ together with section 6 they are what an integrator needs from hypha.
 | O-9 | Closed 2026-11-20 as false reports. ThreadSanitizer reported two data races on memory allocated inside the library; both blocks are guarded by a mutex in safe Rust, which the sanitizer cannot see because the library is not instrumented. `scripts/tsan-suppressions.txt` ignores calls made from inside the library. Open: no ThreadSanitizer run with an instrumented Rust build exists. | Sanitizer run |
 | O-7 | This analysis has one author. It needs a review by a second person and by an integrator with a real hazard list. | 1 |
 | O-10 | No `unsafe` site of hypha has an independent review: every row of `docs/unsafe-review.tsv` reads `not reviewed`. Each site has a `// SAFETY:` comment by its author ([rust-style.md](rust-style.md)). | §6.6 |
-| O-11 | The safety layer is not a unit of its own, and the claim on it rests on two duties of the carrier (§6.6). Open: the crates of the safety layer without the parameter file, replay, the clock barrier and the schema cache; a check that fails when one of them gains a dependency; and a way for the application to tell that a value passed the checks which the carrier cannot skip (#531). | §6.6 |
+| O-11 | The claim on the safety layer alone rests on two duties of the carrier (§6.6). Open: a way for the application to tell that a value passed the checks which the carrier cannot skip. Also open: the introspection registry, the service ports and the schema record are still in crates of the safety layer (#531). | §6.6 |
 
 ## 6. Using hypha in a safety function
 
@@ -253,12 +253,14 @@ The clause numbers below are those of EN 50128:2011; this project has not checke
 | Transport | iceoryx2 and the crates it pulls in | Pre-existing software (EN 50128:2011 7.3.4.7): [dependency-assessment.md](dependency-assessment.md) §3 records what hypha requires of it. A black channel for the data ([communication-integrity.md](communication-integrity.md)). |
 | Not assessed by this project | The Rust `std`, the compiler, the operating-system crates and the C++ runtime ([dependency-assessment.md](dependency-assessment.md) §4) | |
 
-The safety layer is not a unit of its own today:
+The safety layer is four crates: `hypha_wire`, `hypha_time`, `hypha_core` and `hypha_cycle`.
 
-- It is part of four crates: `hypha_wire`, `hypha_time`, `hypha_core` and `hypha_cycle`. Together they hold about 7,700 code lines, without tests, comments and blank lines. About 4,900 of them are the safety layer.
-- The other 2,800 lines are the parameter file, introspection and the service ports in `hypha_core`, the replay rules, the clock barrier and the schema cache in `hypha_cycle`, and the schema record in `hypha_wire`.
-- Its crates depend on `crc-fast`, `rustix` (the clock call), `log`, `hypha_msgs` and, through the parameter file of `hypha_core`, on `toml`.
-- None of the four crates depends on iceoryx2 or on a crate of the carrier.
+- They hold about 5,500 code lines, without tests, comments and blank lines.
+- About 630 of those lines are not the safety layer and are still to move: the introspection registry and the service ports in `hypha_core`, and the schema record in `hypha_wire` (O-11).
+- From outside the workspace they use `crc-fast` (`hypha_wire`), `rustix` for the clock call (`hypha_time`) and the `log` facade (`hypha_cycle`). `hypha_core` uses none.
+- None of them depends on iceoryx2, on a crate of the carrier or on `hypha_support`, which holds the pure rules outside the safety layer: the parameter file with its parser, the replay rules, the clock barrier and the schema cache.
+- `scripts/check-deps.sh` (run by `./check.sh`) fails when one of the four gains a dependency, inside the workspace or outside it.
+- Capture and the schedules still have a replay case: a capture on replay time (`CaptureClock::Replay`) and the deadlines of a replay window (`replay_steps`). That code is in the safety layer and runs only on simulated time (AoU-17).
 
 The claim on the safety layer alone rests on two duties of the carrier:
 
@@ -272,7 +274,7 @@ A defect of the carrier in either duty passes wrong data without a fault indicat
 The transport, the carrier and the application run in the process that holds the checks.
 The argument that they do not damage the checks has three layers:
 
-1. No `unsafe` in hypha's logic. The workspace forbids `unsafe_code`, and the compiler enforces it in `hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_msgs`, `hypha_msgdef`, `hypha_log` and `hypha_node`. Code of these crates cannot write outside its own data. This holds as far as the compiler, the `std` and every `unsafe` site of the process are sound.
+1. No `unsafe` in hypha's logic. The workspace forbids `unsafe_code`, and the compiler enforces it in `hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_support`, `hypha_msgs`, `hypha_msgdef`, `hypha_log` and `hypha_node`. Code of these crates cannot write outside its own data. This holds as far as the compiler, the `std` and every `unsafe` site of the process are sound.
 2. hypha's `unsafe` is a closed list. `docs/unsafe-review.tsv` has one row for each `unsafe` block, function, implementation and attribute: 621 sites, of which 562 are in the library (`hypha_ffi` 534, `hypha_sys` 27, `hypha_iceoryx2` 1), 16 in `hypha_ext` and 43 in test-only code. `scripts/check-unsafe.sh` (run by `./check.sh`) fails on a site without a row, on a site whose code changed since its row was written, and on a site outside the files that may hold `unsafe` ([rust-style.md](rust-style.md)). Each row has a review status. No site is reviewed yet (O-10).
 3. The `unsafe` of iceoryx2 is reviewed where another process can reach it. The compiler proves nothing about a value that another process wrote into a shared segment. Such a value, used in an `unsafe` operation without a check, lets a fault of one process corrupt another. A review of the publish-subscribe and event paths for these values is planned (#548) and not done. It is the evidence for TR-11 ([dependency-assessment.md](dependency-assessment.md) §3).
 

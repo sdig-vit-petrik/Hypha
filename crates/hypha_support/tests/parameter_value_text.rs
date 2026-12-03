@@ -1,6 +1,6 @@
 //! A parameter value prints as TOML writes it.
 
-use hypha_core::parameters::ParamValue;
+use hypha_support::parameters::ParamValue;
 
 #[test]
 fn a_whole_float_keeps_its_decimal_point() {

@@ -6,8 +6,6 @@ use std::ptr;
 use crate::boundary::{
     borrow_str, handle_ref, require_non_null, take_box, try_guard, write_out, write_text,
 };
-use hypha_core::parameter_constraints::{NumberConstraint, nonempty};
-use hypha_core::parameters::ParamValue;
 use hypha_node::safe::{
     HyphaConfig, HyphaNode, ParamRead, config_create, config_ignore, config_key_hint,
     config_list_len, config_list_value, config_resolve_key, config_unread_keys, config_value,
@@ -18,6 +16,8 @@ use hypha_node::{
     HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT,
     HYPHA_CONFIG_VALUE_TEXT, HyphaConfigValue, HyphaNumberConstraint, HyphaParamResult,
 };
+use hypha_support::parameter_constraints::{NumberConstraint, nonempty};
+use hypha_support::parameters::ParamValue;
 
 /// Load a parameter file without joining the bus; a zero `parameter_file_len` creates
 /// an empty configuration. On success the caller owns `*out` and releases it with

@@ -456,7 +456,7 @@ fn input_name(registration: &CycleStep, index: usize) -> String {
 /// Check the `[cycle]` table of a class-based cycle. Its one key, `rate_hz`, is only
 /// checked here: the SDK passes the period to `hypha_cycle_create`.
 fn check_cycle_config(node: &crate::node::HyphaNode) -> Result<(), Error> {
-    use hypha_core::parameters::ParamValue;
+    use hypha_support::parameters::ParamValue;
 
     for key in node.parameters.names() {
         let Some(suffix) = key.strip_prefix("cycle.") else {
@@ -481,7 +481,11 @@ fn check_cycle_config(node: &crate::node::HyphaNode) -> Result<(), Error> {
 }
 
 /// Log and record the refused `[cycle]` key `key`, and return the status.
-fn refuse_cycle_key(key: &str, value: &hypha_core::parameters::ParamValue, reason: &str) -> Error {
+fn refuse_cycle_key(
+    key: &str,
+    value: &hypha_support::parameters::ParamValue,
+    reason: &str,
+) -> Error {
     crate::last_error::refuse(
         Error::InvalidArgument,
         &format!("the key {key} has value {value}, which {reason}"),

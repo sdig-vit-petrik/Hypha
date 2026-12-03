@@ -11,11 +11,12 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, Weak};
 
-use hypha_cycle::port_limits::{MISSING_SILENCE, Port, PortError, read_silence};
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime,
-    EmissionBudget, OutputError, QueueOverflowPolicy, ReplayFidelity, StagedMessage,
+    EmissionBudget, OutputError, QueueOverflowPolicy, StagedMessage,
 };
+use hypha_support::ReplayFidelity;
+use hypha_support::port_limits::{MISSING_SILENCE, Port, PortError, read_silence};
 
 use super::image::{
     CycleOutputs, EmissionView, ImageView, LentMessage, OutputBuffer, SupervisionCopy,

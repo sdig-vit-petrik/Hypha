@@ -6,7 +6,7 @@ use super::registration::Cycle;
 use crate::status::Error;
 use crate::subscriber::HyphaSubscriber;
 use crate::waitset::{HyphaWaitSet, WaitSetShared};
-use hypha_cycle::ReplayFidelity;
+use hypha_support::ReplayFidelity;
 
 /// The clock a drain serves, which decides how much it takes and what it keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

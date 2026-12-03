@@ -23,6 +23,7 @@ CORE_RUST_CRATES = {
     "crates/hypha_msgs/",
     "crates/hypha_core/",
     "crates/hypha_cycle/",
+    "crates/hypha_support/",
     "crates/hypha_runtime/",
     "crates/hypha_log/",
     "crates/hypha_sys/",
@@ -66,7 +67,7 @@ for p in files:
         tests += n
         if p.startswith(("crates/hypha_ffi/", "crates/hypha-cxx/", "apps/hypha_tools/")):
             top_tests += n
-        elif p.startswith(("crates/hypha_wire/", "crates/hypha_time/", "crates/hypha_core/", "crates/hypha_cycle/")):
+        elif p.startswith(("crates/hypha_wire/", "crates/hypha_time/", "crates/hypha_core/", "crates/hypha_cycle/", "crates/hypha_support/")):
             core_tests += n
     elif p.startswith(("crates/", "apps/")):
         prod += n

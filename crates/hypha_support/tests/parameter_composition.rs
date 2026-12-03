@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use hypha_core::parameters::{ParamValue, ParameterLoadError, Parameters};
+use hypha_support::parameters::{ParamValue, ParameterLoadError, Parameters};
 
 /// A directory under the system temp directory. It is removed when the test ends.
 struct Fixture {

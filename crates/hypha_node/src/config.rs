@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use hypha_core::parameters::{ParamValue, Parameters};
+use hypha_support::parameters::{ParamValue, Parameters};
 
 use crate::status::Error;
 

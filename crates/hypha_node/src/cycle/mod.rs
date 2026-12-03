@@ -37,7 +37,7 @@ pub use types::{
     HyphaSupervisionLimits, HyphaSupervisionReport,
 };
 
-pub(crate) use hypha_cycle::TIME_BASE_BOUND_PERIODS;
+pub(crate) use hypha_support::TIME_BASE_BOUND_PERIODS;
 pub(crate) use source::CycleInputSource;
 pub(crate) use source::{check_input_publishers, drain_inputs};
 pub(crate) use state::{Cycle, DriverSetup, InputCounts};

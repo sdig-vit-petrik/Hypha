@@ -2,7 +2,7 @@
 
 mod common;
 
-use hypha_core::parameters::{ParamValue, Parameters};
+use hypha_support::parameters::{ParamValue, Parameters};
 
 const VALID: &str = r#"
 enabled = true

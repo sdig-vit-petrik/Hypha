@@ -130,7 +130,7 @@ diagnostics; reading them does not move the capture.
 Every enabled input has a silence limit, or says it has none. `silence_ms = 0` in its
 table (a ROS timeout of 0.0) or the tag `unsupervised` in code means no limit. Without
 either, the start is refused; an input never loses its limit because a key was left out
-(`hypha_cycle::port_limits`). An *untimed* input is `NeverArrived` before its first
+(`hypha_support::port_limits`). An *untimed* input is `NeverArrived` before its first
 sample and `Usable` after, never stale, and logs no fault (`Input::untimed()`,
 `silence_nanos = 0` in `~/introspection`, "no time limit" in `hypha top`). A required
 untimed input keeps the node `WAITING` until its first sample.

@@ -7,7 +7,7 @@ use std::time::Duration;
 use hypha_core::port::{PortError, SchemaSelector, TopicSpec};
 use hypha_wire::schema_record::write_schema_record;
 
-use hypha_cycle::{ResolvedIdentity, SchemaFailure, SchemaState, SchemaTransport};
+use hypha_support::{ResolvedIdentity, SchemaFailure, SchemaState, SchemaTransport};
 
 const MD5: &str = "fdb28210bfa9d7c91146260178d9a584";
 const TYPE: &str = "std_msgs/Float64";

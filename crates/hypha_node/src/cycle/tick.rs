@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use hypha_cycle::{
     BindingCapture, CycleRuntime, CycleTime, EmissionBudget, OutputError, StagedMessage,
-    counts_losses, is_short_history,
 };
+use hypha_support::{counts_losses, is_short_history};
 
 use super::image::{
     CycleOutputs, EmissionView, ImageView, OutputBuffer, SupervisionCopy, binding_report,

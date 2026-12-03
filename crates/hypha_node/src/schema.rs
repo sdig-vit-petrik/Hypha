@@ -3,12 +3,12 @@
 use std::time::Duration;
 
 use hypha_core::port::{PortError, SchemaSelector, TopicSpec};
-use hypha_cycle::{ResolvedIdentity, SchemaFailure, SchemaTransport};
+use hypha_support::{ResolvedIdentity, SchemaFailure, SchemaTransport};
 
 use crate::node::HyphaNode;
 use crate::status::Error;
 
-pub(crate) use hypha_cycle::SchemaState;
+pub(crate) use hypha_support::SchemaState;
 
 /// Bounded wait for one schema RPC round trip issued from the C ABI.
 const SCHEMA_LOOKUP_TIMEOUT: Duration = Duration::from_millis(200);

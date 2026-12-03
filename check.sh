@@ -86,6 +86,7 @@ fi
 result_step lock-helpers
 lock_helpers='crates/hypha_core/src/lib.rs crates/hypha_cycle/src/lib.rs crates/hypha_iceoryx2/src/lib.rs
 crates/hypha_log/src/engine.rs crates/hypha_node/src/lib.rs crates/hypha_sdk/src/lib.rs
+crates/hypha_support/src/lib.rs
 crates/hypha_time/src/registry.rs'
 spelled_out="$(git grep -l 'PoisonError::into_inner' -- 'crates/*/src/*' | grep -vxF -f <(tr ' ' '\n' <<<"$lock_helpers") || true)"
 if [[ -n "$spelled_out" ]]; then
@@ -125,6 +126,22 @@ forbidden_sys_edge="${forbidden_sys_edge//hypha_iceoryx2/hypha_sys}"
 if cargo metadata --format-version 1 --locked --offline --no-deps | python3 -I -c "$forbidden_sys_edge" \
     | ./scripts/check-deps.sh /dev/stdin >/dev/null 2>&1; then
   echo "scripts/check-deps.sh accepted hypha_ffi depending on hypha_sys" >&2
+  exit 1
+fi
+# ... and a crate of the safety layer that gains the parameter file's parser.
+forbidden_layer_edge="${forbidden_edge//hypha_tools/hypha_cycle}"
+forbidden_layer_edge="${forbidden_layer_edge//hypha_iceoryx2/toml}"
+if cargo metadata --format-version 1 --locked --offline --no-deps | python3 -I -c "$forbidden_layer_edge" \
+    | ./scripts/check-deps.sh /dev/stdin >/dev/null 2>&1; then
+  echo "scripts/check-deps.sh accepted hypha_cycle depending on toml" >&2
+  exit 1
+fi
+# ... and a crate of the safety layer that depends on the rules outside it.
+forbidden_support_edge="${forbidden_edge//hypha_tools/hypha_core}"
+forbidden_support_edge="${forbidden_support_edge//hypha_iceoryx2/hypha_support}"
+if cargo metadata --format-version 1 --locked --offline --no-deps | python3 -I -c "$forbidden_support_edge" \
+    | ./scripts/check-deps.sh /dev/stdin >/dev/null 2>&1; then
+  echo "scripts/check-deps.sh accepted hypha_core depending on hypha_support" >&2
   exit 1
 fi
 # ... and a tool that uses the node runtime past the Rust SDK.

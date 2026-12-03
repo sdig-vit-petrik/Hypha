@@ -72,7 +72,7 @@ changes no algorithm.
 | Part | hypha requires | Shown by | Not shown |
 |---|---|---|---|
 | `crc-fast` | The CRC-32C (Castagnoli) of a byte sequence, the same on every platform | `hypha_wire/crc32c_check_value` (the published and RFC 3720 check values, and equality with `crc32c` 0.6.8, the earlier implementation, over every length to 1 KiB at every alignment in a word and over arbitrary frames), `hypha_wire/frame` | Only the path the test machine selects is tested: aarch64 with PMULL and SHA3 (macOS, Linux); the x86_64 paths and the table fallback are not run here |
-| `toml`, `serde` | A parameter file parses to its values or to an error; no input aborts the process | `hypha_core/parameters`, the fuzz target `config_load` | |
+| `toml`, `serde` | A parameter file parses to its values or to an error; no input aborts the process | `hypha_support/parameters`, the fuzz target `config_load` | |
 | Operating-system crates | Each call hypha makes behaves as the Linux manual states | The tests that exercise the calls | No list of the calls in use |
 | Procedural macros | Correct generated code | The tests of the code they generate | A defect in them can put a defect in the code |
 | Rust `std` | — | — | Not assessed, like the compiler that ships it |
@@ -93,7 +93,7 @@ The dependencies, by what needs them:
 | Operating-system crates, containers and errors, Rust `std` | Yes | Not analysed per function |
 
 The minimal build ([failure-analysis.md](failure-analysis.md) §6.7) compiles out the
-services, the test harness and the log engine. It links the same 92 crates as the
+services, the test harness and the log engine. It links the same crates as the
 library that ships. `toml`, `serde` and `winnow` stay even without hypha's parameter
 file: iceoryx2 and `iceoryx2-cal` depend on `toml` themselves. A feature for the
 parameter file takes them out of hypha's own code, not out of the library.

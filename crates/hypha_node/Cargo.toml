@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 hypha_core = { path = "../hypha_core" }
 hypha_cycle = { path = "../hypha_cycle" }
+hypha_support = { path = "../hypha_support" }
 hypha_sys = { path = "../hypha_sys" }
 hypha_iceoryx2 = { path = "../hypha_iceoryx2", default-features = false }
 hypha_log = { path = "../hypha_log", default-features = false }

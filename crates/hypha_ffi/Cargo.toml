@@ -27,6 +27,7 @@ hypha_node = { path = "../hypha_node", default-features = false }
 hypha_core = { path = "../hypha_core" }
 hypha_log = { path = "../hypha_log", default-features = false }
 hypha_msgs = { path = "../hypha_msgs" }
+hypha_support = { path = "../hypha_support" }
 log = { workspace = true }
 
 [dev-dependencies]

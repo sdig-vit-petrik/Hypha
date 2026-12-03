@@ -18,6 +18,7 @@ crc32c = "0.6.8"
 hypha_wire = { path = "../crates/hypha_wire" }
 hypha_msgdef = { path = "../crates/hypha_msgdef" }
 hypha_core = { path = "../crates/hypha_core" }
+hypha_support = { path = "../crates/hypha_support" }
 hypha_msgs = { path = "../crates/hypha_msgs" }
 # The dynamic message walker is reachable only through the tools crate.
 hypha_tools = { path = "../apps/hypha_tools" }

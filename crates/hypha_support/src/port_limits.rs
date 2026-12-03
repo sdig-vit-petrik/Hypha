@@ -13,8 +13,8 @@
 //! from 1 ms to one hour. `ignored` defaults to false, and `true` on a port with no limit is
 //! refused.
 
-use crate::SupervisionLimits;
-use hypha_core::parameters::{ParamValue, Parameters};
+use crate::parameters::{ParamValue, Parameters};
+use hypha_cycle::SupervisionLimits;
 
 /// The port entry being read and its table name.
 #[derive(Clone, Copy)]
