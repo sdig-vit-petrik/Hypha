@@ -281,7 +281,7 @@ evidence = "Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses 
 [[requirement]]
 id = "NFR-02"
 tests = ["run:miri", "run:asan", "run:tsan"]
-evidence = "Rust core; `unsafe` forbidden by lint level outside `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; `hypha_node`, `hypha_sdk` and the tools forbid it; sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport and the node-free `hypha_node` and `hypha_sdk` tests); `scripts/sanitize.sh` (C++ tests)"
+evidence = "Rust core; `unsafe` forbidden by lint level outside `hypha_ffi` (the C boundary), `hypha_ext` (the C boundary of the second library), `hypha_sys` (OS calls), the test-only `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; `hypha_node`, `hypha_sdk` and the tools forbid it; sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport and the node-free `hypha_node` and `hypha_sdk` tests); `scripts/sanitize.sh` (C++ tests)"
 gap = "Miri and the sanitizers are not in CI; Miri cannot run a node, `hypha_ffi` or `hypha_sys`."
 
 [[requirement]]

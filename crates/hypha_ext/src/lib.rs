@@ -103,3 +103,42 @@ pub unsafe extern "C" fn hypha_log_write(
         _ => hypha_log::count_rejected_line(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rejected() -> u64 {
+        hypha_log::health().rejected_lines
+    }
+
+    /// The boundary contract: each invalid argument is refused or counted, never read.
+    #[test]
+    fn an_invalid_argument_is_refused_or_counted() {
+        let mut module = 99_u32;
+        let name = c"hypha_ext/test";
+        let register =
+            |name: *const c_char, len, out| unsafe { hypha_log_module_register(name, len, out) };
+        assert_eq!(register(name.as_ptr(), 14, std::ptr::null_mut()), STATUS_INVALID_ARGUMENT);
+        assert_eq!(register(std::ptr::null(), 14, &raw mut module), STATUS_INVALID_ARGUMENT);
+        assert_eq!(register(c"no spaces".as_ptr(), 9, &raw mut module), STATUS_INVALID_ARGUMENT);
+        assert_eq!(module, 99, "a refused call writes nothing");
+        assert_eq!(register(name.as_ptr(), 14, &raw mut module), STATUS_OK);
+        assert_ne!(module, 99);
+
+        assert_eq!(hypha_log_enabled(module, 99), 0, "an invalid level is never enabled");
+        assert_eq!(hypha_log_enabled(module, Level::Off as u32), 0);
+
+        let text = c"text";
+        let before = rejected();
+        unsafe {
+            hypha_log_write(module, 99, text.as_ptr(), 4);
+            hypha_log_write(module, Level::Warn as u32, std::ptr::null(), 4);
+            hypha_ext_log_sink(99, name.as_ptr(), 14, text.as_ptr(), 4);
+            hypha_ext_log_sink(Level::Warn as u32, std::ptr::null(), 14, text.as_ptr(), 4);
+            hypha_ext_log_sink(Level::Warn as u32, name.as_ptr(), 14, std::ptr::null(), 4);
+            hypha_ext_log_sink(Level::Warn as u32, name.as_ptr(), 14, c"\xff".as_ptr(), 1);
+        }
+        assert_eq!(rejected().wrapping_sub(before), 6);
+    }
+}

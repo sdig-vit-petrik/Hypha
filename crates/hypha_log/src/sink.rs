@@ -86,3 +86,60 @@ pub fn install_sink() {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use log::Log as _;
+
+    use super::*;
+
+    fn record(level: log::Level, forwarder: &Forwarder) {
+        forwarder.log(
+            &log::Record::builder()
+                .level(level)
+                .target("hypha/test")
+                .args(format_args!("a line"))
+                .build(),
+        );
+    }
+
+    fn enabled(level: log::Level) -> bool {
+        FORWARDER.enabled(&log::Metadata::builder().level(level).target("hypha/test").build())
+    }
+
+    /// One process has one sink, so one test holds every case: the threshold before a
+    /// sink, the one sink, and which lines reach it.
+    #[test]
+    fn the_one_sink_receives_the_lines_at_its_threshold_and_above() {
+        assert!(enabled(log::Level::Warn), "without a sink, warn and above are written");
+        assert!(!enabled(log::Level::Info), "without a sink, info and below are dropped");
+
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&lines);
+        let sink: Sink = Box::new(move |level, target, text| {
+            if let Ok(mut lines) = seen.lock() {
+                lines.push((level, target.to_owned(), text.to_owned()));
+            }
+        });
+        assert_eq!(set_sink(sink, Level::Info), Ok(()));
+        let second = set_sink(Box::new(|_, _, _| {}), Level::Trace);
+        assert!(matches!(second, Err(LogError::InvalidState(_))), "the first sink stays");
+
+        assert!(enabled(log::Level::Info));
+        assert!(!enabled(log::Level::Debug));
+        record(log::Level::Debug, &FORWARDER);
+        record(log::Level::Info, &FORWARDER);
+        record(log::Level::Error, &FORWARDER);
+        let lines = lines.lock().map(|lines| lines.clone()).unwrap_or_default();
+        assert_eq!(
+            lines,
+            [
+                (Level::Info, "hypha/test".to_owned(), "a line".to_owned()),
+                (Level::Error, "hypha/test".to_owned(), "a line".to_owned()),
+            ]
+        );
+        assert_eq!(dropped_lines(), 0);
+    }
+}

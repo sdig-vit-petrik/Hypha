@@ -300,6 +300,7 @@ The two-library layout (prototype):
 - The log engine is the first area built that way. The minimal library exports one function that is not in `hypha_ffi.h` yet: `hypha_log_set_sink(sink, threshold)`. It gives every later log line at `threshold` or above to `sink`. One process has one sink, set once; a second call returns `InvalidState`.
 - `libhypha_ext` (crate `hypha_ext`) holds the engine. It exports the sink `hypha_ext_log_sink` and the three `hypha_log_*` functions of `hypha_ffi.h`. It calls no function of `libhypha_ffi` and holds no copy of the runtime.
 - `scripts/test-two-libraries.sh` (run by `./test.sh`) loads both in one process and checks where the lines go.
+- A node on the minimal library and a node on the full library share one bus: the frame and its checks are the same code. The same script shows it for one topic, in both directions. AoU-12 and AoU-13 still apply to what else runs in the domain of a safety function.
 - Not done: the `[log]` table reaches no engine in this layout, the engine's lines carry no simulated time (it has its own copy of `hypha_time`), `libhypha_ext` is not installed, and the C++ SDK does not use it.
 - It is not installed and no C++ target links it. The tests of `hypha_node` and `hypha_iceoryx2` run against it with `--no-default-features`; the tests of `hypha_ffi` and the C++ tests do not.
 - The service types of `hypha_core` (`port/service.rs`, policy values with no code path into them) are still compiled.

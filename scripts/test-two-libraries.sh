@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # usage: scripts/test-two-libraries.sh
 #
-# Prototype of the two-library layout (#531). Builds the minimal libhypha_ffi
-# (--no-default-features, in target/minimal) and libhypha_ext, links one C program
-# (crates/hypha_ext/test/two_libraries.c) against both and checks where the log lines go:
+# The minimal libhypha_ffi (--no-default-features, built in target/minimal) beside the
+# other libraries of #531. Two checks:
 #
-#   with the sink   the line of the minimal library and the line of the application are
-#                   written by the engine of libhypha_ext, with its time stamp;
-#   without it      the minimal library writes its error line to standard error itself.
+# 1. Two libraries in one process (prototype of the two-library layout). One C program
+#    (crates/hypha_ext/test/two_libraries.c) links the minimal library and libhypha_ext:
+#
+#      with the sink   the line of the minimal library and the line of the application
+#                      are written by the engine of libhypha_ext, with its time stamp;
+#      without it      the minimal library writes its error line to standard error itself.
+#
+# 2. Two tiers on one bus. crates/hypha_ext/test/mixed_tiers.c is built against the full
+#    library and against the minimal one. A publisher of each build sends a message to
+#    a subscriber of the other, which must receive it unchanged.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -67,3 +73,47 @@ without_sink="$(run)"
   exit 1
 }
 echo "OK: the minimal libhypha_ffi and libhypha_ext share one process; the log lines follow the sink."
+
+# --- Two tiers on one bus ---------------------------------------------------------------
+cargo build -q --locked -p hypha_ffi
+mkdir "$work/full" "$work/minimal"
+ln -s "$PWD/${target_dir}/debug/libhypha_ffi.so" "$work/full/libhypha_ffi.so.${revision}"
+ln -s "$PWD/${target_dir}/minimal/debug/libhypha_ffi.so" "$work/minimal/libhypha_ffi.so.${revision}"
+for tier in full minimal; do
+  library_dir="${target_dir}/debug"
+  [[ "$tier" == minimal ]] && library_dir="${target_dir}/minimal/debug"
+  "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -I crates/hypha_ffi/include \
+    crates/hypha_ext/test/mixed_tiers.c -L "$library_dir" -lhypha_ffi -o "$work/$tier/mixed_tiers"
+done
+
+# exchange <publisher tier> <subscriber tier>: the publisher repeats its message until its
+# standard input ends, so the subscriber may join at any time.
+exchange() {
+  local publisher="$1" subscriber="$2"
+  local domain="t_mixed_${publisher}_$$"
+  mkfifo "$work/hold" "$work/said"
+  LD_LIBRARY_PATH="$work/$publisher" HYPHA_DOMAIN="$domain" \
+    "$work/$publisher/mixed_tiers" publish mixed_publisher < "$work/hold" > "$work/said" 2> "$work/publisher.log" &
+  local publisher_pid=$!
+  exec 3> "$work/hold"
+  local said=""
+  read -r said < "$work/said" || true
+  local subscriber_status=0
+  if [[ "$said" == ready ]]; then
+    LD_LIBRARY_PATH="$work/$subscriber" HYPHA_DOMAIN="$domain" \
+      "$work/$subscriber/mixed_tiers" subscribe mixed_subscriber || subscriber_status=$?
+  fi
+  exec 3>&-
+  local publisher_status=0
+  wait "$publisher_pid" || publisher_status=$?
+  rm -f "$work/hold" "$work/said"
+  if [[ "$said" != ready || "$publisher_status" -ne 0 || "$subscriber_status" -ne 0 ]]; then
+    echo "ERROR: a ${publisher} publisher and a ${subscriber} subscriber did not exchange the" \
+      "message (publisher said '${said}', exit ${publisher_status}; subscriber exit ${subscriber_status})." >&2
+    cat "$work/publisher.log" >&2
+    exit 1
+  fi
+}
+exchange minimal full
+exchange full minimal
+echo "OK: a node on the minimal library and a node on the full library exchange a message, both ways."

@@ -155,27 +155,29 @@ down.
 | `hypha_node` | The node runtime as safe Rust functions (`hypha_node::safe`): nodes, publishers, subscribers, the `WaitSet`, cycles, configuration, the publishers and subscribers of the replay progress topic, and the node state. The C types of the ABI, which its functions take; the C callbacks reach it as trait objects (`DeliveryHandler`, `IntervalHandler`, `CycleStepHandler`) that `hypha_ffi` builds. It names the backend once, implements `SchemaTransport` for it and owns the run of a `WaitSet`. `safe` also re-exports the items of the crates below that the Rust SDK names, such as the two `hypha_sys` calls a tool needs. | all of the above, `hypha_iceoryx2`, `hypha_sys` |
 | `hypha_sdk` | The Rust SDK of the tools, over `hypha_node::safe`: `BusNode`, raw publishers and subscribers, the `WaitSet` of a tool, `StreamFollower`, the service client, the schema identity cache, `clean`, and the re-exports a tool needs (`msgs`, `codec`, `sys`). `#![forbid(unsafe_code)]`. | `hypha_node` |
 | `hypha_ffi` | The C ABI: one thin `extern "C"` wrapper over a `hypha_node` function for each exported function, the raw-pointer helpers (`boundary.rs`), the owners of the C callbacks (`callbacks.rs`), the cycle handle (`cycle/mod.rs`), the thread check of a `WaitSet` call (`waitset.rs`) and the `#define` constants of the header (`abi.rs`). Panic policy: a Rust panic aborts the process. The shared library `libhypha_ffi`. | `hypha_node`, `hypha_core`, `hypha_log`, `hypha_msgs` |
+| `hypha_ext` | Prototype of the two-library layout (#531): the second shared library, `libhypha_ext`, which a full node would load beside a `libhypha_ffi` built without the log engine. It holds the engine, the sink `hypha_ext_log_sink` and the three `hypha_log_*` functions under the names of `hypha_ffi.h`. It calls no function of `libhypha_ffi` and holds no copy of the runtime. Not installed ([failure-analysis.md](failure-analysis.md) §6.7). | `hypha_log` |
 | `hypha_testing_mcap` | Test only, not below the C ABI: the MCAP reader of the C++ testing component's golden-sample replay (`hypha::testing::McapReplay`). A safe `Reader` (whole file in memory, at most 1 GiB, every CRC checked; channels with type name, encodings and the recorder's `md5sum` metadata; selected topics in log-time order, ties in file order) and a thin C API `hypha_mcap_*` in `src/ffi.rs`, header `include/hypha/testing/mcap_reader.h` (cbindgen, `scripts/gen-mcap-reader-header.sh`). A static library; not in `libhypha_ffi`, and no workspace crate depends on it. | `mcap` (the version and features `hypha_tools` locks), no workspace crate |
 
 - `hypha_cycle` never names a backend and never depends back
   on `hypha_node`. `hypha_node` never depends on `hypha_ffi`, and contains no
   `extern "C"` function of the ABI.
 - `unsafe` is only in `hypha_ffi` (the C boundary, the owners of the C callbacks and
-  their contexts, and the cycle handle), `hypha_sys` (the operating-system calls),
+  their contexts, and the cycle handle), `hypha_ext` (the C boundary of the second
+  library), `hypha_sys` (the operating-system calls),
   the test-only module `hypha_testkit/src/env.rs` (the tests' wrappers of the
   edition-2024 `unsafe` `std::env::set_var` / `remove_var`) and the C boundary
   module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader, and the one
   function `loan_slice_unwritten` in `hypha_iceoryx2/src/endpoint.rs` (a slot's bytes
   before the encoder writes them). The lint
-  levels hold the policy: the workspace sets `unsafe_code = "forbid"`, `hypha_ffi`
-  and `hypha_sys` allow it, `hypha_testkit` denies it and `src/env.rs` allows it,
+  levels hold the policy: the workspace sets `unsafe_code = "forbid"`, `hypha_ffi`,
+  `hypha_ext` and `hypha_sys` allow it, `hypha_testkit` denies it and `src/env.rs` allows it,
   `hypha_testing_mcap` denies it and `src/ffi.rs` allows it, `hypha_iceoryx2` denies it
   and allows it on that function, and `hypha_node`,
   `hypha_sdk` and `hypha_tools` forbid it.
 - `scripts/check-deps.sh` checks the dependency rules on `cargo metadata`: only
   `hypha_node` depends on `hypha_iceoryx2` and on `hypha_sys`; only `hypha_ffi` and `hypha_sdk` on
   `hypha_node` (and a tool's test, as a dev-dependency); `hypha_sdk` on `hypha_node` alone;
-  nothing on `hypha_ffi`; `hypha_testing_mcap` on no workspace crate and nothing on it; and a
+  nothing on `hypha_ffi` or `hypha_ext`; `hypha_testing_mcap` on no workspace crate and nothing on it; and a
   package under `apps/` uses `hypha_sdk` and `hypha_testkit` alone. `check.sh` runs it, and once more on a forbidden edge it must refuse.
 - A `WaitSet` co-owns its node (`Arc<HyphaNode>`), so the node outlives every
   `WaitSet` on it. `hypha_node_destroy` drops the node's default `WaitSet` first,
