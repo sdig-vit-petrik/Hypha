@@ -126,6 +126,11 @@ NodeReport::NodeReport(Node& node)
 
 void NodeReport::publishState()
 {
+    // Nobody reads the state: build and send nothing, so the report takes no locks and no
+    // loan. A count the transport cannot tell publishes.
+    if (this->state_.subscriberCount() == std::optional<size_t>{0}) {
+        return;
+    }
     const std::expected<hypha_msgs::NodeState, Status> state = nodeState();
     if (state) {
         static_cast<void>(this->state_.publishOrWarn(*state));

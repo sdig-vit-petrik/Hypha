@@ -12,7 +12,8 @@ endpoints and calls `run()` or `runFor()` (`examples/scan_cycle/test/test_scan_c
 `hypha/topic.h` (`~/x`); the run is execution-model.md §4.
 
 - Node report: `runNode` publishes `hypha::introspect()` latched on `~/introspection` and
-  `hypha::nodeState()` on `~/state` every second (section 9.1). A program with its own `main()`
+  `hypha::nodeState()` on `~/state` every second (section 9.1). While `~/state` has no
+  subscriber, the state is neither built nor sent. A program with its own `main()`
   gets neither, nor the refusal of unread parameters: it publishes both itself and checks
   `config().unreadKeys()`.
 - Input state: the bindings of one topic give one input with the worst verdict. An

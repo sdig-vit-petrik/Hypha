@@ -92,7 +92,7 @@ class StopOnExit
 };
 
 /// @brief Publishes the node manifest (latched, `~/introspection`) and the node state
-///        (`~/state`, every second) of an application.
+///        (`~/state`, every second while it has a subscriber) of an application.
 class NodeReport
 {
   public:
