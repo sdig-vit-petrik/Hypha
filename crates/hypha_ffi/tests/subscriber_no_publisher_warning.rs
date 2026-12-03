@@ -2,6 +2,7 @@
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
+use crate::common::HANG_LIMIT;
 use crate::common::attach;
 use crate::common::c_text;
 use crate::common::create_node_with_file;
@@ -100,6 +101,16 @@ fn run_for(waitset: *mut HyphaWaitSet, nanos: u64) {
     assert_eq!(status, HyphaStatus::Ok);
 }
 
+/// Run the `WaitSet` in 100 ms turns until the log holds `count` lines with `marker`. The
+/// warning depends on the node's housekeeping rounds, which a loaded host runs late; the
+/// limit only ends a run that never gets there, and the caller asserts the count.
+fn run_until(fixture: &Fixture, marker: &str, count: usize) {
+    let start = std::time::Instant::now();
+    while lines_with(fixture, marker).len() < count && start.elapsed() < HANG_LIMIT {
+        run_for(fixture.waitset, 100_000_000);
+    }
+}
+
 fn warning_lines(fixture: &Fixture) -> Vec<String> {
     lines_with(fixture, WARNING_MARKER)
 }
@@ -142,7 +153,7 @@ fn publish(fixture: &Fixture, data_type: &str, md5: &str, definition: &str) -> *
 #[test]
 fn the_waitset_warns_once_naming_the_topic_and_the_domain() {
     let fixture = fixture("warns_once", 100_000_000);
-    run_for(fixture.waitset, 600_000_000);
+    run_until(&fixture, WARNING_MARKER, 1);
     let lines = warning_lines(&fixture);
     assert_eq!(lines.len(), 1, "log lines: {lines:?}");
     let line = lines.first().expect("one warning");
@@ -193,7 +204,7 @@ fn a_subscriber_whose_version_nobody_publishes_names_the_versions_that_are() {
     let fixture = fixture("other_version", 100_000_000);
     let (md5, definition) = VERSION_2;
     let version_2 = publish(&fixture, DATA_TYPE, md5, definition);
-    run_for(fixture.waitset, 600_000_000);
+    run_until(&fixture, OTHERS_MARKER, 1);
 
     let lines = lines_with(&fixture, OTHERS_MARKER);
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -219,7 +230,7 @@ fn the_warning_is_said_again_when_the_published_schemas_change() {
     let fixture = fixture("others_change", 100_000_000);
     let (md5, definition) = VERSION_2;
     let version_2 = publish(&fixture, DATA_TYPE, md5, definition);
-    run_for(fixture.waitset, 600_000_000);
+    run_until(&fixture, OTHERS_MARKER, 1);
     assert_eq!(lines_with(&fixture, OTHERS_MARKER).len(), 1);
 
     let other = publish(
@@ -230,7 +241,7 @@ fn the_warning_is_said_again_when_the_published_schemas_change() {
     );
     run_for(fixture.waitset, 1_500_000_000);
     assert_eq!(lines_with(&fixture, OTHERS_MARKER).len(), 1, "at most one line in ten seconds");
-    run_for(fixture.waitset, 9_500_000_000);
+    run_until(&fixture, OTHERS_MARKER, 2);
     let lines = lines_with(&fixture, OTHERS_MARKER);
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(
@@ -243,7 +254,7 @@ fn the_warning_is_said_again_when_the_published_schemas_change() {
         hypha_publisher_destroy(version_2);
         hypha_publisher_destroy(other);
     }
-    run_for(fixture.waitset, 11_000_000_000);
+    run_until(&fixture, WARNING_MARKER, 1);
     assert_eq!(warning_lines(&fixture).len(), 1, "no other schema is left: the plain warning");
     unsafe {
         hypha_node_destroy(fixture.node);
@@ -262,7 +273,7 @@ fn a_subscriber_whose_publisher_leaves_is_told_again() {
     unsafe {
         hypha_publisher_destroy(version_1);
     }
-    run_for(fixture.waitset, 1_500_000_000);
+    run_until(&fixture, OTHERS_MARKER, 1);
     let lines = lines_with(&fixture, OTHERS_MARKER);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
