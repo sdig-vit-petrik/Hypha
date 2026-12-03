@@ -3,7 +3,7 @@
 The failure modes of hypha as a software element, what hypha does about each, and
 what the integrator must do about the rest. One author wrote it; nobody else has
 reviewed it. Section 6 is what an integrator needs to use hypha in a safety function: the claim, the
-certification scope (§6.6) and the C functions a safety function may call (§6.7).
+certification scope with the memory isolation argument (§6.6) and the C functions a safety function may call (§6.7).
 
 Readers: an integrator who writes the safety case of a system that uses hypha.
 
@@ -92,6 +92,7 @@ Classes:
 | FM-35 | Internal fault of the library | A defect in hypha or a dependency | The process aborts. No status is returned; destructors and log flushes do not run. Other nodes see FM-17. | NFR-09; `architecture.md` §3.3 | F | AoU-01 |
 | FM-36 | A stale or absent value is used as current | Application reads the value without the verdict | A read of a stale or absent cycle input reports "unavailable"; the last value is reachable only through `lastKnown()`. A plain subscriber gives no verdict. | FSR-11; `hypha_cycle/input_judgement` | C (cycle input), U (plain subscriber) | AoU-02, AoU-03 |
 | FM-37 | Two threads use one `WaitSet` at once | The application starts a run, or a call, while another of its threads is inside a call or a run on that `WaitSet` | Each call and each run claims the `WaitSet` with one compare-and-swap of its owner and releases it when it returns (#83). Whichever comes second, a call during a run or a run during a call, is refused with `InvalidState` and changes nothing. | `interface-specification.md` (Threading), `HyphaWaitSet` (C header); `hypha_ffi/waitset_cross_thread_refusals`, `hypha_ffi/waitset_claim` | R | AoU-22 |
+| AoU-23 | The application code in the process of a safety function is developed to the integrity of that function. It shares the address space with the checks, and nothing in hypha protects them from it. |
 
 ### 3.4 Processes and resources
 
@@ -159,7 +160,7 @@ together with section 6 they are what an integrator needs from hypha.
 
 | ID | Item | From |
 |---|---|---|
-| O-1 | The effect of damage to iceoryx2's connection and discovery segments on a surviving node: can it block, crash or deliver wrong data past the frame checks? No test injects it, and none is planned: #12 was closed as not planned on 2026-11-29. The safety argument does not rest on the answer; it treats any transport fault as a node failure (§6.6). The item stays open for an integrator whose system must keep running through a transport fault. | FM-23 |
+| O-1 | The effect of damage to iceoryx2's connection and discovery segments on a surviving node: can it block, crash or deliver wrong data past the frame checks? No test injects it; #12 asked for one and was closed as not planned on 2026-11-29. The memory part of the question is the review of #548 (§6.6, layer 3). Blocking and crashing are covered by fail-stop (§6.6). The item stays open for an integrator whose system must keep running through a transport fault. | FM-23 |
 | O-2 | Behaviour when allocation fails, in the library and in the C++ SDK. | FM-53 |
 | O-3 | Behaviour of two hypha versions in one domain beyond the frame format: service creation, discovery, limits. | FM-72 |
 | O-4 | Closed 2026-11-25. The two kill cases, a publisher with an unsent loan and a kill between two sends of one step, are tested (`hypha_node/peer_kill_isolation`). The second is a peer that reproduces a cycle's emission on the bus: a cycle itself offers no point to kill it between two sends. | FM-40 |
@@ -168,6 +169,8 @@ together with section 6 they are what an integrator needs from hypha.
 | O-8 | Closed 2026-11-20. Destroying a started cycle node from a callback of the running `WaitSet` leaked about 84 kB: the handle of an input source was refused during a run although its cycle still owned the source, and the C++ SDK then dropped it. The handle of a bound source is now released at any time (`hypha_ffi/waitset_cross_thread_refusals`). | Sanitizer run |
 | O-9 | Closed 2026-11-20 as false reports. ThreadSanitizer reported two data races on memory allocated inside the library; both blocks are guarded by a mutex in safe Rust, which the sanitizer cannot see because the library is not instrumented. `scripts/tsan-suppressions.txt` ignores calls made from inside the library. Open: no ThreadSanitizer run with an instrumented Rust build exists. | Sanitizer run |
 | O-7 | This analysis has one author. It needs a review by a second person and by an integrator with a real hazard list. | 1 |
+| O-10 | No `unsafe` site of hypha has an independent review: every row of `docs/unsafe-review.tsv` reads `not reviewed`. Each site has a `// SAFETY:` comment by its author ([rust-style.md](rust-style.md)). | §6.6 |
+| O-11 | The safety layer is not a unit of its own, and the claim on it rests on two duties of the carrier (§6.6). Open: the crates of the safety layer without the parameter file, replay, the clock barrier and the schema cache; a check that fails when one of them gains a dependency; and a way for the application to tell that a value passed the checks which the carrier cannot skip (#531). | §6.6 |
 
 ## 6. Using hypha in a safety function
 
@@ -237,23 +240,59 @@ ABI revision, the platform and the counters of the affected node.
 
 This section states what an assessment of hypha for a claim above SIL 0 would cover.
 No such assessment exists.
+The first intended use is a railway application at SIL 1 under EN 50716:2023, which replaces EN 50128:2011.
+The clause numbers below are those of EN 50128:2011; this project has not checked them against the text of either standard.
 
-| | |
-|---|---|
-| In scope | hypha's own crates in `libhypha_ffi`, the `hypha_iceoryx2` adapter and its one unsafe function `loan_slice_unwritten` included. `crc-fast`, because it computes the CRC-32C that the black-channel argument rests on. The configuration parser (`toml`, `serde`, `winnow`) while it is linked. |
-| Out of scope, untrusted | iceoryx2 and the crates it pulls in. hypha treats it as a black channel for the data ([communication-integrity.md](communication-integrity.md)). |
-| Not assessed by this project | The Rust `std`, the compiler, the operating-system crates and the C++ runtime ([dependency-assessment.md](dependency-assessment.md) §4). |
+#### The parts and their roles
 
-The argument is fail-stop:
+| Part | Content | Role |
+|---|---|---|
+| Safety layer | The frame and its CRC-32C, the sequence and send-time checks (`hypha_wire`, `hypha_core::frame_validation`); the clocks and durations (`hypha_time`); the capture, the verdict and the supervision of a cycle input (`hypha_cycle`). `crc-fast`, because it computes the CRC-32C. | The target of the assessment |
+| Carrier | The node runtime (`hypha_node`), the adapter `hypha_iceoryx2` with its one unsafe function `loan_slice_unwritten`, the C boundary (`hypha_ffi`) and the operating-system calls (`hypha_sys`) | hypha's own code that brings a frame to the safety layer and the verdict to the application. In scope while the two duties below rest on it. |
+| Extension | The services, the simulated clock and replay, the parameter file with its parser (`toml`, `serde`, `winnow`), introspection, the log engine | Not needed by a safety function (§6.7). In scope while a safety node links it. |
+| Transport | iceoryx2 and the crates it pulls in | Pre-existing software (EN 50128:2011 7.3.4.7): [dependency-assessment.md](dependency-assessment.md) §3 records what hypha requires of it. A black channel for the data ([communication-integrity.md](communication-integrity.md)). |
+| Not assessed by this project | The Rust `std`, the compiler, the operating-system crates and the C++ runtime ([dependency-assessment.md](dependency-assessment.md) §4) | |
 
-- A fault of the transport that the frame checks do not catch is treated as a failure of the node: it may hang, crash or stop.
+The safety layer is not a unit of its own today:
+
+- It is part of four crates: `hypha_wire`, `hypha_time`, `hypha_core` and `hypha_cycle`. Together they hold about 7,700 code lines, without tests, comments and blank lines. About 4,900 of them are the safety layer.
+- The other 2,800 lines are the parameter file, introspection and the service ports in `hypha_core`, the replay rules, the clock barrier and the schema cache in `hypha_cycle`, and the schema record in `hypha_wire`.
+- Its crates depend on `crc-fast`, `rustix` (the clock call), `log`, `hypha_msgs` and, through the parameter file of `hypha_core`, on `toml`.
+- None of the four crates depends on iceoryx2 or on a crate of the carrier.
+
+The claim on the safety layer alone rests on two duties of the carrier:
+
+- The carrier gives every received frame to the checks before the application can read it.
+- The carrier gives the verdict of the safety layer to the application unchanged.
+
+A defect of the carrier in either duty passes wrong data without a fault indication, so the carrier stays in scope until the design makes the duties checkable from the safety layer (O-11).
+
+#### Memory isolation
+
+The transport, the carrier and the application run in the process that holds the checks.
+The argument that they do not damage the checks has three layers:
+
+1. No `unsafe` in hypha's logic. The workspace forbids `unsafe_code`, and the compiler enforces it in `hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_msgs`, `hypha_msgdef`, `hypha_log` and `hypha_node`. Code of these crates cannot write outside its own data. This holds as far as the compiler, the `std` and every `unsafe` site of the process are sound.
+2. hypha's `unsafe` is a closed list. `docs/unsafe-review.tsv` has one row for each `unsafe` block, function, implementation and attribute: 621 sites, of which 562 are in the library (`hypha_ffi` 534, `hypha_sys` 27, `hypha_iceoryx2` 1), 16 in `hypha_ext` and 43 in test-only code. `scripts/check-unsafe.sh` (run by `./check.sh`) fails on a site without a row, on a site whose code changed since its row was written, and on a site outside the files that may hold `unsafe` ([rust-style.md](rust-style.md)). Each row has a review status. No site is reviewed yet (O-10).
+3. The `unsafe` of iceoryx2 is reviewed where another process can reach it. The compiler proves nothing about a value that another process wrote into a shared segment. Such a value, used in an `unsafe` operation without a check, lets a fault of one process corrupt another. A review of the publish-subscribe and event paths for these values is planned (#548) and not done. It is the evidence for TR-11 ([dependency-assessment.md](dependency-assessment.md) §3).
+
+What the three layers do not cover:
+
+- A defect of the compiler or of the `std`.
+- The application's own code. C++ in the process of a safety function can write anywhere (AoU-23).
+- Liveness. A call that hangs, a panic and an abort are not memory faults (TR-12).
+
+#### Fail-stop for the rest
+
+- A fault that neither the frame checks nor the memory isolation argument covers is treated as a failure of the node: it may hang, crash or stop.
 - The system then reaches its safe state by the watchdog outside the hypha processes (AoU-01). No message from hypha is needed for that.
-- TR-11 and TR-12 ([dependency-assessment.md](dependency-assessment.md) §3) therefore stay unshown. The safety case rests on AoU-01 for them, not on evidence about iceoryx2.
+- TR-12 therefore stays unshown. The safety case rests on AoU-01 for it, not on evidence about iceoryx2.
 
-The limit of this argument: iceoryx2 runs in the same address space as the checks.
-A transport fault can corrupt the memory of the code that checks, so the checks give no guarantee against it.
+The limit of the whole argument: until layers 2 and 3 are reviewed, a transport or boundary fault that corrupts the memory of the checks is unlikely by construction and not excluded by evidence.
 The argument holds only where stopping is safe.
 It does not cover a system that must keep running through a transport fault; such a system needs an assessment of iceoryx2 ([dependency-assessment.md](dependency-assessment.md) §6).
+
+The decision of 2026-12-03 to leave TR-11 unshown is replaced by layers 1 to 3.
 
 ### 6.7 The safety subset
 

@@ -100,6 +100,9 @@ result_step links
 result_step sizes
 ./scripts/check-size-and-boundaries.sh
 
+result_step unsafe
+./scripts/check-unsafe.sh
+
 result_step deps
 ./scripts/check-deps.sh
 # The gate refuses a forbidden edge: a tool that depends on the transport.

@@ -73,6 +73,12 @@ These are not visible from the lint configuration alone.
   `hypha_testkit` denies it and `src/env.rs` allows it; `hypha_testing_mcap` denies it
   and `src/ffi.rs` allows it; `hypha_node`, `hypha_sdk` and `hypha_tools` forbid it, and
   `hypha_tools` reaches its two OS calls through `hypha_sdk::sys`.
+- **Every `unsafe` site has a row in the review ledger.** `docs/unsafe-review.tsv` lists each
+  `unsafe` block, function, implementation and attribute with a review status
+  ([failure-analysis.md](failure-analysis.md) §6.6). After adding or changing a site, run
+  `scripts/check-unsafe.sh --update`: the changed site reads `not reviewed` again. Only a
+  reviewer other than the author writes `reviewed <date> by <name>`. `./check.sh` runs the
+  check.
 - **Public items are documented and reachable.** `missing_docs` and
   `unreachable_pub` are denied: an item is `pub` only if a caller outside the
   crate uses it; otherwise `pub(crate)` or private.
