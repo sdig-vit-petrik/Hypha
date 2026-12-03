@@ -78,8 +78,7 @@ changes no algorithm.
 
 hypha's own C ABI: [failure-analysis.md](failure-analysis.md) §6.7 marks each of its
 functions `subset` or `not needed`. 54 are in the safety subset and 56 are not needed
-by a safety function. All 110 are linked into the one build of `libhypha_ffi`, apart
-from the 15 of the test harness, which a build without the `testing` feature omits.
+by a safety function. The library that ships exports all 110. The minimal build exports 80.
 
 The dependencies, by what needs them:
 
@@ -90,8 +89,10 @@ The dependencies, by what needs them:
 | `toml`, `serde`, `winnow` and the other crates of the row "Configuration" in §2 | No, when the node is created without a parameter file | All of them. They stay linked, and `hypha_node_create` reaches the parser only when a file is named. |
 | Operating-system crates, containers and errors, Rust `std` | Yes | Not analysed per function |
 
-Nothing is compiled out today. A minimal build that removes the functions marked
-`not needed` and the configuration crates is step 2 of #531 and is not started.
+The minimal build ([failure-analysis.md](failure-analysis.md) §6.7) compiles out the
+services and the test harness. It links the same dependencies as the library that
+ships: the configuration crates go only when the parameter file gets its feature
+(#531, step 2).
 
 ## 6. Ways to close the gaps
 

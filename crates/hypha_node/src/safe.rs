@@ -13,15 +13,21 @@ pub use crate::config::{
     config_unread_keys, node_config,
 };
 pub use crate::cycle::{
-    CycleId, CycleSnapshots, CycleStepHandler, EmissionView, HyphaInputSource, HyphaStepCycle,
-    ImageView, RequestState, StepInputSpec, StepOutputSpec, cycle_bind_input,
-    cycle_bind_input_supervision, cycle_bind_output, cycle_binding, cycle_commit, cycle_create,
-    cycle_destroy, cycle_expect_participant, cycle_health, cycle_set_class_based,
-    cycle_set_clock_driver, cycle_set_trigger, cycle_tick, emission_call, emission_commit,
-    emission_lend, emission_next_result, emission_requests, emission_reserve, emission_return,
-    emission_send, emission_set_deadline, emission_unread_results, image_alive, image_binding,
-    image_held, image_reject_sample, image_sample, image_set_ignored, input_source_create,
-    input_source_destroy, input_source_in_place, step_cycle_create,
+    CycleId, CycleSnapshots, CycleStepHandler, EmissionView, HyphaInputSource, ImageView,
+    cycle_bind_input, cycle_bind_input_supervision, cycle_bind_output, cycle_binding, cycle_commit,
+    cycle_create, cycle_destroy, cycle_expect_participant, cycle_health, cycle_set_class_based,
+    cycle_set_clock_driver, cycle_set_trigger, cycle_tick, emission_commit, emission_lend,
+    emission_reserve, emission_return, emission_send, emission_set_deadline, image_alive,
+    image_binding, image_held, image_reject_sample, image_sample, image_set_ignored,
+    input_source_create, input_source_destroy, input_source_in_place,
+};
+#[cfg(feature = "services")]
+pub use crate::cycle::{
+    HyphaStepCycle, RequestState, StepInputSpec, StepOutputSpec, step_cycle_create,
+};
+#[cfg(feature = "services")]
+pub use crate::cycle::{
+    emission_call, emission_next_result, emission_requests, emission_unread_results,
 };
 pub use crate::domain::domain;
 pub use crate::introspection::node_introspect;
@@ -45,6 +51,7 @@ pub use crate::publisher::{
 pub use crate::qos::Declaration;
 pub use crate::sample::{HyphaReceivedSample, sample_identity, sample_payload};
 pub use crate::schema::{schema_lookup, schema_resolve_hash, schema_resolve_hash_now};
+#[cfg(feature = "services")]
 pub use crate::service::{
     Answer, CallDone, CallOutcome, CallResult, CallStatus, ClientStatus, FedAnswer, HyphaClient,
     HyphaRequest, HyphaServer, ListedService, RequestView, ServeHandler, ServiceDecl,

@@ -284,4 +284,6 @@ every rule of a call decided below them, once.
   `CycleServices` on fed inputs, in-memory outputs and fed services with no node and no
   bus. `hypha_step_cycle_step` hands the step callback the same `HyphaCycleImage` and
   `HyphaCycleEmission` handles as a live cycle. Building `hypha_ffi` with
-  `--no-default-features` omits all `hypha_step_cycle_*` symbols from deployed binaries.
+  `--no-default-features` gives the minimal build: it omits all `hypha_step_cycle_*`
+  symbols and the service functions (feature `services`;
+  [failure-analysis.md](../failure-analysis.md) §6.7).

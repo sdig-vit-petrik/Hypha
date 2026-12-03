@@ -22,8 +22,11 @@ use hypha_wire::schema_record::{
 };
 use std::fs::TryLockError;
 
+#[cfg(feature = "services")]
 mod service;
+#[cfg(feature = "services")]
 pub use service::{ServiceHalf, ServiceSchema, lookup_service_schema, service_schema_key};
+#[cfg(feature = "services")]
 pub(crate) use service::{ServiceSchemaRelease, write_service_schema};
 
 pub(crate) const SCHEMA_MAX_PAYLOAD: usize = MAX_SCHEMA_RECORD_LEN;

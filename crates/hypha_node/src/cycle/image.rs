@@ -113,6 +113,7 @@ pub struct EmissionView<'a, 'b> {
     pub(super) open: bool,
     pub(super) error: Option<Error>,
     /// The cycle's servers and clients, for the step's requests, outcomes and calls.
+    #[cfg(feature = "services")]
     pub(super) services: &'a mut crate::service::CycleServices,
     /// The loans the step holds (`emission_lend`), by token; `None` once sent or returned.
     /// Those left when the step returns go back unsent.
@@ -129,7 +130,7 @@ impl<'a, 'b> EmissionView<'a, 'b> {
         emissions: &'a mut Vec<StagedMessage<Option<OutputBuffer>>>,
         outputs: CycleOutputs<'a>,
         budget: &'a mut EmissionBudget<'b>,
-        services: &'a mut crate::service::CycleServices,
+        #[cfg(feature = "services")] services: &'a mut crate::service::CycleServices,
         lent: &'a mut Vec<Option<LentMessage>>,
     ) -> Self {
         Self {
@@ -138,6 +139,7 @@ impl<'a, 'b> EmissionView<'a, 'b> {
             budget,
             open: false,
             error: None,
+            #[cfg(feature = "services")]
             services,
             lent,
             triggered: false,
@@ -151,6 +153,7 @@ impl<'a, 'b> EmissionView<'a, 'b> {
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown server.
+#[cfg(feature = "services")]
 pub fn emission_requests<'view>(
     view: &'view mut EmissionView<'_, '_>,
     server: u32,
@@ -162,6 +165,7 @@ pub fn emission_requests<'view>(
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown client.
+#[cfg(feature = "services")]
 pub fn emission_next_result(
     view: &mut EmissionView<'_, '_>,
     client: u32,
@@ -173,6 +177,7 @@ pub fn emission_next_result(
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown client.
+#[cfg(feature = "services")]
 pub fn emission_unread_results(view: &mut EmissionView<'_, '_>, client: u32) -> Result<u64, Error> {
     view.services.unread_results(client)
 }
@@ -181,6 +186,7 @@ pub fn emission_unread_results(view: &mut EmissionView<'_, '_>, client: u32) -> 
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown client.
+#[cfg(feature = "services")]
 pub fn emission_call(
     view: &mut EmissionView<'_, '_>,
     client: u32,
@@ -285,6 +291,7 @@ pub fn emission_reserve<'view>(
                 Err(error) => Err(latch(view, error)),
             }
         }
+        #[cfg(feature = "services")]
         CycleOutputs::Fed { count } => {
             if index >= *count {
                 return Err(latch(view, Error::InvalidArgument));
@@ -334,6 +341,7 @@ pub fn emission_lend<'view>(
                 crate::loan::lend_frame(&o.publisher, capacity).map(OutputBuffer::Loan)
             })
         }
+        #[cfg(feature = "services")]
         CycleOutputs::Fed { count } => {
             if index >= *count {
                 Err(Error::InvalidArgument)
@@ -585,6 +593,7 @@ pub(super) fn binding_report(capture: &hypha_cycle::BindingCapture) -> HyphaCycl
 /// owned heap bytes in a headless step cycle.
 pub(crate) enum OutputBuffer {
     Loan(HyphaLoan),
+    #[cfg(feature = "services")]
     Memory(Vec<u8>),
 }
 
@@ -592,6 +601,7 @@ impl OutputBuffer {
     pub(super) fn payload_mut(&mut self) -> Option<&mut [u8]> {
         match self {
             Self::Loan(loan) => loan.payload_mut(),
+            #[cfg(feature = "services")]
             Self::Memory(bytes) => Some(bytes.as_mut_slice()),
         }
     }
@@ -599,6 +609,7 @@ impl OutputBuffer {
     pub(super) fn shrink(&mut self, len: usize) -> Result<(), Error> {
         match self {
             Self::Loan(loan) => crate::loan::loan_shrink(loan, len),
+            #[cfg(feature = "services")]
             Self::Memory(bytes) => {
                 if len > bytes.len() {
                     return Err(Error::InvalidArgument);
@@ -609,13 +620,22 @@ impl OutputBuffer {
         }
     }
 
+    #[cfg_attr(
+        not(feature = "services"),
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "the in-memory buffer of the test harness has no loan"
+        )
+    )]
     pub(crate) fn into_loan(self) -> Option<HyphaLoan> {
         match self {
             Self::Loan(loan) => Some(loan),
+            #[cfg(feature = "services")]
             Self::Memory(_) => None,
         }
     }
 
+    #[cfg(feature = "services")]
     pub(crate) fn into_bytes(self) -> Option<Vec<u8>> {
         match self {
             Self::Loan(_) => None,
@@ -627,5 +647,8 @@ impl OutputBuffer {
 /// Where an [`EmissionView`] reserves and lends output buffers.
 pub(crate) enum CycleOutputs<'a> {
     Live(&'a [CycleOutput]),
-    Fed { count: usize },
+    #[cfg(feature = "services")]
+    Fed {
+        count: usize,
+    },
 }

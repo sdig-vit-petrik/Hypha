@@ -56,6 +56,7 @@ impl CallbackDispatcher<'_> {
             Ok(cycle) => cycle,
             Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
         };
+        #[cfg(feature = "services")]
         if let Err(status) = self.name_service_participants(cycle) {
             return self.fail(attachment, HyphaStatus::from(status));
         }

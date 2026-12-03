@@ -23,6 +23,7 @@ mod loan;
 mod log;
 mod node;
 mod publisher;
+#[cfg(feature = "services")]
 mod service;
 #[cfg(feature = "testing")]
 mod step_cycle;
@@ -102,6 +103,7 @@ pub use hypha_node::subscriber::{
 pub use publisher::{
     hypha_publish_with_qos, hypha_publisher_destroy, hypha_publisher_subscriber_count,
 };
+#[cfg(feature = "services")]
 pub use service::{
     HYPHA_ANSWER_REFUSE, HYPHA_ANSWER_REPLY, HyphaCallDoneCallback, HyphaCallResult,
     HyphaClientStatus, HyphaRequestView, HyphaServeCallback, HyphaServiceDesc, HyphaServicePolicy,

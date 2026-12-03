@@ -106,6 +106,7 @@ pub(crate) enum Request {
         listener: Box<hypha_iceoryx2::Iox2Listener>,
     },
     /// A server or a client, woken by `listener`.
+    #[cfg(feature = "services")]
     Service {
         listener: Box<hypha_iceoryx2::Iox2Listener>,
         target: super::ServiceTarget,
@@ -342,6 +343,7 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             let id = set.native_attach(vec![*listener], Trigger::Event)?;
             Ok((id, Target::TriggerWake))
         }
+        #[cfg(feature = "services")]
         Request::Service { listener, target } => {
             let id = set.native_attach(vec![*listener], Trigger::Event)?;
             Ok((id, Target::Service(target)))

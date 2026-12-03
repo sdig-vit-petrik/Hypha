@@ -6,16 +6,18 @@ pub mod registration;
 pub mod source;
 pub(crate) use source::{DrainClock, DrainStep, drain_at_most};
 pub mod state;
+#[cfg(feature = "services")]
 pub mod step_cycle;
 pub mod tick;
 pub mod types;
 
 pub use image::{
-    EmissionView, HyphaCycleEmission, HyphaCycleImage, ImageView, emission_call, emission_commit,
-    emission_lend, emission_next_result, emission_requests, emission_reserve, emission_return,
-    emission_send, emission_set_deadline, emission_unread_results, image_alive, image_binding,
-    image_held, image_reject_sample, image_sample, image_set_ignored,
+    EmissionView, HyphaCycleEmission, HyphaCycleImage, ImageView, emission_commit, emission_lend,
+    emission_reserve, emission_return, emission_send, emission_set_deadline, image_alive,
+    image_binding, image_held, image_reject_sample, image_sample, image_set_ignored,
 };
+#[cfg(feature = "services")]
+pub use image::{emission_call, emission_next_result, emission_requests, emission_unread_results};
 pub use input_supervision::{
     HyphaInputSupervisionRequest, HyphaInputSupervisionResult, cycle_bind_input_supervision,
 };
@@ -43,6 +45,7 @@ pub use state::{
     CycleId, CycleSnapshots, CycleStepHandler, cycle_binding, cycle_expect_participant,
     cycle_health, cycle_set_clock_driver,
 };
+#[cfg(feature = "services")]
 pub use step_cycle::{
     HyphaStepCycle, RequestState, StepInputSpec, StepOutputSpec, step_cycle_create,
 };

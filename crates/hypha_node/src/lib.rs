@@ -38,6 +38,7 @@ pub mod replay_restart;
 pub mod safe;
 pub mod sample;
 pub mod schema;
+#[cfg(feature = "services")]
 pub mod service;
 pub mod status;
 pub mod subscriber;

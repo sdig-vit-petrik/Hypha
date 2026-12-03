@@ -19,6 +19,11 @@ iceoryx2 = { version = "0.10.1", default-features = false, features = ["std", "l
 iceoryx2-bb-posix = "=0.10.1"
 log = { workspace = true }
 
+[features]
+default = ["services"]
+# The request-response services over iceoryx2.
+services = []
+
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.4", default-features = false, features = ["std", "fs", "process", "time"] }
 
@@ -37,6 +42,11 @@ test = false
 name = "hypha_iceoryx2_service_helper"
 path = "tests/support/service_helper.rs"
 test = false
+required-features = ["services"]
+
+[[test]]
+name = "service_transport"
+required-features = ["services"]
 
 # The workspace forbids `unsafe`. This crate denies it instead, and `loan_slice_unwritten`
 # in src/endpoint.rs alone allows it: the one view of a slot's bytes before they are

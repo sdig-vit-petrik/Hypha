@@ -1,6 +1,6 @@
 //! The C ABI of a headless step cycle (`hypha::testing::StepHarness`), thin wrappers over
-//! `hypha_node::safe::HyphaStepCycle`. Gated behind the default-on `testing` Cargo feature so
-//! deployment builds with `--no-default-features` export no test-only symbols.
+//! `hypha_node::safe::HyphaStepCycle`. Gated behind the default-on `testing` Cargo feature, which needs `services`: the
+//! minimal build (`--no-default-features`) exports no test-only symbols.
 
 use std::os::raw::{c_char, c_void};
 

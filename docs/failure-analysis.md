@@ -260,6 +260,7 @@ It does not cover a system that must keep running through a transport fault; suc
 The safety subset is the list of C functions a safety function may call.
 Every function of `hypha/hypha_ffi.h` has one mark below: `subset`, or `not needed`.
 `scripts/check-features.sh` (run by `./check.sh`) fails when a function has no mark, two marks, or a mark for a function that no longer exists.
+It also fails when the minimal build (below) lacks a function marked `subset`.
 
 | Area | Mark | Functions |
 |---|---|---|
@@ -285,10 +286,17 @@ Notes on the marks:
 - `hypha_clock_is_sim_time` is in the subset so that an application can check AoU-17 at start.
 - `hypha_node_state` is in the subset because AoU-04 needs the state of the node; the application publishes or reads it.
 - `hypha_node_create` is called with a null `config` and no parameter file. The limits of a supervised input are then set in code with `hypha_cycle_bind_input_supervision`.
-- The headless step cycle is behind the Cargo feature `testing` of `hypha_ffi`. A build with `--no-default-features` does not export it.
+
+The minimal build:
+
+- `cargo build -p hypha_ffi --no-default-features` builds the library without the areas that a Cargo feature compiles out. Today these are the services (feature `services` of `hypha_ffi`, `hypha_node` and `hypha_iceoryx2`) and the headless step cycle (feature `testing`, which needs `services`).
+- It exports 80 of the 110 functions: the same names, signatures and `abi.revision` as the library that ships. `crates/hypha_ffi/exported-symbols-minimal.txt` records them, and `scripts/check-exported-symbols.sh` (run by `./test.sh`) fails when the build exports another set.
+- It still holds 26 functions marked `not needed`: the simulated clock and replay, the parameter file, introspection and the log engine. Each area gets its feature in a later change (#531, step 2).
+- It is not installed and no C++ target links it. The tests of `hypha_node` and `hypha_iceoryx2` run against it with `--no-default-features`; the tests of `hypha_ffi` and the C++ tests do not.
+- The service types of `hypha_core` (`port/service.rs`, policy values with no code path into them) are still compiled.
 
 What the subset does not show:
 
-- It limits what the application calls, not what the library runs. A subset call still runs code of the areas marked `not needed`: `hypha_node_create` installs the log engine, creates the introspection registry and reads the simulated-time setting, and publishers and subscribers register in that registry. That code is in scope (§6.6) until a build compiles it out. No such build exists (#531, step 2).
+- It limits what the application calls, not what the library runs. A subset call still runs code of the areas marked `not needed`: `hypha_node_create` installs the log engine, creates the introspection registry and reads the simulated-time setting, and publishers and subscribers register in that registry. That code is in scope (§6.6) until a build compiles it out. The minimal build compiles out the services only.
 - It is a C-level list. The C++ SDK is not inside it: its library `libhypha.a` calls `hypha_config_create` at start and the log functions from its headers, and one object file of it (`session.cpp`) references subset and other functions together.
 - The usage census ([usage-evidence.md](usage-evidence.md)) shows that applications use most of the functions marked `not needed`. The mark says a safety function can do without them, not that they are unused.

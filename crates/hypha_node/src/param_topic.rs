@@ -113,6 +113,7 @@ fn resolve_in(
 /// Whether an optional port in `parameters` is enabled, by the exact rule of [`param_topic`].
 /// Returns `InvalidSchema` for a non-text `topic`, `InvalidArgument` for a plain-value entry,
 /// `InvalidTopic` for an invalid topic name.
+#[cfg(feature = "services")]
 pub(crate) fn optional_enabled(
     parameters: &hypha_core::parameters::Parameters,
     direction: u32,

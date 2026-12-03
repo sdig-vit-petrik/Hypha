@@ -6,7 +6,8 @@
 # then needs a row (docs/features.md, rule 3).
 #
 # Every C ABI function also has exactly one mark, `subset` or `not needed`, in the table of
-# docs/failure-analysis.md §6.7 (the safety subset), and that table names no other function.
+# docs/failure-analysis.md §6.7 (the safety subset), and that table names no other function. The minimal build, as
+# crates/hypha_ffi/exported-symbols-minimal.txt records it, exports every `subset` function.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -52,6 +53,18 @@ if errors:
     for error in errors:
         print("  " + error, file=sys.stderr)
     sys.exit(1)
+# The minimal build (scripts/check-exported-symbols.sh) keeps every function of the subset.
+minimal = set(re.findall(r"\b(hypha_[a-z0-9_]+)$", pathlib.Path(
+    "crates/hypha_ffi/exported-symbols-minimal.txt").read_text(), re.M))
+errors = [f"{name}: marked 'subset', but the minimal build does not export it"
+          for name in sorted(marks) if marks[name] == "subset" and name not in minimal]
+if errors:
+    print("crates/hypha_ffi/exported-symbols-minimal.txt:", file=sys.stderr)
+    for error in errors:
+        print("  " + error, file=sys.stderr)
+    sys.exit(1)
+extra = sum(1 for name in minimal if marks.get(name) == "not needed")
+print(f"OK: the minimal build exports the subset and {extra} functions marked 'not needed'.")
 subset = sum(1 for mark in marks.values() if mark == "subset")
 print(f"OK: the safety subset marks {subset} C ABI functions 'subset' and {len(marks) - subset} 'not needed'.")
 print(f"OK: docs/features.md covers {len(functions)} C ABI functions and {len(headers)} public headers.")

@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
-# Checks that libhypha_ffi.so exports exactly the symbols recorded in
-# crates/hypha_ffi/exported-symbols.txt: the sorted `nm -D --defined-only`
-# output without addresses. Only a change that alters the ABI on purpose
-# rewrites it, with --update.
+# Checks that libhypha_ffi.so exports exactly the recorded symbols: the sorted
+# `nm -D --defined-only` output without addresses. Two builds are recorded:
+#
+#   crates/hypha_ffi/exported-symbols.txt          the library that ships (default features)
+#   crates/hypha_ffi/exported-symbols-minimal.txt  the build with --no-default-features
+#
+# The minimal build compiles out what a safety function does not need
+# (docs/failure-analysis.md, section 6.7). It is built in target/minimal, so it never
+# replaces the library of target/debug that the C++ tests load.
+#
+# Only a change that alters the ABI on purpose rewrites the records, with --update.
 
 set -e
 set -u
@@ -10,13 +17,10 @@ set -o pipefail
 
 cd "$(dirname "$0")/.."
 
-readonly SYMBOL_FILE="crates/hypha_ffi/exported-symbols.txt"
-readonly LIBRARY="target/debug/libhypha_ffi.so"
-
 # The record is the ELF export table of the Linux library; a Mach-O build has none to
 # compare. Linux runs the check (CI, scripts/in-image.sh).
 if [[ "$(uname -s)" != Linux ]]; then
-  echo "SKIP: ${SYMBOL_FILE} records the Linux ELF exports; run this check on Linux."
+  echo "SKIP: the records hold the Linux ELF exports; run this check on Linux."
   exit 0
 fi
 
@@ -30,23 +34,35 @@ if [[ "${1:-}" == "--update" ]]; then
   update=1
 fi
 
-cargo build -q -p hypha_ffi --locked
+target_dir="${CARGO_TARGET_DIR:-target}"
 
 exported_symbols() {
-  nm -D --defined-only "$LIBRARY" | awk '{ print $2, $3 }' | LC_ALL=C sort
+  nm -D --defined-only "$1" | awk '{ print $2, $3 }' | LC_ALL=C sort
 }
 
-if [[ "$update" -eq 1 ]]; then
-  exported_symbols > "$SYMBOL_FILE"
-  echo "Wrote ${SYMBOL_FILE}."
-  exit 0
-fi
+# check_build <record> <library> <cargo build arguments...>
+check_build() {
+  local symbol_file="$1" library="$2"
+  shift 2
+  cargo build -q -p hypha_ffi --locked "$@"
+  if [[ "$update" -eq 1 ]]; then
+    exported_symbols "$library" > "$symbol_file"
+    echo "Wrote ${symbol_file}."
+    return
+  fi
+  local current_file
+  current_file="$(mktemp)"
+  exported_symbols "$library" > "$current_file"
+  if ! diff -u "$symbol_file" "$current_file"; then
+    rm -f "$current_file"
+    echo "ERROR: ${library} exports another symbol set than ${symbol_file}." >&2
+    exit 1
+  fi
+  rm -f "$current_file"
+  echo "OK: ${library} exports the $(wc -l < "$symbol_file") recorded symbols."
+}
 
-current_file="$(mktemp)"
-trap 'rm -f "$current_file"' EXIT
-exported_symbols > "$current_file"
-if ! diff -u "$SYMBOL_FILE" "$current_file"; then
-  echo "ERROR: ${LIBRARY} exports another symbol set than ${SYMBOL_FILE}." >&2
-  exit 1
-fi
-echo "OK: ${LIBRARY} exports the $(wc -l < "$SYMBOL_FILE") recorded symbols."
+check_build crates/hypha_ffi/exported-symbols.txt "${target_dir}/debug/libhypha_ffi.so"
+check_build crates/hypha_ffi/exported-symbols-minimal.txt \
+  "${target_dir}/minimal/debug/libhypha_ffi.so" \
+  --no-default-features --target-dir "${target_dir}/minimal"

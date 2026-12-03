@@ -12,7 +12,7 @@ repository.workspace = true
 hypha_core = { path = "../hypha_core" }
 hypha_cycle = { path = "../hypha_cycle" }
 hypha_sys = { path = "../hypha_sys" }
-hypha_iceoryx2 = { path = "../hypha_iceoryx2" }
+hypha_iceoryx2 = { path = "../hypha_iceoryx2", default-features = false }
 hypha_log = { path = "../hypha_log" }
 hypha_msgdef = { path = "../hypha_msgdef" }
 hypha_msgs = { path = "../hypha_msgs" }
@@ -20,9 +20,24 @@ hypha_time = { path = "../hypha_time" }
 hypha_wire = { path = "../hypha_wire" }
 log = { workspace = true }
 
+[features]
+default = ["services"]
+# The request-response services: servers, clients and the service ports of a cycle. The
+# headless step cycle of the test harness feeds services, so it is compiled with them.
+services = ["hypha_iceoryx2/services"]
+
 [dev-dependencies]
 hypha_testkit = { path = "../hypha_testkit" }
 hypha_msggen = { path = "../hypha_msggen" }
+
+# The tests of the services and of the headless step cycle need the code they test.
+[[test]]
+name = "service_step"
+required-features = ["services"]
+
+[[test]]
+name = "step_inputs"
+required-features = ["services"]
 
 # This crate forbids `unsafe`, as the workspace does: the C boundary is in hypha_ffi
 # and the operating-system calls are in hypha_sys. Every lint the workspace sets is

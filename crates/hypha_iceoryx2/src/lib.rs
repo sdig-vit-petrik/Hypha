@@ -104,6 +104,7 @@ mod publisher_nodes;
 pub mod qos;
 mod refusal_episode;
 mod schema;
+#[cfg(feature = "services")]
 mod service;
 mod service_open;
 mod shm_capacity;
@@ -118,9 +119,11 @@ pub use domain::MAX_BORROWED_SAMPLES;
 pub use endpoint::{Iox2Loan, Iox2Publisher, Iox2Sample};
 pub use notification::failed_notifications;
 pub use schema::{
-    RecordedStream, ServiceHalf, ServiceSchema, invalid_record_count, lookup_schema,
-    lookup_service_schema, schema_file_path, service_schema_key, topic_records,
+    RecordedStream, invalid_record_count, lookup_schema, schema_file_path, topic_records,
 };
+#[cfg(feature = "services")]
+pub use schema::{ServiceHalf, ServiceSchema, lookup_service_schema, service_schema_key};
+#[cfg(feature = "services")]
 pub use service::{
     CallEvent, CallId, CallReport, ClientCounters, DiscoveredServiceStream, Iox2Client, Iox2Server,
     Liveness, ReceivedRequest, RequestHandle, ServerCounters, response_too_large,
@@ -142,7 +145,9 @@ const _: () = assert_send::<Iox2Subscriber>();
 const _: () = assert_send::<Iox2Loan>();
 const _: () = assert_send::<Iox2Sample>();
 // A deferred answer may be sent from a worker thread.
+#[cfg(feature = "services")]
 const _: () = assert_send::<Iox2Server>();
+#[cfg(feature = "services")]
 const _: () = assert_send::<Iox2Client>();
 
 /// The guard of `mutex`, taken as it is when a holder panicked. A shipped build aborts

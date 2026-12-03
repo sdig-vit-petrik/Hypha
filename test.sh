@@ -37,11 +37,13 @@ esac
 if [[ "$suite" == all || "$suite" == rust ]]; then
   result_step clippy
   cargo clippy --locked --workspace --all-targets -- -D warnings
+  # The minimal build of the library (docs/failure-analysis.md §6.7) obeys the same lints.
+  cargo clippy --locked -p hypha_ffi --no-default-features -- -D warnings
   result_step nextest
   cargo nextest run --locked --workspace
   result_step doctest
   cargo test --locked --workspace --doc
-  # The debug library exports exactly the recorded C symbols.
+  # The debug library and its minimal build export exactly the recorded C symbols.
   result_step symbols
   cargo build --locked -p hypha_ffi
   ./scripts/check-exported-symbols.sh

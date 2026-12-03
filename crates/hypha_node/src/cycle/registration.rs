@@ -298,6 +298,7 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     }
     let step: &mut CycleStep = &mut registration;
     step.supervision.resize_with(step.inputs.len(), RefCell::default);
+    #[cfg(feature = "services")]
     let wakes = step.services.open_wakes()?;
     // The step must not be borrowed across the attach.
     let attach = match silences {
@@ -319,7 +320,12 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
         }
         Attach::Timer => crate::waitset::attach_cycle_timer(set, cycle).map(|id| (id, Vec::new())),
     };
+    #[cfg_attr(
+        not(feature = "services"),
+        expect(unused_mut, reason = "only the server wakes extend it")
+    )]
     let (attachment, mut trigger_attachments) = attached?;
+    #[cfg(feature = "services")]
     match crate::waitset::attach_server_wakes(set, wakes) {
         Ok(ids) => trigger_attachments.extend(ids),
         Err(error) => {

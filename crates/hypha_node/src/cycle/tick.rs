@@ -43,6 +43,7 @@ struct StepState<'a> {
     /// The cycle's outputs. A reserve takes its loan from the output's publisher.
     outputs: &'a [CycleOutput],
     outcome: &'a mut StepOutcome,
+    #[cfg(feature = "services")]
     services: &'a mut crate::service::CycleServices,
     is_replay: bool,
     /// Whether the step is a triggered cycle's.
@@ -106,6 +107,7 @@ pub(crate) fn cycle_timer_tick(
     let cycle_name = cycle.name();
     let mut step_outcome = StepOutcome::default();
     let returned_at = std::cell::Cell::new(None);
+    #[cfg(feature = "services")]
     state.services.begin(step_nanos, replay_cut, Some(&set.node().transport));
     let mut step_state = StepState {
         step,
@@ -114,6 +116,7 @@ pub(crate) fn cycle_timer_tick(
         supervision,
         outputs,
         outcome: &mut step_outcome,
+        #[cfg(feature = "services")]
         services: &mut state.services,
         is_replay,
         triggered: trigger_step.is_some(),
@@ -136,9 +139,12 @@ pub(crate) fn cycle_timer_tick(
         },
     );
     // Answers and calls leave after the outputs, and only from a step that sent them (FSR-38).
-    let answers_leave =
-        result.is_ok() && step_outcome.answer.is_some_and(CallbackAction::sends_outputs);
-    state.services.finish(answers_leave, cycle_name);
+    #[cfg(feature = "services")]
+    {
+        let answers_leave =
+            result.is_ok() && step_outcome.answer.is_some_and(CallbackAction::sends_outputs);
+        state.services.finish(answers_leave, cycle_name);
+    }
     state.deadline_request = step_outcome.deadline;
 
     // A replay step that lost samples is not faithful, so it fails, after its
@@ -202,6 +208,7 @@ fn run_step(
         emissions,
         CycleOutputs::Live(state.outputs),
         budget,
+        #[cfg(feature = "services")]
         state.services,
         &mut *state.lent,
     );

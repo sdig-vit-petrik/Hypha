@@ -267,6 +267,7 @@ pub(super) enum Subject<'a> {
     Timer(i64),
     Cycle(&'a str),
     /// A server or a client, by its service name.
+    #[cfg(feature = "services")]
     Service(&'a str),
 }
 
@@ -279,6 +280,7 @@ impl std::fmt::Display for Subject<'_> {
                 write!(out, "timer {} ms", hypha_core::dispatch::millis_text(period))
             }
             Self::Cycle(name) => write!(out, "cycle '{name}'"),
+            #[cfg(feature = "services")]
             Self::Service(name) => write!(out, "service '{name}'"),
         }
     }
@@ -337,6 +339,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
         if self.is_detached(attachment) {
             return EventOutcome::Drained;
         }
+        #[cfg(feature = "services")]
         if let Some(outcome) = self.on_service_event(attachment) {
             return outcome;
         }
@@ -369,8 +372,9 @@ impl Dispatcher for CallbackDispatcher<'_> {
                 | Target::ReplayCycle { .. }
                 | Target::Triggered(_)
                 | Target::Driver(_)
-                | Target::TriggerWake
-                | Target::Service(_) => return EventOutcome::Drained,
+                | Target::TriggerWake => return EventOutcome::Drained,
+                #[cfg(feature = "services")]
+                Target::Service(_) => return EventOutcome::Drained,
             };
 
             let mut turn = BatchTurn::new(batch_size);
@@ -453,9 +457,12 @@ impl Dispatcher for CallbackDispatcher<'_> {
         if decision != Progression::Continue {
             return decision;
         }
-        let decision = self.drive_services();
-        if decision != Progression::Continue {
-            return decision;
+        #[cfg(feature = "services")]
+        {
+            let decision = self.drive_services();
+            if decision != Progression::Continue {
+                return decision;
+            }
         }
         // `sim` says the node reads `/clock`; a replay cycle also runs on simulated time
         // set through the C ABI, which `on_sim_time` adds. Only then can one be attached.
@@ -526,7 +533,10 @@ impl Dispatcher for CallbackDispatcher<'_> {
         // deadline like a timer's, so the timer that ends the wait ends it for this too.
         let housekeeping =
             self.node.topic_streams.next_deadline(u64::try_from(now.nanos()).unwrap_or(0));
+        #[cfg(feature = "services")]
         let calls = self.service_deadline(now);
+        #[cfg(not(feature = "services"))]
+        let calls: Option<i64> = None;
         timers.into_iter().chain(housekeeping).chain(calls).min().map(hypha_time::Time::from_nanos)
     }
 }

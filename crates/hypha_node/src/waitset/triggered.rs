@@ -115,6 +115,7 @@ impl CallbackDispatcher<'_> {
         let detached = self.detached;
         let cycle: &Cycle = self.cycle(state.cycle)?;
         state.observe(cycle, now)?;
+        #[cfg(feature = "services")]
         if sim {
             self.name_service_participants(cycle)?;
         }
