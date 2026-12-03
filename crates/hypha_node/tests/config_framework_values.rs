@@ -13,10 +13,16 @@ fn load(parameters: &str) -> Result<(), Error> {
     loaded.map(drop)
 }
 
+/// What a valid `[log]` table loads as: a library built without the log engine reads no
+/// `[log]` table, so it refuses every one.
+fn valid_log_table() -> Result<(), Error> {
+    if cfg!(feature = "log-engine") { Ok(()) } else { Err(Error::InvalidArgument) }
+}
+
 #[test]
 fn a_log_table_that_is_refused_fails_the_load() {
     assert_eq!(load("[log]\nlevel = \"loud\"\n"), Err(Error::InvalidArgument));
-    assert_eq!(load("[log]\nlevel = \"warn\"\n"), Ok(()));
+    assert_eq!(load("[log]\nlevel = \"warn\"\n"), valid_log_table());
 }
 
 #[test]
@@ -30,6 +36,6 @@ fn a_node_name_that_is_refused_fails_the_load() {
 fn a_slow_callback_budget_that_is_refused_fails_the_load() {
     assert_eq!(load("[log]\nslow_callback_ms = \"fast\"\n"), Err(Error::InvalidArgument));
     assert_eq!(load("[log]\nslow_callback_ms = -5\n"), Err(Error::InvalidArgument));
-    assert_eq!(load("[log]\nslow_callback_ms = 50\n"), Ok(()));
-    assert_eq!(load("[log]\nslow_callback_ms = 0\n"), Ok(()));
+    assert_eq!(load("[log]\nslow_callback_ms = 50\n"), valid_log_table());
+    assert_eq!(load("[log]\nslow_callback_ms = 0\n"), valid_log_table());
 }

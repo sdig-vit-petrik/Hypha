@@ -1489,6 +1489,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hypha_ext"
+version = "0.3.0"
+dependencies = [
+ "hypha_log",
+]
+
+[[package]]
 name = "hypha_ffi"
 version = "0.3.0"
 dependencies = [

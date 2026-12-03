@@ -18,6 +18,7 @@ RULES=(
     "hypha_iceoryx2 hypha_node"
     "hypha_sys      hypha_node"
     "hypha_ffi      -"
+    "hypha_ext      -"
     "hypha_node     hypha_ffi hypha_sdk hypha_tools"
     "hypha_sdk      hypha_tools hypha_ros_bridge"
     "hypha_cycle    hypha_node hypha_ffi"

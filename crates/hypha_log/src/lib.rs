@@ -16,22 +16,34 @@
 //! # Ok::<(), hypha_log::LogError>(())
 //! ```
 
+#[cfg(feature = "engine")]
 mod config;
+#[cfg(feature = "engine")]
 mod console;
+#[cfg(feature = "engine")]
 mod engine;
+#[cfg(feature = "engine")]
 mod facade;
+#[cfg(feature = "engine")]
 mod file;
 mod level;
+#[cfg(feature = "engine")]
 mod render;
+mod sink;
 
 use std::fmt;
 
+#[cfg(feature = "engine")]
 pub use config::slow_callback_ms;
+#[cfg(feature = "engine")]
 pub use engine::{PreparedConfig, commit, prepare, validate};
-pub use facade::install;
+#[cfg(feature = "engine")]
+pub use facade::{install, report_target};
 pub use level::Level;
+pub use sink::{Sink, dropped_lines, install_sink, set_sink};
 
 /// The identifier of a registered module.
+#[cfg(feature = "engine")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModuleId(pub u32);
 
@@ -60,6 +72,7 @@ impl fmt::Display for LogError {
 impl std::error::Error for LogError {}
 
 /// Counts of faults that a caller cannot act on. Every counter wraps.
+#[cfg(feature = "engine")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Health {
     /// Lines that reached at least one target.
@@ -81,6 +94,7 @@ pub struct Health {
 ///
 /// `InvalidArgument` for an invalid name, and `ResourceLimit` for a new name
 /// when 256 modules exist.
+#[cfg(feature = "engine")]
 pub fn register_module(name: &str) -> Result<ModuleId, LogError> {
     engine::engine().register(name)
 }
@@ -91,6 +105,7 @@ pub fn register_module(name: &str) -> Result<ModuleId, LogError> {
 /// # Errors
 ///
 /// `InvalidArgument` for an invalid name.
+#[cfg(feature = "engine")]
 pub fn module_or_default(name: &str) -> Result<ModuleId, LogError> {
     match register_module(name) {
         Err(LogError::ResourceLimit) => Ok(ModuleId(0)),
@@ -99,6 +114,7 @@ pub fn module_or_default(name: &str) -> Result<ModuleId, LogError> {
 }
 
 /// True when a line at `level` reaches at least one target. No lock.
+#[cfg(feature = "engine")]
 #[must_use]
 pub fn enabled(module: ModuleId, level: Level) -> bool {
     engine::engine().enabled(module, level)
@@ -106,22 +122,26 @@ pub fn enabled(module: ModuleId, level: Level) -> bool {
 
 /// Write one entry, preserving line breaks. An invalid module or level counts as a
 /// rejected line, and a disk fault counts in [`health`].
+#[cfg(feature = "engine")]
 pub fn write(module: ModuleId, level: Level, text: &[u8]) {
     engine::engine().write(module, level, text);
 }
 
 /// Count a line that the ABI boundary refused, for example a null message.
+#[cfg(feature = "engine")]
 pub fn count_rejected_line() {
     engine::engine().count_rejected();
 }
 
 /// The fault counters of the process.
+#[cfg(feature = "engine")]
 #[must_use]
 pub fn health() -> Health {
     engine::engine().health()
 }
 
 /// A diagnostic of the framework. Registers `module_name` on first use.
+#[cfg(feature = "engine")]
 pub fn report(module_name: &str, level: Level, message: fmt::Arguments<'_>) {
     let Ok(module) = module_or_default(module_name) else {
         count_rejected_line();

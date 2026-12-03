@@ -24,7 +24,16 @@ pub enum HyphaLogLevel {
 /// The identifier of a registered module.
 pub type HyphaLogModule = u32;
 
+/// Route the `log` crate of this library: to the engine, or without it to the sink.
+pub fn install() {
+    #[cfg(feature = "log-engine")]
+    hypha_log::install();
+    #[cfg(not(feature = "log-engine"))]
+    hypha_log::install_sink();
+}
+
 /// Emit the process-wide `log.*` metrics.
+#[cfg(feature = "log-engine")]
 pub(crate) fn emit_log_metrics(emit: &mut dyn FnMut(&str, u64)) {
     let health = hypha_log::health();
     emit("log.lines_written", health.lines_written);

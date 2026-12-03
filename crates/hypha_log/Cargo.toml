@@ -8,11 +8,17 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+default = ["engine"]
+# The engine: the `[log]` table, module levels, the console and the file sinks. Without it
+# the crate holds the sink alone (`src/sink.rs`), which hands each line to another library.
+engine = ["dep:hypha_time", "dep:rustix", "dep:toml"]
+
 [dependencies]
 log = { workspace = true }
-hypha_time = { path = "../hypha_time" }
-rustix = { version = "1.1.4", default-features = false, features = ["std", "fs", "net"] }
-toml = { workspace = true }
+hypha_time = { path = "../hypha_time", optional = true }
+rustix = { version = "1.1.4", default-features = false, features = ["std", "fs", "net"], optional = true }
+toml = { workspace = true, optional = true }
 
 [lints]
 workspace = true

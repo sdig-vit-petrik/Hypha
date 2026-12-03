@@ -13,7 +13,7 @@ hypha_core = { path = "../hypha_core" }
 hypha_cycle = { path = "../hypha_cycle" }
 hypha_sys = { path = "../hypha_sys" }
 hypha_iceoryx2 = { path = "../hypha_iceoryx2", default-features = false }
-hypha_log = { path = "../hypha_log" }
+hypha_log = { path = "../hypha_log", default-features = false }
 hypha_msgdef = { path = "../hypha_msgdef" }
 hypha_msgs = { path = "../hypha_msgs" }
 hypha_time = { path = "../hypha_time" }
@@ -21,7 +21,10 @@ hypha_wire = { path = "../hypha_wire" }
 log = { workspace = true }
 
 [features]
-default = ["services"]
+default = ["log-engine", "services"]
+# The log engine inside the library. Without it each line goes to the sink of
+# `hypha_log` (`src/sink.rs`), and a `[log]` table is refused.
+log-engine = ["hypha_log/engine"]
 # The request-response services: servers, clients and the service ports of a cycle. The
 # headless step cycle of the test harness feeds services, so it is compiled with them.
 services = ["hypha_iceoryx2/services"]

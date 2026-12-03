@@ -52,6 +52,18 @@ impl Level {
         }
     }
 
+    /// The level of a `log` crate record.
+    #[must_use]
+    pub fn from_log(level: log::Level) -> Level {
+        match level {
+            log::Level::Error => Level::Error,
+            log::Level::Warn => Level::Warn,
+            log::Level::Info => Level::Info,
+            log::Level::Debug => Level::Debug,
+            log::Level::Trace => Level::Trace,
+        }
+    }
+
     /// The upper-case name written in a line.
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -66,6 +78,7 @@ impl Level {
     }
 
     /// The ANSI colour of the level field on a terminal.
+    #[cfg(feature = "engine")]
     pub(crate) fn colour(self) -> &'static str {
         match self {
             Level::Trace => "\x1b[37m",

@@ -44,6 +44,10 @@ struct Flags {
 
 /// A node on simulated time with one supervised `Latest` input `speed` whose table holds
 /// `limits`, read by a 10 ms cycle.
+#[cfg_attr(
+    not(feature = "log-engine"),
+    expect(dead_code, reason = "the log case alone reads the name and the topic")
+)]
 struct Rig {
     publisher: HyphaPublisher,
     cycle: Cycle,
@@ -230,6 +234,7 @@ fn stagnation_waits_for_its_limit_and_restarts_on_a_changed_alive_value() {
 
 /// One supervised input through every fault transition: the log holds one line each. A
 /// process takes one `[log]` table, and no other case of this binary declares one.
+#[cfg(feature = "log-engine")]
 #[test]
 fn the_log_records_each_supervision_transition_once() {
     let dir = std::env::temp_dir().join(hypha_testkit::unique_name("sup_log"));

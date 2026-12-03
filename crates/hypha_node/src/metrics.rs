@@ -12,6 +12,7 @@ pub fn node_metrics(node: Option<&HyphaNode>, emit: &mut dyn FnMut(&str, u64)) {
         node.health.emit_metrics(emit);
         crate::schema::emit_schema_metrics(node, emit);
     }
+    #[cfg(feature = "log-engine")]
     crate::log::emit_log_metrics(emit);
 }
 

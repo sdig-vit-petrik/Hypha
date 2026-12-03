@@ -422,6 +422,8 @@ fn two_publishers_on_one_input_are_drained_and_delivered_in_stamp_order() {
     }
 }
 
+// It counts the written lines with the counters of the log engine.
+#[cfg(feature = "log-engine")]
 #[test]
 fn a_replay_loss_fails_the_run_unless_the_input_is_advisory_and_is_always_counted_and_written() {
     // A four-deep queue: sixteen sends stamped after the deadlines that ran overflow it.

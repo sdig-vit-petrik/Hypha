@@ -78,7 +78,7 @@ changes no algorithm.
 
 hypha's own C ABI: [failure-analysis.md](failure-analysis.md) §6.7 marks each of its
 functions `subset` or `not needed`. 54 are in the safety subset and 56 are not needed
-by a safety function. The library that ships exports all 110. The minimal build exports 80.
+by a safety function. The library that ships exports all 110. The minimal build exports 77.
 
 The dependencies, by what needs them:
 
@@ -90,9 +90,10 @@ The dependencies, by what needs them:
 | Operating-system crates, containers and errors, Rust `std` | Yes | Not analysed per function |
 
 The minimal build ([failure-analysis.md](failure-analysis.md) §6.7) compiles out the
-services and the test harness. It links the same dependencies as the library that
-ships: the configuration crates go only when the parameter file gets its feature
-(#531, step 2).
+services, the test harness and the log engine. It links the same 92 crates as the
+library that ships. `toml`, `serde` and `winnow` stay even without hypha's parameter
+file: iceoryx2 and `iceoryx2-cal` depend on `toml` themselves. A feature for the
+parameter file takes them out of hypha's own code, not out of the library.
 
 ## 6. Ways to close the gaps
 

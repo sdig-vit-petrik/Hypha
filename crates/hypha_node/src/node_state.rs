@@ -271,9 +271,17 @@ pub fn node_state(node: &HyphaNode) -> NodeState {
     state.callback_failures = failures;
     state.slow_callbacks = slow;
     state.cycles = cycles;
-    let log = hypha_log::health();
-    state.log_lines_dropped = log.console_lines_dropped;
-    state.log_write_failures = log.write_failures;
+    #[cfg(feature = "log-engine")]
+    {
+        let log = hypha_log::health();
+        state.log_lines_dropped = log.console_lines_dropped;
+        state.log_write_failures = log.write_failures;
+    }
+    // Without the engine the sink's own losses are the only ones this library sees.
+    #[cfg(not(feature = "log-engine"))]
+    {
+        state.log_lines_dropped = hypha_log::dropped_lines();
+    }
     state.sim_time = hypha_time::is_sim_time();
     state
 }

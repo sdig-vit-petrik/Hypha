@@ -20,7 +20,10 @@ mod clock;
 mod config;
 mod cycle;
 mod loan;
+#[cfg(feature = "log-engine")]
 mod log;
+#[cfg(not(feature = "log-engine"))]
+mod log_sink;
 mod node;
 mod publisher;
 #[cfg(feature = "services")]
@@ -86,7 +89,10 @@ pub use loan::{
     hypha_loan_drop, hypha_loan_send, hypha_loan_shrink, hypha_publisher_loan_frame,
     hypha_publisher_reserve_frame,
 };
+#[cfg(feature = "log-engine")]
 pub use log::{hypha_log_enabled, hypha_log_module_register, hypha_log_write};
+#[cfg(not(feature = "log-engine"))]
+pub use log_sink::{HyphaLogSink, hypha_log_set_sink};
 pub use node::{
     hypha_list_nodes, hypha_node_create, hypha_node_destroy, hypha_node_introspect,
     hypha_node_name, hypha_node_ok, hypha_node_set_checks, hypha_node_shutdown, hypha_node_state,

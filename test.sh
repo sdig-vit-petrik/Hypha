@@ -47,6 +47,9 @@ if [[ "$suite" == all || "$suite" == rust ]]; then
   result_step symbols
   cargo build --locked -p hypha_ffi
   ./scripts/check-exported-symbols.sh
+  # The minimal library and libhypha_ext in one process (#531, prototype).
+  result_step two-libraries
+  ./scripts/test-two-libraries.sh
 fi
 
 if [[ "$suite" == all || "$suite" == cpp ]]; then

@@ -1,0 +1,45 @@
+[package]
+name = "hypha_ext"
+description = "Prototype (#531): the second shared library. It holds what the minimal library compiles out, and reaches that library through the C ABI alone."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+name = "hypha_ext"
+crate-type = ["cdylib"]
+
+# No dependency on hypha_node or hypha_ffi: this library must not hold a second copy of
+# the runtime. It holds the log engine, which the minimal library is built without.
+[dependencies]
+hypha_log = { path = "../hypha_log" }
+
+# The workspace forbids `unsafe`. This crate is a C boundary, as hypha_ffi is, so it
+# cannot. Every other lint the workspace sets is repeated here.
+[lints.rust]
+dead_code = "deny"
+missing_docs = "deny"
+unreachable_pub = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+exit = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+todo = "deny"
+unimplemented = "deny"
+missing_safety_doc = "deny"
+rc_buffer = "deny"
+rc_mutex = "deny"
+non_send_fields_in_send_ty = "deny"
+needless_pass_by_value = "allow"
+module_name_repetitions = "allow"

@@ -147,6 +147,7 @@ fn effective_node_name(
     Ok(node_name.to_string())
 }
 
+#[cfg(feature = "log-engine")]
 fn log_error(cause: &hypha_log::LogError) -> Error {
     match cause {
         hypha_log::LogError::InvalidArgument(_) => Error::InvalidArgument,
@@ -247,16 +248,20 @@ pub fn node_create(
     parameter_file: Option<&str>,
     config: Option<&crate::config::HyphaConfig>,
 ) -> Result<Arc<HyphaNode>, Error> {
-    hypha_log::install();
+    crate::log::install();
     let config = node_config(parameter_file, config)?;
     let parameters = &*config;
+    #[cfg(feature = "log-engine")]
     let parameter_path = config.parameter_file.as_deref();
     let lockstep =
         hypha_cycle::clock_barrier::lockstep_from_env().map_err(|cause| report_invalid(&cause))?;
     let use_sim_time = sim_time_requested().map_err(|cause| report_invalid(&cause))?;
     let open_loop = use_sim_time && !lockstep;
     let node_name = effective_node_name(name, parameters)?;
+    #[cfg(feature = "log-engine")]
     let slow_callback_ms = parameters.log_table().and_then(hypha_log::slow_callback_ms);
+    #[cfg(not(feature = "log-engine"))]
+    let slow_callback_ms = None;
     let transport = hypha_iceoryx2::Iox2Transport::with_name(&node_name).map_err(|cause| {
         log::error!(target: "hypha", "hypha: node creation refused: the iceoryx2 node '{node_name}' cannot be opened: {cause:?}");
         Error::from(cause)
@@ -268,26 +273,29 @@ pub fn node_create(
     let sim = use_sim_time
         .then(|| crate::node_progress::SimSession::create(&transport, &introspection, !open_loop))
         .transpose()?;
-    // Prepared here, not above: a prepared configuration holds the log's prepare gate
-    // until it is committed, and the steps before this line wait on other processes.
-    let prepared_log = match (parameters.log_table(), parameter_path) {
-        (Some(table), Some(file)) => match hypha_log::prepare(table, Path::new(file)) {
-            Ok(prepared) => Some(prepared),
-            Err(cause) => {
-                // The log engine names an invalid table itself; a full module table it does not.
-                if cause == hypha_log::LogError::ResourceLimit {
-                    log::error!(target: "hypha", "hypha: node creation refused: the [log] table: {cause:?}");
-                }
-                return Err(log_error(&cause));
-            }
-        },
-        _ => None,
-    };
-    if let Some(prepared) = prepared_log
-        && let Err(cause) = hypha_log::commit(prepared)
+    #[cfg(feature = "log-engine")]
     {
-        log::error!(target: "hypha", "hypha: {cause}");
-        return Err(log_error(&cause));
+        // Prepared here, not above: a prepared configuration holds the log's prepare gate
+        // until it is committed, and the steps before this line wait on other processes.
+        let prepared_log = match (parameters.log_table(), parameter_path) {
+            (Some(table), Some(file)) => match hypha_log::prepare(table, Path::new(file)) {
+                Ok(prepared) => Some(prepared),
+                Err(cause) => {
+                    // The log engine names an invalid table itself; a full module table it does not.
+                    if cause == hypha_log::LogError::ResourceLimit {
+                        log::error!(target: "hypha", "hypha: node creation refused: the [log] table: {cause:?}");
+                    }
+                    return Err(log_error(&cause));
+                }
+            },
+            _ => None,
+        };
+        if let Some(prepared) = prepared_log
+            && let Err(cause) = hypha_log::commit(prepared)
+        {
+            log::error!(target: "hypha", "hypha: {cause}");
+            return Err(log_error(&cause));
+        }
     }
     // Written after the commit, so the configured console and sinks receive it.
     if use_sim_time {

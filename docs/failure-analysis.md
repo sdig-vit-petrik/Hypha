@@ -289,14 +289,23 @@ Notes on the marks:
 
 The minimal build:
 
-- `cargo build -p hypha_ffi --no-default-features` builds the library without the areas that a Cargo feature compiles out. Today these are the services (feature `services` of `hypha_ffi`, `hypha_node` and `hypha_iceoryx2`) and the headless step cycle (feature `testing`, which needs `services`).
-- It exports 80 of the 110 functions: the same names, signatures and `abi.revision` as the library that ships. `crates/hypha_ffi/exported-symbols-minimal.txt` records them, and `scripts/check-exported-symbols.sh` (run by `./test.sh`) fails when the build exports another set.
-- It still holds 26 functions marked `not needed`: the simulated clock and replay, the parameter file, introspection and the log engine. Each area gets its feature in a later change (#531, step 2).
+- `cargo build -p hypha_ffi --no-default-features` builds the library without the areas that a Cargo feature compiles out. Today these are the services (feature `services` of `hypha_ffi`, `hypha_node` and `hypha_iceoryx2`), the headless step cycle (feature `testing`, which needs `services`) and the log engine (feature `log-engine` of `hypha_ffi` and `hypha_node`, `engine` of `hypha_log`).
+- It exports 77 of the 110 functions: the same names, signatures and `abi.revision` as the library that ships. `crates/hypha_ffi/exported-symbols-minimal.txt` records them, and `scripts/check-exported-symbols.sh` (run by `./test.sh`) fails when the build exports another set.
+- It still holds 23 functions marked `not needed`: the simulated clock and replay, the parameter file and introspection. Each area gets its feature in a later change (#531, step 2).
+- Without the log engine a parameter file with a `[log]` table is refused. A line at `warn` or above goes to standard error; the others are dropped.
+
+The two-library layout (prototype):
+
+- The target of #531 is a full node that loads two libraries: the minimal `libhypha_ffi`, and a second library that holds what the minimal one compiles out. A safety node loads the first alone. The first library is then the same file in both.
+- The log engine is the first area built that way. The minimal library exports one function that is not in `hypha_ffi.h` yet: `hypha_log_set_sink(sink, threshold)`. It gives every later log line at `threshold` or above to `sink`. One process has one sink, set once; a second call returns `InvalidState`.
+- `libhypha_ext` (crate `hypha_ext`) holds the engine. It exports the sink `hypha_ext_log_sink` and the three `hypha_log_*` functions of `hypha_ffi.h`. It calls no function of `libhypha_ffi` and holds no copy of the runtime.
+- `scripts/test-two-libraries.sh` (run by `./test.sh`) loads both in one process and checks where the lines go.
+- Not done: the `[log]` table reaches no engine in this layout, the engine's lines carry no simulated time (it has its own copy of `hypha_time`), `libhypha_ext` is not installed, and the C++ SDK does not use it.
 - It is not installed and no C++ target links it. The tests of `hypha_node` and `hypha_iceoryx2` run against it with `--no-default-features`; the tests of `hypha_ffi` and the C++ tests do not.
 - The service types of `hypha_core` (`port/service.rs`, policy values with no code path into them) are still compiled.
 
 What the subset does not show:
 
-- It limits what the application calls, not what the library runs. A subset call still runs code of the areas marked `not needed`: `hypha_node_create` installs the log engine, creates the introspection registry and reads the simulated-time setting, and publishers and subscribers register in that registry. That code is in scope (§6.6) until a build compiles it out. The minimal build compiles out the services only.
+- It limits what the application calls, not what the library runs. A subset call still runs code of the areas marked `not needed`: `hypha_node_create` installs the log engine, creates the introspection registry and reads the simulated-time setting, and publishers and subscribers register in that registry. That code is in scope (§6.6) until a build compiles it out. The minimal build compiles out the services and the log engine.
 - It is a C-level list. The C++ SDK is not inside it: its library `libhypha.a` calls `hypha_config_create` at start and the log functions from its headers, and one object file of it (`session.cpp`) references subset and other functions together.
 - The usage census ([usage-evidence.md](usage-evidence.md)) shows that applications use most of the functions marked `not needed`. The mark says a safety function can do without them, not that they are unused.

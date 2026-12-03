@@ -14,16 +14,6 @@ static FACADE: Facade = Facade;
 /// Makes [`install`] run its body once per process.
 static INSTALLED: OnceLock<()> = OnceLock::new();
 
-fn level_of(level: log::Level) -> Level {
-    match level {
-        log::Level::Error => Level::Error,
-        log::Level::Warn => Level::Warn,
-        log::Level::Info => Level::Info,
-        log::Level::Debug => Level::Debug,
-        log::Level::Trace => Level::Trace,
-    }
-}
-
 /// The engine module name for a `log` target: the name itself when the engine accepts
 /// it, otherwise its leading identifier path with `::` as `/`, at most 64 bytes
 /// (`iceoryx2::service` stays `iceoryx2/service`).
@@ -59,10 +49,19 @@ fn admitted(module: &str, level: Level) -> bool {
         || crate::engine::engine().sets_module(module)
 }
 
+/// Write a line that a `log` record of another library carried: `target` is the record's
+/// target and names the module, by the rules of the facade.
+pub fn report_target(target: &str, level: Level, text: &str) {
+    let module_name = module_name(target);
+    if admitted(&module_name, level) {
+        report(&module_name, level, format_args!("{text}"));
+    }
+}
+
 impl log::Log for Facade {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         let module_name = module_name(metadata.target());
-        let level = level_of(metadata.level());
+        let level = Level::from_log(metadata.level());
         if !admitted(&module_name, level) {
             return false;
         }
@@ -74,7 +73,7 @@ impl log::Log for Facade {
 
     fn log(&self, record: &log::Record<'_>) {
         let module_name = module_name(record.target());
-        let level = level_of(record.level());
+        let level = Level::from_log(record.level());
         if admitted(&module_name, level) {
             report(&module_name, level, *record.args());
         }

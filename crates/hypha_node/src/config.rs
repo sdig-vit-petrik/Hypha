@@ -30,7 +30,7 @@ impl std::ops::Deref for HyphaConfig {
 /// table is refused.
 pub fn config_create(parameter_file: Option<&str>) -> Result<HyphaConfig, Error> {
     // A configuration is loaded before any node exists, so the log line needs the facade.
-    hypha_log::install();
+    crate::log::install();
     load_config(parameter_file)
 }
 
@@ -40,11 +40,18 @@ fn check_framework_values(parameters: &Parameters, file: &Path) -> Result<(), Er
     if let Some(name) = crate::node::configured_node_name(parameters)? {
         crate::node::check_node_name(name)?;
     }
+    #[cfg(feature = "log-engine")]
     if let Some(table) = parameters.log_table() {
         hypha_log::validate(table, file).map_err(|cause| {
             log::error!(target: "hypha", "hypha: {cause}");
             Error::InvalidArgument
         })?;
+    }
+    // Nothing in this library reads a `[log]` table, so one is refused, not ignored.
+    #[cfg(not(feature = "log-engine"))]
+    if parameters.log_table().is_some() {
+        log::error!(target: "hypha", "hypha: {}: the [log] table needs the log engine, which this library is built without", file.display());
+        return Err(Error::InvalidArgument);
     }
     Ok(())
 }
