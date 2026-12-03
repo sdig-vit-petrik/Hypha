@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 27
+#define HYPHA_ABI_REVISION 28
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -56,10 +56,6 @@
 // The SDK default of `HyphaSubscriberOptions::no_publisher_warning_after_nanos`; the
 // ABI value zero disables the warning.
 #define HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS 5000000000
-
-// `HyphaSubscriberCounters.other_schemas` before the other streams of the subscriber's
-// topic were checked, and for a subscriber of no single stream.
-#define HYPHA_NOT_CHECKED UINT64_MAX
 
 // What the callback asks the run loop to do next.
 #define HYPHA_ACTION_CONTINUE 0
@@ -964,9 +960,9 @@ typedef struct HyphaSubscriberOptions {
   struct HyphaQos qos;
 } HyphaSubscriberOptions;
 
-// The counters of one subscriber, as `hypha_subscriber_counters` writes them: nine
-// `uint64_t`, 72 bytes, owned by the caller, with nothing to destroy. Every counter but
-// `loan_budget`, `loan_held` and `other_schemas` only grows, and wraps.
+// The counters of one subscriber, as `hypha_subscriber_counters` writes them: eight
+// `uint64_t`, 64 bytes, owned by the caller, with nothing to destroy. Every counter but
+// `loan_budget` and `loan_held` only grows, and wraps.
 typedef struct HyphaSubscriberCounters {
   // `integrity.sequence_gap`: frames refused because their sequence was not newer
   // than the last accepted one of their publisher. A lost frame is not one.
@@ -986,12 +982,6 @@ typedef struct HyphaSubscriberCounters {
   uint64_t loan_held;
   // `loan.refused`: owning receives refused because the budget was full.
   uint64_t loan_refused;
-  // `topic.other_schemas`: the other schemas (MD5s) of the subscriber's topic that a
-  // live publisher sends, as the node's housekeeping last found them, at most a second
-  // old while its default `WaitSet` runs. [`HYPHA_NOT_CHECKED`] before the first check,
-  // and for a subscriber of no single stream. A fact about the topic, not a fault count:
-  // a migration has two versions on it.
-  uint64_t other_schemas;
 } HyphaSubscriberCounters;
 
 // Identity joined from the subscription topic and the frame header.
@@ -2276,9 +2266,8 @@ HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const struct HyphaSubscriberOptions *options,
                                   struct HyphaSubscriber **out);
 
-// Write the nine counters of `subscriber` to `*out`: eight are the values of the
-// subscriber metrics of the same names, and `other_schemas`, which may be
-// `HYPHA_NOT_CHECKED`, has no metric. Each is read atomically, the nine not at one instant. Any
+// Write the eight counters of `subscriber` to `*out`, the values of the subscriber
+// metrics of the same names. Each is read atomically, the eight not at one instant. Any
 // thread may call it. `InvalidArgument`, with `*out` unwritten, when `subscriber` or
 // `out` is null.
 //

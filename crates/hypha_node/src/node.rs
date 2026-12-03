@@ -58,8 +58,6 @@ pub struct HyphaNode {
     /// The samples the node's own publishers have sent: every publisher of the application
     /// and of its cycles, not the framework's. Its replay progress reports the count.
     pub(crate) sent_samples: Arc<std::sync::atomic::AtomicU64>,
-    /// The streams of the topics this node subscribes to, refreshed by its housekeeping.
-    pub(crate) topic_streams: crate::topic_streams::Registry,
     /// Declared last so every port owned by `HyphaNode` drops before the iceoryx2 node.
     pub(crate) transport: hypha_iceoryx2::Iox2Transport,
 }
@@ -336,7 +334,6 @@ pub fn node_create(
         left: std::sync::Arc::default(),
         visible_before: Arc::default(),
         sent_samples: Arc::default(),
-        topic_streams: crate::topic_streams::Registry::default(),
         transport,
     };
     // In the lockstep the node of a rewound process waits here, before any port of its

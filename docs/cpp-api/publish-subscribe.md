@@ -145,23 +145,15 @@ fault. The stream is the MD5, not the type name: two names of one definition sha
 how a message is migrated: version 1 and 2 of `pkg::Odometry` run on one topic while the nodes are
 rebuilt one by one.
 
-Another version on the topic is shown, never hidden:
+A subscriber whose version nobody publishes:
 
-- `sub.metrics().otherSchemas` counts the other MD5s that a live publisher sends on the topic.
-  `hypha top` names them by type and MD5 from its own listing of the bus.
-- Housekeeping refreshes them after a graph event and at least once a second while the node runs,
-  so the fact is at most about a second old. Before the first refresh `otherSchemas` is
-  `std::nullopt`. A peer still on the old version shows; a killed
-  one stops showing.
-- The verdict says what the data says: an input whose version nobody publishes is `NeverArrived` if
-  it never had a publisher, `Stale` after its `silence_ms` once it had one, and `Usable` on its last
-  value when it has no limit.
-- While its own stream has no publisher, a subscriber logs after 5 s, again when the published
-  versions change, at most once in 10 s:
+- has a verdict that says what the data says: `NeverArrived` if it never had a publisher, `Stale`
+  after its `silence_ms` once it had one, and `Usable` on its last value when it has no limit;
+- logs `no publisher connected to topic '/odom' ...` after 5 s, at most once in 10 s, whatever
+  other version is published.
 
-```text
-hypha: topic '/odom' has publishers, none of type pkg/Odometry (581e4b1b): published are pkg/Odometry (f79835de)
-```
+`hypha topic list -v` and `hypha top` name the types and MD5s published on a topic from their own
+listing of the bus.
 
 The `~/state` row of an input names its `data_type` and `md5`, so two types of one topic are two
 rows ([interface-specification.md](../interface-specification/runtime.md#streams)).

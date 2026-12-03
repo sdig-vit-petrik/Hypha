@@ -356,10 +356,8 @@ impl Dispatcher for CallbackDispatcher<'_> {
                     (subscriber, callback)
                 }
                 Target::LatchReplay => {
-                    // An endpoint came or went: replay latched topics to a new subscriber,
-                    // and refresh the streams of the watched topics.
+                    // An endpoint came or went: replay latched topics to a new subscriber.
                     self.node.transport.replay_latched();
-                    self.node.topic_streams.graph_changed();
                     return EventOutcome::Drained;
                 }
                 // These are time-driven. A trigger wake only wakes the turn.
@@ -482,8 +480,6 @@ impl Dispatcher for CallbackDispatcher<'_> {
         for cycle in self.cycles {
             crate::cycle::check_input_publishers(cycle, now_nanos);
         }
-        // The node's housekeeping, after the turn and outside every step.
-        self.node.topic_streams.housekeep(&self.node.transport, now_nanos);
         // Every dispatch sweep ends here, so an unbounded run is observed too.
         self.health.record_sweep_end();
         Progression::Continue
@@ -522,12 +518,8 @@ impl Dispatcher for CallbackDispatcher<'_> {
         let host_timers = !self.node.on_sim_time();
         let live = self.registrations.iter().filter(|r| !is_detached_in(self.detached, r.id));
         let timers = live.filter_map(|r| host_deadline(&r.target, host_timers)).min();
-        // The housekeeping's next round, or the rest of one a pass left unfinished: a
-        // deadline like a timer's, so the timer that ends the wait ends it for this too.
-        let housekeeping =
-            self.node.topic_streams.next_deadline(u64::try_from(now.nanos()).unwrap_or(0));
         let calls = self.service_deadline(now);
-        timers.into_iter().chain(housekeeping).chain(calls).min().map(hypha_time::Time::from_nanos)
+        timers.into_iter().chain(calls).min().map(hypha_time::Time::from_nanos)
     }
 }
 

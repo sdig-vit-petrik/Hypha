@@ -1,5 +1,4 @@
-//! What one stream of a topic has now, read without keeping anything open: the probe of
-//! the streams that a node's housekeeping runs for the topics it subscribes to.
+//! What one stream of a topic has now, read without keeping anything open.
 
 use hypha_core::port::PortError;
 use iceoryx2::identifiers::UniqueNodeId;

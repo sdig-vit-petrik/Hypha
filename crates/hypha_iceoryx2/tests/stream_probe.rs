@@ -1,4 +1,4 @@
-//! The probe a node's housekeeping runs for the topics it subscribes to: the records of a
+//! The probe of the streams of a topic: the records of a
 //! topic list its streams, and one open per stream reads its live publishers. Nothing is
 //! kept open, so a version that left leaves no record, no descriptor and no policy.
 

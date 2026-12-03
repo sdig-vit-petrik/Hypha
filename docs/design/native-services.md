@@ -8,7 +8,7 @@ Status: accepted design. **Stage 1a** (transport, `crates/hypha_iceoryx2/src/ser
 - **Stream key:** `<service>@<16-hex schema hash>` (from `.srv` MD5 via `hypha_wire::schema_hash_from_md5`), matching topic overloading (#266). Names resolve like topics (absolute, relative, `~/`, max **219 bytes**, no `@`, `/hypha/` reserved except `/hypha/intercept/`).
 - **One server per name (across all versions):** enforced atomically by a single-notifier event `hypha/srv/<name>` carrying attribute `hypha.service_lock`. A second server fails with `ResourceLimit` naming the holder's type, MD5, node, and pid.
 - **Dead-node reclaim:** a new server or client reclaims a dead holder (via iceoryx2's monitor lock, within 500 ms for a lingering server port). Live holders are never preempted.
-- **Late server:** starting a client before its server is not an error (FSR-25). Calls wait in the client's outstanding slots until a server appears (checked on graph event and each turn) or time out as `NoServer`. Mismatched server versions are reported via the same "other schemas" mechanism as topic overloading.
+- **Late server:** starting a client before its server is not an error (FSR-25). Calls wait in the client's outstanding slots until a server appears (checked on graph event and each turn) or time out as `NoServer`. A call that times out names any other version served on the name.
 
 ## 2. Execution model
 
