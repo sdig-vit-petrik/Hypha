@@ -125,13 +125,13 @@ process, not to one node:
   on simulated time; the parameter file has no switch for it. `1` or `true` is
   simulated time; `0`, `false` or unset is host time, in any letter case, and any other
   value fails node creation.
-  `HYPHA_ENABLE_LOCKSTEP` takes the same values and is off when unset. Off, for the whole
-  launch, is the open loop: a node on simulated time reports no progress on `/clock_progress`, so no
+  `HYPHA_OPEN_LOOP` takes the same values and is off when unset. Off is the replay
+  lockstep. On, for the whole launch, is the open loop: a node on simulated time reports no progress on `/clock_progress`, so no
   player or node waits for it, it waits for no other node's report, and its plain
   callbacks run as their samples arrive while its timers follow `/clock`; `hypha play`
-  waits for no node (replay-flow-control.md §4.6). `1` or `true` select the
-  lockstep, and any other value fails node creation, also on host time. A set
-  `HYPHA_REPLAY_LOCKSTEP`, the variable it replaced, fails node creation too. The first node of a
+  waits for no node (replay-flow-control.md §4.6). Any other value fails node
+  creation, also on host time. A set `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`,
+  the variables it replaced, fails node creation too. The first node of a
   process that starts on simulated time writes one `WARN` line, target `hypha`, after
   its `[log]` table is applied:
   `simulated time is on (HYPHA_USE_SIM_TIME): this node follows /clock`. The first

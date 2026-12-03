@@ -23,7 +23,7 @@ struct ClockDriverOptions
     /// A participant that acknowledges nothing for this long fails the run with Timeout.
     Duration timeout = Duration::fromSeconds(5.0);
     /// Simulated seconds per host second. Empty: as fast as the participants allow, or 1.0
-    /// outside the lockstep (no `HYPHA_ENABLE_LOCKSTEP`), where no participant is waited for.
+    /// outside the lockstep (`HYPHA_OPEN_LOOP=1`), where no participant is waited for.
     std::optional<double> realTimeFactor{};
     /// Node names that must acknowledge the start value before the first step; at least
     /// one in the lockstep, none outside it. Any other node that reports on `/clock_progress`

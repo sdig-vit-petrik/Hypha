@@ -58,7 +58,6 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
         .expect("data subscription");
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)

@@ -75,7 +75,7 @@ diagnostics; reading them does not move the capture.
 - A managed source copies each payload into its history below the C ABI and releases
   the transport loan at once, except a large `View` input read in place (cpp-api.md §5.0).
   A drain reads a sample of 64 KiB or more in place on host time and in an open-loop
-  playback (simulated time, no `HYPHA_ENABLE_LOCKSTEP`), unless a `Latest` binding reads the
+  playback (simulated time, `HYPHA_OPEN_LOOP=1`), unless a `Latest` binding reads the
   source there: its replay cut can pick a sample behind the newest, which the drain would
   give back. In the lockstep a drain copies: a frame sent after the round's `/clock` sample
   waits beside the history across drains, and a copy frees its slot for the publisher.
@@ -288,7 +288,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
    - Each port's trigger stamps must ascend in arrival order. A trigger stamped before the
      last step (from a publisher that takes no part in the replay) fails the run with
      `SequenceGap`, and the log names both times.
-   - Outside the lockstep (no `HYPHA_ENABLE_LOCKSTEP`) two publishers' samples arrive in any
+   - Outside the lockstep (`HYPHA_OPEN_LOOP=1`) two publishers' samples arrive in any
      order (#412). A step at T runs once the clock is at least T. A trigger stamped before
      another port's last step steps at that step's time, as on host time. One stamped before
      its own port's last step runs no step and is counted in `age_rejections_total`. Neither

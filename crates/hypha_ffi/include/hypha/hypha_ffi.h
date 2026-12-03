@@ -363,13 +363,14 @@ typedef struct HyphaLoan HyphaLoan;
 //
 // `hypha_node_create` reads two on/off variables, each `1` or `true` for on and `0`,
 // `false` or unset for off, in any letter case; any other value is `InvalidArgument`.
-// `HYPHA_USE_SIM_TIME` puts the node on simulated time. `HYPHA_ENABLE_LOCKSTEP` puts a
-// node on simulated time in the replay lockstep; without it the node follows `/clock` in
-// an open-loop playback. A node on host time ignores it. A refused parameter file or
-// `[log]` table is `InvalidArgument`, or `InvalidState` for a sink lock another process
-// holds or a second, different `[log]`
-// table. Each `WaitSet` on the node co-owns it, so the node outlives it whatever order
-// (or thread) the caller destroys them in.
+// `HYPHA_USE_SIM_TIME` puts the node on simulated time, in the replay lockstep.
+// `HYPHA_OPEN_LOOP` takes a node on simulated time out of the lockstep: it then follows
+// `/clock` in an open-loop playback. A node on host time ignores it. A set
+// `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP` is `InvalidArgument`. A refused
+// parameter file or `[log]` table is `InvalidArgument`, or `InvalidState` for a sink lock
+// another process holds or a second, different `[log]` table. Each `WaitSet` on the node
+// co-owns it, so the node outlives it whatever order (or thread) the caller destroys them
+// in.
 typedef struct HyphaNode HyphaNode;
 
 // A sending endpoint. Opaque to the caller.

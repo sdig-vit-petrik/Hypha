@@ -114,11 +114,11 @@ impl Bus {
         let path = file.as_ref().map(|path| path.to_string_lossy().into_owned());
         if let Some(lockstep) = clock_topic {
             hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
-            hypha_testkit::set_env("HYPHA_ENABLE_LOCKSTEP", if lockstep { "1" } else { "0" });
+            hypha_testkit::set_env("HYPHA_OPEN_LOOP", if lockstep { "0" } else { "1" });
         }
         let node = safe::node_create(&name, path.as_deref(), None);
         hypha_testkit::remove_env("HYPHA_USE_SIM_TIME");
-        hypha_testkit::remove_env("HYPHA_ENABLE_LOCKSTEP");
+        hypha_testkit::remove_env("HYPHA_OPEN_LOOP");
         if let Some(file) = file {
             std::fs::remove_file(file).unwrap_or_default();
         }

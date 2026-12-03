@@ -257,7 +257,6 @@ impl Peer {
     pub(crate) fn environment(&self) -> Vec<(&'static str, &'static str)> {
         vec![
             ("HYPHA_USE_SIM_TIME", "1"),
-            ("HYPHA_ENABLE_LOCKSTEP", "1"),
             ("SERVICE_PEER_ROLE", self.role),
             ("SERVICE_PEER_TRIGGERED", if self.triggered { "1" } else { "0" }),
             ("SERVICE_PEER_OUTPUT", if self.output.is_some() { "1" } else { "0" }),
@@ -335,7 +334,6 @@ pub(crate) fn replay_full(
     let echo = run.echo.then(|| {
         Killed(
             Command::new(env!("CARGO_BIN_EXE_hypha"))
-                .env("HYPHA_ENABLE_LOCKSTEP", "1")
                 .args(["topic", "echo", TICK])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -346,7 +344,6 @@ pub(crate) fn replay_full(
     let chunk = run.chunk_ms.to_string();
     let names: Vec<&str> = peers.iter().map(|peer| peer.name.as_str()).collect();
     let mut player = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&recording)

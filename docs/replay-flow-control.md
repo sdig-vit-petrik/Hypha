@@ -25,8 +25,8 @@ One rule: **`/clock` never runs ahead of what every participant has finished.**
   between the publishers of one replay input (6.7).
 - The player publishes every message of the recording; it never skips ahead of a slow node.
 - Nodes need no change. Live operation (no player) is unchanged.
-- Two modes, one switch. The open loop, a playback like `ros2 bag play`, is the default (4.6).
-  The lockstep is deterministic and is `HYPHA_ENABLE_LOCKSTEP=1`, set once for the whole launch.
+- Two modes, one switch. The lockstep is deterministic and is the default. The open loop, a
+  playback like `ros2 bag play`, is `HYPHA_OPEN_LOOP=1`, set once for the whole launch (4.6).
   Nothing in between: no node of a launch can enter or leave the lockstep alone. The old compensations for open-loop
   replay are removed.
 
@@ -225,7 +225,7 @@ at the first deadline it has not run, so the player keeps waiting for it instead
 ### 4.5 A simulator drives the clock
 
 A simulator that publishes `/clock` itself is the scheduler, as the player is. This section is the
-lockstep (`HYPHA_ENABLE_LOCKSTEP=1`); without it the driver runs open loop (4.6). Its step is a rate
+lockstep (no `HYPHA_OPEN_LOOP`); with `HYPHA_OPEN_LOOP=1` the driver runs open loop (4.6). Its step is a rate
 cycle marked as clock driver (`Cycle::setClockDriver`, C ABI `hypha_cycle_set_clock_driver`); the
 cycle's period is the driver's step. The rules live once, in `hypha_cycle::clock_barrier`;
 `hypha play` reaches them through `hypha::clock_barrier`.
@@ -269,14 +269,14 @@ cycle's period is the driver's step. The rules live once, in `hypha_cycle::clock
   `D + period`.
 
 
-### 4.6 Open-loop playback (the default)
+### 4.6 Open-loop playback
 
-Without `HYPHA_ENABLE_LOCKSTEP` (or with `0` or `false`) a replay is a playback like `ros2 bag play`:
-`/clock` and the data on the `--rate` schedule, with no feedback from the nodes (#102). `1` or
-`true`, in any letter case, select the lockstep; any other value refuses the player and fails node
+With `HYPHA_OPEN_LOOP=1` (or `true`, in any letter case) a replay is a playback like `ros2 bag play`:
+`/clock` and the data on the `--rate` schedule, with no feedback from the nodes (#102). Unset, `0`
+or `false` is the lockstep, the default (#549); any other value refuses the player and fails node
 creation. The player and every node read it, so set it once for the whole launch. A set
-`HYPHA_REPLAY_LOCKSTEP`, the variable it replaced, is refused the same way: its default was the
-opposite.
+`HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`, the variables it replaced, is refused the same
+way, with a message that names `HYPHA_OPEN_LOOP`.
 
 - Mismatch: the mode is set per launch, in the environment of every process. An open-loop player
   that finds publishers on `/clock_progress` at its start warns once, `hypha play: N process(es)
@@ -350,7 +350,7 @@ player waits for it stops the replay, whether it went quiet or keeps answering t
 with a clock it never raises. The error names every node the player still waits for, each as
 `never reported`, `stopped reporting: its last clock was <c> ns` or `reports <c> ns but does not
 advance to <v> ns`, and ends with the advice that only cycle nodes take part in the lockstep and
-that a system the lockstep cannot run plays in the open loop, without `HYPHA_ENABLE_LOCKSTEP`. A value
+that a system the lockstep cannot run plays in the open loop, with `HYPHA_OPEN_LOOP=1`. A value
 that does not settle is a different error. When 1000 rounds in a row at one value raise no
 participant's clock, the player stops with `/clock <v> ns does not settle: after 1000 rounds '<a>',
 '<b>' still send or hold steps at it ...`: a loop with no delay (6.4, 6.7). It does not wait for
