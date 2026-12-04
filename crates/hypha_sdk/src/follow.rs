@@ -551,6 +551,7 @@ mod tests {
     /// A listing that fails is not retried on every pass, nor reported on each (M3 of the fourth
     /// review of #268): its next time and the backstop are set before its result is read.
     #[test]
+    #[cfg_attr(miri, ignore = "a bus node needs the transport, which Miri cannot run")]
     fn a_failed_listing_is_not_due_again_at_once() {
         let bus = crate::BusNode::new(&format!("follow_failed_{}", std::process::id()))
             .expect("a bus node");

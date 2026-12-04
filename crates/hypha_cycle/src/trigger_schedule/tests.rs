@@ -599,6 +599,9 @@ mod causal_interleaving {
     }
 
     proptest! {
+        // Miri interprets every step: a handful of cases still walks each code path.
+        #![proptest_config(ProptestConfig::with_cases(if cfg!(miri) { 4 } else { 256 }))]
+
         #[test]
         fn any_causal_interleaving_of_arrivals_and_the_clock_gives_the_same_events(
             (silences, samples) in ports(),
