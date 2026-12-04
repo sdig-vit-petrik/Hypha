@@ -239,11 +239,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   padding: `PointCloud2::data` starts after the header's strings and the `fields` array,
   at any byte offset, and a field may sit at an odd offset of a point. A cast pointer
   (`reinterpret_cast<const float*>(view->data.data())`) is undefined behaviour there, which
-  UBSan reports and a compiler may exploit when it vectorises. `PointCloud2Iterator` and
-  `PointCloud2ConstIterator` copy with `std::memcpy` (`hypha::UnalignedRef`, #291), so a
-  port that uses them is safe; any other reader of `data` does the same, or calls
-  `Loan::put`. `test_point_cloud2_unaligned.cpp` runs under UBSan
-  (`-DHYPHA_TYPED_LOAN_SANITIZE=ON`, `test_typed_loan_sanitized`).
+  UBSan reports and a compiler may exploit when it vectorises. A reader of `data` copies
+  with `std::memcpy`, or calls `Loan::put`. The PointCloud2 iterators of Hypha-playground's
+  `ports/hypha_companions` do (#291, #550).
 - The transport uses `iceoryx2::service::ipc_threadsafe::Service`, not `ipc`.
   `ipc` ports are `!Send`, and an executor worker serving an endpoint the
   application created on another thread would then be undefined behaviour.

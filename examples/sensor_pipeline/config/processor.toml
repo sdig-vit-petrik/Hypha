@@ -1,9 +1,6 @@
 # hypha_cloud_processor: a hypha::ApplicationNode with one timer and one worker thread.
 report_period_ms = 500     # the timer: one diagnostics report every 500 ms
 handover_depth = 2         # clouds queued between the run() thread and the worker
-target_frame = "odom"      # the frame of the published centroid
-tf_wait_ms = 50            # how long the worker asks again for a transform not yet received
-static_check = ["base_link", "lidar"]   # a static transform each report looks up
 
 [node]
 name = "cloud_processor"

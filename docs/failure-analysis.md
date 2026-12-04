@@ -163,7 +163,7 @@ together with section 6 they are what an integrator needs from hypha.
 | O-3 | Behaviour of two hypha versions in one domain beyond the frame format: service creation, discovery, limits. | FM-72 |
 | O-4 | Closed 2026-11-25. The two kill cases, a publisher with an unsent loan and a kill between two sends of one step, are tested (`hypha_node/peer_kill_isolation`). The second is a peer that reproduces a cycle's emission on the bus: a cycle itself offers no point to kill it between two sends. | FM-40 |
 | O-5 | The repository has no test that corrupts shared memory from another process. The frame checks of FM-10 to FM-14 and FM-18 were exercised that way by hand only (`traceability.md`, FSR-10). | 3.2 |
-| O-6 | Failure modes of the C++ SDK layer on its own (decoding, the parameter views) and of the tier-2 companions, the TF buffer among them, are not broken down here. | 1 |
+| O-6 | Failure modes of the C++ SDK layer on its own (decoding, the parameter views) are not broken down here. | 1 |
 | O-8 | Closed 2026-11-20. Destroying a started cycle node from a callback of the running `WaitSet` leaked about 84 kB: the handle of an input source was refused during a run although its cycle still owned the source, and the C++ SDK then dropped it. The handle of a bound source is now released at any time (`hypha_ffi/waitset_cross_thread_refusals`). | Sanitizer run |
 | O-9 | Closed 2026-11-20 as false reports. ThreadSanitizer reported two data races on memory allocated inside the library; both blocks are guarded by a mutex in safe Rust, which the sanitizer cannot see because the library is not instrumented. `scripts/tsan-suppressions.txt` ignores calls made from inside the library. Open: no ThreadSanitizer run with an instrumented Rust build exists. | Sanitizer run |
 | O-7 | This analysis has one author. It needs a review by a second person and by an integrator with a real hazard list. | 1 |
@@ -185,7 +185,7 @@ application.
 | Version | The release tag; the C ABI revision of `abi.revision` is part of the library file name |
 | Platform | Linux on amd64 or arm64, one host ([release-policy.md](release-policy.md) §3) |
 | Function | Publish-subscribe communication between processes of one host over shared memory, with a checked frame around each message; periodic and triggered cycles with supervised inputs; timers; node parameters |
-| Not in the item | The tools (`hypha topic`, `record`, `play`, `launch` and the others), the ROS 1 bridge, the Foxglove adapter, simulated time and replay, the Rust SDK of the tools, the companions of `crates/hypha-cxx/companions/`, the examples |
+| Not in the item | The tools (`hypha topic`, `record`, `play`, `launch` and the others), the ROS 1 bridge, the Foxglove adapter, simulated time and replay, the Rust SDK of the tools, the examples |
 
 ### 6.2 What hypha does not detect
 

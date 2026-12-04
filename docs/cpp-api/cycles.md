@@ -379,16 +379,6 @@ Feeding inputs
 - `harness.deliver(port, samples, newestSentAt)` does the same for an `Arrivals` port: the samples go
   to the next step only, and each later step judges the port by `newestSentAt`, so a stopped publisher
   gives `Stale` steps. Samples whose newest is already stale in the taking step are not delivered.
-- A `Transforms` port of the TF companion gets its transforms through its two `Arrivals` inputs:
-  `hypha::testing::deliver(harness, node.tf, {...})` as from `/tf`, `deliverStatic` as from
-  `/tf_static` (`<hypha/tf/testing.h>`, [cpp-api/tf.md](tf.md) section 10.1). Lookups answer as in a
-  started cycle, from the same buffer, which keeps what earlier steps took.
-
-```cpp
-hypha::testing::deliver(harness, node.tf, {odomInMap});  // geometry_msgs::TransformStamped values
-hypha::testing::deliverStatic(harness, node.tf, {lidarInBase});
-harness.step(node, time);                                // node.tf.lookup("map", "lidar", at) finds it
-```
 
 Clock: the harness moves no clock. In a started cycle `hypha::now()` returns `CycleTime::now`
 during the step; in a harness step it returns the process clock, so step code reads the `CycleTime`

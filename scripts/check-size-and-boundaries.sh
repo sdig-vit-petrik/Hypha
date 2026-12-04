@@ -148,11 +148,9 @@ MAX_TOP_TEST_SHARE_PCT = 51.3
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
 MAX_TEST_SLEEPS = 154
 SLEEP_ALLOWLIST = frozenset({
-    "crates/hypha-cxx/companions/test/test_worker_stop.cpp",
     "crates/hypha-cxx/base/test/test_clock.cpp",
     "crates/hypha_ffi/tests/slow_callback_budget.rs",  # the sleep is the overrun under test
     "crates/hypha_sdk/tests/subscriber_missing_sequences.rs",  # a creation race: stagger and pacing are its stimulus
-    "crates/hypha-cxx/companions/test/test_handover.cpp",  # the sleep lets a pop wait before the stop
 })
 # 6. #[allow(...)] ratchet in shipped Rust (use #[expect(lint, reason = "...")] per docs/rust-style.md).
 MAX_PROD_ALLOWS = 3
@@ -166,9 +164,6 @@ sleep_re = re.compile(r"\b(sleep|sleep_for|usleep|sleep_ms)\s*\(")
 # A C++ test of header-only code that starts no node, touches no bus and calls no C function
 # is that code's lowest layer (#336): it says so with UNIT_MARKER and then counts at the pure
 # layer. The script holds it to that: a marked file that uses any of UNIT_FORBIDDEN fails.
-# Tier-2 robotics companions (opt-in headers, no C ABI): their tests are outside the core's
-# pyramid ratio, and they may not reach below the public SDK (checked below).
-COMPANION_DIR = "crates/hypha-cxx/companions/"
 UNIT_MARKER = "// test-layer: unit"
 UNIT_FORBIDDEN = re.compile(
     r"\b(Node|runNode|CycleNode|ApplicationNode|StepHarness|ConfigContext|ConfigFile)\b"
@@ -224,14 +219,6 @@ for path in files:
                     f"  {path}: {name}() only renames {c_function}(); call the C function "
                     "from the public header"
                 )
-for path in files:
-    if path.startswith(COMPANION_DIR):
-        text = open(path, "r", encoding="utf-8", errors="ignore").read()
-        found = re.search(r'#include\s*[<"](hypha/backend/[^>"]*|hypha/hypha_ffi\.h|hypha_ffi\.h)', text)
-        if found:
-            ratchet_errors.append(
-                f"  {path}: a companion includes {found.group(1)}; it is built on the public SDK only"
-            )
 total_test_lines = 0
 top_test_lines = 0
 test_sleeps = 0
@@ -246,13 +233,9 @@ for path in files:
         n = raw.count(b"\n")
         total_test_lines += n
         text = raw.decode("utf-8", errors="ignore")
-        if path.startswith(COMPANION_DIR):
-            # Tier 2: a companion's tests are its own lowest layer, outside the core's ratio.
-            total_test_lines -= n
-        else:
-            top_layer = path.startswith(("crates/hypha_ffi/", "crates/hypha-cxx/", "apps/hypha_tools/"))
-            if top_layer and not unit_cpp_test(path, text):
-                top_test_lines += n
+        top_layer = path.startswith(("crates/hypha_ffi/", "crates/hypha-cxx/", "apps/hypha_tools/"))
+        if top_layer and not unit_cpp_test(path, text):
+            top_test_lines += n
         if path not in SLEEP_ALLOWLIST:
             test_sleeps += len(sleep_re.findall(raw.decode("utf-8", errors="ignore")))
         if path.startswith("crates/hypha_ffi/tests/"):

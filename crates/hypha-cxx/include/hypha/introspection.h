@@ -56,7 +56,7 @@ inline std::expected<hypha_msgs::NodeIntrospection, Status> introspect()
 }
 
 /// @brief The state of this node, judged now from the inputs' ok bits and the checks of the
-///        application (`DiagnosticUpdater`): `WAITING` while a required input never arrived,
+///        application (reportChecks()): `WAITING` while a required input never arrived,
 ///        else `DEGRADED` while one is not ok (stale, stagnant) or a check is at ERROR or
 ///        STALE, else `INPUTS_USABLE`. `checks` lists the checks as last reported. Call it on
 ///        the thread that runs the node.
@@ -72,7 +72,7 @@ inline std::expected<hypha_msgs::NodeState, Status> nodeState()
 using HealthCheck = backend::CheckText;
 
 /// @brief Replace the checks that @p owner reported to this process's node with @p checks;
-///        none removes them. A driver reports its own; `DiagnosticUpdater` reports its tasks.
+///        none removes them. A driver reports its own checks.
 ///        Without a node nothing is reported.
 /// @return InvalidArgument for a name of 0 or over 128 bytes or a level over 3, TooLarge for
 ///         over 64 checks in all; a refusal changes nothing.

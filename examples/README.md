@@ -62,7 +62,7 @@ HYPHA_DOMAIN=demo hypha topic pub /odom_speed 'data = 5.0' --type std_msgs/Float
   with a stale-input verdict after its limit.
 
 `sensor_pipeline` is an `hypha::ApplicationNode`: a 400 Hz IMU, 10 Hz point clouds, one timer,
-and a worker thread that looks transforms up and publishes. It prints its loss, timer and
+and a worker thread that takes each cloud from a bounded queue and publishes its centroid. It prints its loss, timer and
 hand-over counters, and its `replay_check.sh` replays a recorded fixture on simulated time and
 compares two runs by header stamp ([its README](sensor_pipeline/README.md)).
 

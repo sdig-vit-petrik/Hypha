@@ -21,7 +21,3 @@ This repository contains third-party material under its own licence:
 - crates/hypha-cxx/include/ros: a serialization interface that is source
   compatible with roscpp_serialization of ROS 1 (https://github.com/ros/roscpp_core),
   BSD 3-Clause.
-
-- crates/hypha-cxx/upstream/common_msgs: the header-only companions of sensor_msgs of
-  ROS 1 common_msgs 1.13.2 (https://github.com/ros/common_msgs), BSD 3-Clause, unchanged;
-  each file carries its licence header (Willow Garage, Open Source Robotics Foundation).

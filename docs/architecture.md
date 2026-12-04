@@ -268,7 +268,7 @@ else ok means usable and not stagnant). `hypha_node_state` reads the verdict and
 Bindings of one topic give one input with the worst verdict. The node is `WAITING`
 while a binding that never arrived is not ok, else `DEGRADED` while any is not ok:
 a stagnant input degrades the node, an ignored stale input does not. A check that the
-application reports (`hypha_node_set_checks`, from `DiagnosticUpdater`) at `ERROR` or
+application reports (`hypha_node_set_checks`, `reportChecks` in C++) at `ERROR` or
 `STALE` degrades the node too; one at `WARN` does not (`node_state.rs` holds the rule).
 `runNode` publishes the state on `~/state` every second. Each cycle logs every change of a
 judgement once, after the step that captured it; reading the state logs nothing.
@@ -311,19 +311,18 @@ node uses a cycle.
 Rust has no cycle facade. The failure rules of a cycle are in the
 execution model, section 6.3.
 
-### 2.5 Three tiers
+### 2.5 Two tiers
 
 1. Tier 1, the assessed core: `libhypha_ffi` and the C++ SDK over it. It holds only what cannot be
    built outside: shared-memory transport and loans, the wire frame and CRC, the `WaitSet`, cycle
    scheduling and capture, the replay cut times, the clock driver, `~/state`, logging, bounded memory.
-2. Tier 2, optional robotics companions: header-only C++ in `crates/hypha-cxx/companions/`, built on
-   the public SDK alone, with no C ABI symbol (section 7). The TF tools (`hypha/tf/`: the `Transforms`
-   port over two `Arrivals` inputs, `TransformBuffer`, the broadcasters; #332), `DiagnosticUpdater` and
-   the PointCloud2 helpers are tier 2. An application that uses one audits it.
-3. Tier 3, the application: domain algorithms, vendor SDK glue, application formats.
+2. Tier 2, the application: domain algorithms, vendor SDK glue, application formats, and the robotics
+   helpers built from public ports, subscribers and publishers (TF, `DiagnosticUpdater`, the
+   PointCloud2 iterators). Hypha-playground's `ports/hypha_companions` holds those helpers, with their
+   tests (#550).
 
-A feature that a companion can build from public ports, subscribers and publishers is tier 2, never a
-new C ABI symbol.
+A feature that an application can build from public ports, subscribers and publishers is never a new
+C ABI symbol.
 
 ---
 
@@ -561,5 +560,3 @@ Each ring tests only what it adds and trusts the inner rings to have tested thei
 A behaviour test of the node runtime goes to `crates/hypha_node/tests/runtime/`: one test binary (`tests/runtime.rs`) whose modules call the safe functions through the shared fixture in `tests/common/`, without `unsafe`. `crates/hypha_ffi/tests` holds the boundary contracts: null and invalid arguments, status mapping, buffer sizes, ownership and destroy order, ABI values, process-wide C behaviour (signals, last error, log engine) and the allocator. `scripts/check-size-and-boundaries.sh` fails when `hypha_ffi/tests` grows past 2.3 times `hypha_ffi/src` (#527). The test runner is `cargo nextest`, which runs each test in a process of its own: simulated time and the log engine are process-wide.
 
 A C++ test of header-only code (a codec, a time type, a message helper) that starts no node, touches no bus and calls no C function is that code's ring 1: it begins with `// test-layer: unit`, and the pyramid ratchet of `scripts/check-size-and-boundaries.sh` counts it with the pure core, not with ring 5 (#336). The script refuses a marked file that uses a node, a harness, the configuration or a C function.
-
-Tier-2 robotics companions (opt-in conveniences built on the public SDK, such as `DiagnosticUpdater` and the PointCloud2 helpers) live in `crates/hypha-cxx/companions/`: headers in `include/`, tests in `test/`. They add no C ABI symbol and include nothing from `hypha/backend/` or the C header, which the script enforces; their tests are that tier's own lowest layer and stay outside the core's pyramid ratio, while the 600-line and sleep caps still apply. `hypha/hypha.h` includes no companion: an application includes the one it uses.

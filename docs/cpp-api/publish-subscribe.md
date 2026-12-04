@@ -94,21 +94,22 @@ One path instead of two: `output.sendInPlace(head, capacityBytes, fill)` loans a
 (`PoolExhausted`, `LoanLimit`, `ResourceLimit`, `TooLarge`), `fill` gets a `Loan<M>` of memory
 of its own and the same bytes go out through `send(const M&)`, which handles a refusal as it
 always does (counted, the frame lost). It returns true when the bytes were written in the slot.
-`fill` runs once, and runs also on a disabled output. Upstream iterators work over the loan:
-`sensor_msgs::PointCloud2Iterator<T>(loan, "x")` is the writing counterpart of the view
-overload of `PointCloud2ConstIterator`. It reads the fields and `point_step` of `loan.message()`
-and walks the loan's `capacity()` bytes, so stop after your points, not at `end()`.
+`fill` runs once, and runs also on a disabled output. `loan.data()` is the loan's `capacity()`
+bytes after the head; write each field with `std::memcpy`, since an array of the ROS 1 encoding
+starts at any byte.
 
 ```cpp
 void step(const hypha::CycleTime&) override {
     for (const hypha::ViewPtr<PointCloud2>& cloud : this->input.samples()) {
         this->output.sendInPlace(headOf(*cloud), cloud->data.size(),
             [&](hypha::Loan<PointCloud2>& loan) {
-                sensor_msgs::PointCloud2ConstIterator<float> in(*cloud, "x");
-                sensor_msgs::PointCloud2Iterator<float>      out(loan, "x");
-                size_t kept = 0;
-                for (; in != in.end(); ++in) {
-                    if (inBox(in[0], in[1], in[2])) { out[0] = in[0]; out[1] = in[1]; out[2] = in[2]; ++out; ++kept; }
+                const size_t step = cloud->point_step;
+                size_t       kept = 0;
+                for (size_t at = 0; at + step <= cloud->data.size(); at += step) {
+                    if (inBox(cloud->data.subspan(at, step))) {
+                        std::memcpy(loan.data().data() + kept * step, cloud->data.data() + at, step);
+                        ++kept;
+                    }
                 }
                 loan.message().width = kept;
                 loan.message().row_step = kept * loan.message().point_step;
@@ -120,9 +121,8 @@ void step(const hypha::CycleTime&) override {
 
 The frame id and the fields are part of `head`, not of the loan: the slot is cut for the encoded
 length of `head` before `fill` runs, and `data()` starts after them. A later change of their
-length would move the data, so the send refuses it (a step failure). Set them in `head`. With
-`PointCloud2Modifier`, call `setPointCloud2Fields*` on `head` while it has no points (width 0),
-then loan; `resize()` of a loan is not offered, since the loan's size is fixed.
+length would move the data, so the send refuses it (a step failure). Set them in `head`;
+`resize()` of a loan is not offered, since the loan's size is fixed.
 
 ## 5. Subscribing
 
@@ -167,14 +167,13 @@ a `std::span<const uint8_t>` of the slot. The generator emits a view for every m
 field (section 4) is a byte array: `Image`, `CompressedImage`, `PointCloud2`, `OccupancyGrid`,
 `UInt8MultiArray`, `Int8MultiArray`, `ByteMultiArray`, and an application's own.
 `hypha::ViewPtr<M>` owns a view as `M::ConstPtr` owns a message, so ported code reads unchanged:
-`msg->width`, `msg->data.size()`, `msg->data[i]`,
-`sensor_msgs::PointCloud2ConstIterator<float> x(*msg, "x")`,
-`sensor_msgs::image_encodings::bitDepth(msg->encoding)`.
+`msg->width`, `msg->data.size()`, `msg->data[i]`, and the `sensor_msgs` helpers of
+Hypha-playground's `ports/hypha_companions` (`PointCloud2ConstIterator<float> x(*msg, "x")`).
 
 ```cpp
 void onCloud(const hypha::ViewPtr<sensor_msgs::PointCloud2>& msg) {
-    sensor_msgs::PointCloud2ConstIterator<float> x(*msg, "x");   // reads the slot
-    for (; x != x.end(); ++x) { /* ... */ }
+    const std::span<const uint8_t> points = msg->data;   // the slot's bytes
+    for (size_t at = 0; at + msg->point_step <= points.size(); at += msg->point_step) { /* ... */ }
     this->latest_ = hypha::toMessage(*msg);   // what outlives the callback is a message
 }
 auto sub = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>("points", onCloud);
@@ -203,8 +202,7 @@ The lifetime is the ViewPtr's, and it is bounded:
   the same `ViewPtr` and the copy is silent. A cycle input whose step takes fewer samples than
   arrive copies the oldest out of its slot to receive the next, logged with the count.
 - `hypha::toMessage(*msg)` copies a view into an `M`, for code that takes `const M&`.
-- The bytes are where the ROS 1 encoding puts them, not aligned. The `PointCloud2` iterators use
-  `std::memcpy`, so they are safe on any cloud (section 1.1). Code that takes its own pointer into
+- The bytes are where the ROS 1 encoding puts them, not aligned. Code that takes its own pointer into
   `data` must read multi-byte numbers with `std::memcpy`:
   `reinterpret_cast<const float*>(msg->data.data())` is undefined behaviour (UBSan reports a
   misaligned access).

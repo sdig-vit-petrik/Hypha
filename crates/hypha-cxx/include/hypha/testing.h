@@ -51,7 +51,7 @@ class StepHarness final
     ///         is a name a start would refuse.
     /// @throws ParameterError when that `topic` is not text.
     /// @param nodeName The name of a CycleNode that has none yet, while the harness holds it
-    ///        (a start would give it the node's): what a DiagnosticUpdater prefixes (#349).
+    ///        (a start would give it the node's): what a status reporter prefixes (#349).
     explicit StepHarness(Cycle& cycle, std::string nodeName = "step_harness");
 
     StepHarness(const StepHarness&) = delete;
