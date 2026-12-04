@@ -1,18 +1,15 @@
-//! When a timer registration is due: the host-clock timers, a cycle's replay grid, and the
-//! rewind that ends the run (FSR-37).
+//! When a timer registration is due: a plain timer on the framework clock, a timer
+//! cycle as its clock says, and the rewind that ends the run (FSR-37).
 
-use hypha_cycle::timer_schedule::{callback_deadline, replay_periods};
-
-use super::super::replay::{CycleTimer, ReplayDue};
 use super::super::{AttachmentId, HyphaNode, HyphaStatus, Registration, Target, invoke_interval};
 use super::{Due, Subject, find_cycle, invalid, timed};
-use crate::cycle::{Cycle, CycleId, StepCall};
+use crate::cycle::Cycle;
 use crate::status::Error;
 use hypha_core::dispatch::callback_budget;
 
 /// Start a host timer's periods at the first run turn, not at the attach, and return
 /// the deadline it is due at now.
-fn anchor_at_first_run(
+pub(crate) fn anchor_at_first_run(
     timer: &mut hypha_core::timer::Timer,
     run_anchored: &mut bool,
     now: hypha_time::Time,
@@ -26,7 +23,7 @@ fn anchor_at_first_run(
 
 /// Observe `timer` at `now`, with the periods this observation skipped: the `missed` of
 /// the callback, not the running total.
-fn observe_with_delta(
+pub(crate) fn observe_with_delta(
     timer: &mut hypha_core::timer::Timer,
     now: hypha_time::Time,
 ) -> (hypha_core::timer::Observation, u64) {
@@ -35,9 +32,9 @@ fn observe_with_delta(
     (observation, timer.missed_count().wrapping_sub(previous_missed))
 }
 
-/// What the timer of registration `id` is due for at `now`: the replay call of a cycle's
-/// grid timer, one step of a rate cycle, or one call of a plain timer. `None` when it has
-/// nothing to run, or when `target` is no timer. One function per kind (#282).
+/// What the timer of registration `id` is due for at `now`: one call of a plain timer, or
+/// the steps of a timer cycle, which its clock decides. `None` when it has nothing to run,
+/// or when `target` is no timer.
 ///
 /// # Errors
 /// The status that ends the run: a rewind of simulated time (FSR-37), an unknown cycle,
@@ -53,12 +50,9 @@ pub(super) fn timer_due(
         Target::Timer { ref mut timer, ref mut run_anchored, .. } => {
             plain_due(node, id, timer, run_anchored, now)
         }
-        Target::RateCycle { ref mut timer, cycle, ref mut run_anchored } => {
+        Target::Cycle { cycle, ref mut clock } => {
             let cycle = find_cycle(cycles, cycle)?;
-            rate_due(node, id, timer, run_anchored, cycle, now)
-        }
-        Target::ReplayCycle { ref mut timer, ref mut cycle } => {
-            grid_due(cycles, id, timer, cycle, now)
+            Ok(clock.observe(now, node, cycle)?.then_some(Due::Cycle(id)))
         }
         _ => Ok(None),
     }
@@ -66,7 +60,7 @@ pub(super) fn timer_due(
 
 /// On simulated time a host-anchored timer starts on the first clock value, not on the
 /// placeholder zero a node starts with: until then it is not due.
-fn before_first_clock(node: &HyphaNode, run_anchored: bool) -> bool {
+pub(crate) fn before_first_clock(node: &HyphaNode, run_anchored: bool) -> bool {
     !run_anchored && node.on_sim_time() && !hypha_time::sim_time_has_value()
 }
 
@@ -86,79 +80,12 @@ fn plain_due(
         observe_with_delta(timer, now);
     // Time gone back is a rewind: the run ends and the process restarts (FSR-37).
     if rewound {
-        return Err(refuse_timer_rewind(None, id, timer, now));
+        return Err(refuse_timer_rewind(id, timer, now));
     }
     if fired == 0 {
         return Ok(None);
     }
     Ok(Some(Due::Timer { attachment: id, missed: missed_delta }))
-}
-
-/// One step of the rate cycle `cycle` on host time, with the deadline it runs for.
-fn rate_due(
-    node: &HyphaNode,
-    id: AttachmentId,
-    timer: &mut hypha_core::timer::Timer,
-    run_anchored: &mut bool,
-    cycle: &Cycle,
-    now: hypha_time::Time,
-) -> Result<Option<Due>, HyphaStatus> {
-    if before_first_clock(node, *run_anchored) {
-        return Ok(None);
-    }
-    let scheduled = anchor_at_first_run(timer, run_anchored, now);
-    let (hypha_core::timer::Observation { fired, rewound }, missed_delta) =
-        observe_with_delta(timer, now);
-    if rewound {
-        return Err(refuse_timer_rewind(Some(cycle), id, timer, now));
-    }
-    if fired == 0 {
-        return Ok(None);
-    }
-    // The step learns the deadline it runs for, as the argument of its call (#281).
-    let deadline = callback_deadline(scheduled, missed_delta, timer.period().nanos())
-        .ok_or(HyphaStatus::InvalidState)?;
-    Ok(Some(Due::Rate { attachment: id, cycle: cycle.id, deadline, missed: missed_delta }))
-}
-
-/// The replay call of the grid timer of a cycle at `now`, `None` when it has nothing to
-/// run; the status that ends the run for an unknown cycle or a rewind.
-fn grid_due(
-    cycles: &[Cycle],
-    attachment: AttachmentId,
-    timer: &mut hypha_core::timer::Timer,
-    owned: &mut CycleTimer,
-    now: hypha_time::Time,
-) -> Result<Option<Due>, HyphaStatus> {
-    let CycleTimer { cycle: id, ref deferred } = *owned;
-    let cycle = find_cycle(cycles, id)?;
-    if timer.awaiting_anchor() {
-        // Nothing fires before the first clock value sets the phase.
-        if !hypha_time::sim_time_has_value() {
-            return Ok(None);
-        }
-        timer.anchor_grid(now);
-    }
-    let first_nanos = timer.next_due().nanos();
-    let (hypha_core::timer::Observation { fired, rewound }, missed_delta) =
-        observe_with_delta(timer, now);
-    if rewound {
-        return Err(refuse_timer_rewind(Some(cycle), attachment, timer, now));
-    }
-    // A sliced cycle runs the deadlines its last turn did not reach on a turn with no new
-    // deadline.
-    let sliced = deferred.is_some();
-    if fired == 0 && !sliced {
-        return Ok(None);
-    }
-    let periods = replay_periods(fired, missed_delta);
-    Ok(Some(Due::Replay(ReplayDue {
-        attachment,
-        cycle: id,
-        first_nanos,
-        period_nanos: timer.period().nanos(),
-        periods,
-    })))
 }
 
 impl super::CallbackDispatcher<'_> {
@@ -186,69 +113,27 @@ impl super::CallbackDispatcher<'_> {
         self.count_slow(u64::from(was_slow));
         result
     }
-
-    /// Run one step of the rate cycle `cycle` on host time for `deadline`, timed as a
-    /// subscription callback is.
-    pub(super) fn invoke_rate(
-        &mut self,
-        attachment: AttachmentId,
-        cycle: CycleId,
-        deadline: i64,
-        missed: u64,
-    ) -> crate::status::CallbackAction {
-        let (configured, warn_interval, health, set) =
-            (self.node.slow_callback_ms, self.warn_interval_nanos, self.health, self.set);
-        let cycle = match find_cycle(self.cycles, cycle) {
-            Ok(cycle) => cycle,
-            Err(status) => return invalid(status),
-        };
-        let Some(registration) = self.find(attachment) else {
-            return invalid(Error::InvalidState);
-        };
-        let Registration { ref target, ref mut warnings, .. } = *registration;
-        let Target::RateCycle { ref timer, .. } = *target else {
-            return invalid(Error::InvalidState);
-        };
-        let budget = callback_budget(configured, Some(timer.period().nanos().unsigned_abs()));
-        let call = StepCall::Host { scheduled_nanos: deadline, missed_periods: missed };
-        let (result, was_slow) =
-            timed(warnings, Subject::Cycle(cycle.name()), budget, warn_interval, || {
-                health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call))
-            });
-        self.count_slow(u64::from(was_slow));
-        result
-    }
 }
 
 /// The monotonic deadline of a registration that runs on the host clock, or `None`.
 pub(super) fn host_deadline(target: &Target, host_timers: bool) -> Option<i64> {
     match *target {
-        Target::Timer { ref timer, .. }
-        | Target::RateCycle { ref timer, .. }
-        | Target::ReplayCycle { ref timer, .. }
-            if host_timers =>
-        {
-            Some(timer.next_due().nanos())
-        }
+        Target::Timer { ref timer, .. } if host_timers => Some(timer.next_due().nanos()),
+        Target::Cycle { ref clock, .. } if host_timers => clock.host_deadline(),
         Target::Triggered(ref state) if host_timers => state.schedule.next_wake(),
         _ => None,
     }
 }
 
-/// The status that ends the run when the timer of registration `id` saw simulated time
-/// go back to `now`. Nothing rewinds in place: the run ends and the process restarts
-/// (FSR-37). The line names the cycle `owner` that the timer steps, or the plain timer.
+/// The status that ends the run when the plain timer of registration `id` saw simulated
+/// time go back to `now`. Nothing rewinds in place: the run ends and the process restarts
+/// (FSR-37).
 fn refuse_timer_rewind(
-    owner: Option<&Cycle>,
     id: AttachmentId,
     timer: &hypha_core::timer::Timer,
     now: hypha_time::Time,
 ) -> HyphaStatus {
-    let subject = owner.map_or_else(
-        || timer_subject(id, timer.period().nanos()),
-        |cycle| format!("cycle '{}'", cycle.name()),
-    );
-    crate::clock::refuse_rewind(&subject, now.nanos())
+    crate::clock::refuse_rewind(&timer_subject(id, timer.period().nanos()), now.nanos())
 }
 
 /// How a rewind line names a plain timer: by its attachment id and period.

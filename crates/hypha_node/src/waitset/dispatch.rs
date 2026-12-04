@@ -1,6 +1,5 @@
 //! `WaitSet` dispatch ownership and C ABI implementation.
 
-use super::replay::ReplayDue;
 use super::{
     AttachmentId, BatchStep, BatchTurn, CallbackWarnings, Dispatcher, Duration, EventOutcome,
     ExecutionHealth, HyphaNode, HyphaStatus, HyphaWaitSet, Instant, Progression, ReceiveFailure,
@@ -11,6 +10,7 @@ use crate::status::{CallbackAction, Error};
 use hypha_core::dispatch::{CallbackBudget, callback_budget};
 
 mod timer_due;
+pub(super) use timer_due::{anchor_at_first_run, before_first_clock, observe_with_delta};
 use timer_due::{host_deadline, timer_due};
 
 /// One timer firing of the current turn, in registration order.
@@ -18,14 +18,10 @@ use timer_due::{host_deadline, timer_due};
 pub(super) enum Due {
     /// A plain timer of the application, with its count.
     Timer { attachment: AttachmentId, missed: u64 },
-    /// A rate cycle on host time, with its count and the deadline its step runs for.
-    Rate { attachment: AttachmentId, cycle: CycleId, deadline: i64, missed: u64 },
-    /// A replay cycle with expired deadlines.
-    Replay(ReplayDue),
+    /// A timer cycle whose clock found steps due.
+    Cycle(AttachmentId),
     /// A triggered cycle, which decides its own steps.
     Triggered(AttachmentId),
-    /// A cycle that drives `/clock`.
-    Driver(AttachmentId),
 }
 
 /// Connects native readiness to the C callbacks.
@@ -61,10 +57,8 @@ impl Due {
     fn attachment(&self) -> AttachmentId {
         match *self {
             Self::Timer { attachment, .. }
-            | Self::Rate { attachment, .. }
-            | Self::Triggered(attachment)
-            | Self::Driver(attachment) => attachment,
-            Self::Replay(ref replay) => replay.attachment,
+            | Self::Cycle(attachment)
+            | Self::Triggered(attachment) => attachment,
         }
     }
 }
@@ -171,19 +165,8 @@ impl CallbackDispatcher<'_> {
                     let result = self.invoke_timer(attachment, missed);
                     self.act(attachment, result)
                 }
-                Due::Rate { attachment, cycle, deadline, missed } => {
-                    let result = self.invoke_rate(attachment, cycle, deadline, missed);
-                    self.act(attachment, result)
-                }
                 // Each of these finds its registration once and works on its state (#282).
-                Due::Replay(replay) => self.turn(
-                    replay.attachment,
-                    |target| match target {
-                        Target::ReplayCycle { cycle, .. } => Some(cycle),
-                        _ => None,
-                    },
-                    |dispatcher, timer| dispatcher.run_replay(timer, replay),
-                ),
+                Due::Cycle(attachment) => self.run_cycle(attachment),
                 Due::Triggered(attachment) => self.turn(
                     attachment,
                     |target| match target {
@@ -191,14 +174,6 @@ impl CallbackDispatcher<'_> {
                         _ => None,
                     },
                     |dispatcher, state| dispatcher.run_triggered(state, attachment, now.nanos()),
-                ),
-                Due::Driver(attachment) => self.turn(
-                    attachment,
-                    |target| match target {
-                        Target::Driver(state) => Some(&mut **state),
-                        _ => None,
-                    },
-                    |dispatcher, state| dispatcher.run_driver(state, attachment),
                 ),
             };
             if decision != Progression::Continue {
@@ -244,11 +219,10 @@ pub(super) fn fail_with(
     Progression::Fail(hypha_core::port::PortError::Backend(35))
 }
 
-/// The due item of a cycle that decides its own steps: a triggered or a driver cycle.
+/// The due item of a cycle that decides its own steps: a triggered cycle.
 fn self_scheduled(registration: &Registration) -> Option<Due> {
     match registration.target {
         Target::Triggered(_) => Some(Due::Triggered(registration.id)),
-        Target::Driver(_) => Some(Due::Driver(registration.id)),
         _ => None,
     }
 }
@@ -357,10 +331,8 @@ impl Dispatcher for CallbackDispatcher<'_> {
                 // These are time-driven. A trigger wake only wakes the turn.
                 Target::FrameworkWake
                 | Target::Timer { .. }
-                | Target::RateCycle { .. }
-                | Target::ReplayCycle { .. }
+                | Target::Cycle { .. }
                 | Target::Triggered(_)
-                | Target::Driver(_)
                 | Target::TriggerWake => return EventOutcome::Drained,
             };
 
@@ -494,7 +466,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
         self.admit_attached();
         // A replay cycle with deadlines its last slice did not reach goes on at once.
         let sliced = self.registrations.iter().any(|registration| match registration.target {
-            Target::ReplayCycle { ref cycle, .. } => cycle.deferred.is_some(),
+            Target::Cycle { ref clock, .. } => clock.sliced(),
             Target::Triggered(ref state) => state.schedule.capped(),
             _ => false,
         });

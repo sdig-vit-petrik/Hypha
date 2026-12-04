@@ -3,6 +3,7 @@
 //! A node holds one [`Timeline`]. The `WaitSet`, the cycle commit and the node's creation
 //! ask it, and know nothing else of simulated time, `/clock` or the replay progress
 //! (`docs/design/replay-crate.md`). [`ReplayTimeline`] is the one implementation today.
+//! Each timer cycle of a `WaitSet` holds one [`CycleClock`], which says when it steps.
 
 mod progress;
 mod restart;
@@ -11,9 +12,10 @@ mod sim;
 pub(crate) use progress::PROGRESS_TOPIC;
 pub(crate) use sim::ReplayTimeline;
 
+use crate::cycle::Cycle;
 use crate::node::HyphaNode;
-use crate::status::Error;
-use crate::waitset::{HyphaWaitSet, Progression, Turn};
+use crate::status::{Error, HyphaStatus};
+use crate::waitset::{HyphaWaitSet, Progression, StepRunner, Turn};
 
 /// How the node's own clock runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,4 +74,49 @@ pub(crate) trait Timeline: Send + Sync {
     /// # Errors
     /// The status of the preparation, which refuses the commit.
     fn commit(&self, node: &HyphaNode) -> Result<(), Error>;
+}
+
+/// When one timer cycle of a `WaitSet` steps, and with which step calls: at its host
+/// deadline, at each expired deadline of its grid on simulated time, or when it drives
+/// `/clock` itself.
+///
+/// A turn reads the clock once, observes every registration at that reading, and then
+/// runs the due ones in registration order.
+pub(crate) trait CycleClock: Send {
+    /// Look at the clock at `now` for `cycle` of `node`, and say whether it has steps to run.
+    ///
+    /// # Errors
+    /// The status that ends the run: a rewind of simulated time, or a deadline outside the
+    /// range of the clock.
+    fn observe(
+        &mut self,
+        now: hypha_time::Time,
+        node: &HyphaNode,
+        cycle: &Cycle,
+    ) -> Result<bool, HyphaStatus>;
+
+    /// Run the steps that the last `observe` found due.
+    fn run(&mut self, steps: &mut StepRunner<'_, '_>) -> Progression;
+
+    /// The host monotonic deadline of the next step, which bounds the wait on host time.
+    fn host_deadline(&self) -> Option<i64> {
+        None
+    }
+
+    /// Whether due steps are left over from a sliced turn: the next turn starts at once.
+    fn sliced(&self) -> bool {
+        false
+    }
+
+    /// Whether the cycle replays: the progress reports its steps, and its inputs are
+    /// drained after each turn.
+    fn replays(&self) -> bool {
+        false
+    }
+
+    /// The earliest step it has not run, for the progress report; `None` when it knows
+    /// of none.
+    fn next_event(&self) -> Option<i64> {
+        None
+    }
 }
