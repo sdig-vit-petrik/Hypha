@@ -7,7 +7,7 @@
 //! # Module map
 //! - `safe`: safe Rust entrypoints wrapped by `hypha_ffi`
 //! - `node` / `domain` / `process_stop` / `clean`: session lifecycle, `HYPHA_DOMAIN`, `SIGINT`/`SIGTERM`, SHM cleanup
-//! - `publisher` / `subscriber` / `loan` / `sample` / `qos` / `topic_streams`: endpoints, loans, multi-MD5 stream tracking
+//! - `publisher` / `subscriber` / `loan` / `sample` / `qos`: endpoints, loans
 //! - `waitset`: single-threaded event loop, timers, subscriptions, lockstep progress
 //! - `cycle`: cycle registration, sources, tick execution, clock driver
 //! - `config` / `param_topic` / `parameter_parse`: TOML parameter & port wiring
@@ -41,7 +41,6 @@ pub mod schema;
 pub mod service;
 pub mod status;
 pub mod subscriber;
-mod topic_streams;
 pub mod waitset;
 pub use waitset::{
     HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, HyphaAttachmentId,
@@ -77,8 +76,8 @@ pub use qos::HyphaQos;
 pub use sample::HyphaReceivedSample;
 pub use status::HyphaStatus;
 pub use subscriber::{
-    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_NOT_CHECKED, HyphaSampleIdentity,
-    HyphaSubscriber, HyphaSubscriberCounters, HyphaSubscriberOptions,
+    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSampleIdentity, HyphaSubscriber,
+    HyphaSubscriberCounters, HyphaSubscriberOptions,
 };
 
 /// The guard of `mutex`, taken as it is when a holder panicked.

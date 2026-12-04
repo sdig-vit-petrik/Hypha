@@ -77,10 +77,7 @@ counted by `hypha_subscriber_missing_sequences`.
 `loan.budget` is the effective per-subscriber budget of owning samples, or for a
 subscriber a `WaitSet` dispatches, of deliveries its callbacks keep (1); `loan.held`
 is the number of samples the subscriber holds; `loan.refused` counts receives, or keeps
-of a delivery, refused because the budget was full. The struct's ninth field, `other_schemas`, has no metric: it
-is the number of other schemas (MD5s) of the subscriber's topic that a live publisher
-sends, as the node's housekeeping last found them, or `HYPHA_NOT_CHECKED` before a check
-(see [Streams](#streams)): a fact about the topic, not a fault count.
+of a delivery, refused because the budget was full.
 
 ## Service limits and wildcards
 
@@ -184,63 +181,31 @@ or a subscription without an MD5) that meets data services of such a build warns
 process: `hypha: <n> topics of another hypha build are in this domain: they are not
 visible to this build`.
 
-Other streams of a topic. Each typed subscriber of one stream watches its topic in its
-node (`crates/hypha_node/src/topic_streams.rs`). The node's housekeeping refreshes the
-watched topics in rounds, after a turn of its default `WaitSet`'s run, never inside a step
-or a cycle's capture: after a graph event, at most once per 100 ms, and at least once a
-second. The graph event fires when a subscriber is created and when a publisher is created
-or dropped, and every node of the domain listens to it, so the start of a system of `p`
-publishers and `s` subscribers in `n` nodes wakes each node about `p + s` times, `n (p + s)`
-wakes in all; each node starts at most one round per 100 ms whatever their number. A refresh
-of a topic reads its records and, per stream, makes one open attempt with no retry and no
-wait, reads the nodes of its publisher ports and the states of the nodes registered at that
-one service (iceoryx2's `Service::details`), and drops the handle; nothing stays open
-between refreshes, and the cost does not grow with the nodes of the domain. A stream being
-created or removed counts as having no publisher until the next round. A read that fails
-(a full stream, a corrupted service, a missing session) leaves the topic's last result, or
-"not checked", and is logged. One pass does at most four reads (a topic's records, one
-stream's publishers) and the run comes back after 1 ms while the round is unfinished; a
-round ends when its topics are read, so an idle node wakes every 1 ms only during a round
-and once a second between rounds. Measured on macOS under load: a topic's records 40 µs to
-0.5 ms (0 to 32 other streams), one stream's publishers about 1 ms in a debug build (0.31 ms
-in release, the review's figure); an idle node with 1, 4, 10 and 30 watched topics knew
-every other version after 11, 15, 42 and 114 ms, and spent 0.72 s of CPU in 10 s with 30
-topics of two versions each (none with no watched topic). A 1 kHz callback's longest gap was
-the same with and without another version published, 6 to 21 ms on that loaded machine. A
-subscriber reads its topic's streams with one lock and one `Arc` clone, and opens nothing.
+Other streams of a topic. A node does not watch the other streams of the topics it
+subscribes to. A tool names them from its own listing of the topic's streams, as
+`hypha topic list -v` and `hypha top` do; `~/state` carries no list of them (#333).
 
-Each open of a stream by a refresh takes one node slot of the stream while it lasts, as an
-endpoint does, and so does the check of the record release when an endpoint drops. A
-stream keeps two node slots for them beyond its endpoints (`max_nodes` is the policy's
-`max_publishers` plus the subscribers it admits plus 2, `PROBE_NODE_SLOTS`, about 64 bytes
-each): a refresh succeeds on a stream whose endpoints fill their slots, and no endpoint is
-refused because one holds a slot (a tight loop of 3,000 creations beside two probing nodes
-refuses none). The slots admit no endpoint: `max_publishers` and the subscriber limits are
-enforced as before. A refresh that cannot read a stream for another reason keeps the
-topic's last result.
+A probe of a stream (the `/clock` driver's check for a live publisher) and the check of
+the record release when an endpoint drops each take one node slot of the stream while
+they last, as an endpoint does. A stream keeps two node slots for them beyond its
+endpoints (`max_nodes` is the policy's `max_publishers` plus the subscribers it admits
+plus 2, `PROBE_NODE_SLOTS`, about 64 bytes each): a probe succeeds on a stream whose
+endpoints fill their slots, and no endpoint is refused because one holds a slot (a tight
+loop of 3,000 creations beside two probing nodes refuses none). The slots admit no
+endpoint: `max_publishers` and the subscriber limits are enforced as before.
 
-The fact has three states: not checked (before the first refresh, for a subscriber of no
-single stream, and for a node whose default `WaitSet` does not run), none, or these. The
-subscriber counter `topic.other_schemas` (no metric carries it) is `HYPHA_NOT_CHECKED`
-(`UINT64_MAX`) or the count of other schemas with a live publisher, the Rust SDK's
-`RawSubscriber::other_schemas` an `Option`. `~/state` carries no list of them (#333): a
-tool names the other versions from its own listing of the topic's streams, as `hypha top`
-does.
-
-A subscriber of one stream checks its stream once a second, from the run that drives it:
-it warns after its no-publisher delay while its stream has no publisher, again when the
-published schemas change while it still has none, at most once in 10 s, naming them by type
-and the first eight hex digits of the MD5 (`-` and the hash for a stream without a
-definition):
+A subscriber of one stream checks its stream once a second, from the run that drives it.
+It reads the stream's publisher ports: no syscall, no open. After its no-publisher delay
+without a publisher port it warns once, at most once in 10 s, and again after a
+publisher came and went:
 
 ```text
-hypha: topic '/odom' has publishers, none of type nav_msgs/Odometry (cd5e73d1): published are nav_msgs/Odometry (9e1f0d3a)
+hypha: no publisher connected to topic '/odom' in domain '<d>' after 5000 ms; if the publisher runs in another container, check that both /dev/shm and /tmp/iceoryx2 are shared
 ```
 
-With no other schema published the line is `no publisher connected to topic '<t>' in
-domain '<d>' after <n> ms; ...`. The check reads the stream's publisher ports and the
-topic's streams as the last refresh found them; a port of the stream counts as a publisher
-until a refresh finds no live one on it.
+A publisher of another type or MD5 on the topic is on another stream and does not count.
+A port that a crashed publisher left counts as a publisher until iceoryx2 reclaims its
+dead node; the input's silence limit still marks it stale.
 
 ## Wire frame
 

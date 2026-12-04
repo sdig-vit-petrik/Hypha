@@ -37,8 +37,8 @@ struct hypha::QosOf<my_msgs::Image>
   message to 16 KiB and `diagnosticsQos` to 64 KiB, so a bounded deployment admits all of them (below).
   An endpoint that needs other limits for a topic of these types names its policy as a port option on
   every endpoint of the topic.
-- Node slots are `max_publishers` plus the admitted subscribers, plus 2 kept for a node's refresh
-  of the topic's other versions and the record check when an endpoint drops. Neither takes a slot an
+- Node slots are `max_publishers` plus the admitted subscribers, plus 2 kept for a probe of the
+  stream's live publishers and the record check when an endpoint drops. Neither takes a slot an
   endpoint needs, and the 2 admit no extra endpoint
   ([interface-specification.md](../interface-specification/runtime.md#streams)).
 - Mismatch: a later endpoint of the same definition (MD5) with another policy is refused with

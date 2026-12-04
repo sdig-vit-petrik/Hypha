@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 mod no_publisher;
-use no_publisher::{NoPublisherWatch, WatchDecision};
+use no_publisher::NoPublisherWatch;
 pub mod framework;
 pub(crate) mod loan_budget;
 pub(crate) use framework::{create_progress_subscriber, create_sim_clock_subscriber};
@@ -39,23 +39,6 @@ pub(crate) const MODE_DISPATCH: u8 = 2;
 pub(crate) const MODE_SOURCE: u8 = 3;
 /// The node drains this framework input (`/clock`, `/clock_progress`) itself.
 pub(crate) const MODE_FRAMEWORK: u8 = 4;
-
-/// A schema as a line names it: its type and the first eight hex digits of its MD5.
-fn schema_label(data_type: &str, md5: &str) -> String {
-    let short = md5.get(..8).unwrap_or(md5);
-    let data_type = if data_type.is_empty() { "-" } else { data_type };
-    format!("{data_type} ({short})")
-}
-
-/// Another stream as a line names it: by its record, or, when its endpoints gave no
-/// definition, by the first four bytes of its schema hash, which are those of its MD5.
-fn stream_label(stream: &hypha_iceoryx2::RecordedStream) -> String {
-    if stream.md5.is_empty() {
-        let [a, b, c, d, ..] = stream.schema_hash.to_le_bytes();
-        return format!("- ({a:02x}{b:02x}{c:02x}{d:02x})");
-    }
-    schema_label(&stream.data_type, &stream.md5)
-}
 
 /// Rate limit of the refused-frame warning: one line per subscriber per second.
 #[derive(Debug, Default)]
@@ -137,8 +120,6 @@ pub struct HyphaSubscriber {
     pub(crate) topic: String,
     /// The message type it was opened with, empty for none.
     pub(crate) data_type: String,
-    /// The MD5 it was opened with, empty for none.
-    pub(crate) md5: String,
     pub(crate) port: BackendSubscriber,
     budget: Arc<LoanBudget>,
     pub(crate) mode: AtomicU8,
@@ -147,8 +128,6 @@ pub struct HyphaSubscriber {
     validator: FrameValidator,
     /// The warning when this subscriber's stream has no publisher.
     no_publisher_watch: NoPublisherWatch,
-    /// The other streams of its topic, for a subscriber of one stream; `None` otherwise.
-    pub(crate) watch: Option<crate::topic_streams::Watch>,
     /// Rate limit of the refused-frame warning.
     rejection_report: RejectionReport,
     /// The subscriber row of the node introspection, removed with this subscriber.
@@ -156,69 +135,28 @@ pub struct HyphaSubscriber {
 }
 
 impl HyphaSubscriber {
-    /// Warn, once per second at most, when the stream has had no publisher for the
-    /// warning delay, naming the other schemas of the topic that are published, and again
-    /// when those change while it still has none. A check reads the stream's publisher
-    /// ports and the topic's streams as the node's housekeeping last found them: no
-    /// syscall, no open. A port counts as a publisher until a refresh finds no live one on
-    /// the stream. `now_nanos` is the host time the caller read.
+    /// Check, once per second at most, whether the stream has a publisher port, and warn
+    /// once it has had none for the warning delay. A check reads the stream's publisher
+    /// ports: no syscall, no open. A port of a crashed publisher counts until iceoryx2
+    /// reclaims its node. `now_nanos` is the host time the caller read.
     pub(crate) fn check_no_publisher_warning(&self, now_nanos: u64) {
         let watch = &self.no_publisher_watch;
         if !watch.due(now_nanos) {
             return;
         }
-        let delivering = watch.delivering(now_nanos);
-        let ports = self.port.has_publisher_ports();
-        if let Some(topic) = &self.watch {
-            topic.want_refresh(!ports || !delivering);
-            // A publisher that came or went on the stream: the topic is read at the next round.
-            if watch.ports_changed(ports) {
-                topic.refresh_soon();
-            }
-        }
-        let unpublished =
-            self.watch.as_ref().is_some_and(crate::topic_streams::Watch::own_is_unpublished);
-        // A publisher port is needed; a stream that delivers needs no refresh to say it is live.
-        let present = ports && (delivering || !unpublished);
-        let now = std::time::Instant::now();
-        if watch.observe(present, now) == WatchDecision::Quiet {
+        if !watch.observe(self.port.has_publisher_ports(), std::time::Instant::now()) {
             return;
         }
-        let published =
-            self.watch.as_ref().and_then(crate::topic_streams::Watch::others).unwrap_or_default();
-        if watch.report(&published, now) {
-            log::warn!(target: "hypha/subscriber", "{}", self.no_publisher_line(&published, watch.after));
-        }
-    }
-
-    /// The warning of a stream without a publisher, beside the `published` other schemas
-    /// of its topic.
-    fn no_publisher_line(
-        &self,
-        published: &[hypha_iceoryx2::RecordedStream],
-        after: Duration,
-    ) -> String {
-        if published.is_empty() {
-            let domain = match hypha_iceoryx2::domain::domain() {
-                Ok("") => "<default>".to_owned(),
-                Ok(domain) => domain.to_owned(),
-                Err(cause) => format!("<unavailable: {cause:?}>"),
-            };
-            return format!(
-                "hypha: no publisher connected to topic '{}' in domain '{domain}' after {} ms; if the publisher runs in another container, check that both /dev/shm and /tmp/iceoryx2 are shared",
-                self.topic,
-                after.as_millis()
-            );
-        }
-        // By type, then MD5: the records are read in the order of the directory, which differs by host.
-        let mut others: Vec<String> = published.iter().map(stream_label).collect();
-        others.sort_unstable();
-        format!(
-            "hypha: topic '{}' has publishers, none of type {}: published are {}",
+        let domain = match hypha_iceoryx2::domain::domain() {
+            Ok("") => "<default>".to_owned(),
+            Ok(domain) => domain.to_owned(),
+            Err(cause) => format!("<unavailable: {cause:?}>"),
+        };
+        log::warn!(target: "hypha/subscriber",
+            "hypha: no publisher connected to topic '{}' in domain '{domain}' after {} ms; if the publisher runs in another container, check that both /dev/shm and /tmp/iceoryx2 are shared",
             self.topic,
-            schema_label(&self.data_type, &self.md5),
-            others.join(", ")
-        )
+            watch.after.as_millis()
+        );
     }
 
     /// The cumulative count of frames this subscriber lost before it read them. It only grows.
@@ -253,16 +191,13 @@ impl HyphaSubscriber {
     ) -> Result<Option<(BackendSample, T)>, ReceiveFailure> {
         let received = self.port.try_receive();
         match received {
-            Ok(Some(sample)) => {
-                self.no_publisher_watch.note_sample();
-                match validate_integrity(self, &sample, now_nanos) {
-                    Ok(frame) => {
-                        let value = consume(frame);
-                        Ok(Some((sample, value)))
-                    }
-                    Err(status) => Err(ReceiveFailure::Refused(status)),
+            Ok(Some(sample)) => match validate_integrity(self, &sample, now_nanos) {
+                Ok(frame) => {
+                    let value = consume(frame);
+                    Ok(Some((sample, value)))
                 }
-            }
+                Err(status) => Err(ReceiveFailure::Refused(status)),
+            },
             Ok(None) => Ok(None),
             Err(cause) => Err(ReceiveFailure::Transport(Error::from(cause))),
         }
@@ -406,12 +341,8 @@ pub fn subscribe_typed(
         }
         spec = spec.with_definition(definition);
     }
-    let watch = (!name.contains('*'))
-        .then_some(expected_schema_hash)
-        .flatten()
-        .map(|own| node.topic_streams.watch(name, own));
     let md5 = expected_md5.unwrap_or_default();
-    open(node, spec, &settings, Own { data_type, md5, schema_hash: expected_schema_hash }, watch)
+    open(node, spec, &settings, Own { data_type, md5, schema_hash: expected_schema_hash })
 }
 
 /// Subscribe on `node` to the one stream of `schema_hash` on the literal `topic`, which the
@@ -435,13 +366,7 @@ pub fn subscribe_stream(
     let spec = TopicSpec::new(resolved.as_str())
         .with_qos(settings.request.clone())
         .reading_stream(schema_hash);
-    open(
-        node,
-        spec,
-        &settings,
-        Own { data_type: "", md5: "", schema_hash: Some(schema_hash) },
-        None,
-    )
+    open(node, spec, &settings, Own { data_type: "", md5: "", schema_hash: Some(schema_hash) })
 }
 
 /// What a subscriber says it reads: the type and MD5 its introspection row names, and the
@@ -459,7 +384,6 @@ fn open(
     mut spec: TopicSpec,
     settings: &SubscriberSettings,
     own: Own<'_>,
-    watch: Option<crate::topic_streams::Watch>,
 ) -> Result<Arc<HyphaSubscriber>, Error> {
     let Own { data_type, md5, schema_hash: expected_schema_hash } = own;
     if settings.depth > 0 {
@@ -477,7 +401,6 @@ fn open(
         owner_node: std::ptr::from_ref(node) as usize,
         topic: name.clone(),
         data_type: data_type.to_owned(),
-        md5: md5.to_owned(),
         port,
         budget,
         mode: AtomicU8::new(MODE_UNSET),
@@ -487,7 +410,6 @@ fn open(
             no_publisher_delay(&name, settings.no_publisher_warning_after_nanos),
             std::time::Instant::now(),
         ),
-        watch,
         rejection_report: RejectionReport::default(),
         introspection: crate::introspection::IntrospectionRow::new(
             &node.introspection,
@@ -609,12 +531,9 @@ pub fn subscriber_receive(
     }
 }
 
-/// `HyphaSubscriberCounters::other_schemas` before the other streams were checked.
-pub const HYPHA_NOT_CHECKED: u64 = u64::MAX;
-
-/// The counters of one subscriber, as `hypha_subscriber_counters` writes them: nine
-/// `uint64_t`, 72 bytes, owned by the caller, with nothing to destroy. Every counter but
-/// `loan_budget`, `loan_held` and `other_schemas` only grows, and wraps.
+/// The counters of one subscriber, as `hypha_subscriber_counters` writes them: eight
+/// `uint64_t`, 64 bytes, owned by the caller, with nothing to destroy. Every counter but
+/// `loan_budget` and `loan_held` only grows, and wraps.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaSubscriberCounters {
@@ -636,15 +555,9 @@ pub struct HyphaSubscriberCounters {
     pub loan_held: u64,
     /// `loan.refused`: owning receives refused because the budget was full.
     pub loan_refused: u64,
-    /// `topic.other_schemas`: the other schemas (MD5s) of the subscriber's topic that a
-    /// live publisher sends, as the node's housekeeping last found them, at most a second
-    /// old while its default `WaitSet` runs. [`HYPHA_NOT_CHECKED`] before the first check,
-    /// and for a subscriber of no single stream. A fact about the topic, not a fault count:
-    /// a migration has two versions on it.
-    pub other_schemas: u64,
 }
 
-/// The counters of `endpoint`. Each counter is read atomically, the nine not at one instant.
+/// The counters of `endpoint`. Each counter is read atomically, the eight not at one instant.
 #[must_use]
 pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> HyphaSubscriberCounters {
     let validation = endpoint.validator.stats();
@@ -658,11 +571,6 @@ pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> HyphaSubscriberCounter
         loan_budget: u64::try_from(endpoint.budget.budget.load(Ordering::Acquire)).unwrap_or(0),
         loan_held: u64::try_from(endpoint.budget.held.load(Ordering::Acquire)).unwrap_or(0),
         loan_refused: endpoint.budget.refused.load(Ordering::Acquire),
-        other_schemas: endpoint
-            .watch
-            .as_ref()
-            .and_then(crate::topic_streams::Watch::others)
-            .map_or(HYPHA_NOT_CHECKED, |others| u64::try_from(others.len()).unwrap_or(u64::MAX)),
     }
 }
 

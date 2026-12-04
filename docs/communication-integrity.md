@@ -101,12 +101,10 @@ Notes:
   A frame of another message type, or of another version of the same type, is on another
   stream: it never reaches the subscriber, so it is no fault and no counter grows. A
   frame that does reach it with another `schema_hash` came from a sender that stamped a
-  schema other than its stream's, and is a `schema_mismatch`. A publisher of another
-  definition is detected all the same: the subscriber counts the other definitions of its
-  topic that a live publisher sends (`topic.other_schemas`), also while its own definition
-  is published too, within a second while the node runs and "not checked" before; while
-  its own stream has no publisher it also logs them after its no-publisher delay
-  (cpp-api.md §5). `hypha top` names them from its own listing of the bus.
+  schema other than its stream's, and is a `schema_mismatch`. A subscriber whose own
+  stream has no publisher logs that after its no-publisher delay (cpp-api.md §5), and its
+  input is marked by input supervision. `hypha topic list -v` and `hypha top` name the
+  other definitions of a topic from their own listing of the bus.
 - Each check covers its own faults, and none stands in for another. The CRC says
   nothing about order, the sequence nothing about age, and the send time nothing
   about content.

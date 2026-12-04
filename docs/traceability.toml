@@ -52,7 +52,6 @@ tests = [
   "hypha_sdk/topic_overloading",
   "hypha_node/schema_mismatch_frame",
   "hypha_ffi/subscriber_no_publisher_warning",
-  "hypha_ffi/other_schemas",
 ]
 evidence = "a harness, by hand (wrong schema hash: all rejected and counted)"
 

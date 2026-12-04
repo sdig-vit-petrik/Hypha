@@ -71,9 +71,8 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
     })
 }
 
-/// Write the nine counters of `subscriber` to `*out`: eight are the values of the
-/// subscriber metrics of the same names, and `other_schemas`, which may be
-/// `HYPHA_NOT_CHECKED`, has no metric. Each is read atomically, the nine not at one instant. Any
+/// Write the eight counters of `subscriber` to `*out`, the values of the subscriber
+/// metrics of the same names. Each is read atomically, the eight not at one instant. Any
 /// thread may call it. `InvalidArgument`, with `*out` unwritten, when `subscriber` or
 /// `out` is null.
 ///

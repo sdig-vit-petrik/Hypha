@@ -8,7 +8,6 @@
 #include "hypha_base/clock.h"
 
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -138,7 +137,7 @@ struct NodeInfo
 };
 
 /// @brief The counters of one subscriber, read one by one, not at one instant. Each but
-///        `loanBudget`, `loanHeld` and `otherSchemas` only grows, and wraps.
+///        `loanBudget` and `loanHeld` only grows, and wraps.
 struct SubscriberMetrics
 {
     /// Frames refused because their sequence was not newer than the last accepted one of
@@ -159,12 +158,6 @@ struct SubscriberMetrics
     uint64_t loanHeld{0};
     /// Owning receives refused because the budget was full.
     uint64_t loanRefused{0};
-    /// The other schemas (MD5s) of the topic that a live publisher sends, as the node's
-    /// housekeeping last found them, at most a second old while the node runs: a fact about
-    /// the topic, not a fault. Empty before the first check, and for a subscriber of no
-    /// single stream. Nonzero beside a publisher of the own version means a publisher of
-    /// another version is on the topic.
-    std::optional<uint64_t> otherSchemas;
 
     bool operator==(const SubscriberMetrics&) const = default;
 };
