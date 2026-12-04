@@ -173,7 +173,7 @@ It resolves frame hashes against each publisher's schema record before showing t
 - Node details: one line per cycle: steps, missed periods, step time in ms (median, 99th percentile
   and maximum since start and over the last 10 to 20 s), the last step and overruns. Then the
   log counters, and per input the words `STAGNANT` and `IGNORED` and the `DROP/REJ/UNDEC` counts.
-- Application checks (`hypha::DiagnosticUpdater`, `NodeState.checks`) show under the health line:
+- Application checks (`hypha::reportChecks`, `NodeState.checks`) show under the health line:
   one `Check: <name>: <LEVEL> <message>` line per check that is not `OK`, `ERROR` and `STALE` first in
   red, `WARN` in yellow, and `... and n more` past four. All `OK` is one line, `Check: 3 OK`; a node that
   reports none shows no line. A node degraded by a check says so in its badge (`DEGRADED / FAILED

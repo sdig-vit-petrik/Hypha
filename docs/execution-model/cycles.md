@@ -253,8 +253,8 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
        step or a fallback. With two publishers, an earlier sample that arrives behind a
        later one waits with it. The verdict counts every arrived sample. A `Latest` input
        captures as on a host-time rate step: the newest kept sample, which may be newer
-       than the trigger. The two inputs of a `Transforms` port (section 6.7) are queued
-       inputs and follow the rule above.
+       than the trigger. The TF inputs of section 6.7 are queued inputs and follow
+       the rule above.
 3. Fallback: when no step ran for the shortest silence limit among the timed triggers,
    one step runs with no trigger sample, and again every shortest limit until a trigger
    comes. Untimed triggers count for no fallback. A cycle whose triggers are all untimed
@@ -345,45 +345,10 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
 
 ### 6.7 The TF input
 
-A cycle reads TF with the tier-2 companion `hypha::Transforms` ([cpp-api/tf.md](../cpp-api/tf.md)):
-two ordinary queued inputs and a buffer in the C++ SDK. The C ABI has no TF symbol. A lookup returns
-an explicit result and never waits.
-
-1. Filled under the step's cut. The port is two advisory, unsupervised
-   `Arrivals<tf2_msgs::TFMessage>` inputs with no table, on `/tf` and `/tf_static`, so their
-   capture follows section 6.6 item 2 and section 11.1 as for any queued input: on simulated time the samples sent strictly before a rate step's time, or
-   at or before a triggered step's time; on host time every pending sample, and in a triggered step
-   those sent up to the trigger sample. Before the step's first lookup, and when the step returns, the
-   captured samples go into the buffer (`/tf_static` as static). A step's lookups depend only on the
-   samples delivered up to its cut, so a replay step answers as it did in the recording. A sample that
-   does not decode is left out by its input, as on any input (`hypha_cycle_image_reject_sample`),
-   and the step goes on.
-2. Refused transforms are left out: what `hypha::transformRefusal()` refuses (an empty frame name,
-   a stamp whose `nsecs` reaches one second, a non-finite value, a rotation that is not a unit
-   quaternion), a second parent, a cycle, a frame both static and dynamic. `Transforms::refused()`
-   counts them; the port's error line names the latest, at most once every 10 s with the count. The
-   port keeps each frame's last refusal until a transform of that frame is accepted again, and a
-   lookup that fails on such a frame answers `Refused` (#123).
-3. Lookups: [cpp-api/tf.md](../cpp-api/tf.md) section 10 gives the answers.
-4. A clock that goes back. On simulated time the run ends with `ClockRewound` and the
-   process restarts with an empty buffer (section 11.1). A host wall-clock step does not end
-   the run: a dynamic transform stamped more than the buffer length before its frame's
-   newest one drops that frame's older transforms, so lookups answer from the new timeline
-   at once. Descendants and static transforms keep theirs. Logged once per frame and step:
-   `hypha: cycle '<cycle>' TF input: '<child>' in '<parent>' is stamped <d> s before its
-   newest transform, more than the <c> s buffer: its older transforms are dropped`.
-5. Static transforms: `/tf_static` is read with depth 32, one latched sample per
-   publisher a topic can have, so a late cycle sees every static publisher.
-6. Losses: a `/tf` burst larger than the queue is a counted transport loss and, on
-   simulated time, fails the replay step with `SequenceGap`; lost samples are never
-   interpolated over. A step takes at most 32 samples per topic; more pending drops the oldest as
-   work-limit drops (`work_limit_drops` of the input's `bindingHealth()`, logged by the port), the
-   same in every run of a replay.
-7. Loops: every `/tf` publisher is an upstream of the cycle. Two triggered cycles that
-   feed each other through TF form the loop of section 6.6 item 6.
-
-A plain node uses the same buffer through `hypha::TransformBuffer`, over two ordinary subscribers.
-The node's run puts each `TFMessage` into the buffer as it arrives, with no cut, on either clock. A
-lookup may come from any thread; one lock guards the buffer per message or lookup, and no lookup waits
-on the transport. An undecodable message is the subscriber's to count and fails nothing; a `/tf` loss
-is the subscriber's missing-sequence count.
+Hypha has no TF input of its own (#550). A cycle reads `/tf` and `/tf_static` as two advisory,
+unsupervised `Arrivals<tf2_msgs::TFMessage>` inputs. Their capture follows section 6.6 item 2 and
+section 11.1 as for any queued input, so a replay step sees the transforms it saw in the recording.
+`/tf_static` is latched: give its input a depth of one sample per publisher the topic can have. Every
+`/tf` publisher is an upstream of the cycle, and two triggered cycles that feed each other through TF
+form the loop of section 6.6 item 6. The `Transforms` port of Hypha-playground's
+`ports/hypha_companions` is built this way.

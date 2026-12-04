@@ -83,8 +83,7 @@ class Output final : public Port
     ///        ResourceLimit, TooLarge) is no failure: @p fill writes memory of its own of the
     ///        same shape, and the same bytes go out through send(const M&), which handles
     ///        a refusal as it always does (counted, the frame lost). @p fill sees a Loan<M>
-    ///        either way: write data() or iterators over it (`PointCloud2Iterator<float>
-    ///        x(loan, "x")`), set the numbers of `loan.message()`, return the bytes used
+    ///        either way: write data(), set the numbers of `loan.message()`, return the bytes used
     ///        (at most capacity(), whole elements), or std::nullopt to send nothing (a
     ///        refused input). @p fill runs once and, on a disabled output, still runs. The
     ///        lengths of @p head's strings and arrays are fixed.

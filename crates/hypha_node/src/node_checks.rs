@@ -6,8 +6,8 @@
 //! carries them (`hypha_msgs/NodeCheck`). The rule that turns a check into the state of the
 //! node is in `node_state`, in one place.
 //!
-//! A report is a whole set, replacing the previous set of its owner (a
-//! `hypha::DiagnosticUpdater`; several may share a node). A report is bounded, so that
+//! A report is a whole set, replacing the previous set of its owner (a driver, a
+//! status reporter; several may share a node). A report is bounded, so that
 //! reading the state stays bounded: at most [`MAX_CHECKS`] checks in all, a name of at most
 //! [`MAX_NAME_BYTES`] bytes, a message cut at [`MAX_MESSAGE_BYTES`] bytes.
 
