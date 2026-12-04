@@ -8,10 +8,12 @@
 pub mod dispatch;
 mod error;
 pub mod qos;
+mod refusal_episode;
 mod spec;
 pub mod stream;
 
 pub use error::PortError;
+pub use refusal_episode::RefusalEpisode;
 pub use spec::{
     CLI_NODE_PREFIX, FRAMEWORK_TOPIC_NAMESPACES, MAX_NODE_NAME_LENGTH, MAX_POLICY_DEPTH,
     MAX_POLICY_NAME_LENGTH, MAX_POLICY_PUBLISHERS, MAX_POLICY_SUBSCRIBERS,

@@ -166,3 +166,54 @@ fn an_unlatched_publisher_beside_a_latched_one_stays_unlatched() {
     transport.replay_latched();
     assert_eq!(drain(&mut subscriber), vec![1], "only the latched sample is old news");
 }
+
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn a_growable_latched_publisher_drains_retired_ports_across_multiple_growths() {
+    let transport = transport("latch_grow");
+    let policy = QosPolicy {
+        name: "one_pub".to_owned(),
+        max_depth: 4,
+        max_subscribers: 4,
+        max_publishers: 1,
+    };
+    let spec = TopicSpec::new(&unique_topic("latch_grow"))
+        .with_type("hypha_test/Data")
+        .with_qos(QosRequest::Declared(policy))
+        .latched();
+    let publisher = transport.publish(&spec).expect("publish");
+    let mut subscriber = transport.subscribe(&spec).expect("subscribe");
+
+    let send_sized = |seq: u64, size: usize, tag: u8| {
+        let now = u64::try_from(hypha_time::steady_now().nanos()).expect("steady time");
+        let mut loan = publisher.loan(size).expect("loan");
+        if let Some(first) = loan.as_mut_bytes().first_mut() {
+            *first = tag;
+        }
+        loan.send_frame(
+            FrameMetadata {
+                schema_hash: 1,
+                publisher_id: 7,
+                sequence: seq,
+                transport_sent_nanos: now,
+                framework_sent_nanos: now,
+            },
+            0,
+        )
+        .expect("send");
+    };
+
+    // Initial port (4 KiB), then grow to 8 KiB, then grow again to 16 KiB after draining.
+    // If retiring port 1 leaked its latch bit, port 1 would never drain and the 2nd growth
+    // would fail with ResourceLimit (ControlShape holds 2 * max_publishers = 2 entries).
+    send_sized(1, 64, 1);
+    assert_eq!(drain(&mut subscriber), vec![1]);
+    send_sized(2, 5_000, 2);
+    assert_eq!(drain(&mut subscriber), vec![2]);
+    send_sized(3, 12_000, 3);
+    assert_eq!(drain(&mut subscriber), vec![3]);
+
+    let mut late = transport.subscribe(&spec).expect("late");
+    transport.replay_latched();
+    assert_eq!(drain(&mut late), vec![3], "late subscriber gets the latest latched frame");
+}

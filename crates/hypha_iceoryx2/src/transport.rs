@@ -283,7 +283,7 @@ impl Iox2Transport {
             notifier,
             latched: spec.latch,
             max_payload,
-            pool_refusals: std::sync::Mutex::new(crate::refusal_episode::RefusalEpisode::default()),
+            pool_refusals: std::sync::Mutex::new(hypha_core::port::RefusalEpisode::default()),
             pool_refusing: std::sync::atomic::AtomicBool::new(false),
             _schema_release: schema_release,
             _graph: graph,

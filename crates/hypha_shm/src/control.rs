@@ -7,13 +7,15 @@
 //! is ordered after or before every other (SHM-C2); the epochs tell an endpoint, without
 //! the lock, that a table changed.
 
-use std::fs::File;
+use std::fs::{DirBuilder, File};
+use std::io::Write as _;
+use std::os::unix::fs::{DirBuilderExt as _, FileExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_core::port::stream::Stream;
 use hypha_core::port::{PortError, QosPolicy, QosRequest, qos};
-use hypha_sys::shm::Mapping;
+use hypha_sys::shm::AtomicMapping;
 
 use crate::layout::{ControlShape, PortState, WORD, control, publisher_entry, subscriber_entry};
 use crate::registry::{Registry, failed, open_private};
@@ -56,7 +58,7 @@ pub(crate) struct SubscriberEntry {
 /// An open control segment.
 #[derive(Debug)]
 pub(crate) struct Control {
-    map: Mapping,
+    map: AtomicMapping,
     shape: ControlShape,
     directory: PathBuf,
     name: String,
@@ -125,7 +127,7 @@ impl Control {
         let len =
             file.metadata().map_err(|cause| failed("cannot read a control segment", cause))?.len();
         let len = usize::try_from(len).map_err(|_| corrupted(path, "is too large"))?;
-        let map = Mapping::map(file, 0, len, true)
+        let map = AtomicMapping::map(file, 0, len)
             .map_err(|cause| failed("cannot map a control segment", cause))?;
         let header = map
             .atomics_u64(0, control::HEADER_WORDS)
@@ -143,10 +145,16 @@ impl Control {
             return Err(corrupted(path, "is shorter than its tables"));
         }
         let text_len = usize::try_from(word(control::TEXT_LEN)).unwrap_or(usize::MAX);
-        let text = map
-            .bytes(control::HEADER_WORDS.saturating_mul(WORD), text_len)
-            .and_then(|bytes| core::str::from_utf8(bytes).ok())
-            .ok_or_else(|| corrupted(path, "has no readable text"))?;
+        if text_len > control::TEXT_WORDS.saturating_mul(WORD) {
+            return Err(corrupted(path, "has no readable text"));
+        }
+        let mut text_bytes = vec![0_u8; text_len];
+        let text_offset = u64::try_from(control::HEADER_WORDS.saturating_mul(WORD))
+            .map_err(|_| corrupted(path, "has no readable text"))?;
+        file.read_exact_at(&mut text_bytes, text_offset)
+            .map_err(|_| corrupted(path, "has no readable text"))?;
+        let text = core::str::from_utf8(&text_bytes)
+            .map_err(|_| corrupted(path, "has no readable text"))?;
         let mut lines = text.split('\n');
         let (Some(name), Some(stamp), Some(creator)) = (lines.next(), lines.next(), lines.next())
         else {
@@ -233,13 +241,20 @@ impl Control {
             let words = self.publisher_words(index)?;
             let read =
                 |field: usize| words.get(field).map_or(0, |word| word.load(Ordering::Acquire));
-            let state = PortState::of(read(publisher_entry::STATE));
-            (state != PortState::Free).then(|| PublisherEntry {
-                index,
-                state,
-                node: read(publisher_entry::NODE),
-                port: read(publisher_entry::PORT),
-            })
+            for _ in 0..16 {
+                let port = read(publisher_entry::PORT);
+                let state = PortState::of(read(publisher_entry::STATE));
+                if state == PortState::Free {
+                    return None;
+                }
+                let node = read(publisher_entry::NODE);
+                let state_after = PortState::of(read(publisher_entry::STATE));
+                let port_after = read(publisher_entry::PORT);
+                if state_after == state && port_after == port {
+                    return Some(PublisherEntry { index, state, node, port });
+                }
+            }
+            None
         })
     }
 
@@ -248,20 +263,27 @@ impl Control {
         (0..self.shape.subscribers).filter_map(|index| self.subscriber(index))
     }
 
-    /// Subscriber entry `index`, when active.
+    /// Subscriber entry `index`, when active. Reads `GENERATION` before and after `STATE`
+    /// and all fields so a concurrent remove + re-add cannot produce a torn snapshot.
     pub(crate) fn subscriber(&self, index: usize) -> Option<SubscriberEntry> {
         let words = self.subscriber_words(index)?;
         let read = |field: usize| words.get(field).map_or(0, |word| word.load(Ordering::Acquire));
-        (PortState::of(read(subscriber_entry::STATE)) == PortState::Active).then(|| {
-            SubscriberEntry {
-                index,
-                generation: read(subscriber_entry::GENERATION),
-                node: read(subscriber_entry::NODE),
-                port: read(subscriber_entry::PORT),
-                depth: usize::try_from(read(subscriber_entry::DEPTH)).unwrap_or(1),
-                observer: read(subscriber_entry::OBSERVER) != 0,
+        for _ in 0..16 {
+            let generation = read(subscriber_entry::GENERATION);
+            if PortState::of(read(subscriber_entry::STATE)) != PortState::Active {
+                return None;
             }
-        })
+            let node = read(subscriber_entry::NODE);
+            let port = read(subscriber_entry::PORT);
+            let depth = usize::try_from(read(subscriber_entry::DEPTH)).unwrap_or(1);
+            let observer = read(subscriber_entry::OBSERVER) != 0;
+            if PortState::of(read(subscriber_entry::STATE)) == PortState::Active
+                && read(subscriber_entry::GENERATION) == generation
+            {
+                return Some(SubscriberEntry { index, generation, node, port, depth, observer });
+            }
+        }
+        None
     }
 
     /// Add a publisher port under the locked registry; its entry's index. A port
@@ -438,11 +460,16 @@ fn write_segment(
     if let Some(area) = bytes.get_mut(text_at..text_at.saturating_add(text.len())) {
         area.copy_from_slice(text.as_bytes());
     }
-    std::fs::create_dir_all(directory)
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)
         .map_err(|cause| failed("cannot create a stream directory", cause))?;
     let temporary = directory.join("ctl.new");
-    std::fs::write(&temporary, &bytes)
-        .map_err(|cause| failed("cannot write a control segment", cause))?;
+    let mut file = open_private(&temporary, true)
+        .map_err(|cause| failed("cannot create a control segment", cause))?;
+    file.write_all(&bytes).map_err(|cause| failed("cannot write a control segment", cause))?;
+    drop(file);
     std::fs::rename(&temporary, directory.join("ctl"))
         .map_err(|cause| failed("cannot place a control segment", cause))
 }

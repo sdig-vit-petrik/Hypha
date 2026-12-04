@@ -58,8 +58,6 @@ mod publisher;
 #[cfg(target_os = "linux")]
 pub mod qos;
 #[cfg(target_os = "linux")]
-mod refusal_episode;
-#[cfg(target_os = "linux")]
 mod registry;
 #[cfg(target_os = "linux")]
 mod schema;

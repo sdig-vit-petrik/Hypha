@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 
 use hypha_core::port::PortError;
-use hypha_sys::shm::{Mapping, SlotPool};
+use hypha_sys::shm::{AtomicMapping, ReadMapping, SlotPool};
 
 use crate::layout::{FRAME_HEADER_BYTES, PUBLISHER_MAGIC, SegmentShape, WORD, segment};
 use crate::masks::Masks;
@@ -29,7 +29,7 @@ pub(crate) fn segment_path(stream: &Path, port: u64) -> PathBuf {
 /// The control part of a mapped segment.
 #[derive(Debug)]
 pub(crate) struct Segment {
-    control: Mapping,
+    control: AtomicMapping,
     shape: SegmentShape,
     max_payload: usize,
     /// The publisher's handle of the file, to reserve slots with; `None` for a subscriber.
@@ -38,7 +38,10 @@ pub(crate) struct Segment {
 
 impl Segment {
     /// Create port `port`'s segment of `shape` for payloads of `max_payload` bytes in the
-    /// stream directory `stream`: the control part and the writable slots.
+    /// stream directory `stream`: the control part and the writable slots. When
+    /// `preallocate_all` is true (`HYPHA_BOUNDED_MEMORY=1`), every payload slot is reserved
+    /// up front at creation so no loan later invokes `posix_fallocate` or fails with
+    /// `ENOSPC`.
     ///
     /// # Errors
     /// [`PortError::ResourceLimit`] when `/dev/shm` has no room for it, [`PortError::Backend`]
@@ -48,6 +51,7 @@ impl Segment {
         port: u64,
         shape: SegmentShape,
         max_payload: usize,
+        preallocate_all: bool,
     ) -> Result<(Self, SlotPool), PortError> {
         let path = segment_path(stream, port);
         let temporary = stream.join(format!("p{port}.new"));
@@ -60,12 +64,13 @@ impl Segment {
             .map_err(|cause| failed("cannot create a publisher segment", cause))?;
         let total = u64::try_from(shape.total_bytes()).unwrap_or(u64::MAX);
         let control_bytes = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
+        let reserve_bytes = if preallocate_all { total } else { control_bytes };
         let sized =
-            file.set_len(total).and_then(|()| hypha_sys::shm::preallocate(&file, 0, control_bytes));
+            file.set_len(total).and_then(|()| hypha_sys::shm::preallocate(&file, 0, reserve_bytes));
         if let Err(cause) = sized {
             let _ = std::fs::remove_file(&temporary);
             log::error!(target: "hypha/transport",
-                "hypha_shm: cannot reserve {control_bytes} bytes of shared memory for the control part of a \
+                "hypha_shm: cannot reserve {reserve_bytes} bytes of shared memory for a \
                  publisher of {}: {cause}; free /dev/shm",
                 stream.display());
             return Err(PortError::ResourceLimit);
@@ -92,13 +97,11 @@ impl Segment {
         }
         std::fs::rename(&temporary, &path)
             .map_err(|cause| failed("cannot place a publisher segment", cause))?;
-        let control = Mapping::map(&file, 0, shape.payload_offset(), true)
+        let control = AtomicMapping::map(&file, 0, shape.payload_offset())
             .map_err(|cause| failed("cannot map a publisher segment", cause))?;
         let offset = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
-        let payload = Mapping::map(&file, offset, shape.payload_bytes(), true)
+        let pool = SlotPool::map(&file, offset, shape.payload_bytes(), shape.slot_size)
             .map_err(|cause| failed("cannot map the slots of a publisher", cause))?;
-        let pool = SlotPool::new(payload, shape.slot_size)
-            .map_err(|cause| failed("cannot cut the slots", cause))?;
         Ok((Self { control, shape, max_payload, file: Some(file) }, pool))
     }
 
@@ -127,7 +130,7 @@ impl Segment {
     ///
     /// # Errors
     /// [`PortError::Backend`] for a segment that cannot be mapped or is not one of this build.
-    pub(crate) fn open(stream: &Path, port: u64) -> Result<Option<(Self, Mapping)>, PortError> {
+    pub(crate) fn open(stream: &Path, port: u64) -> Result<Option<(Self, ReadMapping)>, PortError> {
         let path = segment_path(stream, port);
         let file = match OpenOptions::new().read(true).write(true).open(&path) {
             Ok(file) => file,
@@ -168,10 +171,10 @@ impl Segment {
                 format!("{} has another layout", path.display()),
             ));
         }
-        let control = Mapping::map(&file, 0, shape.payload_offset(), true)
+        let control = AtomicMapping::map(&file, 0, shape.payload_offset())
             .map_err(|cause| failed("cannot map a publisher segment", cause))?;
         let offset = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
-        let payload = Mapping::map(&file, offset, shape.payload_bytes(), false)
+        let payload = ReadMapping::map(&file, offset, shape.payload_bytes())
             .map_err(|cause| failed("cannot map the slots of a publisher", cause))?;
         Ok(Some((
             Self { control, shape, max_payload: word(segment::MAX_PAYLOAD), file: None },

@@ -1,53 +1,43 @@
-//! Shared memory of the native transport (`hypha_shm`): a mapped file region, the atomic
-//! and byte views into it, and the slots a publisher writes.
+//! Shared memory of the native transport (`hypha_shm`): typed mapped file regions and
+//! the slots a publisher writes.
 //!
-//! The transport's protocol decides who may write what (`docs/design/shm-transport.md`,
-//! SHM-P1..P4). This module guarantees what Rust needs regardless of the protocol:
+//! Each mapping has one fixed role so safe code cannot alias incompatible views of the
+//! same region (`docs/design/shm-transport.md` §8):
 //!
-//! - every view lies inside its mapping, is aligned, and lives no longer than it;
-//! - an atomic view is made only of a writable mapping, so an atomic operation never
-//!   faults on a read-only page;
-//! - a byte view reads bytes that are always initialized: a mapping of a file holds the
-//!   file's bytes, zero where nothing was written;
-//! - a writable slot view ([`SlotMut`]) is unique within the process: a slot is claimed
-//!   before it is handed out and released when the view drops. No other process maps the
-//!   payload of a publisher writable, so no other `&mut` to the same bytes exists.
+//! - [`AtomicMapping`]: a read-write mapping viewed only as 64-bit atomics
+//!   (`&[AtomicU64]`), never as plain bytes or mixed-width atomics;
+//! - [`ReadMapping`]: a `PROT_READ` mapping viewed only as initialized bytes (`&[u8]`);
+//! - [`SlotPool`]: a read-write payload mapping cut into slots, handing out at most one
+//!   [`SlotMut`] per slot at a time via an in-process claim flag.
 //!
-//! What it cannot guarantee is that another process keeps to the protocol. A process that
-//! breaks it can change bytes a reader is reading; the reader then sees different bytes,
-//! never uninitialized ones, and the frame's checksum refuses them.
+//! Every view lies inside its mapping, is aligned, and lives no longer than the mapping.
+//! What this module cannot enforce across processes is that another process obeys the
+//! transport's protocol (SHM-P1..P4). A peer that breaks it can change bytes a reader is
+//! reading; the reader still sees initialized bytes and the wire CRC refuses them.
 
 use std::fs::File;
 use std::os::fd::AsRawFd as _;
 use std::ptr::NonNull;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-/// A shared mapping of a region of a file. Unmapped on drop.
+/// Internal shared mapping of a file region. Unmapped on drop.
 #[derive(Debug)]
-pub struct Mapping {
+struct RawMapping {
     start: NonNull<u8>,
     len: usize,
-    writable: bool,
 }
 
-// SAFETY: the mapping is plain memory owned by this value; every view into it is
-// either atomic or follows the claim rules of this module, so sharing it between
-// threads adds no data race the views do not already exclude.
-unsafe impl Send for Mapping {}
-// SAFETY: as for `Send`: `&Mapping` hands out only atomic views, byte views of memory
-// that is always initialized, and unique slot views (through `SlotPool`).
-unsafe impl Sync for Mapping {}
+// SAFETY: `RawMapping` is private and only exposed through `AtomicMapping` (atomic views),
+// `ReadMapping` (read-only byte views of initialized file memory), and `SlotPool` (unique
+// per-slot views gated by an atomic claim flag).
+unsafe impl Send for RawMapping {}
+// SAFETY: as for `Send`: none of the three public wrappers allows unsynchronized aliasing
+// within the process.
+unsafe impl Sync for RawMapping {}
 
-impl Mapping {
-    /// Map `len` bytes of `file` from `offset`, shared. `writable` maps them read-write,
-    /// else read-only. `offset` must be a multiple of the page size, and the file must be
-    /// at least `offset + len` bytes long (a shorter file would fault on access).
-    ///
-    /// # Errors
-    /// The `mmap` failure, `InvalidInput` for a zero `len`, a misaligned `offset`, or a
-    /// file shorter than the region.
-    pub fn map(file: &File, offset: u64, len: usize, writable: bool) -> std::io::Result<Self> {
+impl RawMapping {
+    fn map(file: &File, offset: u64, len: usize, writable: bool) -> std::io::Result<Self> {
         let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
         let file_len = file.metadata()?.len();
         let end = offset.checked_add(u64::try_from(len).map_err(|_| invalid())?);
@@ -75,76 +65,118 @@ impl Mapping {
             return Err(std::io::Error::last_os_error());
         }
         let start = NonNull::new(address.cast::<u8>()).ok_or_else(invalid)?;
-        Ok(Self { start, len, writable })
+        Ok(Self { start, len })
+    }
+}
+
+impl Drop for RawMapping {
+    fn drop(&mut self) {
+        // SAFETY: the region was mapped by `map` with this start and length, and every
+        // view borrows its wrapper, so none outlives this call.
+        unsafe { libc::munmap(self.start.as_ptr().cast(), self.len) };
+    }
+}
+
+/// A read-write shared mapping viewed exclusively as 64-bit atomics (`AtomicU64`).
+///
+/// No byte view or other atomic width is exposed on this type, so safe code cannot
+/// alias non-atomic reads or mixed-width atomics against it.
+#[derive(Debug)]
+pub struct AtomicMapping {
+    raw: RawMapping,
+}
+
+impl AtomicMapping {
+    /// Map `len` bytes of `file` from `offset`, shared and writable, for 64-bit atomic
+    /// access. `offset` must be a multiple of the page size, and the file must be at least
+    /// `offset + len` bytes long.
+    ///
+    /// # Errors
+    /// The `mmap` failure, `InvalidInput` for a zero `len`, a misaligned `offset`, or a
+    /// file shorter than the region.
+    pub fn map(file: &File, offset: u64, len: usize) -> std::io::Result<Self> {
+        Ok(Self { raw: RawMapping::map(file, offset, len, true)? })
     }
 
     /// The bytes mapped.
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.len
+        self.raw.len
     }
 
     /// True for an empty mapping; never, since `map` refuses one.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.len == 0
+        self.raw.len == 0
     }
 
-    /// The pointer to `count` values of `T` at `offset`, when the range lies inside the
-    /// mapping, is aligned for `T`, and the mapping is writable.
-    fn typed<T>(&self, offset: usize, count: usize) -> Option<NonNull<T>> {
-        let bytes = count.checked_mul(size_of::<T>())?;
+    /// `count` 64-bit atomics at byte `offset`. `None` when the range is outside the
+    /// mapping, misaligned, or empty.
+    #[must_use]
+    pub fn atomics_u64(&self, offset: usize, count: usize) -> Option<&[AtomicU64]> {
+        let bytes = count.checked_mul(size_of::<AtomicU64>())?;
         let end = offset.checked_add(bytes)?;
-        if !self.writable || end > self.len || count == 0 {
+        if end > self.raw.len || count == 0 {
             return None;
         }
-        let address = self.start.as_ptr().wrapping_add(offset);
+        let start = Self::aligned_ptr::<AtomicU64>(self.raw.start.as_ptr().wrapping_add(offset))?;
+        // SAFETY: the range is inside the live writable mapping and aligned for `AtomicU64`;
+        // every bit pattern is a valid `AtomicU64`; `AtomicMapping` exposes no other view
+        // type, so all accesses through this mapping are 64-bit atomic; the borrow ends
+        // before the mapping drops.
+        Some(unsafe { std::slice::from_raw_parts(start.as_ptr(), count) })
+    }
+
+    fn aligned_ptr<T>(address: *mut u8) -> Option<NonNull<T>> {
         let aligned = (address as usize).checked_rem(align_of::<T>()) == Some(0);
         aligned.then(|| NonNull::new(address.cast::<T>())).flatten()
     }
+}
 
-    /// `count` 64-bit atomics at `offset`. `None` when the range is outside the mapping,
-    /// misaligned, empty, or the mapping is read-only.
-    #[must_use]
-    pub fn atomics_u64(&self, offset: usize, count: usize) -> Option<&[AtomicU64]> {
-        let start = self.typed::<AtomicU64>(offset, count)?;
-        // SAFETY: the range is inside the live mapping and aligned (`typed`); every bit
-        // pattern is a valid `AtomicU64`; the memory is only ever accessed atomically or
-        // through the other views of this module, which never overlap an atomic range by
-        // the layout of the transport; the borrow ends before the mapping drops.
-        Some(unsafe { std::slice::from_raw_parts(start.as_ptr(), count) })
+/// A read-only (`PROT_READ`) shared mapping of a file region, viewed as bytes.
+#[derive(Debug)]
+pub struct ReadMapping {
+    raw: RawMapping,
+}
+
+impl ReadMapping {
+    /// Map `len` bytes of `file` from `offset`, shared and read-only (`PROT_READ`).
+    /// `offset` must be a multiple of the page size, and the file must be at least
+    /// `offset + len` bytes long.
+    ///
+    /// # Errors
+    /// The `mmap` failure, `InvalidInput` for a zero `len`, a misaligned `offset`, or a
+    /// file shorter than the region.
+    pub fn map(file: &File, offset: u64, len: usize) -> std::io::Result<Self> {
+        Ok(Self { raw: RawMapping::map(file, offset, len, false)? })
     }
 
-    /// `count` 32-bit atomics at `offset`, as [`Self::atomics_u64`].
+    /// The bytes mapped.
     #[must_use]
-    pub fn atomics_u32(&self, offset: usize, count: usize) -> Option<&[AtomicU32]> {
-        let start = self.typed::<AtomicU32>(offset, count)?;
-        // SAFETY: as in `atomics_u64`, for `AtomicU32`.
-        Some(unsafe { std::slice::from_raw_parts(start.as_ptr(), count) })
+    pub const fn len(&self) -> usize {
+        self.raw.len
     }
 
-    /// The `len` bytes at `offset`, read as they are; `None` outside the mapping.
+    /// True for an empty mapping; never, since `map` refuses one.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.raw.len == 0
+    }
+
+    /// The `len` bytes at `offset`; `None` outside the mapping.
     ///
     /// The bytes are always initialized. Another process that breaks the transport's
     /// protocol may change them while they are read (see the module).
     #[must_use]
     pub fn bytes(&self, offset: usize, len: usize) -> Option<&[u8]> {
         let end = offset.checked_add(len)?;
-        if end > self.len {
+        if end > self.raw.len {
             return None;
         }
-        let address = self.start.as_ptr().wrapping_add(offset);
-        // SAFETY: the range is inside the live mapping; a mapped file region holds
-        // initialized bytes; the borrow ends before the mapping drops.
+        let address = self.raw.start.as_ptr().wrapping_add(offset);
+        // SAFETY: the range is inside the live `PROT_READ` mapping; a mapped file region
+        // holds initialized bytes; the borrow ends before the mapping drops.
         Some(unsafe { std::slice::from_raw_parts(address, len) })
-    }
-}
-
-impl Drop for Mapping {
-    fn drop(&mut self) {
-        // SAFETY: the region was mapped by `map` with this start and length, and every
-        // view borrows `self`, so none outlives this call.
-        unsafe { libc::munmap(self.start.as_ptr().cast(), self.len) };
     }
 }
 
@@ -154,23 +186,26 @@ impl Drop for Mapping {
 /// `&mut [u8]` unique.
 #[derive(Debug)]
 pub struct SlotPool {
-    map: Mapping,
+    raw: RawMapping,
     slot_size: usize,
     claimed: Box<[AtomicBool]>,
 }
 
 impl SlotPool {
-    /// The pool of `map`, cut into slots of `slot_size` bytes.
+    /// Map `len` bytes of `file` from `offset`, shared and writable, and cut them into
+    /// slots of `slot_size` bytes.
     ///
     /// # Errors
-    /// `InvalidInput` when `map` is read-only or `slot_size` is zero.
-    pub fn new(map: Mapping, slot_size: usize) -> std::io::Result<Self> {
-        let slots = map.len.checked_div(slot_size).unwrap_or(0);
-        if !map.writable || slots == 0 {
+    /// The `mmap` failure, or `InvalidInput` when `offset` is misaligned, the region
+    /// exceeds the file, `slot_size` is zero, or fewer than one slot fits.
+    pub fn map(file: &File, offset: u64, len: usize, slot_size: usize) -> std::io::Result<Self> {
+        let slots = len.checked_div(slot_size).unwrap_or(0);
+        if slots == 0 {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
         }
+        let raw = RawMapping::map(file, offset, len, true)?;
         let claimed = (0..slots).map(|_| AtomicBool::new(false)).collect();
-        Ok(Self { map, slot_size, claimed })
+        Ok(Self { raw, slot_size, claimed })
     }
 
     /// How many slots the pool holds.
@@ -216,16 +251,20 @@ impl SlotMut {
     /// The slot's bytes.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
-        self.pool.map.bytes(self.offset, self.pool.slot_size).unwrap_or_default()
+        let address = self.pool.raw.start.as_ptr().wrapping_add(self.offset);
+        // SAFETY: `SlotPool::map` verified `slots * slot_size <= len` and `slot_mut`
+        // verified `index < slots` and claimed this slot exclusively. The bytes are
+        // initialized and the borrow ends before `self` drops.
+        unsafe { std::slice::from_raw_parts(address, self.pool.slot_size) }
     }
 
     /// The slot's bytes, to write into.
     pub fn as_mut_bytes(&mut self) -> &mut [u8] {
-        let address = self.pool.map.start.as_ptr().wrapping_add(self.offset);
-        // SAFETY: `SlotPool::new` checked the map is writable and `slot_mut` that the slot
-        // lies inside it (index < slots, slots * slot_size <= len). The claim flag makes
-        // this the one view of the slot in the process, and `&mut self` the one borrow of
-        // it; no other process maps the payload writable (module contract). The bytes are
+        let address = self.pool.raw.start.as_ptr().wrapping_add(self.offset);
+        // SAFETY: `SlotPool::map` checked the mapping is writable and `slot_mut` that the
+        // slot lies inside it (`index < slots`, `slots * slot_size <= len`). The claim flag
+        // makes this the one view of the slot in the process, and `&mut self` the one borrow
+        // of it; no other process maps the payload writable (module contract). The bytes are
         // initialized, and the borrow ends before the pool, which this value holds, drops.
         unsafe { std::slice::from_raw_parts_mut(address, self.pool.slot_size) }
     }
@@ -282,7 +321,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use super::{Mapping, SlotPool, page_size};
+    use super::{AtomicMapping, ReadMapping, SlotPool, page_size};
 
     fn file_of(len: u64, label: &str) -> (std::path::PathBuf, std::fs::File) {
         let path =
@@ -299,32 +338,31 @@ mod tests {
     }
 
     #[test]
-    fn two_mappings_of_one_file_share_their_atomics() {
+    fn two_atomic_mappings_of_one_file_share_their_atomics() {
         let page = page_size();
         let (path, file) = file_of(page * 2, "share");
-        let first = Mapping::map(&file, 0, 64, true).expect("map");
-        let second = Mapping::map(&file, 0, 64, true).expect("map");
+        let first = AtomicMapping::map(&file, 0, 64).expect("map");
+        let second = AtomicMapping::map(&file, 0, 64).expect("map");
         first.atomics_u64(8, 2).expect("view")[1].store(7, Ordering::Release);
         assert_eq!(second.atomics_u64(16, 1).expect("view")[0].load(Ordering::Acquire), 7);
-        assert_eq!(second.bytes(16, 1), Some(&[7_u8][..]));
         std::fs::remove_file(path).expect("remove");
     }
 
     #[test]
-    fn a_view_outside_the_map_misaligned_or_read_only_is_refused() {
+    fn a_view_outside_the_map_misaligned_or_empty_is_refused() {
         let page = page_size();
         let (path, file) = file_of(page, "refuse");
-        let map = Mapping::map(&file, 0, 64, true).expect("map");
+        let map = AtomicMapping::map(&file, 0, 64).expect("map");
         assert!(map.atomics_u64(64, 1).is_none(), "past the end");
         assert!(map.atomics_u64(4, 1).is_none(), "misaligned");
-        assert!(map.atomics_u32(0, 0).is_none(), "empty");
-        assert!(map.bytes(60, 5).is_none(), "past the end");
-        assert!(map.bytes(usize::MAX, 2).is_none(), "overflowing");
-        let read_only = Mapping::map(&file, 0, 64, false).expect("map");
-        assert!(read_only.atomics_u64(0, 1).is_none(), "read-only");
-        assert!(Mapping::map(&file, 1, 8, false).is_err(), "unaligned offset");
+        assert!(map.atomics_u64(0, 0).is_none(), "empty");
+        let read_only = ReadMapping::map(&file, 0, 64).expect("map");
+        assert!(read_only.bytes(60, 5).is_none(), "past the end");
+        assert!(read_only.bytes(usize::MAX, 2).is_none(), "overflowing");
+        assert!(ReadMapping::map(&file, 1, 8).is_err(), "unaligned offset");
         let past = usize::try_from(page).expect("page") + 1;
-        assert!(Mapping::map(&file, 0, past, false).is_err(), "past the file");
+        assert!(ReadMapping::map(&file, 0, past).is_err(), "past the file");
+        assert!(SlotPool::map(&file, 0, 64, 0).is_err(), "zero slot size");
         std::fs::remove_file(path).expect("remove");
     }
 
@@ -332,8 +370,7 @@ mod tests {
     fn a_slot_is_claimed_once_until_its_view_drops() {
         let page = page_size();
         let (path, file) = file_of(page, "slots");
-        let map = Mapping::map(&file, 0, 64, true).expect("map");
-        let pool = Arc::new(SlotPool::new(map, 16).expect("pool"));
+        let pool = Arc::new(SlotPool::map(&file, 0, 64, 16).expect("pool"));
         assert_eq!(pool.slots(), 4);
         let mut slot = pool.slot_mut(1).expect("free");
         assert!(pool.slot_mut(1).is_none(), "claimed");
@@ -342,7 +379,7 @@ mod tests {
         assert_eq!(slot.as_bytes(), &[9_u8; 16]);
         drop(slot);
         assert!(pool.slot_mut(1).is_some(), "released");
-        let reader = Mapping::map(&file, 0, 64, false).expect("map");
+        let reader = ReadMapping::map(&file, 0, 64).expect("map");
         assert_eq!(reader.bytes(16, 16), Some(&[9_u8; 16][..]));
         std::fs::remove_file(path).expect("remove");
     }

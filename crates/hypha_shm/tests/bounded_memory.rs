@@ -68,3 +68,52 @@ fn a_growable_publisher_is_refused_and_a_bounded_one_is_created() {
     );
     assert!(!text.contains(&bounded), "log file holds: {text}");
 }
+
+#[test]
+fn a_bounded_deployment_preallocates_the_whole_pool_up_front() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    enter_bounded_deployment();
+    let transport = Transport::with_name(&unique_name("bounded_prealloc")).expect("transport");
+    let topic = format!("/{}", unique_name("bounded_prealloc_topic"));
+    let policy = hypha_core::port::QosPolicy {
+        name: "tight".to_owned(),
+        max_depth: 2,
+        max_subscribers: 2,
+        max_publishers: 1,
+    };
+    let payload = 8192;
+    let _publisher = transport
+        .publish(
+            &TopicSpec::new(&topic)
+                .with_type("hypha_test/Data")
+                .with_qos(hypha_core::port::QosRequest::Declared(policy))
+                .with_payload_capacity(PayloadCapacity::Bounded(payload)),
+        )
+        .expect("bounded publisher");
+
+    // Before a single loan is taken, the segment's entire payload area must be resident.
+    let domain = hypha_shm::domain::domain().expect("domain");
+    let root = if domain.is_empty() {
+        PathBuf::from("/dev/shm/hypha")
+    } else {
+        std::path::Path::new("/dev/shm").join(format!("hypha-{domain}"))
+    };
+    let segment = std::fs::read_dir(root.join("streams"))
+        .expect("streams")
+        .flatten()
+        .flat_map(|stream| std::fs::read_dir(stream.path()).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('p'))
+                && std::fs::metadata(path).is_ok_and(|m| m.len() >= 100_000)
+        })
+        .expect("publisher segment");
+    let meta = std::fs::metadata(&segment).expect("metadata");
+    let resident = meta.blocks() * 512;
+    assert!(
+        resident >= meta.len(),
+        "expected full preallocation ({} bytes), got {resident} resident bytes",
+        meta.len()
+    );
+}

@@ -14,33 +14,33 @@ row from a test run.
 
 | ID | Verified by | Gap |
 |---|---|---|
-| FSR-01 | `hypha_iceoryx2/conformance`, `hypha_sdk/framework_stamp_cross_language`, `hypha_iceoryx2/domain_isolation`; `framework_stamp_cross_language` runs a C++ and a Rust process |  |
-| FSR-02 | `hypha_iceoryx2/publish_cost_per_subscriber`; `publish_cost_per_subscriber`: for 1, 2, 4 and 8 subscribers each publish takes a slot of its own and reaches each subscriber once, and each subscriber reads it at a constant shift from the publisher's addresses; on Linux only, at the publisher's file and offset (`/proc/self/maps`), which shows one shared sample and no copy; analysis: iceoryx2 appends one offset per connection, so the publish is O(s). No test measures time: a test does not depend on the speed of its host |  |
+| FSR-01 | `hypha_shm/conformance`, `hypha_shm/domain_isolation`, `hypha_iceoryx2/conformance`, `hypha_sdk/framework_stamp_cross_language`, `hypha_iceoryx2/domain_isolation`; `framework_stamp_cross_language` runs a C++ and a Rust process |  |
+| FSR-02 | `hypha_shm/publish_cost_per_subscriber`, `hypha_iceoryx2/publish_cost_per_subscriber`; `publish_cost_per_subscriber`: for 1, 2, 4 and 8 subscribers each publish takes a slot of its own and reaches each subscriber once, and each subscriber reads it at a constant shift from the publisher's addresses; on Linux only, at the publisher's file and offset (`/proc/self/maps`), which shows one shared sample and no copy; analysis: both `hypha_shm` and `iceoryx2` append one index/offset per connection, so the publish is O(s). No test measures time: a test does not depend on the speed of its host |  |
 | FSR-03 | `hypha_node/runtime`, `hypha_ffi/pubsub_framed_samples`, `hypha_wire/frame` |  |
 | FSR-04 | `hypha_msgdef/golden_md5`, `cxx:test_ros1_codec_encode`, `hypha_msgs/messages`, `hypha_wire/schema_record`; `golden_md5` covers every repository message |  |
 | FSR-05 | `hypha_core/frame_validation`, `cxx:test_typed_schema_identity`, `cxx:test_topic_overloading`, `hypha_sdk/client_facade_round_trip`, `hypha_sdk/topic_overloading`, `hypha_node/schema_mismatch_frame`, `hypha_ffi/subscriber_no_publisher_warning`; a harness, by hand (wrong schema hash: all rejected and counted) |  |
-| FSR-06 | `hypha_iceoryx2/payload_capacity`, `hypha_ffi/publisher_payload_capacity`, `cxx:test_publish_receive_status` |  |
-| FSR-07 | `hypha_iceoryx2/latch_history`, `hypha_iceoryx2/latch_publisher_lifetime`, `hypha_iceoryx2/latch_raw_payload`, `hypha_sdk/latch_late_joiner_integrity` |  |
+| FSR-06 | `hypha_shm/payload_capacity`, `hypha_iceoryx2/payload_capacity`, `hypha_ffi/publisher_payload_capacity`, `cxx:test_publish_receive_status` |  |
+| FSR-07 | `hypha_shm/latch_history`, `hypha_shm/latch_publisher_lifetime`, `hypha_shm/latch_raw_payload`, `hypha_iceoryx2/latch_history`, `hypha_iceoryx2/latch_publisher_lifetime`, `hypha_iceoryx2/latch_raw_payload`, `hypha_sdk/latch_late_joiner_integrity` |  |
 | FSR-09 | `hypha_wire/mandatory_integrity_footer`, `hypha_wire/frame`, `hypha_wire/publisher_identity` |  |
 | FSR-10 | `hypha_core/frame_validation`, `hypha_wire/sequence_validator`, `hypha_sdk/subscriber_integrity_stats`, `hypha_node/runtime`, `hypha_cycle/trigger_capture`; a harness, by hand (corrupt, future, reordered frames from a peer process). A trigger sample of a triggered cycle is judged by age once, by the trigger schedule when its turn drains it (`hypha_cycle::trigger_schedule`, Late: excluded and counted in `age_rejections_total`); the capture delivers it without a second check, so a step that runs later in the turn holds it although the capture judges the port Stale (execution-model §6.6 item 2; `the_firing_sample_is_delivered_even_past_its_limit_at_capture`). | The zero-copy window after the check is accepted (architecture §3.4). The trigger schedule's age check is a unit test of `hypha_cycle`, which a test reference cannot name. |
 | FSR-11 | `hypha_cycle/input_supervision`, `cxx:test_input_supervision` |  |
 | FSR-12 | `hypha_node/runtime`, `cxx:test_subscriber` |  |
-| FSR-13 | `hypha_iceoryx2/notification`, `hypha_node/runtime`, `hypha_iceoryx2/waitset_wake_cadence` |  |
-| FSR-14 | `hypha_iceoryx2/housekeeping_creates_no_thread`, `hypha_ffi/waitset_cross_thread_stop` |  |
+| FSR-13 | `hypha_shm/waitset_wake_cadence`, `hypha_iceoryx2/notification`, `hypha_node/runtime`, `hypha_iceoryx2/waitset_wake_cadence` |  |
+| FSR-14 | `hypha_shm/housekeeping_creates_no_thread`, `hypha_iceoryx2/housekeeping_creates_no_thread`, `hypha_ffi/waitset_cross_thread_stop` |  |
 | FSR-15 | `hypha_core/timer_missed_count`, `hypha_core/timer_reset`, `hypha_time/cadence_policies` |  |
 | FSR-16 | `hypha_time/clock`, `hypha_time/cross_process_monotonic`, `cxx:test_clock` |  |
 | FSR-17 | `hypha_node/runtime`, `cxx:test_clock_driver`, `cxx:test_time_jump` |  |
 | FSR-18 | `hypha_core/parameters`, `hypha_core/parameter_constraints`, `hypha_node/runtime`, `hypha_ffi/parameter_boundary`, `cxx:test_parameters` |  |
-| FSR-19 | `run:check`; `scripts/check-deps.sh` (`check.sh`): only `hypha_node` depends on `hypha_iceoryx2`, and no Rust crate depends on `hypha_ffi`; `check.sh` checks the generated header |  |
+| FSR-19 | `run:check`; `scripts/check-deps.sh` (`check.sh`): only `hypha_node` depends on `hypha_shm` (Linux) or `hypha_iceoryx2` (other systems), and no Rust crate depends on `hypha_ffi`; `check.sh` checks the generated header |  |
 | FSR-20 | `cxx:*`, `hypha_sdk/*` |  |
 | FSR-21 | `hypha_msggen/*`, `hypha_msgs/messages`; the installed SDK flow (`scripts/test-installed-sdk.sh`) |  |
 | FSR-22 | `hypha_tools/echo_plot_cli`, `hypha_sdk/stream_follower`, `hypha_node/runtime` |  |
-| FSR-23 | `hypha_sdk/schema_retention`, `hypha_ffi/schema_hash_resolution`, `hypha_iceoryx2/schema_retention` |  |
+| FSR-23 | `hypha_sdk/schema_retention`, `hypha_ffi/schema_hash_resolution`, `hypha_shm/schema_retention`, `hypha_iceoryx2/schema_retention` |  |
 | FSR-24 | `hypha_tools/test_recorder_player_core`, `hypha_tools/record_sync`, `hypha_tools/utc_replay_bus`, `hypha_tools/play_flow_control`, `hypha_node/runtime` |  |
-| FSR-25 | `hypha_iceoryx2/start_order_matrix` |  |
-| FSR-26 | `hypha_iceoryx2/schema_retention`, `cxx:test_handle_lifetime`; `schema_retention`: a closed topic leaves no record | No test checks that a clean shutdown leaves no segment. |
+| FSR-25 | `hypha_shm/start_order_matrix`, `hypha_iceoryx2/start_order_matrix` |  |
+| FSR-26 | `hypha_shm/schema_retention`, `hypha_iceoryx2/schema_retention`, `cxx:test_handle_lifetime`; `schema_retention`: a closed topic leaves no record | No test checks that a clean shutdown leaves no segment. |
 | FSR-27 | `hypha_iceoryx2/stale_resource_reclaim`, `hypha_sdk/peer_kill_isolation`; `peer_kill_isolation`: SIGKILL of a publisher, of a reader, of a reader that holds samples, of a publisher that holds an unsent loan and of a peer that reproduces a cycle between the two sends of one step, and a restarted publisher: no loss, no rejection, no refused publish for the survivors; a harness, by hand |  |
-| FSR-40 | `hypha_iceoryx2/domain_isolation`, `hypha_sdk/domain` |  |
+| FSR-40 | `hypha_shm/domain_isolation`, `hypha_iceoryx2/domain_isolation`, `hypha_sdk/domain` |  |
 | FSR-28 | `hypha_ros_bridge/direction_routing`, `hypha_ros_bridge/packet_framing`, `hypha_ros_bridge/automatic_typed_ros_ingress` |  |
 | FSR-29 | `hypha_ros_bridge/manifest_validation`, `hypha_ros_bridge/automatic_routing` |  |
 | FSR-30 | `hypha_ros_bridge/automatic_echo_suppression`, `hypha_ros_bridge/ros_publisher_identity` |  |
@@ -61,12 +61,12 @@ row from a test run.
 | NFR-02 | `run:miri`, `run:asan`, `run:tsan`; Rust core; `unsafe` forbidden by lint level outside `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; `hypha_node`, `hypha_sdk` and the tools forbid it; sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport and the node-free `hypha_node` and `hypha_sdk` tests); `scripts/sanitize.sh` (C++ tests) | Miri and the sanitizers are not in CI; Miri cannot run a node, `hypha_ffi` or `hypha_sys`. |
 | NFR-03 | None | The rated-load run (examples/load/rated.toml, scripts/rated-load.sh, measurement `rated_load` of the qualification) checks the 500 µs p99, but on no reference platform, so it verifies nothing yet. No Linux measurement. |
 | NFR-04 | None | The rated-load run (examples/load/rated.toml, scripts/rated-load.sh, measurement `rated_load` of the qualification) checks zero loss at the rated load, but on no reference platform, so it verifies nothing yet; its per-topic split is constructed from the three totals. |
-| NFR-05 | `hypha_iceoryx2/subscriber_depth`, `hypha_iceoryx2/resource_qos`, `hypha_iceoryx2/shm_capacity`, `hypha_cycle/cycle_history` | The overload run exists (examples/load/overload.toml, scripts/overload.sh, measurement `overload` of the qualification); its counted limits passed on a development host. It has not run on Linux, where alone written shared memory is measured; after a Linux run confirms its limits it becomes the reference `run:overload`. |
+| NFR-05 | `hypha_shm/subscriber_depth`, `hypha_shm/resource_qos`, `hypha_shm/shm_capacity`, `hypha_iceoryx2/subscriber_depth`, `hypha_iceoryx2/resource_qos`, `hypha_iceoryx2/shm_capacity`, `hypha_cycle/cycle_history` | The overload run exists (examples/load/overload.toml, scripts/overload.sh, measurement `overload` of the qualification); its counted limits passed on a development host. It has not run on Linux, where alone written shared memory is measured; after a Linux run confirms its limits it becomes the reference `run:overload`. |
 | NFR-06 | None | No evidence: the 168 h run has not been made (#7). |
-| NFR-07 | Inspection: iceoryx2 is brokerless; no hypha daemon exists |  |
+| NFR-07 | Inspection: both `hypha_shm` (Linux) and `iceoryx2` (macOS and Windows) are brokerless; no hypha daemon exists |  |
 | NFR-08 | `hypha_wire/*_properties`, `hypha_msgdef/*_properties`, `hypha_core/*_properties`, `hypha_msgs/*_properties`, `hypha_tools/*_properties`, `run:fuzz`; Workspace lints (panic, indexing, arithmetic); the tests are the property tests of every input parser and decoder; fuzzing, 2026-11-11; `scripts/fuzz.sh` (a `fuzz/` target per parser and decoder) | Fuzzing is not in CI and runs by hand. |
 | NFR-09 | `hypha_node/runtime`, `cxx:cycle_step_exception_is_logged`; `waitset_runs`: a callback failure with the status `Panic` (7) is counted and the run goes on; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection |  |
 | NFR-10 | `run:coverage`; `scripts/coverage.sh` (`--fail-under-lines 80` per crate) | The coverage gate runs by hand; the apps, `hypha_node`, `hypha_sdk` and the C++ SDK have none (#15). |
 | NFR-11 | `hypha_ffi/startup_latency`; `startup_latency`: node creation, the publisher and the first send succeed on the first call, with no handshake to wait for | The 100 ms is a speed of the host, which no test asserts (#64); a target until a reference platform exists. |
-| NFR-12 | `hypha_iceoryx2/payload_capacity`, `hypha_ffi/publisher_payload_capacity`; `examples/large_payload` |  |
+| NFR-12 | `hypha_shm/payload_capacity`, `hypha_iceoryx2/payload_capacity`, `hypha_ffi/publisher_payload_capacity`; `examples/large_payload` |  |
 | NFR-13 | `hypha_wire/sequence_validator`, `hypha_core/frame_validation`, `hypha_core/identifier_allocation`, `hypha_core/timer_missed_count`, `hypha_cycle/cycle_history` |  |

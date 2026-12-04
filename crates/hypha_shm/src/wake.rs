@@ -5,14 +5,17 @@
 //! anyway (SHM-W1). The graph event is an epoch in the file `graph` and the watcher marks in
 //! `graph.d/`: a change bumps the epoch and wakes each watcher.
 
-use std::fs::File;
+use std::ffi::OsStr;
+use std::fs::{DirBuilder, File, Permissions};
 use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_core::port::PortError;
-use hypha_sys::shm::Mapping;
+use hypha_sys::shm::AtomicMapping;
 
 use crate::registry::{failed, open_private};
 
@@ -48,11 +51,48 @@ pub(crate) enum Woken {
     Failed,
 }
 
+/// Stack buffer size for a `waitsets/<id>.sock` path: Linux `sun_path` is 108 bytes.
+const STACK_PATH_BYTES: usize = 128;
+
+/// Format `prefix` + decimal `id` + `".sock"` into `buf` without heap allocation.
+/// Returns the written byte length, or `None` when `buf` is too small.
+fn format_socket_path(prefix: &[u8], id: u64, buf: &mut [u8]) -> Option<usize> {
+    let mut digits = [0_u8; 20];
+    let mut n = id;
+    let mut d_len: usize = 0;
+    loop {
+        let digit = u8::try_from(n.checked_rem(10)?).ok()?;
+        *digits.get_mut(d_len)? = b'0'.checked_add(digit)?;
+        d_len = d_len.checked_add(1)?;
+        n = n.checked_div(10)?;
+        if n == 0 {
+            break;
+        }
+    }
+    let suffix = b".sock";
+    let total = prefix.len().checked_add(d_len)?.checked_add(suffix.len())?;
+    if total > buf.len() {
+        return None;
+    }
+    let mut at: usize = 0;
+    buf.get_mut(at..at.checked_add(prefix.len())?)?.copy_from_slice(prefix);
+    at = at.checked_add(prefix.len())?;
+    for step in 0..d_len {
+        let rev = d_len.checked_sub(1)?.checked_sub(step)?;
+        *buf.get_mut(at)? = *digits.get(rev)?;
+        at = at.checked_add(1)?;
+    }
+    buf.get_mut(at..at.checked_add(suffix.len())?)?.copy_from_slice(suffix);
+    Some(total)
+}
+
 /// The sending side of wake-ups: one unbound socket.
 #[derive(Debug)]
 pub(crate) struct Waker {
     socket: UnixDatagram,
     directory: PathBuf,
+    /// Precomputed `<directory>/waitsets/` bytes so hot-path wake-ups allocate nothing (SHM-D3).
+    socket_prefix: Box<[u8]>,
 }
 
 impl Waker {
@@ -64,12 +104,26 @@ impl Waker {
         let socket = UnixDatagram::unbound()
             .map_err(|cause| failed("cannot create a wake socket", cause))?;
         socket.set_nonblocking(true).map_err(|cause| failed("cannot set a wake socket", cause))?;
-        Ok(Self { socket, directory: directory.to_path_buf() })
+        let mut prefix = directory.join("waitsets").into_os_string().into_encoded_bytes();
+        prefix.push(b'/');
+        Ok(Self {
+            socket,
+            directory: directory.to_path_buf(),
+            socket_prefix: prefix.into_boxed_slice(),
+        })
     }
 
-    /// Wake `WaitSet` `id` (SHM-W1).
+    /// Wake `WaitSet` `id` (SHM-W1) without heap allocation on the data path (SHM-D3).
     pub(crate) fn wake(&self, id: u64) -> Woken {
-        match self.socket.send_to(&[1], socket_path(&self.directory, id)) {
+        let mut buf = [0_u8; STACK_PATH_BYTES];
+        let sent = if let Some(len) = format_socket_path(&self.socket_prefix, id, &mut buf)
+            && let Some(bytes) = buf.get(..len)
+        {
+            self.socket.send_to(&[1], Path::new(OsStr::from_bytes(bytes)))
+        } else {
+            self.socket.send_to(&[1], socket_path(&self.directory, id))
+        };
+        match sent {
             Ok(_) => Woken::Sent,
             Err(cause) if cause.kind() == ErrorKind::WouldBlock => Woken::Sent,
             Err(cause)
@@ -113,6 +167,7 @@ impl Doorbell {
             log::error!(target: "hypha/transport", "hypha_shm: cannot bind {}: {cause}", path.display());
             PortError::Backend(32)
         })?;
+        let _ = std::fs::set_permissions(&path, Permissions::from_mode(0o600));
         socket.set_nonblocking(true).map_err(|_| PortError::Backend(32))?;
         Ok(Self { socket, path })
     }
@@ -154,7 +209,7 @@ impl Drop for Doorbell {
 /// The graph event of one domain.
 #[derive(Debug)]
 pub(crate) struct Graph {
-    epoch: Mapping,
+    epoch: AtomicMapping,
     directory: PathBuf,
 }
 
@@ -174,9 +229,12 @@ impl Graph {
                 .map_err(|cause| failed("cannot size the graph event", cause))?;
         }
         let page = usize::try_from(page).unwrap_or(4096);
-        let epoch = Mapping::map(&file, 0, page, true)
+        let epoch = AtomicMapping::map(&file, 0, page)
             .map_err(|cause| failed("cannot map the graph event", cause))?;
-        std::fs::create_dir_all(watchers(directory))
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(watchers(directory))
             .map_err(|cause| failed("cannot create graph.d", cause))?;
         Ok(Self { epoch, directory: directory.to_path_buf() })
     }
@@ -214,7 +272,8 @@ impl Graph {
     /// [`PortError::Backend`] when the mark cannot be written.
     pub(crate) fn watch(&self, id: u64) -> Result<WatchMark, PortError> {
         let path = watchers(&self.directory).join(id.to_string());
-        std::fs::write(&path, []).map_err(|cause| failed("cannot watch the graph event", cause))?;
+        let _file = open_private(&path, true)
+            .map_err(|cause| failed("cannot watch the graph event", cause))?;
         Ok(WatchMark { path })
     }
 }
@@ -236,7 +295,21 @@ impl Drop for WatchMark {
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::{Doorbell, Graph, Waker, Woken};
+    use super::{Doorbell, Graph, Waker, Woken, format_socket_path};
+
+    #[test]
+    fn socket_path_formats_into_stack_buffer_without_allocation() {
+        let mut buf = [0_u8; 64];
+        let len = format_socket_path(b"/dev/shm/hypha/waitsets/", 0, &mut buf).expect("0");
+        assert_eq!(buf.get(..len), Some(b"/dev/shm/hypha/waitsets/0.sock".as_slice()));
+        let len = format_socket_path(b"/dev/shm/hypha/waitsets/", u64::MAX, &mut buf).expect("max");
+        assert_eq!(
+            buf.get(..len),
+            Some(b"/dev/shm/hypha/waitsets/18446744073709551615.sock".as_slice())
+        );
+        let mut tiny = [0_u8; 8];
+        assert!(format_socket_path(b"/dev/shm/", 1, &mut tiny).is_none());
+    }
 
     fn directory(label: &str) -> std::path::PathBuf {
         let directory =

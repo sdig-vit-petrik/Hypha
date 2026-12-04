@@ -236,7 +236,7 @@ impl Transport {
         let control =
             Control::open_or_create(&registry, &stream, &spec.qos, true, self.session.name())?;
         let policy = control.policy().clone();
-        announce_pool(spec, &policy, max_payload, initial_payload);
+        announce_pool(spec, &policy, max_payload, initial_payload, bounded_deployment);
         let settings = PublisherSettings {
             session: Arc::clone(&self.session),
             control: Arc::new(control),
@@ -245,6 +245,7 @@ impl Transport {
             max_payload,
             initial_payload,
             max_loans: spec.loaned_samples,
+            preallocate_all: bounded_deployment,
         };
         let publisher = Publisher::create(registry, settings, schema_release)?;
         crate::schema::write_schema_file(spec)?;
@@ -327,16 +328,20 @@ fn announce_pool(
     policy: &hypha_core::port::QosPolicy,
     max_payload: Option<usize>,
     initial_payload: usize,
+    preallocate_all: bool,
 ) {
     let pool = crate::qos::pool_size(&spec.name, policy, spec.loaned_samples, initial_payload);
     if let Some(payload) = max_payload {
         let level =
             if pool.bytes >= NOTEWORTHY_POOL_BYTES { log::Level::Info } else { log::Level::Debug };
+        let mode = if preallocate_all { "reserved up front" } else { "reserved as slots are used" };
         log::log!(target: "hypha/transport", level,
             "hypha_shm: topic '{}' publisher pool: {} samples of {} bytes, {} bytes of shared memory \
-             at most, reserved as slots are used; policy {policy}, {} loans",
+             at most, {mode}; policy {policy}, {} loans",
             spec.name, pool.samples, pool.sample_bytes, pool.bytes, spec.loaned_samples);
-        crate::shm_capacity::check(&spec.name, pool.samples, payload);
+        if !preallocate_all {
+            crate::shm_capacity::check(&spec.name, pool.samples, payload);
+        }
     } else {
         log::info!(target: "hypha/transport",
             "hypha_shm: topic '{}' has a growable payload: its first port is {} samples of {} bytes ({} bytes); \

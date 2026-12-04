@@ -70,7 +70,8 @@ impl Port {
             page: usize::try_from(hypha_sys::shm::page_size()).unwrap_or(4096),
         };
         let id = registry.next_id()?;
-        let (segment, pool) = Segment::create(control.directory(), id, shape, payload)?;
+        let (segment, pool) =
+            Segment::create(control.directory(), id, shape, payload, shared.preallocate_all)?;
         let entry = match control.add_publisher(registry, shared.session.node_id(), id, replacing) {
             Ok(entry) => entry,
             Err(cause) => {
@@ -86,7 +87,7 @@ impl Port {
         let sync = PortSync {
             epoch: u64::MAX,
             depths: vec![0; control.subscriber_slots()],
-            reserved: vec![false; shape.slots],
+            reserved: vec![shared.preallocate_all; shape.slots],
             latched: None,
         };
         Ok(Self { id, entry, segment, pool: Arc::new(pool), sync: Mutex::new(sync) })
@@ -197,6 +198,20 @@ impl Port {
         }
     }
 
+    /// Drop any latch bit held on this port when it is retired, so its slot can free
+    /// once all subscribers have drained it.
+    fn clear_latch(&self) {
+        let mut sync = locked(&self.sync);
+        if let Some(slot) = sync.latched.take() {
+            if let Some(masks) = self.segment.masks() {
+                masks.unlatch(slot);
+            }
+            if let Some(latch) = self.segment.latch() {
+                latch.store(0, Ordering::Release);
+            }
+        }
+    }
+
     /// True when no slot is held: every ring is drained and every sample dropped.
     fn is_drained(&self, shared: &Shared) -> bool {
         let mut sync = locked(&self.sync);
@@ -217,9 +232,10 @@ pub(crate) struct Shared {
     /// `None` for a growable publisher.
     pub(crate) max_payload: Option<usize>,
     pub(crate) max_loans: usize,
+    pub(crate) preallocate_all: bool,
     loans: AtomicUsize,
     ports: Mutex<Ports>,
-    pool_refusals: Mutex<crate::refusal_episode::RefusalEpisode>,
+    pool_refusals: Mutex<hypha_core::port::RefusalEpisode>,
     pool_refusing: AtomicBool,
     /// After the ports, so the record goes when no port is left.
     _schema_release: crate::schema::SchemaRelease,
@@ -259,6 +275,7 @@ pub(crate) struct PublisherSettings {
     pub(crate) max_payload: Option<usize>,
     pub(crate) initial_payload: usize,
     pub(crate) max_loans: usize,
+    pub(crate) preallocate_all: bool,
 }
 
 impl Publisher {
@@ -276,6 +293,7 @@ impl Publisher {
             topic: &settings.topic,
             policy: &policy,
             max_loans: settings.max_loans,
+            preallocate_all: settings.preallocate_all,
         };
         let created = Port::create(&registry, &context, settings.initial_payload, false);
         drop(registry);
@@ -289,9 +307,10 @@ impl Publisher {
             latched: settings.latched,
             max_payload: settings.max_payload,
             max_loans: settings.max_loans,
+            preallocate_all: settings.preallocate_all,
             loans: AtomicUsize::new(0),
             ports: Mutex::new(Ports { current, retired: Vec::new() }),
-            pool_refusals: Mutex::new(crate::refusal_episode::RefusalEpisode::default()),
+            pool_refusals: Mutex::new(hypha_core::port::RefusalEpisode::default()),
             pool_refusing: AtomicBool::new(false),
             _schema_release: schema_release,
         };
@@ -379,6 +398,7 @@ impl Publisher {
             topic: &shared.topic,
             policy: &shared.policy,
             max_loans: shared.max_loans,
+            preallocate_all: shared.preallocate_all,
         };
         let grown = Arc::new(Port::create(&registry, &context, payload, true)?);
         shared.control.set_publisher_state(&registry, ports.current.entry, PortState::Retired);
@@ -386,7 +406,9 @@ impl Publisher {
         log::info!(target: "hypha/transport",
             "hypha_shm: topic '{}' grew its slots to {payload} bytes for a loan of {size}", shared.topic);
         let old = std::mem::replace(&mut ports.current, Arc::clone(&grown));
-        // A latched sample stays with its port; the next send latches on the new one.
+        // Clear the retired port's latch bit so it can drain and be removed once all
+        // subscribers release its slots; the next send latches on the new port.
+        old.clear_latch();
         ports.retired.push(old);
         Ok(grown)
     }
@@ -444,6 +466,7 @@ struct PortContext<'a> {
     topic: &'a str,
     policy: &'a QosPolicy,
     max_loans: usize,
+    preallocate_all: bool,
 }
 
 /// Remove `ports` from the table and their segments from the stream, under the registry.

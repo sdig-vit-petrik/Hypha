@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use hypha_core::port::stream::Stream;
 use hypha_core::port::{PortError, QosRequest, SchemaScope, TopicSpec, topic_matches_pattern};
-use hypha_sys::shm::Mapping;
+use hypha_sys::shm::ReadMapping;
 use hypha_wire::frame::{FrameHeader, TopicCode, message_bytes};
 
 use crate::control::{Control, stream_directory};
@@ -33,7 +33,7 @@ pub(crate) fn steady_nanos() -> Result<u64, PortError> {
 struct PortReader {
     id: u64,
     segment: Segment,
-    payload: Mapping,
+    payload: ReadMapping,
     /// Samples of this port the subscriber holds.
     borrowed: AtomicUsize,
 }

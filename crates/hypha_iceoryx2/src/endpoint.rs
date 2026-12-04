@@ -204,7 +204,7 @@ pub struct Iox2Publisher {
     /// The largest loan, or `None` for a growable publisher.
     pub(crate) max_payload: Option<usize>,
     /// The current run of loans the pool refused; a lock so a loan takes `&self`.
-    pub(crate) pool_refusals: std::sync::Mutex<crate::refusal_episode::RefusalEpisode>,
+    pub(crate) pool_refusals: std::sync::Mutex<hypha_core::port::RefusalEpisode>,
     /// True while a refusal run is open, so a granted loan outside one takes no lock.
     pub(crate) pool_refusing: std::sync::atomic::AtomicBool,
     /// After the port and the service handle, so the record goes when no port is left.

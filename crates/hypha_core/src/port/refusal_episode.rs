@@ -1,8 +1,8 @@
 //! The run of loans a publisher's pool refused, reported once when it lasts.
 
-/// One run of loans the pool refused below the publisher's own loan limit.
+/// One run of loans a publisher's pool refused below its own loan limit.
 #[derive(Debug, Default)]
-pub(crate) struct RefusalEpisode {
+pub struct RefusalEpisode {
     since: Option<std::time::Instant>,
     warned: bool,
 }
@@ -13,11 +13,7 @@ impl RefusalEpisode {
 
     /// Record one loan. True when this refusal is the first past [`Self::PERSISTS`]
     /// in its run. A granted loan ends the run.
-    pub(crate) fn observe(
-        &mut self,
-        refused: bool,
-        now: impl FnOnce() -> std::time::Instant,
-    ) -> bool {
+    pub fn observe(&mut self, refused: bool, now: impl FnOnce() -> std::time::Instant) -> bool {
         if !refused {
             *self = Self::default();
             return false;
