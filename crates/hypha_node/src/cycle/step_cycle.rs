@@ -13,18 +13,16 @@ use std::sync::{Arc, Mutex, Weak};
 
 use hypha_cycle::port_limits::{MISSING_SILENCE, Port, PortError, read_silence};
 use hypha_cycle::{
-    BindingCapture, BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime,
-    EmissionBudget, OutputError, QueueOverflowPolicy, ReplayFidelity, StagedMessage,
+    CaptureMode, CycleHistory, CycleRuntime, CycleTime, OutputError, ReplayFidelity, StagedMessage,
 };
 
 use super::image::{
     CycleOutputs, EmissionView, ImageView, LentMessage, OutputBuffer, SupervisionCopy,
 };
+use super::registration::capture_options;
 use super::source::CycleInputSource;
-use super::tick::binding_view;
-use super::types::{
-    DeadlineRequest, HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode,
-};
+use super::tick::{StepFrame, apply_supervision, binding_view, call_step};
+use super::types::{DeadlineRequest, HyphaCycleBindingOptions, HyphaCycleBindingView};
 use crate::config::HyphaConfig;
 use crate::param_topic::{HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, optional_enabled};
 use crate::status::Error;
@@ -142,28 +140,6 @@ fn resolve_enabled(
     optional_enabled(&config.parameters, direction, port_name)
 }
 
-fn capture_options(selected: HyphaCycleBindingOptions) -> Result<(BindingOptions, bool), Error> {
-    let (mode, share, queued) = match HyphaCycleInputMode::try_from(selected.mode) {
-        Ok(HyphaCycleInputMode::Latest) => {
-            (CaptureMode::Latest, selected.max_samples_per_iteration, false)
-        }
-        Ok(HyphaCycleInputMode::Queued) => {
-            (CaptureMode::Queued, selected.max_samples_per_iteration, true)
-        }
-        Ok(HyphaCycleInputMode::Newest) if selected.max_samples_per_iteration > 0 => {
-            (CaptureMode::Queued, 1, true)
-        }
-        Ok(HyphaCycleInputMode::Newest) | Err(()) => return Err(Error::InvalidArgument),
-    };
-    let options = BindingOptions {
-        mode,
-        silence_nanos: 0,
-        max_samples_per_iteration: share,
-        overflow_policy: QueueOverflowPolicy::DropOldest,
-    };
-    Ok((options, queued))
-}
-
 impl HyphaStepCycle {
     /// Bind an input port to this headless cycle; returns `(binding_index, enabled)`.
     ///
@@ -178,7 +154,8 @@ impl HyphaStepCycle {
             spec.from_param,
             spec.optional_topic,
         )?;
-        let (options, queued) = capture_options(spec.options)?;
+        let options = capture_options(&spec.options)?;
+        let queued = options.mode == CaptureMode::Queued;
         let capacity = options.max_samples_per_iteration.max(32);
         let (history, index) = if enabled {
             let history = CycleHistory::new(capacity)
@@ -455,43 +432,38 @@ impl HyphaStepCycle {
             replay_cut_nanos: None,
             ..CycleTime::default()
         };
-        let output_count = self.output_enabled.len();
-        let triggered = self.triggered;
-        let inputs = &self.inputs;
-        let input_options = &self.input_options;
-        let supervision = &mut self.supervision;
-        let lent = &mut self.lent;
+        let outputs = CycleOutputs::Fed { count: self.output_enabled.len() };
+        let mut frame = StepFrame {
+            inputs: &self.inputs,
+            input_options: &self.input_options,
+            supervision: &mut self.supervision,
+            lent: &mut self.lent,
+            is_replay: false,
+            triggered: self.triggered,
+        };
         let output_enabled = &self.output_enabled;
         let sent_outputs = &mut self.sent_outputs;
-        let mut deadline_req = DeadlineRequest::Keep;
-        let mut supervised = false;
-        let mut latched: Option<Error> = None;
+        let mut end = None;
 
         let ran = self.runtime.run_iteration_with_emissions(
             timing,
             || now_nanos,
             Some(now_nanos),
             &mut self.emissions,
-            |captures: &[BindingCapture], _time, emissions, budget: &mut EmissionBudget<'_>| {
-                let mut emission = EmissionView::new(
-                    emissions,
-                    CycleOutputs::Fed { count: output_count },
-                    budget,
-                    lent,
-                );
-                emission.triggered = triggered;
-                let image = ImageView::new(captures, inputs, input_options, supervision, false);
+            |captures, _time, emissions, budget| {
                 // A headless step keeps what it sent whether it succeeded or not.
-                let _ = body(&image, &mut emission, at_deadline);
-                deadline_req = emission.deadline;
-                supervised = image.supervised.get();
-                if emission.open && emission.error.is_none() {
-                    emission.error = Some(Error::InvalidState);
-                }
-                latched = emission.error;
-                emission.lent.clear();
+                let step = call_step(
+                    &mut frame,
+                    captures,
+                    emissions,
+                    outputs,
+                    budget,
+                    |image, emission| {
+                        let _ = body(image, emission, at_deadline);
+                    },
+                );
                 // Keep admitted messages sent before a throw or perStep refusal, as StepHarness documents.
-                for staged in emission.emissions.drain(..) {
+                for staged in emissions.drain(..) {
                     let out_idx = hypha_cycle::widen(staged.output);
                     let keep = output_enabled.get(out_idx).copied().unwrap_or(false);
                     if keep
@@ -501,40 +473,28 @@ impl HyphaStepCycle {
                         bucket.push(bytes);
                     }
                 }
+                end = Some(step);
                 Ok(())
             },
-            |_index, _value| Ok::<(), OutputError>(()),
+            |_index, _value: Option<OutputBuffer>| Ok::<(), OutputError>(()),
         );
 
-        self.apply_post_step(supervised, deadline_req);
-        // The step latches its own failure; without one, a capture that failed ran no step.
-        match latched {
-            Some(error) => Err(error),
-            None => ran.map_err(Error::from_code),
+        let Some(end) = end else {
+            // A capture that failed ran no step.
+            return ran.map_err(Error::from_code);
+        };
+        if end.supervised {
+            apply_supervision(&mut self.runtime, &mut self.supervision, |_, _| {});
         }
-    }
-
-    fn apply_post_step(&mut self, supervised: bool, deadline_req: DeadlineRequest) {
-        if supervised {
-            for (index, copy) in self.supervision.iter_mut().enumerate() {
-                let copy = copy.get_mut();
-                let (rejected, _) = copy.take_rejected();
-                for seq in rejected {
-                    self.runtime.reject_sample(index, seq);
-                }
-                let update = std::mem::take(&mut copy.update);
-                if let Some(alive) = update.alive {
-                    self.runtime.apply_alive(index, alive);
-                }
-                if let Some(ignored) = update.ignored {
-                    self.runtime.set_ignored(index, ignored);
-                }
-            }
-        }
-        match deadline_req {
+        match end.deadline {
             DeadlineRequest::Keep => {}
             DeadlineRequest::Set(at) => self.deadline = Some(at),
             DeadlineRequest::Clear => self.deadline = None,
+        }
+        // The step latches its own failure.
+        match end.error {
+            Some(error) => Err(error),
+            None => ran.map_err(Error::from_code),
         }
     }
 }
