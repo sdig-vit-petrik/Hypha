@@ -5,10 +5,6 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 This repository contains third-party material under its own licence:
 
-- vendor/iceoryx2-cal: the iceoryx2-cal crate of the Eclipse iceoryx2 project
-  (https://github.com/eclipse-iceoryx/iceoryx2), MIT OR Apache-2.0, with the one
-  change described in vendor/README.md.
-
 - crates/hypha_msgs/msg (std_msgs, geometry_msgs, sensor_msgs, nav_msgs,
   diagnostic_msgs, rosgraph_msgs, tf2_msgs): message definitions of ROS 1
   (https://github.com/ros), BSD 3-Clause.

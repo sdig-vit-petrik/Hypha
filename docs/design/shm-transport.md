@@ -107,12 +107,14 @@ slot mask and resets its ring before it delivers to the new one (SHM-P4).
 
 ### 6.1 Publisher segment
 
-One file per publisher port, sized whole but sparse, as iceoryx2's are. Its control part
-is reserved with `posix_fallocate` before it is mapped. A payload slot is reserved the
-first time the publisher claims it, and the publisher claims the lowest free slot, so a
-pool costs the slots it held at once, not its full size. A full `/dev/shm` fails the
-create (control part) or the loan (slot) with `ResourceLimit`; no write can raise SIGBUS
-(SHM-D1).
+One file per publisher port, sized whole. In normal deployments it is sparse, as
+iceoryx2's are: its control part is reserved with `posix_fallocate` before it is mapped,
+each payload slot is reserved the first time the publisher claims it, and the publisher
+claims the lowest free slot, so a pool costs the slots it held at once. In a bounded
+deployment (`HYPHA_BOUNDED_MEMORY=1`), the whole segment (control and all payload slots)
+is reserved up front at creation so no loan later invokes `posix_fallocate` or fails with
+`ENOSPC`. A full `/dev/shm` fails the create or the loan with `ResourceLimit`; no write
+can raise SIGBUS (SHM-D1).
 
 ```
 [header][masks: slots x words AtomicU64][rings: subscriber_capacity x ring] | page | [slots]
@@ -168,7 +170,8 @@ push(slot):                         pop():
 - SHM-R3: the payload and header writes happen before `tail`'s Release store; a pop reads
   `tail` with Acquire, so it sees a complete frame. The same holds for the evicted slot's
   bit, cleared after the winning CAS.
-- SHM-R4: an eviction is counted in the ring's drop counter, read by the subscriber.
+- SHM-R4: an eviction is counted in the ring's drop counter (and reported to the
+  subscriber via wire sequence gaps).
 
 ### 6.4 Latch
 
@@ -207,10 +210,9 @@ bounded publisher never grows.
 
 | Item | Contract |
 |---|---|
-| `shm::Mapping::map(file, offset, len, writable)` | `mmap` of a file region; unmapped on drop. |
-| `Mapping::atomics_u64/u32(offset, count)` | aligned, in bounds, writable map; atomics may be changed by other processes at any time. |
-| `Mapping::bytes(offset, len)` | the bytes may change under the reader only when a writer breaks SHM-P1..P3; every byte is always initialized. |
-| `shm::SlotPool::slot_mut(index)` | one `&mut` per slot in the process (an in-process claim flag); no other process maps the payload writable. |
+| `shm::AtomicMapping::map(file, offset, len)` | writable `mmap` viewed only as aligned `&[AtomicU64]` (no byte or mixed-width views); unmapped on drop. |
+| `shm::ReadMapping::map(file, offset, len)` | `PROT_READ` `mmap` viewed only as initialized `&[u8]`; bytes change under the reader only if a writer breaks SHM-P1..P3. |
+| `shm::SlotPool::map(file, offset, len, slot_size)` | writable payload `mmap` cut into slots; `slot_mut(index)` hands out one `&mut` per slot in the process via an in-process claim flag. |
 | `shm::preallocate(file, offset, len)` | `posix_fallocate`. |
 | `poll::wait_readable(fd, timeout)` | `ppoll` of one descriptor. |
 
@@ -268,9 +270,9 @@ against `4d42d584`, the same tree with `hypha_node` still on iceoryx2. Medians:
 
 Go: small messages are 4 to 30 times faster, and a large frame is within 10 %; its cost is
 the copy and the CRC, the same in both. `libhypha_ffi` on Linux depends on 13 third-party
-crates instead of 73.
+crates instead of 73, and `vendor/iceoryx2-cal` is removed (upstream `iceoryx2-cal` is
+used on macOS and Windows).
 
-Open: a reserved pool is the whole pool. A large topic under the `default` policy (649 slots)
-needs its full size in `/dev/shm` at creation, where iceoryx2's sparse segment needed only
-the written slots. Such a topic now needs a declared policy with fewer subscribers or less
-depth, or a larger `/dev/shm`.
+Pool reservation: normal deployments use sparse segments (slots reserved on first use,
+lowest free slot first, so `nav2d` holds ~9 MB of `/dev/shm`), while bounded deployments
+(`HYPHA_BOUNDED_MEMORY=1`) reserve the entire segment up front at creation.
