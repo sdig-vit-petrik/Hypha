@@ -1,6 +1,7 @@
 //! The C ABI of a headless step cycle (`hypha::testing::StepHarness`), thin wrappers over
-//! `hypha_node::safe::HyphaStepCycle`. Gated behind the default-on `testing` Cargo feature so
-//! deployment builds with `--no-default-features` export no test-only symbols.
+//! `hypha_node::safe::HyphaStepCycle`. The default-on `testing` feature holds the harness.
+//! Without it, as in a vehicle build (`--no-default-features`), each function still links
+//! and refuses with `NotAvailable` before it reads an argument: one header serves both.
 
 use std::os::raw::{c_char, c_void};
 
@@ -15,6 +16,19 @@ use hypha_node::{
 use crate::boundary::{
     borrow_bytes, borrow_str, handle_mut, handle_ref, read_in, take_box, try_guard, write_out,
 };
+
+/// Refuse every call of a library built without the step harness (the `testing` feature),
+/// and say why.
+fn harness() -> Result<(), HyphaStatus> {
+    if cfg!(feature = "testing") {
+        Ok(())
+    } else {
+        Err(hypha_node::last_error::refuse(
+            HyphaStatus::NotAvailable,
+            "the step harness is refused: this library is built without the testing feature",
+        ))
+    }
+}
 
 /// One encoded payload slice passed into a headless step input.
 #[repr(C)]
@@ -92,6 +106,7 @@ pub unsafe extern "C" fn hypha_step_cycle_create(
 ) -> HyphaStatus {
     try_guard(|| {
         unsafe { write_out(out, std::ptr::null_mut()) }?;
+        harness()?;
         let config = if config.is_null() { None } else { Some(unsafe { handle_ref(config) }?) };
         let created = Box::new(step_cycle_create(config, triggered != 0));
         unsafe { write_out(out, Box::into_raw(created)) }
@@ -105,6 +120,7 @@ pub unsafe extern "C" fn hypha_step_cycle_create(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_step_cycle_destroy(cycle: *mut HyphaStepCycle) -> HyphaStatus {
     try_guard(|| {
+        harness()?;
         drop(unsafe { take_box(cycle) });
         Ok(())
     })
@@ -127,6 +143,7 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_input(
     out_enabled: *mut u8,
 ) -> HyphaStatus {
     try_guard(|| {
+        harness()?;
         unsafe {
             write_out(out_index, 0)?;
             write_out(out_enabled, 0)?;
@@ -162,6 +179,7 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_output(
     out_enabled: *mut u8,
 ) -> HyphaStatus {
     try_guard(|| {
+        harness()?;
         unsafe {
             write_out(out_index, 0)?;
             write_out(out_enabled, 0)?;
@@ -199,6 +217,7 @@ pub unsafe extern "C" fn hypha_step_cycle_step(
     context: *mut c_void,
 ) -> HyphaStatus {
     try_guard(|| {
+        harness()?;
         let cycle = unsafe { handle_mut(cycle) }?;
         let step = step.ok_or(Error::InvalidArgument)?;
         cycle.step(now_nanos, |image, emission, at_deadline| {
@@ -225,6 +244,7 @@ pub unsafe extern "C" fn hypha_step_cycle_sent_outputs(
     context: *mut c_void,
 ) -> HyphaStatus {
     try_guard(|| {
+        harness()?;
         let cycle = unsafe { handle_ref(cycle) }?;
         let on_message = on_message.ok_or(Error::InvalidArgument)?;
         for bytes in cycle.sent_outputs(output)? {
@@ -247,6 +267,7 @@ pub unsafe extern "C" fn hypha_step_cycle_deadline(
     out_nanos: *mut i64,
 ) -> HyphaStatus {
     try_guard(|| {
+        harness()?;
         let cycle = unsafe { handle_ref(cycle) }?;
         let (armed, nanos) = match cycle.deadline() {
             Some(at) => (1u8, at),
@@ -313,6 +334,7 @@ pub unsafe extern "C" fn hypha_step_cycle_input_silence(
     out_silence_nanos: *mut i64,
 ) -> HyphaStatus {
     try_guard(|| {
+        harness()?;
         unsafe { write_out(out_silence_nanos, 0) }?;
         let cycle = unsafe { handle_ref(cycle) }?;
         let nanos = cycle.input_silence_nanos(binding)?;
@@ -340,6 +362,7 @@ pub unsafe extern "C" fn hypha_step_cycle_deliver_input(
     out_silence_nanos: *mut i64,
 ) -> HyphaStatus {
     try_guard(|| {
+        harness()?;
         if !out_silence_nanos.is_null() {
             unsafe { write_out(out_silence_nanos, 0) }?;
         }
@@ -370,6 +393,7 @@ pub unsafe extern "C" fn hypha_step_cycle_set_input(
     out_view: *mut HyphaCycleBindingView,
 ) -> HyphaStatus {
     try_guard(|| {
+        harness()?;
         let cycle = unsafe { handle_mut(cycle) }?;
         let view = match action {
             HYPHA_STEP_SET_USABLE => {

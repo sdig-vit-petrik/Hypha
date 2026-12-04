@@ -24,7 +24,6 @@ mod log;
 mod node;
 mod publisher;
 mod replay;
-#[cfg(feature = "testing")]
 mod step_cycle;
 mod subscriber;
 pub mod waitset;
@@ -78,7 +77,6 @@ pub use hypha_node::node_checks::HyphaNodeCheck;
 pub use hypha_node::node_discovery::{
     HyphaNodeCallback, HyphaNodeInfo, HyphaTopicCallback, HyphaTopicInfo,
 };
-#[cfg(feature = "testing")]
 pub use hypha_node::safe::HyphaStepCycle;
 pub use loan::{
     hypha_loan_drop, hypha_loan_send, hypha_loan_shrink, hypha_publisher_loan_frame,
@@ -101,7 +99,6 @@ pub use hypha_node::subscriber::{
 pub use publisher::{
     hypha_publish_with_qos, hypha_publisher_destroy, hypha_publisher_subscriber_count,
 };
-#[cfg(feature = "testing")]
 pub use step_cycle::{
     HYPHA_STEP_SET_NEVER_ARRIVED, HYPHA_STEP_SET_NOT_STAGNANT, HYPHA_STEP_SET_STAGNANT,
     HYPHA_STEP_SET_STALE, HYPHA_STEP_SET_USABLE, HyphaStepBytesCallback, HyphaStepCycleStep,
