@@ -1,3 +1,8 @@
+#![expect(
+    clippy::multiple_unsafe_ops_per_block,
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires; a block may make several such calls on the same handles"
+)]
 //! The argument preamble of every exported function, in one table.
 //! A function the header declares and the table does not name fails
 //! `every_header_function_has_a_row`.

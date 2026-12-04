@@ -22,8 +22,12 @@ pub unsafe extern "C" fn hypha_log_module_register(
 ) -> HyphaStatus {
     try_guard(|| {
         require_non_null(out)?;
+        // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
+        // function).
         let name = unsafe { borrow_str(name, name_len) }?;
         match hypha_log::module_or_default(name) {
+            // SAFETY: `out` is null or writable storage for one value (`# Safety` of this
+            // function).
             Ok(ModuleId(id)) => unsafe { write_out(out, id) },
             Err(_) => Err(HyphaStatus::InvalidArgument),
         }
@@ -55,6 +59,8 @@ pub unsafe extern "C" fn hypha_log_write(
 ) {
     let bytes: &[u8] = if text_len == 0 {
         &[]
+    // SAFETY: `text.cast::<u8>()` is null or points to `text_len` readable bytes (`# Safety` of
+    // this function).
     } else if let Ok(bytes) = unsafe { borrow_bytes(text.cast::<u8>(), text_len) } {
         bytes
     } else {

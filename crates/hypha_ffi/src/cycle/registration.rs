@@ -30,7 +30,9 @@ use hypha_node::{
 /// running `WaitSet`.
 ///
 /// # Safety
-/// `waitset`, name bytes, callback context and `out` must be valid.
+/// `waitset` is null or a live `WaitSet` handle. `name` is null or points to `name_len`
+/// readable bytes. `out` is null or writable. `context` is what `callback` and `release`
+/// expect.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_create(
     waitset: *mut HyphaWaitSet,
@@ -46,14 +48,20 @@ pub unsafe extern "C" fn hypha_cycle_create(
         if callback.is_none() {
             return Err(HyphaStatus::InvalidArgument);
         }
+        // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
+        // function).
         let name = unsafe { borrow_str(name, name_len) }?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         // `cycle_create` clears the last error and refuses the name and the period; a claim
         // refused for another thread records its own reason.
+        // SAFETY: `waitset` is null or a live `WaitSet` handle, live for the call (`# Safety`
+        // of this function).
         let set = unsafe { waitset_here(waitset) }?;
         let mut handle = std::ptr::null_mut();
         let adopt = CStep::adopter(callback, context, release, waitset, &mut handle);
         cycle_create(&set, name, period_nanos, adopt)?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, handle) }
     })
 }
@@ -74,12 +82,23 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
     out_index: *mut u32,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
+        // SAFETY: `source` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let input = unsafe { handle_ref(source) }?;
+        // SAFETY: `options` is null or points to an initialised value (`# Safety` of this
+        // function).
         let selected = unsafe { read_in(options) }?;
+        // SAFETY: `out_index` is null or writable storage for one value (`# Safety` of this
+        // function).
         unsafe { write_out(out_index, 0) }?;
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
         let index = cycle_bind_input(&set, cycle, input, &selected)?;
+        // SAFETY: `out_index` is null or writable storage for one value (`# Safety` of this
+        // function).
         unsafe { write_out(out_index, index) }
     })
 }
@@ -105,14 +124,24 @@ pub unsafe extern "C" fn hypha_cycle_bind_input_supervision(
     detail_len: *mut usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
+        // SAFETY: `request` is null or points to an initialised value (`# Safety` of this
+        // function).
         let request = unsafe { read_in(request) }?;
+        // SAFETY: `request.node` is null or a live handle that nothing writes during the call (`#
+        // Safety` of this function).
         let session = unsafe { handle_ref(request.node) }?;
-        unsafe {
-            write_out(out, HyphaInputSupervisionResult::default())?;
-            write_out(detail_len, 0)?;
-        }
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(out, HyphaInputSupervisionResult::default()) }?;
+        // SAFETY: `detail_len` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(detail_len, 0) }?;
+        // SAFETY: `request.name` is null or points to `request.name_len` readable bytes (`# Safety`
+        // of this function).
         let port_name = unsafe { borrow_str(request.name, request.name_len) }?;
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
         let bound =
             cycle_bind_input_supervision(&set, cycle, session, &request, port_name, binding_index);
@@ -121,8 +150,12 @@ pub unsafe extern "C" fn hypha_cycle_bind_input_supervision(
             Ok(None) => (Ok(()), String::new(), None),
             Err((error, text)) => (Err(HyphaStatus::from(error)), text, None),
         };
+        // SAFETY: `detail` is null or `detail_capacity` writable bytes, and `detail_len` is null or
+        // a writable `usize` (`# Safety` of this function).
         unsafe { write_text(&detail_text, detail, detail_capacity, detail_len) }?;
         if let Some(result) = result {
+            // SAFETY: `out` is null or writable storage for one value (`# Safety` of this
+            // function).
             unsafe { write_out(out, result) }?;
         }
         status
@@ -147,12 +180,23 @@ pub unsafe extern "C" fn hypha_cycle_bind_output(
     out_index: *mut u32,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
+        // SAFETY: `publisher` is null or a live handle that nothing writes during the call (`#
+        // Safety` of this function).
         unsafe { handle_ref(publisher) }?;
+        // SAFETY: `out_index` is null or writable storage for one value (`# Safety` of this
+        // function).
         unsafe { write_out(out_index, 0) }?;
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
+        // SAFETY: `publisher` is null or a handle this library made with `Box::into_raw`, and the
+        // caller gives it up here (`# Safety` of this function).
         let owned = unsafe { take_box(publisher) }.ok_or(HyphaStatus::InvalidArgument)?;
         match cycle_bind_output(&set, cycle, owned, max_messages_per_step) {
+            // SAFETY: `out_index` is null or writable storage for one value (`# Safety` of this
+            // function).
             Ok(index) => unsafe { write_out(out_index, index) },
             Err((error, refused)) => {
                 let _caller_keeps = Box::into_raw(refused);
@@ -179,7 +223,11 @@ pub unsafe extern "C" fn hypha_cycle_set_trigger(
     binding_index: u32,
 ) -> HyphaStatus {
     try_guard(|| {
-        let (set, cycle) = unsafe { CycleTarget::of(cycle)?.waitset() }?;
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
+        let target = unsafe { CycleTarget::of(cycle) }?;
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
+        let (set, cycle) = unsafe { target.waitset() }?;
         Ok(cycle_set_trigger(&set, cycle, binding_index)?)
     })
 }
@@ -196,12 +244,15 @@ pub unsafe extern "C" fn hypha_cycle_set_class_based(
     class_based: u8,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
         let class_based = match class_based {
             0 => false,
             1 => true,
             _ => return Err(HyphaStatus::InvalidArgument),
         };
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
         Ok(cycle_set_class_based(&set, cycle, class_based)?)
     })
@@ -220,7 +271,10 @@ pub unsafe extern "C" fn hypha_cycle_set_class_based(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_commit(cycle: *mut HyphaCycle) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
         Ok(cycle_commit(&set, cycle)?)
     })
@@ -236,7 +290,11 @@ pub unsafe extern "C" fn hypha_cycle_commit(cycle: *mut HyphaCycle) -> HyphaStat
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_destroy(cycle: *mut HyphaCycle) -> HyphaStatus {
     try_guard(|| {
-        let (set, cycle) = unsafe { CycleTarget::of(cycle)?.waitset() }?;
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
+        let target = unsafe { CycleTarget::of(cycle) }?;
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
+        let (set, cycle) = unsafe { target.waitset() }?;
         Ok(cycle_destroy(&set, cycle)?)
     })
 }
@@ -262,13 +320,18 @@ pub unsafe extern "C" fn hypha_input_source_create(
 ) -> HyphaStatus {
     try_guard(|| {
         require_non_null(waitset)?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
+        // SAFETY: `waitset` is null or a live `WaitSet` handle, live for the call (`# Safety` of
+        // this function).
         let set = unsafe { waitset_here(waitset) }?;
         // SAFETY: a non-null handle is one `Arc` owner of the subscriber; a refusal hands
         // it back below.
         let offered =
             (!subscriber.is_null()).then(|| unsafe { Arc::from_raw(subscriber.cast_const()) });
         match input_source_create(&set, offered) {
+            // SAFETY: `out` is null or writable storage for one value (`# Safety` of this
+            // function).
             Ok(source) => unsafe { write_out(out, Box::into_raw(source)) },
             Err((error, refused)) => {
                 let _caller_keeps = refused.map(Arc::into_raw);
@@ -288,7 +351,11 @@ pub unsafe extern "C" fn hypha_input_source_create(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_input_source_destroy(source: *mut HyphaInputSource) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `source` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         unsafe { handle_ref(source) }?;
+        // SAFETY: `source` is null or a handle this library made with `Box::into_raw`, and the
+        // caller gives it up here (`# Safety` of this function).
         let owned = unsafe { take_box(source) }.ok_or(HyphaStatus::InvalidArgument)?;
         match input_source_destroy(owned) {
             Ok(()) => Ok(()),

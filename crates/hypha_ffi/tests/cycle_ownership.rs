@@ -1,3 +1,8 @@
+#![expect(
+    clippy::multiple_unsafe_ops_per_block,
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires; a block may make several such calls on the same handles"
+)]
 //! A `WaitSet` owns its cycles and releases each context once; `hypha_cycle_destroy`
 //! releases one earlier, and a refused create leaves the context with the caller.
 

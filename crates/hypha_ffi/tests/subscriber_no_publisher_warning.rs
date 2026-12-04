@@ -1,3 +1,8 @@
+#![expect(
+    clippy::multiple_unsafe_ops_per_block,
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires; a block may make several such calls on the same handles"
+)]
 //! The no-publisher warning of a subscription, wired to the log and to the subscriber's own
 //! stream. Each test needs its own process (nextest). When it is due is tested on
 //! `NoPublisherWatch` in `hypha_node/src/subscriber/tests.rs`.

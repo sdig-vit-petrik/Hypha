@@ -33,13 +33,17 @@ pub unsafe extern "C" fn hypha_config_create(
     out: *mut *mut HyphaConfig,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, ptr::null_mut()) }?;
         let parameter_file = if parameter_file_len == 0 {
             None
         } else {
+            // SAFETY: `parameter_file` is null or points to `parameter_file_len` readable bytes (`#
+            // Safety` of this function).
             Some(unsafe { borrow_str(parameter_file, parameter_file_len) }?)
         };
         let config = Box::new(config_create(parameter_file)?);
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, Box::into_raw(config)) }
     })
 }
@@ -50,6 +54,8 @@ pub unsafe extern "C" fn hypha_config_create(
 /// `config` must come from `hypha_config_create` and must not be used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_config_destroy(config: *mut HyphaConfig) {
+    // SAFETY: `config` is null or a handle this library made with `Box::into_raw`, and the caller
+    // gives it up here (`# Safety` of this function).
     drop(unsafe { take_box(config) });
 }
 
@@ -60,6 +66,8 @@ pub unsafe extern "C" fn hypha_config_destroy(config: *mut HyphaConfig) {
 /// `node` must come from `hypha_node_create`, or be null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_node_config(node: *const HyphaNode) -> *const HyphaConfig {
+    // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety` of
+    // this function).
     unsafe { handle_ref(node) }
         .map_or(ptr::null(), |session| std::ptr::from_ref(node_config(session)))
 }
@@ -82,10 +90,16 @@ pub unsafe extern "C" fn hypha_config_unread_keys(
     out_len: *mut usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let handle = unsafe { handle_ref(config) }?;
         let prefix_str =
+            // SAFETY: `prefix` is null or points to `prefix_len` readable bytes (`# Safety` of this
+            // function).
             if prefix_len == 0 { "" } else { unsafe { borrow_str(prefix, prefix_len) }? };
         let joined = config_unread_keys(handle, prefix_str);
+        // SAFETY: `out` is null or `out_capacity` writable bytes, and `out_len` is null or a
+        // writable `usize` (`# Safety` of this function).
         unsafe { write_text(&joined, out, out_capacity, out_len) }
     })
 }
@@ -111,9 +125,15 @@ pub unsafe extern "C" fn hypha_config_key_hint(
     out_len: *mut usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let handle = unsafe { handle_ref(config) }?;
+        // SAFETY: `key` is null or points to `key_len` readable bytes (`# Safety` of this
+        // function).
         let key_str = unsafe { borrow_str(key, key_len) }?;
         let hint = config_key_hint(handle, key_str);
+        // SAFETY: `out` is null or `out_capacity` writable bytes, and `out_len` is null or a
+        // writable `usize` (`# Safety` of this function).
         unsafe { write_text(&hint, out, out_capacity, out_len) }
     })
 }
@@ -171,10 +191,16 @@ pub unsafe extern "C" fn hypha_config_resolve_key(
     out_len: *mut usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let handle = unsafe { handle_ref(config) }?;
+        // SAFETY: `key` is null or points to `key_len` readable bytes (`# Safety` of this
+        // function).
         let key = unsafe { borrow_str(key, key_len) }?;
         require_non_null(out_len)?;
         let text = config_resolve_key(handle, key)?;
+        // SAFETY: `out` is null or `out_capacity` writable bytes, and `out_len` is null or a
+        // writable `usize` (`# Safety` of this function).
         unsafe { write_text(&text, out, out_capacity, out_len) }
     })
 }
@@ -202,16 +228,24 @@ pub unsafe extern "C" fn hypha_param_topic(
     out_len: *mut usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let session = unsafe { handle_ref(node) }?;
         require_non_null(out_len)?;
+        // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
+        // function).
         let name_str = unsafe { borrow_str(name, name_len) }?;
         let topic = match param_topic(session, direction, name_str, rule) {
             Ok(topic) => topic,
             Err(error) => {
+                // SAFETY: `out_len` is null or writable storage for one value (`# Safety` of this
+                // function).
                 unsafe { write_out(out_len, 0) }?;
                 return Err(HyphaStatus::from(error));
             }
         };
+        // SAFETY: `out` is null or `out_capacity` writable bytes, and `out_len` is null or a
+        // writable `usize` (`# Safety` of this function).
         unsafe { write_text(&topic, out, out_capacity, out_len) }
     })
 }
@@ -233,7 +267,11 @@ pub unsafe extern "C" fn hypha_config_value(
     out: *mut HyphaConfigValue,
 ) -> HyphaParamResult {
     read_parameter(|| {
+        // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let handle = unsafe { handle_ref(config) }?;
+        // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
+        // function).
         let name = unsafe { borrow_str(name, name_len) }?;
         require_non_null(out)?;
         let value = match config_value(handle, name) {
@@ -241,6 +279,7 @@ pub unsafe extern "C" fn hypha_config_value(
             ParamRead::Absent => return Ok(HyphaParamResult::Absent),
             ParamRead::Malformed => return Ok(HyphaParamResult::Malformed),
         };
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, config_value_of(value)) }?;
         Ok(HyphaParamResult::Ok)
     })
@@ -260,7 +299,11 @@ pub unsafe extern "C" fn hypha_config_list_len(
     out_len: *mut usize,
 ) -> HyphaParamResult {
     read_parameter(|| {
+        // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let handle = unsafe { handle_ref(config) }?;
+        // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
+        // function).
         let list = unsafe { borrow_str(name, name_len) }?;
         require_non_null(out_len)?;
         let len = match config_list_len(handle, list) {
@@ -268,6 +311,8 @@ pub unsafe extern "C" fn hypha_config_list_len(
             ParamRead::Absent => return Ok(HyphaParamResult::Absent),
             ParamRead::Malformed => return Ok(HyphaParamResult::Malformed),
         };
+        // SAFETY: `out_len` is null or writable storage for one value (`# Safety` of this
+        // function).
         unsafe { write_out(out_len, len) }?;
         Ok(HyphaParamResult::Ok)
     })
@@ -292,8 +337,14 @@ pub unsafe extern "C" fn hypha_config_list_value(
     out: *mut HyphaConfigValue,
 ) -> HyphaParamResult {
     read_parameter(|| {
+        // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let handle = unsafe { handle_ref(config) }?;
+        // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
+        // function).
         let list = unsafe { borrow_str(name, name_len) }?;
+        // SAFETY: `field` is null or points to `field_len` readable bytes (`# Safety` of this
+        // function).
         let field = unsafe { borrow_str(field, field_len) }?;
         require_non_null(out)?;
         let value = match config_list_value(handle, list, index, field) {
@@ -301,6 +352,7 @@ pub unsafe extern "C" fn hypha_config_list_value(
             ParamRead::Absent => return Ok(HyphaParamResult::Absent),
             ParamRead::Malformed => return Ok(HyphaParamResult::Malformed),
         };
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, config_value_of(value)) }?;
         Ok(HyphaParamResult::Ok)
     })
@@ -341,6 +393,8 @@ pub unsafe extern "C" fn hypha_param_validate_nonempty(
     value_len: usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `value` is null or points to `value_len` readable bytes (`# Safety` of this
+        // function).
         let value = unsafe { borrow_str(value, value_len) }?;
         if nonempty(value) { Ok(()) } else { Err(HyphaStatus::InvalidArgument) }
     })

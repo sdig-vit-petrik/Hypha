@@ -1,3 +1,7 @@
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! A `WaitSet` is claimed by the thread inside a call on it, for that call (#83): a run,
 //! or any other call that names it, started meanwhile on another thread is refused with
 //! `InvalidState` and changes nothing. Before the claim that race was undetected (AoU-22).

@@ -1,3 +1,7 @@
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! The budget a callback is judged against: the node's `[log] slow_callback_ms`, else the
 //! period of a timer, else 10 ms for a subscription (#128). The count in the run report and
 //! the node's `node.slow_callbacks` are the observables; the lines and the budget rule, the

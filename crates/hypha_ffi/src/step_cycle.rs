@@ -105,10 +105,14 @@ pub unsafe extern "C" fn hypha_step_cycle_create(
     out: *mut *mut HyphaStepCycle,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         harness()?;
+        // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let config = if config.is_null() { None } else { Some(unsafe { handle_ref(config) }?) };
         let created = Box::new(step_cycle_create(config, triggered != 0));
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, Box::into_raw(created)) }
     })
 }
@@ -121,6 +125,8 @@ pub unsafe extern "C" fn hypha_step_cycle_create(
 pub unsafe extern "C" fn hypha_step_cycle_destroy(cycle: *mut HyphaStepCycle) -> HyphaStatus {
     try_guard(|| {
         harness()?;
+        // SAFETY: `cycle` is null or a handle this library made with `Box::into_raw`, and the
+        // caller gives it up here (`# Safety` of this function).
         drop(unsafe { take_box(cycle) });
         Ok(())
     })
@@ -144,12 +150,19 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_input(
 ) -> HyphaStatus {
     try_guard(|| {
         harness()?;
-        unsafe {
-            write_out(out_index, 0)?;
-            write_out(out_enabled, 0)?;
-        }
+        // SAFETY: `out_index` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_index, 0) }?;
+        // SAFETY: `out_enabled` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_enabled, 0) }?;
+        // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
         let cycle = unsafe { handle_mut(cycle) }?;
+        // SAFETY: `spec` is null or points to an initialised value (`# Safety` of this function).
         let raw = unsafe { read_in(spec) }?;
+        // SAFETY: `spec` is readable with its name bytes: `port_name` points to
+        // `port_name_len` bytes (`# Safety` of this function).
         let port_name = unsafe { borrow_str(raw.port_name, raw.port_name_len) }?;
         let (index, enabled) = cycle.bind_input(StepInputSpec {
             options: raw.options,
@@ -158,10 +171,12 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_input(
             optional_topic: raw.optional_topic != 0,
             unsupervised: raw.unsupervised != 0,
         })?;
-        unsafe {
-            write_out(out_index, index)?;
-            write_out(out_enabled, u8::from(enabled))
-        }
+        // SAFETY: `out_index` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_index, index) }?;
+        // SAFETY: `out_enabled` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_enabled, u8::from(enabled)) }
     })
 }
 
@@ -180,12 +195,19 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_output(
 ) -> HyphaStatus {
     try_guard(|| {
         harness()?;
-        unsafe {
-            write_out(out_index, 0)?;
-            write_out(out_enabled, 0)?;
-        }
+        // SAFETY: `out_index` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_index, 0) }?;
+        // SAFETY: `out_enabled` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_enabled, 0) }?;
+        // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
         let cycle = unsafe { handle_mut(cycle) }?;
+        // SAFETY: `spec` is null or points to an initialised value (`# Safety` of this function).
         let raw = unsafe { read_in(spec) }?;
+        // SAFETY: `spec` is readable with its name bytes: `port_name` points to
+        // `port_name_len` bytes (`# Safety` of this function).
         let port_name = unsafe { borrow_str(raw.port_name, raw.port_name_len) }?;
         let (index, enabled) = cycle.bind_output(StepOutputSpec {
             max_messages_per_step: raw.max_messages_per_step,
@@ -193,10 +215,12 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_output(
             from_param: raw.from_param != 0,
             optional_topic: raw.optional_topic != 0,
         })?;
-        unsafe {
-            write_out(out_index, index)?;
-            write_out(out_enabled, u8::from(enabled))
-        }
+        // SAFETY: `out_index` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_index, index) }?;
+        // SAFETY: `out_enabled` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_enabled, u8::from(enabled)) }
     })
 }
 
@@ -218,6 +242,8 @@ pub unsafe extern "C" fn hypha_step_cycle_step(
 ) -> HyphaStatus {
     try_guard(|| {
         harness()?;
+        // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
         let cycle = unsafe { handle_mut(cycle) }?;
         let step = step.ok_or(Error::InvalidArgument)?;
         cycle.step(now_nanos, |image, emission, at_deadline| {
@@ -245,6 +271,8 @@ pub unsafe extern "C" fn hypha_step_cycle_sent_outputs(
 ) -> HyphaStatus {
     try_guard(|| {
         harness()?;
+        // SAFETY: `cycle` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let cycle = unsafe { handle_ref(cycle) }?;
         let on_message = on_message.ok_or(Error::InvalidArgument)?;
         for bytes in cycle.sent_outputs(output)? {
@@ -268,15 +296,19 @@ pub unsafe extern "C" fn hypha_step_cycle_deadline(
 ) -> HyphaStatus {
     try_guard(|| {
         harness()?;
+        // SAFETY: `cycle` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let cycle = unsafe { handle_ref(cycle) }?;
         let (armed, nanos) = match cycle.deadline() {
             Some(at) => (1u8, at),
             None => (0u8, 0i64),
         };
-        unsafe {
-            write_out(out_armed, armed)?;
-            write_out(out_nanos, nanos)
-        }
+        // SAFETY: `out_armed` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_armed, armed) }?;
+        // SAFETY: `out_nanos` is null or writable storage for one value (`# Safety` of this
+        // function).
+        unsafe { write_out(out_nanos, nanos) }
     })
 }
 
@@ -335,9 +367,15 @@ pub unsafe extern "C" fn hypha_step_cycle_input_silence(
 ) -> HyphaStatus {
     try_guard(|| {
         harness()?;
+        // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of this
+        // function).
         unsafe { write_out(out_silence_nanos, 0) }?;
+        // SAFETY: `cycle` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let cycle = unsafe { handle_ref(cycle) }?;
         let nanos = cycle.input_silence_nanos(binding)?;
+        // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of this
+        // function).
         unsafe { write_out(out_silence_nanos, nanos) }
     })
 }
@@ -364,12 +402,19 @@ pub unsafe extern "C" fn hypha_step_cycle_deliver_input(
     try_guard(|| {
         harness()?;
         if !out_silence_nanos.is_null() {
+            // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of
+            // this function).
             unsafe { write_out(out_silence_nanos, 0) }?;
         }
+        // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
         let cycle = unsafe { handle_mut(cycle) }?;
+        // SAFETY: `payloads` holds `count` valid payload slices (`# Safety` of this function).
         let slices = unsafe { borrow_payloads(payloads, count)? };
         let nanos = cycle.deliver_input(binding, &slices, sent_nanos)?;
         if !out_silence_nanos.is_null() {
+            // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of
+            // this function).
             unsafe { write_out(out_silence_nanos, nanos) }?;
         }
         Ok(())
@@ -394,9 +439,13 @@ pub unsafe extern "C" fn hypha_step_cycle_set_input(
 ) -> HyphaStatus {
     try_guard(|| {
         harness()?;
+        // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
         let cycle = unsafe { handle_mut(cycle) }?;
         let view = match action {
             HYPHA_STEP_SET_USABLE => {
+                // SAFETY: `payloads` holds `count` valid entries for `HYPHA_STEP_SET_USABLE`
+                // (`# Safety` of this function).
                 let slices = unsafe { borrow_payloads(payloads, count)? };
                 cycle.set_input_usable(binding, &slices)?
             }
@@ -407,6 +456,8 @@ pub unsafe extern "C" fn hypha_step_cycle_set_input(
             _ => return Err(HyphaStatus::InvalidArgument),
         };
         if !out_view.is_null() {
+            // SAFETY: `out_view` is null or writable storage for one value (`# Safety` of this
+            // function).
             unsafe { write_out(out_view, view) }?;
         }
         Ok(())

@@ -24,8 +24,9 @@ use hypha_node::{HyphaSubscriberCounters, HyphaSubscriberOptions};
 /// `out`. `InvalidTopic`: a `~/` topic on a CLI tool node.
 /// # Safety
 /// `topic`, `data_type`, `expected_md5` and `definition` point to their lengths of bytes.
-/// `options` points to an initialized [`HyphaSubscriberOptions`]. The caller releases the
-/// subscriber with `hypha_subscriber_destroy`.
+/// `options` points to an initialized [`HyphaSubscriberOptions`]. `node` is null or a live
+/// node handle. `out` is null or writable. The caller releases the subscriber with
+/// `hypha_subscriber_destroy`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_subscribe_typed(
     node: *mut HyphaNode,
@@ -42,22 +43,36 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
 ) -> HyphaStatus {
     try_guard(|| {
         let data_type =
+            // SAFETY: `data_type` is null or points to `data_type_len` readable bytes (`# Safety`
+            // of this function).
             if data_type.is_null() { "" } else { unsafe { borrow_str(data_type, data_type_len) }? };
+        // SAFETY: `options` is null or points to an initialised value (`# Safety` of this
+        // function).
         let options = unsafe { read_in(options) }?;
         let expected_md5 = if expected_md5_len == 0 {
             None
         } else {
+            // SAFETY: `expected_md5` is null or points to `expected_md5_len` readable bytes (`#
+            // Safety` of this function).
             Some(unsafe { borrow_str(expected_md5, expected_md5_len) }?)
         };
         let definition = if definition_len == 0 {
             ""
         } else {
+            // SAFETY: `definition` is null or points to `definition_len` readable bytes (`# Safety`
+            // of this function).
             unsafe { borrow_str(definition, definition_len) }?
         };
+        // SAFETY: `node` is null or a live handle that nothing writes during the call
+        // (`# Safety` of this function).
         let session = unsafe { handle_ref(node) }?;
         require_non_null(out)?;
+        // SAFETY: `topic` is null or points to `topic_len` readable bytes (`# Safety` of this
+        // function).
         let topic = unsafe { borrow_str(topic, topic_len) }?;
         let identity = SubscriberIdentity { data_type, expected_md5, definition };
+        // SAFETY: `options.qos.name` points to `name_len` readable bytes (`# Safety` of this
+        // function).
         let qos_name = unsafe { qos_name(&options.qos) }?;
         let declaration = read_declaration(&options.qos, qos_name)?;
         let settings = SubscriberSettings {
@@ -67,6 +82,7 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
         };
         let subscriber = subscribe_typed(session, topic, &identity, settings)?;
         // An `Arc`: a `WaitSet` registration shares the subscriber.
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, Arc::into_raw(subscriber).cast_mut()) }
     })
 }
@@ -106,7 +122,10 @@ pub unsafe extern "C" fn hypha_subscriber_missing_sequences(
     out: *mut u64,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `subscriber` is null or a live handle that nothing writes during the call (`#
+        // Safety` of this function).
         let missing = unsafe { handle_ref(subscriber) }?.missing_sequences();
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, missing) }
     })
 }
@@ -125,7 +144,11 @@ pub unsafe extern "C" fn hypha_subscriber_topic(
     out_len: *mut usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `subscriber` is null or a live handle that nothing writes during the call (`#
+        // Safety` of this function).
         let endpoint = unsafe { handle_ref(subscriber) }?;
+        // SAFETY: `out` is null or `capacity` writable bytes, and `out_len` is null or a writable
+        // `usize` (`# Safety` of this function).
         unsafe { write_text(subscriber_topic(endpoint), out, capacity, out_len) }
     })
 }
