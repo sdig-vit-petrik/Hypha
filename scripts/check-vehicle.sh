@@ -4,10 +4,11 @@
 # The vehicle build of libhypha_ffi (`--no-default-features`): the library without
 # simulated time and the replay (docs/design/replay-crate.md, #579). It checks that
 #   1. hypha_replay is not in the build's crate graph, so nothing in it can reach the replay;
-#   2. the library exports every C function the default build exports, but the step
-#      harness's (the `testing` feature), so one header serves both builds;
-#   3. a C program linked to it gets NotAvailable from each replay function and from a
-#      node created with HYPHA_USE_SIM_TIME=1, and the reason from hypha_last_error.
+#   2. the library exports every C function the default build exports, so one header
+#      serves both builds;
+#   3. a C program linked to it gets NotAvailable from each replay function, from the step
+#      harness (the `testing` feature) and from a node created with HYPHA_USE_SIM_TIME=1,
+#      and the reason from hypha_last_error.
 # The build has its own target directory, so the default library stays as it is.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -35,7 +36,7 @@ esac
 
 # The C functions of the default build, as crates/hypha_ffi/exported-symbols.txt lists them.
 missing="$(comm -23 \
-  <(awk '$2 ~ /^hypha_/ && $2 !~ /^hypha_step_cycle_/ { print $2 }' \
+  <(awk '$2 ~ /^hypha_/ { print $2 }' \
       crates/hypha_ffi/exported-symbols.txt | sort -u) \
   <($exported "$library" | awk '{ sub(/^_/, "", $NF); print $NF }' | grep '^hypha_' | sort -u))"
 if [[ -n "$missing" ]]; then
@@ -55,20 +56,27 @@ cat > "$work/probe.c" <<'EOF'
 
 static int failures = 0;
 
-static void expect_refused(const char *what, HyphaStatus status) {
+static void expect_refused(const char *what, HyphaStatus status, const char *because) {
   char reason[256] = {0};
   size_t length = 0;
   hypha_last_error(reason, sizeof reason - 1, &length);
-  if (status != HYPHA_STATUS_NOT_AVAILABLE || strstr(reason, "simulated time") == NULL) {
+  if (status != HYPHA_STATUS_NOT_AVAILABLE || strstr(reason, because) == NULL) {
     fprintf(stderr, "FAIL: %s gave status %d and reason '%s'\n", what, (int)status, reason);
     failures++;
   }
 }
 
 int main(void) {
-  expect_refused("hypha_clock_enable_sim_time", (HyphaStatus)hypha_clock_enable_sim_time(0));
-  expect_refused("hypha_clock_set_sim_time", (HyphaStatus)hypha_clock_set_sim_time(1));
-  expect_refused("hypha_clock_advance_sim_time", (HyphaStatus)hypha_clock_advance_sim_time(1));
+  const char *sim = "simulated time";
+  expect_refused("hypha_clock_enable_sim_time", (HyphaStatus)hypha_clock_enable_sim_time(0), sim);
+  expect_refused("hypha_clock_set_sim_time", (HyphaStatus)hypha_clock_set_sim_time(1), sim);
+  expect_refused("hypha_clock_advance_sim_time", (HyphaStatus)hypha_clock_advance_sim_time(1), sim);
+  struct HyphaStepCycle *harness = (struct HyphaStepCycle *)&failures;
+  expect_refused("hypha_step_cycle_create", hypha_step_cycle_create(NULL, 0, &harness), "testing");
+  if (harness != NULL) {
+    fprintf(stderr, "FAIL: a refused hypha_step_cycle_create left *out set\n");
+    failures++;
+  }
   if (hypha_clock_is_sim_time() != 0) {
     fprintf(stderr, "FAIL: the vehicle library is on simulated time\n");
     failures++;
@@ -77,11 +85,11 @@ int main(void) {
   struct HyphaNode *node = NULL;
   const char name[] = "vehicle_probe";
   expect_refused("hypha_node_create with HYPHA_USE_SIM_TIME=1",
-                 hypha_node_create(name, sizeof name - 1, NULL, 0, NULL, &node));
+                 hypha_node_create(name, sizeof name - 1, NULL, 0, NULL, &node), sim);
   return failures == 0 ? 0 : 1;
 }
 EOF
 cc -std=c11 -Wall -Werror -I crates/hypha_ffi/include "$work/probe.c" \
   -L "$TARGET_DIR/debug" -lhypha_ffi -Wl,-rpath,"$PWD/$TARGET_DIR/debug" -o "$work/probe"
 "$work/probe"
-echo "OK: the vehicle build has no replay, exports the C ABI and refuses simulated time."
+echo "OK: the vehicle build has no replay, exports the C ABI, and refuses simulated time and the step harness."
