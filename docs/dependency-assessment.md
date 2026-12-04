@@ -12,24 +12,39 @@ Readers: an integrator who judges the transport, and the engineer who updates a 
 - None of the dependencies has been assessed against a safety standard by this
   project, and hypha claims nothing for them.
 - The list is the output of `cargo tree --locked -p hypha_ffi -e normal` at C ABI
-  revision 1. `Cargo.lock` pins every version; `cargo deny` checks advisories and
+  revision 31. `Cargo.lock` pins every version; `cargo deny` checks advisories and
   licences on every change.
 - A dependency update updates this document in the same change.
 
-## 2. The parts
+## 2. The parts (init-only vs. steady-state runtime)
 
-| Part | Crates | Runs in a node | Role |
+A deployed node runs in two phases:
+
+1. **Initialization (before `WaitSet::run` / first cycle step):** loads and validates the
+   parameter file (`toml`, `serde`, `winnow`), checks message definitions (`hypha_msgdef`),
+   checks host limits (`preflight`, `shm_capacity`), and opens iceoryx2 services
+   (`flatbuffers`, `postcard`, `cobs`, `sha1_smol`). Every configuration or policy fault
+   fails stop (exit 78) before any cycle runs or publishes an output. All hypha init
+   parsing is safe Rust and fuzz-tested (`config_load`, `msgdef_parse`).
+2. **Steady-state loop (inside `WaitSet::run` and each cycle step):** executes only the
+   data path — `hypha_wire` (in-tree zero-dependency CRC-32C), `hypha_core`, `hypha_cycle`,
+   `hypha_time` (`clock_gettime`), `hypha_node`, `hypha_iceoryx2` + iceoryx2's lock-free
+   data/event path (`loan`, `send`, `receive`, `notify`, `wait`), `hypha_sys` (signal
+   flag), and `hypha_log` (only when a fault logs; silent on the hot path per `AoU-20`).
+
+| Part | Crates | Phase | Role |
 |---|---|---|---|
-| iceoryx2 0.10.1 | 28 (`iceoryx2`, `iceoryx2-cal` vendored with a patch, `iceoryx2-bb-*`, `iceoryx2-pal-*`, `iceoryx2-log*`) | Yes, always | The transport: shared-memory segments, lock-free queues, discovery, events, cleanup of dead processes |
-| Pulled in by iceoryx2 | `flatbuffers`, `postcard`, `cobs`, `sha1_smol`, `tiny-fn`, `enum-iterator` | Yes | Its service configuration files and naming |
-| Operating-system calls | `libc`, `rustix`, `linux-raw-sys`, `bitflags` | Yes | System calls and memory mapping |
-| Checksum | `crc-fast` 1.10.0; `spin`, and `digest`, `crypto-common`, `generic-array`, `typenum`, which its `std` feature pulls in and hypha does not call | Yes, on every send and receive | The CRC-32C of the frame |
-| Configuration | `toml` 0.9.12 with `toml_parser`, `toml_datetime`, `toml_writer`, `serde_spanned`, `winnow`; `serde`, `serde_core` | At start-up | Parsing the node's parameter file |
-| Containers and errors | `hashbrown`, `foldhash`, `equivalent`, `allocator-api2`, `thiserror`, `log` | Yes | Maps, error types, the log facade |
-| Build time only | `proc-macro2`, `quote`, `syn`, `unicode-ident`, `serde_derive`, `thiserror-impl`, `enum-iterator-derive`, `iceoryx2-bb-derive-macros` | No | Procedural macros; they generate code at compile time |
-| Rust runtime | `core`, `alloc`, `std` of the Rust version pinned in `rust-toolchain.toml` | Yes | The language runtime |
+| iceoryx2 0.10.1 | 24 (`iceoryx2`, `iceoryx2-cal` vendored with a patch, `iceoryx2-bb-*`, `iceoryx2-pal-*`, `iceoryx2-log*`) | Init + Steady-state | Shared-memory segments, lock-free queues, discovery, events, dead-node cleanup |
+| Pulled in by iceoryx2 | `flatbuffers`, `postcard`, `cobs`, `sha1_smol`, `tiny-fn`, `enum-iterator` | Init (service setup & discovery) | iceoryx2 service configuration files and naming; not on the send/receive data path |
+| Operating-system calls | `libc`, `rustix`, `errno`, `bitflags` (and `linux-raw-sys` on Linux) | Init + Steady-state | System calls (`clock_gettime`, `timerfd`, `sigaction`, `fstat`, `open`, `send`, `rlimit`, `statvfs`) |
+| Configuration | `toml` 0.9.12 with `toml_parser`, `toml_datetime`, `toml_writer`, `serde_spanned`, `winnow` (`0.7.15`, `1.0.4`); `serde`, `serde_core` | Init only | Parsing the node's parameter file (and iceoryx2's config) before the run loop starts |
+| Errors and logging facade | `thiserror`, `log` | Init + Steady-state (on fault) | Error types and the log facade |
+| Build time only | `proc-macro2`, `quote`, `syn`, `unicode-ident`, `serde_derive`, `thiserror-impl`, `enum-iterator-derive`, `iceoryx2-bb-derive-macros` | Build only | Procedural macros; generate code at compile time |
+| Rust runtime | `core`, `alloc`, `std` of the Rust version pinned in `rust-toolchain.toml` | Init + Steady-state | The language runtime |
 | C++ runtime | The standard library of the builder image's GCC | In the application | The SDK headers use it |
 | Platform | Linux, the MMU, POSIX shared memory, the monotonic clock | — | Outside the item; an assumption of use |
+
+CRC-32C has no external dependency: `hypha_wire::crc32c` computes it in-tree (#568).
 
 ## 3. What hypha requires of the transport
 
@@ -66,8 +81,7 @@ changes no algorithm.
 
 | Part | hypha requires | Shown by | Not shown |
 |---|---|---|---|
-| `crc-fast` | The CRC-32C (Castagnoli) of a byte sequence, the same on every platform | `hypha_wire/crc32c_check_value` (the published and RFC 3720 check values, and equality with `crc32c` 0.6.8, the earlier implementation, over every length to 1 KiB at every alignment in a word and over arbitrary frames), `hypha_wire/frame` | Only the path the test machine selects is tested: aarch64 with PMULL and SHA3 (macOS, Linux); the x86_64 paths and the table fallback are not run here |
-| `toml`, `serde` | A parameter file parses to its values or to an error; no input aborts the process | `hypha_core/parameters`, the fuzz target `config_load` | |
+| `toml`, `serde` (init only) | A parameter file parses to its values or to an error; no input aborts the process | `hypha_core/parameters`, the fuzz target `config_load`; fail-stop exit 78 before any cycle runs | |
 | Operating-system crates | Each call hypha makes behaves as the Linux manual states | The tests that exercise the calls | No list of the calls in use |
 | Procedural macros | Correct generated code | The tests of the code they generate | A defect in them can put a defect in the code |
 | Rust `std` | — | — | Not assessed, like the compiler that ships it |

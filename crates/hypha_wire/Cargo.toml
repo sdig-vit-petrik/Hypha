@@ -8,13 +8,15 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+# Runtime CPU feature detection for hardware CRC-32C kernels; disable for pure `no_std`.
+default = ["std"]
+std = []
+
 [dependencies]
-# CRC-32C: PMULL (aarch64) or PCLMULQDQ (x86_64) folding fused with the CRC instructions,
-# chosen at run time (`std` for that detection), a table where neither exists.
-crc-fast = { version = "1.10.0", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-# The implementation before crc-fast: a test pins the two to the same value.
+# The implementation before the in-tree CRC-32C: a test pins every path to the same value.
 crc32c = "0.6.8"
 criterion = { workspace = true }
 proptest = { workspace = true }
@@ -27,5 +29,31 @@ harness = false
 name = "integrity"
 harness = false
 
-[lints]
-workspace = true
+# The workspace forbids `unsafe`. This crate denies it instead, and only the hardware
+# CRC-32C intrinsic kernels in src/crc32c/{aarch64,x86_64}.rs expect it. Every other
+# lint the workspace sets is repeated here, so relaxing one does not relax the rest.
+[lints.rust]
+dead_code = "deny"
+unsafe_code = "deny"
+missing_docs = "deny"
+unreachable_pub = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+exit = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+todo = "deny"
+unimplemented = "deny"
+missing_safety_doc = "deny"
+rc_buffer = "deny"
+rc_mutex = "deny"
+non_send_fields_in_send_ty = "deny"
+needless_pass_by_value = "allow"
+module_name_repetitions = "allow"

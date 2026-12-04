@@ -37,11 +37,13 @@ its check.
 
 The payload is the ROS 1 serialized message. The library never decodes it.
 
-The CRC-32C is computed by the `crc-fast` crate: the CPU's CRC-32C instructions fused
-with carry-less multiplication (PMULL on aarch64, PCLMULQDQ on x86_64), chosen at run
-time, and a table on a CPU with neither. Every path gives the standard CRC-32C:
-`hypha_wire/crc32c_check_value` pins it to the published check values and to
-`crc32c` 0.6.8, the implementation before, so frames of either build verify in the other.
+The CRC-32C is computed in-tree by `hypha_wire::crc32c` (#568, zero runtime
+dependencies): the CPU's CRC-32C instructions fused with carry-less multiplication (PMULL
+and optional SHA3 EOR3 on aarch64, PCLMULQDQ on x86_64), chosen at run time, with a
+CRC-only fallback and a safe-Rust slice-by-8 table fallback generated at compile time.
+Every selectable path gives the standard CRC-32C: `hypha_wire/crc32c_check_value` pins
+every path supported by the host, including the software table, to the published check
+values and to `crc32c` 0.6.8, so frames of either build verify in the other.
 
 The code costs one read of the payload at each end: the publisher's at each send, and
 each subscriber endpoint's at each frame it takes. Two subscribers of one topic in one
