@@ -153,9 +153,10 @@ impl HyphaSubscriber {
             Err(cause) => format!("<unavailable: {cause:?}>"),
         };
         log::warn!(target: "hypha/subscriber",
-            "hypha: no publisher connected to topic '{}' in domain '{domain}' after {} ms; if the publisher runs in another container, check that both /dev/shm and /tmp/iceoryx2 are shared",
+            "hypha: no publisher connected to topic '{}' in domain '{domain}' after {} ms; if the publisher runs in another container, check that {} shared",
             self.topic,
-            watch.after.as_millis()
+            watch.after.as_millis(),
+            crate::backend::SHARED_PATHS
         );
     }
 

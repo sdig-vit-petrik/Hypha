@@ -7,6 +7,14 @@ pub(crate) use hypha_shm::{
     domain, failed_notifications, host_resources, invalid_record_count, list_nodes, qos, waitset,
 };
 
+/// The paths every process of a domain must share, for messages that name them.
+#[cfg(target_os = "linux")]
+pub(crate) const SHARED_PATHS: &str = "/dev/shm is";
+
+/// The paths every process of a domain must share, for messages that name them.
+#[cfg(not(target_os = "linux"))]
+pub(crate) const SHARED_PATHS: &str = "both /dev/shm and /tmp/iceoryx2 are";
+
 #[cfg(not(target_os = "linux"))]
 pub(crate) use hypha_iceoryx2::{
     GraphWatch, Iox2Listener as Listener, Iox2Loan as Loan, Iox2Publisher as Publisher,
