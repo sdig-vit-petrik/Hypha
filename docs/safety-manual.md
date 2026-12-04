@@ -226,6 +226,8 @@ No latency, load or endurance figure has been measured on a reference platform
   ([release-policy.md](release-policy.md) §4).
 - The analyses: [failure-analysis.md](failure-analysis.md) (failure modes, kernel services, freedom from interference) and
   [dependency-assessment.md](dependency-assessment.md) (pre-existing software).
+- The tools and the evidence that each is fit for use:
+  [tool-qualification.md](tool-qualification.md).
 
 On the target, the integrator's validation should show that:
 
