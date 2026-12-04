@@ -74,6 +74,9 @@ TR-11 and TR-12 decide how far the black-channel argument reaches. Without them 
 honest statement is: a fault inside the transport can stop or crash a node, and the
 system must then reach its safe state by the watchdog (AoU-01).
 
+On Linux TR-11 is argued by memory isolation, and no fault-injection test is planned
+([failure-analysis.md](failure-analysis.md) §6.6). TR-12 rests on AoU-01 alone.
+
 On Linux, `hypha_shm` replaces `iceoryx2` (see `docs/design/shm-transport.md`); `iceoryx2`
 remains unpatched for macOS and Windows development hosts.
 
@@ -82,22 +85,26 @@ remains unpatched for macOS and Windows development hosts.
 | Part | hypha requires | Shown by | Not shown |
 |---|---|---|---|
 | `toml`, `serde` (init only) | A parameter file parses to its values or to an error; no input aborts the process | `hypha_core/parameters`, the fuzz target `config_load`; fail-stop exit 78 before any cycle runs | |
-| Operating-system crates | Each call hypha makes behaves as the Linux manual states | The tests that exercise the calls | No list of the calls in use |
+| Operating-system crates | Each call hypha makes behaves as the Linux manual states | The tests that exercise the calls | On Linux the calls and their failure modes are listed in [failure-analysis.md](failure-analysis.md) §3.7; elsewhere, no list |
 | Procedural macros | Correct generated code | The tests of the code they generate | A defect in them can put a defect in the code |
 | Rust `std` | — | — | Not assessed, like the compiler that ships it |
 
 ## 5. Functions that are present and not needed
 
-Not analysed. iceoryx2 is built without its default features, with `std` and `log`
-only. hypha uses its publish-subscribe and event services; whether another service
-type or a configuration path is linked and unreachable has not been checked.
+- On Linux the library links no iceoryx2. Its functions are not present there.
+- The C functions of `hypha_ffi.h` that a safety function does not need are marked
+  `not needed` in [failure-analysis.md](failure-analysis.md) §6.7. They stay in the
+  library, and a call of the subset still runs part of their code (§6.7 there).
+- `toml`, `serde` and `winnow` are linked for the parameter file, which a safety
+  function does not need (§6.7 there). They run only when a parameter file is read.
+- Unreachable code inside `std` and the other crates has not been looked for.
 
 ## 6. Ways to close the gaps
 
 In order of cost:
 
-1. A fault-injection test for TR-11 (#12).
-2. A list of the system calls in use, from the operating-system crates.
-3. For TR-11 and TR-12: an assessment of iceoryx2 as pre-existing software, or a
+1. A list of the system calls in use, from the operating-system crates. For Linux it is in
+   [failure-analysis.md](failure-analysis.md) §3.7.
+2. For TR-11 and TR-12 on iceoryx2 (macOS and Windows): an assessment of iceoryx2 as pre-existing software, or a
    certified variant from its vendor if one exists, or the system-level argument
    above (watchdog and safe state) accepted in the integrator's safety case.
