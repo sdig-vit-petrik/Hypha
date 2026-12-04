@@ -1,3 +1,8 @@
+#![expect(
+    clippy::multiple_unsafe_ops_per_block,
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires; a block may make several such calls on the same handles"
+)]
 //! Single-copy emission: a reserved message is the transport loan, with no staging copy, so
 //! a step allocates nothing for it. A reserve that finds no free loan, and a step that reads
 //! its own cycle through the C handle, are C contracts: a safe step holds no handle of its

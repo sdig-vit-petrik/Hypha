@@ -1,3 +1,7 @@
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! The logging C ABI: argument checks and fault counting.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 

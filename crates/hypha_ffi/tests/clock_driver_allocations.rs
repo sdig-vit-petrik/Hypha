@@ -1,3 +1,7 @@
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! The lockstep clock driver allocates nothing per poll or per report in steady state.
 //!
 //! This test binary owns a counting global allocator; it needs `unsafe`, which only the

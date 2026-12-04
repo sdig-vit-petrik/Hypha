@@ -10,8 +10,9 @@ When two sources disagree, the earlier one wins.
 1. The hypha rules in `AGENTS.md` (architecture, unsafe policy, fail-explicit).
 2. This file.
 3. Clippy and rustc as configured: `[workspace.lints]` in `Cargo.toml`, the
-   `[lints]` tables of `hypha_ffi`, `hypha_node`, `hypha_testkit` and
-   `hypha_tools`, and `clippy.toml`.
+   `[lints]` tables of the crates that repeat it with a change (`hypha_ffi`,
+   `hypha_iceoryx2`, `hypha_node`, `hypha_sdk`, `hypha_sys`, `hypha_testing_mcap`,
+   `hypha_testkit`, `hypha_tools` and `hypha_wire`), and `clippy.toml`.
 4. The [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/).
 5. The [Safety-Critical Rust Coding Guidelines](https://coding-guidelines.arewesafetycriticalyet.org/)
    (SCRC). hypha's rules are loosely based on SCRC: we take the guidelines we
@@ -60,7 +61,11 @@ These are not visible from the lint configuration alone.
   relies on: the clause of the function's `# Safety` section, a null checked
   above, a length checked on a named line. Generic text ("pointer is valid") is
   not a reason. One unsafe operation per block. Every `unsafe fn` and every
-  `extern "C"` function that takes a pointer has a `# Safety` section.
+  `extern "C"` function that takes a pointer has a `# Safety` section, and it names
+  each pointer argument the function reads or writes. Clippy enforces the comment and
+  the one operation in every crate that allows `unsafe`. One deviation: the CRC-32C
+  kernels of `hypha_wire` run many SIMD intrinsics in one block over one bounds check,
+  so that crate enforces the comment only.
 - **`unsafe` lives in few places:** only in `hypha_ffi` (the C boundary), `hypha_sys`
   (the operating-system calls), the test-only module `hypha_testkit/src/env.rs`,
   whose `set_env` / `remove_env` wrap the edition-2024 `unsafe` `std::env::set_var` /
@@ -109,7 +114,7 @@ id. "planned (RSn)" is a phase 7 card that will turn the rule on; it becomes
 | `unsafe_code` = forbid, except `hypha_ffi`, `hypha_sys`, `hypha_testkit/src/env.rs`, `hypha_testing_mcap/src/ffi.rs` and `loan_slice_unwritten` in `hypha_iceoryx2` | none (Unsafety chapter empty) | enforced |
 | `unsafe` only in `hypha_ffi`, `hypha_sys`, the test-only `hypha_testkit/src/env.rs`, the test-only `hypha_testing_mcap/src/ffi.rs` and `loan_slice_unwritten` in `hypha_iceoryx2` | none (Unsafety chapter empty) | enforced |
 | `clippy::missing_safety_doc` = deny (`hypha_ffi`, `hypha_node`, `hypha_sdk`, `hypha_tools`) | none (Unsafety chapter empty) | enforced |
-| `clippy::undocumented_unsafe_blocks`, `clippy::multiple_unsafe_ops_per_block` = deny | none (Unsafety chapter empty) | planned (RS3) |
+| `clippy::undocumented_unsafe_blocks`, `clippy::multiple_unsafe_ops_per_block` = deny | none (Unsafety chapter empty) | enforced; `hypha_wire` enforces the first only (house rules) |
 | `clippy::non_send_fields_in_send_ty` = deny | none (Concurrency chapter empty) | enforced |
 | `clippy::unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`, `exit` = deny | none (Exceptions And Errors chapter empty) | enforced |
 | `clippy::indexing_slicing` = deny | none found | enforced |
@@ -120,6 +125,24 @@ id. "planned (RSn)" is a phase 7 card that will turn the rule on; it becomes
 | `dead_code` = deny | none found | enforced |
 | `clippy::all`, `clippy::pedantic`, `rust_2018_idioms` = warn, and the gate runs `-D warnings` | none found | enforced |
 | `needless_pass_by_value`, `module_name_repetitions` = allow | none found | not adopted: pedantic lints whose findings are noise here (owned arguments moved into a builder or thread; crate-prefixed type names) |
+
+## Rules no tool enforces
+
+Review checks these, and nothing else does:
+
+- Errors are typed enums, not strings.
+- A conversion from outside uses `TryFrom` until `as_conversions` is denied (RS4).
+- A `SAFETY` comment names a real reason, and a `# Safety` section names each pointer
+  argument. Clippy checks only that they exist.
+- A lint suppression states the fact that makes the code correct. Clippy checks only
+  that `expect` is used where the lint fires.
+- No `union`, no macro that expands to an `unsafe` block, and the hygiene of the few
+  `macro_rules!`.
+- Strong types for distinct values beyond the public types.
+
+`check.sh` enforces the lock rule (step `lock-helpers`) and formatting. `test.sh` runs
+clippy with `-D warnings`, which enforces the places of `unsafe` (the lint levels above)
+and every lint of the table that says enforced.
 
 ## Lints we decided against
 

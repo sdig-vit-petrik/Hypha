@@ -1,3 +1,7 @@
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! SIGINT and SIGTERM ask every node of the process to stop. Each test runs in its own process.
 
 use std::sync::{Mutex, PoisonError};

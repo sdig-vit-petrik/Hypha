@@ -144,14 +144,13 @@ pub(crate) unsafe fn write_text(
     capacity: usize,
     out_len: *mut usize,
 ) -> Result<(), HyphaStatus> {
-    // SAFETY: both carry the contract of this function.
-    unsafe {
-        write_out(out_len, text.len())?;
-        if out.is_null() && !text.is_empty() {
-            return Err(HyphaStatus::TooLarge);
-        }
-        write_bytes(text.as_bytes(), out, capacity)
+    // SAFETY: `out_len` is null or a writable `usize` (`# Safety` of this function).
+    unsafe { write_out(out_len, text.len()) }?;
+    if out.is_null() && !text.is_empty() {
+        return Err(HyphaStatus::TooLarge);
     }
+    // SAFETY: `out` is null or `capacity` writable bytes (`# Safety` of this function).
+    unsafe { write_bytes(text.as_bytes(), out, capacity) }
 }
 
 /// The policy name of `qos`: empty when `qos.name_len` is zero, without a read.
@@ -191,5 +190,7 @@ pub unsafe extern "C" fn hypha_last_error(
     out_len: *mut usize,
 ) -> HyphaStatus {
     let text = hypha_node::last_error::last_error();
+    // SAFETY: `out` is null or `capacity` writable bytes, and `out_len` is null or a writable
+    // `usize` (`# Safety` of this function).
     try_guard(|| unsafe { write_text(&text, out, capacity, out_len) })
 }

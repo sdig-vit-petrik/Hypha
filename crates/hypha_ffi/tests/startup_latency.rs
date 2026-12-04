@@ -1,3 +1,8 @@
+#![expect(
+    clippy::multiple_unsafe_ops_per_block,
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires; a block may make several such calls on the same handles"
+)]
 //! A new node publishes its first message at once: node creation, the publisher and the
 //! first send each succeed on the first call, with no discovery handshake to wait for
 //! (NFR-11). The time it takes is a speed of the host and is not asserted (#64).

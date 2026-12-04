@@ -1,3 +1,7 @@
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! A host timer starts its periods at the run, not at the attach: the time before the first
 //! run is not missed. It needs host time to pass before the run, so it stays here; the
 //! per-call delta on simulated time is `hypha_node/tests/runtime/waitset_runs.rs`.

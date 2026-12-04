@@ -76,11 +76,11 @@ pub(crate) unsafe fn waitset_here<'a>(
 /// # Safety
 /// `handle` must be a live node handle from `hypha_node_create`.
 pub(crate) unsafe fn share_node(handle: *const HyphaNode) -> Arc<HyphaNode> {
-    // SAFETY: from `Arc::into_raw` in `hypha_node_create` and live by the caller.
-    unsafe {
-        Arc::increment_strong_count(handle);
-        Arc::from_raw(handle)
-    }
+    // SAFETY: `handle` comes from `Arc::into_raw` in `hypha_node_create` and is live
+    // (`# Safety` of this function), so its strong count is at least one.
+    unsafe { Arc::increment_strong_count(handle) };
+    // SAFETY: the increment above gives the returned `Arc` its own strong count.
+    unsafe { Arc::from_raw(handle) }
 }
 
 /// Return this node's `WaitSet`, creating it on first use.
@@ -139,14 +139,18 @@ pub unsafe extern "C" fn hypha_waitset_attach(
         // SAFETY: readable and writable by the caller's contract; null is refused, and a
         // null `attachment` before anything is written.
         let supplied = unsafe { read_in(attachment) }?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, 0) }?;
         // The record is checked before the `WaitSet` is reached. The subscriber handle is an
         // `Arc`; the registration takes one more owner, which a refused attach drops.
         // SAFETY: the `WaitSet` is live by the caller's contract.
         let reach = || unsafe { waitset_here(waitset) }.map_err(|_| Error::InvalidState);
-        let id = waitset_attach_foreign::<CCallbacks, _>(reach, &supplied, |subscriber| unsafe {
-            Arc::increment_strong_count(subscriber);
-            Arc::from_raw(subscriber.cast_const())
+        let id = waitset_attach_foreign::<CCallbacks, _>(reach, &supplied, |subscriber| {
+            // SAFETY: the subscriber of `attachment` is a live handle from
+            // `hypha_subscribe_typed`, an `Arc::into_raw` (`# Safety` of this function).
+            unsafe { Arc::increment_strong_count(subscriber) };
+            // SAFETY: the increment above gives the returned `Arc` its own strong count.
+            unsafe { Arc::from_raw(subscriber.cast_const()) }
         })?;
         // SAFETY: as above.
         unsafe { write_out(out, id) }
@@ -199,6 +203,8 @@ pub unsafe extern "C" fn hypha_waitset_run(
     let limit = (limit_nanos != 0).then(|| Duration::from_nanos(limit_nanos));
     match waitset_run(&set, limit) {
         Ok(report) => {
+            // SAFETY: `out_report` is non-null (checked above) and points to one writable
+            // report (`# Safety` of this function).
             unsafe { out_report.write(report) };
             HyphaStatus::Ok
         }

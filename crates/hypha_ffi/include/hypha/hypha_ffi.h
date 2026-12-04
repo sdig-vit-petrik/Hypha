@@ -1288,7 +1288,9 @@ HyphaStatus hypha_cycle_image_reject_sample(const struct HyphaCycleImage *image,
 // running `WaitSet`.
 //
 // # Safety
-// `waitset`, name bytes, callback context and `out` must be valid.
+// `waitset` is null or a live `WaitSet` handle. `name` is null or points to `name_len`
+// readable bytes. `out` is null or writable. `context` is what `callback` and `release`
+// expect.
 HyphaStatus hypha_cycle_create(struct HyphaWaitSet *waitset,
                                const char *name,
                                size_t name_len,
@@ -1630,8 +1632,9 @@ HyphaStatus hypha_topic_validate_public_name(const char *topic,
 // a CLI tool node. `InvalidArgument`: a null `node`, `options` or `out`.
 // # Safety
 // `topic`, `data_type`, `md5` and `definition` point to their lengths of bytes.
-// `options` points to an initialized [`HyphaPublisherOptions`]. The caller releases
-// the publisher with `hypha_publisher_destroy`.
+// `options` points to an initialized [`HyphaPublisherOptions`]. `node` is null or a live
+// node handle. `out` is null or writable. The caller releases the publisher with
+// `hypha_publisher_destroy`.
 HyphaStatus hypha_publish_with_qos(struct HyphaNode *node,
                                    const char *topic,
                                    size_t topic_len,
@@ -1655,7 +1658,8 @@ void hypha_publisher_destroy(struct HyphaPublisher *publisher);
 // Returns 0, with `count` unmodified, when an argument is null.
 //
 // # Safety
-// `publisher` must come from `hypha_publish_with_qos`, or be null.
+// `publisher` must come from `hypha_publish_with_qos`, or be null. `count` is null or
+// writable.
 int32_t hypha_publisher_subscriber_count(const struct HyphaPublisher *publisher,
                                          size_t *count);
 
@@ -1790,8 +1794,9 @@ HyphaStatus hypha_step_cycle_set_input(struct HyphaStepCycle *cycle,
 // `out`. `InvalidTopic`: a `~/` topic on a CLI tool node.
 // # Safety
 // `topic`, `data_type`, `expected_md5` and `definition` point to their lengths of bytes.
-// `options` points to an initialized [`HyphaSubscriberOptions`]. The caller releases the
-// subscriber with `hypha_subscriber_destroy`.
+// `options` points to an initialized [`HyphaSubscriberOptions`]. `node` is null or a live
+// node handle. `out` is null or writable. The caller releases the subscriber with
+// `hypha_subscriber_destroy`.
 HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const char *topic,
                                   size_t topic_len,

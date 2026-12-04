@@ -1,3 +1,7 @@
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! A callback may detach a registration of its own `WaitSet` during the run.
 //! Each test runs in its own process under nextest.
 #![expect(
