@@ -2,7 +2,7 @@
 
 These requirements define tested framework behavior. The requirements of class SR are the
 software safety requirements of hypha (IEC 61508-3 7.2). hypha claims no Safety Integrity
-Level ([failure-analysis.md](failure-analysis.md) §6.1).
+Level ([safety-manual.md](safety-manual.md) §1).
 
 ## 1. Scope and engineering context
 
@@ -47,7 +47,7 @@ requirement. It does not assign a Safety Integrity Level.
 - N (not safety-related): a development or diagnosis function (the tools, the ROS 1
   bridge, simulated time and replay), a performance target, or a convenience. No N
   function takes part in a safety function, and a deployment does not enable simulated
-  time ([failure-analysis.md](failure-analysis.md), assumptions of use).
+  time ([safety-manual.md](safety-manual.md) §7, AoU-17).
 
 Requirements in this specification are stated as observable behavior and measurable
 outcomes, not as a description of a particular implementation. No requirement below

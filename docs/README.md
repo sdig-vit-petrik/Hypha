@@ -20,7 +20,7 @@ IEC 61508-3:2010 and IEC 61784-3 are background references; hypha claims complia
 | Size a queue or the shared memory of a large message | [cpp-api.md](cpp-api.md) §7, §7.1 |
 | Replay a recording, deterministically or not | [replay-flow-control.md](replay-flow-control.md), [tools.md](tools.md) (`hypha play`) |
 | See what runs on the bus | [tools.md](tools.md) (`hypha top`, `hypha topic`) |
-| Use hypha in a safety function | [failure-analysis.md](failure-analysis.md) §4, §6 |
+| Use hypha in a safety function | [safety-manual.md](safety-manual.md) |
 | Change the C ABI or the transport | [architecture.md](architecture.md), [interface-specification.md](interface-specification.md), [engineering-traps.md](engineering-traps.md) |
 | Fix a failure I do not understand | [engineering-traps.md](engineering-traps.md), [getting-started.md](getting-started.md) ("When something goes wrong") |
 
@@ -75,7 +75,8 @@ Rust crate docs: `cargo doc --workspace --no-deps --open`.
 | [architecture.md](architecture.md) | Layers and the C ABI boundary |
 | [interface-specification.md](interface-specification.md) | The C ABI contract: status codes, ownership, QoS, the wire frame |
 | [communication-integrity.md](communication-integrity.md) | The frame checks, the faults they cover, and the application's part |
-| [failure-analysis.md](failure-analysis.md) | Failure modes, assumptions of use, and how to use hypha in a safety function |
+| [failure-analysis.md](failure-analysis.md) | Failure modes, kernel services and freedom from interference |
+| [safety-manual.md](safety-manual.md) | How to use hypha in a safety function: scope, safety subset, reactions, assumptions of use, evidence |
 | [dependency-assessment.md](dependency-assessment.md) | What hypha requires of its dependencies, and what shows it |
 | [usage-evidence.md](usage-evidence.md) | How much of hypha the playground's ports use: the census, its limits, and the sizes before and after the pruning |
 | [release-policy.md](release-policy.md) | Versions, what a release line freezes, upgrade and rollback, branches |

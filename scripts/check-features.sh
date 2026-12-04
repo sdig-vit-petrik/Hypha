@@ -6,7 +6,7 @@
 # then needs a row (docs/features.md, rule 3).
 #
 # Every C ABI function also has exactly one mark, `subset` or `not needed`, in the table of
-# docs/failure-analysis.md §6.7 (the safety subset), and that table names no other function.
+# docs/safety-manual.md §4 (the safety subset), and that table names no other function.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,9 +32,9 @@ if missing:
     for name in missing:
         print("  " + name, file=sys.stderr)
     sys.exit(1)
-# The safety subset: the rows `| area | mark | functions |` of failure-analysis.md §6.7.
-analysis = pathlib.Path("docs/failure-analysis.md").read_text()
-section = analysis.partition("### 6.7 The safety subset")[2].partition("\n#")[0]
+# The safety subset: the rows `| area | mark | functions |` of safety-manual.md §4.
+manual = pathlib.Path("docs/safety-manual.md").read_text()
+section = manual.partition("## 4. The safety subset of the C interface")[2].partition("\n#")[0]
 marks = {}
 errors = []
 for mark, cell in re.findall(r"^\|[^|\n]*\|([^|\n]*)\|([^|\n]*)\|$", section, re.M):
@@ -48,7 +48,7 @@ for mark, cell in re.findall(r"^\|[^|\n]*\|([^|\n]*)\|([^|\n]*)\|$", section, re
 errors += [f"{name}: no mark" for name in functions if name not in marks]
 errors += [f"{name}: marked, but not in hypha_ffi.h" for name in sorted(marks) if name not in functions]
 if errors:
-    print("docs/failure-analysis.md §6.7 (the safety subset):", file=sys.stderr)
+    print("docs/safety-manual.md §4 (the safety subset):", file=sys.stderr)
     for error in errors:
         print("  " + error, file=sys.stderr)
     sys.exit(1)
