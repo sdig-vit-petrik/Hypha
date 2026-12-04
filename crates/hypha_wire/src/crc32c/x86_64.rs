@@ -169,6 +169,7 @@ unsafe fn update_crc_scalar(mut state: u32, bytes: &[u8]) -> u32 {
 }
 
 #[expect(unsafe_code, reason = "x86_64 unaligned 16-byte SIMD load")]
+#[expect(clippy::cast_ptr_alignment, reason = "_mm_loadu_si128 performs an unaligned 16-byte load")]
 #[target_feature(enable = "sse2")]
 #[inline]
 unsafe fn load_128(ptr: *const u8) -> __m128i {
@@ -250,7 +251,7 @@ unsafe fn read_u64_le(ptr: *const u8) -> u64 {
     u64::from_le(unsafe { ptr.cast::<u64>().read_unaligned() })
 }
 
-/// Fused 8-way PCLMULQDQ + 3-way SSE4.2 CRC-32C kernel.
+/// Fused 8-way PCLMULQDQ + 4-way SSE4.2 CRC-32C kernel.
 #[expect(unsafe_code, reason = "x86_64 SSE4.2 + PCLMULQDQ fused kernel")]
 #[target_feature(enable = "sse2,sse4.2,pclmulqdq")]
 unsafe fn update_fused(mut state: u32, bytes: &[u8]) -> u32 {
