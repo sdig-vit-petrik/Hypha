@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 hypha_node = { path = "../hypha_node" }
+hypha_replay = { path = "../hypha_replay" }
 
 [dev-dependencies]
 hypha_testkit = { path = "../hypha_testkit" }

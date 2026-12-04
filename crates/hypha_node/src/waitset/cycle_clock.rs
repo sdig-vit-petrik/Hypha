@@ -12,7 +12,7 @@ use crate::status::Error;
 use crate::timeline::CycleClock;
 
 /// The dispatcher as one timer cycle sees it while its clock runs the cycle's due steps.
-pub(crate) struct StepRunner<'r, 'a> {
+pub struct StepRunner<'r, 'a> {
     dispatcher: &'r mut CallbackDispatcher<'a>,
     attachment: AttachmentId,
     cycle: &'a Cycle,
@@ -21,36 +21,51 @@ pub(crate) struct StepRunner<'r, 'a> {
 
 impl<'a> StepRunner<'_, 'a> {
     /// The cycle the clock steps.
-    pub(crate) const fn cycle(&self) -> &'a Cycle {
+    #[must_use]
+    pub const fn cycle(&self) -> &'a Cycle {
         self.cycle
     }
 
     /// The node of the `WaitSet`.
-    pub(crate) const fn node(&self) -> &'a HyphaNode {
+    #[must_use]
+    pub const fn node(&self) -> &'a HyphaNode {
         self.dispatcher.node
     }
 
     /// Whether a callback of this run detached the cycle's registration: no further step.
-    pub(crate) fn is_detached(&self) -> bool {
+    #[must_use]
+    pub fn is_detached(&self) -> bool {
         is_detached_in(self.dispatcher.detached, self.attachment)
     }
 
     /// End the run with `status`.
-    pub(crate) fn fail(&mut self, status: impl Into<HyphaStatus>) -> Progression {
+    pub fn fail(&mut self, status: impl Into<HyphaStatus>) -> Progression {
         fail_with(&mut self.dispatcher.failure, self.attachment, status)
     }
 
-    /// Drain the cycle's inputs into their histories, for `clock`.
+    /// Drain the cycle's inputs into their histories, on simulated time.
     ///
     /// # Errors
     /// The status of the drain.
-    pub(crate) fn drain_inputs(&self, clock: DrainClock) -> Result<(), Error> {
-        crate::cycle::drain_inputs(self.cycle, clock)
+    pub fn drain_inputs(&self) -> Result<(), Error> {
+        crate::cycle::drain_inputs(self.cycle, DrainClock::Simulated)
+    }
+
+    /// Run one step of the cycle at the simulated `deadline_nanos`, with its inputs cut at
+    /// that deadline, and turn its answer into the run's decision.
+    pub fn step_at(&mut self, deadline_nanos: i64) -> Progression {
+        self.step(StepCall::Replay { deadline_nanos })
+    }
+
+    /// Report the cycle's time base up to `cut_nanos`, the newest deadline its clock has
+    /// counted, with an input bound of `bound_nanos`.
+    pub fn report_time_base(&self, cut_nanos: i64, bound_nanos: u64) {
+        crate::cycle::report_time_base(self.cycle, cut_nanos, bound_nanos);
     }
 
     /// Run one step of the cycle as `call` asks, and turn its answer into the run's
     /// decision.
-    pub(crate) fn step(&mut self, call: StepCall) -> Progression {
+    fn step(&mut self, call: StepCall) -> Progression {
         let dispatcher = &mut *self.dispatcher;
         let step = crate::cycle::cycle_timer_tick(self.cycle, dispatcher.set, call);
         let result = dispatcher.health.recorded(step);
@@ -59,7 +74,7 @@ impl<'a> StepRunner<'_, 'a> {
 
     /// Run one step as [`step`](Self::step) does, timed as a subscription callback is,
     /// against the budget of a cycle with `period_nanos`.
-    pub(crate) fn timed_step(&mut self, call: StepCall, period_nanos: i64) -> Progression {
+    fn timed_step(&mut self, call: StepCall, period_nanos: i64) -> Progression {
         let dispatcher = &mut *self.dispatcher;
         let (cycle, set, health) = (self.cycle, dispatcher.set, dispatcher.health);
         let budget =

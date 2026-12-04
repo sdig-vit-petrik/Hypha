@@ -18,6 +18,7 @@ testing = []
 
 [dependencies]
 hypha_node = { path = "../hypha_node" }
+hypha_replay = { path = "../hypha_replay" }
 hypha_core = { path = "../hypha_core" }
 hypha_log = { path = "../hypha_log" }
 hypha_msgs = { path = "../hypha_msgs" }

@@ -298,7 +298,6 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             let node_clock = set.node().uses_sim_time();
             let sim_time = set.node().on_sim_time();
             let wake = timer_wake(period, node_clock, sim_time);
-            let id = set.native_attach(Vec::new(), wake)?;
             // A cycle on simulated time keeps its deadlines on the epoch grid.
             let timer = match (cycle.is_some() && sim_time, hypha_time::sim_time_has_value()) {
                 (true, true) => {
@@ -307,24 +306,29 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                 (true, false) => hypha_core::timer::Timer::awaiting_grid(framework_period),
                 (false, _) => hypha_core::timer::Timer::new(framework_period, clock_now(sim_time)),
             };
-            // Nothing refuses the attach from here: the C context changes owner.
-            let callback = callback.map(Adoption::adopt);
             // A plain timer made before the first clock value starts on that value, not on
             // the placeholder zero.
             let run_anchored = sim_time && (cycle.is_some() || hypha_time::sim_time_has_value());
             // The kind is fixed here (#282): a cycle runs at its rate, on the epoch grid when
-            // it is attached on simulated time.
+            // it is attached on simulated time, which the process's timeline source steps.
             let target = match cycle {
-                None => Target::Timer { timer, callback, run_anchored },
+                None => Err(timer),
                 Some(cycle) => {
                     let clock: Box<dyn CycleClock> = if timer.is_grid() {
-                        Box::new(super::replay::GridClock::new(timer))
+                        crate::timeline::source().grid_clock(timer)?
                     } else {
                         Box::new(super::cycle_clock::HostRate::new(timer, run_anchored))
                     };
-                    Target::Cycle { cycle, clock }
+                    Ok(Target::Cycle { cycle, clock })
                 }
             };
+            let id = set.native_attach(Vec::new(), wake)?;
+            // Nothing refuses the attach from here: the C context changes owner.
+            let target = target.unwrap_or_else(|timer| Target::Timer {
+                timer,
+                callback: callback.map(Adoption::adopt),
+                run_anchored,
+            });
             Ok((id, target))
         }
         Request::Triggered { cycle, silences_nanos, newest } => {
@@ -396,6 +400,21 @@ pub(crate) fn attach_triggered_cycle(
         }
     }
     Ok((wake, attached))
+}
+
+/// Attach the uncommitted cycle `cycle` of `set` as the driver of `/clock` that `setup`
+/// describes, with the clock the process's timeline source gives it.
+///
+/// # Errors
+/// The status of the source, which refuses a driver without simulated time, or of the
+/// attach.
+pub(crate) fn attach_driver_cycle(
+    set: &HyphaWaitSet,
+    cycle: &Cycle,
+    setup: &crate::cycle::DriverSetup,
+) -> Result<HyphaAttachmentId, Error> {
+    let (clock, wake) = crate::timeline::source().driver_clock(set, cycle, setup)?;
+    attach(set, Request::Cycle { cycle: cycle.id, clock, wake: Trigger::Periodic(wake) })
 }
 
 /// Attach the framework-time timer of `cycle`, a cycle of `set`. The cycle is its owner.

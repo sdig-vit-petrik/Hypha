@@ -18,11 +18,14 @@ RULES=(
     "hypha_iceoryx2 hypha_node"
     "hypha_sys      hypha_time hypha_log hypha_iceoryx2 hypha_node"
     "hypha_ffi      -"
-    "hypha_node     hypha_ffi hypha_sdk hypha_tools"
+    "hypha_node     hypha_replay hypha_ffi hypha_sdk hypha_tools"
     "hypha_sdk      hypha_tools hypha_ros_bridge"
-    "hypha_cycle    hypha_node hypha_ffi"
+    "hypha_cycle    hypha_node hypha_replay hypha_ffi"
     "hypha_testing_mcap -"
+    "hypha_replay   hypha_ffi hypha_sdk hypha_node"
 )
+# hypha_node takes hypha_replay as a dev-dependency only, for its runtime tests: a normal
+# dependency would close a cycle with hypha_replay -> hypha_node, which cargo refuses.
 # Leaf crates depend on no workspace crate.
 LEAF_CRATES=(
     "hypha_msgdef"
@@ -34,7 +37,8 @@ LEAF_CRATES=(
 # package        the workspace crates it may depend on (a dev-dependency: after "dev:")
 ONLY_RULES=(
     "hypha_cycle    hypha_core hypha_msgs hypha_time hypha_wire dev:hypha_msgdef"
-    "hypha_sdk      hypha_node dev:hypha_testkit"
+    "hypha_sdk      hypha_node hypha_replay dev:hypha_testkit"
+    "hypha_replay   hypha_core hypha_cycle hypha_msgs hypha_node hypha_time hypha_wire"
 )
 # The workspace crates an application or tool may use: the Rust SDK hypha_sdk, and
 # the test helpers. A tool's test may take hypha_node as a dev-dependency, to stand up

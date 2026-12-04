@@ -25,6 +25,7 @@ fn create(value: Option<&str>, table: Option<&str>) -> Result<Arc<HyphaNode>, Er
         Some(value) => hypha_testkit::set_env(VARIABLE, value),
         None => hypha_testkit::remove_env(VARIABLE),
     }
+    hypha_replay::install();
     let node = safe::node_create(&name, file.as_ref().and_then(|path| path.to_str()), None);
     hypha_testkit::remove_env(VARIABLE);
     if let Some(path) = file {

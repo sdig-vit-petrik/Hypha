@@ -16,7 +16,7 @@ mod no_publisher;
 use no_publisher::NoPublisherWatch;
 pub mod framework;
 pub(crate) mod loan_budget;
-pub(crate) use framework::{create_progress_subscriber, create_sim_clock_subscriber};
+pub(crate) use framework::create_framework_subscriber;
 
 use crate::node::HyphaNode;
 use crate::sample::HyphaReceivedSample;

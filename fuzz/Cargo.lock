@@ -949,10 +949,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hypha_replay"
+version = "0.3.0"
+dependencies = [
+ "hypha_core",
+ "hypha_cycle",
+ "hypha_msgs",
+ "hypha_node",
+ "hypha_time",
+ "hypha_wire",
+ "log",
+]
+
+[[package]]
 name = "hypha_sdk"
 version = "0.3.0"
 dependencies = [
  "hypha_node",
+ "hypha_replay",
 ]
 
 [[package]]

@@ -1,5 +1,5 @@
-//! The framework-owned inputs of a node: `/clock` and `/clock_progress`. Each is an
-//! ordinary subscriber whose every frame is validated against a fixed identity.
+//! The framework-owned inputs of a node, such as `/clock` and `/clock_progress`. Each is
+//! an ordinary subscriber whose every frame is validated against a fixed identity.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize};
@@ -12,50 +12,15 @@ use super::loan_budget::LoanBudget;
 use super::{HyphaSubscriber, NoPublisherWatch};
 use crate::status::Error;
 
-/// Open the framework-owned `/clock` input.
-///
-/// Every frame is validated against the `rosgraph_msgs/Clock` identity.
-pub(crate) fn create_sim_clock_subscriber(
-    transport: &hypha_iceoryx2::Iox2Transport,
-    introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
-) -> Result<Box<HyphaSubscriber>, Error> {
-    create_framework_subscriber(
-        transport,
-        introspection,
-        "/clock",
-        "rosgraph_msgs/Clock",
-        crate::clock::CLOCK_MD5,
-        1,
-    )
-}
-
-/// Open the `/clock_progress` input of a clock driver, which schedules the replay as
-/// `hypha play` does. Each publisher has its own queue, so one node's reports never evict
-/// another's.
-pub(crate) fn create_progress_subscriber(
-    transport: &hypha_iceoryx2::Iox2Transport,
-    introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
-) -> Result<Box<HyphaSubscriber>, Error> {
-    create_framework_subscriber(
-        transport,
-        introspection,
-        crate::timeline::PROGRESS_TOPIC,
-        hypha_msgs::hypha_msgs::ReplayProgress::TYPE_NAME,
-        hypha_msgs::hypha_msgs::ReplayProgress::SCHEMA_HASH,
-        hypha_cycle::clock_barrier::PROGRESS_DEPTH,
-    )
-}
-
 /// Open a framework input on `topic`, which keeps `depth` samples and validates every
-/// frame against the identity `md5` of `data_type`.
-fn create_framework_subscriber(
+/// frame against the identity of the topic's type.
+pub(crate) fn create_framework_subscriber(
     transport: &hypha_iceoryx2::Iox2Transport,
     introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
-    topic: &str,
-    data_type: &str,
-    md5: &str,
+    topic: crate::timeline::FrameworkTopic<'_>,
     depth: usize,
 ) -> Result<Box<HyphaSubscriber>, Error> {
+    let crate::timeline::FrameworkTopic { topic, data_type, md5 } = topic;
     let schema_hash = hypha_wire::schema_hash_from_md5(md5).ok_or(Error::InvalidSchema)?;
     // A framework input declares no policy: it adopts the topic's service.
     let spec = TopicSpec::new(topic).keeping(depth).with_type(data_type).with_md5(md5);

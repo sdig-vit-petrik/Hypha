@@ -1488,6 +1488,7 @@ dependencies = [
  "hypha_msggen",
  "hypha_msgs",
  "hypha_node",
+ "hypha_replay",
  "hypha_testkit",
  "hypha_wire",
  "libc",
@@ -1560,8 +1561,22 @@ dependencies = [
  "hypha_msgdef",
  "hypha_msggen",
  "hypha_msgs",
+ "hypha_replay",
  "hypha_sys",
  "hypha_testkit",
+ "hypha_time",
+ "hypha_wire",
+ "log",
+]
+
+[[package]]
+name = "hypha_replay"
+version = "0.3.0"
+dependencies = [
+ "hypha_core",
+ "hypha_cycle",
+ "hypha_msgs",
+ "hypha_node",
  "hypha_time",
  "hypha_wire",
  "log",
@@ -1591,6 +1606,7 @@ version = "0.3.0"
 dependencies = [
  "criterion",
  "hypha_node",
+ "hypha_replay",
  "hypha_testkit",
 ]
 
