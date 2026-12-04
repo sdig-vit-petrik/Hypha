@@ -190,7 +190,7 @@ segments.
 - Growable publishers (a variable-size message without `maxPayloadDynamic`) create
   segments later and are not checked; a bounded deployment (`HYPHA_BOUNDED_MEMORY=1`)
   refuses them. hypha's own topics are bounded, so every node starts there: per publisher,
-  `~/state` and `~/introspection` take 1.2 MB (64 KiB, 18 slots) and `/tf` and `/tf_static`
+  `~/state` takes 1.2 MB (64 KiB, 18 slots) and `/tf` and `/tf_static`
   19.7 MB (16 KiB, 1193 slots). A larger message is refused (`TooLarge`), not grown
   (`docs/cpp-api/qos.md` §7.1).
 - The `size=` of a tmpfs volume is a cap, not a reservation.

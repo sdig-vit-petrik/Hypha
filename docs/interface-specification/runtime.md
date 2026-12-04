@@ -45,8 +45,9 @@ its own.
 The Rust SDK's `WaitSet::metrics` reports named counters of the node and the process,
 and `RawSubscriber::metrics` the counters of one subscriber. Each call emits every metric
 in the fixed order of the table below. No C function emits them (#510): a C or C++
-program reads the node's counters in its `~/state` record (`hypha_node_state`,
-`hypha::nodeState()`) and a subscriber's with `hypha_subscriber_counters`.
+program reads a cycle's counters with `hypha_cycle_health` (`Cycle::health()`), its input and log
+counters in its `~/state` record (`hypha_node_state`, `hypha::nodeState()`) and a subscriber's with
+`hypha_subscriber_counters`. The node's callback counts reach it only as log lines.
 
 `hypha_subscriber_counters` writes the nine subscriber counters as one
 `HyphaSubscriberCounters` struct (one `uint64_t` each, owned by the caller); the eight

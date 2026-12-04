@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 29
+#define HYPHA_ABI_REVISION 30
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -641,6 +641,23 @@ typedef struct HyphaNodeInfo {
 // Called once per node registered on the bus, by `hypha_list_nodes`.
 typedef void (*HyphaNodeCallback)(const struct HyphaNodeInfo *info,
                                   void *user_data);
+
+// One stream reported by `hypha_list_topics`: a topic and a schema.
+typedef struct HyphaTopicInfo {
+  // The topic name, NUL-terminated; valid during the callback only.
+  const char *name;
+  // The schema hash of the stream's frames: the first eight bytes of the MD5, 0 for the
+  // stream of no schema.
+  uint64_t schema_hash;
+  // The publishers of the stream outside the calling node.
+  size_t publishers;
+  // The subscribers of the stream outside the calling node.
+  size_t subscribers;
+} HyphaTopicInfo;
+
+// Called once per stream of the domain, by `hypha_list_topics`.
+typedef void (*HyphaTopicCallback)(const struct HyphaTopicInfo *info,
+                                   void *user_data);
 
 // The service policy an endpoint declares, and the payload bound of a publisher.
 // The struct holds no allocation and needs no destruction. The name is UTF-8, not
@@ -1592,20 +1609,6 @@ HyphaStatus hypha_node_state(const struct HyphaNode *node,
                              size_t capacity,
                              size_t *out_len);
 
-// Copy a snapshot of `node`, taken now, into `out` as a ROS 1 serialized
-// `hypha_msgs/NodeIntrospection`.
-//
-// `out_len` receives the snapshot length. When `capacity` is smaller, nothing is copied
-// and `TooLarge` is returned; a retry takes a new snapshot, which may have grown. `out`
-// may be null only when `capacity` is 0. The caller owns `out`.
-// # Safety
-// `node` must be a live node. `out` must be null or point to `capacity`
-// writable bytes. `out_len` must point to a writable `size_t`.
-HyphaStatus hypha_node_introspect(const struct HyphaNode *node,
-                                  uint8_t *out,
-                                  size_t capacity,
-                                  size_t *out_len);
-
 // List every node registered on the bus: `callback` runs once for each, before the
 // call returns. `InvalidArgument`: a null `callback`. `Backend`: the node registry
 // cannot be inspected.
@@ -1614,6 +1617,18 @@ HyphaStatus hypha_node_introspect(const struct HyphaNode *node,
 // `user_data` is passed through to `callback` unexamined.
 HyphaStatus hypha_list_nodes(HyphaNodeCallback callback,
                              void *user_data);
+
+// List every stream of the domain, a topic and a schema, with its publishers and
+// subscribers outside `node`: `callback` runs once for each, before the call returns. A
+// topic of two schemas is listed twice. `name` is valid during the callback only.
+// `InvalidArgument`: a null `node` or `callback`. `Backend`: the services cannot be read.
+// `InvalidFrame`: after the listing, when a topic name could not be reported.
+//
+// # Safety
+// `node` is live or null. `user_data` is passed through to `callback` unexamined.
+HyphaStatus hypha_list_topics(const struct HyphaNode *node,
+                              HyphaTopicCallback callback,
+                              void *user_data);
 
 // Checks that `topic` is a canonical public topic name. `InvalidTopic`: a name the
 // transport would refuse. `InvalidArgument`: a null or non-UTF-8 input.

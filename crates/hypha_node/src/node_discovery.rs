@@ -67,6 +67,11 @@ pub struct ListedServicePort<'a> {
     pub publishers: usize,
     /// Active subscriber count.
     pub subscribers: usize,
+    /// The node of each counted publisher, sorted; empty for a node the registry no longer
+    /// names.
+    pub publisher_nodes: &'a [String],
+    /// The node of each counted subscriber, sorted.
+    pub subscriber_nodes: &'a [String],
     /// The policy the stream's service was created with, when it is known.
     pub policy: Option<&'a QosPolicy>,
 }
@@ -117,6 +122,8 @@ pub fn list_service_ports(
             schema_hash: service.schema_hash,
             publishers: service.publishers,
             subscribers: service.subscribers,
+            publisher_nodes: &service.publisher_nodes,
+            subscriber_nodes: &service.subscriber_nodes,
             policy: service.policy.as_ref(),
         });
     }
@@ -142,3 +149,21 @@ pub struct HyphaNodeInfo {
 /// Called once per node registered on the bus, by `hypha_list_nodes`.
 pub type HyphaNodeCallback =
     Option<extern "C" fn(info: *const HyphaNodeInfo, user_data: *mut std::os::raw::c_void)>;
+
+/// One stream reported by `hypha_list_topics`: a topic and a schema.
+#[repr(C)]
+pub struct HyphaTopicInfo {
+    /// The topic name, NUL-terminated; valid during the callback only.
+    pub name: *const std::os::raw::c_char,
+    /// The schema hash of the stream's frames: the first eight bytes of the MD5, 0 for the
+    /// stream of no schema.
+    pub schema_hash: u64,
+    /// The publishers of the stream outside the calling node.
+    pub publishers: usize,
+    /// The subscribers of the stream outside the calling node.
+    pub subscribers: usize,
+}
+
+/// Called once per stream of the domain, by `hypha_list_topics`.
+pub type HyphaTopicCallback =
+    Option<extern "C" fn(info: *const HyphaTopicInfo, user_data: *mut std::os::raw::c_void)>;

@@ -441,6 +441,22 @@ void onListedNode(const HyphaNodeInfo* info, void* userData)
     list->push_back(std::move(node));
 }
 
+void onListedTopic(const HyphaTopicInfo* info, void* userData)
+{
+    const bool missing = info == nullptr || userData == nullptr;
+    if (missing) {
+        return;
+    }
+    static_cast<std::vector<hypha::TopicInfo>*>(userData)->push_back(
+        hypha::TopicInfo{
+            .name = info->name != nullptr ? info->name : "",
+            .schemaHash = info->schema_hash,
+            .publishers = info->publishers,
+            .subscribers = info->subscribers,
+        }
+    );
+}
+
 template <typename Call>
 std::expected<std::vector<uint8_t>, Status> readEncoded(Call call, HyphaNode* node)
 {
@@ -470,9 +486,14 @@ std::vector<hypha::NodeInfo> listNodes()
     return out;
 }
 
-std::expected<std::vector<uint8_t>, Status> readIntrospection(HyphaNode* node)
+std::expected<std::vector<hypha::TopicInfo>, Status> listTopics(HyphaNode* node)
 {
-    return readEncoded(&hypha_node_introspect, node);
+    std::vector<hypha::TopicInfo> out;
+    const Status                  status(::hypha_list_topics(node, onListedTopic, &out));
+    if (status != Status::Ok) {
+        return std::unexpected(status);
+    }
+    return out;
 }
 
 std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node)

@@ -113,14 +113,9 @@ StopOnExit::~StopOnExit()
 }
 
 NodeReport::NodeReport(Node& node)
-    : manifest_(node.advertise<hypha_msgs::NodeIntrospection>(Topic{"~/introspection"}, latched))
-    , state_(node.advertise<hypha_msgs::NodeState>(Topic{"~/state"}))
+    : state_(node.advertise<hypha_msgs::NodeState>(Topic{"~/state"}))
     , timer_(node.timer(Duration::fromSeconds(1.0), Tick{this}))
 {
-    const bool manifestSent = this->manifest_.publish(require(introspect(), "node manifest"));
-    if (!manifestSent) {
-        require(this->manifest_.lastPublishStatus(), "node manifest");
-    }
     this->publishState();
 }
 

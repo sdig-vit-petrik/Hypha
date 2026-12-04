@@ -404,7 +404,6 @@ if(HYPHA_BUILD_TESTS)
     test/test_message_stamp.cpp
     test/test_time_jump.cpp
     test/test_node_identity.cpp
-    test/test_node_introspection.cpp
     test/test_unique_handle.cpp
     test/test_stop_signal.cpp
     test/test_fail_run.cpp

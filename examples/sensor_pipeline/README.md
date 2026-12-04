@@ -11,8 +11,7 @@ Two programs and one policy header, in the shape of a ported ROS 1 LiDAR node:
 - `inc/sensor_pipeline_qos.h` holds the policies of both sensor topics. Both programs
   include it.
 
-Both programs are started by `hypha::runNode`, so each publishes `~/introspection` and
-`~/state` and exits 78 for a missing or malformed parameter file or a missing `[ports.*]`
+Both programs are started by `hypha::runNode`, so each publishes `~/state` and exits 78 for a missing or malformed parameter file or a missing `[ports.*]`
 table; `startup_exit_code.cmake` checks the exit code. `sensor_pipeline_compare` and
 `replay_check.sh` are the replay recipe: they replay a recorded fixture into the processor
 on simulated time and compare two outputs by header stamp. The porting rules behind the code are in

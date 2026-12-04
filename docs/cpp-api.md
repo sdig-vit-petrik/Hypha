@@ -171,12 +171,12 @@ and `hypha/camera_info.h`.
 | `hypha/testing.h` | `testing::StepHarness` |
 | `hypha/testing/raw_publisher.h` | `testing::RawPublisher`, `testing::rawPublisher`, `testing::LoanedBuffer`: the raw peer of a test or a benchmark |
 | `hypha/tf/transforms.h`, `hypha/tf/transform_buffer.h`, `hypha/tf/broadcaster.h`, `hypha/tf/transform_check.h`, `hypha/tf/buffer_core.h`, `hypha/tf/testing.h` | `Transforms`; `TransformBuffer`; `TransformBroadcaster`, `StaticTransformBroadcaster`; `TransformError`, `TransformTopics`, `transformRefusal`; `tf::BufferCore`; `testing::deliver`, `testing::deliverStatic` (section 10) |
-| `hypha/raw_api.h`, `hypha/raw.h` | `subscribeRawOfType`, `RawSubscriber`, `RawType`, `listNodes`; `RawSample`, `NodeInfo` (name, executable, pid, alive; another process's endpoints are in its `~/introspection` manifest), `SubscriberMetrics` |
+| `hypha/raw_api.h`, `hypha/raw.h` | `subscribeRawOfType`, `RawSubscriber`, `RawType`, `listNodes`, `listTopics`; `RawSample`, `NodeInfo` (name, executable, pid, alive), `TopicInfo` (name, schema hash, publishers and subscribers outside this node), `SubscriberMetrics` |
 | `hypha/diagnostic_updater.h`, `hypha/diagnostic_status.h`, `hypha/diagnostic_functions.h` | `DiagnosticUpdater`, `DiagnosticTask` and its two kinds; `DiagnosticStatusWrapper`; `FrequencyStatus`, `TimeStampStatus`, `TopicDiagnostic`, `HeaderlessTopicDiagnostic` |
 | `hypha/status.h` | `Status`, `ConfigError`, `require` |
 | `hypha/config.h` | `config()`, `ConfigView`, `ParameterError`; it includes `config_file.h` (`ConfigContext`, `ConfigFile`), `config_list.h` (`ConfigList`) and `constraints.h` (`constraints`) |
 | `hypha/camera_info.h` (companion) | `readCameraInfo`, `readCameraInfoIfPresent`, `writeCameraInfo`: the calibration in TOML as `sensor_msgs::CameraInfo` |
-| `hypha/introspection.h` | `introspect`, `nodeState`, `reportChecks`, `HealthCheck` |
+| `hypha/introspection.h` | `nodeState`, `reportChecks`, `HealthCheck` |
 | `hypha_base/time.h`, `hypha_base/clock.h`, `hypha/message_stamp.h` | `Duration`, `Time`, literals; `now`, `steadyNow`, simulated time; `toRosTime`, `rosTimeFromSeconds`, `rosTimeFromNanos`, `fromRosTime` |
 | `hypha_log/hypha_log.h` | The `HYPHA_LOG_*` macros |
 | `hypha/hypha_ffi.h` | The C ABI below them all: [interface-specification.md](interface-specification.md) |

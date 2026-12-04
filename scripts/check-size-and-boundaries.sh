@@ -58,7 +58,6 @@ PROD_RATCHET = {
     "apps/hypha_tools/src/load/coordinator.rs": 1057,
     "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 859,
     "apps/hypha_ros_bridge/src/automatic_runtime.rs": 843,
-    "apps/hypha_tools/src/bin/hypha/top/state.rs": 837,
 }
 
 # Grandfathered test and doc monoliths: warn on growth, fail if stale (dropped <= cap).

@@ -51,7 +51,7 @@ flowchart TD
 
     subgraph CORE_LAYER["Core Middleware Engine (memory-safe Rust, no backend)"]
         CYCLE["hypha_cycle<br/>cycle history, capture, supervision, schema cache, replay rules"]
-        CORE["hypha_core<br/>frame validation, message traits, dispatch limits,<br/>parameters, timers, introspection registry, port values"]
+        CORE["hypha_core<br/>frame validation, message traits, dispatch limits,<br/>parameters, timers, input registry, port values"]
         MSGS["hypha_msgs<br/>canonical ROS 1 messages"]
         MSGDEF["hypha_msgdef<br/>.msg and .srv parser, MD5 identity"]
         LOG["hypha_log<br/>logging engine"]
@@ -148,7 +148,7 @@ down.
 
 | Crate | Owns | Depends on |
 |---|---|---|
-| `hypha_core` | Message traits, frame validation, dispatch limits, parameter parsing, timers, the node introspection rows (typed facts, no text) and the registry that holds them, and the transport values and rules in `hypha_core::port` (topic specs, names, pattern matcher, errors). | the leaf crates (`hypha_time`, `hypha_wire`) and `toml` |
+| `hypha_core` | Message traits, frame validation, dispatch limits, parameter parsing, timers, the subscriber and input-binding rows that the node state is judged from and the registry that holds them, and the transport values and rules in `hypha_core::port` (topic specs, names, pattern matcher, errors). | the leaf crates (`hypha_time`, `hypha_wire`) and `toml` |
 | `hypha_cycle` | Bounded sample history, capture, the held sample, input verdicts, supervision, queued-work budget, overflow discard, iteration order, output policy, replay fidelity, schema and identity caches (generic over `SchemaTransport`), port table rules, execution counters, and lockstep replay scheduling (`clock_barrier`, `timer_schedule`, `trigger_schedule`, `replay_progress`, `replay_steps`, `process_restart`). `#![forbid(unsafe_code)]`. | `hypha_core`, `hypha_msgs`, `hypha_time`, `hypha_wire`, `log` |
 | `hypha_msgdef` | ROS 1 message definitions: the `.msg` and `.srv` parser, the dependency walk over a set of definitions, the definition-text reader and the MD5 identity rule. The only message parser in the workspace; `hypha_msggen`, the SDK and the tools use it. | `std` only |
 | `hypha_sys` | The operating-system calls that need `unsafe`, behind safe functions: the SIGINT, SIGTERM and SIGBUS handlers and the process stop flag they set, a read-only file map (`map_read_only`, the player's recording), a child's parent-death signal (`set_parent_death_signal`, the launch supervisor). | `libc` |
@@ -297,7 +297,7 @@ L1  Subscriber, Publisher, Timer, WaitSet, run()    no cycle at all
 L3 adds `setup(Node&)` and `step()`. The shared application
 runner owns startup and cycle commit: `runNode` loads the parameter file, constructs the
 application, joins the bus, runs `setup()`, starts the cycle, checks that every parameter key
-was read, reports the node (manifest, `~/introspection`, `~/state`) and runs. Timer-driven applications use
+was read, reports the node state on `~/state` and runs. Timer-driven applications use
 `ApplicationNode` with the same `runNode` entry point. Everything L3
 does is also possible with L2. That rule keeps L3 thin. L1 does not change when a
 node uses a cycle.
@@ -485,7 +485,7 @@ callback (`RawSubscriber::try_receive`), through the safe functions of `hypha_no
 | `SubscriberHandle`, `TimerHandle` | handwritten | They are not C handles. They detach the executor registration before they free the shared state. |
 
 Other readers stay handwritten when their input or output is a byte buffer
-(`introspect`) or has more than one output buffer
+(`hypha_node_state`) or has more than one output buffer
 (`hypha_cycle_bind_input_supervision`). A new handle type that owns an attachment
 detaches it before it gives up its state, as `SubscriberHandle` does.
 

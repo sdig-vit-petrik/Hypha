@@ -244,8 +244,7 @@ A `Subscriber<M>` keeps no message; its callback stores what it needs. Code that
 newest value at a rate is a cycle with a `Latest<T>` port; there is no timer-polling pattern. A cycle's timer starts only when
 its registration commits, and `node.run()` serves it on the calling thread.
 `hypha::require(cycle.health())` and `hypha::require(port.bindingHealth())` read health without
-capturing; the node introspection (section 9.1) lists every cycle's topics, period, modes and
-limits. Reference: `hypha/cycle_runtime.h` (`Cycle`), `hypha/cycle.h` (`Hz`, `CycleTime`, health
+capturing. Reference: `hypha/cycle_runtime.h` (`Cycle`), `hypha/cycle.h` (`Hz`, `CycleTime`, health
 records).
 
 ### 5.3 Options

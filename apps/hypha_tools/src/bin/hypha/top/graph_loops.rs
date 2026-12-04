@@ -1,68 +1,30 @@
-//! Loop detection: strongly connected components of the node graph and of the graph
-//! of units (callbacks and cycles), and the grading of every node-to-node link.
+//! Loop detection: strongly connected components of the node graph, and the grading of
+//! every node-to-node link.
 
 use super::set;
-use super::{Loop, LoopLevel, NodeFacts, NodeLink, TopicEnds, UnitList};
+use super::{Loop, LoopLevel, NodeFacts, NodeLink, TopicEnds};
 use std::collections::BTreeMap;
 
 /// Every node-to-node link, graded by the loop it is in.
 pub(super) fn grade_links(
     node_count: usize,
     topics: &BTreeMap<String, TopicEnds>,
-    event_driven: &[Vec<bool>],
 ) -> Vec<NodeLink> {
-    let mut node_adjacency: Vec<Vec<usize>> = vec![Vec::new(); node_count];
+    let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); node_count];
     for ends in topics.values() {
-        for (from, _) in &ends.publishers {
-            for (to, _) in &ends.subscribers {
-                if let Some(list) = node_adjacency.get_mut(*from) {
-                    list.push(*to);
-                }
+        for from in &ends.publishers {
+            if let Some(list) = adjacency.get_mut(*from) {
+                list.extend_from_slice(&ends.subscribers);
             }
         }
     }
-    let node_loops = LoopSets::of(&node_adjacency);
-
-    // One unit per (node, callbacks or cycle).
-    let mut unit_offset: Vec<usize> = Vec::with_capacity(node_count);
-    let mut unit_event_driven: Vec<bool> = Vec::new();
-    for units in event_driven {
-        unit_offset.push(unit_event_driven.len());
-        unit_event_driven.extend_from_slice(units);
-    }
-    let global = |node: usize, unit: usize| -> Option<usize> {
-        unit_offset.get(node).and_then(|offset| offset.checked_add(unit))
-    };
-    let mut unit_adjacency: Vec<Vec<usize>> = vec![Vec::new(); unit_event_driven.len()];
-    for ends in topics.values() {
-        for_each_unit_pair(ends, &global, |from, to| {
-            if let Some(list) = unit_adjacency.get_mut(from) {
-                list.push(to);
-            }
-        });
-    }
-    let unit_loops = LoopSets::of(&unit_adjacency);
-    let mut triggered_component: Vec<bool> = vec![true; unit_loops.component_count];
-    for (unit, component) in unit_loops.component.iter().enumerate() {
-        let periodic = unit_event_driven.get(unit) == Some(&false);
-        if periodic {
-            set(&mut triggered_component, *component, false);
-        }
-    }
-
+    let loops = LoopSets::of(&adjacency);
     let mut links = Vec::new();
     for (topic, ends) in topics {
-        for (from, from_units) in &ends.publishers {
-            for (to, to_units) in &ends.subscribers {
-                let mut level = LoopLevel::None;
-                if node_loops.same_loop(*from, *to) {
-                    level = LoopLevel::Feedback;
-                }
-                let pair = UnitPair { from: (*from, from_units), to: (*to, to_units) };
-                let triggered = pair.in_triggered_loop(&global, &unit_loops, &triggered_component);
-                if triggered {
-                    level = LoopLevel::Triggered;
-                }
+        for from in &ends.publishers {
+            for to in &ends.subscribers {
+                let level =
+                    if loops.same_loop(*from, *to) { LoopLevel::Feedback } else { LoopLevel::None };
                 links.push(NodeLink { from: *from, to: *to, topic: topic.clone(), level });
             }
         }
@@ -70,64 +32,10 @@ pub(super) fn grade_links(
     links
 }
 
-/// The units on both ends of one topic between two nodes.
-struct UnitPair<'a> {
-    from: (usize, &'a UnitList),
-    to: (usize, &'a UnitList),
-}
-
-impl UnitPair<'_> {
-    /// True when a writing and a reading unit sit in the same loop of event-driven units.
-    fn in_triggered_loop(
-        &self,
-        global: &impl Fn(usize, usize) -> Option<usize>,
-        loops: &LoopSets,
-        triggered_component: &[bool],
-    ) -> bool {
-        for from_unit in self.from.1 {
-            for to_unit in self.to.1 {
-                let (Some(a), Some(b)) =
-                    (global(self.from.0, *from_unit), global(self.to.0, *to_unit))
-                else {
-                    continue;
-                };
-                let component = loops.component.get(a).copied();
-                let all_event_driven =
-                    component.is_some_and(|c| triggered_component.get(c) == Some(&true));
-                let closes_loop = loops.same_loop(a, b) && all_event_driven;
-                if closes_loop {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-}
-
-/// Calls `edge` for every (writing unit, reading unit) pair of one topic.
-fn for_each_unit_pair(
-    ends: &TopicEnds,
-    global: &impl Fn(usize, usize) -> Option<usize>,
-    mut edge: impl FnMut(usize, usize),
-) {
-    for (from, from_units) in &ends.publishers {
-        for (to, to_units) in &ends.subscribers {
-            for from_unit in from_units {
-                for to_unit in to_units {
-                    if let (Some(a), Some(b)) = (global(*from, *from_unit), global(*to, *to_unit)) {
-                        edge(a, b);
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// The strongly connected components of a directed graph, and which of them are loops.
 pub(super) struct LoopSets {
     /// The component of every vertex.
     pub component: Vec<usize>,
-    pub component_count: usize,
     /// Per component: more than one vertex, or one vertex with an edge to itself.
     pub is_loop: Vec<bool>,
 }
@@ -149,7 +57,7 @@ impl LoopSets {
                 set(&mut is_loop, *id, true);
             }
         }
-        Self { component, component_count, is_loop }
+        Self { component, is_loop }
     }
 
     /// True when `a` and `b` lie in one loop.

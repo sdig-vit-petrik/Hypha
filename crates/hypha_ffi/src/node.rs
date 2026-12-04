@@ -1,4 +1,4 @@
-//! The C ABI wrappers of `hypha_node::node`, checks, discovery, state and introspection.
+//! The C ABI wrappers of `hypha_node::node`, checks, discovery and state.
 
 use std::os::raw::{c_char, c_void};
 use std::sync::Arc;
@@ -8,11 +8,12 @@ use crate::boundary::{
 };
 use hypha_core::message::EncodeInto;
 use hypha_node::safe::{
-    HyphaNode, HyphaNodeCheck, ListedNode, check_row, list_nodes, node_create, node_destroy,
-    node_introspect, node_name, node_ok, node_set_checks, node_shutdown, node_state,
+    HyphaNode, HyphaNodeCheck, ListedNode, ListedServicePort, check_row, list_nodes,
+    list_service_ports, node_create, node_destroy, node_name, node_ok, node_set_checks,
+    node_shutdown, node_state,
 };
 use hypha_node::status::HyphaStatus;
-use hypha_node::{HyphaNodeCallback, HyphaNodeInfo};
+use hypha_node::{HyphaNodeCallback, HyphaNodeInfo, HyphaTopicCallback, HyphaTopicInfo};
 
 /// Write the name of `node` (`node.name` when the parameter file sets it) to `out`.
 /// `TooLarge` when `capacity` is too small; `out_len` then holds the length, and no
@@ -182,28 +183,6 @@ pub unsafe extern "C" fn hypha_node_state(
     })
 }
 
-/// Copy a snapshot of `node`, taken now, into `out` as a ROS 1 serialized
-/// `hypha_msgs/NodeIntrospection`.
-///
-/// `out_len` receives the snapshot length. When `capacity` is smaller, nothing is copied
-/// and `TooLarge` is returned; a retry takes a new snapshot, which may have grown. `out`
-/// may be null only when `capacity` is 0. The caller owns `out`.
-/// # Safety
-/// `node` must be a live node. `out` must be null or point to `capacity`
-/// writable bytes. `out_len` must point to a writable `size_t`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_introspect(
-    node: *const HyphaNode,
-    out: *mut u8,
-    capacity: usize,
-    out_len: *mut usize,
-) -> HyphaStatus {
-    try_guard(|| {
-        let session = unsafe { handle_ref(node) }?;
-        unsafe { write_encoded(&node_introspect(session), out, capacity, out_len) }
-    })
-}
-
 /// List every node registered on the bus: `callback` runs once for each, before the
 /// call returns. `InvalidArgument`: a null `callback`. `Backend`: the node registry
 /// cannot be inspected.
@@ -228,6 +207,36 @@ pub unsafe extern "C" fn hypha_list_nodes(
         callback(&raw const info, user_data);
     };
     status_of(list_nodes(&mut report))
+}
+
+/// List every stream of the domain, a topic and a schema, with its publishers and
+/// subscribers outside `node`: `callback` runs once for each, before the call returns. A
+/// topic of two schemas is listed twice. `name` is valid during the callback only.
+/// `InvalidArgument`: a null `node` or `callback`. `Backend`: the services cannot be read.
+/// `InvalidFrame`: after the listing, when a topic name could not be reported.
+///
+/// # Safety
+/// `node` is live or null. `user_data` is passed through to `callback` unexamined.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_list_topics(
+    node: *const HyphaNode,
+    callback: HyphaTopicCallback,
+    user_data: *mut c_void,
+) -> HyphaStatus {
+    try_guard(|| {
+        let session = unsafe { handle_ref(node) }?;
+        let callback = callback.ok_or(HyphaStatus::InvalidArgument)?;
+        let mut report = |port: &ListedServicePort<'_>| {
+            let info = HyphaTopicInfo {
+                name: port.name.as_ptr(),
+                schema_hash: port.schema_hash,
+                publishers: port.publishers,
+                subscribers: port.subscribers,
+            };
+            callback(&raw const info, user_data);
+        };
+        list_service_ports(session, &mut report).map_err(HyphaStatus::from)
+    })
 }
 
 /// Checks that `topic` is a canonical public topic name. `InvalidTopic`: a name the

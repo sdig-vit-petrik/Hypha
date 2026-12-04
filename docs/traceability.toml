@@ -248,7 +248,7 @@ tests = ["hypha_cycle/input_supervision", "cxx:test_input_supervision"]
 
 [[requirement]]
 id = "FSR-41"
-tests = ["hypha_node/runtime", "cxx:test_node_introspection"]
+tests = ["hypha_node/runtime", "hypha_ffi/abi_boundary_values", "cxx:test_node_health"]
 
 # Non-functional requirements
 

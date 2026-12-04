@@ -1,5 +1,5 @@
 //! The node runtime through its safe functions: cycle registration, inputs, steps, wake-ups,
-//! introspection rows, publisher loans, replay on simulated time, the replay lockstep and
+//! publisher loans, replay on simulated time, the replay lockstep and
 //! the clock driver; parameters and port tables; subscriptions, timers and `WaitSet` runs;
 //! the simulated-time switch. The C boundary keeps its argument and ownership contracts in
 //! `hypha_ffi/tests`; the rules below the node are tested in `hypha_cycle`, `hypha_cycle`
@@ -20,8 +20,6 @@ mod cycle_steps;
 mod cycle_wakeups;
 #[path = "runtime/in_place.rs"]
 mod in_place;
-#[path = "runtime/introspection.rs"]
-mod introspection;
 #[path = "runtime/loans.rs"]
 mod loans;
 #[path = "runtime/lockstep_chain.rs"]

@@ -478,13 +478,6 @@ TEST_F(TwistMuxBus, AnUntimedLockAndVelocityThatNeverArrivedLeaveTheNodeHealthy)
     EXPECT_TRUE(mux.lock("pause").untimed());
     EXPECT_TRUE(mux.velocity("navigation").untimed());
     EXPECT_EQ(mux.lock("pause").verdict(), hypha::InputVerdict::NeverArrived);
-    const auto introspection = hypha::introspect();
-    ASSERT_TRUE(introspection.has_value());
-    for (const auto& input : introspection->input_bindings) {
-        const bool untimed =
-            input.topic == topicFor("pause") || input.topic == topicFor("navigation");
-        EXPECT_EQ(input.silence_nanos == 0, untimed) << input.topic << " shows its limit";
-    }
 }
 
 TEST_F(TwistMuxBus, ANeverArrivedTimedLockMasksWithoutDegradingState)

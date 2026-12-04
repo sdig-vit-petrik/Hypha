@@ -30,7 +30,6 @@ pub mod replay_progress;
 pub mod replay_steps;
 mod runtime;
 mod schema;
-mod step_times;
 mod supervision;
 pub mod timer_schedule;
 mod trigger;
@@ -54,7 +53,6 @@ pub use runtime::{
     CycleHealth, CycleRuntime, CycleTime, EmissionBudget, OutputError, StagedMessage,
 };
 pub use schema::{ResolvedIdentity, SchemaFailure, SchemaHealth, SchemaState, SchemaTransport};
-pub use step_times::{StepSummary, StepTimes};
 pub use supervision::{FAULT_STAGNANT, FAULT_STALE, Supervision, SupervisionLimits};
 pub use trigger::{TriggerPorts, TriggerStep};
 

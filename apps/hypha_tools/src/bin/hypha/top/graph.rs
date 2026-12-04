@@ -1,7 +1,8 @@
-//! The node graph of the bus: which node publishes and which subscribes each topic,
-//! the health of every node, and the feedback loops between nodes.
+//! The node graph of the bus: which node publishes and which subscribes each topic, as
+//! the transport's listing names them, the health of every node, and the loops between
+//! nodes.
 
-use hypha_sdk::msgs::hypha_msgs::{NodeIntrospection, NodeState};
+use hypha_sdk::msgs::hypha_msgs::NodeState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -75,16 +76,14 @@ impl Health {
     }
 }
 
-/// How bad the loop is that an edge or a vertex belongs to.
+/// Whether an edge or a vertex belongs to a loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(crate) enum LoopLevel {
     /// In no loop.
     #[default]
     None,
-    /// In a loop that a rate cycle bounds.
+    /// In a loop between nodes.
     Feedback,
-    /// In a loop of event-driven units only.
-    Triggered,
 }
 
 /// Which vertices the graph has.
@@ -100,8 +99,8 @@ pub(crate) enum View {
 /// What a vertex stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VertexKind {
-    /// A node, with its health and whether it published a manifest.
-    Node { health: Health, manifest: bool },
+    /// A node, with its health.
+    Node { health: Health },
     /// A topic, with its publisher and subscriber counts.
     Topic { publishers: usize, subscribers: usize },
 }
@@ -157,35 +156,26 @@ pub(crate) struct Graph {
 pub(crate) struct NodeFacts<'a> {
     pub name: &'a str,
     pub health: Health,
-    pub manifest: Option<&'a NodeIntrospection>,
+    /// The topics the node publishes, by the transport's listing.
+    pub publishes: Vec<&'a str>,
+    /// The topics the node subscribes, by the transport's listing.
+    pub subscribes: Vec<&'a str>,
 }
 
 /// How the graph is built.
 pub(crate) struct Options<'a> {
     pub view: View,
-    /// Keep `/clock`, `/hypha/...` and the `~/state` and `~/introspection` topics.
+    /// Keep `/clock`, `/hypha/...` and the `~/state` topics.
     pub infrastructure: bool,
     /// Keep only vertices whose name contains this, and their neighbours.
     pub filter: &'a str,
 }
 
-/// The unit of a node that reads or writes a topic: index 0 is the node's callbacks,
-/// index `1 + i` its cycle `i`.
-type UnitList = Vec<usize>;
-
-/// The topics one node reads and writes, after `~/` and wildcards are resolved.
-struct NodeEnds {
-    publishes: Vec<(String, UnitList)>,
-    subscribes: Vec<(String, UnitList)>,
-    /// Per unit: true when it runs on events rather than on a period.
-    event_driven: Vec<bool>,
-}
-
-/// The publishers and subscribers of one topic, as (node index, units).
+/// The publishers and subscribers of one topic, as node indices.
 #[derive(Default)]
 struct TopicEnds {
-    publishers: Vec<(usize, UnitList)>,
-    subscribers: Vec<(usize, UnitList)>,
+    publishers: Vec<usize>,
+    subscribers: Vec<usize>,
 }
 
 /// One topic carried from one node to another; `from == to` for a self loop.
@@ -196,45 +186,21 @@ struct NodeLink {
     level: LoopLevel,
 }
 
-/// The unit index of the node's callbacks.
-const CALLBACKS: usize = 0;
-
-/// Builds the graph of `nodes`. `bus_topics` are the topics seen on the bus; a
-/// wildcard subscription is drawn against the ones it matches.
-pub(crate) fn build<'t>(
-    nodes: &[NodeFacts<'_>],
-    bus_topics: impl Iterator<Item = &'t str>,
-    options: &Options<'_>,
-) -> Graph {
+/// Builds the graph of `nodes`.
+pub(crate) fn build(nodes: &[NodeFacts<'_>], options: &Options<'_>) -> Graph {
     let names: BTreeSet<&str> = nodes.iter().map(|node| node.name).collect();
-    let mut universe: BTreeSet<String> = bus_topics.map(str::to_string).collect();
-    for node in nodes {
-        let Some(manifest) = node.manifest else { continue };
-        for row in &manifest.publishers {
-            universe.insert(resolve(node.name, &row.topic));
-        }
-    }
-
+    let shown = |topic: &&str| options.infrastructure || !is_infrastructure(topic, &names);
     let mut topics: BTreeMap<String, TopicEnds> = BTreeMap::new();
-    let mut event_driven: Vec<Vec<bool>> = Vec::with_capacity(nodes.len());
     for (index, node) in nodes.iter().enumerate() {
-        let ends = node_ends(node, &universe);
-        for (topic, units) in ends.publishes {
-            let hidden = !options.infrastructure && is_infrastructure(&topic, &names);
-            if !hidden {
-                topics.entry(topic).or_default().publishers.push((index, units));
-            }
+        for topic in node.publishes.iter().copied().filter(shown) {
+            topics.entry(topic.to_owned()).or_default().publishers.push(index);
         }
-        for (topic, units) in ends.subscribes {
-            let hidden = !options.infrastructure && is_infrastructure(&topic, &names);
-            if !hidden {
-                topics.entry(topic).or_default().subscribers.push((index, units));
-            }
+        for topic in node.subscribes.iter().copied().filter(shown) {
+            topics.entry(topic.to_owned()).or_default().subscribers.push(index);
         }
-        event_driven.push(ends.event_driven);
     }
 
-    let links = grade_links(nodes.len(), &topics, &event_driven);
+    let links = grade_links(nodes.len(), &topics);
     let loops = collect_loops(nodes, &links);
     let graph = match options.view {
         View::Nodes => nodes_view(nodes, &links),
@@ -245,94 +211,13 @@ pub(crate) fn build<'t>(
     filtered
 }
 
-/// `~/x` of node `n` is `/n/x`; any other name is returned as written.
-fn resolve(node: &str, topic: &str) -> String {
-    match topic.strip_prefix("~/") {
-        Some(rest) => format!("/{node}/{rest}"),
-        None => topic.to_string(),
-    }
-}
-
 /// Framework plumbing rather than application data flow.
 fn is_infrastructure(topic: &str, nodes: &BTreeSet<&str>) -> bool {
     if topic == "/clock" || topic.starts_with("/hypha/") {
         return true;
     }
     let Some(rest) = topic.strip_prefix('/') else { return false };
-    let owner = rest.strip_suffix("/state").or_else(|| rest.strip_suffix("/introspection"));
-    owner.is_some_and(|name| nodes.contains(name))
-}
-
-/// The topics of one node with the units that write and read them.
-fn node_ends(node: &NodeFacts<'_>, universe: &BTreeSet<String>) -> NodeEnds {
-    let mut ends =
-        NodeEnds { publishes: Vec::new(), subscribes: Vec::new(), event_driven: vec![true] };
-    let Some(manifest) = node.manifest else { return ends };
-
-    for cycle in &manifest.cycles {
-        let periodic = cycle.has_period && cycle.triggers.is_empty();
-        ends.event_driven.push(!periodic);
-    }
-    let unit_count = ends.event_driven.len();
-    let cycle_unit = |name: &str| -> Option<usize> {
-        let position = manifest.cycles.iter().position(|cycle| cycle.name == name)?;
-        position.checked_add(1)
-    };
-
-    for row in &manifest.publishers {
-        let owner = if row.output_cycle.is_empty() { None } else { cycle_unit(&row.output_cycle) };
-        let units: UnitList = match owner {
-            Some(unit) => vec![unit],
-            None => (0..unit_count).collect(),
-        };
-        ends.publishes.push((resolve(node.name, &row.topic), units));
-    }
-
-    for row in &manifest.subscribers {
-        let mut units: UnitList = Vec::new();
-        for binding in &manifest.input_bindings {
-            if binding.subscriber_id != row.id {
-                continue;
-            }
-            if let Some(unit) = cycle_unit(&binding.cycle) {
-                units.push(unit);
-            }
-        }
-        let pattern = resolve(node.name, &row.topic);
-        for (position, cycle) in manifest.cycles.iter().enumerate() {
-            let triggers_here =
-                cycle.triggers.iter().any(|trigger| resolve(node.name, trigger) == pattern);
-            if triggers_here {
-                units.push(position.saturating_add(1));
-            }
-        }
-        if units.is_empty() {
-            units.push(CALLBACKS);
-        }
-        units.sort_unstable();
-        units.dedup();
-        for topic in expand(&pattern, universe) {
-            ends.subscribes.push((topic, units.clone()));
-        }
-    }
-    ends
-}
-
-/// The topics a subscription reads: the pattern's matches, or the pattern itself when
-/// nothing matches (yet).
-fn expand(pattern: &str, universe: &BTreeSet<String>) -> Vec<String> {
-    if !pattern.contains('*') {
-        return vec![pattern.to_string()];
-    }
-    let matches: Vec<String> = universe
-        .iter()
-        .filter(|topic| hypha_sdk::topic_matches_pattern(pattern, topic))
-        .cloned()
-        .collect();
-    if matches.is_empty() {
-        return vec![pattern.to_string()];
-    }
-    matches
+    rest.strip_suffix("/state").is_some_and(|name| nodes.contains(name))
 }
 
 #[path = "graph_dot.rs"]
@@ -353,7 +238,7 @@ pub(crate) fn set<T>(slice: &mut [T], index: usize, value: T) {
 fn node_vertex(node: &NodeFacts<'_>) -> Vertex {
     Vertex {
         name: node.name.to_string(),
-        kind: VertexKind::Node { health: node.health, manifest: node.manifest.is_some() },
+        kind: VertexKind::Node { health: node.health },
         level: LoopLevel::None,
         self_loop: false,
     }
@@ -413,14 +298,8 @@ fn topics_view(
             level: topic_level,
             self_loop: false,
         });
-        let mut publishers: BTreeSet<usize> = BTreeSet::new();
-        for (node, _) in &ends.publishers {
-            publishers.insert(*node);
-        }
-        let mut subscribers: BTreeSet<usize> = BTreeSet::new();
-        for (node, _) in &ends.subscribers {
-            subscribers.insert(*node);
-        }
+        let publishers: BTreeSet<usize> = ends.publishers.iter().copied().collect();
+        let subscribers: BTreeSet<usize> = ends.subscribers.iter().copied().collect();
         for node in publishers {
             let level = worst_link(links, topic, Some(node), None);
             edges.push(Edge { from: node, to: topic_index, label: String::new(), level });

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use hypha_core::message::MessageIdentity;
 use hypha_core::port::TopicSpec;
-use hypha_msgs::hypha_msgs::{NodeIntrospection, NodeState};
+use hypha_msgs::hypha_msgs::NodeState;
 
 use crate::node::HyphaNode;
 use crate::qos::{Declaration, HyphaQos, read_declaration};
@@ -27,8 +27,6 @@ pub struct HyphaPublisher {
     /// The sequence number the last frame took. A publisher is still used from one thread
     /// at a time.
     pub(crate) next_sequence: Arc<std::sync::atomic::AtomicU64>,
-    /// The publisher row of the node introspection, removed with this publisher.
-    pub(crate) introspection: crate::introspection::IntrospectionRow,
     /// Set when the node that made this publisher left the bus: nothing is sent then.
     pub(crate) node_left: Arc<std::sync::atomic::AtomicBool>,
     /// The node's count of the samples its own publishers sent; `None` for a publisher of
@@ -78,21 +76,14 @@ impl PublisherSettings {
 }
 
 /// The node's own report topics and the one type each carries.
-const REPORT_TOPICS: [(&str, &str, &str); 2] = [
-    (
-        "state",
-        <NodeState as MessageIdentity>::TYPE_NAME,
-        <NodeState as MessageIdentity>::SCHEMA_HASH,
-    ),
-    (
-        "introspection",
-        <NodeIntrospection as MessageIdentity>::TYPE_NAME,
-        <NodeIntrospection as MessageIdentity>::SCHEMA_HASH,
-    ),
-];
+const REPORT_TOPICS: [(&str, &str, &str); 1] = [(
+    "state",
+    <NodeState as MessageIdentity>::TYPE_NAME,
+    <NodeState as MessageIdentity>::SCHEMA_HASH,
+)];
 
-/// Refuses a publisher of another type than the report's on the node's own `~/state`
-/// or `~/introspection`: a tool reads those topics by their type.
+/// Refuses a publisher of another type than the report's on the node's own `~/state`: a
+/// tool reads that topic by its type.
 fn refuse_a_foreign_report_type(
     node: &HyphaNode,
     name: &str,
@@ -166,14 +157,6 @@ pub(crate) fn open_publisher(
         next_sequence: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         node_left: Arc::clone(&node.left),
         node_sent: None,
-        introspection: crate::introspection::IntrospectionRow::new(
-            &node.introspection,
-            crate::introspection::Row::Publisher(hypha_core::introspection::EndpointRow {
-                latched: settings.latch,
-                md5: md5.to_owned(),
-                ..hypha_core::introspection::EndpointRow::new(name, data_type)
-            }),
-        ),
     })
 }
 

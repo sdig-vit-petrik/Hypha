@@ -33,7 +33,7 @@ destroyed.
 - A loop of triggered cycles alone fails with `Timeout` on simulated time. Put a rate cycle in
   the loop (section 6.6).
 - A callback that throws does not reach `main`: the run counts `Panic` and goes on
-  (`callback_failures` of `hypha::nodeState()`).
+  (logged; a cycle's count is `Cycle::health()`).
 - `run()` returns a result; ignoring it is a compiler diagnostic.
 - `subscriberCount()` shows a connected subscriber, not a delivered sample.
 

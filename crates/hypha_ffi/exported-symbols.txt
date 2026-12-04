@@ -44,6 +44,7 @@ T hypha_input_source_create
 T hypha_input_source_destroy
 T hypha_last_error
 T hypha_list_nodes
+T hypha_list_topics
 T hypha_loan_drop
 T hypha_loan_send
 T hypha_loan_shrink
@@ -54,7 +55,6 @@ T hypha_node_config
 T hypha_node_create
 T hypha_node_default_waitset
 T hypha_node_destroy
-T hypha_node_introspect
 T hypha_node_name
 T hypha_node_ok
 T hypha_node_set_checks

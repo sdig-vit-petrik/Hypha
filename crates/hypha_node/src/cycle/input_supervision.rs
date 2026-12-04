@@ -141,14 +141,7 @@ fn attach_supervision(
     registration
         .runtime
         .set_supervision(binding_index as usize, limits, ignored)
-        .map_err(Error::from_code)?;
-    super::state::refresh_input_row(
-        &registration.input_rows,
-        &registration.input_options,
-        &registration.runtime,
-        binding_index as usize,
-    );
-    Ok(())
+        .map_err(Error::from_code)
 }
 
 impl From<SupervisionLimits> for HyphaSupervisionLimits {

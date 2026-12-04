@@ -11,16 +11,16 @@ endpoints and calls `run()` or `runFor()` (`examples/scan_cycle/test/test_scan_c
 `hypha/node.h` (`Node`, name rules), `hypha/raw.h` (`RunResult`), `hypha/application_node.h`,
 `hypha/topic.h` (`~/x`); the run is execution-model.md §4.
 
-- Node report: `runNode` publishes `hypha::introspect()` latched on `~/introspection` and
-  `hypha::nodeState()` on `~/state` every second (section 9.1). While `~/state` has no
-  subscriber, the state is neither built nor sent. A program with its own `main()`
-  gets neither, nor the refusal of unread parameters: it publishes both itself and checks
+- Node report: `runNode` publishes `hypha::nodeState()` on `~/state` every second
+  ([parameters.md](parameters.md) §9.1). While `~/state` has no subscriber, the state is
+  neither built nor sent. A program with its own `main()` gets neither the state nor the
+  refusal of unread parameters: it publishes the state itself and checks
   `config().unreadKeys()`.
 - Input state: the bindings of one topic give one input with the worst verdict. An
   `Arrivals` input without a new sample is still usable, and `setIgnored(true)` makes an input
   ok, so `inputsOk()` and the state agree. Each change is logged (section 5.4, "Input
   supervision").
-- A publisher of another type on the node's own `~/state` or `~/introspection` is refused with
+- A publisher of another type on the node's own `~/state` is refused with
   `InvalidTopic` (`~/state carries hypha_msgs/NodeState, not <type>`); under `runNode` the
   start exits 70.
 - `HYPHA_DOMAIN` separates whole systems on one host (interface-specification.md).
@@ -90,9 +90,9 @@ delays no sample; it only delays the caller's own loop.
 
 ### 2.4 Counters
 
-`hypha::nodeState()` (`hypha/introspection.h`) returns the node's `~/state` record: its callbacks,
-failed and slow callbacks, cycles and log counters, as `hypha top` shows them. A subscriber's
-counters are `sub.metrics()` ([qos.md](qos.md) §7).
+`hypha::nodeState()` (`hypha/introspection.h`) returns the node's `~/state` record: its required
+inputs, checks and log counters, as `hypha top` shows them. A cycle's step times are
+`cycle.health()`. A subscriber's counters are `sub.metrics()` ([qos.md](qos.md) §7).
 
 ### 2.5 A worker thread ends at the node's stop
 

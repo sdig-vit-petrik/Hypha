@@ -1,16 +1,15 @@
 #pragma once
 
 /// @file
-/// The introspection snapshot of this node and the node state judged from its inputs.
+/// The node state judged from its inputs, and the checks the application reports.
 ///
-///     const auto snapshot = hypha::introspect();
-///     for (const hypha_msgs::IntrospectedEndpoint& row : snapshot->subscribers) { ... }
+///     const auto state = hypha::nodeState();
+///     for (const hypha_msgs::RequiredInput& input : state->inputs) { ... }
 
 #include "hypha/backend/introspection.h"
 #include "hypha/backend/ros1_codec.h"
 #include "hypha/backend/session.h"
 #include "hypha/status.h"
-#include <hypha_msgs/NodeIntrospection.h>
 #include <hypha_msgs/NodeState.h>
 
 #include <cstdint>
@@ -44,16 +43,6 @@ std::expected<M, Status> readNodeRecord(Reader read, const char* call)
 }
 
 }  // namespace detail
-
-/// @brief A snapshot of this node, taken now.
-/// @return The snapshot, or the status that refused it.
-/// @throws std::runtime_error before a Node exists.
-inline std::expected<hypha_msgs::NodeIntrospection, Status> introspect()
-{
-    return detail::readNodeRecord<hypha_msgs::NodeIntrospection>(
-        backend::readIntrospection, "introspect()"
-    );
-}
 
 /// @brief The state of this node, judged now from the inputs' ok bits and the checks of the
 ///        application (`DiagnosticUpdater`): `WAITING` while a required input never arrived,

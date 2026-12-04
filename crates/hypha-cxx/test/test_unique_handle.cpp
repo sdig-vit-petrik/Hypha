@@ -141,9 +141,6 @@ TEST(TextReaders, ANullHandleIsRefusedWithTheStatusOfTheCAbi)
     const auto name = hypha::backend::readNodeName(nullptr);
     ASSERT_FALSE(name.has_value());
     EXPECT_EQ(name.error().code, hypha::Status::InvalidArgument);
-
-    size_t length = 0;
-    EXPECT_EQ(::hypha_node_introspect(nullptr, nullptr, 0, &length), HYPHA_STATUS_INVALID_ARGUMENT);
 }
 
 }  // namespace

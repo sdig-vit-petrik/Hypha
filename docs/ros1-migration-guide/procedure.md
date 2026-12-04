@@ -282,7 +282,7 @@ What changed and why:
   user for it, do not choose it yourself.
 - `hypha::runNode` loads the TOML file of `argv[1]` (optional), constructs the node (`hypha::config()`
   works there; the process has not joined the bus), joins the bus, calls `setup()`, starts the cycle,
-  checks that every parameter key was read, reports the node (manifest, `~/introspection`, `~/state`)
+  checks that every parameter key was read, reports the node state on `~/state`
   and runs until a stop. Its error line names the phase: `node failed in <phase>: <what>`. It returns 78
   when the configuration is refused before the run (the file, an unread key, a
   `hypha::ParameterError`, a QoS mismatch), 70 when the run fails or `failRun(reason)` is called
@@ -412,9 +412,8 @@ Reading the diff is not verification. Run the binary.
 
 1. Start the node with its TOML file in a shell with `HYPHA_DOMAIN=<name>`, and use that domain for every
    tool and peer below.
-2. Read the manifest on `~/introspection` (`hypha topic echo /<node>/introspection`, or
-   `hypha::introspect()`). Compare its endpoints and cycle rows with the TOML file: the resolved topics
-   and the rate.
+2. Run `hypha node info <node>`. Compare its publications and subscriptions with the TOML file: the
+   resolved topics. `hypha topic hz` on an output shows the rate.
 3. `hypha topic list` shows every inventory topic the node has opened, with its type, sent or not (`-v`
    adds publishers and subscribers). A missing inventory topic has not been opened by anyone yet.
 4. With no input publisher, `hypha topic echo /<node>/state` (published by `runNode`) shows `WAITING`,

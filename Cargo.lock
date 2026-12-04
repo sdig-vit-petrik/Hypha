@@ -1478,7 +1478,6 @@ dependencies = [
 name = "hypha_cycle"
 version = "0.3.0"
 dependencies = [
- "criterion",
  "hypha_core",
  "hypha_msgdef",
  "hypha_msgs",

@@ -2,7 +2,7 @@
 
 mod common;
 use crate::common::c_text_opt as c_text;
-use crate::common::{config_value, stored_text, unique};
+use crate::common::{config_value, create_node, stored_text, unique};
 
 use std::os::raw::c_void;
 use std::ptr;
@@ -86,4 +86,40 @@ fn node_and_parameter_apis_report_invalid_arguments() {
     );
     assert!(callbacks > 0);
     unsafe { hypha_node_destroy(node) };
+}
+
+/// `(name, schema_hash, publishers, subscribers)` of each listed stream.
+type Listed = Vec<(String, u64, usize, usize)>;
+
+extern "C" fn collect_topic(info: *const HyphaTopicInfo, user_data: *mut c_void) {
+    let (listed, info) = unsafe { (&mut *user_data.cast::<Listed>(), &*info) };
+    let name = unsafe { std::ffi::CStr::from_ptr(info.name) }.to_string_lossy().into_owned();
+    listed.push((name, info.schema_hash, info.publishers, info.subscribers));
+}
+
+#[test]
+fn a_topic_listing_counts_the_ports_of_other_nodes_only() {
+    let topic = format!("/{}", unique("listed"));
+    let (owner, reader) =
+        (create_node(&unique("lists_owner")), create_node(&unique("lists_reader")));
+    let (publisher, subscriber) = unsafe { common::replay::create_pubsub(owner, &topic, 1) };
+    let listing = |node: *mut HyphaNode| {
+        let mut listed = Listed::new();
+        let status =
+            unsafe { hypha_list_topics(node, Some(collect_topic), (&raw mut listed).cast()) };
+        assert_eq!(status, HyphaStatus::Ok);
+        listed
+            .into_iter()
+            .filter(|row| row.0 == topic)
+            .map(|row| (row.2, row.3))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(listing(reader), [(1, 1)], "the other node's publisher and subscriber");
+    assert_eq!(listing(owner), [(0, 0)], "a node's own ports are left out");
+    unsafe {
+        hypha_subscriber_destroy(subscriber);
+        hypha_publisher_destroy(publisher);
+        hypha_node_destroy(owner);
+        hypha_node_destroy(reader);
+    }
 }

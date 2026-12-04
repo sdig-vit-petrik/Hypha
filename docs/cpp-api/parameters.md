@@ -82,8 +82,7 @@ for (const auto sensor : settings.list("sensors")) {
 - Unread keys: `unreadKeys()` lists, sorted, the keys under a view that nothing read (`node.name`
   excluded; a list field as `list[index].field`). `runNode` exits 78 if one remains after `setup()` and
   cycle start; a custom `main()` checks `hypha::config().unreadKeys()` itself. The parameter file is
-  the node's configuration: `hypha param dump <file>` reads it, and `~/introspection` holds no copy
-  (#333).
+  the node's configuration: `hypha param dump <file>` reads it (#333).
 - Keys set on purpose and not read (#119). Two ways keep a key out of `unreadKeys()` without
   deleting it; a typo beside them is still refused. Each is logged once at info with its reason.
   - In code, `cfg.ignore(keyOrPrefix, reason)` marks a key, table or list entry as read by a branch the
@@ -170,23 +169,20 @@ file>`. One file may appear in two branches with disjoint keys. Node creation fa
 
 Reference: `hypha/config.h` and `hypha/config_list.h`, which it includes.
 
-### 9.1 Node introspection
+### 9.1 Node state
 
-`hypha::introspect()` returns the node as a `hypha_msgs::NodeIntrospection`: its identity and every
-live endpoint, cycle and cycle input binding with its effective settings.
 `hypha::nodeState()` returns the `hypha_msgs::NodeState` that `runNode` publishes on `~/state`. Its
 `state` is `WAITING` while a required input never arrived, else `DEGRADED` while one is not ok or an
 application check is at `ERROR` or `STALE` (`hypha::reportChecks`, section 2.7), else `INPUTS_USABLE`.
 
-Each `CycleState` row carries the step-time distribution, in host monotonic nanoseconds: median, 90th
-and 99th percentile of every step since commit (`step_p50_nanos`, `step_p90_nanos`, `step_p99_nanos`),
-the same for the last 10 to 20 seconds with their longest (`recent_step_*`), and `last_step_nanos` and
-`max_step_nanos`. A quantile is the upper edge of a bucket of a fixed histogram (16 buckets per power of
-two): at most 1/16 above the true value, never below. `hypha topic delay <input> <output>` gives the
-time from an input to an output instead ([tools.md](../tools.md)).
+A cycle's step times are `cycle.health()` (steps, last and longest step, overruns), in the
+process only. `hypha topic delay <input> <output>` gives the time from an input to an output
+([tools.md](../tools.md)).
 
-A program with its own `main()` publishes both itself. `hypha node` and `hypha top`
-([tools.md](../tools.md)) show them. The fields are in
-`crates/hypha_msgs/msg/hypha_msgs/NodeIntrospection.msg`, `NodeState.msg` and the row messages; row
-rules and counters in `hypha/introspection.h`. C ABI: `hypha_node_introspect` and `hypha_node_state`
-return `TooLarge` with the needed length.
+A program with its own `main()` publishes the state itself. `hypha top` ([tools.md](../tools.md))
+shows it. The fields are in `crates/hypha_msgs/msg/hypha_msgs/NodeState.msg` and
+`RequiredInput.msg`. C ABI: `hypha_node_state` returns `TooLarge` with the needed length.
+
+`hypha::listTopics()` (`hypha/raw_api.h`) lists every stream of the domain with its publishers and
+subscribers outside this node; it throws before a Node exists. `hypha node info` and `hypha top`
+build the graph of the nodes from the same listing.
