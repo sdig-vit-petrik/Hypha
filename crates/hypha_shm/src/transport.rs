@@ -236,7 +236,7 @@ impl Transport {
         let control =
             Control::open_or_create(&registry, &stream, &spec.qos, true, self.session.name())?;
         let policy = control.policy().clone();
-        announce_pool(spec, &policy, max_payload, initial_payload)?;
+        announce_pool(spec, &policy, max_payload, initial_payload);
         let settings = PublisherSettings {
             session: Arc::clone(&self.session),
             control: Arc::new(control),
@@ -320,30 +320,29 @@ fn refuse_reserved(topic: &str) {
     }
 }
 
-/// Log the pool a publisher of `spec` reserves, and refuse a bounded one that `/dev/shm`
-/// cannot hold.
+/// Log the pool a publisher of `spec` may reserve, and warn of a bounded one that `/dev/shm`
+/// cannot hold whole.
 fn announce_pool(
     spec: &TopicSpec,
     policy: &hypha_core::port::QosPolicy,
     max_payload: Option<usize>,
     initial_payload: usize,
-) -> Result<(), PortError> {
+) {
     let pool = crate::qos::pool_size(&spec.name, policy, spec.loaned_samples, initial_payload);
     if let Some(payload) = max_payload {
         let level =
             if pool.bytes >= NOTEWORTHY_POOL_BYTES { log::Level::Info } else { log::Level::Debug };
         log::log!(target: "hypha/transport", level,
-            "hypha_shm: topic '{}' publisher pool: {} samples of {} bytes, {} bytes of shared memory, \
-             reserved at creation; policy {policy}, {} loans",
+            "hypha_shm: topic '{}' publisher pool: {} samples of {} bytes, {} bytes of shared memory \
+             at most, reserved as slots are used; policy {policy}, {} loans",
             spec.name, pool.samples, pool.sample_bytes, pool.bytes, spec.loaned_samples);
-        crate::shm_capacity::check(&spec.name, pool.samples, payload)?;
+        crate::shm_capacity::check(&spec.name, pool.samples, payload);
     } else {
         log::info!(target: "hypha/transport",
             "hypha_shm: topic '{}' has a growable payload: its first port is {} samples of {} bytes ({} bytes); \
              a larger loan replaces the port with one of twice the slot size. Name a payload bound to size the pool",
             spec.name, pool.samples, pool.sample_bytes, pool.bytes);
     }
-    Ok(())
 }
 
 /// A watch of the graph event, read on the caller's own thread.

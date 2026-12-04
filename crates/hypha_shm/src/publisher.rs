@@ -30,8 +30,10 @@ struct PortSync {
     epoch: u64,
     /// The depth of each subscriber slot's queue; 0 for a free slot.
     depths: Vec<usize>,
-    /// Where the next free slot is looked for.
-    cursor: usize,
+    /// Which payload slots this publisher has reserved (§6.1): a slot is reserved the first
+    /// time it is claimed, and the lowest free slot is claimed first, so a pool costs the
+    /// slots it held at once, not all it has.
+    reserved: Vec<bool>,
     /// The slot kept for late subscribers, of a latched publisher.
     latched: Option<usize>,
 }
@@ -84,7 +86,7 @@ impl Port {
         let sync = PortSync {
             epoch: u64::MAX,
             depths: vec![0; control.subscriber_slots()],
-            cursor: 0,
+            reserved: vec![false; shape.slots],
             latched: None,
         };
         Ok(Self { id, entry, segment, pool: Arc::new(pool), sync: Mutex::new(sync) })
@@ -134,25 +136,38 @@ impl Port {
         }
     }
 
-    /// Claim a free slot for a loan.
-    fn claim(&self, shared: &Shared) -> Option<SlotMut> {
-        let masks = self.segment.masks()?;
+    /// Claim the lowest free slot for a loan, reserving its pages the first time.
+    ///
+    /// # Errors
+    /// [`PortError::ResourceLimit`] when `/dev/shm` has no room for a slot not used before.
+    fn claim(&self, shared: &Shared) -> Result<Option<SlotMut>, PortError> {
+        let Some(masks) = self.segment.masks() else { return Ok(None) };
         let mut sync = locked(&self.sync);
         self.sync_subscribers(shared, &mut sync);
-        let slots = masks.slots();
-        for step in 0..slots {
-            let slot = sync.cursor.wrapping_add(step).checked_rem(slots)?;
+        for slot in 0..masks.slots() {
             if !masks.claim(slot) {
                 continue;
             }
+            if !sync.reserved.get(slot).copied().unwrap_or(false) {
+                if let Err(cause) = self.segment.reserve_slot(slot) {
+                    masks.unloan(slot);
+                    log::error!(target: "hypha/transport",
+                        "hypha_shm: topic '{}': cannot reserve slot {slot} of {} bytes in /dev/shm: {cause}; \
+                         free /dev/shm or enlarge it (container: shm_size or the tmpfs volume)",
+                        shared.topic, self.segment.shape().slot_size);
+                    return Err(PortError::ResourceLimit);
+                }
+                if let Some(reserved) = sync.reserved.get_mut(slot) {
+                    *reserved = true;
+                }
+            }
             if let Some(view) = self.pool.slot_mut(slot) {
-                sync.cursor = slot.wrapping_add(1);
-                return Some(view);
+                return Ok(Some(view));
             }
             // A loan of this process is still dropping its view of the slot.
             masks.unloan(slot);
         }
-        None
+        Ok(None)
     }
 
     /// Hand the loaned `slot` to every current subscriber and wake them.
@@ -324,7 +339,13 @@ impl Publisher {
                 return Err(cause);
             }
         };
-        let claimed = port.claim(shared);
+        let claimed = match port.claim(shared) {
+            Ok(claimed) => claimed,
+            Err(cause) => {
+                shared.loans.fetch_sub(1, Ordering::AcqRel);
+                return Err(cause);
+            }
+        };
         self.observe_refusal(claimed.is_none());
         let Some(slot) = claimed else {
             shared.loans.fetch_sub(1, Ordering::AcqRel);

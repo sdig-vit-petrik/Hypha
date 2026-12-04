@@ -170,7 +170,7 @@ impl Graph {
         let len =
             file.metadata().map_err(|cause| failed("cannot read the graph event", cause))?.len();
         if len < page {
-            hypha_sys::shm::preallocate(&file, page)
+            hypha_sys::shm::preallocate(&file, 0, page)
                 .map_err(|cause| failed("cannot size the graph event", cause))?;
         }
         let page = usize::try_from(page).unwrap_or(4096);

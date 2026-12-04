@@ -257,18 +257,19 @@ pub fn page_size() -> u64 {
     u64::try_from(size).ok().filter(|size| *size > 0).unwrap_or(4096)
 }
 
-/// Reserve the blocks of the first `len` bytes of `file`, growing it to `len`, so a later
-/// write into a mapping of it cannot fail for want of space (no SIGBUS on a full
+/// Reserve the blocks of the `len` bytes of `file` at `offset`, growing it to their end, so
+/// a later write into a mapping of them cannot fail for want of space (no SIGBUS on a full
 /// `/dev/shm`).
 ///
 /// # Errors
 /// The failure of `posix_fallocate`, `ENOSPC` when the file system is full.
 #[cfg(target_os = "linux")]
-pub fn preallocate(file: &File, len: u64) -> std::io::Result<()> {
-    let len = libc::off_t::try_from(len)
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+pub fn preallocate(file: &File, offset: u64, len: u64) -> std::io::Result<()> {
+    let invalid = |_| std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    let offset = libc::off_t::try_from(offset).map_err(invalid)?;
+    let len = libc::off_t::try_from(len).map_err(invalid)?;
     // SAFETY: a plain system call on a valid open file descriptor; no memory is passed.
-    let result = unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, len) };
+    let result = unsafe { libc::posix_fallocate(file.as_raw_fd(), offset, len) };
     if result == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(result)) }
 }
 

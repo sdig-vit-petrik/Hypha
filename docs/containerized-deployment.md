@@ -157,20 +157,24 @@ publishers, 16 subscribers, depth 32) gives 16 × (32 + 2) + 1 + 2 = 547 slots, 
 bounded to 64 KiB needs about 36 MB. The framework topics (`/clock`, `/clock_progress`, 32 subscribers,
 depth 32) give 1091 slots. The table is for the 1091 slots:
 
-| Payload limit of the topic | Segment |
+| Payload limit of the topic | Segment, at most |
 |---|---|
 | 8 B (`/clock`, exact for a fixed-size message) | 0.07 MB |
 | 256 B | 0.3 MB |
 | 64 KiB | 72 MB |
 | 1 MiB | 1.1 GB |
 
-A segment is reserved whole when its publisher is created (`posix_fallocate`), so the
-sum of all segments is the memory the bus uses, from the start.
+A segment is sparse, as iceoryx2's are. A publisher reserves a slot (`posix_fallocate`)
+the first time it uses it, and uses the lowest free slot first. So a topic costs the slots
+its subscribers hold at once, not the table's size. The nav2d system of the playground
+(12 nodes, 73 streams) uses a few MB.
 
-- **Too small a volume refuses the publisher.** Its creation fails with `ResourceLimit`
-  and logs `topic '<t>' needs <n> bytes of shared memory for its publisher pool …;
-  /dev/shm has <f> bytes free`. No later write can fail, so no node dies of SIGBUS.
-  Size the volume from those numbers, or lower the topic's payload limit
+- **A full volume fails the loan, not the node.** A loan that needs a slot not used
+  before fails with `ResourceLimit` when `/dev/shm` has no room, and logs `cannot reserve
+  slot <n> of <b> bytes in /dev/shm`. No write can fail, so no node dies of SIGBUS.
+- At creation a publisher whose full pool exceeds the free space logs `a full publisher
+  pool needs <n> bytes …; /dev/shm has <f> bytes free`. It is a warning: size the volume
+  for the slots in use, or lower the topic's payload limit
   (`hypha::maxPayloadDynamic(bytes)`) or the limits of its policy (`hypha::Qos`).
 - Growable publishers (a variable-size message without `maxPayloadDynamic`) start with
   small slots. A larger loan replaces the segment with one of twice the slot size; the
@@ -274,7 +278,7 @@ Every node logs to its container's stderr (`docker compose logs <service>`).
 | `hypha_shm: cannot open the registry lock: Permission denied (os error 13)` at node creation | a container runs with another `user:` | give every container of the domain the same numeric `user:` |
 | `no publisher connected to topic '<t>' in domain '<d>' after <n> ms` | the publisher is not running, runs in another domain, is on another `hypha-shm`, or sends another type or version of the type (another MD5) | check `HYPHA_DOMAIN` and that every container mounts the same `hypha-shm`; `hypha topic list -v` shows the types and MD5s published on the topic |
 | `<n> topics of another hypha build are in this domain: they are not visible to this build` | containers run hypha builds from before and after the streams of #209 | use one hypha build in all containers; reset the bus |
-| `needs <n> bytes of shared memory for its publisher pool` or `cannot reserve <n> bytes of shared memory` (`ResourceLimit`) | `hypha-shm` is too small for the topic's segment | enlarge `size=`, or lower the topic's payload limit or its policy |
+| `cannot reserve slot <n> of <b> bytes in /dev/shm` or `cannot reserve <n> bytes of shared memory` (`ResourceLimit`) | `hypha-shm` is full | enlarge `size=`, or lower the topic's payload limit or its policy |
 | `depth <d> exceeds the <n> the stream's QoS policy allows` | a subscriber asks for a queue deeper than the topic's policy allows | use depth 0 (the stream's depth) or at most `<n>`; a deeper queue needs a creator that declares a deeper policy |
 | `topic '<t>' refused a frame: CRC mismatch` | something writes into `hypha-shm` | see §5 |
 | `refuses loans although this publisher is below its loan limit` | the publisher's pool is exhausted or corrupted | restart that node |

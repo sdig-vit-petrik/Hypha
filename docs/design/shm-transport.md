@@ -107,8 +107,11 @@ slot mask and resets its ring before it delivers to the new one (SHM-P4).
 
 ### 6.1 Publisher segment
 
-One file per publisher port, sized and pre-allocated with `posix_fallocate` before it is
-mapped. A full `/dev/shm` fails the create with `ENOSPC`; no later write can raise SIGBUS
+One file per publisher port, sized whole but sparse, as iceoryx2's are. Its control part
+is reserved with `posix_fallocate` before it is mapped. A payload slot is reserved the
+first time the publisher claims it, and the publisher claims the lowest free slot, so a
+pool costs the slots it held at once, not its full size. A full `/dev/shm` fails the
+create (control part) or the loan (slot) with `ResourceLimit`; no write can raise SIGBUS
 (SHM-D1).
 
 ```
@@ -123,7 +126,7 @@ mapped. A full `/dev/shm` fails the create with `ENOSPC`; no later write can rai
 
 The pool holds `subscribers x (depth + 2) + 1 + loans` slots, the same count as before, so
 `PoolSize` and its documentation do not change. Nothing is allocated on the heap after the
-port is open (SHM-D3).
+port is open (SHM-D3); `/dev/shm` pages are, a slot at a time (SHM-D1).
 
 ### 6.2 Slot ownership
 
@@ -208,7 +211,7 @@ bounded publisher never grows.
 | `Mapping::atomics_u64/u32(offset, count)` | aligned, in bounds, writable map; atomics may be changed by other processes at any time. |
 | `Mapping::bytes(offset, len)` | the bytes may change under the reader only when a writer breaks SHM-P1..P3; every byte is always initialized. |
 | `shm::SlotPool::slot_mut(index)` | one `&mut` per slot in the process (an in-process claim flag); no other process maps the payload writable. |
-| `shm::preallocate(file, len)` | `posix_fallocate`. |
+| `shm::preallocate(file, offset, len)` | `posix_fallocate`. |
 | `poll::wait_readable(fd, timeout)` | `ppoll` of one descriptor. |
 
 ## 9. Transport fault table (freedom from interference)
