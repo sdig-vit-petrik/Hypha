@@ -225,7 +225,7 @@ mod tests {
     /// The report of the longest node name fits [`PROGRESS_MAX_PAYLOAD_BYTES`].
     #[test]
     fn the_longest_node_name_fits_the_progress_payload_limit() {
-        use crate::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES;
+        use crate::rules::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES;
         let name = "n".repeat(hypha_core::port::MAX_NODE_NAME_LENGTH);
         let read = ClockRead { nanos: u64::MAX, sent_nanos: u64::MAX };
         let encoded = generated_progress(&name, read);

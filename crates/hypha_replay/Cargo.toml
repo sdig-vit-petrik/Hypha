@@ -17,5 +17,8 @@ hypha_time = { path = "../hypha_time" }
 hypha_wire = { path = "../hypha_wire" }
 log = { workspace = true }
 
+[dev-dependencies]
+hypha_msgdef = { path = "../hypha_msgdef" }
+
 [lints]
 workspace = true

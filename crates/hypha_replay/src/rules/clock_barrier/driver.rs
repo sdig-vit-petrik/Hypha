@@ -112,7 +112,7 @@ impl DriverSchedule {
     /// A message naming the setting when the start is outside `/clock`, the period, timeout
     /// or factor is not positive, or no non-empty participant name is expected.
     pub fn new(options: DriverOptions, now: Instant) -> Result<Self, String> {
-        check_clock_value(options.start_nanos)?;
+        check_clock_value(options.start_nanos).map_err(|range| range.to_string())?;
         if options.period_nanos <= 0 {
             return Err("the clock period must be positive".to_owned());
         }

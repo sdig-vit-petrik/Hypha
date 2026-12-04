@@ -1,5 +1,7 @@
 //! The steps of a replay window: the deadlines one admitted window runs.
 
+use hypha_cycle::timer_schedule::{ScheduleError, nth_deadline};
+
 /// Consecutive deadlines of one replay cycle that are due and have not run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
@@ -7,26 +9,6 @@ pub struct Window {
     pub first_nanos: i64,
     /// The number of consecutive deadlines in the window.
     pub periods: u64,
-}
-
-/// A value of a schedule that is not representable, or a schedule asked for ports it
-/// does not have. Each one is an invalid state of the cycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScheduleError {
-    /// A window does not continue the deadlines before it without a gap.
-    Gap,
-    /// A deadline or a count is not representable.
-    Overflow,
-    /// The pending stamps of a triggered cycle name other ports than its schedule.
-    Ports,
-}
-
-/// The deadline `index` periods after `first_nanos`, or `None` when it is not representable.
-#[must_use]
-pub fn nth_deadline(first_nanos: i64, period_nanos: i64, index: u64) -> Option<i64> {
-    let advance = i128::from(period_nanos).checked_mul(i128::from(index))?;
-    let deadline = i128::from(first_nanos).checked_add(advance)?;
-    i64::try_from(deadline).ok()
 }
 
 /// `deferred`, the deadlines a turn's slice did not reach, followed by `fresh`, the ones

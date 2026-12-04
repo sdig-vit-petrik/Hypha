@@ -10,9 +10,9 @@ use crate::cycle::types::DeadlineRequest;
 use crate::cycle::{Cycle, CycleId, DrainClock};
 use crate::status::Error;
 
-impl From<hypha_cycle::replay_steps::ScheduleError> for Error {
+impl From<hypha_cycle::timer_schedule::ScheduleError> for Error {
     /// Every refusal of a schedule is an invalid state of the cycle.
-    fn from(_: hypha_cycle::replay_steps::ScheduleError) -> Self {
+    fn from(_: hypha_cycle::timer_schedule::ScheduleError) -> Self {
         Error::InvalidState
     }
 }
