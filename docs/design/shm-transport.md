@@ -189,6 +189,25 @@ is zero, then the old segment is unlinked. A subscriber drains a retired port's 
 the new port's, so the order of one publisher's frames holds. The growth allocates; a
 bounded publisher never grows.
 
+### 6.6 Ordering evidence
+
+`scripts/loom.sh` runs `crates/hypha_shm/tests/loom.rs`: SHM-R1..R4, SHM-P1..P4 and the
+generation reset under every interleaving within a preemption bound of 3. A payload is a
+Relaxed word (a missing edge shows as a stale read) and a loom `UnsafeCell` (a write not
+ordered after the last read fails the model). `scripts/miri.sh` runs the ring stress test
+under 32 seeds as well.
+
+Each ordering of `ring.rs` and `masks.rs` was weakened to Relaxed in turn (2026-12-04).
+The models fail for the push and pop CAS, `tail`'s Release store, the pop's loads of `head`
+and `tail`, the mask clear, and `is_free` (when the holder's bit and the loan bit lie in
+different words, past 62 subscriber slots). The rest are kept:
+
+- `generation`, `reset` and `is_empty`: defence in depth. A stale `head` loses the CAS.
+- The mask set's AcqRel: `is_free` and the ring already order the slot.
+- The push's load of `head`, the CAS failure Acquire and the pop CAS's Release: they
+  forbid an entry read after its overwrite (load buffering). Neither loom nor Miri
+  produces that, so this rests on the argument of SHM-R1, not on a test.
+
 ## 7. Wake-up and WaitSet
 
 - One non-blocking `AF_UNIX` datagram socket per WaitSet, bound to `waitsets/<id>.sock`.

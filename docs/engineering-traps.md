@@ -545,8 +545,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   shared runners are too noisy.
 - Miri runs the Rust that needs no transport, and no node. `scripts/miri.sh`
   runs the tests of `hypha_time`, `hypha_wire`, `hypha_msgdef`, `hypha_cycle`,
-  `hypha_core`, `hypha_log`, `hypha_msgs` and the node-free tests of
-  `hypha_node` under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
+  `hypha_core`, `hypha_log`, `hypha_msgs`, the node-free tests of
+  `hypha_node` and the ring, mask and layout tests of `hypha_shm` under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
   `target-miri/`, with isolation off (the crates read the wall clock and write temp
   files). It finds undefined behaviour, data races and leaks in Rust only: no
   iceoryx2 shared memory (a node calls `getrlimit` and opens it), no C or C++, no
@@ -556,7 +556,15 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `hypha_log`'s `in_own_process` runs in place under nextest. It takes seven to
   eleven minutes on 22 cores, bounded by the slowest tests (about seven minutes for
   `the_depth_and_expansion_limits_refuse_exactly_what_passes_them`); a new
-  wall-clock bound or scale test needs the same `ignore`.
+  wall-clock bound or scale test needs the same `ignore`. A second pass runs the
+  `under_concurrency` tests of the `hypha_shm` ring and masks under many seeds
+  (`HYPHA_MIRI_SEEDS`, default 32): each seed tries other thread switches and weak-load
+  values.
+- Loom checks the lock-free parts of `hypha_shm` exhaustively. `scripts/loom.sh`
+  builds with `--cfg loom` into `target-loom/` and runs `crates/hypha_shm/tests/loom.rs`,
+  which compiles `ring.rs` and `masks.rs` again with loom's atomics (`crate::atomic`).
+  Its models and the orderings they cover: `docs/design/shm-transport.md` §6.6. A
+  change to an ordering in those files reruns it.
 - Fuzzing covers the parsers, not the transport. `scripts/fuzz.sh [seconds]`
   runs each target of `fuzz/` (its own workspace and lock file, excluded from the
   root one) with `cargo fuzz`: the wire `Reader`, frame verification and the schema

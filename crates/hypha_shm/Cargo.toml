@@ -24,6 +24,10 @@ hypha_testkit = { path = "../hypha_testkit" }
 hypha_log = { path = "../hypha_log" }
 toml = { workspace = true }
 
+# The model checks of tests/loom.rs: RUSTFLAGS="--cfg loom" (scripts/loom.sh).
+[target.'cfg(loom)'.dev-dependencies]
+loom = "0.7"
+
 [[bin]]
 name = "hypha_shm_crash_node_helper"
 path = "tests/support/crash_node_helper.rs"

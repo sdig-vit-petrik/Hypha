@@ -11,6 +11,7 @@ log/
 target/
 target-asan/
 target-miri/
+target-loom/
 target-tsan/
 build-asan/
 build-tsan/

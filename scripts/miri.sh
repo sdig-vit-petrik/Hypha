@@ -44,3 +44,12 @@ filter+=" | (package(hypha_node) & kind(lib)) | (package(hypha_sdk) & ($sdk_test
 # Miri would run them one after another.
 cargo "+$toolchain" miri nextest run --locked --target-dir target-miri \
   --config-file .config/nextest-miri.toml "${args[@]}" -E "$filter" "$@"
+
+# The concurrent tests of the lock-free parts run again under many schedules: each seed
+# picks other thread switches and other values for the weak loads. HYPHA_MIRI_SEEDS sets
+# how many (default 32). scripts/loom.sh checks the same parts exhaustively.
+seeds="${HYPHA_MIRI_SEEDS:-32}"
+MIRIFLAGS="$MIRIFLAGS -Zmiri-many-seeds=0..$seeds" \
+  cargo "+$toolchain" miri nextest run --locked --target-dir target-miri \
+  --config-file .config/nextest-miri.toml -p hypha_shm \
+  -E 'package(hypha_shm) & kind(lib) & test(/^(ring|masks)::tests::under_concurrency/)' "$@"

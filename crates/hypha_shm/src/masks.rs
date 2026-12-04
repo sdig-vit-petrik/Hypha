@@ -10,7 +10,7 @@
 //! - SHM-P4: a dead or replaced subscriber `j` is reclaimed by clearing bit `j` in every
 //!   mask.
 
-use core::sync::atomic::{AtomicU64, Ordering};
+use crate::atomic::{AtomicU64, Ordering};
 
 /// The mask words of one slot of a stream that admits `subscribers` subscriber slots.
 pub(crate) const fn words_per_slot(subscribers: usize) -> usize {
@@ -129,7 +129,7 @@ impl<'a> Masks<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(loom)))]
 #[expect(
     clippy::expect_used,
     clippy::indexing_slicing,

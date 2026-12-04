@@ -8,7 +8,7 @@
 //! Release store of `tail` and the pop's Acquire load of it order the slot's bytes before
 //! its index is read (SHM-R3). An eviction is counted (SHM-R4).
 
-use core::sync::atomic::{AtomicU64, Ordering};
+use crate::atomic::{AtomicU64, Ordering};
 
 /// The words before a ring's entries: generation, head, tail, drops.
 pub(crate) const RING_HEADER_WORDS: usize = 4;
@@ -145,7 +145,7 @@ impl<'a> Ring<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(loom)))]
 #[expect(
     clippy::expect_used,
     clippy::indexing_slicing,
