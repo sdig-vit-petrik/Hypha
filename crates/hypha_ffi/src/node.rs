@@ -59,7 +59,7 @@ pub unsafe extern "C" fn hypha_node_create(
     // Installed before the arguments are read, so a refusal of one reaches the log.
     hypha_log::install();
     // The library follows /clock and drives it: its nodes take their time from the replay.
-    hypha_replay::install();
+    crate::replay::install();
     try_guard(|| {
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         let code_name = unsafe { borrow_str(name, name_len) }.map_err(refuse_text)?;
