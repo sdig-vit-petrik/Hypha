@@ -35,8 +35,8 @@ fn judge(need: u64, free: u64, total: u64) -> Fit {
 /// free space of `/dev/shm`, or takes a large share of the whole.
 pub(crate) fn check(topic: &str, samples: usize, payload: usize) {
     const SHM_DIR: &str = crate::domain::SHARED_MEMORY_ROOT;
-    let (free, total) = match hypha_sys::shm::space_of(Path::new(SHM_DIR)) {
-        Ok(space) => space,
+    let (free, total) = match hypha_sys::filesystem_space(Path::new(SHM_DIR)) {
+        Ok(space) => (space.free, space.total),
         Err(cause) => {
             log::warn!(target: "hypha/transport",
                 "hypha_shm: topic '{topic}': cannot read the free space of {SHM_DIR}: {cause}");
