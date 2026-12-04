@@ -82,8 +82,14 @@ overload_status=$?
 run_step overload_latency scripts/overload.sh isolation-latency "$out/isolation-latency.json"
 overload_latency_status=$?
 
+# A coverage file of an earlier run would count as the coverage of this one.
+rm -f coverage/cobertura.xml
 run_step coverage scripts/coverage.sh
 coverage_status=$?
+coverage_file=()
+if [[ -f coverage/cobertura.xml ]]; then
+  coverage_file=(--coverage coverage/cobertura.xml)
+fi
 run_step miri scripts/miri.sh
 miri_status=$?
 run_step fuzz scripts/fuzz.sh "$fuzz_seconds"
@@ -103,4 +109,5 @@ python3 -I scripts/traceability.py report --output "$out/report.md" \
   --run "tsan=$(outcome_of "$tsan_status")" \
   --run "rated_load=$(measurement_of "$rated_load_status" "$out/rated-load.json")" \
   --run "overload=$(measurement_of "$overload_status" "$out/overload.json")" \
-  --run "overload_latency=$(measurement_of "$overload_latency_status" "$out/isolation-latency.json")"
+  --run "overload_latency=$(measurement_of "$overload_latency_status" "$out/isolation-latency.json")" \
+  ${coverage_file[@]+"${coverage_file[@]}"}
