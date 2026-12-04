@@ -25,8 +25,14 @@ CORE_CRATES=(
   hypha_log
 )
 
+# The transport backend of this host: hypha_shm on Linux, hypha_iceoryx2 elsewhere.
+if [[ "$(uname -s)" == Linux ]]; then
+  BACKEND_CRATES=(hypha_shm hypha_sys)
+else
+  BACKEND_CRATES=(hypha_iceoryx2 hypha_sys)
+fi
 GLUE_CRATES=(
-  hypha_iceoryx2
+  "${BACKEND_CRATES[@]}"
   hypha_node
   hypha_sdk
   hypha_ffi

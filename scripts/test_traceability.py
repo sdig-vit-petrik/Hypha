@@ -80,6 +80,18 @@ GTEST_XML = """\
 """
 
 
+COBERTURA = """\
+<coverage><packages><package name="crates.alpha.src"><classes>
+  <class filename="crates/alpha/src/lib.rs"><methods><method><lines>
+    <line number="1" hits="4"/></lines></method></methods>
+    <lines><line number="1" hits="4"/><line number="2" hits="0"/></lines></class>
+  <class filename="crates/alpha/src/send.rs"><lines><line number="1" hits="1"/></lines></class>
+  <class filename="crates/gamma/src/lib.rs"><lines><line number="1" hits="0"/></lines></class>
+  <class filename="crates/alpha/tests/sends.rs"><lines><line number="1" hits="0"/></lines></class>
+</classes></package></packages></coverage>
+"""
+
+
 class Tree:
     """A repository tree in a temporary directory."""
 
@@ -293,12 +305,14 @@ class Report(unittest.TestCase):
         passed = tree.results()
         text, open_count, regressions = traceability.build_report(tree.root, requirements, passed)
         self.assertEqual((open_count, regressions), (0, 0))
-        self.assertIn("| FSR-01 | FM-01 | test | pass | 4 | 0 |  |", text)
+        self.assertIn("| FSR-01 | SR | FM-01 | test | pass | 4 | 0 |  |", text)
+        self.assertIn("- 1 safety requirements (class SR), 1 verified; not verified: none.", text)
 
         failed = tree.results(rust_failure="<failure/>")
         text, open_count, regressions = traceability.build_report(tree.root, requirements, failed)
         self.assertEqual((open_count, regressions), (1, 1), "a failed test is a regression")
         self.assertIn("1 not verified: FSR-01.", text)
+        self.assertIn("(class SR), 0 verified; not verified: FSR-01.", text)
         self.assertIn("| FSR-01 | `alpha/sends` | 2 | 1 |", text)
 
     def test_a_requirement_with_no_test_yet_and_a_recorded_gap_is_open_but_no_regression(
@@ -319,6 +333,22 @@ class Report(unittest.TestCase):
             tree.root, requirements, tree.results()
         )
         self.assertEqual((open_count, regressions), (1, 1), "an open requirement without a gap")
+
+    def test_coverage_is_counted_per_crate_of_the_item(self) -> None:
+        tree = Tree(self)
+        requirements = traceability.load_checked(tree.root)
+        results = tree.results()
+        text, _, _ = traceability.build_report(tree.root, requirements, results)
+        self.assertIn("Not measured: no coverage file was given.", text)
+
+        traceability.read_coverage(tree.write("cobertura.xml", COBERTURA), results)
+        with mock.patch.object(traceability, "item_crates", return_value=["alpha", "beta"]):
+            text, open_count, _ = traceability.build_report(tree.root, requirements, results)
+        self.assertIn("| alpha | 3 | 1 | 66.7 % |", text)
+        self.assertIn("| beta | 0 | 0 | no lines |", text)
+        self.assertIn("| the item | 3 | 1 | 66.7 % |", text)
+        self.assertNotIn("gamma", text, "a crate outside the item")
+        self.assertEqual(open_count, 0, "coverage verifies no requirement")
 
     def test_a_measurement_whose_limits_failed_changes_no_exit_status(self) -> None:
         for outcome in ("pass", "limits-fail"):

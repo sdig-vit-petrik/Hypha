@@ -78,6 +78,7 @@ Rust crate docs: `cargo doc --workspace --no-deps --open`.
 | [failure-analysis.md](failure-analysis.md) | Failure modes, kernel services and freedom from interference |
 | [safety-manual.md](safety-manual.md) | How to use hypha in a safety function: scope, safety subset, reactions, assumptions of use, evidence |
 | [tool-qualification.md](tool-qualification.md) | The build, generation, test and analysis tools, their class (T1 to T3), version and evidence |
+| [verification-plan.md](verification-plan.md) | The verification techniques, their pass criteria and the qualification report |
 | [dependency-assessment.md](dependency-assessment.md) | What hypha requires of its dependencies, and what shows it |
 | [usage-evidence.md](usage-evidence.md) | How much of hypha the playground's ports use: the census, its limits, and the sizes before and after the pruning |
 | [release-policy.md](release-policy.md) | Versions, what a release line freezes, upgrade and rollback, branches |

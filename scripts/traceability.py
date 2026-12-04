@@ -5,6 +5,7 @@ usage: scripts/traceability.py render [--verify]
        scripts/traceability.py report --output FILE [--nextest-junit FILE]...
                                       [--gtest-xml DIR] [--run NAME=pass|fail]...
                                       [--run MEASUREMENT=pass|limits-fail|fail]...
+                                      [--coverage FILE]
 
 render writes docs/traceability.md from docs/traceability.toml; with --verify it
 writes nothing and fails when the file differs. Both refuse a requirement of
@@ -18,7 +19,10 @@ report writes the result of every requirement from the test results it is given:
 JUnit files of cargo nextest, the directory of gtest XML files that ctest fills
 (build/gtest-xml), and the outcome of each whole run. A requirement counts as verified
 when every one of its references ran and none failed, or when its method is not a test
-and its evidence is stated.
+and its evidence is stated. It counts the safety requirements (class SR) apart. With
+--coverage, the Cobertura file of scripts/coverage.sh, it gives the line coverage of
+each crate of the vehicle build of libhypha_ffi (`cargo tree`), the item of
+docs/safety-manual.md; coverage changes no exit status.
 
 A measurement run (rated_load, overload, overload_latency: `hypha load` of a workload)
 is reported but verifies no requirement yet, so no reference may name it. Its limits
@@ -125,6 +129,8 @@ class Results:
     gtest: dict[str, Count] = field(default_factory=dict)
     runs: dict[str, bool] = field(default_factory=dict)
     measurements: dict[str, str] = field(default_factory=dict)
+    # Per crate under crates/: lines of code, and those no test ran. None: not measured.
+    coverage: dict[str, Count] | None = None
 
 
 # --- the sources ---------------------------------------------------------------
@@ -422,6 +428,64 @@ def read_gtest_xml(directory: Path, results: Results) -> None:
                 count.add(Count(1, 1 if failed else 0))
 
 
+def read_coverage(path: Path, results: Results) -> None:
+    """The lines of each crate's `src` in a Cobertura file, as a `Count`: `run` the lines,
+    `failed` the lines no test ran."""
+    results.coverage = {}
+    for unit in parse_xml(path).iter("class"):
+        parts = Path(unit.get("filename", "")).parts
+        if len(parts) < 3 or parts[0] != "crates" or parts[2] != "src":
+            continue
+        count = results.coverage.setdefault(parts[1], Count())
+        lines = unit.find("lines")
+        for line in [] if lines is None else lines.iter("line"):
+            count.add(Count(1, 1 if line.get("hits", "0") == "0" else 0))
+
+
+def item_crates() -> list[str] | None:
+    """The crates of this tree in the vehicle build of libhypha_ffi, or None when cargo
+    cannot say."""
+    command = ["cargo", "tree", "--locked", "-p", "hypha_ffi", "--no-default-features"]
+    command += ["-e", "normal", "--prefix", "none"]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, cwd=REPO, check=False)  # noqa: S603
+    except OSError:
+        return None
+    if done.returncode != 0:
+        return None
+    crates = {line.split()[0] for line in done.stdout.splitlines() if f"({REPO / 'crates'}" in line}
+    return sorted(crates)
+
+
+def coverage_lines(results: Results, crates: list[str] | None) -> list[str]:
+    lines = ["", "## Structural coverage", ""]
+    if results.coverage is None:
+        return [*lines, "Not measured: no coverage file was given."]
+    if crates is None:
+        return [*lines, "Not reported: `cargo tree` did not name the crates of the item."]
+    lines += [
+        "Line coverage of the Rust tests (`scripts/coverage.sh`) for the crates of the",
+        "vehicle build of `libhypha_ffi`. The C++ tests are not counted. Branch coverage",
+        "is not measured.",
+        "",
+        "| Crate | Lines | Not run by a test | Line coverage |",
+        "|---|---|---|---|",
+    ]
+    total = Count()
+    for crate in crates:
+        count = results.coverage.get(crate, Count())
+        total.add(count)
+        lines.append(f"| {crate} | {count.run} | {count.failed} | {percent(count)} |")
+    lines.append(f"| the item | {total.run} | {total.failed} | {percent(total)} |")
+    return lines
+
+
+def percent(count: Count) -> str:
+    if count.run == 0:
+        return "no lines"
+    return f"{100 * (count.run - count.failed) / count.run:.1f} %"
+
+
 def read_run(argument: str, results: Results) -> None:
     name, separator, outcome = argument.partition("=")
     if name in MEASUREMENT_RUNS:
@@ -556,6 +620,12 @@ def build_report(
 
     lines += ["", "## Result", ""]
     lines.append(f"- {len(requirements)} requirements.")
+    safety = [r.id for r in requirements if r.safety_class == SAFETY_CLASS]
+    safety_open = [rid for rid in safety if rid in open_ids]
+    lines.append(
+        f"- {len(safety)} safety requirements (class SR), {len(safety) - len(safety_open)} "
+        f"verified; not verified: {', '.join(safety_open) or 'none'}."
+    )
     lines.append(f"- {by_test} verified by tests that ran and passed.")
     lines.append(f"- {stated} verified by analysis, inspection or demonstration, as stated.")
     lines.append(f"- {len(open_ids)} not verified: {', '.join(open_ids) or 'none'}.")
@@ -576,6 +646,8 @@ def build_report(
         outcome = MEASUREMENT_OUTCOMES.get(results.measurements.get(name, ""), "not run")
         lines.append(f"| {name} | {outcome}, {MEASUREMENT_NOTES[name]} |")
 
+    lines += coverage_lines(results, item_crates() if results.coverage is not None else None)
+
     lines += [
         "",
         "## Requirements",
@@ -584,15 +656,16 @@ def build_report(
         "`not run` a reference has no result; `no test` the method is a test and none is",
         "named; `stated` verified by another method, see the evidence; `no evidence` none.",
         "",
-        "| ID | Failure modes | Method | Status | Tests run | Failed | Gap |",
-        "|---|---|---|---|---|---|---|",
+        "| ID | Class | Failure modes | Method | Status | Tests run | Failed | Gap |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for requirement in requirements:
         run = sum(count.run for count in counts_of[requirement.id])
         failed = sum(count.failed for count in counts_of[requirement.id])
         method = ", ".join(METHOD_NAMES[letter] for letter in requirement.methods)
         lines.append(
-            f"| {requirement.id} | {', '.join(requirement.failure_modes)} | {method} "
+            f"| {requirement.id} | {requirement.safety_class} "
+            f"| {', '.join(requirement.failure_modes)} | {method} "
             f"| {statuses[requirement.id]} | {run} | {failed} "
             f"| {requirement.gap} |"
         )
@@ -648,6 +721,8 @@ def command_report(arguments: argparse.Namespace) -> int:
         read_gtest_xml(Path(arguments.gtest_xml), results)
     for argument in arguments.run:
         read_run(argument, results)
+    if arguments.coverage is not None:
+        read_coverage(Path(arguments.coverage), results)
 
     text, open_count, regressions = build_report(REPO, requirements, results)
     Path(arguments.output).write_text(text, encoding="utf-8")
@@ -676,6 +751,7 @@ def main() -> int:
     report_parser.add_argument("--nextest-junit", action="append", default=[])
     report_parser.add_argument("--gtest-xml")
     report_parser.add_argument("--run", action="append", default=[])
+    report_parser.add_argument("--coverage")
     arguments = parser.parse_args()
 
     try:

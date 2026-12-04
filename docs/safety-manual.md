@@ -228,6 +228,8 @@ No latency, load or endurance figure has been measured on a reference platform
   [dependency-assessment.md](dependency-assessment.md) (pre-existing software).
 - The tools and the evidence that each is fit for use:
   [tool-qualification.md](tool-qualification.md).
+- What the verification runs and what each run must show:
+  [verification-plan.md](verification-plan.md).
 
 On the target, the integrator's validation should show that:
 
