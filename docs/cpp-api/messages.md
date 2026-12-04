@@ -33,7 +33,9 @@ target_link_libraries(app PRIVATE hypha::sdk app_msgs)
 ```
 
 `DEPENDS` names a standard package or one an earlier call declared. Never copy or regenerate a
-standard package.
+standard package. A `.srv` generates its halves, `Srv::Request` and `Srv::Response`, as plain messages with
+the MD5 ROS gives each half: an application sends them on a request topic and a reply topic, and a
+field of another message may hold one (`std_srvs/SetBoolRequest request`).
 
 `MSG_DIR` and `SRV_DIR` are read with their subdirectories, as rosidl reads a ROS 2 package's
 `msg/<topic>/Name.msg`. The type name is the file name alone, so a name found in two

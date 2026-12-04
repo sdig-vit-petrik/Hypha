@@ -1635,7 +1635,6 @@ version = "0.3.0"
 dependencies = [
  "clap",
  "crossterm",
- "hypha_node",
  "hypha_sdk",
  "hypha_testkit",
  "mcap",

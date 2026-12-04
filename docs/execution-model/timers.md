@@ -141,12 +141,6 @@ A plain subscription or `Node::timer` takes no part (#153):
   plain timers too.
 - Rewind: a node on simulated time that reads a lower `/clock` ends its run with
   `ClockRewound`, whatever its `WaitSet` holds (#130).
-- Services: a plain node's server and client are plain callbacks: requests are served and
-  outcomes delivered as they arrive, with no cut and no hold. A client's timeout counts on
-  simulated time, so it does not expire while `/clock` is paused. A `Deferred` answered from a
-  worker thread is outside any replay. The cycle ports (`Requests`, `Calls`, cpp-api.md §8.5)
-  make calls part of the lockstep (section 6.6 item 5,
-  [design/native-services.md](../design/native-services.md) §4).
 - Two modes, one switch. The lockstep is the default. `HYPHA_OPEN_LOOP=1`, set for the
   whole launch, is the open loop: every sim-time node follows `/clock` as a ROS node follows a
   bag, reports no progress, holds no deadline, and warns of a lost replay input instead of

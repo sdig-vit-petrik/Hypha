@@ -4,9 +4,6 @@
 #![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
-mod common;
-use crate::common::{create_node, unique};
-
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::{Command, Output};
 
@@ -31,12 +28,11 @@ const IGNORED_CHILD_PASSED: &str = "hypha bus-error child: still running after a
 
 const HYPHA_LINE: &str = "ending on SIGBUS, most likely because shared memory (/dev/shm) is full";
 
-/// The body of the child: a node, then SIGBUS. Without the handler it returns and the
-/// parent's status check fails.
+/// The body of the child: the handlers a node installs, then SIGBUS. Without the handler it
+/// returns and the parent's status check fails.
 fn child() {
-    let node = create_node(&unique("bus_error"));
-    assert!(!node.is_null());
-    // SAFETY: `raise` takes no pointer; the handler the node installed ends the process.
+    hypha_sys::signal::install();
+    // SAFETY: `raise` takes no pointer; the handler just installed ends the process.
     unsafe { libc::raise(libc::SIGBUS) };
 }
 
@@ -165,14 +161,11 @@ fn a_bus_error_ignored_before_the_node_stays_ignored() {
         // SAFETY: `signal` takes no pointer.
         let previous = unsafe { libc::signal(libc::SIGBUS, libc::SIG_IGN) };
         assert_ne!(previous, libc::SIG_ERR);
-        let node = create_node(&unique("bus_error_ignored"));
-        assert!(!node.is_null());
+        hypha_sys::signal::install();
         // SAFETY: `raise` takes no pointer; an ignored signal is discarded.
         assert_eq!(unsafe { libc::raise(libc::SIGBUS) }, 0);
         assert_eq!(current_bus_handler(), libc::SIG_IGN, "the node leaves SIGBUS ignored");
         println!("{IGNORED_CHILD_PASSED}");
-        // SAFETY: `node` is the live node created above, destroyed once.
-        unsafe { hypha_ffi::hypha_node_destroy(node) };
         return;
     }
     let output = run_child(IGNORED_TEST_NAME, IGNORING);

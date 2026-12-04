@@ -117,7 +117,6 @@ reserve nothing.
 | `enable_safe_overflow`, `backpressure_strategy` | true, `DiscardData` | A full queue drops its oldest sample; a publisher never blocks |
 | `subscriber_expired_connection_buffer` | 8 | Connections of departed publishers that still hold undelivered samples; one per publisher of the `default` policy. A declared policy may admit more publishers than this, and this is a domain value that the builder does not set |
 | `publisher_allocation_strategy` | `Static` | A default only: a bounded publisher sets `Static` with its payload limit, a growable one `PowerOfTwo` |
-| request-response `client_backpressure_strategy`, `server_backpressure_strategy` | `DiscardData` | A service's send never waits for its peer. Every service stream also sets them itself, with `max_servers` 1, one response per request, one loan each way, no fire-and-forget and no safe overflow (`crates/hypha_iceoryx2/src/service/open.rs`; `docs/design/native-services.md` §6) |
 | event `max_notifiers` / `max_listeners` / `max_nodes` | 128 | The graph event, which every node of the domain joins. A topic's event service takes its data service's `max_publishers` / `max_subscribers` / `max_nodes` (the policy's own limits, `default` 8 / 16 / 26), and a `WaitSet` control service 1 / 1 / 1: a notifier keeps about 1.3 KB of heap for every listener its service allows |
 
 A framework topic (`/clock`, `/clock_progress`) holds at most 32 publishers,
@@ -128,8 +127,7 @@ these values run `hypha clean` with the domain stopped: a stale segment keeps it
 A wildcard subscriber, and a subscriber that names no MD5, attaches only to streams that
 already exist: of each topic its pattern matches, the stream of its MD5, or every stream
 of the topic when it names none.
-It never creates one, it never follows a request-response service of the same name,
-and it resolves the pattern **once**, when the subscription is created. Matching a pattern
+It never creates one, and it resolves the pattern **once**, when the subscription is created. Matching a pattern
 enumerates every service on the machine, and the backend builds each service's
 node states while it does so, so the cost grows with the whole machine rather
 than with the subscription: 57 ms at 40 topics, 175 ms at 120. Paying that on

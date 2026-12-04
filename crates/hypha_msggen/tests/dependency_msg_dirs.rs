@@ -61,6 +61,38 @@ fn dependency_resolves_a_foreign_field_without_emitting_its_package() {
     std::fs::remove_dir_all(output).expect("remove generator output");
 }
 
+/// A message may hold the half of a dependency's service: a request sent on a topic carries
+/// a request id beside it (#552).
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn a_field_may_hold_the_half_of_a_dependency_service() {
+    let output = output_dir("srv_half");
+    if output.exists() {
+        std::fs::remove_dir_all(&output).expect("remove stale generator output");
+    }
+    let command = fixture_dir("command_msgs");
+    let base = fixture_dir("base_msgs");
+    let dependency = format!("base_msgs={}", base.to_str().expect("UTF-8 fixture"));
+    let generated = run_generator(&[
+        "--package",
+        "command_msgs",
+        "--msg-dir",
+        command.to_str().expect("UTF-8 fixture"),
+        "--dependency",
+        &dependency,
+        "--out-dir",
+        output.to_str().expect("UTF-8 output"),
+    ]);
+    assert!(generated, "generator refused a field whose type is the half of a dependency's .srv");
+
+    let emitted =
+        std::fs::read_to_string(output.join("command_msgs/Command.h")).expect("read the header");
+    assert!(emitted.contains("base_msgs::ToggleRequest request"), "{emitted}");
+    assert!(!output.join("base_msgs").exists(), "the dependency's service was emitted");
+
+    std::fs::remove_dir_all(output).expect("remove generator output");
+}
+
 /// Without the dependency the generator refuses rather than emit a header naming a type
 /// it never read.
 #[test]

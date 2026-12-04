@@ -1,4 +1,4 @@
-//! A signal handler installed before any node still runs, and an ignored stop signal
+//! A signal handler installed before hypha's (`install`, which a node calls) still runs, and an ignored stop signal
 //! stays ignored. All but the first test run in a child process: this binary, run again.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
@@ -6,10 +6,7 @@ use std::os::raw::{c_int, c_void};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
-mod common;
-use crate::common::{create_node, unique};
-
-use hypha_ffi::{hypha_node_destroy, hypha_node_ok};
+use hypha_sys::signal::{install, stop_requested};
 
 static EARLIER_HANDLER_CALLS: AtomicU32 = AtomicU32::new(0);
 
@@ -18,19 +15,20 @@ extern "C" fn earlier_handler(_signal: libc::c_int) {
 }
 
 fn raise(signal: libc::c_int) {
+    // SAFETY: `raise` takes no pointer.
     assert_eq!(unsafe { libc::raise(signal) }, 0);
 }
 
 #[test]
 fn a_handler_installed_before_the_node_still_runs() {
-    let previous =
-        unsafe { libc::signal(libc::SIGINT, earlier_handler as *const () as libc::sighandler_t) };
+    let handler = earlier_handler as *const () as libc::sighandler_t;
+    // SAFETY: `signal` takes no pointer; `earlier_handler` has the signature it calls.
+    let previous = unsafe { libc::signal(libc::SIGINT, handler) };
     assert_ne!(previous, libc::SIG_ERR);
-    let node = create_node(&unique("stop_signal_early"));
+    install();
     raise(libc::SIGINT);
     assert_eq!(EARLIER_HANDLER_CALLS.load(Ordering::SeqCst), 1);
-    assert_eq!(unsafe { hypha_node_ok(node) }, 0);
-    unsafe { hypha_node_destroy(node) };
+    assert!(stop_requested());
 }
 
 /// Set in the child process; names the test the child runs.
@@ -124,7 +122,7 @@ fn a_siginfo_handler_installed_before_the_node_gets_its_three_arguments() {
     }
     install_info_handler(libc::SIGINT);
     install_info_handler(libc::SIGTERM);
-    let node = create_node(&unique("stop_signal_siginfo"));
+    install();
     raise(libc::SIGINT);
     raise(libc::SIGTERM);
     for (signal, record) in [(libc::SIGINT, &INFO_INTERRUPT), (libc::SIGTERM, &INFO_TERMINATE)] {
@@ -139,10 +137,7 @@ fn a_siginfo_handler_installed_before_the_node_gets_its_three_arguments() {
             "signal {signal}: the earlier handler gets the kernel's context"
         );
     }
-    // SAFETY: `node` is the live node just created.
-    assert_eq!(unsafe { hypha_node_ok(node) }, 0, "the signal still stops the node");
-    // SAFETY: as above, destroyed once.
-    unsafe { hypha_node_destroy(node) };
+    assert!(stop_requested(), "the signal still stops the process");
     println!("{CHILD_PASSED}");
 }
 
@@ -159,16 +154,13 @@ fn a_stop_signal_ignored_before_the_node_stays_ignored() {
         let previous = unsafe { libc::signal(signal, libc::SIG_IGN) };
         assert_ne!(previous, libc::SIG_ERR);
     }
-    let node = create_node(&unique("stop_signal_ignored"));
+    install();
     raise(libc::SIGINT);
     raise(libc::SIGTERM);
     // The process is still running here, and neither signal reached the node.
-    // SAFETY: `node` is the live node just created.
-    assert_eq!(unsafe { hypha_node_ok(node) }, 1, "an ignored signal does not stop the node");
+    assert!(!stop_requested(), "an ignored signal does not stop the process");
     for signal in [libc::SIGINT, libc::SIGTERM] {
         assert_eq!(current_handler(signal), libc::SIG_IGN, "signal {signal} stays ignored");
     }
-    // SAFETY: as above, destroyed once.
-    unsafe { hypha_node_destroy(node) };
     println!("{CHILD_PASSED}");
 }

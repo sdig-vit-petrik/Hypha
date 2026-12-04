@@ -104,21 +104,6 @@ pub fn write_schema_record(
     write_record(buffer, data_type, md5, definition)
 }
 
-/// Writes the record of one half of a service into `buffer`: as [`write_schema_record`],
-/// except that the definition may be empty, for a half of no fields (the request of
-/// `std_srvs/Trigger`).
-///
-/// # Errors
-/// Returns [`SchemaRecordError`] when any field is invalid or the buffer is too small.
-pub fn write_half_record(
-    buffer: &mut [u8],
-    data_type: &str,
-    md5: &str,
-    definition: &str,
-) -> Result<usize, SchemaRecordError> {
-    write_record(buffer, data_type, md5, definition)
-}
-
 fn write_record(
     buffer: &mut [u8],
     data_type: &str,
@@ -192,15 +177,6 @@ pub fn parse_schema_record(bytes: &[u8]) -> Result<ParsedSchemaRecord<'_>, Schem
         return Err(SchemaRecordError::EmptyDefinition);
     }
     Ok(record)
-}
-
-/// Parses and verifies the record of one half of a service: as [`parse_schema_record`],
-/// except that the definition may be empty.
-///
-/// # Errors
-/// Returns [`SchemaRecordError`] when the frame is malformed or invalid.
-pub fn parse_half_record(bytes: &[u8]) -> Result<ParsedSchemaRecord<'_>, SchemaRecordError> {
-    parse_record(bytes)
 }
 
 fn parse_record(bytes: &[u8]) -> Result<ParsedSchemaRecord<'_>, SchemaRecordError> {

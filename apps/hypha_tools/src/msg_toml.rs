@@ -1,7 +1,7 @@
-//! A message as TOML, against a runtime schema: the request that `hypha service call`
-//! encodes, its template, and the response it prints.
+//! A message as TOML, against a runtime schema: the message that `hypha topic pub`
+//! encodes, its template, and the decoding back to TOML.
 //!
-//! A request is a TOML document whose keys are the message's fields: `data = true`; a
+//! A message is a TOML document whose keys are the message's fields: `data = true`; a
 //! nested message is an inline table or dotted keys (`goal = { x = 1.0, y = 2.0 }` or
 //! `goal.x = 1.0`), an array a TOML array, an array of messages an array of inline tables,
 //! a `time` or `duration` the table `{ secs = 1, nsecs = 500 }`, and a `uint8[]`
@@ -9,8 +9,8 @@
 //! parses the text; a field the text leaves out takes its zero value, as in ROS. A key
 //! that is no field, a value of another TOML type than its field's (text for a number, a
 //! float for an integer), a number out of its field's range and a fixed array of another
-//! length are refused, each naming the field. A response and a template are printed in
-//! the same form, a nested message as dotted keys, so either is a request again.
+//! length are refused, each naming the field. A decoded message and a template are printed
+//! in the same form, a nested message as dotted keys, so either is a message again.
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -363,8 +363,7 @@ fn scalar_text(type_name: &str, value: &ScalarValue) -> String {
 }
 
 /// The TOML of a `type_name` message with every field at its zero value, as
-/// `hypha service call <service>` prints it to start a request from; empty for a message
-/// of no fields.
+/// `hypha topic pub` prints it to start a message from; empty for a message of no fields.
 #[must_use]
 pub fn template(schema: &mut MessageSchema, type_name: &str) -> String {
     let fields = zero_fields(schema, type_name, 0);

@@ -117,7 +117,7 @@ pub(crate) unsafe fn open_publisher(
     unsafe { open_publisher_with(node, topic, data_type, md5, definition, policy) }
 }
 
-unsafe fn open_publisher_with(
+pub(crate) unsafe fn open_publisher_with(
     node: *mut HyphaNode,
     topic: &str,
     data_type: &str,

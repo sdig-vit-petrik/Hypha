@@ -73,9 +73,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `InternalFailure`, which names no cause. The first use of the domain therefore
   raises the soft limit to the hard limit, at most 10240 (macOS `OPEN_MAX`), in
   `crates/hypha_iceoryx2/src/preflight.rs`. It warns when that fails. A hard limit
-  that is itself too low (`ulimit -n 256` in bash sets both) still fails; a service's
-  server or client then reports `OutOfDescriptors` with the open count and the limit
-  (`service/mod.rs::explain_descriptors`), a topic still `InternalFailure`. A tmux
+  that is itself too low (`ulimit -n 256` in bash sets both) still fails with
+  `InternalFailure`. A tmux
   server passes its own limits to every window.
 - A domain prefix must not begin another. iceoryx2 lists a domain's services by
   file-name prefix. With `iox2_<domain>_`, a default-domain tool (`iox2_`) listed every
@@ -93,10 +92,6 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `transport.rs::reclaim_dead_nodes`). A dead application node of another name
   stays listed, so the tools show the crash, and keeps its ports: a topic whose
   slots it holds stays full until the node restarts or the domain is wiped.
-  A service is the exception: a dead node that holds a service's server or one of its
-  clients is reclaimed by the next server or client of that service
-  (`service/open.rs::reclaim_dead`), since the name's one server slot, or a client slot,
-  would otherwise stay taken for good.
   This does not remove the need for `hypha clean`: a segment whose owning
   process is still alive but wedged is not `Dead`, a node iceoryx2 reports as
   `Inaccessible` is left untouched, and a dead node whose name never returns is
@@ -491,9 +486,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, recorder, and
   node start in any order without start-order refusals.
 - A node reads no report of another node. Only the scheduler reads `/clock_progress`: the
-  player, a clock driver and a `--sync` recorder. A node lists the publishers of
-  `/clock_progress` through its own progress publisher, to know which service peers take
-  part in the replay (`waitset/services.rs`, `name_service_participants`).
+  player, a clock driver and a `--sync` recorder.
 - Judge a report by its send time first. A clock value repeats in a later pass,
   so a report from an earlier pass can carry a clock that looks current. The
   player accepts a report only when its send time is at or after the chunk's

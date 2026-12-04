@@ -11,8 +11,8 @@
 ///     ASSERT_EQ(harness.sent(controller.command).size(), 1U);
 ///
 /// Every capture rule (optional topic enablement, silence_ms parsing, age verdicts, held and
-/// fresh transitions, received() counts, perStep() output bounds, triggered deadlines, and
-/// service request/outcome delivery) runs in the library below the C ABI.
+/// fresh transitions, received() counts, perStep() output bounds and triggered deadlines)
+/// runs in the library below the C ABI.
 
 #include "hypha/backend/handles.h"
 #include "hypha/backend/ros1_codec.h"
@@ -22,7 +22,6 @@
 #include "hypha/cycle_node.h"
 #include "hypha/cycle_output.h"
 #include "hypha/cycle_runtime.h"
-#include "hypha/testing/step_harness_services.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -44,7 +43,7 @@ struct SentMessage;  // Defined in hypha/testing/step_harness_impl.h.
 ///
 /// Cycle::start() throws while a harness lives. Every send() of a step appends to
 /// sent(port); the next step() clears it. allSent(port) keeps every step's (#419).
-class StepHarness final : public detail::HarnessServices
+class StepHarness final
 {
   public:
     /// @throws std::logic_error when @p cycle has started or another harness holds it.
@@ -137,6 +136,16 @@ class StepHarness final : public detail::HarnessServices
     std::optional<Time> deadline() const noexcept;
 
   private:
+    HyphaStepCycle* stepCycle() noexcept
+    {
+        return this->stepCycle_.get();
+    }
+
+    const HyphaStepCycle* stepCycle() const noexcept
+    {
+        return this->stepCycle_.get();
+    }
+
     struct DecodedCache
     {
         const Port* port;
@@ -185,6 +194,7 @@ class StepHarness final : public detail::HarnessServices
     void        clearDecodedCache() const noexcept;
     void        unbindAll() noexcept;
 
+    backend::UniqueStepCycle                       stepCycle_;
     Cycle&                                         cycle_;
     bool                                           namedCycle_{false};
     std::vector<std::vector<std::vector<uint8_t>>> lastSentRaw_;

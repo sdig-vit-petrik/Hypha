@@ -380,45 +380,6 @@ Feeding inputs
   to the next step only, and each later step judges the port by `newestSentAt`, so a stopped publisher
   gives `Stale` steps. Samples whose newest is already stale in the taking step are not delivered.
 
-Services: the test is the service peer (`hypha/testing/step_harness_services.h`); there is no
-fake server or client.
-
-- `harness.request(port, request, {.client, .sentAt})` delivers a request to a `Requests` port, as
-  `rosservice call` would, and returns a probe: `queued()` (no step read it), `deferred()`,
-  `replied()` with `response()`, `refused()` or `failed()` with `reason()`, `answeredAt()`, and
-  `describe()` for a test message.
-- `harness.calls(port)` lists the requests the last step sent on a `Calls` port.
-  `harness.answer(port, response)` and `harness.outcome(port, hypha::CallOutcome::Timeout, "after 1
-  s")` end its oldest call in flight (`Refused`, `NoServer`, `NotSent`, `ServerLost` or `Timeout`),
-  read by the next step, or with a time `at` by the first step after it. With no call in flight they
-  throw `std::logic_error`.
-- The library runs a harness step's services as a started cycle's on simulated time, so section 8.5
-  holds: a step at T reads requests sent before T (by default just before the next step), in order, at
-  most `per_step`; answers and calls leave after the step; a request read and left alone is refused; a
-  step that throws answers what it read as failed, ends its calls `NotSent`, and passes unread outcomes
-  to the next step, where a successful step drops and counts them; a call open past its timeout ends
-  `Timeout`.
-- `per_step`, `outstanding` and `timeout_ms` are read from the parameter file and refused as a start
-  refuses them; a port without a table keeps the defaults.
-
-```cpp
-UavManager                  node;  // section 8.6
-hypha::testing::StepHarness harness{node};
-auto takeoff = harness.request(node.takeoff, {});
-harness.step(node, at(0));
-ASSERT_EQ(harness.calls(node.switchController).size(), 1U);
-harness.answer(node.switchController, {.success = true});
-harness.step(node, at(10));
-harness.outcome(node.switchTracker, hypha::CallOutcome::Timeout, "after 1 s");
-harness.step(node, at(20));                     // disarms: toggle_output first
-harness.answer(node.toggleOutput, {.success = true});
-harness.step(node, at(30));                     // then arming
-harness.answer(node.arming, {.success = true});
-harness.step(node, at(40));
-ASSERT_TRUE(takeoff.replied()) << takeoff.describe();
-EXPECT_EQ(takeoff.response().message, "could not activate the tracker (timeout after 1 s)");
-```
-
 Clock: the harness moves no clock. In a started cycle `hypha::now()` returns `CycleTime::now`
 during the step; in a harness step it returns the process clock, so step code reads the `CycleTime`
 it is given. A test of code that still calls `hypha::now()` sets simulated time itself:

@@ -14,13 +14,12 @@ pub use crate::config::{
 };
 pub use crate::cycle::{
     CycleId, CycleSnapshots, CycleStepHandler, EmissionView, HyphaInputSource, HyphaStepCycle,
-    ImageView, RequestState, StepInputSpec, StepOutputSpec, cycle_bind_input,
-    cycle_bind_input_supervision, cycle_bind_output, cycle_binding, cycle_commit, cycle_create,
-    cycle_destroy, cycle_expect_participant, cycle_health, cycle_set_class_based,
-    cycle_set_clock_driver, cycle_set_trigger, cycle_tick, emission_call, emission_commit,
-    emission_lend, emission_next_result, emission_requests, emission_reserve, emission_return,
-    emission_send, emission_set_deadline, emission_unread_results, image_alive, image_binding,
-    image_held, image_reject_sample, image_sample, image_set_ignored, input_source_create,
+    ImageView, StepInputSpec, StepOutputSpec, cycle_bind_input, cycle_bind_input_supervision,
+    cycle_bind_output, cycle_binding, cycle_commit, cycle_create, cycle_destroy,
+    cycle_expect_participant, cycle_health, cycle_set_class_based, cycle_set_clock_driver,
+    cycle_set_trigger, cycle_tick, emission_commit, emission_lend, emission_reserve,
+    emission_return, emission_send, emission_set_deadline, image_alive, image_binding, image_held,
+    image_reject_sample, image_sample, image_set_ignored, input_source_create,
     input_source_destroy, input_source_in_place, step_cycle_create,
 };
 pub use crate::domain::domain;
@@ -45,13 +44,6 @@ pub use crate::publisher::{
 pub use crate::qos::Declaration;
 pub use crate::sample::{HyphaReceivedSample, sample_identity, sample_payload};
 pub use crate::schema::{schema_lookup, schema_resolve_hash, schema_resolve_hash_now};
-pub use crate::service::{
-    Answer, CallDone, CallOutcome, CallResult, CallStatus, ClientStatus, FedAnswer, HyphaClient,
-    HyphaRequest, HyphaServer, ListedService, RequestView, ServeHandler, ServiceDecl,
-    ServiceDefinitions, client_call, client_status, cycle_bind_client, cycle_bind_server,
-    list_services, request_answer, request_defer, service_client_create, service_client_destroy,
-    service_definitions, service_serve, service_server_destroy,
-};
 pub use crate::status::{CallbackAction, Error};
 pub use crate::subscriber::{
     FrameIdentity, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, SubscriberIdentity,
@@ -70,8 +62,8 @@ pub use crate::waitset::{
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or
 // takes: it depends on `hypha_node` alone.
 pub use hypha_core::port::{
-    PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosPolicy, QosRequest, ServicePolicy,
-    is_cli_node_name, topic_matches_pattern,
+    PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosPolicy, QosRequest, is_cli_node_name,
+    topic_matches_pattern,
 };
 pub use hypha_core::{message, parameters};
 pub use hypha_cycle::{ResolvedIdentity, clock_barrier};

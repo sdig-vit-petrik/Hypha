@@ -32,22 +32,9 @@ Part of [Migrate a ROS 1 node](../ros1-migration-guide.md).
 | Hand-written message age check (decides whether an input may be used) | The port's `silence_ms`, verdict `Stale`. A use of the source time as data stays logic |
 | `ros::Time::now()` for a stamp | In a cycle step `time.stamp`; elsewhere `hypha::toRosTime(hypha::now())`. See cpp-api.md §3 |
 | `header.seq` | The publisher writes it |
-| `nh.advertiseService` in a plain or application node | `auto s = node.advertiseService<Srv>("<port>", [](hypha::Request<Srv>& r) { r.reply({...}); });` and `[ports.servers.<port>] service = "~/<name>"` (cpp-api.md §8.1) |
-| a service callback `return false` | `r.refuse()` or `r.refuse("why")` |
-| a service callback that works over time, or on another thread's device | `r.defer()`, then answer the `hypha::Deferred<Srv>` from the thread that finishes it; one destroyed unanswered refuses |
-| `nh.serviceClient<Srv>(name)` in a plain or application node | `node.serviceClient<Srv>("<port>")`; the timeout is the policy's (1 s), or `timeout_ms` in `[ports.clients.<port>]` |
-| `client.call(srv)` in a callback | `client.call(srv.request, onResult)`: `onResult` runs at a later turn with a `CallResult` |
-| `client.call(srv)` in a test | `client.call(srv.request, onResult)`, then `node.runFor(d)` until `onResult` has run (cpp-api.md §8.3). A worker thread hands the call to the node's run |
-| `ros::service::waitForExistence(name, t)`, `client.waitForExistence(t)` | Nothing: a call waits for its server until its timeout. `client.ready()` says whether one exists now |
-| `client.exists()` | `client.ready()` |
-| `serviceClient(name, true)` (persistent) | The default: every client stays connected |
-| a service whose response is a map, a path or a cloud | `nav_msgs/GetMap` and `GetPlan` are shipped: serve them with a `ServicePolicyOf` whose response bound fits the map (64 MiB at most). A bigger or continuing stream of data goes on a latched topic (cpp-api.md §8.4) |
+| `nh.advertiseService`, `nh.serviceClient`, `client.call(srv)` | A request topic and a reply topic: the server reads `Arrivals<Srv::Request>` and sends `Output<Srv::Response>`, the client the reverse; the halves keep their ROS type names and MD5s. hypha has no request/response call (#552). The request topic is not latched and has a `silence_ms`, so a restarted server never runs an old request. The application matches a reply to its request, by an id it carries or one request at a time |
 | `std_srvs/*` | Shipped by the SDK: `Empty`, `Trigger`, `SetBool` |
-| `nh.advertiseService(name, &C::cb, this)` in a `CycleNode` | A `Requests<Srv>` port: `for (auto& r : port.requests()) r.reply({...});` in the step, named by `[ports.servers.<port>] service` (cpp-api.md §8.5) |
-| `client.call(srv)` in a `CycleNode` | A `Calls<Srv>` port: `port.call(srv.request)` in one step, `port.result()` in a later one (cpp-api.md §8.5) |
-| a service callback that makes a chain of blocking calls (`call()` A, then B on A's success, then reply), or sleeps between them | A small state machine in `step()` holding `request.defer()` (`Deferred<Srv>`) and advancing across steps using `Calls<Srv>::call()` / `result()` and `time.now` (cpp-api.md §8.5) |
-| `rosservice call` against the node under test, or a fake server node, in a test | `hypha::testing::StepHarness`: `auto r = harness.request(node.port, {...});` and after `harness.step(node, time)` `r.replied()`, `r.response()`; for a client, `harness.calls(node.port)` and `harness.answer(node.port, {...})` or `harness.outcome(node.port, hypha::CallOutcome::Timeout)`; no process, no bus (cpp-api.md §5.4, "Test a step without a bus") |
-| `nav_msgs/GetMap`, `GetPlan`, `LoadMap`, `SetMap`, `sensor_msgs/SetCameraInfo`, `diagnostic_msgs/AddDiagnostics`, `SelfTest`, `tf2_msgs/FrameGraph` | Shipped by the SDK under their ROS names and with ROS's MD5: `node.advertiseService<nav_msgs::GetMap>(...)`. Do not copy the `.srv` into a package of the node's own (`map_server_msgs/GetMap`): its type name and MD5 would no longer be ROS's. A map is larger than the default bound: specialize `hypha::ServicePolicyOf<nav_msgs::GetMap>` (cpp-api.md §8.4) |
+| `nav_msgs/GetMap`, `GetPlan`, `LoadMap`, `SetMap`, `sensor_msgs/SetCameraInfo`, `diagnostic_msgs/AddDiagnostics`, `SelfTest`, `tf2_msgs/FrameGraph` | Shipped by the SDK under their ROS names and with ROS's MD5: `nav_msgs::GetMap::Request` and `Response` are messages for the request and reply topics. Do not copy the `.srv` into a package of the node's own (`map_server_msgs/GetMap`): its type name and MD5 would no longer be ROS's. A map on a topic takes a policy that fits it (`hypha::mapQos`, cpp-api.md §7) |
 | a service of a package the SDK ships that ROS 1 does not have (the node's own `sensor_msgs/Foo.srv`) | `hypha_generate_messages(PACKAGE sensor_msgs SRV_DIR ...)` adds it beside the SDK's (cpp-api.md §1.1, "Adding to a package of the SDK"); link `sensor_msgs_additions` |
 | `ROS_INFO("%f", x)` | `HYPHA_LOG_INFO("{}", x)`: a `std::format` string |
 | `ROS_WARN_THROTTLE(1, ...)` | `HYPHA_LOG_WARN_THROTTLE(1.0, ...)` |
@@ -63,7 +50,7 @@ Part of [Migrate a ROS 1 node](../ros1-migration-guide.md).
 | `diagnostic_updater::DiagnosedPublisher` | An `Output` and a `TopicDiagnostic`: `diag.tick(stamp)` before `output.send(msg)` |
 | `use_sim_time` | `HYPHA_USE_SIM_TIME=1` in the node's environment; this alone puts the node in the replay lockstep; `HYPHA_OPEN_LOOP=1` for the player and every node of the launch is `ros2 bag play`'s behaviour |
 | rosbag record / play | `hypha record` / `hypha play`; a topic recorded with two versions of a message is two channels, replayed as two streams |
-| `rosservice call /set_enabled "data: true"`, `rosservice call /move_to '{goal: {x: 1.0, y: 2.0}}'` (YAML) | `hypha service call /set_enabled 'data = true'`, `hypha service call /move_to 'goal = { x = 1.0, y = 2.0 }'` or `'goal.x = 1.0' 'goal.y = 2.0'` (TOML; tools.md, `hypha service`). Rewrite the request: `key: value` becomes `key = value`, `{a: 1}` becomes `{ a = 1 }`, text is quoted (`name = "left"`), `True` is `true`, a time is `{ secs = 1, nsecs = 0 }`. The response prints as TOML too. `rosservice list` / `info` are `hypha service list` / `info` |
+| `rosservice call /set_enabled "data: true"` (YAML) | `hypha topic pub /set_enabled/request 'data = true'`, which takes the type from the server's subscriber, and `hypha topic echo` of the reply topic (TOML; tools.md). Rewrite the request: `key: value` becomes `key = value`, `{a: 1}` becomes `{ a = 1 }`, text is quoted (`name = "left"`), `True` is `true`, a time is `{ secs = 1, nsecs = 0 }` |
 | roslaunch | `hypha launch` |
 | roscore | None. Nodes find each other through shared memory |
 | A second message type or MD5 on a topic: roscore refuses the connection (`md5sum mismatch`) | Each type and each version (MD5) is its own stream of the topic: both are delivered, each to its own subscribers, and two versions of a message can run side by side during a migration. A subscriber whose version nobody publishes gets nothing, and after 5 s without a publisher of its own it logs `no publisher connected to topic '<t>'`; `hypha topic list -v` names the versions that are published. Its input is `NeverArrived` if it never had a publisher, else `Stale` after its `silence_ms`, or `Usable` on the last value when it has no limit (cpp-api.md §5) |
@@ -133,9 +120,6 @@ sequence, and the receiver checks them ([communication-integrity.md](../communic
 
 A step stamps its messages with `time.stamp`. Outside a step, `hypha::toRosTime(hypha::now())` converts
 the node's time; it throws only for a time no clock gives (negative, or after 2106).
-
-A service name resolves from the port tables `[ports.servers.<port>]` and `[ports.clients.<port>]`, key
-`service` (cpp-api.md §8).
 
 ## 5. Message types and the minimal logic edits
 
@@ -244,7 +228,7 @@ hypha has no equivalent for these. Stop and ask the user before you continue:
 - `nodelet` and in-process zero-copy between nodes. hypha nodes are processes, and shared memory gives
   zero-copy between them.
 - A service caller that blocks on the reply inside a callback and whose logic cannot become a chain of
-  steps. A plain node calls with `call(request, onResult)` and a cycle with a `Calls` port (section 4).
+  steps. The reply arrives on a topic, at a later step.
 - Missing or stale input with no rule in the ROS node: ask which output is safe.
 - A per-message latency requirement a triggered step does not meet on the target. Measure it first.
 - A logic change you think is necessary. Report it; do not make it.

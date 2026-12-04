@@ -56,9 +56,6 @@ impl CallbackDispatcher<'_> {
             Ok(cycle) => cycle,
             Err(status) => return self.fail(attachment, HyphaStatus::from(status)),
         };
-        if let Err(status) = self.name_service_participants(cycle) {
-            return self.fail(attachment, HyphaStatus::from(status));
-        }
         if let Err(status) = crate::cycle::drain_inputs(cycle, DrainClock::Simulated) {
             return self.fail(attachment, HyphaStatus::from(status));
         }

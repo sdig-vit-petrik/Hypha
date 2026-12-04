@@ -26,8 +26,6 @@ rustix = { version = "1.1.4", default-features = false, features = ["std", "proc
 signal-hook = "0.3"
 
 [dev-dependencies]
-# tests/service_cli.rs serves a service through hypha_node::safe: the SDK has no server.
-hypha_node = { path = "../../crates/hypha_node" }
 hypha_testkit = { path = "../../crates/hypha_testkit" }
 proptest = { workspace = true }
 

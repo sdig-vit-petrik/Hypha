@@ -104,7 +104,6 @@ mod metrics;
 mod options;
 mod raw;
 pub mod schema;
-mod service;
 mod status;
 pub mod waitset;
 
@@ -129,9 +128,6 @@ pub use raw::{
     topic_matches_pattern,
 };
 pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaError, SchemaIdentityCache};
-pub use service::{
-    CallOutcome, CallResult, ListedService, ServiceClient, ServiceDefinitions, ServicePolicy,
-};
 pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
 
 /// The queue depth of hypha's `default` policy, which a publisher that declares no policy

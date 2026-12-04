@@ -24,7 +24,6 @@ queue and the `sensor_msgs` helpers are application code: Hypha-playground's
 | Ports built at run time | [5.5](cpp-api/cycles.md) | `crates/hypha-cxx/test/test_cycle_doc_examples.cpp` |
 | Raw bytes and loans | [6](cpp-api/publish-subscribe.md) | `examples/large_payload` |
 | A service policy for a topic | [7](cpp-api/qos.md) | `examples/large_payload/inc/large_frame_qos.h` |
-| Services | [8](cpp-api/services.md) | `crates/hypha-cxx/test/test_cycle_services.cpp` |
 | Parameters and lists | [9](cpp-api/parameters.md) | `examples/scan_cycle`, `crates/hypha-cxx/test/test_config_views.cpp` |
 | Transforms | [10](cpp-api/tf.md) | Hypha-playground `ports/hypha_companions` |
 | Logging | [11](cpp-api/logging.md) | `examples/scan_cycle` (`[log]` in `config/*.toml`) |
@@ -144,7 +143,6 @@ the `main()` forms are for bounded probes and tools (section 2). SIGINT and SIGT
 | [Publishing and subscribing](cpp-api/publish-subscribe.md) | 4 to 6 |
 | [Cycles](cpp-api/cycles.md) | 5.4, 5.5 |
 | [Service limits and queues](cpp-api/qos.md) | 7 |
-| [Services](cpp-api/services.md) | 8 |
 | [Parameters](cpp-api/parameters.md) | 9 |
 | [Coordinate frame transforms](cpp-api/tf.md) | 10 |
 | [Logging](cpp-api/logging.md) | 11 |

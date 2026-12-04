@@ -11,10 +11,9 @@ pub mod tick;
 pub mod types;
 
 pub use image::{
-    EmissionView, HyphaCycleEmission, HyphaCycleImage, ImageView, emission_call, emission_commit,
-    emission_lend, emission_next_result, emission_requests, emission_reserve, emission_return,
-    emission_send, emission_set_deadline, emission_unread_results, image_alive, image_binding,
-    image_held, image_reject_sample, image_sample, image_set_ignored,
+    EmissionView, HyphaCycleEmission, HyphaCycleImage, ImageView, emission_commit, emission_lend,
+    emission_reserve, emission_return, emission_send, emission_set_deadline, image_alive,
+    image_binding, image_held, image_reject_sample, image_sample, image_set_ignored,
 };
 pub use input_supervision::{
     HyphaInputSupervisionRequest, HyphaInputSupervisionResult, cycle_bind_input_supervision,
@@ -43,9 +42,7 @@ pub use state::{
     CycleId, CycleSnapshots, CycleStepHandler, cycle_binding, cycle_expect_participant,
     cycle_health, cycle_set_clock_driver,
 };
-pub use step_cycle::{
-    HyphaStepCycle, RequestState, StepInputSpec, StepOutputSpec, step_cycle_create,
-};
+pub use step_cycle::{HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create};
 pub use tick::cycle_tick;
 pub(crate) use tick::{cycle_timer_tick, report_time_base};
 pub(crate) use types::StepCall;

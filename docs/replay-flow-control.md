@@ -432,10 +432,8 @@ What follows from them:
 - Feedback loops: a loop with a rate cycle or a clock driver in it has a delay and settles. A loop
   of triggered cycles alone, or a cycle triggered by its own output, sends in every round and
   never settles: the scheduler stops at the round bound and names the nodes (6.1).
-- Services: a request and a response are cut strictly before a step's time, and they were sent at
-  an earlier value, which is settled. The cut binds the requests and answers of the peers that
-  take part in the replay: the nodes that publish on `/clock_progress`. A peer outside is served
-  and read as its message comes, with one warning.
+- Request and reply: hypha has no service call (#552). A request topic and a reply topic between
+  cycles are topics, so the rules above order them and a replay of them needs no rule of its own.
 - The player publishes inputs and a recorder follows outputs; neither runs a step. A publisher
   that is no cycle of a participant, a plain callback or a host-time node, follows the same send
   time rule, but when it sends is the host's choice: it stays outside the determinism claim (§5).

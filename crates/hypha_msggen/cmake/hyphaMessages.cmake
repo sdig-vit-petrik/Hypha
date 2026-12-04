@@ -21,6 +21,8 @@
 # DEPENDS names the packages whose types this package's fields refer to. Each
 # one is declared by an earlier call, or is one of hypha's standard packages
 # (std_msgs, geometry_msgs, ...). Their definitions are read, never re-emitted.
+# A field may hold the half of a dependency's service (std_srvs/SetBoolRequest):
+# the halves of a .srv are messages.
 #
 # OUT_DIR defaults to ${CMAKE_CURRENT_BINARY_DIR}/generated/include. Headers
 # land at their ROS 1 path, <OUT_DIR>/<package>/<Name>.h, and OUT_DIR itself is
@@ -260,7 +262,8 @@ function(hypha_generate_messages)
   foreach(dependency ${closure})
     get_property(dependency_dir GLOBAL PROPERTY HYPHA_MSG_DIR_${dependency})
     list(APPEND generator_args --dependency "${dependency}=${dependency_dir}")
-    file(GLOB_RECURSE dependency_msgs CONFIGURE_DEPENDS "${dependency_dir}/*.msg")
+    file(GLOB_RECURSE dependency_msgs CONFIGURE_DEPENDS
+      "${dependency_dir}/*.msg" "${dependency_dir}/*.srv")
     list(APPEND dependency_files ${dependency_msgs})
   endforeach()
 
@@ -271,8 +274,11 @@ function(hypha_generate_messages)
     list(APPEND dependency_files ${base_definitions})
     set_property(GLOBAL PROPERTY HYPHA_ADDED_TO_${ARG_PACKAGE} TRUE)
   else()
+    # A package of services alone is a dependency too: the halves are messages.
     if(ARG_MSG_DIR)
       _hypha_register_message_package("${ARG_PACKAGE}" "${ARG_MSG_DIR}" "${closure}")
+    elseif(ARG_SRV_DIR)
+      _hypha_register_message_package("${ARG_PACKAGE}" "${ARG_SRV_DIR}" "${closure}")
     endif()
     set(declared_dirs "")
     foreach(definitions_dir ${ARG_MSG_DIR} ${ARG_SRV_DIR})

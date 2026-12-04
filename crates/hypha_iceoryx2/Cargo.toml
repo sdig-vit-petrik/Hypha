@@ -33,11 +33,6 @@ name = "hypha_iceoryx2_crash_node_helper"
 path = "tests/support/crash_node_helper.rs"
 test = false
 
-[[bin]]
-name = "hypha_iceoryx2_service_helper"
-path = "tests/support/service_helper.rs"
-test = false
-
 # The workspace forbids `unsafe`. This crate denies it instead, and `loan_slice_unwritten`
 # in src/endpoint.rs alone allows it: the one view of a slot's bytes before they are
 # written. Every other lint the workspace sets is repeated here, so relaxing one does
