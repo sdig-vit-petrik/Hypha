@@ -49,10 +49,8 @@ pub struct HyphaClockDriverOptions {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaSupervisionReport {
-    /// Bit mask of `HYPHA_FAULT_*`, also when ignored. Zero when unsupervised.
+    /// Bit mask of `HYPHA_FAULT_*`. Zero when unsupervised.
     pub faults: u32,
-    /// Nonzero when the fault is overridden.
-    pub ignored: u8,
 }
 
 /// How one cycle input binding consumes retained samples.
@@ -267,11 +265,10 @@ pub struct HyphaCycleBindingView {
     pub health: HyphaCycleBindingHealth,
     /// The held sample facts at that capture.
     pub held: HyphaCycleHeldReport,
-    /// The supervision faults and the ignore flag at that capture. Zero for an
-    /// unsupervised binding.
+    /// The supervision faults at that capture. Zero for an unsupervised binding.
     pub supervision: HyphaSupervisionReport,
-    /// 1 when the binding is ok for its node: unwired, advisory (`optional`), ignored,
-    /// or usable and not stagnant.
+    /// 1 when the binding is ok for its node: unwired, advisory (`optional`), or usable
+    /// and not stagnant.
     pub ok: u8,
     /// The age the verdict compared with the silence limit, on the capture clock: of
     /// the newest admitted sample, or, before any sample, the time since the first capture.

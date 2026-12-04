@@ -80,12 +80,12 @@ or on its triggers from `CycleNode`.
 - Start. `start()` binds the ports in declaration order. A failure names cycle, port and status:
   `hypha: cycle 'controller_node': input 'topic_speed': NotAvailable`.
 - One `CycleNode` per process. A second step is a composed `hypha::Cycle` (5.5); a second rate
-  inside the step is a `CycleTimer` ("A second rate in a step").
+  inside the step is polled by the step ("A second rate in a step").
 - Wake-up: on host time a rate step starts when the run wakes at its deadline: on Linux within
   the kernel's wake-up latency, on macOS late by up to half the wait and at most about 10 ms
   (execution-model.md §11). `CycleTime::now` is the wall time at the step's start, not the deadline.
 - Queues: a `Latest` subscriber queues the policy's `maxDepth`, an `Arrivals` its `perStep`
-  (section 7), on each topic; a pattern port queues at most `maxDepth` on each topic it matches. The cycle history is sized below the ABI (`buffer_size + 1` for `Latest`,
+  (section 7). The cycle history is sized below the ABI (`buffer_size + 1` for `Latest`,
   `buffer_size + perStep` for `Arrivals`) and counts samples, not bytes.
 
 #### Ports on one topic
@@ -100,13 +100,8 @@ so `perStep()` is at most the `maxDepth` of the port's policy: 32 for `default`,
 a policy of your own (section 7). A larger one throws `std::invalid_argument` naming the policy at
 construction, and `runNode` exits 70: a `perStep` fixed in code is a programming error.
 
-A port whose topic is a pattern (`topic = "/*/state"` in its table, or `hypha::Topic{"/*/state"}`;
-a `*` is a whole segment, `**` the last) reads every topic that matches when the cycle starts, and a
-topic that appears later is not followed. Each matched topic queues at most `maxDepth`, so the
-port's `perStep()` may be larger: it bounds what one step reads across all of them (#359). A
-watchdog of every node's `~/state` (`reportQos`, `maxDepth` 1) with `perStep(64)` reads each node's
-newest state in one step, whatever the rate. Only an input may name a pattern; an output's pattern
-is `InvalidTopic`. The
+A cycle port names one topic: a pattern (`/*/state`) in its table or in code fails `start()`
+with `InvalidTopic`. A watchdog of several nodes names each node's `~/state` port. The
 framework cannot tell a number came from the parameter file; to refuse one as a configuration fault
 (78), read it with its range:
 
@@ -219,44 +214,9 @@ ASSERT_TRUE(node.runFor(500_ms).ok());    // steps as fast as the participant an
 
 #### A second rate in a step
 
-A `hypha::CycleTimer` (`hypha/cycle_timer.h`) is the `ros::Timer` of a step: a member the step polls
-with its own time, for work at a second rate over the step's state (a 10 Hz status beside a 100 Hz
-loop, a gains update, a loop upstream ran from its own timer). It is a value on `CycleTime::now`, so
-it ticks the same on host time, simulated time, in a replay and in a `StepHarness`, and two replays
-give the same ticks. It adds nothing to the C ABI and allocates nothing.
-
-```cpp
-hypha::CycleTimer status{hypha::Hz(10.0)};                  // anchored at its first poll
-hypha::CycleTimer loop{hypha::Duration::fromMillis(10)};    // upstream's 100 Hz timer body
-
-void step(const hypha::CycleTime& time) override {
-    if (this->status.poll(time)) {                          // first, before the ports
-        this->publishStatus();                              // once
-    }
-    for (auto n = this->loop.poll(time).periods; n > 0; --n) {
-        this->onLoop();                                     // or once per period
-    }
-    // ... then read the ports
-}
-```
-
-- `poll(time)` returns a `Tick`: `periods`, the grid instants in (previous poll, now]. A `Tick` is
-  true when `periods` is not 0. `poll()` is the whole interface.
-- The first poll anchors the grid at the step's time and gives no tick. An early step gets none, a
-  late one more than one; the grid never drifts. Running the body once is the hypha timer rule
-  (execution-model.md §11); once per period is what a ROS timer did after a slow callback, and what
-  a port that must match upstream step for step writes. The count has no cap; the body chooses.
-- A timer that a mode starts and stops is a `CycleTimer` the step polls only while the mode is on.
-  To start it again on a fresh grid, assign a new one (`gains = hypha::CycleTimer{period};`): its
-  next poll anchors it.
-- Poll it first, in every step, as ROS ran a due timer before the next callback; a step that does
-  not poll leaves its periods to the next poll's count. Time that goes back (a host wall-clock step)
-  re-anchors the grid.
-- It wakes nothing: a tick runs in the first step at or after its instant. In a triggered cycle that
-  is a trigger or fallback step, so the shortest `silence_ms` bounds how late it runs. A cycle with
-  no fallback (untimed triggers, #238) runs no step while its triggers are silent, and that stretch's
-  periods arrive as the next step's count. Work that must run on its own deadline is a rate cycle,
-  or in a triggered cycle a `setDeadline()` of its own.
+A second rate inside a step (the `ros::Timer` beside a loop) is application code over
+`CycleTime::now`. The playground keeps one as `hypha::companions::CycleTimer`
+(`ports/hypha_companions/include/hypha/companions/cycle_timer.h`).
 
 #### Loss counters
 
@@ -429,7 +389,6 @@ none, and an unchanging payload is not stagnant
 topic = "/vehicle/mode"
 silence_ms = 250
 stagnation_ms = 500      # only with setAlive()
-ignored = false          # optional; default false
 ```
 
 The parameter file cannot switch supervision off, and code sets no limit value:
@@ -443,25 +402,20 @@ The parameter file cannot switch supervision off, and code sets no limit value:
 - A limit is 0 (none) or 1 ms to 3600 s. A value outside
   fails `start()`; nothing is clamped. The limit is inclusive: a value exactly `silence_ms` old is
   usable.
-- An unknown key fails `start()`, naming port and key. Known keys: `topic`, `ignored`, `silence_ms`,
+- An unknown key fails `start()`, naming port and key. Known keys: `topic`, `silence_ms`,
   `stagnation_ms` with `setAlive()`, and any key the application read before `start()` (section 9,
   port tables).
 - An enabled port without a table name reads no limit and needs
   `unsupervised`, else `start()` fails with `an input without a table has no time limit and needs the
   tag hypha::unsupervised`.
 - A port with no silence limit and no `setAlive()` is never stale. A disabled port needs no limits.
-  `ignored = true` starts the port with its fault overridden, and fails `start()` on a port with no
-  limit.
 - The alive value of a `Latest` port is read from its value, of an `Arrivals` port from the step's
   newest sample; a step with no sample keeps the last value.
 
-There is no state enum: `!enabled()`, `received() > 0`, `usable()`, `stale()`, `stagnant()`,
-`ignored()` and the cycle's `inputsOk()` answer the questions. `bindingHealth()` returns the counts
-with the supervision report; its `.stale` and `.stagnant` show the faults even while `ignored`
-overrides them, as the `~/state` row does, while `stale()` and `stagnant()` hide an ignored fault.
-Each change is logged once (execution-model.md §6.4 lists the lines). Reference:
-`<hypha/cycle_input.h>` (`stale()`, `stagnant()`, `setAlive()`, `setIgnored()`),
-`<hypha/cycle_runtime.h>` (`inputsOk()`).
+There is no state enum: `!enabled()`, `received() > 0`, `usable()`, `stale()` and `stagnant()`
+answer the questions. `bindingHealth()` returns the counts with the supervision report, as the
+`~/state` row does. Each change is logged once (execution-model.md §6.4 lists the lines).
+Reference: `<hypha/cycle_input.h>` (`stale()`, `stagnant()`, `setAlive()`).
 
 ### 5.5 Cycle composition (L2)
 

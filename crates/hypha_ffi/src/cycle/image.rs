@@ -5,7 +5,7 @@ use crate::boundary::{handle_mut, handle_ref, require_non_null, write_out};
 use hypha_node::safe::{
     EmissionView, ImageView, emission_commit, emission_lend, emission_reserve, emission_return,
     emission_send, emission_set_deadline, image_alive, image_binding, image_held,
-    image_reject_sample, image_sample, image_set_ignored,
+    image_reject_sample, image_sample,
 };
 use hypha_node::status::HyphaStatus;
 use hypha_node::{
@@ -203,24 +203,6 @@ pub unsafe extern "C" fn hypha_cycle_image_alive(
     try_guard(|| {
         let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         Ok(image_alive(view, binding_index, value)?)
-    })
-}
-
-/// Override (nonzero `ignore`) or restore the fault of one binding; the fault bits do
-/// not change. Valid only during the step callback; applied after the step returns.
-/// `InvalidArgument` for a null `image` or an unknown binding.
-///
-/// # Safety
-/// `image` must be a callback-live pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_cycle_image_set_ignored(
-    image: *const HyphaCycleImage,
-    binding_index: u32,
-    ignore: u8,
-) -> HyphaStatus {
-    try_guard(|| {
-        let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
-        Ok(image_set_ignored(view, binding_index, ignore != 0)?)
     })
 }
 

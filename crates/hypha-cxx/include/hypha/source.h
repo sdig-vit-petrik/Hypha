@@ -64,12 +64,9 @@ openSource(HyphaWaitSet* waitset, const std::string& topic, const HyphaSubscribe
     }
     HyphaSubscriber* subscriber = nullptr;
     if (!topic.empty()) {
-        // A pattern (`/*/state`) follows each matching topic; the runtime checks it (#359).
-        if (topic.find('*') == std::string::npos) {
-            const Status topicStatus = validateTopicName(topic);
-            if (topicStatus != Status::Ok) {
-                return std::unexpected(topicStatus);
-            }
+        const Status topicStatus = validateTopicName(topic);
+        if (topicStatus != Status::Ok) {
+            return std::unexpected(topicStatus);
         }
         backend::LoanedRawSubscriberHandle opened = backend::subscribeLoanedTypedWithQos(
             topic, codec::dataType<M>(), codec::md5Sum<M>(), codec::definition<M>(), qos

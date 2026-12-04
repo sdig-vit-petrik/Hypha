@@ -122,7 +122,7 @@ pub struct BindingCapture {
     /// The capture clock at the first capture or evaluation; silence counts from it.
     first_nanos: Option<u64>,
     stale: bool,
-    /// The judgement last reported by [`BindingCapture::take_judgement_events`].
+    /// The judgement last reported by [`BindingCapture::take_judgement_event`].
     reported: crate::judgement::JudgementTracker,
 }
 
@@ -225,27 +225,23 @@ impl BindingCapture {
         self.stale
     }
 
-    /// Whether this binding is ok for its node: always for an unwired, advisory or
-    /// ignored binding, else while usable and not stagnant.
+    /// Whether this binding is ok for its node: always for an unwired or advisory
+    /// binding, else while usable and not stagnant.
     #[must_use]
     pub fn ok(&self, counts: bool, supervision: Option<&Supervision>) -> bool {
-        let ignored = supervision.is_some_and(Supervision::ignored);
         let stagnant = supervision
             .is_some_and(|state| state.faults() & crate::supervision::FAULT_STAGNANT != 0);
         let fresh_and_alive = self.verdict == InputVerdict::Usable && !stagnant;
-        !counts || ignored || fresh_and_alive
+        !counts || fresh_and_alive
     }
 
-    /// The changes of this binding's judgement since the last call: its condition, then
-    /// its ignore flag while faulted.
-    pub fn take_judgement_events(
-        &mut self,
-        silence_nanos: u64,
-    ) -> [Option<crate::JudgementEvent>; 2] {
+    /// The change of this binding's judgement since the last call, if its condition
+    /// changed.
+    pub fn take_judgement_event(&mut self, silence_nanos: u64) -> Option<crate::JudgementEvent> {
         let mut reported = self.reported;
-        let events = reported.observe(self, silence_nanos);
+        let event = reported.observe(self, silence_nanos);
         self.reported = reported;
-        events
+        event
     }
 
     /// Re-judge this capture after a reader rejected the sample `sequence` as

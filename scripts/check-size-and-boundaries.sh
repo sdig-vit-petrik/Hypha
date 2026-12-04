@@ -66,7 +66,6 @@ SOFT_RATCHET = {
     # tests (>600)
     "crates/hypha-cxx/test/test_step_harness.cpp": 1025,
     "crates/hypha-cxx/test/test_cycle_node.cpp": 1135,
-    "crates/hypha-cxx/test/test_input_supervision.cpp": 680,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 853,
     "apps/hypha_tools/tests/play_flow_control.rs": 757,
     "crates/hypha-cxx/test/test_mcap_replay.cpp": 753,

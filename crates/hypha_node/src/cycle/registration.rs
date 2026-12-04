@@ -317,7 +317,7 @@ enum Attach {
 }
 
 /// The listeners of each trigger of `registration`, in port order: one per stream it
-/// reads. A wildcard subscriber has none: the periodic wake serves it.
+/// reads.
 fn trigger_listeners(
     registration: &CycleStep,
 ) -> Result<Vec<Vec<hypha_iceoryx2::Iox2Listener>>, Error> {

@@ -80,15 +80,12 @@ class InputSupervision
     bind(HyphaCycle* cycle, uint32_t index, const InputSettings& settings, bool alive);
 
     /// @brief Keep @p image and @p captured, the view of input @p index after its capture,
-    ///        for this step: view() reads it, and setIgnored() asks the library again.
+    ///        for this step: view() reads it.
     void
     capture(const HyphaCycleImage* image, uint32_t index, const HyphaCycleBindingView& captured);
 
     /// @brief The image is valid only inside the step. Called after the step.
     void endStep();
-
-    /// @brief Set the ignore flag of input @p index. @throws std::logic_error outside step().
-    void setIgnored(uint32_t index, bool ignore);
 
     /// @brief Attach this supervision helper to a headless step cycle.
     void bindHeadless(HyphaStepCycle* stepCycle, uint32_t index) noexcept;

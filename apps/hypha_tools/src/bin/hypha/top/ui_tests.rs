@@ -12,7 +12,6 @@ fn hypha_top_shows_input_counters_and_flags() {
         topic: "/a".to_owned(),
         verdict: hypha_sdk::msgs::hypha_msgs::RequiredInput::USABLE,
         stagnant: true,
-        ignored: true,
         dropped: 4,
         rejected: 5,
         undecodable: 6,
@@ -20,7 +19,7 @@ fn hypha_top_shows_input_counters_and_flags() {
     };
     assert_eq!(input_counters_text(&input), "4/5/6");
     let (verdict, _) = format_input_verdict(&input);
-    assert_eq!(verdict, "● USABLE STAGNANT IGNORED");
+    assert_eq!(verdict, "● USABLE STAGNANT");
 }
 
 fn render_topics(state: &mut AppState) -> String {

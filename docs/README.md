@@ -38,7 +38,7 @@ Does the program run until it is stopped?
       └─ When does the step run?
          ├─ at a fixed rate ──────────────────────────────── rate_hz in [cycle]
          ├─ on each sample of some inputs ───────────────── setTrigger(port), once per input
-         └─ a second, slower rate inside the step ───────── hypha::CycleTimer
+         └─ a second, slower rate inside the step ───────── polled by the step (cpp-api.md §5.4)
 ```
 
 A cycle gives each input a verdict, holds its outputs until the step succeeds, and replays

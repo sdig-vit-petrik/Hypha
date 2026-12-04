@@ -505,8 +505,8 @@ wait out.
     drops one sample a step, and one from 90 ms (s = 10) fails at 200 ms. Only a `perStep` of at
     least p x r holds on every phase.
 
-  A wildcard input has a queue per topic, and its history holds the sum of their depths plus one.
-  A topic with several publishers gives each one its queue, and a drain empties all of them, so the
+  A topic of several schemas has a queue per stream, and its history holds the sum of their depths
+  plus one. A topic with several publishers gives each one its queue, and a drain empties all of them, so the
   player's queue still holds one chunk. A cycle node of the
   replay sends one event time per round, which the queue of its reader must hold. A publisher that
   is no cycle of a participant is not bounded: size the queue and the history for what it sends

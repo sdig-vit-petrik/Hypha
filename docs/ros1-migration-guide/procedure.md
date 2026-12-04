@@ -35,7 +35,8 @@ Map the inventory to one cycle per timer rate or per set of event inputs.
 - A node with no timer, whose work runs in the callbacks of one or several subscriptions, has one
   triggered cycle with those inputs as triggers.
 - A second timer whose callback works on the node's state (a slower loop, a status publish, a gains
-  update) is a `hypha::CycleTimer` the step polls first.
+  update) is a grid the step polls first: `hypha::companions::CycleTimer` of Hypha-playground's
+  `ports/hypha_companions`.
 - One process has one `CycleNode`. A second step with inputs of its own is a composed `hypha::Cycle` with
   its own name.
 
@@ -51,8 +52,8 @@ Map the inventory to one cycle per timer rate or per set of event inputs.
 | Own staleness check (`now - stamp > timeout`) | The port's `silence_ms` (carry the old timeout's value); read `usable()` or `stale()`. Delete the timeout parameter. A use of the source time as data stays (logic). |
 | A timeout of 0.0 (valid until replaced, as `twist_mux`'s locks and inputs) | `silence_ms = 0` in the port's table: no time limit; `NeverArrived` before the first sample, `Usable` after, never stale. Code that treated an expired input and a never-set untimed one differently reads `port.untimed()`, not `silence_ms`. An input that may never be published (a pause switch) is also `advisory`, so `~/state` does not wait for it. A trigger with `silence_ms = 0` runs no fallback of its own. Leaving the key out is refused: there is no untimed input by omission. An input with no limit in any deployment is tagged `unsupervised` instead. |
 | A store-then-take buffer between callback and timer (input image, slot, double buffer) | Delete it: the `Latest` port is the buffer. Read `*port` when `fresh()`; `lastKnown()` holds the old value. |
-| A second `ros::Timer` (a 10 Hz status beside a 100 Hz loop, a gains timer) | A `hypha::CycleTimer` member at that rate. The first lines of `step()` poll it: `if (timer.poll(time)) { onTimer(); }`, or `for (auto n = timer.poll(time).periods; n > 0; --n) { onTimer(); }` where the body must run once per period to match upstream. Then the step reads its ports ([cpp-api.md](../cpp-api.md) §5.4, "A second rate in a step"). |
-| `timer.start()`, `timer.stop()`; `createTimer(..., autostart = false)` | Poll the timer only while it runs. `timer = hypha::CycleTimer{period};` starts it again on a grid anchored at its next poll. |
+| A second `ros::Timer` (a 10 Hz status beside a 100 Hz loop, a gains timer) | A `hypha::companions::CycleTimer` member (Hypha-playground's `ports/hypha_companions`) at that rate. The first lines of `step()` poll it: `if (timer.poll(time)) { onTimer(); }`, or `for (auto n = timer.poll(time).periods; n > 0; --n) { onTimer(); }` where the body must run once per period to match upstream. Then the step reads its ports ([cpp-api.md](../cpp-api.md) §5.4, "A second rate in a step"). |
+| `timer.start()`, `timer.stop()`; `createTimer(..., autostart = false)` | Poll the timer only while it runs. `timer = hypha::companions::CycleTimer{period};` starts it again on a grid anchored at its next poll. |
 | `ros::TimerEvent` of that timer | `CycleTimer::Tick::periods` counts the grid instants the poll covered. The step's own `time.now` is `current_real`. |
 
 `silence_ms` judges age from the time the sender sent the sample, not from `header.stamp`. When the old

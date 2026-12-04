@@ -62,10 +62,6 @@ class Cycle
         requires std::invocable<Step&, const CycleTime&>
     std::expected<void, std::string> start(Node& node, Step step);
 
-    /// @brief True when every input that counts for health is usable and not stagnant,
-    ///        as of the last capture.
-    bool inputsOk() const;
-
     /// @brief The cumulative health of the cycle. InvalidState before start() and after release.
     [[nodiscard]] std::expected<CycleHealth, Status> health() const;
 

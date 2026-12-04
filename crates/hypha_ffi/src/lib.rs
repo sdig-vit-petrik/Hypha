@@ -58,9 +58,8 @@ pub use cycle::{
     hypha_cycle_emission_return, hypha_cycle_emission_send, hypha_cycle_emission_set_deadline,
     hypha_cycle_expect_participant, hypha_cycle_health, hypha_cycle_image_alive,
     hypha_cycle_image_binding, hypha_cycle_image_held, hypha_cycle_image_reject_sample,
-    hypha_cycle_image_sample, hypha_cycle_image_set_ignored, hypha_cycle_set_class_based,
-    hypha_cycle_set_clock_driver, hypha_cycle_set_trigger, hypha_input_source_create,
-    hypha_input_source_destroy,
+    hypha_cycle_image_sample, hypha_cycle_set_class_based, hypha_cycle_set_clock_driver,
+    hypha_cycle_set_trigger, hypha_input_source_create, hypha_input_source_destroy,
 };
 pub use hypha_node::config::HyphaConfig;
 pub use hypha_node::cycle::{

@@ -112,7 +112,7 @@ Use by the oracle is evidence, not the only rule. These stay with no port that u
 - the shipped ROS message definitions, which are the base set a port expects to find,
 - the logging macros and the `[log]` keys,
 - the fault paths of §3.3,
-- what a requirement names, such as `setIgnored` (FSR-39) and the subscriber counters (FSR-05),
+- what a requirement names, such as the subscriber counters (FSR-05),
 - the CLI tools and what they call through `hypha_sdk`.
 
 An item is removed when it has no user and it costs something: work at run time, state, C ABI surface, or a second copy of a rule.

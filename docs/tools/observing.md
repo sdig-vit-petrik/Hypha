@@ -171,7 +171,7 @@ It resolves frame hashes against each publisher's schema record before showing t
   without a state. CLI tool nodes (`_hyphacli_*`), this monitor included, are not listed.
 - Node list: `PUBS` and `SUBS` count the topics the node publishes and subscribes, by the transport's
   listing of the ports. Node details: the health, the log counters, the required inputs (per input the
-  verdict, its age, the words `STAGNANT` and `IGNORED` and the `DROP/REJ/UNDEC` counts) and the
+  verdict, its age, the word `STAGNANT` and the `DROP/REJ/UNDEC` counts) and the
   node's topics. Step times are not on the bus: `hypha topic delay` measures an input to an output.
 - Application checks (`hypha::reportChecks`, `NodeState.checks`) show under the health line:
   one `Check: <name>: <LEVEL> <message>` line per check that is not `OK`, `ERROR` and `STALE` first in

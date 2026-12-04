@@ -73,7 +73,7 @@ pub(crate) struct CycleInputSource {
     /// When the undecodable line was last written: at most once per 10 s.
     pub(crate) undecodable_logged: Mutex<Option<std::time::Instant>>,
     /// The receives of one simulated-time drain: every publisher queue of the input, plus
-    /// one. Fixed at creation: a wildcard resolves its topics once.
+    /// one. Fixed at creation.
     pub(super) sim_drain_limit: usize,
     /// The node's round bound (`HyphaNode::visible_before`): in the lockstep a drain puts
     /// into the history only the frames sent before it. Zero is no bound.
@@ -373,7 +373,8 @@ pub fn input_source_in_place(source: &HyphaInputSource) -> (usize, u64) {
 /// back with the error.
 ///
 /// # Errors
-/// `InvalidArgument` for a subscriber of another node or a queue too deep for a
+/// `InvalidTopic` for a subscriber of a pattern (`/*/state`): a cycle input reads named
+/// topics. `InvalidArgument` for a subscriber of another node or a queue too deep for a
 /// history; `InvalidOperation` for a subscriber that is already a source;
 /// `ResourceLimit` when the source list cannot grow; `InvalidState` while `set` runs;
 /// an error of the subscriber's claim.
@@ -397,13 +398,19 @@ fn check_input_source<'set>(
     set: &'set HyphaWaitSet,
     endpoint: Option<&HyphaSubscriber>,
 ) -> Result<CheckedSource<'set>, Error> {
+    if let Some(endpoint) = endpoint.filter(|endpoint| endpoint.topic.contains('*')) {
+        return Err(crate::last_error::refuse(
+            Error::InvalidTopic,
+            &format!("a cycle input reads named topics, not the pattern '{}'", endpoint.topic),
+        ));
+    }
     let history = match endpoint {
         None => None,
         Some(endpoint) => {
             // The queue plus one slot, so a drain of a full queue keeps the newest sample of
-            // the drain before it; a wildcard has one queue per topic. In replay every turn
-            // drains the queues, which then hold one chunk of each topic, and a `Latest`
-            // history keeps it and the newest sample before it
+            // the drain before it; a topic of several schemas has one queue per stream. In
+            // replay every turn drains the queues, which then hold one chunk of each, and a
+            // `Latest` history keeps it and the newest sample before it
             // (replay-flow-control.md §6.7). A queued binding adds its `perStep`
             // (`reserve_arrivals`).
             let depth = endpoint.port.topics_buffer_size().saturating_add(1);

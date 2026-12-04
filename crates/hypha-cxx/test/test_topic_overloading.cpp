@@ -307,8 +307,6 @@ TEST_F(OverloadingFixture, EachInputOfTheNameHasItsOwnVerdictAndItsOwnSilence)
     EXPECT_FALSE(cycle.latest.has());
     EXPECT_EQ(cycle.latest.received(), 0U);
     EXPECT_EQ(cycle.arrivalsVerdict, hypha::InputVerdict::Usable);
-    EXPECT_FALSE(cycle.inputsOk())
-        << "the input that never arrived makes the cycle's inputs not ok";
 
     // One Reading arrives: the Latest is usable, with the value of the Reading.
     ASSERT_TRUE(readingPublisher.publish(reading(5)));

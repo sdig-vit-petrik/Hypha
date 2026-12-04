@@ -40,7 +40,7 @@ pub struct ImageView<'a> {
     /// One supervision copy per binding, in binding order.
     pub(super) supervision: &'a [RefCell<SupervisionCopy>],
     pub(super) is_replay: bool,
-    /// Set when the step called `setAlive` or `setIgnored` or rejected a sample: only
+    /// Set when the step called `setAlive` or rejected a sample: only
     /// then has the runtime a supervision update to apply after the step.
     pub(super) supervised: std::cell::Cell<bool>,
 }
@@ -62,7 +62,6 @@ pub(super) struct SupervisionCopy {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SupervisionUpdate {
     pub(super) alive: Option<u64>,
-    pub(super) ignored: Option<bool>,
 }
 
 impl SupervisionCopy {
@@ -411,25 +410,6 @@ pub fn image_alive(view: &ImageView<'_>, binding_index: u32, value: u64) -> Resu
     view.supervised.set(true);
     if let Some(state) = copy.state.as_mut() {
         state.on_alive(value);
-    }
-    Ok(())
-}
-
-/// Makes the step ignore (or no longer ignore) the supervision of input `binding_index`.
-///
-/// # Errors
-/// `InvalidArgument` for an unknown binding; `InvalidState` while it is borrowed.
-pub fn image_set_ignored(
-    view: &ImageView<'_>,
-    binding_index: u32,
-    ignored: bool,
-) -> Result<(), Error> {
-    let cell = supervision_copy(view, binding_index).ok_or(Error::InvalidArgument)?;
-    let mut copy = cell.try_borrow_mut().map_err(|_| Error::InvalidState)?;
-    copy.update.ignored = Some(ignored);
-    view.supervised.set(true);
-    if let Some(state) = copy.state.as_mut() {
-        state.set_ignored(ignored);
     }
     Ok(())
 }

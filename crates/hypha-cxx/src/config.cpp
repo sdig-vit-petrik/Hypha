@@ -200,19 +200,6 @@ std::string storedValueText(const std::pair<HyphaParamResult, HyphaConfigValue>&
     return "an unknown value";
 }
 
-bool TopicSource::namesPattern() const
-{
-    if (!this->fromParam()) {
-        return this->literal.find('*') != std::string::npos;
-    }
-    if (this->paramIsOutput) {
-        return false;
-    }
-    const auto [result, value] = backend::readConfigValue(this->describe() + ".topic");
-    const bool text = result == HYPHA_PARAM_RESULT_OK && value.kind == HYPHA_CONFIG_VALUE_TEXT;
-    return text && std::string_view(value.text, value.text_len).find('*') != std::string_view::npos;
-}
-
 std::string TopicSource::describe() const
 {
     if (this->fromParam()) {

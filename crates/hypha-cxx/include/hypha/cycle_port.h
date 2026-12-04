@@ -82,13 +82,6 @@ class Port
 
     virtual std::string describeFailure() const = 0;
 
-    /// @brief False for an input that counts for health and is not usable now
-    ///        (Cycle::inputsOk()). Default: true.
-    virtual bool inputOk() const
-    {
-        return true;
-    }
-
     /// @brief True when the last bind() was refused by the port's table or tags.
     ///        Default: false.
     virtual bool bindRefusedByConfiguration() const

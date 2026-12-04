@@ -447,7 +447,7 @@ enum Target {
     /// The grid timer of a replay cycle, with its deferred deadlines. The kind is fixed at
     /// the attach: a cycle attached on simulated time (#282).
     ReplayCycle { timer: hypha_core::timer::Timer, cycle: replay::CycleTimer },
-    /// A triggered cycle. Its periodic wake serves fallbacks and a wildcard trigger.
+    /// A triggered cycle. Its wake serves the fallbacks.
     Triggered(Box<triggered::TriggeredCycle>),
     /// The listener on a triggered cycle's trigger topic. It only wakes the `WaitSet`.
     TriggerWake,

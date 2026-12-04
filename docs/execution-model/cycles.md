@@ -159,10 +159,8 @@ two checks. Staleness uses one limit, `silence_ms`, for both the verdict (`Stale
    with no sample is stale, not stagnant. It runs on the step's deadline
    (`CycleTime::scheduled_nanos`: monotonic on host time, simulated time in a replay), not on
    the wall clock.
-7. Disabled and ignored differ. A disabled port (an `Optional` port whose `topic`
-   is empty or unset) reads nothing and is never stale or stagnant. An ignored port
-   (`setIgnored(true)`) hides its fault from `stale()` and `stagnant()`; `ignored()` shows
-   the override.
+7. A disabled port (an `Optional` port whose `topic` is empty or unset) reads nothing
+   and is never stale or stagnant.
 
 The frame's checks each cover their own fault: the CRC corruption, the sequence loss,
 repeats and reordering, the send time delay and silence, the life sign a relayed source
@@ -181,8 +179,6 @@ at INFO instead of WARN. Ages and limits are whole milliseconds.
 | no sample for the whole limit since start | WARN | `<in> never arrived: no sample for <age> ms, silence_ms = <limit>` |
 | alive value stopped changing | WARN | `<in> is stagnant: alive value unchanged for <t> ms, stagnation_ms = <limit>` |
 | back to usable | INFO | `<in> is usable again` |
-| `setIgnored(true)` while faulted | WARN | `<in> fault is ignored` |
-| `setIgnored(false)` while faulted | WARN | `<in> fault counts again` |
 
 ### 6.5 Queued work: share, overflow and loss counters
 
@@ -272,10 +268,9 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      the latest due time. On simulated time each fallback runs, at the last trigger stamp
      plus multiples of the limit, so replays repeat them.
 4. Wake-up: each trigger wakes the `WaitSet` when its publisher notifies, and the
-   `WaitSet` wakes at the next fallback or step deadline (item 8). A wildcard trigger has no listener: the
-   cycle polls its triggers every tenth of its shortest limit, at least every millisecond
-   (every millisecond if no trigger has a limit). On simulated time the wake follows a
-   cycle timer (section 11.1).
+   `WaitSet` wakes at the next fallback or step deadline (item 8). A cycle input names one
+   topic: a subscriber of a pattern is refused (`InvalidTopic`). On simulated time the wake
+   follows a cycle timer (section 11.1).
 5. Simulated time in the lockstep: a step at T runs when the clock is at least T. The
    scheduler raises `/clock` to T only after it settled every value before T, and a step
    reads what was sent before the `/clock` sample of its round
@@ -334,8 +329,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      exactly the instant. In the lockstep the node reports the instant as its next event
      (`next_nanos`, like a fallback), so the scheduler raises `/clock` to it (item 5).
    - A rate cycle has no samples to wake: `setDeadline` there throws `std::logic_error`
-     (the C call returns `InvalidState`). A wildcard trigger with no listener polls
-     (item 4), so on host time its deadline runs up to one poll period late.
+     (the C call returns `InvalidState`).
 
 ### 6.7 The TF input
 

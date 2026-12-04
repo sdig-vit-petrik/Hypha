@@ -689,16 +689,9 @@ fn input_counters_text(input: &hypha_sdk::msgs::hypha_msgs::RequiredInput) -> St
     format!("{}/{}/{}", input.dropped, input.rejected, input.undecodable)
 }
 
-/// The words that follow a verdict: ` STAGNANT` and ` IGNORED` when they hold.
-fn input_flags_text(input: &hypha_sdk::msgs::hypha_msgs::RequiredInput) -> String {
-    let mut flags = String::new();
-    if input.stagnant {
-        flags.push_str(" STAGNANT");
-    }
-    if input.ignored {
-        flags.push_str(" IGNORED");
-    }
-    flags
+/// The word that follows a verdict: ` STAGNANT` when it holds.
+fn input_flags_text(input: &hypha_sdk::msgs::hypha_msgs::RequiredInput) -> &'static str {
+    if input.stagnant { " STAGNANT" } else { "" }
 }
 
 fn format_input_verdict(input: &hypha_sdk::msgs::hypha_msgs::RequiredInput) -> (String, Style) {
