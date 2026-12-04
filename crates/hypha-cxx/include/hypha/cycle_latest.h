@@ -33,8 +33,8 @@ class Latest final : public Input<M>
   public:
     /// @brief A port that reads `[ports.inputs.<name>]`: its topic and its limit keys.
     template <LatestOption... Options>
-    Latest(detail::OwnerRef owner, std::string name, Options... options)
-        : Latest(owner, std::move(name), detail::settingsOf<detail::InputSettings>(options...))
+    Latest(detail::OwnerRef owner, const std::string& name, Options... options)
+        : Latest(owner, name, detail::settingsOf<detail::InputSettings>(options...))
     {
     }
 
@@ -194,7 +194,7 @@ class Latest final : public Input<M>
         );
     }
 
-    Latest(Cycle& owner, std::string name, detail::InputSettings settings)
+    Latest(Cycle& owner, const std::string& name, detail::InputSettings settings)
         : Base(owner, Base::portTopic(name, settings), name, settings, false)
     {
     }

@@ -80,7 +80,7 @@ comes from testing the built library, not from the compiler:
 | `cargo-mutants` | Not pinned | Mutation testing of the pure crates (`scripts/mutants.sh`) | Not in the builder image (§6) |
 | `scripts/traceability.py`, `scripts/qualify.sh` | This tree | The traceability table and the qualification report | `scripts/test_traceability.py`, run by `check.sh` |
 | The `check-*.sh` scripts | This tree | The structure, size, feature, symbol and dependency rules | Each names what it checks in its header; `check.sh` runs them |
-| `clang-tidy` | Ubuntu 26.04 package | Not used yet: the C++ static analysis is #355 | — |
+| `clang-tidy` | Ubuntu 26.04 package | The C++ coding standard (`scripts/clang-tidy.sh`, [cpp-style.md](cpp-style.md)) | A finding fails the run; a check missing from a version could hide a defect |
 
 ## 5. T1 tools
 

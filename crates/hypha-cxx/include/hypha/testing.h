@@ -68,7 +68,7 @@ class StepHarness final
     /// @throws ParameterError when `silence_ms` is missing, or is neither 0 (no limit) nor
     ///         a whole number of milliseconds from 1 to 3600000 (one hour).
     template <typename M>
-    void deliver(Latest<M>& port, detail::MessageOf<M> value, Time sentAt);
+    void deliver(Latest<M>& port, const detail::MessageOf<M>& value, Time sentAt);
 
     /// @brief The port receives @p samples, oldest first, for the next step only; the newest
     ///        was sent at @p newestSentAt. The refusals are those of deliver(Latest&).
@@ -172,8 +172,8 @@ class StepHarness final
     template <typename Step>
     struct RunContext
     {
-        Cycle*             cycle;
-        Step*              step;
+        Cycle*             cycle{nullptr};
+        Step*              step{nullptr};
         CycleTime          time;
         std::exception_ptr error;
         ::HyphaStatus      captureError{HYPHA_STATUS_OK};

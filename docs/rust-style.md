@@ -1,7 +1,7 @@
 # Rust style
 
 How hypha's Rust code is written. Read it before writing or reviewing Rust in
-`crates/` or `apps/`. C++ follows its own rules (`docs/cpp-api.md`).
+`crates/` or `apps/`. C++ follows its own rules ([cpp-style.md](cpp-style.md)).
 
 ## Sources, in order of precedence
 

@@ -27,6 +27,7 @@ class LoanedBuffer
 
     LoanedBuffer(LoanedBuffer&& other) noexcept;
     LoanedBuffer& operator=(LoanedBuffer&& other) noexcept;
+    ~LoanedBuffer() = default;
 
     uint8_t* data()
     {
@@ -98,6 +99,7 @@ class RawPublisherHandle
 
     RawPublisherHandle(RawPublisherHandle&& other) noexcept;
     RawPublisherHandle& operator=(RawPublisherHandle&& other) noexcept;
+    ~RawPublisherHandle() = default;
 
     [[nodiscard]] Status publish(const std::vector<uint8_t>& bytes) const;
     [[nodiscard]] std::expected<LoanedBuffer, Status> loan(size_t size) const;

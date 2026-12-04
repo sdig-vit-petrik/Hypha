@@ -22,7 +22,7 @@ at one commit. The version is the commit and the C ABI revision; the report name
 | Structural coverage | `scripts/coverage.sh`: line coverage of the Rust tests | The core crates cover at least 80 % of their lines (NFR-10). The report gives the coverage of each crate of the item |
 | Dynamic analysis | Miri (`scripts/miri.sh`), AddressSanitizer with UndefinedBehaviorSanitizer and ThreadSanitizer over the C++ tests (`scripts/sanitize.sh`) | No finding |
 | Fuzzing | `scripts/fuzz.sh`: each fuzz target of a parser or decoder, 60 s by default | No crash |
-| Static analysis and the coding standard | Clippy with `-D warnings` (`test.sh`), the checks of `check.sh` ([rust-style.md](rust-style.md)) | No finding |
+| Static analysis and the coding standard | Clippy with `-D warnings` (`test.sh`) and the checks of `check.sh` ([rust-style.md](rust-style.md)); clang-tidy over the C++ SDK (`scripts/clang-tidy.sh`, [cpp-style.md](cpp-style.md)) | No finding |
 | Traceability | `scripts/traceability.py render --verify` in `check.sh` | Every requirement has an entry and every C, R or F failure mode a safety requirement |
 | Performance | `scripts/rated-load.sh`, `scripts/overload.sh` | Reported only: no limit holds until a reference platform is defined (NFR-03, NFR-05) |
 
@@ -52,5 +52,4 @@ Its exit status is in the header of `scripts/qualify.sh`. A release needs status
 | The C++ tests add no coverage figure | #604 |
 | The loom models (`scripts/loom.sh`) are not part of `scripts/qualify.sh` | #593 |
 | Fault injection and process kills of `hypha_shm` | #593 |
-| Static analysis of the C++ SDK | #355 |
 | Independent verification | #598 |

@@ -25,7 +25,8 @@ namespace hypha::backend {
 template <>
 struct HandleRelease<FakeHandle>
 {
-    static void release(FakeHandle* handle)
+    // A failed push_back ends the test process, as a throwing release would.
+    static void release(FakeHandle* handle) noexcept
     {
         releasedIds.push_back(handle->id);
     }

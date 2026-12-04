@@ -104,6 +104,7 @@ class NodeReport
     NodeReport& operator=(const NodeReport&) = delete;
     NodeReport(NodeReport&&) = delete;
     NodeReport& operator=(NodeReport&&) = delete;
+    ~NodeReport() = default;
 
   private:
     /// The timer keeps the callable, so it is a named functor that borrows the report.
@@ -234,6 +235,8 @@ class ApplicationNode
 /// node and the application are destroyed and built again in this process.
 /// @return One of the kExit codes above.
 template <typename App, typename... Args>
+// The signature is public, and callers take its address.
+// NOLINTNEXTLINE(performance-unnecessary-value-param)
 int runNode(int argc, char** argv, std::string nodeName, Args&&... args)
 {
     static_assert(std::is_base_of_v<ApplicationNode, App>);

@@ -104,7 +104,9 @@ constexpr double secondsFromNanos(int64_t nanos)
     if (nanos >= -kExactNanos && nanos <= kExactNanos) {
         return static_cast<double>(nanos) / 1e9;
     }
-    return static_cast<double>(nanos / 1000000000) + static_cast<double>(nanos % 1000000000) / 1e9;
+    const int64_t whole = nanos / 1000000000;
+    const int64_t rest = nanos % 1000000000;
+    return static_cast<double>(whole) + static_cast<double>(rest) / 1e9;
 }
 
 }  // namespace detail

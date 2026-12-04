@@ -47,7 +47,7 @@ void info(const std::string& message)
     if (canLogAcrossAbi()) {
         HYPHA_LOG_INFO("{}", message);
     } else {
-        std::fprintf(stderr, "hypha: %s\n", message.c_str());
+        static_cast<void>(std::fprintf(stderr, "hypha: %s\n", message.c_str()));
     }
 }
 
@@ -56,7 +56,7 @@ void warn(const std::string& message)
     if (canLogAcrossAbi()) {
         HYPHA_LOG_WARN("{}", message);
     } else {
-        std::fprintf(stderr, "hypha: %s\n", message.c_str());
+        static_cast<void>(std::fprintf(stderr, "hypha: %s\n", message.c_str()));
     }
 }
 
@@ -65,7 +65,7 @@ void error(const std::string& message)
     if (canLogAcrossAbi()) {
         HYPHA_LOG_ERROR("{}", message);
     } else {
-        std::fprintf(stderr, "hypha: %s\n", message.c_str());
+        static_cast<void>(std::fprintf(stderr, "hypha: %s\n", message.c_str()));
     }
 }
 
@@ -83,7 +83,7 @@ uint64_t RecurringFault::note(const std::string& message)
             );
         }
     } else if (total == 1) {
-        std::fprintf(stderr, "hypha: %s\n", message.c_str());
+        static_cast<void>(std::fprintf(stderr, "hypha: %s\n", message.c_str()));
     }
     return total;
 }
@@ -102,7 +102,7 @@ uint64_t RecurringFault::noteWarning(const std::string& message)
             );
         }
     } else if (total == 1) {
-        std::fprintf(stderr, "hypha: %s\n", message.c_str());
+        static_cast<void>(std::fprintf(stderr, "hypha: %s\n", message.c_str()));
     }
     return total;
 }
@@ -126,13 +126,13 @@ void RefusalWarning::note(const std::string& topic, std::string_view status)
             );
         }
     } else if (total == 1) {
-        std::fprintf(
+        static_cast<void>(std::fprintf(
             stderr,
             "hypha: topic '%s': message not sent: %.*s\n",
             topic.c_str(),
             static_cast<int>(status.size()),
             status.data()
-        );
+        ));
     }
 }
 
