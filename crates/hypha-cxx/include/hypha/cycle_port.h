@@ -194,6 +194,13 @@ struct StepLeave
 {
     const std::vector<Port*>& ports;
 
+    explicit StepLeave(const std::vector<Port*>& entered) : ports(entered)
+    {
+    }
+
+    StepLeave(const StepLeave&) = delete;
+    StepLeave& operator=(const StepLeave&) = delete;
+
     ~StepLeave();
 };
 

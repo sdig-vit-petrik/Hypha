@@ -285,8 +285,7 @@ void InputSupervision::unbindHeadless() noexcept
 
 std::string InputSupervision::describe(const TopicSource& topic) const
 {
-    const std::string port =
-        this->named() ? "input '" + this->name_ + "'" : describePort("input", topic);
+    std::string port = this->named() ? "input '" + this->name_ + "'" : describePort("input", topic);
     if (this->detail_.empty()) {
         return port;
     }

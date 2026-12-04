@@ -86,6 +86,9 @@ CASES = [
         ["cargo nextest run --locked -p hypha_shm --test loom"],
     ),
     ("crates/hypha_shm/src/publisher.rs", [], ["./scripts/loom.sh"]),
+    ("crates/hypha-cxx/src/report.cpp", ["./build.sh --tests", "./scripts/clang-tidy.sh"], []),
+    ("crates/hypha-cxx/.clang-tidy", ["./scripts/clang-tidy.sh"], []),
+    ("crates/hypha-cxx/test/test_cycle_node.cpp", [], ["./scripts/clang-tidy.sh"]),
 ]
 
 

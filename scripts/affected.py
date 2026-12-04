@@ -21,6 +21,8 @@ The rules (AGENTS.md, Verification):
 - The lock-free parts of hypha_shm (ring.rs, masks.rs) and their loom models:
   scripts/loom.sh. tests/loom.rs builds only under `--cfg loom`, so nextest skips it.
 - A crate of the library (hypha_ffi and what it depends on): scripts/check-vehicle.sh.
+- Shipped C++ of the SDK (include/, src/, base/include/), its .clang-tidy and the
+  script: scripts/clang-tidy.sh, after the build.
 - ./check.sh last, whenever a file it checks changed (nearly always).
 """
 
@@ -37,6 +39,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 CXX = "crates/hypha-cxx"
 TEST_HYPHA = "build/crates/hypha-cxx/test_hypha"
+# The C++ that scripts/clang-tidy.sh judges, and its configuration and runner.
+TIDY_SHIPPED = (f"{CXX}/include/", f"{CXX}/src/", f"{CXX}/base/include/")
+TIDY = (f"{CXX}/.clang-tidy", "scripts/clang-tidy.sh")
 GTEST_SUITE = re.compile(r"^\s*(?:TEST|TEST_F|TEST_P|TYPED_TEST)\(\s*(\w+)\s*,", re.M)
 # The files scripts/loom.sh model-checks, and the model and runner themselves.
 LOOM = (
@@ -150,6 +155,7 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
     gtest: set[str] = set()
     whole_cxx = ""
     example_dirs: set[str] = set()
+    tidy = ""
     checks = False
 
     for rel in paths:
@@ -181,6 +187,8 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
                 else:
                     # Reached only through the umbrella header: every suite may use it.
                     whole_cxx = whole_cxx or rel
+        if rel in TIDY or rel.startswith(TIDY_SHIPPED):
+            tidy = tidy or rel
         if rel.startswith(f"{CXX}/") and ("CMakeLists.txt" in rel or rel.endswith(".cmake")):
             whole_cxx = whole_cxx or rel
         if rel.startswith("examples/"):
@@ -237,7 +245,7 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
             "./scripts/check-vehicle.sh", "the vehicle build of " + ", ".join(sorted(in_library))
         )
 
-    if whole_cxx or gtest or example_dirs:
+    if whole_cxx or gtest or example_dirs or tidy:
         out.add("./build.sh --tests", "C++ tests to run")
     if whole_cxx:
         out.add("ctest --test-dir build -R '^test_hypha' --output-on-failure", whole_cxx)
@@ -248,6 +256,9 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
         out.add(
             f"ctest --test-dir build -R '^{example}' --output-on-failure", f"examples/{example}"
         )
+
+    if tidy:
+        out.add("./scripts/clang-tidy.sh", tidy)
 
     if checks:
         out.add("./check.sh", "style, generated files, sizes, links")

@@ -49,8 +49,8 @@ class Arrivals final : public Input<M>
 
     /// @brief A port that reads `[ports.inputs.<name>]`: its topic and its limit keys.
     template <ArrivalsOption... Options>
-    Arrivals(detail::OwnerRef owner, std::string name, Options... options)
-        : Arrivals(owner, std::move(name), detail::settingsOf<detail::InputSettings>(options...))
+    Arrivals(detail::OwnerRef owner, const std::string& name, Options... options)
+        : Arrivals(owner, name, detail::settingsOf<detail::InputSettings>(options...))
     {
         static_assert(
             defaultPerStepFits<Options...>,
@@ -106,7 +106,7 @@ class Arrivals final : public Input<M>
   private:
     friend class testing::StepHarness;
 
-    Arrivals(Cycle& owner, std::string name, detail::InputSettings settings)
+    Arrivals(Cycle& owner, const std::string& name, detail::InputSettings settings)
         : Base(owner, Base::portTopic(name, settings), name, settings, true)
     {
     }

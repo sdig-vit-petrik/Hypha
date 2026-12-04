@@ -4,7 +4,8 @@
 # Runs the qualification of this tree and writes target/qualification/report.md: the
 # result of every requirement of docs/requirements-specification.md from the tests
 # docs/traceability.toml names for it. The runs, each with its log beside the report:
-# check.sh, the build, the Rust tests, the C++ tests, the coverage gate, Miri, the
+# check.sh, the build, the Rust tests, the C++ tests, clang-tidy over the C++ SDK
+# (scripts/clang-tidy.sh), the coverage gate, Miri, the
 # fuzz targets (default 60 s each), AddressSanitizer with UndefinedBehaviorSanitizer,
 # ThreadSanitizer, and, after the C++ tests, the measurements of hypha load: the rated
 # load (scripts/rated-load.sh) and the overload with its latency variant
@@ -84,6 +85,8 @@ overload_latency_status=$?
 
 # A coverage file of an earlier run would count as the coverage of this one.
 rm -f coverage/cobertura.xml
+run_step clang_tidy scripts/clang-tidy.sh
+clang_tidy_status=$?
 run_step coverage scripts/coverage.sh
 coverage_status=$?
 coverage_file=()
@@ -102,6 +105,7 @@ tsan_status=$?
 python3 -I scripts/traceability.py report --output "$out/report.md" \
   --nextest-junit "$out/nextest-junit.xml" --gtest-xml build/gtest-xml \
   --run "check=$(outcome_of "$check_status")" \
+  --run "clang_tidy=$(outcome_of "$clang_tidy_status")" \
   --run "coverage=$(outcome_of "$coverage_status")" \
   --run "miri=$(outcome_of "$miri_status")" \
   --run "fuzz=$(outcome_of "$fuzz_status")" \

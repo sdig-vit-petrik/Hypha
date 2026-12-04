@@ -108,8 +108,8 @@ void StepHarness::collectOutputs(Time stepTime)
 
     struct Collector
     {
-        std::vector<std::vector<uint8_t>>* last;
-        std::vector<RawMessage>*           history;
+        std::vector<std::vector<uint8_t>>* last{nullptr};
+        std::vector<RawMessage>*           history{nullptr};
         Time                               step;
 
         static void onMessage(const uint8_t* bytes, size_t len, void* context)
