@@ -211,7 +211,8 @@ pub fn node_create(
     let config = node_config(parameter_file, config)?;
     let parameters = &*config;
     let parameter_path = config.parameter_file.as_deref();
-    let mode = crate::timeline::ReplayTimeline::requested()?;
+    let source = crate::timeline::source();
+    let mode = source.mode()?;
     let node_name = effective_node_name(name, parameters)?;
     let slow_callback_ms = parameters.log_table().and_then(hypha_log::slow_callback_ms);
     let transport = crate::backend::Transport::with_name(&node_name).map_err(|cause| {
@@ -220,12 +221,12 @@ pub fn node_create(
     })?;
     let introspection = hypha_core::introspection::IntrospectionRegistry::shared();
     let visible_before = Arc::<std::sync::atomic::AtomicU64>::default();
-    let timeline = crate::timeline::ReplayTimeline::open(
-        mode,
-        &transport,
-        &introspection,
-        Arc::clone(&visible_before),
-    )?;
+    let setup = crate::timeline::NodeSetup {
+        transport: &transport,
+        introspection: &introspection,
+        visible_before: &visible_before,
+    };
+    let timeline = source.open(mode, &setup)?;
     // Prepared here, not above: a prepared configuration holds the log's prepare gate
     // until it is committed, and the steps before this line wait on other processes.
     let prepared_log = match (parameters.log_table(), parameter_path) {
@@ -266,7 +267,7 @@ pub fn node_create(
         parameters: config,
         running: AtomicBool::new(true),
         default_waitset: std::sync::Mutex::new(crate::waitset::WaitSetSlot::Absent),
-        timeline: Box::new(timeline),
+        timeline,
         committed_cycles: std::sync::atomic::AtomicUsize::new(0),
         drives_clock: std::sync::atomic::AtomicBool::new(false),
         schema: crate::schema::SchemaState::default(),

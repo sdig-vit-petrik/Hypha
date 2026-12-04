@@ -7,12 +7,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hypha_cycle::replay_progress::{ClockRead, ProgressTurn, progress_turn};
 
-use super::progress::NodeProgress;
-use super::{TimeMode, Timeline, TurnMark, restart};
-use crate::node::HyphaNode;
-use crate::status::Error;
-use crate::subscriber::HyphaSubscriber;
-use crate::waitset::{HyphaWaitSet, Progression, Turn};
+use hypha_node::node::HyphaNode;
+use hypha_node::status::Error;
+use hypha_node::timeline::{
+    FrameworkInput, FrameworkSample, FrameworkTopic, NodeSetup, Progression, TimeMode, Timeline,
+    Turn, TurnMark,
+};
+use hypha_node::waitset::HyphaWaitSet;
+
+use crate::progress::NodeProgress;
+use crate::restart;
 
 /// The environment variable that switches a node to simulated time; a parameter file
 /// cannot turn simulated time on or off.
@@ -24,15 +28,25 @@ const SIM_TIME_WARNING: &str =
 
 static SIM_TIME_WARNED: AtomicBool = AtomicBool::new(false);
 
+/// The identity of `/clock` frames.
+const CLOCK_TOPIC: FrameworkTopic<'static> = FrameworkTopic {
+    topic: "/clock",
+    data_type: "rosgraph_msgs/Clock",
+    md5: hypha_node::clock::CLOCK_MD5,
+};
+
+/// The `/clock` samples a node keeps of each publisher: the newest one.
+const CLOCK_DEPTH: usize = 1;
+
 /// The timeline of a node: on its own `/clock` when `HYPHA_USE_SIM_TIME` is on, else on
 /// host time. Every node keeps the progress state: one that a process put on simulated
 /// time through the C ABI commits replay cycles too.
-pub(crate) struct ReplayTimeline {
+pub(crate) struct SimTimeline {
     /// The framework input on `/clock`; `None` on host time (#284).
-    clock: Option<std::sync::Mutex<Box<HyphaSubscriber>>>,
+    clock: Option<FrameworkInput>,
     mode: TimeMode,
     /// The replay progress publisher and the reads of `/clock`.
-    pub(super) progress: std::sync::Mutex<NodeProgress>,
+    pub(crate) progress: std::sync::Mutex<NodeProgress>,
     /// The node's round bound, which its cycle inputs read: see `HyphaNode::visible_before`.
     visible_before: Arc<AtomicU64>,
 }
@@ -50,44 +64,39 @@ fn report_invalid(cause: &str) -> Error {
     Error::InvalidArgument
 }
 
-impl ReplayTimeline {
-    /// The mode the environment asks for. Read before anything else of the node is made.
-    ///
-    /// # Errors
-    /// `InvalidArgument` for an invalid `HYPHA_USE_SIM_TIME` or `HYPHA_OPEN_LOOP`, or a set
-    /// `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`.
-    pub(crate) fn requested() -> Result<TimeMode, Error> {
-        let lockstep = hypha_cycle::clock_barrier::lockstep_from_env()
-            .map_err(|cause| report_invalid(&cause))?;
-        let use_sim_time = sim_time_requested().map_err(|cause| report_invalid(&cause))?;
-        Ok(match (use_sim_time, lockstep) {
-            (false, _) => TimeMode::Host,
-            (true, true) => TimeMode::Lockstep,
-            (true, false) => TimeMode::OpenLoop,
-        })
-    }
+/// The mode the environment asks for. Read before anything else of the node is made.
+///
+/// # Errors
+/// `InvalidArgument` for an invalid `HYPHA_USE_SIM_TIME` or `HYPHA_OPEN_LOOP`, or a set
+/// `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`.
+pub(crate) fn requested() -> Result<TimeMode, Error> {
+    let lockstep =
+        hypha_cycle::clock_barrier::lockstep_from_env().map_err(|cause| report_invalid(&cause))?;
+    let use_sim_time = sim_time_requested().map_err(|cause| report_invalid(&cause))?;
+    Ok(match (use_sim_time, lockstep) {
+        (false, _) => TimeMode::Host,
+        (true, true) => TimeMode::Lockstep,
+        (true, false) => TimeMode::OpenLoop,
+    })
+}
 
+impl SimTimeline {
     /// The timeline of `mode`. On simulated time it opens the `/clock` input; a node reads
     /// no other node's report, in the lockstep or outside it.
     ///
     /// # Errors
     /// The transport's error.
-    pub(crate) fn open(
-        mode: TimeMode,
-        transport: &crate::backend::Transport,
-        introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
-        visible_before: Arc<AtomicU64>,
-    ) -> Result<Self, Error> {
+    pub(crate) fn open(mode: TimeMode, setup: &NodeSetup<'_>) -> Result<Self, Error> {
         let clock = (mode != TimeMode::Host)
-            .then(|| crate::subscriber::create_sim_clock_subscriber(transport, introspection))
-            .transpose()?
-            .map(std::sync::Mutex::new);
+            .then(|| setup.open_input(CLOCK_TOPIC, CLOCK_DEPTH))
+            .transpose()?;
+        let visible_before = setup.round_bound();
         Ok(Self { clock, mode, progress: std::sync::Mutex::default(), visible_before })
     }
 
     /// A round begins with `read`: in the lockstep the cycle inputs of the node take, from
     /// now on, the samples sent before it.
-    pub(super) fn open_round(&self, read: ClockRead) {
+    pub(crate) fn open_round(&self, read: ClockRead) {
         if self.mode == TimeMode::Lockstep {
             self.visible_before.store(read.sent_nanos, Ordering::Release);
         }
@@ -95,7 +104,7 @@ impl ReplayTimeline {
 
     /// Record a `/clock` sample that a `WaitSet` of the node has read, node-wide, and
     /// open its round.
-    pub(super) fn record_read(&self, read: ClockRead) {
+    pub(crate) fn record_read(&self, read: ClockRead) {
         crate::locked(&self.progress).note_read(read);
         self.open_round(read);
     }
@@ -106,17 +115,17 @@ impl ReplayTimeline {
     }
 
     /// The `/clock` input; `None` on host time.
-    pub(super) const fn clock(&self) -> Option<&std::sync::Mutex<Box<HyphaSubscriber>>> {
+    pub(crate) const fn clock(&self) -> Option<&FrameworkInput> {
         self.clock.as_ref()
     }
 
     /// On simulated time in an open-loop playback: the node reports no progress.
-    pub(super) fn open_loop(&self) -> bool {
+    pub(crate) fn open_loop(&self) -> bool {
         self.mode == TimeMode::OpenLoop
     }
 }
 
-impl Timeline for ReplayTimeline {
+impl Timeline for SimTimeline {
     fn mode(&self) -> TimeMode {
         self.mode
     }
@@ -153,7 +162,7 @@ impl Timeline for ReplayTimeline {
             return Ok(());
         };
         // A `/clock` sample wakes this WaitSet, which then drains it.
-        crate::waitset::attach_framework_input(set, clock)
+        clock.attach(set)
     }
 
     /// Advance simulated time from `/clock` before the turn evaluates timers or callbacks.
@@ -168,14 +177,15 @@ impl Timeline for ReplayTimeline {
             return Ok(None);
         };
         let node = turn.node();
-        let refuses_rewind = !hypha_core::port::is_cli_node_name(&node.name);
+        let name = hypha_node::node::node_name(node);
+        let refuses_rewind = !hypha_core::port::is_cli_node_name(name);
         turn.drain(clock, |sample| {
             let read = read_clock_sample(sample)?;
             if refuses_rewind
                 && let Some(newest) = self.newest_read()
                 && read.nanos < newest.nanos
             {
-                let rewound = restart::refuse_clock_rewind(&node.name, newest.nanos, read);
+                let rewound = restart::refuse_clock_rewind(name, newest.nanos, read);
                 return Err(Error::from_status(rewound));
             }
             apply_clock_read(read)?;
@@ -217,22 +227,22 @@ impl Timeline for ReplayTimeline {
 }
 
 /// Set simulated time from one `/clock` sample, and return what the sample carried.
-pub(super) fn apply_clock_sample(sample: &crate::backend::Sample) -> Result<ClockRead, Error> {
+pub(crate) fn apply_clock_sample(sample: FrameworkSample<'_>) -> Result<ClockRead, Error> {
     let read = read_clock_sample(sample)?;
     apply_clock_read(read)?;
     Ok(read)
 }
 
 /// What one `/clock` sample carries; `CorruptPayload` for one that is no clock.
-fn read_clock_sample(sample: &crate::backend::Sample) -> Result<ClockRead, Error> {
+fn read_clock_sample(sample: FrameworkSample<'_>) -> Result<ClockRead, Error> {
     let nanos = hypha_wire::ros_time::RosTime::decode_clock(sample.payload())
         .map(hypha_wire::ros_time::RosTime::as_nanos)
         .ok_or(Error::CorruptPayload)?;
-    Ok(ClockRead { nanos, sent_nanos: sample.header().metadata.transport_sent_nanos })
+    Ok(ClockRead { nanos, sent_nanos: sample.sent_nanos() })
 }
 
 /// Set simulated time to the value of `read`.
 fn apply_clock_read(read: ClockRead) -> Result<(), Error> {
     let signed = i64::try_from(read.nanos).map_err(|_| Error::CorruptPayload)?;
-    crate::clock::clock_set_sim_time(signed)
+    hypha_node::clock::clock_set_sim_time(signed)
 }

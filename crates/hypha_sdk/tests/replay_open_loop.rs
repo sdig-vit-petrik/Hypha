@@ -34,6 +34,7 @@ const TURN: Duration = Duration::from_millis(50);
 /// (`None`: the variable unset, the lockstep). The variables are removed again, so the
 /// feeder that the test creates next is on host time and takes no part in the replay.
 fn on_simulated_time<T>(open_loop: Option<&str>, create: impl FnOnce() -> T) -> T {
+    hypha_replay::install();
     hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
     match open_loop {
         Some(value) => hypha_testkit::set_env("HYPHA_OPEN_LOOP", value),

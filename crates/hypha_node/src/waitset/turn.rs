@@ -6,10 +6,11 @@ use super::{BatchStep, BatchTurn, CallbackDispatcher, Progression, ReceiveFailur
 use crate::cycle::DrainClock;
 use crate::node::HyphaNode;
 use crate::status::Error;
-use crate::subscriber::HyphaSubscriber;
+use crate::subscriber::{BackendSample, HyphaSubscriber};
+use crate::timeline::{FrameworkInput, FrameworkSample};
 
 /// The turn of one `WaitSet` run, lent to the node's timeline before and after its timers.
-pub(crate) struct Turn<'t, 'a> {
+pub struct Turn<'t, 'a> {
     dispatcher: &'t mut CallbackDispatcher<'a>,
 }
 
@@ -19,12 +20,14 @@ impl<'t, 'a> Turn<'t, 'a> {
     }
 
     /// The node the `WaitSet` serves.
-    pub(crate) const fn node(&self) -> &'a HyphaNode {
+    #[must_use]
+    pub const fn node(&self) -> &'a HyphaNode {
         self.dispatcher.node
     }
 
     /// The key of this `WaitSet` among the node's progress offers: its address.
-    pub(crate) const fn waitset(&self) -> usize {
+    #[must_use]
+    pub const fn waitset(&self) -> usize {
         self.dispatcher.waitset
     }
 
@@ -33,24 +36,27 @@ impl<'t, 'a> Turn<'t, 'a> {
     ///
     /// # Errors
     /// The decision that ends the run: `apply` refused a sample.
-    pub(crate) fn drain(
+    pub fn drain(
         &mut self,
-        input: &std::sync::Mutex<Box<HyphaSubscriber>>,
-        apply: impl FnMut(&crate::backend::Sample) -> Result<(), Error>,
+        input: &FrameworkInput,
+        mut apply: impl FnMut(FrameworkSample<'_>) -> Result<(), Error>,
     ) -> Result<(), Progression> {
         self.dispatcher.framework_backlog = false;
-        self.dispatcher.drain_topic(input, apply).map(drop)
+        let apply = |sample: &BackendSample| apply(FrameworkSample::new(sample));
+        self.dispatcher.drain_topic(input.subscriber(), apply).map(drop)
     }
 
     /// True when this `WaitSet` has steps the progress reports: a replay cycle or a
     /// triggered cycle. Plain callbacks take no part in the replay.
-    pub(crate) fn reports_progress(&self) -> bool {
+    #[must_use]
+    pub fn reports_progress(&self) -> bool {
         self.dispatcher.reports_progress()
     }
 
     /// The earliest event this `WaitSet` knows of and has not run; see
     /// [`CallbackDispatcher::next_event`].
-    pub(crate) fn next_event(&self) -> Option<i64> {
+    #[must_use]
+    pub fn next_event(&self) -> Option<i64> {
         self.dispatcher.next_event()
     }
 }
@@ -61,7 +67,7 @@ impl CallbackDispatcher<'_> {
     pub(super) fn drain_topic<T>(
         &mut self,
         subscriber_mutex: &std::sync::Mutex<Box<HyphaSubscriber>>,
-        mut apply: impl FnMut(&crate::backend::Sample) -> Result<T, Error>,
+        mut apply: impl FnMut(&BackendSample) -> Result<T, Error>,
     ) -> Result<Option<T>, Progression> {
         let Ok(subscriber) = subscriber_mutex.try_lock() else {
             return Ok(None);

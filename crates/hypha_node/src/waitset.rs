@@ -4,27 +4,25 @@
 //! attaches work to it, and calls [`hypha_waitset_run`] on a thread it owns.
 //! This module starts no thread.
 
-pub mod clock_driver;
 mod cycle_clock;
-pub(crate) use cycle_clock::StepRunner;
+pub use cycle_clock::StepRunner;
 pub mod dispatch;
-pub mod replay;
+pub use dispatch::observe_with_delta;
 pub mod triggered;
 mod turn;
 use dispatch::CallbackDispatcher;
-pub(crate) use turn::Turn;
+pub use turn::Turn;
 pub mod callbacks;
 use callbacks::{invoke_data, invoke_interval};
 pub mod configuration;
 pub use configuration::{WaitSetLease, node_default_waitset};
 pub(crate) use configuration::{WaitSetSlot, attach_framework_input};
 pub mod registrations;
-pub(crate) use clock_driver::attach_driver_cycle;
 pub use registrations::{
     HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, waitset_attach_subscription,
     waitset_detach,
 };
-pub(crate) use registrations::{attach_cycle_timer, attach_triggered_cycle};
+pub(crate) use registrations::{attach_cycle_timer, attach_driver_cycle, attach_triggered_cycle};
 pub mod run;
 pub use run::{waitset_request_stop, waitset_run};
 
@@ -227,7 +225,9 @@ impl HyphaWaitSet {
         self.shared.is_running()
     }
 
-    pub(crate) fn node(&self) -> &HyphaNode {
+    /// The node the `WaitSet` serves.
+    #[must_use]
+    pub fn node(&self) -> &HyphaNode {
         &self.node
     }
 

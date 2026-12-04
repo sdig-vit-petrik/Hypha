@@ -4,7 +4,7 @@ pub mod image;
 pub mod input_supervision;
 pub mod registration;
 pub mod source;
-pub(crate) use source::{DrainClock, DrainStep, drain_at_most};
+pub(crate) use source::DrainClock;
 pub mod state;
 pub mod step_cycle;
 pub mod tick;
@@ -34,10 +34,10 @@ pub use types::{
     HyphaSupervisionLimits, HyphaSupervisionReport,
 };
 
-pub(crate) use hypha_cycle::TIME_BASE_BOUND_PERIODS;
 pub(crate) use source::CycleInputSource;
 pub(crate) use source::{check_input_publishers, drain_inputs};
-pub(crate) use state::{Cycle, DriverSetup, InputCounts};
+pub(crate) use state::InputCounts;
+pub use state::{Cycle, DriverSetup};
 pub use state::{
     CycleId, CycleSnapshots, CycleStepHandler, cycle_binding, cycle_expect_participant,
     cycle_health, cycle_set_clock_driver,

@@ -1,25 +1,31 @@
 //! The node's side of the replay progress contract: the publisher of `/clock_progress`,
 //! the reads of `/clock` the node has seen and the offers of its `WaitSet`s. The rules are
-//! in `hypha_cycle::replay_progress`. The state lives in the node's [`ReplayTimeline`].
+//! in `hypha_cycle::replay_progress`. The state lives in the node's [`SimTimeline`].
 
 use std::sync::MutexGuard;
 
 use hypha_msgs::hypha_msgs::ReplayProgress;
 
-pub(crate) use hypha_cycle::replay_progress::PROGRESS_TOPIC;
+use hypha_cycle::replay_progress::PROGRESS_TOPIC;
 use hypha_cycle::replay_progress::{self as runtime, ClockRead, REPLAY_PROGRESS_DEFINITION};
+use hypha_node::node::HyphaNode;
+use hypha_node::status::HyphaStatus;
+use hypha_node::timeline::{FrameworkOutput, FrameworkTopic};
 
-use super::ReplayTimeline;
-use crate::node::HyphaNode;
-use crate::publisher::{HyphaPublisher, PublisherSettings, open_publisher, send_frame_with};
-use crate::qos::Declaration;
-use crate::status::HyphaStatus;
+use crate::timeline::SimTimeline;
+
+/// The identity of `/clock_progress` frames.
+pub(crate) const PROGRESS: FrameworkTopic<'static> = FrameworkTopic {
+    topic: PROGRESS_TOPIC,
+    data_type: ReplayProgress::TYPE_NAME,
+    md5: ReplayProgress::SCHEMA_HASH,
+};
 
 /// The node's progress rules and state, and the progress publisher.
 #[derive(Default)]
 pub(crate) struct NodeProgress {
     rules: runtime::ProgressReporter,
-    publisher: Option<HyphaPublisher>,
+    publisher: Option<FrameworkOutput>,
     publish_failure_reported: bool,
     /// The node's count of sent samples at its last report.
     sent_reported: u64,
@@ -27,21 +33,21 @@ pub(crate) struct NodeProgress {
 
 impl NodeProgress {
     /// Record a `/clock` read.
-    pub(super) fn note_read(&mut self, read: ClockRead) {
+    pub(crate) fn note_read(&mut self, read: ClockRead) {
         self.rules.note_read(read);
     }
 
     /// The newest `/clock` read, if any.
-    pub(super) fn newest(&self) -> Option<ClockRead> {
+    pub(crate) fn newest(&self) -> Option<ClockRead> {
         self.rules.newest()
     }
 }
 
-impl ReplayTimeline {
+impl SimTimeline {
     /// Offer `read` as the progress of the `WaitSet` at `waitset`, with `next_nanos`, the
     /// earliest event it has not run, and send the node's report if every offer now answers
     /// one sample. A failure is logged once, and the node keeps running.
-    pub(super) fn report(
+    pub(crate) fn report(
         &self,
         node: &HyphaNode,
         waitset: usize,
@@ -58,7 +64,7 @@ impl ReplayTimeline {
     }
 
     /// Forget the `WaitSet` at `waitset`. The offers left may now all answer one sample.
-    pub(super) fn withdraw(&self, node: &HyphaNode, waitset: usize) {
+    pub(crate) fn withdraw(&self, node: &HyphaNode, waitset: usize) {
         if self.open_loop() {
             return;
         }
@@ -104,7 +110,7 @@ impl ReplayTimeline {
     /// Open the progress publisher unless it is open already, so that an upstream is
     /// visible to its downstream before its first report. A node in an open-loop playback
     /// (`HYPHA_OPEN_LOOP=1`) opens none: it reports nothing.
-    pub(super) fn ensure_publisher(&self, node: &HyphaNode) -> Result<(), HyphaStatus> {
+    pub(crate) fn ensure_publisher(&self, node: &HyphaNode) -> Result<(), HyphaStatus> {
         if self.open_loop() {
             return Ok(());
         }
@@ -137,24 +143,13 @@ fn send_due(node: &HyphaNode, reporter: &mut NodeProgress) {
     }
 }
 /// Open the progress publisher. The caller stores it, and holds no progress lock.
-fn open_progress_publisher(node: &HyphaNode) -> Result<HyphaPublisher, HyphaStatus> {
-    let settings = PublisherSettings {
-        latch: false,
-        loaned_samples: 0,
-        // The report of the longest node name; the node name makes the type variable.
-        declaration: Declaration::undeclared(hypha_core::port::PayloadCapacity::Bounded(
-            hypha_cycle::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES,
-        )),
-    };
-    let publisher = open_publisher(
-        node,
-        PROGRESS_TOPIC,
-        ReplayProgress::TYPE_NAME,
-        ReplayProgress::SCHEMA_HASH,
-        REPLAY_PROGRESS_DEFINITION,
-        settings,
-    )?;
-    Ok(publisher)
+fn open_progress_publisher(node: &HyphaNode) -> Result<FrameworkOutput, HyphaStatus> {
+    // The report of the longest node name; the node name makes the type variable.
+    let capacity = hypha_core::port::PayloadCapacity::Bounded(
+        hypha_cycle::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES,
+    );
+    FrameworkOutput::open(node, PROGRESS, REPLAY_PROGRESS_DEFINITION, capacity)
+        .map_err(HyphaStatus::from)
 }
 
 /// Encodes the borrowed fields straight into the progress publisher's transport loan. A
@@ -165,16 +160,16 @@ fn send_progress(
     read: ClockRead,
 ) -> Result<(), HyphaStatus> {
     // Read before the report goes out: a sample sent after this is in the next report.
-    let sent_total = node.sent_samples.load(std::sync::atomic::Ordering::Relaxed);
+    let sent_total = hypha_node::timeline::sent_samples(node);
     let sent = sent_total.saturating_sub(reporter.sent_reported);
     let activity = runtime::Activity {
         next_nanos: reporter.rules.next_nanos(),
         sent: u32::try_from(sent).unwrap_or(u32::MAX),
     };
-    let publisher = reporter.publisher.as_mut().ok_or(HyphaStatus::Backend)?;
-    let name = node.name.as_str();
+    let publisher = reporter.publisher.as_ref().ok_or(HyphaStatus::Backend)?;
+    let name = hypha_node::node::node_name(node);
     let payload_len = runtime::progress_payload_len(name).ok_or(HyphaStatus::TooLarge)?;
-    send_frame_with(publisher, payload_len, |payload| {
+    publisher.send_with(payload_len, |payload| {
         runtime::encode_progress(payload, name, read, activity)
             .map_err(|_| HyphaStatus::InvalidFrame)
     })?;

@@ -10,7 +10,8 @@ use crate::status::{CallbackAction, Error};
 use hypha_core::dispatch::{CallbackBudget, callback_budget};
 
 mod timer_due;
-pub(super) use timer_due::{anchor_at_first_run, before_first_clock, observe_with_delta};
+pub use timer_due::observe_with_delta;
+pub(super) use timer_due::{anchor_at_first_run, before_first_clock};
 use timer_due::{host_deadline, timer_due};
 
 /// One timer firing of the current turn, in registration order.
