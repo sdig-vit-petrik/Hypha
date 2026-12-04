@@ -1,0 +1,243 @@
+//! The byte layout of a stream's control segment and of a publisher's segment
+//! (`docs/design/shm-transport.md` §5.2, §6.1). Every field is a little-endian 64-bit
+//! word; a segment is written whole into a fresh file before it is renamed into place, so
+//! no process maps a half-written one.
+
+use crate::masks::words_per_slot;
+use crate::ring::ring_words;
+
+/// The magic word of a control segment: `HYCTL001`.
+pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL001");
+
+/// The magic word of a publisher segment: `HYPUB001`.
+pub(crate) const PUBLISHER_MAGIC: u64 = u64::from_le_bytes(*b"HYPUB001");
+
+/// The bytes of a word.
+pub(crate) const WORD: usize = 8;
+
+/// The header words of a control segment.
+pub(crate) mod control {
+    /// The magic word.
+    pub(crate) const MAGIC: usize = 0;
+    /// Publishers the stream admits.
+    pub(crate) const MAX_PUBLISHERS: usize = 1;
+    /// Subscriber slots the stream admits, observers included.
+    pub(crate) const SUBSCRIBERS: usize = 2;
+    /// The deepest queue of the stream's policy: the capacity of every ring.
+    pub(crate) const MAX_DEPTH: usize = 3;
+    /// The schema hash of the stream.
+    pub(crate) const SCHEMA_HASH: usize = 4;
+    /// Bumped on every change of the publisher table.
+    pub(crate) const PUBLISHER_EPOCH: usize = 5;
+    /// Bumped on every change of the subscriber table.
+    pub(crate) const SUBSCRIBER_EPOCH: usize = 6;
+    /// The bytes of text: the stream name, the policy stamp and the creator, one a line.
+    pub(crate) const TEXT_LEN: usize = 7;
+    /// Header words.
+    pub(crate) const HEADER_WORDS: usize = 16;
+    /// The words of the text area: 1 KiB.
+    pub(crate) const TEXT_WORDS: usize = 128;
+    /// The words of one publisher entry.
+    pub(crate) const PUBLISHER_WORDS: usize = 4;
+    /// The words of one subscriber entry.
+    pub(crate) const SUBSCRIBER_WORDS: usize = 8;
+}
+
+/// The words of a publisher entry.
+pub(crate) mod publisher_entry {
+    /// [`super::PortState`].
+    pub(crate) const STATE: usize = 0;
+    /// The node that owns the port.
+    pub(crate) const NODE: usize = 1;
+    /// The port's id: its segment is `p<id>`.
+    pub(crate) const PORT: usize = 2;
+}
+
+/// The words of a subscriber entry.
+pub(crate) mod subscriber_entry {
+    /// [`super::PortState`].
+    pub(crate) const STATE: usize = 0;
+    /// Bumped each time the entry is taken; rings are set up per generation.
+    pub(crate) const GENERATION: usize = 1;
+    /// The node that owns the port.
+    pub(crate) const NODE: usize = 2;
+    /// The port's id.
+    pub(crate) const PORT: usize = 3;
+    /// The depth of the subscriber's queues.
+    pub(crate) const DEPTH: usize = 4;
+    /// 1 for an undeclared subscriber (an observer).
+    pub(crate) const OBSERVER: usize = 5;
+    /// The id of the `WaitSet` to wake, 0 for none.
+    pub(crate) const WAKER: usize = 6;
+    /// 1 while a wake-up is pending.
+    pub(crate) const PENDING: usize = 7;
+}
+
+/// The state of a table entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u64)]
+pub(crate) enum PortState {
+    /// No port.
+    Free = 0,
+    /// A live port.
+    Active = 1,
+    /// A publisher port replaced by a larger one (growth): its queued samples are still
+    /// read, it sends no more.
+    Retired = 2,
+}
+
+impl PortState {
+    /// The state a word names; `Free` for any other value.
+    pub(crate) const fn of(word: u64) -> Self {
+        match word {
+            1 => Self::Active,
+            2 => Self::Retired,
+            _ => Self::Free,
+        }
+    }
+}
+
+/// The shape of a control segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ControlShape {
+    pub(crate) max_publishers: usize,
+    pub(crate) subscribers: usize,
+}
+
+impl ControlShape {
+    /// The first word of the publisher table.
+    #[expect(clippy::unused_self, reason = "read like the other offsets")]
+    pub(crate) const fn publishers_at(&self) -> usize {
+        control::HEADER_WORDS.saturating_add(control::TEXT_WORDS)
+    }
+
+    /// The first word of the subscriber table.
+    pub(crate) const fn subscribers_at(&self) -> usize {
+        self.publishers_at()
+            .saturating_add(self.max_publishers.saturating_mul(control::PUBLISHER_WORDS))
+    }
+
+    /// The words of the whole segment.
+    pub(crate) const fn words(&self) -> usize {
+        self.subscribers_at()
+            .saturating_add(self.subscribers.saturating_mul(control::SUBSCRIBER_WORDS))
+    }
+}
+
+/// The header words of a publisher segment.
+pub(crate) mod segment {
+    /// The magic word.
+    pub(crate) const MAGIC: usize = 0;
+    /// Slots in the pool.
+    pub(crate) const SLOTS: usize = 1;
+    /// Bytes of one slot.
+    pub(crate) const SLOT_SIZE: usize = 2;
+    /// Subscriber slots of the stream.
+    pub(crate) const SUBSCRIBERS: usize = 3;
+    /// Entries of each ring.
+    pub(crate) const RING_CAPACITY: usize = 4;
+    /// The byte offset of the payload: the size of the control part.
+    pub(crate) const PAYLOAD_OFFSET: usize = 5;
+    /// The latched slot plus one; 0 for none.
+    pub(crate) const LATCH: usize = 6;
+    /// The largest payload a slot holds.
+    pub(crate) const MAX_PAYLOAD: usize = 7;
+    /// Header words.
+    pub(crate) const HEADER_WORDS: usize = 16;
+}
+
+/// The bytes of the frame header at the start of every slot: the `hypha_wire` header.
+pub(crate) const FRAME_HEADER_BYTES: usize = 56;
+
+/// The bytes of a slot that holds `payload` bytes: the frame header and the payload,
+/// aligned to a word.
+pub(crate) fn slot_size(payload: usize) -> usize {
+    FRAME_HEADER_BYTES.saturating_add(payload).div_ceil(WORD).saturating_mul(WORD)
+}
+
+/// The shape of a publisher segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SegmentShape {
+    pub(crate) slots: usize,
+    pub(crate) slot_size: usize,
+    pub(crate) subscribers: usize,
+    pub(crate) ring_capacity: usize,
+    /// The page size of the host: the payload starts on a page.
+    pub(crate) page: usize,
+}
+
+impl SegmentShape {
+    /// The first word of the masks.
+    #[expect(clippy::unused_self, reason = "read like the other offsets")]
+    pub(crate) const fn masks_at(&self) -> usize {
+        segment::HEADER_WORDS
+    }
+
+    /// The words of the masks.
+    pub(crate) const fn mask_words(&self) -> usize {
+        self.slots.saturating_mul(words_per_slot(self.subscribers))
+    }
+
+    /// The first word of the rings.
+    pub(crate) const fn rings_at(&self) -> usize {
+        self.masks_at().saturating_add(self.mask_words())
+    }
+
+    /// The words of one ring.
+    pub(crate) const fn ring_words(&self) -> usize {
+        ring_words(self.ring_capacity)
+    }
+
+    /// The words of the control part.
+    pub(crate) const fn control_words(&self) -> usize {
+        self.rings_at().saturating_add(self.subscribers.saturating_mul(self.ring_words()))
+    }
+
+    /// The byte offset of the payload: the control part rounded up to a page.
+    pub(crate) fn payload_offset(&self) -> usize {
+        let bytes = self.control_words().saturating_mul(WORD);
+        bytes.div_ceil(self.page.max(1)).saturating_mul(self.page.max(1))
+    }
+
+    /// The bytes of the payload part.
+    pub(crate) const fn payload_bytes(&self) -> usize {
+        self.slots.saturating_mul(self.slot_size)
+    }
+
+    /// The bytes of the whole segment.
+    pub(crate) fn total_bytes(&self) -> usize {
+        self.payload_offset().saturating_add(self.payload_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ControlShape, SegmentShape, control, slot_size};
+
+    #[test]
+    fn a_slot_holds_the_frame_header_and_the_payload_aligned_to_a_word() {
+        assert_eq!(slot_size(0), 56);
+        assert_eq!(slot_size(1), 64);
+        assert_eq!(slot_size(8), 64);
+        assert_eq!(slot_size(50_000), 50_056);
+    }
+
+    #[test]
+    fn the_tables_and_rings_follow_one_another() {
+        let shape = ControlShape { max_publishers: 8, subscribers: 19 };
+        assert_eq!(shape.publishers_at(), control::HEADER_WORDS + control::TEXT_WORDS);
+        assert_eq!(shape.subscribers_at(), shape.publishers_at() + 8 * 4);
+        assert_eq!(shape.words(), shape.subscribers_at() + 19 * 8);
+        let segment = SegmentShape {
+            slots: 649,
+            slot_size: 64,
+            subscribers: 19,
+            ring_capacity: 32,
+            page: 4096,
+        };
+        assert_eq!(segment.rings_at(), 16 + 649);
+        assert_eq!(segment.control_words(), 16 + 649 + 19 * 36);
+        assert_eq!(segment.payload_offset(), 12_288, "10 584 bytes rounded up to a page");
+        assert_eq!(segment.total_bytes(), 12_288 + 649 * 64);
+    }
+}

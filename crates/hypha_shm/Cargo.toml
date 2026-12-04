@@ -1,0 +1,20 @@
+[package]
+name = "hypha_shm"
+description = "The native shared-memory transport of hypha on Linux: bounded slot pools, safely-overflowing rings, a flock registry and a caller-owned WaitSet."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+hypha_core = { path = "../hypha_core" }
+hypha_wire = { path = "../hypha_wire" }
+hypha_time = { path = "../hypha_time" }
+hypha_msgdef = { path = "../hypha_msgdef" }
+hypha_sys = { path = "../hypha_sys" }
+log = { workspace = true }
+
+[lints]
+workspace = true
