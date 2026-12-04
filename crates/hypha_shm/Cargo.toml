@@ -18,3 +18,13 @@ log = { workspace = true }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+hypha_testkit = { path = "../hypha_testkit" }
+hypha_log = { path = "../hypha_log" }
+toml = { workspace = true }
+
+[[bin]]
+name = "hypha_shm_crash_node_helper"
+path = "tests/support/crash_node_helper.rs"
+test = false

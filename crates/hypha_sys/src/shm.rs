@@ -272,6 +272,32 @@ pub fn preallocate(file: &File, len: u64) -> std::io::Result<()> {
     if result == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(result)) }
 }
 
+/// The free and the total bytes of the file system that holds `path`: what a process that
+/// is not the superuser may still use, and the whole size.
+///
+/// # Errors
+/// The failure of `statvfs`, or `InvalidInput` for a path with a NUL byte.
+#[cfg(target_os = "linux")]
+pub fn space_of(path: &std::path::Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is a NUL-terminated string that lives through the call, and `stat` is
+    // a writable `statvfs` the call fills when it returns 0.
+    let result = unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `statvfs` returned 0, so it filled every field of `stat`.
+    let stat = unsafe { stat.assume_init() };
+    // The fields are 64-bit on the 64-bit Linux targets of hypha.
+    let free = stat.f_bavail.saturating_mul(stat.f_frsize);
+    let total = stat.f_blocks.saturating_mul(stat.f_frsize);
+    Ok((free, total))
+}
+
 #[cfg(test)]
 #[expect(
     clippy::expect_used,
@@ -296,6 +322,14 @@ mod tests {
             .expect("create");
         file.set_len(len).expect("size");
         (path, file)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_space_of_a_directory_is_read_and_a_missing_path_is_refused() {
+        let (free, total) = super::space_of(&std::env::temp_dir()).expect("space");
+        assert!(total > 0 && free <= total, "free {free} of {total}");
+        assert!(super::space_of(std::path::Path::new("/hypha-no-such-path")).is_err());
     }
 
     #[test]

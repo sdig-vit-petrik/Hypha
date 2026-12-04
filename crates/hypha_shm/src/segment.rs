@@ -9,7 +9,7 @@
 use std::fs::OpenOptions;
 use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 use hypha_core::port::PortError;
 use hypha_sys::shm::{Mapping, SlotPool};
@@ -180,12 +180,6 @@ impl Segment {
     /// The word that holds the latched slot plus one, 0 for none.
     pub(crate) fn latch(&self) -> Option<&AtomicU64> {
         self.control.atomics_u64(segment::LATCH.saturating_mul(WORD), 1)?.first()
-    }
-
-    /// The latched slot.
-    pub(crate) fn latched_slot(&self) -> Option<usize> {
-        let word = self.latch()?.load(Ordering::Acquire);
-        usize::try_from(word.checked_sub(1)?).ok()
     }
 
     /// The byte offset of slot `slot` in the payload part.

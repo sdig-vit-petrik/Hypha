@@ -57,6 +57,7 @@ impl<'a> Ring<'a> {
     }
 
     /// The entries evicted since the ring was set up.
+    #[cfg(test)]
     pub(crate) fn drops(&self) -> u64 {
         self.drops.load(Ordering::Relaxed)
     }

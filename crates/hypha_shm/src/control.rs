@@ -264,7 +264,9 @@ impl Control {
         })
     }
 
-    /// Add a publisher port under the locked registry; its entry's index.
+    /// Add a publisher port under the locked registry; its entry's index. A port
+    /// `replacing` an older port of its publisher (growth) is not counted against the
+    /// policy's publishers: the table has room for each to be replaced once.
     ///
     /// # Errors
     /// [`PortError::ResourceLimit`] when the stream holds its policy's publishers.
@@ -273,7 +275,12 @@ impl Control {
         _registry: &Registry,
         node: u64,
         port: u64,
+        replacing: bool,
     ) -> Result<usize, PortError> {
+        let active = self.publishers().filter(|entry| entry.state == PortState::Active).count();
+        if !replacing && active >= self.policy.max_publishers {
+            return Err(PortError::ResourceLimit);
+        }
         let index = (0..self.shape.max_publishers)
             .find(|index| {
                 self.publisher_words(*index)
@@ -402,8 +409,9 @@ fn write_segment(
     policy: &QosPolicy,
     creator: &str,
 ) -> Result<(), PortError> {
+    // Room for each publisher to replace its port once while the old one drains (growth).
     let shape = ControlShape {
-        max_publishers: policy.max_publishers,
+        max_publishers: policy.max_publishers.saturating_mul(2),
         subscribers: qos::subscriber_capacity(&stream.topic, policy),
     };
     let text = format!("{name}\n{}\n{creator}", qos::stamp_text(policy));

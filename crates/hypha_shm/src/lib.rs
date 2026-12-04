@@ -34,8 +34,6 @@
         reason = "the transport runs on Linux; elsewhere only its pure parts are tested"
     )
 )]
-#![expect(dead_code, reason = "PENDING: removed once every module is in")]
-
 mod layout;
 mod masks;
 mod ring;
@@ -48,8 +46,8 @@ mod discovery;
 pub mod domain;
 #[cfg(target_os = "linux")]
 pub mod host_resources;
-// PENDING #[cfg(target_os = "linux")]
-// PENDING mod publisher;
+#[cfg(target_os = "linux")]
+mod publisher;
 #[cfg(target_os = "linux")]
 pub mod qos;
 #[cfg(target_os = "linux")]
@@ -62,18 +60,17 @@ mod schema;
 mod segment;
 #[cfg(target_os = "linux")]
 mod shm_capacity;
-// PENDING #[cfg(target_os = "linux")]
-// PENDING mod subscriber;
-// PENDING #[cfg(target_os = "linux")]
-// PENDING mod transport;
-// PENDING #[cfg(target_os = "linux")]
-// PENDING mod wake;
-// PENDING #[cfg(target_os = "linux")]
-// PENDING pub mod waitset;
+#[cfg(target_os = "linux")]
+mod subscriber;
+#[cfg(target_os = "linux")]
+mod transport;
+#[cfg(target_os = "linux")]
+pub mod waitset;
+#[cfg(target_os = "linux")]
+mod wake;
 
 pub use hypha_core::port::stream::stream_service_name;
 
-/* PENDING
 #[cfg(target_os = "linux")]
 pub use self::linux::*;
 
@@ -87,10 +84,10 @@ mod linux {
     };
     pub use crate::subscriber::{Sample, Subscriber};
     pub use crate::transport::{GraphWatch, Transport};
-    pub use crate::wake::failed_notifications;
     pub use crate::waitset::{
         Dispatcher, EventOutcome, Listener, Progression, StopHandle, Trigger, WaitSet,
     };
+    pub use crate::wake::failed_notifications;
 
     /// Holds only for a type the compiler accepts as `Send`.
     const fn assert_send<T: Send>() {}
@@ -108,4 +105,3 @@ mod linux {
     const _: () = assert_send::<StopHandle>();
     const _: () = assert_sync::<StopHandle>();
 }
-PENDING */

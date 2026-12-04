@@ -3,6 +3,8 @@
 //! word; a segment is written whole into a fresh file before it is renamed into place, so
 //! no process maps a half-written one.
 
+use hypha_wire::frame::{FrameHeader, FrameMetadata};
+
 use crate::masks::words_per_slot;
 use crate::ring::ring_words;
 
@@ -149,6 +151,60 @@ pub(crate) mod segment {
 /// The bytes of the frame header at the start of every slot: the `hypha_wire` header.
 pub(crate) const FRAME_HEADER_BYTES: usize = 56;
 
+/// Write `header` into the first [`FRAME_HEADER_BYTES`] of `slot`, little-endian: magic,
+/// flags, the five metadata words, the CRC and `payload_len`.
+pub(crate) fn encode_header(header: &FrameHeader, slot: &mut [u8]) {
+    let m = header.metadata;
+    let words: [&[u8]; 9] = [
+        &header.magic.to_le_bytes(),
+        &header.flags.to_le_bytes(),
+        &m.schema_hash.to_le_bytes(),
+        &m.publisher_id.to_le_bytes(),
+        &m.sequence.to_le_bytes(),
+        &m.transport_sent_nanos.to_le_bytes(),
+        &m.framework_sent_nanos.to_le_bytes(),
+        &header.crc.to_le_bytes(),
+        &header.payload_len.to_le_bytes(),
+    ];
+    let mut at = 0_usize;
+    for word in words {
+        let end = at.saturating_add(word.len());
+        if let Some(target) = slot.get_mut(at..end) {
+            target.copy_from_slice(word);
+        }
+        at = end;
+    }
+}
+
+/// The header [`encode_header`] wrote at the start of `slot`; zeros for a short slot,
+/// which the frame check refuses.
+pub(crate) fn decode_header(slot: &[u8]) -> FrameHeader {
+    let mut at = 0_usize;
+    let mut take = |len: usize| {
+        let end = at.saturating_add(len);
+        let bytes = slot.get(at..end).unwrap_or_default();
+        at = end;
+        let mut word = [0_u8; 8];
+        if let Some(target) = word.get_mut(..bytes.len()) {
+            target.copy_from_slice(bytes);
+        }
+        u64::from_le_bytes(word)
+    };
+    let narrow = |value: u64| u32::try_from(value).unwrap_or(0);
+    let magic = narrow(take(4));
+    let flags = narrow(take(4));
+    let metadata = FrameMetadata {
+        schema_hash: take(8),
+        publisher_id: take(8),
+        sequence: take(8),
+        transport_sent_nanos: take(8),
+        framework_sent_nanos: take(8),
+    };
+    let crc = narrow(take(4));
+    let payload_len = narrow(take(4));
+    FrameHeader { magic, flags, metadata, payload_len, crc }
+}
+
 /// The bytes of a slot that holds `payload` bytes: the frame header and the payload,
 /// aligned to a word.
 pub(crate) fn slot_size(payload: usize) -> usize {
@@ -212,7 +268,25 @@ impl SegmentShape {
 
 #[cfg(test)]
 mod tests {
-    use super::{ControlShape, SegmentShape, control, slot_size};
+    use hypha_wire::frame::{FrameMetadata, TopicCode, seal};
+
+    use super::{ControlShape, SegmentShape, control, decode_header, encode_header, slot_size};
+
+    #[test]
+    fn a_header_reads_back_as_written_and_a_short_slot_reads_as_zeros() {
+        let metadata = FrameMetadata {
+            schema_hash: 1,
+            publisher_id: 2,
+            sequence: u64::MAX,
+            transport_sent_nanos: 4,
+            framework_sent_nanos: 5,
+        };
+        let header = seal(TopicCode::of("/t"), metadata, 1, b"abc");
+        let mut slot = [0_u8; 64];
+        encode_header(&header, &mut slot);
+        assert_eq!(decode_header(&slot), header);
+        assert_eq!(decode_header(&slot[..10]).payload_len, 0);
+    }
 
     #[test]
     fn a_slot_holds_the_frame_header_and_the_payload_aligned_to_a_word() {

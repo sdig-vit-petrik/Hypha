@@ -1605,6 +1605,7 @@ dependencies = [
  "hypha_time",
  "hypha_wire",
  "log",
+ "toml",
 ]
 
 [[package]]

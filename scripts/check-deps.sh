@@ -37,7 +37,7 @@ LEAF_CRATES=(
 ONLY_RULES=(
     "hypha_cycle    hypha_core hypha_msgs hypha_time hypha_wire dev:hypha_msgdef"
     "hypha_sdk      hypha_node dev:hypha_testkit"
-    "hypha_shm      hypha_core hypha_msgdef hypha_sys hypha_time hypha_wire"
+    "hypha_shm      hypha_core hypha_msgdef hypha_sys hypha_time hypha_wire dev:hypha_testkit dev:hypha_log"
 )
 # The workspace crates an application or tool may use: the Rust SDK hypha_sdk, and
 # the test helpers. A tool's test may take hypha_node as a dev-dependency, to stand up
