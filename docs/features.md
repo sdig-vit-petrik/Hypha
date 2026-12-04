@@ -25,6 +25,19 @@ the question it answers and the code that uses it. `scripts/check-features.sh` (
 5. Users decide: a feature that no application, example or tool uses outside tests
    is a candidate for deletion. The low-level C++ APIs are listed in section 3.12;
    they get no new application users.
+6. The keep rule. A feature stays in hypha only if at least one of these holds:
+   1. It needs runtime internals that the public API does not expose: transport, loans,
+      capture, the clock.
+   2. It is a guarantee across processes: lockstep replay, schema and MD5 matching, the
+      topic-bound checksum, node liveness.
+   3. A fault in it is one the developer cannot see: input supervision, stagnation,
+      fail-stop configuration checks.
+   4. It is the test instrument of a kept guarantee: `StepHarness`, `hypha_add_test`,
+      `hypha play`, `hypha record`.
+
+   Everything else is application code. Section 5 lists what applications build
+   themselves. Nothing may become impossible for an application. All tools stay in this
+   repository (#556).
 
 ## 2. Triage
 
@@ -236,3 +249,22 @@ that move bytes of any type; a new application use needs the owner's approval.
 | QoS & payload bounds | Topic creator stamps `HyphaQos` (`default`: 8 pub / 16 sub / 32 depth; `/clock*` fixed 32/32/32); undeclared subscribers get 3 observer slots and never create non-framework topics; mismatches fail with `QosMismatch`. Fixed-size types bound to encoded size; dynamic types grow from 4 KiB (`initial_payload` hint, up to 32 growths) unless `max_payload_dynamic` is set. `hypha_cycle` owns per-step `EmissionBudget`. Large messages (#241): one pool rule, `qos::pool_samples` (cpp-api.md §7.1); `serializedSize` and `hypha topic pool` give the numbers; `imageQos` / `cloudQos` / `mapQos` are the policies of `Image` (and `CompressedImage`) / `PointCloud2` / `OccupancyGrid`, and a port option names the bound; a pool of 1 MB or more is logged, one over half of `/dev/shm` warns. |
 | C++ API & cycle simplification | Single endpoint constructors (`advertise`, `subscribe`, `timer`, throwing on error), compile-time port option tags (`optionalTopic`, `advisory`, etc.), `StepHarness`, `CycleNode` rate from `[cycle]`, `setTrigger` accumulates multiple triggers (#206), `newestOnly` on an `Arrivals` port (#210: the reader takes the newest pending sample, the others are work-limit drops; the topic is unchanged), `hypha::Status` with `name()` (#100), `hypha::Port` & `hypha::Input<M>` public. Legacy builders, `*Options` structs, `prepare()`, `Switchable`, `overflow_policy`, `hypha_waitset_create`/`_destroy`, and dead C ABI items removed. |
 | Application checks (#121) | An application's own health (device connected, fix held) is in `~/state` as `NodeState.checks` (`hypha_msgs/NodeCheck`: name, level, message), reported through the public `hypha::reportChecks(owner, checks)` (C `hypha_node_set_checks`). The rule is Rust's (`node_state.rs`): an `ERROR` or `STALE` check makes the node `DEGRADED` (`WAITING` still wins while an input never arrived), `WARN`/`OK` only show, an unknown level is a fault. A refused report (over 64 checks, a name over 128 bytes) changes nothing; a message over 256 bytes is cut. Hypha-playground's `DiagnosticUpdater` (`ports/hypha_companions`) reports one row per task. |
+
+## 5. Not in hypha
+
+Applications build these themselves, from public ports, subscribers and publishers (rule 6).
+`ports/hypha_companions` and `ports/request_reply` are in Hypha-playground.
+
+| Capability | How an application builds it |
+|---|---|
+| Request/response | A request topic and a reply topic; the client matches a reply by an id it carries (`ros1-migration-guide/reference.md` §4). Example: `ports/request_reply` |
+| Actions | A goal, a cancel, a feedback and a result topic, each goal with its id, built as request/response |
+| Parameter server, reconfiguration at run time | Parameters are read once at start. A value that changes at run time is an input topic the node reads in its step |
+| Node lifecycle states | The node keeps its own state machine, driven by an input topic, and gates its outputs on it. `~/state` carries the input verdict and the checks, not a lifecycle state |
+| Message filters, time synchronisers | `Arrivals` ports, with the stamps matched in the step (`ros1-migration-guide/reference.md` §4) |
+| Diagnostic aggregation | A node that subscribes to `/diagnostics` and publishes the summary. `DiagnosticUpdater` in `ports/hypha_companions` publishes the rows it reads |
+| TF | The frame tree, the transform buffer and the broadcaster over `/tf` and `/tf_static`. Example: `ports/hypha_companions` |
+| Transport between hosts | A bridge process on one of the SDKs (`architecture.md` §4.2) |
+| QoS negotiation | The application declares one policy per topic, the same at both ends. A differing endpoint fails (section 4, "QoS & payload bounds") |
+| Composition in one process | Each node is a process that `hypha launch` starts. Shared memory gives zero copy between processes. Work that must share one process goes into one node |
+| Timing histograms per step | The step reads the clock at its start and end and keeps its own histogram. `hypha load` measures latency and missed periods of a workload (section 3.11) |

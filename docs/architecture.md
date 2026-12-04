@@ -323,6 +323,8 @@ execution model, section 6.3.
 
 A feature that an application can build from public ports, subscribers and publishers is never a new
 C ABI symbol.
+The keep rule ([features.md](features.md) §1, rule 6) decides what tier 1 holds. [features.md](features.md)
+§5 lists what applications build themselves.
 
 ---
 
