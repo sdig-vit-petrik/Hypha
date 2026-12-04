@@ -247,3 +247,27 @@ bounded publisher never grows.
 | FSR-15 | Periodic registrations computed in the WaitSet, `missed` counted |
 | FSR-22 | An observer is one more subscriber slot (reserved, unchanged) |
 | FSR-41 | Discovery reads the stream tables (5.3) |
+
+## 11. Go/no-go (measured 2026-12-04)
+
+`cargo bench -p hypha_sdk` on aarch64 Linux (OrbStack VM, 4 GiB `/dev/shm`), this branch
+against `4d42d584`, the same tree with `hypha_node` still on iceoryx2. Medians:
+
+| Bench | iceoryx2 | hypha_shm |
+|---|---|---|
+| `dispatch/publish_to_callback` (4 B) | 11.1 µs | 2.7 µs |
+| `dispatch/publish_to_callback_beside_32_idle` | 96.8 µs | 4.5 µs |
+| `dispatch/empty_run_1_subscription` | 9.6 µs | 0.58 µs |
+| `dispatch/empty_run_33_subscriptions` | 79.6 µs | 2.4 µs |
+| `large_frame/5MiB/publish` | 228 µs | 248 µs (second run; the first, 305 µs, was noisy) |
+| `large_frame/5MiB/receive` | 90 µs | 88 µs |
+| `large_frame/15MiB/*` | 833 µs / 276 µs | refused: 649 slots of 15 MiB need 10.2 GB |
+
+Go: small messages are 4 to 30 times faster, and a large frame is within 10 %; its cost is
+the copy and the CRC, the same in both. `libhypha_ffi` on Linux depends on 13 third-party
+crates instead of 73.
+
+Open: a reserved pool is the whole pool. A large topic under the `default` policy (649 slots)
+needs its full size in `/dev/shm` at creation, where iceoryx2's sparse segment needed only
+the written slots. Such a topic now needs a declared policy with fewer subscribers or less
+depth, or a larger `/dev/shm`.
