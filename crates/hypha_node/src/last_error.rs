@@ -15,7 +15,7 @@ pub fn clear() {
 }
 
 /// Log `reason` as an error, record it for `hypha_last_error`, and return `status`.
-pub(crate) fn refuse<S>(status: S, reason: &str) -> S {
+pub fn refuse<S>(status: S, reason: &str) -> S {
     log::error!(target: "hypha", "hypha: {reason}");
     LAST_ERROR.with_borrow_mut(|last| {
         last.clear();

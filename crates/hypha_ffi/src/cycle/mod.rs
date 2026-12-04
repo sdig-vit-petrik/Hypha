@@ -5,10 +5,10 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 
 use crate::boundary::{borrow_str, read_in, try_guard, write_out};
+use crate::replay::{cycle_expect_participant, cycle_set_clock_driver};
 use crate::waitset::{ClaimedWaitSet, waitset_here};
 use hypha_node::safe::{
-    CycleId, CycleSnapshots, HyphaWaitSet, cycle_binding, cycle_expect_participant, cycle_health,
-    cycle_set_clock_driver, cycle_tick,
+    CycleId, CycleSnapshots, HyphaWaitSet, cycle_binding, cycle_health, cycle_tick,
 };
 use hypha_node::status::HyphaStatus;
 use hypha_node::waitset::HyphaCallbackResult;

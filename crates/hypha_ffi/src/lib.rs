@@ -23,6 +23,7 @@ mod loan;
 mod log;
 mod node;
 mod publisher;
+mod replay;
 #[cfg(feature = "testing")]
 mod step_cycle;
 mod subscriber;
