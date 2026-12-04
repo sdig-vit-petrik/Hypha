@@ -82,7 +82,8 @@ A triggered cycle ([execution-model.md](../execution-model.md) §6.6, [cpp-api.m
 - On simulated time a step runs at its trigger sample's send time T, sees every other input cut at T, and
   its outputs carry T. On host time the step's time, and its outputs' stamp, is the wall time at the step's
   start, later than the sample's own stamp (execution-model.md §6.6 item 2). The other subscriptions
-  become `Latest` or `Arrivals` ports as in the table, and a TF listener a `hypha::Transforms` port.
+  become `Latest` or `Arrivals` ports as in the table, and a TF listener a `hypha::Transforms` port
+  (Hypha-playground's `ports/hypha_companions`).
 
 A node with several inputs whose callbacks each publish is one triggered cycle with one trigger per
 input. Samples at one instant step in port construction order, so a node that chooses between its inputs,
@@ -330,7 +331,8 @@ TEST(SpeedControllerStep, CommandsAfterAUsableSpeedArrived)
     table a non-empty `topic`. With no table, no `topic` or `topic = ""` it is disabled, and `deliver()`,
     `set()`, `setStale()` and `setStagnant()` on it throw.
   - A `Transforms` port gets its transforms from `hypha::testing::deliver(harness, node.tf, {...})`
-    (`/tf`) and `deliverStatic(harness, node.tf, {...})` (`/tf_static`), both in `<hypha/tf/testing.h>`,
+    (`/tf`) and `deliverStatic(harness, node.tf, {...})` (`/tf_static`), both in `<hypha/tf/testing.h>`
+    of Hypha-playground's `ports/hypha_companions`,
     so a step that transforms from a sensor frame
     is tested with that frame's transform, not only with identity frames.
   - The harness moves no clock: the step reads the `CycleTime` it is given, for its decisions and its

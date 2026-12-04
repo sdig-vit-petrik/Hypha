@@ -101,52 +101,9 @@ for (const auto sensor : settings.list("sensors")) {
   keys, and its reads are not node parameters. A missing or non-TOML file throws
   `ConfigError` (the loader logs the reason and line). Views borrow the file. C ABI:
   `hypha_config_create` and the configuration readers.
-- Camera calibration (#265, #316). The companion `<hypha/camera_info.h>` reads a calibration into a
-  `sensor_msgs::CameraInfo`, from a table of the parameter file or from its own file, both TOML with the
-  keys of the ROS calibration file:
-
-  ```toml
-  image_width = 640
-  image_height = 480
-  camera_name = "narrow_stereo"           # optional
-  distortion_model = "plumb_bob"
-  distortion_coefficients = [-0.3635, 0.1619, -0.0001, 0.0003, 0.0]   # any length
-  camera_matrix = [                       # 3 x 3, row-major (ROS's K)
-      430.215, 0.0, 306.691,
-      0.0, 430.532, 227.225,
-      0.0, 0.0, 1.0,
-  ]
-  rectification_matrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]   # 3 x 3 (R)
-  projection_matrix = [432.0, 0.0, 306.0, 0.0, 0.0, 432.0, 227.0, 0.0, 0.0, 0.0, 1.0, 0.0]  # 3 x 4 (P)
-  binning_x = 0                           # optional, 0 when absent
-  binning_y = 0                           # optional, 0 when absent
-  [roi]                                   # optional; each key optional, 0 or false
-  x_offset = 0
-  y_offset = 0
-  height = 0
-  width = 0
-  do_rectify = false
-  ```
-
-  - A matrix is the flat row-major array (the `data` of the ROS file), checked against its shape.
-  - In the node's own file the keys sit in `[camera_info]` (and `[camera_info.roi]`), read with
-    `hypha::readCameraInfo(hypha::config("camera_info"))`. A file of its own, which `set_camera_info`
-    may rewrite at run time, is `hypha::readCameraInfo(hypha::config().path("camera_info_url"),
-    &cameraName)`. `readCameraInfoIfPresent(path)` returns no value when nothing is at `path`, so the
-    camera runs uncalibrated as with `camera_info_manager` (the driver logs it).
-  - `hypha::writeCameraInfo(path, info, cameraName)` writes the same TOML (to `<path>.tmp`, renamed over
-    `path`, creating missing directories) and refuses a calibration the reader would refuse; what it
-    writes reads back equal. Reading uses the parameter-file loader through `ConfigFile`; the SDK holds
-    no parser.
-  - It is strict, like a bad parameter: a missing or unknown key (a typo, or the ROS `rows`/`cols`/`data`
-    layout, which the message says to flatten), a size of 0, a non-finite number, an empty
-    `distortion_model` or a matrix of the wrong length throws `ConfigError` naming the file or table and
-    the key, so a bad calibration read in the constructor or `setup()` exits 78: `hypha: camera
-    calibration 'left.toml': camera_matrix: expected 3 x 3 = 9 elements, found 8`.
-  - The result's `header` is empty: the driver names the frame and stamps each message. The ROS
-    calibration YAML is not read: convert it once by hand
-    ([ros1-migration-guide.md](../ros1-migration-guide.md), the `camera_info_manager` row).
-    `crates/hypha-cxx/companions/test/test_camera_info.cpp` tests it.
+- Camera calibration in TOML as `sensor_msgs::CameraInfo` (`readCameraInfo`, `writeCameraInfo`)
+  is application code over `ConfigFile`: Hypha-playground's `ports/hypha_companions` has it
+  (`hypha/camera_info.h`, #550).
 - Porting: a ROS 1 list parameter, with the fixed-size form:
   [ros1-migration-guide.md](../ros1-migration-guide/application-node.md#108-a-list-of-scalars-in-the-parameter-file).
 - Without a bus: a `hypha::ConfigContext` serves `hypha::config()` in a test;

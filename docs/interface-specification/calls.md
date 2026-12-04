@@ -170,7 +170,7 @@ process, not to one node:
 
 ## Transforms
 
-The C ABI has no TF symbol (#332). TF is a tier-2 C++ companion built on the public SDK:
+The C ABI has no TF symbol (#332). TF is application code on the public SDK (#550):
 ordinary subscribers, queued cycle inputs and publishers of `tf2_msgs/TFMessage`
 ([cpp-api/tf.md](../cpp-api/tf.md), [execution-model.md](../execution-model.md) section 6.7).
 

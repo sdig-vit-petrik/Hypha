@@ -173,7 +173,7 @@ It resolves frame hashes against each publisher's schema record before showing t
   listing of the ports. Node details: the health, the log counters, the required inputs (per input the
   verdict, its age, the words `STAGNANT` and `IGNORED` and the `DROP/REJ/UNDEC` counts) and the
   node's topics. Step times are not on the bus: `hypha topic delay` measures an input to an output.
-- Application checks (`hypha::DiagnosticUpdater`, `NodeState.checks`) show under the health line:
+- Application checks (`hypha::reportChecks`, `NodeState.checks`) show under the health line:
   one `Check: <name>: <LEVEL> <message>` line per check that is not `OK`, `ERROR` and `STALE` first in
   red, `WARN` in yellow, and `... and n more` past four. All `OK` is one line, `Check: 3 OK`; a node that
   reports none shows no line. A node degraded by a check says so in its badge (`DEGRADED / FAILED

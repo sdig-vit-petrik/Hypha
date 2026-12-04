@@ -10,7 +10,6 @@
 
 #include <gtest/gtest.h>
 #include <sensor_msgs/PointCloud2.h>
-#include <sensor_msgs/point_cloud2_iterator.h>
 #include <std_msgs/Float64.h>
 
 #include <chrono>
@@ -87,13 +86,7 @@ class Echo final : public hypha::CycleNode
     {
         for (const hypha::ViewPtr<PointCloud2>& sample : this->input.samples()) {
             this->seen.push_back(hypha::toMessage(*sample));
-            // The vendored iterator reads a view only with #298 (aligned reads); here, the copy.
-            sensor_msgs::PointCloud2ConstIterator<uint8_t> intensity(
-                this->seen.back(), "intensity"
-            );
-            for (; intensity != intensity.end(); ++intensity) {
-                ++this->points;
-            }
+            this->points += this->seen.back().data.size() / this->seen.back().point_step;
             if (this->keep) {
                 this->kept = this->byDesign ? hypha::keep(sample) : sample;
             }
@@ -222,7 +215,7 @@ TEST_F(CycleViewFixture, AViewInAndALoanOutSendTheBytesOfTheTypedPath)
         EXPECT_EQ(wire[index], hypha::codec::encode(expected))
             << "the loan sends the bytes send(const M&) sends, header.seq included";
     }
-    EXPECT_EQ(echo.points, 0U + 1 + 100 + 20000 + 30000) << "the iterator reads the view";
+    EXPECT_EQ(echo.points, 0U + 1 + 100 + 20000 + 30000) << "the copy holds every point";
     EXPECT_EQ(counts.size(), sizes.size()) << "a send while a loan is held goes out";
 }
 
@@ -316,7 +309,7 @@ namespace {
 
 constexpr uint32_t IN_PLACE_POINTS = 10;
 
-/// Writes x, y and z of a cloud through PointCloud2Iterator, with one sendInPlace() call:
+/// Writes x, y and z of a cloud into the loan's data, with one sendInPlace() call:
 /// a slot of the step when it is free, memory of its own when it is not.
 class InPlace final : public hypha::CycleNode
 {
@@ -375,13 +368,9 @@ class InPlace final : public hypha::CycleNode
                 if (decline) {
                     return std::nullopt;
                 }
-                sensor_msgs::PointCloud2Iterator<float> x(loan, "x");
-                sensor_msgs::PointCloud2Iterator<float> y(loan, "y");
-                sensor_msgs::PointCloud2Iterator<float> z(loan, "z");
-                for (uint32_t index = 0; index < IN_PLACE_POINTS; ++index, ++x, ++y, ++z) {
-                    *x = float(index);
-                    *y = float(index) + 0.5F;
-                    *z = -float(index);
+                for (uint32_t index = 0; index < IN_PLACE_POINTS; ++index) {
+                    const float xyz[3] = {float(index), float(index) + 0.5F, -float(index)};
+                    std::memcpy(loan.data().data() + index * 12, xyz, sizeof(xyz));
                 }
                 loan.message().width = IN_PLACE_POINTS;
                 loan.message().row_step = IN_PLACE_POINTS * 12;

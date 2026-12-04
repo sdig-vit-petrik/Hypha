@@ -48,13 +48,11 @@ def code_lines(path: pathlib.Path) -> int:
 
 
 core_rust_code = core_rust_raw = 0
-cxx_core_code = cxx_comp_code = cxx_test_code = msggen_code = cxx_raw = 0
+cxx_core_code = cxx_test_code = msggen_code = cxx_raw = 0
 apps_code = apps_raw = 0
 
 for p in files:
     if not (p.endswith(exts) or p.endswith("CMakeLists.txt")):
-        continue
-    if p.startswith("crates/hypha-cxx/upstream/"):
         continue
     path = pathlib.Path(p)
     n = path.read_bytes().count(b"\n")
@@ -78,9 +76,7 @@ for p in files:
             core_rust_raw += n
         elif p.startswith("crates/hypha-cxx/"):
             cxx_raw += n
-            if p.startswith("crates/hypha-cxx/companions/"):
-                cxx_comp_code += c
-            elif "/testing/" in p or p.endswith("/testing.h"):
+            if "/testing/" in p or p.endswith("/testing.h"):
                 cxx_test_code += c
             else:
                 cxx_core_code += c
@@ -110,14 +106,14 @@ soft_ratchet = len(re.findall(r'^\s+"[^"]+":\s+\d+,', ratchet_src.split("SOFT_RA
 top_pct = (100.0 * top_tests / tests) if tests else 0.0
 core_pct = (100.0 * core_tests / tests) if tests else 0.0
 ratio = (tests / prod) if prod else 0.0
-cxx_total_code = cxx_core_code + cxx_comp_code + cxx_test_code + msggen_code
+cxx_total_code = cxx_core_code + cxx_test_code + msggen_code
 
 print("Hypha Repository Health")
 print("=======================")
 print(f"Core Rust:    {core_rust_code:,} code ({core_rust_raw:,} raw)  [Tier-1 crates behind libhypha_ffi]")
 print(
     f"C++ SDK:      {cxx_total_code:,} code ({cxx_raw:,} raw)  "
-    f"[core={cxx_core_code:,}, companions={cxx_comp_code:,}, testing={cxx_test_code:,}, msggen={msggen_code:,}]"
+    f"[core={cxx_core_code:,}, testing={cxx_test_code:,}, msggen={msggen_code:,}]"
 )
 print(f"Apps & SDK:   {apps_code:,} code ({apps_raw:,} raw)  [hypha_tools, hypha_ros_bridge, hypha_sdk]")
 print(f"All tracked:  prod={prod:,}  tests={tests:,} (ratio {ratio:.2f}x)  docs={docs:,}  examples={examples:,}")

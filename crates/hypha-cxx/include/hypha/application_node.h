@@ -150,9 +150,9 @@ class ApplicationNode
     ///
     /// Stopped when the run ends, whatever ended it: hypha::requestStop(), a signal,
     /// failRun(), or a refused start-up. It is stopped before the destructor of the
-    /// application runs, so a worker that waits on it, with hypha::sleepFor()
-    /// (`hypha/worker.h`) or a `std::condition_variable_any`, is ready to be
-    /// joined there. Valid from the constructor on; a worker may take it by copy.
+    /// application runs, so a worker that waits on it with a
+    /// `std::condition_variable_any` is ready to be joined there. Valid from the constructor on; a
+    /// worker may take it by copy.
     std::stop_token stopToken() const;
 
     /// @brief Report a fatal application failure and end the run as failed. Thread-safe.
