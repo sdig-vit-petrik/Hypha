@@ -130,8 +130,8 @@ pub struct HyphaSubscriber {
     no_publisher_watch: NoPublisherWatch,
     /// Rate limit of the refused-frame warning.
     rejection_report: RejectionReport,
-    /// The subscriber row of the node introspection, removed with this subscriber.
-    pub(crate) introspection: crate::introspection::IntrospectionRow,
+    /// The subscriber row `~/state` reads, removed with this subscriber.
+    pub(crate) introspection: hypha_core::introspection::IntrospectionRow,
 }
 
 impl HyphaSubscriber {
@@ -288,7 +288,7 @@ pub struct HyphaSubscriberOptions {
 /// The message identity a subscriber names: type, accepted MD5 and definition.
 #[derive(Debug, Clone, Copy)]
 pub struct SubscriberIdentity<'a> {
-    /// The message type, empty for none: the introspection row then shows `-`.
+    /// The message type, empty for none.
     pub data_type: &'a str,
     /// The MD5 the subscriber accepts, or `None` for any.
     pub expected_md5: Option<&'a str>,
@@ -411,10 +411,9 @@ fn open(
             std::time::Instant::now(),
         ),
         rejection_report: RejectionReport::default(),
-        introspection: crate::introspection::IntrospectionRow::new(
+        introspection: hypha_core::introspection::IntrospectionRow::new(
             &node.introspection,
-            crate::introspection::Row::Subscriber(hypha_core::introspection::EndpointRow {
-                queue_depth: depth,
+            hypha_core::introspection::Row::Subscriber(hypha_core::introspection::EndpointRow {
                 md5: md5.to_owned(),
                 ..hypha_core::introspection::EndpointRow::new(&name, data_type)
             }),

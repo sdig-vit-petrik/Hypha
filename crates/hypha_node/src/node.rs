@@ -46,8 +46,8 @@ pub struct HyphaNode {
     pub(crate) health: std::sync::Arc<crate::node_state::ExecutionHealth>,
     /// The checks the application reports about itself, for `~/state`.
     pub(crate) checks: std::sync::Mutex<crate::node_checks::NodeChecks>,
-    /// The rows of the node introspection. Endpoints keep a handle to it.
-    pub(crate) introspection: std::sync::Arc<crate::introspection::IntrospectionRegistry>,
+    /// The subscriber and input binding rows `~/state` reads. Endpoints keep a handle to it.
+    pub(crate) introspection: std::sync::Arc<hypha_core::introspection::IntrospectionRegistry>,
     /// Set once by [`node_destroy`]: the node has left the bus. Every publisher of the node
     /// holds a share and sends nothing afterwards (#97).
     pub(crate) left: std::sync::Arc<AtomicBool>,
@@ -260,10 +260,7 @@ pub fn node_create(
         log::error!(target: "hypha", "hypha: node creation refused: the iceoryx2 node '{node_name}' cannot be opened: {cause:?}");
         Error::from(cause)
     })?;
-    let created_wall_nanos = hypha_time::wall_now().nanos();
-    let introspection = crate::introspection::IntrospectionRegistry::shared(
-        crate::introspection::identity(&node_name, created_wall_nanos),
-    );
+    let introspection = hypha_core::introspection::IntrospectionRegistry::shared();
     let sim = use_sim_time
         .then(|| crate::node_progress::SimSession::create(&transport, &introspection, !open_loop))
         .transpose()?;

@@ -54,7 +54,7 @@ Send: `send(message)` serializes into a transport loan held until the step retur
 Each output has a per-step send limit (default 1, `perStep()`), and its publisher holds
 that many loans. After a successful step the loans go out in call order across outputs;
 after a failed step they are released unsent. Exceeding a send limit fails the step with
-`ResourceLimit` and sends nothing. Use `Cycle::health()` and `introspect()` for
+`ResourceLimit` and sends nothing. Use `Cycle::health()` for
 diagnostics; reading them does not move the capture.
 
 ### 6.2 Cycle timing limits
@@ -130,7 +130,7 @@ table (a ROS timeout of 0.0) or the tag `unsupervised` in code means no limit. W
 either, the start is refused; an input never loses its limit because a key was left out
 (`hypha_cycle::port_limits`). An *untimed* input is `NeverArrived` before its first
 sample and `Usable` after, never stale, and logs no fault (`Input::untimed()`,
-`silence_nanos = 0` in `~/introspection`, "no time limit" in `hypha top`). A required
+"no time limit" in `hypha top`). A required
 untimed input keeps the node `WAITING` until its first sample.
 
 The runtime (`hypha_cycle`) detects; the application decides what a fault means. There are
@@ -257,7 +257,7 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
    one step runs with no trigger sample, and again every shortest limit until a trigger
    comes. Untimed triggers count for no fallback. A cycle whose triggers are all untimed
    runs no fallback, and no step before its first trigger: `~/state` shows its required
-   inputs `NEVER_ARRIVED` and the node `WAITING` (`CycleState.steps` is 0), as a ROS
+   inputs `NEVER_ARRIVED` and the node `WAITING` (`Cycle::health()` counts 0 steps), as a ROS
    callback with no timeout never runs.
    - The limit counts from the last step, or from the cycle's first evaluation if later; a
      trigger stamped before the first evaluation moves it no earlier. In the fallback step

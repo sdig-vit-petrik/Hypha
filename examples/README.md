@@ -18,7 +18,7 @@ measures the framework; it is not a template for an application node.
 What a reference shows, and where the rule is:
 
 1. Entry point: a cycle node and an event-driven node are each one call of `hypha::runNode`,
-   which brings the exit codes, `~/introspection`, `~/state` and the refusal of an unread key
+   which brings the exit codes, `~/state` and the refusal of an unread key
    ([ros1-migration-guide.md](../docs/ros1-migration-guide.md) §10.2).
 2. Input contracts: `Latest` for a snapshot, bounded `Arrivals` for work on each message,
    `optionalTopic` for wiring, `advisory` for health, and what never-arrived, silence,

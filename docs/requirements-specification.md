@@ -117,7 +117,7 @@ serialization, MCAP, the Foxglove protocol.
 | ID | Functional Requirement | Class | Verify |
 |---|---|---|---|
 | **FSR-22** | The software **shall** provide non-intrusive introspection tools capable of inspecting live nodes, active topics, message rates, bandwidth, and payload contents, without requiring any inspected component to be rebuilt, restarted, or reconfigured. Attaching such a tool **shall not** add work to a publish beyond that of one more subscriber (FSR-02). | N | T, D |
-| **FSR-41** | A node **shall** provide its application with a snapshot of its identity, the configuration it read, and its active endpoints and cycles with their effective policies. | N | T |
+| **FSR-41** | A node **shall** provide its application and the tools with the state of its required inputs and checks, and with the streams of the domain and their publishers and subscribers. | N | T |
 | **FSR-23** | A tool **shall** be able to obtain the full data definition of a live topic at runtime, from the publishing node, without compiled-in knowledge of the message type. | N | T |
 | **FSR-24** | The software **shall** record live topics to a self-describing file. It **shall** support MCAP chunk compression. It **shall** replay a recording in timestamp order while it publishes the recorded time on `/clock`. | N | T, D |
 

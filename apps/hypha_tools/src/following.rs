@@ -40,6 +40,8 @@ pub struct Following {
     source: Source,
     /// What the first listing's streams refused, told by the first pass.
     refused: Option<FollowError>,
+    /// The last listing that came, every stream of the domain.
+    listing: Vec<TopicInfo>,
 }
 
 impl Following {
@@ -74,7 +76,7 @@ impl Following {
         let refused = follower.apply(bus, &first).err();
         let source =
             if threaded { spawn(bus, listings) } else { Source::Inline(Box::new(listings)) };
-        Ok(Self { follower, source, refused })
+        Ok(Self { follower, source, refused, listing: first })
     }
 
     /// Follows what the listings found since the last call, and tells whether one came.
@@ -85,6 +87,7 @@ impl Following {
         let mut applied = false;
         let mut refusals = Vec::new();
         let mut failure = None;
+        let mut latest = None;
         if let Some(FollowError::Refused(mut refused)) = self.refused.take() {
             refusals.append(&mut refused);
         }
@@ -95,6 +98,7 @@ impl Following {
                     if let Err(FollowError::Refused(mut refused)) = follower.apply(bus, &listing) {
                         refusals.append(&mut refused);
                     }
+                    latest = Some(listing);
                 }
                 Err(message) => failure = Some(FollowError::Listing(message)),
             }
@@ -111,11 +115,22 @@ impl Following {
                 }
             }
         }
+        if let Some(listing) = latest {
+            self.listing = listing;
+        }
         match (failure, refusals.is_empty()) {
             (Some(error), _) => Err(error),
             (None, false) => Err(FollowError::Refused(refusals)),
             (None, true) => Ok(applied),
         }
+    }
+}
+
+impl Following {
+    /// The last listing that came: every stream of the domain, with the nodes on its ends.
+    #[must_use]
+    pub fn listing(&self) -> &[TopicInfo] {
+        &self.listing
     }
 }
 

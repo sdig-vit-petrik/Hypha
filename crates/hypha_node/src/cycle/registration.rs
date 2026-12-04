@@ -9,10 +9,10 @@ pub(crate) use super::state::{Cycle, CycleOutput, CycleStep};
 use super::state::{CycleId, CycleSnapshots, CycleStepHandler};
 use super::types::{HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode};
 
-use crate::introspection::{IntrospectionRow, Row, input_mode};
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::waitset::HyphaWaitSet;
+use hypha_core::introspection::{IntrospectionRow, Row};
 
 /// Creates an uncommitted cycle `name`, owned by `set`, with rate `period_nanos`
 /// (0: a triggered cycle), and returns its id. `adopt` runs only once nothing can refuse
@@ -37,26 +37,11 @@ pub fn cycle_create(
         return Err(Error::InvalidArgument);
     }
     let id = set.take_cycle_id()?;
-    let node = set.node();
     let snapshots =
         Arc::new(CycleSnapshots { name: name.to_owned(), period_nanos, ..Default::default() });
     // Nothing refuses the create from here: the caller's context changes owner.
     let step = CycleStep { callback: Some(adopt(id, &snapshots)), ..CycleStep::default() };
-    let cycle = Cycle {
-        id,
-        snapshots,
-        introspection: IntrospectionRow::new(
-            &node.introspection,
-            Row::Cycle(hypha_core::introspection::CycleRow {
-                name: name.to_owned(),
-                period_nanos: u64::try_from(period_nanos).ok().filter(|period| *period > 0),
-                inputs: 0,
-                outputs: 0,
-                triggers: Vec::new(),
-            }),
-        ),
-        step: RefCell::new(step),
-    };
+    let cycle = Cycle { id, snapshots, step: RefCell::new(step) };
     cycles.push(cycle);
     Ok(id)
 }
@@ -147,11 +132,8 @@ pub(crate) fn bind_input(
             topic: input.inner.topic.clone(),
             subscriber: subscriber_row,
             role,
-            mode: input_mode(&selected),
-            supervision: None,
         }),
     ));
-    cycle.introspection.set_cycle_bindings(registration.inputs.len(), registration.outputs.len());
     Ok(index)
 }
 
@@ -180,11 +162,7 @@ pub fn cycle_bind_output(
         Err(error) => return Err((error, owned)),
     };
     let OutputSlot { mut registration, index } = slot;
-    owned
-        .introspection
-        .bind_output(hypha_core::introspection::CycleOutputRow { cycle: cycle.name().to_owned() });
     registration.outputs.push(CycleOutput { publisher: owned });
-    cycle.introspection.set_cycle_bindings(registration.inputs.len(), registration.outputs.len());
     Ok(index)
 }
 
@@ -324,9 +302,6 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     registration.trigger_attachments = trigger_attachments;
     node.committed_cycles.fetch_add(1, Ordering::AcqRel);
     node.drives_clock.fetch_or(driver, Ordering::AcqRel);
-    let triggers = registration.runtime.triggers().iter();
-    let topics = triggers.filter_map(|&index| registration.inputs.get(index));
-    cycle.introspection.set_cycle_triggers(topics.map(|source| source.topic.clone()).collect());
     cycle.snapshots.committed.store(true, Ordering::Release);
     Ok(())
 }

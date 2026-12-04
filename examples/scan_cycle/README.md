@@ -20,7 +20,7 @@ example for a node that computes at one rate over its inputs. For an event-drive
 
 | Rule | Here |
 |---|---|
-| A cycle node starts with `runNode` and nothing else | `src/scan_cycle.cpp`. `runNode` loads the file, refuses an unread key, publishes `~/state` and `~/introspection`, and returns the exit code: 0, 2 (usage), 78 (configuration refused), 75 (simulated time went back), 70 (anything else). |
+| A cycle node starts with `runNode` and nothing else | `src/scan_cycle.cpp`. `runNode` loads the file, refuses an unread key, publishes `~/state`, and returns the exit code: 0, 2 (usage), 78 (configuration refused), 75 (simulated time went back), 70 (anything else). |
 | Every tuning value comes from the file and is checked | The constructor reads `gain`, `fallback_setpoint` and `command_frame` with `required<T>(key, constraint)`. A missing or refused value stops the start with 78. No default hides in the code. |
 | Each input names its contract | The table below, and the comment at the top of `scan_cycle.h`. |
 | The step uses its `CycleTime` | `message.header.stamp = time.stamp`. The step reads no clock, so a live run and a replay give the same stamps. |

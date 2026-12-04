@@ -17,7 +17,7 @@ use crate::status::Error;
 /// Every frame is validated against the `rosgraph_msgs/Clock` identity.
 pub(crate) fn create_sim_clock_subscriber(
     transport: &hypha_iceoryx2::Iox2Transport,
-    introspection: &Arc<crate::introspection::IntrospectionRegistry>,
+    introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
 ) -> Result<Box<HyphaSubscriber>, Error> {
     create_framework_subscriber(
         transport,
@@ -34,7 +34,7 @@ pub(crate) fn create_sim_clock_subscriber(
 /// another's.
 pub(crate) fn create_progress_subscriber(
     transport: &hypha_iceoryx2::Iox2Transport,
-    introspection: &Arc<crate::introspection::IntrospectionRegistry>,
+    introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
 ) -> Result<Box<HyphaSubscriber>, Error> {
     create_framework_subscriber(
         transport,
@@ -50,7 +50,7 @@ pub(crate) fn create_progress_subscriber(
 /// frame against the identity `md5` of `data_type`.
 fn create_framework_subscriber(
     transport: &hypha_iceoryx2::Iox2Transport,
-    introspection: &Arc<crate::introspection::IntrospectionRegistry>,
+    introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
     topic: &str,
     data_type: &str,
     md5: &str,
@@ -77,10 +77,9 @@ fn create_framework_subscriber(
         validator: FrameValidator::new(Some(schema_hash)),
         no_publisher_watch: NoPublisherWatch::new(Duration::ZERO, std::time::Instant::now()),
         rejection_report: super::RejectionReport::default(),
-        introspection: crate::introspection::IntrospectionRow::new(
+        introspection: hypha_core::introspection::IntrospectionRow::new(
             introspection,
-            crate::introspection::Row::Subscriber(hypha_core::introspection::EndpointRow {
-                queue_depth: depth,
+            hypha_core::introspection::Row::Subscriber(hypha_core::introspection::EndpointRow {
                 md5: md5.to_owned(),
                 ..hypha_core::introspection::EndpointRow::new(topic, data_type)
             }),

@@ -1,48 +1,23 @@
 //! Drawing tests of the Graph tab, on a `TestBackend`.
-#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 
 use super::*;
-use hypha_sdk::message::EncodeInto as _;
-use hypha_sdk::msgs::hypha_msgs::{
-    IntrospectedCycle, IntrospectedEndpoint, IntrospectedInput, NodeIntrospection,
-};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
-fn manifest(name: &str, input: &str, output: &str) -> NodeIntrospection {
-    NodeIntrospection {
-        node: name.to_string(),
-        subscribers: vec![IntrospectedEndpoint {
-            id: 1,
-            topic: input.to_string(),
-            ..IntrospectedEndpoint::default()
-        }],
-        publishers: vec![IntrospectedEndpoint {
-            id: 2,
-            topic: output.to_string(),
-            output_cycle: "on_input".to_string(),
-            ..IntrospectedEndpoint::default()
-        }],
-        cycles: vec![IntrospectedCycle {
-            name: "on_input".to_string(),
-            triggers: vec![input.to_string()],
-            ..IntrospectedCycle::default()
-        }],
-        input_bindings: vec![IntrospectedInput {
-            cycle: "on_input".to_string(),
-            subscriber_id: 1,
-            ..IntrospectedInput::default()
-        }],
-        ..NodeIntrospection::default()
+/// One stream of a bus listing, with the nodes on its ends.
+fn stream(topic: &str, publisher: &str, subscriber: &str) -> hypha_sdk::TopicInfo {
+    let nodes = |name: &str| if name.is_empty() { Vec::new() } else { vec![name.to_string()] };
+    hypha_sdk::TopicInfo {
+        name: topic.to_string(),
+        schema_hash: 1,
+        published: !publisher.is_empty(),
+        publishers: nodes(publisher).len(),
+        subscribed: !subscriber.is_empty(),
+        subscribers: nodes(subscriber).len(),
+        publisher_nodes: nodes(publisher),
+        subscriber_nodes: nodes(subscriber),
+        policy: None,
     }
-}
-
-fn receive(state: &mut AppState, manifest: &NodeIntrospection) {
-    let mut buffer = vec![0_u8; manifest.encoded_len()];
-    let length = manifest.encode_into(&mut buffer).unwrap();
-    buffer.truncate(length);
-    let hash = hypha_sdk::schema_hash_from_md5(NodeIntrospection::SCHEMA_HASH).unwrap();
-    state.on_sample(&format!("/{}/introspection", manifest.node), hash, &buffer);
 }
 
 fn node(name: &str) -> NodeInfo {
@@ -64,22 +39,21 @@ fn render(state: &mut AppState, nodes: &[NodeInfo]) -> String {
 }
 
 #[test]
-fn a_triggered_loop_is_drawn_and_reported() {
+fn a_loop_is_drawn_and_reported() {
     let mut state = AppState::new();
-    receive(&mut state, &manifest("ping", "/pong", "/ping"));
-    receive(&mut state, &manifest("pong", "/ping", "/pong"));
+    state.set_listing(&[stream("/ping", "ping", "pong"), stream("/pong", "pong", "ping")]);
     let nodes = [node("ping"), node("pong")];
     let screen = render(&mut state, &nodes);
     assert!(screen.contains("? ping"), "{screen}");
     assert!(screen.contains("? pong"), "{screen}");
-    assert!(screen.contains("[ping, pong] triggered"), "{screen}");
+    assert!(screen.contains("[ping, pong]"), "{screen}");
     assert!(screen.contains('\u{25b6}') && screen.contains('\u{25c0}'), "{screen}");
 }
 
 #[test]
 fn the_topics_view_draws_topics_and_enter_opens_the_node() {
     let mut state = AppState::new();
-    receive(&mut state, &manifest("source", "/in", "/data"));
+    state.set_listing(&[stream("/in", "", "source"), stream("/data", "source", "")]);
     let nodes = [node("source")];
     state.active_tab = Tab::Graph;
     assert!(state.graph.handle_key(KeyCode::Char('g')));

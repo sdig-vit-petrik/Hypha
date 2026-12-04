@@ -76,6 +76,8 @@ extern "C" fn step_ok(
 
 extern "C" fn bytes_cb(_bytes: *const u8, _len: usize, _context: *mut std::ffi::c_void) {}
 
+extern "C" fn count_topic(_info: *const HyphaTopicInfo, _user_data: *mut std::ffi::c_void) {}
+
 struct Row {
     name: &'static str,
     check: fn(&Live),
@@ -260,23 +262,6 @@ static ROWS: &[Row] = rows! {
     hypha_input_source_destroy => |_live| {
         assert_eq!(unsafe { hypha_input_source_destroy(null_mut()) }, INVALID);
     }
-    hypha_node_introspect => |live| {
-        let mut length = 0_usize;
-        assert_eq!(
-            unsafe { hypha_node_introspect(null(), null_mut(), 0, &raw mut length) },
-            INVALID
-        );
-        assert_eq!(
-            unsafe { hypha_node_introspect(live.node, null_mut(), 0, null_mut()) },
-            INVALID,
-            "a null length"
-        );
-        assert_eq!(
-            unsafe { hypha_node_introspect(live.node, null_mut(), 8, &raw mut length) },
-            INVALID,
-            "a null buffer with a capacity"
-        );
-    }
     hypha_node_state => |live| {
         let mut length = 0_usize;
         assert_eq!(unsafe { hypha_node_state(null(), null_mut(), 0, &raw mut length) }, INVALID);
@@ -401,6 +386,10 @@ static ROWS: &[Row] = rows! {
     hypha_node_shutdown => |_live| { unsafe { hypha_node_shutdown(null_mut()) } }
     hypha_list_nodes => |_live| {
         assert_eq!(unsafe { hypha_list_nodes(None, null_mut()) }, INVALID);
+    }
+    hypha_list_topics => |live| {
+        assert_eq!(unsafe { hypha_list_topics(null(), Some(count_topic), null_mut()) }, INVALID);
+        assert_eq!(unsafe { hypha_list_topics(live.node, None, null_mut()) }, INVALID);
     }
     hypha_topic_validate_public_name => |_live| {
         assert_eq!(unsafe { hypha_topic_validate_public_name(null(), 3) }, INVALID);

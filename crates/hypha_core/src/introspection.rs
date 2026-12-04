@@ -1,45 +1,9 @@
-//! Node introspection: the facts only the engine knows about one node. This crate
-//! renders nothing.
+//! The rows the node state is judged from: the subscribers of one node and the cycle input
+//! bindings that read them. This crate renders nothing.
 
-mod registry;
+use std::sync::{Arc, Mutex, MutexGuard};
 
-pub use registry::{IntrospectionRegistry, IntrospectionRow, Row};
-
-/// What identifies the node.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Identity {
-    /// The node name.
-    pub node: String,
-    /// The domain, or empty when the node has none.
-    pub domain: String,
-    /// The process ID.
-    pub pid: i32,
-    /// The wall-clock creation time, in ISO 8601 UTC.
-    pub created: String,
-    /// The version of the hypha framework.
-    pub hypha: String,
-}
-
-/// How an input binding captures its samples.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InputMode {
-    /// The newest sample only.
-    Latest,
-    /// A bounded queue, examined a few samples per iteration.
-    Queued {
-        /// Queued samples examined per iteration; older pending samples are dropped.
-        max_samples_per_iteration: usize,
-    },
-}
-
-/// The cycle output that owns a publisher. A refused message fails the run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CycleOutputRow {
-    /// The cycle name.
-    pub cycle: String,
-}
-
-/// One topic endpoint.
+/// One subscriber.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndpointRow {
     /// The id of this row while its endpoint lives. Never 0.
@@ -51,43 +15,14 @@ pub struct EndpointRow {
     /// The MD5 of the message definition, which with the topic names the endpoint's
     /// stream; empty for an endpoint that names none.
     pub md5: String,
-    /// The receive queue depth of a subscriber; 0 otherwise.
-    pub queue_depth: usize,
-    /// A publisher that latches its last message.
-    pub latched: bool,
-    /// The cycle output that owns this publisher, or `None`.
-    pub output: Option<CycleOutputRow>,
 }
 
 impl EndpointRow {
-    /// A row for `topic` of type `data_type` with no other facts set.
+    /// A row for `topic` of type `data_type` with no MD5.
     #[must_use]
     pub fn new(topic: impl Into<String>, data_type: impl Into<String>) -> Self {
-        Self {
-            id: 0,
-            topic: topic.into(),
-            data_type: data_type.into(),
-            md5: String::new(),
-            queue_depth: 0,
-            latched: false,
-            output: None,
-        }
+        Self { id: 0, topic: topic.into(), data_type: data_type.into(), md5: String::new() }
     }
-}
-
-/// One cycle. `period_nanos` is `None` when the period is unknown.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CycleRow {
-    /// The cycle name.
-    pub name: String,
-    /// The cycle period in nanoseconds.
-    pub period_nanos: Option<u64>,
-    /// The number of input bindings.
-    pub inputs: usize,
-    /// The number of output bindings.
-    pub outputs: usize,
-    /// The topics a triggered cycle runs on, in port order; empty for a rate cycle.
-    pub triggers: Vec<String>,
 }
 
 /// Required or optional role of one cycle input binding.
@@ -97,18 +32,6 @@ pub enum InputRole {
     Required,
     /// Node health excludes this binding.
     Optional,
-}
-
-/// The silence and stagnation supervision of one input binding. A zero limit
-/// means that check is off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Supervision {
-    /// The longest time without a sample, in nanoseconds.
-    pub silence_nanos: u64,
-    /// The longest time without a changed sample, in nanoseconds.
-    pub stagnation_nanos: u64,
-    /// The application currently ignores the faults of this binding.
-    pub ignored: bool,
 }
 
 /// One cycle input binding, including bindings that have no live source.
@@ -124,23 +47,101 @@ pub struct InputBindingRow {
     pub subscriber: Option<u64>,
     /// The role of this binding in node health.
     pub role: InputRole,
-    /// How the binding captures its samples.
-    pub mode: InputMode,
-    /// The supervision of this binding, or `None` when it has none.
-    pub supervision: Option<Supervision>,
 }
 
 /// The rows of one node, in registration order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
-    /// The identity block.
-    pub identity: Identity,
     /// The subscriber rows.
     pub subscribers: Vec<EndpointRow>,
-    /// The publisher rows.
-    pub publishers: Vec<EndpointRow>,
-    /// The cycle rows.
-    pub cycles: Vec<CycleRow>,
     /// The input binding rows.
     pub input_bindings: Vec<InputBindingRow>,
+}
+
+/// One row the registry holds, by the section it belongs to.
+#[derive(Debug, Clone)]
+pub enum Row {
+    /// Subscriber endpoint.
+    Subscriber(EndpointRow),
+    /// One cycle input binding.
+    InputBinding(InputBindingRow),
+}
+
+#[derive(Default)]
+struct State {
+    rows: Vec<(u64, Row)>,
+    next_id: u64,
+}
+
+/// A safe, synchronized registry of one node's rows.
+#[derive(Default)]
+pub struct IntrospectionRegistry {
+    state: Mutex<State>,
+}
+
+impl IntrospectionRegistry {
+    /// Create an empty shared registry wrapped in an [`Arc`].
+    #[must_use]
+    pub fn shared() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        crate::locked(&self.state)
+    }
+
+    fn add(&self, row: Row) -> u64 {
+        let mut state = self.state();
+        state.next_id = state.next_id.wrapping_add(1);
+        let id = state.next_id;
+        state.rows.push((id, row));
+        id
+    }
+
+    fn remove(&self, id: u64) {
+        self.state().rows.retain(|(row_id, _)| *row_id != id);
+    }
+
+    /// Take a point-in-time copy of the current rows.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        let state = self.state();
+        let mut snapshot = Snapshot::default();
+        for (id, row) in &state.rows {
+            match row {
+                Row::Subscriber(endpoint) => {
+                    snapshot.subscribers.push(EndpointRow { id: *id, ..endpoint.clone() });
+                }
+                Row::InputBinding(input) => snapshot.input_bindings.push(input.clone()),
+            }
+        }
+        snapshot
+    }
+}
+
+/// A row whose lifetime follows the endpoint or binding that owns it.
+pub struct IntrospectionRow {
+    registry: Arc<IntrospectionRegistry>,
+    id: u64,
+}
+
+impl IntrospectionRow {
+    /// Add a row that is removed when this handle is dropped.
+    #[must_use]
+    pub fn new(registry: &Arc<IntrospectionRegistry>, row: Row) -> Self {
+        let id = registry.add(row);
+        Self { registry: Arc::clone(registry), id }
+    }
+
+    /// The id of this row, as a snapshot reports it. Never 0.
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+}
+
+impl Drop for IntrospectionRow {
+    fn drop(&mut self) {
+        self.registry.remove(self.id);
+    }
 }

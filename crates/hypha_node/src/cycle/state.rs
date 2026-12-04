@@ -4,9 +4,8 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use hypha_core::introspection::Supervision;
+use hypha_cycle::StagedMessage;
 use hypha_cycle::clock_barrier::check_clock_value;
-use hypha_cycle::{CycleRuntime, StagedMessage};
 
 use super::image::{EmissionView, ImageView, OutputBuffer};
 use super::source::CycleInputSource;
@@ -14,10 +13,10 @@ use super::types::{
     HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth,
     HyphaCycleTime,
 };
-use crate::introspection::{IntrospectionRow, input_mode};
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::waitset::{HyphaAttachmentId, HyphaWaitSet};
+use hypha_core::introspection::IntrospectionRow;
 
 /// Names one cycle of a `WaitSet`: never zero, and never the id of another cycle of
 /// that `WaitSet`, live or destroyed.
@@ -44,8 +43,6 @@ pub struct CycleSnapshots {
     pub(crate) committed: AtomicBool,
     /// The health and binding views of the last finished step, written once per step.
     pub(crate) last_step: Mutex<LastStep>,
-    /// The distribution of the step durations, which `~/state` reports.
-    pub(crate) step_times: Mutex<hypha_cycle::StepTimes>,
 }
 
 /// What a cycle reports of its last finished step, under one lock.
@@ -55,14 +52,6 @@ pub(crate) struct LastStep {
     pub(crate) bindings: Vec<HyphaCycleBindingView>,
     /// The source counters of each input, in binding order.
     pub(crate) input_counts: Vec<InputCounts>,
-}
-
-impl CycleSnapshots {
-    /// Count a step of `duration_nanos` whose capture began at host monotonic `steady_nanos`.
-    pub(crate) fn record_step_time(&self, duration_nanos: u64, steady_nanos: i64) {
-        let steady = u64::try_from(steady_nanos).unwrap_or(0);
-        crate::locked(&self.step_times).record(duration_nanos, steady);
-    }
 }
 
 // Another thread reads it during a run (`hypha_cycle_health`, `hypha_cycle_binding`).
@@ -80,8 +69,6 @@ pub(crate) struct Cycle {
     /// Names this cycle in its `WaitSet`'s registrations.
     pub(crate) id: CycleId,
     pub(crate) snapshots: Arc<CycleSnapshots>,
-    /// The cycle row of the node introspection, removed with this cycle.
-    pub(crate) introspection: IntrospectionRow,
     pub(crate) step: RefCell<CycleStep>,
 }
 
@@ -253,27 +240,4 @@ pub fn cycle_binding(
     let index = hypha_cycle::widen(binding_index);
     let last_step = crate::locked(&snapshots.last_step);
     last_step.bindings.get(index).copied().ok_or(Error::InvalidArgument)
-}
-
-/// Copy the capture options and the current supervision of input `index` into its row.
-pub(super) fn refresh_input_row(
-    rows: &[IntrospectionRow],
-    options: &[HyphaCycleBindingOptions],
-    runtime: &CycleRuntime,
-    index: usize,
-) {
-    let Some((row, selected)) = rows.get(index).zip(options.get(index)) else {
-        return;
-    };
-    row.set_input_capture(input_mode(selected));
-    let supervision = runtime.binding_capture(index).and_then(|capture| capture.supervision());
-    let facts = supervision.map(|supervision| {
-        let limits = supervision.limits();
-        Supervision {
-            silence_nanos: limits.silence_nanos,
-            stagnation_nanos: limits.stagnation_nanos,
-            ignored: supervision.ignored(),
-        }
-    });
-    row.set_input_supervision(facts);
 }

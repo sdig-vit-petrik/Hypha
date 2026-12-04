@@ -7,7 +7,7 @@
 //! - `parameters` / `parameters_load` / `parameter_constraints`: TOML config loader, `${ENV}`, `include`, range checks
 //! - `dispatch`: `WaitSet` dispatch limits and fairness budgets
 //! - `timer`: polled timer cadence state
-//! - `introspection`: node manifest and configuration introspection records
+//! - `introspection`: the subscriber and input binding rows the node state reads
 
 extern crate alloc;
 

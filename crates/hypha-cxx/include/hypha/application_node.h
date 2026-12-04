@@ -91,13 +91,13 @@ class StopOnExit
     std::stop_source& source_;
 };
 
-/// @brief Publishes the node manifest (latched, `~/introspection`) and the node state
-///        (`~/state`, every second while it has a subscriber) of an application.
+/// @brief Publishes the node state of an application on `~/state`, every second while it
+///        has a subscriber.
 class NodeReport
 {
   public:
-    /// @brief Open both publishers and the timer, and publish.
-    /// @throws std::runtime_error when an endpoint or a snapshot is refused.
+    /// @brief Open the publisher and the timer, and publish.
+    /// @throws std::runtime_error when an endpoint is refused.
     explicit NodeReport(Node& node);
 
     NodeReport(const NodeReport&) = delete;
@@ -119,9 +119,8 @@ class NodeReport
 
     void publishState();
 
-    Publisher<hypha_msgs::NodeIntrospection> manifest_;
-    Publisher<hypha_msgs::NodeState>         state_;
-    Timer                                    timer_;
+    Publisher<hypha_msgs::NodeState> state_;
+    Timer                            timer_;
 };
 
 }  // namespace detail

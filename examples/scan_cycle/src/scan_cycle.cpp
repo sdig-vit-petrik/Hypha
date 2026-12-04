@@ -1,5 +1,5 @@
 /// The scan cycle as a process: one optional argument, the parameter file. runNode loads
-/// it, constructs the node, starts the cycle, publishes `~/state` and `~/introspection`,
+/// it, constructs the node, starts the cycle, publishes `~/state`,
 /// and maps every way out to its exit code (0, 2, 70, 78).
 #include <hypha/hypha.h>
 

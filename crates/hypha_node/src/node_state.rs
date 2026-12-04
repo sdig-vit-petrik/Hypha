@@ -11,7 +11,7 @@
 
 use hypha_core::introspection::{EndpointRow, InputBindingRow, InputRole};
 use hypha_cycle::ExecutionCounters;
-use hypha_msgs::hypha_msgs::{CycleState, NodeCheck, NodeState, RequiredInput};
+use hypha_msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
 
 use crate::cycle::InputCounts;
 use crate::cycle::{
@@ -49,12 +49,6 @@ impl ExecutionHealth {
     pub(crate) fn record_sweep_end(&self) {
         let now = u64::try_from(hypha_time::now().nanos()).unwrap_or(0);
         self.counters.record_sweep_end(now);
-    }
-
-    /// The callbacks invoked, the callbacks that failed and the slow callbacks so far.
-    pub(crate) fn callback_counts(&self) -> (u64, u64, u64) {
-        let snapshot = self.counters.snapshot();
-        (snapshot.callbacks_invoked, snapshot.callback_failures, snapshot.slow_callbacks)
     }
 
     /// Emit the `node.*` metrics, in the order the metrics ABI documents.
@@ -198,38 +192,15 @@ fn judged_from(
     }
 }
 
-/// The judgement of every required, wired binding at its cycle's last capture, and one
-/// row per committed cycle. A binding whose cycle cannot be read counts as never arrived.
+/// The judgement of every required, wired binding at its cycle's last capture. A binding
+/// whose cycle cannot be read counts as never arrived.
 fn judge(
     node: &HyphaNode,
     bindings: &[InputBindingRow],
     subscribers: &[EndpointRow],
-) -> (Vec<Judged>, Vec<CycleState>) {
+) -> Vec<Judged> {
     let waitset = crate::locked(&node.default_waitset);
     let cycles = waitset.held().and_then(|set| set.cycles().ok());
-    let mut rows = Vec::new();
-    for cycle in cycles.iter().flat_map(|cycles| cycles.iter()) {
-        if !cycle.is_committed() {
-            continue;
-        }
-        let health = crate::locked(&cycle.snapshots.last_step).health;
-        let steps = crate::locked(&cycle.snapshots.step_times).summary();
-        rows.push(CycleState {
-            name: cycle.name().to_owned(),
-            steps: health.steps,
-            missed_periods: health.missed_periods,
-            last_step_nanos: health.last_step_nanos,
-            max_step_nanos: health.max_step_nanos,
-            overruns: health.overruns,
-            step_p50_nanos: steps.p50_nanos,
-            step_p90_nanos: steps.p90_nanos,
-            step_p99_nanos: steps.p99_nanos,
-            recent_step_p50_nanos: steps.recent_p50_nanos,
-            recent_step_p90_nanos: steps.recent_p90_nanos,
-            recent_step_p99_nanos: steps.recent_p99_nanos,
-            recent_step_max_nanos: steps.recent_max_nanos,
-        });
-    }
     let view_of = |row: &InputBindingRow, subscriber: &EndpointRow| -> Option<Judged> {
         let cycle = cycles.as_ref()?.iter().find(|cycle| cycle.name() == row.cycle)?;
         let index = hypha_cycle::widen(row.index);
@@ -255,26 +226,20 @@ fn judge(
         });
         judged.push(binding);
     }
-    (judged, rows)
+    judged
 }
 
 /// The `~/state` message of `node` now: the input verdicts of its cycles, the checks of its
-/// application, its callback counts, the log engine's losses and whether the process runs on simulated time.
+/// application and the log engine's losses.
 #[must_use]
 pub fn node_state(node: &HyphaNode) -> NodeState {
     let snapshot = node.introspection.snapshot();
-    let (judged, cycles) = judge(node, &snapshot.input_bindings, &snapshot.subscribers);
+    let judged = judge(node, &snapshot.input_bindings, &snapshot.subscribers);
     let checks = crate::locked(&node.checks).all();
-    let mut state = state_of(&snapshot.identity.node, &judged, checks);
-    let (invoked, failures, slow) = node.health.callback_counts();
-    state.callbacks_invoked = invoked;
-    state.callback_failures = failures;
-    state.slow_callbacks = slow;
-    state.cycles = cycles;
+    let mut state = state_of(&node.name, &judged, checks);
     let log = hypha_log::health();
     state.log_lines_dropped = log.console_lines_dropped;
     state.log_write_failures = log.write_failures;
-    state.sim_time = hypha_time::is_sim_time();
     state
 }
 

@@ -31,9 +31,9 @@ struct hypha::QosOf<my_msgs::Image>
   hypha maps eight types itself, and an application cannot remap them: `sensor_msgs/Image` and
   `sensor_msgs/CompressedImage` to `imageQos`, `sensor_msgs/PointCloud2` to `cloudQos` (section 7.1),
   `nav_msgs/OccupancyGrid` to `mapQos`, `tf2_msgs/TFMessage` to `tfQos`,
-  `diagnostic_msgs/DiagnosticArray` to `diagnosticsQos`, and the node report types `NodeState`
-  (`~/state`) and `NodeIntrospection` (`~/introspection`) to `reportQos` (2 publishers, 2 subscribers,
-  depth 1, 64 KiB a message; only tools read them, from the observer slots). `tfQos` bounds a
+  `diagnostic_msgs/DiagnosticArray` to `diagnosticsQos`, and the node report type `NodeState`
+  (`~/state`) to `reportQos` (2 publishers, 2 subscribers,
+  depth 1, 64 KiB a message; only tools read it, from the observer slots). `tfQos` bounds a
   message to 16 KiB and `diagnosticsQos` to 64 KiB, so a bounded deployment admits all of them (below).
   An endpoint that needs other limits for a topic of these types names its policy as a port option on
   every endpoint of the topic.
@@ -136,11 +136,10 @@ that takes more than half of `/dev/shm` warns with the share. A growable publish
 Bounded deployment: with `HYPHA_BOUNDED_MEMORY=1` every pool is fixed at creation. A growable
 publisher is refused with `ResourceLimit` (`advertise` throws, a cycle fails `start()`), and on Linux
 so is a bounded one whose full pool does not fit the free space of `/dev/shm`. hypha's own topics are
-bounded: `/clock` and `/clock_progress` by their size, `~/state` and `~/introspection` by `reportQos`
+bounded: `/clock` and `/clock_progress` by their size, `~/state` by `reportQos`
 (64 KiB, 18 slots: 1.2 MB a publisher) and `/tf` and `/tf_static` by `tfQos` (16 KiB, 1193 slots:
 19.7 MB a publisher). A message above its bound is `TooLarge` and never grown: a `~/state` above it
-is counted and warned once a second, as `publishOrWarn`; a `~/introspection` above it stops the start;
-a TF broadcaster's `send()` returns false. So every application publisher of a variable-size type
+is counted and warned once a second, as `publishOrWarn`; a TF broadcaster's `send()` returns false. So every application publisher of a variable-size type
 names `maxPayloadDynamic` or a policy bound; `hypha_ros_bridge`, `hypha intercept` and a `hypha play`
 of a recording without a message index publish growable topics and are refused there.
 

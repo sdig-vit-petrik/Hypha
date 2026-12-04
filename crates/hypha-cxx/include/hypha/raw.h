@@ -126,14 +126,22 @@ struct RawSample
     uint64_t schemaHash{0};
 };
 
-/// @brief One process's presence on the bus. Its endpoints are in the manifest each node
-///        under runNode publishes on `~/introspection` (hypha_msgs/NodeIntrospection).
+/// @brief One process's presence on the bus. listTopics() names the streams on the bus.
 struct NodeInfo
 {
     std::string name;  ///< Empty when the backend could not resolve it.
     std::string executable;  ///< Empty when the backend could not resolve it.
     int32_t     pid{0};
     bool        alive{true};
+};
+
+/// @brief One stream on the bus: a topic and a schema. A topic of two schemas is two streams.
+struct TopicInfo
+{
+    std::string name;
+    uint64_t    schemaHash{0};  ///< The first eight bytes of the MD5; 0 for no schema.
+    size_t      publishers{0};  ///< Publishers outside this process's node.
+    size_t      subscribers{0};  ///< Subscribers outside this process's node.
 };
 
 /// @brief The counters of one subscriber, read one by one, not at one instant. Each but

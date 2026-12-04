@@ -5,7 +5,6 @@
 #include "hypha/hypha.h"
 #include <hypha_msgs/NodeState.h>
 
-#include "introspection_text.h"
 #include "test_types.h"
 
 #include <gtest/gtest.h>
@@ -16,7 +15,6 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -25,13 +23,17 @@ using Float64 = std_msgs::Float64;
 
 namespace {
 
+/// The topics of the required inputs that `~/state` judges, one per line, as a timer saw them.
 std::string observedSnapshot;
 
 struct CaptureAndStop
 {
     void operator()() const
     {
-        observedSnapshot = test_support::introspectionText();
+        observedSnapshot.clear();
+        for (const hypha_msgs::RequiredInput& input : hypha_test::stateNow().inputs) {
+            observedSnapshot += input.topic + "\n";
+        }
         hypha::requestStop();
     }
 };
@@ -79,7 +81,6 @@ class RateFromTableNode final : public hypha::CycleNode
 
     void step(const hypha::CycleTime& time) override
     {
-        observedSnapshot = test_support::introspectionText();
         const bool nowIsTheStepTime = hypha::now() == time.now;
         // The clock moves on while the step runs; the step still reads its own time.
         hypha_test::advance(hypha::Duration::fromMillis(7));
@@ -213,13 +214,12 @@ class CycleNodeConfigTables : public ::testing::Test
     std::filesystem::path path;
 };
 
-TEST_F(CycleNodeConfigTables, TheQueuedInputReachesTheSnapshot)
+TEST_F(CycleNodeConfigTables, ThePortTableWiresTheRequiredInput)
 {
     const int exitCode = this->run("", "");
 
     EXPECT_EQ(exitCode, 0);
-    // A queued input always drops its oldest work, so the snapshot names no policy.
-    EXPECT_NE(observedSnapshot.find("queued=2"), std::string::npos) << observedSnapshot;
+    EXPECT_EQ(observedSnapshot, hypha_test::testTopic("/speed") + "\n");
 }
 
 TEST_F(CycleNodeConfigTables, TheRateComesFromTheCycleTable)
@@ -229,10 +229,7 @@ TEST_F(CycleNodeConfigTables, TheRateComesFromTheCycleTable)
 
     const int exitCode = this->run<RateFromTableNode>("rate_hz = 50", "");
 
-    EXPECT_EQ(exitCode, 0);
-    // The cycle has the name of its node and the period of 50 Hz.
-    EXPECT_NE(observedSnapshot.find("cycle_table_node"), std::string::npos) << observedSnapshot;
-    EXPECT_NE(observedSnapshot.find("50.0"), std::string::npos) << observedSnapshot;
+    EXPECT_EQ(exitCode, 0) << "the cycle steps at the rate of its table";
     EXPECT_TRUE(RateFromTableNode::stepClockHeld) << "now() in a step is the step's time";
     EXPECT_TRUE(RateFromTableNode::stampIsNow);
 }
@@ -282,8 +279,8 @@ TEST_F(CycleNodeConfigTables, AConfiguredPortNameSelectsItsOwnSupervisionTable)
 
     EXPECT_EQ(hypha::runNode<LateBoundPortNode>(2, arguments, "late_binding_node"), 0)
         << observedSnapshot;
-    // The binding takes the 5 s limit of [ports.inputs.actual].
-    EXPECT_NE(observedSnapshot.find("silence=5000000000"), std::string::npos) << observedSnapshot;
+    // The binding takes the topic of [ports.inputs.actual].
+    EXPECT_EQ(observedSnapshot, "/late_bound_signal\n");
 }
 
 TEST_F(CycleNodeConfigTables, AWildcardArrivalsReadsTheStateOfEveryNodeInOneStep)
@@ -311,26 +308,6 @@ struct NoStep
     {
     }
 };
-
-std::vector<std::string>
-bindingRow(const std::string& text, const std::string& cycle, const std::string& index)
-{
-    std::istringstream lines(text);
-    std::string        line;
-    while (std::getline(lines, line)) {
-        std::istringstream       words(line);
-        std::vector<std::string> cells;
-        std::string              cell;
-        while (words >> cell) {
-            cells.push_back(cell);
-        }
-        const bool isRow = cells.size() == 4 && cells[0] == cycle && cells[1] == index;
-        if (isRow) {
-            return cells;
-        }
-    }
-    return {};
-}
 
 class ComposedCycleOptions : public ::testing::Test
 {
@@ -544,7 +521,7 @@ class OneTopicRoles : public ::testing::Test
     std::optional<hypha::Node> node;
 };
 
-TEST_F(OneTopicRoles, EachBindingShowsItsOwnRoleOnOneTopic)
+TEST_F(OneTopicRoles, OnlyTheRequiredBindingOfATopicIsJudged)
 {
     const std::string      topic = hypha_test::testTopic("/shared");
     hypha::Cycle           cycle("roles_cycle");
@@ -555,16 +532,9 @@ TEST_F(OneTopicRoles, EachBindingShowsItsOwnRoleOnOneTopic)
     cycle.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(cycle.start(*this->node, NoStep{}).has_value());
 
-    const std::string text = test_support::introspectionText();
-
-    const std::vector<std::string> first = bindingRow(text, "roles_cycle", "0");
-    const std::vector<std::string> second = bindingRow(text, "roles_cycle", "1");
-    ASSERT_EQ(first.size(), 4U) << text;
-    ASSERT_EQ(second.size(), 4U) << text;
-    EXPECT_EQ(first[2], topic);
-    EXPECT_EQ(second[2], topic);
-    EXPECT_EQ(first[3], "required");
-    EXPECT_EQ(second[3], "optional");
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
+    ASSERT_EQ(state.inputs.size(), 1U) << "the advisory binding is not judged";
+    EXPECT_EQ(state.inputs[0].topic, topic);
 }
 
 }  // namespace

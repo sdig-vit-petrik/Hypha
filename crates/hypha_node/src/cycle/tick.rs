@@ -146,14 +146,13 @@ pub(crate) fn cycle_timer_tick(
     // A step that changed no supervision left nothing to apply.
     if step_outcome.supervised {
         apply_rejections(cycle_name, inputs, &state.port_names, runtime, supervision);
-        apply_supervision(&state.input_rows, &state.input_options, runtime, supervision);
+        apply_supervision(runtime, supervision);
     }
     if let Some(duration_nanos) = step_outcome.duration_nanos {
         // An overrun is a host-time fact: under simulated time a slow step slows the clock.
         let host_rate = !hypha_time::is_sim_time() && !is_replay;
         let period = if host_rate { u64::try_from(cycle.period_nanos()).unwrap_or(0) } else { 0 };
         runtime.record_step(duration_nanos, period);
-        cycle.snapshots.record_step_time(duration_nanos, timing.capture_steady_nanos);
     }
     log_judgement_events(cycle_name, inputs, &state.port_names, input_options, runtime);
     store_health(cycle, inputs, input_options, runtime, is_replay);
@@ -286,27 +285,14 @@ pub(super) fn input_subject(cycle_name: &str, port: &str, topic: &str) -> String
     }
 }
 
-fn apply_supervision(
-    rows: &[crate::introspection::IntrospectionRow],
-    options: &[super::types::HyphaCycleBindingOptions],
-    runtime: &mut CycleRuntime,
-    updates: &mut [RefCell<SupervisionCopy>],
-) {
+fn apply_supervision(runtime: &mut CycleRuntime, updates: &mut [RefCell<SupervisionCopy>]) {
     for (index, copy) in updates.iter_mut().enumerate() {
         let update = std::mem::take(&mut copy.get_mut().update);
         if let Some(value) = update.alive {
             runtime.apply_alive(index, value);
         }
         if let Some(ignored) = update.ignored {
-            let before = runtime
-                .binding_capture(index)
-                .and_then(|capture| capture.supervision())
-                .map(hypha_cycle::Supervision::ignored);
             runtime.set_ignored(index, ignored);
-            if before == Some(ignored) {
-                continue;
-            }
-            super::state::refresh_input_row(rows, options, runtime, index);
         }
     }
 }

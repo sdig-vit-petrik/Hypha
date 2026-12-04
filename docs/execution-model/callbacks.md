@@ -87,8 +87,8 @@ A raw span lives only for the call, unlike a ROS 1 `ConstPtr`.
 An exception from a subscription or timer callback does not propagate. The C++ SDK catches
 it at the C ABI and returns continue with the status `Panic`: the failure is counted and the
 run goes on. It logs the first failure of each callback, then at most one line every 10 s.
-`hypha::nodeState()->callback_failures` reads the count, beside `callbacks_invoked` (the
-node's `~/state` record). Handle your own
+A cycle's own count is `Cycle::health()`; the Rust SDK's `node.callback_failures` metric
+counts every callback. Handle your own
 errors; do not rely on an exception reaching `main`.
 
 ### 10.5 A frame that does not parse

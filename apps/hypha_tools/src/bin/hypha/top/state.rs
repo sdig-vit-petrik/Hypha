@@ -2,7 +2,7 @@
 
 use hypha_sdk::StreamKey;
 use hypha_tools::approx_f64;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 /// Whether a frame with `schema_hash` carries a message of type `M`: the frame's hash is
@@ -11,6 +11,13 @@ fn carries<M: hypha_sdk::message::MessageIdentity>(schema_hash: u64) -> bool {
     let known: bool = schema_hash != 0;
     let expected: Option<u64> = hypha_sdk::schema_hash_from_md5(M::SCHEMA_HASH);
     known && expected == Some(schema_hash)
+}
+
+/// The topics one node publishes and subscribes, by a bus listing.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct NodePorts {
+    pub publishes: BTreeSet<String>,
+    pub subscribes: BTreeSet<String>,
 }
 
 /// Interval between rate/bandwidth recalculation ticks.
@@ -202,7 +209,8 @@ pub(crate) struct AppState {
     /// The newest `/clock` value in seconds, once one arrived.
     pub sim_clock_sec: Option<f64>,
     pub node_states: BTreeMap<String, (hypha_sdk::msgs::hypha_msgs::NodeState, Instant)>,
-    pub node_introspections: BTreeMap<String, hypha_sdk::msgs::hypha_msgs::NodeIntrospection>,
+    /// The topics each node publishes and subscribes, by the last bus listing.
+    pub node_ports: BTreeMap<String, NodePorts>,
     /// The Intercept tab.
     pub intercept: crate::top::intercept::InterceptView,
     /// Scroll position of the topics table; it keeps the selected row in view.
@@ -242,7 +250,7 @@ impl AppState {
             peak_rate_hz: 0.0,
             sim_clock_sec: None,
             node_states: BTreeMap::new(),
-            node_introspections: BTreeMap::new(),
+            node_ports: BTreeMap::new(),
             intercept: crate::top::intercept::InterceptView::default(),
             topics_table: ratatui::widgets::TableState::default(),
             nodes_table: ratatui::widgets::TableState::default(),
@@ -255,6 +263,22 @@ impl AppState {
     /// Records the publishers each followed stream had at the last listing.
     pub(crate) fn set_live_publishers(&mut self, live: BTreeMap<StreamKey, usize>) {
         self.live_publishers = live;
+    }
+
+    /// Records which node publishes and subscribes which topic, from a bus listing. Ports of a
+    /// node the registry no longer names, and of CLI tool nodes, are left out.
+    pub(crate) fn set_listing(&mut self, listing: &[hypha_sdk::TopicInfo]) {
+        let shown = |node: &&String| !node.is_empty() && !hypha_sdk::is_cli_node_name(node);
+        let mut ports: BTreeMap<String, NodePorts> = BTreeMap::new();
+        for stream in listing {
+            for node in stream.publisher_nodes.iter().filter(shown) {
+                ports.entry(node.clone()).or_default().publishes.insert(stream.name.clone());
+            }
+            for node in stream.subscriber_nodes.iter().filter(shown) {
+                ports.entry(node.clone()).or_default().subscribes.insert(stream.name.clone());
+            }
+        }
+        self.node_ports = ports;
     }
 
     /// The other versions of `topic` beside its stream of MD5 `md5`, by the last listing.
@@ -312,7 +336,7 @@ impl AppState {
     }
 
     /// Records one bus sample: per-topic and bus-wide counters, `/clock` sim-time decode,
-    /// `/<node>/state` health telemetry, and `/<node>/introspection` blueprint snapshot decode.
+    /// and `/<node>/state` health telemetry.
     pub(crate) fn on_sample(&mut self, topic: &str, schema_hash: u64, payload: &[u8]) {
         let bytes = payload.len() as u64;
         self.total_bus_bytes = self.total_bus_bytes.saturating_add(bytes);
@@ -333,8 +357,6 @@ impl AppState {
         let is_node_state: bool = topic.ends_with("/state")
             && !crate::top::intercept::is_state_topic(topic)
             && carries::<hypha_sdk::msgs::hypha_msgs::NodeState>(schema_hash);
-        let is_node_introspection: bool = topic.ends_with("/introspection")
-            && carries::<hypha_sdk::msgs::hypha_msgs::NodeIntrospection>(schema_hash);
 
         if is_intercept_state {
             self.intercept.on_state(payload, Instant::now());
@@ -345,23 +367,6 @@ impl AppState {
             if let Ok(st) = hypha_sdk::msgs::hypha_msgs::NodeState::decode_from(payload) {
                 let key = if st.node.is_empty() { candidate.to_string() } else { st.node.clone() };
                 self.node_states.insert(key, (st, Instant::now()));
-            }
-        }
-
-        if is_node_introspection
-            && let Some(candidate) =
-                topic.strip_prefix('/').and_then(|t| t.strip_suffix("/introspection"))
-        {
-            use hypha_sdk::message::DecodeOwned as _;
-            if let Ok(snapshot) =
-                hypha_sdk::msgs::hypha_msgs::NodeIntrospection::decode_from(payload)
-            {
-                let key = if snapshot.node.is_empty() {
-                    candidate.to_string()
-                } else {
-                    snapshot.node.clone()
-                };
-                self.node_introspections.insert(key, snapshot);
             }
         }
 
@@ -461,12 +466,9 @@ impl AppState {
         self.node_states.get(node_name)
     }
 
-    /// Introspection snapshot for `node_name`, if one has been received on `/<node>/introspection`.
-    pub(crate) fn node_introspection(
-        &self,
-        node_name: &str,
-    ) -> Option<&hypha_sdk::msgs::hypha_msgs::NodeIntrospection> {
-        self.node_introspections.get(node_name)
+    /// The topics `node_name` publishes and subscribes, by the last bus listing.
+    pub(crate) fn node_ports(&self, node_name: &str) -> Option<&NodePorts> {
+        self.node_ports.get(node_name)
     }
 
     /// Active streams whose topic names begin with `/<node_name>/`.
@@ -614,9 +616,6 @@ mod tests {
                 age_nanos: 250_000_000,
                 ..RequiredInput::default()
             }],
-            callbacks_invoked: 1200,
-            callback_failures: 1,
-            slow_callbacks: 3,
             ..NodeState::default()
         };
 
@@ -631,61 +630,31 @@ mod tests {
         assert_eq!(snapshot.inputs.len(), 1);
         assert_eq!(snapshot.inputs[0].topic, "/imu/data");
         assert_eq!(snapshot.inputs[0].verdict, RequiredInput::STALE);
-        assert_eq!(snapshot.callbacks_invoked, 1200);
-        assert_eq!(snapshot.callback_failures, 1);
     }
 
     #[test]
-    fn on_sample_tracks_node_introspection() {
-        use hypha_sdk::message::EncodeInto as _;
-        use hypha_sdk::msgs::hypha_msgs::{IntrospectedEndpoint, NodeIntrospection};
-
-        let mut state = AppState::new();
-        let intro = NodeIntrospection {
-            node: "planner_node".to_string(),
-            domain: "default".to_string(),
-            pid: 4321,
-            created: "2026-11-04T12:00:00Z".to_string(),
-            hypha: "0.1.0".to_string(),
-            subscribers: vec![IntrospectedEndpoint {
-                id: 1,
-                topic: "/plan_request".to_string(),
-                data_type: "std_msgs/String".to_string(),
-                md5: "992ce8a1687cec8c8bd883ec73ca41d1".to_string(),
-                queue_depth: 5,
-                latched: false,
-                output_cycle: String::new(),
-            }],
-            publishers: vec![IntrospectedEndpoint {
-                id: 2,
-                topic: "/plan_reply".to_string(),
-                data_type: "std_msgs/String".to_string(),
-                md5: "992ce8a1687cec8c8bd883ec73ca41d1".to_string(),
-                queue_depth: 0,
-                latched: true,
-                output_cycle: String::new(),
-            }],
-            cycles: Vec::new(),
-            input_bindings: Vec::new(),
+    fn a_listing_names_the_topics_of_each_node() {
+        let stream = |name: &str, publishers: &[&str], subscribers: &[&str]| hypha_sdk::TopicInfo {
+            name: name.to_owned(),
+            schema_hash: 1,
+            published: !publishers.is_empty(),
+            publishers: publishers.len(),
+            subscribed: !subscribers.is_empty(),
+            subscribers: subscribers.len(),
+            publisher_nodes: publishers.iter().map(|node| (*node).to_owned()).collect(),
+            subscriber_nodes: subscribers.iter().map(|node| (*node).to_owned()).collect(),
+            policy: None,
         };
-
-        let mut buffer = vec![0_u8; intro.encoded_len()];
-        let len = intro.encode_into(&mut buffer).expect("encode should succeed");
-        buffer.truncate(len);
-        state.on_sample(
-            "/planner_node/introspection",
-            identity_hash::<NodeIntrospection>(),
-            &buffer,
-        );
-
-        assert!(state.node_introspection("planner_node").is_some());
-        let snapshot =
-            state.node_introspection("planner_node").expect("introspection snapshot exists");
-        assert_eq!(snapshot.pid, 4321);
-        assert_eq!(snapshot.publishers.len(), 1);
-        assert_eq!(snapshot.publishers[0].topic, "/plan_reply");
-        assert_eq!(snapshot.subscribers.len(), 1);
-        assert_eq!(snapshot.subscribers[0].topic, "/plan_request");
+        let mut state = AppState::new();
+        state.set_listing(&[
+            stream("/plan", &["planner"], &["control", "", "_hyphacli_topic"]),
+            stream("/cmd", &["control"], &[]),
+        ]);
+        let control = state.node_ports("control").expect("control is listed");
+        assert_eq!(control.publishes.iter().collect::<Vec<_>>(), ["/cmd"]);
+        assert_eq!(control.subscribes.iter().collect::<Vec<_>>(), ["/plan"]);
+        assert!(state.node_ports("").is_none(), "an unnamed node is left out");
+        assert!(state.node_ports("_hyphacli_topic").is_none(), "a CLI tool is left out");
     }
 }
 
@@ -746,7 +715,7 @@ mod tab_tests {
 #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod identity_tests {
     use super::*;
-    use hypha_sdk::msgs::hypha_msgs::{NodeIntrospection, NodeState};
+    use hypha_sdk::msgs::hypha_msgs::NodeState;
     use hypha_sdk::msgs::std_msgs::String as StdString;
     use std::path::Path;
 
@@ -783,31 +752,11 @@ mod identity_tests {
     }
 
     #[test]
-    fn introspection_needs_the_right_hash() {
-        let manifest =
-            NodeIntrospection { node: "planner".to_string(), ..NodeIntrospection::default() };
-        let frame = encoded(&manifest);
-
-        let mut wrong = AppState::new();
-        wrong.on_sample("/planner/introspection", identity_hash::<StdString>(), &frame);
-        assert!(wrong.node_introspections.is_empty());
-
-        let mut right = AppState::new();
-        right.on_sample("/planner/introspection", identity_hash::<NodeIntrospection>(), &frame);
-        assert!(right.node_introspection("planner").is_some());
-    }
-
-    #[test]
     fn a_zero_hash_is_not_decoded() {
         let mut state = AppState::new();
         let state_frame = node_state_frame("planner");
         state.on_sample("/planner/state", 0, &state_frame);
         assert!(state.node_states.is_empty(), "a zero hash names no type");
-
-        let manifest =
-            NodeIntrospection { node: "planner".to_string(), ..NodeIntrospection::default() };
-        state.on_sample("/planner/introspection", 0, &encoded(&manifest));
-        assert!(state.node_introspections.is_empty(), "a zero hash names no type");
     }
 
     #[test]

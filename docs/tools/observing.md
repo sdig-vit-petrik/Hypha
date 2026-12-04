@@ -149,7 +149,6 @@ delay: median 1.412 ms, p99 2.903 ms, max 3.104 ms (min 0.912 ms) over 100 outpu
 - Every stream of a topic name counts, and `<input>` and `<output>` must differ. Both topics must be
   sent on this host: two hosts' stamps are not one clock. A replay measures the real time the node
   takes, not the recorded one.
-- A node's step times alone, without a second topic, are in `~/state`; `hypha top` shows them.
 
 ### `hypha top` — live bus monitor
 
@@ -166,13 +165,14 @@ outside <dir>`.
 An interactive terminal view of topic rates and bandwidth, a node registry, and a message inspector.
 It resolves frame hashes against each publisher's schema record before showing type and fields.
 
-- Nodes: a `/<node>/state` or `/<node>/introspection` topic makes a node entry only if its frames
-  carry that `hypha_msgs` type's hash; a same-named topic of another type is ignored. A recording made
-  before `hypha_msgs/NodeState` gained its cycle and counter fields carries the old hash, so its replay
-  shows nodes without a state. CLI tool nodes (`_hyphacli_*`), this monitor included, are not listed.
-- Node details: one line per cycle: steps, missed periods, step time in ms (median, 99th percentile
-  and maximum since start and over the last 10 to 20 s), the last step and overruns. Then the
-  log counters, and per input the words `STAGNANT` and `IGNORED` and the `DROP/REJ/UNDEC` counts.
+- Nodes: the node registry lists them. A `/<node>/state` topic gives a node its state only if its
+  frames carry the `hypha_msgs/NodeState` hash; a same-named topic of another type is ignored. A
+  recording made before the state was slimmed (#553) carries the old hash, so its replay shows nodes
+  without a state. CLI tool nodes (`_hyphacli_*`), this monitor included, are not listed.
+- Node list: `PUBS` and `SUBS` count the topics the node publishes and subscribes, by the transport's
+  listing of the ports. Node details: the health, the log counters, the required inputs (per input the
+  verdict, its age, the words `STAGNANT` and `IGNORED` and the `DROP/REJ/UNDEC` counts) and the
+  node's topics. Step times are not on the bus: `hypha topic delay` measures an input to an output.
 - Application checks (`hypha::reportChecks`, `NodeState.checks`) show under the health line:
   one `Check: <name>: <LEVEL> <message>` line per check that is not `OK`, `ERROR` and `STALE` first in
   red, `WARN` in yellow, and `... and n more` past four. All `OK` is one line, `Check: 3 OK`; a node that
@@ -243,27 +243,22 @@ from traffic it already receives; it needs no type of the intercepted topic.
 In the Override pane every printable key is text, so `q` and the digits do not switch tabs; `Esc` leaves
 the pane.
 
-The Graph tab (`5`) draws who publishes to whom, left to right as `rqt_graph` does, from the latched
-`/<node>/introspection` manifests.
+The Graph tab (`5`) draws who publishes to whom, left to right as `rqt_graph` does, from the
+transport's listing of the ports and the node that holds each one.
 
 - Health: `●` ok, `▲` waiting for an input, `✖` degraded, `◌` silent (no `~/state` for 3 s), `○`
-  dead, `?` no state. `∅` marks a node without a manifest (Rust and Python nodes, tools such as `hypha
-  play`), drawn without edges. CLI tool nodes are not drawn.
+  dead, `?` no state (Rust nodes and tools such as `hypha play`). CLI tool nodes are not drawn.
 - Keys: `g` switches between nodes only (one edge per node pair) and nodes with topics (rounded
   boxes; a topic with no publisher or no subscriber is grey). `i` shows `/clock`, `/hypha/...` and the
-  `~/state` and `~/introspection` topics, hidden by default. `/` keeps the matching nodes and topics and
+  `~/state` topics, hidden by default. `/` keeps the matching nodes and topics and
   their direct neighbours. `↑↓` select, `←→` and `PgUp`/`PgDn` pan, `Enter` opens the selection in its
   tab, `e` writes `hypha_graph.dot` in the working directory for Graphviz.
-- A wildcard subscription is drawn to every bus topic it matches. The manifest is sent once, after
-  setup, so an endpoint created later is not drawn.
+- A wildcard subscription is drawn to every topic it has opened. The graph follows the listing, so an
+  endpoint created later is drawn once the graph event announces it.
 - Loops: nodes that reach each other through topics form a loop: two nodes that feed each other, a
   longer ring, or a node that reads its own output (`↻`). A loop is a warning, not an error: it may be
   intended, but it can surprise. Loops are listed under the graph in the warning colour, and the edge
-  that closes one points back (`◀`). A *feedback* loop passes through a rate cycle, so it runs at a
-  bounded rate, like a controller and its plant. A *triggered* loop is closed between triggered cycles
-  and callbacks only, so one message can circulate without bound. A publisher that no cycle output owns
-  counts as fed by every cycle and callback of its node, so a loop may be called triggered when a rate
-  cycle in fact bounds it.
+  that closes one points back (`◀`). The bus does not say whether a rate cycle bounds the loop.
 
 ### `hypha node` — what is running
 
@@ -273,9 +268,9 @@ hypha node info <name>    detail for each node of that name
 ```
 
 It reads the transport's node registry within `HYPHA_DOMAIN`. The processes of one CLI tool share its
-name, so `info _hyphacli_topic` can list several nodes. `info` shows the domain and the `/<node>/state`
-topic for C++ cycle input health (watch it with `hypha topic echo`); Rust app nodes do not publish that
-state. `info` lists no inputs, so it shows no stream or version: `hypha top` does. A detail the backend
+name, so `info _hyphacli_topic` can list several nodes. `info` shows the domain and the topics the node publishes and subscribes, as the transport lists
+their ports. A C++ node's input health is on `/<node>/state` (watch it with `hypha topic echo`); Rust
+app nodes do not publish that state. `info` shows no stream version: `hypha top` does. A detail the backend
 cannot supply is printed as unavailable, never invented.
 
 ### Messages as TOML

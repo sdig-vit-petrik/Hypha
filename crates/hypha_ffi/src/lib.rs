@@ -75,7 +75,9 @@ pub use hypha_node::loan::HyphaLoan;
 pub use hypha_node::log::{HyphaLogLevel, HyphaLogModule};
 pub use hypha_node::node::HyphaNode;
 pub use hypha_node::node_checks::HyphaNodeCheck;
-pub use hypha_node::node_discovery::{HyphaNodeCallback, HyphaNodeInfo};
+pub use hypha_node::node_discovery::{
+    HyphaNodeCallback, HyphaNodeInfo, HyphaTopicCallback, HyphaTopicInfo,
+};
 #[cfg(feature = "testing")]
 pub use hypha_node::safe::HyphaStepCycle;
 pub use loan::{
@@ -84,8 +86,8 @@ pub use loan::{
 };
 pub use log::{hypha_log_enabled, hypha_log_module_register, hypha_log_write};
 pub use node::{
-    hypha_list_nodes, hypha_node_create, hypha_node_destroy, hypha_node_introspect,
-    hypha_node_name, hypha_node_ok, hypha_node_set_checks, hypha_node_shutdown, hypha_node_state,
+    hypha_list_nodes, hypha_list_topics, hypha_node_create, hypha_node_destroy, hypha_node_name,
+    hypha_node_ok, hypha_node_set_checks, hypha_node_shutdown, hypha_node_state,
     hypha_topic_validate_public_name,
 };
 

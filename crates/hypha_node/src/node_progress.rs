@@ -29,7 +29,7 @@ impl SimSession {
     /// report, in the lockstep or outside it: the scheduler orders the replay.
     pub(crate) fn create(
         transport: &hypha_iceoryx2::Iox2Transport,
-        introspection: &std::sync::Arc<crate::introspection::IntrospectionRegistry>,
+        introspection: &std::sync::Arc<hypha_core::introspection::IntrospectionRegistry>,
         lockstep: bool,
     ) -> Result<Self, crate::status::Error> {
         let clock = crate::subscriber::create_sim_clock_subscriber(transport, introspection)?;

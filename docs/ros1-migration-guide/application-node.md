@@ -32,7 +32,7 @@ What a triggered cycle adds over an `ApplicationNode`, and what it costs:
 | Replay order: on simulated time the step runs at the sample's time, with the other inputs cut there, in the order the player settles ([execution-model.md](../execution-model.md) §6.6) | One decode of each sample into its port before the step, and a payload copy in the input's history ([execution-model.md](../execution-model.md) §6.2) |
 | | On host time, a trigger older than its port's `silence_ms` runs no step and counts in that port's `age_rejections_total` |
 
-`runNode` gives both targets `~/introspection`, `~/state`, the refusal of an unread parameter key and the
+`runNode` gives both targets `~/state`, the refusal of an unread parameter key and the
 exit codes of §10.2. An `ApplicationNode` has nothing of the first column: only cycle inputs judge
 freshness ([cpp-api.md](../cpp-api.md) §5.1). `Node::run()` calls every callback on one thread, and each
 `publish()` goes out at once (the model: [execution-model.md](../execution-model.md) §3, §4, §11.2). Write
@@ -96,7 +96,7 @@ int main(int argc, char** argv)
 ```
 
 `runNode` loads the parameter file (`argv[1]`, optional), constructs the class, joins the bus, calls
-`setup()`, refuses an unread parameter key, publishes `~/introspection` and `~/state`, calls `started()`
+`setup()`, refuses an unread parameter key, publishes `~/state`, calls `started()`
 and runs until a stop. An exception ends the run with `node failed in <phase>: <what>`, `failRun()` with
 `application failed: <reason>`, a failed run with `node run failed`. The exit code is for a supervisor:
 
@@ -121,7 +121,7 @@ and runs until a stop. An exception ends the run with `node failed in <phase>: <
 - A callback runs in the run, on one thread. It must not block.
 
 A custom `main()` that builds a `hypha::Node` is for a bounded probe or tool that ends by itself
-([cpp-api.md](../cpp-api.md) §2). It publishes no `~/state` or `~/introspection`, refuses no unread key and
+([cpp-api.md](../cpp-api.md) §2). It publishes no `~/state`, refuses no unread key and
 maps its own exit codes. A node that runs until stopped is never written that way.
 
 ### 10.3 Literal topic or port name

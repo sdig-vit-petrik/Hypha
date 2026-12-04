@@ -139,13 +139,6 @@ impl Rig {
         let report = self.cycle.binding(0).supervision;
         (report.faults, report.ignored)
     }
-
-    /// `(silence, stagnation, ignored)` of the node introspection's row of the input.
-    fn introspected(&self) -> (u64, u64, bool) {
-        let rows = safe::node_introspect(&self.bus.node).input_bindings;
-        let row = rows.into_iter().find(|row| row.index == 0).expect("the input's row");
-        (row.silence_nanos, row.stagnation_nanos, row.ignored)
-    }
 }
 
 fn last_has(fault: u32) -> impl Fn(&[Tick]) -> bool {
@@ -155,7 +148,6 @@ fn last_has(fault: u32) -> impl Fn(&[Tick]) -> bool {
 #[test]
 fn the_image_report_follows_silence_stagnation_and_the_ignored_flag() {
     let mut rig = Rig::new("sup_report", "silence_ms = 100\nstagnation_ms = 300\n");
-    assert_eq!(rig.introspected(), (100_000_000, 300_000_000, false));
     // Staleness: no sample has arrived, so the report turns stale past the limit.
     assert!(rig.slices_until(|_| {}, last_has(HYPHA_FAULT_STALE)), "never silent");
     assert_eq!(rig.binding(), (HYPHA_FAULT_STALE, 0), "the cycle answers with the same report");
@@ -186,7 +178,6 @@ fn the_image_report_follows_silence_stagnation_and_the_ignored_flag() {
     rig.flags.ignore.store(true, Ordering::SeqCst);
     let ignored = |ticks: &[Tick]| ticks.last().is_some_and(|tick| tick.report.ignored == 1);
     assert!(rig.slices_until(Rig::send, ignored), "the flag never reached the report");
-    assert_eq!(rig.introspected(), (100_000_000, 300_000_000, true));
     for _ in 0..3 {
         rig.send();
         rig.slice();
@@ -199,7 +190,6 @@ fn the_image_report_follows_silence_stagnation_and_the_ignored_flag() {
     rig.flags.restore.store(true, Ordering::SeqCst);
     let restored = |ticks: &[Tick]| ticks.last().is_some_and(|tick| tick.report.ignored == 0);
     assert!(rig.slices_until(Rig::send, restored));
-    assert_eq!(rig.introspected(), (100_000_000, 300_000_000, false));
     let faults = log(&rig.ticks).last().map_or(0, |tick| tick.report.faults);
     assert_eq!(rig.binding(), (faults, 0));
 }

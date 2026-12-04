@@ -276,8 +276,7 @@ Enabled or disabled is configuration (the port's `topic`, section 5.3); counting
 (`advisory`). `examples/scan_cycle/inc/scan_cycle/scan_cycle.h` declares its setpoint
 `optionalTopic, advisory` and falls back when the port is switched off.
 
-- A disabled port has no subscriber and never a value. The introspection lists it with an empty
-  topic, and the node state does not judge it.
+- A disabled port has no subscriber and never a value, and the node state does not judge it.
 - A disabled port reports `NeverArrived`, like an enabled port with no sample yet. Tell them apart
   with `enabled()`, after `start()` or in a `StepHarness`.
 - An output follows the same rules; a disabled output has no publisher.

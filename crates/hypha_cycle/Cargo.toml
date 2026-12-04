@@ -16,13 +16,8 @@ hypha_wire = { path = "../hypha_wire" }
 log = { workspace = true }
 
 [dev-dependencies]
-criterion = { workspace = true }
 hypha_msgdef = { path = "../hypha_msgdef" }
 proptest = { workspace = true }
-
-[[bench]]
-name = "step_times"
-harness = false
 
 [lints]
 workspace = true

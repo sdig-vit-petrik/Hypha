@@ -12,14 +12,13 @@
 //! - `cycle`: cycle registration, sources, tick execution, clock driver
 //! - `config` / `param_topic` / `parameter_parse`: TOML parameter & port wiring
 //! - `clock` / `replay_restart` / `node_progress`: framework clock and rewind restarts
-//! - `schema` / `introspection` / `node_state` / `node_discovery` / `metrics` / `log`: schemas, reporting, logging
+//! - `schema` / `node_state` / `node_discovery` / `metrics` / `log`: schemas, reporting, logging
 
 pub mod clean;
 pub mod clock;
 pub mod config;
 pub mod cycle;
 pub mod domain;
-pub mod introspection;
 pub mod last_error;
 pub mod loan;
 pub mod log;
@@ -61,7 +60,7 @@ pub use cycle::{
 pub use loan::HyphaLoan;
 pub use log::{HyphaLogLevel, HyphaLogModule};
 pub use node::HyphaNode;
-pub use node_discovery::{HyphaNodeCallback, HyphaNodeInfo};
+pub use node_discovery::{HyphaNodeCallback, HyphaNodeInfo, HyphaTopicCallback, HyphaTopicInfo};
 
 pub use param_topic::{
     HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
