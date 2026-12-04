@@ -318,7 +318,7 @@ No such assessment exists.
 
 | | |
 |---|---|
-| In scope | Every crate of hypha linked into `libhypha_ffi` on Linux. The checks are in `hypha_wire` (the frame and its CRC-32C, computed in-tree), `hypha_time`, `hypha_core` and `hypha_cycle` (capture, verdict, supervision). The rest carries them: `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_ffi`, `hypha_log`, `hypha_replay`. The configuration parser (`toml`, `serde`, `winnow`) while it is linked. The C++ SDK of §6.1 |
+| In scope | Every crate of hypha linked into `libhypha_ffi` on Linux. The checks are in `hypha_wire` (the frame and its CRC-32C, computed in-tree), `hypha_time`, `hypha_core` and `hypha_cycle` (capture, verdict, supervision). The rest carries them: `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_ffi`, `hypha_log`, `hypha_msgdef`, `hypha_msgs`, and `hypha_replay` outside the vehicle build. The parameter-file parser (`toml` and the crates it pulls in) while it is linked. The C++ SDK of §6.1 |
 | Not linked on Linux | iceoryx2 and the crates it pulls in: `hypha_node` uses it on macOS and Windows only ([dependency-assessment.md](dependency-assessment.md) §2) |
 | Pre-existing, not assessed by this project | The Linux kernel (§3.7, AoU-23); the Rust `std` and the compiler; the `libc` crate; the C++ runtime ([dependency-assessment.md](dependency-assessment.md) §4) |
 
