@@ -99,10 +99,10 @@ impl CallbackDispatcher<'_> {
         let detached = self.detached;
         let replay =
             self.registrations.iter().filter_map(|registration| match registration.target {
-                Target::ReplayCycle { ref cycle, .. }
-                    if !is_detached_in(detached, registration.id) =>
+                Target::Cycle { cycle, ref clock }
+                    if clock.replays() && !is_detached_in(detached, registration.id) =>
                 {
-                    Some((registration.id, cycle.cycle))
+                    Some((registration.id, cycle))
                 }
                 _ => None,
             });
@@ -117,21 +117,14 @@ impl CallbackDispatcher<'_> {
         Progression::Continue
     }
 
-    /// True when this `WaitSet` runs a replay cycle, whose steps the progress reports.
-    pub(super) fn has_replay_timer(&self) -> bool {
-        self.registrations
-            .iter()
-            .any(|registration| matches!(registration.target, Target::ReplayCycle { .. }))
-    }
-
     /// True when this `WaitSet` has steps the progress reports: a replay cycle or a
     /// triggered cycle. Plain callbacks take no part in the replay.
     pub(super) fn reports_progress(&self) -> bool {
-        self.has_replay_timer()
-            || self
-                .registrations
-                .iter()
-                .any(|registration| matches!(registration.target, Target::Triggered(_)))
+        self.registrations.iter().any(|registration| match registration.target {
+            Target::Cycle { ref clock, .. } => clock.replays(),
+            Target::Triggered(_) => true,
+            _ => false,
+        })
     }
 
     /// The earliest event this `WaitSet` knows of and has not run: the next deadline of a
@@ -143,10 +136,7 @@ impl CallbackDispatcher<'_> {
         self.registrations
             .iter()
             .filter_map(|registration| match registration.target {
-                Target::ReplayCycle { ref timer, ref cycle } if !timer.awaiting_anchor() => {
-                    let sliced = cycle.deferred.map(|window| window.first_nanos);
-                    Some(sliced.unwrap_or(timer.next_due().nanos()))
-                }
+                Target::Cycle { ref clock, .. } => clock.next_event(),
                 Target::Triggered(ref state) => state.schedule.frontier(&state.pending),
                 _ => None,
             })

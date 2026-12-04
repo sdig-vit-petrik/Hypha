@@ -5,6 +5,8 @@
 //! This module starts no thread.
 
 pub mod clock_driver;
+mod cycle_clock;
+pub(crate) use cycle_clock::StepRunner;
 pub mod dispatch;
 pub mod replay;
 pub mod triggered;
@@ -444,17 +446,13 @@ enum Target {
         callback: Option<Box<dyn IntervalHandler>>,
         run_anchored: bool,
     },
-    /// The timer of a rate cycle on host time; `run_anchored` as for `Timer`.
-    RateCycle { timer: hypha_core::timer::Timer, cycle: crate::cycle::CycleId, run_anchored: bool },
-    /// The grid timer of a replay cycle, with its deferred deadlines. The kind is fixed at
-    /// the attach: a cycle attached on simulated time (#282).
-    ReplayCycle { timer: hypha_core::timer::Timer, cycle: replay::CycleTimer },
+    /// A timer cycle, which its clock steps: at its host deadline, on the epoch grid when it
+    /// was attached on simulated time (#282), or as it drives `/clock`.
+    Cycle { cycle: crate::cycle::CycleId, clock: Box<dyn crate::timeline::CycleClock> },
     /// A triggered cycle. Its wake serves the fallbacks.
     Triggered(Box<triggered::TriggeredCycle>),
     /// The listener on a triggered cycle's trigger topic. It only wakes the `WaitSet`.
     TriggerWake,
-    /// A cycle that drives `/clock` for a simulator. Its 1 ms wake polls the acknowledgements.
-    Driver(Box<clock_driver::DriverCycle>),
 }
 
 /// The slow-callback diagnostics of one registration, apart from its target.
