@@ -248,7 +248,7 @@ fn refuse_timer_rewind(
         || timer_subject(id, timer.period().nanos()),
         |cycle| format!("cycle '{}'", cycle.name()),
     );
-    crate::replay_restart::refuse_rewind(&subject, now.nanos())
+    crate::clock::refuse_rewind(&subject, now.nanos())
 }
 
 /// How a rewind line names a plain timer: by its attachment id and period.

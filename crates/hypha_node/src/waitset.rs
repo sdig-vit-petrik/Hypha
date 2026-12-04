@@ -7,15 +7,15 @@
 pub mod clock_driver;
 pub mod dispatch;
 pub mod replay;
-pub mod sim_clock;
 pub mod triggered;
+mod turn;
 use dispatch::CallbackDispatcher;
+pub(crate) use turn::Turn;
 pub mod callbacks;
-pub(crate) use callbacks::apply_sim_clock_sample;
 use callbacks::{invoke_data, invoke_interval};
 pub mod configuration;
-pub(crate) use configuration::WaitSetSlot;
 pub use configuration::{WaitSetLease, node_default_waitset};
+pub(crate) use configuration::{WaitSetSlot, attach_framework_input};
 pub mod registrations;
 pub(crate) use clock_driver::attach_driver_cycle;
 pub use registrations::{
@@ -34,7 +34,8 @@ use std::time::{Duration, Instant};
 
 use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
 use hypha_core::port::dispatch::{AttachmentId, FIRST_DISPATCHER_IDENTIFIER, StopReason};
-use hypha_iceoryx2::waitset::{Dispatcher, EventOutcome, Iox2WaitSet, Progression, Trigger};
+pub(crate) use hypha_iceoryx2::waitset::Progression;
+use hypha_iceoryx2::waitset::{Dispatcher, EventOutcome, Iox2WaitSet, Trigger};
 
 use crate::node::HyphaNode;
 use crate::node_state::ExecutionHealth;
@@ -432,8 +433,9 @@ enum Target {
     Subscription { subscriber: Arc<HyphaSubscriber>, callback: DataCallback },
     /// Replays latched topics to subscribers that joined late.
     LatchReplay,
-    /// Wakes the `WaitSet` periodically to drain `/clock` on simulated time.
-    SimClock,
+    /// The listener of a framework input of the node's timeline (`/clock`): it only wakes
+    /// the `WaitSet`, whose turn drains the input.
+    FrameworkWake,
     /// A timer of the application, due against framework time. On host time `run_anchored`
     /// is false until the first run turn re-anchors the timer, so the time before the first
     /// run is not counted as missed.
@@ -498,7 +500,8 @@ impl Registration {
 
 impl Drop for HyphaWaitSet {
     fn drop(&mut self) {
-        crate::node_progress::withdraw_progress(self.node(), std::ptr::from_ref(self) as usize);
+        let node = self.node();
+        node.timeline.leave(node, std::ptr::from_ref(self) as usize);
         // A run's end takes every timer attached during it; any left here goes the same way.
         let attached = self.run_attaches.get_mut().pending.iter_mut();
         for registration in self.registrations.get_mut().iter_mut().chain(attached) {
