@@ -61,8 +61,8 @@ pub use trigger::{TriggerPorts, TriggerStep};
 // Every target hypha builds for has a `usize` of 32 bits or more.
 const _: () = assert!(usize::BITS >= u32::BITS);
 
-/// A `u32` of the C ABI, an index or a count of a cycle's bindings, outputs or service
-/// ports, as a `usize`: it always fits here, so there is nothing to refuse (#390). Whether
+/// A `u32` of the C ABI, an index or a count of a cycle's bindings or outputs, as a
+/// `usize`: it always fits here, so there is nothing to refuse (#390). Whether
 /// an index names an element stays the slice's answer (`get`).
 #[must_use]
 pub const fn widen(value: u32) -> usize {

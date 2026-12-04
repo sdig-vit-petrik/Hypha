@@ -257,11 +257,6 @@ if(HYPHA_BUILD_TESTS)
   add_executable(replay_loop_peer test/replay_loop_peer.cpp)
   target_link_libraries(replay_loop_peer PRIVATE hypha)
 
-  # A participant with a Requests or a Calls port. The Rust test
-  # apps/hypha_tools/tests/service_lockstep.rs runs several under hypha play (FSR-44).
-  add_executable(service_lockstep_peer test/service_lockstep_peer.cpp)
-  target_link_libraries(service_lockstep_peer PRIVATE hypha hypha_test_srvs)
-
   # The exit code of a real runNode process: 0 clean, 78 configuration, 70 runtime.
   add_executable(run_node_exit_code_node test/run_node_exit_code_node.cpp)
   target_link_libraries(run_node_exit_code_node PRIVATE hypha)
@@ -364,8 +359,6 @@ if(HYPHA_BUILD_TESTS)
     test/test_typed_view.cpp
     test/test_cycle_view.cpp
     test/test_subscriber.cpp
-    test/test_services.cpp
-    test/test_cycle_services.cpp
     test/test_standard_services.cpp
     test/test_parameters.cpp
     test/test_parameter_lists.cpp
@@ -419,7 +412,6 @@ if(HYPHA_BUILD_TESTS)
     companions/test/test_worker_stop.cpp
     companions/test/test_handover.cpp
     test/test_step_harness.cpp
-    test/test_step_harness_services.cpp
     companions/test/test_diagnostic_updater.cpp
     companions/test/test_diagnostic_updater_state.cpp
     test/test_raw_endpoints.cpp
@@ -432,22 +424,8 @@ if(HYPHA_BUILD_TESTS)
     companions/test/test_tf_buffer_core.cpp
     companions/test/test_tf_ports.cpp
   )
-  # The services of test_services.cpp: the camera's typed setter, and a bounded echo; and
-  # String and Vec1, for a takeoff sequence of service calls.
-  hypha_generate_messages(PACKAGE camera_control_msgs
-    SRV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/test/srv/camera_control_msgs"
-    OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/test_generated/include")
-  hypha_generate_messages(PACKAGE hypha_test_srvs
-    SRV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/test/srv/hypha_test_srvs"
-    OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/test_generated/include")
-  target_link_libraries(test_hypha PRIVATE camera_control_msgs hypha_test_srvs)
   # The companions' tests share the fixtures of test/ (test_types.h).
   target_include_directories(test_hypha PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/test")
-  # The camera proof from the shell calls the setters with `hypha service call`.
-  if(HYPHA_BUILD_APPS)
-    target_compile_definitions(test_hypha PRIVATE
-      HYPHA_TEST_HYPHA_TOOL="$<TARGET_FILE:hypha::hypha>")
-  endif()
   # A service and a message of the application's own, added to the SDK's package
   # sensor_msgs (test_standard_services.cpp): the package's own definitions are read, not
   # emitted again, and the target is sensor_msgs_additions.

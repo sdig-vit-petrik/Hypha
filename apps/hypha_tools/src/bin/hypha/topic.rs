@@ -87,7 +87,7 @@ enum Verb {
         after_help = "The type and definition come from a stream of the topic on the bus (a \
                       publisher's or a subscriber's), else from --type with the message paths: \
                       those of --msg-path in order, then the SDK's share/hypha/msg. The message \
-                      is TOML in the form of hypha service call's request; a field left out is \
+                      is TOML, one key per field; a field left out is \
                       zero, a header's stamp included. Exits 0 once sent, 1 on a failure."
     )]
     Pub {

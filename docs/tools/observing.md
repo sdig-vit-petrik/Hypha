@@ -30,7 +30,7 @@ hypha topic pool --payload <bytes> [--publishers <n>] [--subscribers <n>] [--dep
   refused with both named. A topic with no such stream needs `--type`; its definition is read from
   the message paths: those of `--msg-path` in order, then the SDK's `share/hypha/msg`
   (`<package>/<Name>.msg` or `<package>/msg/<Name>.msg`).
-- The message is TOML in the form of a `hypha service call` request (below). Several arguments are
+- The message is TOML (Messages as TOML, below). Several arguments are
   several lines. A field left out is zero, a header's `stamp` and `seq` included. Without a message
   it prints the type's template and sends nothing.
 - It waits up to `--wait` seconds (default 1) for a subscriber before it sends. With none, it sends
@@ -278,33 +278,13 @@ topic for C++ cycle input health (watch it with `hypha topic echo`); Rust app no
 state. `info` lists no inputs, so it shows no stream or version: `hypha top` does. A detail the backend
 cannot supply is printed as unavailable, never invented.
 
-### `hypha service` — call a service
+### Messages as TOML
 
-```text
-hypha service list                               one line per service: name, type, MD5, server, clients
-hypha service info <service>                     its type, server, clients, policy and definitions
-hypha service call <service> '<toml>' ...        call it and print the response
-hypha service call <service>                     print the request's template
-```
-
-`call` is `rosservice call` with the request in TOML, the format of every hypha file. The keys are the
-request's fields, and an omitted field takes its zero value. Several arguments are several lines of one
-document (`'a = 1' 'b = 2'`); one argument may also hold several lines.
-
-```text
-$ hypha service call /camera/set_enabled 'data = true'
-success = true
-message = "streaming"
-$ hypha service call /camera/set_exposure 'target_exposure = 20000'
-reached_exposure = 10000.0
-success = false
-$ hypha service call /camera/set_enabled 'data = false'
-hypha service: refused: not armed                      (exit 2)
-$ hypha service call /camera/set_exposure
-target_exposure = 0.0
-$ hypha service call /move_to 'goal = { x = 1.0, y = 2.0 }' 'speed = 0.5'
-$ hypha service call /move_to 'goal.x = 1.0' 'goal.y = 2.0'
-```
+`hypha topic pub` takes a message in TOML, the format of every hypha file. The keys are the message's
+fields, and an omitted field takes its zero value. Several arguments are several lines of one document
+(`'a = 1' 'b = 2'`); one argument may also hold several lines. The template and a decoded message print
+in one form (nested messages as dotted keys, arrays inline), so either is a valid message of its type
+again.
 
 | Field | TOML | Example |
 |---|---|---|
@@ -319,39 +299,8 @@ $ hypha service call /move_to 'goal.x = 1.0' 'goal.y = 2.0'
 | `uint8[]`, `byte[]`, `char[]` | an array of integers, or a string of its bytes | `blob = [104, 105]`, `blob = "hi"` |
 
 - Types are strict: a TOML type other than the field's (`data = "true"`, `count = 1.5`) is refused,
-  naming the field: `data: expected true or false, found the string "true"`. `rosservice`'s YAML and
+  naming the field: `data: expected true or false, found the string "true"`. `rostopic`'s YAML and
   JSON are not read: `"data: true"` is refused with the TOML reason and its line.
-- Definitions: the tool encodes with the definition the server registered when it started (a C++
-  server registers both halves of its `.srv`), so it calls types it was never built with. A request of
-  no fields (`std_srvs/Trigger`, `std_srvs/Empty`) needs no body, and a response of no fields prints `#
-  answered: <type> has no fields`. A half of no fields is registered as an empty definition, so it is not
-  a server that registered none.
-- Output: the response and the template print as TOML in one form (nested messages as dotted keys,
-  arrays and arrays of messages inline, every element), so either is a valid request of its type again.
-  Anything else goes to standard error with its reason.
-- `--timeout <s>` sets the wait (default: the service policy's, 1 s under `defaultService`): that
-  long for a server to appear, then that long for the answer. The seconds are host time, also under
-  `HYPHA_USE_SIM_TIME=1`: a call ends even when no `/clock` comes.
-- Slots: the tool's client belongs to a CLI tool node, so it takes one of a service's three observer
-  slots, never a declared client's; the server logs the call at INFO with the tool's name.
-- `info` and `list` read the transport's listing of the domain. `list` names the server's node and
-  pid (`dead` for one that crashed and is not reclaimed yet) and counts the clients other than the tool.
-
-| Exit | Outcome |
-|---|---|
-| 0 | answered |
-| 1 | the tool failed: an argument, a request that does not fit the type (the message names the field), a server that registered no definitions |
-| 2 | refused, with the server's reason |
-| 3 | no server: none appeared within the timeout |
-| 4 | not sent |
-| 5 | server lost: it crashed, left, or failed while it handled the call |
-| 6 | timeout |
-
-Not yet: per-service counts of answered, refused and timed-out calls (they come with the `~/state` rows
-of stage 2), and a notice that a server on simulated time waits for a paused `/clock`.
-
-`hypha record` does not record service calls.
-
 ### Following streams
 
 `hypha topic echo`, `hz`, `bw`, `hypha record`, `hypha top`, `hypha foxglove` and the ROS 1 bridge's

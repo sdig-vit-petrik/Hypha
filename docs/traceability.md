@@ -24,7 +24,7 @@ row from a test run.
 | FSR-09 | `hypha_wire/mandatory_integrity_footer`, `hypha_wire/frame`, `hypha_wire/publisher_identity` |  |
 | FSR-10 | `hypha_core/frame_validation`, `hypha_wire/sequence_validator`, `hypha_sdk/subscriber_integrity_stats`, `hypha_node/runtime`, `hypha_cycle/trigger_capture`; a harness, by hand (corrupt, future, reordered frames from a peer process). A trigger sample of a triggered cycle is judged by age once, by the trigger schedule when its turn drains it (`hypha_cycle::trigger_schedule`, Late: excluded and counted in `age_rejections_total`); the capture delivers it without a second check, so a step that runs later in the turn holds it although the capture judges the port Stale (execution-model §6.6 item 2; `the_firing_sample_is_delivered_even_past_its_limit_at_capture`). | The zero-copy window after the check is accepted (architecture §3.4). The trigger schedule's age check is a unit test of `hypha_cycle`, which a test reference cannot name. |
 | FSR-11 | `hypha_cycle/input_supervision`, `cxx:test_input_supervision` |  |
-| FSR-12 | `hypha_node/runtime`, `hypha_ffi/subscriber_delivery_mode`, `cxx:test_subscriber` |  |
+| FSR-12 | `hypha_node/runtime`, `cxx:test_subscriber` |  |
 | FSR-13 | `hypha_iceoryx2/notification`, `hypha_node/runtime`, `hypha_iceoryx2/waitset_wake_cadence` |  |
 | FSR-14 | `hypha_iceoryx2/housekeeping_creates_no_thread`, `hypha_ffi/waitset_cross_thread_stop` |  |
 | FSR-15 | `hypha_core/timer_missed_count`, `hypha_core/timer_reset`, `hypha_time/cadence_policies` |  |
@@ -52,9 +52,6 @@ row from a test run.
 | FSR-38 | `hypha_cycle/*`, `hypha_node/runtime`, `hypha_ffi/cycle_*`, `cxx:test_cycle_node`, `cxx:test_cycle_step_faults` |  |
 | FSR-39 | `hypha_cycle/input_supervision`, `cxx:test_input_supervision` |  |
 | FSR-41 | `hypha_node/runtime`, `cxx:test_node_introspection` |  |
-| FSR-42 | `hypha_iceoryx2/service_transport`, `hypha_sdk/service_calls`, `hypha_tools/service_cli`, `cxx:test_services`, `cxx:test_cycle_services` |  |
-| FSR-43 | `hypha_sdk/service_calls`, `hypha_tools/service_cli`, `cxx:test_services` |  |
-| FSR-44 | `hypha_tools/service_lockstep`, `cxx:test_cycle_services` |  |
 
 ## Non-functional requirements
 

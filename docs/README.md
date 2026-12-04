@@ -59,7 +59,6 @@ deterministically. An `ApplicationNode` gives none of that; choose it only for t
 | [features.md](features.md) | The public capabilities, the surface rules, triage |
 | [engineering-traps.md](engineering-traps.md) | Known transport, execution and integration pitfalls |
 | [rust-style.md](rust-style.md) | Rust house rules and lint policy |
-| [design/native-services.md](design/native-services.md) | The design of native `.srv` services (#132) |
 | [design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md) | Proposal: one scheduler orders a lockstep replay (#443) |
 | [Doxyfile](Doxyfile) | Optional C++ header docs (`doxygen docs/Doxyfile`, into `target/cpp-doc/`) |
 | [../AGENTS.md](../AGENTS.md) | The architecture map and rules for coding agents |

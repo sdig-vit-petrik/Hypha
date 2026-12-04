@@ -298,7 +298,6 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     }
     let step: &mut CycleStep = &mut registration;
     step.supervision.resize_with(step.inputs.len(), RefCell::default);
-    let wakes = step.services.open_wakes()?;
     // The step must not be borrowed across the attach.
     let attach = match silences {
         None if driver => Attach::Driver(registration.driver.clone().ok_or(Error::InvalidState)?),
@@ -319,16 +318,7 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
         }
         Attach::Timer => crate::waitset::attach_cycle_timer(set, cycle).map(|id| (id, Vec::new())),
     };
-    let (attachment, mut trigger_attachments) = attached?;
-    match crate::waitset::attach_server_wakes(set, wakes) {
-        Ok(ids) => trigger_attachments.extend(ids),
-        Err(error) => {
-            for id in std::iter::once(attachment).chain(trigger_attachments) {
-                let _ = crate::waitset::waitset_detach(set, id);
-            }
-            return Err(error);
-        }
-    }
+    let (attachment, trigger_attachments) = attached?;
     let mut registration = cycle.step_mut()?;
     registration.attachment = attachment;
     registration.trigger_attachments = trigger_attachments;

@@ -17,7 +17,7 @@ const FAULT_STAGNANT: u32 = 2;
 
 /// A cycle with one enabled input of `mode` that reads no table.
 fn cycle(mode: HyphaCycleInputMode) -> HyphaStepCycle {
-    let mut cycle = step_cycle_create(None, "step_inputs", false);
+    let mut cycle = step_cycle_create(None, false);
     let spec = StepInputSpec {
         options: HyphaCycleBindingOptions {
             mode: mode as u32,

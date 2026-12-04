@@ -71,7 +71,7 @@ pub(crate) unsafe fn waitset_here<'a>(
     Ok(ClaimedWaitSet { set, _claim: claim })
 }
 
-/// Another owner of the node behind `handle`, for a `WaitSet` or service on it.
+/// Another owner of the node behind `handle`, for a `WaitSet` on it.
 ///
 /// # Safety
 /// `handle` must be a live node handle from `hypha_node_create`.

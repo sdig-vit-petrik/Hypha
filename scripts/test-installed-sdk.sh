@@ -274,39 +274,33 @@ cat >"${RUN_NODE_DIR}/main.cpp" <<'EOF_RUN_NODE'
 #include <hypha/hypha.h>
 #include <std_srvs/SetBool.h>
 
-// The probe calls a service of its own and stops its run on the answer, so it needs no
-// other process; any other outcome (none comes later than the 1 s timeout) fails it.
+// The probe sends a std_srvs/SetBool request on a topic of its own and stops its run when
+// the request arrives, so it needs no other process. A .srv half is a plain message.
 class Probe final : public hypha::CycleNode
 {
   public:
     void setup(hypha::Node& node) override
     {
         this->setRate(hypha::Hz(100.0));
-        this->server = node.advertiseService<std_srvs::SetBool>(
-            hypha::Service{"~/set_enabled"}, [](hypha::Request<std_srvs::SetBool>& request) {
-                static_cast<void>(request.reply({.success = request->data, .message = "on"}));
-            });
-        this->client = node.serviceClient<std_srvs::SetBool>(hypha::Service{"~/set_enabled"});
-        const hypha::CallStatus status = this->client.call(
-            {.data = true}, [this](const hypha::CallResult<std_srvs::SetBool>& result) {
-                if (result.ok() && result.response().success) {
+        this->requests = node.subscribe<std_srvs::SetBool::Request>(
+            hypha::Topic{"~/set_enabled/request"},
+            [](const hypha::Subscriber<std_srvs::SetBool::Request>::ConstPtr& request) {
+                if (request->data) {
                     hypha::requestStop();
-                } else {
-                    this->failRun("set_enabled: " + hypha::describe(result));
                 }
             });
-        if (status != hypha::CallStatus::Sent) {
-            this->failRun(std::string("set_enabled: ") + hypha::toString(status));
-        }
+        this->sender = node.advertise<std_srvs::SetBool::Request>(
+            hypha::Topic{"~/set_enabled/request"});
     }
 
     void step(const hypha::CycleTime&) override
     {
+        static_cast<void>(this->sender.publish({.data = true}));
     }
 
   private:
-    hypha::ServiceServer                       server;
-    hypha::ServiceClient<std_srvs::SetBool> client;
+    hypha::Subscriber<std_srvs::SetBool::Request> requests;
+    hypha::Publisher<std_srvs::SetBool::Request>  sender;
 };
 
 int main(int argc, char** argv)

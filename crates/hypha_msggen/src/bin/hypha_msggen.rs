@@ -187,6 +187,26 @@ fn read_definition(source: &MessageSource) -> Result<String, Box<dyn Error>> {
     Ok(fs::read_to_string(path).map_err(|error| format!("reading {}: {error}", path.display()))?)
 }
 
+/// Parses every `.srv` source. Its two halves are messages: a field of another type may hold
+/// one (`std_srvs/SetBoolRequest`), so a caller inserts them into the specs it resolves.
+fn parse_services(sources: &[MessageSource]) -> Result<Vec<ServiceSpec>, Box<dyn Error>> {
+    sources
+        .iter()
+        .map(|src| {
+            let text = read_definition(src)?;
+            parse_service(TypeName::new(&src.package, &src.name), &text)
+                .map_err(|error| format!("parsing {}: {error}", src.path.display()).into())
+        })
+        .collect()
+}
+
+fn insert_halves(specs: &mut SpecSet, services: &[ServiceSpec]) {
+    for service in services {
+        specs.insert(service.request.clone());
+        specs.insert(service.response.clone());
+    }
+}
+
 /// Parses every source into `specs` for resolution. `main` emits the owned sources only.
 fn parse_into_specs(specs: &mut SpecSet, sources: &[MessageSource]) -> Result<(), Box<dyn Error>> {
     for src in sources {
@@ -224,9 +244,10 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     // The package's existing definitions: read for resolution only, and not defined again.
     let mut base_sources = Vec::new();
+    let mut base_services = Vec::new();
     if let Some(base_dir) = &cli.base_dir {
         base_sources = discover_in_dir(&cli.package, base_dir, "msg")?;
-        let base_services = discover_in_dir(&cli.package, base_dir, "srv")?;
+        base_services = discover_in_dir(&cli.package, base_dir, "srv")?;
         refuse_redefinition(
             &cli,
             base_dir,
@@ -236,10 +257,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         )?;
     }
 
-    // Read for resolution only; their own package emits their headers.
+    // Read for resolution only, the halves of their services included; their own package
+    // emits their headers.
     let mut dependency_sources = Vec::new();
+    let mut dependency_services = Vec::new();
     for dependency in &cli.dependencies {
         dependency_sources.extend(discover_in_dir(&dependency.package, &dependency.dir, "msg")?);
+        dependency_services.extend(discover_in_dir(&dependency.package, &dependency.dir, "srv")?);
     }
 
     if sources.is_empty() && service_sources.is_empty() {
@@ -250,17 +274,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     parse_into_specs(&mut specs, &sources)?;
     parse_into_specs(&mut specs, &base_sources)?;
     parse_into_specs(&mut specs, &dependency_sources)?;
-
-    let mut services: Vec<ServiceSpec> = Vec::new();
-    for src in &service_sources {
-        let type_name = TypeName::new(&src.package, &src.name);
-        let text = read_definition(src)?;
-        let service = parse_service(type_name, &text)
-            .map_err(|error| format!("parsing {}: {error}", src.path.display()))?;
-        specs.insert(service.request.clone());
-        specs.insert(service.response.clone());
-        services.push(service);
-    }
+    insert_halves(&mut specs, &parse_services(&base_services)?);
+    insert_halves(&mut specs, &parse_services(&dependency_services)?);
+    let services = parse_services(&service_sources)?;
+    insert_halves(&mut specs, &services);
 
     for src in &sources {
         let type_name = TypeName::new(&src.package, &src.name);

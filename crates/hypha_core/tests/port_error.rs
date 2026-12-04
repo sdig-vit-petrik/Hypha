@@ -2,8 +2,8 @@
 //! ports and the dispatch.
 
 use hypha_core::dispatch::LimitError;
+use hypha_core::port::PortError;
 use hypha_core::port::dispatch::{RunReport, StopReason};
-use hypha_core::port::{PortError, ReplyError, ServiceError};
 
 fn assert_copy<T: Copy>() {}
 fn assert_error<T: core::error::Error>() {}
@@ -52,21 +52,10 @@ fn the_other_refusals_format_each_variant_and_keep_their_cause() {
             LimitError::TooManyRegistrations.to_string(),
             "the registration count was above the supported maximum",
         ),
-        (ReplyError::UnknownRequest.to_string(), "no such request"),
-        (
-            ReplyError::TooLarge { requested: 9, limit: 8 }.to_string(),
-            "the response has 9 bytes, above the bound of 8",
-        ),
-        (ReplyError::Disconnected.to_string(), "the client is gone"),
-        (ReplyError::Port(PortError::Backend(3)).to_string(), "the transport failed with code 3"),
     ];
     for (text, expected) in cases {
         assert_eq!(text, expected);
     }
-    assert_eq!(
-        ServiceError::from(PortError::Disconnected),
-        ServiceError::Port(PortError::Disconnected)
-    );
     let report = RunReport::setup_failed(PortError::InvalidTopic);
     assert_eq!(report.reason, StopReason::SetupFailed);
     assert_eq!((report.error, report.attachment), (Some(PortError::InvalidTopic), None));

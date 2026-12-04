@@ -22,5 +22,5 @@ nm -D --defined-only target/release/libhypha_ffi.so | grep ' T hypha_'
 
 | File | Holds |
 |---|---|
-| [calls, nodes and services](interface-specification/calls.md) | Return convention; Rules that apply to every call; Process and node; Transforms; Services |
+| [calls and nodes](interface-specification/calls.md) | Return convention; Rules that apply to every call; Process and node; Transforms; Headless step cycle |
 | [clocks, metrics, streams, wire and threading](interface-specification/runtime.md) | Clocks and send times; Metrics; Service limits and wildcards; Streams; Wire frame; Logging engine; Threading |

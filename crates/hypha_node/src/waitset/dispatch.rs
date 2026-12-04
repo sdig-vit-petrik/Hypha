@@ -266,8 +266,6 @@ pub(super) enum Subject<'a> {
     /// A timer, by its period in nanoseconds.
     Timer(i64),
     Cycle(&'a str),
-    /// A server or a client, by its service name.
-    Service(&'a str),
 }
 
 impl std::fmt::Display for Subject<'_> {
@@ -279,7 +277,6 @@ impl std::fmt::Display for Subject<'_> {
                 write!(out, "timer {} ms", hypha_core::dispatch::millis_text(period))
             }
             Self::Cycle(name) => write!(out, "cycle '{name}'"),
-            Self::Service(name) => write!(out, "service '{name}'"),
         }
     }
 }
@@ -337,9 +334,6 @@ impl Dispatcher for CallbackDispatcher<'_> {
         if self.is_detached(attachment) {
             return EventOutcome::Drained;
         }
-        if let Some(outcome) = self.on_service_event(attachment) {
-            return outcome;
-        }
         let detached = self.detached;
         let mut outcome = EventOutcome::Drained;
         let mut answer: Option<CallbackAction> = None;
@@ -367,8 +361,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
                 | Target::ReplayCycle { .. }
                 | Target::Triggered(_)
                 | Target::Driver(_)
-                | Target::TriggerWake
-                | Target::Service(_) => return EventOutcome::Drained,
+                | Target::TriggerWake => return EventOutcome::Drained,
             };
 
             let mut turn = BatchTurn::new(batch_size);
@@ -451,10 +444,6 @@ impl Dispatcher for CallbackDispatcher<'_> {
         if decision != Progression::Continue {
             return decision;
         }
-        let decision = self.drive_services();
-        if decision != Progression::Continue {
-            return decision;
-        }
         // `sim` says the node reads `/clock`; a replay cycle also runs on simulated time
         // set through the C ABI, which `on_sim_time` adds. Only then can one be attached.
         if self.node.on_sim_time() {
@@ -517,9 +506,9 @@ impl Dispatcher for CallbackDispatcher<'_> {
         }
         let host_timers = !self.node.on_sim_time();
         let live = self.registrations.iter().filter(|r| !is_detached_in(self.detached, r.id));
-        let timers = live.filter_map(|r| host_deadline(&r.target, host_timers)).min();
-        let calls = self.service_deadline(now);
-        timers.into_iter().chain(calls).min().map(hypha_time::Time::from_nanos)
+        live.filter_map(|r| host_deadline(&r.target, host_timers))
+            .min()
+            .map(hypha_time::Time::from_nanos)
     }
 }
 

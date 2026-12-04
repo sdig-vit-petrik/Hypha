@@ -16,16 +16,6 @@ use crate::boundary::{
     borrow_bytes, borrow_str, handle_mut, handle_ref, read_in, take_box, try_guard, write_out,
 };
 
-mod services;
-
-pub use services::{
-    HYPHA_STEP_REQUEST_DEFERRED, HYPHA_STEP_REQUEST_FAILED, HYPHA_STEP_REQUEST_QUEUED,
-    HYPHA_STEP_REQUEST_REFUSED, HYPHA_STEP_REQUEST_REPLIED, HyphaStepRequestState,
-    HyphaStepRequestStateCallback, HyphaStepSentCallback, hypha_step_cycle_bind_service,
-    hypha_step_cycle_deliver_request, hypha_step_cycle_feed_call, hypha_step_cycle_request_state,
-    hypha_step_cycle_sent_calls,
-};
-
 /// One encoded payload slice passed into a headless step input.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -85,34 +75,30 @@ pub type HyphaStepCycleStep = Option<
 pub type HyphaStepBytesCallback =
     Option<extern "C" fn(bytes: *const u8, len: usize, context: *mut c_void)>;
 
-/// Create a headless cycle named `cycle_name` (`cycle_name_len` UTF-8 bytes) for a step test,
-/// with no node and no bus. `config` is null or a live configuration handle. `triggered` is
-/// nonzero for a triggered cycle (which allows `setDeadline()`).
+/// Create a headless cycle for a step test, with no node and no bus. `config` is null or a
+/// live configuration handle. `triggered` is nonzero for a triggered cycle (which allows
+/// `setDeadline()`).
 ///
 /// `*out` (null on refusal) is owned by the caller and freed with `hypha_step_cycle_destroy`.
-/// `InvalidArgument`: null `out`, non-UTF-8 name.
+/// `InvalidArgument`: null `out`.
 ///
 /// # Safety
-/// `config` is null or live for the call. `cycle_name` holds `cycle_name_len` bytes.
-/// `out` is null or writable.
+/// `config` is null or live for the call. `out` is null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_step_cycle_create(
     config: *const HyphaConfig,
-    cycle_name: *const c_char,
-    cycle_name_len: usize,
     triggered: u8,
     out: *mut *mut HyphaStepCycle,
 ) -> HyphaStatus {
     try_guard(|| {
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         let config = if config.is_null() { None } else { Some(unsafe { handle_ref(config) }?) };
-        let cycle = unsafe { borrow_str(cycle_name, cycle_name_len) }?;
-        let created = Box::new(step_cycle_create(config, cycle, triggered != 0));
+        let created = Box::new(step_cycle_create(config, triggered != 0));
         unsafe { write_out(out, Box::into_raw(created)) }
     })
 }
 
-/// Destroy `cycle` and all its fed inputs, outputs and services. Null is accepted.
+/// Destroy `cycle` and all its fed inputs and outputs. Null is accepted.
 ///
 /// # Safety
 /// `cycle` is null or a live handle that no thread uses during the call.

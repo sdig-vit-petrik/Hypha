@@ -39,7 +39,7 @@ ONLY_RULES=(
 )
 # The workspace crates an application or tool may use: the Rust SDK hypha_sdk, and
 # the test helpers. A tool's test may take hypha_node as a dev-dependency, to stand up
-# what the SDK has not, such as a service server.
+# what the SDK has not.
 APP_CRATES=("hypha_sdk" "hypha_testkit")
 APP_DEV_CRATES=("hypha_node")
 

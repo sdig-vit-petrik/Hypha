@@ -38,7 +38,6 @@ pub mod replay_restart;
 pub mod safe;
 pub mod sample;
 pub mod schema;
-pub mod service;
 pub mod status;
 pub mod subscriber;
 pub mod waitset;

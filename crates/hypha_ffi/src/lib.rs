@@ -23,7 +23,6 @@ mod loan;
 mod log;
 mod node;
 mod publisher;
-mod service;
 #[cfg(feature = "testing")]
 mod step_cycle;
 mod subscriber;
@@ -31,11 +30,9 @@ pub mod waitset;
 
 pub use abi::{
     HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP, HYPHA_ATTACH_SUBSCRIPTION,
-    HYPHA_ATTACH_TIMER, HYPHA_CALL_ANSWERED, HYPHA_CALL_BUSY, HYPHA_CALL_NO_SERVER,
-    HYPHA_CALL_NOT_SENT, HYPHA_CALL_REFUSED, HYPHA_CALL_SENT, HYPHA_CALL_SERVER_LOST,
-    HYPHA_CALL_TIMEOUT, HYPHA_CALL_TOO_LARGE, HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT,
-    HYPHA_CONFIG_VALUE_INT, HYPHA_CONFIG_VALUE_TEXT, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED,
-    HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP,
+    HYPHA_ATTACH_TIMER, HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT,
+    HYPHA_CONFIG_VALUE_TEXT, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
+    HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP,
     HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
     HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
     HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,
@@ -102,27 +99,14 @@ pub use hypha_node::subscriber::{
 pub use publisher::{
     hypha_publish_with_qos, hypha_publisher_destroy, hypha_publisher_subscriber_count,
 };
-pub use service::{
-    HYPHA_ANSWER_REFUSE, HYPHA_ANSWER_REPLY, HyphaCallDoneCallback, HyphaCallResult,
-    HyphaClientStatus, HyphaRequestView, HyphaServeCallback, HyphaServiceDesc, HyphaServicePolicy,
-    hypha_client_call, hypha_client_status, hypha_cycle_bind_client, hypha_cycle_bind_server,
-    hypha_cycle_call, hypha_cycle_next_result, hypha_cycle_requests, hypha_cycle_unread_results,
-    hypha_request_answer, hypha_request_defer, hypha_request_destroy, hypha_service_client_create,
-    hypha_service_client_destroy, hypha_service_server_create, hypha_service_server_destroy,
-};
 #[cfg(feature = "testing")]
 pub use step_cycle::{
-    HYPHA_STEP_REQUEST_DEFERRED, HYPHA_STEP_REQUEST_FAILED, HYPHA_STEP_REQUEST_QUEUED,
-    HYPHA_STEP_REQUEST_REFUSED, HYPHA_STEP_REQUEST_REPLIED, HYPHA_STEP_SET_NEVER_ARRIVED,
-    HYPHA_STEP_SET_NOT_STAGNANT, HYPHA_STEP_SET_STAGNANT, HYPHA_STEP_SET_STALE,
-    HYPHA_STEP_SET_USABLE, HyphaStepBytesCallback, HyphaStepCycleStep, HyphaStepInputSpec,
-    HyphaStepOutputSpec, HyphaStepPayload, HyphaStepRequestState, HyphaStepRequestStateCallback,
-    HyphaStepSentCallback, hypha_step_cycle_bind_input, hypha_step_cycle_bind_output,
-    hypha_step_cycle_bind_service, hypha_step_cycle_create, hypha_step_cycle_deadline,
-    hypha_step_cycle_deliver_input, hypha_step_cycle_deliver_request, hypha_step_cycle_destroy,
-    hypha_step_cycle_feed_call, hypha_step_cycle_input_silence, hypha_step_cycle_request_state,
-    hypha_step_cycle_sent_calls, hypha_step_cycle_sent_outputs, hypha_step_cycle_set_input,
-    hypha_step_cycle_step,
+    HYPHA_STEP_SET_NEVER_ARRIVED, HYPHA_STEP_SET_NOT_STAGNANT, HYPHA_STEP_SET_STAGNANT,
+    HYPHA_STEP_SET_STALE, HYPHA_STEP_SET_USABLE, HyphaStepBytesCallback, HyphaStepCycleStep,
+    HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload, hypha_step_cycle_bind_input,
+    hypha_step_cycle_bind_output, hypha_step_cycle_create, hypha_step_cycle_deadline,
+    hypha_step_cycle_deliver_input, hypha_step_cycle_destroy, hypha_step_cycle_input_silence,
+    hypha_step_cycle_sent_outputs, hypha_step_cycle_set_input, hypha_step_cycle_step,
 };
 pub use subscriber::{
     hypha_subscribe_typed, hypha_subscriber_counters, hypha_subscriber_destroy,

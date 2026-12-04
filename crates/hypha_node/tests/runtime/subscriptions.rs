@@ -1,6 +1,6 @@
 //! One subscriber has one delivery style: a `WaitSet` attachment or owning receives. The
 //! second claim is refused and changes nothing. That a refused C attach fills no id and keeps
-//! its context stays in `hypha_ffi/tests/subscriber_delivery_mode.rs`.
+//! its context is tested once for every refusal in `hypha_ffi/tests/waitset_attach_entry.rs`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

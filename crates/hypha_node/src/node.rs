@@ -186,7 +186,7 @@ impl HyphaNode {
         self.sim.as_ref().is_some_and(|sim| sim.lockstep)
     }
 
-    /// Resolves a topic or service name: `~/x` becomes `/<node>/x`.
+    /// Resolves a topic name: `~/x` becomes `/<node>/x`.
     ///
     ///
     /// A CLI tool node has no `~/` names: every process of the tool holds its name.

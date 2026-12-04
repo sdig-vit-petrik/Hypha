@@ -100,7 +100,7 @@ Classes:
 | FM-41 | A process restarts for ever | A fault that returns at every start | Outside the item. hypha's own launcher gives up after repeated restarts, and it is a tool. | — | U | AoU-16 |
 | FM-42 | Two nodes take one name | Deployment error | The second node is refused while the first is alive. | `hypha_node/node_identity` | C | |
 | FM-43 | Nodes start in another order | Deployment, restart | No effect on what connects. | FSR-25; `hypha_iceoryx2/start_order_matrix` | C | |
-| FM-50 | The shared-memory volume is full | Volume too small; FM-03 | The writer is killed by SIGBUS, with a line that names the cause. It can be any node of the domain, the safety-related one included. | `hypha_ffi/bus_error_line`; `containerized-deployment.md` §3 | F | AoU-06 |
+| FM-50 | The shared-memory volume is full | Volume too small; FM-03 | The writer is killed by SIGBUS, with a line that names the cause. It can be any node of the domain, the safety-related one included. | `hypha_sys/bus_error_line`; `containerized-deployment.md` §3 | F | AoU-06 |
 | FM-51 | Too many publishers or subscribers on a topic | Deployment error; tools attached | The open is refused at start (`ResourceLimit`). Three subscriber slots of each topic are reserved for tools. | `hypha_iceoryx2/resource_qos` | C at start | AoU-13 |
 | FM-52 | Two nodes declare different limits for one topic | Build or configuration mismatch | The second is refused (`QosMismatch`), whatever the start order. | `hypha_iceoryx2/resource_qos` | C at start | |
 | FM-53 | The process runs out of heap | Leak, growth | *Not analysed.* | — | U | Open item O-2 |
@@ -184,7 +184,7 @@ application.
 | Item | The library `libhypha_ffi`, its C interface (`hypha/hypha_ffi.h`) and the C++ SDK headers (`hypha/`, `ros/` and the directories of the standard message packages, such as `std_msgs/` and `hypha_msgs/`) |
 | Version | The release tag; the C ABI revision of `abi.revision` is part of the library file name |
 | Platform | Linux on amd64 or arm64, one host ([release-policy.md](release-policy.md) §3) |
-| Function | Publish-subscribe communication between processes of one host over shared memory, with a checked frame around each message; periodic and triggered cycles with supervised inputs; services; timers; node parameters |
+| Function | Publish-subscribe communication between processes of one host over shared memory, with a checked frame around each message; periodic and triggered cycles with supervised inputs; timers; node parameters |
 | Not in the item | The tools (`hypha topic`, `record`, `play`, `launch` and the others), the ROS 1 bridge, the Foxglove adapter, simulated time and replay, the Rust SDK of the tools, the companions of `crates/hypha-cxx/companions/`, the examples |
 
 ### 6.2 What hypha does not detect

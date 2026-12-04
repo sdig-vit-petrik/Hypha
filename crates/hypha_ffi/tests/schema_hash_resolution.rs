@@ -13,24 +13,8 @@ const MD5: &str = "992ce8a1687cec8c8bd883ec73ca41d1";
 const DEFINITION: &str = "string data\n";
 
 unsafe fn advertise(node: *mut HyphaNode, topic: &str) -> *mut HyphaPublisher {
-    let mut publisher: *mut HyphaPublisher = ptr::null_mut();
-    let status = unsafe {
-        hypha_publish_with_qos(
-            node,
-            topic.as_ptr().cast(),
-            topic.len(),
-            DATA_TYPE.as_ptr().cast(),
-            DATA_TYPE.len(),
-            MD5.as_ptr().cast(),
-            MD5.len(),
-            DEFINITION.as_ptr().cast(),
-            DEFINITION.len(),
-            &HyphaPublisherOptions { latch: 0, loaned_samples: 0, qos: crate::common::test_qos() },
-            &raw mut publisher,
-        )
-    };
-    assert_eq!(status, HyphaStatus::Ok);
-    publisher
+    // SAFETY: the caller passes a live node.
+    unsafe { crate::common::replay::open_publisher(node, topic, DATA_TYPE, MD5, DEFINITION) }
 }
 
 #[test]

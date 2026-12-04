@@ -101,7 +101,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-12"
-tests = ["hypha_node/runtime", "hypha_ffi/subscriber_delivery_mode", "cxx:test_subscriber"]
+tests = ["hypha_node/runtime", "cxx:test_subscriber"]
 
 [[requirement]]
 id = "FSR-13"
@@ -249,27 +249,6 @@ tests = ["hypha_cycle/input_supervision", "cxx:test_input_supervision"]
 [[requirement]]
 id = "FSR-41"
 tests = ["hypha_node/runtime", "cxx:test_node_introspection"]
-
-[[requirement]]
-id = "FSR-42"
-tests = [
-  "hypha_iceoryx2/service_transport",
-  "hypha_sdk/service_calls",
-  "hypha_tools/service_cli",
-  "cxx:test_services",
-  "cxx:test_cycle_services",
-]
-
-[[requirement]]
-id = "FSR-43"
-tests = ["hypha_sdk/service_calls", "hypha_tools/service_cli", "cxx:test_services"]
-
-[[requirement]]
-id = "FSR-44"
-tests = [
-  "hypha_tools/service_lockstep",
-  "cxx:test_cycle_services",
-]
 
 # Non-functional requirements
 

@@ -96,8 +96,6 @@ diagnostics; reading them does not move the capture.
   after the send floor and a `clock_nanos` at or beyond T. A participant that holds a
   deadline reports less. On simulated time a cycle judges its inputs in data time
   (section 11.1); on host time, by host transport time.
-- Services are the request and reply of `Requests` and `Calls` ports, or of a plain
-  node's server and client (cpp-api.md §8).
 
 ### 6.3 Cycle failure
 
@@ -293,10 +291,6 @@ matter; at most 64. A trigger has its own silence limit, or none (an untimed tri
      another port's last step steps at that step's time, as on host time. One stamped before
      its own port's last step runs no step and is counted in `age_rejections_total`. Neither
      stops the run.
-   - Requests (`hypha::Requests`) and responses (`hypha::Calls`) are cut strictly before T
-     on both kinds of cycle. They were sent at an earlier value, which is settled. A peer
-     that takes no part in the replay (a tool, a plain node) is served and read at the
-     first step after its message came.
 6. Loops: a feedback loop made only of triggered cycles, or a cycle triggered by its own
    output, has no delay element: its instant never settles, and the scheduler stops after
    1000 rounds with an error naming the loop's nodes. Give a loop a delay element: a rate

@@ -130,30 +130,9 @@ impl Harness {
             },
             HyphaStatus::Ok
         );
-        let sub_qos = HyphaSubscriberOptions {
-            depth: 16,
-            no_publisher_warning_after_nanos: 0,
-            qos: hypha_ffi::HyphaQos::default(),
-        };
-        let mut subscriber = ptr::null_mut();
-        assert_eq!(
-            unsafe {
-                hypha_subscribe_typed(
-                    self.node,
-                    topic.as_ptr(),
-                    topic.as_bytes().len(),
-                    ptr::null(),
-                    0,
-                    md5.as_ptr(),
-                    md5.as_bytes().len(),
-                    std::ptr::null(),
-                    0,
-                    &raw const sub_qos,
-                    &raw mut subscriber,
-                )
-            },
-            HyphaStatus::Ok
-        );
+        let topic = topic.to_str().expect("topic text");
+        // SAFETY: the harness's node is live.
+        let subscriber = unsafe { common::replay::open_subscriber(self.node, topic, MD5, 16) };
         (publisher, subscriber)
     }
 

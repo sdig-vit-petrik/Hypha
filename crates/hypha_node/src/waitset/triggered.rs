@@ -115,9 +115,6 @@ impl CallbackDispatcher<'_> {
         let detached = self.detached;
         let cycle: &Cycle = self.cycle(state.cycle)?;
         state.observe(cycle, now)?;
-        if sim {
-            self.name_service_participants(cycle)?;
-        }
         let drain = if sim { DrainClock::Simulated } else { DrainClock::Host };
         crate::cycle::drain_inputs(cycle, drain)?;
         state.read_pending(cycle)?;

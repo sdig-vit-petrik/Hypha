@@ -5,8 +5,8 @@
 //! that has not yet mapped it when the publisher exits loses the sample.
 //!
 //! The type and its definition come from the topic's streams on the bus (a publisher's or a
-//! subscriber's), else from the message paths. The request is encoded as `hypha service
-//! call` encodes one (`msg_toml`).
+//! subscriber's), else from the message paths. The message is encoded from TOML
+//! (`msg_toml`).
 
 use std::path::PathBuf;
 use std::process::ExitCode;

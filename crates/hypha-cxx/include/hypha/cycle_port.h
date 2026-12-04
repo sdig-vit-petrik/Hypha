@@ -37,7 +37,6 @@ template <typename Step>
 class CycleRunner;
 struct StepLeave;
 struct StepEmission;
-class HarnessServices;
 
 /// @brief A failure of the step with the status the run reports. An output throws it
 ///        when a send is refused before the message reaches the library.
@@ -162,7 +161,6 @@ class Port
     friend class detail::CycleRunner;
     friend struct detail::StepLeave;
     friend struct detail::StepEmission;
-    friend class detail::HarnessServices;
     friend class testing::StepHarness;
 
     void setEmission(HyphaCycleEmission* emission)

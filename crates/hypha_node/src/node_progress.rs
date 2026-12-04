@@ -208,18 +208,3 @@ fn send_progress(
     reporter.sent_reported = sent_total;
     Ok(())
 }
-
-/// The ids of the nodes that publish on `/clock_progress`, sorted: the participants of
-/// the replay, this node among them. Empty outside the lockstep and before this node's
-/// own progress publisher is open.
-pub(crate) fn participant_ids(node: &HyphaNode, ids: &mut Vec<u128>) {
-    ids.clear();
-    if !node.in_lockstep() {
-        return;
-    }
-    if let Some(publisher) = crate::locked(&node.progress).publisher.as_ref() {
-        publisher.port.publisher_node_ids(ids);
-    }
-    ids.sort_unstable();
-    ids.dedup();
-}
