@@ -2,7 +2,7 @@
 # usage: scripts/check-vehicle.sh
 #
 # The vehicle build of libhypha_ffi (`--no-default-features`): the library without
-# simulated time and the replay (docs/design/replay-crate.md, #579). It checks that
+# simulated time and the replay (docs/architecture.md §2.2, #579). It checks that
 #   1. hypha_replay is not in the build's crate graph, so nothing in it can reach the replay;
 #   2. the library exports every C function the default build exports, so one header
 #      serves both builds;
