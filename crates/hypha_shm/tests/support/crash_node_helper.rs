@@ -6,6 +6,11 @@
     reason = "a module shared by several test binaries: each uses only some of it"
 )]
 
+/// `hypha_shm` runs on Linux only: elsewhere the helper does nothing.
+#[cfg(not(target_os = "linux"))]
+fn main() {}
+
+#[cfg(target_os = "linux")]
 fn main() {
     use std::io::Write as _;
 

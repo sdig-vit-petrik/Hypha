@@ -1,6 +1,7 @@
 //! The stream key of topic name overloading (#209) at its edges: the name limit, two type
 //! names of one definition, a reader of every schema, a stream without a definition,
 //! latching, and what one check of the other streams costs.
+#![cfg(target_os = "linux")]
 #![expect(
     clippy::expect_used,
     clippy::print_stdout,

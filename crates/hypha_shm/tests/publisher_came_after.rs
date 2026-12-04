@@ -1,6 +1,6 @@
 //! A subscriber tells a publisher port that came after it from one that may have sent before
 //! it (#247): the first owed it every frame.
-
+#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failed setup or receive is a test failure")]
 
 use hypha_core::port::TopicSpec;

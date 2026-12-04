@@ -1,7 +1,7 @@
 //! The probe of the streams of a topic: the records of a
 //! topic list its streams, and one open per stream reads its live publishers. Nothing is
 //! kept open, so a version that left leaves no record, no descriptor and no policy.
-
+#![cfg(target_os = "linux")]
 #![expect(
     clippy::expect_used,
     clippy::print_stdout,

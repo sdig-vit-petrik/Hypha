@@ -1,4 +1,5 @@
 //! A publisher sends up to its payload capacity and refuses larger messages.
+#![cfg(target_os = "linux")]
 
 mod support;
 use support::sealed_send;

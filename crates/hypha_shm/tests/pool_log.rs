@@ -1,5 +1,6 @@
 //! A bounded publisher says at start what its pool reserves, so a pool that is far too large
 //! is read in the log and not found in `/dev/shm` (issue 241).
+#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_core::port::{PayloadCapacity, QosPolicy, QosRequest, TopicSpec};

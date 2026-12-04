@@ -1,5 +1,5 @@
 //! Per-topic schema resolution over the RPC transport.
-
+#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;

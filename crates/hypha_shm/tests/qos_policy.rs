@@ -1,4 +1,5 @@
 //! A topic's service policy: declared, undeclared, stamped, and refused.
+#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;

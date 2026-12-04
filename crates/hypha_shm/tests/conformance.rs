@@ -1,4 +1,5 @@
 //! The behaviour every transport must show, checked against `hypha_shm`.
+#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;

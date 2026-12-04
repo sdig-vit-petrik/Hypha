@@ -1,4 +1,5 @@
 //! A latch must not outlive its publisher.
+#![cfg(target_os = "linux")]
 
 mod support;
 use support::sealed_send;

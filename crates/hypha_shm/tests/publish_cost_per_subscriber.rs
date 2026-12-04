@@ -15,7 +15,7 @@
 //! - on Linux, `/proc/self/maps` names the file and the offset behind each address,
 //!   and they are the publisher's for every subscriber. This is the proof of one
 //!   shared sample, and it runs on Linux only.
-
+#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failed setup or receive is a test failure")]
 
 use std::collections::BTreeSet;

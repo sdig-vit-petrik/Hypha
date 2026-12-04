@@ -1,5 +1,5 @@
 //! Every creation order of publisher, subscriber and wildcard subscriber communicates.
-
+#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;

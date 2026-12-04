@@ -1,4 +1,5 @@
 //! The graph event wakes a `WaitSet` on a new subscriber, and the latched sample reaches it.
+#![cfg(target_os = "linux")]
 
 use std::time::Duration;
 
