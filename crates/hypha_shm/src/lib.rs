@@ -38,6 +38,13 @@ mod layout;
 mod masks;
 mod ring;
 
+/// The atomics of the lock-free parts, `ring` and `masks`. The loom test
+/// (`tests/loom.rs`) compiles those two modules again with loom's atomics in place of
+/// these.
+mod atomic {
+    pub(crate) use core::sync::atomic::{AtomicU64, Ordering};
+}
+
 /// Read a lock whose holder panicked: the guarded state stays consistent between steps.
 /// The crate's one recovery of a poisoned lock (`docs/rust-style.md`, "Locks").
 #[cfg(target_os = "linux")]
