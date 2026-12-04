@@ -20,7 +20,9 @@ pub(crate) const POLY: u32 = 0x82F6_3B78;
 ///
 /// In reflected bit order, bit 31 represents $x^0$ and bit 0 represents $x^{31}$.
 /// Advancing a raw CRC register by $N$ zero bytes equals multiplying it by
-/// $x^{8N} \bmod P(x)$.
+/// $x^{8N} \bmod P(x)$. Only the hardware kernels use it: Miri and other targets
+/// run the software table.
+#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
 pub(crate) mod gf2 {
     use super::POLY;
 
