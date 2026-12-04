@@ -24,6 +24,9 @@ Readers: an integrator who writes the safety case of a system that uses hypha.
 - Systematic faults of hypha itself, of the compiler and of the dependencies are
   not failure modes of a function and are not analysed here. What hypha requires of
   its dependencies is in [dependency-assessment.md](dependency-assessment.md).
+- The Linux kernel is pre-existing software with no safety certificate. IEC 61508-3
+  7.4.2.12 allows an item to rely on it when its failures are detected or cannot cause
+  harm. Section 3.7 analyses each kernel service the item calls on Linux.
 
 Classes:
 
@@ -124,6 +127,74 @@ Classes:
 | FM-74 | A tool acts in the domain of a safety function | `hypha play`, the bridge, a publishing tool started by mistake | It can publish on any topic (FM-20) and uses CPU and shared memory of the host. | — | U | AoU-13 |
 | FM-80 | Logging delays a thread | A slow or full disk; logging is synchronous | The thread that logs waits for the write. Repeated lines are throttled. | FSR-36 | U | AoU-20 |
 
+### 3.7 Kernel services (Linux)
+
+The services below are those the item calls on Linux, through `hypha_sys`, `hypha_shm`,
+`hypha_time` and `hypha_log`. The calls `getrlimit`, `setrlimit` and `timerfd` serve
+only the iceoryx2 backend, which the item does not use on Linux. Process scheduling
+(`setpriority`, `sched_setscheduler`, `sched_setaffinity`), the parent-death signal and
+the read-only map of a recording serve the tools, which are outside the item.
+
+| Service | Calls | Use | When |
+|---|---|---|---|
+| Domain files | `mkdir`, `open`, `ftruncate`, `unlink`, `readdir`, `stat` | The domain directory (mode 0700); segments, node files, schema records (mode 0600); the owner check of the directory | Start-up, graph change |
+| Reservation | `posix_fallocate` | The control part of a segment at creation; a payload slot at its first loan, or every slot at creation with `HYPHA_BOUNDED_MEMORY=1` | Start-up, first loan of a slot |
+| Shared mappings | `mmap` (`MAP_SHARED`), `munmap` | The control part, read-write in every port; the payload, read-write in the publisher and `PROT_READ` in subscribers | Start-up; each data access is a memory access |
+| File locks | `flock` | `registry.lock` for every change of a domain's tables, waited for at most 2 s; `nodes/<id>.node`, held for a node's life, is its liveness | Start-up, graph change, discovery |
+| Wake-ups | `AF_UNIX` datagram socket: `bind`, `sendto`, `recv` | One socket for each `WaitSet`; one byte for each wake-up | Each send to an event-driven subscriber |
+| Timed wait | `ppoll` | The wait of a `WaitSet` until its earliest deadline, its next tick or the 1 s backstop | Each turn |
+| Monotonic clock | `clock_gettime(CLOCK_MONOTONIC)` | Send times, ages, deadlines, periods | Each send, receive and turn |
+| Free space | `statvfs` | A warning at open when a full pool does not fit in `/dev/shm` | Start-up |
+| Signals | `sigaction` | SIGINT and SIGTERM stop the nodes; SIGBUS writes a line that names a full `/dev/shm` | Start-up; delivery at any time |
+| Console | `fstat`, `send` (`MSG_DONTWAIT`), `open` (`O_NONBLOCK`), `write` | Log lines to standard error without waiting | Each log line |
+| Scheduling and memory | No call: the scheduler, page faults and the heap | The CPU time of each thread; the memory of the process | Always |
+
+| ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
+|---|---|---|---|---|---|---|
+| FM-90 | A file operation fails | `/dev/shm` missing, full or not writable; too many open files | The node, port or `WaitSet` is not created, and the cause is logged. | — | C at start | |
+| FM-91 | The domain directory belongs to another user | Two users or a container with another UID share `/dev/shm` | Refused at open; the log names the directory's owner and the process's UID. | — | C at start | AoU-12 |
+| FM-92 | A file of a running domain is removed or truncated | An operator or another process of the UID | A removed file stays mapped by its users, but a new port cannot find it: its inputs stay `NeverArrived` (FM-73). A reader of a truncated segment ends with SIGBUS. | — | U | AoU-12, AoU-13 |
+| FM-93 | No space for a reservation | `/dev/shm` full; FM-03 | The creation, or the first loan of the slot, returns `ResourceLimit` and the log names the topic and the size. No write can raise SIGBUS (SHM-D1). With `HYPHA_BOUNDED_MEMORY=1` each slot is reserved at creation. FM-50 describes the iceoryx2 backend. | `hypha_shm/shm_capacity`, `hypha_shm/bounded_memory` | R (C at start when bounded) | AoU-05, AoU-06 |
+| FM-94 | A reservation succeeds without its pages | `/dev/shm` is not a tmpfs; kernel defect | A later write raises SIGBUS. The handler writes one line and the writer ends. | `hypha_sys/bus_error_line` | F | AoU-23 |
+| FM-95 | An access to a mapping waits for a page | A swapped-out page; the first touch of a slot | The thread waits for the kernel. The delay shows as FM-16, FM-32 or FM-33. | — | R (cycle input, period), U (plain subscriber) | AoU-24 |
+| FM-96 | A mapping shows wrong bytes | Memory fault; kernel defect; a stray write | In a frame, the CRC refuses it (FM-10). In the slot masks, rings and tables, nothing detects it (FM-23). | `hypha_core/frame_validation` | C (frame), U (control part) | AoU-09, O-1 |
+| FM-97 | A subscriber writes into a payload | A defect in the subscriber's process | The payload is mapped `PROT_READ` in a subscriber (SHM-D2): the write faults and ends that subscriber (FM-40). The publisher and the other subscribers keep working. A process that maps the file writable on its own is not stopped. | — | F (subscriber) | AoU-12 |
+| FM-98 | The registry lock is not granted | Its holder is stopped, hangs or is traced | The waiter gives up after 2 s. The open or graph change fails with backend code 20 and a log line. The data path takes no lock. | — | R | AoU-16 |
+| FM-99 | A node's file lock outlives it, or is lost while it lives | Kernel defect; `/dev/shm` is not local | A dead node seen alive keeps its ports and slots until a node of its name starts (FM-40, FM-01). A live node seen dead can be reclaimed by a second node of its name, and FM-42 fails. | `hypha_shm` unit test `an_unlocked_node_file_is_a_dead_node` | U | AoU-23 |
+| FM-100 | A wake-up fails | The `WaitSet`'s socket is gone; the send fails | Counted (`transport.failed_notifications`). The sample stays in the ring. The reader takes it at its next wake-up, at the latest at the 1 s backstop of its wait. | `hypha_shm/waitset_wake_cadence` | R | AoU-21 |
+| FM-101 | A wake-up is lost silently or arrives late | Kernel defect; load | The reader takes the sample at its next wake-up, at the latest at the 1 s backstop. A cycle input is `Stale` past its `silence_ms`. | — | R (cycle input), U (callback, up to 1 s late) | AoU-21 |
+| FM-102 | The `WaitSet`'s socket cannot be bound | `/dev/shm` full or not writable | The `WaitSet` is not created (backend code 32). | — | C at start | |
+| FM-103 | The wait fails | `ppoll` returns an error other than `EINTR` | The run ends with backend code 34 and a log line, and returns the failure. A signal (`EINTR`) only starts the next turn. | — | R | AoU-04 |
+| FM-104 | The wait ends late | Scheduling; interrupts; timer slack, 50 µs by default for a thread that is not real-time | A missed tick is counted (FM-33). A late input is judged by its age (FM-16). | `hypha_shm/waitset_timed_wake` | R | AoU-25 |
+| FM-105 | The wait never ends | Kernel defect; the thread is stopped | As FM-31. | — | U | AoU-01 |
+| FM-106 | The monotonic clock jumps forward or runs fast | Clock-source defect; NTP slew (at most 0.05 %) | Ages grow early: inputs turn `Stale`, and periods are counted as missed. | — | R | AoU-26 |
+| FM-107 | The monotonic clock stops or runs slow | Clock-source defect; the host suspends (`CLOCK_MONOTONIC` stops in suspend) | Ages do not grow: an old input stays `Usable`. Timers run late without a count. | — | U | AoU-01, AoU-26 |
+| FM-108 | SIGINT or SIGTERM does not stop a node | The application blocks the signal or replaces the handler | The node runs on until a supervisor ends it (FM-40). | — | U | AoU-16 |
+| FM-109 | Another process signals or traces a node | A process of the domain's UID, or root | SIGSTOP or a tracer acts as FM-31; SIGKILL as FM-40. | — | U | AoU-12 |
+| FM-110 | Standard error is not read | A full pipe or socket | The line is dropped and counted. The next line written says how many were lost. The thread does not wait. | `hypha_log/console_nonblocking` | R | |
+| FM-111 | A thread gets no CPU in time | Priority; other work on the CPU; real-time throttling; interrupts | As FM-32 and FM-33: counted, no deadline guaranteed. | — | R | AoU-01, AoU-25 |
+| FM-112 | The kernel ends a process for want of memory | The host runs out of memory; the OOM killer | As FM-40. The process it ends can be the safety-related one. | — | F | AoU-27, O-2 |
+
+### 3.8 Freedom from interference between processes
+
+- Process isolation: the kernel keeps each process's private memory out of reach of
+  other processes. A fault of one node reaches another only through the domain's files,
+  a signal, a tracer, or the CPU and memory they share.
+- The domain's files: each file is mode 0600 in a directory of mode 0700, and a domain
+  directory owned by another UID or GID is refused (FM-91). Every process of the
+  dedicated UID (§2.2), and root, can still write any file of the domain, signal its
+  processes and trace them (FM-92, FM-109). AoU-12 covers this.
+- Payloads: a subscriber maps each payload `PROT_READ` (SHM-D2), so a stray write in a
+  subscriber ends that subscriber and cannot change what other readers see (FM-97).
+  The control part is writable by every port of the stream (FM-96, O-1).
+- Time: hypha creates no thread and sets no priority (§2.4). The scheduler shares the
+  CPU between processes; AoU-25 makes the safety-related threads win. A late thread is
+  counted (FM-104, FM-111), not prevented.
+- Resources: `/dev/shm` and memory are shared by every process of the host (FM-93,
+  FM-112). AoU-06 and AoU-27 bound them.
+- What the kernel fails to do and hypha cannot detect rests on AoU-23: the watchdog and
+  safe state of AoU-01 outside hypha remain the last measure.
+
 ## 4. Assumptions of use
 
 What the integrator must ensure. Each is a condition of any claim made for hypha;
@@ -142,7 +213,7 @@ together with section 6 they are what an integrator needs from hypha.
 | AoU-09 | The residual error probability of the 32-bit checksum for the frame sizes in use fits the budget of the safety function, or the payload carries its own check (AoU-10). |
 | AoU-10 | A safety function that needs protection from the data source to the data sink puts its own checksum, sequence and source identity in the payload and checks them on receipt. |
 | AoU-11 | Values that must be consistent are sent in one message. |
-| AoU-12 | Only hypha processes of one system run under the domain's UID, and nothing else can open its shared memory. |
+| AoU-12 | Only hypha processes of one system run under the domain's UID, and nothing else can open its shared memory. No process outside the system runs as root. |
 | AoU-13 | No tool, bridge or replay runs in the domain of a safety function in operation, or a system-level argument shows it cannot affect the function. |
 | AoU-14 | A restart of a producer is a defined event for its consumers. `Usable` means a fresh sample arrived, not that the producer has converged. |
 | AoU-15 | The work of a safety function runs in its own process, with no callback of lower integrity beside it: a node has one `WaitSet` and one thread, so every callback of the process shares them. |
@@ -153,6 +224,11 @@ together with section 6 they are what an integrator needs from hypha.
 | AoU-20 | A thread of a safety function does not log to a sink that can block, or its log level keeps the hot path silent. |
 | AoU-21 | A callback subscription whose data a safety function needs has a check of its own that the data keeps arriving (a cycle input with `silence_ms`, or a watchdog): hypha does not detect a sample left unread by a lost notification. |
 | AoU-22 | A `WaitSet` is used by one thread at a time: between runs by any thread, during a run by the thread that runs it and, from other threads, only by the calls the C header allows during a run. A call or a run that breaks this is refused with `InvalidState` and changes nothing (FM-37, #83); the application treats that status from a `WaitSet` call as a fault of its own threading. |
+| AoU-23 | The integrator accepts the Linux kernel as pre-existing software (IEC 61508-3 7.4.2.12) for the failures of section 3.7 classed U. Operation uses the kernel build the system was validated on. `/dev/shm` is a local tmpfs. The kernel has `CONFIG_SHMEM`, `CONFIG_TMPFS`, `CONFIG_FILE_LOCKING`, `CONFIG_UNIX` and `CONFIG_HIGH_RES_TIMERS`. |
+| AoU-24 | The host has no swap, or each safety-related process calls `mlockall(MCL_CURRENT \| MCL_FUTURE)` before it creates a node. A system that must not wait for a page in operation also sets `HYPHA_BOUNDED_MEMORY=1`. |
+| AoU-25 | On the aarch64 target the kernel is built with `PREEMPT_RT`. The safety-related threads run under `SCHED_FIFO` or `SCHED_RR`, above all work of lower integrity, on CPUs the integrator chooses. The integrator sets the real-time throttling (`kernel.sched_rt_runtime_us`) by analysis. |
+| AoU-26 | The host does not suspend in operation. Its clock source keeps `CLOCK_MONOTONIC` within the rate tolerance of the safety function. |
+| AoU-27 | The host cannot run out of memory in operation, or the safety-related processes are exempt from the OOM killer (`oom_score_adj` of -1000) and memory cgroups limit the other processes. |
 
 ## 5. Open items
 
@@ -183,7 +259,7 @@ application.
 |---|---|
 | Item | The library `libhypha_ffi`, its C interface (`hypha/hypha_ffi.h`) and the C++ SDK headers (`hypha/`, `ros/` and the directories of the standard message packages, such as `std_msgs/` and `hypha_msgs/`) |
 | Version | The release tag; the C ABI revision of `abi.revision` is part of the library file name |
-| Platform | Linux on amd64 or arm64, one host ([release-policy.md](release-policy.md) §3) |
+| Platform | Linux on amd64 or arm64, one host ([release-policy.md](release-policy.md) §3), with a kernel set up as AoU-23 to AoU-27 state |
 | Function | Publish-subscribe communication between processes of one host over shared memory, with a checked frame around each message; periodic and triggered cycles with supervised inputs; timers; node parameters |
 | Not in the item | The tools (`hypha topic`, `record`, `play`, `launch` and the others), the ROS 1 bridge, the Foxglove adapter, simulated time and replay, the Rust SDK of the tools, the examples |
 
