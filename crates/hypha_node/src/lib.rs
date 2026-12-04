@@ -38,7 +38,7 @@ pub mod sample;
 pub mod schema;
 pub mod status;
 pub mod subscriber;
-mod timeline;
+pub mod timeline;
 pub mod waitset;
 pub use waitset::{
     HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, HyphaAttachmentId,

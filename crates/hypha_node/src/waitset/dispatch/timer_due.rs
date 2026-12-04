@@ -23,7 +23,7 @@ pub(crate) fn anchor_at_first_run(
 
 /// Observe `timer` at `now`, with the periods this observation skipped: the `missed` of
 /// the callback, not the running total.
-pub(crate) fn observe_with_delta(
+pub fn observe_with_delta(
     timer: &mut hypha_core::timer::Timer,
     now: hypha_time::Time,
 ) -> (hypha_core::timer::Observation, u64) {

@@ -65,7 +65,7 @@ const _: () = {
 /// Everything a step mutates is in `step`, borrowed for the step: a call that lands
 /// inside a step finds it borrowed and returns `InvalidState`. What another thread may
 /// read is in `snapshots`.
-pub(crate) struct Cycle {
+pub struct Cycle {
     /// Names this cycle in its `WaitSet`'s registrations.
     pub(crate) id: CycleId,
     pub(crate) snapshots: Arc<CycleSnapshots>,
@@ -112,12 +112,15 @@ pub(crate) struct CycleStep {
 }
 
 impl Cycle {
-    pub(crate) fn name(&self) -> &str {
+    /// The cycle's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
         &self.snapshots.name
     }
 
     /// The period of this cycle in nanoseconds, zero for a triggered cycle.
-    pub(crate) fn period_nanos(&self) -> i64 {
+    #[must_use]
+    pub fn period_nanos(&self) -> i64 {
         self.snapshots.period_nanos
     }
 
@@ -164,9 +167,11 @@ impl Drop for Cycle {
 
 /// The driver settings of an uncommitted cycle.
 #[derive(Debug, Clone)]
-pub(crate) struct DriverSetup {
-    pub(crate) options: HyphaClockDriverOptions,
-    pub(crate) expected: Vec<String>,
+pub struct DriverSetup {
+    /// The start value, the acknowledgement timeout and the real-time factor.
+    pub options: HyphaClockDriverOptions,
+    /// The participants the driver waits for, by node name.
+    pub expected: Vec<String>,
 }
 
 /// Makes the uncommitted rate cycle `cycle` of `set` drive `/clock` with `options`.

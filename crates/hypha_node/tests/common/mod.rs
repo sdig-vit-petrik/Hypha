@@ -104,6 +104,7 @@ impl Bus {
     /// A node; `first` takes the binary's turn, and `clock_topic` puts it on `/clock`, in
     /// the lockstep when true. The variables are set for the creation only.
     fn create(label: &str, table: Option<&str>, first: bool, clock_topic: Option<bool>) -> Self {
+        hypha_replay::install();
         let serial = first.then(|| SERIAL.lock().unwrap_or_else(PoisonError::into_inner));
         let name = hypha_testkit::unique_name(label);
         let file = table.map(|text| {

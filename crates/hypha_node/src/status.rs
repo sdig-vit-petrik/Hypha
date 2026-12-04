@@ -141,7 +141,8 @@ pub enum Error {
 impl Error {
     /// The error a status of a lower layer stands for. A status that is not an
     /// error is `Backend`: the lower layer broke its contract.
-    pub(crate) const fn from_status(status: HyphaStatus) -> Self {
+    #[must_use]
+    pub const fn from_status(status: HyphaStatus) -> Self {
         Self::from_code(status as i32)
     }
 

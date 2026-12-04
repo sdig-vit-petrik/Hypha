@@ -1,0 +1,198 @@
+//! A cycle that drives `/clock` for a simulator: it publishes the start value with no
+//! step; once the participants settled the current value, it announces the earliest event
+//! any of them knows of before its next step, or steps at the next value and only then
+//! publishes `/clock` for it. It settles a value in rounds, as `hypha play` does.
+
+use std::time::{Duration, Instant};
+
+use hypha_core::message::DecodeOwned as _;
+use hypha_cycle::clock_barrier::{
+    Activity, DriverAction, DriverOptions, DriverSchedule, clock_payload,
+};
+use hypha_msgs::hypha_msgs::ReplayProgress;
+
+use hypha_node::cycle::{Cycle, DriverSetup};
+use hypha_node::node::HyphaNode;
+use hypha_node::status::{Error, HyphaStatus};
+use hypha_node::timeline::{
+    CycleClock, FrameworkInput, FrameworkOutput, FrameworkTopic, Progression, Received, StepRunner,
+    topic_has_live_publisher,
+};
+use hypha_node::waitset::HyphaWaitSet;
+
+/// How often the driver looks for acknowledgements, as `hypha play` does.
+pub(crate) const ACK_POLL_INTERVAL: Duration = Duration::from_millis(1);
+
+/// The identity of the `/clock` frames the driver sends.
+const CLOCK: FrameworkTopic<'static> = FrameworkTopic {
+    topic: "/clock",
+    data_type: "rosgraph_msgs/Clock",
+    md5: hypha_node::clock::CLOCK_MD5,
+};
+
+/// The clock of one driver cycle. Dropping it turns simulated time off.
+pub(crate) struct DriverClock {
+    schedule: DriverSchedule,
+    lockstep: bool,
+    clock: FrameworkOutput,
+    progress: FrameworkInput,
+}
+
+impl Drop for DriverClock {
+    fn drop(&mut self) {
+        hypha_node::clock::clock_disable_sim_time();
+    }
+}
+
+impl DriverClock {
+    /// Enable simulated time at the driver's start value, and open its `/clock` output and
+    /// `/clock_progress` input. On failure simulated time is off again; the caller
+    /// attaches the clock with a wake of [`ACK_POLL_INTERVAL`].
+    ///
+    /// # Errors
+    /// `InvalidArgument` for an invalid setting, `InvalidState` when another process
+    /// publishes `/clock`, and the status of an endpoint that does not open.
+    pub(crate) fn open(
+        set: &HyphaWaitSet,
+        cycle: &Cycle,
+        setup: &DriverSetup,
+    ) -> Result<Self, Error> {
+        let registration = cycle;
+        let factor = setup.options.real_time_factor;
+        let lockstep = hypha_cycle::clock_barrier::lockstep_from_env().map_err(|reason| {
+        log::error!(target: "hypha", "hypha: clock driver '{}' is refused: {reason}", registration.name());
+        Error::InvalidArgument
+    })?;
+        if !lockstep && !setup.expected.is_empty() {
+            log::debug!(target: "hypha", "hypha: clock driver '{}' runs open loop and does not wait for '{}'", registration.name(), setup.expected.join("', '"));
+        }
+        let options = DriverOptions {
+            start_nanos: setup.options.start_nanos,
+            period_nanos: registration.period_nanos(),
+            timeout: Duration::from_nanos(setup.options.timeout_nanos),
+            real_time_factor: (factor > 0.0).then_some(factor),
+            expected: setup.expected.clone(),
+            lockstep,
+        };
+        let schedule = match DriverSchedule::new(options, Instant::now()) {
+            Ok(schedule) => schedule,
+            Err(reason) => {
+                log::error!(target: "hypha", "hypha: clock driver '{}' is refused: {reason}", registration.name());
+                return Err(Error::InvalidArgument);
+            }
+        };
+        let node = set.node();
+        // One clock per bus: another process that publishes `/clock` would fight this one,
+        // whatever schema it sends it with, as `hypha play` judges it; a dead node's port is
+        // no publisher.
+        if topic_has_live_publisher(node, CLOCK.topic)? {
+            log::error!(target: "hypha", "hypha: clock driver '{}' is refused: another process already publishes /clock in this domain", registration.name());
+            return Err(Error::InvalidState);
+        }
+        let capacity = hypha_core::port::PayloadCapacity::Growable;
+        let clock = FrameworkOutput::open(node, CLOCK, "time clock", capacity)?;
+        // Each publisher has its own queue, so one node's reports never evict another's.
+        let depth = hypha_cycle::clock_barrier::PROGRESS_DEPTH;
+        let progress = FrameworkInput::open(node, crate::progress::PROGRESS, depth)?;
+        hypha_node::clock::clock_enable_sim_time(setup.options.start_nanos)?;
+        // From here a failure drops the driver, which turns simulated time off again.
+        Ok(Self { schedule, lockstep, clock, progress })
+    }
+}
+
+impl CycleClock for DriverClock {
+    /// A driver decides its own steps: it is due on every turn.
+    fn observe(
+        &mut self,
+        _now: hypha_time::Time,
+        _node: &HyphaNode,
+        _cycle: &Cycle,
+    ) -> Result<bool, HyphaStatus> {
+        Ok(true)
+    }
+
+    /// One turn of the driver: read the reports, then step, announce, wait or fail as its
+    /// schedule says.
+    fn run(&mut self, steps: &mut StepRunner<'_, '_>) -> Progression {
+        self.turn(steps).unwrap_or_else(|status| steps.fail(status))
+    }
+}
+
+impl DriverClock {
+    fn turn(&mut self, steps: &mut StepRunner<'_, '_>) -> Result<Progression, Error> {
+        let cycle = steps.cycle();
+        let own = hypha_node::node::node_name(steps.node());
+        let state = self;
+        let limit = state.progress.depth().saturating_add(1);
+        // Open loop: no report is read.
+        let limit = if state.lockstep { limit } else { 0 };
+        for _ in 0..limit {
+            let received = state.progress.receive(|sample| {
+                ReplayProgress::decode_from(sample.payload()).map_err(|_| Error::CorruptPayload)
+            });
+            let report = match received {
+                Received::Sample(report) => report?,
+                Received::Refused => continue,
+                Received::Empty | Received::Failed(_) => break,
+            };
+            if report.node != own {
+                let activity = Activity { next_nanos: report.next_nanos, sent: report.sent };
+                state.schedule.observe_activity(
+                    &report.node,
+                    report.clock_nanos,
+                    report.clock_sent_nanos,
+                    activity,
+                    Instant::now(),
+                );
+            }
+        }
+        match state.schedule.next(Instant::now()) {
+            DriverAction::Wait => Ok(Progression::Continue),
+            DriverAction::Exhausted => {
+                log::error!(target: "hypha", "hypha: clock driver '{}': the next clock value is not representable", cycle.name());
+                Err(Error::InvalidState)
+            }
+            DriverAction::Announce { value } => {
+                publish_clock(state, value)?;
+                Ok(Progression::Continue)
+            }
+            DriverAction::Unsettled { busy } => {
+                log::error!(target: "hypha", "hypha: clock driver '{}': a /clock value does not settle: '{}' still send or hold steps at it after {} rounds, and no clock rises: a loop with no delay", cycle.name(), busy.join("', '"), hypha_cycle::clock_barrier::MAX_FRUITLESS_ROUNDS);
+                Err(Error::Timeout)
+            }
+            DriverAction::Fail { silent, last_clock_nanos } => {
+                let last = last_clock_nanos.map_or_else(
+                    || "it never reported".to_owned(),
+                    |nanos| format!("its last clock was {nanos} ns"),
+                );
+                log::error!(target: "hypha", "hypha: clock driver '{}': participant '{}' did not acknowledge: {last}", cycle.name(), silent.join("', '"));
+                Err(Error::Timeout)
+            }
+            DriverAction::Step { deadline } => {
+                hypha_node::clock::clock_set_sim_time(deadline)?;
+                steps.drain_inputs()?;
+                let decision = steps.step_at(deadline);
+                if decision != Progression::Continue {
+                    return Ok(decision);
+                }
+                publish_clock(state, deadline)?;
+                Ok(Progression::Continue)
+            }
+        }
+    }
+}
+
+/// Publish `/clock = nanos` and tell the schedule, with the floor taken just before.
+fn publish_clock(state: &mut DriverClock, nanos: i64) -> Result<(), Error> {
+    let payload = clock_payload(nanos).ok_or(Error::InvalidState)?;
+    let floor = u64::try_from(hypha_time::steady_now().nanos()).map_err(|_| Error::InvalidState)?;
+    state
+        .clock
+        .send_with(payload.len(), |buffer| {
+            buffer.copy_from_slice(&payload);
+            Ok(())
+        })
+        .map_err(Error::from_status)?;
+    state.schedule.sent(nanos, floor, Instant::now());
+    Ok(())
+}
