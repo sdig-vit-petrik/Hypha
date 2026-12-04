@@ -47,7 +47,7 @@ pub fn cycle_create(
 }
 
 /// The capture options of one binding.
-fn capture_options(
+pub(super) fn capture_options(
     selected: &HyphaCycleBindingOptions,
 ) -> Result<hypha_cycle::BindingOptions, Error> {
     let (mode, share) = match HyphaCycleInputMode::try_from(selected.mode) {
