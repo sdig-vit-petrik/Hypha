@@ -21,13 +21,19 @@ pub(crate) fn wanted_open_files(current: Option<u64>, maximum: Option<u64>) -> O
 /// A node with a few dozen ports passes macOS's 256, and then every service
 /// creation fails with an unnamed iceoryx2 `InternalFailure`.
 pub(crate) fn raise_open_file_limit() {
-    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-    let limit = getrlimit(Resource::Nofile);
+    let limit = match hypha_sys::open_file_limit() {
+        Ok(limit) => limit,
+        Err(cause) => {
+            log::warn!(target: "hypha/transport", "hypha: cannot read the open-file limit: {cause}; a node with many ports can fail with InternalFailure (raise it with ulimit -n)");
+            return;
+        }
+    };
     let Some(target) = wanted_open_files(limit.current, limit.maximum) else {
         return;
     };
     let soft = limit.current.unwrap_or_default();
-    if let Err(cause) = setrlimit(Resource::Nofile, Rlimit { current: Some(target), ..limit }) {
+    let raised = hypha_sys::Limit { current: Some(target), ..limit };
+    if let Err(cause) = hypha_sys::set_open_file_limit(raised) {
         log::warn!(target: "hypha/transport", "hypha: cannot raise the open-file limit from {soft} to {target}: {cause}; a node with many ports can fail with InternalFailure (raise it with ulimit -n)");
     }
 }
@@ -70,7 +76,7 @@ pub(crate) fn check(domain: &str, config: &Config) -> Result<(), String> {
     )?;
     #[cfg(target_os = "linux")]
     owned_entries(Path::new("/dev/shm"), |name| name.starts_with(&prefix), &mut entries)?;
-    let me = rustix::process::geteuid().as_raw();
+    let me = hypha_sys::effective_uid();
     let domain = if domain.is_empty() { "<default>" } else { domain };
     let Some((path, owner)) = foreign_owner(&entries, me) else {
         #[cfg(target_os = "linux")]
