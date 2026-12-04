@@ -11,23 +11,16 @@
 //! - `schema`: process-wide schema identity and definition cache
 //! - `port_limits`: input supervision requirement checks (`silence_ms`, `unsupervised`, `advisory`)
 //! - `timer_schedule` / `trigger_schedule`: deadline grids and triggered-cycle scheduling
-//! - `clock_barrier` / `replay_progress` / `replay_steps`: lockstep `/clock` replay rules
-//! - `process_restart`: the marker of a `/clock` rewind that the next node restarts for
 //! - `execution`: execution counters and snapshots
 
 #![forbid(unsafe_code)]
 
 mod capture;
-/// Acknowledgement rules of a lockstep `/clock`: the player and the clock driver.
-pub mod clock_barrier;
 mod execution;
 mod history;
 mod judgement;
 pub mod port_limits;
-pub mod process_restart;
 mod replay_fidelity;
-pub mod replay_progress;
-pub mod replay_steps;
 mod runtime;
 mod schema;
 mod supervision;

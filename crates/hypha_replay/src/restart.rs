@@ -8,10 +8,10 @@
 
 use std::time::{Duration, Instant};
 
-use hypha_cycle::clock_barrier::NAMED_START_TIMEOUT;
-use hypha_cycle::process_restart::RewindMarker;
+use crate::rules::clock_barrier::NAMED_START_TIMEOUT;
+use crate::rules::process_restart::RewindMarker;
 
-use hypha_cycle::replay_progress::ClockRead;
+use crate::rules::replay_progress::ClockRead;
 
 use hypha_node::node::{HyphaNode, node_name};
 use hypha_node::status::{Error, HyphaStatus};

@@ -96,7 +96,7 @@ pub mod clean {
 }
 pub mod clock;
 /// The acknowledgement rules of a lockstep `/clock`, shared with the clock driver.
-pub use hypha_node::safe::clock_barrier;
+pub use hypha_replay::rules::clock_barrier;
 pub(crate) mod ffi;
 mod follow;
 mod loan;

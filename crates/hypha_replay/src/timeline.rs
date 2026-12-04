@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use hypha_cycle::replay_progress::{ClockRead, ProgressTurn, progress_turn};
+use crate::rules::replay_progress::{ClockRead, ProgressTurn, progress_turn};
 
 use hypha_node::node::HyphaNode;
 use hypha_node::status::Error;
@@ -55,7 +55,7 @@ pub(crate) struct SimTimeline {
 /// `1` or `true` simulated time. Any other value is an error: a wrong deployment setting
 /// must stop the node.
 fn sim_time_requested() -> Result<bool, String> {
-    hypha_cycle::clock_barrier::switch_from_env(SIM_TIME_VARIABLE)
+    hypha_core::parameters::switch_from_env(SIM_TIME_VARIABLE)
 }
 
 /// Log one startup error and return the error that node creation reports for it.
@@ -71,7 +71,7 @@ fn report_invalid(cause: &str) -> Error {
 /// `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`.
 pub(crate) fn requested() -> Result<TimeMode, Error> {
     let lockstep =
-        hypha_cycle::clock_barrier::lockstep_from_env().map_err(|cause| report_invalid(&cause))?;
+        crate::rules::clock_barrier::lockstep_from_env().map_err(|cause| report_invalid(&cause))?;
     let use_sim_time = sim_time_requested().map_err(|cause| report_invalid(&cause))?;
     Ok(match (use_sim_time, lockstep) {
         (false, _) => TimeMode::Host,
@@ -209,7 +209,7 @@ impl Timeline for SimTimeline {
             ProgressTurn::Withdraw => self.leave(node, turn.waitset()),
             ProgressTurn::Offer(read) => {
                 let next = turn.next_event().and_then(|nanos| u64::try_from(nanos).ok());
-                let next = next.unwrap_or(hypha_cycle::replay_progress::NO_NEXT_EVENT);
+                let next = next.unwrap_or(crate::rules::replay_progress::NO_NEXT_EVENT);
                 self.report(node, turn.waitset(), read, next);
             }
         }

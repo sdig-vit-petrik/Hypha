@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hypha_cycle::StagedMessage;
-use hypha_cycle::clock_barrier::check_clock_value;
+use hypha_wire::ros_time::check_clock_value;
 
 use super::image::{EmissionView, ImageView, OutputBuffer};
 use super::source::CycleInputSource;
@@ -190,7 +190,7 @@ pub fn cycle_set_clock_driver(
     let mut registration = cycle.configurable(set)?;
     let factor = options.real_time_factor;
     if let Err(reason) = check_clock_value(options.start_nanos) {
-        return Err(crate::last_error::refuse(Error::InvalidArgument, &reason));
+        return Err(crate::last_error::refuse(Error::InvalidArgument, &reason.to_string()));
     }
     let refused = options.timeout_nanos == 0
         || !factor.is_finite()

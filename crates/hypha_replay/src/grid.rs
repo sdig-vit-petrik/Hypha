@@ -8,7 +8,8 @@
 
 use std::time::Instant;
 
-use hypha_cycle::replay_steps::{Step, Window, join_windows, nth_deadline, window_steps};
+use crate::rules::replay_steps::{Step, Window, join_windows, window_steps};
+use hypha_cycle::timer_schedule::nth_deadline;
 use hypha_cycle::timer_schedule::replay_periods;
 
 use hypha_cycle::TIME_BASE_BOUND_PERIODS;

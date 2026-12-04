@@ -5,10 +5,10 @@
 
 use std::time::{Duration, Instant};
 
-use hypha_core::message::DecodeOwned as _;
-use hypha_cycle::clock_barrier::{
+use crate::rules::clock_barrier::{
     Activity, DriverAction, DriverOptions, DriverSchedule, clock_payload,
 };
+use hypha_core::message::DecodeOwned as _;
 use hypha_msgs::hypha_msgs::ReplayProgress;
 
 use hypha_node::cycle::{Cycle, DriverSetup};
@@ -59,7 +59,7 @@ impl DriverClock {
     ) -> Result<Self, Error> {
         let registration = cycle;
         let factor = setup.options.real_time_factor;
-        let lockstep = hypha_cycle::clock_barrier::lockstep_from_env().map_err(|reason| {
+        let lockstep = crate::rules::clock_barrier::lockstep_from_env().map_err(|reason| {
         log::error!(target: "hypha", "hypha: clock driver '{}' is refused: {reason}", registration.name());
         Error::InvalidArgument
     })?;
@@ -92,7 +92,7 @@ impl DriverClock {
         let capacity = hypha_core::port::PayloadCapacity::Growable;
         let clock = FrameworkOutput::open(node, CLOCK, "time clock", capacity)?;
         // Each publisher has its own queue, so one node's reports never evict another's.
-        let depth = hypha_cycle::clock_barrier::PROGRESS_DEPTH;
+        let depth = crate::rules::clock_barrier::PROGRESS_DEPTH;
         let progress = FrameworkInput::open(node, crate::progress::PROGRESS, depth)?;
         hypha_node::clock::clock_enable_sim_time(setup.options.start_nanos)?;
         // From here a failure drops the driver, which turns simulated time off again.
@@ -157,7 +157,7 @@ impl DriverClock {
                 Ok(Progression::Continue)
             }
             DriverAction::Unsettled { busy } => {
-                log::error!(target: "hypha", "hypha: clock driver '{}': a /clock value does not settle: '{}' still send or hold steps at it after {} rounds, and no clock rises: a loop with no delay", cycle.name(), busy.join("', '"), hypha_cycle::clock_barrier::MAX_FRUITLESS_ROUNDS);
+                log::error!(target: "hypha", "hypha: clock driver '{}': a /clock value does not settle: '{}' still send or hold steps at it after {} rounds, and no clock rises: a loop with no delay", cycle.name(), busy.join("', '"), crate::rules::clock_barrier::MAX_FRUITLESS_ROUNDS);
                 Err(Error::Timeout)
             }
             DriverAction::Fail { silent, last_clock_nanos } => {

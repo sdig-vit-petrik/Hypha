@@ -65,7 +65,7 @@ pub use hypha_core::port::{
     topic_matches_pattern,
 };
 pub use hypha_core::{message, parameters};
-pub use hypha_cycle::{ResolvedIdentity, clock_barrier};
+pub use hypha_cycle::ResolvedIdentity;
 pub use hypha_iceoryx2::qos::{DEFAULT_MAX_DEPTH, PoolSize, RESERVED_OBSERVER_SUBSCRIBERS};
 pub use hypha_msgdef as msgdef;
 pub use hypha_msgs as msgs;

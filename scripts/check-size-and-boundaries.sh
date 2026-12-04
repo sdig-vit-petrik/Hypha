@@ -22,11 +22,10 @@ if [[ -n "$thread_spawns" ]]; then
 fi
 
 # 2. Environment-variable reads in crates/*/src/ stay in their single owning modules.
-env_allowlist='crates/hypha_core/src/parameters_load.rs
+env_allowlist='crates/hypha_core/src/parameters.rs
+crates/hypha_core/src/parameters_load.rs
 crates/hypha_iceoryx2/src/domain.rs
-crates/hypha_node/src/node.rs
-crates/hypha_node/src/replay_restart.rs
-crates/hypha_cycle/src/clock_barrier.rs'
+crates/hypha_replay/src/rules/clock_barrier.rs'
 env_reads="$(git grep -lE 'env::var(_os)?\b' -- 'crates/*/src/*' | grep -vxF -f <(printf '%s\n' "$env_allowlist") || true)"
 if [[ -n "$env_reads" ]]; then
   echo "FAIL: env::var read outside the allowed config modules in crates/*/src/:" >&2

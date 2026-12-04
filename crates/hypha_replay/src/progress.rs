@@ -1,13 +1,13 @@
 //! The node's side of the replay progress contract: the publisher of `/clock_progress`,
 //! the reads of `/clock` the node has seen and the offers of its `WaitSet`s. The rules are
-//! in `hypha_cycle::replay_progress`. The state lives in the node's [`SimTimeline`].
+//! in `crate::rules::replay_progress`. The state lives in the node's [`SimTimeline`].
 
 use std::sync::MutexGuard;
 
 use hypha_msgs::hypha_msgs::ReplayProgress;
 
-use hypha_cycle::replay_progress::PROGRESS_TOPIC;
-use hypha_cycle::replay_progress::{self as runtime, ClockRead, REPLAY_PROGRESS_DEFINITION};
+use crate::rules::replay_progress::PROGRESS_TOPIC;
+use crate::rules::replay_progress::{self as runtime, ClockRead, REPLAY_PROGRESS_DEFINITION};
 use hypha_node::node::HyphaNode;
 use hypha_node::status::HyphaStatus;
 use hypha_node::timeline::{FrameworkOutput, FrameworkTopic};
@@ -146,7 +146,7 @@ fn send_due(node: &HyphaNode, reporter: &mut NodeProgress) {
 fn open_progress_publisher(node: &HyphaNode) -> Result<FrameworkOutput, HyphaStatus> {
     // The report of the longest node name; the node name makes the type variable.
     let capacity = hypha_core::port::PayloadCapacity::Bounded(
-        hypha_cycle::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES,
+        crate::rules::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES,
     );
     FrameworkOutput::open(node, PROGRESS, REPLAY_PROGRESS_DEFINITION, capacity)
         .map_err(HyphaStatus::from)

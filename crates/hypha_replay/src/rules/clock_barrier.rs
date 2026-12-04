@@ -16,16 +16,17 @@ pub const CLOCK_RESEND_INTERVAL: Duration = Duration::from_millis(200);
 /// The samples kept of `/clock_progress` for a node that is behind.
 pub const PROGRESS_DEPTH: usize = 8;
 
+use hypha_core::parameters::switch_from_env;
+use hypha_wire::ros_time::check_clock_value;
+
 /// The definition of `hypha_msgs/ReplayProgress` and the `next_nanos` of a participant that
 /// knows of no event, for a tool that reports as a participant does.
-pub use crate::replay_progress::{
+pub use crate::rules::replay_progress::{
     Activity, NO_NEXT_EVENT, REPLAY_PROGRESS_DEFINITION as PROGRESS_DEFINITION,
 };
 
 /// Bytes of a `rosgraph_msgs/Clock` payload: a ROS time, two `u32`.
 pub const CLOCK_PAYLOAD_BYTES: usize = 8;
-/// The first value, in seconds, that a `/clock` message cannot carry: it holds seconds in 32 bits.
-const CLOCK_SECONDS_LIMIT: i64 = 1 << 32;
 /// The largest `hypha_msgs/ReplayProgress` payload: name length prefix, the longest
 /// node name, three `u64` and one `u32`.
 pub const PROGRESS_MAX_PAYLOAD_BYTES: usize = 4 + hypha_core::port::MAX_NODE_NAME_LENGTH + 28;
@@ -38,34 +39,6 @@ pub const OPEN_LOOP_VARIABLE: &str = "HYPHA_OPEN_LOOP";
 /// refused instead of changing mode in silence.
 pub const RETIRED_LOCKSTEP_VARIABLES: [&str; 2] =
     ["HYPHA_ENABLE_LOCKSTEP", "HYPHA_REPLAY_LOCKSTEP"];
-
-/// The value `text` of the on/off environment variable `variable`: `1` or `true` is on,
-/// `0` or `false` is off, in any letter case.
-///
-/// # Errors
-/// A message naming the variable for any other text: a wrong deployment setting must stop
-/// the process.
-pub fn parse_switch(variable: &str, text: &str) -> Result<bool, String> {
-    if text == "1" || text.eq_ignore_ascii_case("true") {
-        Ok(true)
-    } else if text == "0" || text.eq_ignore_ascii_case("false") {
-        Ok(false)
-    } else {
-        Err(format!("{variable} must be 1, true, 0 or false, not '{text}'"))
-    }
-}
-
-/// The on/off environment variable `variable`; unset is off.
-///
-/// # Errors
-/// The message of [`parse_switch`], or one for a value that is not text.
-pub fn switch_from_env(variable: &str) -> Result<bool, String> {
-    match std::env::var(variable) {
-        Ok(text) => parse_switch(variable, &text),
-        Err(std::env::VarError::NotPresent) => Ok(false),
-        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{variable} is not readable text")),
-    }
-}
 
 /// Whether the environment keeps the replay lockstep: on unless [`OPEN_LOOP_VARIABLE`]
 /// turns it off.
@@ -83,21 +56,6 @@ pub fn lockstep_from_env() -> Result<bool, String> {
         ));
     }
     switch_from_env(OPEN_LOOP_VARIABLE).map(|open_loop| !open_loop)
-}
-
-/// Whether `/clock` can carry `nanos`: a driver's start value and every step after it.
-///
-/// # Errors
-/// A message naming the range when `nanos` is negative or 2^32 seconds or more.
-pub fn check_clock_value(nanos: i64) -> Result<(), String> {
-    const NANOS_PER_SECOND: i64 = 1_000_000_000;
-    if (0..CLOCK_SECONDS_LIMIT * NANOS_PER_SECOND).contains(&nanos) {
-        return Ok(());
-    }
-    Err(format!(
-        "the start clock value {nanos} ns is outside what /clock carries: 0 s up to, not \
-         including, {CLOCK_SECONDS_LIMIT} s"
-    ))
 }
 
 /// What the player has heard from one node.
