@@ -492,7 +492,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   player accepts a report only when its send time is at or after the chunk's
   floor, and a process that a backward seek restarted counts one only when it
   answers a `/clock` sample sent at or after the one it rejoined on
-  (`node_progress::epoch`). Only then is the clock value compared.
+  (`hypha_node/src/timeline/restart.rs`). Only then is the clock value compared.
 - Time going back restarts; nothing rewinds in place. A timer or cycle that sees
   simulated time go back, and a node on simulated time that reads a `/clock` lower than
   its last one, whatever it holds and in the open loop too (#130), end the run with

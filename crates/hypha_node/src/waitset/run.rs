@@ -144,7 +144,8 @@ pub fn waitset_run(
 
     // Only a deadline pauses the run; any other end leaves the replay.
     if reason != HYPHA_RUN_REASON_DEADLINE {
-        crate::node_progress::withdraw_progress(set.node(), std::ptr::from_ref(set) as usize);
+        let node = set.node();
+        node.timeline.leave(node, std::ptr::from_ref(set) as usize);
     }
 
     Ok(HyphaWaitSetRunReport { reason, status: status as i32, attachment, slow_callbacks })

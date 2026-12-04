@@ -67,7 +67,7 @@ Counted by function, over the tests and both live systems:
 So 80 % of the lines are in a function that application code ran at least once.
 
 The live systems add the whole lockstep path, which no playground test runs:
-`hypha_node/src/waitset/replay.rs`, `node_progress.rs`, and the clock barrier and replay progress of `hypha_runtime`.
+`hypha_node/src/waitset/replay.rs`, `hypha_node/src/timeline/`, and the clock barrier and replay progress of `hypha_cycle`.
 
 ### 3.3 What a zero means
 

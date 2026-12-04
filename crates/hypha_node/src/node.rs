@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::status::Error;
+use crate::timeline::TimeMode;
 
 /// A session on the bus. Opaque to the caller.
 ///
@@ -26,13 +27,10 @@ pub struct HyphaNode {
     /// The node's own execution configuration, created on first use. Released before
     /// `transport` drops the underlying iceoryx2 node.
     pub(crate) default_waitset: std::sync::Mutex<crate::waitset::WaitSetSlot>,
-    /// What the node holds for its own simulated time (`HYPHA_USE_SIM_TIME`); `None` on
-    /// host time. Declared before `transport`, so its inputs drop before the iceoryx2 node.
-    pub(crate) sim: Option<crate::node_progress::SimSession>,
-    /// The replay progress publisher and the reads of `/clock`. Kept by every node: one
-    /// that a process put on simulated time through the C ABI commits replay cycles and
-    /// reports too. Declared before `transport`.
-    pub(crate) progress: std::sync::Mutex<crate::node_progress::NodeProgress>,
+    /// Where the node's framework time comes from, and its part in a replay: its own
+    /// `/clock` input and its progress publisher. Declared before `transport`, so its
+    /// ports drop before the iceoryx2 node.
+    pub(crate) timeline: Box<dyn crate::timeline::Timeline>,
     /// Committed cycles of this node. A node with a clock driver runs no other cycle.
     pub(crate) committed_cycles: std::sync::atomic::AtomicUsize,
     /// True while a committed cycle of this node drives `/clock`.
@@ -60,37 +58,6 @@ pub struct HyphaNode {
     pub(crate) sent_samples: Arc<std::sync::atomic::AtomicU64>,
     /// Declared last so every port owned by `HyphaNode` drops before the iceoryx2 node.
     pub(crate) transport: hypha_iceoryx2::Iox2Transport,
-}
-
-/// The environment variable that switches a node to simulated time; a parameter file
-/// cannot turn simulated time on or off.
-const SIM_TIME_VARIABLE: &str = "HYPHA_USE_SIM_TIME";
-
-/// The line written once per process when a node starts on simulated time.
-const SIM_TIME_WARNING: &str =
-    "simulated time is on (HYPHA_USE_SIM_TIME): this node follows /clock";
-
-static SIM_TIME_WARNED: AtomicBool = AtomicBool::new(false);
-
-/// Whether the environment asks for simulated time: unset, `0` or `false` is host time,
-/// `1` or `true` simulated time. Any other value is an error: a wrong deployment setting
-/// must stop the node.
-fn sim_time_requested() -> Result<bool, String> {
-    hypha_cycle::clock_barrier::switch_from_env(SIM_TIME_VARIABLE)
-}
-
-fn warn_sim_time_once() {
-    let already_warned = SIM_TIME_WARNED.swap(true, Ordering::AcqRel);
-    if already_warned {
-        return;
-    }
-    log::warn!(target: "hypha", "{SIM_TIME_WARNING}");
-}
-
-/// Log one startup error and return the error that node creation reports for it.
-fn report_invalid(cause: &str) -> Error {
-    log::error!(target: "hypha", "hypha: {cause}");
-    Error::InvalidArgument
 }
 
 /// The `node.name` parameter, or `None` when the file does not set it.
@@ -168,8 +135,8 @@ impl HyphaNode {
     }
 
     /// True when the node runs on its own `/clock` (`HYPHA_USE_SIM_TIME`).
-    pub(crate) const fn uses_sim_time(&self) -> bool {
-        self.sim.is_some()
+    pub(crate) fn uses_sim_time(&self) -> bool {
+        self.timeline.mode() != TimeMode::Host
     }
 
     /// On simulated time in an open-loop playback (`HYPHA_OPEN_LOOP=1`): the node
@@ -177,13 +144,7 @@ impl HyphaNode {
     /// another node's report, and a replay input that lost samples is warned of instead of
     /// failing the run.
     pub(crate) fn open_loop(&self) -> bool {
-        self.sim.as_ref().is_some_and(|sim| !sim.lockstep)
-    }
-
-    /// True when the node takes part in the replay lockstep: on its own simulated time,
-    /// without `HYPHA_OPEN_LOOP`.
-    pub(crate) fn in_lockstep(&self) -> bool {
-        self.sim.as_ref().is_some_and(|sim| sim.lockstep)
+        self.timeline.mode() == TimeMode::OpenLoop
     }
 
     /// Resolves a topic name: `~/x` becomes `/<node>/x`.
@@ -250,10 +211,7 @@ pub fn node_create(
     let config = node_config(parameter_file, config)?;
     let parameters = &*config;
     let parameter_path = config.parameter_file.as_deref();
-    let lockstep =
-        hypha_cycle::clock_barrier::lockstep_from_env().map_err(|cause| report_invalid(&cause))?;
-    let use_sim_time = sim_time_requested().map_err(|cause| report_invalid(&cause))?;
-    let open_loop = use_sim_time && !lockstep;
+    let mode = crate::timeline::ReplayTimeline::requested()?;
     let node_name = effective_node_name(name, parameters)?;
     let slow_callback_ms = parameters.log_table().and_then(hypha_log::slow_callback_ms);
     let transport = hypha_iceoryx2::Iox2Transport::with_name(&node_name).map_err(|cause| {
@@ -261,9 +219,13 @@ pub fn node_create(
         Error::from(cause)
     })?;
     let introspection = hypha_core::introspection::IntrospectionRegistry::shared();
-    let sim = use_sim_time
-        .then(|| crate::node_progress::SimSession::create(&transport, &introspection, !open_loop))
-        .transpose()?;
+    let visible_before = Arc::<std::sync::atomic::AtomicU64>::default();
+    let timeline = crate::timeline::ReplayTimeline::open(
+        mode,
+        &transport,
+        &introspection,
+        Arc::clone(&visible_before),
+    )?;
     // Prepared here, not above: a prepared configuration holds the log's prepare gate
     // until it is committed, and the steps before this line wait on other processes.
     let prepared_log = match (parameters.log_table(), parameter_path) {
@@ -285,10 +247,6 @@ pub fn node_create(
         log::error!(target: "hypha", "hypha: {cause}");
         return Err(log_error(&cause));
     }
-    // Written after the commit, so the configured console and sinks receive it.
-    if use_sim_time {
-        warn_sim_time_once();
-    }
     for replaced in parameters.overrides() {
         log::debug!(
             target: "hypha",
@@ -303,24 +261,12 @@ pub fn node_create(
     for listed in parameters.ignored().iter().filter(|entry| entry.listed_in_file) {
         log::info!(target: "hypha", "hypha: parameter '{}' is not read on purpose: {}", listed.key, listed.reason);
     }
-    // A process that a backward /clock rewound builds its node again: the clock starts
-    // over, so the first /clock value of the new timeline anchors the cycles.
-    let rewound = use_sim_time.then(crate::replay_restart::take_rewind).flatten();
-    // The first /clock value, not this zero, anchors the replay cycles. A later sim node
-    // must not reset another node's time.
-    let placeholder_needed = use_sim_time && (rewound.is_some() || !hypha_time::is_sim_time());
-    if placeholder_needed
-        && !hypha_time::enable_sim_time_placeholder(hypha_time::Time::from_nanos(0))
-    {
-        return Err(Error::InvalidState);
-    }
     let node = HyphaNode {
         name: node_name,
         parameters: config,
         running: AtomicBool::new(true),
         default_waitset: std::sync::Mutex::new(crate::waitset::WaitSetSlot::Absent),
-        sim,
-        progress: std::sync::Mutex::new(crate::node_progress::NodeProgress::default()),
+        timeline: Box::new(timeline),
         committed_cycles: std::sync::atomic::AtomicUsize::new(0),
         drives_clock: std::sync::atomic::AtomicBool::new(false),
         schema: crate::schema::SchemaState::default(),
@@ -329,15 +275,11 @@ pub fn node_create(
         checks: std::sync::Mutex::default(),
         introspection,
         left: std::sync::Arc::default(),
-        visible_before: Arc::default(),
+        visible_before,
         sent_samples: Arc::default(),
         transport,
     };
-    // In the lockstep the node of a rewound process waits here, before any port of its
-    // own, so the player sees every participant leave before one comes back.
-    if let Some(after) = rewound.filter(|_| !open_loop) {
-        crate::replay_restart::rejoin(&node, after)?;
-    }
+    node.timeline.start(&node)?;
     // Only cycles take part in the replay: a cycle's commit opens the progress publisher
     // (`cycle/registration.rs`), so a node with only plain callbacks is on no one's list.
     hypha_sys::signal::install();

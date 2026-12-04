@@ -39,7 +39,7 @@ pub(crate) fn create_progress_subscriber(
     create_framework_subscriber(
         transport,
         introspection,
-        crate::node_progress::PROGRESS_TOPIC,
+        crate::timeline::PROGRESS_TOPIC,
         hypha_msgs::hypha_msgs::ReplayProgress::TYPE_NAME,
         hypha_msgs::hypha_msgs::ReplayProgress::SCHEMA_HASH,
         hypha_cycle::clock_barrier::PROGRESS_DEPTH,

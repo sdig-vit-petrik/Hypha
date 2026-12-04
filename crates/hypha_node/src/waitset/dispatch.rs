@@ -4,7 +4,7 @@ use super::replay::ReplayDue;
 use super::{
     AttachmentId, BatchStep, BatchTurn, CallbackWarnings, Dispatcher, Duration, EventOutcome,
     ExecutionHealth, HyphaNode, HyphaStatus, HyphaWaitSet, Instant, Progression, ReceiveFailure,
-    Registration, Target, invoke_data,
+    Registration, Target, Turn, invoke_data,
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::status::{CallbackAction, Error};
@@ -355,7 +355,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
                     return EventOutcome::Drained;
                 }
                 // These are time-driven. A trigger wake only wakes the turn.
-                Target::SimClock
+                Target::FrameworkWake
                 | Target::Timer { .. }
                 | Target::RateCycle { .. }
                 | Target::ReplayCycle { .. }
@@ -431,28 +431,25 @@ impl Dispatcher for CallbackDispatcher<'_> {
         if !self.node.is_running() {
             return Progression::Stop;
         }
-        // Only a node on simulated time has the `/clock` inputs.
-        let sim = self.node.uses_sim_time();
-        if sim && let Err(decision) = self.drain_sim_clock() {
-            return decision;
-        }
-        // Snapshot the newest read before the clock is read: the deadlines up to the
-        // snapshot are then among those that this turn's timers fire.
-        let snapshot = if sim { self.newest_read() } else { None };
+        let timeline = &*self.node.timeline;
+        let mark = match timeline.begin_turn(&mut Turn::new(self)) {
+            Ok(mark) => mark,
+            Err(decision) => return decision,
+        };
         let now = hypha_time::scheduling_now();
         let decision = self.fire_due_timers(now);
         if decision != Progression::Continue {
             return decision;
         }
-        // `sim` says the node reads `/clock`; a replay cycle also runs on simulated time
-        // set through the C ABI, which `on_sim_time` adds. Only then can one be attached.
+        // A replay cycle runs on the node's own `/clock` or on simulated time set through
+        // the C ABI, which `on_sim_time` adds. Only then can one be attached.
         if self.node.on_sim_time() {
             let decision = self.drain_replay_inputs();
             if decision != Progression::Continue {
                 return decision;
             }
         }
-        self.publish_progress(snapshot, now);
+        timeline.end_turn(&mut Turn::new(self), mark, now);
         Progression::Continue
     }
 

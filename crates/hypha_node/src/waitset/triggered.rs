@@ -46,7 +46,7 @@ impl TriggeredCycle {
             }
             Some(last) if now < last => {
                 let subject = format!("cycle '{}'", cycle.name());
-                let rewound = crate::replay_restart::refuse_rewind(&subject, now);
+                let rewound = crate::clock::refuse_rewind(&subject, now);
                 return Err(Error::from_status(rewound));
             }
             Some(_) => {}
