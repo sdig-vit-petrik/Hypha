@@ -137,6 +137,11 @@ process, not to one node:
   `simulated time is on (HYPHA_USE_SIM_TIME): this node follows /clock`. The first
   sim node starts the clock (at a placeholder zero until `/clock` arrives), a later sim
   node keeps its reading, and destroying a node never turns simulated time off.
+  A library built without `hypha_ffi`'s default-on `replay` feature (the vehicle build,
+  `--no-default-features`) has no simulated time. There, `HYPHA_USE_SIM_TIME=1` fails
+  node creation with `NotAvailable` before the node opens the bus. Each of
+  `hypha_clock_{enable,set,advance}_sim_time`, `hypha_cycle_set_clock_driver` and
+  `hypha_cycle_expect_participant` returns `NotAvailable`. `hypha_last_error` says why.
 - Stop signals. SIGINT and SIGTERM ask every node of the process to stop
   (`hypha_node_ok`). The first `hypha_node_create` of a process installs the handler
   for both signals (`crates/hypha_sys/src/signal.rs`), so every SDK and tool on
@@ -177,9 +182,9 @@ ordinary subscribers, queued cycle inputs and publishers of `tf2_msgs/TFMessage`
 ## Headless step cycle
 
 The `hypha_step_cycle_*` functions drive a cycle that was not started
-(`testing::StepHarness`). They are gated behind `hypha_ffi`'s default-on `testing`
-feature: building `hypha_ffi` with `--no-default-features` omits them from deployed
-binaries. A headless cycle runs `hypha_cycle::CycleRuntime` on fed inputs and in-memory
+(`testing::StepHarness`). `hypha_ffi`'s default-on `testing` feature holds them. A
+library built without it (`--no-default-features`) still exports each, so an application
+that uses ports links, and each returns `NotAvailable` before it reads an argument. A headless cycle runs `hypha_cycle::CycleRuntime` on fed inputs and in-memory
 outputs, with no node and no bus. `hypha_step_cycle_step` hands the step callback the same
 `HyphaCycleImage` and `HyphaCycleEmission` handles as a live cycle.
 
