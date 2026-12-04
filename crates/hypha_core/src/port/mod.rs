@@ -2,11 +2,14 @@
 //!
 //! It names no transport: it holds what a caller passes to one ([`TopicSpec`],
 //! [`SchemaSelector`]), the names it accepts, the shared wildcard matcher, [`PortError`]
-//! and the run values in [`dispatch`].
+//! the run values and the run loop's rules in [`dispatch`], the policy rules in [`qos`] and
+//! the stream names in [`stream`].
 
 pub mod dispatch;
 mod error;
+pub mod qos;
 mod spec;
+pub mod stream;
 
 pub use error::PortError;
 pub use spec::{

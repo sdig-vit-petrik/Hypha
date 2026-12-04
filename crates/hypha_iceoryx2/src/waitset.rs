@@ -22,98 +22,14 @@ use crate::transport::Ipc;
 /// The listener of one subscriber's event service, as `Iox2WaitSet::attach` takes it.
 pub type Iox2Listener = Listener<Ipc>;
 
-/// When a registration runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trigger {
-    /// Run when the listener is notified.
-    Event,
-    /// Run on a fixed period, whatever the publisher does.
-    Periodic(Duration),
-    /// Run when the dispatcher's own deadline is due, with no native guard (see
-    /// [`Dispatcher::next_deadline`]).
-    Timed,
-}
-
-/// What the dispatcher asks the run loop to do next.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Progression {
-    /// Keep running.
-    Continue,
-    /// Stop this run and report a requested stop.
-    Stop,
-    /// Stop this run and report a failure.
-    Fail(PortError),
-}
-
-/// What one event turn achieved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EventOutcome {
-    /// The attachment has nothing left. It waits for the next event.
-    Drained,
-    /// Work remains. Run this attachment again without another event.
-    MoreWork,
-    /// Stop this run and report a requested stop.
-    Stop,
-    /// Stop this run and report a failure.
-    Fail(PortError),
-}
-
-/// What the run loop reports to the application; borrowed for the whole run.
-pub trait Dispatcher {
-    /// An attachment is ready. Take one bounded turn of work from it.
-    fn on_event(&mut self, attachment: AttachmentId) -> EventOutcome;
-
-    /// A periodic registration is due. `missed` counts skipped periods.
-    fn on_interval(&mut self, attachment: AttachmentId, missed: u64) -> Progression;
-
-    /// Runs before every bounded dispatch turn, so work it publishes goes out the same turn.
-    fn on_timers(&mut self) -> Progression {
-        Progression::Continue
-    }
-
-    /// Runs after every bounded dispatch turn, whatever else happened.
-    fn on_tick(&mut self) -> Progression {
-        Progression::Continue
-    }
-
-    /// The earliest [`Trigger::Timed`] deadline on the host's monotonic clock
-    /// ([`hypha_time::steady_now`]), or `None`. A deadline that has passed is due now.
-    /// `now` is the run loop's reading of that clock before this wait.
-    fn next_deadline(&mut self, _now: hypha_time::Time) -> Option<hypha_time::Time> {
-        None
-    }
-}
-
-/// How many registrations one `WaitSet` accepts, including internal ones.
-pub const MAX_REGISTRATIONS: usize = 128;
-
-/// The longest native wait. A signal delivered to another thread is seen within it.
-const IDLE_BACKSTOP: Duration = Duration::from_secs(1);
+pub use hypha_core::port::dispatch::{
+    Dispatcher, EventOutcome, MAX_REGISTRATIONS, Progression, Trigger,
+};
 
 /// One registration. The `WaitSet` holds the listener; the dispatcher the endpoint.
 struct Registration {
     id: AttachmentId,
     trigger: Trigger,
-}
-
-/// The per-registration state one run carries between its turns, index-aligned
-/// with the run's registrations.
-struct TurnState {
-    /// The registration has work waiting for its next turn.
-    ready: Vec<bool>,
-    /// Periodic ticks observed but not yet reported.
-    due: Vec<u64>,
-}
-
-impl TurnState {
-    /// Every attachment starts ready, so data queued at run entry is delivered.
-    fn new(count: usize) -> Self {
-        Self { ready: vec![true; count], due: vec![0; count] }
-    }
-
-    fn has_pending_work(&self) -> bool {
-        self.ready.iter().any(|slot| *slot)
-    }
 }
 
 struct Control {
