@@ -9,7 +9,10 @@ usage: scripts/traceability.py render [--verify]
 render writes docs/traceability.md from docs/traceability.toml; with --verify it
 writes nothing and fails when the file differs. Both refuse a requirement of
 docs/requirements-specification.md without an entry, an entry without a requirement,
-and a test reference that names no test in the tree.
+and a test reference that names no test in the tree. They also refuse a safety
+requirement (class SR) without failure modes, failure modes on another class, a
+failure mode that docs/failure-analysis.md does not list, and a failure mode of class
+C, R or F there that no safety requirement names.
 
 report writes the result of every requirement from the test results it is given: the
 JUnit files of cargo nextest, the directory of gtest XML files that ctest fills
@@ -47,6 +50,7 @@ REPO = Path(__file__).resolve().parents[1]
 SOURCE = REPO / "docs" / "traceability.toml"
 RENDERED = REPO / "docs" / "traceability.md"
 SPECIFICATION = REPO / "docs" / "requirements-specification.md"
+FAILURE_ANALYSIS = REPO / "docs" / "failure-analysis.md"
 RUST_ROOTS = ("crates", "apps")
 CXX_TEST_DIRS = ("crates/hypha-cxx/test", "crates/hypha-cxx/base/test")
 RUN_NAMES = ("check", "coverage", "miri", "fuzz", "asan", "tsan")
@@ -63,10 +67,16 @@ MEASUREMENT_OUTCOMES = {
     "limits-fail": "limits FAIL",
     "fail": "run FAIL",
 }
-ENTRY_KEYS = ("id", "tests", "evidence", "gap")
+ENTRY_KEYS = ("id", "failure_modes", "tests", "evidence", "gap")
+SAFETY_CLASS = "SR"
 METHOD_NAMES = {"T": "test", "A": "analysis", "I": "inspection", "D": "demonstration"}
 
-SPEC_ROW = re.compile(r"^\| \*\*((?:FSR|NFR)-\d+)\*\* \|.*\| ([TAID](?:, [TAID])*) \|\s*$")
+SPEC_ROW = re.compile(
+    r"^\| \*\*((?:FSR|NFR)-\d+)\*\* \|.*\| ([^|]+?) \| ([TAID](?:, [TAID])*) \|\s*$"
+)
+FAILURE_MODE_ROW = re.compile(r"^\| (FM-\w+) \|")
+# A failure mode that hypha contains, reports or ends in a fail-stop, also in part.
+RELIED_CLASS = re.compile(r"\b[CRF]\b")
 GTEST_SUITE = re.compile(r"^\s*TEST(?:_F)?\(\s*(\w+)\s*,", re.MULTILINE)
 
 STATUS_OK = "pass"
@@ -88,6 +98,8 @@ class InputError(Exception):
 class Requirement:
     id: str
     methods: list[str]
+    safety_class: str = ""
+    failure_modes: list[str] = field(default_factory=list)
     tests: list[str] = field(default_factory=list)
     evidence: str = ""
     gap: str = ""
@@ -118,9 +130,10 @@ class Results:
 # --- the sources ---------------------------------------------------------------
 
 
-def load_methods(specification: Path) -> dict[str, list[str]]:
-    """The verification methods of each requirement, in the specification's order."""
-    methods: dict[str, list[str]] = {}
+def load_methods(specification: Path) -> dict[str, tuple[list[str], str]]:
+    """The verification methods and the class of each requirement, in the specification's
+    order."""
+    methods: dict[str, tuple[list[str], str]] = {}
     for line in specification.read_text(encoding="utf-8").splitlines():
         row = SPEC_ROW.match(line)
         if row is None:
@@ -128,13 +141,54 @@ def load_methods(specification: Path) -> dict[str, list[str]]:
         requirement_id = row.group(1)
         if requirement_id in methods:
             raise InputError(f"{specification.name}: {requirement_id} is stated twice")
-        methods[requirement_id] = row.group(2).split(", ")
+        methods[requirement_id] = (row.group(3).split(", "), row.group(2))
     if not methods:
         raise InputError(f"{specification.name}: no requirement row found")
     return methods
 
 
-def load_requirements(source: Path, methods: dict[str, list[str]]) -> list[Requirement]:
+def load_failure_modes(analysis: Path) -> dict[str, str]:
+    """The class cell of each failure mode of the failure analysis."""
+    try:
+        text = analysis.read_text(encoding="utf-8")
+    except OSError as error:
+        raise InputError(f"{analysis.name}: {error}") from error
+    modes: dict[str, str] = {}
+    for line in text.splitlines():
+        row = FAILURE_MODE_ROW.match(line)
+        if row is not None:
+            cells = line.split("|")
+            # | ID | ... | Class | Covered by |: the class is the third cell from the end.
+            modes[row.group(1)] = cells[-3].strip() if len(cells) >= 4 else ""
+    if not modes:
+        raise InputError(f"{analysis.name}: no failure mode row found")
+    return modes
+
+
+def check_failure_modes(requirements: list[Requirement], modes: dict[str, str]) -> None:
+    """Each safety requirement names failure modes the analysis lists, and each failure
+    mode that hypha contains, reports or ends in a fail-stop has a safety requirement."""
+    errors: list[str] = []
+    named: set[str] = set()
+    for requirement in requirements:
+        is_safety = requirement.safety_class == SAFETY_CLASS
+        if is_safety and not requirement.failure_modes:
+            errors.append(f"{requirement.id}: class {SAFETY_CLASS} names no failure mode")
+        if not is_safety and requirement.failure_modes:
+            errors.append(f"{requirement.id}: failure modes on a requirement not of class SR")
+        for mode in requirement.failure_modes:
+            if mode not in modes:
+                errors.append(f"{requirement.id}: {mode} is not in {FAILURE_ANALYSIS.name}")
+        if is_safety:
+            named.update(requirement.failure_modes)
+    for mode, safety_class in modes.items():
+        if RELIED_CLASS.search(safety_class) and mode not in named:
+            errors.append(f"{mode} (class {safety_class}) has no requirement of class SR")
+    if errors:
+        raise InputError("\n".join(errors))
+
+
+def load_requirements(source: Path, methods: dict[str, tuple[list[str], str]]) -> list[Requirement]:
     """The entries of the traceability source, one per requirement of the specification."""
     try:
         document = tomllib.loads(source.read_text(encoding="utf-8"))
@@ -161,15 +215,32 @@ def load_requirements(source: Path, methods: dict[str, list[str]]) -> list[Requi
             )
         seen.add(requirement_id)
         tests = entry.get("tests", [])
+        failure_modes = entry.get("failure_modes", [])
         evidence = entry.get("evidence", "")
         gap = entry.get("gap", "")
         tests_are_text = isinstance(tests, list) and all(isinstance(test, str) for test in tests)
         if not tests_are_text:
             raise InputError(f"{source.name}: {requirement_id}: tests is not a list of text")
+        modes_are_text = isinstance(failure_modes, list) and all(
+            isinstance(mode, str) for mode in failure_modes
+        )
+        if not modes_are_text:
+            raise InputError(
+                f"{source.name}: {requirement_id}: failure_modes is not a list of text"
+            )
         if not isinstance(evidence, str) or not isinstance(gap, str):
             raise InputError(f"{source.name}: {requirement_id}: evidence and gap are text")
+        requirement_methods, safety_class = methods[requirement_id]
         requirements.append(
-            Requirement(requirement_id, methods[requirement_id], tests, evidence, gap)
+            Requirement(
+                requirement_id,
+                requirement_methods,
+                safety_class,
+                failure_modes,
+                tests,
+                evidence,
+                gap,
+            )
         )
 
     for requirement_id in methods:
@@ -290,14 +361,25 @@ def render(requirements: list[Requirement]) -> str:
         "fuzzing, a sanitizer); `*` stands for any name. The gap column says what the stated",
         "method still lacks. `scripts/traceability.py report` writes the result of every",
         "row from a test run.",
+        "",
+        "A requirement of class SR is a software safety requirement. Its failure modes are",
+        "those of [failure-analysis.md](failure-analysis.md) it guards against. Every failure",
+        "mode of class C, R or F there has at least one.",
     ]
     sections = (("FSR", "Functional requirements"), ("NFR", "Non-functional requirements"))
     for prefix, title in sections:
-        lines += ["", f"## {title}", "", "| ID | Verified by | Gap |", "|---|---|---|"]
+        lines += [
+            "",
+            f"## {title}",
+            "",
+            "| ID | Failure modes | Verified by | Gap |",
+            "|---|---|---|---|",
+        ]
         for requirement in requirements:
             if requirement.id.startswith(prefix):
                 cell = verified_by_cell(requirement)
-                lines.append(f"| {requirement.id} | {cell} | {requirement.gap} |")
+                modes = ", ".join(requirement.failure_modes)
+                lines.append(f"| {requirement.id} | {modes} | {cell} | {requirement.gap} |")
     return "\n".join(lines) + "\n"
 
 
@@ -502,15 +584,16 @@ def build_report(
         "`not run` a reference has no result; `no test` the method is a test and none is",
         "named; `stated` verified by another method, see the evidence; `no evidence` none.",
         "",
-        "| ID | Method | Status | Tests run | Failed | Gap |",
-        "|---|---|---|---|---|---|",
+        "| ID | Failure modes | Method | Status | Tests run | Failed | Gap |",
+        "|---|---|---|---|---|---|---|",
     ]
     for requirement in requirements:
         run = sum(count.run for count in counts_of[requirement.id])
         failed = sum(count.failed for count in counts_of[requirement.id])
         method = ", ".join(METHOD_NAMES[letter] for letter in requirement.methods)
         lines.append(
-            f"| {requirement.id} | {method} | {statuses[requirement.id]} | {run} | {failed} "
+            f"| {requirement.id} | {', '.join(requirement.failure_modes)} | {method} "
+            f"| {statuses[requirement.id]} | {run} | {failed} "
             f"| {requirement.gap} |"
         )
 
@@ -536,6 +619,7 @@ def load_checked(repo: Path) -> list[Requirement]:
     methods = load_methods(repo / SPECIFICATION.relative_to(REPO))
     requirements = load_requirements(repo / SOURCE.relative_to(REPO), methods)
     check_references(repo, requirements)
+    check_failure_modes(requirements, load_failure_modes(repo / FAILURE_ANALYSIS.relative_to(REPO)))
     return requirements
 
 

@@ -20,7 +20,8 @@ Readers: an integrator who writes the safety case of a system that uses hypha.
   mode by what hypha does, and leaves severity and risk to the integrator's hazard
   analysis.
 - Sources: each measure is taken from the specification documents and names its
-  requirement and a test. A row marked *not analysed* is an open item of section 5.
+  requirement and a test. Each failure mode of class C, R or F has a safety requirement
+  (class SR); [traceability.md](traceability.md) lists them. A row marked *not analysed* is an open item of section 5.
 - Systematic faults of hypha itself, of the compiler and of the dependencies are
   not failure modes of a function and are not analysed here. What hypha requires of
   its dependencies is in [dependency-assessment.md](dependency-assessment.md).
@@ -70,7 +71,7 @@ Classes:
 | FM-12 | Wrong message definition | Publisher and subscriber built from different definitions | Each definition is its own stream of the topic: no frame of another definition is delivered. `hypha topic list -v` and `hypha top` name the definitions published on the topic from their own listing of the bus. A log line comes only while the subscriber's own stream has no publisher port, after its no-publisher delay (5 s in C++), and at most once in 10 s: none with a delay of 0, none while a port that a crashed publisher of the own stream left is not yet reclaimed. The verdict says what the data says: `NeverArrived` before a first frame, `Stale` after the silence limit, `Usable` on the last old value for an input without a limit. A frame that names another definition than its stream is refused and counted (`schema_mismatch`). | FSR-05; `cxx:test_typed_schema_identity`, `cxx:test_topic_overloading`, `hypha_ffi/subscriber_no_publisher_warning` | C | |
 | FM-13 | Repetition | Transport fault | A sequence equal to the last accepted one of that publisher is refused and counted. | FSR-10; `hypha_wire/sequence_validator` | C | |
 | FM-14 | Wrong order | Transport fault | A sequence older than the last accepted one is refused and counted. | FSR-10; `hypha_wire/sequence_validator` | C | |
-| FM-15 | Loss | The reader's queue overflowed; a refused send | The next frame is accepted and the skipped sequence numbers are counted (`missingSequences()`). The lost data is not recovered. | FSR-10; `hypha_ffi/subscriber_missing_sequences` | R | AoU-04, AoU-07 |
+| FM-15 | Loss | The reader's queue overflowed; a refused send | The next frame is accepted and the skipped sequence numbers are counted (`missingSequences()`). The lost data is not recovered. | FSR-10; `hypha_sdk/subscriber_missing_sequences` | R | AoU-04, AoU-07 |
 | FM-16 | Delay | Load, scheduling | A cycle input older than its `silence_ms` is `Stale` and not usable; the age rejection is counted. A plain subscriber has no age limit. | FSR-10, FSR-11; `hypha_cycle/input_judgement` | R (cycle input), U (plain subscriber) | AoU-02, AoU-03 |
 | FM-17 | The sender is silent | The sender crashed, hangs or was never started | A cycle input turns `Stale` after `silence_ms`, or stays `NeverArrived`. A plain subscriber sees nothing. | FSR-11, FSR-39; `hypha_cycle/input_supervision` | R (cycle input), U (plain subscriber) | AoU-01, AoU-02 |
 | FM-18 | Send time in the future | Corrupted time field | Refused and counted (`invalid_timestamp`). | FSR-10; `hypha_core/frame_validation` | C | |
@@ -101,7 +102,7 @@ Classes:
 |---|---|---|---|---|---|---|
 | FM-40 | A process dies | Crash, kill, abort (FM-35), SIGBUS (FM-50) | No surviving node fails, loses data or has a publish refused. The dead node keeps its ports until a node of the same name starts. A frame it had on loan and not sent never arrives and is not counted as lost. Killed between two sends of one step, it has sent the first output of that step and not the second; both inputs of a consumer then go `Stale` after their silence limit. | FSR-27; `hypha_node/peer_kill_isolation`, `hypha_iceoryx2/stale_resource_reclaim` | F | AoU-01, AoU-16 |
 | FM-41 | A process restarts for ever | A fault that returns at every start | Outside the item. hypha's own launcher gives up after repeated restarts, and it is a tool. | — | U | AoU-16 |
-| FM-42 | Two nodes take one name | Deployment error | The second node is refused while the first is alive. | `hypha_node/node_identity` | C | |
+| FM-42 | Two nodes take one name | Deployment error | The second node is refused while the first is alive. | `hypha_sdk/node_identity` | C | |
 | FM-43 | Nodes start in another order | Deployment, restart | No effect on what connects. | FSR-25; `hypha_iceoryx2/start_order_matrix` | C | |
 | FM-50 | The shared-memory volume is full | Volume too small; FM-03 | The writer is killed by SIGBUS, with a line that names the cause. It can be any node of the domain, the safety-related one included. | `hypha_sys/bus_error_line`; `containerized-deployment.md` §3 | F | AoU-06 |
 | FM-51 | Too many publishers or subscribers on a topic | Deployment error; tools attached | The open is refused at start (`ResourceLimit`). Three subscriber slots of each topic are reserved for tools. | `hypha_iceoryx2/resource_qos` | C at start | AoU-13 |

@@ -11,6 +11,8 @@
 #                                 fuzz, asan, tsan
 #   evidence Evidence no test result can show: analysis, inspection, a run by hand.
 #   gap      What the stated verification method still lacks. Empty: nothing known.
+#   failure_modes  The failure modes of docs/failure-analysis.md that a requirement of
+#            class SR guards against; only an SR has them.
 
 # Functional requirements
 
@@ -46,6 +48,7 @@ evidence = "`golden_md5` covers every repository message"
 
 [[requirement]]
 id = "FSR-05"
+failure_modes = ["FM-12"]
 tests = [
   "hypha_core/frame_validation",
   "cxx:test_typed_schema_identity",
@@ -59,6 +62,7 @@ evidence = "a harness, by hand (wrong schema hash: all rejected and counted)"
 
 [[requirement]]
 id = "FSR-06"
+failure_modes = ["FM-01", "FM-02", "FM-93"]
 tests = [
   "hypha_shm/payload_capacity",
   "hypha_iceoryx2/payload_capacity",
@@ -80,6 +84,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-09"
+failure_modes = ["FM-10"]
 tests = [
   "hypha_wire/mandatory_integrity_footer",
   "hypha_wire/frame",
@@ -88,9 +93,11 @@ tests = [
 
 [[requirement]]
 id = "FSR-10"
+failure_modes = ["FM-10", "FM-11", "FM-13", "FM-14", "FM-15", "FM-16", "FM-18", "FM-20a", "FM-96"]
 tests = [
   "hypha_core/frame_validation",
   "hypha_wire/sequence_validator",
+  "hypha_sdk/subscriber_missing_sequences",
   "hypha_sdk/subscriber_integrity_stats",
   "hypha_node/runtime",
   "hypha_cycle/trigger_capture",
@@ -100,6 +107,7 @@ gap = "The zero-copy window after the check is accepted (architecture §3.4). Th
 
 [[requirement]]
 id = "FSR-11"
+failure_modes = ["FM-16", "FM-17", "FM-36", "FM-73", "FM-95", "FM-101", "FM-104", "FM-106"]
 tests = [
   "hypha_cycle/input_supervision",
   "cxx:test_input_supervision",
@@ -111,12 +119,15 @@ tests = ["hypha_node/runtime", "cxx:test_subscriber"]
 
 [[requirement]]
 id = "FSR-13"
+failure_modes = ["FM-24", "FM-32", "FM-100", "FM-103", "FM-111"]
 tests = [
   "hypha_shm/waitset_wake_cadence",
   "hypha_iceoryx2/notification",
   "hypha_node/runtime",
   "hypha_iceoryx2/waitset_wake_cadence",
+  "hypha_core/dispatch_batch_turn",
 ]
+gap = "No test of `hypha_shm` makes a wake-up fail and reads its count."
 
 [[requirement]]
 id = "FSR-14"
@@ -128,10 +139,12 @@ tests = [
 
 [[requirement]]
 id = "FSR-15"
+failure_modes = ["FM-33", "FM-95", "FM-104", "FM-106", "FM-111"]
 tests = ["hypha_core/timer_missed_count", "hypha_core/timer_reset", "hypha_time/cadence_policies"]
 
 [[requirement]]
 id = "FSR-16"
+failure_modes = ["FM-60", "FM-62"]
 tests = ["hypha_time/clock", "hypha_time/cross_process_monotonic", "cxx:test_clock"]
 
 [[requirement]]
@@ -144,6 +157,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-18"
+failure_modes = ["FM-70"]
 tests = [
   "hypha_core/parameters",
   "hypha_core/parameter_constraints",
@@ -151,6 +165,18 @@ tests = [
   "hypha_ffi/parameter_boundary",
   "cxx:test_parameters",
 ]
+
+[[requirement]]
+id = "FSR-45"
+failure_modes = ["FM-42", "FM-51", "FM-52", "FM-71", "FM-90", "FM-91", "FM-98", "FM-102"]
+tests = [
+  "hypha_sdk/node_identity",
+  "hypha_shm/qos_policy",
+  "hypha_shm/resource_qos",
+  "hypha_iceoryx2/resource_qos",
+  "cxx:abi_revision_mismatch_is_refused",
+]
+gap = "No test refuses a domain owned by another user (FM-91), a refused operating-system resource (FM-90, FM-102) or a registry held past the time limit (FM-98)."
 
 [[requirement]]
 id = "FSR-19"
@@ -191,6 +217,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-25"
+failure_modes = ["FM-43"]
 tests = ["hypha_shm/start_order_matrix", "hypha_iceoryx2/start_order_matrix"]
 
 [[requirement]]
@@ -201,11 +228,14 @@ gap = "No test checks that a clean shutdown leaves no segment."
 
 [[requirement]]
 id = "FSR-27"
+failure_modes = ["FM-35", "FM-40", "FM-50", "FM-94", "FM-97", "FM-112"]
 tests = ["hypha_iceoryx2/stale_resource_reclaim", "hypha_sdk/peer_kill_isolation"]
 evidence = "`peer_kill_isolation`: SIGKILL of a publisher, of a reader, of a reader that holds samples, of a publisher that holds an unsent loan and of a peer that reproduces a cycle between the two sends of one step, and a restarted publisher: no loss, no rejection, no refused publish for the survivors; a harness, by hand"
+gap = "No test writes into a received message from a subscriber's process (FM-97)."
 
 [[requirement]]
 id = "FSR-40"
+failure_modes = ["FM-73"]
 tests = ["hypha_shm/domain_isolation", "hypha_iceoryx2/domain_isolation", "hypha_sdk/domain"]
 
 [[requirement]]
@@ -242,6 +272,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-36"
+failure_modes = ["FM-110"]
 tests = ["hypha_log/*", "cxx:test_log_*"]
 
 [[requirement]]
@@ -250,6 +281,7 @@ tests = ["hypha_tools/playback_scenarios", "hypha_core/timer_time_jump", "hypha_
 
 [[requirement]]
 id = "FSR-38"
+failure_modes = ["FM-05", "FM-06", "FM-34"]
 tests = [
   "hypha_cycle/*",
   "hypha_node/runtime",
@@ -257,10 +289,17 @@ tests = [
   "cxx:test_cycle_node",
   "cxx:test_cycle_step_faults",
 ]
+gap = "No test makes a send fail after an earlier output of the same iteration was sent (FM-05)."
 
 [[requirement]]
 id = "FSR-39"
+failure_modes = ["FM-17", "FM-19"]
 tests = ["hypha_cycle/input_supervision", "cxx:test_input_supervision"]
+
+[[requirement]]
+id = "FSR-46"
+failure_modes = ["FM-37"]
+tests = ["hypha_ffi/waitset_cross_thread_refusals", "hypha_ffi/waitset_claim"]
 
 [[requirement]]
 id = "FSR-41"
@@ -322,6 +361,7 @@ gap = "Fuzzing is not in CI and runs by hand."
 
 [[requirement]]
 id = "NFR-09"
+failure_modes = ["FM-30", "FM-35"]
 tests = ["hypha_node/runtime", "cxx:cycle_step_exception_is_logged"]
 evidence = "`waitset_runs`: a callback failure with the status `Panic` (7) is counted and the run goes on; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection"
 
