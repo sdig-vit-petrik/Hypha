@@ -1,0 +1,100 @@
+# Tool classification
+
+The tools that build, generate, test and analyse the item of
+[safety-manual.md](safety-manual.md) §1, with their class under IEC 61508-3 7.4.4, their
+version and the evidence that each is fit for use. One author wrote it; nobody else has
+reviewed it.
+
+Readers: an assessor, and the engineer who changes a tool or its version.
+
+## 1. Classes and versions
+
+- T3: the tool's output becomes part of the item.
+- T2: the tool tests or analyses the item, and a defect of it can hide a fault.
+- T1: the tool has no effect on the item or its verification.
+
+The versions come from three files, which a tool change updates in the same change:
+
+- `rust-toolchain.toml`: the Rust compiler, 1.89.0, with clippy, rustfmt and
+  `llvm-tools-preview`. `check.sh` fails when it, `Cargo.toml`'s `rust-version` and the
+  builder image differ.
+- `docker/rust-nightly`: the nightly toolchain of Miri and fuzzing, `nightly-2026-11-14`.
+- `docker/Dockerfile`: the builder image. Its base is Ubuntu 26.04, pinned by digest, so
+  the versions of the Ubuntu packages are fixed by the image that was built. The Rust
+  tools it installs carry exact versions.
+
+A release is built and qualified in the builder image ([release-policy.md](release-policy.md)
+§4).
+
+## 2. T3: tools whose output is in the item
+
+| Tool | Version | Output | Evidence |
+|---|---|---|---|
+| `rustc`, `cargo` | 1.89.0 (`rust-toolchain.toml`) | `libhypha_ffi` | §3 |
+| GCC (`g++`), `cmake`, `make` | Ubuntu 26.04 packages in the builder image | `libhypha.a`, the C++ SDK | The C++ tests run against the built library; the sanitizer runs (§4) |
+| GNU `ld` (`binutils`) | Ubuntu 26.04 package | The linked library | `scripts/check-exported-symbols.sh` compares the exported symbols with `crates/hypha_ffi/exported-symbols.txt`; the tests load the linked library |
+| `cbindgen` | 0.29.4 | `hypha/hypha_ffi.h` | `check.sh` regenerates the header and fails on a difference (`scripts/gen-ffi-header.sh --verify`); the C++ SDK and its tests compile against it |
+| `hypha_msggen` | This tree | The C++ and Rust message types | `hypha_msgdef/golden_md5` checks the MD5 of every repository message; each frame carries the schema hash, and a frame of another definition is refused (FSR-05); `cxx:test_ros1_codec_encode`, `hypha_msgs/messages` |
+| `rustfmt`, `clang-format` | 1.89.0; 23.1.5 | Formatted source | The formatted source is what is reviewed, compiled and tested |
+| `sccache` | Ubuntu 26.04 package | Cached objects, when a developer sets `RUSTC_WRAPPER` or a compiler launcher | None. A release must be built without it. Nothing checks that (§6) |
+
+## 3. The Rust compiler
+
+The owner chose the Ferrocene compiler, qualified by its vendor to IEC 61508, as the
+route for a SIL 1 claim (2026-12-04, #602). It is not in use yet:
+
+- The qualified binaries need a paid subscription.
+- Its qualified Linux host and target is `x86_64-unknown-linux-gnu`. For aarch64 Linux,
+  Ferrocene 26.05 qualifies only the target `aarch64-rhivos2-linux-gnu`, not
+  `aarch64-unknown-linux-gnu`. The compiler route for the aarch64 target is open (§6).
+- Ferrocene 25.11 is reported to carry the upstream changes of Rust 1.89 and 1.90. No
+  build of this tree with Ferrocene has been made.
+- No CI job runs it (owner, 2026-12-04).
+
+Until then the item is built with stock `rustc` 1.89.0. The confidence in its output
+comes from testing the built library, not from the compiler:
+
+- The Rust and C++ test suites run against the library that ships
+  ([traceability.md](traceability.md)).
+- Miri, AddressSanitizer with UndefinedBehaviorSanitizer, and ThreadSanitizer run over it
+  (`scripts/qualify.sh`).
+- The workspace forbids `unsafe` outside the modules that AGENTS.md lists, and the panic
+  and arithmetic lints hold on shipped paths ([rust-style.md](rust-style.md)).
+- One exact compiler version builds every artifact, so a test result holds for the
+  code that ships.
+
+## 4. T2: tools that verify the item
+
+| Tool | Version | Use | Evidence |
+|---|---|---|---|
+| `cargo-nextest` | 0.9.152 | Runs the Rust tests; its JUnit file feeds the report | `scripts/traceability.py` counts every reference and fails a requirement whose tests did not run |
+| GoogleTest, `ctest` | `libgtest-dev` and `cmake` of Ubuntu 26.04 | Runs the C++ tests; its XML feeds the report | As above |
+| `cargo-llvm-cov` with `llvm-tools-preview` | 0.9.1; the LLVM of Rust 1.89.0 | Line coverage, the 80 % gate of NFR-10 (`scripts/coverage.sh`) | Coverage only adds evidence; a defect could overstate it |
+| Miri | `nightly-2026-11-14` | Undefined behaviour in the crates without transport, and the `hypha_shm` ring and masks (`scripts/miri.sh`) | A finding fails the run |
+| `loom` | 0.7.3 (`Cargo.lock`) | The orderings of the `hypha_shm` ring and masks (`scripts/loom.sh`) | The models are tests of `hypha_shm`; a model that misses an ordering is a gap of the model |
+| `proptest` | 1.12.0 (`Cargo.lock`) | Property tests of the parsers and decoders (NFR-08) | A failing case is kept and replayed |
+| `cargo-fuzz`, libFuzzer | 0.13.2; `nightly-2026-11-14` | The fuzz targets of each parser and decoder (`scripts/fuzz.sh`) | A crash fails the run |
+| AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer | GCC of Ubuntu 26.04 | The C++ tests (`scripts/sanitize.sh`) | A report fails the run; the library itself is not instrumented (failure-analysis O-9) |
+| `clippy` | 1.89.0 | The lints of the coding standard ([rust-style.md](rust-style.md)) | `check.sh` runs it with warnings denied |
+| `cargo-deny` | 0.22.0 | Advisories, licences and sources of the dependencies | `check.sh` |
+| `cargo-mutants` | Not pinned | Mutation testing of the pure crates (`scripts/mutants.sh`) | Not in the builder image (§6) |
+| `scripts/traceability.py`, `scripts/qualify.sh` | This tree | The traceability table and the qualification report | `scripts/test_traceability.py`, run by `check.sh` |
+| The `check-*.sh` scripts | This tree | The structure, size, feature, symbol and dependency rules | Each names what it checks in its header; `check.sh` runs them |
+| `clang-tidy` | Ubuntu 26.04 package | Not used yet: the C++ static analysis is #355 | — |
+
+## 5. T1 tools
+
+`git`, `gh`, `rustup`, `ripgrep`, `tmux`, `lsof`, `shellcheck`, `ruff`, `mypy`,
+`chisel` (it cuts the runtime image, not the item), and the editors and agents that
+write the source. A defect of one of them shows as a failed build, a failed check or a
+change that review and the tests see.
+
+## 6. Open items
+
+| Item | Tool |
+|---|---|
+| The compiler route for `aarch64-unknown-linux-gnu`: Ferrocene does not qualify it | `rustc` |
+| A build and test of this tree with Ferrocene | `rustc` |
+| Nothing checks that a release is built without `sccache` | `sccache` |
+| `cargo-mutants` is not pinned and not in the builder image | `cargo-mutants` |
+| No evidence for the C++ compiler beyond testing its output | GCC |
