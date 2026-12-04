@@ -9,10 +9,11 @@
 //! - `safe`: safe Rust entrypoints wrapped by `hypha_ffi`
 //! - `node` / `domain` / `process_stop` / `clean`: session lifecycle, `HYPHA_DOMAIN`, `SIGINT`/`SIGTERM`, SHM cleanup
 //! - `publisher` / `subscriber` / `loan` / `sample` / `qos`: endpoints, loans
-//! - `waitset`: single-threaded event loop, timers, subscriptions, lockstep progress
+//! - `waitset`: single-threaded event loop, timers, subscriptions
 //! - `cycle`: cycle registration, sources, tick execution, clock driver
 //! - `config` / `param_topic` / `parameter_parse`: TOML parameter & port wiring
-//! - `clock` / `replay_restart` / `node_progress`: framework clock and rewind restarts
+//! - `clock`: the framework clock across the C boundary
+//! - `timeline`: where a node's time comes from, and its part in a replay
 //! - `schema` / `node_state` / `node_discovery` / `metrics` / `log`: schemas, reporting, logging
 
 mod backend;
@@ -28,19 +29,18 @@ pub mod metrics;
 pub mod node;
 pub mod node_checks;
 pub mod node_discovery;
-pub mod node_progress;
 pub mod node_state;
 pub mod param_topic;
 pub mod parameter_parse;
 pub mod process_stop;
 pub mod publisher;
 pub mod qos;
-pub mod replay_restart;
 pub mod safe;
 pub mod sample;
 pub mod schema;
 pub mod status;
 pub mod subscriber;
+mod timeline;
 pub mod waitset;
 pub use waitset::{
     HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, HyphaAttachmentId,

@@ -17,6 +17,7 @@ use super::{
     HyphaWaitSet, IntervalHandler, Registration, SubscriptionHandler, Target, Trigger, c_void,
 };
 use crate::cycle::{Cycle, CycleId};
+use crate::timeline::CycleClock;
 use hypha_core::port::dispatch::LAST_NATIVE_IDENTIFIER;
 
 /// How often a wildcard subscription, which has no event service, is read.
@@ -97,8 +98,13 @@ pub(crate) enum Request {
         /// The trigger ports that step on their newest due sample only.
         newest: hypha_cycle::TriggerPorts,
     },
-    /// A cycle that drives `/clock`.
-    Driver(Box<super::clock_driver::DriverCycle>),
+    /// A timer cycle whose `clock` the caller made, woken by `wake`: a cycle that drives
+    /// `/clock`.
+    Cycle {
+        cycle: CycleId,
+        clock: Box<dyn CycleClock>,
+        wake: Trigger,
+    },
     /// The listener on one trigger topic of a triggered cycle.
     TriggerWake {
         listener: Box<crate::backend::Listener>,
@@ -310,10 +316,14 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             // it is attached on simulated time.
             let target = match cycle {
                 None => Target::Timer { timer, callback, run_anchored },
-                Some(cycle) if timer.is_grid() => {
-                    Target::ReplayCycle { timer, cycle: super::replay::CycleTimer::new(cycle) }
+                Some(cycle) => {
+                    let clock: Box<dyn CycleClock> = if timer.is_grid() {
+                        Box::new(super::replay::GridClock::new(timer))
+                    } else {
+                        Box::new(super::cycle_clock::HostRate::new(timer, run_anchored))
+                    };
+                    Target::Cycle { cycle, clock }
                 }
-                Some(cycle) => Target::RateCycle { timer, cycle, run_anchored },
             };
             Ok((id, target))
         }
@@ -326,10 +336,9 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             let state = super::triggered::TriggeredCycle::new(cycle, schedule);
             Ok((id, Target::Triggered(state)))
         }
-        Request::Driver(driver) => {
-            let wake = Trigger::Periodic(super::clock_driver::ACK_POLL_INTERVAL);
+        Request::Cycle { cycle, clock, wake } => {
             let id = set.native_attach(Vec::new(), wake)?;
-            Ok((id, Target::Driver(driver)))
+            Ok((id, Target::Cycle { cycle, clock }))
         }
         Request::TriggerWake { listener } => {
             let id = set.native_attach(vec![*listener], Trigger::Event)?;

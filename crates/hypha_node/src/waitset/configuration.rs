@@ -153,20 +153,12 @@ fn attach_housekeeping(waitset: &HyphaWaitSet) -> Result<(), Error> {
     attach_framework(waitset, vec![graph], Trigger::Event, Target::LatchReplay)?;
     transport.replay_latched();
 
-    attach_sim_clock(waitset)?;
-    Ok(())
+    waitset.node().timeline.attach(waitset)
 }
 
-fn attach_sim_clock(waitset: &HyphaWaitSet) -> Result<(), Error> {
-    let Some(sim) = waitset.node().sim.as_ref() else {
-        return Ok(());
-    };
-    // A `/clock` sample wakes this WaitSet, which then drains it.
-    attach_input_listener(waitset, &sim.clock)
-}
-
-/// Attach the listener of one framework input, so that its samples wake this `WaitSet`.
-fn attach_input_listener(
+/// Attach the listener of one framework input of the node's timeline, so that its samples
+/// wake this `WaitSet`.
+pub(crate) fn attach_framework_input(
     waitset: &HyphaWaitSet,
     subscriber_mutex: &std::sync::Mutex<Box<crate::subscriber::HyphaSubscriber>>,
 ) -> Result<(), Error> {
@@ -175,7 +167,7 @@ fn attach_input_listener(
     if listeners.is_empty() {
         return Err(Error::InvalidState);
     }
-    attach_framework(waitset, listeners, Trigger::Event, Target::SimClock)
+    attach_framework(waitset, listeners, Trigger::Event, Target::FrameworkWake)
 }
 
 /// Attach one framework registration with no caller context.

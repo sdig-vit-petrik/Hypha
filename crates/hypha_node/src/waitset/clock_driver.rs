@@ -11,28 +11,27 @@ use hypha_cycle::clock_barrier::{
 };
 use hypha_msgs::hypha_msgs::ReplayProgress;
 
-use super::dispatch::{CallbackDispatcher, fail_with, record_action};
 use super::registrations::{Request, attach};
-use super::{AttachmentId, HyphaAttachmentId};
-use super::{Progression, ReceiveFailure};
-use crate::cycle::{Cycle, CycleId, DriverSetup};
+use super::{HyphaAttachmentId, HyphaStatus, Progression, ReceiveFailure, StepRunner, Trigger};
+use crate::cycle::{Cycle, DriverSetup};
+use crate::node::HyphaNode;
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::subscriber::HyphaSubscriber;
+use crate::timeline::CycleClock;
 
 /// How often the driver looks for acknowledgements, as `hypha play` does.
 pub(super) const ACK_POLL_INTERVAL: Duration = Duration::from_millis(1);
 
-/// The registration state of one driver cycle. Dropping it turns simulated time off.
-pub(crate) struct DriverCycle {
-    pub(super) cycle: CycleId,
+/// The clock of one driver cycle. Dropping it turns simulated time off.
+pub(crate) struct DriverClock {
     schedule: DriverSchedule,
     lockstep: bool,
     clock: HyphaPublisher,
     progress: Box<HyphaSubscriber>,
 }
 
-impl Drop for DriverCycle {
+impl Drop for DriverClock {
     fn drop(&mut self) {
         crate::clock::clock_disable_sim_time();
     }
@@ -103,32 +102,36 @@ pub(crate) fn attach_driver_cycle(
         crate::subscriber::create_progress_subscriber(&node.transport, &node.introspection)?;
     crate::clock::clock_enable_sim_time(setup.options.start_nanos)?;
     // From here a failure drops the driver, which turns simulated time off again.
-    let driver = Box::new(DriverCycle { cycle: cycle.id, schedule, lockstep, clock, progress });
-    attach(set, Request::Driver(driver))
+    let clock: Box<dyn CycleClock> = Box::new(DriverClock { schedule, lockstep, clock, progress });
+    attach(
+        set,
+        Request::Cycle { cycle: cycle.id, clock, wake: Trigger::Periodic(ACK_POLL_INTERVAL) },
+    )
 }
 
-impl CallbackDispatcher<'_> {
-    /// One turn of the driver cycle `attachment`, whose registration holds `state`: read
-    /// the reports, then step, announce, wait or fail as its schedule says.
-    pub(super) fn run_driver(
+impl CycleClock for DriverClock {
+    /// A driver decides its own steps: it is due on every turn.
+    fn observe(
         &mut self,
-        state: &mut DriverCycle,
-        attachment: AttachmentId,
-    ) -> Progression {
-        self.driver_turn(state, attachment)
-            .unwrap_or_else(|status| fail_with(&mut self.failure, attachment, status))
+        _now: hypha_time::Time,
+        _node: &HyphaNode,
+        _cycle: &Cycle,
+    ) -> Result<bool, HyphaStatus> {
+        Ok(true)
     }
 
-    fn driver_turn(
-        &mut self,
-        state: &mut DriverCycle,
-        attachment: AttachmentId,
-    ) -> Result<Progression, Error> {
-        let node = self.node;
-        let health = self.health;
-        let set = self.set;
-        let cycle: &Cycle = self.cycle(state.cycle)?;
-        let own = node.name.as_str();
+    /// One turn of the driver: read the reports, then step, announce, wait or fail as its
+    /// schedule says.
+    fn run(&mut self, steps: &mut StepRunner<'_, '_>) -> Progression {
+        self.turn(steps).unwrap_or_else(|status| steps.fail(status))
+    }
+}
+
+impl DriverClock {
+    fn turn(&mut self, steps: &mut StepRunner<'_, '_>) -> Result<Progression, Error> {
+        let cycle = steps.cycle();
+        let own = steps.node().name.as_str();
+        let state = self;
         let limit = state.progress.port.buffer_size().saturating_add(1);
         // Open loop: no report is read.
         let limit = if state.lockstep { limit } else { 0 };
@@ -175,11 +178,9 @@ impl CallbackDispatcher<'_> {
             }
             DriverAction::Step { deadline } => {
                 crate::clock::clock_set_sim_time(deadline)?;
-                crate::cycle::drain_inputs(cycle, crate::cycle::DrainClock::Simulated)?;
-                let call = crate::cycle::StepCall::Replay { deadline_nanos: deadline };
-                let result = health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call));
+                steps.drain_inputs(crate::cycle::DrainClock::Simulated)?;
                 let decision =
-                    record_action(node.is_running(), &mut self.failure, attachment, result);
+                    steps.step(crate::cycle::StepCall::Replay { deadline_nanos: deadline });
                 if decision != Progression::Continue {
                     return Ok(decision);
                 }
@@ -191,7 +192,7 @@ impl CallbackDispatcher<'_> {
 }
 
 /// Publish `/clock = nanos` and tell the schedule, with the floor taken just before.
-fn publish_clock(state: &mut DriverCycle, nanos: i64) -> Result<(), Error> {
+fn publish_clock(state: &mut DriverClock, nanos: i64) -> Result<(), Error> {
     let payload = clock_payload(nanos).ok_or(Error::InvalidState)?;
     let floor = u64::try_from(hypha_time::steady_now().nanos()).map_err(|_| Error::InvalidState)?;
     crate::publisher::send_frame_with(&state.clock, payload.len(), |buffer| {

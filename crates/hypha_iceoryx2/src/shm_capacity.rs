@@ -65,12 +65,11 @@ pub(crate) fn check(
     refuse_shortfall: bool,
 ) -> Result<(), PortError> {
     const SHM_DIR: &str = "/dev/shm";
-    let stat = rustix::fs::statvfs(SHM_DIR).map_err(|cause| {
-        log::error!(target: "hypha/transport", "hypha_iceoryx2: topic '{topic}': cannot read the free space of {SHM_DIR}: {cause:?}");
-        PortError::Backend(CHECK_FAILED)
-    })?;
-    let free = stat.f_bavail.saturating_mul(stat.f_frsize);
-    let total = stat.f_blocks.saturating_mul(stat.f_frsize);
+    let hypha_sys::FilesystemSpace { free, total } =
+        hypha_sys::filesystem_space(std::path::Path::new(SHM_DIR)).map_err(|cause| {
+            log::error!(target: "hypha/transport", "hypha_iceoryx2: topic '{topic}': cannot read the free space of {SHM_DIR}: {cause}");
+            PortError::Backend(CHECK_FAILED)
+        })?;
     let need = u64::try_from(samples.saturating_mul(sample_bytes(payload))).unwrap_or(u64::MAX);
     let fit = judge(need, free, total);
     let pool_cannot_fit = fit == Fit::Shortfall;

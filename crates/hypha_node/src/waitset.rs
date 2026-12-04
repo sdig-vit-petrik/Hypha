@@ -5,17 +5,19 @@
 //! This module starts no thread.
 
 pub mod clock_driver;
+mod cycle_clock;
+pub(crate) use cycle_clock::StepRunner;
 pub mod dispatch;
 pub mod replay;
-pub mod sim_clock;
 pub mod triggered;
+mod turn;
 use dispatch::CallbackDispatcher;
+pub(crate) use turn::Turn;
 pub mod callbacks;
-pub(crate) use callbacks::apply_sim_clock_sample;
 use callbacks::{invoke_data, invoke_interval};
 pub mod configuration;
-pub(crate) use configuration::WaitSetSlot;
 pub use configuration::{WaitSetLease, node_default_waitset};
+pub(crate) use configuration::{WaitSetSlot, attach_framework_input};
 pub mod registrations;
 pub(crate) use clock_driver::attach_driver_cycle;
 pub use registrations::{
@@ -32,7 +34,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use crate::backend::waitset::{Dispatcher, EventOutcome, Progression, Trigger, WaitSet};
+pub(crate) use crate::backend::waitset::Progression;
+use crate::backend::waitset::{Dispatcher, EventOutcome, Trigger, WaitSet};
 use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
 use hypha_core::port::dispatch::{AttachmentId, FIRST_DISPATCHER_IDENTIFIER, StopReason};
 
@@ -432,8 +435,9 @@ enum Target {
     Subscription { subscriber: Arc<HyphaSubscriber>, callback: DataCallback },
     /// Replays latched topics to subscribers that joined late.
     LatchReplay,
-    /// Wakes the `WaitSet` periodically to drain `/clock` on simulated time.
-    SimClock,
+    /// The listener of a framework input of the node's timeline (`/clock`): it only wakes
+    /// the `WaitSet`, whose turn drains the input.
+    FrameworkWake,
     /// A timer of the application, due against framework time. On host time `run_anchored`
     /// is false until the first run turn re-anchors the timer, so the time before the first
     /// run is not counted as missed.
@@ -442,17 +446,13 @@ enum Target {
         callback: Option<Box<dyn IntervalHandler>>,
         run_anchored: bool,
     },
-    /// The timer of a rate cycle on host time; `run_anchored` as for `Timer`.
-    RateCycle { timer: hypha_core::timer::Timer, cycle: crate::cycle::CycleId, run_anchored: bool },
-    /// The grid timer of a replay cycle, with its deferred deadlines. The kind is fixed at
-    /// the attach: a cycle attached on simulated time (#282).
-    ReplayCycle { timer: hypha_core::timer::Timer, cycle: replay::CycleTimer },
+    /// A timer cycle, which its clock steps: at its host deadline, on the epoch grid when it
+    /// was attached on simulated time (#282), or as it drives `/clock`.
+    Cycle { cycle: crate::cycle::CycleId, clock: Box<dyn crate::timeline::CycleClock> },
     /// A triggered cycle. Its wake serves the fallbacks.
     Triggered(Box<triggered::TriggeredCycle>),
     /// The listener on a triggered cycle's trigger topic. It only wakes the `WaitSet`.
     TriggerWake,
-    /// A cycle that drives `/clock` for a simulator. Its 1 ms wake polls the acknowledgements.
-    Driver(Box<clock_driver::DriverCycle>),
 }
 
 /// The slow-callback diagnostics of one registration, apart from its target.
@@ -498,7 +498,8 @@ impl Registration {
 
 impl Drop for HyphaWaitSet {
     fn drop(&mut self) {
-        crate::node_progress::withdraw_progress(self.node(), std::ptr::from_ref(self) as usize);
+        let node = self.node();
+        node.timeline.leave(node, std::ptr::from_ref(self) as usize);
         // A run's end takes every timer attached during it; any left here goes the same way.
         let attached = self.run_attaches.get_mut().pending.iter_mut();
         for registration in self.registrations.get_mut().iter_mut().chain(attached) {
