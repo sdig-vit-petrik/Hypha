@@ -893,21 +893,21 @@ version = "0.3.0"
 dependencies = [
  "hypha_core",
  "hypha_msgdef",
+ "hypha_sys",
  "hypha_time",
  "hypha_wire",
  "iceoryx2",
  "iceoryx2-bb-posix",
  "log",
- "rustix",
 ]
 
 [[package]]
 name = "hypha_log"
 version = "0.3.0"
 dependencies = [
+ "hypha_sys",
  "hypha_time",
  "log",
- "rustix",
  "toml",
 ]
 
@@ -966,7 +966,7 @@ dependencies = [
 name = "hypha_time"
 version = "0.3.0"
 dependencies = [
- "rustix",
+ "hypha_sys",
 ]
 
 [[package]]

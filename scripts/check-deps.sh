@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 # crate          packages that may depend on it
 RULES=(
     "hypha_iceoryx2 hypha_node"
-    "hypha_sys      hypha_node"
+    "hypha_sys      hypha_time hypha_log hypha_iceoryx2 hypha_node"
     "hypha_ffi      -"
     "hypha_node     hypha_ffi hypha_sdk hypha_tools"
     "hypha_sdk      hypha_tools hypha_ros_bridge"
@@ -29,7 +29,6 @@ LEAF_CRATES=(
     "hypha_sys"
     "hypha_testing_mcap"
     "hypha_testkit"
-    "hypha_time"
     "hypha_wire"
 )
 # package        the workspace crates it may depend on (a dev-dependency: after "dev:")

@@ -35,8 +35,8 @@ A deployed node runs in two phases:
 | Part | Crates | Phase | Role |
 |---|---|---|---|
 | iceoryx2 0.10.1 | 24 (`iceoryx2`, `iceoryx2-cal` vendored with a patch, `iceoryx2-bb-*`, `iceoryx2-pal-*`, `iceoryx2-log*`) | Init + Steady-state | Shared-memory segments, lock-free queues, discovery, events, dead-node cleanup |
-| Pulled in by iceoryx2 | `flatbuffers`, `postcard`, `cobs`, `sha1_smol`, `tiny-fn`, `enum-iterator` | Init (service setup & discovery) | iceoryx2 service configuration files and naming; not on the send/receive data path |
-| Operating-system calls | `libc`, `rustix`, `errno`, `bitflags` (and `linux-raw-sys` on Linux) | Init + Steady-state | System calls (`clock_gettime`, `timerfd`, `sigaction`, `fstat`, `open`, `send`, `rlimit`, `statvfs`) |
+| Pulled in by iceoryx2 | `flatbuffers` (with `bitflags`), `postcard`, `cobs`, `sha1_smol`, `tiny-fn`, `enum-iterator` | Init (service setup & discovery) | iceoryx2 service configuration files and naming; not on the send/receive data path |
+| Operating-system calls | `libc`, through `hypha_sys` alone in the hypha crates | Init + Steady-state | System calls (`clock_gettime`, `timerfd`, `sigaction`, `fstat`, `open`, `send`, `rlimit`, `statvfs`) |
 | Configuration | `toml` 0.9.12 with `toml_parser`, `toml_datetime`, `toml_writer`, `serde_spanned`, `winnow` (`0.7.15`, `1.0.4`); `serde`, `serde_core` | Init only | Parsing the node's parameter file (and iceoryx2's config) before the run loop starts |
 | Errors and logging facade | `thiserror`, `log` | Init + Steady-state (on fault) | Error types and the log facade |
 | Build time only | `proc-macro2`, `quote`, `syn`, `unicode-ident`, `serde_derive`, `thiserror-impl`, `enum-iterator-derive`, `iceoryx2-bb-derive-macros` | Build only | Procedural macros; generate code at compile time |

@@ -6,16 +6,37 @@
 //! - [`set_parent_death_signal`]: a child that gets a signal when its parent dies.
 //! - [`set_scheduling`]: a child's nice value, and on Linux its policy and CPU set (#369).
 //! - [`process_lives`]: whether a process exists, for the run a test domain names.
+//! - [`monotonic_nanos`]: the host's monotonic clock; on Linux `MonotonicTimer`, a
+//!   `timerfd` that expires at a time on it.
+//! - [`file_status`], [`send_without_waiting`], `open_append_without_waiting` (Linux):
+//!   how the console writes standard error without blocking.
+//! - [`filesystem_space`]: the free space of `/dev/shm`.
+//! - [`open_file_limit`], [`set_open_file_limit`], [`effective_uid`]: what the transport
+//!   checks before it opens services.
 //!
-//! Only `hypha_node` depends on this crate. Each `unsafe` block does one operation.
+//! `hypha_time`, `hypha_log`, `hypha_iceoryx2` and `hypha_node` depend on this crate.
+//! Each `unsafe` block does one operation.
 
+mod clock;
+mod file;
 mod liveness;
 mod map;
 mod process;
+mod resources;
 pub mod signal;
 
+#[cfg(target_os = "linux")]
+pub use clock::MonotonicTimer;
+pub use clock::monotonic_nanos;
+#[cfg(target_os = "linux")]
+pub use file::open_append_without_waiting;
+pub use file::{
+    FileIdentity, FileKind, FileStatus, FilesystemSpace, file_status, filesystem_space,
+    send_without_waiting,
+};
 pub use liveness::process_lives;
 pub use map::{ReadOnlyMap, map_read_only};
 #[cfg(target_os = "linux")]
 pub use process::set_parent_death_signal;
 pub use process::{Policy, Scheduling, set_scheduling};
+pub use resources::{Limit, effective_uid, open_file_limit, set_open_file_limit};
