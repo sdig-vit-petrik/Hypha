@@ -337,7 +337,6 @@ TEST_F(CycleStepFaultFixture, AFirstSampleThatDoesNotDecodeLeavesTheInputNeverAr
     EXPECT_EQ(seen.steps, 1);
     EXPECT_FALSE(seen.value.has_value());
     EXPECT_EQ(seen.verdict, hypha::InputVerdict::NeverArrived);
-    EXPECT_FALSE(cycle.inputsOk());
 }
 
 TEST_F(CycleStepFaultFixture, ArrivalsDeliversTheGoodSamplesAroundABadOneInOrder)

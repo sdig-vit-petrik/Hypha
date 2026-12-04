@@ -19,8 +19,8 @@ pub use crate::cycle::{
     cycle_expect_participant, cycle_health, cycle_set_class_based, cycle_set_clock_driver,
     cycle_set_trigger, cycle_tick, emission_commit, emission_lend, emission_reserve,
     emission_return, emission_send, emission_set_deadline, image_alive, image_binding, image_held,
-    image_reject_sample, image_sample, image_set_ignored, input_source_create,
-    input_source_destroy, input_source_in_place, step_cycle_create,
+    image_reject_sample, image_sample, input_source_create, input_source_destroy,
+    input_source_in_place, step_cycle_create,
 };
 pub use crate::domain::domain;
 pub use crate::last_error::last_error;

@@ -53,7 +53,7 @@ example for a node that computes at one rate over its inputs. For an event-drive
 | Level | Test | Needs | Proves |
 |---|---|---|---|
 | 1 | `test_command_law.cpp` | nothing | the arithmetic, and "no speed, no motion" |
-| 2 | `test_scan_cycle_step.cpp` | the parameter file | one case for each verdict of each input and for recovery: the command's value, its stamp and frame, and `inputsOk()` |
+| 2 | `test_scan_cycle_step.cpp` | the parameter file | one case for each verdict of each input and for recovery: the command's value, its stamp and frame, and `usable()` |
 | 3 | `test_scan_cycle_bus.cpp` | shared memory | the ports reach their topics; the capture judges silence at the limit; all 50 commands of the run arrive, in order, stamped with their deadlines; health follows the input |
 
 Level 2 is where a developer debugs: no bus, no timing, a step at a time the test

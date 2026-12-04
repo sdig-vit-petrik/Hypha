@@ -23,7 +23,7 @@ Part of [Migrate a ROS 1 node](../ros1-migration-guide.md).
 | `nh.subscribe(topic, 1, callback)`: only the newest message | An `Arrivals<T>` port with `newestOnly`, a trigger when the callback did the work (cpp-api.md §5.4); the older pending messages are counted, not delivered. A `Latest<T>` port when the callback only stored the value |
 | `message_filters` synchroniser | `Arrivals` ports; match `header.stamp` in the step. Trigger on the input that is published last: its step holds the partner samples sent before it, or with it by one step of one node, live and in a lockstep replay ([execution-model.md](../execution-model.md) §6.6). A partner sent after the trigger sample is not in that step |
 | `nh.advertise` + `publish` | `hypha::Output<T>` port: call `send(message)`. A step sends one message per Output. A step that sends two declares the Output with `hypha::perStep(2)`: `hypha::Output<T> name{*this, "name", hypha::perStep(2)};` |
-| `nh.createTimer` | The cycle rate, `rate_hz` under `[cycle]`; a second timer, a `hypha::CycleTimer` polled first in the step (Step 2) |
+| `nh.createTimer` | The cycle rate, `rate_hz` under `[cycle]`; a second timer, a `hypha::companions::CycleTimer` (Hypha-playground) polled first in the step (Step 2) |
 | `ros::TimerEvent` | `const hypha::CycleTime&`: `dt` (no value in the first step), `missed` |
 | `ros::ok()` in the loop of a worker thread | `stop.stop_requested()`, `stop` being `this->stopToken()`, the `std::stop_token` that `runNode` stops when the run ends ([section 10.6](application-node.md#106-threads)). The loop ends there, or at the `false` of a sleep or a rate below. Every other blocking read in the loop takes a timeout that returns to this check, or a `std::stop_callback` that wakes it: a read with no way back never sees the stop, and the join then waits forever |
 | `ros::Rate rate(hz)` and `rate.sleep()` in a worker thread | A steady-clock deadline that advances by one period and `hypha::sleepUntil(stop, next)` from `<hypha/worker.h>` (Hypha-playground's `ports/hypha_companions`): `do { work(); next += period; } while (hypha::sleepUntil(stop, next));`. It returns `false` when the node stopped, not, as in ROS, when the pass overran: [cpp-api.md](../cpp-api/nodes.md#25-a-worker-thread-ends-at-the-nodes-stop). Host time, also under simulated time |
@@ -189,7 +189,8 @@ only 0 or 1.
 - Do not keep a pointer to a sample of `Arrivals::samples()`. Samples live until the step returns;
   copy what must outlive it into a member. A `Latest` port keeps its value between steps (`*port`).
 - No `Node::timer` beside the cycle for the step's work. Its callback runs between steps, in an order
-  the step cannot see. A second rate over the step's state is a `hypha::CycleTimer`, polled first.
+  the step cannot see. A second rate over the step's state is a grid the step polls first
+  (`hypha::companions::CycleTimer` of Hypha-playground).
 - `INPUTS_USABLE` is not readiness. It only means the inputs are fresh. Publish an application
   readiness topic if the system needs one.
 - One `[log]` table per process. A second node in the process with a different table fails with

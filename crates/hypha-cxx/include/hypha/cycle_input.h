@@ -45,8 +45,7 @@ struct MemberCounter
 /// @brief An input port of messages @p M: the base of Latest and Arrivals.
 ///
 /// The port declares the service policy of its topic: its Qos option, or QosOf<M>::value.
-/// A perStep() above the policy's maxDepth is refused when the port is constructed, unless
-/// its topic is a pattern: each matched topic then queues at most maxDepth (#359).
+/// A perStep() above the policy's maxDepth is refused when the port is constructed.
 template <typename M>
 class Input : public Port
 {
@@ -68,14 +67,14 @@ class Input : public Port
     }
 
     /// @brief True when the newest sample was sent longer than `silence_ms` ago, or none
-    ///        arrived for that long. False while setIgnored(true) hides the fault.
+    ///        arrived for that long.
     bool stale() const
     {
         return this->hasFault(HYPHA_FAULT_STALE);
     }
 
     /// @brief True when the sender publishes but its life sign (setAlive()) has not
-    ///        changed for `stagnation_ms`. False while setIgnored(true) hides the fault.
+    ///        changed for `stagnation_ms`.
     bool stagnant() const
     {
         return this->hasFault(HYPHA_FAULT_STAGNANT);
@@ -98,19 +97,6 @@ class Input : public Port
             return this->supervision_.untimed();
         }
         return this->supervision_.untimedInHarness();
-    }
-
-    /// @brief True when setIgnored(true) hides the fault of this port.
-    bool ignored() const
-    {
-        return this->currentView().supervision.ignored != 0;
-    }
-
-    /// @brief Hide or count the fault of this port. Call in step() only, on a supervised port.
-    /// @throws std::logic_error outside step(), or when the port is not supervised.
-    void setIgnored(bool ignore)
-    {
-        this->supervision_.setIgnored(this->index_, ignore);
     }
 
     /// @brief Declare the stagnation check: an end-to-end life sign, an integral member of
@@ -160,7 +146,6 @@ class Input : public Port
             view.health,
             (faults & HYPHA_FAULT_STALE) != 0,
             (faults & HYPHA_FAULT_STAGNANT) != 0,
-            view.supervision.ignored != 0,
         };
     }
 
@@ -196,13 +181,6 @@ class Input : public Port
     portTopic(const std::string& name, const detail::InputSettings& settings)
     {
         return detail::TopicSource::ofPort(name, false, settings.optionalTopic);
-    }
-
-    /// @brief The library's ok bit of this binding: usable and not stagnant, or not
-    ///        counted (disabled, advisory) or ignored. True before start().
-    bool inputOk() const override
-    {
-        return this->currentView().ok != 0;
     }
 
     std::string describeFailure() const override
@@ -322,13 +300,11 @@ class Input : public Port
         return this->supervision_.describe(topic) + " on " + topic.describe();
     }
 
-    /// @throws std::invalid_argument when the depth exceeds the maxDepth of the policy on
-    ///         one topic. A pattern (`/*/state`) keeps a queue of at most maxDepth on each
-    ///         topic it matches, so its perStep bounds the step across them (#359).
+    /// @throws std::invalid_argument when the depth exceeds the maxDepth of the policy.
     void claimDepth() const
     {
         const detail::SourceSlot<M>& slot = this->slot_;
-        if (this->depth_ > slot.policy.maxDepth && !slot.topic.namesPattern()) {
+        if (this->depth_ > slot.policy.maxDepth) {
             throw std::invalid_argument(
                 "hypha: " + this->portText() + ": a queue of " + std::to_string(this->depth_)
                 + " samples per step (perStep) exceeds the maxDepth of its QoS policy "
@@ -340,7 +316,7 @@ class Input : public Port
     bool hasFault(uint8_t fault) const
     {
         const HyphaSupervisionReport report = this->currentView().supervision;
-        return (report.faults & fault) != 0 && report.ignored == 0;
+        return (report.faults & fault) != 0;
     }
 
     /// @brief The binding view of this step, else of the last finished step, else the

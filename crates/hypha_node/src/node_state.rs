@@ -100,7 +100,6 @@ struct Judged {
     /// The age the verdict compared with the limit.
     age_nanos: u64,
     stagnant: bool,
-    ignored: bool,
     /// Samples the binding never delivered.
     dropped: u64,
     /// The frames its subscriber refused.
@@ -138,7 +137,6 @@ fn state_of(node: &str, judged: &[Judged], checks: Vec<NodeCheck>) -> NodeState 
                     known.age_nanos = binding.age_nanos;
                 }
                 known.stagnant |= binding.stagnant;
-                known.ignored &= binding.ignored;
                 known.dropped = known.dropped.wrapping_add(binding.dropped);
                 known.rejected = known.rejected.max(binding.rejected);
                 known.undecodable = known.undecodable.max(binding.undecodable);
@@ -151,7 +149,6 @@ fn state_of(node: &str, judged: &[Judged], checks: Vec<NodeCheck>) -> NodeState 
                     verdict: binding.verdict,
                     age_nanos: binding.age_nanos,
                     stagnant: binding.stagnant,
-                    ignored: binding.ignored,
                     dropped: binding.dropped,
                     rejected: binding.rejected,
                     undecodable: binding.undecodable,
@@ -185,7 +182,6 @@ fn judged_from(
         ok: view.ok != 0,
         age_nanos: view.age_nanos,
         stagnant: faults & HYPHA_FAULT_STAGNANT != 0,
-        ignored: view.supervision.ignored != 0,
         dropped: health.overrun_total.wrapping_add(health.work_limit_drops_total),
         rejected: counts.rejected,
         undecodable: counts.undecodable,
@@ -331,13 +327,6 @@ mod tests {
     fn the_state_follows_the_ok_bits_not_the_verdicts() {
         let stagnant = inputs_state("n", &judged(&[("/a", RequiredInput::USABLE, false)]));
         assert_eq!(stagnant.state, NodeState::DEGRADED, "a usable stagnant input is not ok");
-        let ignored = inputs_state("n", &judged(&[("/a", RequiredInput::STALE, true)]));
-        assert_eq!(ignored.state, NodeState::INPUTS_USABLE, "an ignored stale input is ok");
-        let row = ignored.inputs.first().map(|input| input.verdict);
-        assert_eq!(row, Some(RequiredInput::STALE), "the row keeps its verdict");
-        let ignored_waiting =
-            inputs_state("n", &judged(&[("/a", RequiredInput::NEVER_ARRIVED, true)]));
-        assert_eq!(ignored_waiting.state, NodeState::INPUTS_USABLE);
     }
 
     #[test]
@@ -357,7 +346,6 @@ mod tests {
             ok: true,
             age_nanos: 5,
             stagnant: true,
-            ignored: true,
             dropped: 2,
             rejected: 7,
             undecodable: 1,
@@ -367,22 +355,19 @@ mod tests {
             ok: false,
             age_nanos: 900,
             stagnant: false,
-            ignored: false,
             dropped: 3,
             ..usable.clone()
         };
         let node = inputs_state("n", &[usable, stale]);
-        let rows: Vec<(u8, u64, bool, bool, u64, u64, u64)> = node
+        let rows: Vec<(u8, u64, bool, u64, u64, u64)> = node
             .inputs
             .iter()
             .map(|row| {
-                let RequiredInput {
-                    verdict, age_nanos, stagnant, ignored, dropped, rejected, ..
-                } = row;
-                (*verdict, *age_nanos, *stagnant, *ignored, *dropped, *rejected, row.undecodable)
+                let RequiredInput { verdict, age_nanos, stagnant, dropped, rejected, .. } = row;
+                (*verdict, *age_nanos, *stagnant, *dropped, *rejected, row.undecodable)
             })
             .collect();
-        assert_eq!(rows, [(RequiredInput::STALE, 900, true, false, 5, 7, 1)]);
+        assert_eq!(rows, [(RequiredInput::STALE, 900, true, 5, 7, 1)]);
     }
 
     #[test]

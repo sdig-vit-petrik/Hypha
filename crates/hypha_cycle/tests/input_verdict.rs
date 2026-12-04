@@ -134,7 +134,7 @@ fn a_latest_input_reports_usable_only_with_a_held_sample() {
 }
 
 #[test]
-fn the_ok_bit_is_false_for_a_stagnant_counted_input_and_true_when_ignored_or_advisory() {
+fn the_ok_bit_is_false_for_a_stagnant_counted_input_and_true_when_advisory() {
     let mut history = CycleHistory::new(4).expect("history");
     let mut capture = BindingCapture::new(&history, CaptureMode::Latest, 1).expect("capture");
     let latest = options(CaptureMode::Latest, 0);
@@ -151,8 +151,6 @@ fn the_ok_bit_is_false_for_a_stagnant_counted_input_and_true_when_ignored_or_adv
 
     assert!(!capture.ok(true, Some(&supervision)), "a stagnant counted input is not ok");
     assert!(capture.ok(false, Some(&supervision)), "an advisory or unwired input is ok");
-    supervision.set_ignored(true);
-    assert!(capture.ok(true, Some(&supervision)), "an ignored input is ok");
 
     let never =
         BindingCapture::new(&CycleHistory::new(1).expect("history"), CaptureMode::Latest, 1)

@@ -88,7 +88,7 @@ serialization, MCAP, the Foxglove protocol.
 | **FSR-14** | The middleware core and default SDK operation **shall not** create execution or housekeeping threads. A node **shall** run completely on the threads that call it. Every middleware callback **shall** run on a thread the application created. A standalone tool, adapter, or explicitly requested optional facility **may** own worker threads. | S | T, I |
 | **FSR-15** | The software **shall** provide periodic timers with fixed cadence and report an overrun whenever a cycle deadline expires without the associated work having executed. | S | T |
 | **FSR-38** | The software **shall** let an application define periodic processing cycles with application state, input ports, and output ports. Each iteration **shall** capture its inputs at one instant, invoke the application step on an application-owned thread, and publish no output when the step or output validation fails. | S | T, I |
-| **FSR-39** | A cycle input **shall** optionally report silence after its configured limit and stagnation when its configured alive value does not change. An ignored fault **shall** remain observable as a fault while it does not count against the cycle. | S | T |
+| **FSR-39** | A cycle input **shall** optionally report silence after its configured limit and stagnation when its configured alive value does not change. | S | T |
 
 ### 2.4 Time
 

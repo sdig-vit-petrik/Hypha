@@ -24,7 +24,6 @@ pub(crate) fn node_with_parameter_text(label: &str, text: &str) -> *mut HyphaNod
 pub(crate) struct Bound {
     pub(crate) status: HyphaStatus,
     pub(crate) attached: u8,
-    pub(crate) ignored: u8,
     pub(crate) limits: HyphaSupervisionLimits,
     pub(crate) length: usize,
     pub(crate) detail: String,
@@ -68,10 +67,10 @@ pub(crate) unsafe fn bind_with_capacity(
             &raw mut length,
         )
     };
-    let (attached, ignored, limits) = (result.attached, result.ignored, result.limits);
+    let (attached, limits) = (result.attached, result.limits);
     let text = detail.get(..length).map(|bytes| String::from_utf8_lossy(bytes).into_owned());
     let text = text.unwrap_or_default();
-    Bound { status, attached, ignored, limits, length, detail: text }
+    Bound { status, attached, limits, length, detail: text }
 }
 
 /// Bind with a detail buffer large enough for any reason the tests use.

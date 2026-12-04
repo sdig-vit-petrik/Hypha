@@ -246,6 +246,7 @@ pub unsafe extern "C" fn hypha_cycle_destroy(cycle: *mut HyphaCycle) -> HyphaSta
 /// `subscriber` makes an unwired input, which captures as `NeverArrived`.
 ///
 /// `InvalidArgument`: null `waitset` or `out`, or a subscriber of another node.
+/// `InvalidTopic`: a subscriber of a pattern (`/*/state`).
 /// `InvalidOperation`: the subscriber is attached to a `WaitSet`, was read by an owning
 /// receive, or belongs to another input source. `InvalidState`: the `WaitSet` runs.
 /// `ResourceLimit`: no room for another source. The caller destroys the handle with

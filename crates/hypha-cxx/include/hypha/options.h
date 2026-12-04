@@ -31,8 +31,8 @@ struct OptionalTopic
 {
 };
 
-/// @brief The input does not count for the health of the node: `~/state` and
-///        Cycle::inputsOk() ignore its faults.
+/// @brief The input does not count for the health of the node: `~/state` ignores its
+///        faults.
 struct Advisory
 {
 };

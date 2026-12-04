@@ -206,9 +206,6 @@ static ROWS: &[Row] = rows! {
     hypha_cycle_image_alive => |_live| {
         assert_eq!(unsafe { hypha_cycle_image_alive(null(), 0, 0) }, INVALID);
     }
-    hypha_cycle_image_set_ignored => |_live| {
-        assert_eq!(unsafe { hypha_cycle_image_set_ignored(null(), 0, 0) }, INVALID);
-    }
     hypha_cycle_bind_input_supervision => |_live| {
         assert_eq!(
             unsafe {

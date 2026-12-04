@@ -3,7 +3,6 @@
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
-#include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
 
@@ -117,67 +116,6 @@ class LateBoundPortNode final : public hypha::CycleNode
     hypha::Timer timer_;
 };
 
-/// Follows the state of every node on a wildcard of the port table (#359): `reportQos` keeps a
-/// queue of 1 per topic, and perStep(64) bounds the step across the matched topics.
-class WildcardStatesNode final : public hypha::CycleNode
-{
-  public:
-    static constexpr int kNodes = 5;
-
-    Arrivals<hypha_msgs::NodeState> states{*this, "states", perStep(64)};
-
-    /// Publishes one state on each topic once the cycle runs, then moves past a deadline.
-    struct PublishOnce
-    {
-        WildcardStatesNode* owner;
-
-        void operator()() const
-        {
-            if (this->owner->published_) {
-                return;
-            }
-            this->owner->published_ = true;
-            for (hypha::Publisher<hypha_msgs::NodeState>& publisher : this->owner->publishers_) {
-                EXPECT_TRUE(publisher.publish(hypha_msgs::NodeState{}));
-            }
-            hypha_test::advance(hypha::Duration::fromMillis(25));
-        }
-    };
-
-    void setup(hypha::Node& node) override
-    {
-        this->setRate(hypha::Hz(100.0));
-        // The wildcard resolves when the cycle starts: the topics exist before it.
-        for (int index = 0; index < kNodes; ++index) {
-            this->publishers_.push_back(node.advertise<hypha_msgs::NodeState>(
-                hypha::Topic{statesPrefix + "/node" + std::to_string(index) + "/state"}
-            ));
-        }
-        this->timer_ = node.timer(hypha::Duration::fromMillis(1), PublishOnce{this});
-        hypha_test::advance(hypha::Duration::fromMillis(2));
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-        ++steps;
-        const size_t read = this->states.samples().size();
-        if (read > 0 || steps > 50) {
-            readInOneStep = read;
-            hypha::requestStop();
-        }
-        hypha_test::advance(hypha::Duration::fromMillis(10));
-    }
-
-    static inline std::string statesPrefix;
-    static inline size_t      readInOneStep{0};
-    static inline int         steps{0};
-
-  private:
-    std::vector<hypha::Publisher<hypha_msgs::NodeState>> publishers_;
-    hypha::Timer                                         timer_;
-    bool                                                 published_{false};
-};
-
 class CycleNodeConfigTables : public ::testing::Test
 {
   protected:
@@ -281,25 +219,6 @@ TEST_F(CycleNodeConfigTables, AConfiguredPortNameSelectsItsOwnSupervisionTable)
         << observedSnapshot;
     // The binding takes the topic of [ports.inputs.actual].
     EXPECT_EQ(observedSnapshot, "/late_bound_signal\n");
-}
-
-TEST_F(CycleNodeConfigTables, AWildcardArrivalsReadsTheStateOfEveryNodeInOneStep)
-{
-    WildcardStatesNode::statesPrefix = hypha_test::testTopic("");
-    WildcardStatesNode::readInOneStep = 0;
-    WildcardStatesNode::steps = 0;
-    this->path = std::filesystem::temp_directory_path() / "hypha_wildcard_states.toml";
-    std::ofstream output(this->path);
-    output << "[ports.inputs.states]\ntopic = '" << WildcardStatesNode::statesPrefix
-           << "/*/state'\nsilence_ms = 0\n";
-    output.close();
-    char        program[] = "prog";
-    std::string file = this->path.string();
-    char*       arguments[] = {program, file.data(), nullptr};
-
-    EXPECT_EQ(hypha::runNode<WildcardStatesNode>(2, arguments, "wildcard_states_node"), 0);
-    // perStep(64) is above the maxDepth 1 of `report`, which bounds each topic's queue.
-    EXPECT_EQ(WildcardStatesNode::readInOneStep, size_t{WildcardStatesNode::kNodes});
 }
 
 struct NoStep

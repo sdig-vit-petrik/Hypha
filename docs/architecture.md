@@ -262,12 +262,12 @@ age per binding at capture, so ports of one source can use different limits.
 The node state is read from the cycles. Each binding has one freshness judgement
 at its cycle's last capture: the verdict (usable, also when an Arrivals port had no
 new sample; stale; or never arrived), the stale fault and the age come from it, and
-the `ok` bit adds the rest (an unwired or advisory input is ok, an ignored one is ok,
-else ok means usable and not stagnant). `hypha_node_state` reads the verdict and the
-`ok` bit of each input that counts for health; C++ `inputsOk()` reads the same bit.
+the `ok` bit adds the rest (an unwired or advisory input is ok, else ok means usable
+and not stagnant). `hypha_node_state` reads the verdict and the `ok` bit of each input
+that counts for health.
 Bindings of one topic give one input with the worst verdict. The node is `WAITING`
 while a binding that never arrived is not ok, else `DEGRADED` while any is not ok:
-a stagnant input degrades the node, an ignored stale input does not. A check that the
+a stagnant input degrades the node. A check that the
 application reports (`hypha_node_set_checks`, `reportChecks` in C++) at `ERROR` or
 `STALE` degrades the node too; one at `WARN` does not (`node_state.rs` holds the rule).
 `runNode` publishes the state on `~/state` every second. Each cycle logs every change of a
@@ -531,7 +531,6 @@ only to meet a line limit.
 | Decision | Reason |
 |---|---|
 | Supervision belongs to the input port, not to a separate object. | The port already owns the history, the counts and the verdict. A separate link object with its own states and limits repeated them. |
-| Disabled and ignored are separate facts. | Disabled is configuration (an `Optional` port with an empty or unset `topic`). Ignored is a runtime override that hides the condition: `stale()` and `stagnant()` are false while a port is ignored, and `ignored()` shows the override. |
 | The node state is judged from the cycle's capture. | The capture judges an input once. The node state reports that verdict and judges nothing itself. |
 | One limit decides freshness and the fault. | `silence_ms`, measured from each sample's send time, gives both the `Stale` verdict and `stale()`. Two limits that mostly agree were hard to tell apart, and a late sample counted as alive under an acceptance timer. |
 | Stagnation needs an alive counter from the payload. | The frame sequence advances when a stuck sender publishes the same payload again. Only the payload shows that its logic is stuck. |

@@ -45,11 +45,7 @@ fn replay_steps_over_one_drain_are_not_silent_while_data_exists_in_each_period()
     let mut runtime = CycleRuntime::new();
     runtime.add_binding(Arc::clone(&history), queued(8)).expect("binding");
     runtime
-        .set_supervision(
-            0,
-            SupervisionLimits { silence_nanos: 50 * MS, stagnation_nanos: 0 },
-            false,
-        )
+        .set_supervision(0, SupervisionLimits { silence_nanos: 50 * MS, stagnation_nanos: 0 })
         .expect("supervision");
 
     for step in 1..=10_u64 {

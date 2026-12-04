@@ -20,7 +20,7 @@ namespace hypha {
 ///
 /// `*port` and `port->field` read the value while it is usable in this step, and throw
 /// InputNotUsable when the input is stale or has no sample yet; lastKnown() reads the
-/// newest value that was ever usable. setIgnored(true) does not make a stale value readable.
+/// newest value that was ever usable.
 ///
 /// `Latest<View<M>>` reads the value in place (hypha/view.h): `*port` is a View<M> of the
 /// bytes the step's input holds, valid in the step.

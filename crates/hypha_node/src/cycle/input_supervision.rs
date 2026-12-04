@@ -45,8 +45,6 @@ pub struct HyphaInputSupervisionRequest {
 pub struct HyphaInputSupervisionResult {
     /// Nonzero when limits attached: the input is supervised.
     pub attached: u8,
-    /// The table's `ignored` flag. Zero unless `attached` is nonzero.
-    pub ignored: u8,
     /// The limits that attached, in nanoseconds; zero when `attached` is zero.
     pub limits: HyphaSupervisionLimits,
 }
@@ -84,19 +82,17 @@ pub fn cycle_bind_input_supervision(
     }
     let entry = format!("ports.inputs.{port_name}");
     let port = Port { parameters: &session.parameters, entry: &entry };
-    let supervision =
-        supervise(port, declared, request.takes_topic != 0, enabled).map_err(refusal)?;
-    let has_limit = supervision.limits.silence_nanos != 0 || declared.stagnation;
+    let limits = supervise(port, declared, request.takes_topic != 0, enabled).map_err(refusal)?;
+    let has_limit = limits.silence_nanos != 0 || declared.stagnation;
     let attach_limits = has_limit && enabled;
     if !attach_limits {
         return Ok(None);
     }
-    attach_supervision(registration, binding_index, supervision.limits, supervision.ignored)
+    attach_supervision(registration, binding_index, limits)
         .map_err(|error| (error, String::new()))?;
     Ok(Some(HyphaInputSupervisionResult {
         attached: 1,
-        ignored: u8::from(supervision.ignored),
-        limits: HyphaSupervisionLimits::from(supervision.limits),
+        limits: HyphaSupervisionLimits::from(limits),
     }))
 }
 
@@ -125,7 +121,6 @@ fn attach_supervision(
     registration: &mut CycleStep,
     binding_index: u32,
     limits: SupervisionLimits,
-    ignored: bool,
 ) -> Result<(), Error> {
     let Some(input) = registration.inputs.get(binding_index as usize) else {
         return Err(Error::InvalidArgument);
@@ -138,10 +133,7 @@ fn attach_supervision(
     if disabled_input {
         return Ok(());
     }
-    registration
-        .runtime
-        .set_supervision(binding_index as usize, limits, ignored)
-        .map_err(Error::from_code)
+    registration.runtime.set_supervision(binding_index as usize, limits).map_err(Error::from_code)
 }
 
 impl From<SupervisionLimits> for HyphaSupervisionLimits {

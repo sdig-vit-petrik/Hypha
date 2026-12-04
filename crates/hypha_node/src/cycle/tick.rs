@@ -273,7 +273,7 @@ fn run_step(
 }
 
 /// Apply what the finished step changed in the supervision of its inputs: the samples it
-/// rejected as undecodable, then its alive and ignored updates. `rejected` hears each input
+/// rejected as undecodable, then its alive updates. `rejected` hears each input
 /// that rejected a sample, with how many no other port of its source had rejected before.
 pub(super) fn apply_supervision(
     runtime: &mut CycleRuntime,
@@ -292,9 +292,6 @@ pub(super) fn apply_supervision(
         let update = std::mem::take(&mut copy.update);
         if let Some(value) = update.alive {
             runtime.apply_alive(index, value);
-        }
-        if let Some(ignored) = update.ignored {
-            runtime.set_ignored(index, ignored);
         }
     }
 }
@@ -348,18 +345,17 @@ fn log_judgement_events(
     runtime: &mut CycleRuntime,
 ) {
     for (index, source) in inputs.iter().enumerate() {
-        let events = runtime.take_judgement_events(index);
-        let no_event = events.iter().all(Option::is_none);
-        if no_event || source.subscriber.is_none() {
+        let Some(event) = runtime.take_judgement_event(index) else {
+            continue;
+        };
+        if source.subscriber.is_none() {
             continue;
         }
         let port = port_names.get(index).map_or("", String::as_str);
         let subject = input_subject(cycle_name, port, &source.topic);
         let advisory = input_options.get(index).is_some_and(|options| options.optional != 0);
-        for event in events.into_iter().flatten() {
-            let (level, text) = hypha_cycle::judgement_line(&subject, event, advisory);
-            log::log!(target: "hypha", level, "hypha: {text}");
-        }
+        let (level, text) = hypha_cycle::judgement_line(&subject, event, advisory);
+        log::log!(target: "hypha", level, "hypha: {text}");
     }
 }
 
@@ -596,7 +592,7 @@ pub(super) fn binding_view(
             held_sequence: held.held_sequence.unwrap_or(0),
         },
         supervision: supervision.map_or_else(HyphaSupervisionReport::default, |state| {
-            HyphaSupervisionReport { faults: state.faults(), ignored: u8::from(state.ignored()) }
+            HyphaSupervisionReport { faults: state.faults() }
         }),
         ok: u8::from(capture.ok(counts, supervision)),
         age_nanos: capture.age_nanos,

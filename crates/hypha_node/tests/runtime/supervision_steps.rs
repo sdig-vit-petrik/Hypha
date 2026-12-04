@@ -1,5 +1,5 @@
-//! The supervision a step reads of its input on simulated time: silence, stagnation, the
-//! fault a step ignores, a sample it rejects, and the log line of each transition. The
+//! The supervision a step reads of its input on simulated time: silence, stagnation, a
+//! sample it rejects, and the log line of each transition. The
 //! supervision rules are tested in `hypha_cycle` (`tests/input_supervision.rs`), the port
 //! tables in `hypha_cycle` (`tests/port_limits.rs`).
 #![expect(
@@ -34,10 +34,6 @@ struct Tick {
 #[derive(Default)]
 struct Flags {
     alive: Mutex<Option<u64>>,
-    /// Applied once, then cleared.
-    ignore: AtomicBool,
-    /// Applied once, then cleared.
-    restore: AtomicBool,
     /// Rejects the held sample once, then cleared.
     reject: AtomicBool,
 }
@@ -72,22 +68,13 @@ impl Rig {
             if let Some(value) = *applied.alive.lock().expect("alive") {
                 safe::image_alive(step.image, 0, value).expect("an alive value");
             }
-            for (flag, ignored) in [(&applied.ignore, true), (&applied.restore, false)] {
-                if flag.swap(false, Ordering::SeqCst) {
-                    safe::image_set_ignored(step.image, 0, ignored).expect("an override");
-                }
-            }
             if applied.reject.swap(false, Ordering::SeqCst) {
                 let held = safe::image_held(step.image, 0).expect("a held sample");
                 safe::image_reject_sample(step.image, 0, held.sequence).expect("a rejection");
             }
             // An unknown binding is refused by every image call.
-            let refused = [
-                step.binding(99).map(drop),
-                safe::image_alive(step.image, 99, 0),
-                safe::image_set_ignored(step.image, 99, true),
-            ];
-            assert_eq!(refused, [Err(Error::InvalidArgument); 3]);
+            let refused = [step.binding(99).map(drop), safe::image_alive(step.image, 99, 0)];
+            assert_eq!(refused, [Err(Error::InvalidArgument); 2]);
             let view = step.binding(0).expect("the input");
             let start = step.time.callback_start_nanos;
             push(
@@ -134,10 +121,9 @@ impl Rig {
         send(&self.publisher, &[1]);
     }
 
-    /// `(faults, ignored)` of the cycle's own report of its input, read between steps.
-    fn binding(&self) -> (u32, u8) {
-        let report = self.cycle.binding(0).supervision;
-        (report.faults, report.ignored)
+    /// The faults of the cycle's own report of its input, read between steps.
+    fn binding(&self) -> u32 {
+        self.cycle.binding(0).supervision.faults
     }
 }
 
@@ -146,11 +132,11 @@ fn last_has(fault: u32) -> impl Fn(&[Tick]) -> bool {
 }
 
 #[test]
-fn the_image_report_follows_silence_stagnation_and_the_ignored_flag() {
+fn the_image_report_follows_silence_and_stagnation() {
     let mut rig = Rig::new("sup_report", "silence_ms = 100\nstagnation_ms = 300\n");
     // Staleness: no sample has arrived, so the report turns stale past the limit.
     assert!(rig.slices_until(|_| {}, last_has(HYPHA_FAULT_STALE)), "never silent");
-    assert_eq!(rig.binding(), (HYPHA_FAULT_STALE, 0), "the cycle answers with the same report");
+    assert_eq!(rig.binding(), HYPHA_FAULT_STALE, "the cycle answers with the same report");
     let ticks = log(&rig.ticks);
     let silent_at = ticks.iter().position(|tick| tick.report.faults & HYPHA_FAULT_STALE != 0);
     let silent_at = silent_at.expect("a silent tick");
@@ -172,26 +158,7 @@ fn the_image_report_follows_silence_stagnation_and_the_ignored_flag() {
     let last = *log(&rig.ticks).last().expect("a stagnant tick");
     assert_eq!(last.report.faults & HYPHA_FAULT_STALE, 0, "samples keep the input from silence");
     assert!(last.start - alive_from >= STAGNATION_NANOS);
-
-    // Ignoring sets the flag and keeps the fault bits; the runtime keeps the override after
-    // the step that set it.
-    rig.flags.ignore.store(true, Ordering::SeqCst);
-    let ignored = |ticks: &[Tick]| ticks.last().is_some_and(|tick| tick.report.ignored == 1);
-    assert!(rig.slices_until(Rig::send, ignored), "the flag never reached the report");
-    for _ in 0..3 {
-        rig.send();
-        rig.slice();
-    }
-    let later = *log(&rig.ticks).last().expect("a later tick");
-    assert_eq!(later.report.ignored, 1, "the runtime keeps the override after the step");
-    assert_ne!(later.report.faults & HYPHA_FAULT_STAGNANT, 0, "ignoring keeps the fault bits");
-    assert_eq!(rig.binding(), (later.report.faults, 1));
-
-    rig.flags.restore.store(true, Ordering::SeqCst);
-    let restored = |ticks: &[Tick]| ticks.last().is_some_and(|tick| tick.report.ignored == 0);
-    assert!(rig.slices_until(Rig::send, restored));
-    let faults = log(&rig.ticks).last().map_or(0, |tick| tick.report.faults);
-    assert_eq!(rig.binding(), (faults, 0));
+    assert_eq!(rig.binding(), last.report.faults);
 }
 
 #[test]
@@ -231,15 +198,10 @@ fn the_log_records_each_supervision_transition_once() {
     );
     let mut rig = Rig::new("sup_log", &format!("silence_ms = 100\n{sink}"));
     let silent = last_has(HYPHA_FAULT_STALE);
-    let ignored = |ticks: &[Tick]| ticks.last().is_some_and(|tick| tick.report.ignored != 0);
     let recovered = |ticks: &[Tick]| ticks.last().is_some_and(|tick| tick.report.faults == 0);
     assert!(rig.slices_until(|_| {}, &silent), "silence never started");
-    rig.flags.ignore.store(true, Ordering::SeqCst);
-    assert!(rig.slices_until(|_| {}, ignored), "the override never applied");
     assert!(rig.slices_until(Rig::send, recovered), "a sample never recovered it");
     assert!(rig.slices_until(|_| {}, &silent), "silence never started again");
-    rig.flags.restore.store(true, Ordering::SeqCst);
-    assert!(rig.slices_until(|_| {}, |ticks| !ignored(ticks)), "the override never left");
     assert!(rig.slices_until(Rig::send, recovered), "a sample never recovered it");
     let (cycle, topic) = (rig.name.clone(), rig.topic.clone());
     drop(rig);
@@ -260,12 +222,7 @@ fn the_log_records_each_supervision_transition_once() {
         };
         assert_eq!(count("WARN", &aged), 1, "`{start}` in {text}");
     }
-    let lines = [
-        ("WARN", "fault is ignored"),
-        ("INFO", "is usable"),
-        ("WARN", "fault counts again"),
-        ("INFO", "is usable again"),
-    ];
+    let lines = [("INFO", "is usable"), ("INFO", "is usable again")];
     for (level, message) in lines {
         let message = format!("hypha: {subject} {message}");
         assert_eq!(
@@ -275,7 +232,7 @@ fn the_log_records_each_supervision_transition_once() {
         );
     }
     // Every supervision line names the subject. No other line may.
-    assert_eq!(text.lines().filter(|line| line.contains(&subject)).count(), 6, "{text}");
+    assert_eq!(text.lines().filter(|line| line.contains(&subject)).count(), 4, "{text}");
 }
 
 #[test]

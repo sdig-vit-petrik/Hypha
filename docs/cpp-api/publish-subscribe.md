@@ -248,7 +248,7 @@ records).
 ### 5.3 Options
 
 Options are tags in the declaration; the port table of the parameter file is the wiring (`topic`,
-`silence_ms`, `stagnation_ms`, `ignored`). There is no options struct and no setter. The parameter
+`silence_ms`, `stagnation_ms`). There is no options struct and no setter. The parameter
 file is loaded before the application is constructed, so a member initializer can compute a port's
 options and even its name. `scan_cycle.h` declares an optional advisory input.
 
@@ -273,7 +273,7 @@ throw `hypha::ConfigError`, so a table refused in `setup()` also exits 78.
 
 Three input tags answer three separate questions; none implies another:
 
-| Tag | Question | `silence_ms` | Counts for `inputsOk()` and node state |
+| Tag | Question | `silence_ms` | Counts for node state |
 |---|---|---|---|
 | `optionalTopic` | May the deployment leave the port unwired? | as without the tag | a disabled port is not judged |
 | `advisory` | Is the node healthy without this input? | as without the tag | no |
@@ -286,9 +286,7 @@ its code tags it `unsupervised` (an input that never has one: a configuration to
 a table). An untimed input is `NeverArrived` before its first sample, `Usable` after, never
 `stale()`; `port.untimed()` says so. `advisory` and `unsupervised` combine: an input that may never
 be published and never expires (an operator's pause switch). A required untimed input keeps the node
-`WAITING` until its first sample. `ignored = true` in the table is the operator's override of what
-`advisory` promises: the port starts with its fault overridden. An untimed input has no fault, so the
-key is refused on it.
+`WAITING` until its first sample.
 
 ```cpp
 // twist_mux: a lock masks the velocities below its priority. One declaration for every

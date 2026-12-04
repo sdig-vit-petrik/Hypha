@@ -36,7 +36,6 @@ T hypha_cycle_image_binding
 T hypha_cycle_image_held
 T hypha_cycle_image_reject_sample
 T hypha_cycle_image_sample
-T hypha_cycle_image_set_ignored
 T hypha_cycle_set_class_based
 T hypha_cycle_set_clock_driver
 T hypha_cycle_set_trigger

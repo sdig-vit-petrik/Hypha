@@ -21,7 +21,7 @@ pub use image::{
     hypha_cycle_emission_commit, hypha_cycle_emission_lend, hypha_cycle_emission_reserve,
     hypha_cycle_emission_return, hypha_cycle_emission_send, hypha_cycle_emission_set_deadline,
     hypha_cycle_image_alive, hypha_cycle_image_binding, hypha_cycle_image_held,
-    hypha_cycle_image_reject_sample, hypha_cycle_image_sample, hypha_cycle_image_set_ignored,
+    hypha_cycle_image_reject_sample, hypha_cycle_image_sample,
 };
 pub use registration::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,

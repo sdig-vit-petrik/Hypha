@@ -22,7 +22,6 @@ pub struct SupervisionLimits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Supervision {
     limits: SupervisionLimits,
-    ignored: bool,
     start_nanos: Option<i64>,
     now_nanos: i64,
     last_received: u64,
@@ -39,7 +38,6 @@ impl Supervision {
     pub const fn new(limits: SupervisionLimits) -> Self {
         Self {
             limits,
-            ignored: false,
             start_nanos: None,
             now_nanos: 0,
             last_received: 0,
@@ -103,18 +101,7 @@ impl Supervision {
         self.alive_changed_nanos = Some(self.now_nanos);
     }
 
-    /// Override the fault. The fault bits of `faults()` do not change.
-    pub const fn set_ignored(&mut self, ignored: bool) {
-        self.ignored = ignored;
-    }
-
-    /// Whether the fault is overridden.
-    #[must_use]
-    pub const fn ignored(&self) -> bool {
-        self.ignored
-    }
-
-    /// The real fault condition as a bit mask of `FAULT_*`, also when ignored.
+    /// The fault condition as a bit mask of `FAULT_*`.
     #[must_use]
     pub fn faults(&self) -> u32 {
         let stale_bit = if self.stale { FAULT_STALE } else { 0 };
@@ -132,10 +119,10 @@ impl Supervision {
         u64::try_from(self.now_nanos.saturating_sub(changed)).unwrap_or(0)
     }
 
-    /// Whether a fault counts: a fault is present and not ignored.
+    /// Whether a fault is present.
     #[must_use]
     pub fn faulted(&self) -> bool {
-        self.faults() != 0 && !self.ignored
+        self.faults() != 0
     }
 
     fn stagnant(&self) -> bool {

@@ -7,7 +7,6 @@
 #include "hypha/cycle_port.h"
 #include "hypha/cycle_runtime.h"
 #include "hypha/cycle_supervision.h"
-#include "hypha/cycle_timer.h"
 #include "hypha/detail/report.h"
 #include "hypha/node.h"
 #include "hypha/status.h"
@@ -271,24 +270,6 @@ void InputSupervision::endStep()
     this->image_ = nullptr;
 }
 
-void InputSupervision::setIgnored(uint32_t index, bool ignore)
-{
-    if (this->image_ == nullptr) {
-        throw std::logic_error("hypha: setIgnored() outside step()");
-    }
-    if (!this->bound_) {
-        throw std::logic_error("hypha: setIgnored() needs a supervised port");
-    }
-    const ::HyphaStatus status =
-        hypha_cycle_image_set_ignored(this->image_, index, static_cast<uint8_t>(ignore ? 1 : 0));
-    if (status != HYPHA_STATUS_OK) {
-        throw std::runtime_error(
-            "hypha: setIgnored() failed with status " + std::to_string(static_cast<int>(status))
-        );
-    }
-    this->viewStatus_ = hypha_cycle_image_binding(this->image_, this->index_, &this->view_);
-}
-
 void InputSupervision::bindHeadless(HyphaStepCycle* stepCycle, uint32_t index) noexcept
 {
     this->stepCycle_ = stepCycle;
@@ -512,13 +493,6 @@ void Cycle::setClockDriver(ClockDriverOptions options)
     this->clockDriver_ = std::move(options);
 }
 
-bool Cycle::inputsOk() const
-{
-    return std::ranges::all_of(this->ports_, [](const Port* port) {
-        return port->inputOk();
-    });
-}
-
 std::expected<CycleHealth, Status> Cycle::health() const
 {
     const bool notRunning = this->cycle_ == nullptr || !this->nodeOwnsCycle();
@@ -705,41 +679,6 @@ std::expected<void, std::string> CycleNode::commit(Node& node)
         throw ConfigError(started.error());
     }
     return started;
-}
-
-CycleTimer::CycleTimer(Duration period) : period_(checked(period))
-{
-}
-
-CycleTimer::CycleTimer(Hz rate) : CycleTimer(detail::periodFromHz(rate))
-{
-}
-
-CycleTimer::Tick CycleTimer::poll(const CycleTime& time)
-{
-    const Time now = time.now;
-    const bool wentBack = this->anchored_ && now < this->lastPoll_;
-    this->lastPoll_ = now;
-    if (!this->anchored_ || wentBack) {
-        this->anchored_ = true;
-        this->next_ = now + this->period_;
-        return {};
-    }
-    if (now < this->next_) {
-        return {};
-    }
-    const int64_t period = this->period_.nanos();
-    const int64_t passed = (now - this->next_).nanos() / period + 1;
-    this->next_ = this->next_ + Duration::fromNanos(detail::saturatingMul(passed, period));
-    return Tick{static_cast<uint64_t>(passed)};
-}
-
-Duration CycleTimer::checked(Duration period)
-{
-    if (period.nanos() <= 0) {
-        throw std::invalid_argument("hypha: a CycleTimer period must be positive");
-    }
-    return period;
 }
 
 }  // namespace hypha

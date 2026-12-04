@@ -96,8 +96,6 @@ pub(crate) enum Request {
         silences_nanos: Vec<i64>,
         /// The trigger ports that step on their newest due sample only.
         newest: hypha_cycle::TriggerPorts,
-        /// Whether every trigger topic has a listener that wakes the `WaitSet`.
-        notified: bool,
     },
     /// A cycle that drives `/clock`.
     Driver(Box<super::clock_driver::DriverCycle>),
@@ -319,11 +317,11 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             };
             Ok((id, target))
         }
-        Request::Triggered { cycle, silences_nanos, newest, notified } => {
+        Request::Triggered { cycle, silences_nanos, newest } => {
             let schedule = hypha_cycle::trigger_schedule::TriggerSchedule::new(&silences_nanos)
                 .ok_or(Error::InvalidArgument)?
                 .newest_only(newest);
-            let wake = triggered_wake(set, schedule.shortest(), notified);
+            let wake = triggered_wake(set);
             let id = set.native_attach(Vec::new(), wake)?;
             let state = super::triggered::TriggeredCycle::new(cycle, schedule);
             Ok((id, Target::Triggered(state)))
@@ -351,10 +349,9 @@ fn timer_wake(period: Duration, node_clock: bool, sim_time: bool) -> Trigger {
     Trigger::Periodic(period.min(Duration::from_millis(1)))
 }
 
-/// The wake of a triggered cycle whose shortest silence limit is `shortest_nanos`. A
-/// cycle with a trigger that has no listener polls its triggers at a tenth of that limit,
-/// or every [`WILDCARD_POLL_PERIOD`] when no trigger has a limit.
-fn triggered_wake(set: &HyphaWaitSet, shortest_nanos: Option<i64>, notified: bool) -> Trigger {
+/// The wake of a triggered cycle. On host time the listener of each trigger topic wakes
+/// it, and its deadline serves the fallbacks.
+fn triggered_wake(set: &HyphaWaitSet) -> Trigger {
     // A node on its own simulated clock is woken by its `/clock` listener.
     if set.node().uses_sim_time() {
         return Trigger::Timed;
@@ -362,15 +359,11 @@ fn triggered_wake(set: &HyphaWaitSet, shortest_nanos: Option<i64>, notified: boo
     if hypha_time::is_sim_time() {
         return Trigger::Periodic(Duration::from_millis(1));
     }
-    if notified {
-        return Trigger::Timed;
-    }
-    let tenth = shortest_nanos.and_then(|shortest| u64::try_from(shortest / 10).ok()).unwrap_or(0);
-    Trigger::Periodic(Duration::from_nanos(tenth).max(WILDCARD_POLL_PERIOD))
+    Trigger::Timed
 }
 
 /// Attach a committed triggered cycle: its periodic wake, and the listener of each
-/// trigger topic that has one (a wildcard has none). Returns the wake and the listener
+/// trigger topic. Returns the wake and the listener
 /// registrations. On failure nothing stays attached.
 pub(crate) fn attach_triggered_cycle(
     set: &HyphaWaitSet,
@@ -379,8 +372,7 @@ pub(crate) fn attach_triggered_cycle(
     newest: hypha_cycle::TriggerPorts,
     listeners: Vec<Vec<hypha_iceoryx2::Iox2Listener>>,
 ) -> Result<(HyphaAttachmentId, Vec<HyphaAttachmentId>), Error> {
-    let notified = listeners.iter().all(|trigger| !trigger.is_empty());
-    let request = Request::Triggered { cycle: cycle.id, silences_nanos, newest, notified };
+    let request = Request::Triggered { cycle: cycle.id, silences_nanos, newest };
     let wake = attach(set, request)?;
     let mut attached = Vec::with_capacity(listeners.len());
     for listener in listeners.into_iter().flatten() {

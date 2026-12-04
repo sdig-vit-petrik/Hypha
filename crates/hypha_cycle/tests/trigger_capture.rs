@@ -69,7 +69,7 @@ fn falls_back(due: &[usize]) -> TriggerStep {
 /// Supervise binding `index` with a silence limit of `silence_nanos`.
 fn supervise(runtime: &mut CycleRuntime, index: u32, silence_nanos: u64) {
     let limits = SupervisionLimits { silence_nanos, stagnation_nanos: 0 };
-    runtime.set_supervision(index as usize, limits, false).expect("supervision");
+    runtime.set_supervision(index as usize, limits).expect("supervision");
 }
 
 /// Run `time`; return what each binding saw.

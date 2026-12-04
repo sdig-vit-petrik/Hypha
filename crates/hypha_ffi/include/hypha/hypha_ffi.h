@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 30
+#define HYPHA_ABI_REVISION 31
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -455,10 +455,8 @@ typedef struct HyphaCycleHeldReport {
 
 // The supervision state of one input binding.
 typedef struct HyphaSupervisionReport {
-  // Bit mask of `HYPHA_FAULT_*`, also when ignored. Zero when unsupervised.
+  // Bit mask of `HYPHA_FAULT_*`. Zero when unsupervised.
   uint32_t faults;
-  // Nonzero when the fault is overridden.
-  uint8_t ignored;
 } HyphaSupervisionReport;
 
 // Everything one input binding reports: in a step from the image
@@ -469,11 +467,10 @@ typedef struct HyphaCycleBindingView {
   struct HyphaCycleBindingHealth health;
   // The held sample facts at that capture.
   struct HyphaCycleHeldReport held;
-  // The supervision faults and the ignore flag at that capture. Zero for an
-  // unsupervised binding.
+  // The supervision faults at that capture. Zero for an unsupervised binding.
   struct HyphaSupervisionReport supervision;
-  // 1 when the binding is ok for its node: unwired, advisory (`optional`), ignored,
-  // or usable and not stagnant.
+  // 1 when the binding is ok for its node: unwired, advisory (`optional`), or usable
+  // and not stagnant.
   uint8_t ok;
   // The age the verdict compared with the silence limit, on the capture clock: of
   // the newest admitted sample, or, before any sample, the time since the first capture.
@@ -601,8 +598,6 @@ typedef struct HyphaSupervisionLimits {
 typedef struct HyphaInputSupervisionResult {
   // Nonzero when limits attached: the input is supervised.
   uint8_t attached;
-  // The table's `ignored` flag. Zero unless `attached` is nonzero.
-  uint8_t ignored;
   // The limits that attached, in nanoseconds; zero when `attached` is zero.
   struct HyphaSupervisionLimits limits;
 } HyphaInputSupervisionResult;
@@ -1036,13 +1031,12 @@ HyphaStatus hypha_config_resolve_key(const struct HyphaConfig *config,
                                      size_t *out_len);
 
 // Read the topic of port `name`, as written, from the parameter file of `node` into
-// `out`. `direction` is a `HYPHA_PORT_*` value. An input's topic may be a subscription
-// pattern (`/*/state`; a `*` is a whole segment, `**` the last). `rule`
-// `HYPHA_PORT_TOPIC_REQUIRED` refuses an unset topic with `NotAvailable` and
-// `topic = ""` with `InvalidArgument`; `HYPHA_PORT_TOPIC_OPTIONAL` gives length 0 for
-// both. `InvalidArgument`: another direction or rule, an empty name or an entry that is
-// not a table with a text `topic`. `InvalidTopic`: an invalid topic, or a pattern of an
-// output. `TooLarge`: a short buffer.
+// `out`. `direction` is a `HYPHA_PORT_*` value. `rule` `HYPHA_PORT_TOPIC_REQUIRED`
+// refuses an unset topic with `NotAvailable` and `topic = ""` with `InvalidArgument`;
+// `HYPHA_PORT_TOPIC_OPTIONAL` gives length 0 for both. `InvalidArgument`: another
+// direction or rule, an empty name or an entry that is not a table with a text `topic`.
+// `InvalidTopic`: an invalid topic or a subscription pattern (`/*/state`). `TooLarge`: a
+// short buffer.
 //
 // # Safety
 // `node` is live. `name` holds `name_len` bytes. `out` is null or `out_capacity`
@@ -1260,16 +1254,6 @@ HyphaStatus hypha_cycle_image_alive(const struct HyphaCycleImage *image,
                                     uint32_t binding_index,
                                     uint64_t value);
 
-// Override (nonzero `ignore`) or restore the fault of one binding; the fault bits do
-// not change. Valid only during the step callback; applied after the step returns.
-// `InvalidArgument` for a null `image` or an unknown binding.
-//
-// # Safety
-// `image` must be a callback-live pointer.
-HyphaStatus hypha_cycle_image_set_ignored(const struct HyphaCycleImage *image,
-                                          uint32_t binding_index,
-                                          uint8_t ignore);
-
 // Fill `out` with the health, held sample and supervision of binding `binding_index`
 // at this step. `InvalidArgument` for a null pointer or an index past the last binding;
 // `out` is unchanged on an error.
@@ -1409,6 +1393,7 @@ HyphaStatus hypha_cycle_destroy(struct HyphaCycle *cycle);
 // `subscriber` makes an unwired input, which captures as `NeverArrived`.
 //
 // `InvalidArgument`: null `waitset` or `out`, or a subscriber of another node.
+// `InvalidTopic`: a subscriber of a pattern (`/*/state`).
 // `InvalidOperation`: the subscriber is attached to a `WaitSet`, was read by an owning
 // receive, or belongs to another input source. `InvalidState`: the `WaitSet` runs.
 // `ResourceLimit`: no room for another source. The caller destroys the handle with

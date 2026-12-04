@@ -21,11 +21,8 @@ one periodic registration; there is no timer thread.
 - No rewind. When `/clock` moves back, the timer fires nothing and its run ends with
   `ClockRewound`; `runNode` restarts the process (section 11.1). A host wall-clock step is
   not a rewind.
-- A second rate inside a step is a `CycleTimer`, not a timer ([cpp-api.md](../cpp-api.md)
-  §5.4). The step polls it with `CycleTime`; it ticks on a grid anchored at its first poll
-  (or `start(time)`) on the step's time, so a replay repeats its ticks. A poll gives the
-  grid instants passed since the last poll. It wakes nothing: a tick runs in the first step
-  at or after its instant.
+- A second rate inside a step is not a timer: the step polls its own grid on `CycleTime`
+  ([cpp-api.md](../cpp-api.md) §5.4), so a replay repeats its ticks. It wakes nothing.
 
 ### 11.1 Cycles on simulated time
 
