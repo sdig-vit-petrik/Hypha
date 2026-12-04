@@ -38,6 +38,13 @@ mod layout;
 mod masks;
 mod ring;
 
+/// Read a lock whose holder panicked: the guarded state stays consistent between steps.
+/// The crate's one recovery of a poisoned lock (`docs/rust-style.md`, "Locks").
+#[cfg(target_os = "linux")]
+pub(crate) fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(target_os = "linux")]
 mod control;
 #[cfg(target_os = "linux")]

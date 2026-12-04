@@ -10,7 +10,8 @@ use hypha_core::port::{
 };
 
 use crate::control::Control;
-use crate::publisher::{Publisher, PublisherSettings, Shared, locked};
+use crate::locked;
+use crate::publisher::{Publisher, PublisherSettings, Shared};
 use crate::registry::{Access, NodeFile, Registry};
 use crate::subscriber::Subscriber;
 use crate::waitset::{Listener, WaitSet};

@@ -184,16 +184,17 @@ hypha clean --domain <prefix>   every domain whose name starts with <prefix>
 hypha clean                     the domain of HYPHA_DOMAIN, the domain "none" when unset
 ```
 
-A process that ends without cleanup (a crash, a kill) leaves its domain's iceoryx2 resources behind, and
+A process that ends without cleanup (a crash, a kill) leaves its domain's resources behind, and
 a segment made by another hypha build or with other limits fails the next open
-(`docs/engineering-traps.md`). `hypha clean` removes every resource of a domain nobody uses: the
-shared-memory segments (`/dev/shm` on Linux, the objects `/tmp/iox2*.shm_state` names on macOS) and the
-services, node files, sockets and schema files under `/tmp/iceoryx2`. It matches names inside the
-per-node directories `nodes/<id>/`, which several domains share, and removes such a directory only once it
-is empty. It kills nothing.
+(`docs/engineering-traps.md`). `hypha clean` removes every resource of a domain nobody uses. On Linux
+a domain is one directory, `/dev/shm/hypha` for the domain "none" and `/dev/shm/hypha-<domain>` for
+another, and `hypha clean` removes it whole. On other systems (iceoryx2) it removes the shared-memory
+objects that `/tmp/iox2*.shm_state` names and the services, node files, sockets and schema files under
+`/tmp/iceoryx2`; it matches names inside the per-node directories `nodes/<id>/`, which several domains
+share, and removes such a directory only once it is empty. It kills nothing.
 
-- What keeps a domain. A live node, as iceoryx2's node monitor reports it: the lock a live process
-  holds on its node's monitor file, which the kernel releases when the process ends. A node of another
+- What keeps a domain. A live node: the lock a live process holds on its node file (`hypha_shm`) or its
+  node's monitor file (iceoryx2), which the kernel releases when the process ends. A node of another
   user, or one with inconsistent files, also keeps its domain. Under `--domain`, a domain is also kept
   while its run lives: the process whose id follows the prefix in the name, so a test domain `t_<pid>_<n>`
   stays between the tests of a running suite.

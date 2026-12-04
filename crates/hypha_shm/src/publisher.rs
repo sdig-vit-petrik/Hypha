@@ -8,7 +8,7 @@
 //! fit, and retires the old one until it drains (§6.5).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use hypha_core::port::{PortError, QosPolicy};
 use hypha_sys::shm::{SlotMut, SlotPool};
@@ -18,14 +18,10 @@ use crate::control::Control;
 use crate::layout::{
     FRAME_HEADER_BYTES, PortState, SegmentShape, encode_header, slot_size, subscriber_entry,
 };
+use crate::locked;
 use crate::registry::{Access, Registry};
 use crate::segment::{Segment, segment_path};
 use crate::transport::Session;
-
-/// Read a lock whose holder panicked: the guarded state stays consistent between steps.
-pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 /// What a port knows of the subscriber table.
 #[derive(Debug)]

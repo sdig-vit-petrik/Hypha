@@ -18,7 +18,7 @@ use hypha_wire::frame::{FrameHeader, TopicCode, message_bytes};
 use crate::control::{Control, stream_directory};
 use crate::domain::MAX_BORROWED_SAMPLES;
 use crate::layout::{FRAME_HEADER_BYTES, PortState, decode_header, subscriber_entry};
-use crate::publisher::locked;
+use crate::locked;
 use crate::registry::{Access, Registry};
 use crate::segment::Segment;
 use crate::transport::Session;
