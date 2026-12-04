@@ -199,11 +199,13 @@ without a publisher port it warns once, at most once in 10 s, and again after a
 publisher came and went:
 
 ```text
-hypha: no publisher connected to topic '/odom' in domain '<d>' after 5000 ms; if the publisher runs in another container, check that both /dev/shm and /tmp/iceoryx2 are shared
+hypha: no publisher connected to topic '/odom' in domain '<d>' after 5000 ms; if the publisher runs in another container, check that /dev/shm is shared
 ```
 
+That is the Linux text. On other systems (iceoryx2) the end reads `check that both /dev/shm and /tmp/iceoryx2 are shared`.
+
 A publisher of another type or MD5 on the topic is on another stream and does not count.
-A port that a crashed publisher left counts as a publisher until iceoryx2 reclaims its
+A port that a crashed publisher left counts as a publisher until the transport reclaims its
 dead node; the input's silence limit still marks it stale.
 
 ## Wire frame

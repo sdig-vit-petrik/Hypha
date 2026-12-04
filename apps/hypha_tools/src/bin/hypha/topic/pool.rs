@@ -96,8 +96,22 @@ mod tests {
         let camera = args(1, 2, 2, 5_000_048);
         let pool = pool_size(1, 2, 2, 2, 5_000_048).expect("a camera policy is valid");
         let text = report(&camera, &pool);
-        assert!(text.contains("23 samples of 5000152 bytes"), "{text}");
-        assert!(text.contains("115003496 bytes (109.7 MiB)"), "{text}");
+        assert!(
+            text.contains(if cfg!(target_os = "linux") {
+                "23 samples of 5000104 bytes"
+            } else {
+                "23 samples of 5000152 bytes"
+            }),
+            "{text}"
+        );
+        assert!(
+            text.contains(if cfg!(target_os = "linux") {
+                "115002392 bytes (109.7 MiB)"
+            } else {
+                "115003496 bytes (109.7 MiB)"
+            }),
+            "{text}"
+        );
     }
 
     #[test]

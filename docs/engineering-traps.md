@@ -31,22 +31,22 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `max_depth`, 32 for `default`), and a larger one is refused with `ResourceLimit`.
   A stale segment keeps old limits and fails the open; run `hypha clean` with the domain stopped
   (`./clean-shm.sh` for every domain of the host) after changing a value or upgrading hypha.
-- **A growable publisher keeps bookkeeping of 8 bytes per pool sample for each of 32 segments,
-  and reserves its pool at its first slot size.** iceoryx2's `PowerOfTwo` allocation sizes its
-  bookkeeping for every segment it could create: the publisher's reference counters and segment
-  table, and each subscriber connection's segment table and used-chunk list. Upstream allows 255
-  segments; hypha patches it to 32 (`vendor/README.md`), since a growth jumps to the next power
-  of two that fits. The publisher's share is pool samples × 8 bytes × 32, where the pool is
-  `subscribers × (max_depth + 2) + 1 + loans` (`qos::pool_samples`), where `subscribers` is
-  `max_subscribers` plus the 3 reserved observer slots (`qos::subscriber_capacity`). For the
-  `default` policy that is 649 samples, about 166 KB per growable publisher; for the framework
-  topics 1,091 samples, about 280 KB. The data segment itself is pool samples × (first slot
-  size + 104 B of headers): 4096 B unless the endpoint names `initial_payload` (C ABI
-  `HyphaQos::initial_payload`, C++ `Qos::initialPayload`), so a topic of 200 B messages
-  reserves 20 times what it uses. A past-the-limit growth fails the loan (`OutOfMemory`). A variable-size endpoint is growable unless it names a
-  byte limit (`max_payload_dynamic`, or `PayloadCapacity::Bounded` in Rust); a bounded one uses
-  `AllocationStrategy::Static`, which reserves address space of samples × limit, and only
-  written samples are resident. A fixed-size type is bounded to its exact size from its
+- **On macOS and Windows (`hypha_iceoryx2`), a growable publisher keeps bookkeeping of 8 bytes
+  per pool sample for each of 255 segments, and reserves its pool at its first slot size.**
+  iceoryx2's `PowerOfTwo` allocation sizes its bookkeeping for every segment it could create:
+  the publisher's reference counters and segment table, and each subscriber connection's
+  segment table and used-chunk list. On Linux (`hypha_shm`), a growable publisher creates one
+  segment at its initial slot size and replaces it on growth, with no per-growth bookkeeping
+  table. The publisher's pool size is `subscribers × (max_depth + 2) + 1 + loans`
+  (`qos::pool_samples`), where `subscribers` is `max_subscribers` plus the 3 reserved observer
+  slots (`qos::subscriber_capacity`). For the `default` policy that is 649 samples; for the
+  framework topics 1,091 samples. The initial slot size is 4096 B unless the endpoint names
+  `initial_payload` (C ABI `HyphaQos::initial_payload`, C++ `Qos::initialPayload`), so a topic
+  of 200 B messages reserves 20 times what it uses. A past-the-limit growth fails the loan
+  (`OutOfMemory`). A variable-size endpoint is growable unless it names a byte limit
+  (`max_payload_dynamic`, or `PayloadCapacity::Bounded` in Rust); a bounded one reserves
+  address space of samples × limit (on Linux, sparse by default or preallocated up front under
+  `HYPHA_BOUNDED_MEMORY=1`). A fixed-size type is bounded to its exact size from its
   definition whatever is asked. Measure before naming a limit on a publisher that does not need
   one, and before making a large-payload publisher growable.
   A growable publisher's growth is not checked against the free space of `/dev/shm`.
@@ -545,8 +545,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   shared runners are too noisy.
 - Miri runs the Rust that needs no transport, and no node. `scripts/miri.sh`
   runs the tests of `hypha_time`, `hypha_wire`, `hypha_msgdef`, `hypha_cycle`,
-  `hypha_core`, `hypha_log`, `hypha_msgs` and the node-free tests of
-  `hypha_node` under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
+  `hypha_core`, `hypha_log`, `hypha_msgs`, the node-free tests of
+  `hypha_node` and the ring, mask and layout tests of `hypha_shm` under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
   `target-miri/`, with isolation off (the crates read the wall clock and write temp
   files). It finds undefined behaviour, data races and leaks in Rust only: no
   iceoryx2 shared memory (a node calls `getrlimit` and opens it), no C or C++, no
@@ -556,7 +556,15 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `hypha_log`'s `in_own_process` runs in place under nextest. It takes seven to
   eleven minutes on 22 cores, bounded by the slowest tests (about seven minutes for
   `the_depth_and_expansion_limits_refuse_exactly_what_passes_them`); a new
-  wall-clock bound or scale test needs the same `ignore`.
+  wall-clock bound or scale test needs the same `ignore`. A second pass runs the
+  `under_concurrency` tests of the `hypha_shm` ring and masks under many seeds
+  (`HYPHA_MIRI_SEEDS`, default 32): each seed tries other thread switches and weak-load
+  values.
+- Loom checks the lock-free parts of `hypha_shm` exhaustively. `scripts/loom.sh`
+  builds with `--cfg loom` into `target-loom/` and runs `crates/hypha_shm/tests/loom.rs`,
+  which compiles `ring.rs` and `masks.rs` again with loom's atomics (`crate::atomic`).
+  Its models and the orderings they cover: `docs/design/shm-transport.md` §6.6. A
+  change to an ordering in those files reruns it.
 - Fuzzing covers the parsers, not the transport. `scripts/fuzz.sh [seconds]`
   runs each target of `fuzz/` (its own workspace and lock file, excluded from the
   root one) with `cargo fuzz`: the wire `Reader`, frame verification and the schema

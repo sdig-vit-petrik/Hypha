@@ -40,8 +40,7 @@ pub fn is_domain_name(name: &str) -> bool {
     hypha_core::port::is_identifier(name, MAX_DOMAIN_LENGTH)
 }
 
-/// Maximum received samples held by one subscriber port.
-pub const MAX_BORROWED_SAMPLES: usize = 2;
+pub use hypha_core::port::qos::MAX_BORROWED_SAMPLES;
 /// Ports and nodes on an event service that names no limits of its own: the graph event.
 const MAX_EVENT_PORTS: usize = 128;
 

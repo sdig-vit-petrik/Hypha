@@ -10,8 +10,8 @@ use crate::node::HyphaNode;
 use crate::qos::{Declaration, HyphaQos, read_declaration};
 use crate::status::{Error, HyphaStatus};
 
-pub(crate) type BackendPublisher = hypha_iceoryx2::Iox2Publisher;
-pub(crate) type BackendLoan = hypha_iceoryx2::Iox2Loan;
+pub(crate) type BackendPublisher = crate::backend::Publisher;
+pub(crate) type BackendLoan = crate::backend::Loan;
 
 /// A sending endpoint. Opaque to the caller.
 pub struct HyphaPublisher {

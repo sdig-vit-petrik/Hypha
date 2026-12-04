@@ -1,6 +1,7 @@
 # hypha documentation
 
-hypha is SIL 0 shared-memory middleware for one host, built on `iceoryx2`, with ROS 1 message
+hypha is SIL 0 shared-memory middleware for one host, built on its own transport `hypha_shm` on
+Linux and on `iceoryx2` elsewhere, with ROS 1 message
 serialization. A Rust core is exposed through one C ABI (`libhypha_ffi`), used by the C++23 SDK
 (`hypha-cxx`) and the CLI tools. Network traffic (ROS 1 XML-RPC and TCPROS, Foxglove) runs in
 separate bridge processes ([apps/hypha_ros_bridge/README.md](../apps/hypha_ros_bridge/README.md)).
@@ -55,7 +56,7 @@ deterministically. An `ApplicationNode` gives none of that; choose it only for t
 | [ros1-migration-guide.md](ros1-migration-guide.md) | Porting a ROS 1 C++ node |
 | [tools.md](tools.md) | The CLI tools (`hypha topic`, `top`, `record`, `play`, `launch`, `intercept`, `clean`, `load`, ...) |
 | [replay-flow-control.md](replay-flow-control.md) | Lockstep and open-loop replay on `/clock` |
-| [containerized-deployment.md](containerized-deployment.md) | Docker and Compose: `/dev/shm`, `/tmp/iceoryx2`, UIDs, domains, restarts |
+| [containerized-deployment.md](containerized-deployment.md) | Docker and Compose: `/dev/shm`, UIDs, domains, restarts |
 | [features.md](features.md) | The public capabilities, the surface rules, triage |
 | [engineering-traps.md](engineering-traps.md) | Known transport, execution and integration pitfalls |
 | [rust-style.md](rust-style.md) | Rust house rules and lint policy |
@@ -88,7 +89,7 @@ Details: [architecture.md](architecture.md), [execution-model.md](execution-mode
 
 | Area | Constraint |
 |---|---|
-| Host and IPC | One host (shared memory, little-endian). Processes that talk share a UID and GID with read-write access to `/dev/shm` and `/tmp/iceoryx2`. |
+| Host and IPC | One host (shared memory, little-endian). Processes that talk share a UID and GID with read-write access to `/dev/shm` (and to `/tmp/iceoryx2` off Linux). |
 | Domains and names | `HYPHA_DOMAIN` separates systems (`[a-z][a-z0-9_]`, up to 32 characters). Node names (`[a-z][a-z0-9_]`, up to 64) are unique per domain; CLI tools share `_hyphacli_<tool>`. |
 | Dead nodes | A crashed node keeps its slots until a node of the same name starts and reclaims them, or `hypha clean` wipes the stopped domain. Clear shared memory after a capacity change. |
 | ABI and wire | `abi.revision` versions `libhypha_ffi`; the C++ SDK refuses another revision at start. Wire frames carry a format version and a CRC-32C. |

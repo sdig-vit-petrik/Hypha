@@ -6,7 +6,7 @@
 #
 # Runs the Rust tests that need no transport under Miri, which interprets them and
 # fails on undefined behaviour, a data race or a leak. Miri cannot run a node: it
-# calls getrlimit, opens iceoryx2 shared memory and spawns peers.
+# calls getrlimit, opens shared memory and spawns peers.
 #
 # HYPHA_NIGHTLY overrides the nightly toolchain docker/rust-nightly names. The build
 # goes to target-miri/, so target/ is untouched.
@@ -27,17 +27,29 @@ export MIRIFLAGS="${MIRIFLAGS:--Zmiri-disable-isolation}"
 export CARGO_INCREMENTAL=0
 
 packages=(hypha_time hypha_wire hypha_msgdef hypha_cycle hypha_core hypha_log
-          hypha_msgs hypha_node hypha_sdk)
+          hypha_msgs hypha_node hypha_sdk hypha_shm)
 args=()
 for package in "${packages[@]}"; do
   args+=(-p "$package")
 done
 sdk_tests='kind(lib) | binary(endpoint_options) | binary(topic_pattern_matching)'
 sdk_tests+=' | (binary(clock) & test(=the_clock_reads_the_host_clock_until_simulated_time_is_enabled))'
-filter="(not package(hypha_node) & not package(hypha_sdk))"
+# hypha_shm: the lock-free ring, the slot masks and the layout; its other modules map
+# files, which Miri cannot.
+filter="(not package(hypha_node) & not package(hypha_sdk) & not package(hypha_shm))"
+filter+=" | (package(hypha_shm) & kind(lib) & test(/^(ring|masks|layout)::/))"
 filter+=" | (package(hypha_node) & kind(lib)) | (package(hypha_sdk) & ($sdk_tests))"
 
 # nextest runs each test in a Miri process of its own, in parallel; libtest under
 # Miri would run them one after another.
 cargo "+$toolchain" miri nextest run --locked --target-dir target-miri \
   --config-file .config/nextest-miri.toml "${args[@]}" -E "$filter" "$@"
+
+# The concurrent tests of the lock-free parts run again under many schedules: each seed
+# picks other thread switches and other values for the weak loads. HYPHA_MIRI_SEEDS sets
+# how many (default 32). scripts/loom.sh checks the same parts exhaustively.
+seeds="${HYPHA_MIRI_SEEDS:-32}"
+MIRIFLAGS="$MIRIFLAGS -Zmiri-many-seeds=0..$seeds" \
+  cargo "+$toolchain" miri nextest run --locked --target-dir target-miri \
+  --config-file .config/nextest-miri.toml -p hypha_shm \
+  -E 'package(hypha_shm) & kind(lib) & test(/^(ring|masks)::tests::under_concurrency/)' "$@"

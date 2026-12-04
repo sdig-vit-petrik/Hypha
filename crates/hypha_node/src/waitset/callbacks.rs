@@ -12,7 +12,7 @@ use super::{
 pub(super) fn invoke_data(
     health: &ExecutionHealth,
     callback: &mut DataCallback,
-    sample: &hypha_iceoryx2::Iox2Sample,
+    sample: &crate::backend::Sample,
     received_nanos: u64,
     set: &HyphaWaitSet,
 ) -> CallbackAction {
@@ -41,7 +41,7 @@ pub(super) fn invoke_interval(
 }
 
 /// The delivery of one sample, which the dispatcher has validated.
-fn sample_delivery(sample: &hypha_iceoryx2::Iox2Sample, received_nanos: u64) -> SampleDelivery<'_> {
+fn sample_delivery(sample: &crate::backend::Sample, received_nanos: u64) -> SampleDelivery<'_> {
     let header = sample.header().metadata;
     // Validation read the clock for any frame with a send time, so only a frame stamped
     // zero needs a read here.

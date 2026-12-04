@@ -2,13 +2,18 @@
 //!
 //! It names no transport: it holds what a caller passes to one ([`TopicSpec`],
 //! [`SchemaSelector`]), the names it accepts, the shared wildcard matcher, [`PortError`]
-//! and the run values in [`dispatch`].
+//! the run values and the run loop's rules in [`dispatch`], the policy rules in [`qos`] and
+//! the stream names in [`stream`].
 
 pub mod dispatch;
 mod error;
+pub mod qos;
+mod refusal_episode;
 mod spec;
+pub mod stream;
 
 pub use error::PortError;
+pub use refusal_episode::RefusalEpisode;
 pub use spec::{
     CLI_NODE_PREFIX, FRAMEWORK_TOPIC_NAMESPACES, MAX_NODE_NAME_LENGTH, MAX_POLICY_DEPTH,
     MAX_POLICY_NAME_LENGTH, MAX_POLICY_PUBLISHERS, MAX_POLICY_SUBSCRIBERS,

@@ -1,13 +1,11 @@
 //! Native guard lifetimes and bounded dispatch turns.
 
-use super::{
-    Dispatcher, EventOutcome, IDLE_BACKSTOP, Iox2WaitSet, Ipc, Progression, Registration, Trigger,
-    TurnState,
-};
+use super::{Dispatcher, Iox2WaitSet, Ipc, Registration, Trigger};
 use core::sync::atomic::Ordering;
-use core::time::Duration;
 use hypha_core::port::PortError;
-use hypha_core::port::dispatch::{AttachmentId, RunReport, StopReason};
+use hypha_core::port::dispatch::{
+    RunReport, StopReason, TurnState, next_wait_slice, terminal, time_until,
+};
 use iceoryx2::port::listener::Listener;
 use iceoryx2::prelude::CallbackProgression;
 use iceoryx2::waitset::{WaitSetBuilder, WaitSetRunResult};
@@ -69,8 +67,8 @@ impl Iox2WaitSet {
         }
 
         let count = registrations.len();
+        let ids: Vec<_> = registrations.iter().map(|registration| registration.id).collect();
         let mut state = TurnState::new(count);
-        let mut cursor = 0_usize;
         let mut first_turn = true;
 
         loop {
@@ -107,10 +105,8 @@ impl Iox2WaitSet {
                         }
                     }
                     for (index, guard) in &interval_guards {
-                        if attachment.has_event_from(guard)
-                            && let Some(slot) = state.due.get_mut(*index)
-                        {
-                            *slot = slot.saturating_add(1);
+                        if attachment.has_event_from(guard) {
+                            state.add_ticks(*index, 1);
                         }
                     }
                     CallbackProgression::Continue
@@ -130,9 +126,7 @@ impl Iox2WaitSet {
                 return RunReport::runtime_failed(cause, None);
             }
 
-            if let Some(report) =
-                mark_ready(listeners, registrations, &event_guards, &interval_guards, &mut state)
-            {
+            if let Some(report) = mark_ready(listeners, registrations, &event_guards, &mut state) {
                 return report;
             }
 
@@ -141,9 +135,7 @@ impl Iox2WaitSet {
                 return report;
             }
 
-            if let Some(report) =
-                dispatch_turn(registrations, &mut state, &mut cursor, budget, dispatcher)
-            {
+            if let Some(report) = state.dispatch_turn(&ids, budget, dispatcher) {
                 return report;
             }
 
@@ -157,32 +149,6 @@ impl Iox2WaitSet {
             }
         }
     }
-}
-
-/// How long the next native wait blocks, or `None` when the deadline elapsed.
-///
-/// The first turn always happens without blocking: setup on a loaded host can
-/// outlast a short limit.
-fn next_wait_slice(
-    deadline: Option<std::time::Instant>,
-    has_pending_work: bool,
-    first_turn: bool,
-) -> Option<Duration> {
-    let slice = if has_pending_work { Duration::ZERO } else { IDLE_BACKSTOP };
-    let Some(deadline) = deadline else {
-        return Some(slice);
-    };
-    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-    if remaining.is_zero() {
-        return first_turn.then_some(Duration::ZERO);
-    }
-    Some(slice.min(remaining))
-}
-
-/// How long from `now` until `deadline` on the host's monotonic clock; zero once it passed.
-fn time_until(deadline: hypha_time::Time, now: hypha_time::Time) -> Duration {
-    let remaining = deadline.nanos().saturating_sub(now.nanos());
-    Duration::from_nanos(u64::try_from(remaining).unwrap_or(0))
 }
 
 type EventGuards<'w, 'l> = Vec<(usize, iceoryx2::waitset::WaitSetGuard<'w, 'l, Ipc>)>;
@@ -227,16 +193,12 @@ fn mark_ready(
     listeners: &[Vec<Listener<Ipc>>],
     registrations: &mut [Registration],
     event_guards: &EventGuards<'_, '_>,
-    interval_guards: &IntervalGuards<'_>,
     state: &mut TurnState,
 ) -> Option<RunReport> {
     for (index, _) in event_guards {
         if let Some(report) = mark_event_ready(listeners, registrations, state, *index) {
             return Some(report);
         }
-    }
-    for (index, _) in interval_guards {
-        mark_interval_ready(state, *index);
     }
     None
 }
@@ -255,82 +217,6 @@ fn mark_event_ready(
     let registration = registrations.get(index)?;
     let drained = listeners.get(index)?.iter().try_for_each(|listener| drain(listener).map(drop));
     drained.err().map(|cause| RunReport::runtime_failed(cause, Some(registration.id)))
-}
-
-/// A periodic registration is ready for exactly one turn per tick.
-fn mark_interval_ready(state: &mut TurnState, index: usize) {
-    if state.due.get(index).copied().unwrap_or(0) == 0 {
-        return;
-    }
-    if let Some(slot) = state.ready.get_mut(index) {
-        *slot = true;
-    }
-}
-
-/// Deliver one bounded turn of work, rotating over the ready registrations so a
-/// busy one cannot starve the others.
-fn dispatch_turn(
-    registrations: &mut [Registration],
-    state: &mut TurnState,
-    cursor: &mut usize,
-    budget: u32,
-    dispatcher: &mut impl Dispatcher,
-) -> Option<RunReport> {
-    let count = registrations.len();
-    if count == 0 {
-        return None;
-    }
-
-    let mut spent = 0_u32;
-    let mut examined = 0_usize;
-    while spent < budget && examined < count {
-        let index = cursor.checked_rem(count)?;
-        *cursor = index.wrapping_add(1).checked_rem(count)?;
-        examined = examined.saturating_add(1);
-
-        let Some(registration) = registrations.get_mut(index) else {
-            continue;
-        };
-        if !state.ready.get(index).copied().unwrap_or(false) {
-            continue;
-        }
-        examined = 0;
-        spent = spent.saturating_add(1);
-
-        let missed = state.due.get(index).copied().unwrap_or(0);
-        if missed > 0 {
-            if let Some(slot) = state.due.get_mut(index) {
-                *slot = 0;
-            }
-            let answer = dispatcher.on_interval(registration.id, missed.saturating_sub(1));
-            if let Some(report) = terminal(answer, registration.id) {
-                return Some(report);
-            }
-        }
-
-        match dispatcher.on_event(registration.id) {
-            EventOutcome::Drained => {
-                if let Some(slot) = state.ready.get_mut(index) {
-                    *slot = false;
-                }
-            }
-            EventOutcome::MoreWork => {}
-            EventOutcome::Stop => return Some(RunReport::requested()),
-            EventOutcome::Fail(cause) => {
-                return Some(RunReport::runtime_failed(cause, Some(registration.id)));
-            }
-        }
-    }
-    None
-}
-
-/// Turn a dispatcher answer into a run report, or `None` to keep running.
-fn terminal(progression: Progression, attachment: AttachmentId) -> Option<RunReport> {
-    match progression {
-        Progression::Continue => None,
-        Progression::Stop => Some(RunReport::requested()),
-        Progression::Fail(cause) => Some(RunReport::runtime_failed(cause, Some(attachment))),
-    }
 }
 
 /// Consume pending notifications so an unread event cannot spin the wait loop.

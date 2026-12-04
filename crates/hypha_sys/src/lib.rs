@@ -13,16 +13,22 @@
 //! - [`filesystem_space`]: the free space of `/dev/shm`.
 //! - [`open_file_limit`], [`set_open_file_limit`], [`effective_uid`]: what the transport
 //!   checks before it opens services.
+//! - [`shm`]: the shared memory of the native transport `hypha_shm`: mappings, atomic and
+//!   slot views, pre-allocation (Linux).
+//! - [`poll`]: the timed wait of a `WaitSet` on its wake-up socket (Linux).
 //!
-//! `hypha_time`, `hypha_log`, `hypha_iceoryx2` and `hypha_node` depend on this crate.
-//! Each `unsafe` block does one operation.
+//! `hypha_time`, `hypha_log`, `hypha_iceoryx2`, `hypha_shm` and `hypha_node` depend on this
+//! crate. Each `unsafe` block does one operation.
 
 mod clock;
 mod file;
 mod liveness;
 mod map;
+#[cfg(target_os = "linux")]
+pub mod poll;
 mod process;
 mod resources;
+pub mod shm;
 pub mod signal;
 
 #[cfg(target_os = "linux")]

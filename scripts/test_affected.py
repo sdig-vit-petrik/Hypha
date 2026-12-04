@@ -19,6 +19,7 @@ WORKSPACE = {
     "crates/hypha_node": {"name": "hypha_node", "deps": {"hypha_core"}},
     "crates/hypha_ffi": {"name": "hypha_ffi", "deps": {"hypha_node", "hypha_core"}},
     "apps/hypha_tools": {"name": "hypha_tools", "deps": {"hypha_sdk"}},
+    "crates/hypha_shm": {"name": "hypha_shm", "deps": {"hypha_core"}},
 }
 
 CASES = [
@@ -74,6 +75,17 @@ CASES = [
     ("crates/hypha_node/src/node.rs", ["./scripts/check-vehicle.sh"], []),
     ("scripts/check-vehicle.sh", ["./scripts/check-vehicle.sh"], []),
     ("apps/hypha_tools/src/main.rs", [], ["./scripts/check-vehicle.sh"]),
+    (
+        "crates/hypha_shm/src/ring.rs",
+        ["./scripts/loom.sh", "cargo nextest run --locked -p hypha_shm"],
+        [],
+    ),
+    (
+        "crates/hypha_shm/tests/loom.rs",
+        ["./scripts/loom.sh"],
+        ["cargo nextest run --locked -p hypha_shm --test loom"],
+    ),
+    ("crates/hypha_shm/src/publisher.rs", [], ["./scripts/loom.sh"]),
 ]
 
 

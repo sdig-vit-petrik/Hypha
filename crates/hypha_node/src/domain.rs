@@ -7,5 +7,5 @@ use crate::status::Error;
 /// # Errors
 /// [`Error::InvalidArgument`] when `HYPHA_DOMAIN` holds an invalid name.
 pub fn domain() -> Result<&'static str, Error> {
-    hypha_iceoryx2::domain::domain().map_err(Error::from)
+    crate::backend::domain::domain().map_err(Error::from)
 }

@@ -96,7 +96,7 @@ pub(crate) struct CycleInputSource {
 pub(crate) const PIN_MIN_BYTES: usize = 64 * 1024;
 
 /// The samples one subscriber may hold borrowed at once; a drain keeps one free to receive.
-const BORROWED_SAMPLES: usize = hypha_iceoryx2::MAX_BORROWED_SAMPLES;
+const BORROWED_SAMPLES: usize = crate::backend::MAX_BORROWED_SAMPLES;
 
 /// A received sample whose bytes the history reads where they arrived.
 struct InPlace(crate::subscriber::BackendSample);

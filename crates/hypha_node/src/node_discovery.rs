@@ -21,7 +21,7 @@ pub struct ListedNode<'a> {
 
 /// A watch of the domain's graph: it tells a reader on its own thread that an endpoint came
 /// or went since it last asked. See [`graph_watch`].
-pub struct GraphWatch(hypha_iceoryx2::GraphWatch);
+pub struct GraphWatch(crate::backend::GraphWatch);
 
 impl GraphWatch {
     /// Whether an endpoint of the domain came or went since the last call: one
@@ -82,7 +82,7 @@ pub struct ListedServicePort<'a> {
 /// # Errors
 /// The transport's error when the registry cannot be read; `emit` then ran for none.
 pub fn list_nodes(emit: &mut dyn FnMut(&ListedNode<'_>)) -> Result<(), Error> {
-    let nodes = hypha_iceoryx2::list_nodes().map_err(Error::from)?;
+    let nodes = crate::backend::list_nodes().map_err(Error::from)?;
     for node in nodes {
         let Ok(name) = CString::new(node.name) else {
             continue;

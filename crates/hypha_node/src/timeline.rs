@@ -18,7 +18,7 @@ pub use framework::{
     FrameworkInput, FrameworkOutput, FrameworkSample, FrameworkTopic, Received,
     topic_has_live_publisher,
 };
-pub use hypha_iceoryx2::waitset::Progression;
+pub use hypha_core::port::dispatch::Progression;
 
 use crate::cycle::{Cycle, DriverSetup};
 use crate::node::HyphaNode;
@@ -133,7 +133,7 @@ pub trait CycleClock: Send {
 /// What a node being created lends its timeline: its transport, before any port of its
 /// own is open, and its round bound.
 pub struct NodeSetup<'a> {
-    pub(crate) transport: &'a hypha_iceoryx2::Iox2Transport,
+    pub(crate) transport: &'a crate::backend::Transport,
     pub(crate) introspection: &'a Arc<hypha_core::introspection::IntrospectionRegistry>,
     pub(crate) visible_before: &'a Arc<AtomicU64>,
 }

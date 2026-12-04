@@ -18,6 +18,8 @@ The rules (AGENTS.md, Verification):
   runs the whole C++ suite.
 - examples/<x>: the Rust tests that read examples/, and the example's ctest.
 - scripts, hooks, the HUD mod: their own test files.
+- The lock-free parts of hypha_shm (ring.rs, masks.rs) and their loom models:
+  scripts/loom.sh. tests/loom.rs builds only under `--cfg loom`, so nextest skips it.
 - A crate of the library (hypha_ffi and what it depends on): scripts/check-vehicle.sh.
 - ./check.sh last, whenever a file it checks changed (nearly always).
 """
@@ -36,6 +38,14 @@ REPO = Path(__file__).resolve().parents[1]
 CXX = "crates/hypha-cxx"
 TEST_HYPHA = "build/crates/hypha-cxx/test_hypha"
 GTEST_SUITE = re.compile(r"^\s*(?:TEST|TEST_F|TEST_P|TYPED_TEST)\(\s*(\w+)\s*,", re.M)
+# The files scripts/loom.sh model-checks, and the model and runner themselves.
+LOOM = (
+    "crates/hypha_shm/src/ring.rs",
+    "crates/hypha_shm/src/masks.rs",
+    "crates/hypha_shm/tests/loom.rs",
+    "scripts/loom.sh",
+)
+LOOM_TEST = "crates/hypha_shm/tests/loom.rs"
 CXX_SOURCE = re.compile(r"\.(c|cc|cpp|cxx|h|hh|hpp|ipp)$")
 
 
@@ -144,7 +154,9 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
 
     for rel in paths:
         member_dir = next((d for d in workspace if rel.startswith(d + "/")), None)
-        if member_dir is not None and (rel.endswith((".rs", "Cargo.toml"))):
+        if rel in LOOM:
+            out.add("./scripts/loom.sh", rel)
+        if member_dir is not None and rel != LOOM_TEST and rel.endswith((".rs", "Cargo.toml")):
             package = workspace[member_dir]["name"]
             target = rust_target(member_dir, rel)
             if target is not None:

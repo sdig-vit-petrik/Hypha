@@ -107,7 +107,7 @@ pub(crate) enum Request {
     },
     /// The listener on one trigger topic of a triggered cycle.
     TriggerWake {
-        listener: Box<hypha_iceoryx2::Iox2Listener>,
+        listener: Box<crate::backend::Listener>,
     },
 }
 
@@ -383,7 +383,7 @@ pub(crate) fn attach_triggered_cycle(
     cycle: &Cycle,
     silences_nanos: Vec<i64>,
     newest: hypha_cycle::TriggerPorts,
-    listeners: Vec<Vec<hypha_iceoryx2::Iox2Listener>>,
+    listeners: Vec<Vec<crate::backend::Listener>>,
 ) -> Result<(HyphaAttachmentId, Vec<HyphaAttachmentId>), Error> {
     let request = Request::Triggered { cycle: cycle.id, silences_nanos, newest };
     let wake = attach(set, request)?;

@@ -34,7 +34,7 @@ A deployed node runs in two phases:
 
 | Part | Crates | Phase | Role |
 |---|---|---|---|
-| iceoryx2 0.10.1 | 24 (`iceoryx2`, `iceoryx2-cal` vendored with a patch, `iceoryx2-bb-*`, `iceoryx2-pal-*`, `iceoryx2-log*`) | Init + Steady-state | Shared-memory segments, lock-free queues, discovery, events, dead-node cleanup |
+| iceoryx2 0.10.1 (macOS and Windows only; Linux uses `hypha_shm`) | 24 (`iceoryx2`, `iceoryx2-cal`, `iceoryx2-bb-*`, `iceoryx2-pal-*`, `iceoryx2-log*`) | Init + Steady-state | Shared-memory segments, lock-free queues, discovery, events, dead-node cleanup |
 | Pulled in by iceoryx2 | `flatbuffers` (with `bitflags`), `postcard`, `cobs`, `sha1_smol`, `tiny-fn`, `enum-iterator` | Init (service setup & discovery) | iceoryx2 service configuration files and naming; not on the send/receive data path |
 | Operating-system calls | `libc`, through `hypha_sys` alone in the hypha crates | Init + Steady-state | System calls (`clock_gettime`, `timerfd`, `sigaction`, `fstat`, `open`, `send`, `rlimit`, `statvfs`) |
 | Configuration | `toml` 0.9.12 with `toml_parser`, `toml_datetime`, `toml_writer`, `serde_spanned`, `winnow` (`0.7.15`, `1.0.4`); `serde`, `serde_core` | Init only | Parsing the node's parameter file (and iceoryx2's config) before the run loop starts |
@@ -74,8 +74,8 @@ TR-11 and TR-12 decide how far the black-channel argument reaches. Without them 
 honest statement is: a fault inside the transport can stop or crash a node, and the
 system must then reach its safe state by the watchdog (AoU-01).
 
-The vendored patch (`vendor/README.md`) lowers one limit of `iceoryx2-cal` and
-changes no algorithm.
+On Linux, `hypha_shm` replaces `iceoryx2` (see `docs/design/shm-transport.md`); `iceoryx2`
+remains unpatched for macOS and Windows development hosts.
 
 ## 4. The other parts
 

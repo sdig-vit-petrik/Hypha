@@ -96,7 +96,6 @@ mod notification;
 mod preflight;
 mod probe;
 pub mod qos;
-mod refusal_episode;
 mod schema;
 mod service_open;
 mod shm_capacity;

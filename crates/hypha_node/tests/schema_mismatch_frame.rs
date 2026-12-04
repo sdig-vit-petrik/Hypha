@@ -8,10 +8,14 @@
 use std::time::{Duration, Instant};
 
 use hypha_core::port::TopicSpec;
+#[cfg(not(target_os = "linux"))]
+use hypha_iceoryx2::Iox2Transport as BackendTransport;
 use hypha_node::safe::{
     HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, QosRequest, SubscriberIdentity,
     SubscriberSettings, node_create, subscribe_typed, subscriber_metrics, subscriber_receive,
 };
+#[cfg(target_os = "linux")]
+use hypha_shm::Transport as BackendTransport;
 use hypha_testkit::unique_name;
 
 /// Version 1 of a message under migration: the same type name as version 2, one field.
@@ -46,8 +50,8 @@ fn assert_returns_nothing(subscriber: &HyphaSubscriber) {
 fn a_frame_of_another_schema_than_its_stream_is_still_a_schema_mismatch() {
     let node = node_create(&unique_name("overload_wrong_hash"), None, None).expect("node");
     let topic = format!("/overload/{}", unique_name("wrong_hash"));
-    let transport = hypha_iceoryx2::Iox2Transport::with_name(&unique_name("overload_wrong_sender"))
-        .expect("transport");
+    let transport =
+        BackendTransport::with_name(&unique_name("overload_wrong_sender")).expect("transport");
     let spec = TopicSpec::new(&topic)
         .with_type(DATA_TYPE)
         .with_md5(VERSION_1_MD5)

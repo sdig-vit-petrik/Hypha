@@ -1,0 +1,297 @@
+//! The safely-overflowing ring of one connection: a publisher pushes slot indices, one
+//! subscriber pops them, and a push to a full ring evicts the oldest entry
+//! (`docs/design/shm-transport.md` §6.3).
+//!
+//! `tail` is written by the publisher alone. `head` is advanced by compare-and-swap by
+//! both sides: by the subscriber to take an entry, by the publisher to evict one. The side
+//! whose swap wins owns the entry (SHM-R1). Both counters only grow (SHM-R2). The push's
+//! Release store of `tail` and the pop's Acquire load of it order the slot's bytes before
+//! its index is read (SHM-R3). An eviction is counted (SHM-R4).
+
+use crate::atomic::{AtomicU64, Ordering};
+
+/// The words before a ring's entries: generation, head, tail, drops.
+pub(crate) const RING_HEADER_WORDS: usize = 4;
+
+/// The words one ring of `capacity` entries takes.
+pub(crate) const fn ring_words(capacity: usize) -> usize {
+    RING_HEADER_WORDS.saturating_add(capacity)
+}
+
+/// One ring, viewed in place.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ring<'a> {
+    /// The subscriber generation the publisher set the ring up for; 0 before.
+    generation: &'a AtomicU64,
+    head: &'a AtomicU64,
+    tail: &'a AtomicU64,
+    drops: &'a AtomicU64,
+    entries: &'a [AtomicU64],
+}
+
+impl<'a> Ring<'a> {
+    /// The ring in `words`: [`RING_HEADER_WORDS`] then at least one entry.
+    pub(crate) fn new(words: &'a [AtomicU64]) -> Option<Self> {
+        let [generation, head, tail, drops, entries @ ..] = words else {
+            return None;
+        };
+        if entries.is_empty() {
+            return None;
+        }
+        Some(Self { generation, head, tail, drops, entries })
+    }
+
+    /// The entries the ring holds at most.
+    pub(crate) fn capacity(&self) -> u64 {
+        u64::try_from(self.entries.len()).unwrap_or(u64::MAX)
+    }
+
+    fn entry(&self, position: u64) -> Option<&'a AtomicU64> {
+        let index = position.checked_rem(self.capacity())?;
+        self.entries.get(usize::try_from(index).ok()?)
+    }
+
+    /// The subscriber generation the ring is set up for.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    /// The entries evicted since the ring was set up.
+    #[cfg(test)]
+    pub(crate) fn drops(&self) -> u64 {
+        self.drops.load(Ordering::Relaxed)
+    }
+
+    /// True while the ring holds no entry.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.head.load(Ordering::Acquire) == self.tail.load(Ordering::Acquire)
+    }
+
+    /// Publisher: set the ring up, empty, for subscriber `generation`. The caller has
+    /// released every entry the ring held (SHM-P4) and no subscriber of an older
+    /// generation pops it.
+    pub(crate) fn reset(&self, generation: u64) {
+        let tail = self.tail.load(Ordering::Relaxed);
+        self.head.store(tail, Ordering::Relaxed);
+        self.drops.store(0, Ordering::Relaxed);
+        self.generation.store(generation, Ordering::Release);
+    }
+
+    /// Publisher: append `slot`, keeping at most `depth` entries (at least one, at most
+    /// the capacity). A full ring first evicts its oldest entry and hands it to `evicted`.
+    pub(crate) fn push(&self, depth: u64, slot: u64, evicted: impl FnMut(u64)) {
+        self.push_interleaved(depth, slot, evicted, || {});
+    }
+
+    /// [`Self::push`] with `between` run after the oldest entry is read and before it is
+    /// taken: the interleaving tests put a pop there.
+    fn push_interleaved(
+        &self,
+        depth: u64,
+        slot: u64,
+        mut evicted: impl FnMut(u64),
+        mut between: impl FnMut(),
+    ) {
+        let depth = depth.clamp(1, self.capacity());
+        let tail = self.tail.load(Ordering::Relaxed);
+        loop {
+            let head = self.head.load(Ordering::Acquire);
+            if tail.wrapping_sub(head) < depth {
+                break;
+            }
+            let Some(oldest) = self.entry(head) else { return };
+            let oldest = oldest.load(Ordering::Relaxed);
+            between();
+            let taken = self
+                .head
+                .compare_exchange(head, head.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire)
+                .is_ok();
+            if taken {
+                self.drops.fetch_add(1, Ordering::Relaxed);
+                evicted(oldest);
+                break;
+            }
+        }
+        if let Some(entry) = self.entry(tail) {
+            entry.store(slot, Ordering::Relaxed);
+            self.tail.store(tail.wrapping_add(1), Ordering::Release);
+        }
+    }
+
+    /// Subscriber: take the oldest entry, or `None` when the ring is empty.
+    pub(crate) fn pop(&self) -> Option<u64> {
+        self.pop_interleaved(|| {})
+    }
+
+    /// [`Self::pop`] with `between` run after the entry is read and before it is taken:
+    /// the interleaving tests put a push there.
+    fn pop_interleaved(&self, mut between: impl FnMut()) -> Option<u64> {
+        loop {
+            let head = self.head.load(Ordering::Acquire);
+            let tail = self.tail.load(Ordering::Acquire);
+            if head == tail {
+                return None;
+            }
+            let entry = self.entry(head)?.load(Ordering::Relaxed);
+            between();
+            let taken = self
+                .head
+                .compare_exchange(head, head.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire)
+                .is_ok();
+            if taken {
+                return Some(entry);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(loom)))]
+#[expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "a failed check stops the test with its message"
+)]
+mod tests {
+    use core::sync::atomic::AtomicU64;
+    use std::cell::RefCell;
+
+    use super::{Ring, ring_words};
+
+    fn words(capacity: usize) -> Vec<AtomicU64> {
+        (0..ring_words(capacity)).map(|_| AtomicU64::new(0)).collect()
+    }
+
+    /// SHM-R1, SHM-R4: a full ring evicts its oldest entry, counts it, and keeps order.
+    #[test]
+    fn a_full_ring_evicts_the_oldest_and_counts_it() {
+        let words = words(4);
+        let ring = Ring::new(&words).expect("ring");
+        ring.reset(1);
+        let mut evicted = Vec::new();
+        for slot in 0..6 {
+            ring.push(3, slot, |old| evicted.push(old));
+        }
+        assert_eq!(evicted, [0, 1, 2]);
+        assert_eq!(ring.drops(), 3);
+        assert_eq!(
+            [ring.pop(), ring.pop(), ring.pop(), ring.pop()],
+            [Some(3), Some(4), Some(5), None]
+        );
+        assert!(ring.is_empty());
+    }
+
+    /// A depth outside 1..=capacity is held to it.
+    #[test]
+    fn a_depth_is_held_to_the_capacity() {
+        let words = words(2);
+        let ring = Ring::new(&words).expect("ring");
+        let mut evicted = 0;
+        for slot in 0..5 {
+            ring.push(0, slot, |_| evicted += 1);
+        }
+        assert_eq!((evicted, ring.pop(), ring.pop()), (4, Some(4), None), "depth 0 keeps one");
+        for slot in 0..5 {
+            ring.push(99, slot, |_| evicted += 1);
+        }
+        assert_eq!(evicted, 7, "depth 99 keeps the two of the capacity");
+    }
+
+    /// SHM-R1: a pop that read the oldest entry loses it to an eviction that takes it
+    /// first; the pop then takes the next entry, never the evicted one, and never twice.
+    #[test]
+    fn a_pop_that_loses_to_an_eviction_takes_the_next_entry() {
+        let words = words(2);
+        let ring = Ring::new(&words).expect("ring");
+        ring.push(2, 10, |_| {});
+        ring.push(2, 11, |_| {});
+        let evicted = RefCell::new(Vec::new());
+        let mut pushed = false;
+        let popped = ring.pop_interleaved(|| {
+            if !std::mem::replace(&mut pushed, true) {
+                ring.push(2, 12, |old| evicted.borrow_mut().push(old));
+            }
+        });
+        assert_eq!(evicted.into_inner(), [10], "the publisher took the oldest");
+        assert_eq!(popped, Some(11), "the pop retried and took the next");
+        assert_eq!(ring.pop(), Some(12));
+        assert_eq!(ring.pop(), None);
+    }
+
+    /// SHM-R1: an eviction that read the oldest entry loses it to a pop that takes it
+    /// first; the push then finds room and evicts nothing.
+    #[test]
+    fn an_eviction_that_loses_to_a_pop_evicts_nothing() {
+        let words = words(2);
+        let ring = Ring::new(&words).expect("ring");
+        ring.push(2, 10, |_| {});
+        ring.push(2, 11, |_| {});
+        let mut popped = None;
+        let mut evicted = Vec::new();
+        ring.push_interleaved(
+            2,
+            12,
+            |old| evicted.push(old),
+            || {
+                if popped.is_none() {
+                    popped = ring.pop();
+                }
+            },
+        );
+        assert_eq!(popped, Some(10));
+        assert!(evicted.is_empty(), "the pop made room");
+        assert_eq!(ring.drops(), 0);
+        assert_eq!((ring.pop(), ring.pop(), ring.pop()), (Some(11), Some(12), None));
+    }
+
+    /// A reset empties the ring for a new generation, whatever it held.
+    #[test]
+    fn a_reset_empties_the_ring_for_a_new_generation() {
+        let words = words(3);
+        let ring = Ring::new(&words).expect("ring");
+        ring.reset(4);
+        ring.push(3, 1, |_| {});
+        ring.push(3, 2, |_| {});
+        ring.reset(5);
+        assert_eq!((ring.generation(), ring.pop(), ring.drops()), (5, None, 0));
+    }
+
+    /// SHM-R1, SHM-R3 under real concurrency: every pushed index is either popped or
+    /// evicted, exactly once, and the popped ones keep their order.
+    #[test]
+    fn under_concurrency_every_entry_is_taken_once() {
+        let pushes: u64 = if cfg!(miri) { 200 } else { 200_000 };
+        let words = words(8);
+        let ring = Ring::new(&words).expect("ring");
+        let (evicted, popped) = std::thread::scope(|scope| {
+            let consumer = scope.spawn(|| {
+                let mut popped = Vec::new();
+                let mut idle = 0_u32;
+                while idle < 1_000 {
+                    if let Some(slot) = ring.pop() {
+                        popped.push(slot);
+                        idle = 0;
+                    } else {
+                        idle += 1;
+                        std::thread::yield_now();
+                    }
+                }
+                popped
+            });
+            let mut evicted = Vec::new();
+            for slot in 0..pushes {
+                ring.push(8, slot, |old| evicted.push(old));
+            }
+            (evicted, consumer.join().expect("consumer"))
+        });
+        let mut rest = Vec::new();
+        while let Some(slot) = ring.pop() {
+            rest.push(slot);
+        }
+        assert!(popped.windows(2).all(|pair| pair[0] < pair[1]), "order kept");
+        let mut all: Vec<u64> =
+            popped.into_iter().chain(rest).chain(evicted.iter().copied()).collect();
+        all.sort_unstable();
+        assert_eq!(all, (0..pushes).collect::<Vec<_>>(), "each entry taken exactly once");
+        assert_eq!(ring.drops(), u64::try_from(evicted.len()).expect("count"));
+    }
+}

@@ -66,7 +66,7 @@ pub struct FrameworkInput {
 impl FrameworkInput {
     /// Open `topic` on `transport`, keeping `depth` samples of each publisher.
     pub(crate) fn open_on(
-        transport: &hypha_iceoryx2::Iox2Transport,
+        transport: &crate::backend::Transport,
         introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
         topic: FrameworkTopic<'_>,
         depth: usize,

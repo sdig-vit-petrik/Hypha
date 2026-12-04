@@ -15,7 +15,7 @@ use crate::status::Error;
 /// Open a framework input on `topic`, which keeps `depth` samples and validates every
 /// frame against the identity of the topic's type.
 pub(crate) fn create_framework_subscriber(
-    transport: &hypha_iceoryx2::Iox2Transport,
+    transport: &crate::backend::Transport,
     introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
     topic: crate::timeline::FrameworkTopic<'_>,
     depth: usize,

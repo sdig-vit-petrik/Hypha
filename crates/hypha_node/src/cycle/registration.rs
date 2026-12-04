@@ -311,7 +311,7 @@ enum Attach {
     Triggered {
         silences: Vec<i64>,
         newest: hypha_cycle::TriggerPorts,
-        listeners: Vec<Vec<hypha_iceoryx2::Iox2Listener>>,
+        listeners: Vec<Vec<crate::backend::Listener>>,
     },
     Driver(super::DriverSetup),
 }
@@ -320,7 +320,7 @@ enum Attach {
 /// reads.
 fn trigger_listeners(
     registration: &CycleStep,
-) -> Result<Vec<Vec<hypha_iceoryx2::Iox2Listener>>, Error> {
+) -> Result<Vec<Vec<crate::backend::Listener>>, Error> {
     registration
         .runtime
         .triggers()

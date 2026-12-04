@@ -18,8 +18,22 @@ fn it_gives_the_pool_of_a_5_mp_mono8_camera_by_the_documented_rule() {
     let (code, stdout, stderr) =
         run(&["--payload", "5000048", "--publishers", "1", "--subscribers", "2", "--depth", "2"]);
     assert_eq!(code, Some(0), "{stderr}");
-    assert!(stdout.contains("23 samples of 5000152 bytes"), "{stdout}");
-    assert!(stdout.contains("= 115003496 bytes (109.7 MiB)"), "{stdout}");
+    assert!(
+        stdout.contains(if cfg!(target_os = "linux") {
+            "23 samples of 5000104 bytes"
+        } else {
+            "23 samples of 5000152 bytes"
+        }),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(if cfg!(target_os = "linux") {
+            "= 115002392 bytes (109.7 MiB)"
+        } else {
+            "= 115003496 bytes (109.7 MiB)"
+        }),
+        "{stdout}"
+    );
 }
 
 #[test]

@@ -6,8 +6,8 @@
 
 Shared-memory middleware for C++23 robotics nodes on one host.
 
-Hypha replaces the local ROS 1 data plane of a robot. Nodes talk through `iceoryx2` shared
-memory, with no master process. Messages are generated from ROS 1 `.msg` and `.srv` files.
+Hypha replaces the local ROS 1 data plane of a robot. Nodes talk through shared
+memory (`hypha_shm` on Linux, `iceoryx2` on macOS and Windows), with no master process. Messages are generated from ROS 1 `.msg` and `.srv` files.
 Each input has a freshness rule. The runtime is Rust, shipped as one shared library
 (`libhypha_ffi`) under a C++23 SDK.
 

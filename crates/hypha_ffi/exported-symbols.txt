@@ -1,4 +1,3 @@
-T __internal_default_logger
 T hypha_abi_revision
 T hypha_clock_advance_sim_time
 T hypha_clock_disable_sim_time

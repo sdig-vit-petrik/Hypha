@@ -46,7 +46,9 @@ fn a_bound_limits_the_loan() {
 fn a_growable_publisher_has_no_limit() {
     let node = create_unique_node("payload_growable");
     let publisher = publish(node, 0);
-    assert_eq!(loan_status(publisher, 16 * ONE_MIB), HyphaStatus::Ok);
+    // Far above the first port's slots. The pool is reserved at its full size, so the
+    // size must leave room for every slot of the default policy in /dev/shm.
+    assert_eq!(loan_status(publisher, 2 * ONE_MIB), HyphaStatus::Ok);
     unsafe { hypha_publisher_destroy(publisher) };
     unsafe { hypha_node_destroy(node) };
 }

@@ -27,10 +27,10 @@ use loan_budget::LoanBudget;
 use crate::qos::HyphaQos;
 use crate::status::Error;
 
-type BackendSubscriber = hypha_iceoryx2::Iox2Subscriber;
-pub(crate) type BackendSample = hypha_iceoryx2::Iox2Sample;
+type BackendSubscriber = crate::backend::Subscriber;
+pub(crate) type BackendSample = crate::backend::Sample;
 
-const MAX_BORROWED_SAMPLES: usize = hypha_iceoryx2::MAX_BORROWED_SAMPLES;
+const MAX_BORROWED_SAMPLES: usize = crate::backend::MAX_BORROWED_SAMPLES;
 pub(crate) const MODE_UNSET: u8 = 0;
 pub(crate) const MODE_RECEIVE: u8 = 1;
 /// A `WaitSet` attachment dispatches this subscriber's samples.
@@ -137,7 +137,7 @@ pub struct HyphaSubscriber {
 impl HyphaSubscriber {
     /// Check, once per second at most, whether the stream has a publisher port, and warn
     /// once it has had none for the warning delay. A check reads the stream's publisher
-    /// ports: no syscall, no open. A port of a crashed publisher counts until iceoryx2
+    /// ports: no syscall, no open. A port of a crashed publisher counts until the backend
     /// reclaims its node. `now_nanos` is the host time the caller read.
     pub(crate) fn check_no_publisher_warning(&self, now_nanos: u64) {
         let watch = &self.no_publisher_watch;
@@ -147,15 +147,16 @@ impl HyphaSubscriber {
         if !watch.observe(self.port.has_publisher_ports(), std::time::Instant::now()) {
             return;
         }
-        let domain = match hypha_iceoryx2::domain::domain() {
+        let domain = match crate::backend::domain::domain() {
             Ok("") => "<default>".to_owned(),
             Ok(domain) => domain.to_owned(),
             Err(cause) => format!("<unavailable: {cause:?}>"),
         };
         log::warn!(target: "hypha/subscriber",
-            "hypha: no publisher connected to topic '{}' in domain '{domain}' after {} ms; if the publisher runs in another container, check that both /dev/shm and /tmp/iceoryx2 are shared",
+            "hypha: no publisher connected to topic '{}' in domain '{domain}' after {} ms; if the publisher runs in another container, check that {} shared",
             self.topic,
-            watch.after.as_millis()
+            watch.after.as_millis(),
+            crate::backend::SHARED_PATHS
         );
     }
 

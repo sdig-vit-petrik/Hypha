@@ -1,0 +1,222 @@
+//! A publisher port's segment: its slot masks, its rings and its payload slots
+//! (`docs/design/shm-transport.md` §6.1).
+//!
+//! The file `streams/<key>/p<port>` is sized whole but sparse, as iceoryx2's are: its
+//! control part is reserved before it is mapped, and each payload slot the first time the
+//! publisher claims it, so a write into it never raises SIGBUS (SHM-D1) and a pool costs
+//! only the slots it used. The control part is mapped read-write by the publisher and every
+//! subscriber; the payload part read-write by the publisher alone and read-only by every
+//! subscriber (SHM-D2).
+
+use std::fs::{File, OpenOptions};
+use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
+
+use hypha_core::port::PortError;
+use hypha_sys::shm::{AtomicMapping, ReadMapping, SlotPool};
+
+use crate::layout::{FRAME_HEADER_BYTES, PUBLISHER_MAGIC, SegmentShape, WORD, segment};
+use crate::masks::Masks;
+use crate::registry::failed;
+use crate::ring::Ring;
+
+/// The path of port `port`'s segment in the stream directory `stream`.
+pub(crate) fn segment_path(stream: &Path, port: u64) -> PathBuf {
+    stream.join(format!("p{port}"))
+}
+
+/// The control part of a mapped segment.
+#[derive(Debug)]
+pub(crate) struct Segment {
+    control: AtomicMapping,
+    shape: SegmentShape,
+    max_payload: usize,
+    /// The publisher's handle of the file, to reserve slots with; `None` for a subscriber.
+    file: Option<File>,
+}
+
+impl Segment {
+    /// Create port `port`'s segment of `shape` for payloads of `max_payload` bytes in the
+    /// stream directory `stream`: the control part and the writable slots. When
+    /// `preallocate_all` is true (`HYPHA_BOUNDED_MEMORY=1`), every payload slot is reserved
+    /// up front at creation so no loan later invokes `posix_fallocate` or fails with
+    /// `ENOSPC`.
+    ///
+    /// # Errors
+    /// [`PortError::ResourceLimit`] when `/dev/shm` has no room for it, [`PortError::Backend`]
+    /// when it cannot be written or mapped.
+    pub(crate) fn create(
+        stream: &Path,
+        port: u64,
+        shape: SegmentShape,
+        max_payload: usize,
+        preallocate_all: bool,
+    ) -> Result<(Self, SlotPool), PortError> {
+        let path = segment_path(stream, port);
+        let temporary = stream.join(format!("p{port}.new"));
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)
+            .map_err(|cause| failed("cannot create a publisher segment", cause))?;
+        let total = u64::try_from(shape.total_bytes()).unwrap_or(u64::MAX);
+        let control_bytes = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
+        let reserve_bytes = if preallocate_all { total } else { control_bytes };
+        let sized =
+            file.set_len(total).and_then(|()| hypha_sys::shm::preallocate(&file, 0, reserve_bytes));
+        if let Err(cause) = sized {
+            let _ = std::fs::remove_file(&temporary);
+            log::error!(target: "hypha/transport",
+                "hypha_shm: cannot reserve {reserve_bytes} bytes of shared memory for a \
+                 publisher of {}: {cause}; free /dev/shm",
+                stream.display());
+            return Err(PortError::ResourceLimit);
+        }
+        let header = [
+            (segment::MAGIC, usize::MAX),
+            (segment::SLOTS, shape.slots),
+            (segment::SLOT_SIZE, shape.slot_size),
+            (segment::SUBSCRIBERS, shape.subscribers),
+            (segment::RING_CAPACITY, shape.ring_capacity),
+            (segment::PAYLOAD_OFFSET, shape.payload_offset()),
+            (segment::MAX_PAYLOAD, max_payload),
+        ];
+        for (index, value) in header {
+            let value = if index == segment::MAGIC {
+                PUBLISHER_MAGIC
+            } else {
+                u64::try_from(value).unwrap_or(u64::MAX)
+            }
+            .to_le_bytes();
+            let at = u64::try_from(index.saturating_mul(WORD)).unwrap_or(0);
+            file.write_all_at(&value, at)
+                .map_err(|cause| failed("cannot write a publisher segment", cause))?;
+        }
+        std::fs::rename(&temporary, &path)
+            .map_err(|cause| failed("cannot place a publisher segment", cause))?;
+        let control = AtomicMapping::map(&file, 0, shape.payload_offset())
+            .map_err(|cause| failed("cannot map a publisher segment", cause))?;
+        let offset = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
+        let pool = SlotPool::map(&file, offset, shape.payload_bytes(), shape.slot_size)
+            .map_err(|cause| failed("cannot map the slots of a publisher", cause))?;
+        Ok((Self { control, shape, max_payload, file: Some(file) }, pool))
+    }
+
+    /// Reserve the pages of payload slot `slot`, before the publisher first writes it.
+    ///
+    /// # Errors
+    /// The failure of `posix_fallocate` (`ENOSPC`: `/dev/shm` is full), or `InvalidInput`
+    /// for a subscriber's segment or a slot past the pool.
+    pub(crate) fn reserve_slot(&self, slot: usize) -> std::io::Result<()> {
+        let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+        let file = self.file.as_ref().ok_or_else(invalid)?;
+        if slot >= self.shape.slots {
+            return Err(invalid());
+        }
+        let at = slot
+            .checked_mul(self.shape.slot_size)
+            .and_then(|offset| offset.checked_add(self.shape.payload_offset()))
+            .and_then(|at| u64::try_from(at).ok())
+            .ok_or_else(invalid)?;
+        let len = u64::try_from(self.shape.slot_size).map_err(|_| invalid())?;
+        hypha_sys::shm::preallocate(file, at, len)
+    }
+
+    /// Open port `port`'s segment in the stream directory `stream` as a subscriber: the
+    /// control part and the read-only slots. `None` when it is gone.
+    ///
+    /// # Errors
+    /// [`PortError::Backend`] for a segment that cannot be mapped or is not one of this build.
+    pub(crate) fn open(stream: &Path, port: u64) -> Result<Option<(Self, ReadMapping)>, PortError> {
+        let path = segment_path(stream, port);
+        let file = match OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(file) => file,
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(cause) => return Err(failed("cannot open a publisher segment", cause)),
+        };
+        let mut header = [0_u8; segment::HEADER_WORDS * WORD];
+        file.read_exact_at(&mut header, 0)
+            .map_err(|cause| failed("cannot read a publisher segment", cause))?;
+        let word = |index: usize| {
+            let at = index.saturating_mul(WORD);
+            header.get(at..at.saturating_add(WORD)).and_then(|bytes| bytes.try_into().ok()).map_or(
+                0,
+                |bytes: [u8; WORD]| {
+                    usize::try_from(u64::from_le_bytes(bytes)).unwrap_or(usize::MAX)
+                },
+            )
+        };
+        if u64::try_from(word(segment::MAGIC)).ok() != Some(PUBLISHER_MAGIC) {
+            return Err(failed(
+                "a publisher segment",
+                format!("{} has no publisher magic", path.display()),
+            ));
+        }
+        let page = usize::try_from(hypha_sys::shm::page_size()).unwrap_or(4096);
+        let shape = SegmentShape {
+            slots: word(segment::SLOTS),
+            slot_size: word(segment::SLOT_SIZE),
+            subscribers: word(segment::SUBSCRIBERS),
+            ring_capacity: word(segment::RING_CAPACITY),
+            page,
+        };
+        if shape.payload_offset() != word(segment::PAYLOAD_OFFSET)
+            || shape.slot_size < FRAME_HEADER_BYTES
+        {
+            return Err(failed(
+                "a publisher segment",
+                format!("{} has another layout", path.display()),
+            ));
+        }
+        let control = AtomicMapping::map(&file, 0, shape.payload_offset())
+            .map_err(|cause| failed("cannot map a publisher segment", cause))?;
+        let offset = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
+        let payload = ReadMapping::map(&file, offset, shape.payload_bytes())
+            .map_err(|cause| failed("cannot map the slots of a publisher", cause))?;
+        Ok(Some((
+            Self { control, shape, max_payload: word(segment::MAX_PAYLOAD), file: None },
+            payload,
+        )))
+    }
+
+    /// The shape of the segment.
+    pub(crate) const fn shape(&self) -> &SegmentShape {
+        &self.shape
+    }
+
+    /// The largest payload a slot holds.
+    pub(crate) const fn max_payload(&self) -> usize {
+        self.max_payload
+    }
+
+    /// The masks of every slot.
+    pub(crate) fn masks(&self) -> Option<Masks<'_>> {
+        let words = self
+            .control
+            .atomics_u64(self.shape.masks_at().saturating_mul(WORD), self.shape.mask_words())?;
+        Masks::new(words, self.shape.subscribers)
+    }
+
+    /// The ring of subscriber slot `index`.
+    pub(crate) fn ring(&self, index: usize) -> Option<Ring<'_>> {
+        if index >= self.shape.subscribers {
+            return None;
+        }
+        let start =
+            self.shape.rings_at().checked_add(index.checked_mul(self.shape.ring_words())?)?;
+        Ring::new(self.control.atomics_u64(start.checked_mul(WORD)?, self.shape.ring_words())?)
+    }
+
+    /// The word that holds the latched slot plus one, 0 for none.
+    pub(crate) fn latch(&self) -> Option<&AtomicU64> {
+        self.control.atomics_u64(segment::LATCH.saturating_mul(WORD), 1)?.first()
+    }
+
+    /// The byte offset of slot `slot` in the payload part.
+    pub(crate) fn slot_offset(&self, slot: usize) -> Option<usize> {
+        (slot < self.shape.slots).then(|| slot.checked_mul(self.shape.slot_size)).flatten()
+    }
+}

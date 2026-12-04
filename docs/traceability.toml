@@ -17,6 +17,8 @@
 [[requirement]]
 id = "FSR-01"
 tests = [
+  "hypha_shm/conformance",
+  "hypha_shm/domain_isolation",
   "hypha_iceoryx2/conformance",
   "hypha_sdk/framework_stamp_cross_language",
   "hypha_iceoryx2/domain_isolation",
@@ -25,8 +27,8 @@ evidence = "`framework_stamp_cross_language` runs a C++ and a Rust process"
 
 [[requirement]]
 id = "FSR-02"
-tests = ["hypha_iceoryx2/publish_cost_per_subscriber"]
-evidence = "`publish_cost_per_subscriber`: for 1, 2, 4 and 8 subscribers each publish takes a slot of its own and reaches each subscriber once, and each subscriber reads it at a constant shift from the publisher's addresses; on Linux only, at the publisher's file and offset (`/proc/self/maps`), which shows one shared sample and no copy; analysis: iceoryx2 appends one offset per connection, so the publish is O(s). No test measures time: a test does not depend on the speed of its host"
+tests = ["hypha_shm/publish_cost_per_subscriber", "hypha_iceoryx2/publish_cost_per_subscriber"]
+evidence = "`publish_cost_per_subscriber`: for 1, 2, 4 and 8 subscribers each publish takes a slot of its own and reaches each subscriber once, and each subscriber reads it at a constant shift from the publisher's addresses; on Linux only, at the publisher's file and offset (`/proc/self/maps`), which shows one shared sample and no copy; analysis: both `hypha_shm` and `iceoryx2` append one index/offset per connection, so the publish is O(s). No test measures time: a test does not depend on the speed of its host"
 
 [[requirement]]
 id = "FSR-03"
@@ -58,6 +60,7 @@ evidence = "a harness, by hand (wrong schema hash: all rejected and counted)"
 [[requirement]]
 id = "FSR-06"
 tests = [
+  "hypha_shm/payload_capacity",
   "hypha_iceoryx2/payload_capacity",
   "hypha_ffi/publisher_payload_capacity",
   "cxx:test_publish_receive_status",
@@ -66,6 +69,9 @@ tests = [
 [[requirement]]
 id = "FSR-07"
 tests = [
+  "hypha_shm/latch_history",
+  "hypha_shm/latch_publisher_lifetime",
+  "hypha_shm/latch_raw_payload",
   "hypha_iceoryx2/latch_history",
   "hypha_iceoryx2/latch_publisher_lifetime",
   "hypha_iceoryx2/latch_raw_payload",
@@ -106,6 +112,7 @@ tests = ["hypha_node/runtime", "cxx:test_subscriber"]
 [[requirement]]
 id = "FSR-13"
 tests = [
+  "hypha_shm/waitset_wake_cadence",
   "hypha_iceoryx2/notification",
   "hypha_node/runtime",
   "hypha_iceoryx2/waitset_wake_cadence",
@@ -113,7 +120,11 @@ tests = [
 
 [[requirement]]
 id = "FSR-14"
-tests = ["hypha_iceoryx2/housekeeping_creates_no_thread", "hypha_ffi/waitset_cross_thread_stop"]
+tests = [
+  "hypha_shm/housekeeping_creates_no_thread",
+  "hypha_iceoryx2/housekeeping_creates_no_thread",
+  "hypha_ffi/waitset_cross_thread_stop",
+]
 
 [[requirement]]
 id = "FSR-15"
@@ -144,7 +155,7 @@ tests = [
 [[requirement]]
 id = "FSR-19"
 tests = ["run:check"]
-evidence = "`scripts/check-deps.sh` (`check.sh`): only `hypha_node` depends on `hypha_iceoryx2`, and no Rust crate depends on `hypha_ffi`; `check.sh` checks the generated header"
+evidence = "`scripts/check-deps.sh` (`check.sh`): only `hypha_node` depends on `hypha_shm` (Linux) or `hypha_iceoryx2` (other systems), and no Rust crate depends on `hypha_ffi`; `check.sh` checks the generated header"
 
 [[requirement]]
 id = "FSR-20"
@@ -161,7 +172,12 @@ tests = ["hypha_tools/echo_plot_cli", "hypha_sdk/stream_follower", "hypha_node/r
 
 [[requirement]]
 id = "FSR-23"
-tests = ["hypha_sdk/schema_retention", "hypha_ffi/schema_hash_resolution", "hypha_iceoryx2/schema_retention"]
+tests = [
+  "hypha_sdk/schema_retention",
+  "hypha_ffi/schema_hash_resolution",
+  "hypha_shm/schema_retention",
+  "hypha_iceoryx2/schema_retention",
+]
 
 [[requirement]]
 id = "FSR-24"
@@ -175,11 +191,11 @@ tests = [
 
 [[requirement]]
 id = "FSR-25"
-tests = ["hypha_iceoryx2/start_order_matrix"]
+tests = ["hypha_shm/start_order_matrix", "hypha_iceoryx2/start_order_matrix"]
 
 [[requirement]]
 id = "FSR-26"
-tests = ["hypha_iceoryx2/schema_retention", "cxx:test_handle_lifetime"]
+tests = ["hypha_shm/schema_retention", "hypha_iceoryx2/schema_retention", "cxx:test_handle_lifetime"]
 evidence = "`schema_retention`: a closed topic leaves no record"
 gap = "No test checks that a clean shutdown leaves no segment."
 
@@ -190,7 +206,7 @@ evidence = "`peer_kill_isolation`: SIGKILL of a publisher, of a reader, of a rea
 
 [[requirement]]
 id = "FSR-40"
-tests = ["hypha_iceoryx2/domain_isolation", "hypha_sdk/domain"]
+tests = ["hypha_shm/domain_isolation", "hypha_iceoryx2/domain_isolation", "hypha_sdk/domain"]
 
 [[requirement]]
 id = "FSR-28"
@@ -259,7 +275,7 @@ evidence = "Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses 
 [[requirement]]
 id = "NFR-02"
 tests = ["run:miri", "run:asan", "run:tsan"]
-evidence = "Rust core; `unsafe` forbidden by lint level outside `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; `hypha_node`, `hypha_sdk` and the tools forbid it; sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport and the node-free `hypha_node` and `hypha_sdk` tests); `scripts/sanitize.sh` (C++ tests)"
+evidence = "Rust core; `unsafe` forbidden by lint level outside `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; `hypha_node`, `hypha_sdk` and the tools forbid it; sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport, the node-free `hypha_node` and `hypha_sdk` tests, and the `hypha_shm` ring and masks, those under 32 seeds); `scripts/loom.sh` (loom models of the `hypha_shm` ring and masks, `docs/design/shm-transport.md` §6.6); `scripts/sanitize.sh` (C++ tests)"
 gap = "Miri and the sanitizers are not in CI; Miri cannot run a node, `hypha_ffi` or `hypha_sys`."
 
 [[requirement]]
@@ -273,6 +289,9 @@ gap = "The rated-load run (examples/load/rated.toml, scripts/rated-load.sh, meas
 [[requirement]]
 id = "NFR-05"
 tests = [
+  "hypha_shm/subscriber_depth",
+  "hypha_shm/resource_qos",
+  "hypha_shm/shm_capacity",
   "hypha_iceoryx2/subscriber_depth",
   "hypha_iceoryx2/resource_qos",
   "hypha_iceoryx2/shm_capacity",
@@ -286,7 +305,7 @@ gap = "No evidence: the 168 h run has not been made (#7)."
 
 [[requirement]]
 id = "NFR-07"
-evidence = "Inspection: iceoryx2 is brokerless; no hypha daemon exists"
+evidence = "Inspection: both `hypha_shm` (Linux) and `iceoryx2` (macOS and Windows) are brokerless; no hypha daemon exists"
 
 [[requirement]]
 id = "NFR-08"
@@ -320,7 +339,7 @@ gap = "The 100 ms is a speed of the host, which no test asserts (#64); a target 
 
 [[requirement]]
 id = "NFR-12"
-tests = ["hypha_iceoryx2/payload_capacity", "hypha_ffi/publisher_payload_capacity"]
+tests = ["hypha_shm/payload_capacity", "hypha_iceoryx2/payload_capacity", "hypha_ffi/publisher_payload_capacity"]
 evidence = "`examples/large_payload`"
 
 [[requirement]]

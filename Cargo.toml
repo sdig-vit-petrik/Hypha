@@ -1,12 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/hypha_time", "crates/hypha_wire", "crates/hypha_msgdef", "crates/hypha_msggen", "crates/hypha_core", "crates/hypha_cycle", "crates/hypha_node", "crates/hypha_sdk", "crates/hypha_ffi", "crates/hypha_replay", "crates/hypha_testkit", "crates/hypha_iceoryx2", "crates/hypha_msgs", "crates/hypha_log", "crates/hypha_sys", "crates/hypha_testing_mcap",
+members = ["crates/hypha_time", "crates/hypha_wire", "crates/hypha_msgdef", "crates/hypha_msggen", "crates/hypha_core", "crates/hypha_cycle", "crates/hypha_node", "crates/hypha_sdk", "crates/hypha_ffi", "crates/hypha_replay", "crates/hypha_testkit", "crates/hypha_iceoryx2", "crates/hypha_shm", "crates/hypha_msgs", "crates/hypha_log", "crates/hypha_sys", "crates/hypha_testing_mcap",
     "apps/hypha_tools", "apps/hypha_ros_bridge"]
-exclude = ["fuzz", "vendor"]
-
-# iceoryx2-cal with a smaller reallocation limit: vendor/README.md.
-[patch.crates-io]
-iceoryx2-cal = { path = "vendor/iceoryx2-cal" }
+exclude = ["fuzz"]
 
 [workspace.dependencies]
 log = "0.4"
@@ -38,6 +34,8 @@ dead_code = "deny"
 missing_docs = "deny"
 unreachable_pub = "deny"
 rust_2018_idioms = { level = "warn", priority = -1 }
+# `--cfg loom` builds the loom model checks of hypha_shm (tests/loom.rs).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
