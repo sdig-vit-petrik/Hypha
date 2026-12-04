@@ -21,18 +21,26 @@ import traceability  # noqa: E402
 SPECIFICATION = """\
 | ID | Requirement | Priority | Verify |
 |---|---|---|---|
-| **FSR-01** | The software **shall** send. | Reliability | T |
+| **FSR-01** | The software **shall** send. | SR | T |
 | **NFR-01** | One library. | Architecture | Reliability | I |
 """
 
 SOURCE = """\
 [[requirement]]
 id = "FSR-01"
+failure_modes = ["FM-01"]
 tests = ["alpha/sends", "cxx:test_send"]
 
 [[requirement]]
 id = "NFR-01"
 evidence = "Inspection: one library"
+"""
+
+FAILURE_ANALYSIS = """\
+| ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
+|---|---|---|---|---|---|---|
+| FM-01 | Corruption | Fault | Refused and counted. | `alpha/sends` | C | |
+| FM-02 | Insertion | Peer | Accepted. | — | U | AoU-01 |
 """
 
 GTEST_FILE = """\
@@ -81,6 +89,7 @@ class Tree:
         self.root = Path(self.holder.name)
         self.write("docs/requirements-specification.md", SPECIFICATION)
         self.write("docs/traceability.toml", source)
+        self.write("docs/failure-analysis.md", FAILURE_ANALYSIS)
         self.write("crates/alpha/Cargo.toml", "")
         self.write("crates/alpha/tests/sends.rs", "")
         self.write("crates/hypha-cxx/test/test_send.cpp", GTEST_FILE)
@@ -138,6 +147,26 @@ class SourceChecks(unittest.TestCase):
         message = self.refused(SOURCE + '\n[[requirement]]\nid = "NFR-01"\n')
         self.assertIn("NFR-01 has two entries", message)
 
+    def test_a_safety_requirement_without_a_failure_mode_is_refused(self) -> None:
+        source = SOURCE.replace('failure_modes = ["FM-01"]\n', "")
+        self.assertIn("FSR-01: class SR names no failure mode", self.refused(source))
+
+    def test_a_failure_mode_on_a_requirement_of_another_class_is_refused(self) -> None:
+        source = SOURCE.replace('id = "NFR-01"\n', 'id = "NFR-01"\nfailure_modes = ["FM-02"]\n')
+        self.assertIn(
+            "NFR-01: failure modes on a requirement not of class SR", self.refused(source)
+        )
+
+    def test_a_failure_mode_the_analysis_does_not_list_is_refused(self) -> None:
+        source = SOURCE.replace('["FM-01"]', '["FM-01", "FM-09"]')
+        self.assertIn("FSR-01: FM-09 is not in failure-analysis.md", self.refused(source))
+
+    def test_a_contained_failure_mode_without_a_safety_requirement_is_refused(self) -> None:
+        source = SOURCE.replace('["FM-01"]', '["FM-02"]')
+        message = self.refused(source)
+        self.assertIn("FM-01 (class C) has no requirement of class SR", message)
+        self.assertNotIn("FM-02 (class U)", message)
+
     def test_an_unknown_key_is_refused(self) -> None:
         message = self.refused(SOURCE + 'note = "x"\n')
         self.assertIn("unknown key 'note'", message)
@@ -173,14 +202,14 @@ class Rendering(unittest.TestCase):
         tree = Tree(self)
         text = traceability.render(traceability.load_checked(tree.root))
         functional, non_functional = text.split("## Non-functional requirements")
-        self.assertIn("| FSR-01 | `alpha/sends`, `cxx:test_send` |  |", functional)
-        self.assertIn("| NFR-01 | Inspection: one library |  |", non_functional)
+        self.assertIn("| FSR-01 | FM-01 | `alpha/sends`, `cxx:test_send` |  |", functional)
+        self.assertIn("| NFR-01 |  | Inspection: one library |  |", non_functional)
 
     def test_a_requirement_with_no_evidence_reads_none(self) -> None:
         source = SOURCE.replace('evidence = "Inspection: one library"', 'gap = "Open."')
         tree = Tree(self, source)
         text = traceability.render(traceability.load_checked(tree.root))
-        self.assertIn("| NFR-01 | None | Open. |", text)
+        self.assertIn("| NFR-01 |  | None | Open. |", text)
 
 
 class ReferenceResults(unittest.TestCase):
@@ -264,7 +293,7 @@ class Report(unittest.TestCase):
         passed = tree.results()
         text, open_count, regressions = traceability.build_report(tree.root, requirements, passed)
         self.assertEqual((open_count, regressions), (0, 0))
-        self.assertIn("| FSR-01 | test | pass | 4 | 0 |  |", text)
+        self.assertIn("| FSR-01 | FM-01 | test | pass | 4 | 0 |  |", text)
 
         failed = tree.results(rust_failure="<failure/>")
         text, open_count, regressions = traceability.build_report(tree.root, requirements, failed)
