@@ -16,7 +16,7 @@ use crate::status::Error;
 ///
 /// Every frame is validated against the `rosgraph_msgs/Clock` identity.
 pub(crate) fn create_sim_clock_subscriber(
-    transport: &hypha_iceoryx2::Iox2Transport,
+    transport: &crate::backend::Transport,
     introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
 ) -> Result<Box<HyphaSubscriber>, Error> {
     create_framework_subscriber(
@@ -33,7 +33,7 @@ pub(crate) fn create_sim_clock_subscriber(
 /// `hypha play` does. Each publisher has its own queue, so one node's reports never evict
 /// another's.
 pub(crate) fn create_progress_subscriber(
-    transport: &hypha_iceoryx2::Iox2Transport,
+    transport: &crate::backend::Transport,
     introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
 ) -> Result<Box<HyphaSubscriber>, Error> {
     create_framework_subscriber(
@@ -49,7 +49,7 @@ pub(crate) fn create_progress_subscriber(
 /// Open a framework input on `topic`, which keeps `depth` samples and validates every
 /// frame against the identity `md5` of `data_type`.
 fn create_framework_subscriber(
-    transport: &hypha_iceoryx2::Iox2Transport,
+    transport: &crate::backend::Transport,
     introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
     topic: &str,
     data_type: &str,

@@ -1559,6 +1559,7 @@ dependencies = [
  "hypha_msgdef",
  "hypha_msggen",
  "hypha_msgs",
+ "hypha_shm",
  "hypha_sys",
  "hypha_testkit",
  "hypha_time",

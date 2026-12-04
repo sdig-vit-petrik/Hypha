@@ -24,10 +24,10 @@ pub struct HyphaNode {
     pub(crate) parameters: crate::config::HyphaConfig,
     pub(crate) running: AtomicBool,
     /// The node's own execution configuration, created on first use. Released before
-    /// `transport` drops the underlying iceoryx2 node.
+    /// `transport` drops the underlying transport node.
     pub(crate) default_waitset: std::sync::Mutex<crate::waitset::WaitSetSlot>,
     /// What the node holds for its own simulated time (`HYPHA_USE_SIM_TIME`); `None` on
-    /// host time. Declared before `transport`, so its inputs drop before the iceoryx2 node.
+    /// host time. Declared before `transport`, so its inputs drop before the transport node.
     pub(crate) sim: Option<crate::node_progress::SimSession>,
     /// The replay progress publisher and the reads of `/clock`. Kept by every node: one
     /// that a process put on simulated time through the C ABI commits replay cycles and
@@ -58,8 +58,8 @@ pub struct HyphaNode {
     /// The samples the node's own publishers have sent: every publisher of the application
     /// and of its cycles, not the framework's. Its replay progress reports the count.
     pub(crate) sent_samples: Arc<std::sync::atomic::AtomicU64>,
-    /// Declared last so every port owned by `HyphaNode` drops before the iceoryx2 node.
-    pub(crate) transport: hypha_iceoryx2::Iox2Transport,
+    /// Declared last so every port owned by `HyphaNode` drops before the transport node.
+    pub(crate) transport: crate::backend::Transport,
 }
 
 /// The environment variable that switches a node to simulated time; a parameter file
@@ -135,7 +135,7 @@ fn effective_node_name(
     // A node of this process can stay in the registry until its last port is
     // released, so the check looks at other processes only.
     let own_pid = i32::try_from(std::process::id()).unwrap_or(i32::MAX);
-    let registered = hypha_iceoryx2::list_nodes().map_err(Error::from)?;
+    let registered = crate::backend::list_nodes().map_err(Error::from)?;
     let name_is_taken = registered
         .iter()
         .any(|node| node.is_alive && node.pid != own_pid && node.name == node_name);
@@ -256,8 +256,8 @@ pub fn node_create(
     let open_loop = use_sim_time && !lockstep;
     let node_name = effective_node_name(name, parameters)?;
     let slow_callback_ms = parameters.log_table().and_then(hypha_log::slow_callback_ms);
-    let transport = hypha_iceoryx2::Iox2Transport::with_name(&node_name).map_err(|cause| {
-        log::error!(target: "hypha", "hypha: node creation refused: the iceoryx2 node '{node_name}' cannot be opened: {cause:?}");
+    let transport = crate::backend::Transport::with_name(&node_name).map_err(|cause| {
+        log::error!(target: "hypha", "hypha: node creation refused: the transport node '{node_name}' cannot be opened: {cause:?}");
         Error::from(cause)
     })?;
     let introspection = hypha_core::introspection::IntrospectionRegistry::shared();

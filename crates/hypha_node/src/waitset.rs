@@ -32,9 +32,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+use crate::backend::waitset::{Dispatcher, EventOutcome, Progression, Trigger, WaitSet};
 use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
 use hypha_core::port::dispatch::{AttachmentId, FIRST_DISPATCHER_IDENTIFIER, StopReason};
-use hypha_iceoryx2::waitset::{Dispatcher, EventOutcome, Iox2WaitSet, Progression, Trigger};
 
 use crate::node::HyphaNode;
 use crate::node_state::ExecutionHealth;
@@ -82,7 +82,7 @@ pub struct HyphaWaitSet {
     /// The node this `WaitSet` serves and co-owns: its destruction drops the `WaitSet` first.
     node: Arc<HyphaNode>,
     /// The native listeners. Borrowed mutably for the length of a run.
-    native: RefCell<Iox2WaitSet>,
+    native: RefCell<WaitSet>,
     /// The state another thread may touch during a run, reached by a place projection
     /// of the raw handle (`&(*waitset).shared`) so no call forms a reference to this
     /// `!Sync` `WaitSet` on a thread other than the run's. Not part of the Rust API.
@@ -152,7 +152,7 @@ pub struct WaitSetShared {
     /// Set while a run owns this `WaitSet` ([`run::waitset_run`]).
     running: std::sync::atomic::AtomicBool,
     /// The only native state another thread accesses during a run.
-    stop: hypha_iceoryx2::waitset::StopHandle,
+    stop: crate::backend::waitset::StopHandle,
     /// Set by [`WaitSetShared::request_failure`] from any thread: the current or next run
     /// ends as failed with [`HyphaStatus::ApplicationFailed`]. The run that reports it clears it.
     failure: std::sync::atomic::AtomicBool,
@@ -170,7 +170,7 @@ const _: () = {
 
 impl WaitSetShared {
     /// The state of a new `WaitSet` over the native `stop`: not running, no failure.
-    pub(crate) fn new(stop: hypha_iceoryx2::waitset::StopHandle) -> Self {
+    pub(crate) fn new(stop: crate::backend::waitset::StopHandle) -> Self {
         Self {
             running: std::sync::atomic::AtomicBool::new(false),
             stop,
@@ -278,7 +278,7 @@ impl HyphaWaitSet {
     /// `InvalidState` during a run, which holds the native set.
     fn native_attach(
         &self,
-        listeners: Vec<hypha_iceoryx2::Iox2Listener>,
+        listeners: Vec<crate::backend::Listener>,
         trigger: Trigger,
     ) -> Result<AttachmentId, Error> {
         let mut native = self.native.try_borrow_mut().map_err(|_| Error::InvalidState)?;

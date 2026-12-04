@@ -64,7 +64,7 @@ impl ExecutionHealth {
             u64::try_from(snapshot.last_callback_status).unwrap_or(0),
         );
         emit("node.is_sim_time", u64::from(hypha_time::is_sim_time()));
-        emit("transport.failed_notifications", hypha_iceoryx2::failed_notifications());
+        emit("transport.failed_notifications", crate::backend::failed_notifications());
     }
 }
 

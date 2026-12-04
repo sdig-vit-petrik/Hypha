@@ -28,7 +28,7 @@ impl SimSession {
     /// The `/clock` input of a node on simulated time. A node reads no other node's
     /// report, in the lockstep or outside it: the scheduler orders the replay.
     pub(crate) fn create(
-        transport: &hypha_iceoryx2::Iox2Transport,
+        transport: &crate::backend::Transport,
         introspection: &std::sync::Arc<hypha_core::introspection::IntrospectionRegistry>,
         lockstep: bool,
     ) -> Result<Self, crate::status::Error> {

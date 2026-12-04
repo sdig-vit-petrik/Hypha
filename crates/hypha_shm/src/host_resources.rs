@@ -88,8 +88,8 @@ fn resources_in(root: &Path) -> Result<Vec<(String, Resource)>, String> {
 }
 
 /// The bytes the files of `domain` (empty for the domain without a name) hold: their
-/// allocated blocks, so a file that is sparse counts the pages written. `None` when the
-/// domain has no directory.
+/// allocated blocks, so a file that is sparse counts the pages written. A domain without a
+/// directory holds 0 bytes; `None` is never returned on Linux, which always tells.
 ///
 /// # Errors
 /// The message of a domain name that is not one, or of a file that cannot be read.
@@ -102,7 +102,7 @@ fn shared_memory_in(root: &Path, domain: &str) -> Result<Option<u64>, String> {
     check_domain(domain)?;
     let directory = directory_of(root, domain);
     if !directory.is_dir() {
-        return Ok(None);
+        return Ok(Some(0));
     }
     let mut total: u64 = 0;
     let mut pending = vec![directory];
@@ -269,7 +269,7 @@ mod tests {
         std::fs::write(directory.join("registry.lock"), b"x").expect("write");
         let held = shared_memory_in(&root, "robot").expect("bytes").expect("some");
         assert!(held >= 10_000, "{held}");
-        assert_eq!(shared_memory_in(&root, "other"), Ok(None));
+        assert_eq!(shared_memory_in(&root, "other"), Ok(Some(0)));
         assert!(shared_memory_in(&root, "Bad").is_err());
         std::fs::remove_dir_all(root).expect("remove");
     }

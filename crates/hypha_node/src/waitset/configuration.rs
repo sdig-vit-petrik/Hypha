@@ -181,7 +181,7 @@ fn attach_input_listener(
 /// Attach one framework registration with no caller context.
 fn attach_framework(
     waitset: &HyphaWaitSet,
-    listeners: Vec<hypha_iceoryx2::Iox2Listener>,
+    listeners: Vec<crate::backend::Listener>,
     trigger: Trigger,
     target: Target,
 ) -> Result<(), Error> {

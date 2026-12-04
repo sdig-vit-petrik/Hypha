@@ -1,6 +1,6 @@
 //! Removing the shared memory of the bus domains nobody uses: the rules of `hypha clean`.
 //!
-//! A domain is kept while one of its nodes lives (iceoryx2's node monitor tells it, and
+//! A domain is kept while one of its nodes lives (the backend's node liveness tells it, and
 //! a node of another user or in an undefined state counts as living), or while its run
 //! lives: under a prefix, the process whose id follows the prefix in the domain's name
 //! (a test domain is `t_<pid of its run>_...`). Every resource of any other matching
@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use hypha_iceoryx2::host_resources::{self, NodeLiveness, Resource};
+use crate::backend::host_resources::{self, NodeLiveness, Resource};
 
 /// The domains a clean covers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,12 +27,12 @@ impl DomainSelection {
     /// # Errors
     /// A message that names the refused prefix.
     pub fn prefix(prefix: &str) -> Result<Self, String> {
-        if hypha_iceoryx2::domain::is_domain_name(prefix) {
+        if crate::backend::domain::is_domain_name(prefix) {
             return Ok(Self::Prefix(prefix.to_owned()));
         }
         Err(format!(
             "'{prefix}' is not a domain prefix: use [a-z][a-z0-9_]*, at most {} characters",
-            hypha_iceoryx2::domain::MAX_DOMAIN_LENGTH
+            crate::backend::domain::MAX_DOMAIN_LENGTH
         ))
     }
 

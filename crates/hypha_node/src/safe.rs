@@ -60,13 +60,13 @@ pub use crate::waitset::{
 
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or
 // takes: it depends on `hypha_node` alone.
+pub use crate::backend::qos::{DEFAULT_MAX_DEPTH, PoolSize, RESERVED_OBSERVER_SUBSCRIBERS};
 pub use hypha_core::port::{
     PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosPolicy, QosRequest, is_cli_node_name,
     topic_matches_pattern,
 };
 pub use hypha_core::{message, parameters};
 pub use hypha_cycle::{ResolvedIdentity, clock_barrier};
-pub use hypha_iceoryx2::qos::{DEFAULT_MAX_DEPTH, PoolSize, RESERVED_OBSERVER_SUBSCRIBERS};
 pub use hypha_msgdef as msgdef;
 pub use hypha_msgs as msgs;
 #[cfg(target_os = "linux")]
@@ -78,7 +78,7 @@ pub use hypha_wire::{is_valid_md5, schema_hash_from_md5};
 
 /// The pool of one publisher of a topic whose policy has these limits, for messages of at most
 /// `payload` serialized bytes, holding `loaned_samples` loans: the rule of the transport
-/// (`hypha_iceoryx2::qos::pool_size`), the numbers of the "may need" warning and of the
+/// (`qos::pool_size` of the backend), the numbers of the "may need" warning and of the
 /// start-up line of a publisher. The topic is an ordinary one: the subscribers include the
 /// slots reserved for observers.
 ///
@@ -94,5 +94,5 @@ pub fn pool_size(
     let policy =
         hypha_core::port::QosPolicy::new("pool", max_publishers, max_subscribers, max_depth);
     policy.validate()?;
-    Ok(hypha_iceoryx2::qos::pool_size("/topic", &policy, loaned_samples, payload))
+    Ok(crate::backend::qos::pool_size("/topic", &policy, loaned_samples, payload))
 }

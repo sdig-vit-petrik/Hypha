@@ -13,7 +13,7 @@ use super::{
 pub(super) fn invoke_data(
     health: &ExecutionHealth,
     callback: &mut DataCallback,
-    sample: &hypha_iceoryx2::Iox2Sample,
+    sample: &crate::backend::Sample,
     received_nanos: u64,
     set: &HyphaWaitSet,
 ) -> CallbackAction {
@@ -31,7 +31,7 @@ pub(super) fn invoke_data(
 
 /// Set simulated time from one `/clock` sample, and return what the sample carried.
 pub(crate) fn apply_sim_clock_sample(
-    sample: &hypha_iceoryx2::Iox2Sample,
+    sample: &crate::backend::Sample,
 ) -> Result<ClockRead, crate::status::Error> {
     let read = read_sim_clock_sample(sample)?;
     apply_sim_clock_read(read)?;
@@ -40,7 +40,7 @@ pub(crate) fn apply_sim_clock_sample(
 
 /// What one `/clock` sample carries; `CorruptPayload` for one that is no clock.
 pub(super) fn read_sim_clock_sample(
-    sample: &hypha_iceoryx2::Iox2Sample,
+    sample: &crate::backend::Sample,
 ) -> Result<ClockRead, crate::status::Error> {
     let nanos = hypha_wire::ros_time::RosTime::decode_clock(sample.payload())
         .map(hypha_wire::ros_time::RosTime::as_nanos)
@@ -67,7 +67,7 @@ pub(super) fn invoke_interval(
 }
 
 /// The delivery of one sample, which the dispatcher has validated.
-fn sample_delivery(sample: &hypha_iceoryx2::Iox2Sample, received_nanos: u64) -> SampleDelivery<'_> {
+fn sample_delivery(sample: &crate::backend::Sample, received_nanos: u64) -> SampleDelivery<'_> {
     let header = sample.header().metadata;
     // Validation read the clock for any frame with a send time, so only a frame stamped
     // zero needs a read here.

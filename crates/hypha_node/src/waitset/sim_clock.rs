@@ -50,7 +50,7 @@ impl CallbackDispatcher<'_> {
     pub(super) fn drain_topic<T>(
         &mut self,
         subscriber_mutex: &std::sync::Mutex<Box<HyphaSubscriber>>,
-        mut apply: impl FnMut(&hypha_iceoryx2::Iox2Sample) -> Result<T, Error>,
+        mut apply: impl FnMut(&crate::backend::Sample) -> Result<T, Error>,
     ) -> Result<Option<T>, Progression> {
         let Ok(subscriber) = subscriber_mutex.try_lock() else {
             return Ok(None);
