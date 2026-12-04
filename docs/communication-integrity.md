@@ -10,7 +10,7 @@ detects, and an engineer who changes the frame checks.
 
 - hypha is SIL 0 middleware and claims no compliance with IEC 61784-3. This document records
   the design, so that a safety argument made elsewhere can cite facts; how to use hypha in a
-  safety function is [failure-analysis.md](failure-analysis.md) §6.
+  safety function is [safety-manual.md](safety-manual.md).
 - The transport is treated as an untrusted channel inside a closed system: every
   process that can reach the shared memory is trusted (a black channel, see
   [requirements-specification.md](requirements-specification.md)). hypha detects

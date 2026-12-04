@@ -34,7 +34,7 @@ A node runs in two phases:
 
 | Part | Crates | Phase | Role |
 |---|---|---|---|
-| hypha | `hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_log`, `hypha_msgdef`, `hypha_msgs`, `hypha_ffi`; `hypha_replay` outside the vehicle build | Both | The item ([failure-analysis.md](failure-analysis.md) §6.6) |
+| hypha | `hypha_wire`, `hypha_time`, `hypha_core`, `hypha_cycle`, `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_log`, `hypha_msgdef`, `hypha_msgs`, `hypha_ffi`; `hypha_replay` outside the vehicle build | Both | The item ([safety-manual.md](safety-manual.md) §2) |
 | Operating-system calls | `libc` 0.2.189, called by `hypha_sys` alone | Both | The kernel services of [failure-analysis.md](failure-analysis.md) §3.7 |
 | Parameter file | `toml` 0.9.12 with `toml_parser` 1.1.3, `toml_datetime` 0.7.5, `toml_writer` 1.1.2, `serde_spanned` 1.1.1, `serde_core` 1.0.229, `winnow` 0.7.15 and 1.0.4 | Start-up | Parse a node's parameter file and its `[log]` table, in `hypha_core` and `hypha_log` |
 | Log facade | `log` 0.4.34 | Both, on a fault | The log records of the hypha crates |
@@ -68,7 +68,7 @@ and by Miri over the ring and masks (`scripts/miri.sh`).
 | TR-08 | creates no thread | `hypha_shm/housekeeping_creates_no_thread` | |
 | TR-09 | wakes a waiting reader on every send | `hypha_shm/waitset_wake_cadence`; a failed wake-up is counted, and a wait ends at the latest at its 1 s backstop (FM-100, FM-101) | No test makes a wake-up fail |
 | TR-10 | maps a publisher's payload read-only in its readers | Inspection: a subscriber maps payloads with `hypha_sys::shm::ReadMapping` (SHM-D2) | No test |
-| TR-11 | does not corrupt the memory of the process that hosts it, whatever its shared state holds | `hypha_shm` forbids `unsafe`; `hypha_sys` hands out only checked atomic and byte views ([failure-analysis.md](failure-analysis.md) §6.6); loom and Miri as above | No fault injection; no second person has reviewed the `unsafe` code of `hypha_sys` |
+| TR-11 | does not corrupt the memory of the process that hosts it, whatever its shared state holds | `hypha_shm` forbids `unsafe`; `hypha_sys` hands out only checked atomic and byte views ([safety-manual.md](safety-manual.md) §2); loom and Miri as above | No fault injection; no second person has reviewed the `unsafe` code of `hypha_sys` |
 | TR-12 | returns from every call in bounded time | Inspection: no lock on the data path; each loop on it is bounded by the ring depth or the pool size; the registry lock waits at most 2 s, off the data path (`docs/design/shm-transport.md` §9) | No worst-case analysis; the kernel calls are not bounded by hypha. The argument rests on AoU-01 |
 
 ## 4. The other parts
@@ -83,13 +83,13 @@ and by Miri over the ring and masks (`scripts/miri.sh`).
 ## 5. Functions that are present and not needed
 
 - The C functions of `hypha_ffi.h` that a safety function does not need are marked
-  `not needed` in [failure-analysis.md](failure-analysis.md) §6.7. They stay in the
-  library, and a call of the subset still runs part of their code (§6.7 there).
+  `not needed` in [safety-manual.md](safety-manual.md) §4. They stay in the
+  library, and a call of the subset still runs part of their code (§4 there).
 - The vehicle build (`--no-default-features`, `scripts/check-vehicle.sh`) leaves out
   `hypha_replay` and the step harness. It keeps their C functions as stubs that refuse
   with `NotAvailable`, so one header serves both builds.
 - `toml` and the crates it pulls in serve the parameter file, which a safety function
-  does not need (§6.7 there). They run only when a parameter file is read.
+  does not need (§4 there). They run only when a parameter file is read.
 - Unreachable code inside `std`, `libc` and `toml` has not been looked for.
 
 ## 6. Ways to close the gaps
