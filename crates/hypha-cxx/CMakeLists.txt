@@ -51,8 +51,6 @@ target_include_directories(hypha
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/log/include>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/base/include>
-    # Tier-2 robotics companions: opt-in headers over the SDK, with no C ABI of their own.
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/companions/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_compile_features(hypha PUBLIC cxx_std_23)
@@ -79,16 +77,6 @@ set(HYPHA_MSGS_INCLUDE_DIR "${CMAKE_BINARY_DIR}/generated/include")
 target_link_libraries(hypha PUBLIC $<BUILD_INTERFACE:hypha_standard_messages>)
 target_include_directories(hypha PUBLIC
   $<BUILD_INTERFACE:${HYPHA_MSGS_INCLUDE_DIR}>
-)
-
-# The companion headers of sensor_msgs that ROS 1 ships beside the messages
-# (point_cloud2_iterator.h, image_encodings.h, distortion_models.h): ros/common_msgs
-# unchanged, in upstream/common_msgs, which the SDK installs into the include directory of
-# sensor_msgs.
-set(HYPHA_COMMON_MSGS_INCLUDE_DIR
-  "${CMAKE_CURRENT_SOURCE_DIR}/upstream/common_msgs/sensor_msgs/include")
-target_include_directories(hypha SYSTEM PUBLIC
-  $<BUILD_INTERFACE:${HYPHA_COMMON_MSGS_INCLUDE_DIR}>
 )
 
 # hypha::testing_mcap: the static MCAP reader (crate hypha_testing_mcap) under
@@ -130,10 +118,8 @@ else()
   install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     PATTERN "mcap_*.h" EXCLUDE)
 endif()
-install(DIRECTORY "${HYPHA_COMMON_MSGS_INCLUDE_DIR}/" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(DIRECTORY log/include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(DIRECTORY base/include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(DIRECTORY companions/include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
 # The library does not exist at configure time, so it is resolved at install time:
 # install(FILES) of a symlink would install the symlink, not the library.
@@ -347,15 +333,6 @@ if(HYPHA_BUILD_TESTS)
   set_tests_properties(typed_loan_of_a_message_without_an_array_is_refused PROPERTIES
     PASS_REGULAR_EXPRESSION "this message has no single top-level array of numbers to write in place")
 
-  # A mutable iterator's field passed to printf must stop the build, not print garbage: clang
-  # refuses a non-trivial type through varargs, g++ the UnalignedRef where %f wants a double.
-  add_library(unaligned_ref_not_varargs OBJECT EXCLUDE_FROM_ALL companions/test/unaligned_ref_not_varargs.cpp)
-  target_link_libraries(unaligned_ref_not_varargs PRIVATE hypha)
-  add_test(NAME unaligned_ref_through_printf_is_refused
-    COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target unaligned_ref_not_varargs)
-  set_tests_properties(unaligned_ref_through_printf_is_refused PROPERTIES
-    PASS_REGULAR_EXPRESSION "non-trivial|non-trivially|has type [^\n]*UnalignedRef")
-
   add_executable(test_hypha
     test/test_main.cpp
     test/wall_clock_listener.cpp
@@ -416,21 +393,12 @@ if(HYPHA_BUILD_TESTS)
     test/test_stop_signal.cpp
     test/test_fail_run.cpp
     test/test_application_skeleton.cpp
-    companions/test/test_worker_stop.cpp
-    companions/test/test_handover.cpp
     test/test_step_harness.cpp
     test/test_step_harness_services.cpp
-    companions/test/test_diagnostic_updater.cpp
-    companions/test/test_diagnostic_updater_state.cpp
     test/test_raw_endpoints.cpp
     test/test_qos.cpp
     test/test_qos_map.cpp
     test/test_topic_overloading.cpp
-    test/test_sensor_msgs_companions.cpp
-    companions/test/test_camera_info.cpp
-    companions/test/test_point_cloud2_unaligned.cpp
-    companions/test/test_tf_buffer_core.cpp
-    companions/test/test_tf_ports.cpp
   )
   # The services of test_services.cpp: the camera's typed setter, and a bounded echo; and
   # String and Vec1, for a takeoff sequence of service calls.
@@ -441,8 +409,6 @@ if(HYPHA_BUILD_TESTS)
     SRV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/test/srv/hypha_test_srvs"
     OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/test_generated/include")
   target_link_libraries(test_hypha PRIVATE camera_control_msgs hypha_test_srvs)
-  # The companions' tests share the fixtures of test/ (test_types.h).
-  target_include_directories(test_hypha PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/test")
   # The camera proof from the shell calls the setters with `hypha service call`.
   if(HYPHA_BUILD_APPS)
     target_compile_definitions(test_hypha PRIVATE
@@ -479,31 +445,6 @@ if(HYPHA_BUILD_TESTS)
   endif()
   target_compile_definitions(test_hypha_header_contract PRIVATE HYPHA_NO_LOGGING)
   add_dependencies(test_hypha test_hypha_header_contract)
-
-  # The companion headers compile on their own, first in their unit.
-  set(HYPHA_COMPANION_HEADERS
-    sensor_msgs/point_cloud2_iterator.h
-    sensor_msgs/image_encodings.h sensor_msgs/distortion_models.h
-    hypha/tf/transform_check.h hypha/tf/rigid.h hypha/tf/frame_tree.h hypha/tf/buffer_core.h
-    hypha/tf/transforms.h
-    hypha/tf/transform_buffer.h hypha/tf/broadcaster.h hypha/tf/testing.h
-    hypha/worker.h hypha/handover.h hypha/camera_info.h)
-  if(HYPHA_BUILD_TESTING_MCAP)
-    list(APPEND HYPHA_COMPANION_HEADERS hypha/tf/replay.h)
-  endif()
-  set(HYPHA_COMPANION_UNITS)
-  foreach(header IN LISTS HYPHA_COMPANION_HEADERS)
-    string(MAKE_C_IDENTIFIER "${header}" unit)
-    set(unit "${CMAKE_CURRENT_BINARY_DIR}/header_contract/companion_${unit}.cpp")
-    file(CONFIGURE OUTPUT "${unit}" CONTENT "#include <${header}>\n")
-    list(APPEND HYPHA_COMPANION_UNITS "${unit}")
-  endforeach()
-  add_library(test_hypha_companion_headers OBJECT ${HYPHA_COMPANION_UNITS})
-  target_link_libraries(test_hypha_companion_headers PRIVATE hypha)
-  if(HYPHA_BUILD_TESTING_MCAP)
-    target_link_libraries(test_hypha_companion_headers PRIVATE hypha::testing_mcap)
-  endif()
-  add_dependencies(test_hypha test_hypha_companion_headers)
 
   add_library(test_hypha_log_header_order OBJECT
     test/headers/log_status_first.cpp
@@ -584,13 +525,12 @@ endif()
 
 # The typed loan's and the views' tests under AddressSanitizer and UBSan, on request: a
 # moved-from loan, a loan that outlives its publisher, its node or its step, a span past
-# the publish, a view kept past its callback or its step, a cloud iterator over a field at an
-# odd offset.
+# the publish, a view kept past its callback or its step.
 option(HYPHA_TYPED_LOAN_SANITIZE "Build test_typed_loan_sanitized with ASan and UBSan" OFF)
 if(HYPHA_BUILD_TESTS AND HYPHA_TYPED_LOAN_SANITIZE)
   add_executable(test_typed_loan_sanitized
     test/test_main.cpp test/test_typed_loan.cpp test/test_typed_loan_contract.cpp
-    test/test_typed_view.cpp test/test_cycle_view.cpp companions/test/test_point_cloud2_unaligned.cpp)
+    test/test_typed_view.cpp test/test_cycle_view.cpp)
   target_link_libraries(test_typed_loan_sanitized PRIVATE hypha GTest::gtest)
   target_compile_definitions(test_typed_loan_sanitized PRIVATE HYPHA_NO_LOGGING)
   target_compile_options(test_typed_loan_sanitized PRIVATE

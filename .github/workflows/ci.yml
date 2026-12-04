@@ -70,8 +70,6 @@ jobs:
                   continue
               net = int(parts[0]) - int(parts[1])
               p = parts[2]
-              if p.startswith("crates/hypha-cxx/upstream/"):
-                  continue
               if p.startswith("docs/"):
                   docs += net
               elif "/tests/" in p or "/test/" in p or p.startswith("test/") or p.endswith(("_test.cpp", "_tests.rs")):

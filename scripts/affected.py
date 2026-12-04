@@ -94,7 +94,7 @@ def suites(source: Path) -> list[str]:
 def cxx_tests_including(header: str) -> list[Path]:
     """The C++ test sources that include `header` (by its path under include/)."""
     name = header.split("/include/", 1)[-1] if "/include/" in header else Path(header).name
-    hits = git("grep", "-l", "-F", f"{name}", "--", f"{CXX}/test", f"{CXX}/companions")
+    hits = git("grep", "-l", "-F", f"{name}", "--", f"{CXX}/test")
     return [REPO / h for h in hits.split() if Path(h).name.startswith("test_")]
 
 

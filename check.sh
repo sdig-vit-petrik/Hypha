@@ -61,9 +61,8 @@ if [[ "$msrv" != "$pinned" ]]; then
 fi
 
 # C++ public headers: at most 400 lines each.
-# The vendored upstream headers (crates/hypha-cxx/upstream) keep their own length.
 result_step cxx-headers
-long_headers="$(git ls-files 'crates/hypha-cxx/*include/*.h' ':!crates/hypha-cxx/upstream' | xargs wc -l | awk '$2 != "total" && $1 > 400')"
+long_headers="$(git ls-files 'crates/hypha-cxx/*include/*.h' | xargs wc -l | awk '$2 != "total" && $1 > 400')"
 if [[ -n "$long_headers" ]]; then
   echo "C++ headers over 400 lines:" >&2
   echo "$long_headers" >&2
@@ -71,7 +70,7 @@ if [[ -n "$long_headers" ]]; then
 fi
 
 # C++ public headers: no default lambda capture and no decltype(auto) (named state).
-sdk_roots=(crates/hypha-cxx/include/hypha crates/hypha-cxx/base/include crates/hypha-cxx/log/include crates/hypha-cxx/companions/include)
+sdk_roots=(crates/hypha-cxx/include/hypha crates/hypha-cxx/base/include crates/hypha-cxx/log/include)
 if grep -rnE '\[[&=][[:space:]]*[],]' "${sdk_roots[@]}"; then
   echo "C++ headers with a default lambda capture ([&] or [=]): name each capture" >&2
   exit 1

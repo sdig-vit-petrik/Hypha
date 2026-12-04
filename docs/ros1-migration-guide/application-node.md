@@ -44,7 +44,6 @@ Write the node as one class and start it with `runNode`; `main` is one line.
 
 ```cpp
 #include <hypha/hypha.h>
-#include <hypha/tf/transform_buffer.h>
 
 #include <geometry_msgs/PoseStamped.h>
 #include <sensor_msgs/PointCloud2.h>
@@ -58,8 +57,8 @@ class Locator final : public hypha::ApplicationNode
     {
     }
 
-    // Create every subscription, publisher, timer and transform buffer here, and
-    // nowhere else. The members hold them.
+    // Create every subscription, publisher and timer here, and nowhere else. The members
+    // hold them.
     void setup(hypha::Node& node) override
     {
         this->scan_ = node.subscribe<sensor_msgs::PointCloud2>(
@@ -68,7 +67,6 @@ class Locator final : public hypha::ApplicationNode
         this->pose_ = node.advertise<geometry_msgs::PoseStamped>("pose");  // [ports.outputs.pose]
         this->timer_ =
             node.timer(hypha::Duration::fromMillis(100), hypha::bind<&Locator::onTick>(*this));
-        this->tf_ = hypha::TransformBuffer(node);  // a member like the others, assigned here
     }
 
   private:
@@ -89,7 +87,6 @@ class Locator final : public hypha::ApplicationNode
     hypha::Subscriber<sensor_msgs::PointCloud2>  scan_;
     hypha::Publisher<geometry_msgs::PoseStamped> pose_;
     hypha::Timer                                 timer_;
-    hypha::TransformBuffer                       tf_;
 };
 
 int main(int argc, char** argv)
@@ -242,8 +239,8 @@ another thread while the node runs.
 The application starts a worker in `started()` and joins it in its destructor. The node's stop is
 `this->stopToken()`, a `std::stop_token` that `runNode` stops when the run ends, before the destructor,
 whatever ended it (`requestStop()`, a signal, `failRun()`, a refused start-up). The worker takes it by
-copy and ends its waits on it: `hypha::sleepFor()` and `hypha::sleepUntil()` of the companion
-`<hypha/worker.h>` ([cpp-api.md](../cpp-api/nodes.md#25-a-worker-thread-ends-at-the-nodes-stop)) return
+copy and ends its waits on it: `hypha::sleepFor()` and `hypha::sleepUntil()` of `<hypha/worker.h>` in
+Hypha-playground's `ports/hypha_companions` ([cpp-api.md](../cpp-api/nodes.md#25-a-worker-thread-ends-at-the-nodes-stop)) return
 `false` at the stop, so a
 ten-second wait ends with the node. A blocking read in the loop takes a timeout that returns to the loop
 check; a read with no timeout never sees the stop, and the join waits forever. A failing thread calls
@@ -251,7 +248,6 @@ check; a read with no timeout never sees the stop, and the join waits forever. A
 
 ```cpp
 #include <hypha/hypha.h>
-#include <hypha/worker.h>
 
 #include <sensor_msgs/PointCloud2.h>
 
@@ -300,7 +296,8 @@ class LidarNode final : public hypha::ApplicationNode
                 return;
             }
             next += std::chrono::milliseconds(100);  // ros::Rate rate(10)
-        } while (hypha::sleepUntil(stop, next));  // false: the node stopped
+            std::this_thread::sleep_until(next);
+        } while (!stop.stop_requested());  // the node stopped
     }
 
     hypha::Publisher<sensor_msgs::PointCloud2> points_;
@@ -310,7 +307,7 @@ class LidarNode final : public hypha::ApplicationNode
 
 A vendor SDK that calls back on its own threads (a lidar's cloud, IMU and fault callbacks) may not publish
 from them, since a publisher belongs to one thread. The callbacks push into a `hypha::Handover<Kinds...>`
-(the companion `<hypha/handover.h>`), and the one worker pops and publishes: ROS's callback queue, bounded, with drops
+(`<hypha/handover.h>` of Hypha-playground's `ports/hypha_companions`), and the one worker pops and publishes: ROS's callback queue, bounded, with drops
 counted.
 
 ```cpp
@@ -333,8 +330,8 @@ HYPHA_LOG_INFO("hand-over: {} messages dropped", this->handover_.dropped());
 `popFor(timeout)` also returns empty at the timeout (`stopped()` tells the two apart), for a worker that
 checks a state between messages. A subscriber callback that must not block (a write to a serial port)
 pushes the same way, and the device's thread pops. The count is in `dropped()`, `dropped<Kind>()` and the
-log, not yet in `~/state`. [examples/sensor_pipeline](../../examples/sensor_pipeline/README.md) uses it for
-one kind.
+log, not yet in `~/state`. [examples/sensor_pipeline](../../examples/sensor_pipeline/README.md) has a
+smaller queue of its own for one kind (`CloudQueue`), on the SDK alone.
 
 A timer counts the periods it did not fire in, because a callback or the run loop ran longer than one
 period; read it where the node can log it:
@@ -356,7 +353,7 @@ refused as not newer; a lost frame does not raise it. Both may be read from any 
 
 ### 10.7 TF in an application
 
-The facts of [cpp-api.md](../cpp-api.md) §10 apply:
+The facts of [cpp-api.md](../cpp-api.md) §10 apply. The TF tools below are in Hypha-playground's `ports/hypha_companions` (#550):
 
 - Dynamic transforms go to `/tf`: `node.advertise<tf2_msgs::TFMessage>(hypha::Topic{"/tf"})`.
 - A static broadcaster publishes on a latched `/tf_static`. A late subscriber gets only the last message,
