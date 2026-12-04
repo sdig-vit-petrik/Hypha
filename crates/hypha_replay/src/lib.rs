@@ -12,6 +12,7 @@ mod driver;
 mod grid;
 mod progress;
 mod restart;
+pub mod rules;
 mod timeline;
 
 use std::time::Duration;

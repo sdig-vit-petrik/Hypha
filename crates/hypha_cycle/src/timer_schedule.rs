@@ -1,7 +1,5 @@
 //! The due arithmetic of a clock-driven timer, as pure rules.
 
-use crate::replay_steps::nth_deadline;
-
 /// The periods a replay step runs: zero when no deadline expired, else the periods
 /// missed in this poll plus the deadline that fired.
 #[must_use]
@@ -38,4 +36,24 @@ mod tests {
         assert_eq!(callback_deadline(-50, 0, 10), Some(-50));
         assert_eq!(callback_deadline(i64::MAX, 1, 1), None);
     }
+}
+
+/// A value of a schedule that is not representable, or a schedule asked for ports it
+/// does not have. Each one is an invalid state of the cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleError {
+    /// A window does not continue the deadlines before it without a gap.
+    Gap,
+    /// A deadline or a count is not representable.
+    Overflow,
+    /// The pending stamps of a triggered cycle name other ports than its schedule.
+    Ports,
+}
+
+/// The deadline `index` periods after `first_nanos`, or `None` when it is not representable.
+#[must_use]
+pub fn nth_deadline(first_nanos: i64, period_nanos: i64, index: u64) -> Option<i64> {
+    let advance = i128::from(period_nanos).checked_mul(i128::from(index))?;
+    let deadline = i128::from(first_nanos).checked_add(advance)?;
+    i64::try_from(deadline).ok()
 }

@@ -539,3 +539,31 @@ impl Parameters {
         unread
     }
 }
+
+/// The value `text` of the on/off environment variable `variable`: `1` or `true` is on,
+/// `0` or `false` is off, in any letter case.
+///
+/// # Errors
+/// A message naming the variable for any other text: a wrong deployment setting must stop
+/// the process.
+pub fn parse_switch(variable: &str, text: &str) -> Result<bool, String> {
+    if text == "1" || text.eq_ignore_ascii_case("true") {
+        Ok(true)
+    } else if text == "0" || text.eq_ignore_ascii_case("false") {
+        Ok(false)
+    } else {
+        Err(format!("{variable} must be 1, true, 0 or false, not '{text}'"))
+    }
+}
+
+/// The on/off environment variable `variable`; unset is off.
+///
+/// # Errors
+/// The message of [`parse_switch`], or one for a value that is not text.
+pub fn switch_from_env(variable: &str) -> Result<bool, String> {
+    match std::env::var(variable) {
+        Ok(text) => parse_switch(variable, &text),
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{variable} is not readable text")),
+    }
+}

@@ -18,6 +18,7 @@ The rules (AGENTS.md, Verification):
   runs the whole C++ suite.
 - examples/<x>: the Rust tests that read examples/, and the example's ctest.
 - scripts, hooks, the HUD mod: their own test files.
+- A crate of the library (hypha_ffi and what it depends on): scripts/check-vehicle.sh.
 - ./check.sh last, whenever a file it checks changed (nearly always).
 """
 
@@ -117,6 +118,19 @@ class Plan:
             self.steps.append((command, why))
 
 
+def library_crates(workspace: dict[str, dict]) -> set[str]:
+    """hypha_ffi and the workspace crates it depends on, by any feature: the crates of the
+    library, whose vehicle build scripts/check-vehicle.sh checks."""
+    deps = {info["name"]: info["deps"] for info in workspace.values()}
+    found, todo = set(), ["hypha_ffi"]
+    while todo:
+        name = todo.pop()
+        if name not in found and name in deps:
+            found.add(name)
+            todo.extend(deps[name])
+    return found
+
+
 def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
     out = Plan()
     whole: dict[str, str] = {}  # package -> why
@@ -178,6 +192,8 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
         own_test = re.match(r"^scripts/(\w+)\.py$", rel)
         if own_test and (REPO / f"scripts/test_{own_test.group(1)}.py").is_file():
             out.add(f"python3 -I scripts/test_{own_test.group(1)}.py", rel)
+        if rel == "scripts/check-vehicle.sh":
+            out.add("./scripts/check-vehicle.sh", rel)
         if rel.startswith("fuzz/"):
             out.add("cargo check --locked --manifest-path fuzz/Cargo.toml", rel)
         checks = True
@@ -203,6 +219,11 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
     if changed_crates:
         flags = " ".join(f"-p {p}" for p in sorted(changed_crates))
         out.add(f"cargo clippy --locked --all-targets {flags} -- -D warnings", "changed crates")
+    in_library = changed_crates & library_crates(workspace)
+    if in_library:
+        out.add(
+            "./scripts/check-vehicle.sh", "the vehicle build of " + ", ".join(sorted(in_library))
+        )
 
     if whole_cxx or gtest or example_dirs:
         out.add("./build.sh --tests", "C++ tests to run")

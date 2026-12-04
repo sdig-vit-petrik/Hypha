@@ -70,7 +70,10 @@ CASES = [
     ),
     ("scripts/agent-hooks/hypha_hooks.py", ["python3 -I scripts/agent-hooks/test_hooks.py"], []),
     ("scripts/traceability.py", ["python3 -I scripts/test_traceability.py"], []),
-    ("docs/features.md", ["./check.sh"], ["cargo", "./build.sh"]),
+    ("docs/features.md", ["./check.sh"], ["cargo", "./build.sh", "./scripts/check-vehicle.sh"]),
+    ("crates/hypha_node/src/node.rs", ["./scripts/check-vehicle.sh"], []),
+    ("scripts/check-vehicle.sh", ["./scripts/check-vehicle.sh"], []),
+    ("apps/hypha_tools/src/main.rs", [], ["./scripts/check-vehicle.sh"]),
 ]
 
 

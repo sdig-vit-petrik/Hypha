@@ -12,7 +12,7 @@
 use crate::TriggerPorts;
 use hypha_time::{FrameworkTime, MonotonicTime};
 
-use crate::replay_steps::ScheduleError;
+use crate::timer_schedule::ScheduleError;
 
 /// One step of a triggered cycle, at a framework time in nanoseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

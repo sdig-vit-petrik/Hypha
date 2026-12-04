@@ -1,6 +1,7 @@
 //! The schedule of a clock driver.
 
 use super::*;
+use hypha_core::parameters::parse_switch;
 
 const MS: Duration = Duration::from_millis(1);
 
@@ -304,8 +305,8 @@ fn a_switch_reads_one_true_zero_or_false_in_any_case_and_refuses_the_rest() {
     }
 }
 
-fn activity(next_nanos: u64, sent: u32) -> crate::replay_progress::Activity {
-    crate::replay_progress::Activity { next_nanos, sent }
+fn activity(next_nanos: u64, sent: u32) -> crate::rules::replay_progress::Activity {
+    crate::rules::replay_progress::Activity { next_nanos, sent }
 }
 
 #[test]

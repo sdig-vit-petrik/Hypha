@@ -210,7 +210,7 @@ fn no_simulated_time(what: &str) -> Error {
 
 impl TimelineSource for HostOnly {
     fn mode(&self) -> Result<TimeMode, Error> {
-        let requested = hypha_cycle::clock_barrier::switch_from_env("HYPHA_USE_SIM_TIME")
+        let requested = hypha_core::parameters::switch_from_env("HYPHA_USE_SIM_TIME")
             .map_err(|cause| crate::last_error::refuse(Error::InvalidArgument, &cause))?;
         if requested {
             return Err(no_simulated_time("HYPHA_USE_SIM_TIME"));

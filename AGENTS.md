@@ -42,12 +42,13 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 | Time, duration, cadence, clocks | `hypha_time` | ad-hoc clock math in `hypha_ffi` / `hypha-cxx` / `apps/` |
 | `.msg`/`.srv` parsing, MD5, codegen | `hypha_msgdef`, `hypha_msggen` | runtime crates or `apps/` |
 | Frame validation, params, ports, introspection | `hypha_core` | `hypha_ffi`, `hypha-cxx`, `apps/` |
-| Cycle history, capture, input supervision, schema cache, replay rules | `hypha_cycle` | `hypha_ffi`, `hypha-cxx` |
+| Cycle history, capture, input supervision, schema cache, timer and trigger schedules | `hypha_cycle` | `hypha_ffi`, `hypha-cxx` |
+| Simulated time, replay lockstep, clock driver, replay rules | `hypha_replay` (behind `hypha_node::timeline`) | `hypha_node`, `hypha_cycle`, `hypha_ffi` |
 | Logging engine | `hypha_log` | `hypha_ffi`, `apps/` |
 | Native shared-memory transport on Linux: segments, rings, registry, wake-ups, QoS, loans | `hypha_shm` | any other crate or `apps/` |
 | iceoryx2 services, QoS, loans (macOS, Windows) | `hypha_iceoryx2` | any other crate or `apps/` |
 | Node runtime, WaitSet, safe Rust API | `hypha_node` (`safe`) | `hypha_ffi` (C wrappers only) |
-| Rust SDK of the tools | `hypha_sdk` (over `hypha_node::safe` only) | `hypha_node`, `apps/` |
+| Rust SDK of the tools | `hypha_sdk` (over `hypha_node::safe`, installs `hypha_replay`) | `hypha_node`, `apps/` |
 | C ABI shims & raw-pointer conversion | `hypha_ffi` (thin wrappers, ≤500 lines/file) | policy, state machines, or retry loops |
 | C++23 ergonomics | `crates/hypha-cxx` (thin facade, ≤400 lines/header) | runtime logic or OS threads |
 | Robotics helpers (TF, `DiagnosticUpdater`, PointCloud2 iterators) | Hypha-playground `ports/hypha_companions`, on the public SDK (#550) | any crate of this repository |

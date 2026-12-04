@@ -1469,7 +1469,6 @@ name = "hypha_cycle"
 version = "0.3.0"
 dependencies = [
  "hypha_core",
- "hypha_msgdef",
  "hypha_msgs",
  "hypha_time",
  "hypha_wire",
@@ -1576,6 +1575,7 @@ version = "0.3.0"
 dependencies = [
  "hypha_core",
  "hypha_cycle",
+ "hypha_msgdef",
  "hypha_msgs",
  "hypha_node",
  "hypha_time",
