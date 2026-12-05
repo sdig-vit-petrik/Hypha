@@ -170,7 +170,10 @@ impl StreamReader {
                 missed = Missed::BorrowLimit;
                 continue;
             }
-            while let Some(slot) = ring.pop() {
+            // At most one pop per entry the ring holds (SHM-R5): a ring that keeps refilling
+            // or names no slot of the pool is read again next time.
+            for _ in 0..ring.capacity() {
+                let Some(slot) = ring.pop() else { break };
                 let Some(slot) =
                     usize::try_from(slot).ok().filter(|slot| *slot < reader.segment.shape().slots)
                 else {
@@ -447,6 +450,23 @@ impl Subscriber {
             .iter()
             .map(|stream| crate::waitset::Listener::entry(Arc::downgrade(&stream.entry)))
             .collect())
+    }
+}
+
+#[cfg(test)]
+impl Subscriber {
+    /// Read the control segment and the subscriber slot of the first stream.
+    pub(crate) fn with_entry<R>(&self, read: impl FnOnce(&Control, usize) -> R) -> Option<R> {
+        let entry = &self.streams.first()?.entry;
+        Some(read(&entry.control, entry.index))
+    }
+
+    /// True once the first stream has mapped publisher port `id`: at a receive after the
+    /// port joined the table.
+    pub(crate) fn maps_port(&self, id: u64) -> bool {
+        self.streams.first().is_some_and(|stream| {
+            locked(&stream.ports).readers.iter().any(|(reader, _)| reader.id == id)
+        })
     }
 }
 

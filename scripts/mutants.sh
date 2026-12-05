@@ -2,9 +2,13 @@
 # usage:
 #   scripts/mutants.sh [crate...]        # mutate named pure core crates (default: all 5)
 #   scripts/mutants.sh --diff [base]     # mutate only lines changed vs base (default: develop)
+#   scripts/mutants.sh --shm             # mutate the lock-free files of hypha_shm (Linux)
 #
 # Runs cargo-mutants over Hypha's transport-free pure core crates to expose
-# tautological or weak tests. Install once: cargo install cargo-mutants
+# tautological or weak tests. --shm runs the hypha_shm tests under nextest, which gives
+# each test a bus domain of its own; on macOS run it in the image:
+# scripts/in-image.sh scripts/mutants.sh --shm. The builder image has cargo-mutants;
+# elsewhere: cargo install --locked cargo-mutants@27.1.0.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -32,6 +36,14 @@ if [[ "${1:-}" == "--diff" ]]; then
     exit 0
   fi
   exec cargo mutants --in-diff "$diff_file" --no-shuffle
+fi
+
+if [[ "${1:-}" == "--shm" ]]; then
+  files=()
+  for file in ring masks wake subscriber; do
+    files+=(-f "crates/hypha_shm/src/$file.rs")
+  done
+  exec cargo mutants -p hypha_shm "${files[@]}" --test-tool nextest --timeout 90 --no-shuffle
 fi
 
 crates=("$@")

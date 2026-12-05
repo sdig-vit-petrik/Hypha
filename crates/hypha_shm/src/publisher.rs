@@ -121,9 +121,10 @@ impl Port {
                         && masks.set(latched, index)
                     {
                         let slot = u64::try_from(latched).unwrap_or(u64::MAX);
-                        ring.push(u64::try_from(*depth).unwrap_or(1), slot, |old| {
+                        let intact = ring.push(u64::try_from(*depth).unwrap_or(1), slot, |old| {
                             masks.clear(usize::try_from(old).unwrap_or(usize::MAX), index);
                         });
+                        shared.report_queue(intact, index);
                         shared.wake(index);
                     }
                 }
@@ -190,9 +191,10 @@ impl Port {
         let entry = u64::try_from(slot).unwrap_or(u64::MAX);
         for (index, depth) in sync.depths.iter().enumerate().filter(|(_, depth)| **depth > 0) {
             if let Some(ring) = self.segment.ring(index) {
-                ring.push(u64::try_from(*depth).unwrap_or(1), entry, |old| {
+                let intact = ring.push(u64::try_from(*depth).unwrap_or(1), entry, |old| {
                     masks.clear(usize::try_from(old).unwrap_or(usize::MAX), index);
                 });
+                shared.report_queue(intact, index);
                 shared.wake(index);
             }
         }
@@ -249,6 +251,16 @@ struct Ports {
 }
 
 impl Shared {
+    /// Report a queue that a push found corrupt and emptied (SHM-R5).
+    fn report_queue(&self, intact: bool, index: usize) {
+        if !intact {
+            log::warn!(target: "hypha/transport",
+                "hypha_shm: topic '{}': the queue of subscriber slot {index} held words no send or \
+                 receive leaves, so another process of the domain wrote into it; it was emptied and \
+                 its samples are lost", self.topic);
+        }
+    }
+
     /// Wake subscriber slot `index`'s `WaitSet`, if one watches it.
     fn wake(&self, index: usize) {
         let Some(words) = self.control.subscriber_words(index) else { return };
@@ -456,6 +468,29 @@ impl Publisher {
     /// The state latched replay needs.
     pub(crate) fn shared(&self) -> &Arc<Shared> {
         &self.shared
+    }
+}
+
+#[cfg(test)]
+impl Publisher {
+    /// The free slots and all slots of the current port, once the port has caught up with
+    /// the subscriber table (SHM-P4).
+    pub(crate) fn pool(&self) -> (usize, usize) {
+        let port = Arc::clone(&locked(&self.shared.ports).current);
+        let mut sync = locked(&port.sync);
+        port.sync_subscribers(&self.shared, &mut sync);
+        port.segment.masks().map_or((0, 0), |masks| (masks.free_slots(), masks.slots()))
+    }
+
+    /// The id of the current port.
+    pub(crate) fn port_id(&self) -> u64 {
+        locked(&self.shared.ports).current.id
+    }
+
+    /// Read the segment of the current port.
+    pub(crate) fn with_segment<R>(&self, read: impl FnOnce(&Segment) -> R) -> R {
+        let port = Arc::clone(&locked(&self.shared.ports).current);
+        read(&port.segment)
     }
 }
 

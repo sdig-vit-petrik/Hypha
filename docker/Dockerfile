@@ -83,7 +83,7 @@ RUN mkdir -p "$CARGO_HOME" "$RUSTUP_HOME" \
          -c miri -c rust-src \
     && rustup toolchain install "${HYPHA_TOOLS_RUST_VERSION}" --profile minimal \
     && cargo "+${HYPHA_TOOLS_RUST_VERSION}" install --locked cbindgen@0.29.4 cargo-nextest@0.9.152 \
-         cargo-llvm-cov@0.9.1 cargo-deny@0.22.0 cargo-fuzz@0.13.2 \
+         cargo-llvm-cov@0.9.1 cargo-deny@0.22.0 cargo-fuzz@0.13.2 cargo-mutants@27.1.0 \
     && rustup toolchain uninstall "${HYPHA_TOOLS_RUST_VERSION}" \
     && rm -rf "$CARGO_HOME/registry" "$CARGO_HOME/git" \
     && chmod -R a+rwX "$CARGO_HOME" "$RUSTUP_HOME"

@@ -174,6 +174,12 @@ impl Control {
         })
     }
 
+    /// Every word of the header and the tables, for the fault tests to write into.
+    #[cfg(test)]
+    pub(crate) fn words(&self) -> &[AtomicU64] {
+        self.map.atomics_u64(0, self.shape.words()).unwrap_or_default()
+    }
+
     /// The stream's name.
     pub(crate) fn name(&self) -> &str {
         &self.name
@@ -263,27 +269,17 @@ impl Control {
         (0..self.shape.subscribers).filter_map(|index| self.subscriber(index))
     }
 
-    /// Subscriber entry `index`, when active. Reads `GENERATION` before and after `STATE`
-    /// and all fields so a concurrent remove + re-add cannot produce a torn snapshot.
+    /// Subscriber entry `index`, when active: one snapshot ([`subscriber_entry::read`]).
     pub(crate) fn subscriber(&self, index: usize) -> Option<SubscriberEntry> {
-        let words = self.subscriber_words(index)?;
-        let read = |field: usize| words.get(field).map_or(0, |word| word.load(Ordering::Acquire));
-        for _ in 0..16 {
-            let generation = read(subscriber_entry::GENERATION);
-            if PortState::of(read(subscriber_entry::STATE)) != PortState::Active {
-                return None;
-            }
-            let node = read(subscriber_entry::NODE);
-            let port = read(subscriber_entry::PORT);
-            let depth = usize::try_from(read(subscriber_entry::DEPTH)).unwrap_or(1);
-            let observer = read(subscriber_entry::OBSERVER) != 0;
-            if PortState::of(read(subscriber_entry::STATE)) == PortState::Active
-                && read(subscriber_entry::GENERATION) == generation
-            {
-                return Some(SubscriberEntry { index, generation, node, port, depth, observer });
-            }
-        }
-        None
+        let entry = subscriber_entry::read(self.subscriber_words(index)?)?;
+        Some(SubscriberEntry {
+            index,
+            generation: entry.generation,
+            node: entry.node,
+            port: entry.port,
+            depth: usize::try_from(entry.depth).unwrap_or(1),
+            observer: entry.observer,
+        })
     }
 
     /// Add a publisher port under the locked registry; its entry's index. A port
@@ -366,22 +362,8 @@ impl Control {
             return Err(PortError::ResourceLimit);
         };
         let words = self.subscriber_words(index).ok_or(PortError::ResourceLimit)?;
-        let field = |field: usize| words.get(field);
-        let generation = field(subscriber_entry::GENERATION)
-            .map_or(1, |word| word.fetch_add(1, Ordering::AcqRel).wrapping_add(1).max(1));
-        for (index, value) in [
-            (subscriber_entry::NODE, node),
-            (subscriber_entry::PORT, port),
-            (subscriber_entry::DEPTH, u64::try_from(depth).unwrap_or(1)),
-            (subscriber_entry::OBSERVER, u64::from(observer)),
-            (subscriber_entry::WAKER, 0),
-            (subscriber_entry::PENDING, 0),
-            (subscriber_entry::STATE, PortState::Active as u64),
-        ] {
-            if let Some(word) = field(index) {
-                word.store(value, Ordering::Release);
-            }
-        }
+        let depth = u64::try_from(depth).unwrap_or(1);
+        let generation = subscriber_entry::take(words, node, port, depth, observer);
         self.bump(control::SUBSCRIBER_EPOCH);
         Ok((index, generation))
     }
@@ -389,11 +371,7 @@ impl Control {
     /// Remove subscriber entry `index` under the locked registry.
     pub(crate) fn remove_subscriber(&self, _registry: &Registry, index: usize) {
         if let Some(words) = self.subscriber_words(index) {
-            for field in [subscriber_entry::STATE, subscriber_entry::WAKER] {
-                if let Some(word) = words.get(field) {
-                    word.store(0, Ordering::Release);
-                }
-            }
+            subscriber_entry::free(words);
             self.bump(control::SUBSCRIBER_EPOCH);
         }
     }

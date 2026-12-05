@@ -1,8 +1,7 @@
 # Native shared-memory transport (hypha_shm)
 
-Status: design of milestone 17 (#572), built on the branch `hypha-shm`. This note settles
-the layout, the invariants and the decisions of `hypha_shm`. It is folded into the
-architecture and safety documents once the transport has replaced iceoryx2 on Linux.
+Status: the design of `hypha_shm` (milestone 17, #572): its layout, invariants and
+decisions. It is folded into the architecture and safety documents (#576).
 
 ## 1. Why
 
@@ -15,14 +14,8 @@ the node itself: no stray write, no unbounded wait, no heap growth after open.
 
 ## 2. Baseline (measured 2026-12-04, `origin/develop` 0f8af00d)
 
-| Measure | Value | Method |
-|---|---|---|
-| Third-party crates of `libhypha_ffi`, normal deps, `aarch64-unknown-linux-gnu` | 51 | `cargo tree -p hypha_ffi -e normal --target aarch64-unknown-linux-gnu --prefix none`, unique, minus `hypha*` |
-| Of those, iceoryx2 crates | 22 | the same list, names containing `iceoryx2` |
-| Raw `src/**/*.rs` lines of the 51 crates | 1,071,236 | every line of every `.rs` under each crate's `src/` |
-| Raw lines of the 22 iceoryx2 crates | 112,344 | as above |
-| `vendor/iceoryx2-cal` (patched copy) | 14,956 lines, 736 KB | `find vendor/iceoryx2-cal -name '*.rs'`, `du -sh` |
-| `crates/hypha_iceoryx2` | 6,543 lines in `src/` | `wc -l` |
+`libhypha_ffi` on aarch64 Linux depended on 51 third-party crates (1,071,236 lines of
+`src/`), 22 of them iceoryx2 (112,344 lines), and on a patched `vendor/iceoryx2-cal`.
 
 ## 3. Decisions
 
@@ -34,7 +27,7 @@ the node itself: no stray write, no unbounded wait, no heap growth after open.
 | Shared policy | The backend-neutral rules (QoS policies, pool sizes, subscriber slots, stream names, the dispatch loop's types) move to `hypha_core::port`, so the two backends cannot drift. |
 | Registry | A directory per domain, serialized by `flock` on one lock file. No `registry.shm` table: a directory of small files is enough for O(streams) discovery and is readable with `ls`. |
 | Growable pools | Kept in v1: undeclared variable-size topics (`PointCloud2`, images) exist in every application. A growable publisher replaces its port with one of twice the slot size when a loan does not fit (section 6.5). `HYPHA_BOUNDED_MEMORY=1` refuses them, as today. |
-| loom | Not added (no new dependency). Verification: Miri on the in-memory pool and ring, deterministic interleaving tests of every step pair of the ring, an ARM64 stress test, and a multi-process SIGKILL test. |
+| Verification | loom models of the ring, masks and wake-up flag (6.6), Miri over the ring stress test, interleaving tests of every step pair of the ring, and the fault tests of section 9. |
 | Performance margin | Publish-to-receive latency and throughput within 20 % of `hypha_iceoryx2` on the same host, for 64 B and 1 MB payloads. A worse result is a no-go. |
 | Threads | None. Every call runs on the caller's thread (FSR-14). |
 
@@ -142,7 +135,7 @@ subscriber slot `j`, plus a loan bit and a latch bit. Rules:
 - SHM-P4: a dead or replaced subscriber `j` is reclaimed by clearing bit `j` in every mask.
 
 A subscriber killed at any instruction leaves at most its own bit set on the slots it held
-or had queued; SHM-P4 frees them. The publisher never waits for a subscriber.
+or had queued; SHM-P4 frees them (`fault_tests::kill`). The publisher never waits for a subscriber.
 
 ### 6.3 Safely-overflowing ring
 
@@ -172,6 +165,9 @@ push(slot):                         pop():
   bit, cleared after the winning CAS.
 - SHM-R4: an eviction is counted in the ring's drop counter (and reported to the
   subscriber via wire sequence gaps).
+- SHM-R5: a ring holding more than `depth` entries, or a push that loses its swap more
+  than `depth` times, was written by a peer. A pop takes nothing from it, and the push
+  empties it and logs a warning. Every loop over a ring ends within its capacity.
 
 ### 6.4 Latch
 
@@ -191,11 +187,19 @@ bounded publisher never grows.
 
 ### 6.6 Ordering evidence
 
-`scripts/loom.sh` runs `crates/hypha_shm/tests/loom.rs`: SHM-R1..R4, SHM-P1..P4 and the
-generation reset under every interleaving within a preemption bound of 3. A payload is a
-Relaxed word (a missing edge shows as a stale read) and a loom `UnsafeCell` (a write not
-ordered after the last read fails the model). `scripts/miri.sh` runs the ring stress test
-under 32 seeds as well.
+`scripts/loom.sh` runs `crates/hypha_shm/tests/loom.rs` on the code of `ring.rs`,
+`masks.rs` and the entry words of `layout.rs`: SHM-R1..R4, SHM-P1..P4 with one and two
+subscribers, the generation reset, the lock-free read of a subscriber entry, and SHM-W1, W2
+(the flag steps of `wake_entry` and the WaitSet scan). With no preemption bound, loom runs
+every interleaving of each model (12 s). A payload is a Relaxed word (a missing edge shows
+as a stale read) and a loom `UnsafeCell` (a write not ordered after the last read fails the
+model). Threads stand for processes: the words are one coherent `MAP_SHARED` mapping,
+ordered by the same memory model. The waker's compare-and-swap is one word, so a detach
+never undoes a newer attach. Not modelled: the publisher table and its epochs, the latch
+hand-over and the retirement of a growable port. Miri runs the ring stress test under 32
+seeds. Planted bugs fail the models (2026-12-05): the flag taken before the socket drain,
+an entry read without its second generation check or with Relaxed loads, an entry's state
+stored before its fields, and a Relaxed clear.
 
 Each ordering of `ring.rs` and `masks.rs` was weakened to Relaxed in turn (2026-12-04).
 The models fail for the push and pop CAS, `tail`'s Release store, the pop's loads of `head`
@@ -237,22 +241,26 @@ different words, past 62 subscriber slots). The rest are kept:
 
 ## 9. Transport fault table (freedom from interference)
 
-| Fault the transport could cause | Prevented or detected by |
-|---|---|
-| Corruption of a payload | Wire CRC (black channel); SHM-D2 (subscribers map payloads read-only) |
-| Corruption of the node's own memory | No `unsafe` in `hypha_shm`; `hypha_sys` views are bounds-checked; shared memory is never handed out as Rust-owned memory |
-| Loss | Ring drop counter (SHM-R4) and sequence gaps (wire) |
-| Repetition | Wire sequence; a ring entry is taken once (SHM-R1) |
-| Reordering | One ring per publisher, FIFO; retired ports drained first (6.5) |
-| Delay | Frame send time and the input supervision of `hypha_cycle` |
-| Masquerade, wrong topic | Wire topic code and schema hash; stream key verified on open |
-| Stale latch | `FLAG_LATCHED` and the send time against the subscriber's creation |
-| Slot leak | SHM-P2, SHM-P4 |
-| Blocked publisher | The publisher never waits: full rings evict (6.3), a full pool returns `PoolExhausted` (FSR-06) |
-| SIGBUS | SHM-D1 |
-| Deadlock | Registry lock taken alone, with a timeout; no lock on the data path |
-| Heap growth | SHM-D3; growth only on a graph change or a growable resize |
-| CPU overrun | Bounded dispatch turns; every loop on the data path is bounded by the ring depth or the pool size |
+The tests are in `crates/hypha_shm/src/fault_tests`: `kill` (a peer killed with SIGKILL at
+each step of a loan, a send, a receive and a release), `corruption` (chosen and seeded
+values in every shared word) and `churn` (endpoints joining and leaving while frames flow).
+
+| Fault the transport could cause | Prevented or detected by | Test |
+|---|---|---|
+| Corruption of a payload | Wire CRC (black channel); SHM-D2 (subscribers map payloads read-only) | `kill`, `churn` (every frame verified); `corruption` (the slots map read-only) |
+| Corruption of the node's own memory | No `unsafe` in `hypha_shm`; `hypha_sys` views are bounds-checked; shared memory is never handed out as Rust-owned memory | `corruption` (any value, no panic) |
+| Loss | Ring drop counter (SHM-R4) and sequence gaps (wire). A publisher that leaves takes the frames of a subscriber that has not mapped its port yet: it maps it at its next receive (#616) | `churn` (pushed = received + dropped + unmapped) |
+| Repetition | Wire sequence; a ring entry is taken once (SHM-R1) | loom; `corruption` (cleared masks, a repeated entry) |
+| Reordering | One ring per publisher, FIFO; retired ports drained first (6.5) | loom; `churn` |
+| Delay | Frame send time and the input supervision of `hypha_cycle` | `hypha_cycle/tests/input_supervision.rs` |
+| Masquerade, wrong topic | Wire topic code and schema hash; stream key verified on open | `corruption` (segment and control headers) |
+| Stale latch | `FLAG_LATCHED` and the send time against the subscriber's creation | `hypha_core` `port::stream` (`is_unlatched_history`); `tests/latch_history.rs` |
+| Slot leak | SHM-P2, SHM-P4 | loom; `kill`, `churn` (every slot free at the end) |
+| Blocked publisher | The publisher never waits: full rings evict (6.3), a full pool returns `PoolExhausted` (FSR-06); SHM-R5 | `corruption` (ring words, all masks set); `kill` |
+| SIGBUS | SHM-D1 | `kill` (a held sample outlives its unlinked segment) |
+| Deadlock | Registry lock taken alone, with a timeout; no lock on the data path | `registry.rs` (a lock held past the timeout) |
+| Heap growth | SHM-D3; growth only on a graph change or a growable resize | `hypha_ffi/tests/cycle_emission.rs` (a steady tick allocates nothing) |
+| CPU overrun | Bounded dispatch turns; every loop on the data path is bounded by the ring depth or the pool size (SHM-R5) | `corruption` |
 
 ## 10. Requirements
 
@@ -275,17 +283,12 @@ different words, past 62 subscriber slots). The rest are kept:
 ## 11. Go/no-go (measured 2026-12-04)
 
 `cargo bench -p hypha_sdk` on aarch64 Linux (OrbStack VM, 4 GiB `/dev/shm`), this branch
-against `4d42d584`, the same tree with `hypha_node` still on iceoryx2. Medians:
-
-| Bench | iceoryx2 | hypha_shm |
-|---|---|---|
-| `dispatch/publish_to_callback` (4 B) | 11.1 µs | 2.7 µs |
-| `dispatch/publish_to_callback_beside_32_idle` | 96.8 µs | 4.5 µs |
-| `dispatch/empty_run_1_subscription` | 9.6 µs | 0.58 µs |
-| `dispatch/empty_run_33_subscriptions` | 79.6 µs | 2.4 µs |
-| `large_frame/5MiB/publish` | 228 µs | 248 µs (second run; the first, 305 µs, was noisy) |
-| `large_frame/5MiB/receive` | 90 µs | 88 µs |
-| `large_frame/15MiB/*` | 833 µs / 276 µs | refused: 649 slots of 15 MiB need 10.2 GB |
+against `4d42d584`, the same tree with `hypha_node` still on iceoryx2. Medians, iceoryx2 →
+hypha_shm: `dispatch/publish_to_callback` (4 B) 11.1 → 2.7 µs; `…_beside_32_idle` 96.8 →
+4.5 µs; `dispatch/empty_run_1_subscription` 9.6 → 0.58 µs; `…_33_subscriptions` 79.6 → 2.4
+µs; `large_frame/5MiB/publish` 228 → 248 µs (second run; the first, 305 µs, was noisy);
+`…/receive` 90 → 88 µs; `large_frame/15MiB/*` 833 / 276 µs → refused (649 slots of 15 MiB
+need 10.2 GB).
 
 Go: small messages are 4 to 30 times faster, and a large frame is within 10 %; its cost is
 the copy and the CRC, the same in both. `libhypha_ffi` on Linux depends on 13 third-party

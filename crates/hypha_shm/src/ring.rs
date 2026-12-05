@@ -7,6 +7,11 @@
 //! whose swap wins owns the entry (SHM-R1). Both counters only grow (SHM-R2). The push's
 //! Release store of `tail` and the pop's Acquire load of it order the slot's bytes before
 //! its index is read (SHM-R3). An eviction is counted (SHM-R4).
+//!
+//! The ring's words lie in memory every subscriber maps writable, so a faulty peer can
+//! write any value into them. No push or pop leaves more entries than the capacity, so
+//! such a ring is corrupt: a pop takes nothing from it and the next push empties it, and
+//! no loop over it runs more than once per entry of the capacity (SHM-R5).
 
 use crate::atomic::{AtomicU64, Ordering};
 
@@ -62,9 +67,17 @@ impl<'a> Ring<'a> {
         self.drops.load(Ordering::Relaxed)
     }
 
-    /// True while the ring holds no entry.
+    /// True while the ring holds no entry a pop can take: it is empty, or corrupt (SHM-R5).
     pub(crate) fn is_empty(&self) -> bool {
-        self.head.load(Ordering::Acquire) == self.tail.load(Ordering::Acquire)
+        let head = self.head.load(Ordering::Acquire);
+        let tail = self.tail.load(Ordering::Acquire);
+        !self.holds(tail.wrapping_sub(head))
+    }
+
+    /// True for a count of held entries a push or pop can leave: one up to the capacity.
+    /// More than the capacity is a corrupt ring (SHM-R5).
+    fn holds(&self, held: u64) -> bool {
+        held != 0 && held <= self.capacity()
     }
 
     /// Publisher: set the ring up, empty, for subscriber `generation`. The caller has
@@ -79,8 +92,10 @@ impl<'a> Ring<'a> {
 
     /// Publisher: append `slot`, keeping at most `depth` entries (at least one, at most
     /// the capacity). A full ring first evicts its oldest entry and hands it to `evicted`.
-    pub(crate) fn push(&self, depth: u64, slot: u64, evicted: impl FnMut(u64)) {
-        self.push_interleaved(depth, slot, evicted, || {});
+    /// False when the ring was corrupt and was emptied first (SHM-R5): the entries it held
+    /// are lost, and their slots stay held by this subscriber until its entry is reclaimed.
+    pub(crate) fn push(&self, depth: u64, slot: u64, evicted: impl FnMut(u64)) -> bool {
+        self.push_interleaved(depth, slot, evicted, || {})
     }
 
     /// [`Self::push`] with `between` run after the oldest entry is read and before it is
@@ -91,15 +106,26 @@ impl<'a> Ring<'a> {
         slot: u64,
         mut evicted: impl FnMut(u64),
         mut between: impl FnMut(),
-    ) {
+    ) -> bool {
         let depth = depth.clamp(1, self.capacity());
         let tail = self.tail.load(Ordering::Relaxed);
+        // A lost swap means a pop took the oldest entry, so the ring holds one fewer: a
+        // ring of intact words lets at most `capacity` swaps fail.
+        let mut lost_swaps = 0_u64;
+        let mut intact = true;
         loop {
             let head = self.head.load(Ordering::Acquire);
-            if tail.wrapping_sub(head) < depth {
+            let queued = tail.wrapping_sub(head);
+            if queued < depth {
                 break;
             }
-            let Some(oldest) = self.entry(head) else { return };
+            if queued > self.capacity() || lost_swaps > self.capacity() {
+                // SHM-R5: no push or pop leaves these words; a peer wrote them.
+                self.head.store(tail, Ordering::Release);
+                intact = false;
+                break;
+            }
+            let Some(oldest) = self.entry(head) else { return false };
             let oldest = oldest.load(Ordering::Relaxed);
             between();
             let taken = self
@@ -111,14 +137,17 @@ impl<'a> Ring<'a> {
                 evicted(oldest);
                 break;
             }
+            lost_swaps = lost_swaps.saturating_add(1);
         }
         if let Some(entry) = self.entry(tail) {
             entry.store(slot, Ordering::Relaxed);
             self.tail.store(tail.wrapping_add(1), Ordering::Release);
         }
+        intact
     }
 
-    /// Subscriber: take the oldest entry, or `None` when the ring is empty.
+    /// Subscriber: take the oldest entry, or `None` when the ring is empty or corrupt
+    /// (SHM-R5).
     pub(crate) fn pop(&self) -> Option<u64> {
         self.pop_interleaved(|| {})
     }
@@ -129,7 +158,7 @@ impl<'a> Ring<'a> {
         loop {
             let head = self.head.load(Ordering::Acquire);
             let tail = self.tail.load(Ordering::Acquire);
-            if head == tail {
+            if !self.holds(tail.wrapping_sub(head)) {
                 return None;
             }
             let entry = self.entry(head)?.load(Ordering::Relaxed);
@@ -152,7 +181,7 @@ impl<'a> Ring<'a> {
     reason = "a failed check stops the test with its message"
 )]
 mod tests {
-    use core::sync::atomic::AtomicU64;
+    use core::sync::atomic::{AtomicU64, Ordering};
     use std::cell::RefCell;
 
     use super::{Ring, ring_words};
@@ -253,6 +282,60 @@ mod tests {
         ring.push(3, 2, |_| {});
         ring.reset(5);
         assert_eq!((ring.generation(), ring.pop(), ring.drops()), (5, None, 0));
+    }
+
+    /// The words of the header, by index: generation, head, tail, drops.
+    const HEAD: usize = 1;
+    const TAIL: usize = 2;
+
+    /// SHM-R5: a ring whose head passed its tail, or whose tail ran more than the capacity
+    /// ahead, gives no entry; the next push empties it, says so, and the ring works again.
+    #[test]
+    fn a_ring_of_out_of_range_words_gives_nothing_and_a_push_empties_it() {
+        // The counters wrap, so `u64::MAX..3` would be four entries; `u64::MAX..5` is six.
+        for (head, tail) in [(9, 4), (4, 4 + (1 << 40)), (u64::MAX, 5), (0, u64::MAX)] {
+            let words = words(4);
+            let ring = Ring::new(&words).expect("ring");
+            ring.reset(1);
+            words[HEAD].store(head, Ordering::Relaxed);
+            words[TAIL].store(tail, Ordering::Relaxed);
+            assert!(ring.is_empty(), "{head}..{tail} holds no entry a pop can take");
+            assert_eq!(ring.pop(), None, "{head}..{tail}");
+            let mut evicted = Vec::new();
+            assert!(!ring.push(4, 7, |old| evicted.push(old)), "{head}..{tail} is reported");
+            assert!(evicted.is_empty(), "no entry of a corrupt ring is handed back");
+            assert_eq!(ring.drops(), 0, "the loss shows as a sequence gap, not a drop");
+            assert_eq!((ring.pop(), ring.pop()), (Some(7), None), "{head}..{tail}");
+            assert!(ring.push(4, 8, |_| {}), "the ring is intact again");
+        }
+    }
+
+    /// SHM-R5: a peer that keeps moving the head within range makes every swap of an
+    /// eviction fail; after more lost swaps than a ring of intact words allows, the push
+    /// empties the ring and returns.
+    #[test]
+    fn an_eviction_that_keeps_losing_its_swap_empties_the_ring_and_returns() {
+        let words = words(3);
+        let ring = Ring::new(&words).expect("ring");
+        for slot in 0..3 {
+            assert!(ring.push(3, slot, |_| {}));
+        }
+        let oldest = words[HEAD].load(Ordering::Relaxed);
+        let mut moves = 0_u64;
+        let mut evicted = Vec::new();
+        let intact = ring.push_interleaved(
+            1,
+            9,
+            |old| evicted.push(old),
+            || {
+                moves = moves.wrapping_add(1);
+                words[HEAD].store(oldest.wrapping_add(moves & 1), Ordering::Relaxed);
+            },
+        );
+        assert!(!intact);
+        assert!(evicted.is_empty(), "no swap succeeded");
+        assert_eq!(moves, 4, "the capacity plus one lost swaps");
+        assert_eq!((ring.pop(), ring.pop()), (Some(9), None));
     }
 
     /// SHM-R1, SHM-R3 under real concurrency: every pushed index is either popped or
