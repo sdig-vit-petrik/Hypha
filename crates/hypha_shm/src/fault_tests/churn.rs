@@ -277,3 +277,24 @@ fn churn_on_threads_keeps_order_and_holds_no_slot_at_the_end() {
         .map_or(0, Iterator::count);
     assert_eq!(left, 0, "the stream is removed with its last endpoint");
 }
+
+/// A subscriber keeps a departed publisher's port mapped until it has read what the port
+/// queued for it, then lets the mapping go; the table then names no publisher port.
+#[test]
+fn a_departed_publisher_s_port_is_read_out_then_unmapped() {
+    let transport = Transport::with_name("churn_departed").expect("a transport");
+    let subscriber = transport.subscribe(&spec(TOPIC, DEPTH)).expect("a subscriber");
+    let publisher = transport.publish(&spec(TOPIC, DEPTH)).expect("a publisher");
+    let port = publisher.port_id();
+    assert!(subscriber.has_publisher_ports(), "the table names the publisher's port");
+    send(&publisher, 1, 1).expect("a send");
+    let first = subscriber.try_receive().expect("a receive").expect("frame 1");
+    assert_eq!(whole_frame(&first), (1, 1));
+    drop(first);
+    send(&publisher, 1, 2).expect("a send");
+    drop(publisher);
+    assert!(!subscriber.has_publisher_ports(), "the port left the table with its publisher");
+    assert!(subscriber.maps_port(port), "frame 2 is still queued on the mapped port");
+    assert_eq!(super::drain(&subscriber), [2]);
+    assert!(!subscriber.maps_port(port), "a read-out port of a departed publisher is unmapped");
+}

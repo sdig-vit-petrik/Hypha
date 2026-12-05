@@ -45,6 +45,9 @@ fn a_stream_at_every_limit_still_lends_each_loan_it_allows() {
         .collect();
     assert_eq!(transport.subscribe(&declared(TOPIC)).err(), Some(PortError::ResourceLimit));
     assert_eq!(transport.subscribe(&observer(TOPIC)).err(), Some(PortError::ResourceLimit));
+    let first = subscribers.first().expect("a declared subscriber");
+    assert_eq!(first.topics_buffer_size(), DEPTH, "one topic, one queue of its depth");
+    assert_eq!(first.queue_capacity(), DEPTH, "one publisher admitted, one queue");
 
     let mut next = 1_u64;
     let mut sent = |count: usize| {

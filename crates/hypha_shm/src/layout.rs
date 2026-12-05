@@ -100,6 +100,8 @@ pub(crate) mod subscriber_entry {
             }
             let (node, port, depth) = (read(NODE), read(PORT), read(DEPTH));
             let observer = read(OBSERVER) != 0;
+            // Only a remove and re-add during the read fails one half of this check, so no
+            // single-threaded test reaches it; the loom model of that remove does.
             if PortState::of(read(STATE)) == PortState::Active && read(GENERATION) == generation {
                 return Some(Snapshot { generation, node, port, depth, observer });
             }

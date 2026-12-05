@@ -58,8 +58,9 @@ const EMPTIED: Option<&str> = Some("held words no send or receive leaves");
 type Row = (&'static str, fn(&Publisher, &Subscriber), Expect);
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "one table, a row for each kind of word")]
 fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
-    let rows: [Row; 13] = [
+    let rows: [Row; 14] = [
         // SHM-R5: the publisher empties the ring at its next send; 1 and 2 are lost.
         (
             "ring head past its tail",
@@ -76,6 +77,19 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
         (
             "ring entries name no slot",
             |p, s| ring_entries(p, s, |_| u64::MAX),
+            Expect {
+                accepted: &[3, 4, 5],
+                warns: Some("a ring named a slot outside its pool"),
+                ..INTACT
+            },
+        ),
+        // The boundary: the first index past the pool is outside it too.
+        (
+            "ring entries name the first slot past the pool",
+            |p, s| {
+                let past = u64::try_from(p.pool().1).expect("the slot count");
+                ring_entries(p, s, move |_| past);
+            },
             Expect {
                 accepted: &[3, 4, 5],
                 warns: Some("a ring named a slot outside its pool"),
@@ -354,7 +368,7 @@ fn ring_word(publisher: &Publisher, subscriber: &Subscriber, field: usize, chang
 }
 
 /// Change every entry of the subscriber's ring.
-fn ring_entries(publisher: &Publisher, subscriber: &Subscriber, change: fn(u64) -> u64) {
+fn ring_entries(publisher: &Publisher, subscriber: &Subscriber, change: impl Fn(u64) -> u64) {
     let index = subscriber.with_entry(|_, index| index).expect("an entry");
     publisher.with_segment(|segment| {
         let shape = segment.shape();
