@@ -106,6 +106,25 @@ pub fn set_scheduling(command: &mut Command, scheduling: &Scheduling) -> std::io
     Ok(())
 }
 
+/// Lock every page of this process, now and in the future, into memory, so that none is
+/// paged out and a real-time loop meets no page fault (`mlockall(MCL_CURRENT | MCL_FUTURE)`).
+/// `execve(2)` drops the locks, so a launcher cannot set it for a child.
+///
+/// # Errors
+/// The system's error when it refuses: `EPERM` without `CAP_IPC_LOCK` and a `RLIMIT_MEMLOCK`
+/// too low, `ENOMEM` when the locked memory would pass that limit. `InvalidInput` off
+/// Linux, which has no such call here.
+pub fn lock_memory() -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: `mlockall` takes flags only and reads no memory of this process.
+        let result = unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) };
+        if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err(std::io::Error::from_raw_os_error(libc::EINVAL))
+}
+
 /// Set the nice value of this process; the raw errno on a refusal.
 fn set_nice(nice: c_int) -> std::io::Result<()> {
     // SAFETY: `setpriority` of this process (`who` 0) takes the value and has no other
@@ -351,5 +370,40 @@ mod scheduling_tests {
         assert_eq!(cpu_count(&affinity()), 1, "a refused set changes nothing");
         apply(None, Some(&original)).expect("restore");
         assert_eq!(cpu_count(&affinity()), cpu_count(&original));
+    }
+}
+
+#[cfg(test)]
+mod lock_memory_tests {
+    use super::lock_memory;
+
+    #[test]
+    #[cfg(not(target_os = "linux"))]
+    fn locking_memory_is_refused_off_linux() {
+        let error = lock_memory().expect_err("no mlockall here");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    /// With no allowance to lock memory the call is refused, `ENOMEM` for a limit of zero
+    /// and `EPERM` for a kernel that checks the privilege first; a process with
+    /// `CAP_IPC_LOCK` is not bound by the limit and locks. The test process locks its own
+    /// memory and ends with it: nextest runs each test in a process of its own.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn locking_memory_without_an_allowance_is_refused_with_the_systems_error() {
+        let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: `none` is a whole `rlimit` that lives through the call.
+        let lowered = unsafe { libc::setrlimit(libc::RLIMIT_MEMLOCK, &raw const none) };
+        assert_eq!(lowered, 0, "setrlimit lowers the limit of this process");
+        match lock_memory() {
+            Ok(()) => {}
+            Err(error) => {
+                let errno = error.raw_os_error();
+                assert!(
+                    errno == Some(libc::ENOMEM) || errno == Some(libc::EPERM),
+                    "a refusal is ENOMEM or EPERM: {error}"
+                );
+            }
+        }
     }
 }

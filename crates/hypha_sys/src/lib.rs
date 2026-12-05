@@ -5,6 +5,7 @@
 //! - [`map_read_only`]: a read-only memory map of a file, for a recording larger than memory.
 //! - [`set_parent_death_signal`]: a child that gets a signal when its parent dies.
 //! - [`set_scheduling`]: a child's nice value, and on Linux its policy and CPU set (#369).
+//! - [`lock_memory`]: `mlockall` of this process, for a node that must meet no page fault.
 //! - [`process_lives`]: whether a process exists, for the run a test domain names.
 //! - [`monotonic_nanos`]: the host's monotonic clock; on Linux `MonotonicTimer`, a
 //!   `timerfd` that expires at a time on it.
@@ -44,5 +45,5 @@ pub use liveness::process_lives;
 pub use map::{ReadOnlyMap, map_read_only};
 #[cfg(target_os = "linux")]
 pub use process::set_parent_death_signal;
-pub use process::{Policy, Scheduling, set_scheduling};
+pub use process::{Policy, Scheduling, lock_memory, set_scheduling};
 pub use resources::{Limit, effective_uid, open_file_limit, set_open_file_limit};
