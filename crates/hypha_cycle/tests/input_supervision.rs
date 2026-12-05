@@ -6,7 +6,7 @@ mod common;
 use common::RunIteration;
 use hypha_cycle::{
     BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime, FAULT_STAGNANT,
-    FAULT_STALE, InputVerdict, JudgementEvent, QueueOverflowPolicy, SupervisionLimits,
+    FAULT_STALE, InputVerdict, JudgementEvent, QueueOverflowPolicy, Supervision, SupervisionLimits,
 };
 use std::sync::{Arc, Mutex};
 
@@ -448,4 +448,45 @@ fn an_unknown_index_reports_nothing() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
     assert_eq!(take(&mut runtime, 5), NOTHING);
+}
+
+/// A rejection of an unknown binding, or of one with no source, changes nothing.
+#[test]
+fn a_rejected_sample_of_an_unknown_or_unwired_binding_is_ignored() {
+    let history = new_history();
+    push(&history, &[1], 10);
+    let mut runtime = runtime_with(&history, latest(0));
+    let unwired = runtime.add_disabled_binding(latest(100)).expect("disabled binding");
+    tick(&mut runtime, 20, 20).expect("iteration");
+    runtime.reject_sample(9, 0);
+    runtime.reject_sample(unwired as usize, 0);
+    assert_eq!(verdict(&runtime, 0), InputVerdict::Usable);
+    assert_eq!(verdict(&runtime, unwired as usize), InputVerdict::NeverArrived);
+}
+
+/// The two checks of one input, read through the methods a supervisor calls.
+#[test]
+fn a_supervised_input_reports_its_faults_and_how_long_its_alive_value_has_held() {
+    let mut supervision =
+        Supervision::new(SupervisionLimits { silence_nanos: 1_000, stagnation_nanos: 50 });
+    assert!(!supervision.faulted());
+    assert_eq!(supervision.alive_unchanged_nanos(), 0, "no alive value yet");
+
+    supervision.on_capture(10, 1, false);
+    supervision.on_alive(5);
+    supervision.on_capture(40, 2, false);
+    assert_eq!(supervision.alive_unchanged_nanos(), 30);
+    assert!(!supervision.faulted());
+
+    supervision.on_capture(60, 3, false);
+    assert_eq!((supervision.faults(), supervision.faulted()), (FAULT_STAGNANT, true));
+
+    supervision.on_capture(70, 4, true);
+    assert_eq!((supervision.faults(), supervision.faulted()), (FAULT_STALE, true));
+
+    supervision.set_forced_stagnant(false);
+    supervision.on_capture(80, 5, false);
+    assert!(supervision.faulted(), "the counter stood still for 70 ns");
+    supervision.on_alive(6);
+    assert!(!supervision.faulted());
 }

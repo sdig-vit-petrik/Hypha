@@ -6,6 +6,7 @@
 
 mod support;
 use support::sealed_send;
+use support::test_log::{install, logged};
 
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -17,12 +18,7 @@ use hypha_wire::frame::MAX_PAYLOAD_LEN;
 
 #[test]
 fn a_pool_larger_than_the_free_shared_memory_costs_only_the_slots_it_uses() {
-    let dir = std::env::temp_dir().join(unique_name("hypha_shm_capacity"));
-    std::fs::create_dir_all(&dir).expect("log dir");
-    let table: toml::Table =
-        "console = false\n[sink.main]\npath = \"shm.log\"\n".parse().expect("log table");
-    hypha_log::commit(hypha_log::prepare(&table, &dir.join("node.toml")).expect("prepare"))
-        .expect("commit");
+    install();
 
     let free = shm_free_bytes();
     // The pool of the topic's policy (undeclared: `default`), sized to twice the free space.
@@ -54,13 +50,8 @@ fn a_pool_larger_than_the_free_shared_memory_costs_only_the_slots_it_uses() {
         "{} holds {resident} bytes for one used slot of {one_slot}",
         segment.display()
     );
-    let text = std::fs::read_to_string(dir.join("shm.log")).expect("log file");
-    assert!(
-        text.contains(&format!("topic '{big}': a full publisher pool needs"))
-            && text.contains("bytes free"),
-        "log file holds: {text}"
-    );
-    std::fs::remove_dir_all(&dir).expect("remove log dir");
+    assert!(logged(log::Level::Warn, &format!("topic '{big}': a full publisher pool needs")));
+    assert!(logged(log::Level::Warn, "bytes free"));
 }
 
 #[test]
@@ -71,10 +62,12 @@ fn a_slot_larger_than_the_free_shared_memory_fails_its_loan() {
         // A frame cannot say a payload this large: a slot of any frame fits this /dev/shm.
         return;
     };
+    install();
     let transport = Transport::with_name(&unique_name("shm_cap_slot")).expect("transport");
+    let topic = format!("/{}", unique_name("shm_cap_slot"));
     let publisher = transport
         .publish(
-            &TopicSpec::new(&format!("/{}", unique_name("shm_cap_slot")))
+            &TopicSpec::new(&topic)
                 .with_type("hypha_test/Data")
                 .with_payload_capacity(PayloadCapacity::Bounded(payload)),
         )
@@ -83,6 +76,8 @@ fn a_slot_larger_than_the_free_shared_memory_fails_its_loan() {
         matches!(publisher.loan_unwritten(payload), Err(PortError::ResourceLimit)),
         "a slot /dev/shm has no room for is refused"
     );
+    let line = format!("topic '{topic}': cannot reserve slot 0 of");
+    assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
 }
 
 /// The one segment file of this process's domain whose size exceeds `free`: the big pool.

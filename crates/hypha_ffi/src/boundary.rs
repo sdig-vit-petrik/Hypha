@@ -102,6 +102,7 @@ pub(crate) unsafe fn borrow_bytes_mut<'a>(
     len: usize,
 ) -> Result<&'a mut [u8], HyphaStatus> {
     if bytes.is_null() || len > isize::MAX as usize {
+        // COVERAGE: the only caller, `write_encoded`, refuses a null buffer for a length above zero and a length above its capacity first, and a node message encodes to at least its length prefix, so the pointer is never null here.
         return Err(HyphaStatus::InvalidArgument);
     }
     // SAFETY: non-null and at most `isize::MAX` by the check; exclusive by the caller.
@@ -126,6 +127,7 @@ pub(crate) unsafe fn write_bytes(
         return Ok(());
     }
     if out.is_null() {
+        // COVERAGE: the only caller, `write_text`, returns `TooLarge` for a null `out` with text before it calls this, so `out` is never null here.
         return Err(HyphaStatus::InvalidArgument);
     }
     // SAFETY: non-null, `capacity >= bytes.len()` by the checks; writable by the caller.

@@ -113,3 +113,37 @@ fn payloads_compare_by_bytes_and_print_their_length() {
     assert_eq!(SamplePayload::default().to_vec(), Vec::<u8>::new());
     assert_eq!(format!("{in_place:?}"), "SamplePayload(2)");
 }
+
+#[test]
+fn a_ledger_with_nothing_in_place_copies_nothing_and_stays_empty() {
+    let mut ledger = PinLedger::default();
+    assert!(ledger.is_empty());
+    assert_eq!(ledger.free_a_slot(None, readers(1, true, true)), 0);
+    let pins = pinned(&mut ledger, 1);
+    assert!(!ledger.is_empty());
+    assert!(pins[0].release());
+    assert_eq!(ledger.free_a_slot(None, readers(1, false, false)), 0, "a released pin leaves");
+    assert!(ledger.is_empty());
+}
+
+/// A slot goes back once: the second copy or release finds the bytes already gone from it.
+#[test]
+fn a_slot_given_back_cannot_be_given_back_again() {
+    let copied = PinnedPayload::new(Box::new(Slot(vec![1, 2])));
+    assert!(copied.copy_out());
+    assert!(!copied.copy_out() && !copied.release());
+    assert_eq!(bytes(&copied), [1, 2], "the copy stays readable");
+
+    let released = PinnedPayload::new(Box::new(Slot(vec![3])));
+    assert!(released.release());
+    assert!(!released.release() && !released.copy_out());
+    assert!(bytes(&released).is_empty());
+}
+
+#[test]
+fn only_a_payload_read_in_place_names_its_pin() {
+    let pin = PinnedPayload::new(Box::new(Slot(vec![5])));
+    let pinned = SamplePayload::pinned(Arc::clone(&pin));
+    assert!(pinned.as_pinned().is_some_and(|held| Arc::ptr_eq(held, &pin)));
+    assert!(SamplePayload::default().as_pinned().is_none());
+}

@@ -2,9 +2,9 @@
 //! cycle as its clock says, and the rewind that ends the run (FSR-37).
 
 use super::super::{AttachmentId, HyphaNode, HyphaStatus, Registration, Target, invoke_interval};
-use super::{Due, Subject, find_cycle, invalid, timed};
+use super::{Due, Subject, find_cycle, timed};
 use crate::cycle::Cycle;
-use crate::status::Error;
+use crate::status::{CallbackAction, Error};
 use hypha_core::dispatch::callback_budget;
 
 /// Start a host timer's periods at the first run turn, not at the attach, and return
@@ -98,11 +98,15 @@ impl super::CallbackDispatcher<'_> {
         let (configured, warn_interval, health) =
             (self.node.slow_callback_ms, self.warn_interval_nanos, self.health);
         let Some(registration) = self.find(attachment) else {
-            return invalid(Error::InvalidState);
+            // COVERAGE: the due item was built from this registration in the same turn and a
+            // detach in between is caught before the call; a missing one fails the run.
+            return CallbackAction::Fail(Error::InvalidState);
         };
         let Registration { ref mut target, ref mut warnings, .. } = *registration;
         let Target::Timer { ref timer, ref mut callback, .. } = *target else {
-            return invalid(Error::InvalidState);
+            // COVERAGE: a `Due::Timer` item is built from a timer target only; another kind
+            // fails the run with InvalidState.
+            return CallbackAction::Fail(Error::InvalidState);
         };
         let period = timer.period().nanos();
         let budget = callback_budget(configured, Some(period.unsigned_abs()));

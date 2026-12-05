@@ -108,9 +108,13 @@ impl CallbackDispatcher<'_> {
                             StepRunner { dispatcher: self, attachment, cycle, warnings };
                         clock.run(&mut steps)
                     }
+                    // COVERAGE: a cycle is removed only with its WaitSet, so the cycle of an
+                    // attached timer is always found; a missing one fails the run.
                     Err(status) => fail_with(&mut self.failure, attachment, status),
                 }
             }
+            // COVERAGE: `Due::Cycle` is built from a cycle registration in the same turn;
+            // another kind fails the run with InvalidState.
             _ => fail_with(&mut self.failure, attachment, HyphaStatus::InvalidState),
         };
         // Any registration that joined meanwhile stays, after the others.
@@ -145,6 +149,8 @@ impl CycleClock for HostRate {
     ) -> Result<bool, HyphaStatus> {
         self.due = None;
         if super::dispatch::before_first_clock(node, self.run_anchored) {
+            // COVERAGE: a host rate clock is attached only when the process is on host time,
+            // where `before_first_clock` is false; on simulated time the replay grid clock runs.
             return Ok(false);
         }
         let scheduled =
@@ -152,6 +158,8 @@ impl CycleClock for HostRate {
         let (hypha_core::timer::Observation { fired, rewound }, missed) =
             super::dispatch::observe_with_delta(&mut self.timer, now);
         if rewound {
+            // COVERAGE: the host clock goes back only when the system time is set back, which
+            // a test cannot do; the run then ends with ClockRewound.
             return Err(crate::clock::refuse_rewind(
                 &format!("cycle '{}'", cycle.name()),
                 now.nanos(),
@@ -169,6 +177,8 @@ impl CycleClock for HostRate {
 
     fn run(&mut self, steps: &mut StepRunner<'_, '_>) -> Progression {
         let Some((deadline, missed)) = self.due.take() else {
+            // COVERAGE: `run` follows an `observe` that returned true, which sets `due`; with
+            // none set the cycle takes no step.
             return Progression::Continue;
         };
         let call = StepCall::Host { scheduled_nanos: deadline, missed_periods: missed };

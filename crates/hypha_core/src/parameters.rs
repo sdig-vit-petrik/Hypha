@@ -511,15 +511,19 @@ impl Parameters {
         for (list_name, elements) in &self.lists {
             let has_tables = elements.iter().any(|item| item.table().is_some());
             if has_tables {
-                for (index, item) in elements.iter().enumerate() {
-                    if let ListElement::Table(table) = item {
-                        let is_empty = table.values.is_empty() && table.lists.is_empty();
-                        if is_empty && !self.read_lists.contains(list_name) {
-                            unread.push(format!("{list_name}[{index}]"));
-                        } else {
-                            for sub_key in table.unread_keys_inner(true) {
-                                unread.push(format!("{list_name}[{index}].{sub_key}"));
-                            }
+                // The loader refuses a list that mixes scalars and tables, so every element
+                // of a list with a table is a table.
+                let tables = elements
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| item.table().map(|table| (index, table)));
+                for (index, table) in tables {
+                    let is_empty = table.values.is_empty() && table.lists.is_empty();
+                    if is_empty && !self.read_lists.contains(list_name) {
+                        unread.push(format!("{list_name}[{index}]"));
+                    } else {
+                        for sub_key in table.unread_keys_inner(true) {
+                            unread.push(format!("{list_name}[{index}].{sub_key}"));
                         }
                     }
                 }

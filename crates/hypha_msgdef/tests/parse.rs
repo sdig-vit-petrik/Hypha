@@ -343,6 +343,18 @@ fn a_definition_from_the_bus_with_a_bad_field_name_is_refused() {
 }
 
 #[test]
+fn a_definition_section_named_without_a_package_is_refused() {
+    let separator = "=".repeat(80);
+    let text = format!("uint32 seq\n{separator}\nMSG: Inner\nfloat64 x\n");
+    let error = parse_definition(&own_type(), &text).map(|_| ()).map_err(|error| error.to_string());
+
+    assert_eq!(
+        error,
+        Err(String::from("section `Inner` is not a valid message: the name is not `package/Type`"))
+    );
+}
+
+#[test]
 fn type_name_with_empty_package_is_an_error() {
     let text = "uint32 seq\n/Foo bad\n";
     let expected = Err(ParseError::InvalidTypeName { line: 2, text: String::from("/Foo") });

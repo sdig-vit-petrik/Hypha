@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hypha_node::safe::{self, CallbackAction, Error};
+use hypha_node::safe::{self, CallbackAction, Error, QosRequest, SubscriberSettings};
 
 use crate::common::step::{attach_subscription, handler};
 use crate::common::{Bus, MS, receive, run, send};
@@ -40,4 +40,18 @@ fn a_subscriber_keeps_the_delivery_style_it_was_first_used_with() {
     assert_eq!(twice, Err(Error::InvalidState), "a second attach to one WaitSet");
     safe::waitset_detach(set, attachment).expect("a detach");
     attach_subscription(set, attached, |_| CallbackAction::Continue);
+}
+
+#[test]
+fn a_reader_of_one_stream_refuses_a_pattern_and_a_stream_that_does_not_exist() {
+    let bus = Bus::new("stream_reader");
+    let settings = || SubscriberSettings {
+        depth: 4,
+        no_publisher_warning_after_nanos: 0,
+        request: QosRequest::Undeclared,
+    };
+    let pattern = safe::subscribe_stream(&bus.node, "/stream_reader/*", 1, settings());
+    assert_eq!(pattern.map(drop), Err(Error::InvalidTopic));
+    let absent = safe::subscribe_stream(&bus.node, "/stream_reader/none", 1, settings());
+    assert_eq!(absent.map(drop), Err(Error::NotAvailable));
 }

@@ -64,3 +64,38 @@ pub(super) fn update_raw(mut state: u32, bytes: &[u8]) -> u32 {
     }
     state
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{TABLES, make_tables, update_raw};
+
+    #[test]
+    fn the_tables_are_rebuilt_at_run_time_to_the_same_values() {
+        assert_eq!(make_tables(), TABLES);
+    }
+
+    #[test]
+    fn the_first_table_holds_the_known_entries_of_the_castagnoli_polynomial() {
+        let [first, ..] = make_tables();
+        assert_eq!(first.first().copied(), Some(0));
+        assert_eq!(first.get(1).copied(), Some(0xF26B_8303));
+        assert_eq!(first.get(255).copied(), Some(0xAD7D_5351));
+    }
+
+    #[test]
+    fn each_table_advances_the_one_before_it_by_a_zero_byte() {
+        let tables = make_tables();
+        for (earlier, later) in tables.iter().zip(tables.iter().skip(1)) {
+            for (prev, next) in earlier.iter().zip(later) {
+                let [index, ..] = prev.to_le_bytes();
+                let low = tables.first().and_then(|t0| t0.get(usize::from(index)));
+                assert_eq!(*next, (prev >> 8) ^ low.copied().unwrap_or(0));
+            }
+        }
+    }
+
+    #[test]
+    fn the_check_string_has_the_published_value() {
+        assert_eq!(!update_raw(!0, b"123456789"), 0xE306_9283);
+    }
+}

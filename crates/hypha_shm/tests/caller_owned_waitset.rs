@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hypha_core::port::{
-    QosPolicy, QosRequest, TopicSpec,
-    dispatch::{AttachmentId, StopReason},
+    PortError, QosPolicy, QosRequest, TopicSpec,
+    dispatch::{AttachmentId, MAX_REGISTRATIONS, StopReason},
 };
 use hypha_shm::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
 use hypha_shm::{Subscriber, Transport};
@@ -260,4 +260,79 @@ fn a_bounded_run_takes_one_turn_even_when_its_limit_passed_during_setup() {
 
     assert_eq!(report.reason, StopReason::Deadline);
     assert_eq!(dispatcher.data, vec![b"scan".to_vec()], "the queued sample was not served");
+}
+
+/// A dispatcher with no work whose tick ends the run as `ending` says.
+struct EndingTick {
+    ending: Progression,
+}
+
+impl Dispatcher for EndingTick {
+    fn on_event(&mut self, _attachment: AttachmentId) -> EventOutcome {
+        EventOutcome::Drained
+    }
+
+    fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
+        Progression::Continue
+    }
+
+    fn on_tick(&mut self) -> Progression {
+        self.ending
+    }
+}
+
+/// The tick after a turn can end the run, as a stop or as a failure of the attachment-less
+/// tick: the report says which.
+#[test]
+fn a_tick_that_ends_the_run_is_reported_after_its_turn() {
+    let topic = format!("/{}", unique_name("waitset_tick"));
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared_qos());
+    let receiver = Transport::with_name(&unique_name("waitset_tick_rx")).expect("rx");
+    let subscriber = receiver.subscribe(&spec).expect("subscribe");
+    for (ending, reason, error) in [
+        (Progression::Stop, StopReason::Requested, None),
+        (
+            Progression::Fail(PortError::InvalidState),
+            StopReason::RuntimeFailed,
+            Some(PortError::InvalidState),
+        ),
+    ] {
+        let mut waitset = receiver.waitset(&unique_name("waitset_tick_ctl")).expect("waitset");
+        let listener = subscriber.open_listeners().expect("open a listener");
+        waitset.attach(listener, Trigger::Event).expect("attach");
+        let report = waitset.run(BUDGET, &mut EndingTick { ending });
+        assert_eq!((report.reason, report.error), (reason, error), "{ending:?}");
+    }
+}
+
+/// A registration without a listener cannot wait for an event, and the table is bounded.
+#[test]
+fn a_waitset_refuses_an_event_without_a_listener_and_a_full_table() {
+    let receiver = Transport::with_name(&unique_name("waitset_limit_rx")).expect("rx");
+    let mut waitset = receiver.waitset(&unique_name("waitset_limit_ctl")).expect("waitset");
+    assert_eq!(waitset.attach(Vec::new(), Trigger::Event), Err(PortError::InvalidTopic));
+    let mut ids = Vec::new();
+    for _ in 0..MAX_REGISTRATIONS {
+        let period = Trigger::Periodic(Duration::from_secs(1));
+        ids.push(waitset.attach(Vec::new(), period).expect("attach"));
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), MAX_REGISTRATIONS, "every registration has an identifier of its own");
+    let full = waitset.attach(Vec::new(), Trigger::Periodic(Duration::from_secs(1)));
+    assert_eq!(full, Err(PortError::ResourceLimit));
+    let first = ids.first().copied().expect("an identifier");
+    waitset.detach(first).expect("detach");
+    assert!(waitset.attach(Vec::new(), Trigger::Timed).is_ok(), "a detached place is free");
+}
+
+/// A stop handle outliving its `WaitSet` finds no socket to wake, and says so.
+#[test]
+fn a_stop_handle_of_a_dropped_waitset_is_disconnected() {
+    let receiver = Transport::with_name(&unique_name("waitset_gone_rx")).expect("rx");
+    let waitset = receiver.waitset(&unique_name("waitset_gone_ctl")).expect("waitset");
+    let handle = waitset.stop_handle();
+    assert_eq!(handle.request_stop(), Ok(()), "a live WaitSet is woken");
+    drop(waitset);
+    assert_eq!(handle.request_stop(), Err(PortError::Disconnected));
 }

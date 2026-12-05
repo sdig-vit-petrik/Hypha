@@ -114,6 +114,9 @@ pub fn list_service_ports(
     let mut rejected = false;
     for service in services {
         let Ok(name) = CString::new(service.name) else {
+            // COVERAGE: a stream's name is the topic of its stream directory, which the
+            // transport validates and which holds no NUL byte; one that did is left out and
+            // the listing ends with InvalidFrame.
             rejected = true;
             continue;
         };
@@ -128,6 +131,8 @@ pub fn list_service_ports(
         });
     }
     if rejected {
+        // COVERAGE: only a stream name with a NUL byte sets `rejected`, and the transport
+        // lists none.
         return Err(Error::InvalidFrame);
     }
     Ok(())

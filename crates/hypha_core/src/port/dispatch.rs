@@ -212,6 +212,8 @@ impl TurnState {
             self.cursor = index.wrapping_add(1).checked_rem(count)?;
             examined = examined.saturating_add(1);
             let Some(&id) = ids.get(index) else {
+                // COVERAGE: `index` is a remainder of `ids.len()`, so `get` always finds an
+                // id; the lint rules forbid indexing, and a miss would skip that slot.
                 continue;
             };
             if !self.ready.get(index).copied().unwrap_or(false) {

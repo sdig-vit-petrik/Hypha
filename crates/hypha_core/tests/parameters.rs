@@ -2,7 +2,7 @@
 
 mod common;
 
-use hypha_core::parameters::{ParamValue, Parameters};
+use hypha_core::parameters::{ParamValue, Parameters, parse_switch, switch_from_env};
 
 const VALID: &str = r#"
 enabled = true
@@ -201,4 +201,33 @@ fn the_debug_form_lists_the_read_and_the_ignored_keys() {
     let debug = format!("{params:?}");
     assert!(debug.contains("\"count\""), "{debug}");
     assert!(debug.contains("set for a later release"), "{debug}");
+}
+
+/// An on/off environment variable: unset is off, a switch word is its value, and any other
+/// value stops the process with a message that names the variable.
+#[test]
+fn a_switch_variable_is_read_from_the_environment() {
+    assert_eq!(switch_from_env("HYPHA_TEST_SWITCH_UNSET"), Ok(false));
+    hypha_testkit::set_env("HYPHA_TEST_SWITCH_ON", "TRUE");
+    assert_eq!(switch_from_env("HYPHA_TEST_SWITCH_ON"), Ok(true));
+    hypha_testkit::set_env("HYPHA_TEST_SWITCH_BAD", "yes");
+    assert_eq!(
+        switch_from_env("HYPHA_TEST_SWITCH_BAD"),
+        parse_switch("HYPHA_TEST_SWITCH_BAD", "yes")
+    );
+    assert!(
+        switch_from_env("HYPHA_TEST_SWITCH_BAD").is_err_and(|message| message.contains("'yes'"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_switch_variable_that_is_not_text_is_refused() {
+    use std::os::unix::ffi::OsStrExt;
+
+    hypha_testkit::set_env("HYPHA_TEST_SWITCH_BYTES", std::ffi::OsStr::from_bytes(b"1\xff"));
+    assert_eq!(
+        switch_from_env("HYPHA_TEST_SWITCH_BYTES"),
+        Err("HYPHA_TEST_SWITCH_BYTES is not readable text".to_string())
+    );
 }

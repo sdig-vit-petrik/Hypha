@@ -44,6 +44,8 @@ mod linux {
             // or -1.
             let raw = unsafe { libc::timerfd_create(libc::CLOCK_MONOTONIC, flags) };
             if raw < 0 {
+                // COVERAGE: `timerfd_create` fails only when the process or the host is out of
+                // descriptors or memory; the caller then gets that OS error from `new`.
                 return Err(io::Error::last_os_error());
             }
             // SAFETY: `raw` is a new descriptor that nothing else owns.
@@ -72,6 +74,8 @@ mod linux {
                 )
             };
             if status < 0 {
+                // COVERAGE: the descriptor is an open timerfd and `expiry` always builds a valid
+                // `itimerspec`, so `timerfd_settime` cannot fail; an error would reach the caller.
                 return Err(io::Error::last_os_error());
             }
             Ok(())
@@ -90,10 +94,12 @@ mod linux {
                 return Ok(true);
             }
             let cause = io::Error::last_os_error();
-            if cause.kind() == io::ErrorKind::WouldBlock {
-                return Ok(false);
+            match cause.kind() {
+                io::ErrorKind::WouldBlock => Ok(false),
+                // COVERAGE: a non-blocking timerfd read of 8 bytes ends only in a count or
+                // EAGAIN, so any other error is a kernel fault; the caller then gets it.
+                _ => Err(cause),
             }
-            Err(cause)
         }
     }
 
@@ -137,5 +143,35 @@ mod tests {
         }
         let last = expiry(i64::MAX);
         assert_eq!((last.tv_sec, last.tv_nsec), (9_223_372_036, 854_775_807));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[expect(clippy::expect_used, reason = "a failed call is a test failure")]
+mod timer_tests {
+    use std::os::fd::{AsFd as _, AsRawFd as _};
+
+    use super::MonotonicTimer;
+    use crate::poll::{Wake, wait_readable};
+
+    #[test]
+    fn a_timer_expires_once_and_setting_it_clears_an_expiry_nobody_read() {
+        let timer = MonotonicTimer::new().expect("timerfd");
+        assert!(!timer.take_expiry().expect("read"), "a new timer is disarmed");
+        // A time at or before the origin has passed: the timer expires at once.
+        timer.set(Some(0)).expect("arm");
+        assert_eq!(wait_readable(timer.as_fd(), None).expect("wait"), Wake::Readable);
+        assert!(timer.take_expiry().expect("read"), "expired");
+        assert!(!timer.take_expiry().expect("read"), "reading clears the expiry");
+        timer.set(Some(0)).expect("arm");
+        assert_eq!(wait_readable(timer.as_fd(), None).expect("wait"), Wake::Readable);
+        timer.set(None).expect("disarm");
+        assert!(!timer.take_expiry().expect("read"), "setting clears the unread expiry");
+    }
+
+    #[test]
+    fn both_descriptor_views_of_a_timer_name_the_same_descriptor() {
+        let timer = MonotonicTimer::new().expect("timerfd");
+        assert_eq!(timer.as_fd().as_raw_fd(), timer.as_raw_fd());
     }
 }

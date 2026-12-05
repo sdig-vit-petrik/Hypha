@@ -19,6 +19,8 @@ pub fn open_file_limit() -> io::Result<Limit> {
     let mut raw = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: `raw` is a valid `rlimit` for the call to fill.
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut raw) } != 0 {
+        // COVERAGE: `RLIMIT_NOFILE` exists on every supported system and `raw` is a live
+        // local, so `getrlimit` cannot fail; an error would reach the caller.
         return Err(io::Error::last_os_error());
     }
     let finite = |value: libc::rlim_t| (value != libc::RLIM_INFINITY).then_some(value);
@@ -51,7 +53,7 @@ pub fn effective_uid() -> u32 {
 #[cfg(test)]
 #[expect(clippy::expect_used, reason = "a failed call is a test failure")]
 mod tests {
-    use super::{open_file_limit, set_open_file_limit};
+    use super::{Limit, open_file_limit, set_open_file_limit};
 
     #[test]
     fn setting_the_open_file_limit_it_holds_keeps_it() {
@@ -59,5 +61,14 @@ mod tests {
         assert!(limit.current.is_none_or(|soft| limit.maximum.is_none_or(|hard| soft <= hard)));
         set_open_file_limit(limit).expect("setrlimit");
         assert_eq!(open_file_limit().expect("getrlimit"), limit);
+    }
+
+    #[test]
+    fn a_soft_limit_above_the_hard_limit_is_refused_and_changes_nothing() {
+        let before = open_file_limit().expect("getrlimit");
+        let inverted = Limit { current: Some(64), maximum: Some(32) };
+        let error = set_open_file_limit(inverted).expect_err("soft above hard");
+        assert_eq!(error.raw_os_error(), Some(libc::EINVAL));
+        assert_eq!(open_file_limit().expect("getrlimit"), before);
     }
 }

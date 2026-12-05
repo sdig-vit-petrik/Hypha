@@ -367,6 +367,32 @@ mod tests {
     }
 
     #[test]
+    fn a_writable_map_of_a_file_opened_read_only_is_refused_by_the_kernel() {
+        let page = page_size();
+        let (path, _file) = file_of(page, "read_only_file");
+        let read_only = std::fs::File::open(&path).expect("open read-only");
+        let error = AtomicMapping::map(&read_only, 0, 64).expect_err("no write access");
+        assert_eq!(error.raw_os_error(), Some(libc::EACCES));
+        let error = SlotPool::map(&read_only, 0, 64, 16).expect_err("no write access");
+        assert_eq!(error.raw_os_error(), Some(libc::EACCES));
+        assert!(ReadMapping::map(&read_only, 0, 64).is_ok(), "reading needs no write access");
+        std::fs::remove_file(path).expect("remove");
+    }
+
+    #[test]
+    fn a_mapping_reports_the_length_it_maps_and_is_never_empty() {
+        let page = page_size();
+        let (path, file) = file_of(page, "lengths");
+        let atomics = AtomicMapping::map(&file, 0, 64).expect("map");
+        assert_eq!((atomics.len(), atomics.is_empty()), (64, false));
+        let reader = ReadMapping::map(&file, 0, 128).expect("map");
+        assert_eq!((reader.len(), reader.is_empty()), (128, false));
+        let pool = SlotPool::map(&file, 0, 64, 16).expect("pool");
+        assert_eq!((pool.slots(), pool.slot_size()), (4, 16));
+        std::fs::remove_file(path).expect("remove");
+    }
+
+    #[test]
     fn a_slot_is_claimed_once_until_its_view_drops() {
         let page = page_size();
         let (path, file) = file_of(page, "slots");

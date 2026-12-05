@@ -19,7 +19,7 @@ at one commit. The version is the commit and the C ABI revision; the report name
 | Functional testing of each requirement | Table A.5, functional and black-box testing (B.3) | The Rust tests (`cargo nextest`) and the C++ tests (`ctest`) that [traceability.toml](traceability.toml) names for it | Every test named ran and passed. Every safety requirement (class SR) is verified, or open with a recorded gap |
 | Boundary values and equivalence classes | Table B.2, boundary value analysis; Table B.3, equivalence classes | The boundary tests of the C interface (`hypha_ffi/abi_boundary_values`, `parameter_boundary`, `status_and_schema_boundary` and the others), and `proptest` over the parsers and decoders (NFR-08) | As above |
 | Interface testing | Table A.5, interface testing | `hypha_ffi/argument_preamble`: a row for every function of the C header, with its null and invalid arguments | As above; a function without a row fails |
-| Structural coverage | Table B.2, structural test coverage | `scripts/coverage.sh`: line coverage of the Rust tests | The core crates cover at least 80 % of their lines (NFR-10). The report gives the coverage of each crate of the item |
+| Structural coverage | Table B.2, structural test coverage | `scripts/coverage.sh`: line coverage of the Rust tests and of the C++ tests, which load an instrumented `libhypha_ffi`; branch coverage of the Rust tests, on the nightly | The core crates cover at least 80 % of their lines (NFR-10). Each line of the item that no test runs carries a `// COVERAGE:` mark that gives the reason (`scripts/traceability.py uncovered`); no mark covers only lines a test runs. Branch coverage is reported, not gated |
 | Dynamic analysis | Tables A.5 and A.9, dynamic analysis and testing (B.2) | Miri (`scripts/miri.sh`), AddressSanitizer with UndefinedBehaviorSanitizer and ThreadSanitizer over the C++ tests (`scripts/sanitize.sh`) | No finding |
 | Model checking | Table A.9, formal verification | The loom models of the lock-free words of `hypha_shm` (`scripts/loom.sh`, `docs/design/shm-transport.md` §6.6): every interleaving of each model, with no preemption bound | Every model passes. It covers the model's size and loom's memory model only: a load never reads a later store, and the paths §6.6 lists are not modelled |
 | Fault injection | 7.4.2.8 and 7.4.2.9, independence of a faulty peer (TR-11) | The fault tests of `hypha_shm` (`docs/design/shm-transport.md` §9): a peer killed at each step, chosen and seeded values in every shared word, endpoints that join and leave | Every test passes |
@@ -42,7 +42,7 @@ The tools and the evidence that each is fit for use are in
 
 - the commit, the C ABI revision, the host, the compilers and the builder image;
 - the result of each run of §2;
-- the line coverage of each crate of the item;
+- the line and branch coverage of each crate of the item;
 - each requirement, with its class, failure modes, method, status and the tests run;
 - the safety requirements that are not verified.
 
@@ -53,7 +53,4 @@ Its exit status is in the header of `scripts/qualify.sh`. A release needs status
 
 | Item | Issue |
 |---|---|
-| Each line of the item that no test runs is neither justified nor removed. This needs a coverage run on Linux, in the builder image | #604 |
-| Branch coverage is not measured: it needs a nightly compiler | #604 |
-| The C++ tests add no coverage figure | #604 |
 | Independent verification | #598 |

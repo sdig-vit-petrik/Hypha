@@ -143,7 +143,7 @@ impl RunAttaches {
 // `Send` by its fields: the C ABI lets its caller run it, and destroy its node, on any
 // thread, one thread at a time. It stays `!Sync`: its configuration lives in `RefCell`s.
 const _: () = {
-    const fn moves_between_threads<T: Send>() {}
+    const fn moves_between_threads<T: Send>() {} // COVERAGE: checked at compile time, never called.
     moves_between_threads::<HyphaWaitSet>();
 };
 
@@ -165,7 +165,7 @@ pub struct WaitSetShared {
 // `hypha_waitset_request_stop` and `hypha_waitset_request_failure` reach this from
 // another thread.
 const _: () = {
-    const fn shared_across_threads<T: Send + Sync>() {}
+    const fn shared_across_threads<T: Send + Sync>() {} // COVERAGE: checked at compile time, never called.
     shared_across_threads::<WaitSetShared>();
 };
 
@@ -565,5 +565,19 @@ impl WaitSetShared {
     /// whole length, so a call from one of its callbacks is the only one that sees it.
     pub(crate) fn runs_on_this_thread(&self) -> bool {
         self.is_running() && self.owner.load(Ordering::Acquire) == claim_token()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP, HyphaCallbackResult};
+
+    #[test]
+    fn the_two_answers_a_c_callback_builds_carry_their_action_and_status() {
+        let go_on = HyphaCallbackResult::continue_run();
+        assert_eq!((go_on.action, go_on.status), (HYPHA_ACTION_CONTINUE, 0));
+        let failed = HyphaCallbackResult::fail(-7);
+        assert_eq!((failed.action, failed.status), (HYPHA_ACTION_FAIL, -7));
+        assert_ne!(HYPHA_ACTION_STOP, HYPHA_ACTION_CONTINUE);
     }
 }

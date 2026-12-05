@@ -4,8 +4,8 @@
 mod support;
 use support::sealed_send;
 
-use hypha_core::port::{PortError, TopicSpec};
-use hypha_shm::{Publisher, Transport, list_nodes};
+use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+use hypha_shm::{MAX_BORROWED_SAMPLES, Publisher, Transport, list_nodes};
 use hypha_testkit::unique_name;
 
 #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
@@ -258,4 +258,82 @@ fn only_the_unwritten_loan_keeps_the_bytes_of_the_slot() {
     drop(unwritten);
     let zeroed = publisher.loan(64).expect("loan");
     assert_eq!(zeroed.as_bytes(), [0_u8; 64].as_slice());
+}
+
+/// A session's name is a line of its node file, and each session has an id of its own.
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn a_session_name_that_cannot_be_a_node_file_line_is_refused() {
+    for name in ["", "two\nlines", "a/b"] {
+        assert!(matches!(Transport::with_name(name), Err(PortError::InvalidTopic)), "{name:?}");
+    }
+    let first = Transport::with_name(&unique_name("node_id_a")).expect("transport");
+    let second = Transport::with_name(&unique_name("node_id_b")).expect("transport");
+    let (first, second) = (first.node_id().expect("an id"), second.node_id().expect("an id"));
+    assert_ne!(first, second);
+}
+
+/// A publisher without a loan could send nothing, and a subscriber needs a name and a
+/// schema identity it can resolve: each is refused before a stream exists.
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn a_publisher_without_loans_and_a_subscriber_without_an_identity_are_refused() {
+    let transport = Transport::with_name(&unique_name("refused_specs")).expect("transport");
+    let topic = format!("/{}", unique_name("refused_specs"));
+    let no_loans = TopicSpec::new(&topic).with_type("std_msgs/String").with_loaned_samples(0);
+    assert!(matches!(transport.publish(&no_loans), Err(PortError::ResourceLimit)));
+
+    let reserved = TopicSpec::new("/hypha/own_services").with_type("std_msgs/String");
+    assert!(matches!(transport.subscribe(&reserved), Err(PortError::InvalidTopic)));
+    let no_md5 =
+        TopicSpec::new(&topic).with_type("std_msgs/String").with_definition("string data\n");
+    assert!(matches!(transport.subscribe(&no_md5), Err(PortError::InvalidTopic)));
+}
+
+/// A subscriber holds at most `MAX_BORROWED_SAMPLES` samples of a port: with all held and
+/// more queued it is told so, and a release lets the next one through.
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn a_subscriber_holding_its_samples_is_told_of_the_borrow_limit() {
+    let transport = Transport::with_name(&unique_name("borrow_limit")).expect("transport");
+    let topic = format!("/{}", unique_name("borrow_limit"));
+    let spec =
+        TopicSpec::new(&topic).with_type("std_msgs/String").keeping(MAX_BORROWED_SAMPLES + 1);
+    let mut publisher = transport.publish(&spec).expect("publisher");
+    let subscriber = transport.subscribe(&spec).expect("subscriber");
+    for byte in 0..=MAX_BORROWED_SAMPLES {
+        send(&mut publisher, &[u8::try_from(byte).expect("a byte")]);
+    }
+    let mut held: Vec<_> = (0..MAX_BORROWED_SAMPLES)
+        .map(|_| subscriber.try_receive().expect("receive").expect("sample"))
+        .collect();
+    assert!(matches!(subscriber.try_receive(), Err(PortError::BorrowLimit)));
+    drop(held.remove(0));
+    let next = subscriber.try_receive().expect("receive").expect("the queued sample");
+    assert_eq!(next.payload(), [u8::try_from(MAX_BORROWED_SAMPLES).expect("a byte")]);
+    assert!(subscriber.try_receive().expect("empty").is_none());
+}
+
+/// A growable publisher whose old port still holds a sample has no entry left for another
+/// port when it needs a third: the loan is refused, keeps nothing, and works once the old
+/// port drains.
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn a_second_growth_before_the_first_port_drains_is_refused() {
+    let transport = Transport::with_name(&unique_name("growth_full")).expect("transport");
+    let topic = format!("/{}", unique_name("growth_full"));
+    let policy = QosRequest::Declared(QosPolicy::new("one_publisher", 1, 2, 2));
+    let spec = TopicSpec::new(&topic).with_type("std_msgs/String").with_qos(policy).keeping(2);
+    let mut publisher = transport.publish(&spec).expect("publisher");
+    let subscriber = transport.subscribe(&spec).expect("subscriber");
+    send(&mut publisher, b"first");
+    let held = subscriber.try_receive().expect("receive").expect("sample");
+
+    drop(publisher.loan(8 * 1024).expect("the first port is replaced by a larger one"));
+    let refused = publisher.loan(64 * 1024).err();
+    assert!(matches!(refused, Some(PortError::ResourceLimit)), "{refused:?}");
+    assert!(publisher.loan(8).is_ok(), "the refused loan kept none of the loan limit");
+
+    drop(held);
+    assert!(publisher.loan(64 * 1024).is_ok(), "the drained port makes room");
 }

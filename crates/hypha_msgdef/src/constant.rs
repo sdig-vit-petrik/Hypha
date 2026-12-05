@@ -167,6 +167,8 @@ fn integer_range(field_type: &FieldType) -> Option<IntegerRange> {
         FieldType::UInt32 => (0, i128::from(u32::MAX)),
         FieldType::Int64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
         FieldType::UInt64 => (0, i128::from(u64::MAX)),
+        // COVERAGE: `constant_value` hands this function only the ten integer types listed
+        // above; any other type would be answered as `NotAConstantType`.
         _ => return None,
     };
     Some(IntegerRange { min, max })

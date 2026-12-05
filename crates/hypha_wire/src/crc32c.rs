@@ -117,6 +117,25 @@ pub(crate) mod constants {
         }
         table
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{FOLD_16, FOLD_32, FOLD_64, FOLD_128, SHIFT_POW2, make_shift_pow2};
+        use crate::crc32c::gf2::xnmodp;
+
+        #[test]
+        fn the_shift_table_is_rebuilt_at_run_time_to_the_same_values() {
+            let table = make_shift_pow2();
+            assert_eq!(table, SHIFT_POW2);
+            // Entry `i` advances a register by `16 * 2^i` bytes: the first four are the
+            // second constant of the folds by 16, 32, 64 and 128 bytes.
+            let [a, b, c, d, ..] = table.map(u64::from);
+            assert_eq!([a, b, c, d], [FOLD_16.1, FOLD_32.1, FOLD_64.1, FOLD_128.1]);
+            // The last entry is the widest shift: `16 * 2^31` bytes, which is 2^38 bits.
+            let last_bits = 1_u64.wrapping_shl(38);
+            assert_eq!(table.last().copied(), Some(xnmodp(last_bits.wrapping_sub(33))));
+        }
+    }
 }
 
 /// Compute the CRC-32C checksum of `bytes`.
@@ -183,4 +202,67 @@ fn update_raw(state: u32, bytes: &[u8]) -> u32 {
 #[cfg(not(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri))))]
 fn update_raw(state: u32, bytes: &[u8]) -> u32 {
     software::update_raw(state, bytes)
+}
+
+#[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
+mod tests {
+    use super::gf2::{fold_constants, mul_mod, mul_x, xnmodp};
+    use super::{POLY, software};
+
+    /// The register of bit `x^0`: the multiplicative identity in reflected bit order.
+    const ONE: u32 = 0x8000_0000;
+
+    #[test]
+    fn multiplying_by_x_shifts_and_reduces_in_reflected_order() {
+        assert_eq!(mul_x(ONE), 0x4000_0000);
+        // `x^31` times `x` is `x^32`, which is the polynomial without its leading term.
+        assert_eq!(mul_x(1), POLY);
+        assert_eq!(mul_x(0), 0);
+    }
+
+    #[test]
+    fn powers_of_x_agree_with_repeated_multiplication() {
+        let mut power = ONE;
+        for n in 0..200_u64 {
+            assert_eq!(xnmodp(n), power, "x^{n}");
+            power = mul_x(power);
+        }
+        assert_eq!(xnmodp(32), POLY);
+    }
+
+    #[test]
+    fn the_product_of_powers_is_the_power_of_the_sum() {
+        for (a, b) in [(0_u64, 7_u64), (31, 33), (95, 159), (512, 1000), (4096, 12_345)] {
+            assert_eq!(mul_mod(xnmodp(a), xnmodp(b)), xnmodp(a.wrapping_add(b)), "x^{a} * x^{b}");
+        }
+        for value in [0_u32, 1, ONE, 0xDEAD_BEEF] {
+            assert_eq!(mul_mod(ONE, value), value);
+            assert_eq!(mul_mod(value, ONE), value);
+        }
+    }
+
+    #[test]
+    fn advancing_a_register_over_zero_bytes_is_a_multiplication() {
+        let zeros = [0_u8; 300];
+        for state in [1_u32, 0xFFFF_FFFF, 0x1234_5678] {
+            for len in [0_usize, 1, 7, 16, 64, 300] {
+                let bytes = zeros.get(..len).unwrap_or_default();
+                assert_eq!(
+                    software::update_raw(state, bytes),
+                    mul_mod(state, xnmodp(u64::try_from(len).unwrap_or(0).wrapping_mul(8))),
+                    "{len} zero bytes"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fold_constants_are_the_published_ones() {
+        // The CRC-32C folding constants of the Intel carry-less multiplication paper:
+        // folding by 128 bits and by 512 bits.
+        assert_eq!(fold_constants(16), (0xF20C_0DFE, 0x493C_7D27));
+        assert_eq!(fold_constants(64), (0x740E_EF02, 0x9E4A_DDF8));
+        assert_eq!(fold_constants(32), (0x3DA6_D0CB, 0xBA4F_C28E));
+        assert_eq!(fold_constants(128), (0x6992_CEA2, 0x0D3B_6092));
+    }
 }

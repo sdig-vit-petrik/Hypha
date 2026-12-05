@@ -5,7 +5,8 @@ usage: scripts/traceability.py render [--verify]
        scripts/traceability.py report --output FILE [--nextest-junit FILE]...
                                       [--gtest-xml DIR] [--run NAME=pass|fail]...
                                       [--run MEASUREMENT=pass|limits-fail|fail]...
-                                      [--coverage FILE]
+                                      [--coverage FILE] [--branch-coverage FILE]
+       scripts/traceability.py uncovered COBERTURA
 
 render writes docs/traceability.md from docs/traceability.toml; with --verify it
 writes nothing and fails when the file differs. Both refuse a requirement of
@@ -22,15 +23,24 @@ when every one of its references ran and none failed, or when its method is not 
 and its evidence is stated. It counts the safety requirements (class SR) apart. With
 --coverage, the Cobertura file of scripts/coverage.sh, it gives the line coverage of
 each crate of the vehicle build of libhypha_ffi (`cargo tree`), the item of
-docs/safety-manual.md; coverage changes no exit status.
+docs/safety-manual.md; with --branch-coverage, the branch Cobertura file of the same script,
+their branch coverage. Coverage changes no exit status.
 
 A measurement run (rated_load, overload, overload_latency: `hypha load` of a workload)
 is reported but verifies no requirement yet, so no reference may name it. Its limits
 failing changes no exit status; the run itself failing (`fail`) does.
 
-Exit status: 0 done (report: every requirement verified), 1 the generated file differs,
-a measurement run failed, or a requirement is not verified for another reason than a
-test not yet written, 2 an
+uncovered lists each line of the item's `src` that no test ran and that no coverage mark
+covers. A mark is a comment `// COVERAGE: <reason>`. On a line of its own it covers its line
+(where a block's region starts, as the first line inside it) and the lines below it, up
+to the first that is indented less. At the end of a line it covers that
+line and the lines indented more below it, up to the line that closes them. Code under a
+`#[cfg(test)]` module is left out, inline or in its own file. It also names each mark that covers no such line.
+
+Exit status: 0 done (report: every requirement verified; uncovered: every such line is
+marked), 1 the generated file differs,
+a measurement run failed, a requirement is not verified for another reason than a test
+not yet written, a line no test ran has no mark, or a mark covers no such line, 2 an
 input is invalid, 3 (report) the only requirements not verified have no test yet and a
 recorded gap.
 """
@@ -131,6 +141,8 @@ class Results:
     measurements: dict[str, str] = field(default_factory=dict)
     # Per crate under crates/: lines of code, and those no test ran. None: not measured.
     coverage: dict[str, Count] | None = None
+    # Per crate: branch outcomes, and those no test took. None: not measured.
+    branches: dict[str, Count] | None = None
 
 
 # --- the sources ---------------------------------------------------------------
@@ -442,6 +454,23 @@ def read_coverage(path: Path, results: Results) -> None:
             count.add(Count(1, 1 if line.get("hits", "0") == "0" else 0))
 
 
+def read_branches(path: Path, results: Results) -> None:
+    """The branch outcomes of each crate's `src` in a Cobertura file of `--branch`, as a
+    `Count`: `run` the outcomes, `failed` those no test took."""
+    results.branches = {}
+    for unit in parse_xml(path).iter("class"):
+        parts = Path(unit.get("filename", "")).parts
+        if len(parts) < 3 or parts[0] != "crates" or parts[2] != "src":
+            continue
+        count = results.branches.setdefault(parts[1], Count())
+        lines = unit.find("lines")
+        for line in [] if lines is None else lines.iter("line"):
+            taken = re.search(r"\((\d+)/(\d+)\)", line.get("condition-coverage", ""))
+            if taken is not None:
+                outcomes = int(taken.group(2))
+                count.add(Count(outcomes, outcomes - int(taken.group(1))))
+
+
 def item_crates() -> list[str] | None:
     """The crates of this tree in the vehicle build of libhypha_ffi, or None when cargo
     cannot say."""
@@ -464,20 +493,151 @@ def coverage_lines(results: Results, crates: list[str] | None) -> list[str]:
     if crates is None:
         return [*lines, "Not reported: `cargo tree` did not name the crates of the item."]
     lines += [
-        "Line coverage of the Rust tests (`scripts/coverage.sh`) for the crates of the",
-        "vehicle build of `libhypha_ffi`. The C++ tests are not counted. Branch coverage",
-        "is not measured.",
+        "Coverage (`scripts/coverage.sh`) of the crates of the vehicle build of",
+        "`libhypha_ffi`. Lines: the Rust tests and the C++ tests, which load the library.",
+        "Branches: the Rust tests alone, on the nightly compiler. Each line no test runs",
+        "carries a `// COVERAGE:` mark with its reason (`scripts/traceability.py uncovered`).",
         "",
-        "| Crate | Lines | Not run by a test | Line coverage |",
-        "|---|---|---|---|",
+        "| Crate | Lines | Not run by a test | Line coverage | Branch coverage |",
+        "|---|---|---|---|---|",
     ]
-    total = Count()
+    total, branches = Count(), Count()
     for crate in crates:
         count = results.coverage.get(crate, Count())
         total.add(count)
-        lines.append(f"| {crate} | {count.run} | {count.failed} | {percent(count)} |")
-    lines.append(f"| the item | {total.run} | {total.failed} | {percent(total)} |")
+        branch = None if results.branches is None else results.branches.get(crate, Count())
+        if branch is not None:
+            branches.add(branch)
+        lines.append(
+            f"| {crate} | {count.run} | {count.failed} | {percent(count)} | {branch_text(branch)} |"
+        )
+    item_branches = None if results.branches is None else branches
+    lines.append(
+        f"| the item | {total.run} | {total.failed} | {percent(total)} | {branch_text(item_branches)} |"
+    )
     return lines
+
+
+def branch_text(count: Count | None) -> str:
+    if count is None:
+        return "not measured"
+    if count.run == 0:
+        return "no branches"
+    return f"{percent(count)} ({count.run - count.failed}/{count.run})"
+
+
+MARK = re.compile(r"//\s*COVERAGE:\s*\S")
+TEST_CFG = re.compile(r"^#\[cfg\(.*\btest\b.*\)\]")
+
+
+def indent(text: str) -> int:
+    return len(text) - len(text.lstrip())
+
+
+def marked_lines(source: list[str]) -> tuple[set[int], dict[int, set[int]]]:
+    """The 1-based lines of `source` left out of the check: those under a test module, and
+    those a mark covers. Also the lines each mark covers, by the mark's line."""
+    left_out: set[int] = set()
+    marks: dict[int, set[int]] = {}
+    in_test = False
+    for number, text in enumerate(source, start=1):
+        if TEST_CFG.match(text):
+            in_test = True
+        if in_test:
+            left_out.add(number)
+            if text.startswith("}"):
+                in_test = False
+            continue
+        match = MARK.search(text)
+        if match is None:
+            continue
+        own_line = not text[: match.start()].strip()
+        level = indent(text)
+        covered = {number}
+        for below, line in enumerate(source[number:], start=number + 1):
+            if not line.strip():
+                covered.add(below)
+                continue
+            if indent(line) < level or (not own_line and indent(line) == level):
+                if not own_line and indent(line) == level and line.strip()[:1] in "})]":
+                    covered.add(below)
+                break
+            covered.add(below)
+        marks[number] = covered
+        left_out |= covered
+    return left_out, marks
+
+
+TEST_MOD = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
+
+
+def test_only(crates: list[str]) -> list[str]:
+    """The source paths, as `crates/...` prefixes, of the modules declared under
+    `#[cfg(test)]`: a file `name.rs` and a directory `name/` beside the declaring module."""
+    prefixes: list[str] = []
+    for crate in crates:
+        for file in sorted((REPO / "crates" / crate / "src").rglob("*.rs")):
+            lines = file.read_text(encoding="utf-8").splitlines()
+            base = (
+                file.parent
+                if file.name in ("lib.rs", "main.rs", "mod.rs")
+                else file.with_suffix("")
+            )
+            for number, text in enumerate(lines):
+                if not TEST_CFG.match(text.strip()):
+                    continue
+                following = (
+                    line for line in lines[number + 1 :] if not line.strip().startswith("#[")
+                )
+                declared = TEST_MOD.match(next(following, ""))
+                if declared is not None:
+                    module = (base / declared.group(1)).relative_to(REPO).as_posix()
+                    prefixes += [f"{module}.rs", f"{module}/"]
+    return prefixes
+
+
+def uncovered_lines(path: Path, crates: list[str]) -> tuple[list[str], list[str]]:
+    """The lines of the item no test ran and no mark covers, and the marks that cover no
+    such line, each as `file:line`."""
+    missed: dict[str, set[int]] = {}
+    for unit in parse_xml(path).iter("class"):
+        name = unit.get("filename", "")
+        parts = Path(name).parts
+        if len(parts) < 3 or parts[0] != "crates" or parts[1] not in crates or parts[2] != "src":
+            continue
+        lines = unit.find("lines")
+        for line in [] if lines is None else lines.iter("line"):
+            if line.get("hits", "0") == "0":
+                missed.setdefault(name, set()).add(int(line.get("number", "0")))
+    tests = tuple(test_only(crates))
+    unmarked: list[str] = []
+    stale: list[str] = []
+    for name in sorted(name for name in missed if not name.startswith(tests)):
+        source = (REPO / name).read_text(encoding="utf-8").splitlines()
+        left_out, marks = marked_lines(source)
+        unmarked += [f"{name}:{number}" for number in sorted(missed[name] - left_out)]
+    for crate in crates:
+        for file in sorted((REPO / "crates" / crate / "src").rglob("*.rs")):
+            name = file.relative_to(REPO).as_posix()
+            if name.startswith(tests):
+                continue
+            _, marks = marked_lines(file.read_text(encoding="utf-8").splitlines())
+            hit = missed.get(name, set())
+            stale += [f"{name}:{mark}" for mark, covered in marks.items() if not covered & hit]
+    return unmarked, stale
+
+
+def command_uncovered(arguments: argparse.Namespace) -> int:
+    crates = item_crates()
+    if crates is None:
+        raise InputError("cargo tree did not name the crates of the item")
+    unmarked, stale = uncovered_lines(Path(arguments.cobertura), crates)
+    for place in stale:
+        print(f"{place}: this mark covers no line that no test ran; remove it")
+    for place in unmarked:
+        print(f"{place}: no test runs this line and no `// COVERAGE:` mark covers it")
+    print(f"uncovered: {len(unmarked)} unmarked, {len(stale)} stale marks")
+    return 1 if unmarked or stale else 0
 
 
 def percent(count: Count) -> str:
@@ -723,6 +883,8 @@ def command_report(arguments: argparse.Namespace) -> int:
         read_run(argument, results)
     if arguments.coverage is not None:
         read_coverage(Path(arguments.coverage), results)
+    if arguments.branch_coverage is not None:
+        read_branches(Path(arguments.branch_coverage), results)
 
     text, open_count, regressions = build_report(REPO, requirements, results)
     Path(arguments.output).write_text(text, encoding="utf-8")
@@ -752,11 +914,16 @@ def main() -> int:
     report_parser.add_argument("--gtest-xml")
     report_parser.add_argument("--run", action="append", default=[])
     report_parser.add_argument("--coverage")
+    report_parser.add_argument("--branch-coverage")
+    uncovered_parser = commands.add_parser("uncovered")
+    uncovered_parser.add_argument("cobertura")
     arguments = parser.parse_args()
 
     try:
         if arguments.command == "render":
             return command_render(arguments)
+        if arguments.command == "uncovered":
+            return command_uncovered(arguments)
         return command_report(arguments)
     except InputError as error:
         print(error, file=sys.stderr)

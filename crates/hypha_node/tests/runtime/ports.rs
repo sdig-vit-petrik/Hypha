@@ -83,3 +83,16 @@ fn a_port_reads_the_topic_of_its_own_table_and_refuses_an_entry_it_cannot_use() 
         assert_eq!(safe::param_topic(&bus.node, direction, name, rule), expected, "{case}");
     }
 }
+
+#[test]
+fn a_topic_longer_than_the_bound_is_refused_with_its_length_limit_named() {
+    let limit = hypha_core::port::MAX_TOPIC_NAME_BYTES;
+    let long = format!("/{}", "a".repeat(limit + 1));
+    let bus = Bus::with_parameters(
+        "param_topic_long",
+        &format!("[ports.inputs.long]\ntopic = \"{long}\"\n"),
+    );
+    assert_eq!(safe::param_topic(&bus.node, INPUT, "long", REQUIRED), Err(Error::InvalidTopic));
+    let reason = safe::last_error();
+    assert!(reason.contains(&format!("longer than {limit} bytes after its '/'")), "{reason}");
+}

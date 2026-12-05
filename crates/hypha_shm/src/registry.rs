@@ -74,9 +74,6 @@ impl Registry {
             };
             match attempt {
                 Ok(()) => return Ok(Self { file, directory: directory.to_path_buf() }),
-                Err(TryLockError::Error(cause)) => {
-                    return Err(failed("cannot lock the registry", cause));
-                }
                 Err(TryLockError::WouldBlock) if started.elapsed() >= LOCK_TIMEOUT => {
                     log::error!(target: "hypha/transport",
                         "hypha_shm: another process held the registry lock of {} for {} ms; it may be \
@@ -85,6 +82,12 @@ impl Registry {
                     return Err(PortError::Backend(BACKEND_LOCK_TIMEOUT));
                 }
                 Err(TryLockError::WouldBlock) => std::thread::sleep(LOCK_POLL),
+                // COVERAGE: flock on a regular file that was just opened fails only with
+                // ENOLCK (no lock records left in the kernel) or EINTR; no test can make the
+                // kernel refuse, and the caller gets Backend(0).
+                Err(TryLockError::Error(cause)) => {
+                    return Err(failed("cannot lock the registry", cause));
+                }
             }
         }
     }
@@ -221,6 +224,9 @@ pub(crate) fn nodes(directory: &Path) -> Result<Vec<NodeRecord>, PortError> {
         let executable = lines.next().unwrap_or_default().to_owned();
         let liveness = probe(directory, id);
         if liveness == Liveness::Gone {
+            // COVERAGE: the node's file must vanish between the read of its text and the
+            // probe, a clean exit of that node in that gap; one thread cannot stage it, and
+            // the node is then left out of the listing.
             continue;
         }
         records.push(NodeRecord { id, name: node_name, pid, executable, liveness });
@@ -239,6 +245,7 @@ mod tests {
     use hypha_core::port::PortError;
 
     use super::{Access, BACKEND_LOCK_TIMEOUT, Liveness, NodeFile, Registry, nodes, probe};
+    use crate::test_log::{install, logged};
 
     fn directory(label: &str) -> std::path::PathBuf {
         let directory =
@@ -280,16 +287,6 @@ mod tests {
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
-    /// A registry lock held past `LOCK_TIMEOUT` is refused with its status, never waited
-    /// for longer: a frozen process of the domain blocks no other (§9, Deadlock).
-    #[test]
-    fn a_lock_held_past_the_timeout_is_refused() {
-        let directory = directory("registry_timeout");
-        let _held = Registry::lock(&directory, Access::Write).expect("the first lock");
-        let refused = Registry::lock(&directory, Access::Read).map(|_| ());
-        assert_eq!(refused, Err(PortError::Backend(BACKEND_LOCK_TIMEOUT)));
-    }
-
     /// SHM-C1: a node file nobody locks is a dead node.
     #[test]
     fn an_unlocked_node_file_is_a_dead_node() {
@@ -298,6 +295,42 @@ mod tests {
         assert_eq!(probe(&directory, 7), Liveness::Dead);
         let listed = nodes(&directory).expect("nodes");
         assert_eq!((listed[0].id, listed[0].liveness, listed[0].pid), (7, Liveness::Dead, 42));
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// SHM-C: a lock another holder keeps is waited for to the timeout and then refused with
+    /// code 20, never waited for without end: a frozen process of the domain blocks no
+    /// other (§9, Deadlock). Shared locks do not wait for each other.
+    #[test]
+    fn a_lock_that_stays_held_is_refused_after_the_timeout() {
+        install();
+        let directory = directory("timeout");
+        let held = Registry::lock(&directory, Access::Write).expect("lock");
+        let refused = Registry::lock(&directory, Access::Read);
+        assert_eq!(refused.err(), Some(PortError::Backend(BACKEND_LOCK_TIMEOUT)));
+        let line = format!("held the registry lock of {}", directory.display());
+        assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
+        drop(held);
+        let first = Registry::lock(&directory, Access::Read).expect("shared");
+        let second = Registry::lock(&directory, Access::Read).expect("a second shared lock");
+        drop((first, second));
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A node directory that cannot be listed is a backend failure; a file in it that is
+    /// no node's is left out.
+    #[test]
+    fn a_node_directory_that_cannot_be_listed_fails_and_a_foreign_file_is_skipped() {
+        install();
+        let directory = directory("listing");
+        std::fs::write(directory.join("nodes").join("README"), "not a node").expect("write");
+        std::fs::write(directory.join("nodes").join("x.node"), "not an id").expect("write");
+        assert!(nodes(&directory).expect("nodes").is_empty());
+        std::fs::remove_dir_all(directory.join("nodes")).expect("remove nodes");
+        std::fs::write(directory.join("nodes"), "a file").expect("a file in place of nodes");
+        assert_eq!(nodes(&directory).err(), Some(PortError::Backend(0)));
+        assert!(logged(log::Level::Error, "cannot list the nodes: Not a directory"));
+        assert_eq!(nodes(&directory.join("none")), Ok(Vec::new()));
         std::fs::remove_dir_all(directory).expect("remove");
     }
 }

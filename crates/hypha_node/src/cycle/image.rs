@@ -154,12 +154,21 @@ fn with_capture<T>(
     read: impl FnOnce(&hypha_cycle::BindingCapture) -> T,
 ) -> Result<T, Error> {
     let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
-    let copy = match view.supervision.get(index) {
-        Some(cell) => Some(cell.try_borrow().map_err(|_| Error::InvalidState)?),
-        None => None,
-    };
+    let copy = borrow_copy(view, index)?;
     let rejudged = copy.as_ref().and_then(|copy| copy.rejudged.as_ref());
     Ok(read(rejudged.unwrap_or(capture)))
+}
+
+/// The supervision copy of binding `index`, borrowed; `None` for a binding without one.
+///
+/// # Errors
+/// `InvalidState` while the copy is borrowed for a change.
+fn borrow_copy<'view>(
+    view: &'view ImageView<'_>,
+    index: usize,
+) -> Result<Option<std::cell::Ref<'view, SupervisionCopy>>, Error> {
+    let borrowed = view.supervision.get(index).map(std::cell::RefCell::try_borrow);
+    borrowed.transpose().map_err(|_| Error::InvalidState)
 }
 
 /// Latch `status` as the step's first emission error and return it.
@@ -207,17 +216,24 @@ pub fn emission_reserve<'view>(
         return Err(latch(view, Error::from_code(status)));
     }
     if view.emissions.try_reserve(1).is_err() {
+        // COVERAGE: growing the list by one fails only when the allocator is out of memory;
+        // the step then latches ResourceLimit and the run fails.
         return Err(latch(view, Error::ResourceLimit));
     }
     let index = hypha_cycle::widen(output_index);
     match &view.outputs {
         CycleOutputs::Live(outputs) => {
             let Some(output) = outputs.get(index) else {
+                // COVERAGE: `admit` above refused every output the runtime does not know, and
+                // the cycle binds its publisher and its runtime output together, so an
+                // admitted index always has a publisher.
                 return Err(latch(view, Error::InvalidArgument));
             };
             match crate::loan::lend_with(&output.publisher, len, crate::loan::Fill::Unwritten) {
                 Ok(mut loan) => {
                     if loan.payload_mut().is_none() {
+                        // COVERAGE: a loan taken just now still holds its transport slot; only
+                        // a sent loan gives the bytes up, and this one is not sent.
                         return Err(latch(view, Error::InvalidState));
                     }
                     view.emissions.push(StagedMessage {
@@ -239,6 +255,8 @@ pub fn emission_reserve<'view>(
         }
         CycleOutputs::Fed { count } => {
             if index >= *count {
+                // COVERAGE: `admit` above refused every output the runtime does not know, and
+                // `count` is the number of outputs the runtime holds.
                 return Err(latch(view, Error::InvalidArgument));
             }
             let mut bytes = Vec::new();
@@ -287,16 +305,14 @@ pub fn emission_lend<'view>(
             })
         }
         CycleOutputs::Fed { count } => {
-            if index >= *count {
-                Err(Error::InvalidArgument)
-            } else {
+            (index < *count).then_some(()).ok_or(Error::InvalidArgument).and_then(|()| {
                 view.lent.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
                 view.emissions.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
                 let mut bytes = Vec::new();
                 bytes.try_reserve_exact(capacity).map_err(|_| Error::ResourceLimit)?;
                 bytes.resize(capacity, 0);
                 Ok(OutputBuffer::Memory(bytes))
-            }
+            })
         }
     };
     let buffer = match lent {
@@ -430,10 +446,7 @@ pub fn image_binding(
 fn image_binding_view(view: &ImageView<'_>, index: usize) -> Result<HyphaCycleBindingView, Error> {
     let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
     let input = view.inputs.get(index).map(Arc::as_ref);
-    let copy = match view.supervision.get(index) {
-        Some(cell) => Some(cell.try_borrow().map_err(|_| Error::InvalidState)?),
-        None => None,
-    };
+    let copy = borrow_copy(view, index)?;
     let supervision = copy.as_ref().and_then(|copy| copy.state.as_ref());
     let judged = copy.as_ref().and_then(|copy| copy.rejudged.as_ref()).unwrap_or(capture);
     let options = view.input_options.get(index);
@@ -545,12 +558,16 @@ impl OutputBuffer {
     pub(crate) fn into_loan(self) -> Option<HyphaLoan> {
         match self {
             Self::Loan(loan) => Some(loan),
+            // COVERAGE: a live cycle stages only transport loans, and a headless step takes
+            // its bytes with `into_bytes`; no step holds a memory buffer for a loan.
             Self::Memory(_) => None,
         }
     }
 
     pub(crate) fn into_bytes(self) -> Option<Vec<u8>> {
         match self {
+            // COVERAGE: a headless step stages only memory buffers and a live cycle takes its
+            // loans with `into_loan`; no step holds a loan where it wants bytes.
             Self::Loan(_) => None,
             Self::Memory(bytes) => Some(bytes),
         }

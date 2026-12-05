@@ -250,6 +250,7 @@ fn stop_status(requested: Result<bool, Error>) -> HyphaStatus {
     match requested {
         Ok(true) => HyphaStatus::Ok,
         Ok(false) => HyphaStatus::InvalidState,
+        // COVERAGE: the stop wake-up fails (`Disconnected`) only when the kernel refuses the wake write or the waiter slot is gone, and the stop handle lives as long as its WaitSet, so no test reaches it; the status goes to the caller.
         Err(error) => HyphaStatus::from(error),
     }
 }

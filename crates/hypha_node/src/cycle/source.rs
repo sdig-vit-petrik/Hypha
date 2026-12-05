@@ -161,6 +161,8 @@ impl CycleInputSource {
         let mut now = 0;
 
         let Some(history) = self.history.as_ref() else {
+            // COVERAGE: `check_input_source` builds the history together with the subscriber
+            // and no later code drops either, so a source with a subscriber has a history.
             return Err(Error::InvalidState);
         };
         let sim = clock == DrainClock::Simulated;
@@ -222,6 +224,8 @@ impl CycleInputSource {
                     Ok(DrainStep::Taken)
                 }
                 Ok(None) => Ok(DrainStep::Empty),
+                // COVERAGE: the backend fails a receive only on a fault of the transport itself,
+                // which no test can cause; the drain then returns the status to the step.
                 Err(crate::subscriber::ReceiveFailure::Transport(status)) => Err(status),
             }
         })
@@ -332,6 +336,8 @@ impl CycleInputSource {
                 }
                 Err(crate::subscriber::ReceiveFailure::Refused(_)) => Ok(DrainStep::Taken),
                 Ok(None) => Ok(DrainStep::Empty),
+                // COVERAGE: the backend fails a receive only on a fault of the transport itself,
+                // which no test can cause; the drain then returns the status to the step.
                 Err(crate::subscriber::ReceiveFailure::Transport(status)) => Err(status),
             }
         })?;
@@ -421,6 +427,8 @@ fn check_input_source<'set>(
     let mut input_sources = set.input_sources_mut()?;
     input_sources.retain(|source| source.strong_count() > 0);
     if input_sources.try_reserve(1).is_err() {
+        // COVERAGE: growing the list by one fails only when the allocator is out of memory;
+        // the create is then refused with ResourceLimit.
         return Err(Error::ResourceLimit);
     }
     let node = set.node_address();

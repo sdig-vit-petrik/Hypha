@@ -96,6 +96,9 @@ fn refuse_a_foreign_report_type(
     for (suffix, report_type, report_md5) in REPORT_TOPICS {
         let own = format!("~/{suffix}");
         let Ok(resolved_own) = node.resolve_name(&own) else {
+            // COVERAGE: `~/state` of a node name that passed its check is always a valid topic,
+            // and a CLI tool node returned above; if it did not resolve, the check would skip
+            // the report topic.
             continue;
         };
         let foreign = name == resolved_own && !md5.eq_ignore_ascii_case(report_md5);
@@ -197,6 +200,9 @@ pub(crate) fn send_frame_with(
         crate::loan::lend_frame_or_gap(publisher, payload_len, crate::loan::Fill::Unwritten)?;
     let payload = loan.payload_mut().ok_or(HyphaStatus::Backend)?;
     if payload.len() != payload_len {
+        // COVERAGE: the transport lends a slot that holds at least the bytes asked for, so the
+        // payload is exactly `payload_len` long; a transport that lent less would give
+        // `Backend` here and the loan would be dropped unsent.
         return Err(HyphaStatus::Backend);
     }
     write(payload)?;

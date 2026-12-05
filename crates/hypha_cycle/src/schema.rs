@@ -90,10 +90,9 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedCache<K, V> {
             return;
         }
         self.order.push_back(key);
-        while self.order.len() > MAX_RESOLVED_IDENTITIES {
-            let Some(oldest) = self.order.pop_front() else {
-                return;
-            };
+        while self.order.len() > MAX_RESOLVED_IDENTITIES
+            && let Some(oldest) = self.order.pop_front()
+        {
             self.entries.remove(&oldest);
         }
     }
@@ -228,5 +227,33 @@ impl SchemaState {
         let mut health = locked(&self.health);
         let slot = counter(&mut health);
         *slot = slot.wrapping_add(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BoundedCache, MAX_RESOLVED_IDENTITIES};
+
+    #[test]
+    fn a_key_inserted_again_takes_the_new_value_and_keeps_its_place_in_the_order() {
+        let mut cache = BoundedCache::<u32, &str>::default();
+        cache.insert(1, "first");
+        cache.insert(2, "other");
+        cache.insert(1, "second");
+        assert_eq!(cache.get(&1), Some("second"));
+        assert_eq!(cache.order, [1, 2]);
+        assert_eq!(cache.entries.len(), 2);
+    }
+
+    #[test]
+    fn the_oldest_key_leaves_when_the_bound_is_passed() {
+        let mut cache = BoundedCache::<usize, usize>::default();
+        for key in 0..=MAX_RESOLVED_IDENTITIES {
+            cache.insert(key, key);
+        }
+        assert_eq!(cache.get(&0), None);
+        assert_eq!(cache.get(&1), Some(1));
+        assert_eq!(cache.order.len(), MAX_RESOLVED_IDENTITIES);
+        assert_eq!(cache.entries.len(), MAX_RESOLVED_IDENTITIES);
     }
 }

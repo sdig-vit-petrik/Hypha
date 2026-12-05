@@ -221,6 +221,9 @@ impl WaitSet {
         // that arrived while the run was starting.
         let mut report = self.run_inner(budget, deadline, dispatcher);
         if self.stop.swap(false, Ordering::SeqCst) && report.reason == StopReason::Deadline {
+            // COVERAGE: a stop request must land between the loop's stop check and its
+            // deadline check, a few instructions apart, from another thread; a test cannot
+            // place it, and the run then reports the stop, not the deadline.
             report = RunReport::requested();
         }
         report
@@ -232,11 +235,6 @@ impl WaitSet {
         deadline: Option<Instant>,
         dispatcher: &mut impl Dispatcher,
     ) -> RunReport {
-        for registration in &self.registrations {
-            if registration.trigger == Trigger::Event && registration.listeners.is_empty() {
-                return RunReport::setup_failed(PortError::InvalidTopic);
-            }
-        }
         let ids: Vec<AttachmentId> =
             self.registrations.iter().map(|registration| registration.id).collect();
         let started = Instant::now();
@@ -278,6 +276,9 @@ impl WaitSet {
             if !slice.is_zero()
                 && let Err(cause) = self.doorbell.wait(Some(slice))
             {
+                // COVERAGE: `ppoll` on the open socket of this `WaitSet` fails only with
+                // ENOMEM or EFAULT, which no test can make the kernel return; the run ends
+                // with a runtime failure that carries the error (Backend 34).
                 return RunReport::runtime_failed(cause, None);
             }
             // SHM-W2: the socket first, then the flags, so a send after the scan wakes again.

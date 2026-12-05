@@ -587,6 +587,8 @@ impl BindingCapture {
                     .nth(dropped.saturating_sub(1)),
             };
             let Some(drop_through) = drop_through else {
+                // COVERAGE: `dropped` never exceeds the pending count that the same range
+                // gave, so the sample to drop through always exists; a miss ends the capture.
                 return;
             };
             let dropped_end = drop_through.sequence.wrapping_add(1);
@@ -606,6 +608,9 @@ impl BindingCapture {
             let sample_is_outside_queued_window = !before_or_equal(self.cursor, sample.sequence)
                 || !before(sample.sequence, high_water);
             if sample_is_outside_queued_window {
+                // COVERAGE: the retained sequences are contiguous from the cursor offset up
+                // to the capture's high-water mark, so no sample in range is outside the
+                // window; if one were, the capture would skip it.
                 continue;
             }
             // A replay cursor stops at its cut.

@@ -212,3 +212,54 @@ fn cache_hit_with_a_different_type_asks_the_transport_again() {
     assert_eq!(state.lookup(&transport, &string_spec, Duration::ZERO), Ok("string data".into()));
     assert_eq!(transport.requests(), 2);
 }
+
+/// The transport causes that mean a bounded resource ran out, and some that do not.
+const RESOURCE_LIMITS: [PortError; 4] = [
+    PortError::PoolExhausted,
+    PortError::LoanLimit,
+    PortError::BorrowLimit,
+    PortError::ResourceLimit,
+];
+const OTHER_CAUSES: [PortError; 3] =
+    [PortError::Disconnected, PortError::Timeout, PortError::Backend(5)];
+
+#[test]
+fn a_hash_lookup_counts_a_resource_cause_and_passes_every_cause_on() {
+    let hash = 7;
+    for (cause, counted) in
+        RESOURCE_LIMITS.iter().map(|cause| (*cause, 1)).chain(OTHER_CAUSES.iter().map(|c| (*c, 0)))
+    {
+        let transport = FakeTransport::new(vec![Err(cause)]);
+        let state = SchemaState::default();
+        assert_eq!(
+            state.resolve_hash(&transport, "/values", hash, Duration::ZERO),
+            Err(SchemaFailure::Transport(cause)),
+            "{cause:?}"
+        );
+        assert_eq!(state.health().resource_limit_failures, counted, "{cause:?}");
+    }
+}
+
+#[test]
+fn a_definition_lookup_names_a_resource_cause_and_any_other_a_backend_failure() {
+    for cause in RESOURCE_LIMITS {
+        let state = SchemaState::default();
+        let transport = FakeTransport::new(vec![Err(cause)]);
+        assert_eq!(
+            state.lookup(&transport, &spec(), Duration::ZERO),
+            Err(SchemaFailure::ResourceLimit),
+            "{cause:?}"
+        );
+        assert_eq!(state.health().resource_limit_failures, 1, "{cause:?}");
+    }
+    for cause in OTHER_CAUSES {
+        let state = SchemaState::default();
+        let transport = FakeTransport::new(vec![Err(cause)]);
+        assert_eq!(
+            state.lookup(&transport, &spec(), Duration::ZERO),
+            Err(SchemaFailure::Backend),
+            "{cause:?}"
+        );
+        assert_eq!(state.health(), hypha_cycle::SchemaHealth::default(), "{cause:?}");
+    }
+}

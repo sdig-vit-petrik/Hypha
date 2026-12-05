@@ -217,3 +217,30 @@ fn a_growable_latched_publisher_drains_retired_ports_across_multiple_growths() {
     transport.replay_latched();
     assert_eq!(drain(&mut late), vec![3], "late subscriber gets the latest latched frame");
 }
+
+/// A frame the framework stamped before the subscriber existed is history of an unlatched
+/// publisher: it is dropped on arrival, and a frame stamped after it is delivered.
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn a_frame_stamped_before_the_subscriber_existed_is_skipped() {
+    let transport = transport("history_stamp");
+    let spec = TopicSpec::new(&unique_topic("history_stamp")).with_type("hypha_test/Data");
+    let publisher = transport.publish(&spec).expect("publish");
+    let mut subscriber = transport.subscribe(&spec).expect("subscribe");
+    let stamped = |nanos: u64, value: u8| {
+        let mut loan = publisher.loan(1).expect("loan");
+        *loan.as_mut_bytes().first_mut().expect("the payload byte") = value;
+        let metadata = FrameMetadata {
+            schema_hash: 1,
+            publisher_id: 7,
+            sequence: 0,
+            transport_sent_nanos: nanos,
+            framework_sent_nanos: nanos,
+        };
+        loan.send_frame(metadata, 0).expect("send");
+    };
+    let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
+    stamped(1, 1);
+    stamped(now, 2);
+    assert_eq!(drain(&mut subscriber), vec![2]);
+}

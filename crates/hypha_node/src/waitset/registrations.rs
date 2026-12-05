@@ -213,6 +213,8 @@ fn registration_limit(set: &HyphaWaitSet) -> usize {
 /// comes one period after now. `InvalidState` for anything else.
 fn defer_attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentId, Error> {
     if !set.shared.runs_on_this_thread() {
+        // COVERAGE: `WaitSet` is not Sync, so a Rust caller cannot reach it from another thread
+        // during a run; only the C ABI can, and the attach is then refused with InvalidState.
         return Err(Error::InvalidState);
     }
     // A refused request drops here and leaves its C context to the caller.
@@ -230,6 +232,8 @@ fn defer_attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentI
     let (Ok(mut attaches), Ok(mut live)) =
         (set.run_attaches.try_borrow_mut(), set.live.try_borrow_mut())
     else {
+        // COVERAGE: the dispatcher holds neither cell while it calls a callback; a held borrow
+        // would refuse the attach with InvalidState.
         return Err(Error::InvalidState);
     };
     if attaches.held.saturating_add(attaches.pending.len()) >= registration_limit(set) {
@@ -287,8 +291,10 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                     };
                     Ok((id, Target::Subscription { subscriber, callback }))
                 }
+                // COVERAGE: the native attach fails only at the backend's registration limit,
+                // which the check before it keeps, or on a faulty transport; the subscriber
+                // is then released and the status returned.
                 Err(status) => {
-                    // A refused attach claims nothing.
                     subscriber.undo_attach(previous);
                     Err(status)
                 }
@@ -391,6 +397,9 @@ pub(crate) fn attach_triggered_cycle(
     for listener in listeners.into_iter().flatten() {
         match attach(set, Request::TriggerWake { listener: Box::new(listener) }) {
             Ok(id) => attached.push(id),
+            // COVERAGE: each listener attach fails only at the registration limit or on a
+            // faulty transport; the wake and the listeners attached so far are then
+            // detached and the error returned.
             Err(error) => {
                 for id in attached.into_iter().chain([wake]) {
                     let _ = waitset_detach(set, id);
@@ -443,11 +452,15 @@ pub fn waitset_detach(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Resu
 /// A detach during a run: accepted only from the run's own thread, a callback.
 fn defer_detach(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Result<(), Error> {
     if !set.shared.runs_on_this_thread() {
+        // COVERAGE: `WaitSet` is not Sync, so a Rust caller cannot reach it from another thread
+        // during a run; only the C ABI can, and the detach is then refused with InvalidState.
         return Err(Error::InvalidState);
     }
     // The dispatcher holds the registrations for the run, so the id is checked against
     // the registry of live registrations.
     let Ok(mut pending) = set.pending_detach.try_borrow_mut() else {
+        // COVERAGE: a callback runs one detach at a time and keeps no borrow of this list; a
+        // held borrow would refuse the detach with InvalidState.
         return Err(Error::InvalidState);
     };
     let known = set.live.try_borrow().is_ok_and(|live| live.contains(&attachment));
@@ -463,6 +476,8 @@ fn defer_detach(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Result<(),
 pub(crate) fn finish_deferred_detaches(set: &HyphaWaitSet) {
     let pending = match set.pending_detach.try_borrow_mut() {
         Ok(mut pending) => std::mem::take(&mut *pending),
+        // COVERAGE: the run's end calls this with no detach in progress, so the list is not
+        // borrowed; a held borrow would leave the detaches for the next run.
         Err(_) => return,
     };
     for attachment in pending {
@@ -470,6 +485,8 @@ pub(crate) fn finish_deferred_detaches(set: &HyphaWaitSet) {
         // A release that ran earlier in this loop may have removed it already.
         let unexpected = !matches!(removed, Ok(()) | Err(Error::InvalidArgument));
         if unexpected {
+            // COVERAGE: `remove_registration` fails otherwise only on a borrowed cell, which
+            // nothing holds after the run; the failure is then logged and the detach dropped.
             let status = crate::status::status_of(removed);
             log::error!(target: "hypha", "hypha: attachment {attachment} detached by a callback could not be removed: {status:?}");
         }
@@ -484,6 +501,8 @@ fn remove_registration(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Res
         let (Ok(mut registrations), Ok(mut native)) =
             (set.registrations.try_borrow_mut(), set.native.try_borrow_mut())
         else {
+            // COVERAGE: no one holds the registry while a detach runs outside a run; a held
+            // borrow would refuse the detach with InvalidState.
             return Err(Error::InvalidState);
         };
         let Some(index) =
@@ -494,13 +513,15 @@ fn remove_registration(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Res
         // A timer attached during a run has no native attachment.
         let native_registration = attachment <= LAST_NATIVE_IDENTIFIER;
         if native_registration && native.detach(attachment).is_err() {
+            // COVERAGE: every registration below the native limit was attached to the native
+            // wait, so its detach finds it; a miss would refuse the detach with InvalidArgument.
             return Err(Error::InvalidArgument);
         }
         registrations.remove(index)
     };
     if let Ok(mut live) = set.live.try_borrow_mut() {
         live.retain(|id| *id != attachment);
-    }
+    } // COVERAGE: no one holds `live` here, so a failed borrow leaves its list as it is.
     registration.end_dispatch();
     registration.release_context();
     Ok(())

@@ -550,24 +550,162 @@ impl Drop for Sample {
 pub(crate) type EntryHandle = Weak<StreamEntry>;
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#[expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "a failed setup is a test failure"
+)]
 mod tests {
-    use hypha_core::port::{PortError, TopicSpec};
+    use std::path::PathBuf;
+    use std::sync::atomic::Ordering;
+
+    use hypha_core::port::qos::SubscriberSlots;
+    use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+    use hypha_testkit::unique_name;
+    use hypha_wire::frame::FrameMetadata;
 
     use super::candidate_streams;
+    use crate::layout::subscriber_entry;
+    use crate::registry::{Access, Registry};
+    use crate::segment::Segment;
+    use crate::test_log::{install, logged};
+    use crate::transport::Transport;
+    use crate::waitset::Trigger;
 
-    /// A domain with no stream yet has no `streams` directory: a pattern matches nothing.
-    /// Any other failure to list it is an error, never an empty match.
+    fn declared() -> QosRequest {
+        QosRequest::Declared(QosPolicy::new("subscriber_unit", 2, 2, 2))
+    }
+
+    /// A wake-up address is written into the entry its subscriber still holds, and into no
+    /// entry another subscriber took over in the meantime.
     #[test]
-    fn the_streams_of_a_domain_are_listed_or_the_failure_is_reported() {
-        let directory =
+    fn a_waitset_leaves_an_entry_that_was_taken_over_alone() {
+        let transport = Transport::with_name(&unique_name("takeover")).expect("transport");
+        let topic = format!("/{}", unique_name("takeover"));
+        let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+        let subscriber = transport.subscribe(&spec).expect("subscriber");
+        let entry = &subscriber.streams[0].entry;
+        let waker = |entry: &super::StreamEntry| {
+            let words = entry.control.subscriber_words(entry.index).expect("words");
+            words[subscriber_entry::WAKER].load(Ordering::Acquire)
+        };
+
+        let mut waitset = transport.waitset("takeover").expect("waitset");
+        let attached =
+            waitset.attach(subscriber.open_listeners().expect("listeners"), Trigger::Event);
+        assert!(attached.is_ok());
+        assert_ne!(waker(entry), 0, "the entry holds its WaitSet's address");
+
+        let registry = Registry::lock(entry.session.directory(), Access::Write).expect("lock");
+        entry.control.remove_subscriber(&registry, entry.index);
+        let (index, generation) = entry
+            .control
+            .add_subscriber(&registry, 99, 99, 1, SubscriberSlots::Unsplit, &topic)
+            .expect("another subscriber takes the slot");
+        drop(registry);
+        assert_eq!(index, entry.index);
+        assert_ne!(generation, entry.generation);
+
+        let mut second = transport.waitset("takeover").expect("waitset");
+        second
+            .attach(subscriber.open_listeners().expect("listeners"), Trigger::Event)
+            .expect("attach");
+        assert_eq!(waker(entry), 0, "the new holder's entry was not written");
+        drop((waitset, second));
+        assert_eq!(waker(entry), 0, "nor cleared by a WaitSet that never owned it");
+    }
+
+    /// While another process holds the registry lock, the endpoints that cannot take it give
+    /// up after the lock timeout: a subscriber and a publisher leave their table entries to
+    /// `hypha clean` and say so, and a `WaitSet` is refused with the lock's error code.
+    #[test]
+    fn endpoints_give_up_on_a_registry_lock_that_stays_held() {
+        install();
+        let transport = Transport::with_name(&unique_name("lock_held")).expect("transport");
+        let topic = format!("/{}", unique_name("lock_held"));
+        let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+        let subscriber = transport.subscribe(&spec).expect("subscriber");
+        let publisher = transport.publish(&spec).expect("publisher");
+        let directory = subscriber.streams[0].entry.session.directory().to_path_buf();
+        let entry_index = subscriber.streams[0].entry.index;
+        let control = std::sync::Arc::clone(&subscriber.streams[0].entry.control);
+
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let refused = std::thread::scope(|scope| {
+            let dropped_subscriber = scope.spawn(|| drop(subscriber));
+            let dropped_publisher = scope.spawn(|| drop(publisher));
+            let refused = transport.waitset("lock_held").err();
+            dropped_subscriber.join().expect("the subscriber drops");
+            dropped_publisher.join().expect("the publisher drops");
+            refused
+        });
+        assert_eq!(refused, Some(PortError::Backend(crate::registry::BACKEND_LOCK_TIMEOUT)));
+        assert!(control.subscriber(entry_index).is_some(), "the entry stays for `hypha clean`");
+        let lines = [
+            format!("the subscriber entry of topic '{topic}' stays until `hypha clean`"),
+            format!("the ports of topic '{topic}' stay until `hypha clean`"),
+        ];
+        for line in lines {
+            assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
+        }
+        drop(registry);
+    }
+
+    /// A ring that names a slot outside the pool loses that entry with a line; the entries
+    /// after it are still read.
+    #[test]
+    fn a_ring_entry_outside_the_pool_is_skipped_and_the_next_is_read() {
+        install();
+        let transport = Transport::with_name(&unique_name("bad_slot")).expect("transport");
+        let topic = format!("/{}", unique_name("bad_slot"));
+        let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+        let subscriber = transport.subscribe(&spec).expect("subscriber");
+        let publisher = transport.publish(&spec).expect("publisher");
+        let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
+        let metadata = FrameMetadata {
+            schema_hash: 1,
+            publisher_id: 1,
+            sequence: 0,
+            transport_sent_nanos: now,
+            framework_sent_nanos: now,
+        };
+        let send = |byte: u8| {
+            let mut loan = publisher.loan(1).expect("loan");
+            loan.as_mut_bytes()[0] = byte;
+            loan.send_frame(metadata, 0).expect("send");
+        };
+        send(1);
+        let first = subscriber.try_receive().expect("receive").expect("the first sample");
+        assert_eq!(first.payload(), [1]);
+        drop(first);
+
+        let entry = &subscriber.streams[0].entry;
+        let port = entry.control.publishers().next().expect("the publisher's port").port;
+        let (segment, _payload) =
+            Segment::open(entry.control.directory(), port).expect("open").expect("present");
+        let ring = segment.ring(entry.index).expect("the subscriber's ring");
+        let outside = u64::try_from(segment.shape().slots).expect("slots");
+        ring.push(2, outside, |_| {});
+        send(2);
+
+        let second = subscriber.try_receive().expect("receive").expect("the next sample");
+        assert_eq!(second.payload(), [2]);
+        let line = format!("topic '{topic}': a ring named a slot outside its pool");
+        assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
+    }
+
+    /// The streams a pattern can match are those of the streams directory: none before there
+    /// is one, an error when it cannot be listed.
+    #[test]
+    fn a_pattern_finds_no_streams_without_a_directory_and_fails_on_an_unlistable_one() {
+        let directory: PathBuf =
             std::env::temp_dir().join(format!("hypha_shm_candidates_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("create");
-        let pattern = TopicSpec::new("/a/*").with_type("std_msgs/String");
-        assert_eq!(candidate_streams(&directory, &pattern).map(|streams| streams.len()), Ok(0));
-        std::fs::write(directory.join("streams"), b"").expect("a file in its place");
-        assert!(matches!(candidate_streams(&directory, &pattern), Err(PortError::Backend(_))));
+        let spec = TopicSpec::new("/camera/*").with_type("hypha_test/Data");
+        assert_eq!(candidate_streams(&directory, &spec), Ok(Vec::new()));
+        std::fs::write(directory.join("streams"), b"a file").expect("write");
+        assert_eq!(candidate_streams(&directory, &spec), Err(PortError::Backend(0)));
         std::fs::remove_dir_all(directory).expect("remove");
     }
 }

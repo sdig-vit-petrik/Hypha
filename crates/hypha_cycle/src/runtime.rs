@@ -461,6 +461,8 @@ impl CycleRuntime {
             return;
         };
         let Some(capture) = self.captures.get_mut(index) else {
+            // COVERAGE: `captures` and `bindings` grow together in `push_binding`, so a
+            // binding with a history always has its capture; a miss would ignore the call.
             return;
         };
         let history = crate::locked(history);

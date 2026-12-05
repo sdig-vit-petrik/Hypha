@@ -104,6 +104,9 @@ mod linux {
     };
     pub use crate::wake::failed_notifications;
 
+    // COVERAGE: these two functions are only evaluated by the compiler, in the `const _`
+    // assertions below; no test binary calls them, and a type that is not `Send` or `Sync`
+    // fails the build instead.
     /// Holds only for a type the compiler accepts as `Send`.
     const fn assert_send<T: Send>() {}
     /// Holds only for a type the compiler accepts as `Sync`.
@@ -120,3 +123,6 @@ mod linux {
     const _: () = assert_send::<StopHandle>();
     const _: () = assert_sync::<StopHandle>();
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod test_log;

@@ -37,6 +37,8 @@ pub fn wait_readable(fd: BorrowedFd<'_>, timeout: Option<Duration>) -> std::io::
             if cause.kind() == std::io::ErrorKind::Interrupted {
                 Ok(Wake::Interrupted)
             } else {
+                // COVERAGE: the descriptor is borrowed, so open, and the pointers are locals;
+                // `ppoll` then fails only with ENOMEM, which the caller gets as the error.
                 Err(cause)
             }
         }

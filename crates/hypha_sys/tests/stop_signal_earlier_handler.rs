@@ -1,5 +1,6 @@
 //! A signal handler installed before hypha's (`install`, which a node calls) still runs, and an ignored stop signal
-//! stays ignored. All but the first test run in a child process: this binary, run again.
+//! stays ignored. Without an earlier handler, the second stop signal ends the process. All but the first
+//! test run in a child process: this binary, run again.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::os::raw::{c_int, c_void};
@@ -164,3 +165,39 @@ fn a_stop_signal_ignored_before_the_node_stays_ignored() {
     }
     println!("{CHILD_PASSED}");
 }
+
+const REPEATED_TEST: &str = "a_second_stop_signal_ends_the_process_with_128_plus_the_signal";
+
+#[test]
+fn a_second_stop_signal_ends_the_process_with_128_plus_the_signal() {
+    if !is_child_of(REPEATED_TEST) {
+        for signal in [libc::SIGINT, libc::SIGTERM] {
+            let output = Command::new(std::env::current_exe().expect("this test binary"))
+                .args(["--exact", REPEATED_TEST, "--nocapture", "--test-threads", "1"])
+                .env(CHILD_VARIABLE, REPEATED_TEST)
+                .env(REPEATED_SIGNAL_VARIABLE, signal.to_string())
+                .output()
+                .expect("run the child process");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert_eq!(output.status.code(), Some(128 + signal), "signal {signal}:\n{stdout}");
+            assert!(stdout.contains(FIRST_STOP_NOTED), "the first signal only stopped:\n{stdout}");
+            assert!(!stdout.contains(CHILD_PASSED), "the child ended at the second signal");
+        }
+        return;
+    }
+    let signal: libc::c_int = std::env::var(REPEATED_SIGNAL_VARIABLE)
+        .expect("the signal the parent chose")
+        .parse()
+        .expect("a signal number");
+    install();
+    raise(signal);
+    assert!(stop_requested(), "the first signal records the stop");
+    println!("{FIRST_STOP_NOTED}");
+    raise(signal);
+    println!("{CHILD_PASSED}");
+}
+
+/// Names the signal the child of the repeated-stop test raises twice.
+const REPEATED_SIGNAL_VARIABLE: &str = "HYPHA_STOP_SIGNAL_REPEATED";
+/// What that child prints between its two signals.
+const FIRST_STOP_NOTED: &str = "hypha stop-signal child: first signal recorded";

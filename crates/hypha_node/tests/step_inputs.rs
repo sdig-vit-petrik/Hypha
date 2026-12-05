@@ -147,3 +147,29 @@ fn a_delivery_sent_before_the_epoch_is_taken_as_sent_at_zero() {
     assert_eq!(cycle.deliver_input(0, &[b"a"], -MS), Ok(0));
     assert_eq!(verdict(&step(&mut cycle, MS).0), HYPHA_CYCLE_VERDICT_USABLE);
 }
+
+#[test]
+fn a_disabled_input_refuses_every_delivery_and_state_control_but_a_reset() {
+    // An optional port that reads its topic from a table, with no configuration loaded, is
+    // disabled: bound, but wired to nothing.
+    let mut cycle = step_cycle_create(None, false);
+    let spec = StepInputSpec {
+        options: HyphaCycleBindingOptions {
+            mode: HyphaCycleInputMode::Latest as u32,
+            max_samples_per_iteration: 4,
+            optional: 0,
+        },
+        port_name: "speed",
+        from_param: true,
+        optional_topic: true,
+        unsupervised: false,
+    };
+    assert_eq!(cycle.bind_input(spec).expect("input"), (0, false));
+    assert_eq!(cycle.deliver_input(0, &[b"a"], MS), Err(Error::InvalidState));
+    let disabled = Some(Error::InvalidState);
+    assert_eq!(cycle.set_input_usable(0, &[b"a"]).err(), disabled);
+    assert_eq!(cycle.set_input_stale(0).err(), disabled);
+    assert_eq!(cycle.set_input_stagnant(0, true).err(), disabled);
+    let reset = cycle.set_input_never_arrived(0).expect("a reset is allowed");
+    assert_eq!(verdict(&reset), HYPHA_CYCLE_VERDICT_NEVER_ARRIVED);
+}

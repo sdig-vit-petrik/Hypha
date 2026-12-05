@@ -310,18 +310,18 @@ fn expanded_count(specs: &SpecSet, root: &TypeName, known: &mut HashMap<TypeName
         return *count;
     }
     let mut count: u64 = 1;
-    if let Some(spec) = specs.get(root) {
-        for field in &spec.fields {
-            let FieldType::Message(nested) = &field.field_type else {
-                continue;
-            };
-            let instances = match field.multiplicity {
-                Multiplicity::Fixed(length) => u64::try_from(length).unwrap_or(u64::MAX),
-                Multiplicity::Unit | Multiplicity::Variable => 1,
-            };
-            let nested_count = expanded_count(specs, nested, known);
-            count = count.saturating_add(instances.saturating_mul(nested_count));
-        }
+    // `checked_walk` has refused a type with no definition, so every type here has fields.
+    let fields = specs.get(root).map_or(&[][..], |spec| spec.fields.as_slice());
+    for field in fields {
+        let FieldType::Message(nested) = &field.field_type else {
+            continue;
+        };
+        let instances = match field.multiplicity {
+            Multiplicity::Fixed(length) => u64::try_from(length).unwrap_or(u64::MAX),
+            Multiplicity::Unit | Multiplicity::Variable => 1,
+        };
+        let nested_count = expanded_count(specs, nested, known);
+        count = count.saturating_add(instances.saturating_mul(nested_count));
     }
     known.insert(root.clone(), count);
     count
@@ -396,9 +396,13 @@ fn identity_of(
             continue;
         }
         if stack.len() > type_count {
+            // COVERAGE: `definition_text` refuses every cycle before this walk starts, so the
+            // stack never outgrows the number of types; it would stop with `Cycle`.
             return Err(ResolveError::Cycle { at: top });
         }
         let Some(spec) = specs.get(&top) else {
+            // COVERAGE: `definition_text` refuses a missing type before this walk starts;
+            // it would stop with `MissingType`.
             return Err(ResolveError::MissingType { missing: top.clone(), referenced_by: top });
         };
         if let Some(child) =
@@ -411,6 +415,8 @@ fn identity_of(
         identities.insert(top, identity);
         stack.pop();
     }
+    // COVERAGE: the loop stores the identity of `root` before its stack empties; a miss
+    // here would answer `MissingType` for the root.
     identities.get(root).cloned().ok_or_else(|| ResolveError::MissingType {
         missing: root.clone(),
         referenced_by: root.clone(),

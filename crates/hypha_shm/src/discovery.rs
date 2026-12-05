@@ -67,6 +67,9 @@ fn list_nodes_in(directory: &Path) -> Result<Vec<DiscoveredNode>, PortError> {
             let is_alive = match record.liveness {
                 Liveness::Alive => true,
                 Liveness::Dead => false,
+                // COVERAGE: `registry::nodes` leaves a node whose file is gone out of its
+                // records, so no record of this liveness reaches the listing; the arm only
+                // completes the match.
                 Liveness::Gone => return None,
             };
             Some(DiscoveredNode {
@@ -199,7 +202,7 @@ fn live_publishers_in(
         })
     };
     if found.is_none()
-        && let Err(cause) = crate::schema::remove_orphan_record(&stream)
+        && let Err(cause) = crate::schema::remove_orphan_record_in(directory, &stream)
     {
         log::warn!(target: "hypha/schema",
             "hypha: the record of a gone stream of topic '{topic}' stays: {cause}");
@@ -270,6 +273,8 @@ fn reclaim_node(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
                     if code == BACKEND_CORRUPTED { ": not of this build" } else { "" }
                 ));
             }
+            // COVERAGE: `Control::open` returns only `PortError::Backend`, which the arm
+            // above takes; this arm only completes the match on the error type.
             Err(cause) => return Err(format!("{cause:?}")),
         };
         for port in control.remove_node(registry, dead.id) {
@@ -291,6 +296,10 @@ fn reclaim_node(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
 fn remove_stream(registry: &Registry, control: &Control, path: &Path) -> Result<(), String> {
     match std::fs::remove_dir_all(path) {
         Ok(()) => {}
+        // COVERAGE: the caller holds the registry write lock and has just opened this
+        // stream's control segment, so the directory exists, and a user that created it can
+        // remove it; only a process that ignores the lock, or a read-only remount, makes
+        // either arm run. The reclaim then fails with the message of the error.
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
         Err(cause) => return Err(format!("cannot remove {}: {cause}", path.display())),
     }
@@ -328,11 +337,12 @@ mod tests {
 
     use super::{
         BACKEND_RECLAIM_FAILED, list_nodes_in, list_service_ports_in, live_publishers_in,
-        reclaim_dead_nodes,
+        reclaim_dead_nodes, remove_node_file,
     };
     use crate::control::{Control, stream_directory};
     use crate::layout::PortState;
     use crate::registry::{Access, NodeFile, Registry, node_path};
+    use crate::test_log::{install, logged};
 
     fn domain_directory(label: &str) -> PathBuf {
         let directory = std::env::temp_dir()
@@ -454,6 +464,7 @@ mod tests {
     /// leaves other dead nodes and live ones alone.
     #[test]
     fn a_reclaim_removes_the_own_dead_run_and_dead_tools_only() {
+        install();
         let directory = domain_directory("reclaim");
         let registry = Registry::lock(&directory, Access::Write).expect("lock");
         let alive = NodeFile::register(&registry, "camera").expect("node");
@@ -480,6 +491,10 @@ mod tests {
 
         reclaim_dead_nodes(&registry, "camera").expect("reclaim");
 
+        assert!(logged(
+            log::Level::Info,
+            "node 'camera' reclaimed the dead node 'camera' of pid 4242"
+        ));
         assert!(!node_path(&directory, 90).exists() && !node_path(&directory, 91).exists());
         assert!(node_path(&directory, 92).exists(), "another dead node stays");
         assert!(node_path(&directory, alive.id()).exists());
@@ -494,6 +509,7 @@ mod tests {
 
     #[test]
     fn a_reclaim_that_cannot_read_a_stream_fails_the_own_run_and_skips_a_tool() {
+        install();
         let directory = domain_directory("refuse");
         let registry = Registry::lock(&directory, Access::Write).expect("lock");
         let broken = directory.join("streams").join("k");
@@ -502,11 +518,147 @@ mod tests {
         dead_node(&directory, 91, "_hyphacli_echo");
         reclaim_dead_nodes(&registry, "camera").expect("a tool is skipped");
         assert!(node_path(&directory, 91).exists());
+        assert!(logged(
+            log::Level::Error,
+            "cannot reclaim the dead node '_hyphacli_echo' of pid 4242"
+        ));
         dead_node(&directory, 90, "camera");
         assert_eq!(
             reclaim_dead_nodes(&registry, "camera"),
             Err(PortError::Backend(BACKEND_RECLAIM_FAILED))
         );
+        assert!(logged(log::Level::Error, "cannot reclaim its own dead run, of pid 4242"));
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A listing skips a stream directory with no control segment, one whose segment is not
+    /// of this build (with a line) and a stream of another build (with one line a process).
+    #[test]
+    fn a_listing_leaves_out_the_streams_it_cannot_read() {
+        install();
+        let directory = domain_directory("listing");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        open(&registry, &stream());
+        let foreign = Stream { topic: String::new(), schema_hash: 7 };
+        open(&registry, &foreign);
+        drop(registry);
+        std::fs::create_dir_all(directory.join("streams/empty")).expect("create");
+        let broken = directory.join("streams/broken");
+        std::fs::create_dir_all(&broken).expect("create");
+        std::fs::write(broken.join("ctl"), b"not a control segment").expect("write");
+
+        let services = list_service_ports_in(&directory, None).expect("list");
+        assert_eq!(
+            services.iter().map(|service| service.name.as_str()).collect::<Vec<_>>(),
+            ["/odom"]
+        );
+        let line = format!("the stream {} is left out of the listing", broken.display());
+        assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
+        assert!(logged(log::Level::Warn, "1 streams of another hypha build are in this domain"));
+
+        std::fs::remove_dir_all(directory.join("streams")).expect("remove");
+        assert_eq!(list_service_ports_in(&directory, None), Ok(Vec::new()), "no streams yet");
+        std::fs::write(directory.join("streams"), b"a file").expect("a file in place of streams");
+        assert_eq!(list_service_ports_in(&directory, None), Err(PortError::Backend(0)));
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A reclaim finds what it removes already gone: no streams directory, a stream with no
+    /// segment, a port whose segment file is not there.
+    #[test]
+    fn a_reclaim_counts_what_is_already_gone_as_removed() {
+        let directory = domain_directory("gone");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        dead_node(&directory, 90, "camera");
+        std::fs::create_dir_all(directory.join("streams/empty")).expect("create");
+        let control = open(&registry, &stream());
+        control.add_publisher(&registry, 90, 11, false).expect("publisher");
+        control.add_publisher(&registry, 91, 12, false).expect("publisher");
+        reclaim_dead_nodes(&registry, "camera").expect("reclaim");
+        assert!(!node_path(&directory, 90).exists());
+        assert_eq!(control.publishers().map(|entry| entry.port).collect::<Vec<_>>(), [12]);
+
+        std::fs::remove_dir_all(directory.join("streams")).expect("remove");
+        dead_node(&directory, 92, "camera");
+        reclaim_dead_nodes(&registry, "camera").expect("no streams directory");
+        assert!(!node_path(&directory, 92).exists());
+        assert_eq!(remove_node_file(&directory, 99), Ok(()), "a node file already gone");
+        drop(registry);
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// What a reclaim cannot remove fails the node's own run, and is only logged for a tool.
+    #[test]
+    fn a_reclaim_that_cannot_remove_something_fails_the_own_run_and_skips_a_tool() {
+        install();
+        let directory = domain_directory("stuck");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let shared = stream();
+        let control = open(&registry, &shared);
+        control.add_publisher(&registry, 90, 11, false).expect("publisher");
+        let shared_dir = stream_directory(&directory, &shared.service_name());
+        let segment = crate::segment::segment_path(&shared_dir, 11);
+        std::fs::create_dir_all(&segment).expect("a directory in place of the segment");
+        dead_node(&directory, 90, "camera");
+        assert_eq!(
+            reclaim_dead_nodes(&registry, "camera"),
+            Err(PortError::Backend(BACKEND_RECLAIM_FAILED))
+        );
+        assert!(logged(log::Level::Error, &format!("cannot remove {}", segment.display())));
+        assert!(node_path(&directory, 90).exists(), "the node stays listed");
+
+        std::fs::remove_dir_all(directory.join("streams")).expect("remove");
+        std::fs::write(directory.join("streams"), b"a file").expect("a file in place of streams");
+        assert_eq!(
+            reclaim_dead_nodes(&registry, "camera"),
+            Err(PortError::Backend(BACKEND_RECLAIM_FAILED))
+        );
+        assert!(logged(log::Level::Error, "cannot list the streams"));
+        std::fs::remove_file(node_path(&directory, 90)).expect("remove");
+        dead_node(&directory, 91, "_hyphacli_echo");
+        reclaim_dead_nodes(&registry, "camera").expect("a tool is skipped");
+        assert!(node_path(&directory, 91).exists());
+        assert!(remove_node_file(&directory, 91).is_ok());
+        std::fs::create_dir_all(node_path(&directory, 93)).expect("a directory in place of a file");
+        assert!(remove_node_file(&directory, 93).is_err());
+        drop(registry);
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A stream that goes with its last port leaves its schema record when that cannot be
+    /// removed, with a line; the reclaim still succeeds.
+    #[test]
+    fn a_schema_record_that_cannot_be_removed_stays_with_a_line() {
+        install();
+        let directory = domain_directory("record");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        dead_node(&directory, 90, "camera");
+        let solo = stream();
+        open(&registry, &solo).add_publisher(&registry, 90, 11, false).expect("publisher");
+        let record = crate::schema::record_path_in(&directory, &solo.topic, solo.schema_hash);
+        let topic_directory = record.parent().expect("parent");
+        std::fs::write(topic_directory, b"a file in place of the topic's directory")
+            .expect("write");
+        reclaim_dead_nodes(&registry, "camera").expect("reclaim");
+        assert!(logged(log::Level::Warn, "the record of the stream 'odom@0000000000000007' stays"));
+        assert!(!node_path(&directory, 90).exists());
+        drop(registry);
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// The record of a stream that is gone is removed with its probe; one that cannot be is
+    /// left with a line.
+    #[test]
+    fn a_probe_that_cannot_remove_an_orphan_record_says_so() {
+        install();
+        let directory = domain_directory("orphan");
+        let orphan = stream();
+        let record = crate::schema::record_path_in(&directory, &orphan.topic, orphan.schema_hash);
+        let topic_directory = record.parent().expect("parent");
+        std::fs::write(topic_directory, b"a file in place of the topic's directory")
+            .expect("write");
+        assert_eq!(live_publishers_in(&directory, "/odom", 7), Ok(None));
+        assert!(logged(log::Level::Warn, "the record of a gone stream of topic '/odom' stays"));
         std::fs::remove_dir_all(directory).expect("remove");
     }
 }
