@@ -43,14 +43,19 @@ The argument is fail-stop:
   (AoU-01). No message from hypha is needed for that.
 
 Memory isolation (TR-11 for `hypha_shm`, [dependency-assessment.md](dependency-assessment.md)
-§3). This is the decision on TR-11: it is argued, and no fault-injection test is planned.
+§3). This is the decision on TR-11: it is argued, and the argument is tested by fault
+injection (`crates/hypha_shm/src/fault_tests`, `docs/design/shm-transport.md` §9).
 
 - `hypha_shm` forbids `unsafe`. It reaches shared memory only through `hypha_sys`, which
   hands out 64-bit atomics and initialized bytes, each view checked against its mapping
   (`docs/design/shm-transport.md` §8).
 - Any value in a shared mapping is therefore a valid value to the code that reads it. A
-  damaged control part can give a wrong slot, a lost sample or a fault that ends the
-  process (NFR-09). It cannot write outside the mapping into the memory of the process.
+  damaged control part can give a wrong slot, a lost sample, or a refused send or
+  subscribe. It cannot write outside the mapping into the memory of the process. After a
+  write, no loop over those words runs longer than its ring or pool (SHM-R5); a peer that
+  keeps writing a ring's `head` keeps a receive retrying while it writes (TR-12). The
+  fault tests write chosen and seeded values into every shared word, and kill a peer at
+  each step of a loan, a send, a receive and a release.
 - A wrong frame that this delivers is refused by the frame checks (FM-96). A lost one
   shows as a gap, a `Stale` input or silence.
 - Not covered: the `unsafe` code of `hypha_sys` and `hypha_ffi` itself, which no second

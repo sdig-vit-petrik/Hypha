@@ -1,7 +1,7 @@
-//! Loom model checks of the lock-free parts of the transport: the ring (SHM-R1..R4) and
-//! the slot masks (SHM-P1..P4). Loom runs each model under every interleaving of its
-//! threads, within a preemption bound, and lets a Relaxed or Acquire load return any
-//! store the memory model allows.
+//! Loom model checks of the lock-free parts of the transport: the ring (SHM-R1..R4), the
+//! slot masks (SHM-P1..P4), the wake-up flag (SHM-W1, W2) and the lock-free read of a
+//! subscriber table entry. Loom runs each model under every interleaving of its
+//! threads and lets a Relaxed or Acquire load return any store the memory model allows.
 //!
 //! The modules are compiled again here, with `crate::atomic` bound to loom's atomics.
 //! Payload bytes are modelled two ways. A Relaxed atomic word shows a missing
@@ -19,6 +19,9 @@ mod atomic {
     pub(crate) use loom::sync::atomic::{AtomicU64, Ordering};
 }
 
+#[path = "../src/layout.rs"]
+#[allow(dead_code, reason = "the models use part of the module")]
+mod layout;
 #[path = "../src/masks.rs"]
 #[allow(dead_code, reason = "the models use part of the module")]
 mod masks;
@@ -33,12 +36,10 @@ use loom::thread;
 use masks::{Masks, words_per_slot};
 use ring::{Ring, ring_words};
 
-/// The model runner: a preemption bound of 3 finds the known classes of ordering bug
-/// and keeps a run to seconds.
+/// The model runner. No preemption bound: each model is small enough that loom runs every
+/// interleaving it can produce, in seconds. `LOOM_MAX_PREEMPTIONS` sets a bound.
 fn model(body: impl Fn() + Sync + Send + 'static) {
-    let mut builder = loom::model::Builder::new();
-    builder.preemption_bound = Some(3);
-    builder.check(body);
+    loom::model::Builder::new().check(body);
 }
 
 fn words(count: usize) -> Arc<Vec<AtomicU64>> {
@@ -233,5 +234,108 @@ fn masks_a_reclaim_does_not_lose_a_concurrent_clear() {
         assert_eq!(masks.reclaim(1), 1, "the dead subscriber held one slot");
         live.join().expect("live subscriber");
         assert!(masks.is_free(0), "both bits are gone");
+    });
+}
+
+/// SHM-W1, SHM-W2: a publisher pushes and wakes while a `WaitSet` drains its socket and
+/// takes the pending flag. The flag steps are those of `Waker::wake_entry` (`wake.rs`) and
+/// `Listener::take` (`waitset.rs`); the socket is a count of datagrams. Every push is
+/// either seen by the scan or leaves a datagram, so the next wait returns: no wake-up is
+/// lost.
+#[test]
+fn wake_a_push_is_seen_by_the_scan_or_leaves_a_datagram() {
+    model(|| {
+        let ring_words_ = words(ring_words(2));
+        let flags = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let (publisher_words, publisher_flags) = (Arc::clone(&ring_words_), Arc::clone(&flags));
+        let publisher = thread::spawn(move || {
+            let ring = Ring::new(&publisher_words).expect("ring");
+            let (pending, socket) = &*publisher_flags;
+            for slot in 0..2 {
+                ring.push(2, slot, |_| {});
+                if pending.swap(1, Ordering::AcqRel) == 0 {
+                    socket.fetch_add(1, Ordering::Release);
+                }
+            }
+        });
+        let ring = Ring::new(&ring_words_).expect("ring");
+        let (pending, socket) = &*flags;
+        let mut popped = Vec::new();
+        // One turn of the WaitSet: the socket first, then the flag (SHM-W2).
+        socket.swap(0, Ordering::AcqRel);
+        if pending.swap(0, Ordering::AcqRel) != 0 {
+            popped.extend(std::iter::from_fn(|| ring.pop()));
+        }
+        publisher.join().expect("publisher");
+        let datagrams = socket.load(Ordering::Acquire);
+        assert!(
+            ring.is_empty() || datagrams > 0,
+            "entries left with no datagram to wake the next wait (popped {popped:?})"
+        );
+    });
+}
+
+/// SHM-P2, SHM-P3 with two subscribers: the publisher hands one slot to both, each pops it
+/// from its own ring, reads it and lets it go, while the publisher waits to write the slot
+/// again. It claims the slot only after both reads, and the slot ends free.
+#[test]
+fn masks_a_slot_of_two_subscribers_is_reused_only_after_both_let_go() {
+    model(|| {
+        let mask_words = words(words_per_slot(2));
+        let rings: Vec<_> = (0..2).map(|_| words(ring_words(2))).collect();
+        let bytes = Arc::new(UnsafeCell::new(0_u64));
+        let masks = Masks::new(&mask_words, 2).expect("masks");
+        assert!(masks.claim(0));
+        bytes.with_mut(|_| ());
+        masks.hand_over(0, [0, 1], false);
+        for ring in &rings {
+            Ring::new(ring).expect("ring").push(2, 0, |_| {});
+        }
+        let readers: Vec<_> = rings
+            .iter()
+            .enumerate()
+            .map(|(holder, ring)| {
+                let (ring, mask_words, bytes) =
+                    (Arc::clone(ring), Arc::clone(&mask_words), Arc::clone(&bytes));
+                thread::spawn(move || {
+                    let masks = Masks::new(&mask_words, 2).expect("masks");
+                    let slot = Ring::new(&ring).expect("ring").pop().expect("the slot");
+                    bytes.with(|_| ());
+                    assert!(masks.clear(usize::try_from(slot).expect("slot"), holder));
+                })
+            })
+            .collect();
+        let reused = masks.claim(0);
+        if reused {
+            bytes.with_mut(|_| ());
+            masks.unloan(0);
+        }
+        for reader in readers {
+            reader.join().expect("subscriber");
+        }
+        assert!(masks.is_free(0), "SHM-P2: the slot ends free");
+    });
+}
+
+/// The lock-free read of a subscriber entry while the registry's writer frees it and
+/// takes it again for another port: the reader gets the old entry whole, the new entry
+/// whole, or none, never a mix of the two.
+#[test]
+fn entry_a_read_during_a_remove_and_re_add_is_never_a_mix() {
+    use layout::subscriber_entry::{Snapshot, free, read, take};
+    model(|| {
+        let entry = words(8);
+        let first = take(&entry, 1, 10, 4, false);
+        let old = Snapshot { generation: first, node: 1, port: 10, depth: 4, observer: false };
+        let writer_entry = Arc::clone(&entry);
+        let writer = thread::spawn(move || {
+            free(&writer_entry);
+            take(&writer_entry, 2, 20, 8, true)
+        });
+        let seen = read(&entry);
+        let second = writer.join().expect("writer");
+        let new = Snapshot { generation: second, node: 2, port: 20, depth: 8, observer: true };
+        assert!(seen.is_none() || seen == Some(old) || seen == Some(new), "a torn entry: {seen:?}");
+        assert_eq!(read(&entry), Some(new));
     });
 }

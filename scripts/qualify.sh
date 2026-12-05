@@ -5,7 +5,7 @@
 # result of every requirement of docs/requirements-specification.md from the tests
 # docs/traceability.toml names for it. The runs, each with its log beside the report:
 # check.sh, the build, the Rust tests, the C++ tests, clang-tidy over the C++ SDK
-# (scripts/clang-tidy.sh), the coverage gate, Miri, the
+# (scripts/clang-tidy.sh), the coverage gate, Miri, the loom models, the
 # fuzz targets (default 60 s each), AddressSanitizer with UndefinedBehaviorSanitizer,
 # ThreadSanitizer, and, after the C++ tests, the measurements of hypha load: the rated
 # load (scripts/rated-load.sh) and the overload with its latency variant
@@ -95,6 +95,8 @@ if [[ -f coverage/cobertura.xml ]]; then
 fi
 run_step miri scripts/miri.sh
 miri_status=$?
+run_step loom scripts/loom.sh
+loom_status=$?
 run_step fuzz scripts/fuzz.sh "$fuzz_seconds"
 fuzz_status=$?
 run_step asan scripts/sanitize.sh address
@@ -108,6 +110,7 @@ python3 -I scripts/traceability.py report --output "$out/report.md" \
   --run "clang_tidy=$(outcome_of "$clang_tidy_status")" \
   --run "coverage=$(outcome_of "$coverage_status")" \
   --run "miri=$(outcome_of "$miri_status")" \
+  --run "loom=$(outcome_of "$loom_status")" \
   --run "fuzz=$(outcome_of "$fuzz_status")" \
   --run "asan=$(outcome_of "$asan_status")" \
   --run "tsan=$(outcome_of "$tsan_status")" \

@@ -69,6 +69,35 @@ fn a_growable_publisher_sends_beyond_the_default_capacity() {
     assert_eq!(sample.payload().len(), size);
 }
 
+/// A publisher that grows retires its old port with frames still queued on it, before
+/// the subscriber has mapped that port: a subscriber maps a port at its first receive.
+/// The retired port stays in the table until it drains, so the subscriber still finds it
+/// and reads every frame.
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn frames_queued_on_a_retired_port_are_still_delivered() {
+    let transport = Transport::with_name(&unique_name("cap_retired")).expect("transport");
+    let topic = format!("/{}", unique_name("cap_retired_topic"));
+    let spec = TopicSpec::new(&topic)
+        .with_type("hypha_test/Data")
+        .with_payload_capacity(PayloadCapacity::Growable)
+        .with_initial_payload(64)
+        .keeping(4);
+    let publisher = transport.publish(&spec).expect("publish");
+    let subscriber = transport.subscribe(&spec).expect("subscribe");
+    for (size, fill) in [(32, 1_u8), (32, 2), (4096, 3)] {
+        let mut loan = publisher.loan(size).expect("a growable publisher grows");
+        loan.as_mut_bytes().fill(fill);
+        loan.send_frame(sealed_send::metadata(), 0).expect("send");
+    }
+    let mut received: Vec<(usize, u8)> =
+        std::iter::from_fn(|| subscriber.try_receive().expect("receive"))
+            .map(|sample| (sample.payload().len(), sample.payload().first().copied().unwrap_or(0)))
+            .collect();
+    received.sort_unstable_by_key(|&(_, fill)| fill);
+    assert_eq!(received, [(32, 1), (32, 2), (4096, 3)], "every frame, the retired port's too");
+}
+
 #[test]
 #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_small_initial_payload_is_a_hint_and_the_publisher_still_grows() {

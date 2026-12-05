@@ -73,6 +73,83 @@ pub(crate) mod subscriber_entry {
     pub(crate) const WAKER: usize = 6;
     /// 1 while a wake-up is pending.
     pub(crate) const PENDING: usize = 7;
+
+    use super::PortState;
+    use crate::atomic::{AtomicU64, Ordering};
+
+    /// The fields of an active entry, read as one snapshot.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) struct Snapshot {
+        pub(crate) generation: u64,
+        pub(crate) node: u64,
+        pub(crate) port: u64,
+        pub(crate) depth: u64,
+        pub(crate) observer: bool,
+    }
+
+    /// Read the entry in `words`, when active. Writers change an entry under the registry
+    /// lock alone; this reader takes no lock. It reads `GENERATION` and `STATE` before and
+    /// after the fields, and reads again when either changed, so a remove and re-add during
+    /// the read never gives a mix of two entries. `None` after 16 changed reads.
+    pub(crate) fn read(words: &[AtomicU64]) -> Option<Snapshot> {
+        let read = |field: usize| words.get(field).map_or(0, |word| word.load(Ordering::Acquire));
+        for _ in 0..16 {
+            let generation = read(GENERATION);
+            if PortState::of(read(STATE)) != PortState::Active {
+                return None;
+            }
+            let (node, port, depth) = (read(NODE), read(PORT), read(DEPTH));
+            let observer = read(OBSERVER) != 0;
+            // Only a remove and re-add during the read fails one half of this check, so no
+            // single-threaded test reaches it; the loom model of that remove does.
+            if PortState::of(read(STATE)) == PortState::Active && read(GENERATION) == generation {
+                return Some(Snapshot { generation, node, port, depth, observer });
+            }
+        }
+        None
+    }
+
+    /// Writer: take the free entry in `words` for a port; its new generation, never 0 (a
+    /// ring of generation 0 has no subscriber), stored as it is returned. The generation
+    /// is stored before the fields and the fields before `STATE`, so a reader that sees a
+    /// new field sees the new generation, and one that sees the entry active sees the
+    /// fields. Writers hold the registry lock, so the generation is not raced.
+    pub(crate) fn take(
+        words: &[AtomicU64],
+        node: u64,
+        port: u64,
+        depth: u64,
+        observer: bool,
+    ) -> u64 {
+        let generation = words.get(GENERATION).map_or(1, |word| {
+            let next = word.load(Ordering::Acquire).wrapping_add(1).max(1);
+            word.store(next, Ordering::Release);
+            next
+        });
+        for (field, value) in [
+            (NODE, node),
+            (PORT, port),
+            (DEPTH, depth),
+            (OBSERVER, u64::from(observer)),
+            (WAKER, 0),
+            (PENDING, 0),
+            (STATE, PortState::Active as u64),
+        ] {
+            if let Some(word) = words.get(field) {
+                word.store(value, Ordering::Release);
+            }
+        }
+        generation
+    }
+
+    /// Writer: free the entry in `words` and stop its wake-ups.
+    pub(crate) fn free(words: &[AtomicU64]) {
+        for field in [STATE, WAKER] {
+            if let Some(word) = words.get(field) {
+                word.store(0, Ordering::Release);
+            }
+        }
+    }
 }
 
 /// The state of a table entry.
@@ -266,7 +343,7 @@ impl SegmentShape {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(loom)))]
 mod tests {
     use hypha_wire::frame::{FrameMetadata, TopicCode, seal};
 

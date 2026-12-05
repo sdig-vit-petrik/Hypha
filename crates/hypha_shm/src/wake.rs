@@ -224,6 +224,7 @@ impl Graph {
         let page = hypha_sys::shm::page_size();
         let len =
             file.metadata().map_err(|cause| failed("cannot read the graph event", cause))?.len();
+        // Sizing a file that already holds the page again changes nothing.
         if len < page {
             hypha_sys::shm::preallocate(&file, 0, page)
                 .map_err(|cause| failed("cannot size the graph event", cause))?;
@@ -309,6 +310,12 @@ mod tests {
         );
         let mut tiny = [0_u8; 8];
         assert!(format_socket_path(b"/dev/shm/", 1, &mut tiny).is_none());
+        let mut exact = [0_u8; 7];
+        assert_eq!(
+            format_socket_path(b"/", 1, &mut exact),
+            Some(7),
+            "a path that fills the buffer"
+        );
     }
 
     fn directory(label: &str) -> std::path::PathBuf {
@@ -335,6 +342,39 @@ mod tests {
         assert_eq!(waker.wake(8), Woken::Gone);
         drop(doorbell);
         assert_eq!(waker.wake(7), Woken::Gone, "the socket goes with its WaitSet");
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A `WaitSet` that does not read fills its socket's queue: each further wake-up still
+    /// counts as sent, since a datagram is already pending, and no failure is counted.
+    /// Draining takes every datagram.
+    #[test]
+    fn a_full_socket_counts_as_woken_and_a_drain_empties_it() {
+        let directory = directory("full");
+        let doorbell = Doorbell::bind(&directory, 5).expect("bind");
+        let waker = Waker::new(&directory).expect("waker");
+        let before = super::failed_notifications();
+        for _ in 0..10_000 {
+            assert_eq!(waker.wake(5), Woken::Sent);
+        }
+        assert_eq!(super::failed_notifications(), before, "a full queue is no failure");
+        doorbell.drain();
+        let mut byte = [0_u8; 1];
+        assert!(doorbell.socket().recv(&mut byte).is_err(), "the drain took every datagram");
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A send that fails for another reason than a gone socket is counted, and the `WaitSet`
+    /// is not taken for gone: here the socket directory is a file.
+    #[test]
+    fn a_wake_up_that_cannot_be_sent_is_counted_as_failed() {
+        let directory = directory("failed");
+        std::fs::remove_dir(directory.join("waitsets")).expect("remove");
+        std::fs::write(directory.join("waitsets"), b"").expect("a file in its place");
+        let waker = Waker::new(&directory).expect("waker");
+        let before = super::failed_notifications();
+        assert_eq!(waker.wake(9), Woken::Failed);
+        assert!(super::failed_notifications() > before, "the failure is counted");
         std::fs::remove_dir_all(directory).expect("remove");
     }
 

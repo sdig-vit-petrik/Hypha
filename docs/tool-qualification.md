@@ -71,13 +71,13 @@ comes from testing the built library, not from the compiler:
 | GoogleTest, `ctest` | `libgtest-dev` and `cmake` of Ubuntu 26.04 | Runs the C++ tests; its XML feeds the report | As above |
 | `cargo-llvm-cov` with `llvm-tools-preview` | 0.9.1; the LLVM of Rust 1.89.0 | Line coverage, the 80 % gate of NFR-10 (`scripts/coverage.sh`) | Coverage only adds evidence; a defect could overstate it |
 | Miri | `nightly-2026-11-14` | Undefined behaviour in the crates without transport, and the `hypha_shm` ring and masks (`scripts/miri.sh`) | A finding fails the run |
-| `loom` | 0.7.3 (`Cargo.lock`) | The orderings of the `hypha_shm` ring and masks (`scripts/loom.sh`) | The models are tests of `hypha_shm`; a model that misses an ordering is a gap of the model |
+| `loom` | 0.7.3 (`Cargo.lock`) | The orderings of the `hypha_shm` ring, masks, subscriber entries and wake-up flag (`scripts/loom.sh`), a run of `scripts/qualify.sh` | Weakened orderings and planted bugs fail the models (`docs/design/shm-transport.md` §6.6). A load never reads a store that comes later (load buffering), so an ordering that only forbids that rests on argument; a model that misses an ordering is a gap of the model |
 | `proptest` | 1.12.0 (`Cargo.lock`) | Property tests of the parsers and decoders (NFR-08) | A failing case is kept and replayed |
 | `cargo-fuzz`, libFuzzer | 0.13.2; `nightly-2026-11-14` | The fuzz targets of each parser and decoder (`scripts/fuzz.sh`) | A crash fails the run |
 | AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer | GCC of Ubuntu 26.04 | The C++ tests (`scripts/sanitize.sh`) | A report fails the run; the library itself is not instrumented (failure-analysis O-9) |
 | `clippy` | 1.89.0 | The lints of the coding standard ([rust-style.md](rust-style.md)) | `check.sh` runs it with warnings denied |
 | `cargo-deny` | 0.22.0 | Advisories, licences and sources of the dependencies | `check.sh` |
-| `cargo-mutants` | Not pinned | Mutation testing of the pure crates (`scripts/mutants.sh`) | Not in the builder image (§6) |
+| `cargo-mutants` | 27.1.0 | Mutation testing of the pure crates and the lock-free files of `hypha_shm` (`scripts/mutants.sh`, `--shm`) | A defect could report a mutant as killed and overstate the tests. It changes only a copy of the tree. It runs by hand, not in `scripts/qualify.sh` |
 | `scripts/traceability.py`, `scripts/qualify.sh` | This tree | The traceability table and the qualification report | `scripts/test_traceability.py`, run by `check.sh` |
 | The `check-*.sh` scripts | This tree | The structure, size, feature, symbol and dependency rules | Each names what it checks in its header; `check.sh` runs them |
 | `clang-tidy` | Ubuntu 26.04 package | The C++ coding standard (`scripts/clang-tidy.sh`, [cpp-style.md](cpp-style.md)) | A finding fails the run; a check missing from a version could hide a defect |
@@ -96,5 +96,4 @@ change that review and the tests see.
 | The compiler route for `aarch64-unknown-linux-gnu`: Ferrocene does not qualify it | `rustc` |
 | A build and test of this tree with Ferrocene | `rustc` |
 | Nothing checks that a release is built without `sccache` | `sccache` |
-| `cargo-mutants` is not pinned and not in the builder image | `cargo-mutants` |
 | No evidence for the C++ compiler beyond testing its output | GCC |

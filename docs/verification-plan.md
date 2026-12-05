@@ -14,24 +14,30 @@ at one commit. The version is the commit and the C ABI revision; the report name
 
 ## 2. Techniques and pass criteria
 
-| Technique | How | Pass criterion |
-|---|---|---|
-| Functional testing of each requirement | The Rust tests (`cargo nextest`) and the C++ tests (`ctest`) that [traceability.toml](traceability.toml) names for it | Every test named ran and passed. Every safety requirement (class SR) is verified, or open with a recorded gap |
-| Boundary values and equivalence classes | The boundary tests of the C interface (`hypha_ffi/abi_boundary_values`, `parameter_boundary`, `status_and_schema_boundary` and the others), and `proptest` over the parsers and decoders (NFR-08) | As above |
-| Interface testing | `hypha_ffi/argument_preamble`: a row for every function of the C header, with its null and invalid arguments | As above; a function without a row fails |
-| Structural coverage | `scripts/coverage.sh`: line coverage of the Rust tests | The core crates cover at least 80 % of their lines (NFR-10). The report gives the coverage of each crate of the item |
-| Dynamic analysis | Miri (`scripts/miri.sh`), AddressSanitizer with UndefinedBehaviorSanitizer and ThreadSanitizer over the C++ tests (`scripts/sanitize.sh`) | No finding |
-| Fuzzing | `scripts/fuzz.sh`: each fuzz target of a parser or decoder, 60 s by default | No crash |
-| Static analysis and the coding standard | Clippy with `-D warnings` (`test.sh`) and the checks of `check.sh` ([rust-style.md](rust-style.md)); clang-tidy over the C++ SDK (`scripts/clang-tidy.sh`, [cpp-style.md](cpp-style.md)) | No finding |
-| Traceability | `scripts/traceability.py render --verify` in `check.sh` | Every requirement has an entry and every C, R or F failure mode a safety requirement |
-| Performance | `scripts/rated-load.sh`, `scripts/overload.sh` | Reported only: no limit holds until a reference platform is defined (NFR-03, NFR-05) |
+| Technique | IEC 61508-3 | How | Pass criterion |
+|---|---|---|---|
+| Functional testing of each requirement | Table A.5, functional and black-box testing (B.3) | The Rust tests (`cargo nextest`) and the C++ tests (`ctest`) that [traceability.toml](traceability.toml) names for it | Every test named ran and passed. Every safety requirement (class SR) is verified, or open with a recorded gap |
+| Boundary values and equivalence classes | Table B.2, boundary value analysis; Table B.3, equivalence classes | The boundary tests of the C interface (`hypha_ffi/abi_boundary_values`, `parameter_boundary`, `status_and_schema_boundary` and the others), and `proptest` over the parsers and decoders (NFR-08) | As above |
+| Interface testing | Table A.5, interface testing | `hypha_ffi/argument_preamble`: a row for every function of the C header, with its null and invalid arguments | As above; a function without a row fails |
+| Structural coverage | Table B.2, structural test coverage | `scripts/coverage.sh`: line coverage of the Rust tests | The core crates cover at least 80 % of their lines (NFR-10). The report gives the coverage of each crate of the item |
+| Dynamic analysis | Tables A.5 and A.9, dynamic analysis and testing (B.2) | Miri (`scripts/miri.sh`), AddressSanitizer with UndefinedBehaviorSanitizer and ThreadSanitizer over the C++ tests (`scripts/sanitize.sh`) | No finding |
+| Model checking | Table A.9, formal verification | The loom models of the lock-free words of `hypha_shm` (`scripts/loom.sh`, `docs/design/shm-transport.md` §6.6): every interleaving of each model, with no preemption bound | Every model passes. It covers the model's size and loom's memory model only: a load never reads a later store, and the paths §6.6 lists are not modelled |
+| Fault injection | 7.4.2.8 and 7.4.2.9, independence of a faulty peer (TR-11) | The fault tests of `hypha_shm` (`docs/design/shm-transport.md` §9): a peer killed at each step, chosen and seeded values in every shared word, endpoints that join and leave | Every test passes |
+| Fuzzing | Table B.2, error guessing | `scripts/fuzz.sh`: each fuzz target of a parser or decoder, 60 s by default | No crash |
+| Mutation testing | Table B.2, error seeding | `scripts/mutants.sh` over the pure core crates, and with `--shm` over the lock-free files of `hypha_shm`. It takes hours, so it runs by hand before a release, not in `scripts/qualify.sh` | Each surviving mutant is killed by a new test or has a written reason at the code it changes: an equivalent mutant, or one that only a loom model reaches |
+| Static analysis and the coding standard | Table A.9, static analysis (B.8); Table A.4, design and coding standards (B.1) | Clippy with `-D warnings` (`test.sh`) and the checks of `check.sh` ([rust-style.md](rust-style.md)); clang-tidy over the C++ SDK (`scripts/clang-tidy.sh`, [cpp-style.md](cpp-style.md)) | No finding |
+| Traceability | Table A.9, forward and backward traceability | `scripts/traceability.py render --verify` in `check.sh` | Every requirement has an entry and every C, R or F failure mode a safety requirement |
+| Performance | Table A.5, performance testing (B.6) | `scripts/rated-load.sh`, `scripts/overload.sh` | Reported only: no limit holds until a reference platform is defined (NFR-03, NFR-05) |
+
+The column names the table and row of IEC 61508-3:2010 (Annex A and B) that each
+technique serves. The author made the mapping; the assessor checks it.
 
 The tools and the evidence that each is fit for use are in
 [tool-qualification.md](tool-qualification.md).
 
 ## 3. The report
 
-`scripts/qualify.sh` runs every technique of §2 on one commit and writes
+`scripts/qualify.sh` runs every technique of §2 but mutation testing on one commit and writes
 `target/qualification/report.md`. The report gives:
 
 - the commit, the C ABI revision, the host, the compilers and the builder image;
@@ -50,6 +56,4 @@ Its exit status is in the header of `scripts/qualify.sh`. A release needs status
 | Each line of the item that no test runs is neither justified nor removed. This needs a coverage run on Linux, in the builder image | #604 |
 | Branch coverage is not measured: it needs a nightly compiler | #604 |
 | The C++ tests add no coverage figure | #604 |
-| The loom models (`scripts/loom.sh`) are not part of `scripts/qualify.sh` | #593 |
-| Fault injection and process kills of `hypha_shm` | #593 |
 | Independent verification | #598 |

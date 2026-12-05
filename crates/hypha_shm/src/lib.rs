@@ -81,6 +81,9 @@ pub mod waitset;
 #[cfg(target_os = "linux")]
 mod wake;
 
+#[cfg(all(test, target_os = "linux"))]
+mod fault_tests;
+
 pub use hypha_core::port::stream::stream_service_name;
 
 #[cfg(target_os = "linux")]

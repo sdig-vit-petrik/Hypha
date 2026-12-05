@@ -215,6 +215,13 @@ impl Segment {
         self.control.atomics_u64(segment::LATCH.saturating_mul(WORD), 1)?.first()
     }
 
+    /// Every word of the control part, for the fault tests to write into.
+    #[cfg(test)]
+    pub(crate) fn control_words(&self) -> &[AtomicU64] {
+        let words = self.shape.payload_offset().checked_div(WORD).unwrap_or(0);
+        self.control.atomics_u64(0, words).unwrap_or_default()
+    }
+
     /// The byte offset of slot `slot` in the payload part.
     pub(crate) fn slot_offset(&self, slot: usize) -> Option<usize> {
         (slot < self.shape.slots).then(|| slot.checked_mul(self.shape.slot_size)).flatten()

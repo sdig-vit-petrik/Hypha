@@ -236,7 +236,9 @@ pub(crate) fn nodes(directory: &Path) -> Result<Vec<NodeRecord>, PortError> {
     reason = "a failed setup is a test failure"
 )]
 mod tests {
-    use super::{Access, Liveness, NodeFile, Registry, nodes, probe};
+    use hypha_core::port::PortError;
+
+    use super::{Access, BACKEND_LOCK_TIMEOUT, Liveness, NodeFile, Registry, nodes, probe};
 
     fn directory(label: &str) -> std::path::PathBuf {
         let directory =
@@ -276,6 +278,16 @@ mod tests {
         assert_eq!(probe(&directory, id), Liveness::Gone);
         assert!(nodes(&directory).expect("nodes").is_empty());
         std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A registry lock held past `LOCK_TIMEOUT` is refused with its status, never waited
+    /// for longer: a frozen process of the domain blocks no other (§9, Deadlock).
+    #[test]
+    fn a_lock_held_past_the_timeout_is_refused() {
+        let directory = directory("registry_timeout");
+        let _held = Registry::lock(&directory, Access::Write).expect("the first lock");
+        let refused = Registry::lock(&directory, Access::Read).map(|_| ());
+        assert_eq!(refused, Err(PortError::Backend(BACKEND_LOCK_TIMEOUT)));
     }
 
     /// SHM-C1: a node file nobody locks is a dead node.

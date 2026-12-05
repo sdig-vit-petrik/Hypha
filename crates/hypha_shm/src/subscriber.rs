@@ -170,7 +170,10 @@ impl StreamReader {
                 missed = Missed::BorrowLimit;
                 continue;
             }
-            while let Some(slot) = ring.pop() {
+            // At most one pop per entry the ring holds (SHM-R5): a ring that keeps refilling
+            // or names no slot of the pool is read again next time.
+            for _ in 0..ring.capacity() {
+                let Some(slot) = ring.pop() else { break };
                 let Some(slot) =
                     usize::try_from(slot).ok().filter(|slot| *slot < reader.segment.shape().slots)
                 else {
@@ -450,8 +453,25 @@ impl Subscriber {
     }
 }
 
+#[cfg(test)]
+impl Subscriber {
+    /// Read the control segment and the subscriber slot of the first stream.
+    pub(crate) fn with_entry<R>(&self, read: impl FnOnce(&Control, usize) -> R) -> Option<R> {
+        let entry = &self.streams.first()?.entry;
+        Some(read(&entry.control, entry.index))
+    }
+
+    /// True once the first stream has mapped publisher port `id`: at a receive after the
+    /// port joined the table.
+    pub(crate) fn maps_port(&self, id: u64) -> bool {
+        self.streams.first().is_some_and(|stream| {
+            locked(&stream.ports).readers.iter().any(|(reader, _)| reader.id == id)
+        })
+    }
+}
+
 /// The streams of the domain `spec` may select. A literal topic that a subscription names by
-/// its hash needs no listing.
+/// its hash needs no listing: the listing would find the same stream, or none, at a cost.
 fn candidate_streams(
     directory: &std::path::Path,
     spec: &TopicSpec,
@@ -528,3 +548,26 @@ impl Drop for Sample {
 
 /// A weak handle on a stream entry, for a listener.
 pub(crate) type EntryHandle = Weak<StreamEntry>;
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+mod tests {
+    use hypha_core::port::{PortError, TopicSpec};
+
+    use super::candidate_streams;
+
+    /// A domain with no stream yet has no `streams` directory: a pattern matches nothing.
+    /// Any other failure to list it is an error, never an empty match.
+    #[test]
+    fn the_streams_of_a_domain_are_listed_or_the_failure_is_reported() {
+        let directory =
+            std::env::temp_dir().join(format!("hypha_shm_candidates_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("create");
+        let pattern = TopicSpec::new("/a/*").with_type("std_msgs/String");
+        assert_eq!(candidate_streams(&directory, &pattern).map(|streams| streams.len()), Ok(0));
+        std::fs::write(directory.join("streams"), b"").expect("a file in its place");
+        assert!(matches!(candidate_streams(&directory, &pattern), Err(PortError::Backend(_))));
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+}
