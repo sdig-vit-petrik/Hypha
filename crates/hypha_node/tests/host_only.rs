@@ -33,6 +33,19 @@ fn a_process_without_the_replay_refuses_an_invalid_switch() {
     assert_eq!(refused, Err(Error::InvalidArgument));
 }
 
+#[test]
+fn an_invalid_memory_lock_switch_refuses_the_node_and_an_off_one_does_not() {
+    let name = hypha_testkit::unique_name("host_only_mlock");
+    hypha_testkit::set_env("HYPHA_MLOCK", "yes");
+    let refused = safe::node_create(&name, None, None).map(drop);
+    assert_eq!(refused, Err(Error::InvalidArgument));
+    assert!(hypha_node::last_error::last_error().contains("HYPHA_MLOCK"));
+    hypha_testkit::set_env("HYPHA_MLOCK", "0");
+    let created = safe::node_create(&name, None, None).map(drop);
+    hypha_testkit::remove_env("HYPHA_MLOCK");
+    assert_eq!(created, Ok(()), "0 leaves the default behaviour");
+}
+
 /// A step that does nothing: no test of this binary runs one.
 struct IdleStep;
 

@@ -199,11 +199,13 @@ pub fn node_name(node: &HyphaNode) -> &str {
 /// then name its file. Without `config` the node loads `parameter_file`, or no file.
 ///
 /// `HYPHA_USE_SIM_TIME=1` alone puts the node in the replay lockstep;
-/// `HYPHA_OPEN_LOOP=1` with it is a ROS-style open-loop playback (#102).
+/// `HYPHA_OPEN_LOOP=1` with it is a ROS-style open-loop playback (#102). `HYPHA_MLOCK=1`
+/// locks the process's memory first (`mlockall`, #590).
 ///
 /// # Errors
-/// `InvalidArgument` for an invalid name, file, parameter, `HYPHA_USE_SIM_TIME` or
-/// `HYPHA_OPEN_LOOP`, or a set `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`;
+/// `InvalidArgument` for an invalid name, file, parameter, `HYPHA_USE_SIM_TIME`,
+/// `HYPHA_OPEN_LOOP` or `HYPHA_MLOCK`, for `HYPHA_MLOCK=1` where the system refuses the
+/// lock, or a set `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`;
 /// `InvalidState` for a name an alive node holds; the transport's error otherwise.
 pub fn node_create(
     name: &str,
@@ -216,6 +218,7 @@ pub fn node_create(
     let parameter_path = config.parameter_file.as_deref();
     let source = crate::timeline::source();
     let mode = source.mode()?;
+    lock_memory_when_asked()?;
     let node_name = effective_node_name(name, parameters)?;
     let slow_callback_ms = parameters.log_table().and_then(hypha_log::slow_callback_ms);
     let transport = crate::backend::Transport::with_name(&node_name).map_err(|cause| {
@@ -287,6 +290,25 @@ pub fn node_create(
     // (`cycle/registration.rs`), so a node with only plain callbacks is on no one's list.
     hypha_sys::signal::install();
     Ok(Arc::new(node))
+}
+
+/// Lock the memory of the process when `HYPHA_MLOCK` is on. A deployment switch, not a
+/// parameter: the same file runs on a host that may not lock memory. A refusal fails the
+/// creation with `InvalidArgument` and the system's error.
+fn lock_memory_when_asked() -> Result<(), Error> {
+    let asked = hypha_core::parameters::switch_from_env("HYPHA_MLOCK")
+        .map_err(|cause| crate::last_error::refuse(Error::InvalidArgument, &cause))?;
+    if !asked {
+        return Ok(());
+    }
+    hypha_sys::lock_memory().map_err(|cause| {
+        let reason = format!(
+            "HYPHA_MLOCK=1: the memory cannot be locked: {cause}; the limit RLIMIT_MEMLOCK or \
+             the capability CAP_IPC_LOCK must cover the process and its shared-memory pools"
+        );
+        log::error!(target: "hypha", "hypha: {reason}");
+        crate::last_error::refuse(Error::InvalidArgument, &reason)
+    })
 }
 
 /// Stop `node` and release its default `WaitSet`, with its cycles and every registration

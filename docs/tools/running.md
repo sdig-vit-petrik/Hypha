@@ -67,7 +67,11 @@ cpus = [2, 3]          # Linux: the CPUs it may run on; sched_setaffinity
   class, and it is not restarted:
   `[hypha launch] 'controller' cannot run with its nice, scheduler or cpus: Permission denied ...`.
   With scheduling keys set, an `exec` the system refuses to run (`EACCES`) is reported the same way.
-- Page-locking a node's memory (`mlockall`) runs in the node's own process and is not a unit key.
+- Page-locking a node's memory (`mlockall`) runs in the node's own process and is not a unit key: set
+  `HYPHA_MLOCK=1` in `[units.env]`. Node creation then locks the memory now and in the future. A refusal
+  (`EPERM` without `CAP_IPC_LOCK`, `ENOMEM` past `RLIMIT_MEMLOCK`) logs the system's error and fails node
+  creation: `runNode` exits 70, like any refused creation, and the supervisor restarts the unit. The lock covers the node's mapped shared-memory pools, so the
+  limit must hold the process's memory and its pools (`HYPHA_BOUNDED_MEMORY=1` sizes them up front).
 
 A unit may not be named `hypha_launch_setup`: `up` uses that window while it builds the session. Every
 unit starts with the environment of the `up` command (also when a tmux server already runs) plus its own
