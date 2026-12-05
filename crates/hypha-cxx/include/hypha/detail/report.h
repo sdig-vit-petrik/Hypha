@@ -24,6 +24,11 @@ struct StepSamples
 /// the step with the most samples, whose bound an output that sends once per sample copies.
 std::string perStepText(const std::string& output, uint32_t bound, const StepSamples* busiest);
 
+/// The failure of output @p output, which sends on @p topic (empty when it has none), for a
+/// sample of @p bytes past its payload @p bound (#499). Zero is no bound the output declared.
+std::string
+tooLargeText(const std::string& output, const std::string& topic, size_t bytes, uint64_t bound);
+
 /// How often a recurring fault repeats in the log, in seconds.
 inline constexpr double FAULT_REPEAT_PERIOD_SECONDS = 10.0;
 
