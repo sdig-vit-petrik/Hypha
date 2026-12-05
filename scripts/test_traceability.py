@@ -85,7 +85,8 @@ COBERTURA = """\
   <class filename="crates/alpha/src/lib.rs"><methods><method><lines>
     <line number="1" hits="4"/></lines></method></methods>
     <lines><line number="1" hits="4"/><line number="2" hits="0"/></lines></class>
-  <class filename="crates/alpha/src/send.rs"><lines><line number="1" hits="1"/></lines></class>
+  <class filename="crates/alpha/src/send.rs"><lines><line number="1" hits="1" branch="true"
+    condition-coverage="50% (1/2)"/></lines></class>
   <class filename="crates/gamma/src/lib.rs"><lines><line number="1" hits="0"/></lines></class>
   <class filename="crates/alpha/tests/sends.rs"><lines><line number="1" hits="0"/></lines></class>
 </classes></package></packages></coverage>
@@ -344,11 +345,56 @@ class Report(unittest.TestCase):
         traceability.read_coverage(tree.write("cobertura.xml", COBERTURA), results)
         with mock.patch.object(traceability, "item_crates", return_value=["alpha", "beta"]):
             text, open_count, _ = traceability.build_report(tree.root, requirements, results)
-        self.assertIn("| alpha | 3 | 1 | 66.7 % |", text)
-        self.assertIn("| beta | 0 | 0 | no lines |", text)
-        self.assertIn("| the item | 3 | 1 | 66.7 % |", text)
+        self.assertIn("| alpha | 3 | 1 | 66.7 % | not measured |", text)
+        self.assertIn("| beta | 0 | 0 | no lines | not measured |", text)
+        self.assertIn("| the item | 3 | 1 | 66.7 % | not measured |", text)
         self.assertNotIn("gamma", text, "a crate outside the item")
         self.assertEqual(open_count, 0, "coverage verifies no requirement")
+
+        traceability.read_branches(tree.write("branches.xml", COBERTURA), results)
+        with mock.patch.object(traceability, "item_crates", return_value=["alpha", "beta"]):
+            text, _, _ = traceability.build_report(tree.root, requirements, results)
+        self.assertIn("| alpha | 3 | 1 | 66.7 % | 50.0 % (1/2) |", text)
+        self.assertIn("| beta | 0 | 0 | no lines | no branches |", text)
+        self.assertIn("| the item | 3 | 1 | 66.7 % | 50.0 % (1/2) |", text)
+
+    def test_a_coverage_mark_covers_its_block_and_nothing_past_it(self) -> None:
+        source = [
+            "fn f() -> u8 {",  # 1
+            "    match g() {",  # 2
+            "        Ok(v) => v,",  # 3
+            "        Err(cause) => { // COVERAGE: the kernel never refuses here",  # 4
+            "            log(cause);",  # 5
+            "            0",  # 6
+            "        }",  # 7
+            "        Err(_) => 1,",  # 8
+            "    }",  # 9
+            "    // COVERAGE: no caller passes zero",  # 10
+            "    let x = 2;",  # 11
+            "",  # 12
+            "    x",  # 13
+            "}",  # 14
+            "#[cfg(test)]",  # 15
+            "mod tests {",  # 16
+            "    fn h() {}",  # 17
+            "}",  # 18
+            "fn after() {}",  # 19
+        ]
+        left_out, marks = traceability.marked_lines(source)
+        self.assertEqual(marks[4], {4, 5, 6, 7}, "a trailing mark: its line and its block")
+        self.assertEqual(marks[10], {11, 12, 13}, "an own-line mark: up to the closing line")
+        self.assertEqual(left_out - {4, 5, 6, 7, 11, 12, 13}, {15, 16, 17, 18}, "a test module")
+        self.assertNotIn(19, left_out)
+
+    def test_an_unmarked_uncovered_line_and_a_stale_mark_are_named(self) -> None:
+        tree = Tree(self)
+        tree.write("crates/alpha/src/lib.rs", "fn a() {\n    b();\n}\n")
+        tree.write("crates/alpha/src/send.rs", "// COVERAGE: never taken\nfn s() {}\n")
+        cobertura = tree.write("cobertura.xml", COBERTURA)
+        with mock.patch.object(traceability, "REPO", tree.root):
+            unmarked, stale = traceability.uncovered_lines(cobertura, ["alpha"])
+        self.assertEqual(unmarked, ["crates/alpha/src/lib.rs:2"])
+        self.assertEqual(stale, ["crates/alpha/src/send.rs:1"], "a mark over lines all run")
 
     def test_a_measurement_whose_limits_failed_changes_no_exit_status(self) -> None:
         for outcome in ("pass", "limits-fail"):

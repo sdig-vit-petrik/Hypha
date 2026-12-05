@@ -84,7 +84,7 @@ run_step overload_latency scripts/overload.sh isolation-latency "$out/isolation-
 overload_latency_status=$?
 
 # A coverage file of an earlier run would count as the coverage of this one.
-rm -f coverage/cobertura.xml
+rm -f coverage/cobertura.xml coverage/cobertura-branch.xml
 run_step clang_tidy scripts/clang-tidy.sh
 clang_tidy_status=$?
 run_step coverage scripts/coverage.sh
@@ -92,6 +92,9 @@ coverage_status=$?
 coverage_file=()
 if [[ -f coverage/cobertura.xml ]]; then
   coverage_file=(--coverage coverage/cobertura.xml)
+fi
+if [[ -f coverage/cobertura-branch.xml ]]; then
+  coverage_file+=(--branch-coverage coverage/cobertura-branch.xml)
 fi
 run_step miri scripts/miri.sh
 miri_status=$?
