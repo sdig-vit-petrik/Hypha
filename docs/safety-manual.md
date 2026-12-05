@@ -230,6 +230,8 @@ No latency, load or endurance figure has been measured on a reference platform
   [tool-qualification.md](tool-qualification.md).
 - What the verification runs and what each run must show:
   [verification-plan.md](verification-plan.md).
+- How the work is managed, and the roles not yet filled:
+  [safety-plan.md](safety-plan.md).
 
 On the target, the integrator's validation should show that:
 
