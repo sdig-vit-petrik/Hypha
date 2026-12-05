@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_core::frame_validation::FrameValidator;
 use hypha_core::port::PortError;
+use hypha_testkit::unique_name;
 
 use super::{SCHEMA_HASH, Schedule, send, spec};
 use crate::layout::{control, publisher_entry, segment, subscriber_entry};
@@ -183,8 +184,9 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
     let log = Log::capture();
     for (name, write, expect) in rows {
         let logged_before = log.text().len();
-        let topic = format!("/corruption/{}", name.replace(' ', "_"));
-        let transport = Transport::with_name("corruption").expect("a transport");
+        let run = unique_name(&format!("corruption_{}", name.replace(' ', "_")));
+        let topic = format!("/{run}");
+        let transport = Transport::with_name(&run).expect("a transport");
         let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
         let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
         let checks = FrameValidator::new(Some(SCHEMA_HASH));
@@ -259,9 +261,10 @@ impl Log {
 #[test]
 fn any_value_in_any_shared_word_gives_a_documented_result() {
     let mut schedule = Schedule(0x593);
-    let transport = Transport::with_name("corruption_sweep").expect("a transport");
+    let run = unique_name("corruption_sweep");
+    let transport = Transport::with_name(&run).expect("a transport");
     for case in 0..400 {
-        let topic = format!("/corruption/sweep/{case}");
+        let topic = format!("/{run}/{case}");
         let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
         let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
         let checks = FrameValidator::new(Some(SCHEMA_HASH));
@@ -419,9 +422,11 @@ fn header_word(subscriber: &Subscriber, index: usize, change: fn(u64) -> u64) {
 /// first receive adds one mapping of the slots, and it is read-only.
 #[test]
 fn a_subscriber_maps_the_slots_read_only() {
-    let transport = Transport::with_name("corruption_maps").expect("a transport");
-    let publisher = transport.publish(&spec("/corruption/maps", DEPTH)).expect("a publisher");
-    let subscriber = transport.subscribe(&spec("/corruption/maps", DEPTH)).expect("a subscriber");
+    let run = unique_name("corruption_maps");
+    let topic = format!("/{run}");
+    let transport = Transport::with_name(&run).expect("a transport");
+    let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
+    let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
     let file = format!("/p{}", publisher.port_id());
     let offset = publisher.with_segment(|segment| segment.shape().payload_offset());
     let slot_maps = || -> Vec<String> {
