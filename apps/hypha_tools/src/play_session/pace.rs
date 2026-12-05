@@ -35,8 +35,9 @@ impl Schedule {
         }
     }
 
-    /// Makes `log_time` due at `now` when it was due earlier. In the lockstep a barrier that
-    /// ends late then shows as a pause, and the replay goes on at the rate, with no catch-up.
+    /// Makes `log_time` due at `now` when it was due earlier. In the lockstep `now` is the
+    /// instant the chunk's `/clock` went out: a barrier that outlasts the pace then shows as
+    /// a pause, and the replay goes on at the rate, with no catch-up.
     pub(super) fn absorb_late(&mut self, log_time: u64, now: Instant, rate: f64) {
         if self.deadline(log_time, rate).is_some_and(|due| due < now) {
             self.reanchor(log_time, now);
