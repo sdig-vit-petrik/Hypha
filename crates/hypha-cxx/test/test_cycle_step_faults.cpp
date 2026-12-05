@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 #include <std_msgs/Bool.h>
 #include <std_msgs/Float64.h>
+#include <std_msgs/String.h>
 
 #include <chrono>
 #include <cmath>
@@ -81,6 +82,18 @@ struct AllocatingStep
     void operator()(const hypha::CycleTime&) const
     {
         throw std::bad_alloc();
+    }
+};
+
+struct LongSendStep
+{
+    hypha::Output<std_msgs::String>* output;
+
+    void operator()(const hypha::CycleTime&) const
+    {
+        std_msgs::String text;
+        text.data = std::string(100, 'x');
+        this->output->send(text);
     }
 };
 
@@ -186,6 +199,28 @@ TEST_F(CycleStepFaultFixture, AnAllocationFailureInTheStepReportsResourceLimit)
     EXPECT_FALSE(run.ok());
     EXPECT_EQ(run.reason(), hypha::StopReason::RuntimeFailed);
     EXPECT_EQ(run.status(), hypha::Status::ResourceLimit);
+}
+
+TEST_F(CycleStepFaultFixture, ASampleLargerThanItsOutputsBoundNamesTheOutputTheTopicAndTheBound)
+{
+    hypha::Node&                    nodeRef = *this->node;
+    hypha::Cycle                    cycle("cycle_step_too_large");
+    hypha::Output<std_msgs::String> command{cycle, "command", hypha::maxPayloadDynamic(16)};
+    cycle.setRate(hypha::Hz(10.0));
+    ASSERT_TRUE(cycle.start(nodeRef, LongSendStep{&command}).has_value());
+
+    ::testing::internal::CaptureStderr();
+    hypha_test::advance(100_ms);
+    const hypha::RunResult run = nodeRef.runFor(1_ms);
+    const std::string      log = ::testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(run.reason(), hypha::StopReason::RuntimeFailed);
+    EXPECT_EQ(run.status(), hypha::Status::TooLarge);
+    EXPECT_NE(log.find("output 'command' (" + faultTopic("fault_output") + ")"), std::string::npos)
+        << log;
+    EXPECT_NE(
+        log.find("a sample of 104 bytes is larger than its bound, 16 bytes"), std::string::npos
+    ) << log;
 }
 
 /// A raw publisher of Float64 frames on @p topic, which sends any bytes.

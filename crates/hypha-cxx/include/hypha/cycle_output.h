@@ -231,6 +231,8 @@ class Output final : public Port
             return bound;
         }
         this->endpoint_ = endpoint;
+        this->boundTopic_ = *resolved;
+        this->payloadBound_ = options.qos.max_payload_dynamic;
         this->enabled_ = true;
         return HYPHA_STATUS_OK;
     }
@@ -278,6 +280,14 @@ class Output final : public Port
             if (reserved == HYPHA_STATUS_RESOURCE_LIMIT) {
                 this->failPerStep(this->topic_.paramName, this->settings_.perStep);
             }
+            if (reserved == HYPHA_STATUS_TOO_LARGE) {
+                this->failStep(
+                    reserved,
+                    detail::tooLargeText(
+                        this->topic_.paramName, this->boundTopic_, length, this->payloadBound_
+                    )
+                );
+            }
             if (reserved != HYPHA_STATUS_OK) {
                 throw std::runtime_error(
                     "hypha: output send failed: " + std::string(Status(reserved).name())
@@ -308,9 +318,12 @@ class Output final : public Port
         }
     }
 
-    detail::TopicSource               topic_;
-    detail::EndpointSettings          settings_;
-    uint32_t                          index_{0};
+    detail::TopicSource      topic_;
+    detail::EndpointSettings settings_;
+    uint32_t                 index_{0};
+    /// The topic and payload bound the output was bound with, named when a sample is too large.
+    std::string                       boundTopic_;
+    uint64_t                          payloadBound_{0};
     HyphaPublisher*                   endpoint_{nullptr};
     bool                              enabled_{false};
     bool                              tableRefused_{false};
