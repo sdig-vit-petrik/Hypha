@@ -14,6 +14,14 @@ pub enum Wake {
     Interrupted,
 }
 
+/// The `ppoll` limit of a timeout, to the nanosecond.
+fn timespec_of(timeout: Duration) -> libc::timespec {
+    libc::timespec {
+        tv_sec: libc::time_t::try_from(timeout.as_secs()).unwrap_or(libc::time_t::MAX),
+        tv_nsec: libc::c_long::from(timeout.subsec_nanos()),
+    }
+}
+
 /// Wait until `fd` is readable, at most `timeout` (`None`: no limit). The timeout is
 /// kept to the nanosecond, not rounded to milliseconds.
 ///
@@ -21,10 +29,7 @@ pub enum Wake {
 /// The failure of `ppoll`, other than an interrupting signal.
 pub fn wait_readable(fd: BorrowedFd<'_>, timeout: Option<Duration>) -> std::io::Result<Wake> {
     let mut poll = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-    let limit = timeout.map(|timeout| libc::timespec {
-        tv_sec: libc::time_t::try_from(timeout.as_secs()).unwrap_or(libc::time_t::MAX),
-        tv_nsec: libc::c_long::from(timeout.subsec_nanos()),
-    });
+    let limit = timeout.map(timespec_of);
     let limit_pointer = limit.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     // SAFETY: `poll` and `limit` live on this stack frame for the whole call, the count is
     // one, and a null signal mask keeps the thread's own mask.
@@ -52,7 +57,21 @@ mod tests {
     use std::os::unix::net::UnixDatagram;
     use std::time::Duration;
 
-    use super::{Wake, wait_readable};
+    use super::{Wake, timespec_of, wait_readable};
+
+    #[test]
+    fn a_timeout_reaches_ppoll_to_the_nanosecond() {
+        let cases: [(Duration, libc::time_t, libc::c_long); 4] = [
+            (Duration::ZERO, 0, 0),
+            (Duration::from_nanos(1_300_000), 0, 1_300_000),
+            (Duration::new(2, 999_999_999), 2, 999_999_999),
+            (Duration::MAX, libc::time_t::MAX, 999_999_999),
+        ];
+        for (timeout, seconds, nanos) in cases {
+            let limit = timespec_of(timeout);
+            assert_eq!((limit.tv_sec, limit.tv_nsec), (seconds, nanos));
+        }
+    }
 
     #[test]
     fn a_socket_with_a_datagram_is_readable_and_an_empty_one_times_out() {

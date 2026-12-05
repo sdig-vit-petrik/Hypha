@@ -1,10 +1,14 @@
 //! The per-registration state of one run: ready flags, due ticks and the bounded turn.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
+use core::time::Duration;
+
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::{
     AttachmentId, Dispatcher, EventOutcome, Progression, RunReport, StopReason, TurnState,
+    time_until,
 };
+use hypha_time::Time;
 
 /// Records each call and drains every attachment at its first event.
 #[derive(Default)]
@@ -82,4 +86,19 @@ fn a_failing_interval_ends_the_turn_with_the_registration_named() {
     let report = state.dispatch_turn(&[5], 8, &mut Failing).expect("the turn ends");
     assert_eq!(report, RunReport::runtime_failed(PortError::Timeout, Some(5)));
     assert_eq!(report.reason, StopReason::RuntimeFailed);
+}
+
+#[test]
+fn a_wait_lasts_until_the_deadline_to_the_nanosecond_and_never_below_zero() {
+    let now = Time::from_nanos(5_000_000_000);
+    let cases = [
+        (1_300_000, Duration::from_nanos(1_300_000)),
+        (1, Duration::from_nanos(1)),
+        (0, Duration::ZERO),
+        (-1_300_000, Duration::ZERO),
+    ];
+    for (ahead, wait) in cases {
+        let deadline = Time::from_nanos(now.nanos() + ahead);
+        assert_eq!(time_until(deadline, now), wait, "a deadline {ahead} ns ahead");
+    }
 }
