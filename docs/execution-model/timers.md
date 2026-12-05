@@ -21,11 +21,8 @@ one periodic registration; there is no timer thread.
 - No rewind. When `/clock` moves back, the timer fires nothing and its run ends with
   `ClockRewound`; `runNode` restarts the process (section 11.1). A host wall-clock step is
   not a rewind.
-- A second rate inside a step is a `CycleTimer`, not a timer ([cpp-api.md](../cpp-api.md)
-  §5.4). The step polls it with `CycleTime`; it ticks on a grid anchored at its first poll
-  (or `start(time)`) on the step's time, so a replay repeats its ticks. A poll gives the
-  grid instants passed since the last poll. It wakes nothing: a tick runs in the first step
-  at or after its instant.
+- A second rate inside a step is not a timer: the step polls its own grid on `CycleTime`
+  ([cpp-api.md](../cpp-api.md) §5.4), so a replay repeats its ticks. It wakes nothing.
 
 ### 11.1 Cycles on simulated time
 
@@ -141,16 +138,10 @@ A plain subscription or `Node::timer` takes no part (#153):
   plain timers too.
 - Rewind: a node on simulated time that reads a lower `/clock` ends its run with
   `ClockRewound`, whatever its `WaitSet` holds (#130).
-- Services: a plain node's server and client are plain callbacks: requests are served and
-  outcomes delivered as they arrive, with no cut and no hold. A client's timeout counts on
-  simulated time, so it does not expire while `/clock` is paused. A `Deferred` answered from a
-  worker thread is outside any replay. The cycle ports (`Requests`, `Calls`, cpp-api.md §8.5)
-  make calls part of the lockstep (section 6.6 item 5,
-  [design/native-services.md](../design/native-services.md) §4).
-- Two modes, one switch. The open loop is the default: every sim-time node follows `/clock`
-  as a ROS node follows a bag, reports no progress, holds no deadline, and warns of a lost
-  replay input instead of failing (replay-flow-control.md §4.6). `HYPHA_ENABLE_LOCKSTEP=1`,
-  set for the whole launch, is the lockstep. No single node enters or leaves the lockstep. A system that needs a deterministic replay is built from
+- Two modes, one switch. The lockstep is the default. `HYPHA_OPEN_LOOP=1`, set for the
+  whole launch, is the open loop: every sim-time node follows `/clock` as a ROS node follows a
+  bag, reports no progress, holds no deadline, and warns of a lost replay input instead of
+  failing (replay-flow-control.md §4.6). No single node enters or leaves the lockstep. A system that needs a deterministic replay is built from
   cycles; one that cannot be, such as a port of ROS nodes, plays in the open loop.
 
 ### 11.3 Design note: one execution model for cycles and plain callbacks (#136)

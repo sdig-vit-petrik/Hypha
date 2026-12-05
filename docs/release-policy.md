@@ -22,7 +22,7 @@ Inside a release line only fixes are made. These do not change:
 | The wire frame format | [interface-specification.md](interface-specification.md), wire frame |
 | The recording format (MCAP layout and metadata) | [tools.md](tools.md) |
 | Source compatibility of the public C++ headers: an application that built against one patch release builds against the next | `crates/hypha-cxx/include/` |
-| The requirements and the assumptions of use | [requirements-specification.md](requirements-specification.md), [failure-analysis.md](failure-analysis.md) §4 |
+| The requirements and the assumptions of use | [requirements-specification.md](requirements-specification.md), [safety-manual.md](safety-manual.md) §7 |
 
 A fix that cannot keep one of these starts a new release line.
 
@@ -56,7 +56,7 @@ enables it for a run; the gate that counts is the local one, `./check.sh` and
 4. The release notes, `docs/releases/X.Y.Z.md`, reviewed in the release's pull request:
    a summary; the breaking changes and the upgrade; the changes, with their issues; the
    known open defects; whether an assumption of use
-   ([failure-analysis.md](failure-analysis.md) §4) changed; the requirements the
+   ([safety-manual.md](safety-manual.md) §7) changed; the requirements the
    qualification did not verify; the platforms tested by hand. The tag and the GitHub
    release are made in one step, never a bare tag, with this file as the text and the
    qualification report attached:

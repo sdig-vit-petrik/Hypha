@@ -52,7 +52,6 @@ fn write_recording(path: &Path) {
 
 fn spawn_player(recording: &Path, extra: &[&str]) -> Killed {
     let player = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(recording)
@@ -103,7 +102,6 @@ fn spawn_peer(parameters: &Path) -> Killed {
     let peer = Command::new(PEER)
         .arg(parameters)
         .env("HYPHA_USE_SIM_TIME", "1")
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

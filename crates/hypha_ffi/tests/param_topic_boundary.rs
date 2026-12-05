@@ -1,3 +1,7 @@
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! The buffer and out-parameter rules of `hypha_param_topic` and
 //! `hypha_cycle_bind_input_supervision`. The port-table rules are tested over the safe
 //! functions in `hypha_node/tests/runtime/ports.rs` and `cycle_rules.rs`.
@@ -88,7 +92,6 @@ struct Outcome {
     detail: String,
     length: usize,
     limits: HyphaSupervisionLimits,
-    ignored: u8,
 }
 
 impl Node {
@@ -110,7 +113,6 @@ impl Node {
             detail: bound.detail,
             length: bound.length,
             limits: bound.limits,
-            ignored: bound.ignored,
         }
     }
 }
@@ -152,23 +154,23 @@ fn a_too_small_buffer_for_a_detail_reports_the_length() {
 }
 
 /// Call with every output filled with a value that a correct call must overwrite.
-fn call_over_garbage(node: &Node, name: &str) -> (HyphaStatus, HyphaSupervisionLimits, u8, usize) {
+fn call_over_garbage(node: &Node, name: &str) -> (HyphaStatus, HyphaSupervisionLimits, usize) {
     let outcome = node.supervision(HYPHA_PORT_INPUT, name, ALL, 128);
-    (outcome.status, outcome.limits, outcome.ignored, outcome.length)
+    (outcome.status, outcome.limits, outcome.length)
 }
 
 #[test]
-fn a_refusal_leaves_the_limits_and_flag_zero_and_reports_its_detail_length() {
+fn a_refusal_leaves_the_limits_zero_and_reports_its_detail_length() {
     let node = Node::with_parameters(KEYS_PARAMETERS);
-    let (status, limits, ignored, length) = call_over_garbage(&node, "");
+    let (status, limits, length) = call_over_garbage(&node, "");
     assert_eq!(status, HyphaStatus::InvalidArgument);
     let reason = "supervision needs a named port";
-    assert_eq!((limits, ignored, length), (HyphaSupervisionLimits::default(), 0, reason.len()));
-    let (status, limits, ignored, length) = call_over_garbage(&node, "colour_port");
+    assert_eq!((limits, length), (HyphaSupervisionLimits::default(), reason.len()));
+    let (status, limits, length) = call_over_garbage(&node, "colour_port");
     assert_eq!(status, HyphaStatus::InvalidArgument);
-    assert_eq!((limits, ignored, length), (HyphaSupervisionLimits::default(), 0, 20));
-    let (status, limits, ignored, length) = call_over_garbage(&node, "unlimited");
+    assert_eq!((limits, length), (HyphaSupervisionLimits::default(), 20));
+    let (status, limits, length) = call_over_garbage(&node, "unlimited");
     assert_eq!(status, HyphaStatus::NotAvailable);
-    assert_eq!((limits, ignored), (HyphaSupervisionLimits::default(), 0));
+    assert_eq!(limits, HyphaSupervisionLimits::default());
     assert!(length > 0);
 }

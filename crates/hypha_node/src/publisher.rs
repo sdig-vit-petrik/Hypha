@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use hypha_core::message::MessageIdentity;
 use hypha_core::port::TopicSpec;
-use hypha_msgs::hypha_msgs::{NodeIntrospection, NodeState};
+use hypha_msgs::hypha_msgs::NodeState;
 
 use crate::node::HyphaNode;
 use crate::qos::{Declaration, HyphaQos, read_declaration};
 use crate::status::{Error, HyphaStatus};
 
-pub(crate) type BackendPublisher = hypha_iceoryx2::Iox2Publisher;
-pub(crate) type BackendLoan = hypha_iceoryx2::Iox2Loan;
+pub(crate) type BackendPublisher = crate::backend::Publisher;
+pub(crate) type BackendLoan = crate::backend::Loan;
 
 /// A sending endpoint. Opaque to the caller.
 pub struct HyphaPublisher {
@@ -27,8 +27,6 @@ pub struct HyphaPublisher {
     /// The sequence number the last frame took. A publisher is still used from one thread
     /// at a time.
     pub(crate) next_sequence: Arc<std::sync::atomic::AtomicU64>,
-    /// The publisher row of the node introspection, removed with this publisher.
-    pub(crate) introspection: crate::introspection::IntrospectionRow,
     /// Set when the node that made this publisher left the bus: nothing is sent then.
     pub(crate) node_left: Arc<std::sync::atomic::AtomicBool>,
     /// The node's count of the samples its own publishers sent; `None` for a publisher of
@@ -78,21 +76,14 @@ impl PublisherSettings {
 }
 
 /// The node's own report topics and the one type each carries.
-const REPORT_TOPICS: [(&str, &str, &str); 2] = [
-    (
-        "state",
-        <NodeState as MessageIdentity>::TYPE_NAME,
-        <NodeState as MessageIdentity>::SCHEMA_HASH,
-    ),
-    (
-        "introspection",
-        <NodeIntrospection as MessageIdentity>::TYPE_NAME,
-        <NodeIntrospection as MessageIdentity>::SCHEMA_HASH,
-    ),
-];
+const REPORT_TOPICS: [(&str, &str, &str); 1] = [(
+    "state",
+    <NodeState as MessageIdentity>::TYPE_NAME,
+    <NodeState as MessageIdentity>::SCHEMA_HASH,
+)];
 
-/// Refuses a publisher of another type than the report's on the node's own `~/state`
-/// or `~/introspection`: a tool reads those topics by their type.
+/// Refuses a publisher of another type than the report's on the node's own `~/state`: a
+/// tool reads that topic by its type.
 fn refuse_a_foreign_report_type(
     node: &HyphaNode,
     name: &str,
@@ -105,6 +96,9 @@ fn refuse_a_foreign_report_type(
     for (suffix, report_type, report_md5) in REPORT_TOPICS {
         let own = format!("~/{suffix}");
         let Ok(resolved_own) = node.resolve_name(&own) else {
+            // COVERAGE: `~/state` of a node name that passed its check is always a valid topic,
+            // and a CLI tool node returned above; if it did not resolve, the check would skip
+            // the report topic.
             continue;
         };
         let foreign = name == resolved_own && !md5.eq_ignore_ascii_case(report_md5);
@@ -166,14 +160,6 @@ pub(crate) fn open_publisher(
         next_sequence: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         node_left: Arc::clone(&node.left),
         node_sent: None,
-        introspection: crate::introspection::IntrospectionRow::new(
-            &node.introspection,
-            crate::introspection::Row::Publisher(hypha_core::introspection::EndpointRow {
-                latched: settings.latch,
-                md5: md5.to_owned(),
-                ..hypha_core::introspection::EndpointRow::new(name, data_type)
-            }),
-        ),
     })
 }
 
@@ -214,6 +200,9 @@ pub(crate) fn send_frame_with(
         crate::loan::lend_frame_or_gap(publisher, payload_len, crate::loan::Fill::Unwritten)?;
     let payload = loan.payload_mut().ok_or(HyphaStatus::Backend)?;
     if payload.len() != payload_len {
+        // COVERAGE: the transport lends a slot that holds at least the bytes asked for, so the
+        // payload is exactly `payload_len` long; a transport that lent less would give
+        // `Backend` here and the loan would be dropped unsent.
         return Err(HyphaStatus::Backend);
     }
     write(payload)?;

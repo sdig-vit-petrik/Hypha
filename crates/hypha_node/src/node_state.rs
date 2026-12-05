@@ -11,7 +11,7 @@
 
 use hypha_core::introspection::{EndpointRow, InputBindingRow, InputRole};
 use hypha_cycle::ExecutionCounters;
-use hypha_msgs::hypha_msgs::{CycleState, NodeCheck, NodeState, RequiredInput};
+use hypha_msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
 
 use crate::cycle::InputCounts;
 use crate::cycle::{
@@ -51,12 +51,6 @@ impl ExecutionHealth {
         self.counters.record_sweep_end(now);
     }
 
-    /// The callbacks invoked, the callbacks that failed and the slow callbacks so far.
-    pub(crate) fn callback_counts(&self) -> (u64, u64, u64) {
-        let snapshot = self.counters.snapshot();
-        (snapshot.callbacks_invoked, snapshot.callback_failures, snapshot.slow_callbacks)
-    }
-
     /// Emit the `node.*` metrics, in the order the metrics ABI documents.
     pub(crate) fn emit_metrics(&self, emit: &mut dyn FnMut(&str, u64)) {
         let snapshot = self.counters.snapshot();
@@ -70,7 +64,7 @@ impl ExecutionHealth {
             u64::try_from(snapshot.last_callback_status).unwrap_or(0),
         );
         emit("node.is_sim_time", u64::from(hypha_time::is_sim_time()));
-        emit("transport.failed_notifications", hypha_iceoryx2::failed_notifications());
+        emit("transport.failed_notifications", crate::backend::failed_notifications());
     }
 }
 
@@ -106,7 +100,6 @@ struct Judged {
     /// The age the verdict compared with the limit.
     age_nanos: u64,
     stagnant: bool,
-    ignored: bool,
     /// Samples the binding never delivered.
     dropped: u64,
     /// The frames its subscriber refused.
@@ -144,7 +137,6 @@ fn state_of(node: &str, judged: &[Judged], checks: Vec<NodeCheck>) -> NodeState 
                     known.age_nanos = binding.age_nanos;
                 }
                 known.stagnant |= binding.stagnant;
-                known.ignored &= binding.ignored;
                 known.dropped = known.dropped.wrapping_add(binding.dropped);
                 known.rejected = known.rejected.max(binding.rejected);
                 known.undecodable = known.undecodable.max(binding.undecodable);
@@ -157,7 +149,6 @@ fn state_of(node: &str, judged: &[Judged], checks: Vec<NodeCheck>) -> NodeState 
                     verdict: binding.verdict,
                     age_nanos: binding.age_nanos,
                     stagnant: binding.stagnant,
-                    ignored: binding.ignored,
                     dropped: binding.dropped,
                     rejected: binding.rejected,
                     undecodable: binding.undecodable,
@@ -191,45 +182,21 @@ fn judged_from(
         ok: view.ok != 0,
         age_nanos: view.age_nanos,
         stagnant: faults & HYPHA_FAULT_STAGNANT != 0,
-        ignored: view.supervision.ignored != 0,
         dropped: health.overrun_total.wrapping_add(health.work_limit_drops_total),
         rejected: counts.rejected,
         undecodable: counts.undecodable,
     }
 }
 
-/// The judgement of every required, wired binding at its cycle's last capture, and one
-/// row per committed cycle. A binding whose cycle cannot be read counts as never arrived.
+/// The judgement of every required, wired binding at its cycle's last capture. A binding
+/// whose cycle cannot be read counts as never arrived.
 fn judge(
     node: &HyphaNode,
     bindings: &[InputBindingRow],
     subscribers: &[EndpointRow],
-) -> (Vec<Judged>, Vec<CycleState>) {
+) -> Vec<Judged> {
     let waitset = crate::locked(&node.default_waitset);
     let cycles = waitset.held().and_then(|set| set.cycles().ok());
-    let mut rows = Vec::new();
-    for cycle in cycles.iter().flat_map(|cycles| cycles.iter()) {
-        if !cycle.is_committed() {
-            continue;
-        }
-        let health = crate::locked(&cycle.snapshots.last_step).health;
-        let steps = crate::locked(&cycle.snapshots.step_times).summary();
-        rows.push(CycleState {
-            name: cycle.name().to_owned(),
-            steps: health.steps,
-            missed_periods: health.missed_periods,
-            last_step_nanos: health.last_step_nanos,
-            max_step_nanos: health.max_step_nanos,
-            overruns: health.overruns,
-            step_p50_nanos: steps.p50_nanos,
-            step_p90_nanos: steps.p90_nanos,
-            step_p99_nanos: steps.p99_nanos,
-            recent_step_p50_nanos: steps.recent_p50_nanos,
-            recent_step_p90_nanos: steps.recent_p90_nanos,
-            recent_step_p99_nanos: steps.recent_p99_nanos,
-            recent_step_max_nanos: steps.recent_max_nanos,
-        });
-    }
     let view_of = |row: &InputBindingRow, subscriber: &EndpointRow| -> Option<Judged> {
         let cycle = cycles.as_ref()?.iter().find(|cycle| cycle.name() == row.cycle)?;
         let index = hypha_cycle::widen(row.index);
@@ -255,26 +222,20 @@ fn judge(
         });
         judged.push(binding);
     }
-    (judged, rows)
+    judged
 }
 
 /// The `~/state` message of `node` now: the input verdicts of its cycles, the checks of its
-/// application, its callback counts, the log engine's losses and whether the process runs on simulated time.
+/// application and the log engine's losses.
 #[must_use]
 pub fn node_state(node: &HyphaNode) -> NodeState {
     let snapshot = node.introspection.snapshot();
-    let (judged, cycles) = judge(node, &snapshot.input_bindings, &snapshot.subscribers);
+    let judged = judge(node, &snapshot.input_bindings, &snapshot.subscribers);
     let checks = crate::locked(&node.checks).all();
-    let mut state = state_of(&snapshot.identity.node, &judged, checks);
-    let (invoked, failures, slow) = node.health.callback_counts();
-    state.callbacks_invoked = invoked;
-    state.callback_failures = failures;
-    state.slow_callbacks = slow;
-    state.cycles = cycles;
+    let mut state = state_of(&node.name, &judged, checks);
     let log = hypha_log::health();
     state.log_lines_dropped = log.console_lines_dropped;
     state.log_write_failures = log.write_failures;
-    state.sim_time = hypha_time::is_sim_time();
     state
 }
 
@@ -366,13 +327,6 @@ mod tests {
     fn the_state_follows_the_ok_bits_not_the_verdicts() {
         let stagnant = inputs_state("n", &judged(&[("/a", RequiredInput::USABLE, false)]));
         assert_eq!(stagnant.state, NodeState::DEGRADED, "a usable stagnant input is not ok");
-        let ignored = inputs_state("n", &judged(&[("/a", RequiredInput::STALE, true)]));
-        assert_eq!(ignored.state, NodeState::INPUTS_USABLE, "an ignored stale input is ok");
-        let row = ignored.inputs.first().map(|input| input.verdict);
-        assert_eq!(row, Some(RequiredInput::STALE), "the row keeps its verdict");
-        let ignored_waiting =
-            inputs_state("n", &judged(&[("/a", RequiredInput::NEVER_ARRIVED, true)]));
-        assert_eq!(ignored_waiting.state, NodeState::INPUTS_USABLE);
     }
 
     #[test]
@@ -392,7 +346,6 @@ mod tests {
             ok: true,
             age_nanos: 5,
             stagnant: true,
-            ignored: true,
             dropped: 2,
             rejected: 7,
             undecodable: 1,
@@ -402,22 +355,19 @@ mod tests {
             ok: false,
             age_nanos: 900,
             stagnant: false,
-            ignored: false,
             dropped: 3,
             ..usable.clone()
         };
         let node = inputs_state("n", &[usable, stale]);
-        let rows: Vec<(u8, u64, bool, bool, u64, u64, u64)> = node
+        let rows: Vec<(u8, u64, bool, u64, u64, u64)> = node
             .inputs
             .iter()
             .map(|row| {
-                let RequiredInput {
-                    verdict, age_nanos, stagnant, ignored, dropped, rejected, ..
-                } = row;
-                (*verdict, *age_nanos, *stagnant, *ignored, *dropped, *rejected, row.undecodable)
+                let RequiredInput { verdict, age_nanos, stagnant, dropped, rejected, .. } = row;
+                (*verdict, *age_nanos, *stagnant, *dropped, *rejected, row.undecodable)
             })
             .collect();
-        assert_eq!(rows, [(RequiredInput::STALE, 900, true, false, 5, 7, 1)]);
+        assert_eq!(rows, [(RequiredInput::STALE, 900, true, 5, 7, 1)]);
     }
 
     #[test]

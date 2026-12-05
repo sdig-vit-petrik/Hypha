@@ -141,7 +141,8 @@ pub enum Error {
 impl Error {
     /// The error a status of a lower layer stands for. A status that is not an
     /// error is `Backend`: the lower layer broke its contract.
-    pub(crate) const fn from_status(status: HyphaStatus) -> Self {
+    #[must_use]
+    pub const fn from_status(status: HyphaStatus) -> Self {
         Self::from_code(status as i32)
     }
 
@@ -211,6 +212,19 @@ impl CallbackAction {
     #[must_use]
     pub const fn sends_outputs(self) -> bool {
         matches!(self, Self::Continue)
+    }
+}
+
+impl From<hypha_core::frame_validation::FrameRejection> for Error {
+    /// The error a subscriber answers for a frame it refused.
+    fn from(rejection: hypha_core::frame_validation::FrameRejection) -> Self {
+        use hypha_core::frame_validation::FrameRejection;
+        match rejection {
+            FrameRejection::InvalidFrame | FrameRejection::Future => Self::InvalidFrame,
+            FrameRejection::CorruptPayload => Self::CorruptPayload,
+            FrameRejection::SchemaMismatch => Self::InvalidSchema,
+            FrameRejection::Sequence => Self::SequenceGap,
+        }
     }
 }
 
@@ -325,6 +339,8 @@ pub fn status_of(result: Result<(), Error>) -> HyphaStatus {
 
 #[cfg(test)]
 mod error_code_tests {
+    use hypha_core::port::PortError;
+
     use super::{Error, HyphaStatus};
 
     const EVERY_ERROR: [Error; 21] = [
@@ -356,6 +372,46 @@ mod error_code_tests {
         for error in EVERY_ERROR {
             assert_eq!(error as i32, HyphaStatus::from(error) as i32, "{error:?}");
             assert_eq!(Error::from_code(error as i32), error, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn every_frame_rejection_has_its_error() {
+        use hypha_core::frame_validation::FrameRejection::{
+            CorruptPayload, Future, InvalidFrame, SchemaMismatch, Sequence,
+        };
+        let cases = [
+            (InvalidFrame, Error::InvalidFrame),
+            (Future, Error::InvalidFrame),
+            (CorruptPayload, Error::CorruptPayload),
+            (SchemaMismatch, Error::InvalidSchema),
+            (Sequence, Error::SequenceGap),
+        ];
+        for (rejection, error) in cases {
+            assert_eq!(Error::from(rejection), error, "{rejection:?}");
+        }
+    }
+
+    #[test]
+    fn every_transport_error_has_its_status() {
+        let cases = [
+            (PortError::PoolExhausted, Error::PoolExhausted),
+            (PortError::BorrowLimit, Error::BorrowLimit),
+            (PortError::LoanLimit, Error::LoanLimit),
+            (PortError::TooLarge { requested: 9, limit: 8 }, Error::TooLarge),
+            (PortError::Disconnected, Error::Disconnected),
+            (PortError::NotAvailable, Error::NotAvailable),
+            (PortError::ResourceLimit, Error::ResourceLimit),
+            (PortError::QosMismatch, Error::QosMismatch),
+            (PortError::InvalidTopic, Error::InvalidTopic),
+            (PortError::Timeout, Error::Timeout),
+            (PortError::Backend(3), Error::Backend),
+            (PortError::InvalidState, Error::InvalidState),
+            (PortError::InvalidArgument, Error::InvalidArgument),
+            (PortError::InvalidDomain, Error::InvalidArgument),
+        ];
+        for (cause, expected) in cases {
+            assert_eq!(Error::from(cause), expected, "{cause:?}");
         }
     }
 }

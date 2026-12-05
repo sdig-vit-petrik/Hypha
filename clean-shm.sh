@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # usage: clean-shm.sh [--force]
 #
-# Removes the iceoryx2 resources of every bus domain of this machine: the
-# shared-memory segments under /dev/shm (Linux), the shared-memory objects and their
+# Removes the shared-memory resources of every bus domain of this machine: the
+# domain directories /dev/shm/hypha and /dev/shm/hypha-* of hypha_shm (Linux), and the
+# iceoryx2 ones: segments under /dev/shm, the shared-memory objects and their
 # state files /tmp/iox2*.shm_state (macOS), and the metadata and sockets under
 # /tmp/iceoryx2. A process that still holds one of them stops the removal; --force
 # kills it first. It needs lsof to find the holders.
@@ -61,11 +62,17 @@ list_holders() {
   if [ -d /tmp/iceoryx2 ]; then
     lsof -t +D /tmp/iceoryx2 2>/dev/null || true
   fi
+  local domain
+  for domain in /dev/shm/hypha /dev/shm/hypha-*; do
+    if [ -d "${domain}" ]; then
+      lsof -t +D "${domain}" 2>/dev/null || true
+    fi
+  done
 }
 
 has_resources=false
 if compgen -G "/dev/shm/iox2*" >/dev/null || compgen -G "/tmp/iox2*.shm_state" >/dev/null \
-  || [ -d /tmp/iceoryx2 ]; then
+  || [ -d /tmp/iceoryx2 ] || [ -d /dev/shm/hypha ] || compgen -G "/dev/shm/hypha-*" >/dev/null; then
   has_resources=true
 fi
 
@@ -98,7 +105,7 @@ if [ "${has_resources}" = true ]; then
   fi
 fi
 
-rm -rf /dev/shm/iox2* /tmp/iceoryx2
+rm -rf /dev/shm/iox2* /tmp/iceoryx2 /dev/shm/hypha /dev/shm/hypha-*
 if compgen -G "/tmp/iox2*.shm_state" >/dev/null; then
   # A state file holds the name of its kernel object: unlink that, then the file.
   python3 -I - <<'PY'

@@ -20,7 +20,7 @@ namespace hypha {
 ///
 /// `*port` and `port->field` read the value while it is usable in this step, and throw
 /// InputNotUsable when the input is stale or has no sample yet; lastKnown() reads the
-/// newest value that was ever usable. setIgnored(true) does not make a stale value readable.
+/// newest value that was ever usable.
 ///
 /// `Latest<View<M>>` reads the value in place (hypha/view.h): `*port` is a View<M> of the
 /// bytes the step's input holds, valid in the step.
@@ -33,8 +33,8 @@ class Latest final : public Input<M>
   public:
     /// @brief A port that reads `[ports.inputs.<name>]`: its topic and its limit keys.
     template <LatestOption... Options>
-    Latest(detail::OwnerRef owner, std::string name, Options... options)
-        : Latest(owner, std::move(name), detail::settingsOf<detail::InputSettings>(options...))
+    Latest(detail::OwnerRef owner, const std::string& name, Options... options)
+        : Latest(owner, name, detail::settingsOf<detail::InputSettings>(options...))
     {
     }
 
@@ -194,7 +194,7 @@ class Latest final : public Input<M>
         );
     }
 
-    Latest(Cycle& owner, std::string name, detail::InputSettings settings)
+    Latest(Cycle& owner, const std::string& name, detail::InputSettings settings)
         : Base(owner, Base::portTopic(name, settings), name, settings, false)
     {
     }

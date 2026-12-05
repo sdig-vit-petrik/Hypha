@@ -8,7 +8,6 @@
 #include "hypha_base/clock.h"
 
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -127,8 +126,7 @@ struct RawSample
     uint64_t schemaHash{0};
 };
 
-/// @brief One process's presence on the bus. Its endpoints are in the manifest each node
-///        under runNode publishes on `~/introspection` (hypha_msgs/NodeIntrospection).
+/// @brief One process's presence on the bus. listTopics() names the streams on the bus.
 struct NodeInfo
 {
     std::string name;  ///< Empty when the backend could not resolve it.
@@ -137,8 +135,17 @@ struct NodeInfo
     bool        alive{true};
 };
 
+/// @brief One stream on the bus: a topic and a schema. A topic of two schemas is two streams.
+struct TopicInfo
+{
+    std::string name;
+    uint64_t    schemaHash{0};  ///< The first eight bytes of the MD5; 0 for no schema.
+    size_t      publishers{0};  ///< Publishers outside this process's node.
+    size_t      subscribers{0};  ///< Subscribers outside this process's node.
+};
+
 /// @brief The counters of one subscriber, read one by one, not at one instant. Each but
-///        `loanBudget`, `loanHeld` and `otherSchemas` only grows, and wraps.
+///        `loanBudget` and `loanHeld` only grows, and wraps.
 struct SubscriberMetrics
 {
     /// Frames refused because their sequence was not newer than the last accepted one of
@@ -159,12 +166,6 @@ struct SubscriberMetrics
     uint64_t loanHeld{0};
     /// Owning receives refused because the budget was full.
     uint64_t loanRefused{0};
-    /// The other schemas (MD5s) of the topic that a live publisher sends, as the node's
-    /// housekeeping last found them, at most a second old while the node runs: a fact about
-    /// the topic, not a fault. Empty before the first check, and for a subscriber of no
-    /// single stream. Nonzero beside a publisher of the own version means a publisher of
-    /// another version is on the topic.
-    std::optional<uint64_t> otherSchemas;
 
     bool operator==(const SubscriberMetrics&) const = default;
 };

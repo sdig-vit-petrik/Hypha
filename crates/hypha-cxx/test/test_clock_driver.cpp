@@ -66,8 +66,8 @@ class ClockDriverFixture : public ::testing::Test
     void SetUp() override
     {
         static_cast<void>(hypha::disableSimTime());
-        // The lockstep is a switch of the whole launch, read when a node or driver starts.
-        ::setenv("HYPHA_ENABLE_LOCKSTEP", "1", 1);
+        // The lockstep is the default of the whole launch, read when a node or driver starts.
+        ::unsetenv("HYPHA_OPEN_LOOP");
         this->node.emplace("clock_driver_test");
     }
 
@@ -75,7 +75,7 @@ class ClockDriverFixture : public ::testing::Test
     {
         this->node.reset();
         static_cast<void>(hypha::disableSimTime());
-        ::unsetenv("HYPHA_ENABLE_LOCKSTEP");
+        ::unsetenv("HYPHA_OPEN_LOOP");
     }
 
     std::optional<hypha::Node> node;
@@ -175,7 +175,7 @@ TEST_F(ClockDriverFixture, PacesToTheRealTimeFactor)
 
 TEST_F(ClockDriverFixture, OutsideTheLockstepItStepsWhileItsParticipantReportsNothing)
 {
-    ::unsetenv("HYPHA_ENABLE_LOCKSTEP");
+    ::setenv("HYPHA_OPEN_LOOP", "1", 1);
     // The peer is on simulated time but, outside the lockstep, opens no progress publisher.
     hypha::testing::ClockParticipant peer{kPeer};
     ASSERT_TRUE(peer.ok());

@@ -1,3 +1,7 @@
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! The lockstep clock driver allocates nothing per poll or per report in steady state.
 //!
 //! This test binary owns a counting global allocator; it needs `unsafe`, which only the
@@ -11,7 +15,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use hypha_cycle::clock_barrier::{Activity, DriverAction, DriverOptions, DriverSchedule};
+use hypha_replay::rules::clock_barrier::{Activity, DriverAction, DriverOptions, DriverSchedule};
 
 /// Counts the allocations made by the thread that has counting switched on.
 struct CountingAllocator;

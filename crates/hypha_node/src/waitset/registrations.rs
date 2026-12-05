@@ -17,6 +17,7 @@ use super::{
     HyphaWaitSet, IntervalHandler, Registration, SubscriptionHandler, Target, Trigger, c_void,
 };
 use crate::cycle::{Cycle, CycleId};
+use crate::timeline::CycleClock;
 use hypha_core::port::dispatch::LAST_NATIVE_IDENTIFIER;
 
 /// How often a wildcard subscription, which has no event service, is read.
@@ -96,19 +97,17 @@ pub(crate) enum Request {
         silences_nanos: Vec<i64>,
         /// The trigger ports that step on their newest due sample only.
         newest: hypha_cycle::TriggerPorts,
-        /// Whether every trigger topic has a listener that wakes the `WaitSet`.
-        notified: bool,
     },
-    /// A cycle that drives `/clock`.
-    Driver(Box<super::clock_driver::DriverCycle>),
+    /// A timer cycle whose `clock` the caller made, woken by `wake`: a cycle that drives
+    /// `/clock`.
+    Cycle {
+        cycle: CycleId,
+        clock: Box<dyn CycleClock>,
+        wake: Trigger,
+    },
     /// The listener on one trigger topic of a triggered cycle.
     TriggerWake {
-        listener: Box<hypha_iceoryx2::Iox2Listener>,
-    },
-    /// A server or a client, woken by `listener`.
-    Service {
-        listener: Box<hypha_iceoryx2::Iox2Listener>,
-        target: super::ServiceTarget,
+        listener: Box<crate::backend::Listener>,
     },
 }
 
@@ -214,6 +213,8 @@ fn registration_limit(set: &HyphaWaitSet) -> usize {
 /// comes one period after now. `InvalidState` for anything else.
 fn defer_attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentId, Error> {
     if !set.shared.runs_on_this_thread() {
+        // COVERAGE: `WaitSet` is not Sync, so a Rust caller cannot reach it from another thread
+        // during a run; only the C ABI can, and the attach is then refused with InvalidState.
         return Err(Error::InvalidState);
     }
     // A refused request drops here and leaves its C context to the caller.
@@ -231,6 +232,8 @@ fn defer_attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentI
     let (Ok(mut attaches), Ok(mut live)) =
         (set.run_attaches.try_borrow_mut(), set.live.try_borrow_mut())
     else {
+        // COVERAGE: the dispatcher holds neither cell while it calls a callback; a held borrow
+        // would refuse the attach with InvalidState.
         return Err(Error::InvalidState);
     };
     if attaches.held.saturating_add(attaches.pending.len()) >= registration_limit(set) {
@@ -288,8 +291,10 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                     };
                     Ok((id, Target::Subscription { subscriber, callback }))
                 }
+                // COVERAGE: the native attach fails only at the backend's registration limit,
+                // which the check before it keeps, or on a faulty transport; the subscriber
+                // is then released and the status returned.
                 Err(status) => {
-                    // A refused attach claims nothing.
                     subscriber.undo_attach(previous);
                     Err(status)
                 }
@@ -299,7 +304,6 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
             let node_clock = set.node().uses_sim_time();
             let sim_time = set.node().on_sim_time();
             let wake = timer_wake(period, node_clock, sim_time);
-            let id = set.native_attach(Vec::new(), wake)?;
             // A cycle on simulated time keeps its deadlines on the epoch grid.
             let timer = match (cycle.is_some() && sim_time, hypha_time::sim_time_has_value()) {
                 (true, true) => {
@@ -308,43 +312,47 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                 (true, false) => hypha_core::timer::Timer::awaiting_grid(framework_period),
                 (false, _) => hypha_core::timer::Timer::new(framework_period, clock_now(sim_time)),
             };
-            // Nothing refuses the attach from here: the C context changes owner.
-            let callback = callback.map(Adoption::adopt);
             // A plain timer made before the first clock value starts on that value, not on
             // the placeholder zero.
             let run_anchored = sim_time && (cycle.is_some() || hypha_time::sim_time_has_value());
             // The kind is fixed here (#282): a cycle runs at its rate, on the epoch grid when
-            // it is attached on simulated time.
+            // it is attached on simulated time, which the process's timeline source steps.
             let target = match cycle {
-                None => Target::Timer { timer, callback, run_anchored },
-                Some(cycle) if timer.is_grid() => {
-                    Target::ReplayCycle { timer, cycle: super::replay::CycleTimer::new(cycle) }
+                None => Err(timer),
+                Some(cycle) => {
+                    let clock: Box<dyn CycleClock> = if timer.is_grid() {
+                        crate::timeline::source().grid_clock(timer)?
+                    } else {
+                        Box::new(super::cycle_clock::HostRate::new(timer, run_anchored))
+                    };
+                    Ok(Target::Cycle { cycle, clock })
                 }
-                Some(cycle) => Target::RateCycle { timer, cycle, run_anchored },
             };
+            let id = set.native_attach(Vec::new(), wake)?;
+            // Nothing refuses the attach from here: the C context changes owner.
+            let target = target.unwrap_or_else(|timer| Target::Timer {
+                timer,
+                callback: callback.map(Adoption::adopt),
+                run_anchored,
+            });
             Ok((id, target))
         }
-        Request::Triggered { cycle, silences_nanos, newest, notified } => {
+        Request::Triggered { cycle, silences_nanos, newest } => {
             let schedule = hypha_cycle::trigger_schedule::TriggerSchedule::new(&silences_nanos)
                 .ok_or(Error::InvalidArgument)?
                 .newest_only(newest);
-            let wake = triggered_wake(set, schedule.shortest(), notified);
+            let wake = triggered_wake(set);
             let id = set.native_attach(Vec::new(), wake)?;
             let state = super::triggered::TriggeredCycle::new(cycle, schedule);
             Ok((id, Target::Triggered(state)))
         }
-        Request::Driver(driver) => {
-            let wake = Trigger::Periodic(super::clock_driver::ACK_POLL_INTERVAL);
+        Request::Cycle { cycle, clock, wake } => {
             let id = set.native_attach(Vec::new(), wake)?;
-            Ok((id, Target::Driver(driver)))
+            Ok((id, Target::Cycle { cycle, clock }))
         }
         Request::TriggerWake { listener } => {
             let id = set.native_attach(vec![*listener], Trigger::Event)?;
             Ok((id, Target::TriggerWake))
-        }
-        Request::Service { listener, target } => {
-            let id = set.native_attach(vec![*listener], Trigger::Event)?;
-            Ok((id, Target::Service(target)))
         }
     }
 }
@@ -360,10 +368,9 @@ fn timer_wake(period: Duration, node_clock: bool, sim_time: bool) -> Trigger {
     Trigger::Periodic(period.min(Duration::from_millis(1)))
 }
 
-/// The wake of a triggered cycle whose shortest silence limit is `shortest_nanos`. A
-/// cycle with a trigger that has no listener polls its triggers at a tenth of that limit,
-/// or every [`WILDCARD_POLL_PERIOD`] when no trigger has a limit.
-fn triggered_wake(set: &HyphaWaitSet, shortest_nanos: Option<i64>, notified: bool) -> Trigger {
+/// The wake of a triggered cycle. On host time the listener of each trigger topic wakes
+/// it, and its deadline serves the fallbacks.
+fn triggered_wake(set: &HyphaWaitSet) -> Trigger {
     // A node on its own simulated clock is woken by its `/clock` listener.
     if set.node().uses_sim_time() {
         return Trigger::Timed;
@@ -371,30 +378,28 @@ fn triggered_wake(set: &HyphaWaitSet, shortest_nanos: Option<i64>, notified: boo
     if hypha_time::is_sim_time() {
         return Trigger::Periodic(Duration::from_millis(1));
     }
-    if notified {
-        return Trigger::Timed;
-    }
-    let tenth = shortest_nanos.and_then(|shortest| u64::try_from(shortest / 10).ok()).unwrap_or(0);
-    Trigger::Periodic(Duration::from_nanos(tenth).max(WILDCARD_POLL_PERIOD))
+    Trigger::Timed
 }
 
 /// Attach a committed triggered cycle: its periodic wake, and the listener of each
-/// trigger topic that has one (a wildcard has none). Returns the wake and the listener
+/// trigger topic. Returns the wake and the listener
 /// registrations. On failure nothing stays attached.
 pub(crate) fn attach_triggered_cycle(
     set: &HyphaWaitSet,
     cycle: &Cycle,
     silences_nanos: Vec<i64>,
     newest: hypha_cycle::TriggerPorts,
-    listeners: Vec<Vec<hypha_iceoryx2::Iox2Listener>>,
+    listeners: Vec<Vec<crate::backend::Listener>>,
 ) -> Result<(HyphaAttachmentId, Vec<HyphaAttachmentId>), Error> {
-    let notified = listeners.iter().all(|trigger| !trigger.is_empty());
-    let request = Request::Triggered { cycle: cycle.id, silences_nanos, newest, notified };
+    let request = Request::Triggered { cycle: cycle.id, silences_nanos, newest };
     let wake = attach(set, request)?;
     let mut attached = Vec::with_capacity(listeners.len());
     for listener in listeners.into_iter().flatten() {
         match attach(set, Request::TriggerWake { listener: Box::new(listener) }) {
             Ok(id) => attached.push(id),
+            // COVERAGE: each listener attach fails only at the registration limit or on a
+            // faulty transport; the wake and the listeners attached so far are then
+            // detached and the error returned.
             Err(error) => {
                 for id in attached.into_iter().chain([wake]) {
                     let _ = waitset_detach(set, id);
@@ -404,6 +409,21 @@ pub(crate) fn attach_triggered_cycle(
         }
     }
     Ok((wake, attached))
+}
+
+/// Attach the uncommitted cycle `cycle` of `set` as the driver of `/clock` that `setup`
+/// describes, with the clock the process's timeline source gives it.
+///
+/// # Errors
+/// The status of the source, which refuses a driver without simulated time, or of the
+/// attach.
+pub(crate) fn attach_driver_cycle(
+    set: &HyphaWaitSet,
+    cycle: &Cycle,
+    setup: &crate::cycle::DriverSetup,
+) -> Result<HyphaAttachmentId, Error> {
+    let (clock, wake) = crate::timeline::source().driver_clock(set, cycle, setup)?;
+    attach(set, Request::Cycle { cycle: cycle.id, clock, wake: Trigger::Periodic(wake) })
 }
 
 /// Attach the framework-time timer of `cycle`, a cycle of `set`. The cycle is its owner.
@@ -432,11 +452,15 @@ pub fn waitset_detach(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Resu
 /// A detach during a run: accepted only from the run's own thread, a callback.
 fn defer_detach(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Result<(), Error> {
     if !set.shared.runs_on_this_thread() {
+        // COVERAGE: `WaitSet` is not Sync, so a Rust caller cannot reach it from another thread
+        // during a run; only the C ABI can, and the detach is then refused with InvalidState.
         return Err(Error::InvalidState);
     }
     // The dispatcher holds the registrations for the run, so the id is checked against
     // the registry of live registrations.
     let Ok(mut pending) = set.pending_detach.try_borrow_mut() else {
+        // COVERAGE: a callback runs one detach at a time and keeps no borrow of this list; a
+        // held borrow would refuse the detach with InvalidState.
         return Err(Error::InvalidState);
     };
     let known = set.live.try_borrow().is_ok_and(|live| live.contains(&attachment));
@@ -452,6 +476,8 @@ fn defer_detach(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Result<(),
 pub(crate) fn finish_deferred_detaches(set: &HyphaWaitSet) {
     let pending = match set.pending_detach.try_borrow_mut() {
         Ok(mut pending) => std::mem::take(&mut *pending),
+        // COVERAGE: the run's end calls this with no detach in progress, so the list is not
+        // borrowed; a held borrow would leave the detaches for the next run.
         Err(_) => return,
     };
     for attachment in pending {
@@ -459,6 +485,8 @@ pub(crate) fn finish_deferred_detaches(set: &HyphaWaitSet) {
         // A release that ran earlier in this loop may have removed it already.
         let unexpected = !matches!(removed, Ok(()) | Err(Error::InvalidArgument));
         if unexpected {
+            // COVERAGE: `remove_registration` fails otherwise only on a borrowed cell, which
+            // nothing holds after the run; the failure is then logged and the detach dropped.
             let status = crate::status::status_of(removed);
             log::error!(target: "hypha", "hypha: attachment {attachment} detached by a callback could not be removed: {status:?}");
         }
@@ -473,6 +501,8 @@ fn remove_registration(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Res
         let (Ok(mut registrations), Ok(mut native)) =
             (set.registrations.try_borrow_mut(), set.native.try_borrow_mut())
         else {
+            // COVERAGE: no one holds the registry while a detach runs outside a run; a held
+            // borrow would refuse the detach with InvalidState.
             return Err(Error::InvalidState);
         };
         let Some(index) =
@@ -483,13 +513,15 @@ fn remove_registration(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Res
         // A timer attached during a run has no native attachment.
         let native_registration = attachment <= LAST_NATIVE_IDENTIFIER;
         if native_registration && native.detach(attachment).is_err() {
+            // COVERAGE: every registration below the native limit was attached to the native
+            // wait, so its detach finds it; a miss would refuse the detach with InvalidArgument.
             return Err(Error::InvalidArgument);
         }
         registrations.remove(index)
     };
     if let Ok(mut live) = set.live.try_borrow_mut() {
         live.retain(|id| *id != attachment);
-    }
+    } // COVERAGE: no one holds `live` here, so a failed borrow leaves its list as it is.
     registration.end_dispatch();
     registration.release_context();
     Ok(())

@@ -19,6 +19,7 @@ WORKSPACE = {
     "crates/hypha_node": {"name": "hypha_node", "deps": {"hypha_core"}},
     "crates/hypha_ffi": {"name": "hypha_ffi", "deps": {"hypha_node", "hypha_core"}},
     "apps/hypha_tools": {"name": "hypha_tools", "deps": {"hypha_sdk"}},
+    "crates/hypha_shm": {"name": "hypha_shm", "deps": {"hypha_core"}},
 }
 
 CASES = [
@@ -70,7 +71,24 @@ CASES = [
     ),
     ("scripts/agent-hooks/hypha_hooks.py", ["python3 -I scripts/agent-hooks/test_hooks.py"], []),
     ("scripts/traceability.py", ["python3 -I scripts/test_traceability.py"], []),
-    ("docs/features.md", ["./check.sh"], ["cargo", "./build.sh"]),
+    ("docs/features.md", ["./check.sh"], ["cargo", "./build.sh", "./scripts/check-vehicle.sh"]),
+    ("crates/hypha_node/src/node.rs", ["./scripts/check-vehicle.sh"], []),
+    ("scripts/check-vehicle.sh", ["./scripts/check-vehicle.sh"], []),
+    ("apps/hypha_tools/src/main.rs", [], ["./scripts/check-vehicle.sh"]),
+    (
+        "crates/hypha_shm/src/ring.rs",
+        ["./scripts/loom.sh", "cargo nextest run --locked -p hypha_shm"],
+        [],
+    ),
+    (
+        "crates/hypha_shm/tests/loom.rs",
+        ["./scripts/loom.sh"],
+        ["cargo nextest run --locked -p hypha_shm --test loom"],
+    ),
+    ("crates/hypha_shm/src/publisher.rs", [], ["./scripts/loom.sh"]),
+    ("crates/hypha-cxx/src/report.cpp", ["./build.sh --tests", "./scripts/clang-tidy.sh"], []),
+    ("crates/hypha-cxx/.clang-tidy", ["./scripts/clang-tidy.sh"], []),
+    ("crates/hypha-cxx/test/test_cycle_node.cpp", [], ["./scripts/clang-tidy.sh"]),
 ]
 
 

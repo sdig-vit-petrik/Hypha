@@ -55,6 +55,8 @@ impl CycleRuntime {
             stamps.clear();
             let history = self.bindings.get(index).and_then(|slot| slot.history.as_ref());
             let (Some(history), Some(capture)) = (history, self.captures.get(index)) else {
+                // COVERAGE: `set_trigger` admits only a binding with a history, and its
+                // capture exists with it; a miss would answer `STATUS_INVALID_ARGUMENT`.
                 return Err(STATUS_INVALID_ARGUMENT);
             };
             let history = crate::locked(history);
@@ -85,6 +87,8 @@ impl CycleRuntime {
         let index = *self.triggers.get(port).ok_or(STATUS_INVALID_ARGUMENT)?;
         let history = self.bindings.get(index).and_then(|slot| slot.history.as_ref());
         let (Some(history), Some(capture)) = (history, self.captures.get_mut(index)) else {
+            // COVERAGE: `set_trigger` admits only a binding with a history, and its
+            // capture exists with it; a miss would answer `STATUS_INVALID_ARGUMENT`.
             return Err(STATUS_INVALID_ARGUMENT);
         };
         let history = crate::locked(history);

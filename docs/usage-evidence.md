@@ -67,7 +67,7 @@ Counted by function, over the tests and both live systems:
 So 80 % of the lines are in a function that application code ran at least once.
 
 The live systems add the whole lockstep path, which no playground test runs:
-`hypha_node/src/waitset/replay.rs`, `node_progress.rs`, and the clock barrier and replay progress of `hypha_runtime`.
+`hypha_replay/src/`, with its rules in `hypha_replay::rules`.
 
 ### 3.3 What a zero means
 
@@ -103,7 +103,7 @@ The larger removals were tests, examples and C++ surface.
 
 A second census read the code at the pruned state against the playground sources.
 Of the 103 C functions, two have no caller that a playground source reaches: `hypha_client_status` and `hypha_cycle_unread_results`.
-Both are a few lines, and each has a reader in the SDK.
+Both are a few lines, and each had a reader in the SDK. Both went with services (#552).
 
 ## 5. What is kept without a playground user
 
@@ -112,7 +112,7 @@ Use by the oracle is evidence, not the only rule. These stay with no port that u
 - the shipped ROS message definitions, which are the base set a port expects to find,
 - the logging macros and the `[log]` keys,
 - the fault paths of §3.3,
-- what a requirement names, such as `setIgnored` (FSR-39) and the subscriber counters (FSR-05),
+- what a requirement names, such as the subscriber counters (FSR-05),
 - the CLI tools and what they call through `hypha_sdk`.
 
 An item is removed when it has no user and it costs something: work at run time, state, C ABI surface, or a second copy of a rule.

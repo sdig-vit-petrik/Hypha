@@ -109,16 +109,16 @@ TEST(ScanCycleBus, TheCommandFollowsTheSpeedThroughSilenceAndRecovery)
         ASSERT_TRUE(speed.publish(Float64{4.0}));
         ASSERT_TRUE(node.runFor(hypha::Duration::fromMillis(1)).ok());
         ASSERT_TRUE(advanceTo(node, received, kStart, kStart + 200 * kMilli));
-        EXPECT_TRUE(cycle.inputsOk());
+        EXPECT_TRUE(cycle.speed.usable());
 
         ASSERT_TRUE(advanceTo(node, received, kStart + 200 * kMilli, kStart + 400 * kMilli));
-        EXPECT_FALSE(cycle.inputsOk());
+        EXPECT_FALSE(cycle.speed.usable());
         EXPECT_TRUE(cycle.speed.stale());
 
         ASSERT_TRUE(speed.publish(Float64{6.0}));
         ASSERT_TRUE(node.runFor(hypha::Duration::fromMillis(1)).ok());
         ASSERT_TRUE(advanceTo(node, received, kStart + 400 * kMilli, kStart + 500 * kMilli));
-        EXPECT_TRUE(cycle.inputsOk());
+        EXPECT_TRUE(cycle.speed.usable());
 
         // No command was lost on the way to the subscriber.
         EXPECT_EQ(commands.missingSequences(), 0U);

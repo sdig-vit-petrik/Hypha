@@ -91,19 +91,20 @@ class StopOnExit
     std::stop_source& source_;
 };
 
-/// @brief Publishes the node manifest (latched, `~/introspection`) and the node state
-///        (`~/state`, every second) of an application.
+/// @brief Publishes the node state of an application on `~/state`, every second while it
+///        has a subscriber.
 class NodeReport
 {
   public:
-    /// @brief Open both publishers and the timer, and publish.
-    /// @throws std::runtime_error when an endpoint or a snapshot is refused.
+    /// @brief Open the publisher and the timer, and publish.
+    /// @throws std::runtime_error when an endpoint is refused.
     explicit NodeReport(Node& node);
 
     NodeReport(const NodeReport&) = delete;
     NodeReport& operator=(const NodeReport&) = delete;
     NodeReport(NodeReport&&) = delete;
     NodeReport& operator=(NodeReport&&) = delete;
+    ~NodeReport() = default;
 
   private:
     /// The timer keeps the callable, so it is a named functor that borrows the report.
@@ -119,9 +120,8 @@ class NodeReport
 
     void publishState();
 
-    Publisher<hypha_msgs::NodeIntrospection> manifest_;
-    Publisher<hypha_msgs::NodeState>         state_;
-    Timer                                    timer_;
+    Publisher<hypha_msgs::NodeState> state_;
+    Timer                            timer_;
 };
 
 }  // namespace detail
@@ -151,9 +151,9 @@ class ApplicationNode
     ///
     /// Stopped when the run ends, whatever ended it: hypha::requestStop(), a signal,
     /// failRun(), or a refused start-up. It is stopped before the destructor of the
-    /// application runs, so a worker that waits on it, with hypha::sleepFor()
-    /// (`hypha/worker.h`) or a `std::condition_variable_any`, is ready to be
-    /// joined there. Valid from the constructor on; a worker may take it by copy.
+    /// application runs, so a worker that waits on it with a
+    /// `std::condition_variable_any` is ready to be joined there. Valid from the constructor on; a
+    /// worker may take it by copy.
     std::stop_token stopToken() const;
 
     /// @brief Report a fatal application failure and end the run as failed. Thread-safe.
@@ -235,6 +235,8 @@ class ApplicationNode
 /// node and the application are destroyed and built again in this process.
 /// @return One of the kExit codes above.
 template <typename App, typename... Args>
+// The signature is public, and callers take its address.
+// NOLINTNEXTLINE(performance-unnecessary-value-param)
 int runNode(int argc, char** argv, std::string nodeName, Args&&... args)
 {
     static_assert(std::is_base_of_v<ApplicationNode, App>);

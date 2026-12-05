@@ -1,9 +1,9 @@
 //! The C ABI wrappers of `hypha_node::clock`.
 
 use crate::boundary::status_of;
+use crate::replay::{clock_advance_sim_time, clock_enable_sim_time, clock_set_sim_time};
 use hypha_node::safe::{
-    clock_advance_sim_time, clock_disable_sim_time, clock_enable_sim_time, clock_is_sim_time,
-    clock_now_nanos, clock_set_sim_time, clock_steady_now_nanos,
+    clock_disable_sim_time, clock_is_sim_time, clock_now_nanos, clock_steady_now_nanos,
 };
 use hypha_node::status::HyphaStatus;
 

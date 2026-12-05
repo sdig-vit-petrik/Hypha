@@ -17,7 +17,6 @@ use iceoryx2::sample::Sample;
 
 use crate::endpoint::Iox2Sample;
 use crate::header::Iox2FrameHeader;
-use crate::latch::is_unlatched_history;
 use crate::stream::Stream;
 use crate::transport::{DataPortFactory, Ipc};
 
@@ -123,9 +122,9 @@ fn receive_current(
     loop {
         match subscriber.receive()? {
             Some(sample)
-                if is_unlatched_history(
+                if hypha_core::port::stream::is_unlatched_history(
                     topic,
-                    sample.user_header(),
+                    &hypha_wire::frame::FrameHeader::from(*sample.user_header()),
                     sample.payload(),
                     created_nanos,
                 ) => {}
@@ -493,9 +492,11 @@ fn open_matching_streams(
         let slots = match &spec.qos {
             QosRequest::Declared(_) => {
                 let stamped = crate::qos::policy_of_service(service.attributes())?;
-                crate::qos::declared_slots(&full_topic, &stamped)
+                crate::qos::subscriber_slots(&full_topic, &spec.qos, &stamped)
             }
-            QosRequest::Undeclared => crate::qos::observer_slots(&full_topic),
+            QosRequest::Undeclared => {
+                crate::qos::subscriber_slots(&full_topic, &spec.qos, &crate::qos::default_policy())
+            }
         };
         let subscriber = crate::subscriber_port::create_subscriber(
             &service,

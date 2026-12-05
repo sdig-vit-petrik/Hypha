@@ -1,11 +1,11 @@
 #include "hypha/hypha.h"
-#include <hypha_msgs/NodeIntrospection.h>
 #include <hypha_msgs/NodeState.h>
 
 #include <gtest/gtest.h>
 #include <std_msgs/Float64.h>
 
 #include <algorithm>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -214,7 +214,7 @@ TEST(ApplicationConstruction, AKeyNobodyReadsReturnsTheConfigurationCode)
     EXPECT_EQ(errors.find("app.early"), std::string::npos) << errors;
 }
 
-/// Reads its own `~/state` and `~/introspection`, and stops once both arrived.
+/// Reads its own `~/state`, and stops once it arrived.
 class ReportReaderApp final : public hypha::ApplicationNode
 {
   public:
@@ -223,16 +223,7 @@ class ReportReaderApp final : public hypha::ApplicationNode
         void operator()(const hypha::MessagePtr<hypha_msgs::NodeState>& message) const
         {
             state = *message;
-            stopWhenBothArrived();
-        }
-    };
-
-    struct OnManifest
-    {
-        void operator()(const hypha::MessagePtr<hypha_msgs::NodeIntrospection>& message) const
-        {
-            manifest = *message;
-            stopWhenBothArrived();
+            hypha::requestStop();
         }
     };
 
@@ -241,40 +232,27 @@ class ReportReaderApp final : public hypha::ApplicationNode
         this->output = node.advertise<hypha_msgs::NodeState>(hypha::Topic{"/report_reader/out"});
         this->stateReader =
             node.subscribe<hypha_msgs::NodeState>(hypha::Topic{"~/state"}, OnState{});
-        this->manifestReader = node.subscribe<hypha_msgs::NodeIntrospection>(
-            hypha::Topic{"~/introspection"}, OnManifest{}
-        );
     }
 
-    /// The manifest is complete by now: it lists the node report's own publishers.
+    /// The bus lists the streams of this node, though it counts none of its own ports.
     void started(hypha::Node&) override
     {
-        const auto snapshot = hypha::introspect();
-        startedPublishers = snapshot ? snapshot->publishers.size() : 0U;
+        listed = hypha::listTopics();
     }
 
-    static void stopWhenBothArrived()
-    {
-        if (state.has_value() && manifest.has_value()) {
-            hypha::requestStop();
-        }
-    }
+    hypha::Publisher<hypha_msgs::NodeState>  output;
+    hypha::Subscriber<hypha_msgs::NodeState> stateReader;
 
-    hypha::Publisher<hypha_msgs::NodeState>          output;
-    hypha::Subscriber<hypha_msgs::NodeState>         stateReader;
-    hypha::Subscriber<hypha_msgs::NodeIntrospection> manifestReader;
-
-    static inline size_t                                       startedPublishers = 0;
-    static inline std::optional<hypha_msgs::NodeState>         state;
-    static inline std::optional<hypha_msgs::NodeIntrospection> manifest;
+    static inline std::optional<hypha_msgs::NodeState>                        state;
+    static inline std::expected<std::vector<hypha::TopicInfo>, hypha::Status> listed;
 };
 
-TEST(ApplicationReport, RunNodePublishesTheStateAndTheManifestOfTheNode)
+TEST(ApplicationReport, RunNodePublishesTheStateOfTheNode)
 {
     const std::filesystem::path file = configFile("");
     ReportReaderApp::state.reset();
-    ReportReaderApp::manifest.reset();
-    ReportReaderApp::startedPublishers = 0;
+    ReportReaderApp::listed = std::vector<hypha::TopicInfo>{};
+    EXPECT_THROW((void)hypha::listTopics(), std::runtime_error) << "no node exists yet";
     testing::internal::CaptureStderr();
 
     const int result = runWithConfig<ReportReaderApp>(file, "report_reader");
@@ -287,18 +265,13 @@ TEST(ApplicationReport, RunNodePublishesTheStateAndTheManifestOfTheNode)
     // No cycle input is required, so nothing is waited for.
     EXPECT_EQ(ReportReaderApp::state->state, hypha_msgs::NodeState::INPUTS_USABLE);
     EXPECT_TRUE(ReportReaderApp::state->inputs.empty());
-    ASSERT_TRUE(ReportReaderApp::manifest.has_value());
-    const auto& publishers = ReportReaderApp::manifest->publishers;
-    const auto  publishes = [&](const std::string& topic) {
-        return std::any_of(publishers.begin(), publishers.end(), [&topic](const auto& row) {
-            return row.topic == topic;
-        });
-    };
-    EXPECT_TRUE(publishes("/report_reader/out"));
-    EXPECT_TRUE(publishes("/report_reader/state"));
-    EXPECT_TRUE(publishes("/report_reader/introspection"));
-    // started() sees the complete manifest; hypha logs no manifest text.
-    EXPECT_EQ(ReportReaderApp::startedPublishers, publishers.size());
+    ASSERT_TRUE(ReportReaderApp::listed.has_value());
+    const std::vector<hypha::TopicInfo>& topics = *ReportReaderApp::listed;
+    const auto own = std::find_if(topics.begin(), topics.end(), [](const hypha::TopicInfo& topic) {
+        return topic.name == "/report_reader/out";
+    });
+    ASSERT_NE(own, topics.end()) << "a stream of this node is listed";
+    EXPECT_EQ(own->publishers, 0U) << "its own publisher is not counted";
     EXPECT_EQ(log.find("node report_reader"), std::string::npos) << log;
 }
 

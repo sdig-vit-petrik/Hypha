@@ -381,7 +381,7 @@ pub fn is_valid_topic_pattern(pattern: &str) -> bool {
 
 /// The topic namespaces under `/hypha/` that hypha's own tools publish in. Every other
 /// name under `/hypha/` is the framework's: the transport keeps its services there
-/// (`hypha/srv/...`, `hypha/hk/...`), and a topic's bus name drops only the leading `/`.
+/// (`hypha/hk/...`), and a topic's bus name drops only the leading `/`.
 pub const FRAMEWORK_TOPIC_NAMESPACES: [&str; 1] = ["/hypha/intercept/"];
 
 /// True when `name` is reserved for the framework: `/hypha` itself, and every name under
@@ -436,7 +436,7 @@ pub fn is_cli_node_name(name: &str) -> bool {
     is_identifier(tool, max_tool_length)
 }
 
-/// Resolves a topic or service name that the node `node` owns.
+/// Resolves a topic name that the node `node` owns.
 ///
 /// `~/x` resolves to `/<node>/x`. Every other name is returned unchanged.
 ///

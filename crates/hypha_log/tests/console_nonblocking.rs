@@ -177,3 +177,73 @@ fn a_console_on_a_socket_sends_each_line() -> TestResult {
     assert!(text.contains("[console] a line through the socket"), "{text}");
     Ok(())
 }
+
+const UNAVAILABLE_CHILD_VARIABLE: &str = "HYPHA_LOG_CONSOLE_UNAVAILABLE_CHILD";
+const UNAVAILABLE_TEST: &str =
+    "a_console_that_cannot_be_reopened_drops_its_lines_and_tells_the_files_once";
+
+/// The child logs two lines with standard error on a named pipe that nobody reads. A pipe
+/// that nobody reads cannot be reopened without blocking, so the console is unavailable.
+fn unavailable_child() -> TestResult {
+    let dir = temp_dir("console_unavailable_child")?;
+    std::os::unix::fs::symlink("/dev/full", dir.join("full.log"))?;
+    let source = "[log]\nconsole = true\n\
+                  [log.sink.main]\npath = \"all.log\"\nlevel = \"info\"\n\
+                  [log.sink.full]\npath = \"full.log\"\nlevel = \"info\"\n";
+    let prepared = prepare(&log_table(source)?, &parameter_file(&dir))
+        .map_err(|error| format!("{error:?}"))?;
+    commit(prepared).expect("commit");
+    let module = register_module("console")?;
+    write(module, Level::Info, b"first line");
+    write(module, Level::Info, b"second line");
+    let counts = health();
+    let file = std::fs::read_to_string(dir.join("all.log"))?;
+    let told = file.lines().filter(|line| line.contains("cannot be written without blocking"));
+    let mut stdout = std::io::stdout();
+    writeln!(stdout, "lines written {}", counts.lines_written)?;
+    writeln!(stdout, "write failures {}", counts.write_failures)?;
+    writeln!(stdout, "console dropped {}", counts.console_lines_dropped)?;
+    writeln!(stdout, "file lines {}", file.lines().count())?;
+    writeln!(stdout, "told {}", told.count())?;
+    stdout.flush()?;
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "spawns a child process on a named pipe, which Miri cannot")]
+fn a_console_that_cannot_be_reopened_drops_its_lines_and_tells_the_files_once() -> TestResult {
+    if std::env::var_os(UNAVAILABLE_CHILD_VARIABLE).is_some() {
+        return unavailable_child();
+    }
+    let dir = temp_dir("console_unavailable")?;
+    let fifo = dir.join("stderr.fifo");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &fifo,
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        0,
+    )?;
+    // A reader must exist while the writer opens; then it goes, and nobody reads the pipe.
+    let reader = std::fs::OpenOptions::new().read(true).write(true).open(&fifo)?;
+    let writer = std::fs::OpenOptions::new().write(true).open(&fifo)?;
+    drop(reader);
+    let output = Command::new(std::env::current_exe()?)
+        .args(["--exact", UNAVAILABLE_TEST, "--nocapture", "--test-threads", "1"])
+        .env(UNAVAILABLE_CHILD_VARIABLE, "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(writer))
+        .output()?;
+    assert!(output.status.success(), "the child failed: {:?}", output.status);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut reader = BufReader::new(stdout.as_bytes());
+    // First line: console unavailable, so it is dropped; `main` takes it, `full` cannot.
+    // The warning goes to both files once: `main` takes it, `full` cannot. Second line: the
+    // same, without a second warning. Failures: full x3 (two lines, one warning), console x2.
+    assert_eq!(next_value(&mut reader, "lines written ")?, "2");
+    assert_eq!(next_value(&mut reader, "write failures ")?, "5");
+    assert_eq!(next_value(&mut reader, "console dropped ")?, "2");
+    assert_eq!(next_value(&mut reader, "file lines ")?, "3", "two lines and one warning");
+    assert_eq!(next_value(&mut reader, "told ")?, "1", "the files are told once");
+    Ok(())
+}

@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file
-/// The raw subscriber of one stream (subscribeRawOfType), and listNodes(). The raw
+/// The raw subscriber of one stream (subscribeRawOfType), listNodes() and listTopics(). The raw
 /// publisher of the tests is in hypha/testing/raw_publisher.h.
 
 #include "hypha/backend/endpoint_factory.h"
@@ -103,6 +103,19 @@ inline std::expected<RawSubscriber, Status> subscribeRawOfType(
 inline std::vector<NodeInfo> listNodes()
 {
     return backend::listNodes();
+}
+
+/// @return Every stream of the domain with its publishers and subscribers outside this
+///         process's node, or the status that refused the listing (Backend: the services
+///         cannot be read). Its own ports are not counted, but its streams are listed.
+/// @throws std::runtime_error before a Node exists.
+inline std::expected<std::vector<TopicInfo>, Status> listTopics()
+{
+    HyphaNode* node = backend::nodeHandle();
+    if (node == nullptr) {
+        throw std::runtime_error("hypha: listTopics() before a Node exists");
+    }
+    return backend::listTopics(node);
 }
 
 }  // namespace hypha

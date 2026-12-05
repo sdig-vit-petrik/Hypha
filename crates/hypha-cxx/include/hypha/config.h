@@ -114,7 +114,8 @@ class ConfigView
     ///        empty or not text.
     std::string path(const std::string& key) const
     {
-        const std::string name = this->required<std::string>(key, constraints::nonempty());
+        // Refuses a value that is unset, empty or not text; the resolved name is used.
+        static_cast<void>(this->required<std::string>(key, constraints::nonempty()));
         const std::expected<std::string, Status> resolved =
             backend::resolveConfigKey(this->name(key), this->config_);
         if (!resolved) {

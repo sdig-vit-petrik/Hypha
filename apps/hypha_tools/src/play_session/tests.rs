@@ -76,6 +76,33 @@ fn a_late_barrier_moves_the_schedule_so_the_next_chunks_keep_the_rate() {
     assert_eq!(due_by(&caught_up, later), 14);
 }
 
+/// When the `chunks` of a lockstep replay are all closed, counted on a simulated clock: each
+/// chunk waits for its deadline, is released, and its barrier takes `barrier`.
+fn lockstep_end(chunks: u64, chunk: u64, barrier: Duration, start: Instant) -> Duration {
+    let mut schedule = schedule_at(0, start);
+    let mut now = start;
+    for index in 1..=chunks {
+        let boundary = index * chunk;
+        let released = schedule.deadline(boundary, 1.0).map_or(now, |due| due.max(now));
+        now = released + barrier;
+        schedule.absorb_late(boundary, released, 1.0);
+    }
+    now.saturating_duration_since(start)
+}
+
+#[test]
+fn a_chunk_takes_the_longer_of_its_pace_and_its_barrier() {
+    let start = Instant::now();
+    let chunk = 20 * MS;
+    let pace = Duration::from_millis(20);
+    // A barrier shorter than the pace: the replay runs at the rate, plus the last barrier.
+    let short = Duration::from_millis(5);
+    assert_eq!(lockstep_end(10, chunk, short, start), 10 * pace + short);
+    // A barrier longer than the pace: one chunk per barrier, with no catch-up after it.
+    let long = Duration::from_millis(50);
+    assert_eq!(lockstep_end(10, chunk, long, start), 10 * long + pace);
+}
+
 #[test]
 fn a_barrier_that_ends_on_time_keeps_the_schedule() {
     let start = Instant::now();

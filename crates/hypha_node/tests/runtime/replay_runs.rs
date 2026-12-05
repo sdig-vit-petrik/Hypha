@@ -345,7 +345,7 @@ fn a_replay_node_is_on_the_progress_topic_before_any_clock_and_reads_no_report()
     let message = (
         ReplayProgress::TYPE_NAME,
         ReplayProgress::SCHEMA_HASH,
-        hypha_cycle::replay_progress::REPLAY_PROGRESS_DEFINITION,
+        hypha_replay::rules::replay_progress::REPLAY_PROGRESS_DEFINITION,
     );
     let progress = observer.framework_publisher("/clock_progress", message);
     for (node, clock_nanos) in [("another_node", 500), (bus.name.as_str(), 900)] {

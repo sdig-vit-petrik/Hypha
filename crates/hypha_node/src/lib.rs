@@ -1,25 +1,27 @@
 //! Safe Rust node runtime for hypha (`hypha_node::safe`).
 //!
-//! Only this crate depends on `hypha_iceoryx2` and `hypha_sys`. `hypha_ffi` wraps
+//! Only this crate depends on the transport backend (`hypha_shm` on Linux,
+//! `hypha_iceoryx2` elsewhere; module `backend`) and on `hypha_sys`. `hypha_ffi` wraps
 //! `hypha_node::safe` as the C ABI; the Rust SDK of the tools, the crate `hypha_sdk`,
 //! calls the same functions.
 //!
 //! # Module map
 //! - `safe`: safe Rust entrypoints wrapped by `hypha_ffi`
 //! - `node` / `domain` / `process_stop` / `clean`: session lifecycle, `HYPHA_DOMAIN`, `SIGINT`/`SIGTERM`, SHM cleanup
-//! - `publisher` / `subscriber` / `loan` / `sample` / `qos` / `topic_streams`: endpoints, loans, multi-MD5 stream tracking
-//! - `waitset`: single-threaded event loop, timers, subscriptions, lockstep progress
+//! - `publisher` / `subscriber` / `loan` / `sample` / `qos`: endpoints, loans
+//! - `waitset`: single-threaded event loop, timers, subscriptions
 //! - `cycle`: cycle registration, sources, tick execution, clock driver
 //! - `config` / `param_topic` / `parameter_parse`: TOML parameter & port wiring
-//! - `clock` / `replay_restart` / `node_progress`: framework clock and rewind restarts
-//! - `schema` / `introspection` / `node_state` / `node_discovery` / `metrics` / `log`: schemas, reporting, logging
+//! - `clock`: the framework clock across the C boundary
+//! - `timeline`: where a node's time comes from, and its part in a replay
+//! - `schema` / `node_state` / `node_discovery` / `metrics` / `log`: schemas, reporting, logging
 
+mod backend;
 pub mod clean;
 pub mod clock;
 pub mod config;
 pub mod cycle;
 pub mod domain;
-pub mod introspection;
 pub mod last_error;
 pub mod loan;
 pub mod log;
@@ -27,21 +29,18 @@ pub mod metrics;
 pub mod node;
 pub mod node_checks;
 pub mod node_discovery;
-pub mod node_progress;
 pub mod node_state;
 pub mod param_topic;
 pub mod parameter_parse;
 pub mod process_stop;
 pub mod publisher;
 pub mod qos;
-pub mod replay_restart;
 pub mod safe;
 pub mod sample;
 pub mod schema;
-pub mod service;
 pub mod status;
 pub mod subscriber;
-mod topic_streams;
+pub mod timeline;
 pub mod waitset;
 pub use waitset::{
     HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, HyphaAttachmentId,
@@ -63,7 +62,7 @@ pub use cycle::{
 pub use loan::HyphaLoan;
 pub use log::{HyphaLogLevel, HyphaLogModule};
 pub use node::HyphaNode;
-pub use node_discovery::{HyphaNodeCallback, HyphaNodeInfo};
+pub use node_discovery::{HyphaNodeCallback, HyphaNodeInfo, HyphaTopicCallback, HyphaTopicInfo};
 
 pub use param_topic::{
     HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
@@ -77,8 +76,8 @@ pub use qos::HyphaQos;
 pub use sample::HyphaReceivedSample;
 pub use status::HyphaStatus;
 pub use subscriber::{
-    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_NOT_CHECKED, HyphaSampleIdentity,
-    HyphaSubscriber, HyphaSubscriberCounters, HyphaSubscriberOptions,
+    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSampleIdentity, HyphaSubscriber,
+    HyphaSubscriberCounters, HyphaSubscriberOptions,
 };
 
 /// The guard of `mutex`, taken as it is when a holder panicked.

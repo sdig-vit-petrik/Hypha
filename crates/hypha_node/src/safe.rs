@@ -14,17 +14,15 @@ pub use crate::config::{
 };
 pub use crate::cycle::{
     CycleId, CycleSnapshots, CycleStepHandler, EmissionView, HyphaInputSource, HyphaStepCycle,
-    ImageView, RequestState, StepInputSpec, StepOutputSpec, cycle_bind_input,
-    cycle_bind_input_supervision, cycle_bind_output, cycle_binding, cycle_commit, cycle_create,
-    cycle_destroy, cycle_expect_participant, cycle_health, cycle_set_class_based,
-    cycle_set_clock_driver, cycle_set_trigger, cycle_tick, emission_call, emission_commit,
-    emission_lend, emission_next_result, emission_requests, emission_reserve, emission_return,
-    emission_send, emission_set_deadline, emission_unread_results, image_alive, image_binding,
-    image_held, image_reject_sample, image_sample, image_set_ignored, input_source_create,
-    input_source_destroy, input_source_in_place, step_cycle_create,
+    ImageView, StepInputSpec, StepOutputSpec, cycle_bind_input, cycle_bind_input_supervision,
+    cycle_bind_output, cycle_binding, cycle_commit, cycle_create, cycle_destroy,
+    cycle_expect_participant, cycle_health, cycle_set_class_based, cycle_set_clock_driver,
+    cycle_set_trigger, cycle_tick, emission_commit, emission_lend, emission_reserve,
+    emission_return, emission_send, emission_set_deadline, image_alive, image_binding, image_held,
+    image_reject_sample, image_sample, input_source_create, input_source_destroy,
+    input_source_in_place, step_cycle_create,
 };
 pub use crate::domain::domain;
-pub use crate::introspection::node_introspect;
 pub use crate::last_error::last_error;
 pub use crate::loan::{
     HyphaLoan, loan_send, loan_shrink, publisher_loan_frame, publisher_reserve_frame,
@@ -45,13 +43,6 @@ pub use crate::publisher::{
 pub use crate::qos::Declaration;
 pub use crate::sample::{HyphaReceivedSample, sample_identity, sample_payload};
 pub use crate::schema::{schema_lookup, schema_resolve_hash, schema_resolve_hash_now};
-pub use crate::service::{
-    Answer, CallDone, CallOutcome, CallResult, CallStatus, ClientStatus, FedAnswer, HyphaClient,
-    HyphaRequest, HyphaServer, ListedService, RequestView, ServeHandler, ServiceDecl,
-    ServiceDefinitions, client_call, client_status, cycle_bind_client, cycle_bind_server,
-    list_services, request_answer, request_defer, service_client_create, service_client_destroy,
-    service_definitions, service_serve, service_server_destroy,
-};
 pub use crate::status::{CallbackAction, Error};
 pub use crate::subscriber::{
     FrameIdentity, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, SubscriberIdentity,
@@ -69,13 +60,13 @@ pub use crate::waitset::{
 
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or
 // takes: it depends on `hypha_node` alone.
+pub use crate::backend::qos::{DEFAULT_MAX_DEPTH, PoolSize, RESERVED_OBSERVER_SUBSCRIBERS};
 pub use hypha_core::port::{
-    PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosPolicy, QosRequest, ServicePolicy,
-    is_cli_node_name, topic_matches_pattern,
+    PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosPolicy, QosRequest, is_cli_node_name,
+    topic_matches_pattern,
 };
 pub use hypha_core::{message, parameters};
-pub use hypha_cycle::{ResolvedIdentity, clock_barrier};
-pub use hypha_iceoryx2::qos::{DEFAULT_MAX_DEPTH, PoolSize, RESERVED_OBSERVER_SUBSCRIBERS};
+pub use hypha_cycle::ResolvedIdentity;
 pub use hypha_msgdef as msgdef;
 pub use hypha_msgs as msgs;
 #[cfg(target_os = "linux")]
@@ -87,7 +78,7 @@ pub use hypha_wire::{is_valid_md5, schema_hash_from_md5};
 
 /// The pool of one publisher of a topic whose policy has these limits, for messages of at most
 /// `payload` serialized bytes, holding `loaned_samples` loans: the rule of the transport
-/// (`hypha_iceoryx2::qos::pool_size`), the numbers of the "may need" warning and of the
+/// (`qos::pool_size` of the backend), the numbers of the "may need" warning and of the
 /// start-up line of a publisher. The topic is an ordinary one: the subscribers include the
 /// slots reserved for observers.
 ///
@@ -103,5 +94,28 @@ pub fn pool_size(
     let policy =
         hypha_core::port::QosPolicy::new("pool", max_publishers, max_subscribers, max_depth);
     policy.validate()?;
-    Ok(hypha_iceoryx2::qos::pool_size("/topic", &policy, loaned_samples, payload))
+    Ok(crate::backend::qos::pool_size("/topic", &policy, loaned_samples, payload))
+}
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+mod tests {
+    use super::pool_size;
+
+    #[test]
+    fn a_pool_follows_its_policy_and_a_limit_outside_the_policy_is_named() {
+        let pool = pool_size(1, 2, 2, 2, 5_000_048).expect("a camera policy is valid");
+        assert_eq!(pool.samples, 23, "the samples of one publisher, two subscribers, two loans");
+        assert!(pool.sample_bytes > 5_000_048, "a sample holds the payload and its headers");
+        let total = pool.samples.checked_mul(pool.sample_bytes);
+        assert_eq!(total.and_then(|bytes| u64::try_from(bytes).ok()), Some(pool.bytes));
+        let refused = [
+            ((0, 2, 2), "max_publishers must be at least 1"),
+            ((1, 2, 5_000), "max_depth 5000 exceeds the hard bound"),
+        ];
+        for ((publishers, subscribers, depth), message) in refused {
+            let error = pool_size(publishers, subscribers, depth, 2, 100).expect_err("refused");
+            assert!(error.contains(message), "{error}");
+        }
+    }
 }

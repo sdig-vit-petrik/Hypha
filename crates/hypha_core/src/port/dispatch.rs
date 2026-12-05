@@ -86,3 +86,205 @@ impl RunReport {
         Self { reason: StopReason::RuntimeFailed, error: Some(error), attachment }
     }
 }
+
+/// When a registration of a `WaitSet` runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    /// Run when one of its listeners is notified.
+    Event,
+    /// Run on a fixed period, whatever the publisher does.
+    Periodic(core::time::Duration),
+    /// Run when the dispatcher's own deadline is due, with no native guard (see
+    /// [`Dispatcher::next_deadline`]).
+    Timed,
+}
+
+/// What the dispatcher asks the run loop to do next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progression {
+    /// Keep running.
+    Continue,
+    /// Stop this run and report a requested stop.
+    Stop,
+    /// Stop this run and report a failure.
+    Fail(PortError),
+}
+
+/// What one event turn achieved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventOutcome {
+    /// The attachment has nothing left. It waits for the next event.
+    Drained,
+    /// Work remains. Run this attachment again without another event.
+    MoreWork,
+    /// Stop this run and report a requested stop.
+    Stop,
+    /// Stop this run and report a failure.
+    Fail(PortError),
+}
+
+/// What the run loop reports to the application; borrowed for the whole run.
+pub trait Dispatcher {
+    /// An attachment is ready. Take one bounded turn of work from it.
+    fn on_event(&mut self, attachment: AttachmentId) -> EventOutcome;
+
+    /// A periodic registration is due. `missed` counts skipped periods.
+    fn on_interval(&mut self, attachment: AttachmentId, missed: u64) -> Progression;
+
+    /// Runs before every bounded dispatch turn, so work it publishes goes out the same turn.
+    fn on_timers(&mut self) -> Progression {
+        Progression::Continue
+    }
+
+    /// Runs after every bounded dispatch turn, whatever else happened.
+    fn on_tick(&mut self) -> Progression {
+        Progression::Continue
+    }
+
+    /// The earliest [`Trigger::Timed`] deadline on the host's monotonic clock
+    /// ([`hypha_time::steady_now`]), or `None`. A deadline that has passed is due now.
+    /// `now` is the run loop's reading of that clock before this wait.
+    fn next_deadline(&mut self, _now: hypha_time::Time) -> Option<hypha_time::Time> {
+        None
+    }
+}
+
+/// How many registrations one `WaitSet` accepts, including internal ones.
+pub const MAX_REGISTRATIONS: usize = 128;
+
+/// The longest native wait. A signal delivered to another thread is seen within it.
+pub const IDLE_BACKSTOP: core::time::Duration = core::time::Duration::from_secs(1);
+
+/// The per-registration state one run carries between its turns, index-aligned with the
+/// run's registrations.
+#[derive(Debug)]
+pub struct TurnState {
+    /// The registration has work waiting for its next turn.
+    pub ready: Vec<bool>,
+    /// Periodic ticks observed but not yet reported.
+    pub due: Vec<u64>,
+    /// The registration the next turn looks at first.
+    cursor: usize,
+}
+
+impl TurnState {
+    /// Every attachment starts ready, so data queued at run entry is delivered.
+    #[must_use]
+    pub fn new(count: usize) -> Self {
+        Self { ready: vec![true; count], due: vec![0; count], cursor: 0 }
+    }
+
+    /// True when a registration has work waiting.
+    #[must_use]
+    pub fn has_pending_work(&self) -> bool {
+        self.ready.iter().any(|slot| *slot)
+    }
+
+    /// Record `ticks` periods of registration `index`: it is ready for one turn.
+    pub fn add_ticks(&mut self, index: usize, ticks: u64) {
+        if ticks == 0 {
+            return;
+        }
+        if let Some(due) = self.due.get_mut(index) {
+            *due = due.saturating_add(ticks);
+        }
+        if let Some(ready) = self.ready.get_mut(index) {
+            *ready = true;
+        }
+    }
+
+    /// Deliver one bounded turn of work to the registrations `ids`, rotating over the
+    /// ready ones so a busy one cannot starve the others. `Some` ends the run.
+    pub fn dispatch_turn(
+        &mut self,
+        ids: &[AttachmentId],
+        budget: u32,
+        dispatcher: &mut impl Dispatcher,
+    ) -> Option<RunReport> {
+        let count = ids.len();
+        if count == 0 {
+            return None;
+        }
+        let mut spent = 0_u32;
+        let mut examined = 0_usize;
+        while spent < budget && examined < count {
+            let index = self.cursor.checked_rem(count)?;
+            self.cursor = index.wrapping_add(1).checked_rem(count)?;
+            examined = examined.saturating_add(1);
+            let Some(&id) = ids.get(index) else {
+                // COVERAGE: `index` is a remainder of `ids.len()`, so `get` always finds an
+                // id; the lint rules forbid indexing, and a miss would skip that slot.
+                continue;
+            };
+            if !self.ready.get(index).copied().unwrap_or(false) {
+                continue;
+            }
+            examined = 0;
+            spent = spent.saturating_add(1);
+
+            let missed = self.due.get(index).copied().unwrap_or(0);
+            if missed > 0 {
+                if let Some(slot) = self.due.get_mut(index) {
+                    *slot = 0;
+                }
+                if let Some(report) =
+                    terminal(dispatcher.on_interval(id, missed.saturating_sub(1)), id)
+                {
+                    return Some(report);
+                }
+            }
+
+            match dispatcher.on_event(id) {
+                EventOutcome::Drained => {
+                    if let Some(slot) = self.ready.get_mut(index) {
+                        *slot = false;
+                    }
+                }
+                EventOutcome::MoreWork => {}
+                EventOutcome::Stop => return Some(RunReport::requested()),
+                EventOutcome::Fail(cause) => {
+                    return Some(RunReport::runtime_failed(cause, Some(id)));
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Turn a dispatcher answer into a run report, or `None` to keep running.
+#[must_use]
+pub fn terminal(progression: Progression, attachment: AttachmentId) -> Option<RunReport> {
+    match progression {
+        Progression::Continue => None,
+        Progression::Stop => Some(RunReport::requested()),
+        Progression::Fail(cause) => Some(RunReport::runtime_failed(cause, Some(attachment))),
+    }
+}
+
+/// How long the next native wait blocks, or `None` when the run's `deadline` elapsed.
+///
+/// The first turn always happens without blocking: setup on a loaded host can outlast a
+/// short limit.
+#[must_use]
+pub fn next_wait_slice(
+    deadline: Option<std::time::Instant>,
+    has_pending_work: bool,
+    first_turn: bool,
+) -> Option<core::time::Duration> {
+    let slice = if has_pending_work { core::time::Duration::ZERO } else { IDLE_BACKSTOP };
+    let Some(deadline) = deadline else {
+        return Some(slice);
+    };
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        return first_turn.then_some(core::time::Duration::ZERO);
+    }
+    Some(slice.min(remaining))
+}
+
+/// How long from `now` until `deadline` on the host's monotonic clock; zero once it passed.
+#[must_use]
+pub fn time_until(deadline: hypha_time::Time, now: hypha_time::Time) -> core::time::Duration {
+    let remaining = deadline.nanos().saturating_sub(now.nanos());
+    core::time::Duration::from_nanos(u64::try_from(remaining).unwrap_or(0))
+}

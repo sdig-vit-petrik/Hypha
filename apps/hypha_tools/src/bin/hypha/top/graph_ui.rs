@@ -5,7 +5,7 @@ use crate::top::graph::{
     self, Graph, Health, LoopLevel, NodeFacts, Options, Vertex, VertexKind, View,
 };
 use crate::top::graph_layout::{BOX_HEIGHT, Layout, Segment, layout};
-use crate::top::state::{AppState, Tab};
+use crate::top::state::{AppState, NodePorts, Tab};
 use crate::top::ui::muted_block;
 use crossterm::event::KeyCode;
 use hypha_sdk::NodeInfo;
@@ -15,7 +15,7 @@ use ratatui::layout::{Constraint, Direction, Layout as Split, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 /// Where `e` writes the graph.
@@ -183,7 +183,7 @@ pub(crate) fn draw_graph_tab(
     f.render_widget(Paragraph::new(lines), status_area);
 }
 
-/// The graph of every node the registry lists or that sent a manifest.
+/// The graph of every node the registry lists or that holds a port of the last listing.
 fn build_graph(state: &AppState, nodes: &[NodeInfo], now: Instant) -> Graph {
     let mut alive: BTreeMap<&str, Option<bool>> = BTreeMap::new();
     for node in nodes {
@@ -192,15 +192,20 @@ fn build_graph(state: &AppState, nodes: &[NodeInfo], now: Instant) -> Graph {
             *entry = Some(true);
         }
     }
-    for name in state.node_introspections.keys() {
+    for name in state.node_ports.keys() {
         alive.entry(name.as_str()).or_insert(None);
     }
     let mut facts: Vec<NodeFacts<'_>> = Vec::with_capacity(alive.len());
     for (name, is_alive) in &alive {
+        let ports = state.node_ports(name);
+        let topics = |pick: fn(&NodePorts) -> &BTreeSet<String>| -> Vec<&str> {
+            ports.map(|ports| pick(ports).iter().map(String::as_str).collect()).unwrap_or_default()
+        };
         facts.push(NodeFacts {
             name,
             health: Health::of(*is_alive, state.node_states.get(*name), now),
-            manifest: state.node_introspections.get(*name),
+            publishes: topics(|ports| &ports.publishes),
+            subscribes: topics(|ports| &ports.subscribes),
         });
     }
     let options = Options {
@@ -208,7 +213,7 @@ fn build_graph(state: &AppState, nodes: &[NodeInfo], now: Instant) -> Graph {
         infrastructure: state.graph.infrastructure,
         filter: &state.filter_query,
     };
-    graph::build(&facts, state.topics.names(), &options)
+    graph::build(&facts, &options)
 }
 
 /// Switches to the Nodes or Topics tab with the selected vertex selected there.
@@ -273,13 +278,10 @@ fn title(state: &AppState) -> String {
 /// The text inside a vertex box.
 fn label(vertex: &Vertex) -> String {
     match vertex.kind {
-        VertexKind::Node { health, manifest } => {
+        VertexKind::Node { health } => {
             let mut text = format!("{} {}", health.marker(), vertex.name);
             if vertex.self_loop {
                 text.push_str(" \u{21bb}");
-            }
-            if !manifest {
-                text.push_str(" \u{2205}");
             }
             text
         }
@@ -314,7 +316,7 @@ enum Paint {
 impl Paint {
     fn of(level: LoopLevel, touches_selection: bool) -> Self {
         match level {
-            LoopLevel::Triggered | LoopLevel::Feedback => Self::Loop,
+            LoopLevel::Feedback => Self::Loop,
             LoopLevel::None if touches_selection => Self::Selected,
             LoopLevel::None => Self::Plain,
         }
@@ -565,14 +567,7 @@ fn loops_line(graph: &Graph) -> Line<'static> {
         Style::default().fg(WARN).add_modifier(Modifier::BOLD),
     )];
     for item in &graph.loops {
-        let kind = match item.level {
-            LoopLevel::Triggered => "triggered",
-            LoopLevel::Feedback | LoopLevel::None => "feedback",
-        };
-        spans.push(Span::styled(
-            format!("[{}] {kind}  ", item.nodes.join(", ")),
-            Paint::Loop.style(),
-        ));
+        spans.push(Span::styled(format!("[{}]  ", item.nodes.join(", ")), Paint::Loop.style()));
     }
     Line::from(spans)
 }
@@ -597,8 +592,7 @@ fn selection_line(graph: &Graph, selected: Option<usize>, message: &str) -> Line
         }
     }
     let state = match vertex.kind {
-        VertexKind::Node { health, manifest: true } => health.label().to_string(),
-        VertexKind::Node { health, manifest: false } => format!("{}, no manifest", health.label()),
+        VertexKind::Node { health } => health.label().to_string(),
         VertexKind::Topic { publishers, subscribers } => {
             format!("{publishers} publisher(s), {subscribers} subscriber(s)")
         }
@@ -659,8 +653,7 @@ fn legend_line() -> Line<'static> {
             health_style(health),
         ));
     }
-    spans
-        .push(Span::styled("\u{2205} no manifest \u{21bb} self loop ", Style::default().fg(MUTED)));
+    spans.push(Span::styled("\u{21bb} self loop ", Style::default().fg(MUTED)));
     spans.push(Span::styled("\u{2500} loop", Paint::Loop.style()));
     Line::from(spans)
 }

@@ -3,9 +3,7 @@
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
-#include <hypha_msgs/NodeState.h>
 
-#include "introspection_text.h"
 #include "test_types.h"
 
 #include <gtest/gtest.h>
@@ -16,7 +14,6 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -25,13 +22,17 @@ using Float64 = std_msgs::Float64;
 
 namespace {
 
+/// The topics of the required inputs that `~/state` judges, one per line, as a timer saw them.
 std::string observedSnapshot;
 
 struct CaptureAndStop
 {
     void operator()() const
     {
-        observedSnapshot = test_support::introspectionText();
+        observedSnapshot.clear();
+        for (const hypha_msgs::RequiredInput& input : hypha_test::stateNow().inputs) {
+            observedSnapshot += input.topic + "\n";
+        }
         hypha::requestStop();
     }
 };
@@ -79,7 +80,6 @@ class RateFromTableNode final : public hypha::CycleNode
 
     void step(const hypha::CycleTime& time) override
     {
-        observedSnapshot = test_support::introspectionText();
         const bool nowIsTheStepTime = hypha::now() == time.now;
         // The clock moves on while the step runs; the step still reads its own time.
         hypha_test::advance(hypha::Duration::fromMillis(7));
@@ -114,67 +114,6 @@ class LateBoundPortNode final : public hypha::CycleNode
 
   private:
     hypha::Timer timer_;
-};
-
-/// Follows the state of every node on a wildcard of the port table (#359): `reportQos` keeps a
-/// queue of 1 per topic, and perStep(64) bounds the step across the matched topics.
-class WildcardStatesNode final : public hypha::CycleNode
-{
-  public:
-    static constexpr int kNodes = 5;
-
-    Arrivals<hypha_msgs::NodeState> states{*this, "states", perStep(64)};
-
-    /// Publishes one state on each topic once the cycle runs, then moves past a deadline.
-    struct PublishOnce
-    {
-        WildcardStatesNode* owner;
-
-        void operator()() const
-        {
-            if (this->owner->published_) {
-                return;
-            }
-            this->owner->published_ = true;
-            for (hypha::Publisher<hypha_msgs::NodeState>& publisher : this->owner->publishers_) {
-                EXPECT_TRUE(publisher.publish(hypha_msgs::NodeState{}));
-            }
-            hypha_test::advance(hypha::Duration::fromMillis(25));
-        }
-    };
-
-    void setup(hypha::Node& node) override
-    {
-        this->setRate(hypha::Hz(100.0));
-        // The wildcard resolves when the cycle starts: the topics exist before it.
-        for (int index = 0; index < kNodes; ++index) {
-            this->publishers_.push_back(node.advertise<hypha_msgs::NodeState>(
-                hypha::Topic{statesPrefix + "/node" + std::to_string(index) + "/state"}
-            ));
-        }
-        this->timer_ = node.timer(hypha::Duration::fromMillis(1), PublishOnce{this});
-        hypha_test::advance(hypha::Duration::fromMillis(2));
-    }
-
-    void step(const hypha::CycleTime&) override
-    {
-        ++steps;
-        const size_t read = this->states.samples().size();
-        if (read > 0 || steps > 50) {
-            readInOneStep = read;
-            hypha::requestStop();
-        }
-        hypha_test::advance(hypha::Duration::fromMillis(10));
-    }
-
-    static inline std::string statesPrefix;
-    static inline size_t      readInOneStep{0};
-    static inline int         steps{0};
-
-  private:
-    std::vector<hypha::Publisher<hypha_msgs::NodeState>> publishers_;
-    hypha::Timer                                         timer_;
-    bool                                                 published_{false};
 };
 
 class CycleNodeConfigTables : public ::testing::Test
@@ -213,13 +152,12 @@ class CycleNodeConfigTables : public ::testing::Test
     std::filesystem::path path;
 };
 
-TEST_F(CycleNodeConfigTables, TheQueuedInputReachesTheSnapshot)
+TEST_F(CycleNodeConfigTables, ThePortTableWiresTheRequiredInput)
 {
     const int exitCode = this->run("", "");
 
     EXPECT_EQ(exitCode, 0);
-    // A queued input always drops its oldest work, so the snapshot names no policy.
-    EXPECT_NE(observedSnapshot.find("queued=2"), std::string::npos) << observedSnapshot;
+    EXPECT_EQ(observedSnapshot, hypha_test::testTopic("/speed") + "\n");
 }
 
 TEST_F(CycleNodeConfigTables, TheRateComesFromTheCycleTable)
@@ -229,10 +167,7 @@ TEST_F(CycleNodeConfigTables, TheRateComesFromTheCycleTable)
 
     const int exitCode = this->run<RateFromTableNode>("rate_hz = 50", "");
 
-    EXPECT_EQ(exitCode, 0);
-    // The cycle has the name of its node and the period of 50 Hz.
-    EXPECT_NE(observedSnapshot.find("cycle_table_node"), std::string::npos) << observedSnapshot;
-    EXPECT_NE(observedSnapshot.find("50.0"), std::string::npos) << observedSnapshot;
+    EXPECT_EQ(exitCode, 0) << "the cycle steps at the rate of its table";
     EXPECT_TRUE(RateFromTableNode::stepClockHeld) << "now() in a step is the step's time";
     EXPECT_TRUE(RateFromTableNode::stampIsNow);
 }
@@ -282,27 +217,8 @@ TEST_F(CycleNodeConfigTables, AConfiguredPortNameSelectsItsOwnSupervisionTable)
 
     EXPECT_EQ(hypha::runNode<LateBoundPortNode>(2, arguments, "late_binding_node"), 0)
         << observedSnapshot;
-    // The binding takes the 5 s limit of [ports.inputs.actual].
-    EXPECT_NE(observedSnapshot.find("silence=5000000000"), std::string::npos) << observedSnapshot;
-}
-
-TEST_F(CycleNodeConfigTables, AWildcardArrivalsReadsTheStateOfEveryNodeInOneStep)
-{
-    WildcardStatesNode::statesPrefix = hypha_test::testTopic("");
-    WildcardStatesNode::readInOneStep = 0;
-    WildcardStatesNode::steps = 0;
-    this->path = std::filesystem::temp_directory_path() / "hypha_wildcard_states.toml";
-    std::ofstream output(this->path);
-    output << "[ports.inputs.states]\ntopic = '" << WildcardStatesNode::statesPrefix
-           << "/*/state'\nsilence_ms = 0\n";
-    output.close();
-    char        program[] = "prog";
-    std::string file = this->path.string();
-    char*       arguments[] = {program, file.data(), nullptr};
-
-    EXPECT_EQ(hypha::runNode<WildcardStatesNode>(2, arguments, "wildcard_states_node"), 0);
-    // perStep(64) is above the maxDepth 1 of `report`, which bounds each topic's queue.
-    EXPECT_EQ(WildcardStatesNode::readInOneStep, size_t{WildcardStatesNode::kNodes});
+    // The binding takes the topic of [ports.inputs.actual].
+    EXPECT_EQ(observedSnapshot, "/late_bound_signal\n");
 }
 
 struct NoStep
@@ -311,26 +227,6 @@ struct NoStep
     {
     }
 };
-
-std::vector<std::string>
-bindingRow(const std::string& text, const std::string& cycle, const std::string& index)
-{
-    std::istringstream lines(text);
-    std::string        line;
-    while (std::getline(lines, line)) {
-        std::istringstream       words(line);
-        std::vector<std::string> cells;
-        std::string              cell;
-        while (words >> cell) {
-            cells.push_back(cell);
-        }
-        const bool isRow = cells.size() == 4 && cells[0] == cycle && cells[1] == index;
-        if (isRow) {
-            return cells;
-        }
-    }
-    return {};
-}
 
 class ComposedCycleOptions : public ::testing::Test
 {
@@ -544,7 +440,7 @@ class OneTopicRoles : public ::testing::Test
     std::optional<hypha::Node> node;
 };
 
-TEST_F(OneTopicRoles, EachBindingShowsItsOwnRoleOnOneTopic)
+TEST_F(OneTopicRoles, OnlyTheRequiredBindingOfATopicIsJudged)
 {
     const std::string      topic = hypha_test::testTopic("/shared");
     hypha::Cycle           cycle("roles_cycle");
@@ -555,16 +451,9 @@ TEST_F(OneTopicRoles, EachBindingShowsItsOwnRoleOnOneTopic)
     cycle.setRate(hypha::Hz(100.0));
     ASSERT_TRUE(cycle.start(*this->node, NoStep{}).has_value());
 
-    const std::string text = test_support::introspectionText();
-
-    const std::vector<std::string> first = bindingRow(text, "roles_cycle", "0");
-    const std::vector<std::string> second = bindingRow(text, "roles_cycle", "1");
-    ASSERT_EQ(first.size(), 4U) << text;
-    ASSERT_EQ(second.size(), 4U) << text;
-    EXPECT_EQ(first[2], topic);
-    EXPECT_EQ(second[2], topic);
-    EXPECT_EQ(first[3], "required");
-    EXPECT_EQ(second[3], "optional");
+    const hypha_msgs::NodeState state = hypha_test::stateNow();
+    ASSERT_EQ(state.inputs.size(), 1U) << "the advisory binding is not judged";
+    EXPECT_EQ(state.inputs[0].topic, topic);
 }
 
 }  // namespace

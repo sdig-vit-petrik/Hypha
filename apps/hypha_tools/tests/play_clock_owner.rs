@@ -58,10 +58,11 @@ fn recording_path(test: &str) -> PathBuf {
     std::env::temp_dir().join(format!("play_clock_owner_{test}_{}.mcap", std::process::id()))
 }
 
-/// Starts `hypha play --clock` in the open loop, far above the recorded rate, with its
-/// stderr piped.
+/// Starts `hypha play --clock` in the open loop (`HYPHA_OPEN_LOOP=1`), far above the
+/// recorded rate, with its stderr piped.
 fn spawn_player(path: &Path, extra: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_hypha"))
+        .env("HYPHA_OPEN_LOOP", "1")
         .arg("play")
         .arg("--input")
         .arg(path)
@@ -136,7 +137,6 @@ fn a_lockstep_player_with_no_participant_is_refused() {
     write_recording(&path);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)
@@ -151,5 +151,21 @@ fn a_lockstep_player_with_no_participant_is_refused() {
 
     assert!(!status.success(), "a lockstep replay needs a participant: {stderr}");
     assert!(stderr.contains("no node takes part in the lockstep"), "{stderr}");
-    assert!(stderr.contains("HYPHA_ENABLE_LOCKSTEP"), "the refusal names the switch: {stderr}");
+    assert!(stderr.contains("HYPHA_OPEN_LOOP"), "the refusal names the switch: {stderr}");
+}
+
+/// A launch that still sets a retired lockstep variable is refused, with the switch named.
+#[test]
+fn a_player_with_a_retired_lockstep_variable_is_refused() {
+    for retired in ["HYPHA_ENABLE_LOCKSTEP", "HYPHA_REPLAY_LOCKSTEP"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hypha"))
+            .env(retired, "1")
+            .args(["play", "--input", "unused.mcap", "--clock"])
+            .output()
+            .expect("hypha_play");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{retired} is refused: {stderr}");
+        assert!(stderr.contains(retired), "the refusal names {retired}: {stderr}");
+        assert!(stderr.contains("HYPHA_OPEN_LOOP=1"), "and the switch: {stderr}");
+    }
 }

@@ -1,3 +1,7 @@
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! A typed subscriber that passes its definition puts the schema record in the
 //! domain's store.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]

@@ -37,7 +37,6 @@ template <typename Step>
 class CycleRunner;
 struct StepLeave;
 struct StepEmission;
-class HarnessServices;
 
 /// @brief A failure of the step with the status the run reports. An output throws it
 ///        when a send is refused before the message reaches the library.
@@ -53,8 +52,8 @@ struct StepFailure : std::runtime_error
 
 }  // namespace detail
 
-/// @brief The base of every cycle port: Latest, Arrivals, Output and the ports of a
-///        companion such as hypha::Transforms.
+/// @brief The base of every cycle port: Latest, Arrivals, Output and a port an application
+///        builds from them.
 ///
 /// A port registers with its cycle by address, so it is neither copied nor moved.
 class Port
@@ -82,13 +81,6 @@ class Port
     }
 
     virtual std::string describeFailure() const = 0;
-
-    /// @brief False for an input that counts for health and is not usable now
-    ///        (Cycle::inputsOk()). Default: true.
-    virtual bool inputOk() const
-    {
-        return true;
-    }
 
     /// @brief True when the last bind() was refused by the port's table or tags.
     ///        Default: false.
@@ -162,7 +154,6 @@ class Port
     friend class detail::CycleRunner;
     friend struct detail::StepLeave;
     friend struct detail::StepEmission;
-    friend class detail::HarnessServices;
     friend class testing::StepHarness;
 
     void setEmission(HyphaCycleEmission* emission)
@@ -202,6 +193,13 @@ struct CycleLink
 struct StepLeave
 {
     const std::vector<Port*>& ports;
+
+    explicit StepLeave(const std::vector<Port*>& entered) : ports(entered)
+    {
+    }
+
+    StepLeave(const StepLeave&) = delete;
+    StepLeave& operator=(const StepLeave&) = delete;
 
     ~StepLeave();
 };

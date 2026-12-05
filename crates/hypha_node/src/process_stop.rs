@@ -3,6 +3,7 @@
 
 /// True once a stop of the process was requested. Nothing clears it: the process
 /// is ending, so a node created later is stopped from the start.
-pub(crate) fn stop_requested() -> bool {
+#[must_use]
+pub fn stop_requested() -> bool {
     hypha_sys::signal::stop_requested()
 }

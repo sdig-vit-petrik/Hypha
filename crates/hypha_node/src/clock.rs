@@ -8,7 +8,7 @@ use hypha_time::{
 use crate::status::Error;
 
 /// The MD5 of `rosgraph_msgs/Clock`, the identity of `/clock` frames.
-pub(crate) const CLOCK_MD5: &str = "a9c97c1d230cfc112e270351a944ee47";
+pub const CLOCK_MD5: &str = "a9c97c1d230cfc112e270351a944ee47";
 
 /// The active framework time in nanoseconds; inside a cycle step, the time of the step.
 #[must_use]
@@ -55,6 +55,13 @@ pub fn clock_set_sim_time(nanos: i64) -> Result<(), Error> {
 /// [`Error::InvalidArgument`] when simulated time is disabled or `delta_nanos` is negative.
 pub fn clock_advance_sim_time(delta_nanos: i64) -> Result<(), Error> {
     applied(advance_sim_time(Duration::from_nanos(delta_nanos)))
+}
+
+/// Refuse a rewind of simulated time to `now_nanos` seen by `subject` (a cycle or a timer).
+#[must_use]
+pub fn refuse_rewind(subject: &str, now_nanos: i64) -> crate::status::HyphaStatus {
+    log::error!(target: "hypha", "hypha: {subject} saw simulated time go back to {now_nanos} ns: a running cycle never rewinds; the run ends, and the process builds its node again for a backward seek");
+    crate::status::HyphaStatus::ClockRewound
 }
 
 /// Map a clock change that the registry refused to an error.

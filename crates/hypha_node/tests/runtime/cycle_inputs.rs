@@ -152,7 +152,7 @@ impl SubscriptionHandler for Ignore {
 }
 
 #[test]
-fn one_subscriber_is_either_attached_or_one_input_source() {
+fn an_input_source_takes_one_unclaimed_subscriber_of_named_topics() {
     let bus = Bus::new("claims");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
@@ -171,4 +171,14 @@ fn one_subscriber_is_either_attached_or_one_input_source() {
     let second =
         safe::input_source_create(set, Some(sourced)).map(drop).map_err(|(error, _)| error);
     assert_eq!(second, Err(Error::InvalidOperation), "one source per subscriber");
+
+    let peer = Bus::peer("claims_peer");
+    let (_, _, foreign) = peer.topic(4);
+    let refused = safe::input_source_create(set, Some(foreign)).map(drop);
+    let status = refused.map_err(|(error, _)| error);
+    assert_eq!(status, Err(Error::InvalidArgument), "another node's subscriber");
+
+    let pattern = bus.subscriber(&format!("/{}/*", hypha_testkit::unique_name("claims")), 4);
+    let refused = safe::input_source_create(set, Some(pattern)).map(drop);
+    assert_eq!(refused.map_err(|(error, _)| error), Err(Error::InvalidTopic), "a pattern");
 }

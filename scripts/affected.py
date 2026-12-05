@@ -18,6 +18,11 @@ The rules (AGENTS.md, Verification):
   runs the whole C++ suite.
 - examples/<x>: the Rust tests that read examples/, and the example's ctest.
 - scripts, hooks, the HUD mod: their own test files.
+- The lock-free parts of hypha_shm (ring.rs, masks.rs) and their loom models:
+  scripts/loom.sh. tests/loom.rs builds only under `--cfg loom`, so nextest skips it.
+- A crate of the library (hypha_ffi and what it depends on): scripts/check-vehicle.sh.
+- Shipped C++ of the SDK (include/, src/, base/include/), its .clang-tidy and the
+  script: scripts/clang-tidy.sh, after the build.
 - ./check.sh last, whenever a file it checks changed (nearly always).
 """
 
@@ -34,7 +39,18 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 CXX = "crates/hypha-cxx"
 TEST_HYPHA = "build/crates/hypha-cxx/test_hypha"
+# The C++ that scripts/clang-tidy.sh judges, and its configuration and runner.
+TIDY_SHIPPED = (f"{CXX}/include/", f"{CXX}/src/", f"{CXX}/base/include/")
+TIDY = (f"{CXX}/.clang-tidy", "scripts/clang-tidy.sh")
 GTEST_SUITE = re.compile(r"^\s*(?:TEST|TEST_F|TEST_P|TYPED_TEST)\(\s*(\w+)\s*,", re.M)
+# The files scripts/loom.sh model-checks, and the model and runner themselves.
+LOOM = (
+    "crates/hypha_shm/src/ring.rs",
+    "crates/hypha_shm/src/masks.rs",
+    "crates/hypha_shm/tests/loom.rs",
+    "scripts/loom.sh",
+)
+LOOM_TEST = "crates/hypha_shm/tests/loom.rs"
 CXX_SOURCE = re.compile(r"\.(c|cc|cpp|cxx|h|hh|hpp|ipp)$")
 
 
@@ -94,7 +110,7 @@ def suites(source: Path) -> list[str]:
 def cxx_tests_including(header: str) -> list[Path]:
     """The C++ test sources that include `header` (by its path under include/)."""
     name = header.split("/include/", 1)[-1] if "/include/" in header else Path(header).name
-    hits = git("grep", "-l", "-F", f"{name}", "--", f"{CXX}/test", f"{CXX}/companions")
+    hits = git("grep", "-l", "-F", f"{name}", "--", f"{CXX}/test")
     return [REPO / h for h in hits.split() if Path(h).name.startswith("test_")]
 
 
@@ -117,6 +133,19 @@ class Plan:
             self.steps.append((command, why))
 
 
+def library_crates(workspace: dict[str, dict]) -> set[str]:
+    """hypha_ffi and the workspace crates it depends on, by any feature: the crates of the
+    library, whose vehicle build scripts/check-vehicle.sh checks."""
+    deps = {info["name"]: info["deps"] for info in workspace.values()}
+    found, todo = set(), ["hypha_ffi"]
+    while todo:
+        name = todo.pop()
+        if name not in found and name in deps:
+            found.add(name)
+            todo.extend(deps[name])
+    return found
+
+
 def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
     out = Plan()
     whole: dict[str, str] = {}  # package -> why
@@ -126,11 +155,14 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
     gtest: set[str] = set()
     whole_cxx = ""
     example_dirs: set[str] = set()
+    tidy = ""
     checks = False
 
     for rel in paths:
         member_dir = next((d for d in workspace if rel.startswith(d + "/")), None)
-        if member_dir is not None and (rel.endswith((".rs", "Cargo.toml"))):
+        if rel in LOOM:
+            out.add("./scripts/loom.sh", rel)
+        if member_dir is not None and rel != LOOM_TEST and rel.endswith((".rs", "Cargo.toml")):
             package = workspace[member_dir]["name"]
             target = rust_target(member_dir, rel)
             if target is not None:
@@ -155,6 +187,8 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
                 else:
                     # Reached only through the umbrella header: every suite may use it.
                     whole_cxx = whole_cxx or rel
+        if rel in TIDY or rel.startswith(TIDY_SHIPPED):
+            tidy = tidy or rel
         if rel.startswith(f"{CXX}/") and ("CMakeLists.txt" in rel or rel.endswith(".cmake")):
             whole_cxx = whole_cxx or rel
         if rel.startswith("examples/"):
@@ -178,6 +212,8 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
         own_test = re.match(r"^scripts/(\w+)\.py$", rel)
         if own_test and (REPO / f"scripts/test_{own_test.group(1)}.py").is_file():
             out.add(f"python3 -I scripts/test_{own_test.group(1)}.py", rel)
+        if rel == "scripts/check-vehicle.sh":
+            out.add("./scripts/check-vehicle.sh", rel)
         if rel.startswith("fuzz/"):
             out.add("cargo check --locked --manifest-path fuzz/Cargo.toml", rel)
         checks = True
@@ -203,8 +239,13 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
     if changed_crates:
         flags = " ".join(f"-p {p}" for p in sorted(changed_crates))
         out.add(f"cargo clippy --locked --all-targets {flags} -- -D warnings", "changed crates")
+    in_library = changed_crates & library_crates(workspace)
+    if in_library:
+        out.add(
+            "./scripts/check-vehicle.sh", "the vehicle build of " + ", ".join(sorted(in_library))
+        )
 
-    if whole_cxx or gtest or example_dirs:
+    if whole_cxx or gtest or example_dirs or tidy:
         out.add("./build.sh --tests", "C++ tests to run")
     if whole_cxx:
         out.add("ctest --test-dir build -R '^test_hypha' --output-on-failure", whole_cxx)
@@ -215,6 +256,9 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
         out.add(
             f"ctest --test-dir build -R '^{example}' --output-on-failure", f"examples/{example}"
         )
+
+    if tidy:
+        out.add("./scripts/clang-tidy.sh", tidy)
 
     if checks:
         out.add("./check.sh", "style, generated files, sizes, links")

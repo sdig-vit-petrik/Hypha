@@ -40,7 +40,7 @@ pub struct ImageView<'a> {
     /// One supervision copy per binding, in binding order.
     pub(super) supervision: &'a [RefCell<SupervisionCopy>],
     pub(super) is_replay: bool,
-    /// Set when the step called `setAlive` or `setIgnored` or rejected a sample: only
+    /// Set when the step called `setAlive` or rejected a sample: only
     /// then has the runtime a supervision update to apply after the step.
     pub(super) supervised: std::cell::Cell<bool>,
 }
@@ -62,7 +62,6 @@ pub(super) struct SupervisionCopy {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SupervisionUpdate {
     pub(super) alive: Option<u64>,
-    pub(super) ignored: Option<bool>,
 }
 
 impl SupervisionCopy {
@@ -112,8 +111,6 @@ pub struct EmissionView<'a, 'b> {
     /// True between a reserve and its commit.
     pub(super) open: bool,
     pub(super) error: Option<Error>,
-    /// The cycle's servers and clients, for the step's requests, outcomes and calls.
-    pub(super) services: &'a mut crate::service::CycleServices,
     /// The loans the step holds (`emission_lend`), by token; `None` once sent or returned.
     /// Those left when the step returns go back unsent.
     pub(super) lent: &'a mut Vec<Option<LentMessage>>,
@@ -129,7 +126,6 @@ impl<'a, 'b> EmissionView<'a, 'b> {
         emissions: &'a mut Vec<StagedMessage<Option<OutputBuffer>>>,
         outputs: CycleOutputs<'a>,
         budget: &'a mut EmissionBudget<'b>,
-        services: &'a mut crate::service::CycleServices,
         lent: &'a mut Vec<Option<LentMessage>>,
     ) -> Self {
         Self {
@@ -138,55 +134,11 @@ impl<'a, 'b> EmissionView<'a, 'b> {
             budget,
             open: false,
             error: None,
-            services,
             lent,
             triggered: false,
             deadline: DeadlineRequest::Keep,
         }
     }
-}
-
-/// The requests the step reads from its server `server` (`docs/design/native-services.md`
-/// §2): on the first call of the step, those due; the same ones on a later call.
-///
-/// # Errors
-/// `InvalidArgument` for an unknown server.
-pub fn emission_requests<'view>(
-    view: &'view mut EmissionView<'_, '_>,
-    server: u32,
-) -> Result<&'view mut [crate::service::StepRequest], Error> {
-    view.services.requests(server)
-}
-
-/// The next outcome of its client `client` that the step reads; `None` when none is left.
-///
-/// # Errors
-/// `InvalidArgument` for an unknown client.
-pub fn emission_next_result(
-    view: &mut EmissionView<'_, '_>,
-    client: u32,
-) -> Result<Option<crate::service::CallResult>, Error> {
-    view.services.next_result(client)
-}
-
-/// The outcomes of its client `client` that successful steps did not read and dropped.
-///
-/// # Errors
-/// `InvalidArgument` for an unknown client.
-pub fn emission_unread_results(view: &mut EmissionView<'_, '_>, client: u32) -> Result<u64, Error> {
-    view.services.unread_results(client)
-}
-
-/// Stage a call of its client `client` with `request`, sent after the step succeeds.
-///
-/// # Errors
-/// `InvalidArgument` for an unknown client.
-pub fn emission_call(
-    view: &mut EmissionView<'_, '_>,
-    client: u32,
-    request: &[u8],
-) -> Result<crate::service::CallStatus, Error> {
-    view.services.call(client, request)
 }
 
 /// A loan of an output that the step fills in place and sends by its token.
@@ -202,12 +154,21 @@ fn with_capture<T>(
     read: impl FnOnce(&hypha_cycle::BindingCapture) -> T,
 ) -> Result<T, Error> {
     let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
-    let copy = match view.supervision.get(index) {
-        Some(cell) => Some(cell.try_borrow().map_err(|_| Error::InvalidState)?),
-        None => None,
-    };
+    let copy = borrow_copy(view, index)?;
     let rejudged = copy.as_ref().and_then(|copy| copy.rejudged.as_ref());
     Ok(read(rejudged.unwrap_or(capture)))
+}
+
+/// The supervision copy of binding `index`, borrowed; `None` for a binding without one.
+///
+/// # Errors
+/// `InvalidState` while the copy is borrowed for a change.
+fn borrow_copy<'view>(
+    view: &'view ImageView<'_>,
+    index: usize,
+) -> Result<Option<std::cell::Ref<'view, SupervisionCopy>>, Error> {
+    let borrowed = view.supervision.get(index).map(std::cell::RefCell::try_borrow);
+    borrowed.transpose().map_err(|_| Error::InvalidState)
 }
 
 /// Latch `status` as the step's first emission error and return it.
@@ -255,17 +216,24 @@ pub fn emission_reserve<'view>(
         return Err(latch(view, Error::from_code(status)));
     }
     if view.emissions.try_reserve(1).is_err() {
+        // COVERAGE: growing the list by one fails only when the allocator is out of memory;
+        // the step then latches ResourceLimit and the run fails.
         return Err(latch(view, Error::ResourceLimit));
     }
     let index = hypha_cycle::widen(output_index);
     match &view.outputs {
         CycleOutputs::Live(outputs) => {
             let Some(output) = outputs.get(index) else {
+                // COVERAGE: `admit` above refused every output the runtime does not know, and
+                // the cycle binds its publisher and its runtime output together, so an
+                // admitted index always has a publisher.
                 return Err(latch(view, Error::InvalidArgument));
             };
             match crate::loan::lend_with(&output.publisher, len, crate::loan::Fill::Unwritten) {
                 Ok(mut loan) => {
                     if loan.payload_mut().is_none() {
+                        // COVERAGE: a loan taken just now still holds its transport slot; only
+                        // a sent loan gives the bytes up, and this one is not sent.
                         return Err(latch(view, Error::InvalidState));
                     }
                     view.emissions.push(StagedMessage {
@@ -287,6 +255,8 @@ pub fn emission_reserve<'view>(
         }
         CycleOutputs::Fed { count } => {
             if index >= *count {
+                // COVERAGE: `admit` above refused every output the runtime does not know, and
+                // `count` is the number of outputs the runtime holds.
                 return Err(latch(view, Error::InvalidArgument));
             }
             let mut bytes = Vec::new();
@@ -335,16 +305,14 @@ pub fn emission_lend<'view>(
             })
         }
         CycleOutputs::Fed { count } => {
-            if index >= *count {
-                Err(Error::InvalidArgument)
-            } else {
+            (index < *count).then_some(()).ok_or(Error::InvalidArgument).and_then(|()| {
                 view.lent.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
                 view.emissions.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
                 let mut bytes = Vec::new();
                 bytes.try_reserve_exact(capacity).map_err(|_| Error::ResourceLimit)?;
                 bytes.resize(capacity, 0);
                 Ok(OutputBuffer::Memory(bytes))
-            }
+            })
         }
     };
     let buffer = match lent {
@@ -462,25 +430,6 @@ pub fn image_alive(view: &ImageView<'_>, binding_index: u32, value: u64) -> Resu
     Ok(())
 }
 
-/// Makes the step ignore (or no longer ignore) the supervision of input `binding_index`.
-///
-/// # Errors
-/// `InvalidArgument` for an unknown binding; `InvalidState` while it is borrowed.
-pub fn image_set_ignored(
-    view: &ImageView<'_>,
-    binding_index: u32,
-    ignored: bool,
-) -> Result<(), Error> {
-    let cell = supervision_copy(view, binding_index).ok_or(Error::InvalidArgument)?;
-    let mut copy = cell.try_borrow_mut().map_err(|_| Error::InvalidState)?;
-    copy.update.ignored = Some(ignored);
-    view.supervised.set(true);
-    if let Some(state) = copy.state.as_mut() {
-        state.set_ignored(ignored);
-    }
-    Ok(())
-}
-
 /// The view of input `binding_index` in the step, after any rejection of the step.
 ///
 /// # Errors
@@ -497,10 +446,7 @@ pub fn image_binding(
 fn image_binding_view(view: &ImageView<'_>, index: usize) -> Result<HyphaCycleBindingView, Error> {
     let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
     let input = view.inputs.get(index).map(Arc::as_ref);
-    let copy = match view.supervision.get(index) {
-        Some(cell) => Some(cell.try_borrow().map_err(|_| Error::InvalidState)?),
-        None => None,
-    };
+    let copy = borrow_copy(view, index)?;
     let supervision = copy.as_ref().and_then(|copy| copy.state.as_ref());
     let judged = copy.as_ref().and_then(|copy| copy.rejudged.as_ref()).unwrap_or(capture);
     let options = view.input_options.get(index);
@@ -612,12 +558,16 @@ impl OutputBuffer {
     pub(crate) fn into_loan(self) -> Option<HyphaLoan> {
         match self {
             Self::Loan(loan) => Some(loan),
+            // COVERAGE: a live cycle stages only transport loans, and a headless step takes
+            // its bytes with `into_bytes`; no step holds a memory buffer for a loan.
             Self::Memory(_) => None,
         }
     }
 
     pub(crate) fn into_bytes(self) -> Option<Vec<u8>> {
         match self {
+            // COVERAGE: a headless step stages only memory buffers and a live cycle takes its
+            // loans with `into_loan`; no step holds a loan where it wants bytes.
             Self::Loan(_) => None,
             Self::Memory(bytes) => Some(bytes),
         }

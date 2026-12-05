@@ -204,6 +204,40 @@ fn an_input_or_output_binding_refuses_what_the_cycle_cannot_run() {
 }
 
 #[test]
+fn an_output_binds_only_to_a_cycle_the_set_holds_and_a_publisher_of_its_node() {
+    use Error::InvalidArgument;
+    let cases: [Case; 2] = [
+        (
+            "an output of a cycle the WaitSet no longer holds",
+            "",
+            |bus, set| {
+                let (_, publisher, _) = bus.topic(4);
+                let gone = cycle(set, 10 * MS);
+                safe::cycle_destroy(set, gone.id)?;
+                safe::cycle_bind_output(set, gone.id, Box::new(publisher), 1)
+                    .map(drop)
+                    .map_err(|(error, _)| error)
+            },
+            Err(InvalidArgument),
+        ),
+        (
+            "an output whose publisher belongs to another node",
+            "",
+            |_, set| {
+                let peer = Bus::peer("peer");
+                let (_, foreign, _) = peer.topic(4);
+                let cycle = cycle(set, 10 * MS);
+                safe::cycle_bind_output(set, cycle.id, Box::new(foreign), 1)
+                    .map(drop)
+                    .map_err(|(error, _)| error)
+            },
+            Err(InvalidArgument),
+        ),
+    ];
+    check(&cases);
+}
+
+#[test]
 fn a_trigger_needs_a_queued_binding_and_a_cycle_without_a_rate() {
     use Error::{InvalidArgument, InvalidState};
     let cases: [Case; 7] = [
@@ -333,9 +367,8 @@ fn a_class_rate_must_be_a_positive_number() {
     }
 }
 
-/// What a supervision bind gave: the attached and ignored flags, or the refusal and a part
-/// of its reason.
-type Bound = Result<Option<(u8, u8)>, (Error, &'static str)>;
+/// What a supervision bind gave: the attached flag, or the refusal and a part of its reason.
+type Bound = Result<Option<u8>, (Error, &'static str)>;
 
 /// A case of the supervision bind: its name, the `speed` table, the port name, the checks
 /// it declares (silence, stagnation), whether the input is wired, and what the bind gives.
@@ -356,16 +389,9 @@ fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
     use Error::{InvalidArgument, InvalidState, NotAvailable};
     let untagged =
         "an input without a table has no time limit and needs the tag hypha::unsupervised";
-    let cases: [BindCase; 9] = [
+    let cases: [BindCase; 8] = [
         UNKNOWN_KEY,
-        (
-            "a declared silence limit",
-            "silence_ms = 250",
-            "speed",
-            (true, false),
-            true,
-            Ok(Some((1, 0))),
-        ),
+        ("a declared silence limit", "silence_ms = 250", "speed", (true, false), true, Ok(Some(1))),
         (
             "a silence limit on a port tagged unsupervised",
             "silence_ms = 250",
@@ -382,14 +408,6 @@ fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
             (true, false),
             true,
             Err((NotAvailable, "silence_ms")),
-        ),
-        (
-            "an ignored port",
-            "silence_ms = 250\nignored = true",
-            "speed",
-            (true, false),
-            true,
-            Ok(Some((1, 1))),
         ),
         (
             "an unwired input",
@@ -428,8 +446,7 @@ fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
         let index = cycle.bind(set, &input, Latest, 1).expect("an input");
         let bound = bus.supervise(set, &cycle, index, port, checks);
         let part = expected.as_ref().err().map_or("", |(_, part)| *part);
-        let bound =
-            bound.map(|result| result.map(|attached| (attached.attached, attached.ignored)));
+        let bound = bound.map(|result| result.map(|attached| attached.attached));
         let named = |reason: String| if reason.contains(part) { part } else { "another reason" };
         assert_eq!(bound.map_err(|(error, reason)| (error, named(reason))), expected, "{case}");
     }

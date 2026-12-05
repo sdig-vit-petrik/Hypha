@@ -61,9 +61,8 @@ if [[ "$msrv" != "$pinned" ]]; then
 fi
 
 # C++ public headers: at most 400 lines each.
-# The vendored upstream headers (crates/hypha-cxx/upstream) keep their own length.
 result_step cxx-headers
-long_headers="$(git ls-files 'crates/hypha-cxx/*include/*.h' ':!crates/hypha-cxx/upstream' | xargs wc -l | awk '$2 != "total" && $1 > 400')"
+long_headers="$(git ls-files 'crates/hypha-cxx/*include/*.h' | xargs wc -l | awk '$2 != "total" && $1 > 400')"
 if [[ -n "$long_headers" ]]; then
   echo "C++ headers over 400 lines:" >&2
   echo "$long_headers" >&2
@@ -71,7 +70,7 @@ if [[ -n "$long_headers" ]]; then
 fi
 
 # C++ public headers: no default lambda capture and no decltype(auto) (named state).
-sdk_roots=(crates/hypha-cxx/include/hypha crates/hypha-cxx/base/include crates/hypha-cxx/log/include crates/hypha-cxx/companions/include)
+sdk_roots=(crates/hypha-cxx/include/hypha crates/hypha-cxx/base/include crates/hypha-cxx/log/include)
 if grep -rnE '\[[&=][[:space:]]*[],]' "${sdk_roots[@]}"; then
   echo "C++ headers with a default lambda capture ([&] or [=]): name each capture" >&2
   exit 1
@@ -84,8 +83,8 @@ fi
 # A poisoned lock is recovered once per crate and kind of lock, in the crate's helper
 # (docs/rust-style.md, "Locks"), not at a call site.
 result_step lock-helpers
-lock_helpers='crates/hypha_core/src/lib.rs crates/hypha_cycle/src/lib.rs crates/hypha_iceoryx2/src/lib.rs
-crates/hypha_log/src/engine.rs crates/hypha_node/src/lib.rs crates/hypha_sdk/src/lib.rs
+lock_helpers='crates/hypha_core/src/lib.rs crates/hypha_cycle/src/lib.rs crates/hypha_iceoryx2/src/lib.rs crates/hypha_shm/src/lib.rs
+crates/hypha_log/src/engine.rs crates/hypha_node/src/lib.rs crates/hypha_replay/src/lib.rs crates/hypha_sdk/src/lib.rs
 crates/hypha_time/src/registry.rs'
 spelled_out="$(git grep -l 'PoisonError::into_inner' -- 'crates/*/src/*' | grep -vxF -f <(tr ' ' '\n' <<<"$lock_helpers") || true)"
 if [[ -n "$spelled_out" ]]; then

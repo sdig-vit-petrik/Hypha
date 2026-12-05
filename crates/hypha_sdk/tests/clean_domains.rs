@@ -6,7 +6,7 @@
 //! the test root `t_` by another run keeps them while this test runs, and removes what
 //! it created. The nodes are real: the peer `tests/support/kill_peer.rs` creates a node
 //! and a publisher in a domain, and a SIGKILL leaves that domain to a dead node. It
-//! needs writable iceoryx2 shared-memory paths (`/dev/shm`, `/tmp/iceoryx2`), outside a
+//! needs writable shared-memory paths (`/dev/shm`; `/tmp/iceoryx2` off Linux), outside a
 //! sandbox.
 
 #![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
@@ -17,7 +17,27 @@ use std::process::{Child, Command, Stdio};
 
 use hypha_sdk::clean::{DomainSelection, KeepReason, clean};
 
+#[cfg(not(target_os = "linux"))]
 const ROOT: &str = "/tmp/iceoryx2";
+
+/// A file of `domain` (`""`: the domain "none") that the clean keeps or removes with it.
+/// On Linux a domain is one directory, `/dev/shm/hypha-<domain>`.
+#[cfg(target_os = "linux")]
+fn domain_file(domain: &str, name: &str) -> PathBuf {
+    let directory = if domain.is_empty() { "hypha".to_owned() } else { format!("hypha-{domain}") };
+    Path::new("/dev/shm").join(directory).join(name)
+}
+
+/// A file of `domain` (`""`: the domain "none") that the clean keeps or removes with it.
+#[cfg(not(target_os = "linux"))]
+fn domain_file(domain: &str, name: &str) -> PathBuf {
+    let root = Path::new(ROOT);
+    if domain.is_empty() {
+        root.join(format!("iox2_{name}.event"))
+    } else {
+        root.join(format!("iox2-{domain}-{name}.event"))
+    }
+}
 
 /// A peer with a node and a publisher in `domain`, started when it said `ready`.
 fn start_peer(domain: &str, node: &str) -> Child {
@@ -63,6 +83,11 @@ impl Drop for Scratch {
         let _ = clean(&DomainSelection::Prefix(self.prefix.clone()));
         for path in &self.paths {
             let _ = std::fs::remove_dir_all(path).or_else(|_| std::fs::remove_file(path));
+            // On Linux a domain's directory goes with its last file; one that holds
+            // others stays.
+            if cfg!(target_os = "linux") {
+                let _ = path.parent().map(std::fs::remove_dir);
+            }
         }
     }
 }
@@ -75,35 +100,22 @@ fn a_domain_nobody_uses_goes_and_one_in_use_or_outside_the_prefix_stays() {
     let held = format!("{prefix}1_held");
     let running = format!("{prefix}{pid}_run");
     let other = format!("t_{pid}_cx_other");
-    let root = Path::new(ROOT);
-    let shared_node_dir = root.join(format!("nodes/cleantest{pid}"));
-    let only_node_dir = root.join(format!("nodes/cleantest{pid}_only"));
-    let default_file = root.join(format!("iox2_cleantest{pid}.event"));
+    let default_file = domain_file("", &format!("cleantest{pid}"));
     let mut scratch = Scratch {
         prefix: prefix.clone(),
-        paths: vec![
-            shared_node_dir.clone(),
-            only_node_dir.clone(),
-            default_file.clone(),
-            root.join(format!("iox2-{running}-x.event")),
-            root.join(format!("iox2-{other}-x.event")),
-        ],
+        paths: vec![default_file.clone(), domain_file(&running, "x"), domain_file(&other, "x")],
         holder: None,
     };
 
     kill(start_peer(&dead, "clean_dead_node"));
     scratch.holder = Some(start_peer(&held, "clean_held_node"));
     let holder_pid = scratch.holder.as_ref().map(std::process::Child::id);
-    let schema_file = root.join(format!("iox2-{dead}-_hypha_schemas/schema"));
-    let dead_node_file = shared_node_dir.join(format!("iox2-{dead}-1.port_tag"));
-    let foreign_node_file = shared_node_dir.join(format!("iox2_cleantest{pid}.port_tag"));
-    let only_node_file = only_node_dir.join(format!("iox2-{dead}-2.port_tag"));
-    for path in [&schema_file, &dead_node_file, &foreign_node_file, &only_node_file, &default_file]
+    #[cfg(not(target_os = "linux"))]
+    let node_files = NodeFiles::touch(&dead, pid, &mut scratch);
+    let dead_file = domain_file(&dead, "x");
+    for path in [&dead_file, &default_file, &domain_file(&running, "x"), &domain_file(&other, "x")]
     {
         touch(path);
-    }
-    for domain in [&running, &other] {
-        touch(&root.join(format!("iox2-{domain}-x.event")));
     }
 
     let report = clean(&DomainSelection::Prefix(prefix.clone()));
@@ -124,18 +136,11 @@ fn a_domain_nobody_uses_goes_and_one_in_use_or_outside_the_prefix_stays() {
     expected.sort_by_key(|(domain, _)| *domain);
     assert_eq!(kept, expected);
 
-    assert!(!schema_file.exists(), "a dead domain's directory stays");
-    assert!(!dead_node_file.exists(), "a dead domain's node file stays");
-    assert!(!only_node_dir.exists(), "a node directory it emptied stays");
-    assert!(foreign_node_file.exists(), "another domain's node file is gone");
-    assert!(
-        root.join(format!("iox2-{running}-x.event")).exists(),
-        "the domain of a live run is gone"
-    );
-    assert!(
-        root.join(format!("iox2-{other}-x.event")).exists(),
-        "a domain outside the prefix is gone"
-    );
+    assert!(!dead_file.exists(), "a dead domain's file stays");
+    #[cfg(not(target_os = "linux"))]
+    node_files.check();
+    assert!(domain_file(&running, "x").exists(), "the domain of a live run is gone");
+    assert!(domain_file(&other, "x").exists(), "a domain outside the prefix is gone");
     assert!(default_file.exists(), "a file of the domain \"none\" is gone");
 
     let again = clean(&DomainSelection::Prefix(dead.clone()));
@@ -146,4 +151,42 @@ fn a_domain_nobody_uses_goes_and_one_in_use_or_outside_the_prefix_stays() {
     let removed: Vec<&str> =
         after_holder.removed.iter().map(|domain| domain.domain.as_str()).collect();
     assert_eq!(removed, [held.as_str()], "the held domain once its node died: {after_holder:?}");
+}
+
+/// iceoryx2 keeps the node directories of every domain under one root: the clean removes a
+/// dead domain's files there, and a directory it empties, and leaves the others.
+#[cfg(not(target_os = "linux"))]
+struct NodeFiles {
+    schema: PathBuf,
+    dead: PathBuf,
+    foreign: PathBuf,
+    only_directory: PathBuf,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl NodeFiles {
+    fn touch(dead: &str, pid: u32, scratch: &mut Scratch) -> Self {
+        let root = Path::new(ROOT);
+        let shared = root.join(format!("nodes/cleantest{pid}"));
+        let only_directory = root.join(format!("nodes/cleantest{pid}_only"));
+        scratch.paths.extend([shared.clone(), only_directory.clone()]);
+        let files = Self {
+            schema: root.join(format!("iox2-{dead}-_hypha_schemas/schema")),
+            dead: shared.join(format!("iox2-{dead}-1.port_tag")),
+            foreign: shared.join(format!("iox2_cleantest{pid}.port_tag")),
+            only_directory,
+        };
+        let only_file = files.only_directory.join(format!("iox2-{dead}-2.port_tag"));
+        for path in [&files.schema, &files.dead, &files.foreign, &only_file] {
+            touch(path);
+        }
+        files
+    }
+
+    fn check(&self) {
+        assert!(!self.schema.exists(), "a dead domain's directory stays");
+        assert!(!self.dead.exists(), "a dead domain's node file stays");
+        assert!(!self.only_directory.exists(), "a node directory it emptied stays");
+        assert!(self.foreign.exists(), "another domain's node file is gone");
+    }
 }

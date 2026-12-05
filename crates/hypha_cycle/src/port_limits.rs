@@ -1,7 +1,7 @@
 //! The supervision and queued-work keys of an input port table.
 //!
 //!
-//! [`supervise`] reads `ports.inputs.<name>`. Allowed keys are `topic`, `ignored`,
+//! [`supervise`] reads `ports.inputs.<name>`. Allowed keys are `topic`,
 //! `silence_ms`, and `stagnation_ms` when a stagnation check is declared, and any other
 //! key that the application has read before the call; nested keys count as one dotted
 //! name. The check never marks an application key read.
@@ -10,8 +10,7 @@
 //! which must not set it: an input has no time limit only when it says so (#238).
 //! `silence_ms = 0` is an input with no time limit (a ROS timeout of 0.0), as the tag is.
 //! `topic` is refused on a port that takes a Source. Limits are integer milliseconds
-//! from 1 ms to one hour. `ignored` defaults to false, and `true` on a port with no limit is
-//! refused.
+//! from 1 ms to one hour.
 
 use crate::SupervisionLimits;
 use hypha_core::parameters::{ParamValue, Parameters};
@@ -39,15 +38,6 @@ pub struct Declared {
 pub const MISSING_SILENCE: &str = "missing key 'silence_ms': an input needs a limit, 0 for none, \
      or the tag hypha::unsupervised";
 
-/// The limits and the ignore flag that a table sets.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Supervision {
-    /// The limits, zero when the check is not declared or not read.
-    pub limits: SupervisionLimits,
-    /// The ignore flag, false when absent.
-    pub ignored: bool,
-}
-
 /// A refused port table. Each variant carries the detail text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PortError {
@@ -73,9 +63,9 @@ const LIMIT_MIN_NANOS: i64 = NANOS_PER_MILLI;
 /// The largest limit: one hour, in nanoseconds.
 const LIMIT_MAX_NANOS: i64 = 3_600_000 * NANOS_PER_MILLI;
 
-/// Check the keys of the port entry, then read its limits and flag when asked to.
+/// Check the keys of the port entry, then read its limits when asked to.
 ///
-/// A port that does not read limits returns zero limits with the flag false.
+/// A port that does not read limits, or declares no check, returns zero limits.
 ///
 /// # Errors
 /// Returns [`PortError::Invalid`] for an unknown key, a `topic` on a port that
@@ -86,7 +76,7 @@ pub fn supervise(
     declared: Declared,
     takes_topic: bool,
     read_limits: bool,
-) -> Result<Supervision, PortError> {
+) -> Result<SupervisionLimits, PortError> {
     let prefix = format!("{}.", port.entry);
     if let Some(key) = unknown_key(port, &prefix, declared.stagnation) {
         return Err(PortError::Invalid(format!("unknown key '{key}'")));
@@ -103,7 +93,7 @@ pub fn supervise(
         ));
     }
     if !read_limits {
-        return Ok(Supervision::default());
+        return Ok(SupervisionLimits::default());
     }
     let mut limits = SupervisionLimits::default();
     if !declared.unsupervised {
@@ -113,25 +103,19 @@ pub fn supervise(
         })?;
     }
     if limits.silence_nanos == 0 && !declared.stagnation {
-        if read_ignored(port)? {
-            return Err(PortError::Invalid(
-                "key 'ignored' needs a silence_ms or stagnation_ms limit".to_owned(),
-            ));
-        }
-        return Ok(Supervision::default());
+        return Ok(SupervisionLimits::default());
     }
     if declared.stagnation {
         limits.stagnation_nanos = within("stagnation_ms", read_millis(port, "stagnation_ms")?)?;
     }
-    let ignored = read_ignored(port)?;
-    Ok(Supervision { limits, ignored })
+    Ok(limits)
 }
 
 /// True when a port table may hold `key`: a framework key (`stagnation_ms` only with a
 /// stagnation check), or any other key that the application has read already.
 fn is_allowed_port_key(key: &str, check_stagnation: bool, read_by_application: bool) -> bool {
     match key {
-        "topic" | "ignored" | "silence_ms" => true,
+        "topic" | "silence_ms" => true,
         "stagnation_ms" => check_stagnation,
         _ => read_by_application,
     }
@@ -188,14 +172,4 @@ fn within(key: &str, millis: i64) -> Result<u64, PortError> {
         .filter(|nanos| (LIMIT_MIN_NANOS..=LIMIT_MAX_NANOS).contains(nanos))
         .and_then(|nanos| u64::try_from(nanos).ok());
     nanos.ok_or_else(|| PortError::Invalid(format!("key '{key}' is outside its range")))
-}
-
-/// Read the `ignored` flag of the port entry. Absent means false.
-fn read_ignored(port: Port<'_>) -> Result<bool, PortError> {
-    let full_name = format!("{}.ignored", port.entry);
-    match port.parameters.value(&full_name) {
-        None => Ok(false),
-        Some(ParamValue::Bool(flag)) => Ok(*flag),
-        Some(_) => Err(PortError::Invalid("key 'ignored' has another type".to_owned())),
-    }
 }

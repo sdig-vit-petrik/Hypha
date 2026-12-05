@@ -5,14 +5,12 @@ Two programs and one policy header, in the shape of a ported ROS 1 LiDAR node:
 - `hypha_sensor_source` is a `hypha::ApplicationNode` that publishes a synthetic IMU, LiDAR
   and odometry stream.
 - `hypha_cloud_processor` is a `hypha::ApplicationNode` (no cycle). It subscribes to the IMU
-  and the point clouds, runs one timer, hands each cloud to one worker thread, looks the
-  transform up at the cloud's stamp from that worker, and publishes the centroid of the
-  cloud in the `odom` frame from that worker.
+  and the point clouds, runs one timer, hands each cloud to one worker thread, and
+  publishes the centroid of the cloud in the cloud's frame from that worker.
 - `inc/sensor_pipeline_qos.h` holds the policies of both sensor topics. Both programs
   include it.
 
-Both programs are started by `hypha::runNode`, so each publishes `~/introspection` and
-`~/state` and exits 78 for a missing or malformed parameter file or a missing `[ports.*]`
+Both programs are started by `hypha::runNode`, so each publishes `~/state` and exits 78 for a missing or malformed parameter file or a missing `[ports.*]`
 table; `startup_exit_code.cmake` checks the exit code. `sensor_pipeline_compare` and
 `replay_check.sh` are the replay recipe: they replay a recorded fixture into the processor
 on simulated time and compare two outputs by header stamp. The porting rules behind the code are in
@@ -38,7 +36,6 @@ on simulated time and compare two outputs by header stamp. The porting rules beh
 | `/imu`, `sensor_msgs/Imu` | 400 Hz | 200 Hz |
 | `/tf`, odom to base_link | 100 Hz | 100 Hz |
 | `/lidar/points`, `sensor_msgs/PointCloud2` | 10 Hz, 16 x 1024 points, 262144 bytes of data | 10 Hz, 8 x 16 points, 2048 bytes of data |
-| `/tf_static`, base_link to lidar and imu | once, latched | once, latched |
 
 A point is four `float32` fields: x, y, z, intensity (16 bytes). A cloud's header stamp
 equals the stamp of the `/tf` message the source sends just before it, in the same tick.
@@ -80,40 +77,37 @@ The processor has two threads:
 
 | Thread | Runs |
 |---|---|
-| the run() thread (`runNode`) | `ImuCounter::onImu`, `CloudForwarder::onCloud`, `Reporter::onTick`; it fills the `TransformBuffer` from `/tf` and `/tf_static` |
-| the worker (`CloudWorker`) | takes a cloud from the hand-over queue, computes its centroid, `TransformBuffer::lookup()` at the cloud's stamp, `Publisher::publish()` of the result |
+| the run() thread (`runNode`) | `ImuCounter::onImu`, `CloudForwarder::onCloud`, `Reporter::onTick` |
+| the worker (`CloudWorker`) | takes a cloud from the hand-over queue, computes its centroid, `Publisher::publish()` of the result |
 
 The rules the headers give, and how the code follows them:
 
 - `publisher.h`: "Threading: publish() runs on one thread at a time." `setup()` creates
   the result publisher before the run, and `started()` moves it into the worker. The worker
   owns it; no other thread touches it, so it needs no lock.
-- `tf/transform_buffer.h`: "lookup() and lookupLatest() may be called from any thread while
-  the object lives". The buffer is created before the run and destroyed after
-  it, on the main thread, as the same comment requires.
 - `subscriber.h`: `missingSequences()` and `metrics()`: "Any thread may read". The
   Reporter reads them on the run() thread.
 - `node.h`: `requestStop()` "is the one operation another thread may call on a running
   node." The worker calls nothing on the node.
 
-The hand-over is a `hypha::Handover<CloudPtr>` (`handover_depth` clouds), built with the
-node's `stopToken()`. The run() thread never waits on it: when it is full, the oldest cloud
-is dropped and counted (`dropped()`, a warning in the log). At SIGINT or SIGTERM `runNode`
-stops the token before the application's destructor runs; the worker's `pop()` returns
-what is queued, then empty, and the destructor joins it before the endpoints and the Node
-are destroyed. The worker's pauses are `hypha::sleepFor(stop, ...)`, which the same stop
-ends.
+The hand-over is the example's `CloudQueue` (`handover_depth` clouds): a mutex, a
+`std::deque` and a `std::condition_variable_any` that waits on the node's `stopToken()`. The
+run() thread never waits on it: when it is full, the oldest cloud is dropped and counted
+(`dropped()`, a warning in the log). At SIGINT or SIGTERM `runNode` stops the token before
+the application's destructor runs; the worker's `pop()` returns what is queued, then empty,
+and the destructor joins it before the endpoints and the Node are destroyed. The worker's
+pauses wait on the same token, so the stop ends them. Hypha-playground's
+`ports/hypha_companions` has a general one, `hypha::Handover<Kinds...>`.
 
 ## Diagnostics
 
-The timer prints four lines every `report_period_ms` (500 ms), and the destructor prints them
+The timer prints three lines every `report_period_ms` (500 ms), and the destructor prints them
 once more at exit with `final` in place of `report`:
 
 ```text
 report t=<s> imu received=<n> missing=<n> sequence_gap=<n> invalid_frame=<n> corrupt_payload=<n> schema_mismatch=<n> invalid_timestamp=<n> loan_budget=<n> loan_held=<n> loan_refused=<n>
 report t=<s> cloud received=<n> missing=<n> ... (the same fields)
 report t=<s> node timer_missed=<n> handover_dropped=<n> processed=<n> published=<n> publish_failed=<n> bad_cloud=<n>
-report t=<s> tf static_base_link_lidar=<found|error> lookup_failed invalid_frame=<n> unknown_frame=<n> not_connected=<n> before_buffer=<n> after_buffer=<n> refused=<n>
 ```
 
 - `t` is framework time, `hypha::now()`: host UTC live, the replayed `/clock` under
@@ -123,18 +117,11 @@ report t=<s> tf static_base_link_lidar=<found|error> lookup_failed invalid_frame
   `hypha::SubscriberMetrics` ([cpp-api.md §7](../../docs/cpp-api/qos.md#7-service-limits-and-endpoint-queues)).
 - `timer_missed` is `Timer::missedCount()`: the periods the timer never fired in.
 - `handover_dropped` counts the clouds the hand-over queue dropped.
-- `lookup_failed` counts the worker's lookups by `hypha::TransformError`. An
-  `AfterBuffer` answer is asked again every 1 ms for at most `tf_wait_ms` (50 ms) of host
-  time before it counts, because the /tf message at the cloud's stamp may still be in the
-  run() thread's queue.
-- `static_base_link_lidar` is a `lookupLatest()` of the static transform each report.
 
 Normal mode (`processor.toml`). Every count except `received`, `processed` and
 `published` stays at 0, and `published` equals the clouds received. In a run of 5.5 s:
 `imu received=2218 missing=0`, `cloud received=56 missing=0`, `timer_missed=0
-handover_dropped=0 processed=56 published=56`. The processor started 1 s after the
-source still reports `static_base_link_lidar=found`: `/tf_static` is latched, and the
-source sends both static transforms in one message (`StaticTransformBroadcaster`).
+handover_dropped=0 processed=56 published=56`.
 
 Slow mode (`processor_slow.toml`, `[slow] enabled = true`). The worker waits
 `worker_delay_ms` (300 ms) per cloud, three cloud periods, and the timer callback blocks
@@ -158,7 +145,7 @@ node, `maxPayloadDynamic = 512` bytes) and `lidar_cloud` (`maxDepth = 4`,
 `maxPayloadDynamic = 270000` bytes); the processor bounds `centroid` to 256 bytes. Every
 publisher names a bound, so both nodes also run with `HYPHA_BOUNDED_MEMORY=1`. Every
 typed `imu` endpoint declares it through `hypha::QosOf<M>`, and both ends of `lidar_cloud` pass it
-as the port option, so the source and the processor agree whichever starts first. `/tf` and `/tf_static` carry hypha's own
+as the port option, so the source and the processor agree whichever starts first. `/tf` carries hypha's own
 `tf` policy.
 
 A player or a bridge declares no policy: when it opens a topic first, it creates the
@@ -179,7 +166,7 @@ The processor exits with code 78:
 ```
 
 Stop the player (`kill %1`). The order that works: start the processor first; it creates
-`/imu` and `/lidar/points` with its policies and `/tf`, `/tf_static` with `tf`. The player
+`/imu` and `/lidar/points` with its policies. The player
 then opens the existing topics and publishes into them; `replay_check.sh` does this.
 
 ## The replay recipe
@@ -194,8 +181,8 @@ examples/sensor_pipeline/replay_check.sh          # or: ctest --test-dir build -
 
 One replay, as the script runs it:
 
-The script exports `HYPHA_ENABLE_LOCKSTEP=1` for every process, so the player waits for
-the recorder.
+The script runs every process in the replay lockstep, the default, so the player waits
+for the recorder.
 
 1. The processor first, on simulated time:
    `HYPHA_USE_SIM_TIME=1 hypha_cloud_processor config/processor.toml`. The script waits
@@ -206,7 +193,7 @@ the recorder.
    the replay: it holds each chunk until it is written
    ([tools.md](../../docs/tools/recording.md#hypha-record--capture-to-mcap)).
 3. The player, in the foreground, with the input topics only:
-   `hypha play --input fixture/sensor_inputs.mcap --clock --rate 1 --settle 0.5 --nodes hypha_record --topics /imu /lidar/points /tf /tf_static`.
+   `hypha play --input fixture/sensor_inputs.mcap --clock --rate 1 --settle 0.5 --nodes hypha_record --topics /imu /lidar/points`.
    `--clock` publishes `/clock` from the recording's time, and every replayed frame
    carries its recorded time; the payload, and so each header stamp, is replayed
    unchanged. `--nodes hypha_record` makes the start wait for the recorder, and the
@@ -218,8 +205,7 @@ the recorder.
 The script then checks:
 
 - each normal run accounts for every cloud it received: processed or dropped at the
-  hand-over, every processed cloud published, none failed or bad, and the static
-  transform found;
+  hand-over, every processed cloud published, none failed or bad;
 - the two normal runs match: when neither lost a cloud, every centroid pairs by stamp
   (`sensor_pipeline_compare compare run_a.mcap run_b.mcap /cloud_processor/centroid
   1e-9`, the fixture's 39 on a quiet host); otherwise every centroid both runs published
@@ -238,7 +224,6 @@ hypha play: effective rate 1.00x: 4.500 s of data in 4.501 s; set by --rate 1.00
 final t=1795038799.029 imu received=796 missing=0 sequence_gap=0 ...
 final t=1795038799.029 cloud received=39 missing=0 sequence_gap=0 ...
 final t=1795038799.029 node timer_missed=0 handover_dropped=0 processed=39 published=39 publish_failed=0 bad_cloud=0
-final t=1795038799.029 tf static_base_link_lidar=found lookup_failed invalid_frame=0 unknown_frame=0 not_connected=0 before_buffer=0 after_buffer=0 refused=0
 compare: 39 messages of /cloud_processor/centroid match by stamp; largest difference 0 m, tolerance 1e-09 m
 replay_check: passed
 ```
@@ -248,11 +233,6 @@ What the lines show:
 - Source stamps: `t` is the replayed time, a time of the recording, and the compared
   stamps are those of the recorded clouds. A centroid carries its cloud's
   `header.stamp`, never the host time.
-- Retained transforms: the processor started after the fixture was recorded and
-  still found `base_link` to `lidar`: the player replays the recorded `/tf_static` message
-  and publishes that topic latched. Live, a processor started after the source finds it the
-  same way. The first report of a replay is written at the first `/clock`, before any
-  data, and shows `static_base_link_lidar=UnknownFrame`.
 - Loss: none on a quiet host at `--rate 1`: the processor keeps up. Nothing waits
   for it, so a stalled processor loses samples as it does live.
 - QoS mismatch: the wrong start order of the previous section, with the fixture.
@@ -299,7 +279,7 @@ From the repository root, after `./build.sh`:
 
 ```sh
 export HYPHA_DOMAIN=fixture
-target/release/hypha record --topics /imu /lidar/points /tf /tf_static --compression zstd \
+target/release/hypha record --topics /imu /lidar/points /tf --compression zstd \
     -o examples/sensor_pipeline/fixture/sensor_inputs.mcap &
 # when the recorder prints "Following":
 build/examples/sensor_pipeline/hypha_sensor_source examples/sensor_pipeline/config/source_fixture.toml
@@ -308,6 +288,6 @@ kill -INT %1
 ```
 
 The recorder follows a topic once its publisher exists, so it misses the first samples:
-the committed file holds 1 `/tf_static`, 796 `/imu`, 397 `/tf` and 39 `/lidar/points`
-messages, 4.5 s of data. `replay_check.sh` reads the cloud count from the file, so a new
+the committed file holds 796 `/imu`, 397 `/tf` and 39 `/lidar/points` messages, 4.5 s of
+data, and 1 `/tf_static` of the source before #550, which the replay does not play. `replay_check.sh` reads the cloud count from the file, so a new
 recording needs no edit of the script.

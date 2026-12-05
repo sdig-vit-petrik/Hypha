@@ -7,16 +7,20 @@
 #              <crate>/*          every test of the crate; * also works inside a name
 #              cxx:<file>         a gtest source file of crates/hypha-cxx, without .cpp
 #              run:<name>         a whole run of the qualification, passed to the report
-#                                 as --run <name>=pass|fail: check, coverage, miri,
-#                                 fuzz, asan, tsan
+#                                 as --run <name>=pass|fail: check, clang_tidy,
+#                                 coverage, miri, loom, fuzz, asan, tsan
 #   evidence Evidence no test result can show: analysis, inspection, a run by hand.
 #   gap      What the stated verification method still lacks. Empty: nothing known.
+#   failure_modes  The failure modes of docs/failure-analysis.md that a requirement of
+#            class SR guards against; only an SR has them.
 
 # Functional requirements
 
 [[requirement]]
 id = "FSR-01"
 tests = [
+  "hypha_shm/conformance",
+  "hypha_shm/domain_isolation",
   "hypha_iceoryx2/conformance",
   "hypha_sdk/framework_stamp_cross_language",
   "hypha_iceoryx2/domain_isolation",
@@ -25,8 +29,8 @@ evidence = "`framework_stamp_cross_language` runs a C++ and a Rust process"
 
 [[requirement]]
 id = "FSR-02"
-tests = ["hypha_iceoryx2/publish_cost_per_subscriber"]
-evidence = "`publish_cost_per_subscriber`: for 1, 2, 4 and 8 subscribers each publish takes a slot of its own and reaches each subscriber once, and each subscriber reads it at a constant shift from the publisher's addresses; on Linux only, at the publisher's file and offset (`/proc/self/maps`), which shows one shared sample and no copy; analysis: iceoryx2 appends one offset per connection, so the publish is O(s). No test measures time: a test does not depend on the speed of its host"
+tests = ["hypha_shm/publish_cost_per_subscriber", "hypha_iceoryx2/publish_cost_per_subscriber"]
+evidence = "`publish_cost_per_subscriber`: for 1, 2, 4 and 8 subscribers each publish takes a slot of its own and reaches each subscriber once, and each subscriber reads it at a constant shift from the publisher's addresses; on Linux only, at the publisher's file and offset (`/proc/self/maps`), which shows one shared sample and no copy; analysis: both `hypha_shm` and `iceoryx2` append one index/offset per connection, so the publish is O(s). No test measures time: a test does not depend on the speed of its host"
 
 [[requirement]]
 id = "FSR-03"
@@ -44,6 +48,7 @@ evidence = "`golden_md5` covers every repository message"
 
 [[requirement]]
 id = "FSR-05"
+failure_modes = ["FM-12"]
 tests = [
   "hypha_core/frame_validation",
   "cxx:test_typed_schema_identity",
@@ -52,13 +57,14 @@ tests = [
   "hypha_sdk/topic_overloading",
   "hypha_node/schema_mismatch_frame",
   "hypha_ffi/subscriber_no_publisher_warning",
-  "hypha_ffi/other_schemas",
 ]
 evidence = "a harness, by hand (wrong schema hash: all rejected and counted)"
 
 [[requirement]]
 id = "FSR-06"
+failure_modes = ["FM-01", "FM-02", "FM-93"]
 tests = [
+  "hypha_shm/payload_capacity",
   "hypha_iceoryx2/payload_capacity",
   "hypha_ffi/publisher_payload_capacity",
   "cxx:test_publish_receive_status",
@@ -67,6 +73,9 @@ tests = [
 [[requirement]]
 id = "FSR-07"
 tests = [
+  "hypha_shm/latch_history",
+  "hypha_shm/latch_publisher_lifetime",
+  "hypha_shm/latch_raw_payload",
   "hypha_iceoryx2/latch_history",
   "hypha_iceoryx2/latch_publisher_lifetime",
   "hypha_iceoryx2/latch_raw_payload",
@@ -75,6 +84,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-09"
+failure_modes = ["FM-10"]
 tests = [
   "hypha_wire/mandatory_integrity_footer",
   "hypha_wire/frame",
@@ -83,9 +93,11 @@ tests = [
 
 [[requirement]]
 id = "FSR-10"
+failure_modes = ["FM-10", "FM-11", "FM-13", "FM-14", "FM-15", "FM-16", "FM-18", "FM-20a", "FM-96"]
 tests = [
   "hypha_core/frame_validation",
   "hypha_wire/sequence_validator",
+  "hypha_sdk/subscriber_missing_sequences",
   "hypha_sdk/subscriber_integrity_stats",
   "hypha_node/runtime",
   "hypha_cycle/trigger_capture",
@@ -95,6 +107,7 @@ gap = "The zero-copy window after the check is accepted (architecture §3.4). Th
 
 [[requirement]]
 id = "FSR-11"
+failure_modes = ["FM-16", "FM-17", "FM-36", "FM-73", "FM-95", "FM-101", "FM-104", "FM-106"]
 tests = [
   "hypha_cycle/input_supervision",
   "cxx:test_input_supervision",
@@ -102,26 +115,36 @@ tests = [
 
 [[requirement]]
 id = "FSR-12"
-tests = ["hypha_node/runtime", "hypha_ffi/subscriber_delivery_mode", "cxx:test_subscriber"]
+tests = ["hypha_node/runtime", "cxx:test_subscriber"]
 
 [[requirement]]
 id = "FSR-13"
+failure_modes = ["FM-24", "FM-32", "FM-100", "FM-103", "FM-111"]
 tests = [
+  "hypha_shm/waitset_wake_cadence",
   "hypha_iceoryx2/notification",
   "hypha_node/runtime",
   "hypha_iceoryx2/waitset_wake_cadence",
+  "hypha_core/dispatch_batch_turn",
 ]
+gap = "No test of `hypha_shm` makes a wake-up fail and reads its count."
 
 [[requirement]]
 id = "FSR-14"
-tests = ["hypha_iceoryx2/housekeeping_creates_no_thread", "hypha_ffi/waitset_cross_thread_stop"]
+tests = [
+  "hypha_shm/housekeeping_creates_no_thread",
+  "hypha_iceoryx2/housekeeping_creates_no_thread",
+  "hypha_ffi/waitset_cross_thread_stop",
+]
 
 [[requirement]]
 id = "FSR-15"
+failure_modes = ["FM-33", "FM-95", "FM-104", "FM-106", "FM-111"]
 tests = ["hypha_core/timer_missed_count", "hypha_core/timer_reset", "hypha_time/cadence_policies"]
 
 [[requirement]]
 id = "FSR-16"
+failure_modes = ["FM-60", "FM-62"]
 tests = ["hypha_time/clock", "hypha_time/cross_process_monotonic", "cxx:test_clock"]
 
 [[requirement]]
@@ -134,6 +157,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-18"
+failure_modes = ["FM-70"]
 tests = [
   "hypha_core/parameters",
   "hypha_core/parameter_constraints",
@@ -143,9 +167,21 @@ tests = [
 ]
 
 [[requirement]]
+id = "FSR-45"
+failure_modes = ["FM-42", "FM-51", "FM-52", "FM-71", "FM-90", "FM-91", "FM-98", "FM-102"]
+tests = [
+  "hypha_sdk/node_identity",
+  "hypha_shm/qos_policy",
+  "hypha_shm/resource_qos",
+  "hypha_iceoryx2/resource_qos",
+  "cxx:abi_revision_mismatch_is_refused",
+]
+gap = "No test refuses a domain owned by another user (FM-91), a refused operating-system resource (FM-90, FM-102) or a registry held past the time limit (FM-98)."
+
+[[requirement]]
 id = "FSR-19"
 tests = ["run:check"]
-evidence = "`scripts/check-deps.sh` (`check.sh`): only `hypha_node` depends on `hypha_iceoryx2`, and no Rust crate depends on `hypha_ffi`; `check.sh` checks the generated header"
+evidence = "`scripts/check-deps.sh` (`check.sh`): only `hypha_node` depends on `hypha_shm` (Linux) or `hypha_iceoryx2` (other systems), and no Rust crate depends on `hypha_ffi`; `check.sh` checks the generated header"
 
 [[requirement]]
 id = "FSR-20"
@@ -162,7 +198,12 @@ tests = ["hypha_tools/echo_plot_cli", "hypha_sdk/stream_follower", "hypha_node/r
 
 [[requirement]]
 id = "FSR-23"
-tests = ["hypha_sdk/schema_retention", "hypha_ffi/schema_hash_resolution", "hypha_iceoryx2/schema_retention"]
+tests = [
+  "hypha_sdk/schema_retention",
+  "hypha_ffi/schema_hash_resolution",
+  "hypha_shm/schema_retention",
+  "hypha_iceoryx2/schema_retention",
+]
 
 [[requirement]]
 id = "FSR-24"
@@ -176,22 +217,26 @@ tests = [
 
 [[requirement]]
 id = "FSR-25"
-tests = ["hypha_iceoryx2/start_order_matrix"]
+failure_modes = ["FM-43"]
+tests = ["hypha_shm/start_order_matrix", "hypha_iceoryx2/start_order_matrix"]
 
 [[requirement]]
 id = "FSR-26"
-tests = ["hypha_iceoryx2/schema_retention", "cxx:test_handle_lifetime"]
+tests = ["hypha_shm/schema_retention", "hypha_iceoryx2/schema_retention", "cxx:test_handle_lifetime"]
 evidence = "`schema_retention`: a closed topic leaves no record"
 gap = "No test checks that a clean shutdown leaves no segment."
 
 [[requirement]]
 id = "FSR-27"
+failure_modes = ["FM-35", "FM-40", "FM-50", "FM-94", "FM-97", "FM-112"]
 tests = ["hypha_iceoryx2/stale_resource_reclaim", "hypha_sdk/peer_kill_isolation"]
 evidence = "`peer_kill_isolation`: SIGKILL of a publisher, of a reader, of a reader that holds samples, of a publisher that holds an unsent loan and of a peer that reproduces a cycle between the two sends of one step, and a restarted publisher: no loss, no rejection, no refused publish for the survivors; a harness, by hand"
+gap = "No test writes into a received message from a subscriber's process (FM-97)."
 
 [[requirement]]
 id = "FSR-40"
-tests = ["hypha_iceoryx2/domain_isolation", "hypha_sdk/domain"]
+failure_modes = ["FM-73"]
+tests = ["hypha_shm/domain_isolation", "hypha_iceoryx2/domain_isolation", "hypha_sdk/domain"]
 
 [[requirement]]
 id = "FSR-28"
@@ -227,6 +272,7 @@ tests = [
 
 [[requirement]]
 id = "FSR-36"
+failure_modes = ["FM-110"]
 tests = ["hypha_log/*", "cxx:test_log_*"]
 
 [[requirement]]
@@ -235,6 +281,7 @@ tests = ["hypha_tools/playback_scenarios", "hypha_core/timer_time_jump", "hypha_
 
 [[requirement]]
 id = "FSR-38"
+failure_modes = ["FM-05", "FM-06", "FM-34"]
 tests = [
   "hypha_cycle/*",
   "hypha_node/runtime",
@@ -242,35 +289,21 @@ tests = [
   "cxx:test_cycle_node",
   "cxx:test_cycle_step_faults",
 ]
+gap = "No test makes a send fail after an earlier output of the same iteration was sent (FM-05)."
 
 [[requirement]]
 id = "FSR-39"
+failure_modes = ["FM-17", "FM-19"]
 tests = ["hypha_cycle/input_supervision", "cxx:test_input_supervision"]
 
 [[requirement]]
+id = "FSR-46"
+failure_modes = ["FM-37"]
+tests = ["hypha_ffi/waitset_cross_thread_refusals", "hypha_ffi/waitset_claim"]
+
+[[requirement]]
 id = "FSR-41"
-tests = ["hypha_node/runtime", "cxx:test_node_introspection"]
-
-[[requirement]]
-id = "FSR-42"
-tests = [
-  "hypha_iceoryx2/service_transport",
-  "hypha_sdk/service_calls",
-  "hypha_tools/service_cli",
-  "cxx:test_services",
-  "cxx:test_cycle_services",
-]
-
-[[requirement]]
-id = "FSR-43"
-tests = ["hypha_sdk/service_calls", "hypha_tools/service_cli", "cxx:test_services"]
-
-[[requirement]]
-id = "FSR-44"
-tests = [
-  "hypha_tools/service_lockstep",
-  "cxx:test_cycle_services",
-]
+tests = ["hypha_node/runtime", "hypha_ffi/abi_boundary_values", "cxx:test_node_health"]
 
 # Non-functional requirements
 
@@ -280,8 +313,8 @@ evidence = "Inspection: `libhypha_ffi` is the one deliverable; the C++ SDK uses 
 
 [[requirement]]
 id = "NFR-02"
-tests = ["run:miri", "run:asan", "run:tsan"]
-evidence = "Rust core; `unsafe` forbidden by lint level outside `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; `hypha_node`, `hypha_sdk` and the tools forbid it; sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport and the node-free `hypha_node` and `hypha_sdk` tests); `scripts/sanitize.sh` (C++ tests)"
+tests = ["run:miri", "run:loom", "run:asan", "run:tsan"]
+evidence = "Rust core; `unsafe` forbidden by lint level outside `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; `hypha_node`, `hypha_sdk` and the tools forbid it; sanitizer and Miri runs, 2026-11-11; `scripts/miri.sh` (Miri over the crates without transport, the node-free `hypha_node` and `hypha_sdk` tests, and the `hypha_shm` ring and masks, those under 32 seeds); `scripts/loom.sh` (loom models of the `hypha_shm` ring, masks and wake-up flag, `docs/design/shm-transport.md` §6.6); `scripts/sanitize.sh` (C++ tests)"
 gap = "Miri and the sanitizers are not in CI; Miri cannot run a node, `hypha_ffi` or `hypha_sys`."
 
 [[requirement]]
@@ -295,6 +328,9 @@ gap = "The rated-load run (examples/load/rated.toml, scripts/rated-load.sh, meas
 [[requirement]]
 id = "NFR-05"
 tests = [
+  "hypha_shm/subscriber_depth",
+  "hypha_shm/resource_qos",
+  "hypha_shm/shm_capacity",
   "hypha_iceoryx2/subscriber_depth",
   "hypha_iceoryx2/resource_qos",
   "hypha_iceoryx2/shm_capacity",
@@ -308,7 +344,7 @@ gap = "No evidence: the 168 h run has not been made (#7)."
 
 [[requirement]]
 id = "NFR-07"
-evidence = "Inspection: iceoryx2 is brokerless; no hypha daemon exists"
+evidence = "Inspection: both `hypha_shm` (Linux) and `iceoryx2` (macOS and Windows) are brokerless; no hypha daemon exists"
 
 [[requirement]]
 id = "NFR-08"
@@ -325,6 +361,7 @@ gap = "Fuzzing is not in CI and runs by hand."
 
 [[requirement]]
 id = "NFR-09"
+failure_modes = ["FM-30", "FM-35"]
 tests = ["hypha_node/runtime", "cxx:cycle_step_exception_is_logged"]
 evidence = "`waitset_runs`: a callback failure with the status `Panic` (7) is counted and the run goes on; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection"
 
@@ -342,7 +379,7 @@ gap = "The 100 ms is a speed of the host, which no test asserts (#64); a target 
 
 [[requirement]]
 id = "NFR-12"
-tests = ["hypha_iceoryx2/payload_capacity", "hypha_ffi/publisher_payload_capacity"]
+tests = ["hypha_shm/payload_capacity", "hypha_iceoryx2/payload_capacity", "hypha_ffi/publisher_payload_capacity"]
 evidence = "`examples/large_payload`"
 
 [[requirement]]

@@ -4,7 +4,6 @@
 ///   hypha_sensor_source examples/sensor_pipeline/config/source.toml
 
 #include <hypha/hypha.h>
-#include <hypha/tf/broadcaster.h>
 
 #include "sensor_pipeline_qos.h"
 
@@ -21,7 +20,6 @@
 #include <cstring>
 #include <numbers>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,14 +27,6 @@
 HYPHA_LOG_MODULE_INIT("sensor_source")
 
 namespace {
-
-/// One static transform of the TOML file: `[static.<name>]`.
-struct StaticFrame
-{
-    std::string           child;
-    std::array<double, 3> translation;
-    std::array<double, 4> rotation;  // x, y, z, w
-};
 
 struct SourceSettings
 {
@@ -50,8 +40,8 @@ struct SourceSettings
     std::optional<uint64_t> stopAfterTicks;
     std::string             odomFrame;
     std::string             baseFrame;
-    StaticFrame             lidar;
-    StaticFrame             imu;
+    std::string             lidarFrame;
+    std::string             imuFrame;
 };
 
 /// A count of ticks; zero is refused, as a period of zero ticks means nothing.
@@ -62,16 +52,6 @@ uint32_t requiredTicks(const std::string& key)
         throw hypha::ConfigError("hypha: parameter '" + key + "': must be at least 1");
     }
     return ticks;
-}
-
-StaticFrame readStaticFrame(const std::string& table)
-{
-    const hypha::ConfigView view{table};
-    StaticFrame             frame;
-    frame.child = view.required<std::string>("child", hypha::constraints::nonempty());
-    frame.translation = view.requiredArray<double, 3>("translation");
-    frame.rotation = view.requiredArray<double, 4>("rotation");
-    return frame;
 }
 
 SourceSettings readSettings()
@@ -101,25 +81,9 @@ SourceSettings readSettings()
     const hypha::ConfigView frames{"frames"};
     settings.odomFrame = frames.required<std::string>("odom", hypha::constraints::nonempty());
     settings.baseFrame = frames.required<std::string>("base", hypha::constraints::nonempty());
-    settings.lidar = readStaticFrame("static.lidar");
-    settings.imu = readStaticFrame("static.imu");
+    settings.lidarFrame = frames.required<std::string>("lidar", hypha::constraints::nonempty());
+    settings.imuFrame = frames.required<std::string>("imu", hypha::constraints::nonempty());
     return settings;
-}
-
-geometry_msgs::TransformStamped staticTransform(const std::string& parent, const StaticFrame& frame)
-{
-    geometry_msgs::TransformStamped transform;
-    transform.header.stamp = hypha::toRosTime(hypha::now());
-    transform.header.frame_id = parent;
-    transform.child_frame_id = frame.child;
-    transform.transform.translation.x = frame.translation[0];
-    transform.transform.translation.y = frame.translation[1];
-    transform.transform.translation.z = frame.translation[2];
-    transform.transform.rotation.x = frame.rotation[0];
-    transform.transform.rotation.y = frame.rotation[1];
-    transform.transform.rotation.z = frame.rotation[2];
-    transform.transform.rotation.w = frame.rotation[3];
-    return transform;
 }
 
 void appendFloat(std::vector<uint8_t>& data, float value)
@@ -200,7 +164,7 @@ class SensorSource
     {
         sensor_msgs::Imu imu;
         imu.header.stamp = stamp;
-        imu.header.frame_id = this->settings_.imu.child;
+        imu.header.frame_id = this->settings_.imuFrame;
         imu.orientation.z = std::sin(yaw / 2.0);
         imu.orientation.w = std::cos(yaw / 2.0);
         imu.angular_velocity.z = this->settings_.yawRateRadps;
@@ -241,7 +205,7 @@ class SensorSource
         const uint32_t           pointStep = 4U * sizeof(float);
         sensor_msgs::PointCloud2 cloud;
         cloud.header.stamp = stamp;
-        cloud.header.frame_id = this->settings_.lidar.child;
+        cloud.header.frame_id = this->settings_.lidarFrame;
         cloud.height = rings;
         cloud.width = columns;
         cloud.fields.push_back(floatField("x", 0U));
@@ -295,8 +259,7 @@ class SensorSource
 };
 
 /// The node. The constructor reads the parameters, so a bad file ends the run with exit 78
-/// before the bus is joined. setup() creates the endpoints and the timer; started() sends the
-/// static transforms once runNode has checked that no parameter is unread.
+/// before the bus is joined. setup() creates the endpoints and the timer.
 class SensorSourceNode final : public hypha::ApplicationNode
 {
   public:
@@ -329,7 +292,6 @@ class SensorSourceNode final : public hypha::ApplicationNode
             node.advertise<sensor_msgs::PointCloud2>("cloud", sensor_pipeline::CLOUD_QOS),
             node.advertise<tf2_msgs::TFMessage>(hypha::Topic{"/tf"})
         );
-        this->statics_.emplace(node);
         const hypha::Duration period =
             hypha::Duration::fromNanos(std::llround(1e9 / this->settings_.tickHz));
         this->ticker_ = node.timer(period, hypha::bind<&SensorSource::tick>(*this->source_));
@@ -337,28 +299,16 @@ class SensorSourceNode final : public hypha::ApplicationNode
 
     void started(hypha::Node& /*node*/) override
     {
-        // Two sends, one latched message with both transforms.
-        const bool lidarSent =
-            this->statics_->send(staticTransform(this->settings_.baseFrame, this->settings_.lidar));
-        const bool imuSent =
-            this->statics_->send(staticTransform(this->settings_.baseFrame, this->settings_.imu));
-        const bool staticsSent = lidarSent && imuSent;
-        if (!staticsSent) {
-            throw std::runtime_error(
-                "/tf_static not sent: " + std::string(this->statics_->lastPublishStatus().name())
-            );
-        }
         this->started_ = true;
         std::printf("sensor_source: ready\n");
         std::fflush(stdout);
     }
 
   private:
-    const SourceSettings                             settings_;
-    std::optional<SensorSource>                      source_;
-    std::optional<hypha::StaticTransformBroadcaster> statics_;
-    hypha::Timer                                     ticker_;
-    bool                                             started_{false};
+    const SourceSettings        settings_;
+    std::optional<SensorSource> source_;
+    hypha::Timer                ticker_;
+    bool                        started_{false};
 };
 
 }  // namespace

@@ -71,6 +71,7 @@ fn an_array_of_tables_keeps_toml_order_and_exposes_each_table() {
     assert_eq!(first.value("topic"), Some(&ParamValue::Text("/imu".into())));
     assert_eq!(first.value("rate"), Some(&ParamValue::Int(100)));
     assert_eq!(first.names(), ["rate", "topic"]);
+    assert!(params.list_element("sensors", 0).and_then(ListElement::scalar).is_none());
     assert_eq!(
         table_element(&params, "sensors", 1).value("topic"),
         Some(&ParamValue::Text("/gps".into()))
@@ -259,6 +260,43 @@ fn key_hint_names_the_nearest_scopes_that_set_the_key_and_reads_nothing() {
     assert_eq!(top.key_hint("c.rate").as_deref(), Some("found at the top level"));
     assert_eq!(top.key_hint("c.never"), None);
     assert_eq!(top.unread_keys().len(), 2, "the hint reads no key");
+}
+
+#[test]
+fn two_keys_that_flatten_to_the_same_dotted_name_are_refused() {
+    let rows = [
+        ("\"ports.rate\" = 1\n[ports]\nrate = 2\n", "ports.rate"),
+        ("\"ports.sensors\" = [1]\n[ports]\nsensors = [2]\n", "ports.sensors"),
+    ];
+    for (source, key) in rows {
+        let err = refused(source);
+        assert_eq!(err.key, key, "{source}");
+        assert_eq!(err.reason, "conflicts with another key", "{source}");
+    }
+}
+
+#[test]
+fn a_date_time_is_refused_as_a_scalar_and_as_a_list_element() {
+    let rows = [
+        ("when = 1979-05-27T07:32:00Z\n", "when"),
+        ("times = [1979-05-27]\n", "times[0]"),
+        ("[[sensors]]\nwhen = 07:32:00\n", "sensors[0].when"),
+    ];
+    for (source, key) in rows {
+        let err = refused(source);
+        assert_eq!(err.key, key, "{source}");
+        assert_eq!(err.reason, "date-time values are not supported", "{source}");
+    }
+}
+
+#[test]
+fn a_name_whose_index_is_not_a_number_names_no_element() {
+    let params = load("[[sensors]]\ntopic = \"/imu\"\n");
+    assert!(params.has("sensors[0].topic"));
+    for name in ["sensors[x].topic", "sensors[].topic", "sensors[-1].topic", "sensors[+0].topic"] {
+        assert!(!params.has(name), "{name}");
+        assert!(params.value(name).is_none(), "{name}");
+    }
 }
 
 #[test]

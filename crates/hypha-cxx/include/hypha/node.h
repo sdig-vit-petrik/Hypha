@@ -8,7 +8,6 @@
 #include "hypha/publisher.h"
 #include "hypha/raw.h"
 #include "hypha/raw_api.h"
-#include "hypha/service_client.h"
 #include "hypha/status.h"
 #include "hypha/subscriber.h"
 #include "hypha/topic.h"
@@ -172,45 +171,6 @@ class Node
     ///         run on a simulated clock the node does not own (InvalidState).
     [[nodiscard]] Timer timer(Duration period, std::function<void()> callback);
 
-    /// @brief The server of the service `[ports.servers.<port>]` names. The run calls
-    ///        @p handler for each request, which replies, refuses or defers it. Create
-    ///        servers before run().
-    /// @throws ConfigError for a missing or refused table, or a policy mismatch;
-    ///         std::runtime_error for any other refusal, a live server of the name among them.
-    template <typename Srv>
-    [[nodiscard]] ServiceServer
-    advertiseService(std::string port, std::function<void(Request<Srv>&)> handler)
-    {
-        return detail::serve<Srv>(
-            detail::declarationOf<Srv>(std::move(port), false), std::move(handler)
-        );
-    }
-
-    /// @brief The server of a service that code fixes: `hypha::Service{"~/set_exposure"}`.
-    template <typename Srv>
-    [[nodiscard]] ServiceServer
-    advertiseService(Service service, std::function<void(Request<Srv>&)> handler)
-    {
-        return detail::serve<Srv>(
-            detail::declarationOf<Srv>(std::move(service.name), true), std::move(handler)
-        );
-    }
-
-    /// @brief A client of the service `[ports.clients.<port>]` names, whose outcomes the run
-    ///        delivers. A server need not exist. Create clients before run().
-    /// @throws As advertiseService().
-    template <typename Srv>
-    [[nodiscard]] ServiceClient<Srv> serviceClient(std::string port)
-    {
-        return ServiceClient<Srv>(clientOf<Srv>(std::move(port), false));
-    }
-
-    template <typename Srv>
-    [[nodiscard]] ServiceClient<Srv> serviceClient(Service service)
-    {
-        return ServiceClient<Srv>(clientOf<Srv>(std::move(service.name), true));
-    }
-
     /// @brief Run this node's callbacks on the calling thread until it stops.
     ///
     /// Attach every subscription and timer before this call: a subscription created
@@ -225,12 +185,6 @@ class Node
     [[nodiscard]] RunResult runFor(Duration limit);
 
   private:
-    template <typename Srv>
-    static backend::UniqueClient clientOf(std::string name, bool literal)
-    {
-        return backend::createClient(detail::declarationOf<Srv>(std::move(name), literal));
-    }
-
     bool joined_{false};
 };
 

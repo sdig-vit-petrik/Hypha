@@ -49,13 +49,8 @@ StepHarness::StepHarness(Cycle& cycle, std::string nodeName) : cycle_(cycle)
         cycle.name_ = std::move(nodeName);
     }
     HyphaStepCycle* created = nullptr;
-    const Status    status = hypha_step_cycle_create(
-        backend::configHandle(),
-        cycle.name_.data(),
-        cycle.name_.size(),
-        cycle.rateSet_ ? 0 : 1,
-        &created
-    );
+    const Status    status =
+        hypha_step_cycle_create(backend::configHandle(), cycle.rateSet_ ? 0 : 1, &created);
     if (status != Status::Ok) {
         if (this->namedCycle_) {
             cycle.name_.clear();
@@ -113,8 +108,8 @@ void StepHarness::collectOutputs(Time stepTime)
 
     struct Collector
     {
-        std::vector<std::vector<uint8_t>>* last;
-        std::vector<RawMessage>*           history;
+        std::vector<std::vector<uint8_t>>* last{nullptr};
+        std::vector<RawMessage>*           history{nullptr};
         Time                               step;
 
         static void onMessage(const uint8_t* bytes, size_t len, void* context)

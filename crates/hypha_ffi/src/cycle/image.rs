@@ -5,7 +5,7 @@ use crate::boundary::{handle_mut, handle_ref, require_non_null, write_out};
 use hypha_node::safe::{
     EmissionView, ImageView, emission_commit, emission_lend, emission_reserve, emission_return,
     emission_send, emission_set_deadline, image_alive, image_binding, image_held,
-    image_reject_sample, image_sample, image_set_ignored,
+    image_reject_sample, image_sample,
 };
 use hypha_node::status::HyphaStatus;
 use hypha_node::{
@@ -26,9 +26,12 @@ pub unsafe extern "C" fn hypha_cycle_image_sample(
     out: *mut HyphaCycleSampleView,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `image.cast::<ImageView<'_>>()` is null or a live handle that nothing writes
+        // during the call (`# Safety` of this function).
         let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(out)?;
         let sample = HyphaCycleSampleView::from(image_sample(view, binding_index, sample_index)?);
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, sample) }
     })
 }
@@ -51,10 +54,15 @@ pub unsafe extern "C" fn hypha_cycle_emission_reserve(
     out: *mut *mut u8,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
+        // touches during the call (`# Safety` of this function).
         let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         let payload = emission_reserve(view, output_index, len)?;
         match payload {
+            // SAFETY: `out` is null or writable storage for one value (`# Safety` of this
+            // function).
             Some(buffer) => unsafe { write_out(out, buffer.as_mut_ptr()) },
             None => Ok(()),
         }
@@ -72,6 +80,8 @@ pub unsafe extern "C" fn hypha_cycle_emission_commit(
     emission: *mut HyphaCycleEmission,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
+        // touches during the call (`# Safety` of this function).
         let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
         Ok(emission_commit(view)?)
     })
@@ -93,6 +103,8 @@ pub unsafe extern "C" fn hypha_cycle_emission_set_deadline(
     armed: u8,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
+        // touches during the call (`# Safety` of this function).
         let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
         Ok(emission_set_deadline(view, (armed != 0).then_some(at_nanos))?)
     })
@@ -120,16 +132,18 @@ pub unsafe extern "C" fn hypha_cycle_emission_lend(
     token: *mut u64,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
+        // touches during the call (`# Safety` of this function).
         let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
-        unsafe {
-            write_out(out, std::ptr::null_mut())?;
-            write_out(token, 0)?;
-        }
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(out, std::ptr::null_mut()) }?;
+        // SAFETY: `token` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(token, 0) }?;
         let (lent, buffer) = emission_lend(view, output_index, capacity)?;
-        unsafe {
-            write_out(out, buffer.as_mut_ptr())?;
-            write_out(token, lent)
-        }
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(out, buffer.as_mut_ptr()) }?;
+        // SAFETY: `token` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(token, lent) }
     })
 }
 
@@ -147,6 +161,8 @@ pub unsafe extern "C" fn hypha_cycle_emission_send(
     len: usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
+        // touches during the call (`# Safety` of this function).
         let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
         Ok(emission_send(view, token, len)?)
     })
@@ -163,6 +179,8 @@ pub unsafe extern "C" fn hypha_cycle_emission_return(
     token: u64,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
+        // touches during the call (`# Safety` of this function).
         let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
         Ok(emission_return(view, token)?)
     })
@@ -181,9 +199,12 @@ pub unsafe extern "C" fn hypha_cycle_image_held(
     view: *mut HyphaCycleSampleView,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `image.cast::<ImageView<'_>>()` is null or a live handle that nothing writes
+        // during the call (`# Safety` of this function).
         let image_view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(view)?;
         let sample = HyphaCycleSampleView::from(&*image_held(image_view, binding_index)?);
+        // SAFETY: `view` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(view, sample) }
     })
 }
@@ -201,26 +222,10 @@ pub unsafe extern "C" fn hypha_cycle_image_alive(
     value: u64,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `image.cast::<ImageView<'_>>()` is null or a live handle that nothing writes
+        // during the call (`# Safety` of this function).
         let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         Ok(image_alive(view, binding_index, value)?)
-    })
-}
-
-/// Override (nonzero `ignore`) or restore the fault of one binding; the fault bits do
-/// not change. Valid only during the step callback; applied after the step returns.
-/// `InvalidArgument` for a null `image` or an unknown binding.
-///
-/// # Safety
-/// `image` must be a callback-live pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_cycle_image_set_ignored(
-    image: *const HyphaCycleImage,
-    binding_index: u32,
-    ignore: u8,
-) -> HyphaStatus {
-    try_guard(|| {
-        let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
-        Ok(image_set_ignored(view, binding_index, ignore != 0)?)
     })
 }
 
@@ -237,9 +242,12 @@ pub unsafe extern "C" fn hypha_cycle_image_binding(
     out: *mut HyphaCycleBindingView,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `image.cast::<ImageView<'_>>()` is null or a live handle that nothing writes
+        // during the call (`# Safety` of this function).
         let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(out)?;
         let binding = image_binding(view, binding_index)?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, binding) }
     })
 }
@@ -261,9 +269,12 @@ pub unsafe extern "C" fn hypha_cycle_image_reject_sample(
     out: *mut HyphaCycleBindingView,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `image.cast::<ImageView<'_>>()` is null or a live handle that nothing writes
+        // during the call (`# Safety` of this function).
         let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(out)?;
         let binding = image_reject_sample(view, binding_index, sequence)?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, binding) }
     })
 }

@@ -61,11 +61,6 @@ struct TopicSource
         return !this->paramName.empty();
     }
 
-    /// @brief True when an input's topic is a subscription pattern (`/*/state`), read from
-    ///        the literal or the port table's text; it needs no node, so a port asks it at
-    ///        construction (#359). An output never names a pattern.
-    bool namesPattern() const;
-
     /// @brief What a failure names: `ports.outputs.<name>` or the literal topic.
     std::string describe() const;
 

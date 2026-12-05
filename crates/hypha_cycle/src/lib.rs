@@ -11,26 +11,18 @@
 //! - `schema`: process-wide schema identity and definition cache
 //! - `port_limits`: input supervision requirement checks (`silence_ms`, `unsupervised`, `advisory`)
 //! - `timer_schedule` / `trigger_schedule`: deadline grids and triggered-cycle scheduling
-//! - `clock_barrier` / `replay_progress` / `replay_steps`: lockstep `/clock` replay rules
-//! - `process_restart`: the marker of a `/clock` rewind that the next node restarts for
 //! - `execution`: execution counters and snapshots
 
 #![forbid(unsafe_code)]
 
 mod capture;
-/// Acknowledgement rules of a lockstep `/clock`: the player and the clock driver.
-pub mod clock_barrier;
 mod execution;
 mod history;
 mod judgement;
 pub mod port_limits;
-pub mod process_restart;
 mod replay_fidelity;
-pub mod replay_progress;
-pub mod replay_steps;
 mod runtime;
 mod schema;
-mod step_times;
 mod supervision;
 pub mod timer_schedule;
 mod trigger;
@@ -54,15 +46,14 @@ pub use runtime::{
     CycleHealth, CycleRuntime, CycleTime, EmissionBudget, OutputError, StagedMessage,
 };
 pub use schema::{ResolvedIdentity, SchemaFailure, SchemaHealth, SchemaState, SchemaTransport};
-pub use step_times::{StepSummary, StepTimes};
 pub use supervision::{FAULT_STAGNANT, FAULT_STALE, Supervision, SupervisionLimits};
 pub use trigger::{TriggerPorts, TriggerStep};
 
 // Every target hypha builds for has a `usize` of 32 bits or more.
 const _: () = assert!(usize::BITS >= u32::BITS);
 
-/// A `u32` of the C ABI, an index or a count of a cycle's bindings, outputs or service
-/// ports, as a `usize`: it always fits here, so there is nothing to refuse (#390). Whether
+/// A `u32` of the C ABI, an index or a count of a cycle's bindings or outputs, as a
+/// `usize`: it always fits here, so there is nothing to refuse (#390). Whether
 /// an index names an element stays the slice's answer (`get`).
 #[must_use]
 pub const fn widen(value: u32) -> usize {

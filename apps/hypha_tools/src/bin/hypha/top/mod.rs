@@ -151,6 +151,7 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
     state.intercept.intercept_dir = Some(intercept_dir);
     // The first listing was applied when the following started.
     state.set_live_publishers(follower.publisher_counts());
+    state.set_listing(follower.listing());
     let mut schema_cache = SchemaCache::new("hypha_top");
 
     let loop_result = run_tui_loop(
@@ -195,7 +196,10 @@ fn run_tui_loop(
     while bus.ok() && !stop_signal.load(Ordering::Relaxed) {
         // Told on the header line: the screen is the terminal's, not standard error's.
         match follower.pass(bus) {
-            Ok(true) => state.set_live_publishers(follower.publisher_counts()),
+            Ok(true) => {
+                state.set_live_publishers(follower.publisher_counts());
+                state.set_listing(follower.listing());
+            }
             Ok(false) => {}
             Err(error) => state.notice = Some(follow_error_text(bus, &error)),
         }

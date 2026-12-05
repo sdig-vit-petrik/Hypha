@@ -50,6 +50,11 @@ pub struct TopicInfo {
     pub subscribed: bool,
     /// How many subscribers exist outside the caller.
     pub subscribers: usize,
+    /// The node of each publisher outside the caller, sorted; empty for a node the registry
+    /// no longer names.
+    pub publisher_nodes: Vec<String>,
+    /// The node of each subscriber outside the caller, sorted.
+    pub subscriber_nodes: Vec<String>,
     /// The service policy the stream was created with, `None` when it cannot be read.
     pub policy: Option<QosPolicy>,
 }
@@ -67,6 +72,8 @@ impl BusNode {
     /// # Errors
     /// Returns a message when the library refuses the session.
     pub fn new(name: &str) -> Result<Self, String> {
+        // A tool follows /clock, and `hypha play` reads the replay progress.
+        hypha_replay::install();
         ffi::node_create(name, None, None)
             .map(|node| Self { node })
             .map_err(|error| numbered_error(format!("cannot join the bus as '{name}'"), error))

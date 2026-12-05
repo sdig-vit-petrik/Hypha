@@ -21,7 +21,7 @@ pub struct ListedNode<'a> {
 
 /// A watch of the domain's graph: it tells a reader on its own thread that an endpoint came
 /// or went since it last asked. See [`graph_watch`].
-pub struct GraphWatch(hypha_iceoryx2::GraphWatch);
+pub struct GraphWatch(crate::backend::GraphWatch);
 
 impl GraphWatch {
     /// Whether an endpoint of the domain came or went since the last call: one
@@ -67,6 +67,11 @@ pub struct ListedServicePort<'a> {
     pub publishers: usize,
     /// Active subscriber count.
     pub subscribers: usize,
+    /// The node of each counted publisher, sorted; empty for a node the registry no longer
+    /// names.
+    pub publisher_nodes: &'a [String],
+    /// The node of each counted subscriber, sorted.
+    pub subscriber_nodes: &'a [String],
     /// The policy the stream's service was created with, when it is known.
     pub policy: Option<&'a QosPolicy>,
 }
@@ -77,7 +82,7 @@ pub struct ListedServicePort<'a> {
 /// # Errors
 /// The transport's error when the registry cannot be read; `emit` then ran for none.
 pub fn list_nodes(emit: &mut dyn FnMut(&ListedNode<'_>)) -> Result<(), Error> {
-    let nodes = hypha_iceoryx2::list_nodes().map_err(Error::from)?;
+    let nodes = crate::backend::list_nodes().map_err(Error::from)?;
     for node in nodes {
         let Ok(name) = CString::new(node.name) else {
             continue;
@@ -109,6 +114,9 @@ pub fn list_service_ports(
     let mut rejected = false;
     for service in services {
         let Ok(name) = CString::new(service.name) else {
+            // COVERAGE: a stream's name is the topic of its stream directory, which the
+            // transport validates and which holds no NUL byte; one that did is left out and
+            // the listing ends with InvalidFrame.
             rejected = true;
             continue;
         };
@@ -117,10 +125,14 @@ pub fn list_service_ports(
             schema_hash: service.schema_hash,
             publishers: service.publishers,
             subscribers: service.subscribers,
+            publisher_nodes: &service.publisher_nodes,
+            subscriber_nodes: &service.subscriber_nodes,
             policy: service.policy.as_ref(),
         });
     }
     if rejected {
+        // COVERAGE: only a stream name with a NUL byte sets `rejected`, and the transport
+        // lists none.
         return Err(Error::InvalidFrame);
     }
     Ok(())
@@ -142,3 +154,21 @@ pub struct HyphaNodeInfo {
 /// Called once per node registered on the bus, by `hypha_list_nodes`.
 pub type HyphaNodeCallback =
     Option<extern "C" fn(info: *const HyphaNodeInfo, user_data: *mut std::os::raw::c_void)>;
+
+/// One stream reported by `hypha_list_topics`: a topic and a schema.
+#[repr(C)]
+pub struct HyphaTopicInfo {
+    /// The topic name, NUL-terminated; valid during the callback only.
+    pub name: *const std::os::raw::c_char,
+    /// The schema hash of the stream's frames: the first eight bytes of the MD5, 0 for the
+    /// stream of no schema.
+    pub schema_hash: u64,
+    /// The publishers of the stream outside the calling node.
+    pub publishers: usize,
+    /// The subscribers of the stream outside the calling node.
+    pub subscribers: usize,
+}
+
+/// Called once per stream of the domain, by `hypha_list_topics`.
+pub type HyphaTopicCallback =
+    Option<extern "C" fn(info: *const HyphaTopicInfo, user_data: *mut std::os::raw::c_void)>;

@@ -18,7 +18,7 @@ measures the framework; it is not a template for an application node.
 What a reference shows, and where the rule is:
 
 1. Entry point: a cycle node and an event-driven node are each one call of `hypha::runNode`,
-   which brings the exit codes, `~/introspection`, `~/state` and the refusal of an unread key
+   which brings the exit codes, `~/state` and the refusal of an unread key
    ([ros1-migration-guide.md](../docs/ros1-migration-guide.md) §10.2).
 2. Input contracts: `Latest` for a snapshot, bounded `Arrivals` for work on each message,
    `optionalTopic` for wiring, `advisory` for health, and what never-arrived, silence,
@@ -62,7 +62,7 @@ HYPHA_DOMAIN=demo hypha topic pub /odom_speed 'data = 5.0' --type std_msgs/Float
   with a stale-input verdict after its limit.
 
 `sensor_pipeline` is an `hypha::ApplicationNode`: a 400 Hz IMU, 10 Hz point clouds, one timer,
-and a worker thread that looks transforms up and publishes. It prints its loss, timer and
+and a worker thread that takes each cloud from a bounded queue and publishes its centroid. It prints its loss, timer and
 hand-over counters, and its `replay_check.sh` replays a recorded fixture on simulated time and
 compares two runs by header stamp ([its README](sensor_pipeline/README.md)).
 

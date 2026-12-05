@@ -1,16 +1,17 @@
 //! `WaitSet` dispatch ownership and C ABI implementation.
 
-use super::replay::ReplayDue;
 use super::{
     AttachmentId, BatchStep, BatchTurn, CallbackWarnings, Dispatcher, Duration, EventOutcome,
     ExecutionHealth, HyphaNode, HyphaStatus, HyphaWaitSet, Instant, Progression, ReceiveFailure,
-    Registration, Target, invoke_data,
+    Registration, Target, Turn, invoke_data,
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::status::{CallbackAction, Error};
 use hypha_core::dispatch::{CallbackBudget, callback_budget};
 
 mod timer_due;
+pub use timer_due::observe_with_delta;
+pub(super) use timer_due::{anchor_at_first_run, before_first_clock};
 use timer_due::{host_deadline, timer_due};
 
 /// One timer firing of the current turn, in registration order.
@@ -18,14 +19,10 @@ use timer_due::{host_deadline, timer_due};
 pub(super) enum Due {
     /// A plain timer of the application, with its count.
     Timer { attachment: AttachmentId, missed: u64 },
-    /// A rate cycle on host time, with its count and the deadline its step runs for.
-    Rate { attachment: AttachmentId, cycle: CycleId, deadline: i64, missed: u64 },
-    /// A replay cycle with expired deadlines.
-    Replay(ReplayDue),
+    /// A timer cycle whose clock found steps due.
+    Cycle(AttachmentId),
     /// A triggered cycle, which decides its own steps.
     Triggered(AttachmentId),
-    /// A cycle that drives `/clock`.
-    Driver(AttachmentId),
 }
 
 /// Connects native readiness to the C callbacks.
@@ -61,10 +58,8 @@ impl Due {
     fn attachment(&self) -> AttachmentId {
         match *self {
             Self::Timer { attachment, .. }
-            | Self::Rate { attachment, .. }
-            | Self::Triggered(attachment)
-            | Self::Driver(attachment) => attachment,
-            Self::Replay(ref replay) => replay.attachment,
+            | Self::Cycle(attachment)
+            | Self::Triggered(attachment) => attachment,
         }
     }
 }
@@ -108,6 +103,8 @@ impl CallbackDispatcher<'_> {
         let own = registrations.iter_mut().find(|registration| registration.id == attachment);
         let decision = match own.and_then(|registration| state_of(&mut registration.target)) {
             Some(state) => run(self, state),
+            // COVERAGE: the registration is found by the turn's own lookup just before, and
+            // nothing detaches it in between; if it were gone the run would fail with InvalidState.
             None => fail_with(&mut self.failure, attachment, HyphaStatus::InvalidState),
         };
         // Any registration that joined meanwhile stays, after the others.
@@ -123,6 +120,8 @@ impl CallbackDispatcher<'_> {
     /// Take the timers a callback attached since the last wait into the dispatch.
     pub(super) fn admit_attached(&mut self) {
         let Ok(mut attaches) = self.set.run_attaches.try_borrow_mut() else {
+            // COVERAGE: the dispatcher is the only holder of this cell while it runs, and no
+            // callback keeps a borrow across its return; a held borrow would skip the admit.
             return;
         };
         if attaches.pending.is_empty() {
@@ -159,11 +158,15 @@ impl CallbackDispatcher<'_> {
     fn run_due(&mut self, now: hypha_time::Time) -> Progression {
         for index in 0..self.due.len() {
             let Some(&item) = self.due.get(index) else {
+                // COVERAGE: `index` counts up to the length of `due`, which no callback
+                // changes during the loop; an index past the end would end the turn's loop.
                 break;
             };
             self.due_index = index;
             // A callback earlier in this turn may have detached the registration.
             if self.is_detached(item.attachment()) {
+                // COVERAGE: only a C callback can detach a timer that is due in the same turn,
+                // through the C ABI; no Rust timer handler holds the WaitSet. The item is skipped.
                 continue;
             }
             let decision = match item {
@@ -171,34 +174,17 @@ impl CallbackDispatcher<'_> {
                     let result = self.invoke_timer(attachment, missed);
                     self.act(attachment, result)
                 }
-                Due::Rate { attachment, cycle, deadline, missed } => {
-                    let result = self.invoke_rate(attachment, cycle, deadline, missed);
-                    self.act(attachment, result)
-                }
                 // Each of these finds its registration once and works on its state (#282).
-                Due::Replay(replay) => self.turn(
-                    replay.attachment,
-                    |target| match target {
-                        Target::ReplayCycle { cycle, .. } => Some(cycle),
-                        _ => None,
-                    },
-                    |dispatcher, timer| dispatcher.run_replay(timer, replay),
-                ),
+                Due::Cycle(attachment) => self.run_cycle(attachment),
                 Due::Triggered(attachment) => self.turn(
                     attachment,
                     |target| match target {
                         Target::Triggered(state) => Some(&mut **state),
+                        // COVERAGE: a `Due::Triggered` item is built from a triggered target in
+                        // the same turn; another kind would end the run with InvalidState.
                         _ => None,
                     },
                     |dispatcher, state| dispatcher.run_triggered(state, attachment, now.nanos()),
-                ),
-                Due::Driver(attachment) => self.turn(
-                    attachment,
-                    |target| match target {
-                        Target::Driver(state) => Some(&mut **state),
-                        _ => None,
-                    },
-                    |dispatcher, state| dispatcher.run_driver(state, attachment),
                 ),
             };
             if decision != Progression::Continue {
@@ -244,18 +230,12 @@ pub(super) fn fail_with(
     Progression::Fail(hypha_core::port::PortError::Backend(35))
 }
 
-/// The due item of a cycle that decides its own steps: a triggered or a driver cycle.
+/// The due item of a cycle that decides its own steps: a triggered cycle.
 fn self_scheduled(registration: &Registration) -> Option<Due> {
     match registration.target {
         Target::Triggered(_) => Some(Due::Triggered(registration.id)),
-        Target::Driver(_) => Some(Due::Driver(registration.id)),
         _ => None,
     }
-}
-
-/// The answer that fails the run with `status`: a due item whose registration or cycle is gone.
-const fn invalid(status: Error) -> CallbackAction {
-    CallbackAction::Fail(status)
 }
 
 /// What a slow-callback line calls the registration: a topic, a timer by its period or a
@@ -266,8 +246,6 @@ pub(super) enum Subject<'a> {
     /// A timer, by its period in nanoseconds.
     Timer(i64),
     Cycle(&'a str),
-    /// A server or a client, by its service name.
-    Service(&'a str),
 }
 
 impl std::fmt::Display for Subject<'_> {
@@ -279,7 +257,6 @@ impl std::fmt::Display for Subject<'_> {
                 write!(out, "timer {} ms", hypha_core::dispatch::millis_text(period))
             }
             Self::Cycle(name) => write!(out, "cycle '{name}'"),
-            Self::Service(name) => write!(out, "service '{name}'"),
         }
     }
 }
@@ -337,9 +314,6 @@ impl Dispatcher for CallbackDispatcher<'_> {
         if self.is_detached(attachment) {
             return EventOutcome::Drained;
         }
-        if let Some(outcome) = self.on_service_event(attachment) {
-            return outcome;
-        }
         let detached = self.detached;
         let mut outcome = EventOutcome::Drained;
         let mut answer: Option<CallbackAction> = None;
@@ -347,6 +321,8 @@ impl Dispatcher for CallbackDispatcher<'_> {
 
         {
             let Some(registration) = self.find(attachment) else {
+                // COVERAGE: the wait reports only ids of attached registrations, and a detach
+                // during the run is caught above; an unknown id drains nothing.
                 return EventOutcome::Drained;
             };
             let Registration { id, ref mut target, ref mut warnings, ref mut transport_failing } =
@@ -356,21 +332,16 @@ impl Dispatcher for CallbackDispatcher<'_> {
                     (subscriber, callback)
                 }
                 Target::LatchReplay => {
-                    // An endpoint came or went: replay latched topics to a new subscriber,
-                    // and refresh the streams of the watched topics.
+                    // An endpoint came or went: replay latched topics to a new subscriber.
                     self.node.transport.replay_latched();
-                    self.node.topic_streams.graph_changed();
                     return EventOutcome::Drained;
                 }
                 // These are time-driven. A trigger wake only wakes the turn.
-                Target::SimClock
+                Target::FrameworkWake
                 | Target::Timer { .. }
-                | Target::RateCycle { .. }
-                | Target::ReplayCycle { .. }
+                | Target::Cycle { .. }
                 | Target::Triggered(_)
-                | Target::Driver(_)
-                | Target::TriggerWake
-                | Target::Service(_) => return EventOutcome::Drained,
+                | Target::TriggerWake => return EventOutcome::Drained,
             };
 
             let mut turn = BatchTurn::new(batch_size);
@@ -382,9 +353,11 @@ impl Dispatcher for CallbackDispatcher<'_> {
                     .receive_validated_with(&mut received_nanos, |_| ())
                     .map(|received| received.map(|(sample, ())| sample));
                 let failed = matches!(received, Err(ReceiveFailure::Transport(_)));
-                if let Err(ReceiveFailure::Transport(status)) = received
-                    && hypha_core::dispatch::transport_failure_starts(*transport_failing, failed)
-                {
+                let starts =
+                    hypha_core::dispatch::transport_failure_starts(*transport_failing, failed);
+                if starts && let Err(ReceiveFailure::Transport(status)) = received {
+                    // COVERAGE: the transport fails a receive only on a corrupt segment, which
+                    // no test builds; the failure is then logged once and the sample is not delivered.
                     log::error!(target: "hypha", "hypha: attachment {id} lost its subscriber transport: status {status:?}; \
                                  its samples are not delivered until the transport recovers");
                 }
@@ -430,9 +403,11 @@ impl Dispatcher for CallbackDispatcher<'_> {
             return outcome;
         };
         match self.act(attachment, result) {
-            Progression::Continue => outcome,
             Progression::Stop => EventOutcome::Stop,
             Progression::Fail(cause) => EventOutcome::Fail(cause),
+            // COVERAGE: `answer` holds only an answer that stops or fails the run, which `act`
+            // never turns into Continue; it would leave the outcome as it is.
+            Progression::Continue => outcome,
         }
     }
 
@@ -440,32 +415,27 @@ impl Dispatcher for CallbackDispatcher<'_> {
         if !self.node.is_running() {
             return Progression::Stop;
         }
-        // Only a node on simulated time has the `/clock` inputs.
-        let sim = self.node.uses_sim_time();
-        if sim && let Err(decision) = self.drain_sim_clock() {
-            return decision;
-        }
-        // Snapshot the newest read before the clock is read: the deadlines up to the
-        // snapshot are then among those that this turn's timers fire.
-        let snapshot = if sim { self.newest_read() } else { None };
+        let timeline = &*self.node.timeline;
+        let mark = match timeline.begin_turn(&mut Turn::new(self)) {
+            Ok(mark) => mark,
+            Err(decision) => return decision,
+        };
         let now = hypha_time::scheduling_now();
         let decision = self.fire_due_timers(now);
         if decision != Progression::Continue {
             return decision;
         }
-        let decision = self.drive_services();
-        if decision != Progression::Continue {
-            return decision;
-        }
-        // `sim` says the node reads `/clock`; a replay cycle also runs on simulated time
-        // set through the C ABI, which `on_sim_time` adds. Only then can one be attached.
+        // A replay cycle runs on the node's own `/clock` or on simulated time set through
+        // the C ABI, which `on_sim_time` adds. Only then can one be attached.
         if self.node.on_sim_time() {
             let decision = self.drain_replay_inputs();
             if decision != Progression::Continue {
+                // COVERAGE: the drain fails only when a source's receive fails on a corrupt
+                // segment; the run then ends with that decision.
                 return decision;
             }
         }
-        self.publish_progress(snapshot, now);
+        timeline.end_turn(&mut Turn::new(self), mark, now);
         Progression::Continue
     }
 
@@ -482,8 +452,6 @@ impl Dispatcher for CallbackDispatcher<'_> {
         for cycle in self.cycles {
             crate::cycle::check_input_publishers(cycle, now_nanos);
         }
-        // The node's housekeeping, after the turn and outside every step.
-        self.node.topic_streams.housekeep(&self.node.transport, now_nanos);
         // Every dispatch sweep ends here, so an unbounded run is observed too.
         self.health.record_sweep_end();
         Progression::Continue
@@ -498,6 +466,9 @@ impl Dispatcher for CallbackDispatcher<'_> {
         if is_polled_subscription {
             return match self.on_event(attachment) {
                 EventOutcome::Drained | EventOutcome::MoreWork => Progression::Continue,
+                // COVERAGE: the generic drain after each wake reads a polled queue first in
+                // all but a race: a sample must land between this poll and that drain, which a
+                // test cannot stage; the poll would then stop or fail the run itself.
                 EventOutcome::Stop => Progression::Stop,
                 EventOutcome::Fail(cause) => Progression::Fail(cause),
             };
@@ -512,7 +483,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
         self.admit_attached();
         // A replay cycle with deadlines its last slice did not reach goes on at once.
         let sliced = self.registrations.iter().any(|registration| match registration.target {
-            Target::ReplayCycle { ref cycle, .. } => cycle.deferred.is_some(),
+            Target::Cycle { ref clock, .. } => clock.sliced(),
             Target::Triggered(ref state) => state.schedule.capped(),
             _ => false,
         });
@@ -521,13 +492,9 @@ impl Dispatcher for CallbackDispatcher<'_> {
         }
         let host_timers = !self.node.on_sim_time();
         let live = self.registrations.iter().filter(|r| !is_detached_in(self.detached, r.id));
-        let timers = live.filter_map(|r| host_deadline(&r.target, host_timers)).min();
-        // The housekeeping's next round, or the rest of one a pass left unfinished: a
-        // deadline like a timer's, so the timer that ends the wait ends it for this too.
-        let housekeeping =
-            self.node.topic_streams.next_deadline(u64::try_from(now.nanos()).unwrap_or(0));
-        let calls = self.service_deadline(now);
-        timers.into_iter().chain(housekeeping).chain(calls).min().map(hypha_time::Time::from_nanos)
+        live.filter_map(|r| host_deadline(&r.target, host_timers))
+            .min()
+            .map(hypha_time::Time::from_nanos)
     }
 }
 

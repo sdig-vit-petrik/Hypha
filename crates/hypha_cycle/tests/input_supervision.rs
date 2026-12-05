@@ -1,4 +1,4 @@
-//! Staleness, stagnation, ignore and clock rules of input supervision.
+//! Staleness, stagnation and clock rules of input supervision.
 
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
@@ -85,7 +85,7 @@ fn faults(runtime: &CycleRuntime, index: usize) -> u32 {
 fn a_port_is_not_stale_before_the_limit_since_its_start() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, silence(1_000), false).expect("supervision");
+    runtime.set_supervision(0, silence(1_000)).expect("supervision");
 
     assert_eq!(tick(&mut runtime, 5_000, 5_000), Ok(()));
     assert_eq!(tick(&mut runtime, 6_000, 6_000), Ok(()));
@@ -99,7 +99,7 @@ fn a_port_is_not_stale_before_the_limit_since_its_start() {
 fn staleness_follows_the_capture_clock_not_framework_time() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, silence(100), false).expect("supervision");
+    runtime.set_supervision(0, silence(100)).expect("supervision");
 
     // Framework time runs far ahead while host time moves 50 ns: not stale.
     tick(&mut runtime, 0, 0).expect("iteration");
@@ -115,7 +115,7 @@ fn staleness_follows_the_capture_clock_not_framework_time() {
 fn an_alive_value_before_the_first_iteration_is_not_stamped() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, stagnation(100), false).expect("supervision");
+    runtime.set_supervision(0, stagnation(100)).expect("supervision");
     runtime.apply_alive(0, 1);
 
     push(&history, &[1], 1_000_000);
@@ -134,7 +134,7 @@ fn a_clock_that_goes_backward_judges_the_newer_sample_stale_and_not_stagnant() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
     runtime
-        .set_supervision(0, SupervisionLimits { silence_nanos: 100, stagnation_nanos: 100 }, false)
+        .set_supervision(0, SupervisionLimits { silence_nanos: 100, stagnation_nanos: 100 })
         .expect("supervision");
     push(&history, &[1], 1_000);
     tick(&mut runtime, 1_000, 1_000).expect("iteration");
@@ -154,7 +154,7 @@ fn a_clock_that_goes_backward_judges_the_newer_sample_stale_and_not_stagnant() {
 fn a_fresh_sample_clears_staleness_at_once() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, silence(100), false).expect("supervision");
+    runtime.set_supervision(0, silence(100)).expect("supervision");
     tick(&mut runtime, 0, 0).expect("iteration");
     tick(&mut runtime, 101, 101).expect("iteration");
     assert_eq!(faults(&runtime, 0), FAULT_STALE);
@@ -169,7 +169,7 @@ fn a_fresh_sample_clears_staleness_at_once() {
 fn a_value_exactly_at_the_limit_is_not_stale() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, silence(100), false).expect("supervision");
+    runtime.set_supervision(0, silence(100)).expect("supervision");
     push(&history, &[1], 0);
 
     tick(&mut runtime, 100, 100).expect("iteration");
@@ -185,7 +185,7 @@ fn a_value_exactly_at_the_limit_is_not_stale() {
 fn a_sample_that_arrives_late_does_not_clear_staleness() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, silence(100), false).expect("supervision");
+    runtime.set_supervision(0, silence(100)).expect("supervision");
     tick(&mut runtime, 0, 0).expect("iteration");
 
     // Sent at 0 and first seen at 150: delivered, but older than the limit.
@@ -204,7 +204,7 @@ fn the_silence_limit_is_the_binding_limit() {
     let history = new_history();
     // The binding was registered without a limit; supervision sets it.
     let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, silence(100), false).expect("supervision");
+    runtime.set_supervision(0, silence(100)).expect("supervision");
     push(&history, &[1], 0);
     tick(&mut runtime, 101, 101).expect("iteration");
     assert_eq!(runtime.binding_capture(0).expect("capture").verdict, InputVerdict::Stale);
@@ -226,7 +226,7 @@ fn a_limit_without_supervision_judges_the_value_only() {
 fn a_counter_that_does_not_change_makes_the_port_stagnant_after_the_limit() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, stagnation(100), false).expect("supervision");
+    runtime.set_supervision(0, stagnation(100)).expect("supervision");
     push(&history, &[1], 10);
     tick(&mut runtime, 10, 10).expect("iteration");
     runtime.apply_alive(0, u64::MAX);
@@ -245,7 +245,7 @@ fn a_counter_that_does_not_change_makes_the_port_stagnant_after_the_limit() {
 fn a_wall_clock_step_neither_brings_a_stagnation_forward_nor_holds_it_back() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, stagnation(100), false).expect("supervision");
+    runtime.set_supervision(0, stagnation(100)).expect("supervision");
     push(&history, &[1], 10);
     tick_on_wall(&mut runtime, 10, 10, 10).expect("iteration");
     runtime.apply_alive(0, 7);
@@ -265,7 +265,7 @@ fn a_port_with_no_sample_is_stale_and_never_stagnant() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
     runtime
-        .set_supervision(0, SupervisionLimits { silence_nanos: 100, stagnation_nanos: 100 }, false)
+        .set_supervision(0, SupervisionLimits { silence_nanos: 100, stagnation_nanos: 100 })
         .expect("supervision");
     tick(&mut runtime, 0, 0).expect("iteration");
     runtime.apply_alive(0, 7);
@@ -279,7 +279,7 @@ fn a_port_with_no_sample_is_stale_and_never_stagnant() {
 fn a_queued_port_is_stale_by_its_newest_sample() {
     let history = new_history();
     let mut runtime = runtime_with(&history, queued(4, 0));
-    runtime.set_supervision(0, silence(100), false).expect("supervision");
+    runtime.set_supervision(0, silence(100)).expect("supervision");
     tick(&mut runtime, 0, 0).expect("iteration");
     tick(&mut runtime, 101, 101).expect("iteration");
     assert_eq!(faults(&runtime, 0), FAULT_STALE);
@@ -306,7 +306,7 @@ fn verdict(runtime: &CycleRuntime, index: usize) -> InputVerdict {
 fn a_silent_queued_port_is_stale_until_a_fresh_sample() {
     let history = new_history();
     let mut runtime = runtime_with(&history, queued(4, 0));
-    runtime.set_supervision(0, silence(100), false).expect("supervision");
+    runtime.set_supervision(0, silence(100)).expect("supervision");
     tick(&mut runtime, 0, 0).expect("iteration");
     tick(&mut runtime, 101, 101).expect("iteration");
     assert_eq!(verdict(&runtime, 0), InputVerdict::NeverArrived, "nothing arrived yet");
@@ -345,37 +345,12 @@ fn a_queued_port_without_a_silence_limit_is_never_stale() {
 }
 
 #[test]
-fn an_ignored_port_keeps_its_faults_and_is_not_faulted() {
-    let history = new_history();
-    let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, silence(100), true).expect("supervision");
-    tick(&mut runtime, 0, 0).expect("iteration");
-    tick(&mut runtime, 101, 101).expect("iteration");
-
-    let supervision: &Supervision = runtime
-        .binding_capture(0)
-        .and_then(|capture| capture.supervision())
-        .expect("supervised binding");
-    assert!(supervision.ignored());
-    assert_eq!(supervision.faults(), FAULT_STALE, "the real condition stays visible");
-    assert!(!supervision.faulted(), "an ignored fault does not count");
-
-    runtime.set_ignored(0, false);
-    let supervision = runtime
-        .binding_capture(0)
-        .and_then(|capture| capture.supervision())
-        .expect("supervised binding");
-    assert!(supervision.faulted());
-}
-
-#[test]
 fn a_binding_without_supervision_reports_no_faults() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
     tick(&mut runtime, 0, 0).expect("iteration");
     tick(&mut runtime, 1_000, 1_000).expect("iteration");
     runtime.apply_alive(0, 3);
-    runtime.set_ignored(0, true);
 
     let capture = runtime.binding_capture(0).expect("capture");
     assert!(capture.supervision().is_none());
@@ -387,52 +362,47 @@ fn supervision_calls_ignore_an_unknown_index() {
     let mut runtime = runtime_with(&history, latest(0));
 
     assert_eq!(
-        runtime.set_supervision(5, silence(100), false),
+        runtime.set_supervision(5, silence(100)),
         Err(STATUS_INVALID_ARGUMENT),
         "an unknown index is refused"
     );
     runtime.apply_alive(5, 1);
-    runtime.set_ignored(5, true);
 
     assert!(runtime.binding_capture(0).expect("capture").supervision().is_none());
 }
 
-fn take(runtime: &mut CycleRuntime, index: usize) -> [Option<JudgementEvent>; 2] {
-    runtime.take_judgement_events(index)
+fn take(runtime: &mut CycleRuntime, index: usize) -> Option<JudgementEvent> {
+    runtime.take_judgement_event(index)
 }
 
-fn one(event: JudgementEvent) -> [Option<JudgementEvent>; 2] {
-    [Some(event), None]
-}
-
-const NOTHING: [Option<JudgementEvent>; 2] = [None, None];
+const NOTHING: Option<JudgementEvent> = None;
 
 #[test]
 fn each_change_is_reported_once_and_a_judgement_that_stays_is_not() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, silence(100), false).expect("supervision");
+    runtime.set_supervision(0, silence(100)).expect("supervision");
     tick(&mut runtime, 0, 0).expect("iteration");
     assert_eq!(take(&mut runtime, 0), NOTHING, "the initial wait logs nothing");
 
     tick(&mut runtime, 101, 101).expect("iteration");
     let never = JudgementEvent::NeverArrived { age_nanos: 101, limit_nanos: 100 };
-    assert_eq!(take(&mut runtime, 0), one(never));
+    assert_eq!(take(&mut runtime, 0), Some(never));
     tick(&mut runtime, 200, 200).expect("iteration");
     assert_eq!(take(&mut runtime, 0), NOTHING, "never arrived is logged once");
 
     push(&history, &[1], 250);
     tick(&mut runtime, 250, 250).expect("iteration");
-    assert_eq!(take(&mut runtime, 0), one(JudgementEvent::Usable));
+    assert_eq!(take(&mut runtime, 0), Some(JudgementEvent::Usable));
     tick(&mut runtime, 300, 300).expect("iteration");
     assert_eq!(take(&mut runtime, 0), NOTHING, "a steady input logs nothing");
 
     tick(&mut runtime, 351, 351).expect("iteration");
     let stale = JudgementEvent::Stale { age_nanos: 101, limit_nanos: 100 };
-    assert_eq!(take(&mut runtime, 0), one(stale));
+    assert_eq!(take(&mut runtime, 0), Some(stale));
     push(&history, &[2], 400);
     tick(&mut runtime, 400, 400).expect("iteration");
-    assert_eq!(take(&mut runtime, 0), one(JudgementEvent::UsableAgain));
+    assert_eq!(take(&mut runtime, 0), Some(JudgementEvent::UsableAgain));
 }
 
 #[test]
@@ -444,7 +414,7 @@ fn an_input_without_a_limit_logs_only_its_first_sample() {
     assert_eq!(take(&mut runtime, 0), NOTHING, "no limit: never arrived is never logged");
     push(&history, &[1], 1_000_000_001);
     tick(&mut runtime, 1_000_000_002, 1_000_000_002).expect("iteration");
-    assert_eq!(take(&mut runtime, 0), one(JudgementEvent::Usable));
+    assert_eq!(take(&mut runtime, 0), Some(JudgementEvent::Usable));
     tick(&mut runtime, 9_000_000_000, 9_000_000_000).expect("iteration");
     assert_eq!(take(&mut runtime, 0), NOTHING);
 }
@@ -454,45 +424,23 @@ fn a_stuck_alive_value_is_reported_as_stagnant_with_its_time() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
     let limits = SupervisionLimits { silence_nanos: 1_000, stagnation_nanos: 100 };
-    runtime.set_supervision(0, limits, false).expect("supervision");
+    runtime.set_supervision(0, limits).expect("supervision");
     push(&history, &[1], 0);
     tick(&mut runtime, 0, 0).expect("iteration");
     runtime.apply_alive(0, 5);
-    assert_eq!(take(&mut runtime, 0), one(JudgementEvent::Usable));
+    assert_eq!(take(&mut runtime, 0), Some(JudgementEvent::Usable));
 
     push(&history, &[1], 120);
     tick(&mut runtime, 120, 120).expect("iteration");
     runtime.apply_alive(0, 5);
     let stagnant = JudgementEvent::Stagnant { unchanged_nanos: 120, limit_nanos: 100 };
-    assert_eq!(take(&mut runtime, 0), one(stagnant));
+    assert_eq!(take(&mut runtime, 0), Some(stagnant));
 
     push(&history, &[2], 130);
     tick(&mut runtime, 130, 130).expect("iteration");
     runtime.apply_alive(0, 6);
     tick(&mut runtime, 140, 140).expect("iteration");
-    assert_eq!(take(&mut runtime, 0), one(JudgementEvent::UsableAgain));
-}
-
-#[test]
-fn an_ignore_change_is_reported_only_while_faulted() {
-    let history = new_history();
-    let mut runtime = runtime_with(&history, latest(0));
-    runtime.set_supervision(0, silence(100), false).expect("supervision");
-    push(&history, &[1], 0);
-    tick(&mut runtime, 0, 0).expect("iteration");
-    assert_eq!(take(&mut runtime, 0), one(JudgementEvent::Usable));
-    runtime.set_ignored(0, true);
-    assert_eq!(take(&mut runtime, 0), NOTHING, "an ignore change without a fault");
-    runtime.set_ignored(0, false);
-    assert_eq!(take(&mut runtime, 0), NOTHING);
-
-    tick(&mut runtime, 101, 101).expect("iteration");
-    runtime.set_ignored(0, true);
-    let stale = JudgementEvent::Stale { age_nanos: 101, limit_nanos: 100 };
-    assert_eq!(take(&mut runtime, 0), [Some(stale), Some(JudgementEvent::FaultIgnored)]);
-    assert_eq!(take(&mut runtime, 0), NOTHING, "the same override is not reported twice");
-    runtime.set_ignored(0, false);
-    assert_eq!(take(&mut runtime, 0), [None, Some(JudgementEvent::FaultCountsAgain)]);
+    assert_eq!(take(&mut runtime, 0), Some(JudgementEvent::UsableAgain));
 }
 
 #[test]
@@ -500,4 +448,45 @@ fn an_unknown_index_reports_nothing() {
     let history = new_history();
     let mut runtime = runtime_with(&history, latest(0));
     assert_eq!(take(&mut runtime, 5), NOTHING);
+}
+
+/// A rejection of an unknown binding, or of one with no source, changes nothing.
+#[test]
+fn a_rejected_sample_of_an_unknown_or_unwired_binding_is_ignored() {
+    let history = new_history();
+    push(&history, &[1], 10);
+    let mut runtime = runtime_with(&history, latest(0));
+    let unwired = runtime.add_disabled_binding(latest(100)).expect("disabled binding");
+    tick(&mut runtime, 20, 20).expect("iteration");
+    runtime.reject_sample(9, 0);
+    runtime.reject_sample(unwired as usize, 0);
+    assert_eq!(verdict(&runtime, 0), InputVerdict::Usable);
+    assert_eq!(verdict(&runtime, unwired as usize), InputVerdict::NeverArrived);
+}
+
+/// The two checks of one input, read through the methods a supervisor calls.
+#[test]
+fn a_supervised_input_reports_its_faults_and_how_long_its_alive_value_has_held() {
+    let mut supervision =
+        Supervision::new(SupervisionLimits { silence_nanos: 1_000, stagnation_nanos: 50 });
+    assert!(!supervision.faulted());
+    assert_eq!(supervision.alive_unchanged_nanos(), 0, "no alive value yet");
+
+    supervision.on_capture(10, 1, false);
+    supervision.on_alive(5);
+    supervision.on_capture(40, 2, false);
+    assert_eq!(supervision.alive_unchanged_nanos(), 30);
+    assert!(!supervision.faulted());
+
+    supervision.on_capture(60, 3, false);
+    assert_eq!((supervision.faults(), supervision.faulted()), (FAULT_STAGNANT, true));
+
+    supervision.on_capture(70, 4, true);
+    assert_eq!((supervision.faults(), supervision.faulted()), (FAULT_STALE, true));
+
+    supervision.set_forced_stagnant(false);
+    supervision.on_capture(80, 5, false);
+    assert!(supervision.faulted(), "the counter stood still for 70 ns");
+    supervision.on_alive(6);
+    assert!(!supervision.faulted());
 }

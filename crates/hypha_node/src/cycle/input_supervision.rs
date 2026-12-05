@@ -45,8 +45,6 @@ pub struct HyphaInputSupervisionRequest {
 pub struct HyphaInputSupervisionResult {
     /// Nonzero when limits attached: the input is supervised.
     pub attached: u8,
-    /// The table's `ignored` flag. Zero unless `attached` is nonzero.
-    pub ignored: u8,
     /// The limits that attached, in nanoseconds; zero when `attached` is zero.
     pub limits: HyphaSupervisionLimits,
 }
@@ -84,19 +82,21 @@ pub fn cycle_bind_input_supervision(
     }
     let entry = format!("ports.inputs.{port_name}");
     let port = Port { parameters: &session.parameters, entry: &entry };
-    let supervision =
-        supervise(port, declared, request.takes_topic != 0, enabled).map_err(refusal)?;
-    let has_limit = supervision.limits.silence_nanos != 0 || declared.stagnation;
+    let limits = supervise(port, declared, request.takes_topic != 0, enabled).map_err(refusal)?;
+    let has_limit = limits.silence_nanos != 0 || declared.stagnation;
     let attach_limits = has_limit && enabled;
     if !attach_limits {
         return Ok(None);
     }
-    attach_supervision(registration, binding_index, supervision.limits, supervision.ignored)
-        .map_err(|error| (error, String::new()))?;
+    // The input exists, is wired and has a nonzero limit: the checks above ensure all three.
+    let index = binding_index as usize;
+    registration
+        .runtime
+        .set_supervision(index, limits)
+        .map_err(|status| (Error::from_code(status), String::new()))?;
     Ok(Some(HyphaInputSupervisionResult {
         attached: 1,
-        ignored: u8::from(supervision.ignored),
-        limits: HyphaSupervisionLimits::from(supervision.limits),
+        limits: HyphaSupervisionLimits::from(limits),
     }))
 }
 
@@ -118,37 +118,6 @@ fn unnamed_port(
         ));
     }
     Ok(None)
-}
-
-/// Attach limits to input `binding_index`. A disabled input attaches nothing.
-fn attach_supervision(
-    registration: &mut CycleStep,
-    binding_index: u32,
-    limits: SupervisionLimits,
-    ignored: bool,
-) -> Result<(), Error> {
-    let Some(input) = registration.inputs.get(binding_index as usize) else {
-        return Err(Error::InvalidArgument);
-    };
-    let no_check = limits.silence_nanos == 0 && limits.stagnation_nanos == 0;
-    if no_check {
-        return Err(Error::InvalidArgument);
-    }
-    let disabled_input = input.history.is_none();
-    if disabled_input {
-        return Ok(());
-    }
-    registration
-        .runtime
-        .set_supervision(binding_index as usize, limits, ignored)
-        .map_err(Error::from_code)?;
-    super::state::refresh_input_row(
-        &registration.input_rows,
-        &registration.input_options,
-        &registration.runtime,
-        binding_index as usize,
-    );
-    Ok(())
 }
 
 impl From<SupervisionLimits> for HyphaSupervisionLimits {

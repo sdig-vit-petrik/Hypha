@@ -353,7 +353,9 @@ TEST_F(QosFixture, WithoutABoundAVariableSizeMessageIsGrowable)
         this->node->subscribe<std_msgs::String>(hypha::Topic{topic}, TextSizes{&sizes});
     auto publisher = this->node->advertise<std_msgs::String>(hypha::Topic{topic});
 
-    constexpr size_t LARGE = 4U * 1024U * 1024U;
+    // Far above the first slots. The grown pool is reserved whole, so the size leaves room
+    // for every slot of the default policy in /dev/shm.
+    constexpr size_t LARGE = 1024U * 1024U;
     std_msgs::String message{};
     message.data.assign(LARGE, 'x');
     ASSERT_TRUE(publisher.publish(message)) << publisher.lastPublishStatus().name();

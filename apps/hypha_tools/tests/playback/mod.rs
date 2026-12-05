@@ -23,7 +23,7 @@ pub(crate) const TOPIC: &str = "/restart_data";
 /// The longest a scenario waits for what it counts; it only ends a run that never gets there.
 pub(crate) const RUN_LIMIT: Duration = Duration::from_secs(60);
 
-/// Lockstep (`HYPHA_ENABLE_LOCKSTEP=1` for the player and every node) or open loop (the default).
+/// Lockstep (the default) or open loop (`HYPHA_OPEN_LOOP=1` for the player and every node).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Mode {
     Lockstep,
@@ -31,10 +31,10 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
-    pub(crate) fn lockstep_env(self) -> &'static str {
+    pub(crate) fn open_loop_env(self) -> &'static str {
         match self {
-            Self::Lockstep => "1",
-            Self::OpenLoop => "0",
+            Self::Lockstep => "0",
+            Self::OpenLoop => "1",
         }
     }
 }
@@ -147,8 +147,8 @@ pub(crate) fn write_recording(path: &Path, count: u32, spacing_ms: u64) {
 /// A units file of the peer, with `restart` and extra environment, in `mode`.
 pub(crate) fn peer_units(path: &Path, mode: Mode, restart: &str, env: &[(&str, &str)]) {
     let mut text = format!(
-        "[[units]]\nname = \"peer\"\nexec = \"{PEER}\"\nrestart = \"{restart}\"\nrestartDelaySeconds = 0.0\n[units.env]\nHYPHA_USE_SIM_TIME = \"1\"\nHYPHA_ENABLE_LOCKSTEP = \"{}\"\n",
-        mode.lockstep_env()
+        "[[units]]\nname = \"peer\"\nexec = \"{PEER}\"\nrestart = \"{restart}\"\nrestartDelaySeconds = 0.0\n[units.env]\nHYPHA_USE_SIM_TIME = \"1\"\nHYPHA_OPEN_LOOP = \"{}\"\n",
+        mode.open_loop_env()
     );
     for (key, value) in env {
         let _ = writeln!(text, "{key} = \"{value}\"");
@@ -188,7 +188,7 @@ pub(crate) fn spawn_player(recording: &Path, mode: Mode, extra: &[&str], out: &P
     let output = File::create(out).expect("the player output");
     let child = Command::new(HYPHA)
         .args(player_args(recording, mode, extra))
-        .env("HYPHA_ENABLE_LOCKSTEP", mode.lockstep_env())
+        .env("HYPHA_OPEN_LOOP", mode.open_loop_env())
         .stderr(output.try_clone().expect("the player output, for its errors"))
         .stdout(output)
         .spawn()

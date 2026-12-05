@@ -12,7 +12,7 @@
 use crate::TriggerPorts;
 use hypha_time::{FrameworkTime, MonotonicTime};
 
-use crate::replay_steps::ScheduleError;
+use crate::timer_schedule::ScheduleError;
 
 /// One step of a triggered cycle, at a framework time in nanoseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,7 +80,7 @@ pub enum TriggerClock {
         /// The node's simulated clock, in nanoseconds.
         now: FrameworkTime,
     },
-    /// Simulated time outside the replay lockstep (no `HYPHA_ENABLE_LOCKSTEP`): an event at
+    /// Simulated time outside the replay lockstep (`HYPHA_OPEN_LOOP=1`): an event at
     /// `t` needs `t <= now`. Two publishers' samples arrive in any order (#412): a sample
     /// stamped before the last event runs the next step, at that event's time, as on host
     /// time; one stamped before its own port's last step is [`TriggerEvent::Late`].

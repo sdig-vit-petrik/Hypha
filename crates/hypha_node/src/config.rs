@@ -117,6 +117,8 @@ pub fn config_resolve_key(config: &HyphaConfig, key: &str) -> Result<String, Err
     }
     let resolved = match parameters.origin_of(key) {
         Some(directory) => directory.join(name),
+        // COVERAGE: every parameter value comes from a file, and a file records the origin of each of
+        // its keys; a value without one would resolve against the working directory.
         None => Path::new(name).to_path_buf(),
     };
     resolved.to_str().map(str::to_owned).ok_or(Error::InvalidArgument)

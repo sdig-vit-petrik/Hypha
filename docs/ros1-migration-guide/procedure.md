@@ -35,7 +35,8 @@ Map the inventory to one cycle per timer rate or per set of event inputs.
 - A node with no timer, whose work runs in the callbacks of one or several subscriptions, has one
   triggered cycle with those inputs as triggers.
 - A second timer whose callback works on the node's state (a slower loop, a status publish, a gains
-  update) is a `hypha::CycleTimer` the step polls first.
+  update) is a grid the step polls first: `hypha::companions::CycleTimer` of Hypha-playground's
+  `ports/hypha_companions`.
 - One process has one `CycleNode`. A second step with inputs of its own is a composed `hypha::Cycle` with
   its own name.
 
@@ -51,8 +52,8 @@ Map the inventory to one cycle per timer rate or per set of event inputs.
 | Own staleness check (`now - stamp > timeout`) | The port's `silence_ms` (carry the old timeout's value); read `usable()` or `stale()`. Delete the timeout parameter. A use of the source time as data stays (logic). |
 | A timeout of 0.0 (valid until replaced, as `twist_mux`'s locks and inputs) | `silence_ms = 0` in the port's table: no time limit; `NeverArrived` before the first sample, `Usable` after, never stale. Code that treated an expired input and a never-set untimed one differently reads `port.untimed()`, not `silence_ms`. An input that may never be published (a pause switch) is also `advisory`, so `~/state` does not wait for it. A trigger with `silence_ms = 0` runs no fallback of its own. Leaving the key out is refused: there is no untimed input by omission. An input with no limit in any deployment is tagged `unsupervised` instead. |
 | A store-then-take buffer between callback and timer (input image, slot, double buffer) | Delete it: the `Latest` port is the buffer. Read `*port` when `fresh()`; `lastKnown()` holds the old value. |
-| A second `ros::Timer` (a 10 Hz status beside a 100 Hz loop, a gains timer) | A `hypha::CycleTimer` member at that rate. The first lines of `step()` poll it: `if (timer.poll(time)) { onTimer(); }`, or `for (auto n = timer.poll(time).periods; n > 0; --n) { onTimer(); }` where the body must run once per period to match upstream. Then the step reads its ports ([cpp-api.md](../cpp-api.md) §5.4, "A second rate in a step"). |
-| `timer.start()`, `timer.stop()`; `createTimer(..., autostart = false)` | Poll the timer only while it runs. `timer = hypha::CycleTimer{period};` starts it again on a grid anchored at its next poll. |
+| A second `ros::Timer` (a 10 Hz status beside a 100 Hz loop, a gains timer) | A `hypha::companions::CycleTimer` member (Hypha-playground's `ports/hypha_companions`) at that rate. The first lines of `step()` poll it: `if (timer.poll(time)) { onTimer(); }`, or `for (auto n = timer.poll(time).periods; n > 0; --n) { onTimer(); }` where the body must run once per period to match upstream. Then the step reads its ports ([cpp-api.md](../cpp-api.md) §5.4, "A second rate in a step"). |
+| `timer.start()`, `timer.stop()`; `createTimer(..., autostart = false)` | Poll the timer only while it runs. `timer = hypha::companions::CycleTimer{period};` starts it again on a grid anchored at its next poll. |
 | `ros::TimerEvent` of that timer | `CycleTimer::Tick::periods` counts the grid instants the poll covered. The step's own `time.now` is `current_real`. |
 
 `silence_ms` judges age from the time the sender sent the sample, not from `header.stamp`. When the old
@@ -82,7 +83,8 @@ A triggered cycle ([execution-model.md](../execution-model.md) §6.6, [cpp-api.m
 - On simulated time a step runs at its trigger sample's send time T, sees every other input cut at T, and
   its outputs carry T. On host time the step's time, and its outputs' stamp, is the wall time at the step's
   start, later than the sample's own stamp (execution-model.md §6.6 item 2). The other subscriptions
-  become `Latest` or `Arrivals` ports as in the table, and a TF listener a `hypha::Transforms` port.
+  become `Latest` or `Arrivals` ports as in the table, and a TF listener a `hypha::Transforms` port
+  (Hypha-playground's `ports/hypha_companions`).
 
 A node with several inputs whose callbacks each publish is one triggered cycle with one trigger per
 input. Samples at one instant step in port construction order, so a node that chooses between its inputs,
@@ -282,7 +284,7 @@ What changed and why:
   user for it, do not choose it yourself.
 - `hypha::runNode` loads the TOML file of `argv[1]` (optional), constructs the node (`hypha::config()`
   works there; the process has not joined the bus), joins the bus, calls `setup()`, starts the cycle,
-  checks that every parameter key was read, reports the node (manifest, `~/introspection`, `~/state`)
+  checks that every parameter key was read, reports the node state on `~/state`
   and runs until a stop. Its error line names the phase: `node failed in <phase>: <what>`. It returns 78
   when the configuration is refused before the run (the file, an unread key, a
   `hypha::ParameterError`, a QoS mismatch), 70 when the run fails or `failRun(reason)` is called
@@ -330,7 +332,8 @@ TEST(SpeedControllerStep, CommandsAfterAUsableSpeedArrived)
     table a non-empty `topic`. With no table, no `topic` or `topic = ""` it is disabled, and `deliver()`,
     `set()`, `setStale()` and `setStagnant()` on it throw.
   - A `Transforms` port gets its transforms from `hypha::testing::deliver(harness, node.tf, {...})`
-    (`/tf`) and `deliverStatic(harness, node.tf, {...})` (`/tf_static`), both in `<hypha/tf/testing.h>`,
+    (`/tf`) and `deliverStatic(harness, node.tf, {...})` (`/tf_static`), both in `<hypha/tf/testing.h>`
+    of Hypha-playground's `ports/hypha_companions`,
     so a step that transforms from a sensor frame
     is tested with that frame's transform, not only with identity frames.
   - The harness moves no clock: the step reads the `CycleTime` it is given, for its decisions and its
@@ -412,9 +415,8 @@ Reading the diff is not verification. Run the binary.
 
 1. Start the node with its TOML file in a shell with `HYPHA_DOMAIN=<name>`, and use that domain for every
    tool and peer below.
-2. Read the manifest on `~/introspection` (`hypha topic echo /<node>/introspection`, or
-   `hypha::introspect()`). Compare its endpoints and cycle rows with the TOML file: the resolved topics
-   and the rate.
+2. Run `hypha node info <node>`. Compare its publications and subscriptions with the TOML file: the
+   resolved topics. `hypha topic hz` on an output shows the rate.
 3. `hypha topic list` shows every inventory topic the node has opened, with its type, sent or not (`-v`
    adds publishers and subscribers). A missing inventory topic has not been opened by anyone yet.
 4. With no input publisher, `hypha topic echo /<node>/state` (published by `runNode`) shows `WAITING`,

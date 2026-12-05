@@ -44,6 +44,8 @@ fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatc
     let (Ok(mut registrations), Ok(cycles), Ok(mut native)) =
         (set.registrations.try_borrow_mut(), set.cycles.try_borrow(), set.native.try_borrow_mut())
     else {
+        // COVERAGE: `running` is claimed above, so no caller holds these cells; a held borrow
+        // would end the run with SetupFailed and InvalidState.
         let report = RunReport {
             reason: StopReason::SetupFailed,
             error: Some(hypha_core::port::PortError::InvalidState),
@@ -127,24 +129,29 @@ pub fn waitset_run(
         }
         StopReason::Requested => (HYPHA_RUN_REASON_STOPPED, HyphaStatus::Ok, 0),
         StopReason::Deadline => (HYPHA_RUN_REASON_DEADLINE, HyphaStatus::Ok, 0),
-        StopReason::SetupFailed => (
-            HYPHA_RUN_REASON_SETUP_FAILED,
-            report.error.map_or(HyphaStatus::Backend, HyphaStatus::from),
-            report.attachment.unwrap_or(0),
-        ),
         StopReason::RuntimeFailed => match callback_failure {
             Some((attachment, status)) => (HYPHA_RUN_REASON_RUNTIME_FAILED, status, attachment),
+            // COVERAGE: a run fails without a callback failure only when the native wait itself
+            // fails, which only a faulty transport does; the report then names its status.
             None => (
                 HYPHA_RUN_REASON_RUNTIME_FAILED,
                 report.error.map_or(HyphaStatus::Backend, HyphaStatus::from),
                 report.attachment.unwrap_or(0),
             ),
         },
+        // COVERAGE: the dispatch reports SetupFailed only for a borrowed cell or a native wait
+        // that fails to start, which only a faulty transport does; the report then names the status.
+        StopReason::SetupFailed => (
+            HYPHA_RUN_REASON_SETUP_FAILED,
+            report.error.map_or(HyphaStatus::Backend, HyphaStatus::from),
+            report.attachment.unwrap_or(0),
+        ),
     };
 
     // Only a deadline pauses the run; any other end leaves the replay.
     if reason != HYPHA_RUN_REASON_DEADLINE {
-        crate::node_progress::withdraw_progress(set.node(), std::ptr::from_ref(set) as usize);
+        let node = set.node();
+        node.timeline.leave(node, std::ptr::from_ref(set) as usize);
     }
 
     Ok(HyphaWaitSetRunReport { reason, status: status as i32, attachment, slow_callbacks })

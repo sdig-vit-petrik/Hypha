@@ -13,7 +13,7 @@ pub(crate) use hypha_cycle::SchemaState;
 /// Bounded wait for one schema RPC round trip issued from the C ABI.
 const SCHEMA_LOOKUP_TIMEOUT: Duration = Duration::from_millis(200);
 
-struct SchemaBus<'a>(&'a hypha_iceoryx2::Iox2Transport);
+struct SchemaBus<'a>(&'a crate::backend::Transport);
 
 impl SchemaTransport for SchemaBus<'_> {
     fn lookup_schema(
@@ -108,8 +108,31 @@ pub fn schema_lookup(
 /// Emit the `schema.*` metrics of `node`.
 pub(crate) fn emit_schema_metrics(node: &HyphaNode, emit: &mut dyn FnMut(&str, u64)) {
     let health = node.schema.health();
-    let file_invalid_records = hypha_iceoryx2::invalid_record_count();
+    let file_invalid_records = crate::backend::invalid_record_count();
     emit("schema.invalid_records", health.invalid_records.saturating_add(file_invalid_records));
     emit("schema.unavailable_lookups", health.unavailable_lookups);
     emit("schema.resource_limit_failures", health.resource_limit_failures);
+}
+
+#[cfg(test)]
+mod tests {
+    use hypha_core::port::PortError;
+    use hypha_cycle::SchemaFailure;
+
+    use super::{Error, failure_error};
+
+    #[test]
+    fn every_schema_failure_has_its_status() {
+        let cases = [
+            (SchemaFailure::NotAvailable, Error::NotAvailable),
+            (SchemaFailure::InvalidSchema, Error::InvalidSchema),
+            (SchemaFailure::ResourceLimit, Error::ResourceLimit),
+            (SchemaFailure::Backend, Error::Backend),
+            (SchemaFailure::Transport(PortError::Timeout), Error::Timeout),
+            (SchemaFailure::Transport(PortError::Backend(7)), Error::Backend),
+        ];
+        for (failure, expected) in cases {
+            assert_eq!(failure_error(failure), expected);
+        }
+    }
 }

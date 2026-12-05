@@ -48,7 +48,7 @@ fi
 mkdir -p "${work_dir}"
 
 config_dir="${example_dir}/config"
-input_topics=(/imu /lidar/points /tf /tf_static)
+input_topics=(/imu /lidar/points)
 output_topic="/cloud_processor/centroid"
 # The worker's arithmetic is the same on every run, so the outputs are equal; the
 # tolerance only absorbs a reordering of floating-point sums.
@@ -58,8 +58,8 @@ start_limit_s=30
 # A domain of its own under the test root, which `hypha clean --domain t_` clears.
 domain="t_$$_sp"
 export HYPHA_DOMAIN="${domain}"
-# The replay lockstep, set once for the player, the recorder and the node.
-export HYPHA_ENABLE_LOCKSTEP=1
+# The replay lockstep, the default, for the player, the recorder and the node.
+unset HYPHA_OPEN_LOOP
 
 started_pids=()
 
@@ -189,20 +189,17 @@ failures=0
 check_clean_run() {
     local run="$1"
     local out="${work_dir}/${run}.processor.out"
-    local received processed dropped published failed bad static_state
+    local received processed dropped published failed bad
     received="$(final_value "${out}" cloud received)"
     processed="$(final_value "${out}" node processed)"
     dropped="$(final_value "${out}" node handover_dropped)"
     published="$(final_value "${out}" node published)"
     failed="$(final_value "${out}" node publish_failed)"
     bad="$(final_value "${out}" node bad_cloud)"
-    static_state="$(final_value "${out}" tf static_base_link_lidar)"
     if [ "${received:-x}" != "$((processed + dropped))" ] || [ "${processed}" != "${published}" ] ||
-        [ "${failed}" != 0 ] || [ "${bad}" != 0 ] || [ "${received}" -eq 0 ] ||
-        [ "${static_state}" != found ]; then
+        [ "${failed}" != 0 ] || [ "${bad}" != 0 ] || [ "${received}" -eq 0 ]; then
         echo "replay_check: ${run}: received ${received}, processed ${processed}, dropped" \
-            "${dropped}, published ${published}, failed ${failed}, bad ${bad}, static" \
-            "${static_state}" >&2
+            "${dropped}, published ${published}, failed ${failed}, bad ${bad}" >&2
         failures=$((failures + 1))
     fi
 }

@@ -25,7 +25,8 @@ namespace hypha::backend {
 template <>
 struct HandleRelease<FakeHandle>
 {
-    static void release(FakeHandle* handle)
+    // A failed push_back ends the test process, as a throwing release would.
+    static void release(FakeHandle* handle) noexcept
     {
         releasedIds.push_back(handle->id);
     }
@@ -141,9 +142,6 @@ TEST(TextReaders, ANullHandleIsRefusedWithTheStatusOfTheCAbi)
     const auto name = hypha::backend::readNodeName(nullptr);
     ASSERT_FALSE(name.has_value());
     EXPECT_EQ(name.error().code, hypha::Status::InvalidArgument);
-
-    size_t length = 0;
-    EXPECT_EQ(::hypha_node_introspect(nullptr, nullptr, 0, &length), HYPHA_STATUS_INVALID_ARGUMENT);
 }
 
 }  // namespace

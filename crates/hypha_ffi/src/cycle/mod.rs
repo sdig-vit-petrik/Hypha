@@ -5,10 +5,10 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 
 use crate::boundary::{borrow_str, read_in, try_guard, write_out};
+use crate::replay::{cycle_expect_participant, cycle_set_clock_driver};
 use crate::waitset::{ClaimedWaitSet, waitset_here};
 use hypha_node::safe::{
-    CycleId, CycleSnapshots, HyphaWaitSet, cycle_binding, cycle_expect_participant, cycle_health,
-    cycle_set_clock_driver, cycle_tick,
+    CycleId, CycleSnapshots, HyphaWaitSet, cycle_binding, cycle_health, cycle_tick,
 };
 use hypha_node::status::HyphaStatus;
 use hypha_node::waitset::HyphaCallbackResult;
@@ -21,7 +21,7 @@ pub use image::{
     hypha_cycle_emission_commit, hypha_cycle_emission_lend, hypha_cycle_emission_reserve,
     hypha_cycle_emission_return, hypha_cycle_emission_send, hypha_cycle_emission_set_deadline,
     hypha_cycle_image_alive, hypha_cycle_image_binding, hypha_cycle_image_held,
-    hypha_cycle_image_reject_sample, hypha_cycle_image_sample, hypha_cycle_image_set_ignored,
+    hypha_cycle_image_reject_sample, hypha_cycle_image_sample,
 };
 pub use registration::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
@@ -144,8 +144,14 @@ pub unsafe extern "C" fn hypha_cycle_set_clock_driver(
     options: *const HyphaClockDriverOptions,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `options` is null or points to an initialised value (`# Safety` of this
+        // function).
         let options = unsafe { read_in(options) }?;
-        let (set, cycle) = unsafe { CycleTarget::of(cycle)?.waitset() }?;
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
+        let target = unsafe { CycleTarget::of(cycle) }?;
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
+        let (set, cycle) = unsafe { target.waitset() }?;
         Ok(cycle_set_clock_driver(&set, cycle, options)?)
     })
 }
@@ -164,8 +170,13 @@ pub unsafe extern "C" fn hypha_cycle_expect_participant(
     name_len: usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
+        // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
+        // function).
         let name = unsafe { borrow_str(name, name_len) }?;
+        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
+        // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
         Ok(cycle_expect_participant(&set, cycle, name)?)
     })
@@ -181,7 +192,9 @@ pub unsafe extern "C" fn hypha_cycle_health(
     out: *mut HyphaCycleHealth,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let snapshots = unsafe { snapshots_of(cycle) }?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, cycle_health(snapshots)) }
     })
 }
@@ -199,8 +212,10 @@ pub unsafe extern "C" fn hypha_cycle_binding(
     out: *mut HyphaCycleBindingView,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let snapshots = unsafe { snapshots_of(cycle) }?;
         let snapshot = cycle_binding(snapshots, binding_index)?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, snapshot) }
     })
 }

@@ -4,7 +4,7 @@ use super::waiting::{LOCKSTEP_ADVICE, WAIT_NOTICE, missing_reason};
 use super::{CLOCK_RESEND_INTERVAL, CONTROL_POLL_INTERVAL, Flow, Session};
 use crate::replay_bus;
 use crate::replay_sync::{ChunkPlan, PROGRESS_TOPIC};
-use hypha_sdk::clock_barrier::{LOCKSTEP_VARIABLE, NAMED_START_TIMEOUT, StartState, start_state};
+use hypha_sdk::clock_barrier::{NAMED_START_TIMEOUT, OPEN_LOOP_VARIABLE, StartState, start_state};
 use std::time::Instant;
 
 impl Session<'_> {
@@ -34,7 +34,7 @@ impl Session<'_> {
                 StartState::Ready => return Ok(Flow::Go),
                 StartState::NoneSeen => {
                     return Err(format!(
-                        "no node takes part in the lockstep: none reported on {PROGRESS_TOPIC} within {:?}. A participant is a node with HYPHA_USE_SIM_TIME=1, {LOCKSTEP_VARIABLE}=1 and a rate or triggered cycle, or hypha record --sync; name a slow starter with --nodes, or play in the open loop without {LOCKSTEP_VARIABLE}",
+                        "no node takes part in the lockstep: none reported on {PROGRESS_TOPIC} within {:?}. A participant is a node with HYPHA_USE_SIM_TIME=1, no {OPEN_LOOP_VARIABLE} and a rate or triggered cycle, or hypha record --sync; name a slow starter with --nodes, or play in the open loop with {OPEN_LOOP_VARIABLE}=1",
                         self.config.sync.settle
                     ));
                 }
@@ -82,7 +82,7 @@ impl Session<'_> {
             .publisher_count()?;
         if reporting > 0 {
             eprintln!(
-                "hypha play: {reporting} process(es) report on {PROGRESS_TOPIC}: they run in the replay lockstep ({LOCKSTEP_VARIABLE}=1), but this player plays in the open loop and waits for none; set {LOCKSTEP_VARIABLE} alike for the player and every node"
+                "hypha play: {reporting} process(es) report on {PROGRESS_TOPIC}: they run in the replay lockstep (no {OPEN_LOOP_VARIABLE}), but this player plays in the open loop and waits for none; set {OPEN_LOOP_VARIABLE} alike for the player and every node"
             );
         }
         Ok(())

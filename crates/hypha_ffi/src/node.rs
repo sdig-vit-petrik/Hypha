@@ -1,4 +1,4 @@
-//! The C ABI wrappers of `hypha_node::node`, checks, discovery, state and introspection.
+//! The C ABI wrappers of `hypha_node::node`, checks, discovery and state.
 
 use std::os::raw::{c_char, c_void};
 use std::sync::Arc;
@@ -8,11 +8,12 @@ use crate::boundary::{
 };
 use hypha_core::message::EncodeInto;
 use hypha_node::safe::{
-    HyphaNode, HyphaNodeCheck, ListedNode, check_row, list_nodes, node_create, node_destroy,
-    node_introspect, node_name, node_ok, node_set_checks, node_shutdown, node_state,
+    HyphaNode, HyphaNodeCheck, ListedNode, ListedServicePort, check_row, list_nodes,
+    list_service_ports, node_create, node_destroy, node_name, node_ok, node_set_checks,
+    node_shutdown, node_state,
 };
 use hypha_node::status::HyphaStatus;
-use hypha_node::{HyphaNodeCallback, HyphaNodeInfo};
+use hypha_node::{HyphaNodeCallback, HyphaNodeInfo, HyphaTopicCallback, HyphaTopicInfo};
 
 /// Write the name of `node` (`node.name` when the parameter file sets it) to `out`.
 /// `TooLarge` when `capacity` is too small; `out_len` then holds the length, and no
@@ -29,7 +30,11 @@ pub unsafe extern "C" fn hypha_node_name(
     out_len: *mut usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let session = unsafe { handle_ref(node) }?;
+        // SAFETY: `out` is null or `capacity` writable bytes, and `out_len` is null or a writable
+        // `usize` (`# Safety` of this function).
         unsafe { write_text(node_name(session), out, capacity, out_len) }
     })
 }
@@ -57,16 +62,26 @@ pub unsafe extern "C" fn hypha_node_create(
 ) -> HyphaStatus {
     // Installed before the arguments are read, so a refusal of one reaches the log.
     hypha_log::install();
+    // The library follows /clock and drives it: its nodes take their time from the replay.
+    crate::replay::install();
     try_guard(|| {
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
+        // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
+        // function).
         let code_name = unsafe { borrow_str(name, name_len) }.map_err(refuse_text)?;
         let parameter_file = if parameter_file_len == 0 {
             None
         } else {
+            // SAFETY: `parameter_file` is null or points to `parameter_file_len` readable bytes (`#
+            // Safety` of this function).
             Some(unsafe { borrow_str(parameter_file, parameter_file_len) }.map_err(refuse_text)?)
         };
+        // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let prepared = if config.is_null() { None } else { Some(unsafe { handle_ref(config) }?) };
         let node = node_create(code_name, parameter_file, prepared)?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, Arc::into_raw(node).cast_mut()) }
     })
 }
@@ -94,6 +109,8 @@ pub unsafe extern "C" fn hypha_node_destroy(node: *mut HyphaNode) {
 /// `node` must come from `hypha_node_create`, or be null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_node_ok(node: *const HyphaNode) -> i32 {
+    // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety` of
+    // this function).
     unsafe { handle_ref(node) }.map_or(0, |session| i32::from(node_ok(session)))
 }
 
@@ -103,6 +120,8 @@ pub unsafe extern "C" fn hypha_node_ok(node: *const HyphaNode) -> i32 {
 /// `node` must come from `hypha_node_create`, or be null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_node_shutdown(node: *mut HyphaNode) {
+    // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety` of
+    // this function).
     if let Ok(session) = unsafe { handle_ref(node) } {
         node_shutdown(session);
     }
@@ -134,6 +153,8 @@ pub unsafe extern "C" fn hypha_node_set_checks(
     count: usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let session = unsafe { handle_ref(node) }?;
         let given: &[HyphaNodeCheck] = if count == 0 {
             &[]
@@ -150,7 +171,11 @@ pub unsafe extern "C" fn hypha_node_set_checks(
         };
         let mut rows = Vec::with_capacity(given.len());
         for check in given {
+            // SAFETY: each check's `name` points to `name_len` readable bytes (`# Safety` of
+            // this function).
             let name = unsafe { optional_text(check.name, check.name_len) }?;
+            // SAFETY: each check's `message` points to `message_len` readable bytes (`# Safety`
+            // of this function).
             let message = unsafe { optional_text(check.message, check.message_len) }?;
             rows.push(check_row(name, check.level, message)?);
         }
@@ -177,30 +202,12 @@ pub unsafe extern "C" fn hypha_node_state(
     out_len: *mut usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
         let session = unsafe { handle_ref(node) }?;
+        // SAFETY: `out` is null or `capacity` writable bytes, and `out_len` points to a
+        // writable `size_t` (`# Safety` of this function).
         unsafe { write_encoded(&node_state(session), out, capacity, out_len) }
-    })
-}
-
-/// Copy a snapshot of `node`, taken now, into `out` as a ROS 1 serialized
-/// `hypha_msgs/NodeIntrospection`.
-///
-/// `out_len` receives the snapshot length. When `capacity` is smaller, nothing is copied
-/// and `TooLarge` is returned; a retry takes a new snapshot, which may have grown. `out`
-/// may be null only when `capacity` is 0. The caller owns `out`.
-/// # Safety
-/// `node` must be a live node. `out` must be null or point to `capacity`
-/// writable bytes. `out_len` must point to a writable `size_t`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_introspect(
-    node: *const HyphaNode,
-    out: *mut u8,
-    capacity: usize,
-    out_len: *mut usize,
-) -> HyphaStatus {
-    try_guard(|| {
-        let session = unsafe { handle_ref(node) }?;
-        unsafe { write_encoded(&node_introspect(session), out, capacity, out_len) }
     })
 }
 
@@ -230,6 +237,38 @@ pub unsafe extern "C" fn hypha_list_nodes(
     status_of(list_nodes(&mut report))
 }
 
+/// List every stream of the domain, a topic and a schema, with its publishers and
+/// subscribers outside `node`: `callback` runs once for each, before the call returns. A
+/// topic of two schemas is listed twice. `name` is valid during the callback only.
+/// `InvalidArgument`: a null `node` or `callback`. `Backend`: the services cannot be read.
+/// `InvalidFrame`: after the listing, when a topic name could not be reported.
+///
+/// # Safety
+/// `node` is live or null. `user_data` is passed through to `callback` unexamined.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_list_topics(
+    node: *const HyphaNode,
+    callback: HyphaTopicCallback,
+    user_data: *mut c_void,
+) -> HyphaStatus {
+    try_guard(|| {
+        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
+        let session = unsafe { handle_ref(node) }?;
+        let callback = callback.ok_or(HyphaStatus::InvalidArgument)?;
+        let mut report = |port: &ListedServicePort<'_>| {
+            let info = HyphaTopicInfo {
+                name: port.name.as_ptr(),
+                schema_hash: port.schema_hash,
+                publishers: port.publishers,
+                subscribers: port.subscribers,
+            };
+            callback(&raw const info, user_data);
+        };
+        list_service_ports(session, &mut report).map_err(HyphaStatus::from)
+    })
+}
+
 /// Checks that `topic` is a canonical public topic name. `InvalidTopic`: a name the
 /// transport would refuse. `InvalidArgument`: a null or non-UTF-8 input.
 ///
@@ -241,6 +280,8 @@ pub unsafe extern "C" fn hypha_topic_validate_public_name(
     topic_len: usize,
 ) -> HyphaStatus {
     try_guard(|| {
+        // SAFETY: `topic` is null or points to `topic_len` readable bytes (`# Safety` of this
+        // function).
         let topic_str = unsafe { borrow_str(topic, topic_len) }?;
         if !hypha_core::port::is_valid_topic_name(topic_str) {
             return Err(HyphaStatus::InvalidTopic);
@@ -257,6 +298,7 @@ unsafe fn optional_text<'a>(bytes: *const c_char, len: usize) -> Result<&'a str,
     if len == 0 {
         return Ok("");
     }
+    // SAFETY: `bytes` is null or points to `len` readable bytes (`# Safety` of this function).
     unsafe { borrow_str(bytes, len) }
 }
 
@@ -274,10 +316,13 @@ unsafe fn write_encoded<T: EncodeInto>(
         return Err(HyphaStatus::InvalidArgument);
     }
     let length = message.encoded_len();
+    // SAFETY: `out_len` is null or writable storage for one value (`# Safety` of this function).
     unsafe { write_out(out_len, length) }?;
     if length > capacity {
         return Err(HyphaStatus::TooLarge);
     }
+    // SAFETY: `out` is null or points to `length` writable bytes that nothing else touches (`#
+    // Safety` of this function).
     let buffer = unsafe { borrow_bytes_mut(out, length) }?;
     message.encode_into(buffer).map(drop).map_err(|_| HyphaStatus::Backend)
 }

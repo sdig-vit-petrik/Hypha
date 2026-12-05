@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use hypha_core::port::{
-    PayloadCapacity, PortError, QosRequest, SchemaScope, TopicSpec, is_valid_topic_pattern,
+    PayloadCapacity, PortError, SchemaScope, TopicSpec, is_valid_topic_pattern,
 };
 use iceoryx2::port::notifier::Notifier;
 use iceoryx2::prelude::*;
@@ -283,7 +283,7 @@ impl Iox2Transport {
             notifier,
             latched: spec.latch,
             max_payload,
-            pool_refusals: std::sync::Mutex::new(crate::refusal_episode::RefusalEpisode::default()),
+            pool_refusals: std::sync::Mutex::new(hypha_core::port::RefusalEpisode::default()),
             pool_refusing: std::sync::atomic::AtomicBool::new(false),
             _schema_release: schema_release,
             _graph: graph,
@@ -416,10 +416,7 @@ impl Iox2Transport {
         let may_create = qos::subscriber_may_create(&spec.name, &spec.qos);
         let opened =
             open_data_service(&self.node, &service_name, &spec.name, &spec.qos, may_create)?;
-        let slots = match &spec.qos {
-            QosRequest::Declared(_) => qos::declared_slots(&spec.name, &opened.policy),
-            QosRequest::Undeclared => qos::observer_slots(&spec.name),
-        };
+        let slots = qos::subscriber_slots(&spec.name, &spec.qos, &opened.policy);
         let service = opened.service;
         // Taken before the subscriber exists, so a live sample is never older.
         let created_nanos = crate::subscriber::steady_nanos()?;

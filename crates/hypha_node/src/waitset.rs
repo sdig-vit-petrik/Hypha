@@ -4,29 +4,27 @@
 //! attaches work to it, and calls [`hypha_waitset_run`] on a thread it owns.
 //! This module starts no thread.
 
-pub mod clock_driver;
+mod cycle_clock;
+pub use cycle_clock::StepRunner;
 pub mod dispatch;
-pub mod replay;
-pub mod sim_clock;
+pub use dispatch::observe_with_delta;
 pub mod triggered;
+mod turn;
 use dispatch::CallbackDispatcher;
+pub use turn::Turn;
 pub mod callbacks;
-pub(crate) use callbacks::apply_sim_clock_sample;
 use callbacks::{invoke_data, invoke_interval};
 pub mod configuration;
-pub(crate) use configuration::WaitSetSlot;
 pub use configuration::{WaitSetLease, node_default_waitset};
+pub(crate) use configuration::{WaitSetSlot, attach_framework_input};
 pub mod registrations;
-pub(crate) use clock_driver::attach_driver_cycle;
 pub use registrations::{
     HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, waitset_attach_subscription,
     waitset_detach,
 };
-pub(crate) use registrations::{attach_cycle_timer, attach_triggered_cycle};
+pub(crate) use registrations::{attach_cycle_timer, attach_driver_cycle, attach_triggered_cycle};
 pub mod run;
 pub use run::{waitset_request_stop, waitset_run};
-mod services;
-pub(crate) use services::{ServiceTarget, attach_server_wakes, attach_service, detach_service};
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::os::raw::c_void;
@@ -34,9 +32,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+pub(crate) use crate::backend::waitset::Progression;
+use crate::backend::waitset::{Dispatcher, EventOutcome, Trigger, WaitSet};
 use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
 use hypha_core::port::dispatch::{AttachmentId, FIRST_DISPATCHER_IDENTIFIER, StopReason};
-use hypha_iceoryx2::waitset::{Dispatcher, EventOutcome, Iox2WaitSet, Progression, Trigger};
 
 use crate::node::HyphaNode;
 use crate::node_state::ExecutionHealth;
@@ -84,7 +83,7 @@ pub struct HyphaWaitSet {
     /// The node this `WaitSet` serves and co-owns: its destruction drops the `WaitSet` first.
     node: Arc<HyphaNode>,
     /// The native listeners. Borrowed mutably for the length of a run.
-    native: RefCell<Iox2WaitSet>,
+    native: RefCell<WaitSet>,
     /// The state another thread may touch during a run, reached by a place projection
     /// of the raw handle (`&(*waitset).shared`) so no call forms a reference to this
     /// `!Sync` `WaitSet` on a thread other than the run's. Not part of the Rust API.
@@ -144,7 +143,7 @@ impl RunAttaches {
 // `Send` by its fields: the C ABI lets its caller run it, and destroy its node, on any
 // thread, one thread at a time. It stays `!Sync`: its configuration lives in `RefCell`s.
 const _: () = {
-    const fn moves_between_threads<T: Send>() {}
+    const fn moves_between_threads<T: Send>() {} // COVERAGE: checked at compile time, never called.
     moves_between_threads::<HyphaWaitSet>();
 };
 
@@ -154,7 +153,7 @@ pub struct WaitSetShared {
     /// Set while a run owns this `WaitSet` ([`run::waitset_run`]).
     running: std::sync::atomic::AtomicBool,
     /// The only native state another thread accesses during a run.
-    stop: hypha_iceoryx2::waitset::StopHandle,
+    stop: crate::backend::waitset::StopHandle,
     /// Set by [`WaitSetShared::request_failure`] from any thread: the current or next run
     /// ends as failed with [`HyphaStatus::ApplicationFailed`]. The run that reports it clears it.
     failure: std::sync::atomic::AtomicBool,
@@ -166,13 +165,13 @@ pub struct WaitSetShared {
 // `hypha_waitset_request_stop` and `hypha_waitset_request_failure` reach this from
 // another thread.
 const _: () = {
-    const fn shared_across_threads<T: Send + Sync>() {}
+    const fn shared_across_threads<T: Send + Sync>() {} // COVERAGE: checked at compile time, never called.
     shared_across_threads::<WaitSetShared>();
 };
 
 impl WaitSetShared {
     /// The state of a new `WaitSet` over the native `stop`: not running, no failure.
-    pub(crate) fn new(stop: hypha_iceoryx2::waitset::StopHandle) -> Self {
+    pub(crate) fn new(stop: crate::backend::waitset::StopHandle) -> Self {
         Self {
             running: std::sync::atomic::AtomicBool::new(false),
             stop,
@@ -226,7 +225,9 @@ impl HyphaWaitSet {
         self.shared.is_running()
     }
 
-    pub(crate) fn node(&self) -> &HyphaNode {
+    /// The node the `WaitSet` serves.
+    #[must_use]
+    pub fn node(&self) -> &HyphaNode {
         &self.node
     }
 
@@ -280,7 +281,7 @@ impl HyphaWaitSet {
     /// `InvalidState` during a run, which holds the native set.
     fn native_attach(
         &self,
-        listeners: Vec<hypha_iceoryx2::Iox2Listener>,
+        listeners: Vec<crate::backend::Listener>,
         trigger: Trigger,
     ) -> Result<AttachmentId, Error> {
         let mut native = self.native.try_borrow_mut().map_err(|_| Error::InvalidState)?;
@@ -434,8 +435,9 @@ enum Target {
     Subscription { subscriber: Arc<HyphaSubscriber>, callback: DataCallback },
     /// Replays latched topics to subscribers that joined late.
     LatchReplay,
-    /// Wakes the `WaitSet` periodically to drain `/clock` on simulated time.
-    SimClock,
+    /// The listener of a framework input of the node's timeline (`/clock`): it only wakes
+    /// the `WaitSet`, whose turn drains the input.
+    FrameworkWake,
     /// A timer of the application, due against framework time. On host time `run_anchored`
     /// is false until the first run turn re-anchors the timer, so the time before the first
     /// run is not counted as missed.
@@ -444,19 +446,13 @@ enum Target {
         callback: Option<Box<dyn IntervalHandler>>,
         run_anchored: bool,
     },
-    /// The timer of a rate cycle on host time; `run_anchored` as for `Timer`.
-    RateCycle { timer: hypha_core::timer::Timer, cycle: crate::cycle::CycleId, run_anchored: bool },
-    /// The grid timer of a replay cycle, with its deferred deadlines. The kind is fixed at
-    /// the attach: a cycle attached on simulated time (#282).
-    ReplayCycle { timer: hypha_core::timer::Timer, cycle: replay::CycleTimer },
-    /// A triggered cycle. Its periodic wake serves fallbacks and a wildcard trigger.
+    /// A timer cycle, which its clock steps: at its host deadline, on the epoch grid when it
+    /// was attached on simulated time (#282), or as it drives `/clock`.
+    Cycle { cycle: crate::cycle::CycleId, clock: Box<dyn crate::timeline::CycleClock> },
+    /// A triggered cycle. Its wake serves the fallbacks.
     Triggered(Box<triggered::TriggeredCycle>),
     /// The listener on a triggered cycle's trigger topic. It only wakes the `WaitSet`.
     TriggerWake,
-    /// A cycle that drives `/clock` for a simulator. Its 1 ms wake polls the acknowledgements.
-    Driver(Box<clock_driver::DriverCycle>),
-    /// A server or a client, woken by its request or response event.
-    Service(ServiceTarget),
 }
 
 /// The slow-callback diagnostics of one registration, apart from its target.
@@ -502,7 +498,8 @@ impl Registration {
 
 impl Drop for HyphaWaitSet {
     fn drop(&mut self) {
-        crate::node_progress::withdraw_progress(self.node(), std::ptr::from_ref(self) as usize);
+        let node = self.node();
+        node.timeline.leave(node, std::ptr::from_ref(self) as usize);
         // A run's end takes every timer attached during it; any left here goes the same way.
         let attached = self.run_attaches.get_mut().pending.iter_mut();
         for registration in self.registrations.get_mut().iter_mut().chain(attached) {
@@ -568,5 +565,19 @@ impl WaitSetShared {
     /// whole length, so a call from one of its callbacks is the only one that sees it.
     pub(crate) fn runs_on_this_thread(&self) -> bool {
         self.is_running() && self.owner.load(Ordering::Acquire) == claim_token()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP, HyphaCallbackResult};
+
+    #[test]
+    fn the_two_answers_a_c_callback_builds_carry_their_action_and_status() {
+        let go_on = HyphaCallbackResult::continue_run();
+        assert_eq!((go_on.action, go_on.status), (HYPHA_ACTION_CONTINUE, 0));
+        let failed = HyphaCallbackResult::fail(-7);
+        assert_eq!((failed.action, failed.status), (HYPHA_ACTION_FAIL, -7));
+        assert_ne!(HYPHA_ACTION_STOP, HYPHA_ACTION_CONTINUE);
     }
 }

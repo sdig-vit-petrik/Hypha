@@ -11,8 +11,8 @@
 ///     ASSERT_EQ(harness.sent(controller.command).size(), 1U);
 ///
 /// Every capture rule (optional topic enablement, silence_ms parsing, age verdicts, held and
-/// fresh transitions, received() counts, perStep() output bounds, triggered deadlines, and
-/// service request/outcome delivery) runs in the library below the C ABI.
+/// fresh transitions, received() counts, perStep() output bounds and triggered deadlines)
+/// runs in the library below the C ABI.
 
 #include "hypha/backend/handles.h"
 #include "hypha/backend/ros1_codec.h"
@@ -22,7 +22,6 @@
 #include "hypha/cycle_node.h"
 #include "hypha/cycle_output.h"
 #include "hypha/cycle_runtime.h"
-#include "hypha/testing/step_harness_services.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -44,7 +43,7 @@ struct SentMessage;  // Defined in hypha/testing/step_harness_impl.h.
 ///
 /// Cycle::start() throws while a harness lives. Every send() of a step appends to
 /// sent(port); the next step() clears it. allSent(port) keeps every step's (#419).
-class StepHarness final : public detail::HarnessServices
+class StepHarness final
 {
   public:
     /// @throws std::logic_error when @p cycle has started or another harness holds it.
@@ -52,7 +51,7 @@ class StepHarness final : public detail::HarnessServices
     ///         is a name a start would refuse.
     /// @throws ParameterError when that `topic` is not text.
     /// @param nodeName The name of a CycleNode that has none yet, while the harness holds it
-    ///        (a start would give it the node's): what a DiagnosticUpdater prefixes (#349).
+    ///        (a start would give it the node's): what a status reporter prefixes (#349).
     explicit StepHarness(Cycle& cycle, std::string nodeName = "step_harness");
 
     StepHarness(const StepHarness&) = delete;
@@ -69,7 +68,7 @@ class StepHarness final : public detail::HarnessServices
     /// @throws ParameterError when `silence_ms` is missing, or is neither 0 (no limit) nor
     ///         a whole number of milliseconds from 1 to 3600000 (one hour).
     template <typename M>
-    void deliver(Latest<M>& port, detail::MessageOf<M> value, Time sentAt);
+    void deliver(Latest<M>& port, const detail::MessageOf<M>& value, Time sentAt);
 
     /// @brief The port receives @p samples, oldest first, for the next step only; the newest
     ///        was sent at @p newestSentAt. The refusals are those of deliver(Latest&).
@@ -137,6 +136,16 @@ class StepHarness final : public detail::HarnessServices
     std::optional<Time> deadline() const noexcept;
 
   private:
+    HyphaStepCycle* stepCycle() noexcept
+    {
+        return this->stepCycle_.get();
+    }
+
+    const HyphaStepCycle* stepCycle() const noexcept
+    {
+        return this->stepCycle_.get();
+    }
+
     struct DecodedCache
     {
         const Port* port;
@@ -163,8 +172,8 @@ class StepHarness final : public detail::HarnessServices
     template <typename Step>
     struct RunContext
     {
-        Cycle*             cycle;
-        Step*              step;
+        Cycle*             cycle{nullptr};
+        Step*              step{nullptr};
         CycleTime          time;
         std::exception_ptr error;
         ::HyphaStatus      captureError{HYPHA_STATUS_OK};
@@ -185,6 +194,7 @@ class StepHarness final : public detail::HarnessServices
     void        clearDecodedCache() const noexcept;
     void        unbindAll() noexcept;
 
+    backend::UniqueStepCycle                       stepCycle_;
     Cycle&                                         cycle_;
     bool                                           namedCycle_{false};
     std::vector<std::vector<std::vector<uint8_t>>> lastSentRaw_;

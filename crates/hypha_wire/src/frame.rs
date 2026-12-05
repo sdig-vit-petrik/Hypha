@@ -4,7 +4,7 @@
 //! received header against its payload and the topic it arrived on.
 use core::fmt;
 
-use crc_fast::{CrcAlgorithm, Digest, crc32_iscsi};
+use crate::crc32c::{crc32c, crc32c_append};
 
 /// Frame magic. It changes when the header layout changes: `IOX7` (0.4.0) added
 /// `payload_len`, so a frame of `IOX6` (0.2.0, 0.3.0) is refused as another magic. The
@@ -25,21 +25,13 @@ impl TopicCode {
     /// The code of the topic `name`: the CRC-32C of its bytes.
     #[must_use]
     pub fn of(name: &str) -> Self {
-        Self(crc32_iscsi(name.as_bytes()))
+        Self(crc32c(name.as_bytes()))
     }
 }
 
 /// Flag set on every sample of a latched publisher. A subscriber that joins
 /// after a sample was sent receives that sample only when this flag is set.
 pub const FLAG_LATCHED: u32 = 1;
-
-/// Flag set on a service response that refuses its request. The payload is the reason,
-/// UTF-8.
-pub const FLAG_REFUSED: u32 = 2;
-
-/// Flag set on a service response whose server failed while it handled the request (a
-/// handler that threw, a step that failed). The payload is the reason, UTF-8.
-pub const FLAG_FAILED: u32 = 4;
 
 /// Metadata stored in a frame header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,13 +210,8 @@ fn integrity_code(topic: TopicCode, header: &FrameHeader, payload: &[u8]) -> u32
         rest = put(rest, field.to_le_bytes());
     }
     put(rest, header.payload_len.to_le_bytes());
-    // CRC-32C (CRC-32/ISCSI) continued from `topic.0`: the register is its complement.
-    let mut digest = Digest::new_with_init_state(CrcAlgorithm::Crc32Iscsi, u64::from(!topic.0));
-    digest.update(&covered);
-    digest.update(payload);
-    // A 32-bit CRC in the low half of the u64.
-    let [b0, b1, b2, b3, ..] = digest.finalize().to_le_bytes();
-    u32::from_le_bytes([b0, b1, b2, b3])
+    let crc = crc32c_append(topic.0, &covered);
+    crc32c_append(crc, payload)
 }
 
 /// Write `bytes` at the front of `rest` and return the bytes after them. The caller sizes

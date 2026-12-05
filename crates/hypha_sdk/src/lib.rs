@@ -96,7 +96,7 @@ pub mod clean {
 }
 pub mod clock;
 /// The acknowledgement rules of a lockstep `/clock`, shared with the clock driver.
-pub use hypha_node::safe::clock_barrier;
+pub use hypha_replay::rules::clock_barrier;
 pub(crate) mod ffi;
 mod follow;
 mod loan;
@@ -104,7 +104,6 @@ mod metrics;
 mod options;
 mod raw;
 pub mod schema;
-mod service;
 mod status;
 pub mod waitset;
 
@@ -129,9 +128,6 @@ pub use raw::{
     topic_matches_pattern,
 };
 pub use schema::{ResolvedSchema, SCHEMA_RETRY_INTERVAL, SchemaError, SchemaIdentityCache};
-pub use service::{
-    CallOutcome, CallResult, ListedService, ServiceClient, ServiceDefinitions, ServicePolicy,
-};
 pub use waitset::{AttachmentId, Delivery, RunResult, StopReason, WaitSet};
 
 /// The queue depth of hypha's `default` policy, which a publisher that declares no policy

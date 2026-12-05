@@ -1,0 +1,81 @@
+//! Whether a bounded publisher's full pool fits into `/dev/shm`.
+//!
+//! A pool is sparse: each payload slot is reserved the first time it is used, so a pool
+//! that could not fit whole still works while it uses fewer slots, and a loan that finds no
+//! room fails then (`PortError::ResourceLimit`), without SIGBUS. The check warns at creation
+//! when the full pool cannot fit what is free, or takes more than half of the whole
+//! `/dev/shm`, which the topics of a domain share.
+
+use std::path::Path;
+
+/// The share of the whole `/dev/shm`, in percent, above which one full pool is warned of.
+const LARGE_SHARE_PERCENT: u64 = 50;
+
+/// What a full pool of `need` bytes makes of the `free` bytes of a `/dev/shm` of `total`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    /// It fits, and leaves the rest of the topics room.
+    Fits,
+    /// It fits what is free, but takes more than [`LARGE_SHARE_PERCENT`] of the whole.
+    LargeShare,
+    /// It cannot become resident in what is free.
+    Shortfall,
+}
+
+/// Judge a pool of `need` bytes against the `free` and `total` bytes of `/dev/shm`.
+fn judge(need: u64, free: u64, total: u64) -> Fit {
+    if need > free {
+        return Fit::Shortfall;
+    }
+    let share_limit = total.saturating_mul(LARGE_SHARE_PERCENT) / 100;
+    if need > share_limit { Fit::LargeShare } else { Fit::Fits }
+}
+
+/// Warn when a full pool of `samples` slots of `payload` bytes for `topic` cannot fit in the
+/// free space of `/dev/shm`, or takes a large share of the whole.
+pub(crate) fn check(topic: &str, samples: usize, payload: usize) {
+    const SHM_DIR: &str = crate::domain::SHARED_MEMORY_ROOT;
+    let (free, total) = match hypha_sys::filesystem_space(Path::new(SHM_DIR)) {
+        Ok(space) => (space.free, space.total),
+        // COVERAGE: statvfs of `/dev/shm` fails only when that mount is gone, and then the
+        // domain directory under it could not exist for this call to be made. The check
+        // logs a warning and the publisher is created without it.
+        Err(cause) => {
+            log::warn!(target: "hypha/transport",
+                "hypha_shm: topic '{topic}': cannot read the free space of {SHM_DIR}: {cause}");
+            return;
+        }
+    };
+    let need = u64::try_from(samples.saturating_mul(crate::layout::slot_size(payload)))
+        .unwrap_or(u64::MAX);
+    match judge(need, free, total) {
+        Fit::Fits => {}
+        Fit::LargeShare => log::warn!(target: "hypha/transport",
+            "hypha_shm: topic '{topic}': a full publisher pool takes {need} bytes of the {total} bytes of \
+             /dev/shm ({samples} samples of {payload} bytes), more than {LARGE_SHARE_PERCENT} %, and the other \
+             topics of the domain share it. Lower the topic's payload limit or its policy's subscribers or depth, \
+             or enlarge /dev/shm (container: shm_size or the tmpfs volume)."),
+        Fit::Shortfall => log::warn!(target: "hypha/transport",
+            "hypha_shm: topic '{topic}': a full publisher pool needs {need} bytes of shared memory \
+             ({samples} samples of {payload} bytes); /dev/shm has {free} bytes free. Slots are reserved as they \
+             are used: a loan fails when none is left. Enlarge /dev/shm (container: shm_size or the tmpfs \
+             volume) or lower the topic's payload limit."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fit, judge};
+
+    #[test]
+    fn a_pool_is_judged_against_the_free_space_and_its_share_of_the_whole() {
+        let gib = 1_u64 << 30;
+        assert_eq!(judge(gib, 4 * gib, 4 * gib), Fit::Fits);
+        assert_eq!(judge(2 * gib, 4 * gib, 4 * gib), Fit::Fits, "exactly half is not above it");
+        assert_eq!(judge(2 * gib + 1, 4 * gib, 4 * gib), Fit::LargeShare);
+        assert_eq!(judge(gib + 1, gib, 4 * gib), Fit::Shortfall, "free space decides first");
+        // A /dev/shm that is mostly used: the pool fits the rest but takes half of the whole.
+        assert_eq!(judge(3 * gib, 3 * gib, 4 * gib), Fit::LargeShare);
+        assert_eq!(judge(0, 0, 0), Fit::Fits);
+    }
+}

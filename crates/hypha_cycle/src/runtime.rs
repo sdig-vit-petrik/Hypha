@@ -420,18 +420,11 @@ impl CycleRuntime {
     /// # Errors
     ///
     /// Returns `STATUS_INVALID_ARGUMENT` if `index` names no binding.
-    pub fn set_supervision(
-        &mut self,
-        index: usize,
-        limits: SupervisionLimits,
-        ignored: bool,
-    ) -> Result<(), i32> {
+    pub fn set_supervision(&mut self, index: usize, limits: SupervisionLimits) -> Result<(), i32> {
         let slot = self.bindings.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
         slot.options.silence_nanos = limits.silence_nanos;
-        let mut supervision = Supervision::new(limits);
-        supervision.set_ignored(ignored);
         let capture = self.captures.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
-        capture.set_supervision(Some(supervision));
+        capture.set_supervision(Some(Supervision::new(limits)));
         Ok(())
     }
 
@@ -443,21 +436,10 @@ impl CycleRuntime {
         }
     }
 
-    /// Override or restore the fault of a binding.
-    /// Ignored when the index is unknown or the binding is not supervised.
-    pub fn set_ignored(&mut self, index: usize, ignored: bool) {
-        if let Some(supervision) = self.supervision_mut(index) {
-            supervision.set_ignored(ignored);
-        }
-    }
-
-    /// The judgement changes of a binding since the last call, in order.
-    pub fn take_judgement_events(&mut self, index: usize) -> [Option<crate::JudgementEvent>; 2] {
+    /// The judgement change of a binding since the last call, if any.
+    pub fn take_judgement_event(&mut self, index: usize) -> Option<crate::JudgementEvent> {
         let silence_nanos = self.bindings.get(index).map_or(0, |slot| slot.options.silence_nanos);
-        let Some(capture) = self.captures.get_mut(index) else {
-            return [None, None];
-        };
-        capture.take_judgement_events(silence_nanos)
+        self.captures.get_mut(index)?.take_judgement_event(silence_nanos)
     }
 
     /// Record one step callback that returned after `duration_nanos` of host time. It
@@ -479,6 +461,8 @@ impl CycleRuntime {
             return;
         };
         let Some(capture) = self.captures.get_mut(index) else {
+            // COVERAGE: `captures` and `bindings` grow together in `push_binding`, so a
+            // binding with a history always has its capture; a miss would ignore the call.
             return;
         };
         let history = crate::locked(history);

@@ -1,46 +1,12 @@
-//! Introspection rows follow their handle lifetime.
+//! Registry rows follow their handle lifetime.
 
 use hypha_core::introspection::{
-    CycleOutputRow, EndpointRow, Identity, InputBindingRow, InputMode, InputRole,
-    IntrospectionRegistry, IntrospectionRow, Row, Supervision,
+    EndpointRow, InputBindingRow, InputRole, IntrospectionRegistry, IntrospectionRow, Row,
 };
 
 #[test]
-fn endpoint_rows_follow_handle_lifetime() {
-    let registry =
-        IntrospectionRegistry::shared(Identity { node: "test_node".into(), ..Identity::default() });
-    let row = IntrospectionRow::new(
-        &registry,
-        Row::Publisher(EndpointRow::new("/out", "std_msgs/Float64")),
-    );
-    row.bind_output(CycleOutputRow { cycle: "drive".into() });
-    let snapshot = registry.snapshot();
-    let publisher = snapshot.publishers.first();
-    assert_eq!(publisher.map(|row| row.id), Some(row.id()));
-    assert_eq!(
-        publisher.and_then(|row| row.output.clone()),
-        Some(CycleOutputRow { cycle: "drive".into() })
-    );
-    drop(row);
-    assert_eq!(registry.snapshot().publishers.len(), 0);
-}
-
-#[test]
-fn snapshot_keeps_the_node_identity() {
-    let identity = Identity {
-        node: "test_node".into(),
-        domain: "d".into(),
-        pid: 7,
-        created: "2026-01-01T00:00:00Z".into(),
-        hypha: "1.0.0".into(),
-    };
-    let registry = IntrospectionRegistry::new(identity.clone());
-    assert_eq!(registry.snapshot().identity, identity);
-}
-
-#[test]
-fn an_input_binding_names_its_subscriber_and_holds_its_capture_and_supervision() {
-    let registry = IntrospectionRegistry::shared(Identity::default());
+fn an_input_binding_names_its_subscriber_and_rows_follow_their_handles() {
+    let registry = IntrospectionRegistry::shared();
     let subscriber =
         IntrospectionRow::new(&registry, Row::Subscriber(EndpointRow::new("/in", "x/Y")));
     let binding = IntrospectionRow::new(
@@ -51,19 +17,16 @@ fn an_input_binding_names_its_subscriber_and_holds_its_capture_and_supervision()
             topic: "/in".into(),
             subscriber: Some(subscriber.id()),
             role: InputRole::Required,
-            mode: InputMode::Latest,
-            supervision: None,
         }),
     );
-    let queued = InputMode::Queued { max_samples_per_iteration: 4 };
-    binding.set_input_capture(queued);
-    let limits = Supervision { silence_nanos: 50_000_000, stagnation_nanos: 0, ignored: true };
-    binding.set_input_supervision(Some(limits));
 
     let snapshot = registry.snapshot();
     let subscriber_id = snapshot.subscribers.first().map(|row| row.id);
+    assert_eq!(subscriber_id, Some(subscriber.id()));
     let input = snapshot.input_bindings.first();
     assert_eq!(input.and_then(|row| row.subscriber), subscriber_id);
-    assert_eq!(input.map(|row| row.mode), Some(queued));
-    assert_eq!(input.and_then(|row| row.supervision), Some(limits));
+
+    drop(binding);
+    drop(subscriber);
+    assert_eq!(registry.snapshot(), hypha_core::introspection::Snapshot::default());
 }

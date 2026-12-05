@@ -1,0 +1,384 @@
+//! The session: one node of the domain, which makes endpoints on its streams.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration as StdDuration;
+
+use hypha_core::port::stream::Stream;
+use hypha_core::port::{
+    PayloadCapacity, PortError, SchemaScope, TopicSpec, is_valid_topic_pattern,
+};
+
+use crate::control::Control;
+use crate::locked;
+use crate::publisher::{Publisher, PublisherSettings, Shared};
+use crate::registry::{Access, NodeFile, Registry};
+use crate::subscriber::Subscriber;
+use crate::waitset::{Listener, WaitSet};
+use crate::wake::{Doorbell, Graph, Waker, WatchMark};
+
+/// The first buffer size of a growable publisher that names none.
+const GROWABLE_INITIAL_PAYLOAD: usize = 4096;
+
+/// The size of a pool from which its line is an info message at start, not a debug one.
+const NOTEWORTHY_POOL_BYTES: u64 = 1 << 20;
+
+/// What every endpoint of one session shares: its node, its wake socket and the graph event.
+#[derive(Debug)]
+pub(crate) struct Session {
+    directory: PathBuf,
+    name: String,
+    node: NodeFile,
+    waker: Waker,
+    graph: Graph,
+}
+
+impl Session {
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) const fn node_id(&self) -> u64 {
+        self.node.id()
+    }
+
+    pub(crate) const fn waker(&self) -> &Waker {
+        &self.waker
+    }
+
+    pub(crate) fn graph_epoch(&self) -> u64 {
+        self.graph.epoch()
+    }
+
+    pub(crate) fn watch_graph(&self, id: u64) -> Result<WatchMark, PortError> {
+        self.graph.watch(id)
+    }
+
+    /// An endpoint came or went.
+    pub(crate) fn notify_graph(&self) {
+        self.graph.notify(&self.waker);
+    }
+}
+
+/// A session on the domain's shared memory.
+#[derive(Debug)]
+pub struct Transport {
+    session: Arc<Session>,
+    /// The latched publishers of this session.
+    latched: Mutex<Vec<Weak<Shared>>>,
+}
+
+impl Transport {
+    /// Open a session under a generated node name.
+    ///
+    /// # Errors
+    /// As [`Self::with_name`].
+    pub fn new() -> Result<Self, PortError> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        Self::with_name(&format!("node_{}_{nanos}", std::process::id()))
+    }
+
+    /// Open a named session. A node reclaims, first, the ports of its own name's dead runs
+    /// and of dead `_hyphacli_*` tools.
+    ///
+    /// # Errors
+    /// [`PortError::InvalidDomain`] or [`PortError::InvalidState`] for a domain this process
+    /// may not use, [`PortError::Backend`] when its files cannot be written (41: a dead run
+    /// could not be reclaimed).
+    pub fn with_name(name: &str) -> Result<Self, PortError> {
+        if name.is_empty() || name.contains(['\n', '/']) {
+            return Err(PortError::InvalidTopic);
+        }
+        let directory = crate::domain::directory()?;
+        let registry = Registry::lock(directory, Access::Write)?;
+        crate::discovery::reclaim_dead_nodes(&registry, name)?;
+        let node = NodeFile::register(&registry, name)?;
+        let graph = Graph::open(directory)?;
+        drop(registry);
+        let waker = Waker::new(directory)?;
+        let session = Session {
+            directory: directory.to_path_buf(),
+            name: name.to_owned(),
+            node,
+            waker,
+            graph,
+        };
+        Ok(Self { session: Arc::new(session), latched: Mutex::new(Vec::new()) })
+    }
+
+    /// The id of this session's node.
+    #[must_use]
+    pub fn node_id(&self) -> Option<u128> {
+        Some(u128::from(self.session.node_id()))
+    }
+
+    /// A listener of the domain graph event, for a caller-owned `WaitSet` that calls
+    /// [`Self::replay_latched`] when an endpoint comes or goes.
+    ///
+    /// # Errors
+    /// Never, in this transport; kept for the backends' common surface.
+    pub fn graph_listener(&self) -> Result<Listener, PortError> {
+        Ok(Listener::graph(Arc::clone(&self.session)))
+    }
+
+    /// Watch the graph event without a `WaitSet`.
+    ///
+    /// # Errors
+    /// [`PortError::Backend`] when its socket cannot be bound.
+    pub fn graph_watch(&self) -> Result<GraphWatch, PortError> {
+        let id = Registry::lock(self.session.directory(), Access::Write)?.next_id()?;
+        let doorbell = Doorbell::bind(self.session.directory(), id)?;
+        let mark = self.session.watch_graph(id)?;
+        let seen = std::sync::atomic::AtomicU64::new(self.session.graph_epoch());
+        Ok(GraphWatch { session: Arc::clone(&self.session), doorbell, _mark: mark, seen })
+    }
+
+    /// Hand the last sample of each latched topic to the subscribers that joined since the
+    /// last call, and wake them.
+    pub fn replay_latched(&self) {
+        locked(&self.latched).retain(|weak| {
+            let Some(shared) = weak.upgrade() else { return false };
+            Publisher::replay(&shared);
+            true
+        });
+    }
+
+    /// Lists the streams of the domain with their endpoint counts, without this session's
+    /// own ports.
+    ///
+    /// # Errors
+    /// [`PortError::Backend`] when the domain cannot be read.
+    pub fn list_service_ports(&self) -> Result<Vec<crate::DiscoveredService>, PortError> {
+        crate::discovery::list_service_ports(Some(self.session.node_id()))
+    }
+
+    /// Ask the topic's schema records and wait at most `timeout`.
+    ///
+    /// # Errors
+    /// [`PortError`] when the records cannot be read.
+    pub fn schema_lookup(
+        &self,
+        topic: &str,
+        wanted: hypha_core::port::SchemaSelector,
+        timeout: StdDuration,
+    ) -> Result<Option<Vec<u8>>, PortError> {
+        crate::schema::lookup_schema(topic, wanted, timeout)
+    }
+
+    /// The live publishers of one stream, or `None` when it does not exist.
+    ///
+    /// # Errors
+    /// [`PortError`] when the stream cannot be read.
+    pub fn live_publishers(
+        &self,
+        topic: &str,
+        schema_hash: u64,
+    ) -> Result<Option<usize>, PortError> {
+        crate::discovery::live_publishers(topic, schema_hash)
+    }
+
+    /// Create a caller-owned `WaitSet`. This call starts no thread. The control service name
+    /// of the other backend is not needed: a `WaitSet` has a socket of its own.
+    ///
+    /// # Errors
+    /// [`PortError::Backend`] when its socket cannot be bound.
+    pub fn waitset(&self, _control_service: &str) -> Result<WaitSet, PortError> {
+        WaitSet::new(Arc::clone(&self.session))
+    }
+
+    /// Create a publisher for `spec`.
+    ///
+    /// # Errors
+    /// [`PortError::InvalidTopic`] when the name is empty or refused, and the other
+    /// [`PortError`] values that refuse a policy or a stream.
+    pub fn publish(&self, spec: &TopicSpec) -> Result<Publisher, PortError> {
+        refuse_overlong(spec)?;
+        if !spec.has_valid_public_name() {
+            refuse_reserved(&spec.name);
+            return Err(PortError::InvalidTopic);
+        }
+        if spec.loaned_samples == 0 {
+            return Err(PortError::ResourceLimit);
+        }
+        if !spec.definition.is_empty() && !spec.has_valid_schema_identity() {
+            return Err(PortError::InvalidTopic);
+        }
+        let stream = Stream::of(spec)?;
+        crate::qos::check_request(&spec.name, &spec.qos)?;
+        // Resolved before the stream exists, so a refused publisher creates none.
+        let capacity = crate::qos::resolve_payload(spec)?;
+        let bounded_deployment = crate::domain::bounded_memory()?;
+        if bounded_deployment && capacity == PayloadCapacity::Growable {
+            log::error!(target: "hypha/transport",
+                "hypha_shm: topic '{}': a growable publisher is refused in a bounded deployment; set \
+                 maxPayloadDynamic or a policy limit", spec.name);
+            return Err(PortError::ResourceLimit);
+        }
+        let (max_payload, initial_payload) = match capacity {
+            PayloadCapacity::Bounded(limit) => (Some(limit), limit),
+            PayloadCapacity::Growable => (
+                None,
+                match spec.initial_payload {
+                    0 => GROWABLE_INITIAL_PAYLOAD,
+                    bytes => bytes,
+                },
+            ),
+        };
+        // Declared before the lock, so on an early return it drops after it.
+        let schema_release = crate::schema::SchemaRelease::new(&stream);
+        let registry = Registry::lock(self.session.directory(), Access::Write)?;
+        let control =
+            Control::open_or_create(&registry, &stream, &spec.qos, true, self.session.name())?;
+        let policy = control.policy().clone();
+        announce_pool(spec, &policy, max_payload, initial_payload, bounded_deployment);
+        let settings = PublisherSettings {
+            session: Arc::clone(&self.session),
+            control: Arc::new(control),
+            topic: spec.name.clone(),
+            latched: spec.latch,
+            max_payload,
+            initial_payload,
+            max_loans: spec.loaned_samples,
+            preallocate_all: bounded_deployment,
+        };
+        let publisher = Publisher::create(registry, settings, schema_release)?;
+        crate::schema::write_schema_file(spec)?;
+        if spec.latch {
+            locked(&self.latched).push(Arc::downgrade(publisher.shared()));
+        }
+        self.session.notify_graph();
+        Ok(publisher)
+    }
+
+    /// Create a subscriber for `spec`.
+    ///
+    /// A subscriber reads the stream of its own schema. A name with `*`, or a spec that reads
+    /// every schema, follows every matching stream that exists now, not later ones.
+    ///
+    /// # Errors
+    /// [`PortError::InvalidTopic`] when the name is empty or refused. The other
+    /// [`PortError`] values refuse a policy or a stream.
+    pub fn subscribe(&self, spec: &TopicSpec) -> Result<Subscriber, PortError> {
+        if !spec.is_valid() {
+            return Err(PortError::InvalidTopic);
+        }
+        refuse_overlong(spec)?;
+        let is_pattern = spec.name.contains('*');
+        if is_pattern || spec.schemas != SchemaScope::Own {
+            let is_valid_name = if is_pattern {
+                is_valid_topic_pattern(&spec.name)
+            } else {
+                spec.has_valid_public_name()
+            };
+            if !is_valid_name {
+                return Err(PortError::InvalidTopic);
+            }
+            crate::qos::check_request(&spec.name, &spec.qos)?;
+            let subscriber = Subscriber::set(&self.session, spec)?;
+            self.session.notify_graph();
+            return Ok(subscriber);
+        }
+        if !spec.has_valid_public_name() {
+            refuse_reserved(&spec.name);
+            return Err(PortError::InvalidTopic);
+        }
+        if !spec.definition.is_empty() && !spec.has_valid_schema_identity() {
+            return Err(PortError::InvalidTopic);
+        }
+        crate::qos::check_request(&spec.name, &spec.qos)?;
+        let stream = Stream::of(spec)?;
+        let subscriber = Subscriber::single(&self.session, spec, stream)?;
+        // A typed subscriber lets the domain resolve its schema even for a relayed publisher.
+        crate::schema::write_schema_file(spec)?;
+        self.session.notify_graph();
+        Ok(subscriber)
+    }
+}
+
+/// Refuses, and logs, a topic name of `spec` too long for its stream.
+fn refuse_overlong(spec: &TopicSpec) -> Result<(), PortError> {
+    match hypha_core::port::stream::overlong_reason(spec) {
+        None => Ok(()),
+        Some(reason) => {
+            log::error!(target: "hypha/transport", "hypha_shm: {reason}");
+            Err(PortError::InvalidTopic)
+        }
+    }
+}
+
+/// Log why a topic name under `/hypha/` is refused; other invalid names need no line.
+fn refuse_reserved(topic: &str) {
+    if hypha_core::port::is_reserved_topic_name(topic) {
+        log::error!(target: "hypha/transport",
+            "hypha: topic '{topic}': names under /hypha/ are reserved for the framework (its \
+             services live there); choose another namespace");
+    }
+}
+
+/// Log the pool a publisher of `spec` may reserve, and warn of a bounded one that `/dev/shm`
+/// cannot hold whole.
+fn announce_pool(
+    spec: &TopicSpec,
+    policy: &hypha_core::port::QosPolicy,
+    max_payload: Option<usize>,
+    initial_payload: usize,
+    preallocate_all: bool,
+) {
+    let pool = crate::qos::pool_size(&spec.name, policy, spec.loaned_samples, initial_payload);
+    if let Some(payload) = max_payload {
+        let level =
+            if pool.bytes >= NOTEWORTHY_POOL_BYTES { log::Level::Info } else { log::Level::Debug };
+        let mode = if preallocate_all { "reserved up front" } else { "reserved as slots are used" };
+        log::log!(target: "hypha/transport", level,
+            "hypha_shm: topic '{}' publisher pool: {} samples of {} bytes, {} bytes of shared memory \
+             at most, {mode}; policy {policy}, {} loans",
+            spec.name, pool.samples, pool.sample_bytes, pool.bytes, spec.loaned_samples);
+        if !preallocate_all {
+            crate::shm_capacity::check(&spec.name, pool.samples, payload);
+        }
+    } else {
+        log::info!(target: "hypha/transport",
+            "hypha_shm: topic '{}' has a growable payload: its first port is {} samples of {} bytes ({} bytes); \
+             a larger loan replaces the port with one of twice the slot size. Name a payload bound to size the pool",
+            spec.name, pool.samples, pool.sample_bytes, pool.bytes);
+    }
+}
+
+/// A watch of the graph event, read on the caller's own thread.
+#[derive(Debug)]
+pub struct GraphWatch {
+    session: Arc<Session>,
+    doorbell: Doorbell,
+    _mark: WatchMark,
+    seen: std::sync::atomic::AtomicU64,
+}
+
+impl GraphWatch {
+    /// Whether an endpoint came or went since the last call. One non-blocking read.
+    ///
+    /// # Errors
+    /// Never, in this transport; kept for the backends' common surface.
+    pub fn changed(&self) -> Result<bool, PortError> {
+        self.doorbell.drain();
+        let epoch = self.session.graph_epoch();
+        Ok(self.seen.swap(epoch, std::sync::atomic::Ordering::AcqRel) != epoch)
+    }
+
+    /// Waits up to `timeout` for an endpoint to come or go. True when one came.
+    ///
+    /// # Errors
+    /// [`PortError::Backend`] when the wait fails.
+    pub fn wait(&self, timeout: StdDuration) -> Result<bool, PortError> {
+        if self.changed()? {
+            return Ok(true);
+        }
+        self.doorbell.wait(Some(timeout))?;
+        self.changed()
+    }
+}

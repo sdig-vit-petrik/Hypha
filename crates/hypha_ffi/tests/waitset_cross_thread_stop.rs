@@ -1,3 +1,7 @@
+#![expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
+)]
 //! A running `WaitSet` is stopped from another thread while a cycle steps and a
 //! subscription callback delivers samples.
 #![expect(

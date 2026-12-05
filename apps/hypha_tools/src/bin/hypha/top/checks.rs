@@ -72,10 +72,8 @@ pub(super) fn check_lines(state: &hypha_sdk::msgs::hypha_msgs::NodeState) -> Vec
 /// check at `ERROR` or `STALE`.
 fn degraded_badge(state: &hypha_sdk::msgs::hypha_msgs::NodeState) -> String {
     use hypha_sdk::msgs::hypha_msgs::RequiredInput;
-    let input_not_ok = state
-        .inputs
-        .iter()
-        .any(|input| !input.ignored && (input.verdict != RequiredInput::USABLE || input.stagnant));
+    let input_not_ok =
+        state.inputs.iter().any(|input| input.verdict != RequiredInput::USABLE || input.stagnant);
     let mut reasons = Vec::new();
     if input_not_ok {
         reasons.push("STALE INPUTS");

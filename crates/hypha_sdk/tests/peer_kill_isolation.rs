@@ -8,8 +8,8 @@
 //! Two more tests kill a publisher that holds a frame it has not sent: one that keeps a
 //! single loan, and one that stands for a cycle between the two sends of one step.
 //!
-//! The peer is `tests/support/kill_peer.rs`. The tests need writable iceoryx2
-//! shared-memory paths (`/dev/shm`, `/tmp/iceoryx2`), outside a sandbox.
+//! The peer is `tests/support/kill_peer.rs`. The tests need writable
+//! shared-memory paths (`/dev/shm`; `/tmp/iceoryx2` off Linux), outside a sandbox.
 
 #![expect(clippy::expect_used, reason = "a failed setup or receive is a test failure")]
 

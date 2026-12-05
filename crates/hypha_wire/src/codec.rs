@@ -215,6 +215,8 @@ impl<'a> Reader<'a> {
         let before_count = self.cursor;
         let count = self.read_u32()?;
         let Ok(converted) = usize::try_from(count) else {
+            // COVERAGE: `usize` holds 32 bits on every supported target, so a `u32` always
+            // converts; a 16-bit target would end here with LengthOutOfRange, cursor unmoved.
             self.cursor = before_count;
             return Err(CodecError::LengthOutOfRange { claimed: count });
         };

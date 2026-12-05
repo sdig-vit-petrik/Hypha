@@ -46,6 +46,7 @@ struct CSubscription {
 impl DeliveryHandler for CSubscription {
     fn deliver(&mut self, delivery: &HyphaDelivery) -> CallbackAction {
         let Some(function) = self.function else {
+            // COVERAGE: `Request::decode` in hypha_node refuses a subscription attachment with no callback (`InvalidArgument`), so a registration never holds a missing function.
             return CallbackAction::Continue;
         };
         CallbackAction::from(function(delivery, self.context.pointer))
@@ -61,6 +62,7 @@ struct CTimer {
 impl IntervalHandler for CTimer {
     fn tick(&mut self, missed_periods: u64) -> CallbackAction {
         let Some(function) = self.function else {
+            // COVERAGE: `Request::decode` in hypha_node refuses a timer attachment with no callback (`InvalidArgument`), so a registration never holds a missing function.
             return CallbackAction::Continue;
         };
         CallbackAction::from(function(missed_periods, self.context.pointer))

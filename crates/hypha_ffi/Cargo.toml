@@ -13,11 +13,15 @@ name = "hypha_ffi"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["testing"]
+default = ["replay", "testing"]
+# Simulated time on /clock, the replay lockstep and the /clock driver. Without it each of
+# their C functions refuses with NotAvailable.
+replay = ["dep:hypha_replay"]
 testing = []
 
 [dependencies]
 hypha_node = { path = "../hypha_node" }
+hypha_replay = { path = "../hypha_replay", optional = true }
 hypha_core = { path = "../hypha_core" }
 hypha_log = { path = "../hypha_log" }
 hypha_msgs = { path = "../hypha_msgs" }
@@ -57,6 +61,8 @@ arithmetic_side_effects = "deny"
 todo = "deny"
 unimplemented = "deny"
 missing_safety_doc = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
 rc_buffer = "deny"
 rc_mutex = "deny"
 non_send_fields_in_send_ty = "deny"

@@ -94,21 +94,22 @@ One path instead of two: `output.sendInPlace(head, capacityBytes, fill)` loans a
 (`PoolExhausted`, `LoanLimit`, `ResourceLimit`, `TooLarge`), `fill` gets a `Loan<M>` of memory
 of its own and the same bytes go out through `send(const M&)`, which handles a refusal as it
 always does (counted, the frame lost). It returns true when the bytes were written in the slot.
-`fill` runs once, and runs also on a disabled output. Upstream iterators work over the loan:
-`sensor_msgs::PointCloud2Iterator<T>(loan, "x")` is the writing counterpart of the view
-overload of `PointCloud2ConstIterator`. It reads the fields and `point_step` of `loan.message()`
-and walks the loan's `capacity()` bytes, so stop after your points, not at `end()`.
+`fill` runs once, and runs also on a disabled output. `loan.data()` is the loan's `capacity()`
+bytes after the head; write each field with `std::memcpy`, since an array of the ROS 1 encoding
+starts at any byte.
 
 ```cpp
 void step(const hypha::CycleTime&) override {
     for (const hypha::ViewPtr<PointCloud2>& cloud : this->input.samples()) {
         this->output.sendInPlace(headOf(*cloud), cloud->data.size(),
             [&](hypha::Loan<PointCloud2>& loan) {
-                sensor_msgs::PointCloud2ConstIterator<float> in(*cloud, "x");
-                sensor_msgs::PointCloud2Iterator<float>      out(loan, "x");
-                size_t kept = 0;
-                for (; in != in.end(); ++in) {
-                    if (inBox(in[0], in[1], in[2])) { out[0] = in[0]; out[1] = in[1]; out[2] = in[2]; ++out; ++kept; }
+                const size_t step = cloud->point_step;
+                size_t       kept = 0;
+                for (size_t at = 0; at + step <= cloud->data.size(); at += step) {
+                    if (inBox(cloud->data.subspan(at, step))) {
+                        std::memcpy(loan.data().data() + kept * step, cloud->data.data() + at, step);
+                        ++kept;
+                    }
                 }
                 loan.message().width = kept;
                 loan.message().row_step = kept * loan.message().point_step;
@@ -120,9 +121,8 @@ void step(const hypha::CycleTime&) override {
 
 The frame id and the fields are part of `head`, not of the loan: the slot is cut for the encoded
 length of `head` before `fill` runs, and `data()` starts after them. A later change of their
-length would move the data, so the send refuses it (a step failure). Set them in `head`. With
-`PointCloud2Modifier`, call `setPointCloud2Fields*` on `head` while it has no points (width 0),
-then loan; `resize()` of a loan is not offered, since the loan's size is fixed.
+length would move the data, so the send refuses it (a step failure). Set them in `head`;
+`resize()` of a loan is not offered, since the loan's size is fixed.
 
 ## 5. Subscribing
 
@@ -145,23 +145,15 @@ fault. The stream is the MD5, not the type name: two names of one definition sha
 how a message is migrated: version 1 and 2 of `pkg::Odometry` run on one topic while the nodes are
 rebuilt one by one.
 
-Another version on the topic is shown, never hidden:
+A subscriber whose version nobody publishes:
 
-- `sub.metrics().otherSchemas` counts the other MD5s that a live publisher sends on the topic.
-  `hypha top` names them by type and MD5 from its own listing of the bus.
-- Housekeeping refreshes them after a graph event and at least once a second while the node runs,
-  so the fact is at most about a second old. Before the first refresh `otherSchemas` is
-  `std::nullopt`. A peer still on the old version shows; a killed
-  one stops showing.
-- The verdict says what the data says: an input whose version nobody publishes is `NeverArrived` if
-  it never had a publisher, `Stale` after its `silence_ms` once it had one, and `Usable` on its last
-  value when it has no limit.
-- While its own stream has no publisher, a subscriber logs after 5 s, again when the published
-  versions change, at most once in 10 s:
+- has a verdict that says what the data says: `NeverArrived` if it never had a publisher, `Stale`
+  after its `silence_ms` once it had one, and `Usable` on its last value when it has no limit;
+- logs `no publisher connected to topic '/odom' ...` after 5 s, at most once in 10 s, whatever
+  other version is published.
 
-```text
-hypha: topic '/odom' has publishers, none of type pkg/Odometry (581e4b1b): published are pkg/Odometry (f79835de)
-```
+`hypha topic list -v` and `hypha top` name the types and MD5s published on a topic from their own
+listing of the bus.
 
 The `~/state` row of an input names its `data_type` and `md5`, so two types of one topic are two
 rows ([interface-specification.md](../interface-specification/runtime.md#streams)).
@@ -175,14 +167,13 @@ a `std::span<const uint8_t>` of the slot. The generator emits a view for every m
 field (section 4) is a byte array: `Image`, `CompressedImage`, `PointCloud2`, `OccupancyGrid`,
 `UInt8MultiArray`, `Int8MultiArray`, `ByteMultiArray`, and an application's own.
 `hypha::ViewPtr<M>` owns a view as `M::ConstPtr` owns a message, so ported code reads unchanged:
-`msg->width`, `msg->data.size()`, `msg->data[i]`,
-`sensor_msgs::PointCloud2ConstIterator<float> x(*msg, "x")`,
-`sensor_msgs::image_encodings::bitDepth(msg->encoding)`.
+`msg->width`, `msg->data.size()`, `msg->data[i]`, and the `sensor_msgs` helpers of
+Hypha-playground's `ports/hypha_companions` (`PointCloud2ConstIterator<float> x(*msg, "x")`).
 
 ```cpp
 void onCloud(const hypha::ViewPtr<sensor_msgs::PointCloud2>& msg) {
-    sensor_msgs::PointCloud2ConstIterator<float> x(*msg, "x");   // reads the slot
-    for (; x != x.end(); ++x) { /* ... */ }
+    const std::span<const uint8_t> points = msg->data;   // the slot's bytes
+    for (size_t at = 0; at + msg->point_step <= points.size(); at += msg->point_step) { /* ... */ }
     this->latest_ = hypha::toMessage(*msg);   // what outlives the callback is a message
 }
 auto sub = node.subscribe<hypha::View<sensor_msgs::PointCloud2>>("points", onCloud);
@@ -211,8 +202,7 @@ The lifetime is the ViewPtr's, and it is bounded:
   the same `ViewPtr` and the copy is silent. A cycle input whose step takes fewer samples than
   arrive copies the oldest out of its slot to receive the next, logged with the count.
 - `hypha::toMessage(*msg)` copies a view into an `M`, for code that takes `const M&`.
-- The bytes are where the ROS 1 encoding puts them, not aligned. The `PointCloud2` iterators use
-  `std::memcpy`, so they are safe on any cloud (section 1.1). Code that takes its own pointer into
+- The bytes are where the ROS 1 encoding puts them, not aligned. Code that takes its own pointer into
   `data` must read multi-byte numbers with `std::memcpy`:
   `reinterpret_cast<const float*>(msg->data.data())` is undefined behaviour (UBSan reports a
   misaligned access).
@@ -252,14 +242,13 @@ A `Subscriber<M>` keeps no message; its callback stores what it needs. Code that
 newest value at a rate is a cycle with a `Latest<T>` port; there is no timer-polling pattern. A cycle's timer starts only when
 its registration commits, and `node.run()` serves it on the calling thread.
 `hypha::require(cycle.health())` and `hypha::require(port.bindingHealth())` read health without
-capturing; the node introspection (section 9.1) lists every cycle's topics, period, modes and
-limits. Reference: `hypha/cycle_runtime.h` (`Cycle`), `hypha/cycle.h` (`Hz`, `CycleTime`, health
+capturing. Reference: `hypha/cycle_runtime.h` (`Cycle`), `hypha/cycle.h` (`Hz`, `CycleTime`, health
 records).
 
 ### 5.3 Options
 
 Options are tags in the declaration; the port table of the parameter file is the wiring (`topic`,
-`silence_ms`, `stagnation_ms`, `ignored`). There is no options struct and no setter. The parameter
+`silence_ms`, `stagnation_ms`). There is no options struct and no setter. The parameter
 file is loaded before the application is constructed, so a member initializer can compute a port's
 options and even its name. `scan_cycle.h` declares an optional advisory input.
 
@@ -284,7 +273,7 @@ throw `hypha::ConfigError`, so a table refused in `setup()` also exits 78.
 
 Three input tags answer three separate questions; none implies another:
 
-| Tag | Question | `silence_ms` | Counts for `inputsOk()` and node state |
+| Tag | Question | `silence_ms` | Counts for node state |
 |---|---|---|---|
 | `optionalTopic` | May the deployment leave the port unwired? | as without the tag | a disabled port is not judged |
 | `advisory` | Is the node healthy without this input? | as without the tag | no |
@@ -297,9 +286,7 @@ its code tags it `unsupervised` (an input that never has one: a configuration to
 a table). An untimed input is `NeverArrived` before its first sample, `Usable` after, never
 `stale()`; `port.untimed()` says so. `advisory` and `unsupervised` combine: an input that may never
 be published and never expires (an operator's pause switch). A required untimed input keeps the node
-`WAITING` until its first sample. `ignored = true` in the table is the operator's override of what
-`advisory` promises: the port starts with its fault overridden. An untimed input has no fault, so the
-key is refused on it.
+`WAITING` until its first sample.
 
 ```cpp
 // twist_mux: a lock masks the velocities below its priority. One declaration for every

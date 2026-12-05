@@ -1,6 +1,9 @@
 //! Discovery and introspection for nodes and services.
 
+use std::collections::BTreeMap;
+
 use hypha_core::port::{PortError, QosPolicy};
+use iceoryx2::identifiers::UniqueNodeId;
 use iceoryx2::node::{Node, NodeView};
 use iceoryx2::prelude::*;
 use iceoryx2::service::static_config::messaging_pattern::MessagingPattern as StaticPattern;
@@ -80,6 +83,11 @@ pub struct DiscoveredService {
     pub publishers: usize,
     /// Number of active subscriber ports.
     pub subscribers: usize,
+    /// The names of the nodes that hold the counted publishers, one per port, sorted; empty
+    /// for a node the registry no longer names.
+    pub publisher_nodes: Vec<String>,
+    /// The names of the nodes that hold the counted subscribers, one per port, sorted.
+    pub subscriber_nodes: Vec<String>,
     /// The policy the stream's service was created with; `None` when its stamp cannot be read.
     pub policy: Option<QosPolicy>,
 }
@@ -134,9 +142,10 @@ pub(crate) fn discovered_node(view: &impl NodeView, is_alive: bool) -> Option<Di
 /// Returns a backend error when the service registry cannot be read.
 pub fn list_service_ports(node: &SharedNode) -> Result<Vec<DiscoveredService>, PortError> {
     let streams = topic_streams()?;
+    let names = node_names()?;
     let mut services = Vec::with_capacity(streams.len());
     for (name, stream) in streams {
-        let Some(counted) = count_service_ports(node, &name, stream)? else {
+        let Some(counted) = count_service_ports(node, &name, stream, &names)? else {
             continue;
         };
         services.push(counted);
@@ -144,14 +153,37 @@ pub fn list_service_ports(node: &SharedNode) -> Result<Vec<DiscoveredService>, P
     Ok(services)
 }
 
+/// The name of every node of the registry, by its id.
+fn node_names() -> Result<BTreeMap<UniqueNodeId, String>, PortError> {
+    let mut names = BTreeMap::new();
+    Node::<Ipc>::list(crate::domain::config()?, |view| {
+        let (id, name) = match &view {
+            iceoryx2::node::NodeState::Alive(node_view) => named(node_view),
+            iceoryx2::node::NodeState::Dead(node_view) => named(node_view),
+            _ => return CallbackProgression::Continue,
+        };
+        names.insert(id, name);
+        CallbackProgression::Continue
+    })
+    .map_err(crate::data_service::node_list_failed)?;
+    Ok(names)
+}
+
+/// The id and the registered name of one registry entry; empty when it has none.
+fn named(view: &impl NodeView) -> (UniqueNodeId, String) {
+    let name = view.details().as_ref().map(|d| d.name().as_str().to_owned());
+    (*view.id(), name.unwrap_or_default())
+}
+
 /// Counts the endpoints of the data service `name` of `stream`, excluding the calling
-/// node's own ports.
+/// node's own ports, and names the node of each from `names`.
 ///
 /// `Ok(None)` when the service disappeared since the registry scan.
 fn count_service_ports(
     node: &SharedNode,
     name: &str,
     stream: Stream,
+    names: &BTreeMap<UniqueNodeId, String>,
 ) -> Result<Option<DiscoveredService>, PortError> {
     let Ok(service_name) = name.try_into() else {
         return Ok(None);
@@ -169,25 +201,30 @@ fn count_service_ports(
     };
 
     let dynamic = service.dynamic_config();
-    let mut publishers: usize = 0;
+    let name_of = |id: &UniqueNodeId| names.get(id).cloned().unwrap_or_default();
+    let mut publisher_nodes = Vec::new();
     dynamic.list_publishers(|publisher| {
         if publisher.node_id != node_id {
-            publishers = publishers.saturating_add(1);
+            publisher_nodes.push(name_of(&publisher.node_id));
         }
         CallbackProgression::Continue
     });
-    let mut subscribers: usize = 0;
+    let mut subscriber_nodes = Vec::new();
     dynamic.list_subscribers(|subscriber| {
         if subscriber.node_id != node_id {
-            subscribers = subscribers.saturating_add(1);
+            subscriber_nodes.push(name_of(&subscriber.node_id));
         }
         CallbackProgression::Continue
     });
+    publisher_nodes.sort_unstable();
+    subscriber_nodes.sort_unstable();
     Ok(Some(DiscoveredService {
         name: stream.topic,
         schema_hash: stream.schema_hash,
-        publishers,
-        subscribers,
+        publishers: publisher_nodes.len(),
+        subscribers: subscriber_nodes.len(),
+        publisher_nodes,
+        subscriber_nodes,
         policy: crate::qos::policy_of_service(service.attributes()).ok(),
     }))
 }

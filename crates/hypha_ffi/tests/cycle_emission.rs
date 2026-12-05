@@ -1,3 +1,8 @@
+#![expect(
+    clippy::multiple_unsafe_ops_per_block,
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires; a block may make several such calls on the same handles"
+)]
 //! Single-copy emission: a reserved message is the transport loan, with no staging copy, so
 //! a step allocates nothing for it. A reserve that finds no free loan, and a step that reads
 //! its own cycle through the C handle, are C contracts: a safe step holds no handle of its
@@ -130,30 +135,9 @@ impl Harness {
             },
             HyphaStatus::Ok
         );
-        let sub_qos = HyphaSubscriberOptions {
-            depth: 16,
-            no_publisher_warning_after_nanos: 0,
-            qos: hypha_ffi::HyphaQos::default(),
-        };
-        let mut subscriber = ptr::null_mut();
-        assert_eq!(
-            unsafe {
-                hypha_subscribe_typed(
-                    self.node,
-                    topic.as_ptr(),
-                    topic.as_bytes().len(),
-                    ptr::null(),
-                    0,
-                    md5.as_ptr(),
-                    md5.as_bytes().len(),
-                    std::ptr::null(),
-                    0,
-                    &raw const sub_qos,
-                    &raw mut subscriber,
-                )
-            },
-            HyphaStatus::Ok
-        );
+        let topic = topic.to_str().expect("topic text");
+        // SAFETY: the harness's node is live.
+        let subscriber = unsafe { common::replay::open_subscriber(self.node, topic, MD5, 16) };
         (publisher, subscriber)
     }
 

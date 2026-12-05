@@ -189,6 +189,15 @@ pub(crate) fn attach_timer(
     period_nanos: u64,
     tick: impl FnMut(u64) -> CallbackAction + Send + 'static,
 ) -> HyphaAttachmentId {
+    try_attach_timer(set, period_nanos, tick).expect("a timer")
+}
+
+/// [`attach_timer`], or the refusal of the attach.
+pub(crate) fn try_attach_timer(
+    set: &HyphaWaitSet,
+    period_nanos: u64,
+    tick: impl FnMut(u64) -> CallbackAction + Send + 'static,
+) -> Result<HyphaAttachmentId, Error> {
     TIMER.with(|slot| *slot.borrow_mut() = Some(Box::new(Tick(tick))));
     let record = HyphaAttachment {
         kind: HYPHA_ATTACH_TIMER,
@@ -201,5 +210,4 @@ pub(crate) fn attach_timer(
     };
     let no_subscriber = |_| Vec::new().pop().expect("a timer shares no subscriber");
     safe::waitset_attach_foreign::<TestTimer, _>(|| Ok(set), &record, no_subscriber)
-        .expect("a timer")
 }

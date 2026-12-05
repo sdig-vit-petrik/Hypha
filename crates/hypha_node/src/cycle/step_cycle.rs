@@ -1,10 +1,10 @@
 //! A headless cycle for step tests (`hypha::testing::StepHarness`): runs the real
-//! [`hypha_cycle::CycleRuntime`] and [`crate::service::CycleServices`] with fed inputs,
-//! in-memory outputs and fed services, with no node and no bus.
+//! [`hypha_cycle::CycleRuntime`] with fed inputs and in-memory outputs, with no node and no
+//! bus.
 //!
 //! Every rule of a cycle (optional topic enablement, `silence_ms` parsing, capture verdicts,
-//! age checks, held/fresh state, `received_total`, `perStep` output limits, deadlines, and
-//! deterministic service request/outcome delivery) runs once, here and below.
+//! age checks, held/fresh state, `received_total`, `perStep` output limits and deadlines)
+//! runs once, here and below.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -13,21 +13,18 @@ use std::sync::{Arc, Mutex, Weak};
 
 use hypha_cycle::port_limits::{MISSING_SILENCE, Port, PortError, read_silence};
 use hypha_cycle::{
-    BindingCapture, BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime,
-    EmissionBudget, OutputError, QueueOverflowPolicy, ReplayFidelity, StagedMessage,
+    CaptureMode, CycleHistory, CycleRuntime, CycleTime, OutputError, ReplayFidelity, StagedMessage,
 };
 
 use super::image::{
     CycleOutputs, EmissionView, ImageView, LentMessage, OutputBuffer, SupervisionCopy,
 };
+use super::registration::capture_options;
 use super::source::CycleInputSource;
-use super::tick::binding_view;
-use super::types::{
-    DeadlineRequest, HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode,
-};
+use super::tick::{StepFrame, apply_supervision, binding_view, call_step};
+use super::types::{DeadlineRequest, HyphaCycleBindingOptions, HyphaCycleBindingView};
 use crate::config::HyphaConfig;
 use crate::param_topic::{HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, optional_enabled};
-use crate::service::{CallOutcome, CycleServices, FED_PEER, FedAnswer, FedCall, ServiceDecl, Slot};
 use crate::status::Error;
 
 /// The maximum payload bytes a headless output accepts: unbounded in memory tests.
@@ -69,9 +66,8 @@ struct StepInputMeta {
     enabled: bool,
 }
 
-/// A headless cycle for step tests: real capture, outputs, deadlines and services with no bus.
+/// A headless cycle for step tests: real capture, outputs and deadlines with no bus.
 pub struct HyphaStepCycle {
-    cycle: String,
     triggered: bool,
     config: Option<HyphaConfig>,
     runtime: CycleRuntime,
@@ -83,23 +79,13 @@ pub struct HyphaStepCycle {
     emissions: Vec<StagedMessage<Option<OutputBuffer>>>,
     lent: Vec<Option<LentMessage>>,
     sent_outputs: Vec<Vec<Vec<u8>>>,
-    services: CycleServices,
-    sent_calls: Vec<Vec<FedCall>>,
     deadline: Option<i64>,
 }
 
-/// Create a headless cycle named `cycle` for a step test, with no node and no bus.
+/// Create a headless cycle for a step test, with no node and no bus.
 #[must_use]
-pub fn step_cycle_create(
-    config: Option<&HyphaConfig>,
-    cycle: &str,
-    triggered: bool,
-) -> HyphaStepCycle {
-    let mut services = CycleServices::default();
-    services.set_reporters(vec![FED_PEER]);
-    let cycle = if cycle.is_empty() { "(step test)" } else { cycle };
+pub fn step_cycle_create(config: Option<&HyphaConfig>, triggered: bool) -> HyphaStepCycle {
     HyphaStepCycle {
-        cycle: cycle.to_owned(),
         triggered,
         config: config.cloned(),
         runtime: CycleRuntime::new(),
@@ -111,8 +97,6 @@ pub fn step_cycle_create(
         emissions: Vec::new(),
         lent: Vec::new(),
         sent_outputs: Vec::new(),
-        services,
-        sent_calls: Vec::new(),
         deadline: None,
     }
 }
@@ -156,28 +140,6 @@ fn resolve_enabled(
     optional_enabled(&config.parameters, direction, port_name)
 }
 
-fn capture_options(selected: HyphaCycleBindingOptions) -> Result<(BindingOptions, bool), Error> {
-    let (mode, share, queued) = match HyphaCycleInputMode::try_from(selected.mode) {
-        Ok(HyphaCycleInputMode::Latest) => {
-            (CaptureMode::Latest, selected.max_samples_per_iteration, false)
-        }
-        Ok(HyphaCycleInputMode::Queued) => {
-            (CaptureMode::Queued, selected.max_samples_per_iteration, true)
-        }
-        Ok(HyphaCycleInputMode::Newest) if selected.max_samples_per_iteration > 0 => {
-            (CaptureMode::Queued, 1, true)
-        }
-        Ok(HyphaCycleInputMode::Newest) | Err(()) => return Err(Error::InvalidArgument),
-    };
-    let options = BindingOptions {
-        mode,
-        silence_nanos: 0,
-        max_samples_per_iteration: share,
-        overflow_policy: QueueOverflowPolicy::DropOldest,
-    };
-    Ok((options, queued))
-}
-
 impl HyphaStepCycle {
     /// Bind an input port to this headless cycle; returns `(binding_index, enabled)`.
     ///
@@ -192,7 +154,8 @@ impl HyphaStepCycle {
             spec.from_param,
             spec.optional_topic,
         )?;
-        let (options, queued) = capture_options(spec.options)?;
+        let options = capture_options(&spec.options)?;
+        let queued = options.mode == CaptureMode::Queued;
         let capacity = options.max_samples_per_iteration.max(32);
         let (history, index) = if enabled {
             let history = CycleHistory::new(capacity)
@@ -442,7 +405,7 @@ impl HyphaStepCycle {
 
     /// Run one step at framework time `now_nanos`: captures inputs through `CycleRuntime`,
     /// invokes `body` with the real `ImageView`, `EmissionView` and `at_deadline` flag,
-    /// records admitted outputs, applies supervision/deadline updates, and finishes services.
+    /// records admitted outputs and applies supervision/deadline updates.
     ///
     /// # Errors
     /// Returns any latched emission error (such as `ResourceLimit` past `perStep`) even if
@@ -462,11 +425,6 @@ impl HyphaStepCycle {
         for bucket in &mut self.sent_outputs {
             bucket.clear();
         }
-        let before = now_nanos.saturating_sub(1);
-        for server in 0..self.services.server_count() {
-            let _ = self.services.with_fed_server(server, |fed| fed.stamp_unstamped(before));
-        }
-        self.services.begin(now_nanos, Some(now_nanos), None);
 
         let timing = CycleTime {
             scheduled_nanos: now_nanos,
@@ -474,45 +432,38 @@ impl HyphaStepCycle {
             replay_cut_nanos: None,
             ..CycleTime::default()
         };
-        let output_count = self.output_enabled.len();
-        let triggered = self.triggered;
-        let inputs = &self.inputs;
-        let input_options = &self.input_options;
-        let supervision = &mut self.supervision;
-        let services = &mut self.services;
-        let lent = &mut self.lent;
+        let outputs = CycleOutputs::Fed { count: self.output_enabled.len() };
+        let mut frame = StepFrame {
+            inputs: &self.inputs,
+            input_options: &self.input_options,
+            supervision: &mut self.supervision,
+            lent: &mut self.lent,
+            is_replay: false,
+            triggered: self.triggered,
+        };
         let output_enabled = &self.output_enabled;
         let sent_outputs = &mut self.sent_outputs;
-        let mut deadline_req = DeadlineRequest::Keep;
-        let mut supervised = false;
-        let mut body_ok = false;
-        let mut latched: Option<Error> = None;
+        let mut end = None;
 
         let ran = self.runtime.run_iteration_with_emissions(
             timing,
             || now_nanos,
             Some(now_nanos),
             &mut self.emissions,
-            |captures: &[BindingCapture], _time, emissions, budget: &mut EmissionBudget<'_>| {
-                let mut emission = EmissionView::new(
+            |captures, _time, emissions, budget| {
+                // A headless step keeps what it sent whether it succeeded or not.
+                let step = call_step(
+                    &mut frame,
+                    captures,
                     emissions,
-                    CycleOutputs::Fed { count: output_count },
+                    outputs,
                     budget,
-                    services,
-                    lent,
+                    |image, emission| {
+                        let _ = body(image, emission, at_deadline);
+                    },
                 );
-                emission.triggered = triggered;
-                let image = ImageView::new(captures, inputs, input_options, supervision, false);
-                body_ok = body(&image, &mut emission, at_deadline);
-                deadline_req = emission.deadline;
-                supervised = image.supervised.get();
-                if emission.open && emission.error.is_none() {
-                    emission.error = Some(Error::InvalidState);
-                }
-                latched = emission.error;
-                emission.lent.clear();
                 // Keep admitted messages sent before a throw or perStep refusal, as StepHarness documents.
-                for staged in emission.emissions.drain(..) {
+                for staged in emissions.drain(..) {
                     let out_idx = hypha_cycle::widen(staged.output);
                     let keep = output_enabled.get(out_idx).copied().unwrap_or(false);
                     if keep
@@ -522,142 +473,30 @@ impl HyphaStepCycle {
                         bucket.push(bytes);
                     }
                 }
+                end = Some(step);
                 Ok(())
             },
-            |_index, _value| Ok::<(), OutputError>(()),
+            // COVERAGE: the step closure above drains every staged message before the runtime
+            // sends, so this sink never receives one.
+            |_index, _value: Option<OutputBuffer>| Ok::<(), OutputError>(()),
         );
 
-        let succeeded = body_ok && latched.is_none();
-        self.apply_post_step(supervised, deadline_req, succeeded);
-        // The step latches its own failure; without one, a capture that failed ran no step.
-        match latched {
-            Some(error) => Err(error),
-            None => ran.map_err(Error::from_code),
+        let Some(end) = end else {
+            // A capture that failed ran no step.
+            return ran.map_err(Error::from_code);
+        };
+        if end.supervised {
+            apply_supervision(&mut self.runtime, &mut self.supervision, |_, _| {});
         }
-    }
-
-    fn apply_post_step(
-        &mut self,
-        supervised: bool,
-        deadline_req: DeadlineRequest,
-        succeeded: bool,
-    ) {
-        if supervised {
-            for (index, copy) in self.supervision.iter_mut().enumerate() {
-                let copy = copy.get_mut();
-                let (rejected, _) = copy.take_rejected();
-                for seq in rejected {
-                    self.runtime.reject_sample(index, seq);
-                }
-                let update = std::mem::take(&mut copy.update);
-                if let Some(alive) = update.alive {
-                    self.runtime.apply_alive(index, alive);
-                }
-                if let Some(ignored) = update.ignored {
-                    self.runtime.set_ignored(index, ignored);
-                }
-            }
-        }
-        match deadline_req {
+        match end.deadline {
             DeadlineRequest::Keep => {}
             DeadlineRequest::Set(at) => self.deadline = Some(at),
             DeadlineRequest::Clear => self.deadline = None,
         }
-        self.services.finish(succeeded, &self.cycle);
-        for client in 0..self.services.client_count() {
-            let sent = self.services.with_fed_client(client, crate::service::FedClient::take_sent);
-            let index = hypha_cycle::widen(client);
-            if let (Ok(sent), Some(slot)) = (sent, self.sent_calls.get_mut(index)) {
-                *slot = sent;
-            }
+        // The step latches its own failure.
+        match end.error {
+            Some(error) => Err(error),
+            None => ran.map_err(Error::from_code),
         }
-    }
-}
-
-/// What became of a request a test delivered to a headless server.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RequestState {
-    /// No step read it yet.
-    Queued,
-    /// A step read it and deferred it; no answer was given yet.
-    Deferred,
-    /// The answer, stamped with the time of the step it left after.
-    Answered(FedAnswer, i64),
-}
-
-impl HyphaStepCycle {
-    /// Bind a service server to this headless cycle; returns its index.
-    ///
-    /// # Errors
-    /// `InvalidArgument` for a malformed table or invalid policy.
-    pub fn bind_server(&mut self, decl: &ServiceDecl<'_>) -> Result<u32, Error> {
-        crate::last_error::clear();
-        self.services.add_fed_server(self.config.as_ref(), decl)
-    }
-
-    /// Bind a service client to this headless cycle; returns its index.
-    ///
-    /// # Errors
-    /// `InvalidArgument` for a malformed table or invalid policy.
-    pub fn bind_client(&mut self, decl: &ServiceDecl<'_>) -> Result<u32, Error> {
-        crate::last_error::clear();
-        let index = self.services.add_fed_client(self.config.as_ref(), decl)?;
-        self.sent_calls.push(Vec::new());
-        Ok(index)
-    }
-
-    /// Deliver a service request to server `server`; returns the request id.
-    ///
-    /// # Errors
-    /// `InvalidArgument` for an unknown server.
-    pub fn deliver_request(
-        &mut self,
-        server: u32,
-        request: &[u8],
-        client: &str,
-        stamp: Option<i64>,
-    ) -> Result<u64, Error> {
-        self.services.with_fed_server(server, |fed| fed.deliver(request.to_vec(), client, stamp))
-    }
-
-    /// Finish the oldest in-flight call of client `client` with `outcome`.
-    ///
-    /// # Errors
-    /// `InvalidArgument` for an unknown client; `InvalidState` with no call in flight.
-    pub fn feed_call(
-        &mut self,
-        client: u32,
-        outcome: CallOutcome,
-        stamp: Option<i64>,
-    ) -> Result<(), Error> {
-        let fed = self.services.with_fed_client(client, |fed| fed.finish_oldest(outcome, stamp))?;
-        if fed { Ok(()) } else { Err(Error::InvalidState) }
-    }
-
-    /// What became of request `id` on server `server`.
-    ///
-    /// # Errors
-    /// `InvalidArgument` for an unknown server or request id.
-    pub fn request_state(&self, server: u32, id: u64) -> Result<RequestState, Error> {
-        let queued = self.services.queues(server, Slot::Fed(id));
-        self.services.with_fed_server(server, |fed| {
-            if queued || fed.holds(id) {
-                return Ok(RequestState::Queued);
-            }
-            match fed.answer_of(id) {
-                Ok(Some((answer, stamp))) => Ok(RequestState::Answered(answer.clone(), *stamp)),
-                Ok(None) => Ok(RequestState::Deferred),
-                Err(_) => Err(Error::InvalidArgument),
-            }
-        })?
-    }
-
-    /// Calls sent by client `client` in the last step, in call order.
-    ///
-    /// # Errors
-    /// `InvalidArgument` for an unknown client.
-    pub fn sent_calls(&self, client: u32) -> Result<&[FedCall], Error> {
-        let index = hypha_cycle::widen(client);
-        self.sent_calls.get(index).map(Vec::as_slice).ok_or(Error::InvalidArgument)
     }
 }

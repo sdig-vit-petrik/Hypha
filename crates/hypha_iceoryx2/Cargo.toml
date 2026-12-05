@@ -20,7 +20,7 @@ iceoryx2-bb-posix = "=0.10.1"
 log = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.4", default-features = false, features = ["std", "fs", "process", "time"] }
+hypha_sys = { path = "../hypha_sys" }
 
 [dev-dependencies]
 hypha_testkit = { path = "../hypha_testkit" }
@@ -31,11 +31,6 @@ toml = { workspace = true }
 [[bin]]
 name = "hypha_iceoryx2_crash_node_helper"
 path = "tests/support/crash_node_helper.rs"
-test = false
-
-[[bin]]
-name = "hypha_iceoryx2_service_helper"
-path = "tests/support/service_helper.rs"
 test = false
 
 # The workspace forbids `unsafe`. This crate denies it instead, and `loan_slice_unwritten`
@@ -62,6 +57,8 @@ arithmetic_side_effects = "deny"
 todo = "deny"
 unimplemented = "deny"
 missing_safety_doc = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
 rc_buffer = "deny"
 rc_mutex = "deny"
 non_send_fields_in_send_ty = "deny"

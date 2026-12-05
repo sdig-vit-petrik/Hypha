@@ -29,13 +29,13 @@
 namespace hypha {
 
 /// @brief The cumulative health of one input binding: its counts and its supervision
-///        report. The faults are those supervision found, also while setIgnored(true)
-///        hides them from the port's stale() and stagnant(), as `~/state` reports them.
+///        report, as `~/state` reports them.
+// Built only by aggregate initialization, which initializes the base (bindingHealth()).
+// NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
 struct BindingHealth : ::HyphaCycleBindingHealth
 {
     bool stale = false;  ///< The input is silent for longer than `silence_ms`.
     bool stagnant = false;  ///< The life sign has not changed for `stagnation_ms`.
-    bool ignored = false;  ///< setIgnored(true) overrides the fault.
 };
 
 /// @brief The cumulative health of one cycle.
@@ -197,6 +197,8 @@ std::vector<typename SampleOf<M>::type> samplesOf(std::vector<MessageOf<M>> mess
 template <typename M>
 const M& valueOf(const M& message)
 {
+    // Called on a message the caller holds, never on a temporary.
+    // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
     return message;
 }
 
@@ -260,7 +262,7 @@ template <typename M>
 }
 
 /// The verdict the library reports; an unknown value is refused.
-inline std::expected<InputVerdict, ::HyphaStatus> verdictFromRaw(int32_t verdict)
+inline std::expected<InputVerdict, ::HyphaStatus> verdictFromRaw(uint32_t verdict)
 {
     if (verdict == HYPHA_CYCLE_VERDICT_USABLE) {
         return InputVerdict::Usable;
@@ -312,8 +314,15 @@ inline Duration periodFromHz(Hz rate)
 /// @brief Destroys a cycle that setup did not finish; a refusal is logged.
 struct CycleSetupGuard
 {
-    HyphaCycle* cycle;
+    HyphaCycle* cycle{nullptr};
     bool        armed{true};
+
+    explicit CycleSetupGuard(HyphaCycle* created) : cycle(created)
+    {
+    }
+
+    CycleSetupGuard(const CycleSetupGuard&) = delete;
+    CycleSetupGuard& operator=(const CycleSetupGuard&) = delete;
 
     ~CycleSetupGuard() noexcept
     {

@@ -100,7 +100,6 @@ fn a_recording_of_two_versions_on_one_name_is_replayed_on_two_streams() {
     let (mut first, mut second) = subscribers(&bus, &topic, 16);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)
@@ -156,7 +155,6 @@ fn a_lockstep_replay_counts_the_queue_of_each_stream_on_its_own() {
     let (mut first, mut second) = subscribers(&bus, &topic, 4);
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
-        .env("HYPHA_ENABLE_LOCKSTEP", "1")
         .arg("play")
         .arg("--input")
         .arg(&path)

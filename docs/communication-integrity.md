@@ -10,7 +10,7 @@ detects, and an engineer who changes the frame checks.
 
 - hypha is SIL 0 middleware and claims no compliance with IEC 61784-3. This document records
   the design, so that a safety argument made elsewhere can cite facts; how to use hypha in a
-  safety function is [failure-analysis.md](failure-analysis.md) §6.
+  safety function is [safety-manual.md](safety-manual.md).
 - The transport is treated as an untrusted channel inside a closed system: every
   process that can reach the shared memory is trusted (a black channel, see
   [requirements-specification.md](requirements-specification.md)). hypha detects
@@ -37,11 +37,13 @@ its check.
 
 The payload is the ROS 1 serialized message. The library never decodes it.
 
-The CRC-32C is computed by the `crc-fast` crate: the CPU's CRC-32C instructions fused
-with carry-less multiplication (PMULL on aarch64, PCLMULQDQ on x86_64), chosen at run
-time, and a table on a CPU with neither. Every path gives the standard CRC-32C:
-`hypha_wire/crc32c_check_value` pins it to the published check values and to
-`crc32c` 0.6.8, the implementation before, so frames of either build verify in the other.
+The CRC-32C is computed in-tree by `hypha_wire::crc32c` (#568, zero runtime
+dependencies): the CPU's CRC-32C instructions fused with carry-less multiplication (PMULL
+and optional SHA3 EOR3 on aarch64, PCLMULQDQ on x86_64), chosen at run time, with a
+CRC-only fallback and a safe-Rust slice-by-8 table fallback generated at compile time.
+Every selectable path gives the standard CRC-32C: `hypha_wire/crc32c_check_value` pins
+every path supported by the host, including the software table, to the published check
+values and to `crc32c` 0.6.8, so frames of either build verify in the other.
 
 The code costs one read of the payload at each end: the publisher's at each send, and
 each subscriber endpoint's at each frame it takes. Two subscribers of one topic in one
@@ -53,23 +55,6 @@ the code of a 15 MiB payload read from memory takes 0.33 ms, less than a `memcpy
 it (0.39 ms), and that of a 64-byte message 18 ns. Linux aarch64 on the same machine
 takes the same path and, measured in a container under heavy load, about half the time of
 a `memcpy` of the payload. x86_64 is not measured.
-
-### 2.1 Service frames
-
-A service's request and its response carry the same header and checks, sealed for
-their role (`docs/design/native-services.md` §5): a request for
-`<service>␟request`, a response for `<service>␟response␟<client id>␟<request sequence>`,
-`␟` the unit separator U+001F that no name holds. A response therefore verifies only
-against the request it answers, never as a request, a topic frame or the answer to
-another call. A response carries the sequence of the request it answers, so neither
-direction counts a sequence gap. The response flags carry the answer's kind inside the
-CRC: an answer, a refusal or a failure.
-
-A response that does not verify ends its call `ServerLost` with `invalid response:
-<check>` (crc, schema, sequence, flags) and is counted; a request that does not verify,
-or is above its bound, is refused with `invalid request: <check>` and counted, never
-dropped as if the server had left. Each call ends in exactly one outcome (FSR-42): the
-table of cpp-api.md §8.2.
 
 ## 3. Faults and the check that covers each
 
@@ -101,12 +86,10 @@ Notes:
   A frame of another message type, or of another version of the same type, is on another
   stream: it never reaches the subscriber, so it is no fault and no counter grows. A
   frame that does reach it with another `schema_hash` came from a sender that stamped a
-  schema other than its stream's, and is a `schema_mismatch`. A publisher of another
-  definition is detected all the same: the subscriber counts the other definitions of its
-  topic that a live publisher sends (`topic.other_schemas`), also while its own definition
-  is published too, within a second while the node runs and "not checked" before; while
-  its own stream has no publisher it also logs them after its no-publisher delay
-  (cpp-api.md §5). `hypha top` names them from its own listing of the bus.
+  schema other than its stream's, and is a `schema_mismatch`. A subscriber whose own
+  stream has no publisher logs that after its no-publisher delay (cpp-api.md §5), and its
+  input is marked by input supervision. `hypha topic list -v` and `hypha top` name the
+  other definitions of a topic from their own listing of the bus.
 - Each check covers its own faults, and none stands in for another. The CRC says
   nothing about order, the sequence nothing about age, and the send time nothing
   about content.

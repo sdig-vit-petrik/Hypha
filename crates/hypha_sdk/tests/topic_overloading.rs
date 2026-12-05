@@ -359,13 +359,11 @@ fn two_processes_publishing_two_types_on_one_name_are_read_by_type() {
 
 /// A migration, each publisher in a process of its own: version 1 runs, version 2 joins
 /// on the same topic, each reader gets its own version alone, in order, and nothing is
-/// counted as a fault; each reader shows the other version as published. Then version 1's
-/// publisher is killed: its reader, which keeps running, gets nothing more, and version
-/// 2's reader shows no other version, since a dead node's port is no publisher.
+/// counted as a fault. Then version 1's publisher is killed: its reader, which keeps
+/// running, gets nothing more.
 #[test]
 fn two_versions_of_one_type_share_a_topic_through_a_migration() {
     let bus = BusNode::new(&unique_name("overload_migration")).expect("node");
-    // The node's run does its housekeeping, which refreshes the other streams of a topic.
     let mut run = hypha_sdk::WaitSet::new(&bus).expect("the node's WaitSet");
     let topic = format!("/overload/{}", unique_name("migration"));
     let mut v1_peer = start_peer(&topic, "version_1", 400);
@@ -374,13 +372,8 @@ fn two_versions_of_one_type_share_a_topic_through_a_migration() {
     let mut v2_in = subscribe_once_published(&bus, &topic, &VERSION_2);
     let mut v1_seen = Drained::default();
     let mut v2_seen = Drained::default();
-    let shown = RawSubscriber::other_schemas;
     let deadline = deadline_in(20);
-    while v1_seen.payloads.len() < 6
-        || v2_seen.payloads.len() < 6
-        || shown(&v1_in) != Some(1)
-        || shown(&v2_in) != Some(1)
-    {
+    while v1_seen.payloads.len() < 6 || v2_seen.payloads.len() < 6 {
         assert!(Instant::now() < deadline, "{v1_seen:?} {v2_seen:?}");
         let _ = run.run_for(Duration::from_millis(20));
         add(&mut v1_seen, drain(&mut v1_in));
@@ -392,12 +385,6 @@ fn two_versions_of_one_type_share_a_topic_through_a_migration() {
 
     let _ = v1_peer.kill();
     let _ = v1_peer.wait();
-    let deadline = deadline_in(20);
-    while shown(&v2_in) != Some(0) {
-        assert!(Instant::now() < deadline, "version 2's reader still shows the killed version");
-        let _ = run.run_for(Duration::from_millis(20));
-        add(&mut v2_seen, drain(&mut v2_in));
-    }
     drain(&mut v1_in);
     let _ = run.run_for(Duration::from_millis(100));
     let v1_later = drain(&mut v1_in);

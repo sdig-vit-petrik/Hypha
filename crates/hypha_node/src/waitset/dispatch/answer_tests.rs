@@ -31,12 +31,11 @@ fn read(result: HyphaCallbackResult, running: bool) -> (Read, Option<HyphaStatus
         Progression::Stop => Read::Stop,
         Progression::Fail(_) => Read::Fail(failure.map_or(HyphaStatus::Ok, |(_, status)| status)),
     };
-    let (_, failed, _) = health.callback_counts();
-    let mut last = 0;
-    health.emit_metrics(&mut |name, value| {
-        if name == "node.last_callback_status" {
-            last = i32::try_from(value).unwrap_or(-1);
-        }
+    let (mut failed, mut last) = (0, 0);
+    health.emit_metrics(&mut |name, value| match name {
+        "node.callback_failures" => failed = value,
+        "node.last_callback_status" => last = i32::try_from(value).unwrap_or(-1),
+        _ => {}
     });
     (decision, (failed > 0).then(|| HyphaStatus::from_i32(last)))
 }
@@ -128,5 +127,4 @@ fn a_slow_callback_is_named_by_its_topic_its_timer_period_or_its_cycle() {
     assert_eq!(Subject::Timer(100_000_000).to_string(), "timer 100 ms");
     assert_eq!(Subject::Timer(2_500_000).to_string(), "timer 2.5 ms");
     assert_eq!(Subject::Cycle("ekf").to_string(), "cycle 'ekf'");
-    assert_eq!(Subject::Service("/reset").to_string(), "service '/reset'");
 }

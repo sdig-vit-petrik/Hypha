@@ -73,7 +73,7 @@ pub(crate) struct CycleInputSource {
     /// When the undecodable line was last written: at most once per 10 s.
     pub(crate) undecodable_logged: Mutex<Option<std::time::Instant>>,
     /// The receives of one simulated-time drain: every publisher queue of the input, plus
-    /// one. Fixed at creation: a wildcard resolves its topics once.
+    /// one. Fixed at creation.
     pub(super) sim_drain_limit: usize,
     /// The node's round bound (`HyphaNode::visible_before`): in the lockstep a drain puts
     /// into the history only the frames sent before it. Zero is no bound.
@@ -96,7 +96,7 @@ pub(crate) struct CycleInputSource {
 pub(crate) const PIN_MIN_BYTES: usize = 64 * 1024;
 
 /// The samples one subscriber may hold borrowed at once; a drain keeps one free to receive.
-const BORROWED_SAMPLES: usize = hypha_iceoryx2::MAX_BORROWED_SAMPLES;
+const BORROWED_SAMPLES: usize = crate::backend::MAX_BORROWED_SAMPLES;
 
 /// A received sample whose bytes the history reads where they arrived.
 struct InPlace(crate::subscriber::BackendSample);
@@ -161,6 +161,8 @@ impl CycleInputSource {
         let mut now = 0;
 
         let Some(history) = self.history.as_ref() else {
+            // COVERAGE: `check_input_source` builds the history together with the subscriber
+            // and no later code drops either, so a source with a subscriber has a history.
             return Err(Error::InvalidState);
         };
         let sim = clock == DrainClock::Simulated;
@@ -222,6 +224,8 @@ impl CycleInputSource {
                     Ok(DrainStep::Taken)
                 }
                 Ok(None) => Ok(DrainStep::Empty),
+                // COVERAGE: the backend fails a receive only on a fault of the transport itself,
+                // which no test can cause; the drain then returns the status to the step.
                 Err(crate::subscriber::ReceiveFailure::Transport(status)) => Err(status),
             }
         })
@@ -332,6 +336,8 @@ impl CycleInputSource {
                 }
                 Err(crate::subscriber::ReceiveFailure::Refused(_)) => Ok(DrainStep::Taken),
                 Ok(None) => Ok(DrainStep::Empty),
+                // COVERAGE: the backend fails a receive only on a fault of the transport itself,
+                // which no test can cause; the drain then returns the status to the step.
                 Err(crate::subscriber::ReceiveFailure::Transport(status)) => Err(status),
             }
         })?;
@@ -373,7 +379,8 @@ pub fn input_source_in_place(source: &HyphaInputSource) -> (usize, u64) {
 /// back with the error.
 ///
 /// # Errors
-/// `InvalidArgument` for a subscriber of another node or a queue too deep for a
+/// `InvalidTopic` for a subscriber of a pattern (`/*/state`): a cycle input reads named
+/// topics. `InvalidArgument` for a subscriber of another node or a queue too deep for a
 /// history; `InvalidOperation` for a subscriber that is already a source;
 /// `ResourceLimit` when the source list cannot grow; `InvalidState` while `set` runs;
 /// an error of the subscriber's claim.
@@ -397,13 +404,19 @@ fn check_input_source<'set>(
     set: &'set HyphaWaitSet,
     endpoint: Option<&HyphaSubscriber>,
 ) -> Result<CheckedSource<'set>, Error> {
+    if let Some(endpoint) = endpoint.filter(|endpoint| endpoint.topic.contains('*')) {
+        return Err(crate::last_error::refuse(
+            Error::InvalidTopic,
+            &format!("a cycle input reads named topics, not the pattern '{}'", endpoint.topic),
+        ));
+    }
     let history = match endpoint {
         None => None,
         Some(endpoint) => {
             // The queue plus one slot, so a drain of a full queue keeps the newest sample of
-            // the drain before it; a wildcard has one queue per topic. In replay every turn
-            // drains the queues, which then hold one chunk of each topic, and a `Latest`
-            // history keeps it and the newest sample before it
+            // the drain before it; a topic of several schemas has one queue per stream. In
+            // replay every turn drains the queues, which then hold one chunk of each, and a
+            // `Latest` history keeps it and the newest sample before it
             // (replay-flow-control.md §6.7). A queued binding adds its `perStep`
             // (`reserve_arrivals`).
             let depth = endpoint.port.topics_buffer_size().saturating_add(1);
@@ -414,6 +427,8 @@ fn check_input_source<'set>(
     let mut input_sources = set.input_sources_mut()?;
     input_sources.retain(|source| source.strong_count() > 0);
     if input_sources.try_reserve(1).is_err() {
+        // COVERAGE: growing the list by one fails only when the allocator is out of memory;
+        // the create is then refused with ResourceLimit.
         return Err(Error::ResourceLimit);
     }
     let node = set.node_address();

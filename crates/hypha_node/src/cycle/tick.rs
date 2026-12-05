@@ -1,4 +1,8 @@
-//! The cycle timer callback: capture, step, validate and dispatch.
+//! The cycle step driver: capture, step, validate and dispatch.
+//!
+//! The live cycle and the headless one (`step_cycle`) share the step call
+//! ([`call_step`]) and the post-step handling ([`apply_supervision`]). They differ only in
+//! where outputs go ([`CycleOutputs`]) and where time comes from.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -10,47 +14,54 @@ use hypha_cycle::{
 };
 
 use super::image::{
-    CycleOutputs, EmissionView, ImageView, OutputBuffer, SupervisionCopy, binding_report,
+    CycleOutputs, EmissionView, ImageView, LentMessage, OutputBuffer, SupervisionCopy,
+    binding_report,
 };
 use super::registration::{Cycle, CycleOutput, CycleStep};
 use super::source::{CycleInputSource, DrainClock};
 use super::state::CycleStepHandler;
 use super::types::{
-    HyphaCycleBindingHealth, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
-    HyphaCycleTime, HyphaSupervisionReport, StepCall,
+    DeadlineRequest, HyphaCycleBindingHealth, HyphaCycleBindingView, HyphaCycleHealth,
+    HyphaCycleHeldReport, HyphaCycleTime, HyphaSupervisionReport, StepCall,
 };
 use crate::loan::take_sequence;
 use crate::status::CallbackAction;
 use crate::status::{Error, HyphaStatus};
 
-/// What the step returned.
-#[derive(Default)]
-struct StepOutcome {
-    answer: Option<CallbackAction>,
-    /// Host monotonic duration of the SDK step call, when it was called.
-    duration_nanos: Option<u64>,
+/// The state of a cycle that one step reads and changes, live or headless.
+pub(super) struct StepFrame<'a> {
+    pub(super) inputs: &'a [Arc<CycleInputSource>],
+    pub(super) input_options: &'a [super::HyphaCycleBindingOptions],
+    pub(super) supervision: &'a mut [RefCell<SupervisionCopy>],
+    /// The loans the step holds, by token (`emission_lend`); empty between steps.
+    pub(super) lent: &'a mut Vec<Option<LentMessage>>,
+    pub(super) is_replay: bool,
+    /// Whether the step is a triggered cycle's.
+    pub(super) triggered: bool,
+}
+
+/// What one step left for its driver.
+pub(super) struct StepEnd<R> {
+    /// What the step body returned.
+    pub(super) answer: R,
+    /// The latched emission error; a reservation the step did not commit is `InvalidState`.
+    pub(super) error: Option<Error>,
     /// The wake-up the step asked for ([`EmissionView::deadline`]).
-    deadline: super::types::DeadlineRequest,
+    pub(super) deadline: DeadlineRequest,
     /// Whether the step changed the supervision of an input ([`ImageView::supervised`]).
-    supervised: bool,
+    pub(super) supervised: bool,
 }
 
 struct StepState<'a> {
     step: &'a mut dyn CycleStepHandler,
-    inputs: &'a [Arc<CycleInputSource>],
-    input_options: &'a [super::HyphaCycleBindingOptions],
-    supervision: &'a mut [RefCell<SupervisionCopy>],
+    frame: StepFrame<'a>,
     /// The cycle's outputs. A reserve takes its loan from the output's publisher.
     outputs: &'a [CycleOutput],
-    outcome: &'a mut StepOutcome,
-    services: &'a mut crate::service::CycleServices,
-    is_replay: bool,
-    /// Whether the step is a triggered cycle's.
-    triggered: bool,
+    /// The end of the step, when it ran: its answer and the host monotonic duration of the
+    /// SDK step call.
+    outcome: &'a mut Option<StepEnd<(CallbackAction, u64)>>,
     /// The `WaitSet` of the cycle: a failure the application requested holds the step's outputs.
     waitset: &'a crate::waitset::HyphaWaitSet,
-    /// The loans the step holds, by token (`emission_lend`); empty between steps.
-    lent: &'a mut Vec<Option<super::image::LentMessage>>,
     /// The host monotonic reading when the step returned: the transport stamp of its outputs.
     returned_at: &'a std::cell::Cell<Option<i64>>,
 }
@@ -63,10 +74,15 @@ pub(crate) fn cycle_timer_tick(
 ) -> CallbackAction {
     // A tick inside a tick, or inside a configuration call, is an invalid state.
     let Ok(mut state) = cycle.step_mut() else {
+        // COVERAGE: the step is borrowed only while a tick runs, and a second tick of the
+        // same cycle can come only from inside its step callback, which is given neither the
+        // `WaitSet` nor the cycle id it would tick through.
         return CallbackAction::Fail(Error::InvalidState);
     };
     let state: &mut CycleStep = &mut state;
     let Some(step) = state.callback.as_deref_mut() else {
+        // COVERAGE: the callback is `None` only while its cycle drops (`Drop for Cycle`), and
+        // nothing ticks a cycle that is dropping.
         return CallbackAction::Fail(Error::InvalidState);
     };
     let replay_cut = call.replay_cut();
@@ -76,10 +92,15 @@ pub(crate) fn cycle_timer_tick(
     if matches!(call, StepCall::Host { .. })
         && let Err(status) = super::source::drain_sources(&state.inputs, DrainClock::Host)
     {
+        // COVERAGE: a host drain fails only on a transport receive fault (`CycleInputSource`
+        // drain), which no test can cause; the step does not run and the run fails.
         return CallbackAction::Fail(status);
     }
     let is_replay = replay_cut.is_some();
     let Ok(replay_cut_nanos) = replay_cut.map(u64::try_from).transpose() else {
+        // COVERAGE: a replay cut is a simulated-time reading, and simulated time is never
+        // negative (`clock_set_sim_time` refuses it and a `/clock` frame carries unsigned
+        // seconds), so the conversion cannot fail.
         return CallbackAction::Fail(Error::InvalidState);
     };
     let outputs: &[CycleOutput] = &state.outputs;
@@ -104,21 +125,21 @@ pub(crate) fn cycle_timer_tick(
     let supervision = &mut state.supervision;
     let emissions = &mut state.emissions;
     let cycle_name = cycle.name();
-    let mut step_outcome = StepOutcome::default();
+    let mut step_outcome = None;
     let returned_at = std::cell::Cell::new(None);
-    state.services.begin(step_nanos, replay_cut, Some(&set.node().transport));
     let mut step_state = StepState {
         step,
-        inputs,
-        input_options,
-        supervision,
+        frame: StepFrame {
+            inputs,
+            input_options,
+            supervision,
+            lent: &mut state.lent,
+            is_replay,
+            triggered: trigger_step.is_some(),
+        },
         outputs,
         outcome: &mut step_outcome,
-        services: &mut state.services,
-        is_replay,
-        triggered: trigger_step.is_some(),
         waitset: set,
-        lent: &mut state.lent,
         returned_at: &returned_at,
     };
 
@@ -135,11 +156,8 @@ pub(crate) fn cycle_timer_tick(
             send_output(outputs, index, loan, (returned_at.get(), step_nanos), &mut send_stamps)
         },
     );
-    // Answers and calls leave after the outputs, and only from a step that sent them (FSR-38).
-    let answers_leave =
-        result.is_ok() && step_outcome.answer.is_some_and(CallbackAction::sends_outputs);
-    state.services.finish(answers_leave, cycle_name);
-    state.deadline_request = step_outcome.deadline;
+    state.deadline_request =
+        step_outcome.as_ref().map_or(DeadlineRequest::Keep, |end| end.deadline);
 
     // A replay step that lost samples is not faithful, so it fails, after its
     // supervision and health are applied. Outside the lockstep nothing paces the inputs,
@@ -151,23 +169,24 @@ pub(crate) fn cycle_timer_tick(
         _ => Ok(()),
     };
     // A step that changed no supervision left nothing to apply.
-    if step_outcome.supervised {
-        apply_rejections(cycle_name, inputs, &state.port_names, runtime, supervision);
-        apply_supervision(&state.input_rows, &state.input_options, runtime, supervision);
+    if step_outcome.as_ref().is_some_and(|end| end.supervised) {
+        let port_names = &state.port_names;
+        apply_supervision(runtime, supervision, |index, newly| {
+            note_undecodable(cycle_name, inputs, port_names, index, newly);
+        });
     }
-    if let Some(duration_nanos) = step_outcome.duration_nanos {
+    if let Some(StepEnd { answer: (_, duration_nanos), .. }) = step_outcome {
         // An overrun is a host-time fact: under simulated time a slow step slows the clock.
         let host_rate = !hypha_time::is_sim_time() && !is_replay;
         let period = if host_rate { u64::try_from(cycle.period_nanos()).unwrap_or(0) } else { 0 };
         runtime.record_step(duration_nanos, period);
-        cycle.snapshots.record_step_time(duration_nanos, timing.capture_steady_nanos);
     }
     log_judgement_events(cycle_name, inputs, &state.port_names, input_options, runtime);
     store_health(cycle, inputs, input_options, runtime, is_replay);
     match (result, fidelity) {
         (Err(status), _) => CallbackAction::Fail(Error::from_code(status)),
         (Ok(()), Err(status)) => CallbackAction::Fail(status),
-        (Ok(()), Ok(())) => step_outcome.answer.unwrap_or(CallbackAction::Continue),
+        (Ok(()), Ok(())) => step_outcome.map_or(CallbackAction::Continue, |end| end.answer.0),
     }
 }
 
@@ -186,8 +205,40 @@ pub fn cycle_tick(
     cycle_timer_tick(&held, set, StepCall::Host { scheduled_nanos: 0, missed_periods })
 }
 
+/// Call `body` with the image of `captures` and an emission view onto `outputs`, then
+/// close the step: a reservation it did not commit latches `InvalidState`, and a loan it did
+/// not send goes back unsent. The staged messages stay in `emissions` for the driver.
+pub(super) fn call_step<R>(
+    frame: &mut StepFrame<'_>,
+    captures: &[BindingCapture],
+    emissions: &mut Vec<StagedMessage<Option<OutputBuffer>>>,
+    outputs: CycleOutputs<'_>,
+    budget: &mut EmissionBudget<'_>,
+    body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
+) -> StepEnd<R> {
+    let mut emission = EmissionView::new(emissions, outputs, budget, &mut *frame.lent);
+    emission.triggered = frame.triggered;
+    let image = ImageView::new(
+        captures,
+        frame.inputs,
+        frame.input_options,
+        &mut *frame.supervision,
+        frame.is_replay,
+    );
+    let answer = body(&image, &mut emission);
+    if emission.open && emission.error.is_none() {
+        emission.error = Some(Error::InvalidState);
+    }
+    emission.lent.clear();
+    StepEnd {
+        answer,
+        error: emission.error,
+        deadline: emission.deadline,
+        supervised: image.supervised.get(),
+    }
+}
+
 /// Call the SDK step and turn its answer into the emissions to dispatch.
-///
 ///
 /// A latched emission error wins over a successful callback result. A callback
 /// that stops the run or continues with a status authorizes no publication.
@@ -198,92 +249,91 @@ fn run_step(
     budget: &mut EmissionBudget<'_>,
     state: &mut StepState<'_>,
 ) -> Result<(), i32> {
-    let mut emission = EmissionView::new(
-        emissions,
-        CycleOutputs::Live(state.outputs),
-        budget,
-        state.services,
-        &mut *state.lent,
-    );
-    emission.triggered = state.triggered;
-    let image = ImageView::new(
-        captures,
-        state.inputs,
-        state.input_options,
-        state.supervision,
-        state.is_replay,
-    );
     let abi_time = abi_time(time);
-    let called_at = hypha_time::steady_now().nanos();
-    let answer = state.step.step(&image, &abi_time, &mut emission);
-    let returned_at = hypha_time::steady_now().nanos();
-    state.returned_at.set(Some(returned_at));
-    state.outcome.answer = Some(answer);
-    state.outcome.deadline = emission.deadline;
-    state.outcome.supervised = image.supervised.get();
-    // The monotonic clock never runs back, so the difference is never negative.
-    let duration = u64::try_from(returned_at.saturating_sub(called_at)).unwrap_or(0);
-    state.outcome.duration_nanos = Some(duration);
-    // A reservation the callback did not commit fails the step; a loan it did not send
-    // goes back unsent.
-    if emission.open && emission.error.is_none() {
-        emission.error = Some(Error::InvalidState);
-    }
-    emission.lent.clear();
+    let step = &mut *state.step;
+    let outputs = CycleOutputs::Live(state.outputs);
+    let returned = state.returned_at;
+    let end =
+        call_step(&mut state.frame, captures, emissions, outputs, budget, |image, emission| {
+            let called_at = hypha_time::steady_now().nanos();
+            let answer = step.step(image, &abi_time, emission);
+            let returned_at = hypha_time::steady_now().nanos();
+            returned.set(Some(returned_at));
+            // The monotonic clock never runs back, so the difference is never negative.
+            (answer, u64::try_from(returned_at.saturating_sub(called_at)).unwrap_or(0))
+        });
+    let (answer, error) = (end.answer.0, end.error);
+    *state.outcome = Some(end);
     if state.waitset.failure_requested() {
-        emission.emissions.clear();
+        emissions.clear();
         return Err(HyphaStatus::ApplicationFailed as i32);
     }
-    if let Some(error) = emission.error {
+    if let Some(error) = error {
         return Err(error as i32);
     }
     // An unknown action of a C step is refused where it returns ([`CallbackAction::of_step`]).
     match answer {
         CallbackAction::Continue => Ok(()),
         CallbackAction::ContinueAfter(_) | CallbackAction::Stop | CallbackAction::StopAfter(_) => {
-            emission.emissions.clear();
+            emissions.clear();
             Ok(())
         }
         CallbackAction::Fail(error) => Err(error as i32),
     }
 }
 
-/// Apply the samples the finished step rejected as undecodable, and log the undecodable
+/// Apply what the finished step changed in the supervision of its inputs: the samples it
+/// rejected as undecodable, then its alive updates. `rejected` hears each input
+/// that rejected a sample, with how many no other port of its source had rejected before.
+pub(super) fn apply_supervision(
+    runtime: &mut CycleRuntime,
+    copies: &mut [RefCell<SupervisionCopy>],
+    mut rejected: impl FnMut(usize, u64),
+) {
+    for (index, copy) in copies.iter_mut().enumerate() {
+        let copy = copy.get_mut();
+        let (sequences, newly) = copy.take_rejected();
+        if !sequences.is_empty() {
+            for sequence in sequences {
+                runtime.reject_sample(index, sequence);
+            }
+            rejected(index, newly);
+        }
+        let update = std::mem::take(&mut copy.update);
+        if let Some(value) = update.alive {
+            runtime.apply_alive(index, value);
+        }
+    }
+}
+
+/// Count the `newly` undecodable samples of live input `index`, and log the undecodable
 /// line for the first such sample of an input, then at most once per 10 s.
-fn apply_rejections(
+fn note_undecodable(
     cycle_name: &str,
     inputs: &[Arc<CycleInputSource>],
     port_names: &[String],
-    runtime: &mut CycleRuntime,
-    copies: &mut [RefCell<SupervisionCopy>],
+    index: usize,
+    newly: u64,
 ) {
-    for (index, copy) in copies.iter_mut().enumerate() {
-        let (rejected, newly) = copy.get_mut().take_rejected();
-        if rejected.is_empty() {
-            continue;
-        }
-        for sequence in rejected {
-            runtime.reject_sample(index, sequence);
-        }
-        let Some(source) = inputs.get(index) else {
-            continue;
-        };
-        let count = source.undecodable.fetch_add(newly, std::sync::atomic::Ordering::AcqRel);
-        let count = count.wrapping_add(newly);
-        let mut logged = crate::locked(&source.undecodable_logged);
-        let now = std::time::Instant::now();
-        let due = logged.is_none_or(|at| now.duration_since(at) >= UNDECODABLE_LOG_INTERVAL);
-        let log_now = newly > 0 && due;
-        if !log_now {
-            continue;
-        }
-        *logged = Some(now);
-        drop(logged);
-        let port = port_names.get(index).map_or("", String::as_str);
-        let subject = input_subject(cycle_name, port, &source.topic);
-        let data_type = source.subscriber.as_deref().map_or("", |s| s.data_type.as_str());
-        log::warn!(target: "hypha", "hypha: {subject}: a sample did not decode as {data_type}; dropped ({count} so far)");
+    let Some(source) = inputs.get(index) else {
+        // COVERAGE: `index` counts the supervision copies, which a cycle keeps one per input,
+        // so it always names an input.
+        return;
+    };
+    let count = source.undecodable.fetch_add(newly, std::sync::atomic::Ordering::AcqRel);
+    let count = count.wrapping_add(newly);
+    let mut logged = crate::locked(&source.undecodable_logged);
+    let now = std::time::Instant::now();
+    let due = logged.is_none_or(|at| now.duration_since(at) >= UNDECODABLE_LOG_INTERVAL);
+    if newly == 0 || !due {
+        return;
     }
+    *logged = Some(now);
+    drop(logged);
+    let port = port_names.get(index).map_or("", String::as_str);
+    let subject = input_subject(cycle_name, port, &source.topic);
+    let data_type = source.subscriber.as_deref().map_or("", |s| s.data_type.as_str());
+    log::warn!(target: "hypha", "hypha: {subject}: a sample did not decode as {data_type}; dropped ({count} so far)");
 }
 
 /// The least time between two undecodable lines of one input.
@@ -298,31 +348,6 @@ pub(super) fn input_subject(cycle_name: &str, port: &str, topic: &str) -> String
     }
 }
 
-fn apply_supervision(
-    rows: &[crate::introspection::IntrospectionRow],
-    options: &[super::types::HyphaCycleBindingOptions],
-    runtime: &mut CycleRuntime,
-    updates: &mut [RefCell<SupervisionCopy>],
-) {
-    for (index, copy) in updates.iter_mut().enumerate() {
-        let update = std::mem::take(&mut copy.get_mut().update);
-        if let Some(value) = update.alive {
-            runtime.apply_alive(index, value);
-        }
-        if let Some(ignored) = update.ignored {
-            let before = runtime
-                .binding_capture(index)
-                .and_then(|capture| capture.supervision())
-                .map(hypha_cycle::Supervision::ignored);
-            runtime.set_ignored(index, ignored);
-            if before == Some(ignored) {
-                continue;
-            }
-            super::state::refresh_input_row(rows, options, runtime, index);
-        }
-    }
-}
-
 /// Log each judgement change of a wired input in the finished step, once.
 fn log_judgement_events(
     cycle_name: &str,
@@ -332,18 +357,19 @@ fn log_judgement_events(
     runtime: &mut CycleRuntime,
 ) {
     for (index, source) in inputs.iter().enumerate() {
-        let events = runtime.take_judgement_events(index);
-        let no_event = events.iter().all(Option::is_none);
-        if no_event || source.subscriber.is_none() {
+        let Some(event) = runtime.take_judgement_event(index) else {
+            continue;
+        };
+        if source.subscriber.is_none() {
+            // COVERAGE: an input without a subscriber is unwired and never judged: it has no
+            // silence limit, so it stays waiting, and waiting raises no event.
             continue;
         }
         let port = port_names.get(index).map_or("", String::as_str);
         let subject = input_subject(cycle_name, port, &source.topic);
         let advisory = input_options.get(index).is_some_and(|options| options.optional != 0);
-        for event in events.into_iter().flatten() {
-            let (level, text) = hypha_cycle::judgement_line(&subject, event, advisory);
-            log::log!(target: "hypha", level, "hypha: {text}");
-        }
+        let (level, text) = hypha_cycle::judgement_line(&subject, event, advisory);
+        log::log!(target: "hypha", level, "hypha: {text}");
     }
 }
 
@@ -418,7 +444,7 @@ pub(crate) enum Losses {
     /// In the replay lockstep: the step is not faithful and fails the run, unless only
     /// advisory inputs lost samples.
     Fail,
-    /// In an open-loop playback (no `HYPHA_ENABLE_LOCKSTEP`): warned of.
+    /// In an open-loop playback (`HYPHA_OPEN_LOOP=1`): warned of.
     Warn,
 }
 
@@ -426,9 +452,13 @@ pub(crate) enum Losses {
 /// than `bound_nanos` past `cut_nanos`.
 pub(crate) fn report_time_base(cycle: &Cycle, cut_nanos: i64, bound_nanos: u64) {
     let Ok(cut) = u64::try_from(cut_nanos) else {
+        // COVERAGE: the cut is a counted deadline of a simulated clock, which is never
+        // negative; a negative cut would report nothing.
         return;
     };
     let Ok(step) = cycle.step_ref() else {
+        // COVERAGE: the replay timer reports between steps of the cycle, never inside one, so
+        // the step is not borrowed for a change.
         return;
     };
     let now = Instant::now();
@@ -441,6 +471,8 @@ pub(crate) fn report_time_base(cycle: &Cycle, cut_nanos: i64, bound_nanos: u64) 
         let line = fidelity.record_time_base(&source.topic, ahead, bound_nanos, now);
         drop(fidelity);
         if let Some(text) = line {
+            // COVERAGE: the line only writes the text of `record_time_base`, which hypha_cycle
+            // tests; seeing it needs a log sink, and one process takes one `[log]` table.
             log::warn!(target: "hypha", "hypha: {text}");
         }
     }
@@ -487,6 +519,8 @@ fn send_output(
 
 fn classify_output_error(status: HyphaStatus) -> OutputError {
     if status == HyphaStatus::PoolExhausted {
+        // COVERAGE: a sent loan reports a full pool only from its transport; the backend send
+        // never does, as a full pool is found at the loan.
         OutputError::PoolExhausted
     } else {
         OutputError::Failure(status as i32)
@@ -537,6 +571,8 @@ fn store_health(
     }
     for (index, item) in last_step.bindings.iter_mut().enumerate() {
         let Some(capture) = runtime.binding_capture(index) else {
+            // COVERAGE: the view list holds one view per binding, pushed with the binding, so
+            // the runtime has a capture for every index.
             continue;
         };
         let input = inputs.get(index).map(Arc::as_ref);
@@ -580,7 +616,7 @@ pub(super) fn binding_view(
             held_sequence: held.held_sequence.unwrap_or(0),
         },
         supervision: supervision.map_or_else(HyphaSupervisionReport::default, |state| {
-            HyphaSupervisionReport { faults: state.faults(), ignored: u8::from(state.ignored()) }
+            HyphaSupervisionReport { faults: state.faults() }
         }),
         ok: u8::from(capture.ok(counts, supervision)),
         age_nanos: capture.age_nanos,

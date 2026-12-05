@@ -1,7 +1,6 @@
 #include "hypha/backend/cycle.h"
 #include "hypha/backend/endpoint_factory.h"
 #include "hypha/backend/raw_publisher.h"
-#include "hypha/backend/service.h"
 #include "hypha/backend/session.h"
 #include "hypha/backend/subscriber_handle.h"
 #include "hypha/backend/text_readers.h"
@@ -280,7 +279,7 @@ hypha::SubscriberMetrics SubscriberHandle::counters() const
     if (subscriber == nullptr) {
         return metrics;
     }
-    static_assert(sizeof(HyphaSubscriberCounters) == 9 * sizeof(uint64_t));
+    static_assert(sizeof(HyphaSubscriberCounters) == 8 * sizeof(uint64_t));
     HyphaSubscriberCounters raw{};
     require(Status(hypha_subscriber_counters(subscriber, &raw)), "subscriber counters");
     metrics.sequenceGap = raw.sequence_gap;
@@ -291,9 +290,6 @@ hypha::SubscriberMetrics SubscriberHandle::counters() const
     metrics.loanBudget = raw.loan_budget;
     metrics.loanHeld = raw.loan_held;
     metrics.loanRefused = raw.loan_refused;
-    if (raw.other_schemas != HYPHA_NOT_CHECKED) {
-        metrics.otherSchemas = raw.other_schemas;
-    }
     return metrics;
 }
 
@@ -628,112 +624,6 @@ InputSupervisionResult bindInputSupervision(const InputSupervisionRequest& reque
     result.silenceNanos = attached.limits.silence_nanos;
     result.detail = std::move(detail);
     return result;
-}
-
-std::string ServiceDeclaration::describe(const char* table) const
-{
-    return this->literal ? "service '" + this->name + "'"
-                         : std::string("ports.") + table + "." + this->name;
-}
-
-HyphaServiceDesc descriptionOf(const ServiceDeclaration& declaration)
-{
-    HyphaServiceDesc desc{};
-    desc.name = declaration.name.data();
-    desc.name_len = declaration.name.size();
-    desc.literal = declaration.literal ? 1 : 0;
-    desc.type_name = declaration.typeName.data();
-    desc.type_name_len = declaration.typeName.size();
-    desc.md5 = declaration.md5.data();
-    desc.md5_len = declaration.md5.size();
-    const ServicePolicy& policy = declaration.policy;
-    desc.policy.name = policy.name.data();
-    desc.policy.name_len = policy.name.size();
-    desc.policy.clients = policy.clients;
-    desc.policy.outstanding = policy.outstanding;
-    desc.policy.request_bytes = policy.requestBytes;
-    desc.policy.response_bytes = policy.responseBytes;
-    desc.policy.timeout_nanos = static_cast<uint64_t>(std::max<int64_t>(policy.timeout.nanos(), 0));
-    desc.request_definition = declaration.requestDefinition.data();
-    desc.request_definition_len = declaration.requestDefinition.size();
-    desc.response_definition = declaration.responseDefinition.data();
-    desc.response_definition_len = declaration.responseDefinition.size();
-    return desc;
-}
-
-void throwServiceFailure(const ServiceDeclaration& declaration, const char* table, Status status)
-{
-    const std::string text = detail::failureText(declaration.describe(table), status, lastError());
-    const bool        configuration = status == Status::QosMismatch
-                                   || (!declaration.literal && status == Status::InvalidArgument);
-    if (configuration) {
-        throw ConfigError(text);
-    }
-    throw std::runtime_error(text);
-}
-
-HyphaNode* serviceNode(const ServiceDeclaration& declaration, const char* table)
-{
-    HyphaNode* node = nodeHandle();
-    if (node == nullptr) {
-        throw std::runtime_error(
-            detail::failureText(declaration.describe(table), Status::InvalidState)
-            + ": no session exists; create a named hypha::Node first"
-        );
-    }
-    return node;
-}
-
-UniqueServer createServer(
-    const ServiceDeclaration& declaration,
-    HyphaServeCallback        serve,
-    void*                     context,
-    HyphaContextRelease       release
-)
-{
-    HyphaNode* node = nullptr;
-    try {
-        node = serviceNode(declaration, "servers");
-    } catch (...) {
-        if (release != nullptr) {
-            release(context);
-        }
-        throw;
-    }
-    const HyphaServiceDesc desc = descriptionOf(declaration);
-    UniqueServer           server;
-    const Status           status =
-        hypha_service_server_create(node, &desc, serve, context, release, server.put());
-    if (status != Status::Ok) {
-        throwServiceFailure(declaration, "servers", status);
-    }
-    return server;
-}
-
-UniqueClient createClient(const ServiceDeclaration& declaration)
-{
-    HyphaNode*             node = serviceNode(declaration, "clients");
-    const HyphaServiceDesc desc = descriptionOf(declaration);
-    UniqueClient           client;
-    const Status           status = hypha_service_client_create(node, &desc, client.put());
-    if (status != Status::Ok) {
-        throwServiceFailure(declaration, "clients", status);
-    }
-    return client;
-}
-
-HyphaClientStatus clientStatus(const HyphaClient* client)
-{
-    HyphaClientStatus status{};
-    if (client != nullptr) {
-        require(Status(hypha_client_status(client, &status)), "service client status");
-    }
-    return status;
-}
-
-void throwCallFailure(std::string_view what, Status status)
-{
-    throw std::runtime_error(detail::failureText(what, status, lastError()));
 }
 
 }  // namespace hypha::backend

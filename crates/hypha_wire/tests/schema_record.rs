@@ -4,9 +4,10 @@
     clippy::indexing_slicing,
     reason = "a failing test stops with its message"
 )]
+use hypha_wire::crc32c::crc32c;
 use hypha_wire::schema_record::{
-    MAX_SCHEMA_RECORD_LEN, SchemaRecordError, parse_half_record, parse_schema_record,
-    schema_record_frame_len, write_half_record, write_schema_record,
+    MAX_SCHEMA_RECORD_LEN, SchemaRecordError, parse_schema_record, schema_record_frame_len,
+    write_schema_record,
 };
 
 const TYPE: &str = "std_msgs/String";
@@ -44,6 +45,53 @@ fn invalid_fields_are_rejected() {
 }
 
 #[test]
+fn a_data_type_longer_than_its_u16_length_field_is_rejected() {
+    let longest = "t".repeat(usize::from(u16::MAX));
+    let too_long = "t".repeat(usize::from(u16::MAX) + 1);
+    let mut bytes = vec![0; MAX_SCHEMA_RECORD_LEN];
+    // The longest name still fits its field; the record is then too large for the limit.
+    assert_eq!(
+        write_schema_record(&mut bytes, &longest, MD5, DEF),
+        Err(SchemaRecordError::OversizedRecord)
+    );
+    assert_eq!(
+        write_schema_record(&mut bytes, &too_long, MD5, DEF),
+        Err(SchemaRecordError::WrongType)
+    );
+}
+
+/// A record with the given payload parts, sealed with the right magic and CRC-32C.
+fn sealed_record(data_type: &[u8], md5: &[u8], definition: &[u8]) -> Vec<u8> {
+    let mut record = 0x3558_4F49_u32.to_le_bytes().to_vec();
+    record.extend([0; 40]);
+    record.extend(u16::try_from(data_type.len()).unwrap().to_le_bytes());
+    for part in [data_type, md5, definition] {
+        record.extend(part);
+    }
+    let crc = crc32c(&record);
+    record.extend(crc.to_le_bytes());
+    record
+}
+
+#[test]
+fn a_sealed_record_the_writer_would_refuse_is_read_back_or_rejected_by_its_content() {
+    let record = sealed_record(TYPE.as_bytes(), MD5.as_bytes(), DEF.as_bytes());
+    assert_eq!(parse_schema_record(&record).unwrap().definition(), DEF);
+    // An empty definition is well formed on the wire and refused as a schema.
+    let empty = sealed_record(TYPE.as_bytes(), MD5.as_bytes(), b"");
+    assert_eq!(parse_schema_record(&empty), Err(SchemaRecordError::EmptyDefinition));
+    // The definition text must be UTF-8.
+    let binary = sealed_record(TYPE.as_bytes(), MD5.as_bytes(), &[0xFF, 0xFE]);
+    assert_eq!(parse_schema_record(&binary), Err(SchemaRecordError::InvalidUtf8));
+}
+
+#[test]
+fn a_record_over_the_size_limit_is_rejected_before_it_is_read() {
+    let bytes = vec![0; MAX_SCHEMA_RECORD_LEN + 1];
+    assert_eq!(parse_schema_record(&bytes), Err(SchemaRecordError::OversizedRecord));
+}
+
+#[test]
 fn short_output_is_rejected() {
     let mut bytes = vec![0; 36];
     assert_eq!(
@@ -66,20 +114,4 @@ fn only_lower_case_hex_md5_is_an_identity() {
     );
     let mut bytes = vec![0; MAX_SCHEMA_RECORD_LEN];
     assert_eq!(write_schema_record(&mut bytes, TYPE, upper, DEF), Err(SchemaRecordError::WrongMd5));
-}
-
-#[test]
-fn the_record_of_a_service_half_may_hold_an_empty_definition() {
-    let size = schema_record_frame_len(TYPE.len(), MD5.len(), 0).unwrap();
-    let mut bytes = vec![0; size];
-    assert_eq!(write_half_record(&mut bytes, TYPE, MD5, "").unwrap(), size);
-    let parsed = parse_half_record(&bytes).unwrap();
-    assert_eq!((parsed.data_type(), parsed.md5(), parsed.definition()), (TYPE, MD5, ""));
-    // A topic's record still holds a definition.
-    assert_eq!(parse_schema_record(&bytes), Err(SchemaRecordError::EmptyDefinition));
-    assert_eq!(
-        write_half_record(&mut bytes, "", MD5, ""),
-        Err(SchemaRecordError::WrongType),
-        "the other fields are still checked"
-    );
 }

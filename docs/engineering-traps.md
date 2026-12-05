@@ -31,22 +31,22 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `max_depth`, 32 for `default`), and a larger one is refused with `ResourceLimit`.
   A stale segment keeps old limits and fails the open; run `hypha clean` with the domain stopped
   (`./clean-shm.sh` for every domain of the host) after changing a value or upgrading hypha.
-- **A growable publisher keeps bookkeeping of 8 bytes per pool sample for each of 32 segments,
-  and reserves its pool at its first slot size.** iceoryx2's `PowerOfTwo` allocation sizes its
-  bookkeeping for every segment it could create: the publisher's reference counters and segment
-  table, and each subscriber connection's segment table and used-chunk list. Upstream allows 255
-  segments; hypha patches it to 32 (`vendor/README.md`), since a growth jumps to the next power
-  of two that fits. The publisher's share is pool samples × 8 bytes × 32, where the pool is
-  `subscribers × (max_depth + 2) + 1 + loans` (`qos::pool_samples`), where `subscribers` is
-  `max_subscribers` plus the 3 reserved observer slots (`qos::subscriber_capacity`). For the
-  `default` policy that is 649 samples, about 166 KB per growable publisher; for the framework
-  topics 1,091 samples, about 280 KB. The data segment itself is pool samples × (first slot
-  size + 104 B of headers): 4096 B unless the endpoint names `initial_payload` (C ABI
-  `HyphaQos::initial_payload`, C++ `Qos::initialPayload`), so a topic of 200 B messages
-  reserves 20 times what it uses. A past-the-limit growth fails the loan (`OutOfMemory`). A variable-size endpoint is growable unless it names a
-  byte limit (`max_payload_dynamic`, or `PayloadCapacity::Bounded` in Rust); a bounded one uses
-  `AllocationStrategy::Static`, which reserves address space of samples × limit, and only
-  written samples are resident. A fixed-size type is bounded to its exact size from its
+- **On macOS and Windows (`hypha_iceoryx2`), a growable publisher keeps bookkeeping of 8 bytes
+  per pool sample for each of 255 segments, and reserves its pool at its first slot size.**
+  iceoryx2's `PowerOfTwo` allocation sizes its bookkeeping for every segment it could create:
+  the publisher's reference counters and segment table, and each subscriber connection's
+  segment table and used-chunk list. On Linux (`hypha_shm`), a growable publisher creates one
+  segment at its initial slot size and replaces it on growth, with no per-growth bookkeeping
+  table. The publisher's pool size is `subscribers × (max_depth + 2) + 1 + loans`
+  (`qos::pool_samples`), where `subscribers` is `max_subscribers` plus the 3 reserved observer
+  slots (`qos::subscriber_capacity`). For the `default` policy that is 649 samples; for the
+  framework topics 1,091 samples. The initial slot size is 4096 B unless the endpoint names
+  `initial_payload` (C ABI `HyphaQos::initial_payload`, C++ `Qos::initialPayload`), so a topic
+  of 200 B messages reserves 20 times what it uses. A past-the-limit growth fails the loan
+  (`OutOfMemory`). A variable-size endpoint is growable unless it names a byte limit
+  (`max_payload_dynamic`, or `PayloadCapacity::Bounded` in Rust); a bounded one reserves
+  address space of samples × limit (on Linux, sparse by default or preallocated up front under
+  `HYPHA_BOUNDED_MEMORY=1`). A fixed-size type is bounded to its exact size from its
   definition whatever is asked. Measure before naming a limit on a publisher that does not need
   one, and before making a large-payload publisher growable.
   A growable publisher's growth is not checked against the free space of `/dev/shm`.
@@ -73,9 +73,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `InternalFailure`, which names no cause. The first use of the domain therefore
   raises the soft limit to the hard limit, at most 10240 (macOS `OPEN_MAX`), in
   `crates/hypha_iceoryx2/src/preflight.rs`. It warns when that fails. A hard limit
-  that is itself too low (`ulimit -n 256` in bash sets both) still fails; a service's
-  server or client then reports `OutOfDescriptors` with the open count and the limit
-  (`service/mod.rs::explain_descriptors`), a topic still `InternalFailure`. A tmux
+  that is itself too low (`ulimit -n 256` in bash sets both) still fails with
+  `InternalFailure`. A tmux
   server passes its own limits to every window.
 - A domain prefix must not begin another. iceoryx2 lists a domain's services by
   file-name prefix. With `iox2_<domain>_`, a default-domain tool (`iox2_`) listed every
@@ -93,10 +92,6 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `transport.rs::reclaim_dead_nodes`). A dead application node of another name
   stays listed, so the tools show the crash, and keeps its ports: a topic whose
   slots it holds stays full until the node restarts or the domain is wiped.
-  A service is the exception: a dead node that holds a service's server or one of its
-  clients is reclaimed by the next server or client of that service
-  (`service/open.rs::reclaim_dead`), since the name's one server slot, or a client slot,
-  would otherwise stay taken for good.
   This does not remove the need for `hypha clean`: a segment whose owning
   process is still alive but wedged is not `Dead`, a node iceoryx2 reports as
   `Inaccessible` is left untouched, and a dead node whose name never returns is
@@ -244,11 +239,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   padding: `PointCloud2::data` starts after the header's strings and the `fields` array,
   at any byte offset, and a field may sit at an odd offset of a point. A cast pointer
   (`reinterpret_cast<const float*>(view->data.data())`) is undefined behaviour there, which
-  UBSan reports and a compiler may exploit when it vectorises. `PointCloud2Iterator` and
-  `PointCloud2ConstIterator` copy with `std::memcpy` (`hypha::UnalignedRef`, #291), so a
-  port that uses them is safe; any other reader of `data` does the same, or calls
-  `Loan::put`. `test_point_cloud2_unaligned.cpp` runs under UBSan
-  (`-DHYPHA_TYPED_LOAN_SANITIZE=ON`, `test_typed_loan_sanitized`).
+  UBSan reports and a compiler may exploit when it vectorises. A reader of `data` copies
+  with `std::memcpy`, or calls `Loan::put`. The PointCloud2 iterators of Hypha-playground's
+  `ports/hypha_companions` do (#291, #550).
 - The transport uses `iceoryx2::service::ipc_threadsafe::Service`, not `ipc`.
   `ipc` ports are `!Send`, and an executor worker serving an endpoint the
   application created on another thread would then be undefined behaviour.
@@ -493,15 +486,13 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, recorder, and
   node start in any order without start-order refusals.
 - A node reads no report of another node. Only the scheduler reads `/clock_progress`: the
-  player, a clock driver and a `--sync` recorder. A node lists the publishers of
-  `/clock_progress` through its own progress publisher, to know which service peers take
-  part in the replay (`waitset/services.rs`, `name_service_participants`).
+  player, a clock driver and a `--sync` recorder.
 - Judge a report by its send time first. A clock value repeats in a later pass,
   so a report from an earlier pass can carry a clock that looks current. The
   player accepts a report only when its send time is at or after the chunk's
   floor, and a process that a backward seek restarted counts one only when it
   answers a `/clock` sample sent at or after the one it rejoined on
-  (`node_progress::epoch`). Only then is the clock value compared.
+  (`hypha_replay/src/restart.rs`). Only then is the clock value compared.
 - Time going back restarts; nothing rewinds in place. A timer or cycle that sees
   simulated time go back, and a node on simulated time that reads a `/clock` lower than
   its last one, whatever it holds and in the open loop too (#130), end the run with
@@ -554,8 +545,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   shared runners are too noisy.
 - Miri runs the Rust that needs no transport, and no node. `scripts/miri.sh`
   runs the tests of `hypha_time`, `hypha_wire`, `hypha_msgdef`, `hypha_cycle`,
-  `hypha_core`, `hypha_log`, `hypha_msgs` and the node-free tests of
-  `hypha_node` under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
+  `hypha_core`, `hypha_log`, `hypha_msgs`, the node-free tests of
+  `hypha_node` and the ring, mask and layout tests of `hypha_shm` under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
   `target-miri/`, with isolation off (the crates read the wall clock and write temp
   files). It finds undefined behaviour, data races and leaks in Rust only: no
   iceoryx2 shared memory (a node calls `getrlimit` and opens it), no C or C++, no
@@ -565,7 +556,15 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `hypha_log`'s `in_own_process` runs in place under nextest. It takes seven to
   eleven minutes on 22 cores, bounded by the slowest tests (about seven minutes for
   `the_depth_and_expansion_limits_refuse_exactly_what_passes_them`); a new
-  wall-clock bound or scale test needs the same `ignore`.
+  wall-clock bound or scale test needs the same `ignore`. A second pass runs the
+  `under_concurrency` tests of the `hypha_shm` ring and masks under many seeds
+  (`HYPHA_MIRI_SEEDS`, default 32): each seed tries other thread switches and weak-load
+  values.
+- Loom checks the lock-free parts of `hypha_shm` exhaustively. `scripts/loom.sh`
+  builds with `--cfg loom` into `target-loom/` and runs `crates/hypha_shm/tests/loom.rs`,
+  which compiles `ring.rs` and `masks.rs` again with loom's atomics (`crate::atomic`).
+  Its models and the orderings they cover: `docs/design/shm-transport.md` §6.6. A
+  change to an ordering in those files reruns it.
 - Fuzzing covers the parsers, not the transport. `scripts/fuzz.sh [seconds]`
   runs each target of `fuzz/` (its own workspace and lock file, excluded from the
   root one) with `cargo fuzz`: the wire `Reader`, frame verification and the schema

@@ -1,3 +1,8 @@
+#![expect(
+    clippy::multiple_unsafe_ops_per_block,
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires; a block may make several such calls on the same handles"
+)]
 //! A node created without a parameter file beside a prepared configuration shares it: the
 //! C++ SDK's second `Node` of a process relies on this (#208). A node that names another
 //! file is refused with its cause (`node_creation_error_lines.rs`).

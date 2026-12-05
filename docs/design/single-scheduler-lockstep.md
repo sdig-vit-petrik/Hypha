@@ -13,7 +13,7 @@ its deadlines for them. The player only paces. Each kind of edge has its own cod
 | Edge | Code | State today |
 |---|---|---|
 | Topic between two nodes | `hypha_runtime::upstream_hold`, `waitset/upstream.rs` | Ordered |
-| Topic or service between two cycles of one `WaitSet` | `waitset/local_edges.rs` | Ordered, by a second mechanism |
+| Topic between two cycles of one `WaitSet` | `waitset/local_edges.rs` | Ordered, by a second mechanism |
 | Topic between two `WaitSet`s of one node | none | Not ordered; a warning |
 | Topic from a plain callback or a host-time node | none | Not ordered |
 | Loop of triggered cycles only | none | Deadlock until the player's `--timeout` |
@@ -197,9 +197,8 @@ slower. A trigger topic at 1 kHz and a system of more than three nodes were not 
 
 1. The same-instant shape of section 6 follows the new rule: a sample that a round sends is read
    from the next round on. The owner accepted it. execution-model/cycles.md §6.6 states it.
-2. Services needed no rule of their own. A request and a response are cut strictly before a
-   step's time, so they were sent at an earlier value, which is settled. A cycle still asks which
-   of its service peers take part in the replay: the publishers of `/clock_progress`.
+2. Services needed no rule of their own. They were removed later (#552): a request and a reply
+   are plain topics.
 3. The clock driver settles its values by the same rules and announces the events of its
    participants between two of its own steps. Its C ABI did not change.
 4. The quiet round stays: a round that sent only to topics no cycle reads costs one more round.
@@ -227,8 +226,6 @@ slower. A trigger topic at 1 kHz and a system of more than three nodes were not 
   and at three chunks: the same output, in port order (`lockstep_triggers.rs`).
 - A loop of two triggered cycles: the player stops at the round bound and names them
   (`play_lockstep_waits.rs`); the driver's schedule does the same (`clock_barrier/tests.rs`).
-- Two cycles of one `WaitSet` joined by a topic or a service: the same lines at two chunks
-  (`service_lockstep.rs`).
 - A driver, a participant that echoes it and a stage triggered by both: the same steps in either
   turn order (`hypha_node/tests/runtime/clock_driver.rs`).
 

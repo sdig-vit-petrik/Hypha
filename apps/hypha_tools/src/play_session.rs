@@ -18,7 +18,7 @@ mod waiting;
 
 use self::pace::Schedule;
 use crate::CLOCK_TOPIC;
-use crate::player::{ChannelResolution, PlaybackItem, Player};
+use crate::player::{ChannelResolution, LATCHED_TOPIC_BY_CONVENTION, PlaybackItem, Player};
 use crate::replay_bus;
 use crate::replay_report::RateReport;
 use crate::replay_sync::{
@@ -34,9 +34,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// ROS's own hardcoded convention (tf2's `StaticTransformBroadcaster`). Published latched so a
-/// subscriber that attaches after playback moves on still receives it.
-const LATCHED_TOPIC_BY_CONVENTION: &str = "/tf_static";
 /// How long a clockless pass keeps its publishers after the last message.
 const PUBLISHER_LINGER: Duration = Duration::from_millis(200);
 
@@ -73,7 +70,7 @@ pub struct SyncConfig {
     pub settle: Duration,
     /// How long a node may report nothing while the replay waits for it.
     pub timeout: Duration,
-    /// Wait for the participants at each chunk. `false` (no `HYPHA_ENABLE_LOCKSTEP`) is an
+    /// Wait for the participants at each chunk. `false` (`HYPHA_OPEN_LOOP=1`) is an
     /// open-loop playback: `/clock` and the data on the `--rate` schedule, with no barrier,
     /// no acknowledgement and no restart of the participants.
     pub lockstep: bool,

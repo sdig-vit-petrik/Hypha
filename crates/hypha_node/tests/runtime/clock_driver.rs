@@ -33,12 +33,13 @@ fn deadline(step: usize) -> i64 {
     START + i64::try_from(step).expect("a step") * i64::try_from(PERIOD).expect("a period")
 }
 
-/// Set the lockstep switch of the launch, which a driver reads when it commits.
-fn lockstep(on: bool) {
+/// Set the open-loop switch of the launch, which a driver reads when it commits; off is
+/// the variable unset, the lockstep.
+fn open_loop(on: bool) {
     if on {
-        hypha_testkit::set_env("HYPHA_ENABLE_LOCKSTEP", "1");
+        hypha_testkit::set_env("HYPHA_OPEN_LOOP", "1");
     } else {
-        hypha_testkit::remove_env("HYPHA_ENABLE_LOCKSTEP");
+        hypha_testkit::remove_env("HYPHA_OPEN_LOOP");
     }
 }
 
@@ -93,9 +94,8 @@ fn driver_commit(
         safe::cycle_expect_participant(set, driver.id, name).expect("a participant");
     }
     prepare(set);
-    lockstep(true);
+    open_loop(false);
     let committed = safe::cycle_commit(set, driver.id);
-    lockstep(false);
     (committed, safe::clock_is_sim_time())
 }
 
@@ -135,9 +135,8 @@ fn a_driver_owns_the_clock_from_its_start_until_its_destroy_and_runs_alone() {
     let driver = cycle(set, PERIOD);
     safe::cycle_set_clock_driver(set, driver.id, options()).expect("a driver");
     safe::cycle_expect_participant(set, driver.id, "peer").expect("a participant");
-    lockstep(true);
+    open_loop(false);
     driver.commit(set);
-    lockstep(false);
     assert!(safe::clock_is_sim_time(), "the driver owns simulated time");
     assert_eq!(safe::clock_now_nanos(), START);
     let other = cycle(set, PERIOD);
@@ -182,9 +181,9 @@ impl Driver {
         }
         // The participants put the process on a placeholder clock; the driver takes it over.
         safe::clock_disable_sim_time();
-        lockstep(closed);
+        open_loop(!closed);
         cycle.commit(set);
-        lockstep(false);
+        open_loop(false);
         drop(lease);
         Self { _input: (reader, declarer), steps, _cycle: cycle, bus }
     }

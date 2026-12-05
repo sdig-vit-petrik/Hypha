@@ -88,7 +88,7 @@ class PublisherHandle
   public:
     PublisherHandle() = default;
 
-    PublisherHandle(std::string topic, const HyphaPublisherOptions& qos)
+    PublisherHandle(const std::string& topic, const HyphaPublisherOptions& qos)
         : raw(hypha::backend::publishRawWithQos(
               topic, codec::dataType<M>(), codec::md5Sum<M>(), codec::definition<M>(), qos
           ))

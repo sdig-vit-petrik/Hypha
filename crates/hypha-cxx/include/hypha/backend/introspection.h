@@ -13,8 +13,8 @@ namespace hypha::backend {
 
 std::vector<hypha::NodeInfo> listNodes();
 
-/// The encoded NodeIntrospection of `node`.
-std::expected<std::vector<uint8_t>, Status> readIntrospection(HyphaNode* node);
+/// Every stream of the domain, with its publishers and subscribers outside `node`.
+std::expected<std::vector<hypha::TopicInfo>, Status> listTopics(HyphaNode* node);
 
 /// The encoded NodeState of `node`, judged now.
 std::expected<std::vector<uint8_t>, Status> readNodeState(HyphaNode* node);

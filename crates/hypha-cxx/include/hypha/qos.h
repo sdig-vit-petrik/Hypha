@@ -58,7 +58,6 @@ struct PointCloud2;
 
 namespace hypha_msgs {
 struct NodeState;
-struct NodeIntrospection;
 }  // namespace hypha_msgs
 
 namespace hypha {
@@ -110,7 +109,7 @@ inline constexpr Qos diagnosticsQos{
     .maxPayloadDynamic = 65536
 };
 
-/// @brief The policy of a node's own `~/state` and `~/introspection`. A report is at most
+/// @brief The policy of a node's own `~/state`. A report is at most
 ///        64 KiB: the 64 checks of `~/state` at their longest take 25 KB, and the rest
 ///        holds about 200 inputs with 60-byte topic names. A larger report is TooLarge,
 ///        never grown. A publisher's pool is 18 slots of 65640 bytes, 1.2 MB at most.
@@ -193,13 +192,6 @@ struct QosOf<sensor_msgs::PointCloud2>
 /// @brief A policy hypha maps itself.
 template <>
 struct QosOf<hypha_msgs::NodeState>
-{
-    static constexpr Qos value = reportQos;
-};
-
-/// @brief A policy hypha maps itself.
-template <>
-struct QosOf<hypha_msgs::NodeIntrospection>
 {
     static constexpr Qos value = reportQos;
 };

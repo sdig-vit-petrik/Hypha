@@ -203,19 +203,16 @@ TEST(StepHarness, SetValuesAnswerLikeACapture)
     EXPECT_EQ(relay.speed.verdict(), hypha::InputVerdict::NeverArrived);
     EXPECT_THROW(static_cast<void>(*relay.speed), hypha::InputNotUsable);
     EXPECT_THROW(static_cast<void>(relay.speed.lastKnown()), std::logic_error);
-    EXPECT_FALSE(relay.inputsOk());
 
     harness.set(relay.speed, Float64{2.5});
     EXPECT_TRUE(relay.speed.usable());
     EXPECT_EQ(relay.speed.verdict(), hypha::InputVerdict::Usable);
     EXPECT_DOUBLE_EQ(relay.speed->data, 2.5);
     EXPECT_FALSE(relay.speed.stale());
-    EXPECT_TRUE(relay.inputsOk());
 
     harness.setStagnant(relay.speed, true);
     EXPECT_TRUE(relay.speed.stagnant());
     EXPECT_TRUE(relay.speed.usable()) << "stagnation does not make a value unusable";
-    EXPECT_FALSE(relay.inputsOk());
     harness.setStagnant(relay.speed, false);
 
     harness.setStale(relay.speed);
@@ -224,7 +221,6 @@ TEST(StepHarness, SetValuesAnswerLikeACapture)
     EXPECT_FALSE(relay.speed.usable());
     EXPECT_THROW(static_cast<void>(*relay.speed), hypha::InputNotUsable);
     EXPECT_DOUBLE_EQ(relay.speed.lastKnown().data, 2.5) << "lastKnown() keeps the last value";
-    EXPECT_FALSE(relay.inputsOk());
 
     harness.setStale(relay.marks);
     EXPECT_TRUE(relay.marks.stale());
@@ -580,13 +576,11 @@ TEST_F(DeliverFixture, DeliveredArrivalsGoToOneStepAndThePortGoesStaleByItsNewes
     EXPECT_TRUE(queued.seen.empty());
     EXPECT_EQ(queued.sawVerdict, InputVerdict::Usable);
     EXPECT_FALSE(queued.queue.stale());
-    EXPECT_TRUE(queued.inputsOk());
 
     harness.step(queued, stepAt(newest + kLimitNanos + 1));
     EXPECT_TRUE(queued.seen.empty());
     EXPECT_EQ(queued.sawVerdict, InputVerdict::Stale);
     EXPECT_TRUE(queued.queue.stale());
-    EXPECT_FALSE(queued.inputsOk());
 
     // A new delivery ends the staleness.
     const int64_t later = kStartNanos + 500'000'000;

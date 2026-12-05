@@ -82,9 +82,6 @@ TEST_F(CallbackFailureFixture, AThrowingSubscriptionFailsTheRunBeforeLaterSample
     EXPECT_EQ(result.status(), hypha::Status::Panic);
     EXPECT_EQ(calls, 1) << "failure stops this run before later queued samples";
     EXPECT_EQ(hypha_test::occurrences(diagnostics, "run failed"), 1U) << diagnostics;
-    const hypha_msgs::NodeState state = hypha_test::stateNow();
-    EXPECT_EQ(state.callbacks_invoked, 1U);
-    EXPECT_EQ(state.callback_failures, 1U);
 
     subscriber = {};
     publisher = {};
@@ -111,7 +108,6 @@ TEST_F(CallbackFailureFixture, AThrowingTimerFailsTheRunAtItsFirstFire)
     EXPECT_EQ(result.status(), hypha::Status::Panic);
     EXPECT_EQ(calls, 1) << "the timer callback is terminal after it throws";
     EXPECT_EQ(hypha_test::occurrences(diagnostics, "run failed"), 1U) << diagnostics;
-    EXPECT_EQ(hypha_test::stateNow().callback_failures, 1U);
     timer = {};
     EXPECT_TRUE(weakLifetime.expired());
 }

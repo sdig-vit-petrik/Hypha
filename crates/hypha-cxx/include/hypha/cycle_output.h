@@ -83,8 +83,7 @@ class Output final : public Port
     ///        ResourceLimit, TooLarge) is no failure: @p fill writes memory of its own of the
     ///        same shape, and the same bytes go out through send(const M&), which handles
     ///        a refusal as it always does (counted, the frame lost). @p fill sees a Loan<M>
-    ///        either way: write data() or iterators over it (`PointCloud2Iterator<float>
-    ///        x(loan, "x")`), set the numbers of `loan.message()`, return the bytes used
+    ///        either way: write data(), set the numbers of `loan.message()`, return the bytes used
     ///        (at most capacity(), whole elements), or std::nullopt to send nothing (a
     ///        refused input). @p fill runs once and, on a disabled output, still runs. The
     ///        lengths of @p head's strings and arrays are fixed.
@@ -232,6 +231,8 @@ class Output final : public Port
             return bound;
         }
         this->endpoint_ = endpoint;
+        this->boundTopic_ = *resolved;
+        this->payloadBound_ = options.qos.max_payload_dynamic;
         this->enabled_ = true;
         return HYPHA_STATUS_OK;
     }
@@ -279,6 +280,14 @@ class Output final : public Port
             if (reserved == HYPHA_STATUS_RESOURCE_LIMIT) {
                 this->failPerStep(this->topic_.paramName, this->settings_.perStep);
             }
+            if (reserved == HYPHA_STATUS_TOO_LARGE) {
+                this->failStep(
+                    reserved,
+                    detail::tooLargeText(
+                        this->topic_.paramName, this->boundTopic_, length, this->payloadBound_
+                    )
+                );
+            }
             if (reserved != HYPHA_STATUS_OK) {
                 throw std::runtime_error(
                     "hypha: output send failed: " + std::string(Status(reserved).name())
@@ -309,9 +318,12 @@ class Output final : public Port
         }
     }
 
-    detail::TopicSource               topic_;
-    detail::EndpointSettings          settings_;
-    uint32_t                          index_{0};
+    detail::TopicSource      topic_;
+    detail::EndpointSettings settings_;
+    uint32_t                 index_{0};
+    /// The topic and payload bound the output was bound with, named when a sample is too large.
+    std::string                       boundTopic_;
+    uint64_t                          payloadBound_{0};
     HyphaPublisher*                   endpoint_{nullptr};
     bool                              enabled_{false};
     bool                              tableRefused_{false};

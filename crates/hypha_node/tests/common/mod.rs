@@ -104,6 +104,7 @@ impl Bus {
     /// A node; `first` takes the binary's turn, and `clock_topic` puts it on `/clock`, in
     /// the lockstep when true. The variables are set for the creation only.
     fn create(label: &str, table: Option<&str>, first: bool, clock_topic: Option<bool>) -> Self {
+        hypha_replay::install();
         let serial = first.then(|| SERIAL.lock().unwrap_or_else(PoisonError::into_inner));
         let name = hypha_testkit::unique_name(label);
         let file = table.map(|text| {
@@ -114,11 +115,11 @@ impl Bus {
         let path = file.as_ref().map(|path| path.to_string_lossy().into_owned());
         if let Some(lockstep) = clock_topic {
             hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
-            hypha_testkit::set_env("HYPHA_ENABLE_LOCKSTEP", if lockstep { "1" } else { "0" });
+            hypha_testkit::set_env("HYPHA_OPEN_LOOP", if lockstep { "0" } else { "1" });
         }
         let node = safe::node_create(&name, path.as_deref(), None);
         hypha_testkit::remove_env("HYPHA_USE_SIM_TIME");
-        hypha_testkit::remove_env("HYPHA_ENABLE_LOCKSTEP");
+        hypha_testkit::remove_env("HYPHA_OPEN_LOOP");
         if let Some(file) = file {
             std::fs::remove_file(file).unwrap_or_default();
         }

@@ -1,6 +1,7 @@
 # hypha documentation
 
-hypha is SIL 0 shared-memory middleware for one host, built on `iceoryx2`, with ROS 1 message
+hypha is SIL 0 shared-memory middleware for one host, built on its own transport `hypha_shm` on
+Linux and on `iceoryx2` elsewhere, with ROS 1 message
 serialization. A Rust core is exposed through one C ABI (`libhypha_ffi`), used by the C++23 SDK
 (`hypha-cxx`) and the CLI tools. Network traffic (ROS 1 XML-RPC and TCPROS, Foxglove) runs in
 separate bridge processes ([apps/hypha_ros_bridge/README.md](../apps/hypha_ros_bridge/README.md)).
@@ -19,7 +20,7 @@ IEC 61508-3:2010 and IEC 61784-3 are background references; hypha claims complia
 | Size a queue or the shared memory of a large message | [cpp-api.md](cpp-api.md) §7, §7.1 |
 | Replay a recording, deterministically or not | [replay-flow-control.md](replay-flow-control.md), [tools.md](tools.md) (`hypha play`) |
 | See what runs on the bus | [tools.md](tools.md) (`hypha top`, `hypha topic`) |
-| Use hypha in a safety function | [failure-analysis.md](failure-analysis.md) §4, §6 |
+| Use hypha in a safety function | [safety-manual.md](safety-manual.md) |
 | Change the C ABI or the transport | [architecture.md](architecture.md), [interface-specification.md](interface-specification.md), [engineering-traps.md](engineering-traps.md) |
 | Fix a failure I do not understand | [engineering-traps.md](engineering-traps.md), [getting-started.md](getting-started.md) ("When something goes wrong") |
 
@@ -38,7 +39,7 @@ Does the program run until it is stopped?
       └─ When does the step run?
          ├─ at a fixed rate ──────────────────────────────── rate_hz in [cycle]
          ├─ on each sample of some inputs ───────────────── setTrigger(port), once per input
-         └─ a second, slower rate inside the step ───────── hypha::CycleTimer
+         └─ a second, slower rate inside the step ───────── polled by the step (cpp-api.md §5.4)
 ```
 
 A cycle gives each input a verdict, holds its outputs until the step succeeds, and replays
@@ -55,11 +56,11 @@ deterministically. An `ApplicationNode` gives none of that; choose it only for t
 | [ros1-migration-guide.md](ros1-migration-guide.md) | Porting a ROS 1 C++ node |
 | [tools.md](tools.md) | The CLI tools (`hypha topic`, `top`, `record`, `play`, `launch`, `intercept`, `clean`, `load`, ...) |
 | [replay-flow-control.md](replay-flow-control.md) | Lockstep and open-loop replay on `/clock` |
-| [containerized-deployment.md](containerized-deployment.md) | Docker and Compose: `/dev/shm`, `/tmp/iceoryx2`, UIDs, domains, restarts |
+| [containerized-deployment.md](containerized-deployment.md) | Docker and Compose: `/dev/shm`, UIDs, domains, restarts |
 | [features.md](features.md) | The public capabilities, the surface rules, triage |
 | [engineering-traps.md](engineering-traps.md) | Known transport, execution and integration pitfalls |
 | [rust-style.md](rust-style.md) | Rust house rules and lint policy |
-| [design/native-services.md](design/native-services.md) | The design of native `.srv` services (#132) |
+| [cpp-style.md](cpp-style.md) | The coding standard of the C++ SDK and its clang-tidy checks |
 | [design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md) | Proposal: one scheduler orders a lockstep replay (#443) |
 | [Doxyfile](Doxyfile) | Optional C++ header docs (`doxygen docs/Doxyfile`, into `target/cpp-doc/`) |
 | [../AGENTS.md](../AGENTS.md) | The architecture map and rules for coding agents |
@@ -75,7 +76,11 @@ Rust crate docs: `cargo doc --workspace --no-deps --open`.
 | [architecture.md](architecture.md) | Layers and the C ABI boundary |
 | [interface-specification.md](interface-specification.md) | The C ABI contract: status codes, ownership, QoS, the wire frame |
 | [communication-integrity.md](communication-integrity.md) | The frame checks, the faults they cover, and the application's part |
-| [failure-analysis.md](failure-analysis.md) | Failure modes, assumptions of use, and how to use hypha in a safety function |
+| [failure-analysis.md](failure-analysis.md) | Failure modes, kernel services and freedom from interference |
+| [safety-manual.md](safety-manual.md) | How to use hypha in a safety function: scope, safety subset, reactions, assumptions of use, evidence |
+| [tool-qualification.md](tool-qualification.md) | The build, generation, test and analysis tools, their class (T1 to T3), version and evidence |
+| [verification-plan.md](verification-plan.md) | The verification techniques, their pass criteria and the qualification report |
+| [safety-plan.md](safety-plan.md) | How the work is managed: lifecycle, roles and independence, modification, configuration, open items |
 | [dependency-assessment.md](dependency-assessment.md) | What hypha requires of its dependencies, and what shows it |
 | [usage-evidence.md](usage-evidence.md) | How much of hypha the playground's ports use: the census, its limits, and the sizes before and after the pruning |
 | [release-policy.md](release-policy.md) | Versions, what a release line freezes, upgrade and rollback, branches |
@@ -89,7 +94,7 @@ Details: [architecture.md](architecture.md), [execution-model.md](execution-mode
 
 | Area | Constraint |
 |---|---|
-| Host and IPC | One host (shared memory, little-endian). Processes that talk share a UID and GID with read-write access to `/dev/shm` and `/tmp/iceoryx2`. |
+| Host and IPC | One host (shared memory, little-endian). Processes that talk share a UID and GID with read-write access to `/dev/shm` (and to `/tmp/iceoryx2` off Linux). |
 | Domains and names | `HYPHA_DOMAIN` separates systems (`[a-z][a-z0-9_]`, up to 32 characters). Node names (`[a-z][a-z0-9_]`, up to 64) are unique per domain; CLI tools share `_hyphacli_<tool>`. |
 | Dead nodes | A crashed node keeps its slots until a node of the same name starts and reclaims them, or `hypha clean` wipes the stopped domain. Clear shared memory after a capacity change. |
 | ABI and wire | `abi.revision` versions `libhypha_ffi`; the C++ SDK refuses another revision at start. Wire frames carry a format version and a CRC-32C. |

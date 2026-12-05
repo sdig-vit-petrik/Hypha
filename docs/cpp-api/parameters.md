@@ -82,8 +82,7 @@ for (const auto sensor : settings.list("sensors")) {
 - Unread keys: `unreadKeys()` lists, sorted, the keys under a view that nothing read (`node.name`
   excluded; a list field as `list[index].field`). `runNode` exits 78 if one remains after `setup()` and
   cycle start; a custom `main()` checks `hypha::config().unreadKeys()` itself. The parameter file is
-  the node's configuration: `hypha param dump <file>` reads it, and `~/introspection` holds no copy
-  (#333).
+  the node's configuration: `hypha param dump <file>` reads it (#333).
 - Keys set on purpose and not read (#119). Two ways keep a key out of `unreadKeys()` without
   deleting it; a typo beside them is still refused. Each is logged once at info with its reason.
   - In code, `cfg.ignore(keyOrPrefix, reason)` marks a key, table or list entry as read by a branch the
@@ -102,52 +101,9 @@ for (const auto sensor : settings.list("sensors")) {
   keys, and its reads are not node parameters. A missing or non-TOML file throws
   `ConfigError` (the loader logs the reason and line). Views borrow the file. C ABI:
   `hypha_config_create` and the configuration readers.
-- Camera calibration (#265, #316). The companion `<hypha/camera_info.h>` reads a calibration into a
-  `sensor_msgs::CameraInfo`, from a table of the parameter file or from its own file, both TOML with the
-  keys of the ROS calibration file:
-
-  ```toml
-  image_width = 640
-  image_height = 480
-  camera_name = "narrow_stereo"           # optional
-  distortion_model = "plumb_bob"
-  distortion_coefficients = [-0.3635, 0.1619, -0.0001, 0.0003, 0.0]   # any length
-  camera_matrix = [                       # 3 x 3, row-major (ROS's K)
-      430.215, 0.0, 306.691,
-      0.0, 430.532, 227.225,
-      0.0, 0.0, 1.0,
-  ]
-  rectification_matrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]   # 3 x 3 (R)
-  projection_matrix = [432.0, 0.0, 306.0, 0.0, 0.0, 432.0, 227.0, 0.0, 0.0, 0.0, 1.0, 0.0]  # 3 x 4 (P)
-  binning_x = 0                           # optional, 0 when absent
-  binning_y = 0                           # optional, 0 when absent
-  [roi]                                   # optional; each key optional, 0 or false
-  x_offset = 0
-  y_offset = 0
-  height = 0
-  width = 0
-  do_rectify = false
-  ```
-
-  - A matrix is the flat row-major array (the `data` of the ROS file), checked against its shape.
-  - In the node's own file the keys sit in `[camera_info]` (and `[camera_info.roi]`), read with
-    `hypha::readCameraInfo(hypha::config("camera_info"))`. A file of its own, which `set_camera_info`
-    may rewrite at run time, is `hypha::readCameraInfo(hypha::config().path("camera_info_url"),
-    &cameraName)`. `readCameraInfoIfPresent(path)` returns no value when nothing is at `path`, so the
-    camera runs uncalibrated as with `camera_info_manager` (the driver logs it).
-  - `hypha::writeCameraInfo(path, info, cameraName)` writes the same TOML (to `<path>.tmp`, renamed over
-    `path`, creating missing directories) and refuses a calibration the reader would refuse; what it
-    writes reads back equal. Reading uses the parameter-file loader through `ConfigFile`; the SDK holds
-    no parser.
-  - It is strict, like a bad parameter: a missing or unknown key (a typo, or the ROS `rows`/`cols`/`data`
-    layout, which the message says to flatten), a size of 0, a non-finite number, an empty
-    `distortion_model` or a matrix of the wrong length throws `ConfigError` naming the file or table and
-    the key, so a bad calibration read in the constructor or `setup()` exits 78: `hypha: camera
-    calibration 'left.toml': camera_matrix: expected 3 x 3 = 9 elements, found 8`.
-  - The result's `header` is empty: the driver names the frame and stamps each message. The ROS
-    calibration YAML is not read: convert it once by hand
-    ([ros1-migration-guide.md](../ros1-migration-guide.md), the `camera_info_manager` row).
-    `crates/hypha-cxx/companions/test/test_camera_info.cpp` tests it.
+- Camera calibration in TOML as `sensor_msgs::CameraInfo` (`readCameraInfo`, `writeCameraInfo`)
+  is application code over `ConfigFile`: Hypha-playground's `ports/hypha_companions` has it
+  (`hypha/camera_info.h`, #550).
 - Porting: a ROS 1 list parameter, with the fixed-size form:
   [ros1-migration-guide.md](../ros1-migration-guide/application-node.md#108-a-list-of-scalars-in-the-parameter-file).
 - Without a bus: a `hypha::ConfigContext` serves `hypha::config()` in a test;
@@ -170,23 +126,20 @@ file>`. One file may appear in two branches with disjoint keys. Node creation fa
 
 Reference: `hypha/config.h` and `hypha/config_list.h`, which it includes.
 
-### 9.1 Node introspection
+### 9.1 Node state
 
-`hypha::introspect()` returns the node as a `hypha_msgs::NodeIntrospection`: its identity and every
-live endpoint, cycle and cycle input binding with its effective settings.
 `hypha::nodeState()` returns the `hypha_msgs::NodeState` that `runNode` publishes on `~/state`. Its
 `state` is `WAITING` while a required input never arrived, else `DEGRADED` while one is not ok or an
 application check is at `ERROR` or `STALE` (`hypha::reportChecks`, section 2.7), else `INPUTS_USABLE`.
 
-Each `CycleState` row carries the step-time distribution, in host monotonic nanoseconds: median, 90th
-and 99th percentile of every step since commit (`step_p50_nanos`, `step_p90_nanos`, `step_p99_nanos`),
-the same for the last 10 to 20 seconds with their longest (`recent_step_*`), and `last_step_nanos` and
-`max_step_nanos`. A quantile is the upper edge of a bucket of a fixed histogram (16 buckets per power of
-two): at most 1/16 above the true value, never below. `hypha topic delay <input> <output>` gives the
-time from an input to an output instead ([tools.md](../tools.md)).
+A cycle's step times are `cycle.health()` (steps, last and longest step, overruns), in the
+process only. `hypha topic delay <input> <output>` gives the time from an input to an output
+([tools.md](../tools.md)).
 
-A program with its own `main()` publishes both itself. `hypha node` and `hypha top`
-([tools.md](../tools.md)) show them. The fields are in
-`crates/hypha_msgs/msg/hypha_msgs/NodeIntrospection.msg`, `NodeState.msg` and the row messages; row
-rules and counters in `hypha/introspection.h`. C ABI: `hypha_node_introspect` and `hypha_node_state`
-return `TooLarge` with the needed length.
+A program with its own `main()` publishes the state itself. `hypha top` ([tools.md](../tools.md))
+shows it. The fields are in `crates/hypha_msgs/msg/hypha_msgs/NodeState.msg` and
+`RequiredInput.msg`. C ABI: `hypha_node_state` returns `TooLarge` with the needed length.
+
+`hypha::listTopics()` (`hypha/raw_api.h`) lists every stream of the domain with its publishers and
+subscribers outside this node; it throws before a Node exists. `hypha node info` and `hypha top`
+build the graph of the nodes from the same listing.

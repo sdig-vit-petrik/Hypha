@@ -9,10 +9,10 @@ pub(crate) use super::state::{Cycle, CycleOutput, CycleStep};
 use super::state::{CycleId, CycleSnapshots, CycleStepHandler};
 use super::types::{HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode};
 
-use crate::introspection::{IntrospectionRow, Row, input_mode};
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::waitset::HyphaWaitSet;
+use hypha_core::introspection::{IntrospectionRow, Row};
 
 /// Creates an uncommitted cycle `name`, owned by `set`, with rate `period_nanos`
 /// (0: a triggered cycle), and returns its id. `adopt` runs only once nothing can refuse
@@ -37,32 +37,17 @@ pub fn cycle_create(
         return Err(Error::InvalidArgument);
     }
     let id = set.take_cycle_id()?;
-    let node = set.node();
     let snapshots =
         Arc::new(CycleSnapshots { name: name.to_owned(), period_nanos, ..Default::default() });
     // Nothing refuses the create from here: the caller's context changes owner.
     let step = CycleStep { callback: Some(adopt(id, &snapshots)), ..CycleStep::default() };
-    let cycle = Cycle {
-        id,
-        snapshots,
-        introspection: IntrospectionRow::new(
-            &node.introspection,
-            Row::Cycle(hypha_core::introspection::CycleRow {
-                name: name.to_owned(),
-                period_nanos: u64::try_from(period_nanos).ok().filter(|period| *period > 0),
-                inputs: 0,
-                outputs: 0,
-                triggers: Vec::new(),
-            }),
-        ),
-        step: RefCell::new(step),
-    };
+    let cycle = Cycle { id, snapshots, step: RefCell::new(step) };
     cycles.push(cycle);
     Ok(id)
 }
 
 /// The capture options of one binding.
-fn capture_options(
+pub(super) fn capture_options(
     selected: &HyphaCycleBindingOptions,
 ) -> Result<hypha_cycle::BindingOptions, Error> {
     let (mode, share) = match HyphaCycleInputMode::try_from(selected.mode) {
@@ -147,11 +132,8 @@ pub(crate) fn bind_input(
             topic: input.inner.topic.clone(),
             subscriber: subscriber_row,
             role,
-            mode: input_mode(&selected),
-            supervision: None,
         }),
     ));
-    cycle.introspection.set_cycle_bindings(registration.inputs.len(), registration.outputs.len());
     Ok(index)
 }
 
@@ -180,11 +162,7 @@ pub fn cycle_bind_output(
         Err(error) => return Err((error, owned)),
     };
     let OutputSlot { mut registration, index } = slot;
-    owned
-        .introspection
-        .bind_output(hypha_core::introspection::CycleOutputRow { cycle: cycle.name().to_owned() });
     registration.outputs.push(CycleOutput { publisher: owned });
-    cycle.introspection.set_cycle_bindings(registration.inputs.len(), registration.outputs.len());
     Ok(index)
 }
 
@@ -216,6 +194,9 @@ fn reserve_output<'cycle>(
         return Err(Error::InvalidState);
     }
     let added = registration.runtime.add_output(endpoint.max_payload_bytes, max_messages_per_step);
+    // COVERAGE: `add_output` refuses only a count of zero, which `max_messages_per_step`
+    // above excluded, or a 2^32nd output, which memory cannot hold; the closure frees the
+    // publisher for another cycle and returns the status.
     let index = added.map_err(|status| {
         endpoint.cycle_owned.store(false, Ordering::Release);
         Error::from_code(status)
@@ -291,14 +272,13 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     // A downstream can see a replay cycle wait for its first clock, and the cycle cuts
     // its inputs by stamp.
     if node.on_sim_time() {
-        crate::node_progress::ensure_publisher(node).map_err(Error::from_status)?;
+        node.timeline.commit(node)?;
         for source in &registration.inputs {
             source.replayed.store(true, Ordering::Release);
         }
     }
     let step: &mut CycleStep = &mut registration;
     step.supervision.resize_with(step.inputs.len(), RefCell::default);
-    let wakes = step.services.open_wakes()?;
     // The step must not be borrowed across the attach.
     let attach = match silences {
         None if driver => Attach::Driver(registration.driver.clone().ok_or(Error::InvalidState)?),
@@ -319,24 +299,12 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
         }
         Attach::Timer => crate::waitset::attach_cycle_timer(set, cycle).map(|id| (id, Vec::new())),
     };
-    let (attachment, mut trigger_attachments) = attached?;
-    match crate::waitset::attach_server_wakes(set, wakes) {
-        Ok(ids) => trigger_attachments.extend(ids),
-        Err(error) => {
-            for id in std::iter::once(attachment).chain(trigger_attachments) {
-                let _ = crate::waitset::waitset_detach(set, id);
-            }
-            return Err(error);
-        }
-    }
+    let (attachment, trigger_attachments) = attached?;
     let mut registration = cycle.step_mut()?;
     registration.attachment = attachment;
     registration.trigger_attachments = trigger_attachments;
     node.committed_cycles.fetch_add(1, Ordering::AcqRel);
     node.drives_clock.fetch_or(driver, Ordering::AcqRel);
-    let triggers = registration.runtime.triggers().iter();
-    let topics = triggers.filter_map(|&index| registration.inputs.get(index));
-    cycle.introspection.set_cycle_triggers(topics.map(|source| source.topic.clone()).collect());
     cycle.snapshots.committed.store(true, Ordering::Release);
     Ok(())
 }
@@ -346,16 +314,16 @@ enum Attach {
     Triggered {
         silences: Vec<i64>,
         newest: hypha_cycle::TriggerPorts,
-        listeners: Vec<Vec<hypha_iceoryx2::Iox2Listener>>,
+        listeners: Vec<Vec<crate::backend::Listener>>,
     },
     Driver(super::DriverSetup),
 }
 
 /// The listeners of each trigger of `registration`, in port order: one per stream it
-/// reads. A wildcard subscriber has none: the periodic wake serves it.
+/// reads.
 fn trigger_listeners(
     registration: &CycleStep,
-) -> Result<Vec<Vec<hypha_iceoryx2::Iox2Listener>>, Error> {
+) -> Result<Vec<Vec<crate::backend::Listener>>, Error> {
     registration
         .runtime
         .triggers()
@@ -417,8 +385,14 @@ fn trigger_silences(cycle: &Cycle, registration: &CycleStep) -> Result<Option<Ve
         let silence = capture
             .and_then(hypha_cycle::BindingCapture::supervision)
             .map_or(0, |supervision| supervision.limits().silence_nanos);
+        // COVERAGE: a silence limit is at most one hour (`supervise` refuses more), which fits
+        // an i64; the cycle would refuse the commit and name the input if it did not.
         i64::try_from(silence).map_err(|_| {
-            let input = input_name(registration, index);
+            let topic = registration.inputs.get(index).map_or("", |source| source.topic.as_str());
+            let input = match registration.port_names.get(index).filter(|port| !port.is_empty()) {
+                Some(port) => format!("'{port}'"),
+                None => format!("({topic})"),
+            };
             refuse(&format!("its trigger input {input} has a silence limit past i64"))
         })
     };
@@ -438,15 +412,6 @@ fn newest_triggers(registration: &CycleStep) -> Result<hypha_cycle::TriggerPorts
     hypha_cycle::TriggerPorts::of(ports).ok_or(Error::InvalidState)
 }
 
-/// Input `index` of `registration` in a refusal: `'<port>'`, or `(<topic>)` without a table.
-fn input_name(registration: &CycleStep, index: usize) -> String {
-    if let Some(port) = registration.port_names.get(index).filter(|port| !port.is_empty()) {
-        return format!("'{port}'");
-    }
-    let topic = registration.inputs.get(index).map_or("", |source| source.topic.as_str());
-    format!("({topic})")
-}
-
 /// Check the `[cycle]` table of a class-based cycle. Its one key, `rate_hz`, is only
 /// checked here: the SDK passes the period to `hypha_cycle_create`.
 fn check_cycle_config(node: &crate::node::HyphaNode) -> Result<(), Error> {
@@ -457,6 +422,8 @@ fn check_cycle_config(node: &crate::node::HyphaNode) -> Result<(), Error> {
             continue;
         };
         let Some(value) = node.parameters.value(key) else {
+            // COVERAGE: `names` lists the keys of the same map `value` reads, so a name it
+            // gave always has a value.
             return Err(Error::InvalidArgument);
         };
         if suffix != "rate_hz" {
@@ -504,6 +471,8 @@ pub fn cycle_destroy(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     for attachment in attachments.into_iter().filter(|id| *id != 0) {
         crate::waitset::waitset_detach(set, attachment)?;
         let held = set.cycle(cycle)?;
+        // COVERAGE: the step of an idle cycle is never borrowed here: `cycle_destroy` refuses
+        // a running `WaitSet`, and the borrow of a tick ends with it.
         if let Ok(mut step) = held.step_mut() {
             if step.attachment == attachment {
                 step.attachment = 0;

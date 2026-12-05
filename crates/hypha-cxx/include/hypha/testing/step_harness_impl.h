@@ -42,7 +42,7 @@ void StepHarness::applyView(Input<M>& port, const HyphaCycleBindingView& view)
 }
 
 template <typename M>
-void StepHarness::deliver(Latest<M>& port, detail::MessageOf<M> value, Time sentAt)
+void StepHarness::deliver(Latest<M>& port, const detail::MessageOf<M>& value, Time sentAt)
 {
     StepHarness::requireEnabled(port, "deliver()");
     const std::vector<uint8_t> encoded = codec::encode(value);
