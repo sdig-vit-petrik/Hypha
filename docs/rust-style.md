@@ -77,6 +77,14 @@ These are not visible from the lint configuration alone.
   `hypha_testkit` denies it and `src/env.rs` allows it; `hypha_testing_mcap` denies it
   and `src/ffi.rs` allows it; `hypha_node`, `hypha_sdk` and `hypha_tools` forbid it, and
   `hypha_tools` reaches its two OS calls through `hypha_sdk::sys`.
+- A line of the item that no test runs carries a `// COVERAGE: <reason>` comment. The
+  reason names the fact that keeps tests from the line, such as a failure only a faulty
+  peer or the kernel can cause. A test that reaches the line, or removing a line nothing
+  can reach, comes first. A mark on a line of its own covers that line and the lines
+  below it, up to the first line indented less. A mark at the end of a line covers that
+  line and the block it opens. `scripts/traceability.py uncovered`, run by
+  `scripts/coverage.sh`, fails on an unrun line without a mark and on a mark over lines
+  that all run. Code under `#[cfg(test)]` needs no mark.
 - **Public items are documented and reachable.** `missing_docs` and
   `unreachable_pub` are denied: an item is `pub` only if a caller outside the
   crate uses it; otherwise `pub(crate)` or private.

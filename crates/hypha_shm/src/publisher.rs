@@ -74,13 +74,12 @@ impl Port {
             Segment::create(control.directory(), id, shape, payload, shared.preallocate_all)?;
         let entry = match control.add_publisher(registry, shared.session.node_id(), id, replacing) {
             Ok(entry) => entry,
+            // `add_publisher` refuses only with `ResourceLimit`: the table is full.
             Err(cause) => {
                 let _ = std::fs::remove_file(segment_path(control.directory(), id));
-                if cause == PortError::ResourceLimit {
-                    log::error!(target: "hypha/transport",
-                        "hypha_shm: topic '{}' holds the {} publishers its policy {} admits; this publisher \
-                         is refused", shared.topic, shared.policy.max_publishers, shared.policy);
-                }
+                log::error!(target: "hypha/transport",
+                    "hypha_shm: topic '{}' holds the {} publishers its policy {} admits; this publisher \
+                     is refused", shared.topic, shared.policy.max_publishers, shared.policy);
                 return Err(cause);
             }
         };
@@ -121,6 +120,9 @@ impl Port {
                         && masks.set(latched, index)
                     {
                         let slot = u64::try_from(latched).unwrap_or(u64::MAX);
+                        // COVERAGE: the ring was just reset, so this push evicts nothing and
+                        // its eviction never runs; it stays so a ring a faulty peer refilled
+                        // meanwhile still frees what it evicts.
                         let intact = ring.push(u64::try_from(*depth).unwrap_or(1), slot, |old| {
                             masks.clear(usize::try_from(old).unwrap_or(usize::MAX), index);
                         });

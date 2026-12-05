@@ -31,10 +31,11 @@ is reported but verifies no requirement yet, so no reference may name it. Its li
 failing changes no exit status; the run itself failing (`fail`) does.
 
 uncovered lists each line of the item's `src` that no test ran and that no coverage mark
-covers. A mark is a comment `// COVERAGE: <reason>`. On a line of its own it covers the
-lines below it, up to the first that is indented less. At the end of a line it covers that
+covers. A mark is a comment `// COVERAGE: <reason>`. On a line of its own it covers its line
+(where a block's region starts, as the first line inside it) and the lines below it, up
+to the first that is indented less. At the end of a line it covers that
 line and the lines indented more below it, up to the line that closes them. Code under a
-`#[cfg(test)]` module is left out. It also names each mark that covers no such line.
+`#[cfg(test)]` module is left out, inline or in its own file. It also names each mark that covers no such line.
 
 Exit status: 0 done (report: every requirement verified; uncovered: every such line is
 marked), 1 the generated file differs,
@@ -552,7 +553,7 @@ def marked_lines(source: list[str]) -> tuple[set[int], dict[int, set[int]]]:
             continue
         own_line = not text[: match.start()].strip()
         level = indent(text)
-        covered = set() if own_line else {number}
+        covered = {number}
         for below, line in enumerate(source[number:], start=number + 1):
             if not line.strip():
                 covered.add(below)
@@ -565,6 +566,34 @@ def marked_lines(source: list[str]) -> tuple[set[int], dict[int, set[int]]]:
         marks[number] = covered
         left_out |= covered
     return left_out, marks
+
+
+TEST_MOD = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
+
+
+def test_only(crates: list[str]) -> list[str]:
+    """The source paths, as `crates/...` prefixes, of the modules declared under
+    `#[cfg(test)]`: a file `name.rs` and a directory `name/` beside the declaring module."""
+    prefixes: list[str] = []
+    for crate in crates:
+        for file in sorted((REPO / "crates" / crate / "src").rglob("*.rs")):
+            lines = file.read_text(encoding="utf-8").splitlines()
+            base = (
+                file.parent
+                if file.name in ("lib.rs", "main.rs", "mod.rs")
+                else file.with_suffix("")
+            )
+            for number, text in enumerate(lines):
+                if not TEST_CFG.match(text.strip()):
+                    continue
+                following = (
+                    line for line in lines[number + 1 :] if not line.strip().startswith("#[")
+                )
+                declared = TEST_MOD.match(next(following, ""))
+                if declared is not None:
+                    module = (base / declared.group(1)).relative_to(REPO).as_posix()
+                    prefixes += [f"{module}.rs", f"{module}/"]
+    return prefixes
 
 
 def uncovered_lines(path: Path, crates: list[str]) -> tuple[list[str], list[str]]:
@@ -580,15 +609,18 @@ def uncovered_lines(path: Path, crates: list[str]) -> tuple[list[str], list[str]
         for line in [] if lines is None else lines.iter("line"):
             if line.get("hits", "0") == "0":
                 missed.setdefault(name, set()).add(int(line.get("number", "0")))
+    tests = tuple(test_only(crates))
     unmarked: list[str] = []
     stale: list[str] = []
-    for name in sorted(missed):
+    for name in sorted(name for name in missed if not name.startswith(tests)):
         source = (REPO / name).read_text(encoding="utf-8").splitlines()
         left_out, marks = marked_lines(source)
         unmarked += [f"{name}:{number}" for number in sorted(missed[name] - left_out)]
     for crate in crates:
         for file in sorted((REPO / "crates" / crate / "src").rglob("*.rs")):
             name = file.relative_to(REPO).as_posix()
+            if name.startswith(tests):
+                continue
             _, marks = marked_lines(file.read_text(encoding="utf-8").splitlines())
             hit = missed.get(name, set())
             stale += [f"{name}:{mark}" for mark, covered in marks.items() if not covered & hit]

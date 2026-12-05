@@ -226,10 +226,9 @@ pub fn domain_label(domain: &str) -> String {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 mod tests {
     use super::{
-        CleanOutcome, CleanReport, DomainSelection, KeepReason, KeptDomain, RemovedDomain, clean,
+        CleanOutcome, CleanReport, DomainSelection, KeepReason, KeptDomain, RemovedDomain,
         domain_label,
     };
 
@@ -299,7 +298,10 @@ mod tests {
     /// and removes it once the directory reads.
     #[cfg(target_os = "linux")]
     #[test]
+    #[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
     fn a_domain_whose_nodes_cannot_be_listed_is_kept_until_they_can() {
+        use super::clean;
+
         let domain = format!("t_clean_unreadable_{}", std::process::id());
         let directory = std::path::Path::new("/dev/shm").join(format!("hypha-{domain}"));
         std::fs::create_dir_all(&directory).expect("the domain directory");

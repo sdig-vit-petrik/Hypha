@@ -382,8 +382,8 @@ class Report(unittest.TestCase):
         ]
         left_out, marks = traceability.marked_lines(source)
         self.assertEqual(marks[4], {4, 5, 6, 7}, "a trailing mark: its line and its block")
-        self.assertEqual(marks[10], {11, 12, 13}, "an own-line mark: up to the closing line")
-        self.assertEqual(left_out - {4, 5, 6, 7, 11, 12, 13}, {15, 16, 17, 18}, "a test module")
+        self.assertEqual(marks[10], {10, 11, 12, 13}, "an own-line mark: up to the closing line")
+        self.assertEqual(left_out - {4, 5, 6, 7, 10, 11, 12, 13}, {15, 16, 17, 18}, "a test module")
         self.assertNotIn(19, left_out)
 
     def test_an_unmarked_uncovered_line_and_a_stale_mark_are_named(self) -> None:
@@ -395,6 +395,19 @@ class Report(unittest.TestCase):
             unmarked, stale = traceability.uncovered_lines(cobertura, ["alpha"])
         self.assertEqual(unmarked, ["crates/alpha/src/lib.rs:2"])
         self.assertEqual(stale, ["crates/alpha/src/send.rs:1"], "a mark over lines all run")
+
+    def test_a_module_declared_for_tests_alone_is_left_out(self) -> None:
+        tree = Tree(self)
+        tree.write("crates/alpha/src/lib.rs", "fn a() {}\n#[cfg(test)]\nmod probe;\n")
+        tree.write("crates/alpha/src/probe.rs", "fn p() {\n    q();\n}\n")
+        cobertura = tree.write(
+            "cobertura.xml",
+            '<coverage><packages><package><classes><class filename="crates/alpha/src/probe.rs">'
+            '<lines><line number="2" hits="0"/></lines></class></classes></package></packages>'
+            "</coverage>",
+        )
+        with mock.patch.object(traceability, "REPO", tree.root):
+            self.assertEqual(traceability.uncovered_lines(cobertura, ["alpha"]), ([], []))
 
     def test_a_measurement_whose_limits_failed_changes_no_exit_status(self) -> None:
         for outcome in ("pass", "limits-fail"):

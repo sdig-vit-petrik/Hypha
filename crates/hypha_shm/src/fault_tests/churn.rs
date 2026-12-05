@@ -200,9 +200,7 @@ fn churn_on_one_thread_accounts_for_every_frame_and_holds_no_slot_at_the_end() {
             "publisher {sender} to subscriber {receiver}: {pair:?}"
         );
     }
-    let streams = crate::domain::directory().expect("the domain").join("streams");
-    let left = std::fs::read_dir(&streams).map_or(0, Iterator::count);
-    assert_eq!(left, 0, "the stream is removed with its last endpoint");
+    assert!(!stream_left(), "the stream is removed with its last endpoint");
 }
 
 #[test]
@@ -272,10 +270,18 @@ fn churn_on_threads_keeps_order_and_holds_no_slot_at_the_end() {
         let (free, slots) = publisher.pool();
         assert_eq!(free, slots, "no slot held once every subscriber left");
     }
+    assert!(stream_left(), "the stream stays while its publishers do");
     drop(publishers);
-    let left = std::fs::read_dir(crate::domain::directory().expect("the domain").join("streams"))
-        .map_or(0, Iterator::count);
-    assert_eq!(left, 0, "the stream is removed with its last endpoint");
+    assert!(!stream_left(), "the stream is removed with its last endpoint");
+}
+
+/// True while the directory of this test's stream exists. A test's domain is that of its
+/// nextest slot, which earlier tests of the slot may have left streams in, so only this
+/// stream is looked at.
+fn stream_left() -> bool {
+    let service = hypha_core::port::stream::stream_service_name(TOPIC, 0);
+    let directory = crate::domain::directory().expect("the domain");
+    crate::control::stream_directory(directory, &service).exists()
 }
 
 /// A subscriber keeps a departed publisher's port mapped until it has read what the port

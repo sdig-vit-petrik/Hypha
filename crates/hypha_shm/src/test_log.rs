@@ -2,7 +2,7 @@
 //! expects. The log macros evaluate their arguments only while a logger takes the line.
 //! The unit tests and, through `tests/support`, the integration tests share this file.
 
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::sync::{Mutex, MutexGuard, Once};
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
@@ -10,8 +10,11 @@ struct Capture;
 
 static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// The lines so far. A test that panicked while it held them has failed already, and
+/// nextest runs no other test in its process, so a poisoned lock is a failure too.
+#[expect(clippy::expect_used, reason = "a poisoned capture belongs to a failed test")]
 fn lines() -> MutexGuard<'static, Vec<String>> {
-    LINES.lock().unwrap_or_else(PoisonError::into_inner)
+    LINES.lock().expect("the captured lines")
 }
 
 impl Log for Capture {
