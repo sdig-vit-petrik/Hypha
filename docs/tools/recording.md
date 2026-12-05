@@ -53,7 +53,7 @@ simulated-time replay it is the replayed timeline. A vehicle recording replayed 
 recorded again therefore keeps the vehicle's times: inputs exactly, cycle outputs as their simulated step
 time, which differs from the vehicle's by the vehicle step's wake-up delay. A frame without a framework
 stamp is dropped and reported. A recording of a looping replay holds each pass with the same times, in
-receive order; replay one pass with `--start-utc`/`--end-utc`. Payload sensor stamps are unchanged.
+receive order; replay one pass with `--start-utc`/`--end-utc`. A pass that starts after the recording does first sends the last `/tf_static` before its start, stamped at the start, since a recording holds it once. Payload sensor stamps are unchanged.
 
 One channel per stream. The recorder follows streams, not names.
 

@@ -125,7 +125,8 @@ The player advances in **chunks** of `--chunk` data time (default 100 ms). Every
 1. Start barrier (section 5). Each pass (the start, each `--loop`, each restart) begins with
    `/clock` at its first log time, and the player waits for every participant to acknowledge it
    before any data of that pass. The pass starts at `--start-utc` when it is given, else at its first
-   log time.
+   log time. A pass that starts after the recording does sends first the last `/tf_static` before
+   its start, stamped at the start.
 2. Publish one chunk: every message with log time at or before `T + chunk`, in order. With
    `--rate`, each message waits for its wall deadline first.
 3. Close the chunk: at the boundary `T + chunk` the player first waits for the wall schedule to
