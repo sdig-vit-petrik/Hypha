@@ -56,6 +56,7 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
             hypha_sdk::SubscriberOptions::default().keeping(8),
         )
         .expect("data subscription");
+    let (_latched_opener, mut latched_input) = open_latched(&bus, &incident_md5);
     let mut responder = Responder::new(&bus, PARTICIPANT);
     let mut child = Command::new(env!("CARGO_BIN_EXE_hypha"))
         .arg("play")
@@ -75,6 +76,7 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
         .spawn()
         .expect("hypha_play");
     let mut data = Vec::new();
+    let mut latched = Vec::new();
     let mut clock_data = Vec::new();
     let deadline = Instant::now().checked_add(Duration::from_secs(10)).expect("deadline");
     let status = loop {
@@ -82,10 +84,8 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
             clock_data.push((sample.nanos, sample.sent));
             responder.answer(sample);
         }
-        while let Some(sample) = input.try_receive().expect("data receive") {
-            let value = *sample.bytes().expect("payload").first().expect("value");
-            data.push((value, sample.identity().expect("identity").transport_sent_nanos));
-        }
+        drain_values(&mut input, &mut data);
+        drain_values(&mut latched_input, &mut latched);
         if let Some(status) = child.try_wait().expect("child status") {
             break status;
         }
@@ -98,6 +98,7 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
     };
     assert!(status.success());
     assert_eq!(data.iter().map(|(value, _)| *value).collect::<Vec<_>>(), vec![1, 2]);
+    assert_latched_first(&latched, &clock_data, &data, start);
     assert!(
         clock_data.iter().all(|(utc, _)| *utc >= start && *utc < end),
         "recorded /clock must not overwrite UTC"
@@ -128,6 +129,45 @@ fn utc_window_replay_publishes_utc_clock_before_data() {
     std::fs::remove_file(path).expect("remove fixture");
 }
 
+/// Opens `/tf_static` the way the data topic is opened, and subscribes to it.
+fn open_latched(bus: &BusNode, md5: &str) -> (hypha_sdk::RawPublisher, hypha_sdk::RawSubscriber) {
+    let opener = bus
+        .publish_raw("/tf_static", "std_msgs/UInt8", md5, "uint8 data\n")
+        .expect("the latched topic's opener");
+    let input = bus
+        .subscribe_raw_with_schema(
+            "/tf_static",
+            "std_msgs/UInt8",
+            "",
+            hypha_sdk::SubscriberOptions::default().keeping(8),
+        )
+        .expect("latched subscription");
+    (opener, input)
+}
+
+/// Moves what `input` holds into `values`: each one's first byte and its send time.
+fn drain_values(input: &mut hypha_sdk::RawSubscriber, values: &mut Vec<(u8, u64)>) {
+    while let Some(sample) = input.try_receive().expect("a receive") {
+        let value = *sample.bytes().expect("payload").first().expect("value");
+        values.push((value, sample.identity().expect("identity").transport_sent_nanos));
+    }
+}
+
+/// The one `/tf_static` before the window comes once, the last of the two, after the clock that
+/// starts the window and before that window's data.
+fn assert_latched_first(
+    latched: &[(u8, u64)],
+    clock_data: &[(u64, u64)],
+    data: &[(u8, u64)],
+    start: u64,
+) {
+    assert_eq!(latched.iter().map(|(value, _)| *value).collect::<Vec<_>>(), vec![7]);
+    let sent = latched.first().map(|(_, sent)| *sent).expect("the latched message");
+    let started = clock_data.iter().filter(|(utc, _)| *utc == start).map(|(_, sent)| *sent).min();
+    assert!(started.is_some_and(|clock| clock < sent), "the clock of the start comes first");
+    assert!(data.first().is_some_and(|(_, first)| sent < *first), "it comes before the data");
+}
+
 /// Writes data before, inside and at the end of the window, plus an old `/clock`.
 fn write_fixture(path: &Path, start: u64, [first, second, end]: [u64; 3]) {
     let mut writer = Writer::with_options(
@@ -155,6 +195,20 @@ fn write_fixture(path: &Path, start: u64, [first, second, end]: [u64; 3]) {
                 &[value],
             )
             .expect("message");
+    }
+    let latched =
+        writer.add_channel(schema, "/tf_static", "ros1", &metadata).expect("latched channel");
+    for (time, value) in [
+        (start.checked_sub(2_000_000_000).expect("long before"), 6),
+        (start.saturating_sub(1_000_000_000), 7),
+    ] {
+        let header = MessageHeader {
+            channel_id: latched,
+            sequence: u32::from(value),
+            log_time: time,
+            publish_time: time,
+        };
+        writer.write_to_known_channel(&header, &[value]).expect("latched message");
     }
     let clock_schema =
         writer.add_schema("rosgraph_msgs/Clock", "ros1msg", b"time clock\n").expect("clock schema");

@@ -43,6 +43,11 @@ pub struct ChannelResolution {
     pub policy: Option<QosPolicy>,
 }
 
+/// ROS's own hardcoded convention (tf2's `StaticTransformBroadcaster`). Published latched so a
+/// subscriber that attaches after playback moves on still receives it. The recording does not
+/// say which topics were latched, so this one is by name.
+pub const LATCHED_TOPIC_BY_CONVENTION: &str = "/tf_static";
+
 /// One message of the fallback scan: its log time, its channel and its payload.
 type CandidateMessage<'a> = (u64, &'a ChannelResolution, Vec<u8>);
 
@@ -377,6 +382,9 @@ impl Player {
 
     /// Iterate over the requested UTC window in log-time order.
     /// Start is inclusive; end is exclusive. An unbounded range selects every message.
+    /// A window that starts after the recording does, first delivers the last message
+    /// before its start of the latched topic (`/tf_static`), stamped at the start: a
+    /// subscriber needs that one message, which the recording holds only once.
     ///
     /// Returns the number of messages delivered to `on_item`.
     /// # Errors
@@ -393,7 +401,57 @@ impl Player {
         if !self.opened {
             return Err(self.error.clone());
         }
+        let mut delivered = 0_usize;
+        if let Some(start) = range.start() {
+            for (stream, bytes) in self.latched_before(topics_filter, start)? {
+                let item = PlaybackItem {
+                    stream: &stream,
+                    bytes: &bytes,
+                    delay_nanos: 0,
+                    log_time_nanos: start,
+                };
+                delivered = delivered.saturating_add(1);
+                if !on_item(&item) {
+                    return Ok(delivered);
+                }
+            }
+        }
+        Ok(delivered.saturating_add(self.for_each_in_range(topics_filter, range, on_item)?))
+    }
 
+    /// The last message of each stream of the latched topic stamped before `start`.
+    fn latched_before(
+        &self,
+        topics_filter: &[String],
+        start: u64,
+    ) -> Result<Vec<(StreamKey, Vec<u8>)>, String> {
+        let mut last: Vec<(StreamKey, Vec<u8>)> = Vec::new();
+        if start == 0 || !topic_allowed(topics_filter, LATCHED_TOPIC_BY_CONVENTION) {
+            return Ok(last);
+        }
+        let before = UtcRange::new(None, Some(start))?;
+        let latched = [LATCHED_TOPIC_BY_CONVENTION.to_owned()];
+        self.for_each_in_range(&latched, before, |item| {
+            let bytes = item.bytes.to_vec();
+            match last.iter_mut().find(|(stream, _)| stream == item.stream) {
+                Some((_, held)) => *held = bytes,
+                None => last.push((item.stream.clone(), bytes)),
+            }
+            true
+        })?;
+        Ok(last)
+    }
+
+    /// [`for_each_item`](Self::for_each_item) for the window alone.
+    fn for_each_in_range<F>(
+        &self,
+        topics_filter: &[String],
+        range: UtcRange,
+        mut on_item: F,
+    ) -> Result<usize, String>
+    where
+        F: FnMut(&PlaybackItem<'_>) -> bool,
+    {
         if let Some(delivered) = self.for_each_indexed_item(topics_filter, range, &mut on_item)? {
             return Ok(delivered);
         }
