@@ -40,10 +40,12 @@ fi
 
 if [[ "${1:-}" == "--shm" ]]; then
   files=()
-  for file in ring masks wake subscriber; do
+  for file in ring masks wake subscriber layout; do
     files+=(-f "crates/hypha_shm/src/$file.rs")
   done
-  exec cargo mutants -p hypha_shm "${files[@]}" --test-tool nextest --timeout 90 --no-shuffle
+  # waitset_timed_wake asserts wall-clock lateness and fails under load (#617).
+  exec cargo mutants -p hypha_shm "${files[@]}" --test-tool nextest --timeout 40 --no-shuffle \
+    -- -E 'not binary(waitset_timed_wake)'
 fi
 
 crates=("$@")
