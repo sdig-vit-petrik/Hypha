@@ -43,6 +43,9 @@ pub fn publisher_loan_frame(
     let mut held = lend_frame_or_gap(publisher, payload_size, Fill::Unwritten)?;
     let payload = held.payload_mut().ok_or(Error::InvalidState)?;
     if payload.len() != payload_size {
+        // COVERAGE: the transport lends a slot that holds at least the bytes asked for, so the
+        // payload is exactly `payload_size` long; a transport that lent less would give
+        // `InvalidState` here and the loan would be dropped unsent.
         return Err(Error::InvalidState);
     }
     Ok(held)
@@ -61,6 +64,9 @@ pub fn publisher_reserve_frame(
     let mut held = lend_frame(publisher, payload_size)?;
     let payload = held.payload_mut().ok_or(Error::InvalidState)?;
     if payload.len() != payload_size {
+        // COVERAGE: the transport lends a slot that holds at least the bytes asked for, so the
+        // payload is exactly `payload_size` long; a transport that lent less would give
+        // `InvalidState` here and the loan would be dropped unsent.
         return Err(Error::InvalidState);
     }
     Ok(held)
@@ -162,6 +168,9 @@ pub(crate) fn take_sequence(counter: &AtomicU64) -> u64 {
         let next = hypha_wire::integrity::next_sequence(current);
         match counter.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => return next,
+            // COVERAGE: this runs only when another thread advances the counter between the load
+            // and the exchange, or the weak exchange fails on its own; a single test thread cannot
+            // interleave there, and the loop then retries with the value it saw.
             Err(actual) => current = actual,
         }
     }

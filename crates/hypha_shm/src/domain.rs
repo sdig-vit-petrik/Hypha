@@ -180,7 +180,9 @@ pub fn bounded_memory() -> Result<bool, PortError> {
 mod tests {
     use std::path::Path;
 
-    use super::{directory_of, domain_of_directory, parse_bounded_memory, parse_domain};
+    use super::{
+        directory_of, domain_of_directory, parse_bounded_memory, parse_domain, prepare_directory,
+    };
 
     #[test]
     fn a_domain_has_its_own_directory_and_no_name_begins_another() {
@@ -208,5 +210,70 @@ mod tests {
         for refused in ["", "true", "2", " 1"] {
             assert!(parse_bounded_memory(Some(refused.into())).is_err(), "{refused}");
         }
+    }
+
+    fn scratch(label: &str) -> std::path::PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("hypha_shm_domain_{label}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("create");
+        directory
+    }
+
+    /// A domain directory this process cannot create, or may not share, is refused with a
+    /// message that names it; a good one gets its four sub-directories.
+    #[test]
+    fn a_domain_directory_that_cannot_be_used_is_refused_with_its_name() {
+        let root = scratch("prepare");
+        let good = root.join("good");
+        assert_eq!(prepare_directory(&good), Ok(()));
+        assert_eq!(prepare_directory(&good), Ok(()), "a second start finds it ready");
+        for sub in ["nodes", "streams", "waitsets", "schemas"] {
+            assert!(good.join(sub).is_dir(), "{sub}");
+        }
+
+        let orphan = root.join("missing").join("domain");
+        let refused = prepare_directory(&orphan).expect_err("no parent");
+        assert!(
+            refused.contains(&format!("cannot create the domain directory {}", orphan.display()))
+        );
+
+        let file = root.join("file");
+        std::fs::write(&file, b"x").expect("write");
+        let refused = prepare_directory(&file).expect_err("a file");
+        assert_eq!(refused, format!("hypha: {} is not a directory; remove it", file.display()));
+
+        // A directory of another user: root's `/` for a user, a chowned one for root.
+        let (uid, _) = hypha_sys::shm::effective_ids();
+        let foreign = if uid == 0 {
+            let owned = root.join("foreign");
+            std::fs::create_dir_all(&owned).expect("create");
+            std::os::unix::fs::chown(&owned, Some(1), Some(1)).expect("chown");
+            owned
+        } else {
+            std::path::PathBuf::from("/")
+        };
+        let refused = prepare_directory(&foreign).expect_err("another user's directory");
+        assert!(refused.contains("belongs to uid"), "{refused}");
+        assert!(refused.contains(&foreign.display().to_string()), "{refused}");
+        std::fs::remove_dir_all(root).expect("remove");
+    }
+
+    /// A sub-directory that cannot be created fails the domain's first use with the path.
+    /// The domain directory is as long as a path may be, so `<directory>/nodes` is too long.
+    #[test]
+    fn a_sub_directory_the_system_refuses_fails_the_domain_with_its_path() {
+        let root = scratch("long");
+        let mut deep = root.clone();
+        while deep.as_os_str().len() + 201 < 4090 {
+            deep.push("d".repeat(200));
+        }
+        let rest = 4090_usize.saturating_sub(deep.as_os_str().len() + 1);
+        deep.push("e".repeat(rest));
+        std::fs::create_dir_all(&deep).expect("a directory of the longest path");
+        let refused = prepare_directory(&deep).expect_err("its sub-directories are too long");
+        assert!(refused.starts_with("hypha: cannot create "), "{refused}");
+        assert!(refused.contains("nodes"), "{refused}");
+        std::fs::remove_dir_all(root).expect("remove");
     }
 }

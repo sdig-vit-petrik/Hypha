@@ -157,6 +157,9 @@ pub fn clean(selection: &DomainSelection) -> CleanReport {
     let mut report = CleanReport::default();
     let resources = match host_resources::host_resources() {
         Ok(resources) => resources,
+        // COVERAGE: this runs only when the kernel refuses to read /dev/shm or one of its
+        // entries, which no test can cause; the clean then reports the message as its one
+        // failure and removes nothing.
         Err(message) => {
             report.failures.push(message);
             return report;
@@ -179,6 +182,9 @@ pub fn clean(selection: &DomainSelection) -> CleanReport {
                 }
                 report.failures.extend(failures);
             }
+            // COVERAGE: the backend refuses a domain only for a name that is no domain name, and
+            // every name here came from a resource name the backend accepted; if it refused, the
+            // clean would report the message under the domain and go on with the next one.
             Err(message) => report.failures.push(format!("{}: {message}", domain_label(&domain))),
         }
     }
@@ -194,8 +200,11 @@ fn keep_reason(selection: &DomainSelection, domain: &str) -> Result<Option<KeepR
     Ok(nodes.into_iter().find_map(|node| match node {
         NodeLiveness::Alive { name, pid } => Some(KeepReason::NodeAlive { name, pid }),
         NodeLiveness::Inaccessible => Some(KeepReason::NodeInaccessible),
-        NodeLiveness::Undefined => Some(KeepReason::NodeUndefined),
         NodeLiveness::Dead => None,
+        // COVERAGE: the Linux transport tells a node's liveness from a file lock and has no
+        // undefined state; only the iceoryx2 backend of macOS and Windows reports one, and the
+        // domain is then kept.
+        NodeLiveness::Undefined => Some(KeepReason::NodeUndefined),
     }))
 }
 
@@ -217,9 +226,10 @@ pub fn domain_label(domain: &str) -> String {
 }
 
 #[cfg(test)]
+#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 mod tests {
     use super::{
-        CleanOutcome, CleanReport, DomainSelection, KeepReason, KeptDomain, RemovedDomain,
+        CleanOutcome, CleanReport, DomainSelection, KeepReason, KeptDomain, RemovedDomain, clean,
         domain_label,
     };
 
@@ -283,5 +293,30 @@ mod tests {
         assert_eq!(report.outcome(), CleanOutcome::Kept);
         report.failures.push("cannot remove x".to_owned());
         assert_eq!(report.outcome(), CleanOutcome::Failed);
+    }
+
+    /// A domain whose node directory cannot be read may have a live node: the clean keeps it,
+    /// and removes it once the directory reads.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_domain_whose_nodes_cannot_be_listed_is_kept_until_they_can() {
+        let domain = format!("t_clean_unreadable_{}", std::process::id());
+        let directory = std::path::Path::new("/dev/shm").join(format!("hypha-{domain}"));
+        std::fs::create_dir_all(&directory).expect("the domain directory");
+        // `nodes` is a file, so listing it fails with "not a directory".
+        std::fs::write(directory.join("nodes"), b"").expect("the nodes file");
+        let selection = DomainSelection::Exact(domain.clone());
+        let kept = clean(&selection);
+        let expected = KeptDomain { domain: domain.clone(), reason: KeepReason::NodeInaccessible };
+        assert_eq!(kept.kept, [expected]);
+        assert_eq!(kept.outcome(), CleanOutcome::Kept);
+        assert!(directory.exists(), "a kept domain is not touched");
+
+        std::fs::remove_file(directory.join("nodes")).expect("remove the nodes file");
+        std::fs::create_dir(directory.join("nodes")).expect("the nodes directory");
+        let removed = clean(&selection);
+        assert_eq!(removed.removed, [RemovedDomain { domain, resources: 1 }]);
+        assert_eq!(removed.outcome(), CleanOutcome::Removed);
+        assert!(!directory.exists());
     }
 }

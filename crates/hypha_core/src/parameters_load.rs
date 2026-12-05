@@ -174,17 +174,15 @@ fn overlay_root(
             merged.insert(key, value);
             continue;
         };
-        let both_tables = existing.is_table() && value.is_table();
-        if both_tables {
-            let (Value::Table(existing_table), Value::Table(root_table)) = (existing, value) else {
-                return Err(load_error(&root_text, &full_key, "conflicts with an included file"));
-            };
-            overlay_root(existing_table, root_table, &full_key, root_file, sources)?;
-            continue;
-        }
-        let existing_kind = value_kind(existing);
-        let same_kind = existing_kind == value_kind(&value) && existing_kind != ValueKind::Table;
-        if !same_kind {
+        let (existing, value) = match (existing, value) {
+            (Value::Table(existing_table), Value::Table(root_table)) => {
+                overlay_root(existing_table, root_table, &full_key, root_file, sources)?;
+                continue;
+            }
+            pair => pair,
+        };
+        // Two tables took the arm above, so a kind that matches is a scalar or a list.
+        if value_kind(existing) != value_kind(&value) {
             return Err(load_error(&root_text, &full_key, "conflicts with an included file"));
         }
         let overridden = sources.origins.get(&full_key).cloned().unwrap_or_default();
@@ -240,6 +238,8 @@ fn absolutize_sink_paths(table: &mut Table, directory: &Path) {
         }
         let joined = directory.join(text.as_str());
         let Ok(absolute) = std::path::absolute(&joined) else {
+            // COVERAGE: `absolute` fails only for an empty path (the joined path is never
+            // empty) or a lost working directory; the sink path then stays as written.
             continue;
         };
         let Some(absolute_text) = absolute.to_str() else {
@@ -438,6 +438,8 @@ fn scalar_value(value: &Value, path: &str, key: &str) -> Result<ParamValue, Para
         Value::Float(number) => Ok(ParamValue::Float(*number)),
         Value::Boolean(flag) => Ok(ParamValue::Bool(*flag)),
         Value::Datetime(_) => Err(load_error(path, key, "date-time values are not supported")),
+        // COVERAGE: both callers match tables and arrays first; this arm only completes the
+        // match and would refuse the value as "not a scalar".
         Value::Table(_) | Value::Array(_) => Err(load_error(path, key, "not a scalar")),
     }
 }

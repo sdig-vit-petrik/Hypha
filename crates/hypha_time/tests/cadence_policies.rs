@@ -110,3 +110,13 @@ fn a_host_cadence_fed_only_steady_readings_fires_each_period() {
     }
     assert_eq!(host.next_deadline(), ms(6_100));
 }
+
+#[test]
+fn a_grid_cadence_without_a_positive_period_falls_back_to_a_plain_one() {
+    for period in [Duration::ZERO, Duration::from_millis(-100)] {
+        let mut grid = Cadence::on_grid(period, ms(250));
+        let plain = Cadence::new(period, ms(250));
+        assert_eq!(grid.next_deadline(), plain.next_deadline(), "{period:?}");
+        assert_eq!(grid.advance(ms(10_000)).expired, 0, "{period:?} never expires");
+    }
+}

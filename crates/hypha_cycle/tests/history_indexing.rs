@@ -8,8 +8,16 @@
 
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, InputVerdict,
-    QueueOverflowPolicy,
+    PinnedBytes, PinnedPayload, QueueOverflowPolicy, SampleOrigin,
 };
+
+struct Slot(Vec<u8>);
+
+impl PinnedBytes for Slot {
+    fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
 
 fn queued(policy: QueueOverflowPolicy) -> BindingOptions {
     BindingOptions {
@@ -120,4 +128,60 @@ fn timestamp_search_matches_retained_data_after_inversions_and_evictions() {
             assert_eq!(latest.samples.first().map(|sample| sample.sequence), expected);
         }
     }
+}
+
+/// Without an ordered stamp search the replay clock admits the samples one by one; the
+/// oldest excess among the admitted ones is dropped and the newest assigned one is read.
+#[test]
+fn an_unordered_replay_queue_drops_its_oldest_admitted_excess() {
+    let mut history = CycleHistory::new(8).expect("history");
+    for stamp in [10, 5, 20, 30] {
+        history.push(&[1], 0, stamp);
+    }
+    let mut capture = BindingCapture::new(&history, CaptureMode::Queued, 1).expect("capture");
+    let clock = CaptureClock::Replay { cut_nanos: 25 };
+    capture.capture_on(&history, queued(QueueOverflowPolicy::DropOldest), clock);
+    let read: Vec<u64> = capture.samples.iter().map(|sample| sample.framework_sent_nanos).collect();
+    assert_eq!(read, [20], "the samples stamped 10 and 5 were dropped, 30 is past the cut");
+    assert_eq!(capture.work_limit_drops, 2);
+    assert_eq!(capture.counters.work_limit_drops_total, 2);
+    assert_eq!(capture.backlog_samples, 0);
+    assert_eq!(capture.received_total(), 3);
+}
+
+#[test]
+fn a_history_holds_at_least_one_sample() {
+    assert!(CycleHistory::new(0).is_none());
+    assert!(CycleHistory::with_initial_sequence(0, 7).is_none());
+    assert!(CycleHistory::with_initial_sequence(1, 7).is_some());
+}
+
+/// A cursor older than every retained sample starts before all of them.
+#[test]
+fn discarding_from_a_cursor_that_was_evicted_drops_every_retained_sample() {
+    let mut history = CycleHistory::new(2).expect("history");
+    for stamp in [1, 2, 3] {
+        history.push(&[1], 0, stamp);
+    }
+    assert_eq!(history.samples().front().map(|sample| sample.sequence), Some(1));
+    history.discard_from(0);
+    assert!(history.samples().is_empty());
+    assert_eq!(history.stats().accepted, 1, "the two dropped samples are not counted");
+}
+
+/// A sample read in place that is evicted gives its slot in the history to a copied one;
+/// the pin keeps the bytes for whoever else holds it.
+#[test]
+fn an_evicted_pinned_sample_makes_room_for_a_copied_one() {
+    let mut history = CycleHistory::new(1).expect("history");
+    let pin = PinnedPayload::new(Box::new(Slot(vec![7])));
+    history.push_pinned(std::sync::Arc::clone(&pin), 1, 1, SampleOrigin::default());
+    assert!(history.samples()[0].payload.as_pinned().is_some());
+
+    history.push(&[9, 9], 2, 2);
+    let newest = &history.samples()[0];
+    assert!(newest.payload.as_pinned().is_none());
+    assert_eq!(newest.payload.to_vec(), [9, 9]);
+    assert_eq!((newest.sequence, newest.transport_sent_nanos), (1, 2));
+    assert!(pin.in_place(), "the evicted sample's bytes stay with the pin");
 }

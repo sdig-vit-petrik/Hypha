@@ -78,3 +78,47 @@ impl Level {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Level;
+
+    const ALL: [Level; 7] = [
+        Level::Trace,
+        Level::Debug,
+        Level::Info,
+        Level::Warn,
+        Level::Error,
+        Level::Fatal,
+        Level::Off,
+    ];
+
+    #[test]
+    fn each_level_has_its_label_and_its_colour() {
+        let rows = [
+            (Level::Trace, "TRACE", "\x1b[37m"),
+            (Level::Debug, "DEBUG", "\x1b[36m"),
+            (Level::Info, "INFO", "\x1b[32m"),
+            (Level::Warn, "WARN", "\x1b[33m"),
+            (Level::Error, "ERROR", "\x1b[31m"),
+            (Level::Fatal, "FATAL", "\x1b[1;31m"),
+            (Level::Off, "OFF", "\x1b[0m"),
+        ];
+        for (level, label, colour) in rows {
+            assert_eq!((level.label(), level.colour()), (label, colour), "{level:?}");
+        }
+    }
+
+    #[test]
+    fn a_level_is_found_by_its_name_and_by_its_number_and_by_nothing_else() {
+        for (number, level) in (0_u32..).zip(ALL) {
+            assert_eq!(Level::from_raw(number), Some(level));
+            let name = level.label().to_ascii_lowercase();
+            assert_eq!(Level::from_name(&name), Some(level), "{name}");
+            assert_eq!(level as u32, number);
+        }
+        assert_eq!(Level::from_raw(7), None);
+        assert_eq!(Level::from_name("INFO"), None, "names are lower case");
+        assert_eq!(Level::from_name("err"), None);
+    }
+}

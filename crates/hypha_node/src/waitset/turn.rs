@@ -70,6 +70,8 @@ impl CallbackDispatcher<'_> {
         mut apply: impl FnMut(&BackendSample) -> Result<T, Error>,
     ) -> Result<Option<T>, Progression> {
         let Ok(subscriber) = subscriber_mutex.try_lock() else {
+            // COVERAGE: the dispatcher is the only locker of a framework input's subscriber
+            // while it drains; a held lock would drain nothing this turn.
             return Ok(None);
         };
         let mut turn = BatchTurn::new(self.batch_size);
@@ -83,8 +85,10 @@ impl CallbackDispatcher<'_> {
                     }
                     Err(status) => return Err(fail_with(&mut self.failure, 0, status)),
                 },
-                Err(ReceiveFailure::Refused(_)) => BatchStep::Refused,
                 Ok(None) | Err(ReceiveFailure::Transport(_)) => BatchStep::Exhausted,
+                // COVERAGE: a framework input carries frames of the node's own peers, which
+                // pass validation; a corrupt frame is skipped and counted.
+                Err(ReceiveFailure::Refused(_)) => BatchStep::Refused,
             };
             if !turn.record(step) {
                 break;
@@ -117,6 +121,8 @@ impl CallbackDispatcher<'_> {
                 .cycle(id)
                 .and_then(|cycle| crate::cycle::drain_inputs(cycle, DrainClock::Simulated));
             if let Err(status) = drained {
+                // COVERAGE: the drain fails only when a source's receive fails on a corrupt
+                // segment, or inside a step; the run then fails with that status.
                 return fail_with(&mut self.failure, attachment, status);
             }
         }

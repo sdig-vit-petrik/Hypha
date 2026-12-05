@@ -103,6 +103,8 @@ impl CallbackDispatcher<'_> {
         let own = registrations.iter_mut().find(|registration| registration.id == attachment);
         let decision = match own.and_then(|registration| state_of(&mut registration.target)) {
             Some(state) => run(self, state),
+            // COVERAGE: the registration is found by the turn's own lookup just before, and
+            // nothing detaches it in between; if it were gone the run would fail with InvalidState.
             None => fail_with(&mut self.failure, attachment, HyphaStatus::InvalidState),
         };
         // Any registration that joined meanwhile stays, after the others.
@@ -118,6 +120,8 @@ impl CallbackDispatcher<'_> {
     /// Take the timers a callback attached since the last wait into the dispatch.
     pub(super) fn admit_attached(&mut self) {
         let Ok(mut attaches) = self.set.run_attaches.try_borrow_mut() else {
+            // COVERAGE: the dispatcher is the only holder of this cell while it runs, and no
+            // callback keeps a borrow across its return; a held borrow would skip the admit.
             return;
         };
         if attaches.pending.is_empty() {
@@ -154,11 +158,15 @@ impl CallbackDispatcher<'_> {
     fn run_due(&mut self, now: hypha_time::Time) -> Progression {
         for index in 0..self.due.len() {
             let Some(&item) = self.due.get(index) else {
+                // COVERAGE: `index` counts up to the length of `due`, which no callback
+                // changes during the loop; an index past the end would end the turn's loop.
                 break;
             };
             self.due_index = index;
             // A callback earlier in this turn may have detached the registration.
             if self.is_detached(item.attachment()) {
+                // COVERAGE: only a C callback can detach a timer that is due in the same turn,
+                // through the C ABI; no Rust timer handler holds the WaitSet. The item is skipped.
                 continue;
             }
             let decision = match item {
@@ -172,6 +180,8 @@ impl CallbackDispatcher<'_> {
                     attachment,
                     |target| match target {
                         Target::Triggered(state) => Some(&mut **state),
+                        // COVERAGE: a `Due::Triggered` item is built from a triggered target in
+                        // the same turn; another kind would end the run with InvalidState.
                         _ => None,
                     },
                     |dispatcher, state| dispatcher.run_triggered(state, attachment, now.nanos()),
@@ -226,11 +236,6 @@ fn self_scheduled(registration: &Registration) -> Option<Due> {
         Target::Triggered(_) => Some(Due::Triggered(registration.id)),
         _ => None,
     }
-}
-
-/// The answer that fails the run with `status`: a due item whose registration or cycle is gone.
-const fn invalid(status: Error) -> CallbackAction {
-    CallbackAction::Fail(status)
 }
 
 /// What a slow-callback line calls the registration: a topic, a timer by its period or a
@@ -316,6 +321,8 @@ impl Dispatcher for CallbackDispatcher<'_> {
 
         {
             let Some(registration) = self.find(attachment) else {
+                // COVERAGE: the wait reports only ids of attached registrations, and a detach
+                // during the run is caught above; an unknown id drains nothing.
                 return EventOutcome::Drained;
             };
             let Registration { id, ref mut target, ref mut warnings, ref mut transport_failing } =
@@ -346,9 +353,11 @@ impl Dispatcher for CallbackDispatcher<'_> {
                     .receive_validated_with(&mut received_nanos, |_| ())
                     .map(|received| received.map(|(sample, ())| sample));
                 let failed = matches!(received, Err(ReceiveFailure::Transport(_)));
-                if let Err(ReceiveFailure::Transport(status)) = received
-                    && hypha_core::dispatch::transport_failure_starts(*transport_failing, failed)
-                {
+                let starts =
+                    hypha_core::dispatch::transport_failure_starts(*transport_failing, failed);
+                if starts && let Err(ReceiveFailure::Transport(status)) = received {
+                    // COVERAGE: the transport fails a receive only on a corrupt segment, which
+                    // no test builds; the failure is then logged once and the sample is not delivered.
                     log::error!(target: "hypha", "hypha: attachment {id} lost its subscriber transport: status {status:?}; \
                                  its samples are not delivered until the transport recovers");
                 }
@@ -394,9 +403,11 @@ impl Dispatcher for CallbackDispatcher<'_> {
             return outcome;
         };
         match self.act(attachment, result) {
-            Progression::Continue => outcome,
             Progression::Stop => EventOutcome::Stop,
             Progression::Fail(cause) => EventOutcome::Fail(cause),
+            // COVERAGE: `answer` holds only an answer that stops or fails the run, which `act`
+            // never turns into Continue; it would leave the outcome as it is.
+            Progression::Continue => outcome,
         }
     }
 
@@ -419,6 +430,8 @@ impl Dispatcher for CallbackDispatcher<'_> {
         if self.node.on_sim_time() {
             let decision = self.drain_replay_inputs();
             if decision != Progression::Continue {
+                // COVERAGE: the drain fails only when a source's receive fails on a corrupt
+                // segment; the run then ends with that decision.
                 return decision;
             }
         }
@@ -453,6 +466,9 @@ impl Dispatcher for CallbackDispatcher<'_> {
         if is_polled_subscription {
             return match self.on_event(attachment) {
                 EventOutcome::Drained | EventOutcome::MoreWork => Progression::Continue,
+                // COVERAGE: the generic drain after each wake reads a polled queue first in
+                // all but a race: a sample must land between this poll and that drain, which a
+                // test cannot stage; the poll would then stop or fail the run itself.
                 EventOutcome::Stop => Progression::Stop,
                 EventOutcome::Fail(cause) => Progression::Fail(cause),
             };

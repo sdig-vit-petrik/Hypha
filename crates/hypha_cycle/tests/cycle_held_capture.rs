@@ -247,3 +247,17 @@ fn an_unreadable_clock_gives_an_invalid_stamp_and_the_step_still_runs() {
     assert_eq!(result, Ok(()));
     assert_eq!(seen, Some((0, false)));
 }
+
+/// A reader may reject a sample before the binding captured anything: there is no
+/// judgement to repeat, so the binding is as it was.
+#[test]
+fn a_rejection_before_the_first_capture_leaves_the_binding_unjudged() {
+    let mut history = CycleHistory::new(4).expect("valid limits");
+    let sequence = history.push(&[1], 100, 100);
+    let mut binding = BindingCapture::new(&history, CaptureMode::Latest, 1).expect("binding");
+    assert!(history.reject(sequence));
+    binding.reject(&history, sequence);
+    assert_eq!(binding.verdict, hypha_cycle::InputVerdict::NeverArrived);
+    assert_eq!((binding.received_total(), binding.stale()), (0, false));
+    assert!(binding.samples.is_empty() && binding.held().is_none());
+}

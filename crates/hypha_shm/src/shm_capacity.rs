@@ -37,6 +37,9 @@ pub(crate) fn check(topic: &str, samples: usize, payload: usize) {
     const SHM_DIR: &str = crate::domain::SHARED_MEMORY_ROOT;
     let (free, total) = match hypha_sys::filesystem_space(Path::new(SHM_DIR)) {
         Ok(space) => (space.free, space.total),
+        // COVERAGE: statvfs of `/dev/shm` fails only when that mount is gone, and then the
+        // domain directory under it could not exist for this call to be made. The check
+        // logs a warning and the publisher is created without it.
         Err(cause) => {
             log::warn!(target: "hypha/transport",
                 "hypha_shm: topic '{topic}': cannot read the free space of {SHM_DIR}: {cause}");

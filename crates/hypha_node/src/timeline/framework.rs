@@ -95,8 +95,11 @@ impl FrameworkInput {
         let subscriber = crate::locked(&self.subscriber);
         match subscriber.receive_validated() {
             Ok(Some(sample)) => Received::Sample(read(FrameworkSample::new(&sample))),
-            Err(ReceiveFailure::Refused(_)) => Received::Refused,
             Ok(None) => Received::Empty,
+            // COVERAGE: a framework input carries frames of the node's own peers, which pass
+            // validation, and the transport fails a receive only on a corrupt segment; the
+            // reader then gets `Refused` or `Failed` and skips or ends its turn.
+            Err(ReceiveFailure::Refused(_)) => Received::Refused,
             Err(ReceiveFailure::Transport(status)) => Received::Failed(status),
         }
     }

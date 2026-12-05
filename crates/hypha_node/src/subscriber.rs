@@ -20,7 +20,7 @@ pub(crate) use framework::create_framework_subscriber;
 
 use crate::node::HyphaNode;
 use crate::sample::HyphaReceivedSample;
-use hypha_core::frame_validation::{FrameRejection, FrameValidator};
+use hypha_core::frame_validation::FrameValidator;
 use hypha_core::port::{QosRequest, TopicSpec};
 use loan_budget::LoanBudget;
 
@@ -150,6 +150,8 @@ impl HyphaSubscriber {
         let domain = match crate::backend::domain::domain() {
             Ok("") => "<default>".to_owned(),
             Ok(domain) => domain.to_owned(),
+            // COVERAGE: a subscriber exists only on a domain that was valid when it opened; the
+            // text would name the domain error instead.
             Err(cause) => format!("<unavailable: {cause:?}>"),
         };
         log::warn!(target: "hypha/subscriber",
@@ -200,6 +202,8 @@ impl HyphaSubscriber {
                 Err(status) => Err(ReceiveFailure::Refused(status)),
             },
             Ok(None) => Ok(None),
+            // COVERAGE: the transport fails a receive only on a corrupt segment, which no test
+            // builds; the failure goes to the caller as ReceiveFailure::Transport.
             Err(cause) => Err(ReceiveFailure::Transport(Error::from(cause))),
         }
     }
@@ -230,16 +234,18 @@ impl HyphaSubscriber {
         Ok(previous)
     }
 
-    /// Undo [`HyphaSubscriber::attach_for_dispatch`] for an attach that failed.
-    pub(crate) fn undo_attach(&self, previous: u8) {
-        self.attached.store(false, Ordering::Release);
-        self.mode.store(previous, Ordering::Release);
-    }
-
     /// Record that the registration that dispatched this subscriber is gone.
     /// The dispatch style stays claimed; another `WaitSet` may now attach the subscriber.
     pub(crate) fn end_dispatch(&self) {
         self.attached.store(false, Ordering::Release);
+    }
+
+    /// Undo [`HyphaSubscriber::attach_for_dispatch`] for an attach that failed.
+    // COVERAGE: its one caller, the failure of the native attach, is marked in
+    // `waitset/registrations.rs`; the claim would go back to its earlier style.
+    pub(crate) fn undo_attach(&self, previous: u8) {
+        self.attached.store(false, Ordering::Release);
+        self.mode.store(previous, Ordering::Release);
     }
 }
 
@@ -474,12 +480,7 @@ fn validate_integrity<'a>(
                     endpoint.topic);
             }
         })
-        .map_err(|rejection| match rejection {
-            FrameRejection::InvalidFrame | FrameRejection::Future => Error::InvalidFrame,
-            FrameRejection::CorruptPayload => Error::CorruptPayload,
-            FrameRejection::SchemaMismatch => Error::InvalidSchema,
-            FrameRejection::Sequence => Error::SequenceGap,
-        })
+        .map_err(Error::from)
 }
 
 /// The number of publishers currently connected to the subscriber's topic.
@@ -520,6 +521,9 @@ pub fn subscriber_receive(
             Ok(None)
         }
         Err(ReceiveFailure::Transport(Error::BorrowLimit)) => {
+            // COVERAGE: the node's loan budget refuses a receive before the transport can run
+            // out of samples to lend; had the transport refused, the budget is released and
+            // BorrowLimit goes to the caller.
             endpoint.budget.release();
             endpoint.budget.refused.fetch_add(1, Ordering::Relaxed);
             Err(Error::BorrowLimit)

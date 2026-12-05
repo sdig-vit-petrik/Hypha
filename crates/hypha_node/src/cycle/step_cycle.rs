@@ -476,6 +476,8 @@ impl HyphaStepCycle {
                 end = Some(step);
                 Ok(())
             },
+            // COVERAGE: the step closure above drains every staged message before the runtime
+            // sends, so this sink never receives one.
             |_index, _value: Option<OutputBuffer>| Ok::<(), OutputError>(()),
         );
 

@@ -273,11 +273,9 @@ fn parse_declaration(
     own_package: &str,
 ) -> Result<Declaration, ParseError> {
     let missing_name = || ParseError::MissingName { line, text: String::from(trimmed) };
+    // `trimmed` ends in a non-space, so `after_type` is never empty.
     let (type_token, rest) = trimmed.split_once(char::is_whitespace).ok_or_else(missing_name)?;
     let after_type = rest.trim_start();
-    if after_type.is_empty() {
-        return Err(missing_name());
-    }
 
     let (base_type, multiplicity) = split_array_suffix(line, type_token)?;
     let field_type = resolve_type(line, base_type, own_package)?;
@@ -355,6 +353,8 @@ fn build_constant(
             max,
         }),
         Err(ConstantValueError::NotAConstantType) => {
+            // COVERAGE: the type check at the top of this function refuses every type that
+            // `constant_value` cannot hold; the arm completes the match with the same error.
             Err(ParseError::NonBuiltinConstant { line, text: constant.constant_type.render() })
         }
         Err(ConstantValueError::QuotedText) => Err(ParseError::QuotedStringConstant {
@@ -382,10 +382,8 @@ fn strip_comment(text: &str) -> &str {
 /// Splits a type token into its base name and its array suffix.
 /// A `[` with no matching `]`, or a size that is not a plain whole number, is an error.
 fn split_array_suffix(line: usize, type_token: &str) -> Result<(&str, Multiplicity), ParseError> {
+    // `type_token` starts at the first character of a trimmed line, so it is never empty.
     let Some(bracket_at) = type_token.find('[') else {
-        if type_token.is_empty() {
-            return Err(ParseError::InvalidType { line, text: String::from(type_token) });
-        }
         return Ok((type_token, Multiplicity::Unit));
     };
 

@@ -183,16 +183,11 @@ fn release_schema_in(directory: &Path, stream: &Stream) -> Result<(), String> {
     remove_record_in(directory, stream)
 }
 
-/// Removes the record of `stream`, whose control segment a probe found gone: the record of
-/// an endpoint whose process died, once a node start reclaimed its ports and the stream
-/// went with them. Checked again under the lock, so a stream created meanwhile keeps it.
-pub(crate) fn remove_orphan_record(stream: &Stream) -> Result<(), String> {
-    let directory = crate::domain::directory().map_err(|cause| format!("{cause:?}"))?;
-    remove_orphan_record_in(directory, stream)
-}
-
-/// [`remove_orphan_record`] in the domain in `directory`.
-fn remove_orphan_record_in(directory: &Path, stream: &Stream) -> Result<(), String> {
+/// Removes the record of `stream` in the domain in `directory`, whose control segment a
+/// probe found gone: the record of an endpoint whose process died, once a node start
+/// reclaimed its ports and the stream went with them. Checked again under the lock, so a
+/// stream created meanwhile keeps it.
+pub(crate) fn remove_orphan_record_in(directory: &Path, stream: &Stream) -> Result<(), String> {
     let _registry = Registry::lock(directory, Access::Read)
         .map_err(|cause| format!("cannot lock the registry: {cause:?}"))?;
     if stream_directory(directory, &stream.service_name()).join("ctl").exists() {
@@ -271,6 +266,10 @@ fn build_schema_frame(spec: &TopicSpec) -> Result<Vec<u8>, PortError> {
     }
     let mut frame = vec![0_u8; requested];
     let frame_size = write_schema_record(&mut frame, &spec.data_type, &spec.md5, &spec.definition)
+        // COVERAGE: the checks of `write_schema_record` (a type name, a valid MD5, a
+        // definition, a record within the limit that fits the buffer) have all passed above,
+        // and the buffer is the size of the frame, so it cannot refuse; the arms only turn
+        // its error type into a port error.
         .map_err(|cause| match cause {
             hypha_wire::schema_record::SchemaRecordError::OversizedRecord => {
                 PortError::TooLarge { requested, limit: SCHEMA_MAX_PAYLOAD }
@@ -382,10 +381,7 @@ fn lookup_schema_in(
                         return Ok(None);
                     }
                 },
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    // File might have been concurrently renamed
-                }
-                Err(err) => {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
                     log::error!(
                         target: "hypha/schema",
                         "failed to read schema file at {}: {err:?}",
@@ -394,6 +390,9 @@ fn lookup_schema_in(
                     INVALID_RECORDS.fetch_add(1, Ordering::Relaxed);
                     return Ok(None);
                 }
+                // COVERAGE: the record is renamed or removed by another process between the
+                // `exists` above and this read; the lookup then goes on to its next poll.
+                Err(_) => {}
             }
         }
 
@@ -412,14 +411,15 @@ mod tests {
     use std::time::Duration;
 
     use hypha_core::port::stream::Stream;
-    use hypha_core::port::{QosRequest, SchemaSelector, TopicSpec};
+    use hypha_core::port::{PortError, QosRequest, SchemaSelector, TopicSpec};
 
     use super::{
-        RecordedStream, lookup_schema_in, record_path_in, release_schema_in,
-        remove_orphan_record_in, topic_records_in, write_schema_file_in,
+        RecordedStream, atomic_write_file, lookup_schema_in, record_path_in, release_schema_in,
+        remove_empty_dir, remove_orphan_record_in, topic_records_in, write_schema_file_in,
     };
     use crate::control::Control;
     use crate::registry::{Access, Registry};
+    use crate::test_log::{install, logged};
 
     const DEFINITION: &str = "string data\n";
 
@@ -497,6 +497,7 @@ mod tests {
     /// An endpoint that names no MD5 writes nothing; a corrupted record is counted.
     #[test]
     fn no_md5_writes_nothing_and_a_corrupted_record_is_counted() {
+        install();
         let directory = domain_directory("corrupt");
         let none = TopicSpec::new("/chatter");
         write_schema_file_in(&directory, &none).expect("write");
@@ -509,6 +510,8 @@ mod tests {
         assert_eq!(lookup(&directory, &spec), None);
         assert!(topic_records_in(&directory, &spec.name).is_empty());
         assert!(super::invalid_record_count() >= before + 2);
+        let line = format!("schema file at {} is corrupted", path.display());
+        assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
@@ -555,6 +558,144 @@ mod tests {
         std::fs::remove_dir_all(key).expect("remove stream");
         remove_orphan_record_in(&directory, &stream).expect("orphan");
         assert_eq!(lookup(&directory, &spec), None);
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A file is written whole or not at all: no directory to write in, or a destination
+    /// that cannot be replaced, is an error and leaves no temporary file behind.
+    #[test]
+    fn a_record_file_is_written_whole_or_not_at_all() {
+        let directory = domain_directory("atomic");
+        let refused = atomic_write_file(std::path::Path::new("/"), b"x").expect_err("no parent");
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
+
+        let target = directory.join("schemas").join("record");
+        std::fs::create_dir_all(target.join("occupied")).expect("a directory in place of the file");
+        assert!(atomic_write_file(&target, b"x").is_err(), "a directory is not replaced by a file");
+        let left: Vec<_> = std::fs::read_dir(directory.join("schemas"))
+            .expect("list")
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(left, [std::ffi::OsString::from("record")], "no temporary file stays");
+
+        std::fs::remove_dir_all(&target).expect("remove");
+        atomic_write_file(&target, b"whole").expect("write");
+        assert_eq!(std::fs::read(&target).expect("read"), b"whole");
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A topic's directory goes with its last record: one that is missing or still holds
+    /// another stream's record is left, and one that is no directory is an error.
+    #[test]
+    fn a_topic_directory_is_removed_only_when_it_is_empty() {
+        let directory = domain_directory("topic_dir");
+        let first = spec(DEFINITION);
+        let stream = stream_of(&first);
+        write_schema_file_in(&directory, &first).expect("write");
+        let other = Stream { topic: stream.topic.clone(), schema_hash: stream.schema_hash + 1 };
+        let other_record = record_path_in(&directory, &other.topic, other.schema_hash);
+        std::fs::write(&other_record, b"").expect("another stream's record");
+        let topic_dir = other_record.parent().expect("parent");
+
+        super::remove_record_in(&directory, &stream).expect("remove");
+        assert!(
+            topic_dir.exists() && other_record.exists(),
+            "the other record keeps the directory"
+        );
+        super::remove_record_in(&directory, &stream).expect("a record already gone");
+        super::remove_record_in(&directory, &other).expect("remove");
+        assert!(!topic_dir.exists(), "the last record takes the directory");
+        super::remove_record_in(&directory, &other).expect("a directory already gone");
+
+        let file = directory.join("schemas").join("file");
+        std::fs::write(&file, b"x").expect("write");
+        let refused = remove_empty_dir(&file).expect_err("a file is no directory");
+        assert!(refused.starts_with(&format!("cannot remove {}", file.display())), "{refused}");
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A control segment that cannot be read counts as a port: the record stays.
+    #[test]
+    fn a_stream_whose_control_segment_cannot_be_read_keeps_its_record() {
+        let directory = domain_directory("unreadable_ctl");
+        let spec = spec(DEFINITION);
+        let stream = stream_of(&spec);
+        write_schema_file_in(&directory, &spec).expect("write");
+        let stream_dir = crate::control::stream_directory(&directory, &stream.service_name());
+        std::fs::create_dir_all(&stream_dir).expect("create");
+        std::fs::write(stream_dir.join("ctl"), b"not a control segment").expect("write");
+        release_schema_in(&directory, &stream).expect("release");
+        assert!(lookup(&directory, &spec).is_some());
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A file in a topic's directory that is no record's name is not a stream.
+    #[test]
+    fn a_file_that_is_no_hash_is_not_a_recorded_stream() {
+        let directory = domain_directory("foreign_file");
+        let spec = spec(DEFINITION);
+        write_schema_file_in(&directory, &spec).expect("write");
+        let record = record_path_in(&directory, &spec.name, stream_of(&spec).schema_hash);
+        std::fs::write(record.with_file_name("readme"), b"x").expect("write");
+        let listed = topic_records_in(&directory, &spec.name);
+        assert_eq!(listed.len(), 1);
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A record that cannot be built or written is refused with the error that says why.
+    #[test]
+    fn a_record_that_cannot_be_built_or_written_is_refused() {
+        install();
+        let directory = domain_directory("refused");
+        let mut nameless = spec(DEFINITION);
+        nameless.name = "chatter".to_owned();
+        assert_eq!(write_schema_file_in(&directory, &nameless), Err(PortError::InvalidTopic));
+
+        let mut huge = spec(DEFINITION);
+        huge.definition = "string data\n".repeat(8_000);
+        let refused = write_schema_file_in(&directory, &huge);
+        assert!(
+            matches!(refused, Err(PortError::TooLarge { limit: super::SCHEMA_MAX_PAYLOAD, .. })),
+            "{refused:?}"
+        );
+
+        let spec = spec(DEFINITION);
+        let record = record_path_in(&directory, &spec.name, stream_of(&spec).schema_hash);
+        let topic_dir = record.parent().expect("parent");
+        std::fs::write(topic_dir, b"a file in place of the topic's directory").expect("write");
+        assert_eq!(write_schema_file_in(&directory, &spec), Err(PortError::Backend(3)));
+        let line = format!("failed to write schema file at {}", record.display());
+        assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A record whose content names another schema than its file, and one that cannot be
+    /// read, are counted and not served.
+    #[test]
+    fn a_record_that_is_not_what_its_file_says_or_cannot_be_read_is_not_served() {
+        install();
+        let directory = domain_directory("identity");
+        let spec = spec(DEFINITION);
+        write_schema_file_in(&directory, &spec).expect("write");
+        let bytes = lookup(&directory, &spec).expect("found");
+        let stream = stream_of(&spec);
+        let misnamed = record_path_in(&directory, &spec.name, stream.schema_hash + 1);
+        std::fs::write(&misnamed, &bytes).expect("a record under another hash");
+        let before = super::invalid_record_count();
+        let wanted = SchemaSelector::Hash(stream.schema_hash + 1);
+        let found = lookup_schema_in(&directory, &spec.name, &wanted, Duration::ZERO);
+        assert_eq!(found, Ok(None));
+        let line = format!("schema file at {} failed identity verification", misnamed.display());
+        assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
+
+        std::fs::remove_file(&misnamed).expect("remove");
+        std::fs::create_dir_all(&misnamed).expect("a directory in place of the record");
+        let found = lookup_schema_in(&directory, &spec.name, &wanted, Duration::ZERO);
+        assert_eq!(found, Ok(None));
+        let line = format!("failed to read schema file at {}", misnamed.display());
+        assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
+        assert!(super::invalid_record_count() >= before + 2);
         std::fs::remove_dir_all(directory).expect("remove");
     }
 }

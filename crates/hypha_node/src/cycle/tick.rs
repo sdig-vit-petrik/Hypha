@@ -74,10 +74,15 @@ pub(crate) fn cycle_timer_tick(
 ) -> CallbackAction {
     // A tick inside a tick, or inside a configuration call, is an invalid state.
     let Ok(mut state) = cycle.step_mut() else {
+        // COVERAGE: the step is borrowed only while a tick runs, and a second tick of the
+        // same cycle can come only from inside its step callback, which is given neither the
+        // `WaitSet` nor the cycle id it would tick through.
         return CallbackAction::Fail(Error::InvalidState);
     };
     let state: &mut CycleStep = &mut state;
     let Some(step) = state.callback.as_deref_mut() else {
+        // COVERAGE: the callback is `None` only while its cycle drops (`Drop for Cycle`), and
+        // nothing ticks a cycle that is dropping.
         return CallbackAction::Fail(Error::InvalidState);
     };
     let replay_cut = call.replay_cut();
@@ -87,10 +92,15 @@ pub(crate) fn cycle_timer_tick(
     if matches!(call, StepCall::Host { .. })
         && let Err(status) = super::source::drain_sources(&state.inputs, DrainClock::Host)
     {
+        // COVERAGE: a host drain fails only on a transport receive fault (`CycleInputSource`
+        // drain), which no test can cause; the step does not run and the run fails.
         return CallbackAction::Fail(status);
     }
     let is_replay = replay_cut.is_some();
     let Ok(replay_cut_nanos) = replay_cut.map(u64::try_from).transpose() else {
+        // COVERAGE: a replay cut is a simulated-time reading, and simulated time is never
+        // negative (`clock_set_sim_time` refuses it and a `/clock` frame carries unsigned
+        // seconds), so the conversion cannot fail.
         return CallbackAction::Fail(Error::InvalidState);
     };
     let outputs: &[CycleOutput] = &state.outputs;
@@ -306,6 +316,8 @@ fn note_undecodable(
     newly: u64,
 ) {
     let Some(source) = inputs.get(index) else {
+        // COVERAGE: `index` counts the supervision copies, which a cycle keeps one per input,
+        // so it always names an input.
         return;
     };
     let count = source.undecodable.fetch_add(newly, std::sync::atomic::Ordering::AcqRel);
@@ -349,6 +361,8 @@ fn log_judgement_events(
             continue;
         };
         if source.subscriber.is_none() {
+            // COVERAGE: an input without a subscriber is unwired and never judged: it has no
+            // silence limit, so it stays waiting, and waiting raises no event.
             continue;
         }
         let port = port_names.get(index).map_or("", String::as_str);
@@ -438,9 +452,13 @@ pub(crate) enum Losses {
 /// than `bound_nanos` past `cut_nanos`.
 pub(crate) fn report_time_base(cycle: &Cycle, cut_nanos: i64, bound_nanos: u64) {
     let Ok(cut) = u64::try_from(cut_nanos) else {
+        // COVERAGE: the cut is a counted deadline of a simulated clock, which is never
+        // negative; a negative cut would report nothing.
         return;
     };
     let Ok(step) = cycle.step_ref() else {
+        // COVERAGE: the replay timer reports between steps of the cycle, never inside one, so
+        // the step is not borrowed for a change.
         return;
     };
     let now = Instant::now();
@@ -453,6 +471,8 @@ pub(crate) fn report_time_base(cycle: &Cycle, cut_nanos: i64, bound_nanos: u64) 
         let line = fidelity.record_time_base(&source.topic, ahead, bound_nanos, now);
         drop(fidelity);
         if let Some(text) = line {
+            // COVERAGE: the line only writes the text of `record_time_base`, which hypha_cycle
+            // tests; seeing it needs a log sink, and one process takes one `[log]` table.
             log::warn!(target: "hypha", "hypha: {text}");
         }
     }
@@ -499,6 +519,8 @@ fn send_output(
 
 fn classify_output_error(status: HyphaStatus) -> OutputError {
     if status == HyphaStatus::PoolExhausted {
+        // COVERAGE: a sent loan reports a full pool only from its transport; the backend send
+        // never does, as a full pool is found at the loan.
         OutputError::PoolExhausted
     } else {
         OutputError::Failure(status as i32)
@@ -549,6 +571,8 @@ fn store_health(
     }
     for (index, item) in last_step.bindings.iter_mut().enumerate() {
         let Some(capture) = runtime.binding_capture(index) else {
+            // COVERAGE: the view list holds one view per binding, pushed with the binding, so
+            // the runtime has a capture for every index.
             continue;
         };
         let input = inputs.get(index).map(Arc::as_ref);

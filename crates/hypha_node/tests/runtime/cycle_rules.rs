@@ -204,6 +204,40 @@ fn an_input_or_output_binding_refuses_what_the_cycle_cannot_run() {
 }
 
 #[test]
+fn an_output_binds_only_to_a_cycle_the_set_holds_and_a_publisher_of_its_node() {
+    use Error::InvalidArgument;
+    let cases: [Case; 2] = [
+        (
+            "an output of a cycle the WaitSet no longer holds",
+            "",
+            |bus, set| {
+                let (_, publisher, _) = bus.topic(4);
+                let gone = cycle(set, 10 * MS);
+                safe::cycle_destroy(set, gone.id)?;
+                safe::cycle_bind_output(set, gone.id, Box::new(publisher), 1)
+                    .map(drop)
+                    .map_err(|(error, _)| error)
+            },
+            Err(InvalidArgument),
+        ),
+        (
+            "an output whose publisher belongs to another node",
+            "",
+            |_, set| {
+                let peer = Bus::peer("peer");
+                let (_, foreign, _) = peer.topic(4);
+                let cycle = cycle(set, 10 * MS);
+                safe::cycle_bind_output(set, cycle.id, Box::new(foreign), 1)
+                    .map(drop)
+                    .map_err(|(error, _)| error)
+            },
+            Err(InvalidArgument),
+        ),
+    ];
+    check(&cases);
+}
+
+#[test]
 fn a_trigger_needs_a_queued_binding_and_a_cycle_without_a_rate() {
     use Error::{InvalidArgument, InvalidState};
     let cases: [Case; 7] = [

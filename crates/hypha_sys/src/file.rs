@@ -44,6 +44,8 @@ pub fn file_status(fd: BorrowedFd<'_>) -> io::Result<FileStatus> {
     let mut status = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: `fd` is a live descriptor; `status` is writable for one `stat`.
     if unsafe { libc::fstat(fd.as_raw_fd(), status.as_mut_ptr()) } != 0 {
+        // COVERAGE: a `BorrowedFd` is open by contract, so `fstat` fails only on a kernel
+        // fault such as ENOMEM; the caller then gets that OS error.
         return Err(io::Error::last_os_error());
     }
     // SAFETY: `fstat` succeeded, so it filled `status`.
@@ -136,6 +138,15 @@ mod tests {
         assert_eq!(status.kind, FileKind::Other);
         assert_eq!(status.identity, file_status(file.as_fd()).expect("fstat").identity);
         assert_ne!(status.identity, file_status(left.as_fd()).expect("fstat").identity);
+    }
+
+    #[test]
+    fn file_status_names_a_character_device_and_a_pipe() {
+        let null = std::fs::File::open("/dev/null").expect("open /dev/null");
+        assert_eq!(file_status(null.as_fd()).expect("fstat").kind, FileKind::CharacterDevice);
+        let (read, write) = std::io::pipe().expect("pipe");
+        assert_eq!(file_status(read.as_fd()).expect("fstat").kind, FileKind::Fifo);
+        assert_eq!(file_status(write.as_fd()).expect("fstat").kind, FileKind::Fifo);
     }
 
     #[cfg(target_os = "linux")]

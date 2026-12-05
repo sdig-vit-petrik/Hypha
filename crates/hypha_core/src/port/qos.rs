@@ -286,6 +286,8 @@ mod tests {
         assert_eq!(creation_policy("/image", &QosRequest::Undeclared), default_policy());
         let refused = stamp_mismatch("/image", &declared, &default_policy(), Some("cloud_source"));
         assert!(refused.is_some_and(|why| why.contains("node 'cloud_source'")));
+        let anonymous = stamp_mismatch("/image", &declared, &default_policy(), None);
+        assert!(anonymous.is_some_and(|why| why.contains("created by a node that names none")));
         assert_eq!(stamp_mismatch("/image", &QosRequest::Undeclared, &camera, None), None);
     }
 

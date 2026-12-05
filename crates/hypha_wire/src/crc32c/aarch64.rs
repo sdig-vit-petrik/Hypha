@@ -37,11 +37,9 @@ fn detect_backend() -> u8 {
     detected
 }
 
-#[cfg(feature = "std")]
-fn probe_backend() -> u8 {
-    let crc = std::arch::is_aarch64_feature_detected!("crc");
-    let pmull = std::arch::is_aarch64_feature_detected!("pmull");
-    let sha3 = std::arch::is_aarch64_feature_detected!("sha3");
+/// The fastest kernel for a CPU with these features. `pmull` is the carry-less multiply,
+/// which the compile-time feature names call `aes`.
+const fn backend_for(crc: bool, pmull: bool, sha3: bool) -> u8 {
     if crc && pmull && sha3 {
         BACKEND_FUSED_EOR3
     } else if crc && pmull {
@@ -53,17 +51,22 @@ fn probe_backend() -> u8 {
     }
 }
 
+#[cfg(feature = "std")]
+fn probe_backend() -> u8 {
+    backend_for(
+        std::arch::is_aarch64_feature_detected!("crc"),
+        std::arch::is_aarch64_feature_detected!("pmull"),
+        std::arch::is_aarch64_feature_detected!("sha3"),
+    )
+}
+
 #[cfg(not(feature = "std"))]
 const fn probe_backend() -> u8 {
-    if cfg!(all(target_feature = "crc", target_feature = "aes", target_feature = "sha3")) {
-        BACKEND_FUSED_EOR3
-    } else if cfg!(all(target_feature = "crc", target_feature = "aes")) {
-        BACKEND_FUSED
-    } else if cfg!(target_feature = "crc") {
-        BACKEND_CRC
-    } else {
-        BACKEND_SOFTWARE
-    }
+    backend_for(
+        cfg!(target_feature = "crc"),
+        cfg!(target_feature = "aes"),
+        cfg!(target_feature = "sha3"),
+    )
 }
 
 /// Dispatch to the fastest supported CRC-32C kernel on this CPU.
@@ -77,6 +80,8 @@ pub(super) fn update_raw(state: u32, bytes: &[u8]) -> u32 {
                 update_fused_eor3(state, bytes)
             }
         }
+        // COVERAGE: the test host has SHA3 and probes as FUSED_EOR3, so the three arms below
+        // run only on a CPU without SHA3, PMULL or CRC; the `try_` functions test their kernels.
         BACKEND_FUSED => {
             // SAFETY: `detect_backend` verified `crc` and `pmull` (`aes`).
             #[expect(unsafe_code, reason = "verified CPU feature dispatch for CRC-32C SIMD")]
@@ -103,6 +108,8 @@ pub(super) fn try_crc_only(state: u32, bytes: &[u8]) -> Option<u32> {
         #[expect(unsafe_code, reason = "verified CPU feature dispatch for CRC-32C test")]
         Some(unsafe { update_crc_only(state, bytes) })
     } else {
+        // COVERAGE: the test host has CRC, so this arm is reached only on a CPU without it;
+        // the caller then gets None.
         None
     }
 }
@@ -115,6 +122,8 @@ pub(super) fn try_fused(state: u32, bytes: &[u8]) -> Option<u32> {
         #[expect(unsafe_code, reason = "verified CPU feature dispatch for CRC-32C test")]
         Some(unsafe { update_fused(state, bytes) })
     } else {
+        // COVERAGE: the test host has CRC and PMULL, so this arm is reached only on a CPU
+        // without them; the caller then gets None.
         None
     }
 }
@@ -127,6 +136,8 @@ pub(super) fn try_fused_eor3(state: u32, bytes: &[u8]) -> Option<u32> {
         #[expect(unsafe_code, reason = "verified CPU feature dispatch for CRC-32C test")]
         Some(unsafe { update_fused_eor3(state, bytes) })
     } else {
+        // COVERAGE: the test host has CRC, PMULL and SHA3, so this arm is reached only on a
+        // CPU without them; the caller then gets None.
         None
     }
 }
@@ -311,6 +322,9 @@ macro_rules! define_fused_kernel {
                 let pmull_bytes = iters.wrapping_add(1).wrapping_mul(PMULL_STRIDE);
                 let lane_bytes = iters.wrapping_mul(CRC_LANE_STRIDE);
                 let consumed = pmull_bytes.wrapping_add(lane_bytes.wrapping_mul(4));
+                // COVERAGE: from 1024 bytes `iters` is at least 4 and `consumed` is at most
+                // `rest.len()`, so this guard of the pointer loop never fails; only its closing
+                // line shows as unrun.
                 if iters > 0 && consumed <= rest.len() {
                     let base = rest.as_ptr();
                     // SAFETY: `consumed <= rest.len()` guarantees every offset in `0..consumed` is in bounds.
@@ -416,3 +430,30 @@ macro_rules! define_fused_kernel {
 
 define_fused_kernel!(update_fused, "crc,aes,neon", fold_neon);
 define_fused_kernel!(update_fused_eor3, "crc,aes,sha3,neon", fold_eor3);
+
+#[cfg(test)]
+mod tests {
+    use super::{BACKEND_CRC, BACKEND_FUSED, BACKEND_FUSED_EOR3, BACKEND_SOFTWARE, backend_for};
+
+    #[test]
+    fn the_fastest_kernel_the_cpu_features_allow_is_chosen() {
+        // (crc, pmull, sha3, kernel): SHA3 adds nothing without the fused kernel's features.
+        let rows = [
+            (true, true, true, BACKEND_FUSED_EOR3),
+            (true, true, false, BACKEND_FUSED),
+            (true, false, true, BACKEND_CRC),
+            (true, false, false, BACKEND_CRC),
+            (false, true, true, BACKEND_SOFTWARE),
+            (false, true, false, BACKEND_SOFTWARE),
+            (false, false, true, BACKEND_SOFTWARE),
+            (false, false, false, BACKEND_SOFTWARE),
+        ];
+        for (crc, pmull, sha3, kernel) in rows {
+            assert_eq!(
+                backend_for(crc, pmull, sha3),
+                kernel,
+                "crc {crc} pmull {pmull} sha3 {sha3}"
+            );
+        }
+    }
+}

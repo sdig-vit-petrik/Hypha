@@ -12,6 +12,9 @@ use crate::status::Error;
 
 impl From<hypha_cycle::timer_schedule::ScheduleError> for Error {
     /// Every refusal of a schedule is an invalid state of the cycle.
+    // COVERAGE: a schedule refuses only a deadline or a count that overflows i64, or ports that
+    // do not match the cycle; the cycle's own ports make the second impossible, and the first
+    // needs centuries of time. The run would end with InvalidState.
     fn from(_: hypha_cycle::timer_schedule::ScheduleError) -> Self {
         Error::InvalidState
     }
@@ -135,6 +138,8 @@ impl CallbackDispatcher<'_> {
             // A step may detach its own cycle's registration: no further step then.
             let gone = detached.try_borrow().is_ok_and(|ids| ids.contains(&attachment));
             if gone {
+                // COVERAGE: only a C step can detach its own cycle's registration, through the
+                // C ABI; a Rust step has no WaitSet. No further step of this turn then runs.
                 break;
             }
             let (time, trigger) = match event {

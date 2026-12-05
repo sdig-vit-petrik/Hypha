@@ -3,6 +3,8 @@
 
 mod support;
 
+use std::path::Path;
+
 use hypha_log::{LogError, prepare};
 use support::{TestResult, in_own_process, log_table, parameter_file, temp_dir};
 
@@ -18,6 +20,8 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("console wrong type", "[log]\nconsole = \"yes\"\n", "console"),
     ("sink is not a table", "[log]\nsink = 5\n", "sink"),
     ("module is not a table", "[log]\nmodule = 5\n", "module"),
+    ("a sink entry is not a table", "[log.sink]\nmain = 5\n", "main"),
+    ("a module entry is not a table", "[log.module]\nengine = \"info\"\n", "engine"),
     ("sink without path", "[log.sink.a]\nlevel = \"info\"\n", "path"),
     ("sink empty path", "[log.sink.a]\npath = \"\"\n", "path"),
     ("sink path wrong type", "[log.sink.a]\npath = 5\n", "path"),
@@ -158,5 +162,29 @@ fn an_unwritable_parent_directory_is_refused_body() -> TestResult {
     let source = format!("[log.sink.a]\npath = \"{}\"\n", blocker.join("deep/x.log").display());
     let result = prepare(&log_table(&source)?, &parameter_file(&dir));
     assert!(matches!(result, Err(LogError::InvalidArgument(_))));
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "the console reopens fd 2 non-blocking, which Miri cannot")]
+fn a_relative_sink_path_is_refused_when_the_working_directory_is_gone() -> TestResult {
+    in_own_process(
+        "a_relative_sink_path_is_refused_when_the_working_directory_is_gone",
+        a_relative_sink_path_is_refused_when_the_working_directory_is_gone_body,
+    )
+}
+
+fn a_relative_sink_path_is_refused_when_the_working_directory_is_gone_body() -> TestResult {
+    let gone = temp_dir("validation_cwd_gone")?;
+    std::env::set_current_dir(&gone)?;
+    std::fs::remove_dir(&gone)?;
+    // A parameter file with no directory part: the sink path stays relative to the (gone)
+    // working directory, which `std::path::absolute` needs.
+    let table = log_table("[log.sink.a]\npath = \"x.log\"\n")?;
+    let Err(LogError::InvalidArgument(message)) = prepare(&table, Path::new("node.toml")) else {
+        return Err("expected InvalidArgument".into());
+    };
+    assert!(message.contains("cannot make the path absolute"), "{message}");
+    assert!(message.contains("path"), "{message}");
     Ok(())
 }

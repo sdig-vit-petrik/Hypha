@@ -184,7 +184,7 @@ mod tests {
     use core::sync::atomic::{AtomicU64, Ordering};
     use std::cell::RefCell;
 
-    use super::{Ring, ring_words};
+    use super::{RING_HEADER_WORDS, Ring, ring_words};
 
     fn words(capacity: usize) -> Vec<AtomicU64> {
         (0..ring_words(capacity)).map(|_| AtomicU64::new(0)).collect()
@@ -270,6 +270,17 @@ mod tests {
         assert!(evicted.is_empty(), "the pop made room");
         assert_eq!(ring.drops(), 0);
         assert_eq!((ring.pop(), ring.pop(), ring.pop()), (Some(11), Some(12), None));
+    }
+
+    /// A ring has its four header words and at least one entry, or it is no ring.
+    #[test]
+    fn a_ring_needs_a_header_and_an_entry() {
+        let words = words(1);
+        assert_eq!(words.len(), RING_HEADER_WORDS + 1);
+        assert!(Ring::new(&[]).is_none());
+        assert!(Ring::new(&words[..RING_HEADER_WORDS - 1]).is_none(), "a short header");
+        assert!(Ring::new(&words[..RING_HEADER_WORDS]).is_none(), "no entry");
+        assert!(Ring::new(&words).is_some_and(|ring| ring.capacity() == 1));
     }
 
     /// A reset empties the ring for a new generation, whatever it held.

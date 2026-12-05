@@ -85,6 +85,8 @@ fn encoded_size(
     }
     let nests_too_deep = level > MAX_NESTING_DEPTH;
     if nests_too_deep {
+        // COVERAGE: `message_identity` has refused every path past the limit, and this walk
+        // follows a subset of those paths at the same levels; it would answer the same error.
         return Err(SizeError::NestingTooDeep { limit: MAX_NESTING_DEPTH });
     }
     let spec = specs.get(root).ok_or(SizeError::Unreadable)?;

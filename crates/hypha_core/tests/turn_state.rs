@@ -1,0 +1,85 @@
+//! The per-registration state of one run: ready flags, due ticks and the bounded turn.
+#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+
+use hypha_core::port::PortError;
+use hypha_core::port::dispatch::{
+    AttachmentId, Dispatcher, EventOutcome, Progression, RunReport, StopReason, TurnState,
+};
+
+/// Records each call and drains every attachment at its first event.
+#[derive(Default)]
+struct Recorder {
+    events: Vec<AttachmentId>,
+    intervals: Vec<(AttachmentId, u64)>,
+}
+
+impl Dispatcher for Recorder {
+    fn on_event(&mut self, attachment: AttachmentId) -> EventOutcome {
+        self.events.push(attachment);
+        EventOutcome::Drained
+    }
+
+    fn on_interval(&mut self, attachment: AttachmentId, missed: u64) -> Progression {
+        self.intervals.push((attachment, missed));
+        Progression::Continue
+    }
+}
+
+const IDS: [AttachmentId; 2] = [10, 20];
+
+#[test]
+fn a_turn_over_no_registrations_runs_nothing_and_keeps_the_run_going() {
+    let mut state = TurnState::new(0);
+    let mut recorder = Recorder::default();
+    assert_eq!(state.dispatch_turn(&[], 4, &mut recorder), None);
+    assert!(recorder.events.is_empty() && recorder.intervals.is_empty());
+    assert!(!state.has_pending_work());
+}
+
+#[test]
+fn ticks_make_a_drained_registration_ready_and_zero_ticks_change_nothing() {
+    let mut state = TurnState::new(2);
+    let mut recorder = Recorder::default();
+    assert_eq!(state.dispatch_turn(&IDS, 8, &mut recorder), None);
+    assert_eq!(recorder.events, IDS);
+    assert!(!state.has_pending_work());
+
+    state.add_ticks(1, 0);
+    assert!(!state.has_pending_work());
+    assert_eq!(state.due, [0, 0]);
+
+    state.add_ticks(1, 3);
+    state.add_ticks(1, u64::MAX);
+    state.add_ticks(7, 1);
+    assert_eq!((state.ready.clone(), state.due.clone()), (vec![false, true], vec![0, u64::MAX]));
+}
+
+#[test]
+fn due_ticks_are_reported_once_as_the_periods_skipped_before_the_event() {
+    let mut state = TurnState::new(2);
+    let mut recorder = Recorder::default();
+    assert_eq!(state.dispatch_turn(&IDS, 8, &mut recorder), None);
+    state.add_ticks(0, 3);
+    assert_eq!(state.dispatch_turn(&IDS, 8, &mut recorder), None);
+    assert_eq!(recorder.intervals, [(10, 2)]);
+    assert_eq!(recorder.events, [10, 20, 10]);
+    assert_eq!(state.due, [0, 0]);
+}
+
+#[test]
+fn a_failing_interval_ends_the_turn_with_the_registration_named() {
+    struct Failing;
+    impl Dispatcher for Failing {
+        fn on_event(&mut self, _attachment: AttachmentId) -> EventOutcome {
+            EventOutcome::Drained
+        }
+        fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
+            Progression::Fail(PortError::Timeout)
+        }
+    }
+    let mut state = TurnState::new(1);
+    state.add_ticks(0, 1);
+    let report = state.dispatch_turn(&[5], 8, &mut Failing).expect("the turn ends");
+    assert_eq!(report, RunReport::runtime_failed(PortError::Timeout, Some(5)));
+    assert_eq!(report.reason, StopReason::RuntimeFailed);
+}

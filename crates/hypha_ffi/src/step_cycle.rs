@@ -23,6 +23,7 @@ fn harness() -> Result<(), HyphaStatus> {
     if cfg!(feature = "testing") {
         Ok(())
     } else {
+        // COVERAGE: `cfg!(feature = "testing")` is fixed when the library is built, and every test build enables it, so the refusal of a library built without it never runs in a test.
         Err(hypha_node::last_error::refuse(
             HyphaStatus::NotAvailable,
             "the step harness is refused: this library is built without the testing feature",

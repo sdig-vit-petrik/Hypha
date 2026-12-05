@@ -192,6 +192,9 @@ impl Doorbell {
         use std::os::fd::AsFd as _;
         match hypha_sys::poll::wait_readable(self.socket.as_fd(), timeout) {
             Ok(_) => Ok(()),
+            // COVERAGE: `ppoll` of one open socket fails only with ENOMEM or EFAULT (it
+            // reports an interrupting signal as a wake, not an error), which no test can
+            // make the kernel return. The caller gets Backend(34) and its run ends.
             Err(cause) => {
                 log::error!(target: "hypha/transport", "hypha_shm: a wait failed: {cause}");
                 Err(PortError::Backend(34))
@@ -296,7 +299,8 @@ impl Drop for WatchMark {
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::{Doorbell, Graph, Waker, Woken, format_socket_path};
+    use super::{Doorbell, Graph, Waker, Woken, failed_notifications, format_socket_path};
+    use crate::test_log::{install, logged};
 
     #[test]
     fn socket_path_formats_into_stack_buffer_without_allocation() {
@@ -393,6 +397,61 @@ mod tests {
         assert!(doorbell.socket().recv(&mut byte).is_ok());
         assert!(!directory.join("graph.d/4").exists(), "a gone watcher loses its mark");
         drop((mark, stale));
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A wake-up to a socket that is gone is counted as one that could not be sent, once.
+    #[test]
+    fn a_wake_that_finds_no_socket_is_counted_as_failed() {
+        let directory = directory("gone");
+        let waker = Waker::new(&directory).expect("waker");
+        let (id, pending) = (AtomicU64::new(9), AtomicU64::new(0));
+        let before = failed_notifications();
+        waker.wake_entry(&id, &pending);
+        assert_eq!(pending.load(Ordering::Acquire), 1, "the flag is raised either way");
+        assert!(failed_notifications() > before);
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A domain directory too long for a socket path is woken through the path on the heap,
+    /// which the system refuses: the wake-up fails, is counted and says why at debug level.
+    #[test]
+    fn a_wake_through_a_path_too_long_for_a_socket_fails_and_is_counted() {
+        install();
+        let long = directory("long").join("d".repeat(130));
+        let waker = Waker::new(&long).expect("waker");
+        let before = failed_notifications();
+        assert_eq!(waker.wake(7), Woken::Failed);
+        assert!(failed_notifications() > before);
+        assert!(logged(log::Level::Debug, "a wake-up of WaitSet 7 failed"));
+        std::fs::remove_dir_all(long.parent().expect("parent")).expect("remove");
+    }
+
+    /// Two `WaitSet`s of one id cannot both bind it: the second says so and gets code 32.
+    #[test]
+    fn a_socket_that_is_bound_cannot_be_bound_again() {
+        install();
+        let directory = directory("rebind");
+        let first = Doorbell::bind(&directory, 5).expect("bind");
+        let second = Doorbell::bind(&directory, 5);
+        assert_eq!(second.err(), Some(hypha_core::port::PortError::Backend(32)));
+        let line = format!("cannot bind {}", super::socket_path(&directory, 5).display());
+        assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
+        drop(first);
+        assert!(Doorbell::bind(&directory, 5).is_ok(), "the socket goes with its owner");
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A file in the watchers' directory that is no id is no watcher.
+    #[test]
+    fn a_file_that_is_no_watcher_id_is_left_alone() {
+        let directory = directory("foreign_mark");
+        let graph = Graph::open(&directory).expect("graph");
+        std::fs::write(directory.join("graph.d/README"), b"x").expect("write");
+        let before = graph.epoch();
+        graph.notify(&Waker::new(&directory).expect("waker"));
+        assert_eq!(graph.epoch(), before + 1);
+        assert!(directory.join("graph.d/README").exists());
         std::fs::remove_dir_all(directory).expect("remove");
     }
 }

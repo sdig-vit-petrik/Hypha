@@ -142,6 +142,8 @@ fn write_record(
     record.get_mut(12..header_end).ok_or(SchemaRecordError::InvalidFrame)?.fill(0);
 
     let Some(payload_dest) = record.get_mut(header_end..footer_start) else {
+        // COVERAGE: `total_len` spans the header, payload and footer, so this range is always
+        // inside the record; the lints forbid indexing, so the impossible miss is InvalidFrame.
         return Err(SchemaRecordError::InvalidFrame);
     };
     let cursor = put_front(payload_dest, &data_type_len_u16.to_le_bytes())?;

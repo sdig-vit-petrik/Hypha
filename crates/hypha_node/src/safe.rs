@@ -96,3 +96,26 @@ pub fn pool_size(
     policy.validate()?;
     Ok(crate::backend::qos::pool_size("/topic", &policy, loaned_samples, payload))
 }
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+mod tests {
+    use super::pool_size;
+
+    #[test]
+    fn a_pool_follows_its_policy_and_a_limit_outside_the_policy_is_named() {
+        let pool = pool_size(1, 2, 2, 2, 5_000_048).expect("a camera policy is valid");
+        assert_eq!(pool.samples, 23, "the samples of one publisher, two subscribers, two loans");
+        assert!(pool.sample_bytes > 5_000_048, "a sample holds the payload and its headers");
+        let total = pool.samples.checked_mul(pool.sample_bytes);
+        assert_eq!(total.and_then(|bytes| u64::try_from(bytes).ok()), Some(pool.bytes));
+        let refused = [
+            ((0, 2, 2), "max_publishers must be at least 1"),
+            ((1, 2, 5_000), "max_depth 5000 exceeds the hard bound"),
+        ];
+        for ((publishers, subscribers, depth), message) in refused {
+            let error = pool_size(publishers, subscribers, depth, 2, 100).expect_err("refused");
+            assert!(error.contains(message), "{error}");
+        }
+    }
+}

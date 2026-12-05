@@ -236,6 +236,23 @@ fn a_frame_sealed_for_another_topic_is_refused_as_corrupt_and_counted() {
     assert_eq!(validator.validate(topic(), &frame(11, 1, 900), PAYLOAD, 1_000), Ok(900));
 }
 
+#[test]
+fn each_rejection_names_its_reason_in_plain_words() {
+    let rows = [
+        (FrameRejection::InvalidFrame, "invalid frame"),
+        (FrameRejection::CorruptPayload, "CRC mismatch"),
+        (FrameRejection::SchemaMismatch, "schema mismatch"),
+        (FrameRejection::Future, "send time in the future"),
+        (
+            FrameRejection::Sequence,
+            "sequence not newer than the last accepted (duplicate or reordered)",
+        ),
+    ];
+    for (rejection, text) in rows {
+        assert_eq!(rejection.to_string(), text);
+    }
+}
+
 /// The topic every frame of this file is sealed for.
 fn topic() -> hypha_wire::frame::TopicCode {
     hypha_wire::frame::TopicCode::of("/test")

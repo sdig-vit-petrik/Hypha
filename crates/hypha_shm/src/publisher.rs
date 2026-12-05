@@ -163,11 +163,14 @@ impl Port {
                     *reserved = true;
                 }
             }
-            if let Some(view) = self.pool.slot_mut(slot) {
-                return Ok(Some(view));
-            }
-            // A loan of this process is still dropping its view of the slot.
-            masks.unloan(slot);
+            // COVERAGE: the slot was claimed from a zero mask, so no view of it is alive: a
+            // loan drops its view before it releases its bit. Only a second thread racing
+            // that drop could find the view taken; the slot is then handed back unclaimed.
+            let Some(view) = self.pool.slot_mut(slot) else {
+                masks.unloan(slot);
+                continue;
+            };
+            return Ok(Some(view));
         }
         Ok(None)
     }
@@ -190,13 +193,12 @@ impl Port {
         }
         let entry = u64::try_from(slot).unwrap_or(u64::MAX);
         for (index, depth) in sync.depths.iter().enumerate().filter(|(_, depth)| **depth > 0) {
-            if let Some(ring) = self.segment.ring(index) {
-                let intact = ring.push(u64::try_from(*depth).unwrap_or(1), entry, |old| {
-                    masks.clear(usize::try_from(old).unwrap_or(usize::MAX), index);
-                });
-                shared.report_queue(intact, index);
-                shared.wake(index);
-            }
+            let Some(ring) = self.segment.ring(index) else { continue };
+            let intact = ring.push(u64::try_from(*depth).unwrap_or(1), entry, |old| {
+                masks.clear(usize::try_from(old).unwrap_or(usize::MAX), index);
+            });
+            shared.report_queue(intact, index);
+            shared.wake(index);
         }
     }
 
@@ -615,5 +617,49 @@ impl Drop for Loan {
             }
         }
         self.shared.loans.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use hypha_core::port::{PortError, TopicSpec};
+    use hypha_testkit::unique_name;
+
+    use crate::locked;
+    use crate::test_log::{install, logged};
+    use crate::transport::Transport;
+
+    /// A pool that has no free slot refuses a loan below the publisher's loan limit, without
+    /// keeping the loan it counted; a run of such refusals that lasts is reported once.
+    #[test]
+    fn an_exhausted_pool_refuses_loans_and_a_lasting_refusal_is_reported() {
+        install();
+        let transport = Transport::with_name(&unique_name("pool_out")).expect("transport");
+        let topic = format!("/{}", unique_name("pool_out"));
+        let publisher = transport
+            .publish(&TopicSpec::new(&topic).with_type("hypha_test/Data"))
+            .expect("publisher");
+        let shared = publisher.shared();
+        let port = std::sync::Arc::clone(&locked(&shared.ports).current);
+        let masks = port.segment.masks().expect("masks");
+        let held: Vec<usize> = (0..masks.slots()).filter(|slot| masks.claim(*slot)).collect();
+        assert_eq!(held.len(), masks.slots(), "every slot is claimed");
+
+        // A refusal that began two seconds ago: the next one shows the run has lasted.
+        let began = Instant::now().checked_sub(Duration::from_secs(2)).expect("an instant");
+        assert!(!locked(&shared.pool_refusals).observe(true, || began));
+        assert_eq!(publisher.loan(1).err(), Some(PortError::PoolExhausted));
+        assert_eq!(publisher.loan(1).err(), Some(PortError::PoolExhausted), "no loan is kept");
+        let line = format!("topic '{topic}' refuses loans although this publisher is below");
+        assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
+
+        for slot in held {
+            masks.unloan(slot);
+        }
+        assert!(publisher.loan(1).is_ok(), "a free slot ends the refusals");
+        assert!(!shared.pool_refusing.load(std::sync::atomic::Ordering::Relaxed));
     }
 }

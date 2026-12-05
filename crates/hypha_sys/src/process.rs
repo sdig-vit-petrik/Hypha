@@ -90,6 +90,8 @@ pub fn set_scheduling(command: &mut Command, scheduling: &Scheduling) -> std::io
     if scheduling.policy.is_some() || !scheduling.cpus.is_empty() {
         return Err(std::io::Error::from_raw_os_error(libc::EINVAL));
     }
+    // COVERAGE: the hook runs in the forked child between fork and exec, where the coverage
+    // counters die with the exec; `set_nice` and `apply` are tested in process.
     let hook = move || {
         if let Some(nice) = nice {
             set_nice(nice)?;
@@ -110,6 +112,26 @@ fn set_nice(nice: c_int) -> std::io::Result<()> {
     // precondition; `PRIO_PROCESS` has the platform's type of its `which` argument.
     let result = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, nice) };
     if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "a failed call is a test failure")]
+mod nice_tests {
+    use super::set_nice;
+
+    #[test]
+    fn the_nice_value_it_holds_is_kept_and_a_raise_needs_a_privilege() {
+        // SAFETY: `getpriority` of this thread (`who` 0) has no other precondition.
+        let current = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        set_nice(current).expect("the value it already has");
+        // SAFETY: `geteuid` has no precondition.
+        if unsafe { libc::geteuid() } != 0 && current > -20 {
+            let error = set_nice(current.saturating_sub(1)).expect_err("no privilege to raise");
+            assert_eq!(error.raw_os_error(), Some(libc::EACCES), "{error}");
+            // SAFETY: as above.
+            assert_eq!(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }, current);
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -216,7 +238,39 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 #[expect(clippy::expect_used, reason = "a test asserts the refusal")]
 mod death_signal_tests {
-    use super::{parent_is, set_parent_death_signal};
+    use super::{death_signal_hook, parent_is, set_parent_death_signal};
+
+    /// The parent-death signal of this thread, 0 for none.
+    fn death_signal() -> libc::c_int {
+        let mut signal: libc::c_int = -1;
+        // SAFETY: `PR_GET_PDEATHSIG` stores one `int` through the pointer, a live local.
+        let status = unsafe { libc::prctl(libc::PR_GET_PDEATHSIG, &raw mut signal) };
+        assert_eq!(status, 0, "PR_GET_PDEATHSIG");
+        signal
+    }
+
+    #[test]
+    fn the_pre_exec_step_sets_the_signal_then_checks_the_parent() {
+        // SAFETY: `getppid` has no precondition and cannot fail.
+        let parent = unsafe { libc::getppid() };
+        // SIGWINCH is ignored by default: no harm if the parent ends during the test.
+        death_signal_hook(parent, libc::SIGWINCH).expect("the parent is the parent");
+        assert_eq!(death_signal(), libc::SIGWINCH);
+        // The signal is set first, then the parent is checked: a changed parent refuses.
+        let error = death_signal_hook(parent.wrapping_add(1), 0).expect_err("another parent");
+        assert_eq!(error.raw_os_error(), Some(libc::ESRCH));
+        assert_eq!(death_signal(), 0, "the earlier call's signal was replaced before the check");
+    }
+
+    #[test]
+    fn a_signal_number_the_kernel_refuses_fails_the_pre_exec_step() {
+        // SAFETY: `getppid` has no precondition and cannot fail.
+        let parent = unsafe { libc::getppid() };
+        let before = death_signal();
+        let error = death_signal_hook(parent, 1000).expect_err("no such signal");
+        assert_eq!(error.raw_os_error(), Some(libc::EINVAL));
+        assert_eq!(death_signal(), before, "a refused number changes nothing");
+    }
 
     #[test]
     fn a_node_started_after_its_supervisor_died_does_not_run() {
@@ -235,5 +289,67 @@ mod death_signal_tests {
         }
         let mut command = std::process::Command::new("true");
         assert!(set_parent_death_signal(&mut command, libc::SIGTERM).is_ok());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[expect(clippy::expect_used, reason = "a failed call is a test failure")]
+mod scheduling_tests {
+    use super::Policy;
+    use super::linux::apply;
+
+    /// The CPUs this thread may run on.
+    fn affinity() -> libc::cpu_set_t {
+        // SAFETY: an all-zero `cpu_set_t` is the empty set.
+        let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::cpu_set_t>();
+        // SAFETY: `set` is writable for its whole size; pid 0 is this thread.
+        let status = unsafe { libc::sched_getaffinity(0, size, &raw mut set) };
+        assert_eq!(status, 0, "sched_getaffinity");
+        set
+    }
+
+    fn cpu_count(set: &libc::cpu_set_t) -> i32 {
+        // SAFETY: `set` is a whole `cpu_set_t`.
+        unsafe { libc::CPU_COUNT(set) }
+    }
+
+    #[test]
+    fn nothing_to_apply_is_ok() {
+        apply(None, None).expect("nothing");
+    }
+
+    #[test]
+    fn the_default_policy_applies_and_a_real_time_policy_without_a_priority_is_refused() {
+        apply(Some(Policy::Other), None).expect("SCHED_OTHER at priority 0");
+        // A real-time policy needs a priority of 1 to 99: the kernel checks that before any
+        // privilege, so the refusal is the same under every user.
+        for policy in [Policy::Fifo(0), Policy::RoundRobin(0), Policy::Fifo(100)] {
+            let error = apply(Some(policy), None).expect_err("a priority out of range");
+            assert_eq!(error.raw_os_error(), Some(libc::EINVAL), "{policy:?}");
+        }
+    }
+
+    #[test]
+    fn a_cpu_set_narrows_the_calling_thread_and_an_empty_one_is_refused() {
+        let original = affinity();
+        let capacity = usize::try_from(libc::CPU_SETSIZE).expect("a positive set size");
+        let first = (0..capacity)
+            // SAFETY: `cpu` is below the capacity of the set.
+            .find(|&cpu| unsafe { libc::CPU_ISSET(cpu, &original) })
+            .expect("a thread runs on at least one CPU");
+        // SAFETY: an all-zero `cpu_set_t` is the empty set.
+        let mut one: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `first` is below the capacity of the set.
+        unsafe { libc::CPU_SET(first, &mut one) };
+        apply(None, Some(&one)).expect("one allowed CPU");
+        assert_eq!(cpu_count(&affinity()), 1);
+        // SAFETY: an all-zero `cpu_set_t` is the empty set.
+        let empty: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        let error = apply(None, Some(&empty)).expect_err("no CPU");
+        assert_eq!(error.raw_os_error(), Some(libc::EINVAL));
+        assert_eq!(cpu_count(&affinity()), 1, "a refused set changes nothing");
+        apply(None, Some(&original)).expect("restore");
+        assert_eq!(cpu_count(&affinity()), cpu_count(&original));
     }
 }

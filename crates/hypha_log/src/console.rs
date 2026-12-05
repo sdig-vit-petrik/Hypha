@@ -106,6 +106,8 @@ fn current_target(slot: &mut Option<(Identity, Target)>) -> &Target {
     }
     match slot {
         Some((_, target)) => target,
+        // COVERAGE: the slot was set above or matched as unchanged, so it is never `None`;
+        // the lints forbid a panic, so the impossible case reads as an unavailable console.
         None => &Target::Unavailable,
     }
 }
@@ -128,6 +130,8 @@ fn write_whole(target: &Target, bytes: &[u8]) -> bool {
 /// Decide how fd 2, as it is now, is written.
 fn open_target() -> Target {
     let Ok(status) = hypha_sys::file_status(io::stderr().as_fd()) else {
+        // COVERAGE: `fstat` of fd 2 fails only when fd 2 is closed, and a test cannot close
+        // it without `unsafe`; Rust's stderr then ignores EBADF, so lines count as written.
         return Target::Plain;
     };
     match status.kind {

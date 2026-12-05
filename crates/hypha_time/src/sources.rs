@@ -42,6 +42,9 @@ impl SimulatedClock {
                 Ordering::Acquire,
             ) {
                 Ok(_) => return,
+                // COVERAGE: another thread advanced the clock between the load and the
+                // exchange, or the weak exchange failed without cause; the loop retries from
+                // the value it found. A test cannot make two threads collide on purpose.
                 Err(actual) => current = actual,
             }
         }

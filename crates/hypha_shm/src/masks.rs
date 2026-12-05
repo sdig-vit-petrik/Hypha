@@ -195,4 +195,14 @@ mod tests {
         assert!(!masks.set(0, 64), "no bit 64");
         assert!(Masks::new(&words[..0], 3).is_some_and(|masks| masks.slots() == 0));
     }
+
+    /// A pool whose words are not a whole number of masks is no pool.
+    #[test]
+    fn a_pool_that_is_not_whole_masks_is_refused() {
+        let words = words(2, 70);
+        assert_eq!(words.len(), 4, "two words a slot");
+        assert!(Masks::new(&words[..3], 70).is_none());
+        assert!(Masks::new(&words[..1], 70).is_none());
+        assert!(Masks::new(&words[..2], 70).is_some_and(|masks| masks.slots() == 1));
+    }
 }

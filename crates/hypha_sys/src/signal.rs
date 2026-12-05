@@ -114,6 +114,8 @@ fn set_action(signal: c_int, handler: libc::sighandler_t, flags: c_int) -> bool 
 #[cfg(target_os = "linux")]
 fn install_bus_error() {
     let Some(previous) = current_action(libc::SIGBUS) else {
+        // COVERAGE: `sigaction` reads the action of a valid signal such as SIGBUS without
+        // fail; an error would leave the process with no SIGBUS handler and a stderr line.
         eprintln!(
             "hypha: cannot read the handler of SIGBUS; a full /dev/shm ends the process silently"
         );
@@ -128,32 +130,12 @@ fn install_bus_error() {
     // process at once.
     let handler = on_bus_error as InfoHandler as libc::sighandler_t;
     if !set_action(libc::SIGBUS, handler, libc::SA_SIGINFO | libc::SA_NODEFER) {
+        // COVERAGE: `sigaction` accepts a handler for SIGBUS, which can be caught; a refusal
+        // would leave the process with no SIGBUS handler and a stderr line.
         eprintln!(
             "hypha: cannot install the handler of SIGBUS; a full /dev/shm ends the process silently"
         );
     }
-}
-
-/// The SIGBUS handler: one line to standard error, the earlier handler if any, then the
-/// default action and the signal raised again. Async-signal-safe.
-#[cfg(target_os = "linux")]
-extern "C" fn on_bus_error(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
-    // SAFETY: the pointer and length are those of a static byte string, all `write` reads.
-    let _written = unsafe {
-        libc::write(
-            libc::STDERR_FILENO,
-            SHARED_MEMORY_EXHAUSTED.as_ptr().cast(),
-            SHARED_MEMORY_EXHAUSTED.len(),
-        )
-    };
-    if EARLIER_BUS.is_function() {
-        EARLIER_BUS.call(signal, info, context);
-    }
-    let _default = set_action(signal, libc::SIG_DFL, 0);
-    // SAFETY: `raise` takes no pointer. The default action of SIGBUS ends the process.
-    unsafe { libc::raise(signal) };
-    // SAFETY: `_exit` takes no pointer and runs no destructor; the fallback of the raise.
-    unsafe { libc::_exit(128_i32.wrapping_add(signal)) };
 }
 
 fn install_for(signal: c_int, earlier: &EarlierHandler) {
@@ -182,7 +164,76 @@ extern "C" fn on_stop_signal(signal: c_int, info: *mut libc::siginfo_t, context:
         return;
     }
     if repeated {
+        // COVERAGE: the second stop signal ends the process with `_exit`, so the counters of
+        // this line are never written; tests/stop_signal_earlier_handler.rs covers the case.
         // SAFETY: `_exit` is async-signal-safe and takes no pointer.
         unsafe { libc::_exit(128_i32.wrapping_add(signal)) };
+    }
+}
+
+/// The SIGBUS handler: one line to standard error, the earlier handler if any, then the
+/// default action and the signal raised again. Async-signal-safe.
+#[cfg(target_os = "linux")]
+// COVERAGE: this handler runs only in a process that the raised SIGBUS then ends, so the
+// counters of its lines are never written; tests/bus_error_line.rs checks its output. It
+// stands last, because a mark at this level covers every item below it.
+extern "C" fn on_bus_error(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
+    // SAFETY: the pointer and length are those of a static byte string, all `write` reads.
+    let _written = unsafe {
+        libc::write(
+            libc::STDERR_FILENO,
+            SHARED_MEMORY_EXHAUSTED.as_ptr().cast(),
+            SHARED_MEMORY_EXHAUSTED.len(),
+        )
+    };
+    if EARLIER_BUS.is_function() {
+        EARLIER_BUS.call(signal, info, context);
+    }
+    let _default = set_action(signal, libc::SIG_DFL, 0);
+    // SAFETY: `raise` takes no pointer. The default action of SIGBUS ends the process.
+    unsafe { libc::raise(signal) };
+    // SAFETY: `_exit` takes no pointer and runs no destructor; the fallback of the raise.
+    unsafe { libc::_exit(128_i32.wrapping_add(signal)) };
+}
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "a failed call is a test failure")]
+mod tests {
+    use std::sync::atomic::Ordering;
+
+    use super::{EarlierHandler, current_action, install_for, set_action};
+
+    extern "C" fn a_handler(_signal: libc::c_int) {}
+
+    #[test]
+    fn an_earlier_handler_starts_as_the_default_and_is_a_function_only_for_an_address() {
+        let earlier = EarlierHandler::new();
+        assert!(!earlier.is_function(), "SIG_DFL");
+        assert!(!earlier.takes_info.load(Ordering::Acquire));
+        earlier.address.store(libc::SIG_IGN, Ordering::Release);
+        assert!(!earlier.is_function(), "SIG_IGN");
+        earlier.address.store(a_handler as *const () as libc::sighandler_t, Ordering::Release);
+        assert!(earlier.is_function(), "an address");
+    }
+
+    #[test]
+    fn a_signal_number_no_system_has_is_neither_read_nor_installed() {
+        assert!(current_action(0).is_none());
+        assert!(current_action(libc::SIGTERM).is_some());
+        assert!(!set_action(0, libc::SIG_DFL, 0));
+        let earlier = EarlierHandler::new();
+        install_for(0, &earlier);
+        assert_eq!(earlier.address.load(Ordering::Acquire), libc::SIG_DFL, "nothing recorded");
+    }
+
+    #[test]
+    fn a_signal_that_cannot_be_caught_keeps_its_action_when_installing_is_refused() {
+        let handler = a_handler as *const () as libc::sighandler_t;
+        assert!(!set_action(libc::SIGKILL, handler, 0), "the kernel refuses SIGKILL");
+        let earlier = EarlierHandler::new();
+        install_for(libc::SIGKILL, &earlier);
+        let action = current_action(libc::SIGKILL).expect("SIGKILL is readable");
+        assert_eq!(action.sa_sigaction, libc::SIG_DFL);
+        assert!(!earlier.is_function());
     }
 }

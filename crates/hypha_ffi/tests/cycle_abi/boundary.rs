@@ -151,3 +151,57 @@ fn a_source_is_destroyed_before_or_after_its_waitset() {
         assert_eq!(hypha_input_source_destroy(after), HyphaStatus::Ok);
     }
 }
+
+/// The test tick of a cycle reports a handle it cannot reach as a failure of the run, not as
+/// a continued one.
+#[test]
+fn a_tick_of_a_null_cycle_fails_with_invalid_state() {
+    // SAFETY: null is the argument under test; the call reads nothing through it.
+    let result = unsafe { cycle_timer_tick(0, ptr::null_mut()) };
+    assert_eq!(result.action, HYPHA_ACTION_FAIL);
+    assert_eq!(result.status, HyphaStatus::InvalidState as i32);
+}
+
+/// A cycle input reads a named topic: a source over a pattern subscriber is refused with
+/// `InvalidTopic`, writes no handle, and the subscriber stays with the caller.
+#[test]
+fn a_source_over_a_pattern_subscriber_is_refused_and_the_subscriber_stays_the_callers() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let node = create_node(&unique("cyc_pattern"));
+    let pattern = format!("/{}/**", unique("cyc_pattern"));
+    let topic = crate::common::c_text(&pattern);
+    let md5 = c"d9d213e8c146065ec958333c617eb1a6";
+    let options = HyphaSubscriberOptions {
+        depth: 4,
+        no_publisher_warning_after_nanos: 0,
+        qos: HyphaQos::default(),
+    };
+    // SAFETY: `node` is live until destroyed below; the text arguments are live C strings.
+    unsafe {
+        let waitset = create_waitset(node);
+        let mut subscriber = ptr::null_mut();
+        let created = hypha_subscribe_typed(
+            node,
+            topic.as_ptr(),
+            topic.as_bytes().len(),
+            c"std_msgs/Data".as_ptr(),
+            "std_msgs/Data".len(),
+            md5.as_ptr(),
+            32,
+            ptr::null(),
+            0,
+            &raw const options,
+            &raw mut subscriber,
+        );
+        assert_eq!(created, HyphaStatus::Ok);
+
+        let mut input = ptr::NonNull::dangling().as_ptr();
+        let refused = hypha_input_source_create(waitset, subscriber, &raw mut input);
+        assert_eq!(refused, HyphaStatus::InvalidTopic);
+        assert!(input.is_null(), "a refusal writes the cleared handle");
+        assert!(crate::common::last_error().contains(&pattern), "{}", crate::common::last_error());
+        // The caller still owns the subscriber: its destroy is the only release.
+        hypha_subscriber_destroy(subscriber);
+        hypha_node_destroy(node);
+    }
+}

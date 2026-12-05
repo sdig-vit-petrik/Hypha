@@ -17,13 +17,15 @@ pub(super) fn invoke_data(
     set: &HyphaWaitSet,
 ) -> CallbackAction {
     let answer = match callback {
-        DataCallback::Foreign(None) => return CallbackAction::Continue,
         DataCallback::Foreign(Some(foreign)) => {
             foreign.deliver(&HyphaDelivery::from_view(&sample_delivery(sample, received_nanos)))
         }
         DataCallback::Native(handler) => {
             handler.deliver(&sample_delivery(sample, received_nanos), set)
         }
+        // COVERAGE: a registration's context is released only as it leaves the registry, and a
+        // registration that left is never dispatched; a released one would answer Continue.
+        DataCallback::Foreign(None) => return CallbackAction::Continue,
     };
     health.recorded(answer)
 }
@@ -35,6 +37,8 @@ pub(super) fn invoke_interval(
     missed: u64,
 ) -> CallbackAction {
     let Some(callback) = callback.as_mut() else {
+        // COVERAGE: a timer's context is released only as it leaves the registry, and a
+        // registration that left is never dispatched; a released one would answer Continue.
         return CallbackAction::Continue;
     };
     health.recorded(callback.tick(missed))

@@ -113,3 +113,26 @@ pub(crate) fn emit_schema_metrics(node: &HyphaNode, emit: &mut dyn FnMut(&str, u
     emit("schema.unavailable_lookups", health.unavailable_lookups);
     emit("schema.resource_limit_failures", health.resource_limit_failures);
 }
+
+#[cfg(test)]
+mod tests {
+    use hypha_core::port::PortError;
+    use hypha_cycle::SchemaFailure;
+
+    use super::{Error, failure_error};
+
+    #[test]
+    fn every_schema_failure_has_its_status() {
+        let cases = [
+            (SchemaFailure::NotAvailable, Error::NotAvailable),
+            (SchemaFailure::InvalidSchema, Error::InvalidSchema),
+            (SchemaFailure::ResourceLimit, Error::ResourceLimit),
+            (SchemaFailure::Backend, Error::Backend),
+            (SchemaFailure::Transport(PortError::Timeout), Error::Timeout),
+            (SchemaFailure::Transport(PortError::Backend(7)), Error::Backend),
+        ];
+        for (failure, expected) in cases {
+            assert_eq!(failure_error(failure), expected);
+        }
+    }
+}

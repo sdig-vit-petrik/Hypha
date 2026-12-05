@@ -56,6 +56,8 @@ pub(crate) struct LastStep {
 
 // Another thread reads it during a run (`hypha_cycle_health`, `hypha_cycle_binding`).
 const _: () = {
+    // COVERAGE: the compiler evaluates this function to check the bound and no test calls it;
+    // the check fails the build, not a run.
     const fn shared_across_threads<T: Send + Sync>() {}
     shared_across_threads::<CycleSnapshots>();
 };

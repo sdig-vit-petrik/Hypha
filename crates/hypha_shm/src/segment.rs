@@ -227,3 +227,112 @@ impl Segment {
         (slot < self.shape.slots).then(|| slot.checked_mul(self.shape.slot_size)).flatten()
     }
 }
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+mod tests {
+    use std::os::unix::fs::FileExt as _;
+    use std::path::{Path, PathBuf};
+
+    use hypha_core::port::PortError;
+
+    use super::{Segment, WORD, segment, segment_path};
+    use crate::layout::{SegmentShape, slot_size};
+    use crate::test_log::{install, logged};
+
+    fn stream_directory(label: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("hypha_shm_segment_{label}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("create");
+        directory
+    }
+
+    fn shape() -> SegmentShape {
+        SegmentShape {
+            slots: 4,
+            slot_size: slot_size(64),
+            subscribers: 2,
+            ring_capacity: 2,
+            page: 4096,
+        }
+    }
+
+    fn patch_word(path: &Path, index: usize, value: u64) {
+        let file = std::fs::OpenOptions::new().write(true).open(path).expect("open");
+        let at = index.checked_mul(WORD).and_then(|at| u64::try_from(at).ok()).expect("offset");
+        file.write_all_at(&value.to_le_bytes(), at).expect("patch");
+    }
+
+    /// A publisher creates its segment, a subscriber opens the same shape read-only, and
+    /// what lies outside the pool is refused: a slot past it, a ring past the table, and a
+    /// reservation by a subscriber.
+    #[test]
+    fn a_segment_is_created_and_opened_and_refuses_what_lies_outside_it() {
+        let directory = stream_directory("shape");
+        let (publisher, _pool) =
+            Segment::create(&directory, 3, shape(), 64, false).expect("create");
+        assert!(publisher.reserve_slot(3).is_ok());
+        let past = publisher.reserve_slot(4).expect_err("a slot past the pool");
+        assert_eq!(past.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(publisher.ring(1).is_some());
+        assert!(publisher.ring(2).is_none(), "the stream has two subscriber slots");
+        assert_eq!(publisher.slot_offset(3), Some(3 * shape().slot_size));
+        assert_eq!(publisher.slot_offset(4), None);
+
+        let (reader, _payload) = Segment::open(&directory, 3).expect("open").expect("present");
+        assert_eq!(reader.shape(), publisher.shape());
+        assert_eq!(reader.max_payload(), 64);
+        let refused = reader.reserve_slot(0).expect_err("a subscriber reserves nothing");
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A pool whose size the file system cannot hold at all is refused as a resource limit,
+    /// with the stream and the bytes in the line, and no half-written segment stays.
+    #[test]
+    fn a_segment_of_an_impossible_size_is_refused_and_leaves_no_file() {
+        install();
+        let directory = stream_directory("impossible");
+        let huge = SegmentShape { slots: usize::MAX, ..shape() };
+        let refused = Segment::create(&directory, 5, huge, 64, false);
+        assert_eq!(refused.err(), Some(PortError::ResourceLimit));
+        let line = format!("for a publisher of {}", directory.display());
+        assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
+        assert_eq!(std::fs::read_dir(&directory).expect("list").count(), 0);
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A segment a subscriber cannot trust is refused with code 0 and a line that names it.
+    #[test]
+    fn a_segment_that_is_absent_unreadable_or_not_of_this_build_is_refused() {
+        install();
+        let directory = stream_directory("open");
+        assert!(Segment::open(&directory, 1).expect("absent").is_none());
+
+        std::fs::create_dir_all(segment_path(&directory, 2)).expect("a directory in place of it");
+        assert_eq!(Segment::open(&directory, 2).err(), Some(PortError::Backend(0)));
+        assert!(logged(log::Level::Error, "cannot open a publisher segment: Is a directory"));
+
+        let rows: [(u64, usize, u64, &str); 3] = [
+            (3, segment::MAGIC, 0, "has no publisher magic"),
+            (4, segment::PAYLOAD_OFFSET, 1, "has another layout"),
+            (5, segment::SLOT_SIZE, 8, "has another layout"),
+        ];
+        for (port, word, value, what) in rows {
+            let (segment, _pool) =
+                Segment::create(&directory, port, shape(), 64, false).expect("create");
+            drop(segment);
+            let path = segment_path(&directory, port);
+            patch_word(&path, word, value);
+            assert_eq!(
+                Segment::open(&directory, port).err(),
+                Some(PortError::Backend(0)),
+                "{what}"
+            );
+            let line = format!("{} {what}", path.display());
+            assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
+        }
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+}

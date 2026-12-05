@@ -18,7 +18,7 @@ The versions come from three files, which a tool change updates in the same chan
 - `rust-toolchain.toml`: the Rust compiler, 1.89.0, with clippy, rustfmt and
   `llvm-tools-preview`. `check.sh` fails when it, `Cargo.toml`'s `rust-version` and the
   builder image differ.
-- `docker/rust-nightly`: the nightly toolchain of Miri and fuzzing, `nightly-2026-11-14`.
+- `docker/rust-nightly`: the nightly toolchain of Miri, fuzzing and branch coverage, `nightly-2026-11-14`.
 - `docker/Dockerfile`: the builder image. Its base is Ubuntu 26.04, pinned by digest, so
   the versions of the Ubuntu packages are fixed by the image that was built. The Rust
   tools it installs carry exact versions.
@@ -69,7 +69,7 @@ comes from testing the built library, not from the compiler:
 |---|---|---|---|
 | `cargo-nextest` | 0.9.152 | Runs the Rust tests; its JUnit file feeds the report | `scripts/traceability.py` counts every reference and fails a requirement whose tests did not run |
 | GoogleTest, `ctest` | `libgtest-dev` and `cmake` of Ubuntu 26.04 | Runs the C++ tests; its XML feeds the report | As above |
-| `cargo-llvm-cov` with `llvm-tools-preview` | 0.9.1; the LLVM of Rust 1.89.0 | Line coverage, the 80 % gate of NFR-10 (`scripts/coverage.sh`) | Coverage only adds evidence; a defect could overstate it |
+| `cargo-llvm-cov` with `llvm-tools-preview` | 0.9.1; the LLVM of Rust 1.89.0, and of `nightly-2026-11-14` for branches | Line and branch coverage of the Rust and C++ tests, the 80 % gate of NFR-10, and the lines no test runs (`scripts/coverage.sh`) | Coverage only adds evidence; a defect could overstate it, or name a line no test runs that a test does run |
 | Miri | `nightly-2026-11-14` | Undefined behaviour in the crates without transport, and the `hypha_shm` ring and masks (`scripts/miri.sh`) | A finding fails the run |
 | `loom` | 0.7.3 (`Cargo.lock`) | The orderings of the `hypha_shm` ring, masks, subscriber entries and wake-up flag (`scripts/loom.sh`), a run of `scripts/qualify.sh` | Weakened orderings and planted bugs fail the models (`docs/design/shm-transport.md` §6.6). A load never reads a store that comes later (load buffering), so an ordering that only forbids that rests on argument; a model that misses an ordering is a gap of the model |
 | `proptest` | 1.12.0 (`Cargo.lock`) | Property tests of the parsers and decoders (NFR-08) | A failing case is kept and replayed |

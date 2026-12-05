@@ -117,6 +117,9 @@ fn log_error(cause: &hypha_log::LogError) -> Error {
     match cause {
         hypha_log::LogError::InvalidArgument(_) => Error::InvalidArgument,
         hypha_log::LogError::InvalidState(_) => Error::InvalidState,
+        // COVERAGE: the engine gives `ResourceLimit` only when it registers a module, and the
+        // preparation and the commit of a `[log]` table register none; the arm keeps the match
+        // complete and would refuse the node with `ResourceLimit`.
         hypha_log::LogError::ResourceLimit => Error::ResourceLimit,
     }
 }
@@ -232,19 +235,18 @@ pub fn node_create(
     let prepared_log = match (parameters.log_table(), parameter_path) {
         (Some(table), Some(file)) => match hypha_log::prepare(table, Path::new(file)) {
             Ok(prepared) => Some(prepared),
-            Err(cause) => {
-                // The log engine names an invalid table itself; a full module table it does not.
-                if cause == hypha_log::LogError::ResourceLimit {
-                    log::error!(target: "hypha", "hypha: node creation refused: the [log] table: {cause:?}");
-                }
-                return Err(log_error(&cause));
-            }
+            // The log engine names the refusal itself.
+            Err(cause) => return Err(log_error(&cause)),
         },
         _ => None,
     };
     if let Some(prepared) = prepared_log
         && let Err(cause) = hypha_log::commit(prepared)
     {
+        // COVERAGE: the commit fails only when another thread of this process commits a
+        // different `[log]` table between this node's preparation and its commit, and the
+        // preparation holds the log's gate against that; the node would then be refused with
+        // `InvalidState`.
         log::error!(target: "hypha", "hypha: {cause}");
         return Err(log_error(&cause));
     }

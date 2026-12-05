@@ -107,11 +107,6 @@ pub trait CycleClock: Send {
     /// Run the steps that the last `observe` found due.
     fn run(&mut self, steps: &mut StepRunner<'_, '_>) -> Progression;
 
-    /// The host monotonic deadline of the next step, which bounds the wait on host time.
-    fn host_deadline(&self) -> Option<i64> {
-        None
-    }
-
     /// Whether due steps are left over from a sliced turn: the next turn starts at once.
     fn sliced(&self) -> bool {
         false
@@ -123,8 +118,17 @@ pub trait CycleClock: Send {
         false
     }
 
+    /// The host monotonic deadline of the next step, which bounds the wait on host time.
+    // COVERAGE: only a clock on simulated time uses this default, and the node asks a clock
+    // for its host deadline on host time alone.
+    fn host_deadline(&self) -> Option<i64> {
+        None
+    }
+
     /// The earliest step it has not run, for the progress report; `None` when it knows
     /// of none.
+    // COVERAGE: only a host rate clock uses this default, and the progress report that asks
+    // for the next event runs on simulated time alone.
     fn next_event(&self) -> Option<i64> {
         None
     }

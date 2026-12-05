@@ -28,6 +28,8 @@ mod lockstep_chain;
 mod lockstep_progress;
 #[path = "runtime/lockstep_triggers.rs"]
 mod lockstep_triggers;
+#[path = "runtime/node_state.rs"]
+mod node_state;
 #[path = "runtime/parameters.rs"]
 mod parameters;
 #[path = "runtime/ports.rs"]
@@ -42,7 +44,11 @@ mod sim_time;
 mod subscriptions;
 #[path = "runtime/supervision_steps.rs"]
 mod supervision_steps;
+#[path = "runtime/trigger_clock.rs"]
+mod trigger_clock;
 #[path = "runtime/trigger_steps.rs"]
 mod trigger_steps;
+#[path = "runtime/waitset_callbacks.rs"]
+mod waitset_callbacks;
 #[path = "runtime/waitset_runs.rs"]
 mod waitset_runs;

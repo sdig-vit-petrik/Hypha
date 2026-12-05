@@ -107,10 +107,14 @@ fn shared_memory_in(root: &Path, domain: &str) -> Result<Option<u64>, String> {
     let mut total: u64 = 0;
     let mut pending = vec![directory];
     while let Some(directory) = pending.pop() {
-        let cannot_read =
+        let cannot_read = // COVERAGE: runs only when a listing fails (marks below)
             |cause: std::io::Error| format!("cannot read {}: {cause}", directory.display());
         let entries = match std::fs::read_dir(&directory) {
             Ok(entries) => entries,
+            // COVERAGE: the stream directory was listed a moment ago and is read again. It
+            // vanishes only if a node removes its stream between the two reads, and it is
+            // unreadable only to a user without the right, which root (the test user) always
+            // has. A vanished directory is skipped; any other error is the caller's message.
             // Removed since the listing: it holds nothing any more.
             Err(cause) if cause.kind() == ErrorKind::NotFound => continue,
             Err(cause) => return Err(cannot_read(cause)),
@@ -120,6 +124,9 @@ fn shared_memory_in(root: &Path, domain: &str) -> Result<Option<u64>, String> {
             match entry.metadata() {
                 Ok(metadata) if metadata.is_dir() => pending.push(entry.path()),
                 Ok(metadata) => total = total.saturating_add(allocated_bytes(&metadata)),
+                // COVERAGE: the entry was just listed; its status is unreadable only when a
+                // node removes it in between or on an I/O error of the file system. The
+                // caller then skips it, or gets the message of the error.
                 Err(cause) if cause.kind() == ErrorKind::NotFound => {}
                 Err(cause) => {
                     return Err(format!("cannot read {}: {cause}", entry.path().display()));
@@ -167,6 +174,9 @@ fn nodes_in(root: &Path, domain: &str) -> Result<Vec<NodeLiveness>, String> {
                 Some(NodeLiveness::Alive { name: record.name, pid: Some(record.pid) })
             }
             Liveness::Dead => Some(NodeLiveness::Dead),
+            // COVERAGE: `registry::nodes` leaves a node whose file is gone out of its
+            // records, so no record of this liveness reaches here; the arm only completes
+            // the match.
             Liveness::Gone => None,
         })
         .collect())
@@ -310,5 +320,38 @@ mod tests {
         remove_resource(&resource).expect("already gone");
         assert!(remove_resource(&Resource::SharedMemory("a/b".into())).is_err());
         std::fs::remove_dir_all(root).expect("remove");
+    }
+
+    /// A root that cannot be listed, and a domain whose nodes cannot be, are reported, not
+    /// taken for an empty host.
+    #[test]
+    fn what_cannot_be_listed_is_reported() {
+        let root = root("unlistable");
+        let file = root.join("file");
+        std::fs::write(&file, b"x").expect("write");
+        let refused = resources_in(&file).expect_err("a file is no root");
+        assert_eq!(
+            refused,
+            format!("cannot read {}: Not a directory (os error 20)", file.display())
+        );
+
+        let directory = domain(&root, "robot");
+        std::fs::remove_dir_all(directory.join("nodes")).expect("remove");
+        std::fs::write(directory.join("nodes"), b"a file in place of nodes").expect("write");
+        assert_eq!(nodes_in(&root, "robot"), Ok(vec![NodeLiveness::Inaccessible]));
+        std::fs::remove_dir_all(root).expect("remove");
+    }
+
+    /// A shared-memory object is removed by its name, from `/dev/shm`; one already gone
+    /// counts as removed.
+    #[test]
+    fn a_shared_memory_object_is_removed_by_name() {
+        let name = format!("hypha_shm_host_resources_object_{}", std::process::id());
+        let path = Path::new("/dev/shm").join(&name);
+        std::fs::write(&path, b"x").expect("an object in /dev/shm");
+        remove_resource(&Resource::SharedMemory(name.clone())).expect("remove");
+        assert!(!path.exists());
+        remove_resource(&Resource::SharedMemory(name)).expect("already gone");
+        assert!(remove_resource(&Resource::SharedMemory(String::new())).is_err());
     }
 }

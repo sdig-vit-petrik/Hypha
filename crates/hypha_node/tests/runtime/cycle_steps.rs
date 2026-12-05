@@ -12,10 +12,11 @@ use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet};
 
 use crate::common::step::{push, sample, value_of};
 use crate::common::{
-    Bus, Log, MS, Step, log, receive, run, run_until, send, set_clock, source, stepping,
+    Bus, Log, MS, Step, cycle, log, receive, run, run_until, send, set_clock, source, stepping,
+    trigger_tables,
 };
 
-use hypha_node::cycle::HyphaCycleInputMode::Latest;
+use hypha_node::cycle::HyphaCycleInputMode::{Latest, Queued};
 
 /// What a step does with its emission and what it answers.
 type Plan = fn(&mut Step<'_, '_, '_, '_>) -> CallbackAction;
@@ -356,4 +357,119 @@ fn rate_cycle_deadlines_follow_the_timer_from_the_commit() {
         .map(|time| (time.scheduled_nanos, time.has_elapsed, time.missed_periods))
         .collect();
     assert_eq!(last, [(2_150_000_000, 1, 0), (2_200_000_000, 1, 0), (2_250_000_000, 1, 0)]);
+}
+
+/// What a step does after its node left.
+#[derive(Debug, Clone, Copy)]
+enum AfterLeaving {
+    /// Reserve a message.
+    Reserve,
+    /// Lend two messages of an output that takes one.
+    Lend,
+    /// Nothing: the message it staged before the node left is sent.
+    Send,
+}
+
+#[test]
+fn a_node_that_left_refuses_every_loan_and_send_with_invalid_state() {
+    use AfterLeaving::{Lend, Reserve, Send};
+    use Error::InvalidState;
+    // (what the step does, what its calls answered, the tick's answer, the sends attempted)
+    let cases = [
+        (Reserve, vec![Err(InvalidState)], CallbackAction::Fail(InvalidState), 0),
+        // The refusal gives the count back: the second lend finds no loan, not a spent count.
+        (Lend, vec![Err(InvalidState); 2], CallbackAction::Continue, 0),
+        (Send, vec![], CallbackAction::Fail(InvalidState), 1),
+    ];
+    for (after, answers, tick, attempts) in cases {
+        let bus = Bus::new("node_left");
+        let lease = bus.lease();
+        let set = lease.waitset().expect("the WaitSet");
+        let (_, publisher, subscriber) = bus.topic(4);
+        let node = Arc::clone(&bus.node);
+        let answered: Log<Result<(), Error>> = Log::default();
+        let kept = Arc::clone(&answered);
+        let cycle = stepping(set, MS, move |step| {
+            if matches!(after, Send) {
+                step.emit(0, &[1]).expect("a message staged while the node is there");
+            }
+            safe::node_destroy(&node);
+            match after {
+                Reserve => push(&kept, safe::emission_reserve(step.emission, 0, 1).map(drop)),
+                Lend => {
+                    push(&kept, safe::emission_lend(step.emission, 0, 1).map(drop));
+                    push(&kept, safe::emission_lend(step.emission, 0, 1).map(drop));
+                }
+                Send => {}
+            }
+            CallbackAction::Continue
+        });
+        cycle.output(set, publisher, 1);
+        cycle.commit(set);
+        assert_eq!(safe::cycle_tick(set, cycle.id, 0), tick, "{after:?}");
+        assert_eq!(log(&answered), answers, "{after:?}");
+        let health = cycle.health();
+        assert_eq!(health.output_attempts, attempts, "{after:?}");
+        assert_eq!(health.output_successes, 0, "{after:?}");
+        assert!(receive(&subscriber).is_none(), "{after:?}: nothing reached the topic");
+    }
+}
+
+#[test]
+fn a_tick_of_a_cycle_the_set_no_longer_holds_fails_with_invalid_state() {
+    let bus = Bus::new("tick_gone");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let gone = cycle(set, MS);
+    assert_eq!(safe::cycle_tick(set, gone.id, 0), CallbackAction::Continue);
+    safe::cycle_destroy(set, gone.id).expect("a destroy");
+    assert_eq!(safe::cycle_tick(set, gone.id, 0), CallbackAction::Fail(Error::InvalidState));
+}
+
+#[test]
+fn a_host_tick_of_a_triggered_cycle_fails_before_its_step_runs() {
+    // A trigger's step is one of its sample or its fallback: a tick as a rate step names
+    // neither, so the capture is refused.
+    let bus = Bus::with_parameters("host_trigger", &trigger_tables(&[100]));
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, _, subscriber) = bus.topic(4);
+    let input = source(set, Some(subscriber));
+    let triggered = cycle(set, 0);
+    let index = triggered.bind(set, &input, Queued, 1).expect("an input");
+    bus.trigger(set, &triggered, index, "trigger_100");
+    triggered.commit(set);
+    assert_eq!(
+        safe::cycle_tick(set, triggered.id, 0),
+        CallbackAction::Fail(Error::InvalidArgument)
+    );
+    assert_eq!(triggered.steps(), 0, "the step did not run");
+    assert_eq!(triggered.health().iterations, 0);
+}
+
+#[test]
+fn every_rejected_sample_counts_as_undecodable_for_its_input() {
+    let bus = Bus::new("undecodable");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, publisher, subscriber) = bus.topic(4);
+    let input = source(set, Some(subscriber));
+    let rejecting = stepping(set, MS, |step| {
+        let held = safe::image_held(step.image, 0).expect("a held sample");
+        safe::image_reject_sample(step.image, 0, held.sequence).expect("a rejection");
+        CallbackAction::Continue
+    });
+    rejecting.bind(set, &input, Latest, 1).expect("an input");
+    rejecting.commit(set);
+    // The first rejection writes the log line; the second, so soon after, only counts.
+    for value in [1, 2] {
+        send(&publisher, &[value]);
+        assert_eq!(safe::cycle_tick(set, rejecting.id, 0), CallbackAction::Continue);
+    }
+    assert_eq!(rejecting.steps(), 2);
+    // The node reports its inputs while no lease holds its `WaitSet`.
+    drop(lease);
+    let undecodable: Vec<u64> =
+        safe::node_state(&bus.node).inputs.iter().map(|input| input.undecodable).collect();
+    assert_eq!(undecodable, [2]);
 }
