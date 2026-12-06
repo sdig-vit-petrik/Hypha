@@ -2,7 +2,7 @@
 
 /// @file
 /// The raw subscriber of one stream (subscribeRawOfType), listNodes() and listTopics(). The raw
-/// publisher of the tests is in hypha/testing/raw_publisher.h.
+/// publisher is in hypha/raw_publisher.h.
 
 #include "hypha/backend/endpoint_factory.h"
 #include "hypha/backend/introspection.h"

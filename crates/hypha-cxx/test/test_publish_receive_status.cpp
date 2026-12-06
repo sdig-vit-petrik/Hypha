@@ -1,7 +1,7 @@
 // A failure must reach the caller as a failure.
 // A publish that did not send must not report success.
 
-#include "hypha/testing/raw_publisher.h"
+#include "hypha/raw_publisher.h"
 
 #include "test_types.h"
 
@@ -30,14 +30,14 @@ class PublishReceiveStatusFixture : public ::testing::Test
 
 TEST_F(PublishReceiveStatusFixture, ARefusedRawPublisherCreationReturnsTheStatus)
 {
-    auto refused = hypha::testing::rawPublisher(
+    auto refused = hypha::rawPublisher(
         testTopic("status_raw_identity"),
         {.dataType = "test/Bytes", .md5 = "not-an-md5", .definition = ""}
     );
     ASSERT_FALSE(refused.has_value());
     EXPECT_EQ(refused.error(), hypha::Status::InvalidTopic);
 
-    auto created = hypha::testing::rawPublisher(
+    auto created = hypha::rawPublisher(
         testTopic("status_raw_identity"),
         {.dataType = "test/Bytes", .md5 = "0123456789abcdef0123456789abcdef", .definition = ""}
     );
@@ -58,7 +58,7 @@ TEST_F(PublishReceiveStatusFixture, AMessageOverThePayloadLimitIsRefusedAsTooLar
 
 TEST_F(PublishReceiveStatusFixture, ARawLoanOverThePayloadLimitIsRefusedAsTooLarge)
 {
-    auto bounded = hypha::testing::rawPublisher(
+    auto bounded = hypha::rawPublisher(
         testTopic("status_raw_bounded"),
         {.dataType = "test/Bytes", .md5 = "0123456789abcdef0123456789abcdef", .definition = ""},
         hypha::maxPayloadDynamic(128)
@@ -69,7 +69,7 @@ TEST_F(PublishReceiveStatusFixture, ARawLoanOverThePayloadLimitIsRefusedAsTooLar
     ASSERT_FALSE(over.has_value());
     EXPECT_EQ(over.error(), hypha::Status::TooLarge);
 
-    auto growable = hypha::testing::rawPublisher(
+    auto growable = hypha::rawPublisher(
         testTopic("status_raw_growable"),
         {.dataType = "test/Bytes", .md5 = "0123456789abcdef0123456789abcdef", .definition = ""}
     );

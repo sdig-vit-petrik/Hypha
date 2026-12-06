@@ -16,7 +16,7 @@
 /// Every sub mode reports the receiving thread's CPU per frame, from one frame to the next:
 /// the receive with its CRC check, the decode or the view, and the callback or the step.
 
-#include "hypha/testing/raw_publisher.h"
+#include "hypha/raw_publisher.h"
 #include <hypha/hypha.h>
 
 #include "bench_util.h"
@@ -293,18 +293,18 @@ int runPub(const PubConfig& config)
     int       frame = 0;
     const int warmup = 5;
 
-    hypha::Publisher<sensor_msgs::Image>                       imagePub;
-    hypha::Publisher<sensor_msgs::PointCloud2>                 cloudPub;
-    std::expected<hypha::testing::RawPublisher, hypha::Status> raw =
+    hypha::Publisher<sensor_msgs::Image>              imagePub;
+    hypha::Publisher<sensor_msgs::PointCloud2>        cloudPub;
+    std::expected<hypha::RawPublisher, hypha::Status> raw =
         std::unexpected(hypha::Status::InvalidState);
     if (config.mode == "raw") {
-        raw = config.image ? hypha::testing::rawPublisher(
+        raw = config.image ? hypha::rawPublisher(
                                  "/bench",
                                  rawTypeOf<sensor_msgs::Image>(),
                                  BENCH_QOS,
                                  hypha::maxPayloadDynamic(bound)
                              )
-                           : hypha::testing::rawPublisher(
+                           : hypha::rawPublisher(
                                  "/bench",
                                  rawTypeOf<sensor_msgs::PointCloud2>(),
                                  BENCH_QOS,
@@ -379,10 +379,10 @@ int runPub(const PubConfig& config)
                 cloud.row_step = cloud.width * cloud.point_step;
                 head = encodedHead(cloud);
             }
-            const size_t  tail = config.image ? 0 : 1;
-            const size_t  prefix = head.size() - 4 - tail;
-            const int64_t cpuL = threadCpuNanos();
-            std::expected<hypha::testing::LoanedBuffer, hypha::Status> loaned =
+            const size_t                                      tail = config.image ? 0 : 1;
+            const size_t                                      prefix = head.size() - 4 - tail;
+            const int64_t                                     cpuL = threadCpuNanos();
+            std::expected<hypha::LoanedBuffer, hypha::Status> loaned =
                 raw->loan(prefix + 4 + payload + tail);
             cpuLoan = threadCpuNanos() - cpuL;
             if (!loaned) {

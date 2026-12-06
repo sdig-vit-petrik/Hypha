@@ -166,7 +166,7 @@ renders them for a reader who has it). Every result type prints as a name: `Stat
 | `hypha/cycle.h` | `Hz`, `CycleTime`, `InputVerdict`, `CycleHealth`, `BindingHealth` |
 | `hypha/cycle_node.h` | `CycleNode`; it includes `cycle_runtime.h` (`Cycle`), `cycle_latest.h`, `cycle_arrivals.h` (with `cycle_arrivals_merge.h`: `visitArrivalsInOrder`), `cycle_output.h`, `cycle_input.h`, `cycle_supervision.h`, `cycle_port.h` |
 | `hypha/testing.h` | `testing::StepHarness` |
-| `hypha/testing/raw_publisher.h` | `testing::RawPublisher`, `testing::rawPublisher`, `testing::LoanedBuffer`: the raw peer of a test or a benchmark |
+| `hypha/raw_publisher.h` | `RawPublisher`, `rawPublisher`, `LoanedBuffer`: publishes bytes under a type identity known at run time (a bridge, a test) |
 | `hypha/raw_api.h`, `hypha/raw.h` | `subscribeRawOfType`, `RawSubscriber`, `RawType`, `listNodes`, `listTopics`; `RawSample`, `NodeInfo` (name, executable, pid, alive), `TopicInfo` (name, schema hash, publishers and subscribers outside this node), `SubscriberMetrics` |
 | `hypha/status.h` | `Status`, `ConfigError`, `require` |
 | `hypha/config.h` | `config()`, `ConfigView`, `ParameterError`; it includes `config_file.h` (`ConfigContext`, `ConfigFile`), `config_list.h` (`ConfigList`) and `constraints.h` (`constraints`) |
