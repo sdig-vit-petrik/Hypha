@@ -96,7 +96,14 @@ fn controls_in(directory: &Path) -> Result<Vec<Control>, PortError> {
     for path in paths {
         // One stale or foreign stream must not hide the others: it is logged and skipped.
         match Control::open(&path) {
-            Ok(Some(control)) => controls.push(control),
+            // The directory is keyed by the stream's name: a segment that names another
+            // stream was damaged, and its name is not to be trusted (it may hold a NUL byte).
+            Ok(Some(control)) if stream_directory(directory, control.name()) == path => {
+                controls.push(control);
+            }
+            Ok(Some(_)) => log::warn!(target: "hypha/transport",
+                "hypha_shm: the stream {} is left out of the listing: its control segment names another stream",
+                path.display()),
             Ok(None) => {}
             Err(_) => log::warn!(target: "hypha/transport",
                 "hypha_shm: the stream {} is left out of the listing: its control segment cannot be read",
@@ -560,6 +567,36 @@ mod tests {
         assert_eq!(list_service_ports_in(&directory, None), Ok(Vec::new()), "no streams yet");
         std::fs::write(directory.join("streams"), b"a file").expect("a file in place of streams");
         assert_eq!(list_service_ports_in(&directory, None), Err(PortError::Backend(0)));
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A control segment whose name is not the one its directory is keyed by is damaged: a
+    /// listing leaves it out, so a name with a NUL byte never reaches a caller that cannot
+    /// report it (a listing there ends with `InvalidFrame`, for the whole domain).
+    #[test]
+    fn a_listing_leaves_out_a_stream_whose_name_its_directory_does_not_match() {
+        use std::os::unix::fs::FileExt;
+
+        install();
+        let directory = domain_directory("renamed");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let damaged = open(&registry, &stream());
+        open(&registry, &Stream { topic: "/scan".to_owned(), schema_hash: 8 });
+        drop(registry);
+        let ctl = damaged.directory().join("ctl");
+        let bytes = std::fs::read(&ctl).expect("read");
+        let at = bytes.windows(4).position(|window| window == b"odom").expect("the name");
+        let file = std::fs::OpenOptions::new().write(true).open(&ctl).expect("open");
+        file.write_all_at(b"od\0m", u64::try_from(at).expect("offset")).expect("damage the name");
+
+        let services = list_service_ports_in(&directory, None).expect("list");
+        assert_eq!(
+            services.iter().map(|service| service.name.as_str()).collect::<Vec<_>>(),
+            ["/scan"]
+        );
+        let line =
+            format!("the stream {} is left out of the listing", damaged.directory().display());
+        assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
