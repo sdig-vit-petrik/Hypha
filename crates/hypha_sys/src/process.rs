@@ -379,6 +379,7 @@ mod lock_memory_tests {
 
     #[test]
     #[cfg(not(target_os = "linux"))]
+    #[expect(clippy::expect_used, reason = "a test asserts the refusal")]
     fn locking_memory_is_refused_off_linux() {
         let error = lock_memory().expect_err("no mlockall here");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
