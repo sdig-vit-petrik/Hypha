@@ -6,7 +6,7 @@
 //! route and the key named.
 
 use std::collections::BTreeSet;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use toml::{Table, Value};
 
@@ -149,6 +149,9 @@ pub struct Route {
 /// The largest dataset a route takes: a jumbo datagram.
 pub const MAX_DATASET_SIZE: usize = 65_507;
 
+/// The highest cycle rate: one nanosecond per cycle.
+pub const MAX_RATE_HZ: u32 = 1_000_000_000;
+
 /// The keys of one table, each taken once; the rest are refused by [`Keys::finish`].
 struct Keys<'a> {
     table: &'a Table,
@@ -229,7 +232,10 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ConfigError> {
     let mut keys = Keys::new(&root, "manifest");
     let cycle = keys.table("cycle")?.ok_or_else(|| keys.fail("`[cycle]` is required"))?;
     let mut cycle_keys = Keys::new(cycle, "[cycle]");
-    let rate_hz = cycle_keys.required_integer("rate_hz", 1)?;
+    let rate_hz: u32 = cycle_keys.required_integer("rate_hz", 1)?;
+    if rate_hz > MAX_RATE_HZ {
+        return Err(cycle_keys.fail(format!("`rate_hz` = {rate_hz} is above {MAX_RATE_HZ}")));
+    }
     cycle_keys.finish()?;
     let supervision = match keys.table("supervision")? {
         None => Supervision::default(),
@@ -291,6 +297,9 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
         other => return Err(keys.fail(format!("`direction` must be `in` or `out`, not `{other}`"))),
     };
     let shm_topic = keys.required_string("shm_topic")?.to_owned();
+    if shm_topic.is_empty() {
+        return Err(keys.fail("`shm_topic` must not be empty"));
+    }
     let msg_type = keys.required_string("msg_type")?.to_owned();
     let qos_depth = keys.integer("qos_depth", 1)?.unwrap_or(4);
     let endpoint_table =
@@ -322,17 +331,8 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
         packed = packed.saturating_add(parsed.codec.scalar.width());
         fields.push(parsed);
     }
-    let dataset_size = match (is_canopen, declared_size) {
-        (true, None) => packed,
-        (true, Some(_)) => {
-            return Err(keys.fail("a CANopen route's dataset is its fields: drop `dataset_size`"));
-        }
-        (false, Some(size)) if size <= MAX_DATASET_SIZE => size,
-        (false, Some(size)) => {
-            return Err(keys.fail(format!("`dataset_size` = {size} is above {MAX_DATASET_SIZE}")));
-        }
-        (false, None) => return Err(keys.fail("`dataset_size` is required")),
-    };
+    let dataset_size =
+        resolve_dataset_size(is_canopen, declared_size, packed).map_err(|r| keys.fail(r))?;
     let integrity = match keys.table("integrity")? {
         None => Integrity::None,
         Some(table) => parse_integrity(table, &name)?,
@@ -348,12 +348,14 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
             Some(check_alive(&fields, alive, direction).map_err(|reason| keys.fail(reason))?)
         }
     };
-    if let Endpoint::Udp { min_len: Some(min_len), .. } = endpoint
-        && min_len < dataset_size
-    {
-        return Err(
-            keys.fail(format!("`min_len` = {min_len} is below `dataset_size` = {dataset_size}"))
-        );
+    if let Endpoint::Udp { min_len: Some(min_len), .. } = endpoint {
+        if direction != Direction::In {
+            return Err(keys.fail("`min_len` needs `direction = \"in\"`"));
+        }
+        if min_len < dataset_size {
+            return Err(keys
+                .fail(format!("`min_len` = {min_len} is below `dataset_size` = {dataset_size}")));
+        }
     }
     keys.finish()?;
     Ok(Route {
@@ -369,6 +371,25 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
         fields,
         integrity,
     })
+}
+
+fn resolve_dataset_size(
+    is_canopen: bool,
+    declared_size: Option<usize>,
+    packed: usize,
+) -> Result<usize, String> {
+    match (is_canopen, declared_size) {
+        (true, None) if packed <= MAX_DATASET_SIZE => Ok(packed),
+        (true, None) => {
+            Err(format!("the packed CANopen dataset ({packed} bytes) is above {MAX_DATASET_SIZE}"))
+        }
+        (true, Some(_)) => {
+            Err(String::from("a CANopen route's dataset is its fields: drop `dataset_size`"))
+        }
+        (false, Some(size)) if size <= MAX_DATASET_SIZE => Ok(size),
+        (false, Some(size)) => Err(format!("`dataset_size` = {size} is above {MAX_DATASET_SIZE}")),
+        (false, None) => Err(String::from("`dataset_size` is required")),
+    }
 }
 
 fn check_alive(fields: &[RouteField], alive: &str, direction: Direction) -> Result<usize, String> {
@@ -392,7 +413,7 @@ fn parse_endpoint(table: &Table, route: &str) -> Result<Endpoint, ConfigError> {
     let mut keys = Keys::new(table, format!("route `{route}` endpoint"));
     let endpoint = match keys.required_string("kind")? {
         "udp" => Endpoint::Udp {
-            ip: address(&mut keys)?,
+            ip: ipv4_address(&mut keys)?,
             port: keys.required_integer("port", 1)?,
             min_len: keys.integer("min_len", 1)?,
         },
@@ -418,6 +439,13 @@ fn parse_endpoint(table: &Table, route: &str) -> Result<Endpoint, ConfigError> {
     Ok(endpoint)
 }
 
+fn ipv4_address(keys: &mut Keys<'_>) -> Result<String, ConfigError> {
+    let ip = keys.required_string("ip")?;
+    ip.parse::<Ipv4Addr>()
+        .map_err(|_| keys.fail(format!("`ip` = `{ip}` is not an IPv4 address")))?;
+    Ok(ip.to_owned())
+}
+
 fn address(keys: &mut Keys<'_>) -> Result<String, ConfigError> {
     let ip = keys.required_string("ip")?;
     ip.parse::<IpAddr>().map_err(|_| keys.fail(format!("`ip` = `{ip}` is not an address")))?;
@@ -441,6 +469,9 @@ fn parse_field(
     let bit_range = match (bit, bits) {
         (None, None) => None,
         (bit, Some(bits)) if !scalar.is_float() && !is_canopen => {
+            if scalar == ScalarType::Bool && bits != 1 {
+                return Err(keys.fail("a `bool` bit field must have `bits = 1`"));
+            }
             let bit = bit.unwrap_or(0);
             let width = u32::try_from(scalar.width().saturating_mul(8)).unwrap_or(u32::MAX);
             if bit.saturating_add(bits) > width {
@@ -565,9 +596,18 @@ fn check_layout(
 ) -> Result<(), String> {
     let mut owner: Vec<[Option<usize>; 8]> = vec![[None; 8]; dataset_size];
     let mut msgs = BTreeSet::new();
+    let mut ods = BTreeSet::new();
     for (index, field) in fields.iter().enumerate() {
         if !msgs.insert(field.msg.as_str()) {
             return Err(format!("field {index} maps `{}` a second time", field.msg));
+        }
+        if let Some(od) = field.od
+            && !ods.insert((od.index, od.subindex))
+        {
+            return Err(format!(
+                "field {index} (`{}`) reuses CANopen entry `0x{:04X}:{:02X}`",
+                field.msg, od.index, od.subindex
+            ));
         }
         let codec = field.codec;
         let width = codec.scalar.width();

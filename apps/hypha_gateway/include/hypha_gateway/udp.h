@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -50,9 +51,10 @@ class UdpSocket
     ~UdpSocket();
 
     /// The next datagram into @p buffer.
-    /// @return Its length, 0 when none is waiting, or an error. A datagram longer than
-    ///         @p buffer is an error and is dropped.
-    [[nodiscard]] std::expected<size_t, SocketError> receive(std::span<uint8_t> buffer) const;
+    /// @return Its length (0 for an empty datagram), std::nullopt when none is waiting, or an
+    ///         error. A datagram longer than @p buffer is an error and is dropped.
+    [[nodiscard]] std::expected<std::optional<size_t>, SocketError>
+    receive(std::span<uint8_t> buffer) const;
 
     /// Send @p bytes to @p ip and @p port as one datagram.
     [[nodiscard]] std::expected<void, SocketError>
@@ -122,11 +124,15 @@ class UdpBridge final : public Bridge
     std::shared_ptr<BoundPortRegistry> ports;
     std::vector<Bound>                 incoming;
     std::vector<RouteId>               outgoing;
+    std::vector<const UdpSocket*>      drained;
     std::shared_ptr<UdpSocket>         sendSocket;
     std::array<uint8_t, 65536>         buffer{};
 };
 
-/// @brief The BridgeFactory of bus_udp_bridge.
+/// @brief A BridgeFactory for the UDP routes of a manifest.
+BridgeFactory udpBridge();
+
+/// @brief Build a UdpBridge on @p endpoints.
 std::expected<std::unique_ptr<Bridge>, fieldbus::Error> makeUdpBridge(EndpointManager& endpoints);
 
 }  // namespace hypha::gateway

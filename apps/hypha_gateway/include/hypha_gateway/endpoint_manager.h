@@ -82,10 +82,13 @@ class EndpointManager
     /// Outgoing route: drop the cached dataset, so output() waits for a new message.
     void invalidate(RouteId id);
 
+    /// Count one outgoing dataset handed to the fieldbus.
+    void countForwarded(RouteId id);
+
     /// Count one refusal of the route's fieldbus side.
     void countRefused(RouteId id);
 
-    /// Count one cycle the route's fieldbus input was silent or repeated.
+    /// Count one cycle the route's fieldbus input was silent or timed out.
     void countStale(RouteId id);
 
     /// The counters of @p id; all zero for an unknown id.
@@ -100,6 +103,7 @@ class EndpointManager
         std::optional<RawSubscriber> subscriber;
         std::shared_ptr<Inbox>       inbox;
         std::vector<uint8_t>         dataset;
+        std::vector<uint8_t>         scratch;
         bool                         datasetValid{false};
         RouteCounters                counters;
     };

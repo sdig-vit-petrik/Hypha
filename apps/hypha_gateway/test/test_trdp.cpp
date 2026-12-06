@@ -166,6 +166,34 @@ TEST_F(Trdp, TheDataSetListsEachContainerOnceAndTheGapsAsBytes)
             {ElementType::UInt32, 1}
         })
     );
+
+    // Overlapping bit fields at offset 0 pick the wider container first.
+    hypha::fieldbus::Route overlapping;
+    overlapping.comId = 2001;
+    overlapping.datasetSize = 4;
+    overlapping.fields = {
+        {.msg = "a",
+         .offset = 0,
+         .size = 1,
+         .scalar = hypha::fieldbus::Scalar::U8,
+         .bit = 0,
+         .bits = 4,
+         .od = std::nullopt},
+        {.msg = "b",
+         .offset = 0,
+         .size = 2,
+         .scalar = hypha::fieldbus::Scalar::U16,
+         .bit = 8,
+         .bits = 8,
+         .od = std::nullopt},
+    };
+    const DataSet wider = hypha::gateway::dataSetOf(overlapping);
+    EXPECT_EQ(
+        wider.elements,
+        (std::vector<hypha::gateway::trdp::DataSetElement>{
+            {ElementType::UInt16, 1}, {ElementType::UInt8, 2}
+        })
+    );
 }
 
 TEST_F(Trdp, ATelegramReachesTheBusOnceAndABadOneNever)
@@ -200,7 +228,8 @@ TEST_F(Trdp, ATelegramReachesTheBusOnceAndABadOneNever)
     }));
     EXPECT_EQ(collector.seen->front(), message);
     EXPECT_EQ(endpoints.counters(*id).forwarded, 1U);
-    EXPECT_EQ(endpoints.counters(*id).stale, 1U);  // The same sequence counter again.
+    // Repeated sequence during healthy inter-period polling is skipped, not counted stale.
+    EXPECT_EQ(endpoints.counters(*id).stale, 0U);
 
     std::vector<uint8_t> oversized = telegram;
     oversized.push_back(0);
@@ -217,11 +246,40 @@ TEST_F(Trdp, ATelegramReachesTheBusOnceAndABadOneNever)
     sink = {PdState::TimedOut, telegram, 5};
     bridge.cycle();
     EXPECT_EQ(endpoints.counters(*id).refused, 4U);
-    EXPECT_EQ(endpoints.counters(*id).stale, 2U);
+    EXPECT_EQ(endpoints.counters(*id).stale, 1U);
     EXPECT_EQ(endpoints.counters(*id).forwarded, 1U);
     EXPECT_EQ(this->mock->processed, 8);
 
+    // After a timeout, a restarted peer reusing sequence 4 is accepted again.
+    sink = {PdState::Fresh, telegram, 4};
+    bridge.cycle();
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        return collector.seen->size() == 2U;
+    }));
+    EXPECT_EQ(endpoints.counters(*id).forwarded, 2U);
+
+    // A second route with the same ComId is refused without closing the first.
+    auto duplicate = bridge.add(route);
+    ASSERT_FALSE(duplicate.has_value());
+    EXPECT_EQ(duplicate.error().status, hypha::Status::InvalidArgument);
+    EXPECT_TRUE(this->mock->datasets.contains(1001));
+
     EXPECT_TRUE(bridge.remove(*id));
+    EXPECT_TRUE(this->mock->datasets.empty());
+}
+
+TEST_F(Trdp, DestroyingTheBridgeClosesRemainingPorts)
+{
+    const std::string topic = gateway_test::topic("/status");
+    auto              manifest = gateway_test::manifest(statusRoute(topic));
+    ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+    hypha::gateway::EndpointManager endpoints(*manifest);
+    {
+        hypha::gateway::TrdpBridge bridge(endpoints, std::make_unique<MockDriver>(this->mock));
+        auto                       id = bridge.add(manifest->routes().front());
+        ASSERT_TRUE(id.has_value()) << id.error().reason;
+        EXPECT_TRUE(this->mock->datasets.contains(1001));
+    }
     EXPECT_TRUE(this->mock->datasets.empty());
 }
 

@@ -5,5 +5,5 @@
 
 int main(int argc, char** argv)
 {
-    return hypha::gateway::runBridge(argc, argv, "bus_udp_bridge", hypha::gateway::makeUdpBridge);
+    return hypha::gateway::runGateway(argc, argv, "bus_udp_bridge", hypha::gateway::udpBridge());
 }

@@ -355,6 +355,9 @@ pub fn fieldbus_plan_compile(
     manifest: &HyphaFieldbusManifest,
     route: usize,
 ) -> Result<HyphaFieldbusPlan, Error> {
+    if crate::waitset::in_dispatch() {
+        return Err(Error::InvalidState);
+    }
     let route = route_at(manifest, route)?;
     let context = format!("route `{}`", route.name);
     let schema = match live_schema(node, route)? {

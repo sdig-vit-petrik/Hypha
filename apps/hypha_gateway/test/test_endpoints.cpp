@@ -2,7 +2,9 @@
 // supervision of an outgoing route's bus input on the simulated clock.
 
 #include "hypha/raw_publisher.h"
+#include "hypha_gateway/bridge.h"
 #include "hypha_gateway/endpoint_manager.h"
+#include "hypha_gateway/udp.h"
 #include <hypha_base/clock.h>
 
 #include "support.h"
@@ -161,4 +163,63 @@ TEST_F(Endpoints, AnOutgoingRouteHoldsBackASilentOrStagnantInput)
     endpoints.invalidate(*id);
     EXPECT_EQ(endpoints.output(*id).error(), hypha::fieldbus::Health::Waiting);
     EXPECT_GE(endpoints.counters(*id).stale, 3U);
+}
+
+TEST_F(Endpoints, ARefusedOutgoingMessageKeepsTheLastValidDatasetIntact)
+{
+    const std::string topic = gateway_test::topic("/command");
+    auto              manifest = gateway_test::manifest(
+        commandRoute(topic), "[supervision]\nsilence_ms = 50\nstagnation_ms = 200\n"
+    );
+    ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+    hypha::gateway::EndpointManager endpoints(*manifest);
+    auto                            id = endpoints.add(manifest->routes().front());
+    ASSERT_TRUE(id.has_value()) << id.error().reason;
+    auto publisher =
+        hypha::rawPublisher(topic, gateway_test::rawTypeOf(*manifest, manifest->routes().front()));
+    ASSERT_TRUE(publisher.has_value());
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        return publisher->subscriberCount() == 1U;
+    }));
+
+    ASSERT_EQ(publisher->publish(gateway_test::doorCommand(0x0102, true, 7)), hypha::Status::Ok);
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        return endpoints.output(*id).has_value();
+    }));
+    const std::array<uint8_t, 8> expected{0x01, 0x02, 0x80, 0, 0, 0, 0, 7};
+
+    // Publish a truncated message: writes door_id before failing, must not corrupt dataset.
+    std::vector<uint8_t> malformed = gateway_test::doorCommand(0x0909, false, 99);
+    malformed.pop_back();
+    ASSERT_EQ(publisher->publish(malformed), hypha::Status::Ok);
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        static_cast<void>(endpoints.output(*id));
+        return endpoints.counters(*id).refused == 1U;
+    }));
+    auto dataset = endpoints.output(*id);
+    ASSERT_TRUE(dataset.has_value());
+    EXPECT_EQ(
+        std::vector<uint8_t>(dataset->begin(), dataset->end()),
+        std::vector<uint8_t>(expected.begin(), expected.end())
+    );
+}
+
+TEST(RunGateway, RefusesBadArgumentsAndMissingManifestWithoutThrowing)
+{
+    char  prog[] = "test_gateway";
+    char  missing[] = "/nonexistent/gateway.toml";
+    char* noArgs[] = {prog};
+    EXPECT_EQ(
+        hypha::gateway::runGateway(1, noArgs, "test_gateway", hypha::gateway::udpBridge()), 2
+    );
+    char* withMissing[] = {prog, missing};
+    EXPECT_EQ(
+        hypha::gateway::runGateway(2, withMissing, "test_gateway", hypha::gateway::udpBridge()), 1
+    );
+    EXPECT_EQ(
+        hypha::gateway::runGateway(
+            2, withMissing, "test_gateway", std::vector<hypha::gateway::BridgeFactory>{}
+        ),
+        1
+    );
 }

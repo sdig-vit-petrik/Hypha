@@ -114,11 +114,13 @@ pub fn msg_file_candidates(dir: &Path, type_name: &TypeName) -> [PathBuf; 2] {
     [package.join("msg").join(&file), package.join(file)]
 }
 
-/// The type of `package/Name`, refused when either part is empty.
+/// The type of `package/Name`, refused when either part is empty or not a plain segment.
 fn type_name(data_type: &str) -> Result<TypeName, ConfigError> {
+    let valid_segment =
+        |part: &str| !part.is_empty() && part != "." && part != ".." && !part.contains(['/', '\\']);
     data_type
         .split_once('/')
-        .filter(|(package, name)| !package.is_empty() && !name.is_empty() && !name.contains('/'))
+        .filter(|(package, name)| valid_segment(package) && valid_segment(name))
         .map(|(package, name)| TypeName::new(package, name))
         .ok_or_else(|| invalid(format!("the type `{data_type}` is not `package/Name`")))
 }

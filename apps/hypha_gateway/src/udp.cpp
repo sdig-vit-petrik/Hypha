@@ -8,16 +8,19 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <cstring>
 #include <string>
+#include <system_error>
 
 namespace hypha::gateway {
 
 namespace {
 
+/// Most datagrams one socket drains per cycle so a flood cannot starve other routes.
+constexpr size_t MAX_DATAGRAMS_PER_CYCLE = 256;
+
 SocketError failure(const std::string& what)
 {
-    return SocketError{what + ": " + std::strerror(errno)};
+    return SocketError{what + ": " + std::system_category().message(errno)};
 }
 
 std::expected<in_addr, SocketError> ipv4(const std::string& ip)
@@ -113,7 +116,8 @@ std::expected<UdpSocket, SocketError> UdpSocket::sender()
     return UdpSocket(*opened);
 }
 
-std::expected<size_t, SocketError> UdpSocket::receive(std::span<uint8_t> buffer) const
+std::expected<std::optional<size_t>, SocketError>
+UdpSocket::receive(std::span<uint8_t> buffer) const
 {
     iovec  part{buffer.data(), buffer.size()};
     msghdr header{};
@@ -121,15 +125,15 @@ std::expected<size_t, SocketError> UdpSocket::receive(std::span<uint8_t> buffer)
     header.msg_iovlen = 1;
     const ssize_t received = ::recvmsg(this->fd, &header, 0);
     if (received < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            return 0;
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+            return std::optional<size_t>{std::nullopt};
         }
         return std::unexpected(failure("recvmsg"));
     }
     if ((static_cast<unsigned>(header.msg_flags) & static_cast<unsigned>(MSG_TRUNC)) != 0U) {
         return std::unexpected(SocketError{"a datagram is longer than the receive buffer"});
     }
-    return static_cast<size_t>(received);
+    return std::optional<size_t>{static_cast<size_t>(received)};
 }
 
 std::expected<void, SocketError>
@@ -151,8 +155,13 @@ UdpSocket::sendTo(const std::string& ip, uint16_t port, std::span<const uint8_t>
         reinterpret_cast<const sockaddr*>(&remote),
         sizeof(remote)
     );
-    if (sent < 0 || static_cast<size_t>(sent) != bytes.size()) {
+    if (sent < 0) {
         return std::unexpected(failure("sendto " + ip + ":" + std::to_string(port)));
+    }
+    if (static_cast<size_t>(sent) != bytes.size()) {
+        return std::unexpected(
+            SocketError{"sendto " + ip + ":" + std::to_string(port) + ": short write"}
+        );
     }
     return {};
 }
@@ -215,12 +224,22 @@ std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& ro
             );
         }
         socket = std::move(*bound);
-    } else if (this->sendSocket == nullptr) {
-        std::expected<UdpSocket, SocketError> opened = UdpSocket::sender();
-        if (!opened.has_value()) {
-            return std::unexpected(fieldbus::Error{Status::Backend, opened.error().reason});
+    } else {
+        std::expected<in_addr, SocketError> remote = ipv4(route.ip);
+        if (!remote.has_value()) {
+            return std::unexpected(
+                fieldbus::Error{
+                    Status::InvalidArgument, "route `" + route.name + "`: " + remote.error().reason
+                }
+            );
         }
-        this->sendSocket = std::make_shared<UdpSocket>(std::move(*opened));
+        if (this->sendSocket == nullptr) {
+            std::expected<UdpSocket, SocketError> opened = UdpSocket::sender();
+            if (!opened.has_value()) {
+                return std::unexpected(fieldbus::Error{Status::Backend, opened.error().reason});
+            }
+            this->sendSocket = std::make_shared<UdpSocket>(std::move(*opened));
+        }
     }
     std::expected<RouteId, fieldbus::Error> id = this->endpoints.add(route);
     if (!id.has_value()) {
@@ -247,18 +266,21 @@ void UdpBridge::cycle()
 {
     // Routes that share a port share its datagrams: each is offered to every route there,
     // and the plan of each refuses one of another size.
-    std::vector<const UdpSocket*> drained;
+    this->drained.clear();
     for (const Bound& bound : this->incoming) {
-        if (std::ranges::find(drained, bound.socket.get()) != drained.end()) {
+        if (std::ranges::find(this->drained, bound.socket.get()) != this->drained.end()) {
             continue;
         }
-        drained.push_back(bound.socket.get());
-        for (;;) {
-            std::expected<size_t, SocketError> received = bound.socket->receive(this->buffer);
-            if (received.has_value() && *received == 0) {
+        this->drained.push_back(bound.socket.get());
+        for (size_t count = 0; count < MAX_DATAGRAMS_PER_CYCLE; ++count) {
+            std::expected<std::optional<size_t>, SocketError> received =
+                bound.socket->receive(this->buffer);
+            if (received.has_value() && !received->has_value()) {
                 break;
             }
-            const std::span<const uint8_t> datagram(this->buffer.data(), received.value_or(0));
+            const std::span<const uint8_t> datagram(
+                this->buffer.data(), received.has_value() ? received->value_or(0) : 0
+            );
             for (const Bound& other : this->incoming) {
                 if (other.socket != bound.socket) {
                     continue;
@@ -282,10 +304,19 @@ void UdpBridge::cycle()
         if (!dataset.has_value() || route == nullptr) {
             continue;
         }
-        if (!this->sendSocket->sendTo(route->ip, route->port, *dataset).has_value()) {
+        if (this->sendSocket->sendTo(route->ip, route->port, *dataset).has_value()) {
+            this->endpoints.countForwarded(id);
+        } else {
             this->endpoints.countRefused(id);
         }
     }
+}
+
+BridgeFactory udpBridge()
+{
+    return [](EndpointManager& endpoints) {
+        return makeUdpBridge(endpoints);
+    };
 }
 
 std::expected<std::unique_ptr<Bridge>, fieldbus::Error> makeUdpBridge(EndpointManager& endpoints)

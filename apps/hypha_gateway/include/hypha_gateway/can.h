@@ -1,14 +1,16 @@
 #pragma once
 
 /// @file
-/// bus_can_bridge: the CANopen routes of a manifest over an ICanOdDriver. A route's
-/// dataset is its fields' entries packed in manifest order, little-endian.
+/// CanBridge: the CANopen routes of a manifest over an ICanOdDriver. A route's dataset is
+/// its fields' entries packed in manifest order, little-endian.
 
 #include "hypha_gateway/bridge.h"
 #include "hypha_gateway/can_driver.h"
 
+#include <functional>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace hypha::gateway {
@@ -20,6 +22,8 @@ class CanBridge final : public Bridge
         : endpoints(manager), driver(std::move(stack))
     {
     }
+
+    ~CanBridge() override;
 
     fieldbus::EndpointKind kind() const override
     {
@@ -50,5 +54,12 @@ class CanBridge final : public Bridge
     std::map<RouteId, Entry>               routes;
     std::map<uint8_t, size_t>              openNodes;
 };
+
+/// @brief Builds the CANopen driver for canBridge().
+using CanDriverFactory =
+    std::function<std::expected<std::unique_ptr<canopen::ICanOdDriver>, std::string>()>;
+
+/// @brief A BridgeFactory for the CANopen routes of a manifest over @p createDriver.
+BridgeFactory canBridge(CanDriverFactory createDriver);
 
 }  // namespace hypha::gateway

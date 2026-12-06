@@ -49,10 +49,12 @@ std::expected<RouteId, fieldbus::Error> EndpointManager::add(const fieldbus::Rou
         .subscriber = std::nullopt,
         .inbox = nullptr,
         .dataset = {},
+        .scratch = {},
         .datasetValid = false,
         .counters = {},
     });
     if (route.direction == fieldbus::Direction::In) {
+        endpoint->scratch.resize(endpoint->plan.messageLen());
         std::expected<RawPublisher, Status> publisher =
             rawPublisher(route.shmTopic, endpoint->plan.rawType());
         if (!publisher.has_value()) {
@@ -62,6 +64,7 @@ std::expected<RouteId, fieldbus::Error> EndpointManager::add(const fieldbus::Rou
     } else {
         endpoint->inbox = std::make_shared<Inbox>();
         endpoint->dataset.resize(endpoint->plan.datasetSize());
+        endpoint->scratch.resize(endpoint->plan.datasetSize());
         std::expected<RawSubscriber, Status> subscriber = subscribeRawOfType(
             route.shmTopic,
             endpoint->plan.rawType(),
@@ -109,18 +112,14 @@ Status EndpointManager::publish(RouteId id, std::span<const uint8_t> dataset)
     if (endpoint == nullptr || !endpoint->publisher.has_value()) {
         return Status::InvalidArgument;
     }
-    std::expected<LoanedBuffer, Status> loan =
-        endpoint->publisher->loan(endpoint->plan.messageLen());
-    if (!loan.has_value()) {
-        return loan.error();
-    }
-    std::expected<size_t, Status> written =
-        endpoint->plan.receive(dataset, std::span(loan->data(), loan->size()));
+    // Translate before taking a shared-memory loan so refused or foreign datagrams never
+    // touch the transport pool.
+    std::expected<size_t, Status> written = endpoint->plan.receive(dataset, endpoint->scratch);
     if (!written.has_value()) {
         endpoint->counters.refused += 1;
         return written.error();
     }
-    const Status sent = endpoint->publisher->publishLoan(std::move(*loan));
+    const Status sent = endpoint->publisher->publish(endpoint->scratch);
     if (sent == Status::Ok) {
         endpoint->counters.forwarded += 1;
     }
@@ -135,9 +134,11 @@ std::expected<std::span<const uint8_t>, fieldbus::Health> EndpointManager::outpu
     }
     if (endpoint->inbox->fresh) {
         endpoint->inbox->fresh = false;
+        // Translate into scratch so a refused message never corrupts the last valid dataset.
         std::expected<size_t, Status> written =
-            endpoint->plan.transmit(endpoint->inbox->bytes, endpoint->dataset);
+            endpoint->plan.transmit(endpoint->inbox->bytes, endpoint->scratch);
         if (written.has_value()) {
+            std::swap(endpoint->dataset, endpoint->scratch);
             endpoint->datasetValid = true;
             endpoint->counters.received += 1;
         } else {
@@ -150,7 +151,6 @@ std::expected<std::span<const uint8_t>, fieldbus::Health> EndpointManager::outpu
         endpoint->counters.stale += 1;
         return std::unexpected(health);
     }
-    endpoint->counters.forwarded += 1;
     return std::span<const uint8_t>(endpoint->dataset);
 }
 
@@ -162,6 +162,14 @@ void EndpointManager::invalidate(RouteId id)
         if (endpoint->inbox != nullptr) {
             endpoint->inbox->fresh = false;
         }
+    }
+}
+
+void EndpointManager::countForwarded(RouteId id)
+{
+    Endpoint* endpoint = this->find(id);
+    if (endpoint != nullptr) {
+        endpoint->counters.forwarded += 1;
     }
 }
 

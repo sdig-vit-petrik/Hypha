@@ -180,3 +180,19 @@ TEST_F(Can, EntriesMapToFieldsBothWaysAndAFaultDropsTheCachedOutput)
     EXPECT_TRUE(bridge.remove(*commandId));
     EXPECT_TRUE(this->od->open.empty());
 }
+
+TEST_F(Can, DestroyingTheBridgeClosesRemainingNodes)
+{
+    const std::string statusTopic = gateway_test::topic("/status");
+    const std::string commandTopic = gateway_test::topic("/command");
+    auto              manifest = gateway_test::manifest(routes(statusTopic, commandTopic));
+    ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+    hypha::gateway::EndpointManager endpoints(*manifest);
+    {
+        hypha::gateway::CanBridge bridge(endpoints, std::make_unique<MockDriver>(this->od));
+        auto                      id = bridge.add(manifest->routes().front());
+        ASSERT_TRUE(id.has_value()) << id.error().reason;
+        EXPECT_EQ(this->od->open, (std::set<uint8_t>{5}));
+    }
+    EXPECT_TRUE(this->od->open.empty());
+}

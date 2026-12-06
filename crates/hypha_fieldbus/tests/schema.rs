@@ -39,6 +39,7 @@ fn a_record_of_another_identity_or_shape_is_refused() {
     let refused = [
         ("std_msgs/Header", other_md5, header.definition.as_str(), "hashes to"),
         ("Header", other_md5, header.definition.as_str(), "is not `package/Name`"),
+        ("../Header", other_md5, header.definition.as_str(), "is not `package/Name`"),
         ("std_msgs/Header", other_md5, "uint32 seq\nnot a field line here", "definition of"),
     ];
     for (data_type, md5, definition, reason) in refused {

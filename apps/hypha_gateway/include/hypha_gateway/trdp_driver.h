@@ -1,9 +1,9 @@
 #pragma once
 
 /// @file
-/// The interface a TRDP process-data stack implements for bus_trdp_bridge. It names no
-/// vendor type: an adapter outside this repository wraps a stack behind it and defines
-/// createTrdpDriver(). Installed with the SDK; built in with HYPHA_GATEWAY_TRDP_ADAPTER.
+/// The interface a TRDP process-data stack implements for TrdpBridge. It names no vendor
+/// type: an application links hypha::gateway against the installed SDK, wraps its stack
+/// behind ITrdpDriver, and passes its factory to trdpBridge() in runGateway().
 
 #include <cstddef>
 #include <cstdint>
@@ -104,8 +104,5 @@ class ITrdpDriver
     /// Let the stack do its work for one bridge cycle: receive, send, time out.
     virtual void process() = 0;
 };
-
-/// @brief Defined by the adapter that HYPHA_GATEWAY_TRDP_ADAPTER names.
-std::expected<std::unique_ptr<ITrdpDriver>, std::string> createTrdpDriver();
 
 }  // namespace hypha::gateway::trdp

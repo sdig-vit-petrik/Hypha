@@ -108,6 +108,15 @@ TEST_F(Udp, BothDirectionsCrossTheLoopbackAndATruncatedDatagramIsRefused)
     }));
     EXPECT_EQ(collector.seen->size(), 1U);
 
+    // An empty (0-byte) datagram is refused and does not block a valid datagram behind it.
+    ASSERT_TRUE(sender->sendTo("127.0.0.1", statusPort, std::span<const uint8_t>{}).has_value());
+    ASSERT_TRUE(sender->sendTo("127.0.0.1", statusPort, datagram).has_value());
+    ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
+        bridge.cycle();
+        return collector.seen->size() == 2U;
+    }));
+    EXPECT_EQ(endpoints.counters(*statusId).refused, 2U);
+
     // Bus to fieldbus.
     auto publisher = hypha::rawPublisher(commandTopic, gateway_test::rawTypeOf(*manifest, command));
     ASSERT_TRUE(publisher.has_value());
@@ -119,14 +128,19 @@ TEST_F(Udp, BothDirectionsCrossTheLoopbackAndATruncatedDatagramIsRefused)
     size_t                  length = 0;
     ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
         bridge.cycle();
-        length = receiver->receive(received).value_or(0);
-        return length != 0;
+        auto got = receiver->receive(received);
+        if (got.has_value() && got->has_value()) {
+            length = **got;
+            return true;
+        }
+        return false;
     }));
     ASSERT_EQ(length, 8U);
     EXPECT_EQ(
         std::vector<uint8_t>(received.begin(), received.begin() + 8),
         (std::vector<uint8_t>{0x01, 0x02, 0x80, 0, 0, 0, 0, 7})
     );
+    EXPECT_GE(endpoints.counters(*commandId).forwarded, 1U);
 
     EXPECT_TRUE(bridge.remove(*statusId));
     EXPECT_TRUE(bridge.remove(*commandId));

@@ -140,11 +140,12 @@ std::expected<size_t, Status>
 Plan::receive(std::span<const uint8_t> dataset, std::span<uint8_t> message) const
 {
     size_t              written = 0;
+    uint8_t             empty = 0;
     const ::HyphaStatus status = hypha_fieldbus_execute_rx(
         this->owned.get(),
         readable(dataset),
         dataset.size(),
-        message.data(),
+        message.empty() ? &empty : message.data(),
         message.size(),
         &written
     );
@@ -158,11 +159,12 @@ std::expected<size_t, Status>
 Plan::transmit(std::span<const uint8_t> message, std::span<uint8_t> dataset)
 {
     size_t              written = 0;
+    uint8_t             empty = 0;
     const ::HyphaStatus status = hypha_fieldbus_execute_tx(
         this->owned.get(),
         readable(message),
         message.size(),
-        dataset.data(),
+        dataset.empty() ? &empty : dataset.data(),
         dataset.size(),
         &written
     );

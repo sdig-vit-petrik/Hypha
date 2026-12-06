@@ -32,14 +32,15 @@ from `.msg` files at run time.
 ```text
 apps/hypha_gateway/
   include/hypha_gateway/  bridge.h, endpoint_manager.h, udp.h, trdp.h, can.h,
-                          trdp_driver.h and can_driver.h (installed for adapters)
-  src/                    the library, and one main per bridge
+                          trdp_driver.h and can_driver.h (all installed with hypha::gateway)
+  src/                    hypha::gateway static library and bus_udp_bridge main
   test/                   gtest under ASan and UBSan, mock drivers
 ```
 
-No vendor stack is in the repository. `bus_trdp_bridge` and `bus_can_bridge` link the
-adapter target that `HYPHA_GATEWAY_TRDP_ADAPTER` or `HYPHA_GATEWAY_CANOPEN_ADAPTER` names;
-without it, configure skips the binary with a message.
+No vendor stack is in the repository. `hypha::gateway` installs with the SDK (`find_package(hypha)`):
+an end user implements `ITrdpDriver` or `ICanOdDriver` in their own repository, links
+`hypha::gateway` and their vendor stack, and calls `hypha::gateway::runGateway()` with any
+combination of `udpBridge()`, `trdpBridge(...)` and `canBridge(...)`.
 
 ## 3. Compiled transfer plan
 

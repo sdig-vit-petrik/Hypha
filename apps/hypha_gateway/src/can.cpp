@@ -6,6 +6,18 @@
 
 namespace hypha::gateway {
 
+CanBridge::~CanBridge()
+{
+    if (this->driver == nullptr) {
+        return;
+    }
+    for (const auto& [nodeId, users] : this->openNodes) {
+        if (users > 0) {
+            this->driver->close(nodeId);
+        }
+    }
+}
+
 std::expected<RouteId, fieldbus::Error> CanBridge::add(const fieldbus::Route& route)
 {
     if (route.endpoint != fieldbus::EndpointKind::CanOpen) {
@@ -98,16 +110,46 @@ void CanBridge::cycle()
         if (!dataset.has_value()) {
             continue;
         }
+        bool wrote = true;
         for (const fieldbus::Field& field : route->fields) {
             const std::span<const uint8_t> value = dataset->subspan(field.offset, field.size);
             if (!field.od.has_value()
                 || !this->driver->write(node.id, field.od->index, field.od->subindex, value)
                         .has_value()) {
                 this->endpoints.countRefused(id);
+                wrote = false;
                 break;
             }
         }
+        if (wrote) {
+            this->endpoints.countForwarded(id);
+        }
     }
+}
+
+BridgeFactory canBridge(CanDriverFactory createDriver)
+{
+    return [create = std::move(createDriver)](
+               EndpointManager& endpoints
+           ) -> std::expected<std::unique_ptr<Bridge>, fieldbus::Error> {
+        if (!create) {
+            return std::unexpected(
+                fieldbus::Error{Status::InvalidArgument, "CANopen driver factory is empty"}
+            );
+        }
+        std::expected<std::unique_ptr<canopen::ICanOdDriver>, std::string> driver = create();
+        if (!driver.has_value()) {
+            return std::unexpected(
+                fieldbus::Error{Status::Backend, "CANopen driver: " + driver.error()}
+            );
+        }
+        if (*driver == nullptr) {
+            return std::unexpected(
+                fieldbus::Error{Status::Backend, "CANopen driver factory returned null"}
+            );
+        }
+        return std::make_unique<CanBridge>(endpoints, std::move(*driver));
+    };
 }
 
 }  // namespace hypha::gateway

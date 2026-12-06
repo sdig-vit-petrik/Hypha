@@ -312,4 +312,71 @@ if [ "${RUN_NODE_USAGE}" -ne 2 ]; then
   exit 1
 fi
 
+if [ -f "${PREFIX}/lib/cmake/hypha/hyphaGatewayTargets.cmake" ]; then
+  echo "==> Building a custom gateway against installed hypha::gateway..."
+  readonly GATEWAY_DIR="${WORK_DIR}/gateway-src"
+  mkdir -p "${GATEWAY_DIR}"
+  cat >"${GATEWAY_DIR}/CMakeLists.txt" <<'EOF_GATEWAY'
+cmake_minimum_required(VERSION 3.20)
+project(hypha_gateway_probe LANGUAGES CXX)
+find_package(hypha CONFIG REQUIRED)
+hypha_add_node(custom_gateway main.cpp)
+target_link_libraries(custom_gateway PRIVATE hypha::gateway)
+EOF_GATEWAY
+  cat >"${GATEWAY_DIR}/main.cpp" <<'EOF_GATEWAY'
+#include <hypha_gateway/bridge.h>
+#include <hypha_gateway/can.h>
+#include <hypha_gateway/trdp.h>
+#include <hypha_gateway/udp.h>
+
+class StubTrdp final : public hypha::gateway::trdp::ITrdpDriver
+{
+  public:
+    std::expected<void, std::string>
+    openSink(const hypha::gateway::trdp::PdPort&, const hypha::gateway::trdp::DataSet&) override
+    {
+        return {};
+    }
+    std::expected<void, std::string>
+    openSource(const hypha::gateway::trdp::PdPort&, const hypha::gateway::trdp::DataSet&) override
+    {
+        return {};
+    }
+    void close(uint32_t) override {}
+    hypha::gateway::trdp::PdReceive get(uint32_t, std::span<uint8_t>) override
+    {
+        return {};
+    }
+    std::expected<void, std::string> put(uint32_t, std::span<const uint8_t>) override
+    {
+        return {};
+    }
+    void stop(uint32_t) override {}
+    void process() override {}
+};
+
+int main(int argc, char** argv)
+{
+    return hypha::gateway::runGateway(argc, argv, "custom_gateway", {
+        hypha::gateway::udpBridge(),
+        hypha::gateway::trdpBridge([]() -> std::expected<std::unique_ptr<hypha::gateway::trdp::ITrdpDriver>, std::string> {
+            return std::make_unique<StubTrdp>();
+        }),
+    });
+}
+EOF_GATEWAY
+  cmake -S "${GATEWAY_DIR}" -B "${WORK_DIR}/gateway" -DCMAKE_PREFIX_PATH="${PREFIX}"
+  cmake --build "${WORK_DIR}/gateway"
+  set +e
+  "${WORK_DIR}/gateway/custom_gateway" >/dev/null 2>&1
+  readonly GW_USAGE=$?
+  "${WORK_DIR}/gateway/custom_gateway" /nonexistent/manifest.toml >/dev/null 2>&1
+  readonly GW_MISSING=$?
+  set -e
+  if [ "${GW_USAGE}" -ne 2 ] || [ "${GW_MISSING}" -ne 1 ]; then
+    echo "ERROR: custom_gateway returned usage=${GW_USAGE} missing=${GW_MISSING}, expected 2 and 1." >&2
+    exit 1
+  fi
+fi
+
 echo "==> Installed SDK: OK"

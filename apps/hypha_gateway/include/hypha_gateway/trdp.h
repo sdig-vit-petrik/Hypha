@@ -1,13 +1,15 @@
 #pragma once
 
 /// @file
-/// bus_trdp_bridge: the TRDP routes of a manifest over an ITrdpDriver.
+/// TrdpBridge: the TRDP routes of a manifest over an ITrdpDriver.
 
 #include "hypha_gateway/bridge.h"
 #include "hypha_gateway/trdp_driver.h"
 
+#include <functional>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace hypha::gateway {
@@ -23,6 +25,8 @@ class TrdpBridge final : public Bridge
         : endpoints(manager), driver(std::move(stack))
     {
     }
+
+    ~TrdpBridge() override;
 
     fieldbus::EndpointKind kind() const override
     {
@@ -54,5 +58,12 @@ class TrdpBridge final : public Bridge
     std::unique_ptr<trdp::ITrdpDriver> driver;
     std::map<RouteId, Port>            ports;
 };
+
+/// @brief Builds the TRDP driver for trdpBridge().
+using TrdpDriverFactory =
+    std::function<std::expected<std::unique_ptr<trdp::ITrdpDriver>, std::string>()>;
+
+/// @brief A BridgeFactory for the TRDP routes of a manifest over @p createDriver.
+BridgeFactory trdpBridge(TrdpDriverFactory createDriver);
 
 }  // namespace hypha::gateway

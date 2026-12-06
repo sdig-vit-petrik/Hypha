@@ -78,6 +78,8 @@ TEST_F(Fieldbus, ARouteCompilesFromTheMsgPathAndTranslatesBothWays)
         plan->receive(std::span(dataset).first(7), back).error(), hypha::Status::InvalidFrame
     );
     EXPECT_EQ(plan->receive({}, back).error(), hypha::Status::InvalidFrame);
+    EXPECT_EQ(plan->receive(dataset, {}).error(), hypha::Status::TooLarge);
+    EXPECT_EQ(plan->transmit(message, {}).error(), hypha::Status::TooLarge);
     EXPECT_EQ(
         plan->transmit(message, std::span(dataset).first(4)).error(), hypha::Status::TooLarge
     );

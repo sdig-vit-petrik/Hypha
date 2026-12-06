@@ -32,6 +32,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/hyphaNode.cmake")
 # hypha_add_test(): a test in a bus domain of its own.
 include("${CMAKE_CURRENT_LIST_DIR}/hyphaTesting.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/hyphaTargets.cmake")
+# hypha::gateway for user-built fieldbus bridges; absent without HYPHA_BUILD_APPS.
+include("${CMAKE_CURRENT_LIST_DIR}/hyphaGatewayTargets.cmake" OPTIONAL)
 # hypha::<tool> for each installed command line tool; absent without HYPHA_BUILD_APPS.
 include("${CMAKE_CURRENT_LIST_DIR}/hyphaTools.cmake" OPTIONAL)
 

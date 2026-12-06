@@ -28,8 +28,8 @@ use crate::boundary::{
 ///
 /// # Safety
 /// `path` is null or `path_len` readable bytes. `out` is null or writable. The caller
-/// releases the manifest with `hypha_fieldbus_manifest_destroy`, after every plan
-/// compiled from it may be released too.
+/// releases the manifest with `hypha_fieldbus_manifest_destroy`; plans compiled from it
+/// stay valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_fieldbus_manifest_load(
     path: *const c_char,

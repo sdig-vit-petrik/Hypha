@@ -54,15 +54,28 @@ fieldbus::Error driverRefusal(const fieldbus::Route& route, const std::string& r
 trdp::DataSet dataSetOf(const fieldbus::Route& route)
 {
     std::vector<const fieldbus::Field*> fields;
+    fields.reserve(route.fields.size());
     for (const fieldbus::Field& field : route.fields) {
         fields.push_back(&field);
     }
-    std::ranges::sort(fields, {}, &fieldbus::Field::offset);
+    // Sort by offset, widest container first so a narrower bit field never shadows a wider
+    // container at the same offset.
+    std::ranges::stable_sort(fields, [](const fieldbus::Field* lhs, const fieldbus::Field* rhs) {
+        if (lhs->offset != rhs->offset) {
+            return lhs->offset < rhs->offset;
+        }
+        return lhs->size > rhs->size;
+    });
     trdp::DataSet dataset{.id = route.comId, .elements = {}, .size = route.datasetSize};
     size_t        next = 0;
     for (const fieldbus::Field* field : fields) {
         // Bit fields share their container: it is listed once.
         if (field->offset < next) {
+            const size_t end = field->offset + field->size;
+            if (end > next) {
+                addBytes(dataset, end - next);
+                next = end;
+            }
             continue;
         }
         addBytes(dataset, field->offset - next);
@@ -73,6 +86,17 @@ trdp::DataSet dataSetOf(const fieldbus::Route& route)
     return dataset;
 }
 
+TrdpBridge::~TrdpBridge()
+{
+    if (this->driver == nullptr) {
+        return;
+    }
+    for (const auto& [id, port] : this->ports) {
+        static_cast<void>(id);
+        this->driver->close(port.comId);
+    }
+}
+
 std::expected<RouteId, fieldbus::Error> TrdpBridge::add(const fieldbus::Route& route)
 {
     if (route.endpoint != fieldbus::EndpointKind::Trdp) {
@@ -81,6 +105,18 @@ std::expected<RouteId, fieldbus::Error> TrdpBridge::add(const fieldbus::Route& r
                 Status::InvalidArgument, "route `" + route.name + "` is not a TRDP route"
             }
         );
+    }
+    for (const auto& [existingId, existing] : this->ports) {
+        static_cast<void>(existingId);
+        if (existing.comId == route.comId) {
+            return std::unexpected(
+                fieldbus::Error{
+                    Status::InvalidArgument,
+                    "route `" + route.name + "`: ComId " + std::to_string(route.comId)
+                        + " is already open"
+                }
+            );
+        }
     }
     const bool                       sink = route.direction == fieldbus::Direction::In;
     const trdp::PdPort               port{route.comId, route.ip, route.periodMs};
@@ -130,6 +166,7 @@ void TrdpBridge::cycle()
             case trdp::PdState::NoData:
                 break;
             case trdp::PdState::TimedOut:
+                port.seen = false;
                 this->endpoints.countStale(id);
                 break;
             case trdp::PdState::Corrupt:
@@ -137,7 +174,6 @@ void TrdpBridge::cycle()
                 break;
             case trdp::PdState::Fresh:
                 if (port.seen && received.sequence == port.sequence) {
-                    this->endpoints.countStale(id);
                     break;
                 }
                 port.seen = true;
@@ -162,6 +198,7 @@ void TrdpBridge::cycle()
             this->endpoints.output(id);
         if (dataset.has_value() && this->driver->put(port.comId, *dataset).has_value()) {
             port.sending = true;
+            this->endpoints.countForwarded(id);
             continue;
         }
         if (dataset.has_value()) {
@@ -172,6 +209,31 @@ void TrdpBridge::cycle()
             port.sending = false;
         }
     }
+}
+
+BridgeFactory trdpBridge(TrdpDriverFactory createDriver)
+{
+    return [create = std::move(createDriver)](
+               EndpointManager& endpoints
+           ) -> std::expected<std::unique_ptr<Bridge>, fieldbus::Error> {
+        if (!create) {
+            return std::unexpected(
+                fieldbus::Error{Status::InvalidArgument, "TRDP driver factory is empty"}
+            );
+        }
+        std::expected<std::unique_ptr<trdp::ITrdpDriver>, std::string> driver = create();
+        if (!driver.has_value()) {
+            return std::unexpected(
+                fieldbus::Error{Status::Backend, "TRDP driver: " + driver.error()}
+            );
+        }
+        if (*driver == nullptr) {
+            return std::unexpected(
+                fieldbus::Error{Status::Backend, "TRDP driver factory returned null"}
+            );
+        }
+        return std::make_unique<TrdpBridge>(endpoints, std::move(*driver));
+    };
 }
 
 }  // namespace hypha::gateway

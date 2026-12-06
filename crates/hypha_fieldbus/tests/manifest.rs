@@ -129,8 +129,9 @@ kind = "none"
 #[test]
 fn each_wrong_manifest_is_refused_with_its_reason() {
     assert!(parse_manifest(BASE).is_ok(), "the base case is valid");
-    let cases: [(&str, &str, &str); 22] = [
+    let cases: [(&str, &str, &str); 26] = [
         ("rate_hz = 100", "rate_hz = 0", "`rate_hz` must be an integer of at least 1"),
+        ("rate_hz = 100", "rate_hz = 1000000001", "is above 1000000000"),
         ("rate_hz = 100", "rate_hz = 100\nextra = 1", "unknown key `extra`"),
         (
             "direction = \"out\"",
@@ -139,9 +140,11 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
         ),
         ("direction = \"out\"", "direction = \"up\"", "`direction` must be `in` or `out`"),
         ("shm_topic = \"/t\"\n", "", "`shm_topic` is required"),
+        ("shm_topic = \"/t\"", "shm_topic = \"\"", "`shm_topic` must not be empty"),
         ("msg_type = \"train_msgs/DoorCommand\"\n", "", "`msg_type` is required"),
         ("dataset_size = 8\n", "", "`dataset_size` is required"),
         ("dataset_size = 8", "dataset_size = 70000", "is above 65507"),
+        ("ip = \"127.0.0.1\"", "ip = \"::1\"", "is not an IPv4 address"),
         ("type = \"u16\"", "type = \"int16\"", "`type` = `int16` is not one of"),
         ("type = \"u16\"", "type = 16", "`type` must be a string"),
         ("offset = 4", "offset = 6", "ends past the 8-byte dataset"),
@@ -149,6 +152,7 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
         ("msg = \"life_sign\"", "msg = \"door_id\"", "maps `door_id` a second time"),
         ("type = \"u16\"", "type = \"u16\"\nbit = 3", "`bit` needs `bits`"),
         ("type = \"u16\"", "type = \"u16\"\nbit = 12\nbits = 8", "lie outside the u16 container"),
+        ("type = \"u16\"", "type = \"bool\"\nbits = 2", "must have `bits = 1`"),
         ("type = \"u32\"", "type = \"f32\"\nbits = 4", "a float field"),
         ("alive_field = \"life_sign\"", "alive_field = \"pulse\"", "`pulse` is not a field"),
         ("direction = \"out\"", "direction = \"in\"", "needs `direction = \"out\"`"),
@@ -163,7 +167,7 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
             "kind = \"fcs32\"\ncrc_offset = 4\ncoverage = \"before_crc\"",
             "lies on the CRC",
         ),
-        ("port = 5000", "port = 5000, min_len = 4", "`min_len` = 4 is below `dataset_size` = 8"),
+        ("port = 5000", "port = 5000, min_len = 8", "`min_len` needs `direction = \"in\"`"),
     ];
     for (find, replace, reason) in cases {
         assert!(BASE.contains(find), "the base holds `{find}`");
@@ -171,6 +175,12 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
         let error = parse_manifest(&text).expect_err(replace);
         assert!(error.reason().contains(reason), "`{replace}`: {error}");
     }
+    let min_len_short = BASE
+        .replace("direction = \"out\"", "direction = \"in\"")
+        .replace("alive_field = \"life_sign\"\n", "")
+        .replace("port = 5000", "port = 5000, min_len = 4");
+    let error = parse_manifest(&min_len_short).expect_err("min_len below dataset_size");
+    assert!(error.reason().contains("`min_len` = 4 is below `dataset_size` = 8"), "{error}");
 }
 
 #[test]
@@ -189,6 +199,7 @@ fn a_canopen_route_takes_entries_and_refuses_offsets() {
         ("alive_field", "dataset_size = 8\nalive_field", "drop `dataset_size`"),
         ("od = \"0x2000:01\"", "od = \"0x2000:01\"\noffset = 0", "names `od`, not `offset`"),
         ("0x2000:02", "8192:2", "is not `0xIIII:SS`"),
+        ("0x2000:02", "0x2000:01", "reuses CANopen entry"),
         ("node_id = 5", "node_id = 128", "`node_id` must be 1 to 127"),
     ];
     for (find, replace, reason) in cases {
