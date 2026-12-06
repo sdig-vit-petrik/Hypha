@@ -8,6 +8,7 @@
 #include <exception>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace hypha::gateway {
 
@@ -23,7 +24,7 @@ void report(const char* name, const fieldbus::Error& error)
     report(name, error.reason);
 }
 
-Bridge* findBridge(const std::vector<std::unique_ptr<Bridge>>& bridges, fieldbus::EndpointKind kind)
+Bridge* findBridge(const std::vector<std::unique_ptr<Bridge>>& bridges, std::string_view kind)
 {
     const auto found = std::ranges::find_if(bridges, [kind](const std::unique_ptr<Bridge>& bridge) {
         return bridge->kind() == kind;
@@ -32,6 +33,120 @@ Bridge* findBridge(const std::vector<std::unique_ptr<Bridge>>& bridges, fieldbus
 }
 
 }  // namespace
+
+fieldbus::Error EndpointParams::fail(const std::string& reason) const
+{
+    return fieldbus::Error{
+        Status::InvalidArgument, "route `" + this->route.name + "` endpoint: " + reason
+    };
+}
+
+std::expected<std::optional<std::string>, fieldbus::Error>
+EndpointParams::optionalString(std::string_view key)
+{
+    const std::string name(key);
+    this->taken.insert(name);
+    const auto found = this->route.endpoint.params.find(name);
+    if (found == this->route.endpoint.params.end()) {
+        return std::optional<std::string>{std::nullopt};
+    }
+    const auto* value = std::get_if<std::string>(&found->second);
+    if (value == nullptr) {
+        return std::unexpected(this->fail("`" + name + "` must be a string"));
+    }
+    return std::optional<std::string>{*value};
+}
+
+std::expected<std::string, fieldbus::Error> EndpointParams::requiredString(std::string_view key)
+{
+    auto value = this->optionalString(key);
+    if (!value.has_value()) {
+        return std::unexpected(std::move(value.error()));
+    }
+    std::optional<std::string> found = std::move(*value);
+    if (!found.has_value()) {
+        return std::unexpected(this->fail("`" + std::string(key) + "` is required"));
+    }
+    return std::move(*found);
+}
+
+std::expected<std::optional<int64_t>, fieldbus::Error>
+EndpointParams::optionalInt(std::string_view key, int64_t min, int64_t max)
+{
+    const std::string name(key);
+    this->taken.insert(name);
+    const auto found = this->route.endpoint.params.find(name);
+    if (found == this->route.endpoint.params.end()) {
+        return std::optional<int64_t>{std::nullopt};
+    }
+    const auto* value = std::get_if<int64_t>(&found->second);
+    if (value == nullptr || *value < min || *value > max) {
+        return std::unexpected(this->fail(
+            "`" + name + "` must be an integer in " + std::to_string(min) + ".."
+            + std::to_string(max)
+        ));
+    }
+    return std::optional<int64_t>{*value};
+}
+
+std::expected<int64_t, fieldbus::Error>
+EndpointParams::requiredInt(std::string_view key, int64_t min, int64_t max)
+{
+    auto value = this->optionalInt(key, min, max);
+    if (!value.has_value()) {
+        return std::unexpected(std::move(value.error()));
+    }
+    const std::optional<int64_t> found = *value;
+    if (!found.has_value()) {
+        return std::unexpected(this->fail("`" + std::string(key) + "` is required"));
+    }
+    return *found;
+}
+
+std::expected<std::optional<double>, fieldbus::Error>
+EndpointParams::optionalFloat(std::string_view key)
+{
+    const std::string name(key);
+    this->taken.insert(name);
+    const auto found = this->route.endpoint.params.find(name);
+    if (found == this->route.endpoint.params.end()) {
+        return std::optional<double>{std::nullopt};
+    }
+    if (const auto* value = std::get_if<double>(&found->second)) {
+        return std::optional<double>{*value};
+    }
+    if (const auto* integer = std::get_if<int64_t>(&found->second)) {
+        return std::optional<double>{static_cast<double>(*integer)};
+    }
+    return std::unexpected(this->fail("`" + name + "` must be a number"));
+}
+
+std::expected<std::optional<bool>, fieldbus::Error>
+EndpointParams::optionalBool(std::string_view key)
+{
+    const std::string name(key);
+    this->taken.insert(name);
+    const auto found = this->route.endpoint.params.find(name);
+    if (found == this->route.endpoint.params.end()) {
+        return std::optional<bool>{std::nullopt};
+    }
+    const auto* value = std::get_if<bool>(&found->second);
+    if (value == nullptr) {
+        return std::unexpected(this->fail("`" + name + "` must be a boolean"));
+    }
+    return std::optional<bool>{*value};
+}
+
+std::expected<void, fieldbus::Error> EndpointParams::finish() const
+{
+    for (const auto& [key, unused] : this->route.endpoint.params) {
+        static_cast<void>(unused);
+        if (!this->taken.contains(key)) {
+            return std::unexpected(this->fail("unknown key `" + key + "`"));
+        }
+    }
+    return {};
+}
 
 int runGateway(int argc, char** argv, const char* name, const std::vector<BridgeFactory>& factories)
 {
@@ -67,15 +182,23 @@ int runGateway(int argc, char** argv, const char* name, const std::vector<Bridge
                 report(name, "a bridge factory returned no bridge");
                 return 1;
             }
+            if ((*built)->kind().empty()) {
+                report(name, "a bridge returned an empty endpoint kind");
+                return 1;
+            }
             if (findBridge(bridges, (*built)->kind()) != nullptr) {
-                report(name, "two bridges registered for the same endpoint kind");
+                report(
+                    name,
+                    "two bridges registered for endpoint kind `" + std::string((*built)->kind())
+                        + "`"
+                );
                 return 1;
             }
             bridges.push_back(std::move(*built));
         }
         size_t added = 0;
         for (const fieldbus::Route& route : manifest->routes()) {
-            Bridge* bridge = findBridge(bridges, route.endpoint);
+            Bridge* bridge = findBridge(bridges, route.endpoint.kind);
             if (bridge == nullptr) {
                 continue;
             }

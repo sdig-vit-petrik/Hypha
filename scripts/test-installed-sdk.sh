@@ -355,6 +355,30 @@ class StubTrdp final : public hypha::gateway::trdp::ITrdpDriver
     void process() override {}
 };
 
+class CustomBusBridge final : public hypha::gateway::Bridge
+{
+  public:
+    explicit CustomBusBridge(hypha::gateway::EndpointManager& manager) : endpoints(manager) {}
+    std::string_view kind() const override { return "my_proprietary_bus"; }
+    std::expected<hypha::gateway::RouteId, hypha::fieldbus::Error>
+    add(const hypha::fieldbus::Route& route) override
+    {
+        hypha::gateway::EndpointParams params(route);
+        if (auto ch = params.requiredInt("channel", 0, 255); !ch.has_value()) {
+            return std::unexpected(std::move(ch.error()));
+        }
+        if (auto done = params.finish(); !done.has_value()) {
+            return std::unexpected(std::move(done.error()));
+        }
+        return this->endpoints.add(route);
+    }
+    bool remove(hypha::gateway::RouteId id) override { return this->endpoints.remove(id); }
+    void cycle() override {}
+
+  private:
+    hypha::gateway::EndpointManager& endpoints;
+};
+
 int main(int argc, char** argv)
 {
     return hypha::gateway::runGateway(argc, argv, "custom_gateway", {
@@ -362,6 +386,10 @@ int main(int argc, char** argv)
         hypha::gateway::trdpBridge([]() -> std::expected<std::unique_ptr<hypha::gateway::trdp::ITrdpDriver>, std::string> {
             return std::make_unique<StubTrdp>();
         }),
+        [](hypha::gateway::EndpointManager& endpoints)
+            -> std::expected<std::unique_ptr<hypha::gateway::Bridge>, hypha::fieldbus::Error> {
+            return std::make_unique<CustomBusBridge>(endpoints);
+        },
     });
 }
 EOF_GATEWAY

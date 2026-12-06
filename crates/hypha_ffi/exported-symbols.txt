@@ -38,6 +38,7 @@ T hypha_cycle_image_sample
 T hypha_cycle_set_class_based
 T hypha_cycle_set_clock_driver
 T hypha_cycle_set_trigger
+T hypha_fieldbus_endpoint_param_info
 T hypha_fieldbus_execute_rx
 T hypha_fieldbus_execute_tx
 T hypha_fieldbus_field_info

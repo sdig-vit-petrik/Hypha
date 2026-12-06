@@ -61,9 +61,10 @@ pub use cycle::{
 };
 
 pub use fieldbus::{
-    HyphaFieldbusDirection, HyphaFieldbusEndpoint, HyphaFieldbusFieldInfo, HyphaFieldbusHealth,
-    HyphaFieldbusManifest, HyphaFieldbusManifestInfo, HyphaFieldbusPlan, HyphaFieldbusPlanInfo,
-    HyphaFieldbusRouteInfo, HyphaFieldbusScalar,
+    HyphaFieldbusDirection, HyphaFieldbusEndianness, HyphaFieldbusEndpointParamInfo,
+    HyphaFieldbusFieldInfo, HyphaFieldbusHealth, HyphaFieldbusManifest, HyphaFieldbusManifestInfo,
+    HyphaFieldbusParamKind, HyphaFieldbusPlan, HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo,
+    HyphaFieldbusScalar,
 };
 pub use loan::HyphaLoan;
 pub use log::{HyphaLogLevel, HyphaLogModule};

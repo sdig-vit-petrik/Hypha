@@ -28,9 +28,9 @@ class TrdpBridge final : public Bridge
 
     ~TrdpBridge() override;
 
-    fieldbus::EndpointKind kind() const override
+    std::string_view kind() const override
     {
-        return fieldbus::EndpointKind::Trdp;
+        return "trdp";
     }
 
     /// Open the route's sink (incoming) or source (outgoing).

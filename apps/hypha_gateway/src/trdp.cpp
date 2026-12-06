@@ -1,8 +1,10 @@
 #include "hypha_gateway/trdp.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace hypha::gateway {
 
@@ -66,7 +68,15 @@ trdp::DataSet dataSetOf(const fieldbus::Route& route)
         }
         return lhs->size > rhs->size;
     });
-    trdp::DataSet dataset{.id = route.comId, .elements = {}, .size = route.datasetSize};
+    uint32_t comId = 0;
+    if (const auto found = route.endpoint.params.find("com_id");
+        found != route.endpoint.params.end()) {
+        if (const auto* value = std::get_if<int64_t>(&found->second);
+            value != nullptr && *value >= 0 && *value <= std::numeric_limits<uint32_t>::max()) {
+            comId = static_cast<uint32_t>(*value);
+        }
+    }
+    trdp::DataSet dataset{.id = comId, .elements = {}, .size = route.datasetSize};
     size_t        next = 0;
     for (const fieldbus::Field* field : fields) {
         // Bit fields share their container: it is listed once.
@@ -99,27 +109,53 @@ TrdpBridge::~TrdpBridge()
 
 std::expected<RouteId, fieldbus::Error> TrdpBridge::add(const fieldbus::Route& route)
 {
-    if (route.endpoint != fieldbus::EndpointKind::Trdp) {
+    if (route.endpoint.kind != this->kind()) {
         return std::unexpected(
             fieldbus::Error{
                 Status::InvalidArgument, "route `" + route.name + "` is not a TRDP route"
             }
         );
     }
+    EndpointParams params(route);
+    auto comIdValue = params.requiredInt("com_id", 0, std::numeric_limits<uint32_t>::max());
+    if (!comIdValue.has_value()) {
+        return std::unexpected(std::move(comIdValue.error()));
+    }
+    auto ip = params.requiredString("ip");
+    if (!ip.has_value()) {
+        return std::unexpected(std::move(ip.error()));
+    }
+    if (ip->empty()) {
+        return std::unexpected(
+            fieldbus::Error{
+                Status::InvalidArgument,
+                "route `" + route.name + "` endpoint: `ip` must not be empty"
+            }
+        );
+    }
+    auto periodValue = params.requiredInt("period_ms", 1, std::numeric_limits<uint32_t>::max());
+    if (!periodValue.has_value()) {
+        return std::unexpected(std::move(periodValue.error()));
+    }
+    if (auto done = params.finish(); !done.has_value()) {
+        return std::unexpected(std::move(done.error()));
+    }
+    const auto comId = static_cast<uint32_t>(*comIdValue);
+    const auto periodMs = static_cast<uint32_t>(*periodValue);
     for (const auto& [existingId, existing] : this->ports) {
         static_cast<void>(existingId);
-        if (existing.comId == route.comId) {
+        if (existing.comId == comId) {
             return std::unexpected(
                 fieldbus::Error{
                     Status::InvalidArgument,
-                    "route `" + route.name + "`: ComId " + std::to_string(route.comId)
+                    "route `" + route.name + "`: ComId " + std::to_string(comId)
                         + " is already open"
                 }
             );
         }
     }
     const bool                       sink = route.direction == fieldbus::Direction::In;
-    const trdp::PdPort               port{route.comId, route.ip, route.periodMs};
+    const trdp::PdPort               port{comId, std::move(*ip), periodMs};
     const trdp::DataSet              dataset = dataSetOf(route);
     std::expected<void, std::string> opened =
         sink ? this->driver->openSink(port, dataset) : this->driver->openSource(port, dataset);
@@ -128,11 +164,11 @@ std::expected<RouteId, fieldbus::Error> TrdpBridge::add(const fieldbus::Route& r
     }
     std::expected<RouteId, fieldbus::Error> id = this->endpoints.add(route);
     if (!id.has_value()) {
-        this->driver->close(route.comId);
+        this->driver->close(comId);
         return id;
     }
     Port entry{
-        .comId = route.comId,
+        .comId = comId,
         .sink = sink,
         .sending = false,
         .seen = false,

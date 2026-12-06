@@ -205,17 +205,30 @@ size_t BoundPortRegistry::bound()
 
 std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& route)
 {
-    if (route.endpoint != fieldbus::EndpointKind::Udp) {
+    if (route.endpoint.kind != this->kind()) {
         return std::unexpected(
             fieldbus::Error{
                 Status::InvalidArgument, "route `" + route.name + "` is not a UDP route"
             }
         );
     }
+    EndpointParams params(route);
+    auto           ip = params.requiredString("ip");
+    if (!ip.has_value()) {
+        return std::unexpected(std::move(ip.error()));
+    }
+    auto portValue = params.requiredInt("port", 1, 65535);
+    if (!portValue.has_value()) {
+        return std::unexpected(std::move(portValue.error()));
+    }
+    if (auto done = params.finish(); !done.has_value()) {
+        return std::unexpected(std::move(done.error()));
+    }
+    const auto                 port = static_cast<uint16_t>(*portValue);
     std::shared_ptr<UdpSocket> socket;
     if (route.direction == fieldbus::Direction::In) {
         std::expected<std::shared_ptr<UdpSocket>, SocketError> bound =
-            this->ports->acquire(route.ip, route.port);
+            this->ports->acquire(*ip, port);
         if (!bound.has_value()) {
             return std::unexpected(
                 fieldbus::Error{
@@ -225,7 +238,7 @@ std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& ro
         }
         socket = std::move(*bound);
     } else {
-        std::expected<in_addr, SocketError> remote = ipv4(route.ip);
+        std::expected<in_addr, SocketError> remote = ipv4(*ip);
         if (!remote.has_value()) {
             return std::unexpected(
                 fieldbus::Error{
@@ -248,7 +261,7 @@ std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& ro
     if (socket != nullptr) {
         this->incoming.push_back(Bound{*id, std::move(socket)});
     } else {
-        this->outgoing.push_back(*id);
+        this->outgoing.push_back(Remote{*id, std::move(*ip), port});
     }
     return id;
 }
@@ -258,7 +271,9 @@ bool UdpBridge::remove(RouteId id)
     std::erase_if(this->incoming, [id](const Bound& bound) {
         return bound.id == id;
     });
-    std::erase(this->outgoing, id);
+    std::erase_if(this->outgoing, [id](const Remote& remote) {
+        return remote.id == id;
+    });
     return this->endpoints.remove(id);
 }
 
@@ -297,17 +312,16 @@ void UdpBridge::cycle()
             }
         }
     }
-    for (const RouteId id : this->outgoing) {
+    for (const Remote& remote : this->outgoing) {
         std::expected<std::span<const uint8_t>, fieldbus::Health> dataset =
-            this->endpoints.output(id);
-        const fieldbus::Route* route = this->endpoints.route(id);
-        if (!dataset.has_value() || route == nullptr) {
+            this->endpoints.output(remote.id);
+        if (!dataset.has_value()) {
             continue;
         }
-        if (this->sendSocket->sendTo(route->ip, route->port, *dataset).has_value()) {
-            this->endpoints.countForwarded(id);
+        if (this->sendSocket->sendTo(remote.ip, remote.port, *dataset).has_value()) {
+            this->endpoints.countForwarded(remote.id);
         } else {
-            this->endpoints.countRefused(id);
+            this->endpoints.countRefused(remote.id);
         }
     }
 }

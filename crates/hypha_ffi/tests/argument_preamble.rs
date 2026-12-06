@@ -275,6 +275,9 @@ static ROWS: &[Row] = rows! {
     hypha_fieldbus_route_info => |_live| {
         assert_eq!(unsafe { hypha_fieldbus_route_info(null(), 0, null_mut()) }, INVALID);
     }
+    hypha_fieldbus_endpoint_param_info => |_live| {
+        assert_eq!(unsafe { hypha_fieldbus_endpoint_param_info(null(), 0, 0, null_mut()) }, INVALID);
+    }
     hypha_fieldbus_field_info => |_live| {
         assert_eq!(unsafe { hypha_fieldbus_field_info(null(), 0, 0, null_mut()) }, INVALID);
     }

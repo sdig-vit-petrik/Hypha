@@ -1,5 +1,6 @@
-//! The route manifest (#635): each example loads to its golden route list, and each
-//! kind of wrong manifest is refused with the key named.
+//! The route manifest (#635): each example loads to its golden route list, any transport
+//! kind and scalar endpoint parameters pass through untouched, and each kind of wrong
+//! manifest is refused with the key named.
 
 #![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 
@@ -7,7 +8,7 @@ mod common;
 
 use hypha_fieldbus::field::{BitRange, Endianness, FieldCodec, ScalarType};
 use hypha_fieldbus::manifest::{
-    Coverage, Direction, Endpoint, Integrity, OdAddress, Route, RouteField, Supervision,
+    Coverage, Direction, Endpoint, EndpointParam, Integrity, Route, RouteField, Supervision,
 };
 use hypha_fieldbus::parse_manifest;
 
@@ -19,7 +20,11 @@ fn field(
     scale: f64,
 ) -> RouteField {
     let bits = bits.map(|(bit, bits)| BitRange { bit, bits });
-    RouteField { msg: msg.to_owned(), codec: FieldCodec { offset, scalar, bits, scale }, od: None }
+    RouteField {
+        msg: msg.to_owned(),
+        codec: FieldCodec { offset, scalar, bits, scale },
+        address: None,
+    }
 }
 
 #[test]
@@ -34,9 +39,17 @@ fn the_trdp_example_loads_to_its_golden_routes() {
         shm_topic: "/train/door_status".into(),
         msg_type: "train_msgs/DoorStatus".into(),
         qos_depth: 4,
-        endpoint: Endpoint::Trdp { com_id: 1001, ip: "239.1.1.1".into(), period_ms: 100 },
+        endpoint: Endpoint {
+            kind: "trdp".into(),
+            params: vec![
+                ("com_id".into(), EndpointParam::Integer(1001)),
+                ("ip".into(), EndpointParam::String("239.1.1.1".into())),
+                ("period_ms".into(), EndpointParam::Integer(100)),
+            ],
+        },
         endianness: Endianness::Big,
         dataset_size: 16,
+        min_len: None,
         alive_field: None,
         fields: vec![
             field("door_id", 0, ScalarType::U16, None, 1.0),
@@ -56,9 +69,17 @@ fn the_trdp_example_loads_to_its_golden_routes() {
         shm_topic: "/train/door_command".into(),
         msg_type: "train_msgs/DoorCommand".into(),
         qos_depth: 4,
-        endpoint: Endpoint::Trdp { com_id: 1002, ip: "239.1.1.2".into(), period_ms: 100 },
+        endpoint: Endpoint {
+            kind: "trdp".into(),
+            params: vec![
+                ("com_id".into(), EndpointParam::Integer(1002)),
+                ("ip".into(), EndpointParam::String("239.1.1.2".into())),
+                ("period_ms".into(), EndpointParam::Integer(100)),
+            ],
+        },
         endianness: Endianness::Big,
         dataset_size: 8,
+        min_len: None,
         alive_field: Some(2),
         fields: vec![
             field("door_id", 0, ScalarType::U16, None, 1.0),
@@ -77,25 +98,72 @@ fn the_udp_and_canopen_examples_load_to_their_golden_endpoints() {
     assert_eq!(
         endpoints,
         [
-            Endpoint::Udp { ip: "127.0.0.1".into(), port: 5000, min_len: None },
-            Endpoint::Udp { ip: "127.0.0.1".into(), port: 5001, min_len: None },
+            Endpoint {
+                kind: "udp".into(),
+                params: vec![
+                    ("ip".into(), EndpointParam::String("127.0.0.1".into())),
+                    ("port".into(), EndpointParam::Integer(5000)),
+                ],
+            },
+            Endpoint {
+                kind: "udp".into(),
+                params: vec![
+                    ("ip".into(), EndpointParam::String("127.0.0.1".into())),
+                    ("port".into(), EndpointParam::Integer(5001)),
+                ],
+            },
         ]
     );
     let canopen = common::example("canopen");
     let status = canopen.routes.first().expect("a route");
-    assert_eq!(status.endpoint, Endpoint::CanOpen { node_id: 5 });
-    assert_eq!(status.endianness, Endianness::Little);
-    // A CANopen route's dataset packs its entries in file order.
-    assert_eq!(status.dataset_size, 5);
-    let layout: Vec<_> = status.fields.iter().map(|field| (field.codec.offset, field.od)).collect();
     assert_eq!(
-        layout,
-        [
-            (0, Some(OdAddress { index: 0x2000, subindex: 1 })),
-            (2, Some(OdAddress { index: 0x2000, subindex: 2 })),
-            (3, Some(OdAddress { index: 0x6044, subindex: 0 })),
+        status.endpoint,
+        Endpoint {
+            kind: "canopen".into(),
+            params: vec![("node_id".into(), EndpointParam::Integer(5))],
+        }
+    );
+    assert_eq!(status.endianness, Endianness::Little);
+    // A packed route's dataset packs its fields in file order.
+    assert_eq!(status.dataset_size, 5);
+    let layout: Vec<_> =
+        status.fields.iter().map(|field| (field.codec.offset, field.address.as_deref())).collect();
+    assert_eq!(layout, [(0, Some("0x2000:01")), (2, Some("0x2000:02")), (3, Some("0x6044:00"))]);
+}
+
+#[test]
+fn a_custom_transport_kind_and_its_scalar_parameters_pass_through() {
+    let text = r#"
+[cycle]
+rate_hz = 50
+
+[[routes]]
+name = "mvb_status"
+direction = "in"
+shm_topic = "/train/mvb"
+msg_type = "train_msgs/DoorCommand"
+endpoint = { kind = "mvb", port = 42, gain = 1.5, redundant = true, bus = "A" }
+dataset_size = 4
+
+[[routes.fields]]
+msg = "door_id"
+offset = 0
+type = "u16"
+address = "mvb:42:0"
+"#;
+    let manifest = parse_manifest(text).expect("custom endpoint kind loads");
+    let route = manifest.routes.first().expect("one route");
+    assert_eq!(route.endpoint.kind, "mvb");
+    assert_eq!(
+        route.endpoint.params,
+        vec![
+            ("bus".into(), EndpointParam::String("A".into())),
+            ("gain".into(), EndpointParam::Float(1.5)),
+            ("port".into(), EndpointParam::Integer(42)),
+            ("redundant".into(), EndpointParam::Bool(true)),
         ]
     );
+    assert_eq!(route.fields.first().and_then(|field| field.address.as_deref()), Some("mvb:42:0"));
 }
 
 /// A valid route, which each refusal case breaks by one replacement.
@@ -142,9 +210,9 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
         ("shm_topic = \"/t\"\n", "", "`shm_topic` is required"),
         ("shm_topic = \"/t\"", "shm_topic = \"\"", "`shm_topic` must not be empty"),
         ("msg_type = \"train_msgs/DoorCommand\"\n", "", "`msg_type` is required"),
-        ("dataset_size = 8\n", "", "`dataset_size` is required"),
+        ("kind = \"udp\"", "kind = \"\"", "`kind` must not be empty"),
+        ("port = 5000", "port = [5000]", "must be a string, integer, float or boolean"),
         ("dataset_size = 8", "dataset_size = 70000", "is above 65507"),
-        ("ip = \"127.0.0.1\"", "ip = \"::1\"", "is not an IPv4 address"),
         ("type = \"u16\"", "type = \"int16\"", "`type` = `int16` is not one of"),
         ("type = \"u16\"", "type = 16", "`type` must be a string"),
         ("offset = 4", "offset = 6", "ends past the 8-byte dataset"),
@@ -154,6 +222,7 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
         ("type = \"u16\"", "type = \"u16\"\nbit = 12\nbits = 8", "lie outside the u16 container"),
         ("type = \"u16\"", "type = \"bool\"\nbits = 2", "must have `bits = 1`"),
         ("type = \"u32\"", "type = \"f32\"\nbits = 4", "a float field"),
+        ("offset = 0", "offset = 0\naddress = \"\"", "`address` must not be empty"),
         ("alive_field = \"life_sign\"", "alive_field = \"pulse\"", "`pulse` is not a field"),
         ("direction = \"out\"", "direction = \"in\"", "needs `direction = \"out\"`"),
         ("kind = \"none\"", "kind = \"sdtv2\"", "`sdtv2` is not supported yet"),
@@ -167,7 +236,6 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
             "kind = \"fcs32\"\ncrc_offset = 4\ncoverage = \"before_crc\"",
             "lies on the CRC",
         ),
-        ("port = 5000", "port = 5000, min_len = 8", "`min_len` needs `direction = \"in\"`"),
     ];
     for (find, replace, reason) in cases {
         assert!(BASE.contains(find), "the base holds `{find}`");
@@ -175,32 +243,38 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
         let error = parse_manifest(&text).expect_err(replace);
         assert!(error.reason().contains(reason), "`{replace}`: {error}");
     }
+    let min_len_out = BASE.replace("dataset_size = 8", "dataset_size = 8\nmin_len = 8");
+    let error = parse_manifest(&min_len_out).expect_err("min_len on out route");
+    assert!(error.reason().contains("`min_len` needs `direction = \"in\"`"), "{error}");
+
     let min_len_short = BASE
         .replace("direction = \"out\"", "direction = \"in\"")
         .replace("alive_field = \"life_sign\"\n", "")
-        .replace("port = 5000", "port = 5000, min_len = 4");
+        .replace("dataset_size = 8", "dataset_size = 8\nmin_len = 4");
     let error = parse_manifest(&min_len_short).expect_err("min_len below dataset_size");
     assert!(error.reason().contains("`min_len` = 4 is below `dataset_size` = 8"), "{error}");
 }
 
 #[test]
-fn a_canopen_route_takes_entries_and_refuses_offsets() {
+fn a_packed_route_packs_fields_and_refuses_offsets_and_crc() {
     let valid = BASE
         .replace(
             "kind = \"udp\", ip = \"127.0.0.1\", port = 5000",
             "kind = \"canopen\", node_id = 5",
         )
-        .replace("dataset_size = 8\n", "")
-        .replace("offset = 0", "od = \"0x2000:01\"")
-        .replace("offset = 4", "od = \"0x2000:02\"");
-    let manifest = parse_manifest(&valid).expect("a CANopen route is valid");
+        .replace("dataset_size = 8\n", "endianness = \"le\"\n")
+        .replace("offset = 0", "address = \"0x2000:01\"")
+        .replace("offset = 4", "address = \"0x2000:02\"");
+    let manifest = parse_manifest(&valid).expect("a packed route is valid");
     assert_eq!(manifest.routes.first().map(|route| route.dataset_size), Some(6));
     let cases = [
-        ("alive_field", "dataset_size = 8\nalive_field", "drop `dataset_size`"),
-        ("od = \"0x2000:01\"", "od = \"0x2000:01\"\noffset = 0", "names `od`, not `offset`"),
-        ("0x2000:02", "8192:2", "is not `0xIIII:SS`"),
-        ("0x2000:02", "0x2000:01", "reuses CANopen entry"),
-        ("node_id = 5", "node_id = 128", "`node_id` must be 1 to 127"),
+        ("address = \"0x2000:01\"", "address = \"0x2000:01\"\noffset = 0", "takes no `offset`"),
+        ("address = \"0x2000:01\"", "address = \"0x2000:01\"\nbits = 4", "has no bit range"),
+        (
+            "kind = \"none\"",
+            "kind = \"fcs32\"\ncrc_offset = 0\ncoverage = \"after_crc\"",
+            "has no integrity check",
+        ),
     ];
     for (find, replace, reason) in cases {
         let error = parse_manifest(&valid.replacen(find, replace, 1)).expect_err(replace);

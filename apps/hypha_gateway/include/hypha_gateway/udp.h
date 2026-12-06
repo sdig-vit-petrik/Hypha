@@ -97,9 +97,9 @@ class UdpBridge final : public Bridge
     {
     }
 
-    fieldbus::EndpointKind kind() const override
+    std::string_view kind() const override
     {
-        return fieldbus::EndpointKind::Udp;
+        return "udp";
     }
 
     /// Bind the route's port (incoming) or share the send socket (outgoing).
@@ -120,10 +120,17 @@ class UdpBridge final : public Bridge
         std::shared_ptr<UdpSocket> socket;
     };
 
+    struct Remote
+    {
+        RouteId     id;
+        std::string ip;
+        uint16_t    port{0};
+    };
+
     EndpointManager&                   endpoints;
     std::shared_ptr<BoundPortRegistry> ports;
     std::vector<Bound>                 incoming;
-    std::vector<RouteId>               outgoing;
+    std::vector<Remote>                outgoing;
     std::vector<const UdpSocket*>      drained;
     std::shared_ptr<UdpSocket>         sendSocket;
     std::array<uint8_t, 65536>         buffer{};

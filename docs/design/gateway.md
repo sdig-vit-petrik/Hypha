@@ -21,26 +21,27 @@ from `.msg` files at run time.
 2. `crates/hypha_node/src/fieldbus.rs` binds a plan to the node: it resolves the schema of
    a route's topic from the retained schema store, and reads the framework clock for
    supervision. `hypha_node::safe` re-exports it.
-3. `crates/hypha_ffi/src/fieldbus.rs` holds the opaque C ABI of #634: eleven
-   `hypha_fieldbus_*` functions over two handles, `HyphaFieldbusManifest` and
+3. `crates/hypha_ffi/src/fieldbus.rs` holds the opaque, transport-agnostic C ABI of #634:
+   twelve `hypha_fieldbus_*` functions over two handles, `HyphaFieldbusManifest` and
    `HyphaFieldbusPlan`.
-4. `<hypha/fieldbus.h>` is the C++ facade: `Manifest`, `Route`, `Plan`. `<hypha/raw_publisher.h>`
-   is public (#630) so a bridge publishes the bytes a plan wrote into a loan.
-5. `apps/hypha_gateway` is a C++ CMake project over the SDK. It holds the sockets, the
-   driver interfaces and the cycle loop, and no translation rule.
+4. `<hypha/fieldbus.h>` is the C++ facade: `Manifest`, `Route`, `Endpoint`, `Plan`.
+   `<hypha/raw_publisher.h>` is public (#630) so a bridge publishes the bytes a plan wrote.
+5. `apps/hypha_gateway` is a C++ CMake project over the SDK. It holds the `Bridge` interface,
+   `EndpointParams`, `runGateway()`, sockets, built-in UDP/TRDP/CANopen bridges, and no
+   translation rule.
 
 ```text
 apps/hypha_gateway/
   include/hypha_gateway/  bridge.h, endpoint_manager.h, udp.h, trdp.h, can.h,
                           trdp_driver.h and can_driver.h (all installed with hypha::gateway)
   src/                    hypha::gateway static library and bus_udp_bridge main
-  test/                   gtest under ASan and UBSan, mock drivers
+  test/                   gtest under ASan and UBSan, mock drivers and custom bridge
 ```
 
 No vendor stack is in the repository. `hypha::gateway` installs with the SDK (`find_package(hypha)`):
-an end user implements `ITrdpDriver` or `ICanOdDriver` in their own repository, links
-`hypha::gateway` and their vendor stack, and calls `hypha::gateway::runGateway()` with any
-combination of `udpBridge()`, `trdpBridge(...)` and `canBridge(...)`.
+an end user implements `ITrdpDriver` or `ICanOdDriver` — or subclasses `Bridge` for any custom
+transport `endpoint.kind` — links `hypha::gateway` and their vendor stack, and calls
+`hypha::gateway::runGateway()`.
 
 ## 3. Compiled transfer plan
 

@@ -1,11 +1,12 @@
 # Fieldbus gateway
 
-The fieldbus gateway connects UDP, TRDP and CANopen fieldbuses to hypha topics from a TOML
-manifest of routes. A route maps the bytes of one fieldbus dataset to the fields of one ROS 1
-message type. No message type is compiled into a bridge: the schema comes from the bus or from
-`.msg` files at run time. `bus_udp_bridge` ships ready to run; the CMake target `hypha::gateway`
-installs with the SDK so an application can link its own proprietary TRDP or CANopen stack in a
-few lines of C++. The design is in [design/gateway.md](design/gateway.md).
+The fieldbus gateway is a transport-agnostic bridge between binary fieldbuses and hypha topics,
+driven by a TOML manifest of routes. A route maps the bytes of one fieldbus dataset to the
+fields of one ROS 1 message type. No message type is compiled into a bridge: the schema comes
+from the bus or from `.msg` files at run time. `bus_udp_bridge` ships ready to run; the CMake
+target `hypha::gateway` installs with the SDK so an application can link a proprietary TRDP or
+CANopen stack, or add a `Bridge` for any custom fieldbus (MVB, EtherCAT, Modbus, serial),
+without changing or rebuilding hypha. The design is in [design/gateway.md](design/gateway.md).
 
 ## 1. Running a bridge
 
@@ -24,17 +25,23 @@ or SIGTERM.
 | 1 | The manifest, a bridge, a route or the run was refused; the reason is on stderr. |
 | 2 | Wrong arguments. |
 
-## 2. Linking a proprietary TRDP or CANopen stack
+## 2. Linking proprietary stacks and custom transports
 
-No vendor fieldbus stack enters hypha. Install the SDK, implement `hypha::gateway::trdp::ITrdpDriver`
-(`hypha_gateway/trdp_driver.h`) or `hypha::gateway::canopen::ICanOdDriver`
-(`hypha_gateway/can_driver.h`) in your own repository, and pass your driver factory to
-`hypha::gateway::runGateway()`:
+No vendor fieldbus stack enters hypha. Install the SDK and link `hypha::gateway` via
+`find_package(hypha CONFIG REQUIRED)`:
+
+- **TRDP or CANopen**: implement `hypha::gateway::trdp::ITrdpDriver` (`hypha_gateway/trdp_driver.h`)
+  or `hypha::gateway::canopen::ICanOdDriver` (`hypha_gateway/can_driver.h`) and pass its factory
+  to `trdpBridge(...)` or `canBridge(...)`.
+- **Any custom transport**: subclass `hypha::gateway::Bridge` (`hypha_gateway/bridge.h`), return
+  your `endpoint.kind` string from `kind()` (e.g. `"mvb"`), validate your route parameters with
+  `hypha::gateway::EndpointParams`, and pass your bridge factory to `runGateway()`.
 
 ```cpp
 #include <hypha_gateway/bridge.h>
 #include <hypha_gateway/trdp.h>
 #include <hypha_gateway/udp.h>
+#include "my_mvb_bridge.h"
 #include "my_trdp_driver.h"
 
 int main(int argc, char** argv)
@@ -42,14 +49,15 @@ int main(int argc, char** argv)
     return hypha::gateway::runGateway(argc, argv, "my_gateway", {
         hypha::gateway::udpBridge(),
         hypha::gateway::trdpBridge([] { return createMyTrdpDriver(); }),
+        myMvbBridge(),
     });
 }
 ```
 
 ```cmake
 find_package(hypha CONFIG REQUIRED)
-hypha_add_node(my_gateway src/main.cpp src/my_trdp_driver.cpp)
-target_link_libraries(my_gateway PRIVATE hypha::gateway my_vendor_trdp)
+hypha_add_node(my_gateway src/main.cpp src/my_trdp_driver.cpp src/my_mvb_bridge.cpp)
+target_link_libraries(my_gateway PRIVATE hypha::gateway my_vendor_trdp my_vendor_mvb)
 ```
 
 Updating hypha requires only installing the newer SDK and relinking your gateway binary; you do
@@ -82,15 +90,12 @@ Each `[[routes]]` entry:
 | `shm_topic` | The hypha topic, non-empty. Required. |
 | `msg_type` | `package/Name` of the message. Required. |
 | `qos_depth` | Queue depth of an outgoing route's subscriber, at least 1. Default 4. |
-| `endpoint` | `{ kind = "udp", ip, port, min_len? }` (IPv4), `{ kind = "trdp", com_id, ip, period_ms }` or `{ kind = "canopen", node_id }` with `node_id` 1 to 127. Required. |
-| `endianness` | `be` or `le` for the dataset's scalars. Default `be`; a CANopen route is `le`. |
-| `dataset_size` | Dataset bytes, at most 65507. Required, except on a CANopen route, whose dataset is its fields packed in order. |
+| `endpoint` | `{ kind = "<bridge>", ... }`: `kind` selects the bridge and any scalar keys (`string`, `int`, `float`, `bool`) pass to it. Built-in bridges: `udp` (`ip`, `port`), `trdp` (`com_id`, `ip`, `period_ms`), `canopen` (`node_id` 1 to 127). Required. |
+| `endianness` | `be` or `le` for the dataset's scalars. Default `be`; CANopen routes require `le`. |
+| `dataset_size` | Dataset bytes, at most 65507. Omit it (and field `offset`s) for a packed route whose dataset is its fields packed in order. |
+| `min_len` | Incoming routes with `dataset_size` only: accept payloads of at least `min_len` bytes (`>= dataset_size`) and read the first `dataset_size` bytes. |
 | `alive_field` | The `msg` of a field of an outgoing route that changes with each message. An integer field only. |
-| `[routes.integrity]` | `kind = "fcs32"`, `crc_offset`, `coverage` (`before_crc`, `after_crc` or `all_except_crc`), `byte_order` (`le` default, or `be`). Not on CANopen. |
-
-`min_len` applies to incoming UDP routes (`direction = "in"`) and lets a datagram be longer
-than `dataset_size`; the bridge reads its first `dataset_size` bytes. Without it, a datagram
-of another length is refused.
+| `[routes.integrity]` | `kind = "fcs32"`, `crc_offset`, `coverage` (`before_crc`, `after_crc` or `all_except_crc`), `byte_order` (`le` default, or `be`). Requires `dataset_size`. |
 
 Each `[[routes.fields]]` entry:
 
@@ -98,9 +103,9 @@ Each `[[routes.fields]]` entry:
 |---|---|
 | `msg` | The message field: a dotted path, `name[i]` for an element of a fixed array, `.secs` or `.nsecs` of a `time` or `duration`. Not inside a variable array. Required. |
 | `type` | The dataset container: `bool`, `u8` to `u64`, `i8` to `i64`, `f32`, `f64`. Required. |
-| `offset` | The container's first byte. Required, except on CANopen. |
-| `od` | The CANopen entry, `"0xIIII:SS"`, unique per route. CANopen only, required there. |
-| `bit`, `bits` | A bit field inside an integer container (`bits = 1` for `bool`): first bit and width. |
+| `offset` | The container's first byte. Required when `dataset_size` is set; forbidden on a packed route. |
+| `address` | Optional transport-specific address string (e.g. `"0x2000:01"` for CANopen OD entries, required by `CanBridge`). |
+| `bit`, `bits` | A bit field inside an integer container (`bits = 1` for `bool`): first bit and width. Requires `dataset_size`. |
 | `scale` | The dataset holds `value / scale`, rounded. Default 1. |
 
 Fields may not overlap, bit by bit, and may not cover the CRC. Message fields with no

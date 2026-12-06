@@ -52,11 +52,22 @@ fn a_manifest_loads_and_reports_its_routes_within_their_indices() {
     // SAFETY: the call returned Ok, so it wrote the whole struct.
     let route = unsafe { route.assume_init() };
     assert_eq!(text(route.name, route.name_len), "door_status");
-    assert_eq!(text(route.ip, route.ip_len), "127.0.0.1");
+    assert_eq!(text(route.endpoint_kind, route.endpoint_kind_len), "udp");
     assert_eq!(
-        (route.endpoint, route.direction, route.port, route.field_count),
-        (HyphaFieldbusEndpoint::Udp, HyphaFieldbusDirection::In, 5000, 4)
+        (route.direction, route.endianness, route.endpoint_param_count, route.field_count),
+        (HyphaFieldbusDirection::In, HyphaFieldbusEndianness::Big, 2, 4)
     );
+    let mut param = std::mem::MaybeUninit::<HyphaFieldbusEndpointParamInfo>::uninit();
+    // SAFETY: `manifest` is live and `param` writable.
+    assert_eq!(
+        unsafe { hypha_fieldbus_endpoint_param_info(manifest, 0, 0, param.as_mut_ptr()) },
+        HyphaStatus::Ok
+    );
+    // SAFETY: the call returned Ok, so it wrote the whole struct.
+    let param = unsafe { param.assume_init() };
+    assert_eq!(text(param.key, param.key_len), "ip");
+    assert_eq!(param.kind, HyphaFieldbusParamKind::String);
+    assert_eq!(text(param.string_value, param.string_value_len), "127.0.0.1");
     let mut field = std::mem::MaybeUninit::<HyphaFieldbusFieldInfo>::uninit();
     // SAFETY: `manifest` is live and `field` writable.
     assert_eq!(
@@ -67,14 +78,19 @@ fn a_manifest_loads_and_reports_its_routes_within_their_indices() {
     let field = unsafe { field.assume_init() };
     assert_eq!(text(field.msg, field.msg_len), "open");
     assert_eq!(
-        (field.offset, field.size, field.scalar, field.bit, field.bits),
-        (2, 1, HyphaFieldbusScalar::U8, 0, 1)
+        (field.offset, field.size, field.scalar, field.bit, field.bits, field.address_len),
+        (2, 1, HyphaFieldbusScalar::U8, 0, 1, 0)
     );
     let mut unwritten = std::mem::MaybeUninit::<HyphaFieldbusFieldInfo>::uninit();
+    let mut unwritten_param = std::mem::MaybeUninit::<HyphaFieldbusEndpointParamInfo>::uninit();
     // SAFETY: `manifest` is live; out-of-range indices write nothing.
     unsafe {
         assert_eq!(
             hypha_fieldbus_route_info(manifest, 2, null_mut()),
+            HyphaStatus::InvalidArgument
+        );
+        assert_eq!(
+            hypha_fieldbus_endpoint_param_info(manifest, 0, 2, unwritten_param.as_mut_ptr()),
             HyphaStatus::InvalidArgument
         );
         assert_eq!(

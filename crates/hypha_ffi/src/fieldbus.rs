@@ -7,13 +7,14 @@
 use std::os::raw::c_char;
 
 use hypha_node::fieldbus::{
-    HyphaFieldbusFieldInfo, HyphaFieldbusHealth, HyphaFieldbusManifestInfo, HyphaFieldbusPlanInfo,
-    HyphaFieldbusRouteInfo,
+    HyphaFieldbusEndpointParamInfo, HyphaFieldbusFieldInfo, HyphaFieldbusHealth,
+    HyphaFieldbusManifestInfo, HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo,
 };
 use hypha_node::safe::{
-    HyphaFieldbusManifest, HyphaFieldbusPlan, HyphaNode, fieldbus_execute_rx, fieldbus_execute_tx,
-    fieldbus_field_info, fieldbus_manifest_info, fieldbus_manifest_load, fieldbus_plan_compile,
-    fieldbus_plan_health, fieldbus_plan_info, fieldbus_route_info,
+    HyphaFieldbusManifest, HyphaFieldbusPlan, HyphaNode, fieldbus_endpoint_param_info,
+    fieldbus_execute_rx, fieldbus_execute_tx, fieldbus_field_info, fieldbus_manifest_info,
+    fieldbus_manifest_load, fieldbus_plan_compile, fieldbus_plan_health, fieldbus_plan_info,
+    fieldbus_route_info,
 };
 use hypha_node::status::HyphaStatus;
 
@@ -89,6 +90,27 @@ pub unsafe extern "C" fn hypha_fieldbus_route_info(
         // SAFETY: null or a live manifest that nothing writes during the call (`# Safety`).
         let manifest = unsafe { handle_ref(manifest) }?;
         let info = fieldbus_route_info(manifest, route)?;
+        // SAFETY: `out` is null or writable (`# Safety` of this function).
+        unsafe { write_out(out, info) }
+    })
+}
+
+/// Write endpoint parameter `param` of route `route` to `out`. `InvalidArgument` for a
+/// null argument or an index past the last route or parameter.
+///
+/// # Safety
+/// `manifest` is null or a live manifest. `out` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_fieldbus_endpoint_param_info(
+    manifest: *const HyphaFieldbusManifest,
+    route: usize,
+    param: usize,
+    out: *mut HyphaFieldbusEndpointParamInfo,
+) -> HyphaStatus {
+    try_guard(|| {
+        // SAFETY: null or a live manifest that nothing writes during the call (`# Safety`).
+        let manifest = unsafe { handle_ref(manifest) }?;
+        let info = fieldbus_endpoint_param_info(manifest, route, param)?;
         // SAFETY: `out` is null or writable (`# Safety` of this function).
         unsafe { write_out(out, info) }
     })

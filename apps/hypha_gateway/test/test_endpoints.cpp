@@ -223,3 +223,97 @@ TEST(RunGateway, RefusesBadArgumentsAndMissingManifestWithoutThrowing)
         1
     );
 }
+
+TEST_F(Endpoints, ACustomTransportBridgeUsesEndpointParamsAndFieldAddresses)
+{
+    class MvbBridge final : public hypha::gateway::Bridge
+    {
+      public:
+        explicit MvbBridge(hypha::gateway::EndpointManager& manager) : endpoints(manager)
+        {
+        }
+
+        std::string_view kind() const override
+        {
+            return "mvb";
+        }
+
+        std::expected<hypha::gateway::RouteId, hypha::fieldbus::Error>
+        add(const hypha::fieldbus::Route& route) override
+        {
+            hypha::gateway::EndpointParams params(route);
+            auto                           port = params.requiredInt("port", 0, 4095);
+            if (!port.has_value()) {
+                return std::unexpected(std::move(port.error()));
+            }
+            auto redundant = params.optionalBool("redundant");
+            if (!redundant.has_value()) {
+                return std::unexpected(std::move(redundant.error()));
+            }
+            if (auto done = params.finish(); !done.has_value()) {
+                return std::unexpected(std::move(done.error()));
+            }
+            auto id = this->endpoints.add(route);
+            if (!id.has_value()) {
+                return id;
+            }
+            this->mvbPort = *port;
+            this->isRedundant = redundant->value_or(false);
+            this->routeId = *id;
+            return id;
+        }
+
+        bool remove(hypha::gateway::RouteId id) override
+        {
+            return this->endpoints.remove(id);
+        }
+
+        void cycle() override
+        {
+            if (!this->incoming.empty()) {
+                static_cast<void>(this->endpoints.publish(this->routeId, this->incoming));
+                this->incoming.clear();
+            }
+        }
+
+        hypha::gateway::EndpointManager& endpoints;
+        int64_t                          mvbPort{-1};
+        bool                             isRedundant{false};
+        hypha::gateway::RouteId          routeId{0};
+        std::vector<uint8_t>             incoming;
+    };
+
+    const std::string topic = gateway_test::topic("/mvb");
+    const std::string routeToml =
+        "[[routes]]\nname = \"mvb_door\"\ndirection = \"in\"\nshm_topic = \"" + topic
+        + "\"\nmsg_type = \"train_msgs/DoorCommand\"\n"
+          "endpoint = { kind = \"mvb\", port = 42, redundant = true }\n"
+          "dataset_size = 8\n"
+          "[[routes.fields]]\nmsg = \"door_id\"\noffset = 0\ntype = \"u16\"\naddress = \"p42:0\"\n"
+          "[[routes.fields]]\nmsg = \"release\"\noffset = 2\nbit = 7\nbits = 1\ntype = \"u8\"\n"
+          "[[routes.fields]]\nmsg = \"life_sign\"\noffset = 4\ntype = \"u32\"\n";
+    auto manifest = gateway_test::manifest(routeToml);
+    ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+    const hypha::fieldbus::Route& route = manifest->routes().front();
+    EXPECT_EQ(route.endpoint.kind, "mvb");
+    EXPECT_EQ(route.fields.front().address, "p42:0");
+
+    hypha::gateway::EndpointManager endpoints(*manifest);
+    MvbBridge                       bridge(endpoints);
+    auto                            id = bridge.add(route);
+    ASSERT_TRUE(id.has_value()) << id.error().reason;
+    EXPECT_EQ(bridge.mvbPort, 42);
+    EXPECT_TRUE(bridge.isRedundant);
+
+    Collector collector;
+    auto      subscriber =
+        hypha::subscribeRawOfType(topic, gateway_test::rawTypeOf(*manifest, route), collector);
+    ASSERT_TRUE(subscriber.has_value());
+
+    bridge.incoming = {0x01, 0x02, 0x80, 0, 0, 0, 0, 7};
+    bridge.cycle();
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        return !collector.seen->empty();
+    }));
+    EXPECT_EQ(collector.seen->front(), gateway_test::doorCommand(0x0102, true, 7));
+}

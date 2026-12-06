@@ -195,15 +195,25 @@ typedef enum HyphaFieldbusDirection {
   HYPHA_FIELDBUS_DIRECTION_OUT = 1,
 } HyphaFieldbusDirection;
 
-// The fieldbus end of a route.
-typedef enum HyphaFieldbusEndpoint {
-  // A UDP datagram: `ip`, `port`, `min_len`.
-  HYPHA_FIELDBUS_ENDPOINT_UDP = 0,
-  // A TRDP process-data telegram: `com_id`, `ip`, `period_ms`.
-  HYPHA_FIELDBUS_ENDPOINT_TRDP = 1,
-  // The Object Dictionary of a `CANopen` node: `node_id`.
-  HYPHA_FIELDBUS_ENDPOINT_CAN_OPEN = 2,
-} HyphaFieldbusEndpoint;
+// The byte order of a dataset's multi-byte fields.
+typedef enum HyphaFieldbusEndianness {
+  // Most significant byte first.
+  HYPHA_FIELDBUS_ENDIANNESS_BIG = 0,
+  // Least significant byte first.
+  HYPHA_FIELDBUS_ENDIANNESS_LITTLE = 1,
+} HyphaFieldbusEndianness;
+
+// The type of one parameter in a route's `[routes.endpoint]` table.
+typedef enum HyphaFieldbusParamKind {
+  // `string_value` / `string_value_len`.
+  HYPHA_FIELDBUS_PARAM_KIND_STRING = 0,
+  // `int_value`.
+  HYPHA_FIELDBUS_PARAM_KIND_INTEGER = 1,
+  // `float_value`.
+  HYPHA_FIELDBUS_PARAM_KIND_FLOAT = 2,
+  // `bool_value` (0 or 1).
+  HYPHA_FIELDBUS_PARAM_KIND_BOOL = 3,
+} HyphaFieldbusParamKind;
 
 // The container type of a dataset field.
 typedef enum HyphaFieldbusScalar {
@@ -676,7 +686,8 @@ typedef struct HyphaFieldbusManifestInfo {
   size_t route_count;
 } HyphaFieldbusManifestInfo;
 
-// One route's settings. The fields of other endpoint kinds are zero.
+// One route's settings, transport-agnostic. Endpoint parameters are read by index with
+// `hypha_fieldbus_endpoint_param_info`.
 typedef struct HyphaFieldbusRouteInfo {
   // The route's name.
   const char *name;
@@ -694,27 +705,42 @@ typedef struct HyphaFieldbusRouteInfo {
   enum HyphaFieldbusDirection direction;
   // The queue depth of the bus endpoint.
   size_t qos_depth;
-  // The fieldbus end.
-  enum HyphaFieldbusEndpoint endpoint;
-  // The address of a UDP or TRDP endpoint.
-  const char *ip;
-  // The bytes of `ip`, 0 for a `CANopen` endpoint.
-  size_t ip_len;
-  // The UDP port.
-  uint16_t port;
-  // The least UDP datagram length, 0 for exactly `dataset_size`.
-  size_t min_len;
-  // The TRDP `ComId`.
-  uint32_t com_id;
-  // The TRDP cycle in milliseconds.
-  uint32_t period_ms;
-  // The `CANopen` node id.
-  uint8_t node_id;
+  // The byte order of the dataset's multi-byte scalars.
+  enum HyphaFieldbusEndianness endianness;
+  // The opaque transport kind (`endpoint.kind`).
+  const char *endpoint_kind;
+  // The bytes of `endpoint_kind`.
+  size_t endpoint_kind_len;
+  // The parameters in `endpoint`, indexed from 0.
+  size_t endpoint_param_count;
   // The dataset's bytes.
   size_t dataset_size;
+  // The least incoming payload length, 0 for exactly `dataset_size`.
+  size_t min_len;
   // The fields, indexed from 0.
   size_t field_count;
 } HyphaFieldbusRouteInfo;
+
+// One scalar parameter from a route's `[routes.endpoint]` table. Fields of the other
+// kinds are zero or null.
+typedef struct HyphaFieldbusEndpointParamInfo {
+  // The parameter key.
+  const char *key;
+  // The bytes of `key`.
+  size_t key_len;
+  // Which value field is active.
+  enum HyphaFieldbusParamKind kind;
+  // Active when `kind == String`.
+  const char *string_value;
+  // The bytes of `string_value`.
+  size_t string_value_len;
+  // Active when `kind == Integer`.
+  int64_t int_value;
+  // Active when `kind == Float`.
+  double float_value;
+  // Active when `kind == Bool` (0 or 1).
+  uint8_t bool_value;
+} HyphaFieldbusEndpointParamInfo;
 
 // One field of a route.
 typedef struct HyphaFieldbusFieldInfo {
@@ -732,12 +758,10 @@ typedef struct HyphaFieldbusFieldInfo {
   uint32_t bit;
   // The width of a bit field, 0 for the whole container.
   uint32_t bits;
-  // 1 when the field names an Object Dictionary entry.
-  uint8_t has_od;
-  // The entry's index.
-  uint16_t od_index;
-  // The entry's subindex.
-  uint8_t od_subindex;
+  // The opaque transport-specific address string, null when absent.
+  const char *address;
+  // The bytes of `address`, 0 when absent.
+  size_t address_len;
 } HyphaFieldbusFieldInfo;
 
 // A compiled plan's ROS type and sizes.
@@ -1608,6 +1632,16 @@ HyphaStatus hypha_fieldbus_manifest_info(const struct HyphaFieldbusManifest *man
 HyphaStatus hypha_fieldbus_route_info(const struct HyphaFieldbusManifest *manifest,
                                       size_t route,
                                       struct HyphaFieldbusRouteInfo *out);
+
+// Write endpoint parameter `param` of route `route` to `out`. `InvalidArgument` for a
+// null argument or an index past the last route or parameter.
+//
+// # Safety
+// `manifest` is null or a live manifest. `out` is null or writable.
+HyphaStatus hypha_fieldbus_endpoint_param_info(const struct HyphaFieldbusManifest *manifest,
+                                               size_t route,
+                                               size_t param,
+                                               struct HyphaFieldbusEndpointParamInfo *out);
 
 // Write field `field` of route `route` to `out`. `InvalidArgument` for a null argument or
 // an index past the last route or field.

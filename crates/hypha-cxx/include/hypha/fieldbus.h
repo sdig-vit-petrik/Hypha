@@ -1,9 +1,9 @@
 #pragma once
 
 /// @file
-/// hypha::fieldbus: the route manifest and translation plans of the fieldbus gateway,
-/// over the Rust core. A bridge reads its routes here and moves bytes; it parses no schema
-/// and touches no bit offset. The manifest keys are in docs/gateway.md.
+/// hypha::fieldbus: the transport-agnostic route manifest and translation plans of the
+/// fieldbus gateway, over the Rust core. A bridge reads its routes here and moves bytes;
+/// it parses no schema and touches no bit offset. The manifest keys are in docs/gateway.md.
 
 #include "hypha/backend/handles.h"
 #include "hypha/hypha_ffi.h"
@@ -13,9 +13,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace hypha::fieldbus {
@@ -26,11 +28,10 @@ enum class Direction : uint8_t {
     Out = HYPHA_FIELDBUS_DIRECTION_OUT,  ///< Bus topic to fieldbus: the bridge subscribes.
 };
 
-/// @brief The fieldbus end of a route.
-enum class EndpointKind : uint8_t {
-    Udp = HYPHA_FIELDBUS_ENDPOINT_UDP,
-    Trdp = HYPHA_FIELDBUS_ENDPOINT_TRDP,
-    CanOpen = HYPHA_FIELDBUS_ENDPOINT_CAN_OPEN,
+/// @brief The byte order of a dataset's multi-byte fields.
+enum class Endianness : uint8_t {
+    Big = HYPHA_FIELDBUS_ENDIANNESS_BIG,
+    Little = HYPHA_FIELDBUS_ENDIANNESS_LITTLE,
 };
 
 /// @brief The container type of a dataset field.
@@ -56,28 +57,29 @@ enum class Health : uint8_t {
     Stagnant = HYPHA_FIELDBUS_HEALTH_STAGNANT,  ///< The alive field stood past `stagnation_ms`.
 };
 
-/// @brief A CANopen Object Dictionary entry.
-struct OdAddress
-{
-    uint16_t index{0};
-    uint8_t  subindex{0};
+/// @brief One scalar parameter value from a route's `[routes.endpoint]` table.
+using ParamValue = std::variant<std::string, int64_t, double, bool>;
 
-    bool operator==(const OdAddress&) const = default;
+/// @brief The opaque fieldbus end of a route: its transport name and scalar parameters.
+struct Endpoint
+{
+    std::string                       kind;  ///< Selects the bridge (e.g. "udp", "trdp", "mvb").
+    std::map<std::string, ParamValue> params;  ///< Transport-specific keys from `endpoint`.
 };
 
 /// @brief One field of a route: where its container sits in the dataset.
 struct Field
 {
-    std::string              msg;  ///< The ROS field path.
-    size_t                   offset{0};  ///< The container's first byte.
-    size_t                   size{0};  ///< The container's bytes.
-    Scalar                   scalar{Scalar::U8};
-    uint32_t                 bit{0};  ///< The first bit of a bit field.
-    uint32_t                 bits{0};  ///< The width of a bit field; 0 for the whole container.
-    std::optional<OdAddress> od;  ///< The entry of a CANopen route's field.
+    std::string                msg;  ///< The ROS field path.
+    size_t                     offset{0};  ///< The container's first byte.
+    size_t                     size{0};  ///< The container's bytes.
+    Scalar                     scalar{Scalar::U8};
+    uint32_t                   bit{0};  ///< The first bit of a bit field.
+    uint32_t                   bits{0};  ///< The width of a bit field; 0 for the whole container.
+    std::optional<std::string> address;  ///< Optional transport-specific address (e.g. OD entry).
 };
 
-/// @brief One route. The settings of the other endpoint kinds are zero.
+/// @brief One route, transport-agnostic.
 struct Route
 {
     size_t             index{0};  ///< The route's place in the manifest.
@@ -86,14 +88,10 @@ struct Route
     std::string        msgType;
     Direction          direction{Direction::In};
     size_t             qosDepth{0};
-    EndpointKind       endpoint{EndpointKind::Udp};
-    std::string        ip;  ///< UDP or TRDP address.
-    uint16_t           port{0};  ///< UDP port.
-    size_t             minLen{0};  ///< Least UDP datagram length; 0 for exactly datasetSize.
-    uint32_t           comId{0};  ///< TRDP ComId.
-    uint32_t           periodMs{0};  ///< TRDP cycle.
-    uint8_t            nodeId{0};  ///< CANopen node id.
+    Endianness         endianness{Endianness::Big};
+    Endpoint           endpoint;
     size_t             datasetSize{0};
+    size_t             minLen{0};  ///< Least incoming length; 0 for exactly datasetSize.
     std::vector<Field> fields;
 };
 

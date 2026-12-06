@@ -63,10 +63,10 @@ pub use cycle::{
     hypha_cycle_set_trigger, hypha_input_source_create, hypha_input_source_destroy,
 };
 pub use fieldbus::{
-    hypha_fieldbus_execute_rx, hypha_fieldbus_execute_tx, hypha_fieldbus_field_info,
-    hypha_fieldbus_manifest_destroy, hypha_fieldbus_manifest_info, hypha_fieldbus_manifest_load,
-    hypha_fieldbus_plan_compile, hypha_fieldbus_plan_destroy, hypha_fieldbus_plan_health,
-    hypha_fieldbus_plan_info, hypha_fieldbus_route_info,
+    hypha_fieldbus_endpoint_param_info, hypha_fieldbus_execute_rx, hypha_fieldbus_execute_tx,
+    hypha_fieldbus_field_info, hypha_fieldbus_manifest_destroy, hypha_fieldbus_manifest_info,
+    hypha_fieldbus_manifest_load, hypha_fieldbus_plan_compile, hypha_fieldbus_plan_destroy,
+    hypha_fieldbus_plan_health, hypha_fieldbus_plan_info, hypha_fieldbus_route_info,
 };
 pub use hypha_node::config::HyphaConfig;
 pub use hypha_node::cycle::{
@@ -77,9 +77,10 @@ pub use hypha_node::cycle::{
     HyphaInputSupervisionResult, HyphaSupervisionLimits, HyphaSupervisionReport,
 };
 pub use hypha_node::fieldbus::{
-    HyphaFieldbusDirection, HyphaFieldbusEndpoint, HyphaFieldbusFieldInfo, HyphaFieldbusHealth,
-    HyphaFieldbusManifest, HyphaFieldbusManifestInfo, HyphaFieldbusPlan, HyphaFieldbusPlanInfo,
-    HyphaFieldbusRouteInfo, HyphaFieldbusScalar,
+    HyphaFieldbusDirection, HyphaFieldbusEndianness, HyphaFieldbusEndpointParamInfo,
+    HyphaFieldbusFieldInfo, HyphaFieldbusHealth, HyphaFieldbusManifest, HyphaFieldbusManifestInfo,
+    HyphaFieldbusParamKind, HyphaFieldbusPlan, HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo,
+    HyphaFieldbusScalar,
 };
 
 pub use hypha_node::loan::HyphaLoan;

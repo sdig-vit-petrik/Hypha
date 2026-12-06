@@ -9,8 +9,8 @@
 use std::os::raw::c_char;
 use std::path::{Path, PathBuf};
 
-use hypha_fieldbus::field::ScalarType;
-use hypha_fieldbus::manifest::{Direction, Endpoint};
+use hypha_fieldbus::field::{Endianness, ScalarType};
+use hypha_fieldbus::manifest::{Direction, EndpointParam};
 use hypha_fieldbus::schema::msg_file_candidates;
 use hypha_fieldbus::{ConfigError, Health, Manifest, Plan, RosSchema, Route, TranslateError};
 
@@ -42,16 +42,28 @@ pub enum HyphaFieldbusDirection {
     Out = 1,
 }
 
-/// The fieldbus end of a route.
+/// The byte order of a dataset's multi-byte fields.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HyphaFieldbusEndpoint {
-    /// A UDP datagram: `ip`, `port`, `min_len`.
-    Udp = 0,
-    /// A TRDP process-data telegram: `com_id`, `ip`, `period_ms`.
-    Trdp = 1,
-    /// The Object Dictionary of a `CANopen` node: `node_id`.
-    CanOpen = 2,
+pub enum HyphaFieldbusEndianness {
+    /// Most significant byte first.
+    Big = 0,
+    /// Least significant byte first.
+    Little = 1,
+}
+
+/// The type of one parameter in a route's `[routes.endpoint]` table.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HyphaFieldbusParamKind {
+    /// `string_value` / `string_value_len`.
+    String = 0,
+    /// `int_value`.
+    Integer = 1,
+    /// `float_value`.
+    Float = 2,
+    /// `bool_value` (0 or 1).
+    Bool = 3,
 }
 
 /// The container type of a dataset field.
@@ -110,7 +122,8 @@ pub struct HyphaFieldbusManifestInfo {
     pub route_count: usize,
 }
 
-/// One route's settings. The fields of other endpoint kinds are zero.
+/// One route's settings, transport-agnostic. Endpoint parameters are read by index with
+/// `hypha_fieldbus_endpoint_param_info`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct HyphaFieldbusRouteInfo {
@@ -130,26 +143,43 @@ pub struct HyphaFieldbusRouteInfo {
     pub direction: HyphaFieldbusDirection,
     /// The queue depth of the bus endpoint.
     pub qos_depth: usize,
-    /// The fieldbus end.
-    pub endpoint: HyphaFieldbusEndpoint,
-    /// The address of a UDP or TRDP endpoint.
-    pub ip: *const c_char,
-    /// The bytes of `ip`, 0 for a `CANopen` endpoint.
-    pub ip_len: usize,
-    /// The UDP port.
-    pub port: u16,
-    /// The least UDP datagram length, 0 for exactly `dataset_size`.
-    pub min_len: usize,
-    /// The TRDP `ComId`.
-    pub com_id: u32,
-    /// The TRDP cycle in milliseconds.
-    pub period_ms: u32,
-    /// The `CANopen` node id.
-    pub node_id: u8,
+    /// The byte order of the dataset's multi-byte scalars.
+    pub endianness: HyphaFieldbusEndianness,
+    /// The opaque transport kind (`endpoint.kind`).
+    pub endpoint_kind: *const c_char,
+    /// The bytes of `endpoint_kind`.
+    pub endpoint_kind_len: usize,
+    /// The parameters in `endpoint`, indexed from 0.
+    pub endpoint_param_count: usize,
     /// The dataset's bytes.
     pub dataset_size: usize,
+    /// The least incoming payload length, 0 for exactly `dataset_size`.
+    pub min_len: usize,
     /// The fields, indexed from 0.
     pub field_count: usize,
+}
+
+/// One scalar parameter from a route's `[routes.endpoint]` table. Fields of the other
+/// kinds are zero or null.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct HyphaFieldbusEndpointParamInfo {
+    /// The parameter key.
+    pub key: *const c_char,
+    /// The bytes of `key`.
+    pub key_len: usize,
+    /// Which value field is active.
+    pub kind: HyphaFieldbusParamKind,
+    /// Active when `kind == String`.
+    pub string_value: *const c_char,
+    /// The bytes of `string_value`.
+    pub string_value_len: usize,
+    /// Active when `kind == Integer`.
+    pub int_value: i64,
+    /// Active when `kind == Float`.
+    pub float_value: f64,
+    /// Active when `kind == Bool` (0 or 1).
+    pub bool_value: u8,
 }
 
 /// One field of a route.
@@ -170,12 +200,10 @@ pub struct HyphaFieldbusFieldInfo {
     pub bit: u32,
     /// The width of a bit field, 0 for the whole container.
     pub bits: u32,
-    /// 1 when the field names an Object Dictionary entry.
-    pub has_od: u8,
-    /// The entry's index.
-    pub od_index: u16,
-    /// The entry's subindex.
-    pub od_subindex: u8,
+    /// The opaque transport-specific address string, null when absent.
+    pub address: *const c_char,
+    /// The bytes of `address`, 0 when absent.
+    pub address_len: usize,
 }
 
 /// A compiled plan's ROS type and sizes.
@@ -255,7 +283,8 @@ pub fn fieldbus_route_info(
     let (name, name_len) = text(&route.name);
     let (shm_topic, shm_topic_len) = text(&route.shm_topic);
     let (msg_type, msg_type_len) = text(&route.msg_type);
-    let mut info = HyphaFieldbusRouteInfo {
+    let (endpoint_kind, endpoint_kind_len) = text(&route.endpoint.kind);
+    Ok(HyphaFieldbusRouteInfo {
         name,
         name_len,
         shm_topic,
@@ -267,32 +296,56 @@ pub fn fieldbus_route_info(
             Direction::Out => HyphaFieldbusDirection::Out,
         },
         qos_depth: route.qos_depth,
-        endpoint: HyphaFieldbusEndpoint::Udp,
-        ip: std::ptr::null(),
-        ip_len: 0,
-        port: 0,
-        min_len: 0,
-        com_id: 0,
-        period_ms: 0,
-        node_id: 0,
+        endianness: match route.endianness {
+            Endianness::Big => HyphaFieldbusEndianness::Big,
+            Endianness::Little => HyphaFieldbusEndianness::Little,
+        },
+        endpoint_kind,
+        endpoint_kind_len,
+        endpoint_param_count: route.endpoint.params.len(),
         dataset_size: route.dataset_size,
+        min_len: route.min_len.unwrap_or(0),
         field_count: route.fields.len(),
+    })
+}
+
+/// Endpoint parameter `param` of route `route` of `manifest`.
+///
+/// # Errors
+/// `InvalidArgument` for an index past the last route or parameter.
+pub fn fieldbus_endpoint_param_info(
+    manifest: &HyphaFieldbusManifest,
+    route: usize,
+    param: usize,
+) -> Result<HyphaFieldbusEndpointParamInfo, Error> {
+    let (key, value) =
+        route_at(manifest, route)?.endpoint.params.get(param).ok_or(Error::InvalidArgument)?;
+    let (key, key_len) = text(key);
+    let mut info = HyphaFieldbusEndpointParamInfo {
+        key,
+        key_len,
+        kind: HyphaFieldbusParamKind::String,
+        string_value: std::ptr::null(),
+        string_value_len: 0,
+        int_value: 0,
+        float_value: 0.0,
+        bool_value: 0,
     };
-    match &route.endpoint {
-        Endpoint::Udp { ip, port, min_len } => {
-            (info.ip, info.ip_len) = text(ip);
-            info.port = *port;
-            info.min_len = min_len.unwrap_or(0);
+    match value {
+        EndpointParam::String(value) => {
+            (info.string_value, info.string_value_len) = text(value);
         }
-        Endpoint::Trdp { com_id, ip, period_ms } => {
-            info.endpoint = HyphaFieldbusEndpoint::Trdp;
-            (info.ip, info.ip_len) = text(ip);
-            info.com_id = *com_id;
-            info.period_ms = *period_ms;
+        EndpointParam::Integer(value) => {
+            info.kind = HyphaFieldbusParamKind::Integer;
+            info.int_value = *value;
         }
-        Endpoint::CanOpen { node_id } => {
-            info.endpoint = HyphaFieldbusEndpoint::CanOpen;
-            info.node_id = *node_id;
+        EndpointParam::Float(value) => {
+            info.kind = HyphaFieldbusParamKind::Float;
+            info.float_value = *value;
+        }
+        EndpointParam::Bool(value) => {
+            info.kind = HyphaFieldbusParamKind::Bool;
+            info.bool_value = u8::from(*value);
         }
     }
     Ok(info)
@@ -309,6 +362,7 @@ pub fn fieldbus_field_info(
 ) -> Result<HyphaFieldbusFieldInfo, Error> {
     let field = route_at(manifest, route)?.fields.get(field).ok_or(Error::InvalidArgument)?;
     let (msg, msg_len) = text(&field.msg);
+    let (address, address_len) = field.address.as_deref().map_or((std::ptr::null(), 0), text);
     let codec = field.codec;
     let bits = codec.bits.unwrap_or(hypha_fieldbus::field::BitRange { bit: 0, bits: 0 });
     Ok(HyphaFieldbusFieldInfo {
@@ -319,9 +373,8 @@ pub fn fieldbus_field_info(
         scalar: scalar_code(codec.scalar),
         bit: bits.bit,
         bits: bits.bits,
-        has_od: u8::from(field.od.is_some()),
-        od_index: field.od.map_or(0, |od| od.index),
-        od_subindex: field.od.map_or(0, |od| od.subindex),
+        address,
+        address_len,
     })
 }
 

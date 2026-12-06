@@ -25,9 +25,9 @@ class CanBridge final : public Bridge
 
     ~CanBridge() override;
 
-    fieldbus::EndpointKind kind() const override
+    std::string_view kind() const override
     {
-        return fieldbus::EndpointKind::CanOpen;
+        return "canopen";
     }
 
     /// Open the route's node; one node serves every route on it.
@@ -42,10 +42,19 @@ class CanBridge final : public Bridge
     void cycle() override;
 
   private:
+    struct OdEntry
+    {
+        uint16_t index{0};
+        uint8_t  subindex{0};
+        size_t   offset{0};
+        size_t   size{0};
+    };
+
     struct Entry
     {
         uint8_t              id{0};
         bool                 incoming{false};
+        std::vector<OdEntry> entries;
         std::vector<uint8_t> dataset;
     };
 

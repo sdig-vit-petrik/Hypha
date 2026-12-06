@@ -169,7 +169,8 @@ TEST_F(Trdp, TheDataSetListsEachContainerOnceAndTheGapsAsBytes)
 
     // Overlapping bit fields at offset 0 pick the wider container first.
     hypha::fieldbus::Route overlapping;
-    overlapping.comId = 2001;
+    overlapping.endpoint.kind = "trdp";
+    overlapping.endpoint.params["com_id"] = int64_t{2001};
     overlapping.datasetSize = 4;
     overlapping.fields = {
         {.msg = "a",
@@ -178,14 +179,14 @@ TEST_F(Trdp, TheDataSetListsEachContainerOnceAndTheGapsAsBytes)
          .scalar = hypha::fieldbus::Scalar::U8,
          .bit = 0,
          .bits = 4,
-         .od = std::nullopt},
+         .address = std::nullopt},
         {.msg = "b",
          .offset = 0,
          .size = 2,
          .scalar = hypha::fieldbus::Scalar::U16,
          .bit = 8,
          .bits = 8,
-         .od = std::nullopt},
+         .address = std::nullopt},
     };
     const DataSet wider = hypha::gateway::dataSetOf(overlapping);
     EXPECT_EQ(

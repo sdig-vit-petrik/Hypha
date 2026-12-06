@@ -55,7 +55,8 @@ TEST_F(Fieldbus, ARouteCompilesFromTheMsgPathAndTranslatesBothWays)
     const hypha::fieldbus::Route& command = manifest->routes().at(1);
     EXPECT_EQ(command.name, "door_command");
     EXPECT_EQ(command.direction, hypha::fieldbus::Direction::Out);
-    EXPECT_EQ(command.port, 5001);
+    EXPECT_EQ(command.endpoint.kind, "udp");
+    EXPECT_EQ(std::get<int64_t>(command.endpoint.params.at("port")), 5001);
     EXPECT_EQ(command.fields.at(1).bit, 7U);
 
     auto plan = hypha::fieldbus::Plan::compile(*manifest, command);

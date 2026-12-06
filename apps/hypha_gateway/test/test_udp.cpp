@@ -162,3 +162,28 @@ TEST(BoundPortRegistry, RoutesOnOnePortShareASocketThatCloses)
     EXPECT_EQ(registry.bound(), 0U);
     EXPECT_FALSE(registry.acquire("not an address", 1).has_value());
 }
+
+TEST_F(Udp, RefusesIpv6AndUnknownUdpEndpointParameters)
+{
+    const std::string base = "[[routes]]\nname = \"cmd\"\ndirection = \"out\"\nshm_topic = \""
+                           + gateway_test::topic("/cmd")
+                           + "\"\nmsg_type = \"train_msgs/DoorCommand\"\n"
+                             "endpoint = { kind = \"udp\", ip = \"127.0.0.1\", port = 5001 }\n"
+                           + gateway_test::DOOR_COMMAND_FIELDS;
+    for (const auto& [find, replace] : std::vector<std::pair<std::string, std::string>>{
+             {"127.0.0.1", "::1"},
+             {"port = 5001", "port = 5001, extra = true"},
+         }) {
+        std::string text = base;
+        text.replace(text.find(find), find.size(), replace);
+        auto manifest = gateway_test::manifest(text);
+        ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+        hypha::gateway::EndpointManager endpoints(*manifest);
+        hypha::gateway::UdpBridge       bridge(
+            endpoints, std::make_shared<hypha::gateway::BoundPortRegistry>()
+        );
+        auto added = bridge.add(manifest->routes().front());
+        EXPECT_FALSE(added.has_value()) << replace;
+        EXPECT_EQ(added.error().status, hypha::Status::InvalidArgument) << replace;
+    }
+}

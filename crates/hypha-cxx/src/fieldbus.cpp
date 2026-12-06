@@ -4,7 +4,6 @@
 #include "hypha/backend/text_readers.h"
 
 #include <string>
-#include <string_view>
 #include <utility>
 
 namespace hypha::fieldbus {
@@ -30,6 +29,30 @@ Error refusal(::HyphaStatus status)
     return Error{Status(status), backend::lastError()};
 }
 
+std::expected<std::pair<std::string, ParamValue>, Error>
+readEndpointParam(const HyphaFieldbusManifest* manifest, size_t route, size_t index)
+{
+    HyphaFieldbusEndpointParamInfo info{};
+    const ::HyphaStatus status = hypha_fieldbus_endpoint_param_info(manifest, route, index, &info);
+    if (status != HYPHA_STATUS_OK) {
+        return std::unexpected(refusal(status));
+    }
+    std::string key = copied(info.key, info.key_len);
+    switch (info.kind) {
+        case HYPHA_FIELDBUS_PARAM_KIND_STRING:
+            return std::make_pair(
+                std::move(key), ParamValue(copied(info.string_value, info.string_value_len))
+            );
+        case HYPHA_FIELDBUS_PARAM_KIND_INTEGER:
+            return std::make_pair(std::move(key), ParamValue(info.int_value));
+        case HYPHA_FIELDBUS_PARAM_KIND_FLOAT:
+            return std::make_pair(std::move(key), ParamValue(info.float_value));
+        case HYPHA_FIELDBUS_PARAM_KIND_BOOL:
+            return std::make_pair(std::move(key), ParamValue(info.bool_value != 0));
+    }
+    return std::unexpected(Error{Status::InvalidArgument, "unknown endpoint parameter kind"});
+}
+
 std::expected<Field, Error>
 readField(const HyphaFieldbusManifest* manifest, size_t route, size_t index)
 {
@@ -45,8 +68,8 @@ readField(const HyphaFieldbusManifest* manifest, size_t route, size_t index)
     field.scalar = static_cast<Scalar>(info.scalar);
     field.bit = info.bit;
     field.bits = info.bits;
-    if (info.has_od != 0) {
-        field.od = OdAddress{info.od_index, info.od_subindex};
+    if (info.address != nullptr && info.address_len != 0) {
+        field.address = copied(info.address, info.address_len);
     }
     return field;
 }
@@ -65,14 +88,18 @@ std::expected<Route, Error> readRoute(const HyphaFieldbusManifest* manifest, siz
     route.msgType = copied(info.msg_type, info.msg_type_len);
     route.direction = static_cast<Direction>(info.direction);
     route.qosDepth = info.qos_depth;
-    route.endpoint = static_cast<EndpointKind>(info.endpoint);
-    route.ip = copied(info.ip, info.ip_len);
-    route.port = info.port;
-    route.minLen = info.min_len;
-    route.comId = info.com_id;
-    route.periodMs = info.period_ms;
-    route.nodeId = info.node_id;
+    route.endianness = static_cast<Endianness>(info.endianness);
+    route.endpoint.kind = copied(info.endpoint_kind, info.endpoint_kind_len);
     route.datasetSize = info.dataset_size;
+    route.minLen = info.min_len;
+    for (size_t param = 0; param < info.endpoint_param_count; ++param) {
+        std::expected<std::pair<std::string, ParamValue>, Error> read =
+            readEndpointParam(manifest, index, param);
+        if (!read.has_value()) {
+            return std::unexpected(std::move(read.error()));
+        }
+        route.endpoint.params.emplace(std::move(read->first), std::move(read->second));
+    }
     for (size_t field = 0; field < info.field_count; ++field) {
         std::expected<Field, Error> read = readField(manifest, index, field);
         if (!read.has_value()) {

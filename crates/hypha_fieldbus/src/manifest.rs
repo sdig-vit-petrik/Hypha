@@ -1,12 +1,15 @@
 //! The route manifest: a TOML file of `[cycle]`, `[supervision]` and `[[routes]]`.
 //!
-//! The keys are listed in `docs/gateway.md`. Every key is checked: an unknown key, a
-//! missing required key, a value of the wrong type, a field outside its dataset, two
-//! fields on one bit and an integrity table that does not fit are each refused with the
-//! route and the key named.
+//! The manifest is transport-agnostic: each route's `endpoint` carries an opaque `kind`
+//! string and scalar parameters that the matching bridge validates, and each field may
+//! carry an opaque `address` string for transports that address entries by name or id.
+//!
+//! The keys are listed in `docs/gateway.md`. Every structural key is checked: an unknown
+//! key, a missing required key, a value of the wrong type, a field outside its dataset,
+//! two fields on one bit and an integrity table that does not fit are each refused with
+//! the route and the key named.
 
 use std::collections::BTreeSet;
-use std::net::{IpAddr, Ipv4Addr};
 
 use toml::{Table, Value};
 
@@ -44,41 +47,27 @@ pub enum Direction {
     Out,
 }
 
-/// The fieldbus end of a route.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Endpoint {
-    /// A UDP datagram: received on `ip:port` (in), sent to it (out).
-    Udp {
-        /// The address, unicast or multicast.
-        ip: String,
-        /// The port.
-        port: u16,
-        /// The least datagram length accepted, `None` for exactly the dataset size.
-        min_len: Option<usize>,
-    },
-    /// A TRDP process-data telegram.
-    Trdp {
-        /// The telegram's `ComId`.
-        com_id: u32,
-        /// The source (in) or destination (out) address.
-        ip: String,
-        /// The telegram's cycle in milliseconds.
-        period_ms: u32,
-    },
-    /// The Object Dictionary of a `CANopen` node. Each field names its entry.
-    CanOpen {
-        /// The node id, 1 to 127.
-        node_id: u8,
-    },
+/// One scalar parameter of a route's `[routes.endpoint]` table.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EndpointParam {
+    /// A UTF-8 string.
+    String(String),
+    /// A 64-bit signed integer.
+    Integer(i64),
+    /// A finite 64-bit float.
+    Float(f64),
+    /// A boolean.
+    Bool(bool),
 }
 
-/// An Object Dictionary entry, `0xIIII:SS` in the manifest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OdAddress {
-    /// The index.
-    pub index: u16,
-    /// The subindex.
-    pub subindex: u8,
+/// The fieldbus end of a route: an opaque transport `kind` and its scalar parameters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Endpoint {
+    /// The transport name that selects the bridge (e.g. `"udp"`, `"trdp"`, `"canopen"`, or
+    /// any custom bridge name).
+    pub kind: String,
+    /// The transport-specific parameters from the `endpoint` table, sorted by key.
+    pub params: Vec<(String, EndpointParam)>,
 }
 
 /// One field of a route.
@@ -88,8 +77,8 @@ pub struct RouteField {
     pub msg: String,
     /// Where it sits in the dataset and how it converts.
     pub codec: FieldCodec,
-    /// The Object Dictionary entry of a `CANopen` route's field.
-    pub od: Option<OdAddress>,
+    /// An optional transport-specific address string (e.g. `"0x2000:01"` for `CANopen`).
+    pub address: Option<String>,
 }
 
 /// The bytes a CRC covers.
@@ -138,6 +127,8 @@ pub struct Route {
     pub endianness: Endianness,
     /// The dataset's bytes.
     pub dataset_size: usize,
+    /// The least incoming payload length accepted, `None` for exactly `dataset_size`.
+    pub min_len: Option<usize>,
     /// The index of the field whose value must change, `alive_field`.
     pub alive_field: Option<usize>,
     /// The fields, in file order.
@@ -305,19 +296,16 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
     let endpoint_table =
         keys.table("endpoint")?.ok_or_else(|| keys.fail("`endpoint` is required"))?;
     let endpoint = parse_endpoint(endpoint_table, &name)?;
-    let is_canopen = matches!(endpoint, Endpoint::CanOpen { .. });
     let endianness = match keys.string("endianness")? {
-        None if is_canopen => Endianness::Little,
         None | Some("be") => Endianness::Big,
         Some("le") => Endianness::Little,
         Some(other) => {
             return Err(keys.fail(format!("`endianness` must be `be` or `le`, not `{other}`")));
         }
     };
-    if is_canopen && endianness == Endianness::Big {
-        return Err(keys.fail("a CANopen route is little-endian"));
-    }
     let declared_size: Option<usize> = keys.integer("dataset_size", 1)?;
+    let packed_layout = declared_size.is_none();
+    let min_len: Option<usize> = keys.integer("min_len", 1)?;
     let field_tables = match keys.get("fields") {
         Some(Value::Array(fields)) if !fields.is_empty() => fields,
         _ => return Err(keys.fail("`[[routes.fields]]` must hold at least one field")),
@@ -327,18 +315,22 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
     for (field_index, field) in field_tables.iter().enumerate() {
         let field_table = field.as_table().ok_or_else(|| keys.fail("a field must be a table"))?;
         let context = format!("route `{name}` field {field_index}");
-        let parsed = parse_field(field_table, &context, is_canopen, packed)?;
+        let parsed = parse_field(field_table, &context, packed_layout, packed)?;
         packed = packed.saturating_add(parsed.codec.scalar.width());
         fields.push(parsed);
     }
     let dataset_size =
-        resolve_dataset_size(is_canopen, declared_size, packed).map_err(|r| keys.fail(r))?;
+        resolve_dataset_size(declared_size, packed).map_err(|reason| keys.fail(reason))?;
     let integrity = match keys.table("integrity")? {
         None => Integrity::None,
         Some(table) => parse_integrity(table, &name)?,
     };
-    if is_canopen && integrity != Integrity::None {
-        return Err(keys.fail("a CANopen route has no dataset integrity check"));
+    if packed_layout && integrity != Integrity::None {
+        return Err(keys.fail("a packed route without `dataset_size` has no integrity check"));
+    }
+    if let Some(min_len) = min_len {
+        check_min_len(min_len, dataset_size, direction, packed_layout)
+            .map_err(|reason| keys.fail(reason))?;
     }
     check_layout(&fields, endianness, dataset_size, integrity)
         .map_err(|reason| invalid(format!("route `{name}`: {reason}")))?;
@@ -348,15 +340,6 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
             Some(check_alive(&fields, alive, direction).map_err(|reason| keys.fail(reason))?)
         }
     };
-    if let Endpoint::Udp { min_len: Some(min_len), .. } = endpoint {
-        if direction != Direction::In {
-            return Err(keys.fail("`min_len` needs `direction = \"in\"`"));
-        }
-        if min_len < dataset_size {
-            return Err(keys
-                .fail(format!("`min_len` = {min_len} is below `dataset_size` = {dataset_size}")));
-        }
-    }
     keys.finish()?;
     Ok(Route {
         name,
@@ -367,29 +350,37 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
         endpoint,
         endianness,
         dataset_size,
+        min_len,
         alive_field,
         fields,
         integrity,
     })
 }
 
-fn resolve_dataset_size(
-    is_canopen: bool,
-    declared_size: Option<usize>,
-    packed: usize,
-) -> Result<usize, String> {
-    match (is_canopen, declared_size) {
-        (true, None) if packed <= MAX_DATASET_SIZE => Ok(packed),
-        (true, None) => {
-            Err(format!("the packed CANopen dataset ({packed} bytes) is above {MAX_DATASET_SIZE}"))
-        }
-        (true, Some(_)) => {
-            Err(String::from("a CANopen route's dataset is its fields: drop `dataset_size`"))
-        }
-        (false, Some(size)) if size <= MAX_DATASET_SIZE => Ok(size),
-        (false, Some(size)) => Err(format!("`dataset_size` = {size} is above {MAX_DATASET_SIZE}")),
-        (false, None) => Err(String::from("`dataset_size` is required")),
+fn resolve_dataset_size(declared_size: Option<usize>, packed: usize) -> Result<usize, String> {
+    let size = declared_size.unwrap_or(packed);
+    if size > MAX_DATASET_SIZE {
+        return Err(format!("`dataset_size` = {size} is above {MAX_DATASET_SIZE}"));
     }
+    Ok(size)
+}
+
+fn check_min_len(
+    min_len: usize,
+    dataset_size: usize,
+    direction: Direction,
+    packed_layout: bool,
+) -> Result<(), String> {
+    if packed_layout {
+        return Err(String::from("`min_len` requires `dataset_size`"));
+    }
+    if direction != Direction::In {
+        return Err(String::from("`min_len` needs `direction = \"in\"`"));
+    }
+    if min_len < dataset_size {
+        return Err(format!("`min_len` = {min_len} is below `dataset_size` = {dataset_size}"));
+    }
+    Ok(())
 }
 
 fn check_alive(fields: &[RouteField], alive: &str, direction: Direction) -> Result<usize, String> {
@@ -410,52 +401,43 @@ fn check_alive(fields: &[RouteField], alive: &str, direction: Direction) -> Resu
 }
 
 fn parse_endpoint(table: &Table, route: &str) -> Result<Endpoint, ConfigError> {
-    let mut keys = Keys::new(table, format!("route `{route}` endpoint"));
-    let endpoint = match keys.required_string("kind")? {
-        "udp" => Endpoint::Udp {
-            ip: ipv4_address(&mut keys)?,
-            port: keys.required_integer("port", 1)?,
-            min_len: keys.integer("min_len", 1)?,
-        },
-        "trdp" => Endpoint::Trdp {
-            com_id: keys.required_integer("com_id", 0)?,
-            ip: address(&mut keys)?,
-            period_ms: keys.required_integer("period_ms", 1)?,
-        },
-        "canopen" => {
-            let node_id: u8 = keys.required_integer("node_id", 1)?;
-            if node_id > 127 {
-                return Err(keys.fail("`node_id` must be 1 to 127"));
-            }
-            Endpoint::CanOpen { node_id }
+    let context = format!("route `{route}` endpoint");
+    let kind = match table.get("kind") {
+        Some(Value::String(kind)) if !kind.is_empty() => kind.clone(),
+        Some(Value::String(_)) => {
+            return Err(invalid(format!("{context}: `kind` must not be empty")));
         }
-        other => {
-            return Err(
-                keys.fail(format!("`kind` must be `udp`, `trdp` or `canopen`, not `{other}`"))
-            );
-        }
+        Some(_) => return Err(invalid(format!("{context}: `kind` must be a string"))),
+        None => return Err(invalid(format!("{context}: `kind` is required"))),
     };
-    keys.finish()?;
-    Ok(endpoint)
-}
-
-fn ipv4_address(keys: &mut Keys<'_>) -> Result<String, ConfigError> {
-    let ip = keys.required_string("ip")?;
-    ip.parse::<Ipv4Addr>()
-        .map_err(|_| keys.fail(format!("`ip` = `{ip}` is not an IPv4 address")))?;
-    Ok(ip.to_owned())
-}
-
-fn address(keys: &mut Keys<'_>) -> Result<String, ConfigError> {
-    let ip = keys.required_string("ip")?;
-    ip.parse::<IpAddr>().map_err(|_| keys.fail(format!("`ip` = `{ip}` is not an address")))?;
-    Ok(ip.to_owned())
+    let mut params = Vec::with_capacity(table.len().saturating_sub(1));
+    for (key, value) in table {
+        if key == "kind" {
+            continue;
+        }
+        let param = match value {
+            Value::String(text) => EndpointParam::String(text.clone()),
+            Value::Integer(number) => EndpointParam::Integer(*number),
+            Value::Float(number) if number.is_finite() => EndpointParam::Float(*number),
+            Value::Float(_) => {
+                return Err(invalid(format!("{context}: `{key}` must be a finite number")));
+            }
+            Value::Boolean(flag) => EndpointParam::Bool(*flag),
+            _ => {
+                return Err(invalid(format!(
+                    "{context}: `{key}` must be a string, integer, float or boolean"
+                )));
+            }
+        };
+        params.push((key.clone(), param));
+    }
+    Ok(Endpoint { kind, params })
 }
 
 fn parse_field(
     table: &Table,
     context: &str,
-    is_canopen: bool,
+    packed_layout: bool,
     packed: usize,
 ) -> Result<RouteField, ConfigError> {
     let mut keys = Keys::new(table, context);
@@ -468,7 +450,7 @@ fn parse_field(
     let bits: Option<u32> = keys.integer("bits", 1)?;
     let bit_range = match (bit, bits) {
         (None, None) => None,
-        (bit, Some(bits)) if !scalar.is_float() && !is_canopen => {
+        (bit, Some(bits)) if !scalar.is_float() && !packed_layout => {
             if scalar == ScalarType::Bool && bits != 1 {
                 return Err(keys.fail("a `bool` bit field must have `bits = 1`"));
             }
@@ -483,7 +465,7 @@ fn parse_field(
             Some(BitRange { bit, bits })
         }
         (Some(_), None) => return Err(keys.fail("`bit` needs `bits`")),
-        _ => return Err(keys.fail("a float field or a CANopen entry has no bit range")),
+        _ => return Err(keys.fail("a float field or a packed route has no bit range")),
     };
     let scale = match keys.get("scale") {
         None => 1.0,
@@ -501,36 +483,26 @@ fn parse_field(
             }
         }
     };
-    let (offset, od) = if is_canopen {
+    let address = match keys.string("address")? {
+        None => None,
+        Some("") => return Err(keys.fail("`address` must not be empty")),
+        Some(text) => Some(text.to_owned()),
+    };
+    let offset = if packed_layout {
         if keys.get("offset").is_some() {
-            return Err(keys.fail("a CANopen field names `od`, not `offset`"));
+            return Err(keys.fail("a packed route without `dataset_size` takes no `offset`"));
         }
-        let od = keys.required_string("od")?;
-        (
-            packed,
-            Some(
-                parse_od(od)
-                    .ok_or_else(|| keys.fail(format!("`od` = `{od}` is not `0xIIII:SS`")))?,
-            ),
-        )
+        packed
     } else {
-        (keys.required_integer("offset", 0)?, None)
+        keys.required_integer("offset", 0)?
     };
     keys.finish()?;
-    Ok(RouteField { msg, codec: FieldCodec { offset, scalar, bits: bit_range, scale }, od })
+    Ok(RouteField { msg, codec: FieldCodec { offset, scalar, bits: bit_range, scale }, address })
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a scale is a small number")]
 fn int_to_f64(value: i64) -> f64 {
     value as f64
-}
-
-/// `0xIIII:SS` as an address.
-fn parse_od(text: &str) -> Option<OdAddress> {
-    let (index, subindex) = text.split_once(':')?;
-    let index = u16::from_str_radix(index.strip_prefix("0x")?, 16).ok()?;
-    let subindex = subindex.strip_prefix("0x").unwrap_or(subindex);
-    Some(OdAddress { index, subindex: u8::from_str_radix(subindex, 16).ok()? })
 }
 
 fn parse_integrity(table: &Table, route: &str) -> Result<Integrity, ConfigError> {
@@ -596,18 +568,9 @@ fn check_layout(
 ) -> Result<(), String> {
     let mut owner: Vec<[Option<usize>; 8]> = vec![[None; 8]; dataset_size];
     let mut msgs = BTreeSet::new();
-    let mut ods = BTreeSet::new();
     for (index, field) in fields.iter().enumerate() {
         if !msgs.insert(field.msg.as_str()) {
             return Err(format!("field {index} maps `{}` a second time", field.msg));
-        }
-        if let Some(od) = field.od
-            && !ods.insert((od.index, od.subindex))
-        {
-            return Err(format!(
-                "field {index} (`{}`) reuses CANopen entry `0x{:04X}:{:02X}`",
-                field.msg, od.index, od.subindex
-            ));
         }
         let codec = field.codec;
         let width = codec.scalar.width();

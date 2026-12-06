@@ -13,7 +13,7 @@ use hypha_wire::crc32::crc32_parts;
 
 use crate::error::{ConfigError, TranslateError};
 use crate::field::{Endianness, FieldCodec, Num, ScalarType};
-use crate::manifest::{Endpoint, Integrity, Route, crc_ranges};
+use crate::manifest::{Integrity, Route, crc_ranges};
 use crate::ros::{RosProgram, Slots};
 use crate::schema::RosSchema;
 use crate::supervision::{Health, Supervisor};
@@ -59,17 +59,13 @@ impl Plan {
             .map(|(index, field)| (field.msg.clone(), index))
             .collect();
         let ros = RosProgram::compile(&schema, &mapped).map_err(|error| error.within(&context))?;
-        let min_len = match route.endpoint {
-            Endpoint::Udp { min_len, .. } => min_len,
-            Endpoint::Trdp { .. } | Endpoint::CanOpen { .. } => None,
-        };
         Ok(Self {
             schema,
             ros,
             fields: route.fields.iter().map(|field| field.codec).collect(),
             order: route.endianness,
             dataset_size: route.dataset_size,
-            min_len,
+            min_len: route.min_len,
             integrity: route.integrity,
             alive_field: route.alive_field,
             supervisor: Supervisor::new(silence_ms, stagnation_ms, route.alive_field.is_some()),

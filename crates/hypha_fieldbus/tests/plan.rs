@@ -89,8 +89,9 @@ name = "r"
 direction = "in"
 shm_topic = "/t"
 msg_type = "train_msgs/DoorCommand"
-endpoint = { kind = "udp", ip = "127.0.0.1", port = 1, min_len = 6 }
+endpoint = { kind = "udp", ip = "127.0.0.1", port = 1 }
 dataset_size = 4
+min_len = 6
 [[routes.fields]]
 msg = "door_id"
 offset = 0

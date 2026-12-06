@@ -1,10 +1,56 @@
 #include "hypha_gateway/can.h"
 
+#include <charconv>
+#include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace hypha::gateway {
+
+namespace {
+
+struct OdAddress
+{
+    uint16_t index{0};
+    uint8_t  subindex{0};
+};
+
+std::optional<OdAddress> parseOdAddress(std::string_view text)
+{
+    const size_t colon = text.find(':');
+    if (colon == std::string_view::npos) {
+        return std::nullopt;
+    }
+    std::string_view indexText = text.substr(0, colon);
+    std::string_view subText = text.substr(colon + 1);
+    if (!indexText.starts_with("0x")) {
+        return std::nullopt;
+    }
+    indexText.remove_prefix(2);
+    if (subText.starts_with("0x")) {
+        subText.remove_prefix(2);
+    }
+    if (indexText.empty() || subText.empty()) {
+        return std::nullopt;
+    }
+    uint16_t index = 0;
+    const auto [indexEnd, indexErr] =
+        std::from_chars(indexText.data(), indexText.data() + indexText.size(), index, 16);
+    if (indexErr != std::errc{} || indexEnd != indexText.data() + indexText.size()) {
+        return std::nullopt;
+    }
+    uint8_t subindex = 0;
+    const auto [subEnd, subErr] =
+        std::from_chars(subText.data(), subText.data() + subText.size(), subindex, 16);
+    if (subErr != std::errc{} || subEnd != subText.data() + subText.size()) {
+        return std::nullopt;
+    }
+    return OdAddress{index, subindex};
+}
+
+}  // namespace
 
 CanBridge::~CanBridge()
 {
@@ -20,18 +66,68 @@ CanBridge::~CanBridge()
 
 std::expected<RouteId, fieldbus::Error> CanBridge::add(const fieldbus::Route& route)
 {
-    if (route.endpoint != fieldbus::EndpointKind::CanOpen) {
+    if (route.endpoint.kind != this->kind()) {
         return std::unexpected(
             fieldbus::Error{
                 Status::InvalidArgument, "route `" + route.name + "` is not a CANopen route"
             }
         );
     }
-    size_t& users = this->openNodes[route.nodeId];
+    if (route.endianness != fieldbus::Endianness::Little) {
+        return std::unexpected(
+            fieldbus::Error{
+                Status::InvalidArgument,
+                "route `" + route.name + "`: a CANopen route is little-endian"
+            }
+        );
+    }
+    EndpointParams params(route);
+    auto           nodeValue = params.requiredInt("node_id", 1, 127);
+    if (!nodeValue.has_value()) {
+        return std::unexpected(std::move(nodeValue.error()));
+    }
+    if (auto done = params.finish(); !done.has_value()) {
+        return std::unexpected(std::move(done.error()));
+    }
+    std::vector<OdEntry>                   entries;
+    std::set<std::pair<uint16_t, uint8_t>> seen;
+    entries.reserve(route.fields.size());
+    for (const fieldbus::Field& field : route.fields) {
+        if (!field.address.has_value()) {
+            return std::unexpected(
+                fieldbus::Error{
+                    Status::InvalidArgument,
+                    "route `" + route.name + "` field `" + field.msg + "`: `address` is required"
+                }
+            );
+        }
+        const std::optional<OdAddress> parsed = parseOdAddress(*field.address);
+        if (!parsed.has_value()) {
+            return std::unexpected(
+                fieldbus::Error{
+                    Status::InvalidArgument,
+                    "route `" + route.name + "` field `" + field.msg + "`: `address` = `"
+                        + *field.address + "` is not `0xIIII:SS`"
+                }
+            );
+        }
+        if (!seen.emplace(parsed->index, parsed->subindex).second) {
+            return std::unexpected(
+                fieldbus::Error{
+                    Status::InvalidArgument,
+                    "route `" + route.name + "` field `" + field.msg + "`: reuses CANopen entry `"
+                        + *field.address + "`"
+                }
+            );
+        }
+        entries.push_back(OdEntry{parsed->index, parsed->subindex, field.offset, field.size});
+    }
+    const auto nodeId = static_cast<uint8_t>(*nodeValue);
+    size_t&    users = this->openNodes[nodeId];
     if (users == 0) {
-        std::expected<void, std::string> opened = this->driver->open(route.nodeId);
+        std::expected<void, std::string> opened = this->driver->open(nodeId);
         if (!opened.has_value()) {
-            this->openNodes.erase(route.nodeId);
+            this->openNodes.erase(nodeId);
             return std::unexpected(
                 fieldbus::Error{Status::Backend, "route `" + route.name + "`: " + opened.error()}
             );
@@ -40,15 +136,16 @@ std::expected<RouteId, fieldbus::Error> CanBridge::add(const fieldbus::Route& ro
     std::expected<RouteId, fieldbus::Error> id = this->endpoints.add(route);
     if (!id.has_value()) {
         if (users == 0) {
-            this->driver->close(route.nodeId);
-            this->openNodes.erase(route.nodeId);
+            this->driver->close(nodeId);
+            this->openNodes.erase(nodeId);
         }
         return id;
     }
     users += 1;
     Entry node{
-        .id = route.nodeId,
+        .id = nodeId,
         .incoming = route.direction == fieldbus::Direction::In,
+        .entries = std::move(entries),
         .dataset = std::vector<uint8_t>(route.datasetSize),
     };
     this->routes.emplace(*id, std::move(node));
@@ -84,18 +181,13 @@ void CanBridge::cycle()
         return;
     }
     for (auto& [id, node] : this->routes) {
-        const fieldbus::Route* route = this->endpoints.route(id);
-        if (route == nullptr) {
-            continue;
-        }
         if (node.incoming) {
             bool read = true;
-            for (const fieldbus::Field& field : route->fields) {
+            for (const OdEntry& entry : node.entries) {
                 const std::span<uint8_t> value =
-                    std::span(node.dataset).subspan(field.offset, field.size);
-                read = read && field.od.has_value()
-                    && this->driver->read(node.id, field.od->index, field.od->subindex, value)
-                           .has_value();
+                    std::span(node.dataset).subspan(entry.offset, entry.size);
+                read = read
+                    && this->driver->read(node.id, entry.index, entry.subindex, value).has_value();
             }
             if (!read) {
                 this->endpoints.countRefused(id);
@@ -111,11 +203,9 @@ void CanBridge::cycle()
             continue;
         }
         bool wrote = true;
-        for (const fieldbus::Field& field : route->fields) {
-            const std::span<const uint8_t> value = dataset->subspan(field.offset, field.size);
-            if (!field.od.has_value()
-                || !this->driver->write(node.id, field.od->index, field.od->subindex, value)
-                        .has_value()) {
+        for (const OdEntry& entry : node.entries) {
+            const std::span<const uint8_t> value = dataset->subspan(entry.offset, entry.size);
+            if (!this->driver->write(node.id, entry.index, entry.subindex, value).has_value()) {
                 this->endpoints.countRefused(id);
                 wrote = false;
                 break;

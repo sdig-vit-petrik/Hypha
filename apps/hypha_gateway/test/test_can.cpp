@@ -82,17 +82,17 @@ std::string routes(const std::string& statusTopic, const std::string& commandTop
 {
     return "[[routes]]\nname = \"status\"\ndirection = \"in\"\nshm_topic = \"" + statusTopic
          + "\"\nmsg_type = \"train_msgs/DoorStatus\"\nendpoint = { kind = \"canopen\", node_id = 5 "
-           "}\n"
-           "[[routes.fields]]\nmsg = \"door_id\"\nod = \"0x2000:01\"\ntype = \"u16\"\n"
-           "[[routes.fields]]\nmsg = \"open\"\nod = \"0x2000:02\"\ntype = \"bool\"\n"
-           "[[routes.fields]]\nmsg = \"speed_kmh\"\nod = \"0x6044:00\"\ntype = \"i16\"\nscale = "
-           "0.1\n\n"
+           "}\nendianness = \"le\"\n"
+           "[[routes.fields]]\nmsg = \"door_id\"\naddress = \"0x2000:01\"\ntype = \"u16\"\n"
+           "[[routes.fields]]\nmsg = \"open\"\naddress = \"0x2000:02\"\ntype = \"bool\"\n"
+           "[[routes.fields]]\nmsg = \"speed_kmh\"\naddress = \"0x6044:00\"\ntype = \"i16\"\nscale "
+           "= 0.1\n\n"
            "[[routes]]\nname = \"command\"\ndirection = \"out\"\nshm_topic = \""
          + commandTopic
          + "\"\nmsg_type = \"train_msgs/DoorCommand\"\nendpoint = { kind = \"canopen\", node_id = "
-           "5 }\n"
-           "[[routes.fields]]\nmsg = \"door_id\"\nod = \"0x2100:01\"\ntype = \"u16\"\n"
-           "[[routes.fields]]\nmsg = \"release\"\nod = \"0x2100:02\"\ntype = \"bool\"\n";
+           "5 }\nendianness = \"le\"\n"
+           "[[routes.fields]]\nmsg = \"door_id\"\naddress = \"0x2100:01\"\ntype = \"u16\"\n"
+           "[[routes.fields]]\nmsg = \"release\"\naddress = \"0x2100:02\"\ntype = \"bool\"\n";
 }
 
 class Can : public ::testing::Test
@@ -195,4 +195,27 @@ TEST_F(Can, DestroyingTheBridgeClosesRemainingNodes)
         EXPECT_EQ(this->od->open, (std::set<uint8_t>{5}));
     }
     EXPECT_TRUE(this->od->open.empty());
+}
+
+TEST_F(Can, RefusesInvalidCanOpenEndpointAndFieldAddresses)
+{
+    const std::string base = routes(gateway_test::topic("/s"), gateway_test::topic("/c"));
+    const std::vector<std::pair<std::string, std::string>> badCases = {
+        {"node_id = 5", "node_id = 128"},
+        {"node_id = 5", "node_id = 5, extra = 1"},
+        {"endianness = \"le\"", "endianness = \"be\""},
+        {"address = \"0x2000:02\"", "address = \"8192:2\""},
+        {"address = \"0x2000:02\"", "address = \"0x2000:01\""},
+    };
+    for (const auto& [find, replace] : badCases) {
+        std::string text = base;
+        text.replace(text.find(find), find.size(), replace);
+        auto manifest = gateway_test::manifest(text);
+        ASSERT_TRUE(manifest.has_value()) << replace << ": " << manifest.error().reason;
+        hypha::gateway::EndpointManager endpoints(*manifest);
+        hypha::gateway::CanBridge       bridge(endpoints, std::make_unique<MockDriver>(this->od));
+        auto                            added = bridge.add(manifest->routes().front());
+        EXPECT_FALSE(added.has_value()) << replace;
+        EXPECT_EQ(added.error().status, hypha::Status::InvalidArgument) << replace;
+    }
 }
