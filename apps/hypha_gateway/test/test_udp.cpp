@@ -1,0 +1,150 @@
+// bus_udp_bridge (#637): a 127.0.0.1 loopback of both directions with schemas loaded from
+// .msg files at run time, a truncated datagram refused, and shared local ports.
+
+#include "hypha/raw_publisher.h"
+#include "hypha_gateway/udp.h"
+
+#include "support.h"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+using gateway_test::Collector;
+using hypha::gateway::UdpSocket;
+
+namespace {
+
+/// A free local port: bound once, then released for the bridge.
+uint16_t freePort()
+{
+    auto probe = UdpSocket::bind("127.0.0.1", 0);
+    return probe.has_value() ? probe->localPort() : 0;
+}
+
+std::string routes(
+    const std::string& statusTopic,
+    uint16_t           statusPort,
+    const std::string& commandTopic,
+    uint16_t           commandPort
+)
+{
+    return "[[routes]]\nname = \"status\"\ndirection = \"in\"\nshm_topic = \"" + statusTopic
+         + "\"\nmsg_type = \"train_msgs/DoorStatus\"\nendpoint = { kind = \"udp\", ip = "
+           "\"127.0.0.1\", port = "
+         + std::to_string(statusPort)
+         + " }\ndataset_size = 12\n"
+           "[[routes.fields]]\nmsg = \"door_id\"\noffset = 0\ntype = \"u16\"\n"
+           "[[routes.fields]]\nmsg = \"open\"\noffset = 2\nbit = 0\nbits = 1\ntype = \"u8\"\n"
+           "[[routes.fields]]\nmsg = \"speed_kmh\"\noffset = 3\ntype = \"u8\"\nscale = 0.5\n"
+           "[[routes.fields]]\nmsg = \"life_sign\"\noffset = 4\ntype = \"u32\"\n"
+           "[routes.integrity]\nkind = \"fcs32\"\ncrc_offset = 8\ncoverage = \"before_crc\"\n\n"
+           "[[routes]]\nname = \"command\"\ndirection = \"out\"\nshm_topic = \""
+         + commandTopic
+         + "\"\nmsg_type = \"train_msgs/DoorCommand\"\nendpoint = { kind = \"udp\", ip = "
+           "\"127.0.0.1\", port = "
+         + std::to_string(commandPort) + " }\n" + gateway_test::DOOR_COMMAND_FIELDS;
+}
+
+class Udp : public ::testing::Test
+{
+  protected:
+    hypha::Node node{"test_gateway_udp"};
+};
+
+}  // namespace
+
+TEST_F(Udp, BothDirectionsCrossTheLoopbackAndATruncatedDatagramIsRefused)
+{
+    auto receiver = UdpSocket::bind("127.0.0.1", 0);
+    ASSERT_TRUE(receiver.has_value()) << receiver.error().reason;
+    const uint16_t    statusPort = freePort();
+    const std::string statusTopic = gateway_test::topic("/status");
+    const std::string commandTopic = gateway_test::topic("/command");
+    auto              manifest = gateway_test::manifest(
+        routes(statusTopic, statusPort, commandTopic, receiver->localPort())
+    );
+    ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+    const hypha::fieldbus::Route& status = manifest->routes().at(0);
+    const hypha::fieldbus::Route& command = manifest->routes().at(1);
+
+    hypha::gateway::EndpointManager endpoints(*manifest);
+    hypha::gateway::UdpBridge       bridge(
+        endpoints, std::make_shared<hypha::gateway::BoundPortRegistry>()
+    );
+    auto statusId = bridge.add(status);
+    ASSERT_TRUE(statusId.has_value()) << statusId.error().reason;
+    auto commandId = bridge.add(command);
+    ASSERT_TRUE(commandId.has_value()) << commandId.error().reason;
+
+    // Fieldbus to bus: a datagram that the route's own plan sealed with its CRC.
+    Collector collector;
+    auto      subscriber = hypha::subscribeRawOfType(
+        statusTopic, gateway_test::rawTypeOf(*manifest, status), collector
+    );
+    ASSERT_TRUE(subscriber.has_value());
+    auto statusPlan = hypha::fieldbus::Plan::compile(*manifest, status);
+    ASSERT_TRUE(statusPlan.has_value());
+    const std::vector<uint8_t> message = gateway_test::doorStatus(3, true, 10.5F, 7);
+    std::array<uint8_t, 12>    datagram{};
+    ASSERT_EQ(statusPlan->transmit(message, datagram), 12U);
+    auto sender = UdpSocket::sender();
+    ASSERT_TRUE(sender.has_value());
+    ASSERT_TRUE(sender->sendTo("127.0.0.1", statusPort, datagram).has_value());
+    ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
+        bridge.cycle();
+        return !collector.seen->empty();
+    }));
+    EXPECT_EQ(collector.seen->front(), message);
+
+    ASSERT_TRUE(sender->sendTo("127.0.0.1", statusPort, std::span(datagram).first(11)).has_value());
+    ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
+        bridge.cycle();
+        return endpoints.counters(*statusId).refused == 1U;
+    }));
+    EXPECT_EQ(collector.seen->size(), 1U);
+
+    // Bus to fieldbus.
+    auto publisher = hypha::rawPublisher(commandTopic, gateway_test::rawTypeOf(*manifest, command));
+    ASSERT_TRUE(publisher.has_value());
+    ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
+        return publisher->subscriberCount() == 1U;
+    }));
+    ASSERT_EQ(publisher->publish(gateway_test::doorCommand(0x0102, true, 7)), hypha::Status::Ok);
+    std::array<uint8_t, 64> received{};
+    size_t                  length = 0;
+    ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
+        bridge.cycle();
+        length = receiver->receive(received).value_or(0);
+        return length != 0;
+    }));
+    ASSERT_EQ(length, 8U);
+    EXPECT_EQ(
+        std::vector<uint8_t>(received.begin(), received.begin() + 8),
+        (std::vector<uint8_t>{0x01, 0x02, 0x80, 0, 0, 0, 0, 7})
+    );
+
+    EXPECT_TRUE(bridge.remove(*statusId));
+    EXPECT_TRUE(bridge.remove(*commandId));
+    EXPECT_EQ(endpoints.size(), 0U);
+}
+
+TEST(BoundPortRegistry, RoutesOnOnePortShareASocketThatCloses)
+{
+    hypha::gateway::BoundPortRegistry registry;
+    auto                              first = registry.acquire("127.0.0.1", 0);
+    ASSERT_TRUE(first.has_value()) << first.error().reason;
+    auto second = registry.acquire("127.0.0.1", 0);
+    ASSERT_TRUE(second.has_value());
+    EXPECT_EQ(first->get(), second->get());
+    EXPECT_EQ(registry.bound(), 1U);
+    first->reset();
+    EXPECT_EQ(registry.bound(), 1U);
+    second->reset();
+    EXPECT_EQ(registry.bound(), 0U);
+    EXPECT_FALSE(registry.acquire("not an address", 1).has_value());
+}

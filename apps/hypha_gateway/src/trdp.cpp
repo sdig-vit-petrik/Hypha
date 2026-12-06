@@ -1,0 +1,177 @@
+#include "hypha_gateway/trdp.h"
+
+#include <algorithm>
+#include <string>
+#include <utility>
+
+namespace hypha::gateway {
+
+namespace {
+
+trdp::ElementType elementOf(fieldbus::Scalar scalar)
+{
+    switch (scalar) {
+        case fieldbus::Scalar::Bool:
+            return trdp::ElementType::Bool8;
+        case fieldbus::Scalar::U8:
+            return trdp::ElementType::UInt8;
+        case fieldbus::Scalar::U16:
+            return trdp::ElementType::UInt16;
+        case fieldbus::Scalar::U32:
+            return trdp::ElementType::UInt32;
+        case fieldbus::Scalar::U64:
+            return trdp::ElementType::UInt64;
+        case fieldbus::Scalar::I8:
+            return trdp::ElementType::Int8;
+        case fieldbus::Scalar::I16:
+            return trdp::ElementType::Int16;
+        case fieldbus::Scalar::I32:
+            return trdp::ElementType::Int32;
+        case fieldbus::Scalar::I64:
+            return trdp::ElementType::Int64;
+        case fieldbus::Scalar::F32:
+            return trdp::ElementType::Real32;
+        case fieldbus::Scalar::F64:
+            return trdp::ElementType::Real64;
+    }
+    return trdp::ElementType::UInt8;
+}
+
+void addBytes(trdp::DataSet& dataset, size_t count)
+{
+    if (count != 0) {
+        dataset.elements.push_back({trdp::ElementType::UInt8, static_cast<uint32_t>(count)});
+    }
+}
+
+fieldbus::Error driverRefusal(const fieldbus::Route& route, const std::string& reason)
+{
+    return fieldbus::Error{Status::Backend, "route `" + route.name + "`: " + reason};
+}
+
+}  // namespace
+
+trdp::DataSet dataSetOf(const fieldbus::Route& route)
+{
+    std::vector<const fieldbus::Field*> fields;
+    for (const fieldbus::Field& field : route.fields) {
+        fields.push_back(&field);
+    }
+    std::ranges::sort(fields, {}, &fieldbus::Field::offset);
+    trdp::DataSet dataset{.id = route.comId, .elements = {}, .size = route.datasetSize};
+    size_t        next = 0;
+    for (const fieldbus::Field* field : fields) {
+        // Bit fields share their container: it is listed once.
+        if (field->offset < next) {
+            continue;
+        }
+        addBytes(dataset, field->offset - next);
+        dataset.elements.push_back({elementOf(field->scalar), 1});
+        next = field->offset + field->size;
+    }
+    addBytes(dataset, route.datasetSize - std::min(next, route.datasetSize));
+    return dataset;
+}
+
+std::expected<RouteId, fieldbus::Error> TrdpBridge::add(const fieldbus::Route& route)
+{
+    if (route.endpoint != fieldbus::EndpointKind::Trdp) {
+        return std::unexpected(
+            fieldbus::Error{
+                Status::InvalidArgument, "route `" + route.name + "` is not a TRDP route"
+            }
+        );
+    }
+    const bool                       sink = route.direction == fieldbus::Direction::In;
+    const trdp::PdPort               port{route.comId, route.ip, route.periodMs};
+    const trdp::DataSet              dataset = dataSetOf(route);
+    std::expected<void, std::string> opened =
+        sink ? this->driver->openSink(port, dataset) : this->driver->openSource(port, dataset);
+    if (!opened.has_value()) {
+        return std::unexpected(driverRefusal(route, opened.error()));
+    }
+    std::expected<RouteId, fieldbus::Error> id = this->endpoints.add(route);
+    if (!id.has_value()) {
+        this->driver->close(route.comId);
+        return id;
+    }
+    Port entry{
+        .comId = route.comId,
+        .sink = sink,
+        .sending = false,
+        .seen = false,
+        .sequence = 0,
+        .buffer = std::vector<uint8_t>(sink ? route.datasetSize : 0),
+    };
+    this->ports.emplace(*id, std::move(entry));
+    return id;
+}
+
+bool TrdpBridge::remove(RouteId id)
+{
+    const auto found = this->ports.find(id);
+    if (found == this->ports.end()) {
+        return false;
+    }
+    this->driver->close(found->second.comId);
+    this->ports.erase(found);
+    return this->endpoints.remove(id);
+}
+
+void TrdpBridge::cycle()
+{
+    this->driver->process();
+    for (auto& [id, port] : this->ports) {
+        if (!port.sink) {
+            continue;
+        }
+        const trdp::PdReceive received = this->driver->get(port.comId, port.buffer);
+        switch (received.state) {
+            case trdp::PdState::NoData:
+                break;
+            case trdp::PdState::TimedOut:
+                this->endpoints.countStale(id);
+                break;
+            case trdp::PdState::Corrupt:
+                this->endpoints.countRefused(id);
+                break;
+            case trdp::PdState::Fresh:
+                if (port.seen && received.sequence == port.sequence) {
+                    this->endpoints.countStale(id);
+                    break;
+                }
+                port.seen = true;
+                port.sequence = received.sequence;
+                // A telegram longer than the buffer is refused before any byte is read.
+                if (received.size > port.buffer.size()) {
+                    this->endpoints.countRefused(id);
+                    break;
+                }
+                // A refused dataset is counted by the manager.
+                static_cast<void>(this->endpoints.publish(
+                    id, std::span<const uint8_t>(port.buffer).first(received.size)
+                ));
+                break;
+        }
+    }
+    for (auto& [id, port] : this->ports) {
+        if (port.sink) {
+            continue;
+        }
+        std::expected<std::span<const uint8_t>, fieldbus::Health> dataset =
+            this->endpoints.output(id);
+        if (dataset.has_value() && this->driver->put(port.comId, *dataset).has_value()) {
+            port.sending = true;
+            continue;
+        }
+        if (dataset.has_value()) {
+            this->endpoints.countRefused(id);
+        }
+        if (port.sending) {
+            this->driver->stop(port.comId);
+            port.sending = false;
+        }
+    }
+}
+
+}  // namespace hypha::gateway

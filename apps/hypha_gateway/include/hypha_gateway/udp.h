@@ -1,0 +1,132 @@
+#pragma once
+
+/// @file
+/// bus_udp_bridge: non-blocking IPv4 UDP sockets, a registry that shares one socket per
+/// local port, and the bridge's cycle over the UDP routes of a manifest.
+
+#include "hypha_gateway/bridge.h"
+#include "hypha_gateway/endpoint_manager.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace hypha::gateway {
+
+/// @brief A failed socket call: what was attempted and the errno text.
+struct SocketError
+{
+    std::string reason;
+};
+
+/// @brief One non-blocking IPv4 UDP socket. Move-only; the destructor closes it.
+class UdpSocket
+{
+  public:
+    /// A socket bound to @p ip and @p port. A multicast @p ip binds the port on every
+    /// interface and joins the group.
+    [[nodiscard]] static std::expected<UdpSocket, SocketError>
+    bind(const std::string& ip, uint16_t port);
+
+    /// An unbound socket that only sends.
+    [[nodiscard]] static std::expected<UdpSocket, SocketError> sender();
+
+    UdpSocket(const UdpSocket&) = delete;
+    UdpSocket& operator=(const UdpSocket&) = delete;
+
+    UdpSocket(UdpSocket&& other) noexcept : fd(std::exchange(other.fd, -1))
+    {
+    }
+
+    UdpSocket& operator=(UdpSocket&& other) noexcept;
+    ~UdpSocket();
+
+    /// The next datagram into @p buffer.
+    /// @return Its length, 0 when none is waiting, or an error. A datagram longer than
+    ///         @p buffer is an error and is dropped.
+    [[nodiscard]] std::expected<size_t, SocketError> receive(std::span<uint8_t> buffer) const;
+
+    /// Send @p bytes to @p ip and @p port as one datagram.
+    [[nodiscard]] std::expected<void, SocketError>
+    sendTo(const std::string& ip, uint16_t port, std::span<const uint8_t> bytes) const;
+
+    /// The port the socket is bound to, 0 when unbound.
+    uint16_t localPort() const;
+
+  private:
+    explicit UdpSocket(int descriptor) : fd(descriptor)
+    {
+    }
+
+    int fd{-1};
+};
+
+/// @brief One socket per local address and port, shared by the routes bound there.
+///        Thread-safe.
+class BoundPortRegistry
+{
+  public:
+    /// The socket bound to @p ip and @p port, bound on first use.
+    [[nodiscard]] std::expected<std::shared_ptr<UdpSocket>, SocketError>
+    acquire(const std::string& ip, uint16_t port);
+
+    /// The sockets still bound: a socket is released with its last holder.
+    size_t bound();
+
+  private:
+    std::mutex                                                           lock;
+    std::map<std::pair<std::string, uint16_t>, std::weak_ptr<UdpSocket>> sockets;
+};
+
+/// @brief bus_udp_bridge: the UDP routes of a manifest on an EndpointManager.
+class UdpBridge final : public Bridge
+{
+  public:
+    UdpBridge(EndpointManager& manager, std::shared_ptr<BoundPortRegistry> registry)
+        : endpoints(manager), ports(std::move(registry))
+    {
+    }
+
+    fieldbus::EndpointKind kind() const override
+    {
+        return fieldbus::EndpointKind::Udp;
+    }
+
+    /// Bind the route's port (incoming) or share the send socket (outgoing).
+    [[nodiscard]] std::expected<RouteId, fieldbus::Error>
+    add(const fieldbus::Route& route) override;
+
+    /// Remove a route, closing its port with its last route.
+    bool remove(RouteId id) override;
+
+    /// Publish every waiting datagram of the incoming routes, then send the dataset of
+    /// each outgoing route whose bus input is fresh.
+    void cycle() override;
+
+  private:
+    struct Bound
+    {
+        RouteId                    id;
+        std::shared_ptr<UdpSocket> socket;
+    };
+
+    EndpointManager&                   endpoints;
+    std::shared_ptr<BoundPortRegistry> ports;
+    std::vector<Bound>                 incoming;
+    std::vector<RouteId>               outgoing;
+    std::shared_ptr<UdpSocket>         sendSocket;
+    std::array<uint8_t, 65536>         buffer{};
+};
+
+/// @brief The BridgeFactory of bus_udp_bridge.
+std::expected<std::unique_ptr<Bridge>, fieldbus::Error> makeUdpBridge(EndpointManager& endpoints);
+
+}  // namespace hypha::gateway

@@ -11,6 +11,12 @@ manifest. It carries message bodies as opaque bytes. A bridged ROS 1 sample's tr
 bridge, because ROS 1 sends no send time. Options, manifest format and limits:
 [`apps/hypha_ros_bridge/README.md`](../../apps/hypha_ros_bridge/README.md).
 
+### `bus_udp_bridge`, `bus_trdp_bridge`, `bus_can_bridge` — connect fieldbuses and hypha topics
+
+Map UDP datagrams, TRDP process data or CANopen Object Dictionary entries to the fields of hypha
+messages, from a TOML manifest, with no compiled-in message type. The TRDP and CANopen bridges need
+an adapter of your stack. Running, manifest keys and limits: [gateway.md](../gateway.md).
+
 ### `hypha foxglove` — view the bus in Foxglove Studio
 
 Serves the bus over a WebSocket in the Foxglove protocol, so topics appear as channels in Foxglove Studio.
