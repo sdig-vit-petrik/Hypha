@@ -152,18 +152,26 @@ std::expected<RouteId, fieldbus::Error> TrdpBridge::add(const fieldbus::Route& r
             );
         }
     }
+    std::expected<RouteId, fieldbus::Error> id = this->endpoints.add(route);
+    if (!id.has_value()) {
+        return id;
+    }
+    const size_t datasetSize = this->endpoints.datasetSize(*id);
+    const trdp::DataSet dataset =
+        route.fields.empty()
+            ? trdp::DataSet{
+                  .id = comId,
+                  .elements = {{trdp::ElementType::UInt8, static_cast<uint32_t>(datasetSize)}},
+                  .size = datasetSize,
+              }
+            : dataSetOf(route);
     const bool                       sink = route.direction == fieldbus::Direction::In;
     const trdp::PdPort               port{comId, std::move(*ip), periodMs};
-    const trdp::DataSet              dataset = dataSetOf(route);
     std::expected<void, std::string> opened =
         sink ? this->driver->openSink(port, dataset) : this->driver->openSource(port, dataset);
     if (!opened.has_value()) {
+        static_cast<void>(this->endpoints.remove(*id));
         return std::unexpected(driverRefusal(route, opened.error()));
-    }
-    std::expected<RouteId, fieldbus::Error> id = this->endpoints.add(route);
-    if (!id.has_value()) {
-        this->driver->close(comId);
-        return id;
     }
     Port entry{
         .id = *id,
@@ -174,7 +182,7 @@ std::expected<RouteId, fieldbus::Error> TrdpBridge::add(const fieldbus::Route& r
         .sequence = 0,
         .lastState = trdp::PdState::NoData,
         .putFailed = false,
-        .buffer = std::vector<uint8_t>(sink ? route.datasetSize : 0),
+        .buffer = std::vector<uint8_t>(sink ? datasetSize : 0),
     };
     this->ports.push_back(std::move(entry));
     return id;

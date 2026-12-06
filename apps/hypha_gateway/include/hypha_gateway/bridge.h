@@ -106,10 +106,26 @@ class Bridge
     virtual hypha::HealthCheck health() const = 0;
 };
 
-/// @brief Collect the checks runGateway() publishes to `~/state`: one check per bridge,
-///        aggregated route supervision, and cycle overrun status.
+/// @brief A route waiting for a peer on the bus to publish its schema before binding.
+struct PendingRoute
+{
+    Bridge*                bridge{nullptr};
+    const fieldbus::Route* route{nullptr};
+};
+
+/// @brief Try to add each route in @p pending to its bridge. Routes whose schema is not on
+///        the bus yet (Status::NotAvailable) remain in @p pending; any other error returns
+///        at once. Returns the number of routes newly bound.
+[[nodiscard]] std::expected<size_t, fieldbus::Error>
+bindPendingRoutes(std::vector<PendingRoute>& pending);
+
+/// @brief Collect the checks runGateway() publishes to `~/state`: aggregated route
+///        supervision, cycle overrun status, pending schema waits, and one check per bridge.
 std::vector<hypha::HealthCheck> collectGatewayHealth(
-    const EndpointManager& endpoints, std::span<Bridge* const> bridges, uint64_t missedCycles
+    const EndpointManager&        endpoints,
+    std::span<Bridge* const>      bridges,
+    uint64_t                      missedCycles,
+    std::span<const PendingRoute> pending = {}
 );
 
 /// @brief Builds one bridge on the endpoint manager.
@@ -117,9 +133,10 @@ using BridgeFactory =
     std::function<std::expected<std::unique_ptr<Bridge>, fieldbus::Error>(EndpointManager&)>;
 
 /// @brief Run a gateway node: `<name> <manifest.toml> [node name]`.
-///        Loads the manifest, joins the bus, creates every bridge in @p factories, adds each
-///        route whose `endpoint.kind` matches a bridge, and runs one cycle per `1 / rate_hz`
-///        on the framework clock until the node stops.
+///        Loads the manifest, joins the bus, creates every bridge in @p factories, binds each
+///        route whose `endpoint.kind` matches a bridge (deferring routes whose live schema is
+///        not on the bus yet until a peer joins), and runs one cycle per `1 / rate_hz` on the
+///        framework clock until the node stops.
 /// @return 0 after a normal stop, 1 after a refused manifest, bridge, route or run,
 ///         2 for wrong arguments.
 int runGateway(

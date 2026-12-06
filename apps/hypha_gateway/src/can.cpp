@@ -90,6 +90,15 @@ std::expected<RouteId, fieldbus::Error> CanBridge::add(const fieldbus::Route& ro
     if (auto done = params.finish(); !done.has_value()) {
         return std::unexpected(std::move(done.error()));
     }
+    if (route.fields.empty()) {
+        return std::unexpected(
+            fieldbus::Error{
+                Status::InvalidArgument,
+                "route `" + route.name
+                    + "`: a CANopen route requires `[[routes.fields]]` with `address`"
+            }
+        );
+    }
     std::vector<OdEntry>                   entries;
     std::set<std::pair<uint16_t, uint8_t>> seen;
     entries.reserve(route.fields.size());

@@ -19,8 +19,8 @@ use hypha_wire::crc32::crc32_parts;
 
 use crate::error::{ConfigError, TranslateError};
 use crate::field::{Endianness, FieldCodec, Num, ScalarType, copy_swapped, read_ros_scalar};
-use crate::manifest::{Integrity, Route, crc_ranges};
-use crate::ros::{RosProgram, Slots};
+use crate::manifest::{Integrity, Route, RouteField, check_alive, check_layout, crc_ranges};
+use crate::ros::{RosProgram, Slots, packed_fields};
 use crate::schema::RosSchema;
 use crate::supervision::{Health, Supervisor};
 
@@ -85,21 +85,24 @@ impl Plan {
         stagnation_ms: u32,
     ) -> Result<Self, ConfigError> {
         let context = format!("route `{}`", route.name);
-        if schema.data_type != route.msg_type {
+        if !route.msg_type.is_empty() && schema.data_type != route.msg_type {
             return Err(ConfigError::Invalid(format!(
                 "{context}: the topic carries {}, the route names {}",
                 schema.data_type, route.msg_type
             )));
         }
-        let mapped: BTreeMap<String, usize> = route
-            .fields
+        let resolved = resolve_route_fields(route, &schema, &context)?;
+        let route_fields = resolved.fields;
+        let dataset_size = resolved.dataset_size;
+        let alive_field = resolved.alive_field;
+        let mapped: BTreeMap<String, usize> = route_fields
             .iter()
             .enumerate()
             .map(|(index, field)| (field.msg.clone(), index))
             .collect();
         let ros = RosProgram::compile(&schema, &mapped).map_err(|error| error.within(&context))?;
-        let fields: Vec<FieldCodec> = route.fields.iter().map(|field| field.codec).collect();
-        let ops = ros
+        let fields: Vec<FieldCodec> = route_fields.iter().map(|field| field.codec).collect();
+        let raw_ops: Vec<TransferOp> = ros
             .rx_leaves()
             .into_iter()
             .filter_map(|(ros_offset, ros_scalar, slot)| {
@@ -108,11 +111,12 @@ impl Plan {
                 Some(TransferOp { ros_offset, ros_scalar, slot, codec, mode })
             })
             .collect();
+        let ops = coalesce_ops(raw_ops, alive_field);
         let crc = match route.integrity {
             Integrity::None => None,
             Integrity::Fcs32 { crc_offset, coverage, byte_order } => {
                 let (crc_range, [first, second]) =
-                    crc_ranges(route.dataset_size, crc_offset, coverage)
+                    crc_ranges(dataset_size, crc_offset, coverage)
                         .ok_or_else(|| ConfigError::Invalid(format!("{context}: invalid CRC")))?;
                 Some(CrcPlan { crc_range, first, second, byte_order })
             }
@@ -127,11 +131,11 @@ impl Plan {
             written_len,
             fields,
             order: route.endianness,
-            dataset_size: route.dataset_size,
+            dataset_size,
             min_len: route.min_len,
             crc,
-            alive_field: route.alive_field,
-            supervisor: Supervisor::new(silence_ms, stagnation_ms, route.alive_field.is_some()),
+            alive_field,
+            supervisor: Supervisor::new(silence_ms, stagnation_ms, alive_field.is_some()),
         })
     }
 
@@ -329,6 +333,67 @@ impl Plan {
         slot.copy_from_slice(&bytes);
         Ok(())
     }
+}
+
+struct ResolvedFields<'a> {
+    fields: std::borrow::Cow<'a, [RouteField]>,
+    dataset_size: usize,
+    alive_field: Option<usize>,
+}
+
+fn resolve_route_fields<'a>(
+    route: &'a Route,
+    schema: &RosSchema,
+    context: &str,
+) -> Result<ResolvedFields<'a>, ConfigError> {
+    if !route.fields.is_empty() {
+        let alive_field = match route.alive_field.as_deref() {
+            None => None,
+            Some(name) => Some(
+                check_alive(&route.fields, name, route.direction)
+                    .map_err(|reason| ConfigError::Invalid(format!("{context}: {reason}")))?,
+            ),
+        };
+        return Ok(ResolvedFields {
+            fields: std::borrow::Cow::Borrowed(&route.fields),
+            dataset_size: route.dataset_size,
+            alive_field,
+        });
+    }
+    let (auto_fields, packed_size) =
+        packed_fields(schema).map_err(|error| error.within(context))?;
+    let dataset_size = if route.dataset_size == 0 { packed_size } else { route.dataset_size };
+    check_layout(&auto_fields, route.endianness, dataset_size, route.integrity)
+        .map_err(|reason| ConfigError::Invalid(format!("{context}: {reason}")))?;
+    let alive_field = match route.alive_field.as_deref() {
+        None => None,
+        Some(name) => Some(
+            check_alive(&auto_fields, name, route.direction)
+                .map_err(|reason| ConfigError::Invalid(format!("{context}: {reason}")))?,
+        ),
+    };
+    Ok(ResolvedFields { fields: std::borrow::Cow::Owned(auto_fields), dataset_size, alive_field })
+}
+
+/// Merge adjacent `DirectCopy` operations that are contiguous in both the ROS message and
+/// the fieldbus dataset (skipping the `alive_field` so TX still inspects it).
+fn coalesce_ops(ops: Vec<TransferOp>, alive_field: Option<usize>) -> Vec<TransferOp> {
+    let mut merged: Vec<TransferOp> = Vec::with_capacity(ops.len());
+    for op in ops {
+        if alive_field != Some(op.slot)
+            && let TransferMode::DirectCopy(width) = op.mode
+            && let Some(prev) = merged.last_mut()
+            && alive_field != Some(prev.slot)
+            && let TransferMode::DirectCopy(prev_width) = &mut prev.mode
+            && prev.ros_offset.checked_add(*prev_width) == Some(op.ros_offset)
+            && prev.codec.offset.checked_add(*prev_width) == Some(op.codec.offset)
+        {
+            *prev_width = prev_width.saturating_add(width);
+            continue;
+        }
+        merged.push(op);
+    }
+    merged
 }
 
 fn transfer_mode(codec: FieldCodec, ros_scalar: ScalarType, order: Endianness) -> TransferMode {

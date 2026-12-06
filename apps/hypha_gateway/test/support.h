@@ -35,7 +35,7 @@ manifest(const std::string& routes, const std::string& supervision = "")
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "gateway.toml";
     {
         std::ofstream file(path);
-        file << "msg_paths = [\"" HYPHA_GATEWAY_EXAMPLE_MSG "\", \"" HYPHA_STANDARD_MSG "\"]\n"
+        file << "msg_paths = [\"" HYPHA_GATEWAY_EXAMPLE_MSG "\"]\n"
              << "[cycle]\nrate_hz = 100\n"
              << supervision << "\n"
              << routes;

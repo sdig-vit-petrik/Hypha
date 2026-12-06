@@ -152,12 +152,39 @@ std::expected<void, fieldbus::Error> EndpointParams::finish() const
     return {};
 }
 
+std::expected<size_t, fieldbus::Error> bindPendingRoutes(std::vector<PendingRoute>& pending)
+{
+    std::vector<PendingRoute> remaining;
+    remaining.reserve(pending.size());
+    size_t bound = 0;
+    for (const PendingRoute& item : pending) {
+        if (item.bridge == nullptr || item.route == nullptr) {
+            continue;
+        }
+        std::expected<RouteId, fieldbus::Error> id = item.bridge->add(*item.route);
+        if (id.has_value()) {
+            bound += 1;
+            continue;
+        }
+        if (id.error().status == Status::NotAvailable) {
+            remaining.push_back(item);
+            continue;
+        }
+        return std::unexpected(std::move(id.error()));
+    }
+    pending = std::move(remaining);
+    return bound;
+}
+
 std::vector<hypha::HealthCheck> collectGatewayHealth(
-    const EndpointManager& endpoints, std::span<Bridge* const> bridges, uint64_t missedCycles
+    const EndpointManager&        endpoints,
+    std::span<Bridge* const>      bridges,
+    uint64_t                      missedCycles,
+    std::span<const PendingRoute> pending
 )
 {
     std::vector<hypha::HealthCheck> checks;
-    checks.reserve(std::min(bridges.size() + 2, MAX_REPORTED_CHECKS));
+    checks.reserve(std::min(bridges.size() + 3, MAX_REPORTED_CHECKS));
     checks.push_back(endpoints.supervisionHealth());
     checks.push_back(makeHealthCheck(
         "gateway/cycle",
@@ -165,6 +192,21 @@ std::vector<hypha::HealthCheck> collectGatewayHealth(
         missedCycles == 0 ? "ok (missed=0)"
                           : "overrun (missed=" + std::to_string(missedCycles) + ")"
     ));
+    if (!pending.empty()) {
+        std::string names;
+        for (size_t i = 0; i < pending.size(); ++i) {
+            if (pending[i].route == nullptr) {
+                continue;
+            }
+            if (!names.empty()) {
+                names += ", ";
+            }
+            names += pending[i].route->name;
+        }
+        checks.push_back(
+            makeHealthCheck("gateway/pending", HealthLevel::Warn, "awaiting schema: " + names)
+        );
+    }
     for (const Bridge* bridge : bridges) {
         if (bridge == nullptr || checks.size() >= MAX_REPORTED_CHECKS) {
             continue;
@@ -232,21 +274,20 @@ int runGateway(int argc, char** argv, const char* name, const std::vector<Bridge
             }
             bridges.push_back(std::move(*built));
         }
-        size_t added = 0;
+        std::vector<PendingRoute> pending;
         for (const fieldbus::Route& route : manifest->routes()) {
             Bridge* bridge = findBridge(bridges, route.endpoint.kind);
             if (bridge == nullptr) {
                 continue;
             }
-            std::expected<RouteId, fieldbus::Error> id = bridge->add(route);
-            if (!id.has_value()) {
-                report(name, id.error());
-                return 1;
-            }
-            added += 1;
+            pending.push_back(PendingRoute{.bridge = bridge, .route = &route});
         }
-        if (added == 0) {
+        if (pending.empty()) {
             report(name, std::string(argv[1]) + " has no route for any registered bridge");
+            return 1;
+        }
+        if (auto initial = bindPendingRoutes(pending); !initial.has_value()) {
+            report(name, initial.error());
             return 1;
         }
         const int64_t        period = 1'000'000'000 / static_cast<int64_t>(manifest->rateHz());
@@ -260,19 +301,39 @@ int runGateway(int argc, char** argv, const char* name, const std::vector<Bridge
                 bridge->cycle();
             }
         });
-        static_cast<void>(hypha::reportChecks(
-            GATEWAY_HEALTH_OWNER, collectGatewayHealth(endpoints, running, cycleTimer.missedCount())
-        ));
-        hypha::Timer healthTimer =
-            node.timer(Duration::fromSeconds(1), [&endpoints, running, cycleTimer] {
-                static_cast<void>(hypha::reportChecks(
-                    GATEWAY_HEALTH_OWNER,
-                    collectGatewayHealth(endpoints, running, cycleTimer.missedCount())
-                ));
-            });
-        const RunResult result = node.run();
+        const auto   publishHealth = [&endpoints, &running, &cycleTimer, &pending] {
+            static_cast<void>(hypha::reportChecks(
+                GATEWAY_HEALTH_OWNER,
+                collectGatewayHealth(endpoints, running, cycleTimer.missedCount(), pending)
+            ));
+        };
+        publishHealth();
+        hypha::Timer healthTimer = node.timer(Duration::fromSeconds(1), publishHealth);
+        while (hypha::ok() && !pending.empty()) {
+            const RunResult slice = node.runFor(Duration::fromMillis(100));
+            if (!slice.ok()) {
+                static_cast<void>(hypha::reportChecks(GATEWAY_HEALTH_OWNER, {}));
+                return 1;
+            }
+            if (!hypha::ok()) {
+                break;
+            }
+            std::expected<size_t, fieldbus::Error> bound = bindPendingRoutes(pending);
+            if (!bound.has_value()) {
+                report(name, bound.error());
+                static_cast<void>(hypha::reportChecks(GATEWAY_HEALTH_OWNER, {}));
+                return 1;
+            }
+            if (*bound > 0) {
+                publishHealth();
+            }
+        }
+        bool ok = true;
+        if (hypha::ok()) {
+            ok = node.run().ok();
+        }
         static_cast<void>(hypha::reportChecks(GATEWAY_HEALTH_OWNER, {}));
-        return result.ok() ? 0 : 1;
+        return ok ? 0 : 1;
     } catch (const std::exception& error) {
         report(name, error.what());
         return 1;

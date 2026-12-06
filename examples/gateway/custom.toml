@@ -1,6 +1,6 @@
 # hypha_custom_gateway: mixes a user-defined transport (`demo_bus`) with built-in `udp`
 # in one process. The keys are in docs/gateway.md.
-msg_paths = ["msg", "../../crates/hypha_msgs/msg"]
+msg_paths = ["msg"]
 
 [cycle]
 rate_hz = 100
@@ -36,28 +36,12 @@ msg = "life_sign"
 offset = 4
 type = "u32"
 
+# Omitting [[routes.fields]] byte-packs every field of the .msg schema in order.
 [[routes]]
 name = "udp_door_command_out"
 direction = "out"
 shm_topic = "/train/door_command"
 msg_type = "train_msgs/DoorCommand"
 endpoint = { kind = "udp", ip = "127.0.0.1", port = 5001 }
-dataset_size = 8
+endianness = "le"
 alive_field = "life_sign"
-
-[[routes.fields]]
-msg = "door_id"
-offset = 0
-type = "u16"
-
-[[routes.fields]]
-msg = "release"
-offset = 2
-bit = 7
-bits = 1
-type = "u8"
-
-[[routes.fields]]
-msg = "life_sign"
-offset = 4
-type = "u32"

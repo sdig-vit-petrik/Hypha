@@ -16,7 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use hypha_msgdef::spec::{Field, FieldType, Multiplicity};
 
 use crate::error::{ConfigError, TranslateError, invalid};
-use crate::field::{Num, ScalarType};
+use crate::field::{FieldCodec, Num, ScalarType};
+use crate::manifest::{MAX_DATASET_SIZE, RouteField};
 use crate::schema::RosSchema;
 
 /// One step of a program, in wire order.
@@ -226,6 +227,120 @@ impl Compiler<'_> {
                 }])
             }
         }
+    }
+}
+
+/// Derive byte-packed fields in declaration order for every leaf scalar of a fixed-size
+/// ROS schema. Refuses strings, variable arrays and empty messages.
+pub(crate) fn packed_fields(schema: &RosSchema) -> Result<(Vec<RouteField>, usize), ConfigError> {
+    let mut fields = Vec::new();
+    let mut offset = 0_usize;
+    pack_message(schema, schema.root().full().as_str(), "", 1, &mut offset, &mut fields)?;
+    if fields.is_empty() {
+        return Err(invalid(format!("{} has no fields to pack", schema.data_type)));
+    }
+    if offset > MAX_DATASET_SIZE {
+        return Err(invalid(format!(
+            "{} packs to {offset} bytes, above {MAX_DATASET_SIZE}",
+            schema.data_type
+        )));
+    }
+    Ok((fields, offset))
+}
+
+fn pack_message(
+    schema: &RosSchema,
+    type_name: &str,
+    prefix: &str,
+    depth: usize,
+    offset: &mut usize,
+    fields: &mut Vec<RouteField>,
+) -> Result<(), ConfigError> {
+    if depth > crate::schema::MAX_DEPTH {
+        return Err(invalid(format!("{type_name} nests too deep")));
+    }
+    let (package, name) = type_name.split_once('/').unwrap_or_default();
+    let spec = schema
+        .specs()
+        .get(&hypha_msgdef::spec::TypeName::new(package, name))
+        .ok_or_else(|| invalid(format!("{type_name} is not in the schema")))?;
+    for field in &spec.fields {
+        let path = format!("{prefix}{}", field.name);
+        match field.multiplicity {
+            Multiplicity::Unit => {
+                pack_value(schema, &field.field_type, &path, depth, offset, fields)?;
+            }
+            Multiplicity::Fixed(count) => {
+                for index in 0..count {
+                    pack_value(
+                        schema,
+                        &field.field_type,
+                        &format!("{path}[{index}]"),
+                        depth,
+                        offset,
+                        fields,
+                    )?;
+                }
+            }
+            Multiplicity::Variable => {
+                return Err(invalid(format!(
+                    "`{path}` is a variable array: auto-packed routes require fixed-size messages; list explicit `[[routes.fields]]` to map selected fields"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn pack_value(
+    schema: &RosSchema,
+    field_type: &FieldType,
+    path: &str,
+    depth: usize,
+    offset: &mut usize,
+    fields: &mut Vec<RouteField>,
+) -> Result<(), ConfigError> {
+    if let Some(scalar) = scalar_of(field_type) {
+        let next = offset
+            .checked_add(scalar.width())
+            .ok_or_else(|| invalid(format!("`{path}` exceeds maximum dataset size")))?;
+        fields.push(RouteField {
+            msg: path.to_owned(),
+            codec: FieldCodec { offset: *offset, scalar, bits: None, scale: 1.0 },
+            address: None,
+        });
+        *offset = next;
+        return Ok(());
+    }
+    match field_type {
+        FieldType::Time | FieldType::Duration => {
+            let scalar =
+                if *field_type == FieldType::Time { ScalarType::U32 } else { ScalarType::I32 };
+            for part in ["secs", "nsecs"] {
+                let next = offset
+                    .checked_add(4)
+                    .ok_or_else(|| invalid(format!("`{path}` exceeds maximum dataset size")))?;
+                fields.push(RouteField {
+                    msg: format!("{path}.{part}"),
+                    codec: FieldCodec { offset: *offset, scalar, bits: None, scale: 1.0 },
+                    address: None,
+                });
+                *offset = next;
+            }
+            Ok(())
+        }
+        FieldType::Message(nested) => pack_message(
+            schema,
+            &nested.full(),
+            &format!("{path}."),
+            depth.saturating_add(1),
+            offset,
+            fields,
+        ),
+        FieldType::Text => Err(invalid(format!(
+            "`{path}` is a string: auto-packed routes require fixed-size messages; list explicit `[[routes.fields]]` to map selected fields"
+        ))),
+        _ => Err(invalid(format!("`{path}` has no ROS wire type"))),
     }
 }
 

@@ -1,6 +1,6 @@
 # bus_udp_bridge: one door's status in from a UDP datagram, its command out to another.
 # The keys are in docs/gateway.md.
-msg_paths = ["msg", "../../crates/hypha_msgs/msg"]
+msg_paths = ["msg"]
 
 [cycle]
 rate_hz = 100

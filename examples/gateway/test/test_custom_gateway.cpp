@@ -65,6 +65,14 @@ TEST(GatewayExample, CustomBridgeTranslatesDatasetOntoTheBus)
     // ROS 1 DoorCommand: door_id u16 le, release bool, life_sign u32 le.
     const std::vector<uint8_t> expected{0x02, 0x01, 1, 7, 0, 0, 0};
     EXPECT_EQ(received->front(), expected);
+
+    // The second route in custom.toml omits [[routes.fields]] and auto-packs DoorCommand (7 B).
+    ASSERT_GE(manifest->routes().size(), 2U);
+    const hypha::fieldbus::Route& autoRoute = manifest->routes().at(1);
+    EXPECT_TRUE(autoRoute.fields.empty());
+    auto autoPlan = hypha::fieldbus::Plan::compile(*manifest, autoRoute);
+    ASSERT_TRUE(autoPlan.has_value()) << autoPlan.error().reason;
+    EXPECT_EQ(autoPlan->datasetSize(), 7U);
 }
 
 TEST(GatewayExample, CustomBridgeRefusesUnknownEndpointParameter)

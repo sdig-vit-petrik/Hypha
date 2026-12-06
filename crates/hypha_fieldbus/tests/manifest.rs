@@ -32,7 +32,7 @@ fn the_trdp_example_loads_to_its_golden_routes() {
     let manifest = common::example("trdp");
     assert_eq!(manifest.rate_hz, 100);
     assert_eq!(manifest.supervision, Supervision { silence_ms: 50, stagnation_ms: 200 });
-    assert_eq!(manifest.msg_paths, ["msg", "../../crates/hypha_msgs/msg"]);
+    assert_eq!(manifest.msg_paths, ["msg"]);
     let status = Route {
         name: "door_status".into(),
         direction: Direction::In,
@@ -80,7 +80,7 @@ fn the_trdp_example_loads_to_its_golden_routes() {
         endianness: Endianness::Big,
         dataset_size: 8,
         min_len: None,
-        alive_field: Some(2),
+        alive_field: Some("life_sign".into()),
         fields: vec![
             field("door_id", 0, ScalarType::U16, None, 1.0),
             field("release", 2, ScalarType::Bool, None, 1.0),
@@ -209,7 +209,11 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
         ("direction = \"out\"", "direction = \"up\"", "`direction` must be `in` or `out`"),
         ("shm_topic = \"/t\"\n", "", "`shm_topic` is required"),
         ("shm_topic = \"/t\"", "shm_topic = \"\"", "`shm_topic` must not be empty"),
-        ("msg_type = \"train_msgs/DoorCommand\"\n", "", "`msg_type` is required"),
+        (
+            "msg_type = \"train_msgs/DoorCommand\"",
+            "msg_type = \"\"",
+            "`msg_type` must not be empty",
+        ),
         ("kind = \"udp\"", "kind = \"\"", "`kind` must not be empty"),
         ("port = 5000", "port = [5000]", "must be a string, integer, float or boolean"),
         ("dataset_size = 8", "dataset_size = 70000", "is above 65507"),
@@ -280,4 +284,41 @@ fn a_packed_route_packs_fields_and_refuses_offsets_and_crc() {
         let error = parse_manifest(&valid.replacen(find, replace, 1)).expect_err(replace);
         assert!(error.reason().contains(reason), "`{replace}`: {error}");
     }
+}
+
+#[test]
+fn omitting_fields_creates_an_auto_packed_route() {
+    let text = r#"
+[cycle]
+rate_hz = 100
+
+[[routes]]
+name = "cmd"
+direction = "out"
+shm_topic = "/cmd"
+msg_type = "train_msgs/DoorCommand"
+endpoint = { kind = "udp", ip = "127.0.0.1", port = 5000 }
+endianness = "le"
+alive_field = "life_sign"
+"#;
+    let manifest = parse_manifest(text).expect("auto-packed route parses");
+    let route = manifest.routes.first().expect("one route");
+    assert!(route.fields.is_empty());
+    assert_eq!(route.dataset_size, 0);
+    assert_eq!(route.alive_field.as_deref(), Some("life_sign"));
+
+    let empty_fields = format!("{text}\nfields = []\n");
+    let error = parse_manifest(&empty_fields).expect_err("explicit empty fields array");
+    assert!(error.reason().contains("must hold at least one field"), "{error}");
+
+    let alive_on_in = text.replace("direction = \"out\"", "direction = \"in\"");
+    let error = parse_manifest(&alive_on_in).expect_err("alive_field on in route");
+    assert!(error.reason().contains("needs `direction = \"out\"`"), "{error}");
+
+    // Omitting both msg_type and [[routes.fields]] discovers the schema purely from the bus.
+    let bus_only = text.replace("msg_type = \"train_msgs/DoorCommand\"\n", "");
+    let manifest = parse_manifest(&bus_only).expect("route without msg_type parses");
+    let route = manifest.routes.first().expect("one route");
+    assert!(route.msg_type.is_empty());
+    assert!(route.fields.is_empty());
 }

@@ -415,12 +415,26 @@ pub fn fieldbus_plan_compile(
     let context = format!("route `{}`", route.name);
     let schema = match live_schema(node, route)? {
         Some(schema) => schema,
+        None if route.msg_type.is_empty() => {
+            return Err(refuse(
+                Error::NotAvailable,
+                &format!(
+                    "fieldbus: {context}: no live stream on {} yet (no `msg_type` configured)",
+                    route.shm_topic
+                ),
+            ));
+        }
         None => RosSchema::load(&route.msg_type, &mut |type_name| {
-            manifest.manifest.msg_paths.iter().find_map(|dir| {
-                let dir = manifest.base.join(dir);
-                let candidates = msg_file_candidates(&dir, type_name);
-                candidates.iter().find_map(|path| std::fs::read_to_string(path).ok())
-            })
+            manifest
+                .manifest
+                .msg_paths
+                .iter()
+                .find_map(|dir| {
+                    let dir = manifest.base.join(dir);
+                    let candidates = msg_file_candidates(&dir, type_name);
+                    candidates.iter().find_map(|path| std::fs::read_to_string(path).ok())
+                })
+                .or_else(|| hypha_msgs::msg_source(&type_name.full()).map(str::to_owned))
         })
         .map_err(|error| config_error(&error.within(&context)))?,
     };
@@ -442,14 +456,17 @@ fn live_schema(node: &HyphaNode, route: &Route) -> Result<Option<RosSchema>, Err
     let topic = &route.shm_topic;
     match hashes.as_slice() {
         [] => Ok(None),
-        [hash] => {
-            let identity = crate::schema::schema_resolve_hash(node, topic, *hash)?;
-            RosSchema::from_record(&identity.data_type, &identity.md5, &identity.definition)
-                .map(Some)
-                .map_err(|error| {
-                    refuse(Error::InvalidSchema, &format!("fieldbus: {topic}: {error}"))
-                })
-        }
+        [hash] => match crate::schema::schema_resolve_hash_now(node, topic, *hash) {
+            Ok(identity) => {
+                RosSchema::from_record(&identity.data_type, &identity.md5, &identity.definition)
+                    .map(Some)
+                    .map_err(|error| {
+                        refuse(Error::InvalidSchema, &format!("fieldbus: {topic}: {error}"))
+                    })
+            }
+            Err(Error::NotAvailable) => Ok(None),
+            Err(error) => Err(error),
+        },
         _ => Err(refuse(
             Error::InvalidSchema,
             &format!("fieldbus: {topic} carries {} schemas", hashes.len()),

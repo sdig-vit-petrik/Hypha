@@ -117,7 +117,7 @@ pub struct Route {
     pub direction: Direction,
     /// The bus topic.
     pub shm_topic: String,
-    /// The ROS type of the topic, `package/Name`.
+    /// The ROS type of the topic, `package/Name`, or empty to discover from a live stream.
     pub msg_type: String,
     /// The queue depth of the bus endpoint.
     pub qos_depth: usize,
@@ -125,13 +125,13 @@ pub struct Route {
     pub endpoint: Endpoint,
     /// The byte order of the dataset's fields.
     pub endianness: Endianness,
-    /// The dataset's bytes.
+    /// The dataset's bytes, or 0 when `fields` is empty and the size comes from the schema.
     pub dataset_size: usize,
     /// The least incoming payload length accepted, `None` for exactly `dataset_size`.
     pub min_len: Option<usize>,
-    /// The index of the field whose value must change, `alive_field`.
-    pub alive_field: Option<usize>,
-    /// The fields, in file order.
+    /// The name of the field whose value must change, `alive_field`.
+    pub alive_field: Option<String>,
+    /// The fields, in file order; empty means auto-pack every field of the ROS schema.
     pub fields: Vec<RouteField>,
     /// The dataset's integrity check.
     pub integrity: Integrity,
@@ -291,7 +291,11 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
     if shm_topic.is_empty() {
         return Err(keys.fail("`shm_topic` must not be empty"));
     }
-    let msg_type = keys.required_string("msg_type")?.to_owned();
+    let msg_type = match keys.string("msg_type")? {
+        None => String::new(),
+        Some(name) if !name.is_empty() => name.to_owned(),
+        Some(_) => return Err(keys.fail("`msg_type` must not be empty")),
+    };
     let qos_depth = keys.integer("qos_depth", 1)?.unwrap_or(4);
     let endpoint_table =
         keys.table("endpoint")?.ok_or_else(|| keys.fail("`endpoint` is required"))?;
@@ -306,18 +310,22 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
     let declared_size: Option<usize> = keys.integer("dataset_size", 1)?;
     let packed_layout = declared_size.is_none();
     let min_len: Option<usize> = keys.integer("min_len", 1)?;
-    let field_tables = match keys.get("fields") {
-        Some(Value::Array(fields)) if !fields.is_empty() => fields,
-        _ => return Err(keys.fail("`[[routes.fields]]` must hold at least one field")),
-    };
-    let mut fields = Vec::with_capacity(field_tables.len());
+    let mut fields = Vec::new();
     let mut packed = 0_usize;
-    for (field_index, field) in field_tables.iter().enumerate() {
-        let field_table = field.as_table().ok_or_else(|| keys.fail("a field must be a table"))?;
-        let context = format!("route `{name}` field {field_index}");
-        let parsed = parse_field(field_table, &context, packed_layout, packed)?;
-        packed = packed.saturating_add(parsed.codec.scalar.width());
-        fields.push(parsed);
+    match keys.get("fields") {
+        None => {}
+        Some(Value::Array(field_tables)) if !field_tables.is_empty() => {
+            fields.reserve(field_tables.len());
+            for (field_index, field) in field_tables.iter().enumerate() {
+                let field_table =
+                    field.as_table().ok_or_else(|| keys.fail("a field must be a table"))?;
+                let context = format!("route `{name}` field {field_index}");
+                let parsed = parse_field(field_table, &context, packed_layout, packed)?;
+                packed = packed.saturating_add(parsed.codec.scalar.width());
+                fields.push(parsed);
+            }
+        }
+        Some(_) => return Err(keys.fail("`[[routes.fields]]` must hold at least one field")),
     }
     let dataset_size =
         resolve_dataset_size(declared_size, packed).map_err(|reason| keys.fail(reason))?;
@@ -332,14 +340,11 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
         check_min_len(min_len, dataset_size, direction, packed_layout)
             .map_err(|reason| keys.fail(reason))?;
     }
-    check_layout(&fields, endianness, dataset_size, integrity)
-        .map_err(|reason| invalid(format!("route `{name}`: {reason}")))?;
-    let alive_field = match keys.string("alive_field")? {
-        None => None,
-        Some(alive) => {
-            Some(check_alive(&fields, alive, direction).map_err(|reason| keys.fail(reason))?)
-        }
-    };
+    if !fields.is_empty() || !packed_layout {
+        check_layout(&fields, endianness, dataset_size, integrity)
+            .map_err(|reason| invalid(format!("route `{name}`: {reason}")))?;
+    }
+    let alive_field = parse_alive_field(&mut keys, &fields, direction)?;
     keys.finish()?;
     Ok(Route {
         name,
@@ -355,6 +360,29 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
         fields,
         integrity,
     })
+}
+
+fn parse_alive_field(
+    keys: &mut Keys<'_>,
+    fields: &[RouteField],
+    direction: Direction,
+) -> Result<Option<String>, ConfigError> {
+    let Some(alive) = keys.string("alive_field")? else {
+        return Ok(None);
+    };
+    if fields.is_empty() {
+        if direction != Direction::Out {
+            return Err(
+                keys.fail("`alive_field` supervises a bus input: it needs `direction = \"out\"`")
+            );
+        }
+        if alive.is_empty() {
+            return Err(keys.fail("`alive_field` must not be empty"));
+        }
+    } else {
+        let _ = check_alive(fields, alive, direction).map_err(|reason| keys.fail(reason))?;
+    }
+    Ok(Some(alive.to_owned()))
 }
 
 fn resolve_dataset_size(declared_size: Option<usize>, packed: usize) -> Result<usize, String> {
@@ -383,7 +411,11 @@ fn check_min_len(
     Ok(())
 }
 
-fn check_alive(fields: &[RouteField], alive: &str, direction: Direction) -> Result<usize, String> {
+pub(crate) fn check_alive(
+    fields: &[RouteField],
+    alive: &str,
+    direction: Direction,
+) -> Result<usize, String> {
     if direction != Direction::Out {
         return Err(String::from(
             "`alive_field` supervises a bus input: it needs `direction = \"out\"`",
@@ -560,7 +592,7 @@ pub(crate) fn crc_ranges(
 
 /// Refuses a field outside the dataset, two fields on one bit, a field on the CRC, and a
 /// CRC outside the dataset or over nothing.
-fn check_layout(
+pub(crate) fn check_layout(
     fields: &[RouteField],
     order: Endianness,
     dataset_size: usize,

@@ -66,9 +66,14 @@ not build hypha from source.
 ## 3. Schema of a route
 
 A route compiles against the schema of its topic's live stream when a publisher or subscriber
-has opened it. A topic with streams of two schemas is refused (`InvalidSchema`). With no
-stream, the bridge reads `<dir>/<package>/msg/<Name>.msg`, then `<dir>/<package>/<Name>.msg`,
-for each directory of `msg_paths`. A relative directory is relative to the manifest file.
+has opened it. A topic with streams of two schemas is refused (`InvalidSchema`). If a route
+omits `msg_type` (or its `.msg` file is not on disk) and no peer has opened the topic yet,
+`runGateway()` keeps the route pending and retries between cycles until a driver node joins
+with its typed publisher or subscriber. With `msg_type` set and no live stream, the bridge
+reads `<dir>/<package>/msg/<Name>.msg`, then `<dir>/<package>/<Name>.msg`, for each directory
+of `msg_paths`, and falls back to hypha's built-in standard ROS 1 packages (`std_msgs`,
+`geometry_msgs`, `sensor_msgs`, `nav_msgs`, `diagnostic_msgs`, `tf2_msgs`, `rosgraph_msgs`,
+`hypha_msgs`). A relative directory is relative to the manifest file.
 
 ## 4. Manifest keys
 
@@ -88,16 +93,20 @@ Each `[[routes]]` entry:
 | `name` | Unique in the manifest. Required. |
 | `direction` | `in` (fieldbus to topic) or `out` (topic to fieldbus). Required. |
 | `shm_topic` | The hypha topic, non-empty. Required. |
-| `msg_type` | `package/Name` of the message. Required. |
+| `msg_type` | Optional `package/Name` of the message. Omit it to discover the schema purely from the driver node's live stream on `shm_topic`. |
 | `qos_depth` | Queue depth of an outgoing route's subscriber, at least 1. Default 4. |
 | `endpoint` | `{ kind = "<bridge>", ... }`: `kind` selects the bridge and any scalar keys (`string`, `int`, `float`, `bool`) pass to it. Built-in bridges: `udp` (`ip`, `port`), `trdp` (`com_id`, `ip`, `period_ms`), `canopen` (`node_id` 1 to 127). Required. |
 | `endianness` | `be` or `le` for the dataset's scalars. Default `be`; CANopen routes require `le`. |
-| `dataset_size` | Dataset bytes, at most 65507. Omit it (and field `offset`s) for a packed route whose dataset is its fields packed in order. |
+| `dataset_size` | Dataset bytes, at most 65507. Omit it (and field `offset`s) to byte-pack fields in order, or omit `[[routes.fields]]` altogether to byte-pack every field of a fixed-size `.msg` schema automatically. |
 | `min_len` | Incoming routes with `dataset_size` only: accept payloads of at least `min_len` bytes (`>= dataset_size`) and read the first `dataset_size` bytes. |
 | `alive_field` | The `msg` of a field of an outgoing route that changes with each message. An integer field only. |
 | `[routes.integrity]` | `kind = "fcs32"`, `crc_offset`, `coverage` (`before_crc`, `after_crc` or `all_except_crc`), `byte_order` (`le` default, or `be`). Requires `dataset_size`. |
 
-Each `[[routes.fields]]` entry:
+`[[routes.fields]]` is optional. When omitted, the gateway derives the byte-packed dataset
+layout from the ROS 1 `.msg` schema in declaration order (fixed-size messages only, including
+nested messages, fixed arrays, `time` and `duration`); little-endian contiguous scalars compile
+to a direct copy. Add `[[routes.fields]]` when a fieldbus protocol needs explicit offsets,
+bit fields, scaling, a subset of fields, or transport-specific `address` entries:
 
 | Key | Meaning |
 |---|---|
@@ -136,6 +145,7 @@ topic via `hypha::reportChecks()`. Any check at `Error` or `Stale` marks the gat
 |---|---|
 | `gateway/routes` | Aggregated outgoing route supervision (`Stale` on silent or stagnant, `Warn` while waiting) and route counters. |
 | `gateway/cycle` | Cycle timer overrun state (`Warn` when `missedCount() > 0`). |
+| `gateway/pending` | Present at `Warn` only while routes wait for a peer on the bus to publish their schema. |
 | `bridge/udp` | `Error` on a socket error in the last cycle; `Warn` after recovery from earlier socket errors. |
 | `bridge/trdp` | `Error` on a source `put()` failure; `Stale` on a timed-out sink; `Warn` on corrupt or awaiting data. |
 | `bridge/canopen` | `Error` on `BusState::Fault`; `Warn` on an Object Dictionary read or write error in the last cycle. |

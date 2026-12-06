@@ -23,15 +23,15 @@ using hypha_test::testTopic;
 
 namespace {
 
-/// A manifest of one route on @p topic that maps fields of std_msgs/Header and names no
-/// .msg directory: only a live stream gives it its schema.
+/// A manifest of one route on @p topic that maps fields of a non-standard custom message
+/// and names no .msg directory: only a live stream gives it its schema.
 std::string liveManifest(const std::string& topic)
 {
     const std::filesystem::path path = std::filesystem::temp_directory_path()
                                      / ("fieldbus_live_" + std::to_string(::getpid()) + ".toml");
     std::ofstream               file(path);
     file << "[cycle]\nrate_hz = 10\n\n[[routes]]\nname = \"live\"\ndirection = \"in\"\n"
-         << "shm_topic = \"" << topic << "\"\nmsg_type = \"std_msgs/Header\"\n"
+         << "shm_topic = \"" << topic << "\"\nmsg_type = \"custom_msgs/LiveHeader\"\n"
          << "endpoint = { kind = \"udp\", ip = \"127.0.0.1\", port = 7000 }\ndataset_size = 8\n"
          << "[[routes.fields]]\nmsg = \"seq\"\noffset = 0\ntype = \"u32\"\n"
          << "[[routes.fields]]\nmsg = \"stamp.secs\"\noffset = 4\ntype = \"u32\"\n";
@@ -98,11 +98,11 @@ TEST_F(Fieldbus, ARouteCompilesAgainstTheSchemaOfALiveStream)
     auto missing = hypha::fieldbus::Plan::compile(*manifest, route);
     ASSERT_FALSE(missing.has_value());
     EXPECT_EQ(missing.error().status, hypha::Status::NotAvailable);
-    EXPECT_NE(missing.error().reason.find("std_msgs/Header"), std::string::npos)
+    EXPECT_NE(missing.error().reason.find("custom_msgs/LiveHeader"), std::string::npos)
         << missing.error().reason;
 
     const hypha::RawType header{
-        .dataType = std_msgs::Header::TYPE_NAME,
+        .dataType = "custom_msgs/LiveHeader",
         .md5 = std_msgs::Header::MD5,
         .definition = ros::message_traits::Definition<std_msgs::Header>::value(),
     };

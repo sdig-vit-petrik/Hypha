@@ -435,3 +435,155 @@ TEST_F(Endpoints, HealthChecksReportToNodeStateAndMarkNodeDegraded)
 
     ASSERT_EQ(hypha::reportChecks(OWNER, {}), hypha::Status::Ok);
 }
+
+TEST_F(Endpoints, BuiltInStandardMessageAutoPacksWithoutMsgPathsOrFields)
+{
+    const std::string           topic = gateway_test::topic("/twist");
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "gateway_autopack.toml";
+    {
+        std::ofstream file(path);
+        file << "[cycle]\nrate_hz = 100\n\n"
+                "[[routes]]\nname = \"twist\"\ndirection = \"in\"\nshm_topic = \""
+             << topic
+             << "\"\nmsg_type = \"geometry_msgs/Twist\"\n"
+                "endpoint = { kind = \"udp\", ip = \"127.0.0.1\", port = 9 }\n"
+                "endianness = \"le\"\n";
+    }
+    auto loaded = hypha::fieldbus::Manifest::load(path.string());
+    std::filesystem::remove(path);
+    ASSERT_TRUE(loaded.has_value()) << loaded.error().reason;
+    const hypha::fieldbus::Route& route = loaded->routes().front();
+    EXPECT_TRUE(route.fields.empty());
+
+    hypha::gateway::EndpointManager endpoints(*loaded);
+    auto                            id = endpoints.add(route);
+    ASSERT_TRUE(id.has_value()) << id.error().reason;
+    EXPECT_EQ(endpoints.datasetSize(*id), 48U);
+
+    Collector collector;
+    auto      subscriber =
+        hypha::subscribeRawOfType(topic, gateway_test::rawTypeOf(*loaded, route), collector);
+    ASSERT_TRUE(subscriber.has_value());
+
+    std::array<uint8_t, 48> wire{};
+    wire[0] = 0x42;
+    wire[47] = 0x3F;
+    ASSERT_EQ(endpoints.publish(*id, wire), hypha::Status::Ok);
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        return !collector.seen->empty();
+    }));
+    EXPECT_EQ(collector.seen->front(), std::vector<uint8_t>(wire.begin(), wire.end()));
+}
+
+TEST_F(Endpoints, GatewayBindsBothDirectionsWhenATypedDriverJoinsLate)
+{
+    auto receiver = hypha::gateway::UdpSocket::bind("127.0.0.1", 0);
+    ASSERT_TRUE(receiver.has_value()) << receiver.error().reason;
+    uint16_t statusPort = 0;
+    {
+        auto probe = hypha::gateway::UdpSocket::bind("127.0.0.1", 0);
+        ASSERT_TRUE(probe.has_value()) << probe.error().reason;
+        statusPort = probe->localPort();
+    }
+
+    const std::string           cmdTopic = gateway_test::topic("/driver/cmd");
+    const std::string           statusTopic = gateway_test::topic("/driver/status");
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "gateway_late_join.toml";
+    {
+        // No msg_paths, no msg_type, no [[routes.fields]]: the gateway learns both schemas
+        // directly from the driver node once it joins the bus.
+        std::ofstream file(path);
+        file << "[cycle]\nrate_hz = 100\n\n"
+                "[[routes]]\nname = \"driver_cmd\"\ndirection = \"out\"\nshm_topic = \""
+             << cmdTopic << "\"\nendpoint = { kind = \"udp\", ip = \"127.0.0.1\", port = "
+             << receiver->localPort()
+             << " }\nendianness = \"be\"\n\n"
+                "[[routes]]\nname = \"driver_status\"\ndirection = \"in\"\nshm_topic = \""
+             << statusTopic
+             << "\"\nendpoint = { kind = \"udp\", ip = \"127.0.0.1\", port = " << statusPort
+             << " }\nendianness = \"be\"\n";
+    }
+    auto loaded = hypha::fieldbus::Manifest::load(path.string());
+    std::filesystem::remove(path);
+    ASSERT_TRUE(loaded.has_value()) << loaded.error().reason;
+
+    hypha::gateway::EndpointManager endpoints(*loaded);
+    hypha::gateway::UdpBridge       bridge(
+        endpoints, std::make_shared<hypha::gateway::BoundPortRegistry>()
+    );
+    std::vector<hypha::gateway::PendingRoute> pending{
+        {.bridge = &bridge, .route = &loaded->routes().at(0)},
+        {.bridge = &bridge, .route = &loaded->routes().at(1)},
+    };
+
+    // Gateway starts before the driver node: both routes stay pending and health warns.
+    auto initial = hypha::gateway::bindPendingRoutes(pending);
+    ASSERT_TRUE(initial.has_value()) << initial.error().reason;
+    EXPECT_EQ(*initial, 0U);
+    EXPECT_EQ(pending.size(), 2U);
+    std::array<hypha::gateway::Bridge*, 1> bridges{&bridge};
+    const auto waitingChecks = hypha::gateway::collectGatewayHealth(endpoints, bridges, 0, pending);
+    ASSERT_GE(waitingChecks.size(), 3U);
+    EXPECT_EQ(waitingChecks[2].name, "gateway/pending");
+    EXPECT_EQ(waitingChecks[2].level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Warn));
+
+    // Driver node joins later with its own custom message types (not on disk anywhere).
+    const hypha::RawType customCmd{
+        .dataType = "my_driver_msgs/CustomCmd",
+        .md5 = "463afa8e607c5c1ba4db5cef92b85527",
+        .definition = "uint16 door_id\nbool release\nuint32 life_sign\n",
+    };
+    const hypha::RawType customStatus{
+        .dataType = "my_driver_msgs/CustomStatus",
+        .md5 = "463afa8e607c5c1ba4db5cef92b85527",
+        .definition = "uint16 door_id\nbool release\nuint32 life_sign\n",
+    };
+    auto driverPub = hypha::rawPublisher(cmdTopic, customCmd);
+    ASSERT_TRUE(driverPub.has_value());
+    Collector driverSubInbox;
+    auto      driverSub =
+        hypha::subscribeRawOfType(statusTopic, customStatus, driverSubInbox, 0, hypha::defaultQos);
+    ASSERT_TRUE(driverSub.has_value()) << driverSub.error().name();
+
+    // Gateway retries between slices and automatically binds both directions.
+    auto bound = hypha::gateway::bindPendingRoutes(pending);
+    ASSERT_TRUE(bound.has_value()) << bound.error().reason;
+    EXPECT_EQ(*bound, 2U);
+    EXPECT_TRUE(pending.empty());
+
+    // Outgoing: driver publishes LE ROS 1 CustomCmd -> gateway sends BE bytes over UDP.
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        return driverPub->subscriberCount() == 1U;
+    }));
+    const std::vector<uint8_t> cmdMsg = gateway_test::doorCommand(0x0102, true, 7);
+    ASSERT_EQ(driverPub->publish(cmdMsg), hypha::Status::Ok);
+    std::array<uint8_t, 64> wireBuf{};
+    size_t                  wireLen = 0;
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        bridge.cycle();
+        auto got = receiver->receive(wireBuf);
+        if (got.has_value() && got->has_value()) {
+            wireLen = **got;
+            return true;
+        }
+        return false;
+    }));
+    ASSERT_EQ(wireLen, 7U);
+    EXPECT_EQ(
+        std::vector<uint8_t>(wireBuf.begin(), wireBuf.begin() + 7),
+        (std::vector<uint8_t>{0x01, 0x02, 1, 0, 0, 0, 7})
+    );
+
+    // Incoming: hardware sends BE UDP telegram -> gateway deserializes to LE ROS 1 CustomStatus.
+    auto hwSender = hypha::gateway::UdpSocket::sender();
+    ASSERT_TRUE(hwSender.has_value());
+    const std::array<uint8_t, 7> hwTelegram{0x03, 0x04, 1, 0, 0, 0, 9};
+    ASSERT_TRUE(hwSender->sendTo("127.0.0.1", statusPort, hwTelegram).has_value());
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        bridge.cycle();
+        return !driverSubInbox.seen->empty();
+    }));
+    EXPECT_EQ(driverSubInbox.seen->front(), gateway_test::doorCommand(0x0304, true, 9));
+}
