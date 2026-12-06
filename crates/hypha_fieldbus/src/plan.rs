@@ -11,6 +11,7 @@
 //!
 //! Neither allocates.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -51,6 +52,19 @@ struct CrcPlan {
     first: Range<usize>,
     second: Range<usize>,
     byte_order: Endianness,
+}
+
+impl CrcPlan {
+    /// The CRC of `dataset` as its bytes on the wire.
+    fn bytes(&self, dataset: &[u8]) -> [u8; 4] {
+        let first = dataset.get(self.first.clone()).unwrap_or_default();
+        let second = dataset.get(self.second.clone()).unwrap_or_default();
+        let crc = crc32_parts(&[first, second]);
+        match self.byte_order {
+            Endianness::Little => crc.to_le_bytes(),
+            Endianness::Big => crc.to_be_bytes(),
+        }
+    }
 }
 
 /// The compiled plan of one route, with the supervision state of its bus input.
@@ -248,22 +262,9 @@ impl Plan {
 
     #[inline]
     fn integrity_holds(&self, dataset: &[u8]) -> bool {
-        let Some(plan) = &self.crc else {
-            return true;
-        };
-        let Some(stored_bytes) = dataset.get(plan.crc_range.clone()) else {
-            return false;
-        };
-        let Ok(word): Result<[u8; 4], _> = stored_bytes.try_into() else {
-            return false;
-        };
-        let stored = match plan.byte_order {
-            Endianness::Little => u32::from_le_bytes(word),
-            Endianness::Big => u32::from_be_bytes(word),
-        };
-        let first = dataset.get(plan.first.clone()).unwrap_or_default();
-        let second = dataset.get(plan.second.clone()).unwrap_or_default();
-        crc32_parts(&[first, second]) == stored
+        self.crc.as_ref().is_none_or(|plan| {
+            dataset.get(plan.crc_range.clone()) == Some(plan.bytes(dataset).as_slice())
+        })
     }
 
     /// Write the CRC of `dataset` into it, when the route has one.
@@ -272,13 +273,7 @@ impl Plan {
         let Some(plan) = &self.crc else {
             return Ok(());
         };
-        let first = dataset.get(plan.first.clone()).unwrap_or_default();
-        let second = dataset.get(plan.second.clone()).unwrap_or_default();
-        let crc = crc32_parts(&[first, second]);
-        let bytes = match plan.byte_order {
-            Endianness::Little => crc.to_le_bytes(),
-            Endianness::Big => crc.to_be_bytes(),
-        };
+        let bytes = plan.bytes(dataset);
         let slot = dataset.get_mut(plan.crc_range.clone()).ok_or(TranslateError::Integrity)?;
         slot.copy_from_slice(&bytes);
         Ok(())
@@ -286,43 +281,33 @@ impl Plan {
 }
 
 struct ResolvedFields<'a> {
-    fields: std::borrow::Cow<'a, [RouteField]>,
+    fields: Cow<'a, [RouteField]>,
     dataset_size: usize,
     alive_field: Option<usize>,
 }
 
+/// The fields of `route`: the ones it lists, or every number of `schema` byte-packed.
 fn resolve_route_fields<'a>(
     route: &'a Route,
     schema: &RosSchema,
     context: &str,
 ) -> Result<ResolvedFields<'a>, ConfigError> {
-    if !route.fields.is_empty() {
-        let alive_field = match route.alive_field.as_deref() {
-            None => None,
-            Some(name) => Some(
-                check_alive(&route.fields, name, route.direction)
-                    .map_err(|reason| ConfigError::Invalid(format!("{context}: {reason}")))?,
-            ),
-        };
-        return Ok(ResolvedFields {
-            fields: std::borrow::Cow::Borrowed(&route.fields),
-            dataset_size: route.dataset_size,
-            alive_field,
-        });
-    }
-    let (auto_fields, packed_size) =
-        packed_fields(schema).map_err(|error| error.within(context))?;
-    let dataset_size = if route.dataset_size == 0 { packed_size } else { route.dataset_size };
-    check_layout(&auto_fields, route.endianness, dataset_size, route.integrity)
-        .map_err(|reason| ConfigError::Invalid(format!("{context}: {reason}")))?;
-    let alive_field = match route.alive_field.as_deref() {
-        None => None,
-        Some(name) => Some(
-            check_alive(&auto_fields, name, route.direction)
-                .map_err(|reason| ConfigError::Invalid(format!("{context}: {reason}")))?,
-        ),
+    let refused = |reason: String| ConfigError::Invalid(format!("{context}: {reason}"));
+    let (fields, dataset_size) = if route.fields.is_empty() {
+        let (fields, packed) = packed_fields(schema).map_err(|error| error.within(context))?;
+        let size = if route.dataset_size == 0 { packed } else { route.dataset_size };
+        check_layout(&fields, route.endianness, size, route.integrity).map_err(refused)?;
+        (Cow::Owned(fields), size)
+    } else {
+        (Cow::Borrowed(route.fields.as_slice()), route.dataset_size)
     };
-    Ok(ResolvedFields { fields: std::borrow::Cow::Owned(auto_fields), dataset_size, alive_field })
+    let alive_field = route
+        .alive_field
+        .as_deref()
+        .map(|name| check_alive(&fields, name, route.direction))
+        .transpose()
+        .map_err(refused)?;
+    Ok(ResolvedFields { fields, dataset_size, alive_field })
 }
 
 /// Merge adjacent `DirectCopy` operations that are contiguous in both the ROS message and

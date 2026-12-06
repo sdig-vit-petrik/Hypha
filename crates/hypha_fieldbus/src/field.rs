@@ -297,47 +297,20 @@ fn sign_extend(value: u64, bits: u32) -> i64 {
 /// The container bytes as an integer.
 #[inline]
 fn load(bytes: &[u8], order: Endianness) -> u64 {
-    match (bytes, order) {
-        (&[b0], _) => u64::from(b0),
-        (&[b0, b1], Endianness::Big) => u64::from(u16::from_be_bytes([b0, b1])),
-        (&[b0, b1], Endianness::Little) => u64::from(u16::from_le_bytes([b0, b1])),
-        (&[b0, b1, b2, b3], Endianness::Big) => u64::from(u32::from_be_bytes([b0, b1, b2, b3])),
-        (&[b0, b1, b2, b3], Endianness::Little) => u64::from(u32::from_le_bytes([b0, b1, b2, b3])),
-        (&[b0, b1, b2, b3, b4, b5, b6, b7], Endianness::Big) => {
-            u64::from_be_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
-        }
-        (&[b0, b1, b2, b3, b4, b5, b6, b7], Endianness::Little) => {
-            u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
-        }
-        (_, Endianness::Big) => bytes.iter().fold(0, |acc, &byte| (acc << 8) | u64::from(byte)),
-        (_, Endianness::Little) => {
-            bytes.iter().rev().fold(0, |acc, &byte| (acc << 8) | u64::from(byte))
-        }
+    let push = |value: u64, byte: &u8| (value << 8) | u64::from(*byte);
+    match order {
+        Endianness::Big => bytes.iter().fold(0, push),
+        Endianness::Little => bytes.iter().rev().fold(0, push),
     }
 }
 
 /// `value` into the container bytes.
 #[inline]
-#[expect(clippy::cast_possible_truncation, reason = "width matches the integer cast")]
 fn store(slot: &mut [u8], order: Endianness, value: u64) {
-    match (slot.len(), order) {
-        (1, _) => slot.copy_from_slice(&[value as u8]),
-        (2, Endianness::Big) => slot.copy_from_slice(&(value as u16).to_be_bytes()),
-        (2, Endianness::Little) => slot.copy_from_slice(&(value as u16).to_le_bytes()),
-        (4, Endianness::Big) => slot.copy_from_slice(&(value as u32).to_be_bytes()),
-        (4, Endianness::Little) => slot.copy_from_slice(&(value as u32).to_le_bytes()),
-        (8, Endianness::Big) => slot.copy_from_slice(&value.to_be_bytes()),
-        (8, Endianness::Little) => slot.copy_from_slice(&value.to_le_bytes()),
-        (width, _) => {
-            let little = value.to_le_bytes();
-            for (index, byte) in slot.iter_mut().enumerate() {
-                let position = match order {
-                    Endianness::Little => index,
-                    Endianness::Big => width.saturating_sub(index).saturating_sub(1),
-                };
-                *byte = little.get(position).copied().unwrap_or(0);
-            }
-        }
+    let little = value.to_le_bytes();
+    match order {
+        Endianness::Little => slot.iter_mut().zip(little).for_each(|(byte, part)| *byte = part),
+        Endianness::Big => slot.iter_mut().rev().zip(little).for_each(|(byte, part)| *byte = part),
     }
 }
 

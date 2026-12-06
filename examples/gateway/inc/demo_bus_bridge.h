@@ -11,6 +11,7 @@
 #include <expected>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -35,23 +36,10 @@ class DemoBusBridge final : public hypha::gateway::Bridge
     std::expected<hypha::gateway::RouteId, hypha::fieldbus::Error>
     add(const hypha::fieldbus::Route& route) override
     {
-        if (route.endpoint.kind != this->kind()) {
-            return std::unexpected(
-                hypha::fieldbus::Error{
-                    hypha::Status::InvalidArgument,
-                    "route `" + route.name + "` is not a demo_bus route"
-                }
-            );
-        }
-        hypha::gateway::EndpointParams params(route);
-        auto                           channel = params.requiredInt("channel", 0, 255);
-        if (!channel.has_value()) {
-            return std::unexpected(std::move(channel.error()));
-        }
-        auto loopback = params.optionalBool("loopback");
-        if (!loopback.has_value()) {
-            return std::unexpected(std::move(loopback.error()));
-        }
+        // The reader keeps the first refusal; finish() returns it, or names an unknown key.
+        hypha::gateway::EndpointParams params(route, this->kind());
+        const int64_t                  channel = params.requiredInt("channel", 0, 255);
+        const std::optional<bool>      loopback = params.optionalBool("loopback");
         if (auto done = params.finish(); !done.has_value()) {
             return std::unexpected(std::move(done.error()));
         }
@@ -62,9 +50,9 @@ class DemoBusBridge final : public hypha::gateway::Bridge
         this->routes.emplace(
             *id,
             Slot{
-                .channel = static_cast<uint8_t>(*channel),
+                .channel = static_cast<uint8_t>(channel),
                 .incoming = route.direction == hypha::fieldbus::Direction::In,
-                .loopback = loopback->value_or(false),
+                .loopback = loopback.value_or(false),
             }
         );
         return id;

@@ -218,35 +218,18 @@ size_t BoundPortRegistry::bound()
 
 std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& route)
 {
-    if (route.endpoint.kind != this->kind()) {
-        return std::unexpected(
-            fieldbus::Error{
-                Status::InvalidArgument, "route `" + route.name + "` is not a UDP route"
-            }
-        );
-    }
-    EndpointParams params(route);
-    auto           ip = params.requiredString("ip");
-    if (!ip.has_value()) {
-        return std::unexpected(std::move(ip.error()));
-    }
-    auto portValue = params.requiredInt("port", 1, 65535);
-    if (!portValue.has_value()) {
-        return std::unexpected(std::move(portValue.error()));
-    }
+    EndpointParams    params(route, this->kind());
+    const std::string ip = params.requiredString("ip");
+    const auto        port = static_cast<uint16_t>(params.requiredInt("port", 1, 65535));
     if (auto done = params.finish(); !done.has_value()) {
         return std::unexpected(std::move(done.error()));
     }
-    const auto port = static_cast<uint16_t>(*portValue);
-    UdpPeer    peer{};
+    UdpPeer peer{};
     if (route.direction == fieldbus::Direction::Out) {
-        std::expected<UdpPeer, SocketError> resolved = UdpSocket::resolve(*ip, port);
+        std::expected<UdpPeer, SocketError> resolved = UdpSocket::resolve(ip, port);
         if (!resolved.has_value()) {
             return std::unexpected(
-                fieldbus::Error{
-                    Status::InvalidArgument,
-                    "route `" + route.name + "`: " + resolved.error().reason
-                }
+                routeError(route, Status::InvalidArgument, resolved.error().reason)
             );
         }
         peer = *resolved;
@@ -256,9 +239,9 @@ std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& ro
     if (!id.has_value()) {
         return id;
     }
-    const auto refuse = [this, &id](Status status, std::string reason) {
+    const auto refuse = [this, &id, &route](Status status, const std::string& reason) {
         static_cast<void>(this->endpoints.remove(*id));
-        return std::unexpected(fieldbus::Error{status, std::move(reason)});
+        return std::unexpected(routeError(route, status, reason));
     };
     if (route.direction == fieldbus::Direction::Out) {
         if (this->sendSocket == nullptr) {
@@ -271,9 +254,9 @@ std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& ro
         this->outgoing.push_back(Remote{*id, peer});
         return id;
     }
-    std::expected<std::shared_ptr<UdpSocket>, SocketError> bound = this->ports->acquire(*ip, port);
+    std::expected<std::shared_ptr<UdpSocket>, SocketError> bound = this->ports->acquire(ip, port);
     if (!bound.has_value()) {
-        return refuse(Status::Backend, "route `" + route.name + "`: " + bound.error().reason);
+        return refuse(Status::Backend, bound.error().reason);
     }
     const Member member{*id, this->endpoints.datasetSize(*id), route.minLen};
     const auto existing = std::ranges::find_if(this->incoming, [&bound](const SocketGroup& group) {
@@ -289,8 +272,8 @@ std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& ro
             const fieldbus::Route* peerRoute = this->endpoints.route(other.id);
             return refuse(
                 Status::InvalidArgument,
-                "route `" + route.name + "`: shares " + *ip + ":" + std::to_string(port)
-                    + " with route `" + (peerRoute == nullptr ? std::string() : peerRoute->name)
+                "shares " + ip + ":" + std::to_string(port) + " with route `"
+                    + (peerRoute == nullptr ? std::string() : peerRoute->name)
                     + "`, and a datagram of one length fits both"
             );
         }

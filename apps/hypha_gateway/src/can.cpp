@@ -67,89 +67,46 @@ CanBridge::~CanBridge()
 
 std::expected<RouteId, fieldbus::Error> CanBridge::add(const fieldbus::Route& route)
 {
-    if (route.endpoint.kind != this->kind()) {
-        return std::unexpected(
-            fieldbus::Error{
-                Status::InvalidArgument, "route `" + route.name + "` is not a CANopen route"
-            }
-        );
-    }
-    if (route.endianness != fieldbus::Endianness::Little) {
-        return std::unexpected(
-            fieldbus::Error{
-                Status::InvalidArgument,
-                "route `" + route.name + "`: a CANopen route is little-endian"
-            }
-        );
-    }
-    EndpointParams params(route);
-    auto           nodeValue = params.requiredInt("node_id", 1, 127);
-    if (!nodeValue.has_value()) {
-        return std::unexpected(std::move(nodeValue.error()));
-    }
+    EndpointParams params(route, this->kind());
+    const auto     nodeId = static_cast<uint8_t>(params.requiredInt("node_id", 1, 127));
     if (auto done = params.finish(); !done.has_value()) {
         return std::unexpected(std::move(done.error()));
     }
+    const auto refuse = [&route](const std::string& reason) {
+        return std::unexpected(routeError(route, Status::InvalidArgument, reason));
+    };
+    if (route.endianness != fieldbus::Endianness::Little) {
+        return refuse("a CANopen route is little-endian");
+    }
     if (route.fields.empty()) {
-        return std::unexpected(
-            fieldbus::Error{
-                Status::InvalidArgument,
-                "route `" + route.name
-                    + "`: a CANopen route requires `[[routes.fields]]` with `address`"
-            }
-        );
+        return refuse("a CANopen route requires `[[routes.fields]]` with `address`");
     }
     std::vector<OdEntry>                   entries;
     std::set<std::pair<uint16_t, uint8_t>> seen;
     entries.reserve(route.fields.size());
     for (const fieldbus::Field& field : route.fields) {
+        const std::string name = "field `" + field.msg + "`: ";
         if (!field.address.has_value()) {
-            return std::unexpected(
-                fieldbus::Error{
-                    Status::InvalidArgument,
-                    "route `" + route.name + "` field `" + field.msg + "`: `address` is required"
-                }
-            );
+            return refuse(name + "`address` is required");
         }
         const std::optional<OdAddress> parsed = parseOdAddress(*field.address);
         if (!parsed.has_value()) {
-            return std::unexpected(
-                fieldbus::Error{
-                    Status::InvalidArgument,
-                    "route `" + route.name + "` field `" + field.msg + "`: `address` = `"
-                        + *field.address + "` is not `0xIIII:SS`"
-                }
-            );
+            return refuse(name + "`address` = `" + *field.address + "` is not `0xIIII:SS`");
         }
         if (field.bits != 0) {
-            return std::unexpected(
-                fieldbus::Error{
-                    Status::InvalidArgument,
-                    "route `" + route.name + "` field `" + field.msg
-                        + "`: a CANopen entry is a whole value, it takes no `bits`"
-                }
-            );
+            return refuse(name + "a CANopen entry is a whole value, it takes no `bits`");
         }
         if (!seen.emplace(parsed->index, parsed->subindex).second) {
-            return std::unexpected(
-                fieldbus::Error{
-                    Status::InvalidArgument,
-                    "route `" + route.name + "` field `" + field.msg + "`: reuses CANopen entry `"
-                        + *field.address + "`"
-                }
-            );
+            return refuse(name + "reuses CANopen entry `" + *field.address + "`");
         }
         entries.push_back(OdEntry{parsed->index, parsed->subindex, field.offset, field.size});
     }
-    const auto nodeId = static_cast<uint8_t>(*nodeValue);
-    size_t&    users = this->openNodes[nodeId];
+    size_t& users = this->openNodes[nodeId];
     if (users == 0) {
         std::expected<void, std::string> opened = this->driver->open(nodeId);
         if (!opened.has_value()) {
             this->openNodes.erase(nodeId);
-            return std::unexpected(
-                fieldbus::Error{Status::Backend, "route `" + route.name + "`: " + opened.error()}
-            );
+            return std::unexpected(routeError(route, Status::Backend, opened.error()));
         }
     }
     std::expected<RouteId, fieldbus::Error> id = this->endpoints.add(route);
@@ -274,27 +231,7 @@ hypha::HealthCheck CanBridge::health() const
 
 BridgeFactory canBridge(CanDriverFactory createDriver)
 {
-    return [create = std::move(createDriver)](
-               EndpointManager& endpoints
-           ) -> std::expected<std::unique_ptr<Bridge>, fieldbus::Error> {
-        if (!create) {
-            return std::unexpected(
-                fieldbus::Error{Status::InvalidArgument, "CANopen driver factory is empty"}
-            );
-        }
-        std::expected<std::unique_ptr<canopen::ICanOdDriver>, std::string> driver = create();
-        if (!driver.has_value()) {
-            return std::unexpected(
-                fieldbus::Error{Status::Backend, "CANopen driver: " + driver.error()}
-            );
-        }
-        if (*driver == nullptr) {
-            return std::unexpected(
-                fieldbus::Error{Status::Backend, "CANopen driver factory returned null"}
-            );
-        }
-        return std::make_unique<CanBridge>(endpoints, std::move(*driver));
-    };
+    return driverBridge<CanBridge, canopen::ICanOdDriver>("CANopen", std::move(createDriver));
 }
 
 }  // namespace hypha::gateway

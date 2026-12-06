@@ -8,15 +8,6 @@
 
 namespace hypha::gateway {
 
-namespace {
-
-fieldbus::Error driverRefusal(const fieldbus::Route& route, const std::string& reason)
-{
-    return fieldbus::Error{Status::Backend, "route `" + route.name + "`: " + reason};
-}
-
-}  // namespace
-
 TrdpBridge::~TrdpBridge()
 {
     if (this->driver == nullptr) {
@@ -29,49 +20,26 @@ TrdpBridge::~TrdpBridge()
 
 std::expected<RouteId, fieldbus::Error> TrdpBridge::add(const fieldbus::Route& route)
 {
-    if (route.endpoint.kind != this->kind()) {
-        return std::unexpected(
-            fieldbus::Error{
-                Status::InvalidArgument, "route `" + route.name + "` is not a TRDP route"
-            }
-        );
-    }
-    EndpointParams params(route);
-    auto comIdValue = params.requiredInt("com_id", 0, std::numeric_limits<uint32_t>::max());
-    if (!comIdValue.has_value()) {
-        return std::unexpected(std::move(comIdValue.error()));
-    }
-    auto ip = params.requiredString("ip");
-    if (!ip.has_value()) {
-        return std::unexpected(std::move(ip.error()));
-    }
-    if (ip->empty()) {
-        return std::unexpected(
-            fieldbus::Error{
-                Status::InvalidArgument,
-                "route `" + route.name + "` endpoint: `ip` must not be empty"
-            }
-        );
-    }
-    auto periodValue = params.requiredInt("period_ms", 1, std::numeric_limits<uint32_t>::max());
-    if (!periodValue.has_value()) {
-        return std::unexpected(std::move(periodValue.error()));
-    }
+    constexpr int64_t MAX = std::numeric_limits<uint32_t>::max();
+    EndpointParams    params(route, this->kind());
+    const auto        comId = static_cast<uint32_t>(params.requiredInt("com_id", 0, MAX));
+    std::string       ip = params.requiredString("ip");
+    const auto        periodMs = static_cast<uint32_t>(params.requiredInt("period_ms", 1, MAX));
     if (auto done = params.finish(); !done.has_value()) {
         return std::unexpected(std::move(done.error()));
     }
-    const auto comId = static_cast<uint32_t>(*comIdValue);
-    const auto periodMs = static_cast<uint32_t>(*periodValue);
-    for (const Port& existing : this->ports) {
-        if (existing.comId == comId) {
-            return std::unexpected(
-                fieldbus::Error{
-                    Status::InvalidArgument,
-                    "route `" + route.name + "`: ComId " + std::to_string(comId)
-                        + " is already open"
-                }
-            );
-        }
+    if (ip.empty()) {
+        return std::unexpected(
+            routeError(route, Status::InvalidArgument, "endpoint: `ip` must not be empty")
+        );
+    }
+    const bool open = std::ranges::any_of(this->ports, [comId](const Port& port) {
+        return port.comId == comId;
+    });
+    if (open) {
+        return std::unexpected(routeError(
+            route, Status::InvalidArgument, "ComId " + std::to_string(comId) + " is already open"
+        ));
     }
     std::expected<RouteId, fieldbus::Error> id = this->endpoints.add(route);
     if (!id.has_value()) {
@@ -79,12 +47,12 @@ std::expected<RouteId, fieldbus::Error> TrdpBridge::add(const fieldbus::Route& r
     }
     const size_t                     datasetSize = this->endpoints.datasetSize(*id);
     const bool                       sink = route.direction == fieldbus::Direction::In;
-    const trdp::PdPort               port{comId, std::move(*ip), periodMs, datasetSize};
+    const trdp::PdPort               port{comId, std::move(ip), periodMs, datasetSize};
     std::expected<void, std::string> opened =
         sink ? this->driver->openSink(port) : this->driver->openSource(port);
     if (!opened.has_value()) {
         static_cast<void>(this->endpoints.remove(*id));
-        return std::unexpected(driverRefusal(route, opened.error()));
+        return std::unexpected(routeError(route, Status::Backend, opened.error()));
     }
     Port entry{
         .id = *id,
@@ -245,27 +213,7 @@ hypha::HealthCheck TrdpBridge::health() const
 
 BridgeFactory trdpBridge(TrdpDriverFactory createDriver)
 {
-    return [create = std::move(createDriver)](
-               EndpointManager& endpoints
-           ) -> std::expected<std::unique_ptr<Bridge>, fieldbus::Error> {
-        if (!create) {
-            return std::unexpected(
-                fieldbus::Error{Status::InvalidArgument, "TRDP driver factory is empty"}
-            );
-        }
-        std::expected<std::unique_ptr<trdp::ITrdpDriver>, std::string> driver = create();
-        if (!driver.has_value()) {
-            return std::unexpected(
-                fieldbus::Error{Status::Backend, "TRDP driver: " + driver.error()}
-            );
-        }
-        if (*driver == nullptr) {
-            return std::unexpected(
-                fieldbus::Error{Status::Backend, "TRDP driver factory returned null"}
-            );
-        }
-        return std::make_unique<TrdpBridge>(endpoints, std::move(*driver));
-    };
+    return driverBridge<TrdpBridge, trdp::ITrdpDriver>("TRDP", std::move(createDriver));
 }
 
 }  // namespace hypha::gateway

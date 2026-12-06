@@ -40,41 +40,40 @@ inline hypha::HealthCheck makeHealthCheck(std::string name, HealthLevel level, s
     };
 }
 
-/// @brief Strict reader for a route's `[routes.endpoint]` parameters: checks types,
+/// @brief A refusal of @p route: "route `name`: reason".
+fieldbus::Error routeError(const fieldbus::Route& route, Status status, const std::string& reason);
+
+/// @brief Strict reader for a route's `[routes.endpoint]` parameters: checks the kind, types,
 ///        ranges and unknown keys so every bridge (built-in or custom) validates its own
-///        endpoint table consistently.
+///        endpoint table consistently. A getter that fails returns an empty value and keeps
+///        the first refusal: call finish() before using any value.
 class EndpointParams
 {
   public:
-    explicit EndpointParams(const fieldbus::Route& target) : route(target)
-    {
-    }
+    /// The parameters of @p target, read by the bridge of @p kind.
+    EndpointParams(const fieldbus::Route& target, std::string_view kind);
 
-    [[nodiscard]] std::expected<std::string, fieldbus::Error> requiredString(std::string_view key);
+    std::string                requiredString(std::string_view key);
+    int64_t                    requiredInt(std::string_view key, int64_t min, int64_t max);
+    std::optional<std::string> optionalString(std::string_view key);
+    std::optional<int64_t>     optionalInt(std::string_view key, int64_t min, int64_t max);
+    std::optional<double>      optionalFloat(std::string_view key);
+    std::optional<bool>        optionalBool(std::string_view key);
 
-    [[nodiscard]] std::expected<int64_t, fieldbus::Error>
-    requiredInt(std::string_view key, int64_t min, int64_t max);
-
-    [[nodiscard]] std::expected<std::optional<std::string>, fieldbus::Error>
-    optionalString(std::string_view key);
-
-    [[nodiscard]] std::expected<std::optional<int64_t>, fieldbus::Error>
-    optionalInt(std::string_view key, int64_t min, int64_t max);
-
-    [[nodiscard]] std::expected<std::optional<double>, fieldbus::Error>
-    optionalFloat(std::string_view key);
-
-    [[nodiscard]] std::expected<std::optional<bool>, fieldbus::Error>
-    optionalBool(std::string_view key);
-
-    /// Refuses any key in `route.endpoint.params` that was not read.
+    /// The first refusal: a route of another kind, a missing or wrong value, or a key in
+    /// `route.endpoint.params` that was not read.
     [[nodiscard]] std::expected<void, fieldbus::Error> finish() const;
 
   private:
-    fieldbus::Error fail(const std::string& reason) const;
+    /// The value of @p key when it holds a T; a refusal when it holds another type.
+    template <class T>
+    std::optional<T> find(std::string_view key, const char* what);
 
-    const fieldbus::Route& route;
-    std::set<std::string>  taken;
+    void fail(const std::string& reason);
+
+    const fieldbus::Route&         route;
+    std::set<std::string>          taken;
+    std::optional<fieldbus::Error> refusal;
 };
 
 /// @brief The fieldbus side of one bridge. Implement this class for any custom transport
@@ -132,6 +131,36 @@ std::vector<hypha::HealthCheck> collectGatewayHealth(
 /// @brief Builds one bridge on the endpoint manager.
 using BridgeFactory =
     std::function<std::expected<std::unique_ptr<Bridge>, fieldbus::Error>(EndpointManager&)>;
+
+/// @brief A BridgeFactory for a bridge @p BridgeT over a vendor driver that @p create makes.
+///        @p stack names the driver in a refusal.
+template <class BridgeT, class DriverT>
+BridgeFactory driverBridge(
+    std::string stack, std::function<std::expected<std::unique_ptr<DriverT>, std::string>()> create
+)
+{
+    return [stack = std::move(stack), create = std::move(create)](
+               EndpointManager& endpoints
+           ) -> std::expected<std::unique_ptr<Bridge>, fieldbus::Error> {
+        if (!create) {
+            return std::unexpected(
+                fieldbus::Error{Status::InvalidArgument, stack + " driver factory is empty"}
+            );
+        }
+        std::expected<std::unique_ptr<DriverT>, std::string> driver = create();
+        if (!driver.has_value()) {
+            return std::unexpected(
+                fieldbus::Error{Status::Backend, stack + " driver: " + driver.error()}
+            );
+        }
+        if (*driver == nullptr) {
+            return std::unexpected(
+                fieldbus::Error{Status::Backend, stack + " driver factory returned null"}
+            );
+        }
+        return std::make_unique<BridgeT>(endpoints, std::move(*driver));
+    };
+}
 
 /// @brief Run a gateway node: `<name> <manifest.toml> [node name]`.
 ///        Loads the manifest, joins the bus, creates every bridge in @p factories, binds each

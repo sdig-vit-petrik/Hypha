@@ -247,15 +247,9 @@ TEST_F(Endpoints, ACustomTransportBridgeUsesEndpointParamsAndFieldAddresses)
         std::expected<hypha::gateway::RouteId, hypha::fieldbus::Error>
         add(const hypha::fieldbus::Route& route) override
         {
-            hypha::gateway::EndpointParams params(route);
-            auto                           port = params.requiredInt("port", 0, 4095);
-            if (!port.has_value()) {
-                return std::unexpected(std::move(port.error()));
-            }
-            auto redundant = params.optionalBool("redundant");
-            if (!redundant.has_value()) {
-                return std::unexpected(std::move(redundant.error()));
-            }
+            hypha::gateway::EndpointParams params(route, this->kind());
+            const int64_t                  port = params.requiredInt("port", 0, 4095);
+            const std::optional<bool>      redundant = params.optionalBool("redundant");
             if (auto done = params.finish(); !done.has_value()) {
                 return std::unexpected(std::move(done.error()));
             }
@@ -263,8 +257,8 @@ TEST_F(Endpoints, ACustomTransportBridgeUsesEndpointParamsAndFieldAddresses)
             if (!id.has_value()) {
                 return id;
             }
-            this->mvbPort = *port;
-            this->isRedundant = redundant->value_or(false);
+            this->mvbPort = port;
+            this->isRedundant = redundant.value_or(false);
             this->routeId = *id;
             return id;
         }

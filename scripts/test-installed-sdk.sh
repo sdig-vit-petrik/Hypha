@@ -361,10 +361,8 @@ class CustomBusBridge final : public hypha::gateway::Bridge
     std::expected<hypha::gateway::RouteId, hypha::fieldbus::Error>
     add(const hypha::fieldbus::Route& route) override
     {
-        hypha::gateway::EndpointParams params(route);
-        if (auto ch = params.requiredInt("channel", 0, 255); !ch.has_value()) {
-            return std::unexpected(std::move(ch.error()));
-        }
+        hypha::gateway::EndpointParams params(route, this->kind());
+        static_cast<void>(params.requiredInt("channel", 0, 255));
         if (auto done = params.finish(); !done.has_value()) {
             return std::unexpected(std::move(done.error()));
         }
