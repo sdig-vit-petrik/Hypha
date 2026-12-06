@@ -28,10 +28,21 @@ struct SocketError
     std::string reason;
 };
 
+/// @brief A pre-resolved IPv4 UDP destination so sendTo() does no string parsing per packet.
+struct UdpPeer
+{
+    uint32_t ipv4NetworkOrder{0};
+    uint16_t portHostOrder{0};
+};
+
 /// @brief One non-blocking IPv4 UDP socket. Move-only; the destructor closes it.
 class UdpSocket
 {
   public:
+    /// Resolve @p ip and @p port once for repeated sendTo(const UdpPeer&, ...) calls.
+    [[nodiscard]] static std::expected<UdpPeer, SocketError>
+    resolve(const std::string& ip, uint16_t port);
+
     /// A socket bound to @p ip and @p port. A multicast @p ip binds the port on every
     /// interface and joins the group.
     [[nodiscard]] static std::expected<UdpSocket, SocketError>
@@ -55,6 +66,10 @@ class UdpSocket
     ///         error. A datagram longer than @p buffer is an error and is dropped.
     [[nodiscard]] std::expected<std::optional<size_t>, SocketError>
     receive(std::span<uint8_t> buffer) const;
+
+    /// Send @p bytes to @p peer as one datagram (no address parsing on the hot path).
+    [[nodiscard]] std::expected<void, SocketError>
+    sendTo(const UdpPeer& peer, std::span<const uint8_t> bytes) const;
 
     /// Send @p bytes to @p ip and @p port as one datagram.
     [[nodiscard]] std::expected<void, SocketError>
@@ -113,27 +128,30 @@ class UdpBridge final : public Bridge
     /// each outgoing route whose bus input is fresh.
     void cycle() override;
 
+    hypha::HealthCheck health() const override;
+
   private:
-    struct Bound
+    struct SocketGroup
     {
-        RouteId                    id;
         std::shared_ptr<UdpSocket> socket;
+        std::vector<RouteId>       routes;
     };
 
     struct Remote
     {
-        RouteId     id;
-        std::string ip;
-        uint16_t    port{0};
+        RouteId id;
+        UdpPeer peer;
     };
 
     EndpointManager&                   endpoints;
     std::shared_ptr<BoundPortRegistry> ports;
-    std::vector<Bound>                 incoming;
+    std::vector<SocketGroup>           incoming;
     std::vector<Remote>                outgoing;
-    std::vector<const UdpSocket*>      drained;
     std::shared_ptr<UdpSocket>         sendSocket;
     std::array<uint8_t, 65536>         buffer{};
+    uint64_t                           socketErrors{0};
+    bool                               lastCycleHadError{false};
+    std::string                        lastError;
 };
 
 /// @brief A BridgeFactory for the UDP routes of a manifest.

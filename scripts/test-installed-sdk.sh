@@ -374,6 +374,12 @@ class CustomBusBridge final : public hypha::gateway::Bridge
     }
     bool remove(hypha::gateway::RouteId id) override { return this->endpoints.remove(id); }
     void cycle() override {}
+    hypha::HealthCheck health() const override
+    {
+        return hypha::gateway::makeHealthCheck(
+            "bridge/my_proprietary_bus", hypha::gateway::HealthLevel::Ok, "ok"
+        );
+    }
 
   private:
     hypha::gateway::EndpointManager& endpoints;

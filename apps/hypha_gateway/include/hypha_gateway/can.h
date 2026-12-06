@@ -41,6 +41,8 @@ class CanBridge final : public Bridge
     /// while its bus input is fresh.
     void cycle() override;
 
+    hypha::HealthCheck health() const override;
+
   private:
     struct OdEntry
     {
@@ -52,7 +54,8 @@ class CanBridge final : public Bridge
 
     struct Entry
     {
-        uint8_t              id{0};
+        RouteId              routeId{0};
+        uint8_t              nodeId{0};
         bool                 incoming{false};
         std::vector<OdEntry> entries;
         std::vector<uint8_t> dataset;
@@ -60,8 +63,12 @@ class CanBridge final : public Bridge
 
     EndpointManager&                       endpoints;
     std::unique_ptr<canopen::ICanOdDriver> driver;
-    std::map<RouteId, Entry>               routes;
+    std::vector<Entry>                     routes;
     std::map<uint8_t, size_t>              openNodes;
+    bool                                   lastBusFault{false};
+    bool                                   lastCycleIoError{false};
+    uint64_t                               ioErrors{0};
+    std::string                            lastError;
 };
 
 /// @brief Builds the CANopen driver for canBridge().

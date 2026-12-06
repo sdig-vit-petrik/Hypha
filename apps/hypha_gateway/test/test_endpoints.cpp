@@ -276,6 +276,13 @@ TEST_F(Endpoints, ACustomTransportBridgeUsesEndpointParamsAndFieldAddresses)
             }
         }
 
+        hypha::HealthCheck health() const override
+        {
+            return hypha::gateway::makeHealthCheck(
+                "bridge/mvb", hypha::gateway::HealthLevel::Ok, "ok"
+            );
+        }
+
         hypha::gateway::EndpointManager& endpoints;
         int64_t                          mvbPort{-1};
         bool                             isRedundant{false};
@@ -316,4 +323,115 @@ TEST_F(Endpoints, ACustomTransportBridgeUsesEndpointParamsAndFieldAddresses)
         return !collector.seen->empty();
     }));
     EXPECT_EQ(collector.seen->front(), gateway_test::doorCommand(0x0102, true, 7));
+}
+
+TEST_F(Endpoints, HealthChecksReportToNodeStateAndMarkNodeDegraded)
+{
+    class StubBridge final : public hypha::gateway::Bridge
+    {
+      public:
+        std::string_view kind() const override
+        {
+            return "stub";
+        }
+
+        std::expected<hypha::gateway::RouteId, hypha::fieldbus::Error>
+        add(const hypha::fieldbus::Route&) override
+        {
+            return 0;
+        }
+
+        bool remove(hypha::gateway::RouteId) override
+        {
+            return false;
+        }
+
+        void cycle() override
+        {
+        }
+
+        hypha::HealthCheck health() const override
+        {
+            return this->reported;
+        }
+
+        hypha::HealthCheck reported =
+            hypha::gateway::makeHealthCheck("bridge/stub", hypha::gateway::HealthLevel::Ok, "ok");
+    };
+
+    const std::string topic = gateway_test::topic("/health_cmd");
+    auto              manifest = gateway_test::manifest(
+        commandRoute(topic), "[supervision]\nsilence_ms = 50\nstagnation_ms = 200\n"
+    );
+    ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+    hypha::gateway::EndpointManager endpoints(*manifest);
+    auto                            id = endpoints.add(manifest->routes().front());
+    ASSERT_TRUE(id.has_value()) << id.error().reason;
+    auto publisher =
+        hypha::rawPublisher(topic, gateway_test::rawTypeOf(*manifest, manifest->routes().front()));
+    ASSERT_TRUE(publisher.has_value());
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        return publisher->subscriberCount() == 1U;
+    }));
+
+    StubBridge                             stub;
+    std::array<hypha::gateway::Bridge*, 1> bridges{&stub};
+    constexpr uint64_t                     OWNER = 0x5445'5354'0001ULL;
+
+    // Waiting for the first bus message reports Warn on gateway/routes; node remains usable.
+    auto checks = hypha::gateway::collectGatewayHealth(endpoints, bridges, 0);
+    ASSERT_EQ(checks.size(), 3U);
+    EXPECT_EQ(checks[0].name, "gateway/routes");
+    EXPECT_EQ(checks[0].level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Warn));
+    EXPECT_EQ(checks[1].name, "gateway/cycle");
+    EXPECT_EQ(checks[1].level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Ok));
+    EXPECT_EQ(checks[2].name, "bridge/stub");
+    EXPECT_EQ(checks[2].level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Ok));
+    ASSERT_EQ(hypha::reportChecks(OWNER, checks), hypha::Status::Ok);
+    auto state = hypha::nodeState();
+    ASSERT_TRUE(state.has_value());
+    EXPECT_EQ(state->state, hypha_msgs::NodeState::INPUTS_USABLE);
+    EXPECT_EQ(state->checks.size(), 3U);
+
+    // Deliver a fresh message: gateway/routes becomes Ok.
+    ASSERT_EQ(publisher->publish(gateway_test::doorCommand(1, true, 1)), hypha::Status::Ok);
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        return endpoints.output(*id).has_value();
+    }));
+    checks = hypha::gateway::collectGatewayHealth(endpoints, bridges, 0);
+    EXPECT_EQ(checks[0].level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Ok));
+
+    // Silence timeout trips gateway/routes to Stale and marks the node DEGRADED.
+    ASSERT_TRUE(hypha::setSimTime(hypha::Time::fromNanos(SECOND + 51 * MILLI)));
+    checks = hypha::gateway::collectGatewayHealth(endpoints, bridges, 0);
+    EXPECT_EQ(checks[0].level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Stale));
+    ASSERT_EQ(hypha::reportChecks(OWNER, checks), hypha::Status::Ok);
+    state = hypha::nodeState();
+    ASSERT_TRUE(state.has_value());
+    EXPECT_EQ(state->state, hypha_msgs::NodeState::DEGRADED);
+
+    // Fresh message restores INPUTS_USABLE.
+    ASSERT_EQ(publisher->publish(gateway_test::doorCommand(1, true, 2)), hypha::Status::Ok);
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        return endpoints.output(*id).has_value();
+    }));
+    checks = hypha::gateway::collectGatewayHealth(endpoints, bridges, 0);
+    EXPECT_EQ(checks[0].level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Ok));
+    ASSERT_EQ(hypha::reportChecks(OWNER, checks), hypha::Status::Ok);
+    state = hypha::nodeState();
+    ASSERT_TRUE(state.has_value());
+    EXPECT_EQ(state->state, hypha_msgs::NodeState::INPUTS_USABLE);
+
+    // A bridge reporting Error (and missed cycles + empty name/out-of-range level normalization).
+    stub.reported = hypha::HealthCheck{.name = "", .level = 99, .message = "bus disconnected"};
+    checks = hypha::gateway::collectGatewayHealth(endpoints, bridges, 3);
+    EXPECT_EQ(checks[1].level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Warn));
+    EXPECT_EQ(checks[2].name, "bridge/stub");
+    EXPECT_EQ(checks[2].level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Error));
+    ASSERT_EQ(hypha::reportChecks(OWNER, checks), hypha::Status::Ok);
+    state = hypha::nodeState();
+    ASSERT_TRUE(state.has_value());
+    EXPECT_EQ(state->state, hypha_msgs::NodeState::DEGRADED);
+
+    ASSERT_EQ(hypha::reportChecks(OWNER, {}), hypha::Status::Ok);
 }

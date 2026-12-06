@@ -72,6 +72,15 @@ UdpSocket::~UdpSocket()
     }
 }
 
+std::expected<UdpPeer, SocketError> UdpSocket::resolve(const std::string& ip, uint16_t port)
+{
+    std::expected<in_addr, SocketError> address = ipv4(ip);
+    if (!address.has_value()) {
+        return std::unexpected(std::move(address.error()));
+    }
+    return UdpPeer{address->s_addr, port};
+}
+
 std::expected<UdpSocket, SocketError> UdpSocket::bind(const std::string& ip, uint16_t port)
 {
     std::expected<in_addr, SocketError> address = ipv4(ip);
@@ -137,16 +146,12 @@ UdpSocket::receive(std::span<uint8_t> buffer) const
 }
 
 std::expected<void, SocketError>
-UdpSocket::sendTo(const std::string& ip, uint16_t port, std::span<const uint8_t> bytes) const
+UdpSocket::sendTo(const UdpPeer& peer, std::span<const uint8_t> bytes) const
 {
-    std::expected<in_addr, SocketError> address = ipv4(ip);
-    if (!address.has_value()) {
-        return std::unexpected(std::move(address.error()));
-    }
     sockaddr_in remote{};
     remote.sin_family = AF_INET;
-    remote.sin_port = htons(port);
-    remote.sin_addr = *address;
+    remote.sin_port = htons(peer.portHostOrder);
+    remote.sin_addr.s_addr = peer.ipv4NetworkOrder;
     const ssize_t sent = ::sendto(
         this->fd,
         bytes.data(),
@@ -156,14 +161,22 @@ UdpSocket::sendTo(const std::string& ip, uint16_t port, std::span<const uint8_t>
         sizeof(remote)
     );
     if (sent < 0) {
-        return std::unexpected(failure("sendto " + ip + ":" + std::to_string(port)));
+        return std::unexpected(failure("sendto"));
     }
     if (static_cast<size_t>(sent) != bytes.size()) {
-        return std::unexpected(
-            SocketError{"sendto " + ip + ":" + std::to_string(port) + ": short write"}
-        );
+        return std::unexpected(SocketError{"sendto: short write"});
     }
     return {};
+}
+
+std::expected<void, SocketError>
+UdpSocket::sendTo(const std::string& ip, uint16_t port, std::span<const uint8_t> bytes) const
+{
+    std::expected<UdpPeer, SocketError> peer = resolve(ip, port);
+    if (!peer.has_value()) {
+        return std::unexpected(std::move(peer.error()));
+    }
+    return this->sendTo(*peer, bytes);
 }
 
 uint16_t UdpSocket::localPort() const
@@ -226,6 +239,7 @@ std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& ro
     }
     const auto                 port = static_cast<uint16_t>(*portValue);
     std::shared_ptr<UdpSocket> socket;
+    UdpPeer                    peer{};
     if (route.direction == fieldbus::Direction::In) {
         std::expected<std::shared_ptr<UdpSocket>, SocketError> bound =
             this->ports->acquire(*ip, port);
@@ -238,14 +252,16 @@ std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& ro
         }
         socket = std::move(*bound);
     } else {
-        std::expected<in_addr, SocketError> remote = ipv4(*ip);
-        if (!remote.has_value()) {
+        std::expected<UdpPeer, SocketError> resolved = UdpSocket::resolve(*ip, port);
+        if (!resolved.has_value()) {
             return std::unexpected(
                 fieldbus::Error{
-                    Status::InvalidArgument, "route `" + route.name + "`: " + remote.error().reason
+                    Status::InvalidArgument,
+                    "route `" + route.name + "`: " + resolved.error().reason
                 }
             );
         }
+        peer = *resolved;
         if (this->sendSocket == nullptr) {
             std::expected<UdpSocket, SocketError> opened = UdpSocket::sender();
             if (!opened.has_value()) {
@@ -259,17 +275,28 @@ std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& ro
         return id;
     }
     if (socket != nullptr) {
-        this->incoming.push_back(Bound{*id, std::move(socket)});
+        const auto existing =
+            std::ranges::find_if(this->incoming, [&socket](const SocketGroup& group) {
+                return group.socket == socket;
+            });
+        if (existing != this->incoming.end()) {
+            existing->routes.push_back(*id);
+        } else {
+            this->incoming.push_back(SocketGroup{std::move(socket), {*id}});
+        }
     } else {
-        this->outgoing.push_back(Remote{*id, std::move(*ip), port});
+        this->outgoing.push_back(Remote{*id, peer});
     }
     return id;
 }
 
 bool UdpBridge::remove(RouteId id)
 {
-    std::erase_if(this->incoming, [id](const Bound& bound) {
-        return bound.id == id;
+    for (SocketGroup& group : this->incoming) {
+        std::erase(group.routes, id);
+    }
+    std::erase_if(this->incoming, [](const SocketGroup& group) {
+        return group.routes.empty();
     });
     std::erase_if(this->outgoing, [id](const Remote& remote) {
         return remote.id == id;
@@ -279,33 +306,31 @@ bool UdpBridge::remove(RouteId id)
 
 void UdpBridge::cycle()
 {
-    // Routes that share a port share its datagrams: each is offered to every route there,
-    // and the plan of each refuses one of another size.
-    this->drained.clear();
-    for (const Bound& bound : this->incoming) {
-        if (std::ranges::find(this->drained, bound.socket.get()) != this->drained.end()) {
-            continue;
-        }
-        this->drained.push_back(bound.socket.get());
+    this->lastCycleHadError = false;
+    // Routes that share a port share its datagrams: each is offered to every route in the
+    // socket's group, and the plan of each refuses one of another size.
+    for (const SocketGroup& group : this->incoming) {
         for (size_t count = 0; count < MAX_DATAGRAMS_PER_CYCLE; ++count) {
             std::expected<std::optional<size_t>, SocketError> received =
-                bound.socket->receive(this->buffer);
+                group.socket->receive(this->buffer);
             if (received.has_value() && !received->has_value()) {
                 break;
+            }
+            if (!received.has_value()) {
+                this->socketErrors += 1;
+                this->lastCycleHadError = true;
+                this->lastError = received.error().reason;
             }
             const std::span<const uint8_t> datagram(
                 this->buffer.data(), received.has_value() ? received->value_or(0) : 0
             );
-            for (const Bound& other : this->incoming) {
-                if (other.socket != bound.socket) {
-                    continue;
-                }
+            for (const RouteId id : group.routes) {
                 if (!received.has_value()) {
-                    this->endpoints.countRefused(other.id);
+                    this->endpoints.countRefused(id);
                     continue;
                 }
                 // A refused dataset is counted by the manager.
-                static_cast<void>(this->endpoints.publish(other.id, datagram));
+                static_cast<void>(this->endpoints.publish(id, datagram));
             }
             if (!received.has_value()) {
                 break;
@@ -318,12 +343,40 @@ void UdpBridge::cycle()
         if (!dataset.has_value()) {
             continue;
         }
-        if (this->sendSocket->sendTo(remote.ip, remote.port, *dataset).has_value()) {
+        std::expected<void, SocketError> sent = this->sendSocket->sendTo(remote.peer, *dataset);
+        if (sent.has_value()) {
             this->endpoints.countForwarded(remote.id);
         } else {
+            this->socketErrors += 1;
+            this->lastCycleHadError = true;
+            this->lastError = std::move(sent.error().reason);
             this->endpoints.countRefused(remote.id);
         }
     }
+}
+
+hypha::HealthCheck UdpBridge::health() const
+{
+    size_t incomingRoutes = 0;
+    for (const SocketGroup& group : this->incoming) {
+        incomingRoutes += group.routes.size();
+    }
+    const std::string stats = "in=" + std::to_string(incomingRoutes)
+                            + " out=" + std::to_string(this->outgoing.size())
+                            + " errors=" + std::to_string(this->socketErrors);
+    if (this->lastCycleHadError) {
+        return makeHealthCheck(
+            "bridge/udp", HealthLevel::Error, this->lastError + " (" + stats + ")"
+        );
+    }
+    if (this->socketErrors > 0) {
+        return makeHealthCheck(
+            "bridge/udp",
+            HealthLevel::Warn,
+            "recovered after " + this->lastError + " (" + stats + ")"
+        );
+    }
+    return makeHealthCheck("bridge/udp", HealthLevel::Ok, "ok (" + stats + ")");
 }
 
 BridgeFactory udpBridge()

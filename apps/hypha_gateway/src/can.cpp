@@ -1,5 +1,6 @@
 #include "hypha_gateway/can.h"
 
+#include <algorithm>
 #include <charconv>
 #include <set>
 #include <span>
@@ -143,22 +144,25 @@ std::expected<RouteId, fieldbus::Error> CanBridge::add(const fieldbus::Route& ro
     }
     users += 1;
     Entry node{
-        .id = nodeId,
+        .routeId = *id,
+        .nodeId = nodeId,
         .incoming = route.direction == fieldbus::Direction::In,
         .entries = std::move(entries),
         .dataset = std::vector<uint8_t>(route.datasetSize),
     };
-    this->routes.emplace(*id, std::move(node));
+    this->routes.push_back(std::move(node));
     return id;
 }
 
 bool CanBridge::remove(RouteId id)
 {
-    const auto found = this->routes.find(id);
+    const auto found = std::ranges::find_if(this->routes, [id](const Entry& entry) {
+        return entry.routeId == id;
+    });
     if (found == this->routes.end()) {
         return false;
     }
-    const uint8_t nodeId = found->second.id;
+    const uint8_t nodeId = found->nodeId;
     this->routes.erase(found);
     size_t& users = this->openNodes[nodeId];
     users -= 1;
@@ -171,50 +175,83 @@ bool CanBridge::remove(RouteId id)
 
 void CanBridge::cycle()
 {
+    this->lastCycleIoError = false;
     if (this->driver->state() == canopen::BusState::Fault) {
-        for (auto& [id, node] : this->routes) {
-            this->endpoints.countStale(id);
+        this->lastBusFault = true;
+        for (Entry& node : this->routes) {
+            this->endpoints.countStale(node.routeId);
             if (!node.incoming) {
-                this->endpoints.invalidate(id);
+                this->endpoints.invalidate(node.routeId);
             }
         }
         return;
     }
-    for (auto& [id, node] : this->routes) {
+    this->lastBusFault = false;
+    for (Entry& node : this->routes) {
         if (node.incoming) {
             bool read = true;
             for (const OdEntry& entry : node.entries) {
                 const std::span<uint8_t> value =
                     std::span(node.dataset).subspan(entry.offset, entry.size);
-                read = read
-                    && this->driver->read(node.id, entry.index, entry.subindex, value).has_value();
+                std::expected<void, std::string> got =
+                    this->driver->read(node.nodeId, entry.index, entry.subindex, value);
+                if (!got.has_value()) {
+                    this->lastCycleIoError = true;
+                    this->ioErrors += 1;
+                    this->lastError = std::move(got.error());
+                    read = false;
+                }
             }
             if (!read) {
-                this->endpoints.countRefused(id);
+                this->endpoints.countRefused(node.routeId);
                 continue;
             }
             // A refused dataset is counted by the manager.
-            static_cast<void>(this->endpoints.publish(id, node.dataset));
+            static_cast<void>(this->endpoints.publish(node.routeId, node.dataset));
             continue;
         }
         std::expected<std::span<const uint8_t>, fieldbus::Health> dataset =
-            this->endpoints.output(id);
+            this->endpoints.output(node.routeId);
         if (!dataset.has_value()) {
             continue;
         }
         bool wrote = true;
         for (const OdEntry& entry : node.entries) {
-            const std::span<const uint8_t> value = dataset->subspan(entry.offset, entry.size);
-            if (!this->driver->write(node.id, entry.index, entry.subindex, value).has_value()) {
-                this->endpoints.countRefused(id);
+            const std::span<const uint8_t>   value = dataset->subspan(entry.offset, entry.size);
+            std::expected<void, std::string> put =
+                this->driver->write(node.nodeId, entry.index, entry.subindex, value);
+            if (!put.has_value()) {
+                this->lastCycleIoError = true;
+                this->ioErrors += 1;
+                this->lastError = std::move(put.error());
+                this->endpoints.countRefused(node.routeId);
                 wrote = false;
                 break;
             }
         }
         if (wrote) {
-            this->endpoints.countForwarded(id);
+            this->endpoints.countForwarded(node.routeId);
         }
     }
+}
+
+hypha::HealthCheck CanBridge::health() const
+{
+    const bool fault =
+        this->lastBusFault
+        || (this->driver != nullptr && this->driver->state() == canopen::BusState::Fault);
+    const std::string stats = "routes=" + std::to_string(this->routes.size())
+                            + " nodes=" + std::to_string(this->openNodes.size())
+                            + " io_errors=" + std::to_string(this->ioErrors);
+    if (fault) {
+        return makeHealthCheck("bridge/canopen", HealthLevel::Error, "bus fault (" + stats + ")");
+    }
+    if (this->lastCycleIoError) {
+        return makeHealthCheck(
+            "bridge/canopen", HealthLevel::Warn, this->lastError + " (" + stats + ")"
+        );
+    }
+    return makeHealthCheck("bridge/canopen", HealthLevel::Ok, "ok (" + stats + ")");
 }
 
 BridgeFactory canBridge(CanDriverFactory createDriver)

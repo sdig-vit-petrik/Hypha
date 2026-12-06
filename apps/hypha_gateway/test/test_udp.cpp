@@ -141,6 +141,9 @@ TEST_F(Udp, BothDirectionsCrossTheLoopbackAndATruncatedDatagramIsRefused)
         (std::vector<uint8_t>{0x01, 0x02, 0x80, 0, 0, 0, 0, 7})
     );
     EXPECT_GE(endpoints.counters(*commandId).forwarded, 1U);
+    const hypha::HealthCheck health = bridge.health();
+    EXPECT_EQ(health.name, "bridge/udp");
+    EXPECT_EQ(health.level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Ok));
 
     EXPECT_TRUE(bridge.remove(*statusId));
     EXPECT_TRUE(bridge.remove(*commandId));

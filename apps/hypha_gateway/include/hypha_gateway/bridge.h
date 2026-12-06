@@ -6,6 +6,7 @@
 /// manifest, wires the configured bridges and runs their cycle at `rate_hz`.
 
 #include "hypha_gateway/endpoint_manager.h"
+#include <hypha/introspection.h>
 
 #include <cstdint>
 #include <expected>
@@ -13,11 +14,31 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace hypha::gateway {
+
+/// @brief Health check severity matching `diagnostic_msgs/DiagnosticStatus`.
+///        Error and Stale mark the gateway node DEGRADED in `~/state`.
+enum class HealthLevel : uint8_t {
+    Ok = 0,
+    Warn = 1,
+    Error = 2,
+    Stale = 3,
+};
+
+/// @brief Build one hypha::HealthCheck from a typed HealthLevel.
+inline hypha::HealthCheck makeHealthCheck(std::string name, HealthLevel level, std::string message)
+{
+    return hypha::HealthCheck{
+        .name = std::move(name),
+        .level = static_cast<uint8_t>(level),
+        .message = std::move(message),
+    };
+}
 
 /// @brief Strict reader for a route's `[routes.endpoint]` parameters: checks types,
 ///        ranges and unknown keys so every bridge (built-in or custom) validates its own
@@ -74,9 +95,22 @@ class Bridge
     /// Close the fieldbus side of a route and remove it. False for an unknown id.
     virtual bool remove(RouteId id) = 0;
 
-    /// One cycle: fieldbus input to the bus, then bus input to the fieldbus.
+    /// One cycle: fieldbus input to the bus, then bus input to the fieldbus. Must not block;
+    /// an adapter wrapping a blocking vendor stack should run its own I/O thread and swap
+    /// frames with cycle().
     virtual void cycle() = 0;
+
+    /// Report this bridge's current health (bus link, stack state, recent errors). Called
+    /// periodically off the packet hot path by runGateway() and forwarded to `~/state`.
+    /// Returning HealthLevel::Error or HealthLevel::Stale marks the gateway node DEGRADED.
+    virtual hypha::HealthCheck health() const = 0;
 };
+
+/// @brief Collect the checks runGateway() publishes to `~/state`: one check per bridge,
+///        aggregated route supervision, and cycle overrun status.
+std::vector<hypha::HealthCheck> collectGatewayHealth(
+    const EndpointManager& endpoints, std::span<Bridge* const> bridges, uint64_t missedCycles
+);
 
 /// @brief Builds one bridge on the endpoint manager.
 using BridgeFactory =

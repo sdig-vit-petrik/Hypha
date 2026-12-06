@@ -77,33 +77,42 @@ std::expected<RouteId, fieldbus::Error> EndpointManager::add(const fieldbus::Rou
         }
         endpoint->subscriber = std::move(*subscriber);
     }
-    const RouteId id = this->next;
-    this->next += 1;
-    this->endpoints.emplace(id, std::move(endpoint));
+    const RouteId id = this->endpoints.size();
+    this->endpoints.push_back(std::move(endpoint));
+    this->activeCount += 1;
     return id;
 }
 
 bool EndpointManager::remove(RouteId id)
 {
-    return this->endpoints.erase(id) == 1;
+    if (id >= this->endpoints.size() || this->endpoints[id] == nullptr) {
+        return false;
+    }
+    this->endpoints[id].reset();
+    this->activeCount -= 1;
+    return true;
 }
 
 EndpointManager::Endpoint* EndpointManager::find(RouteId id)
 {
-    const auto found = this->endpoints.find(id);
-    return found == this->endpoints.end() ? nullptr : found->second.get();
+    return id < this->endpoints.size() ? this->endpoints[id].get() : nullptr;
+}
+
+const EndpointManager::Endpoint* EndpointManager::find(RouteId id) const
+{
+    return id < this->endpoints.size() ? this->endpoints[id].get() : nullptr;
 }
 
 const fieldbus::Route* EndpointManager::route(RouteId id) const
 {
-    const auto found = this->endpoints.find(id);
-    return found == this->endpoints.end() ? nullptr : &found->second->route;
+    const Endpoint* found = this->find(id);
+    return found == nullptr ? nullptr : &found->route;
 }
 
 size_t EndpointManager::datasetSize(RouteId id) const
 {
-    const auto found = this->endpoints.find(id);
-    return found == this->endpoints.end() ? 0 : found->second->plan.datasetSize();
+    const Endpoint* found = this->find(id);
+    return found == nullptr ? 0 : found->plan.datasetSize();
 }
 
 Status EndpointManager::publish(RouteId id, std::span<const uint8_t> dataset)
@@ -191,8 +200,69 @@ void EndpointManager::countStale(RouteId id)
 
 RouteCounters EndpointManager::counters(RouteId id) const
 {
-    const auto found = this->endpoints.find(id);
-    return found == this->endpoints.end() ? RouteCounters{} : found->second->counters;
+    const Endpoint* found = this->find(id);
+    return found == nullptr ? RouteCounters{} : found->counters;
+}
+
+hypha::HealthCheck EndpointManager::supervisionHealth() const
+{
+    uint64_t                 totalForwarded = 0;
+    uint64_t                 totalRefused = 0;
+    uint64_t                 totalStale = 0;
+    std::vector<std::string> staleNames;
+    std::vector<std::string> waitingNames;
+    for (const std::unique_ptr<Endpoint>& endpoint : this->endpoints) {
+        if (endpoint == nullptr) {
+            continue;
+        }
+        totalForwarded += endpoint->counters.forwarded;
+        totalRefused += endpoint->counters.refused;
+        totalStale += endpoint->counters.stale;
+        if (endpoint->inbox == nullptr) {
+            continue;
+        }
+        const fieldbus::Health state =
+            endpoint->datasetValid ? endpoint->plan.health() : fieldbus::Health::Waiting;
+        if (state == fieldbus::Health::Silent) {
+            staleNames.push_back(endpoint->route.name + "(silent)");
+        } else if (state == fieldbus::Health::Stagnant) {
+            staleNames.push_back(endpoint->route.name + "(stagnant)");
+        } else if (state == fieldbus::Health::Waiting) {
+            waitingNames.push_back(endpoint->route.name);
+        }
+    }
+    const auto join = [](const std::vector<std::string>& items) {
+        std::string text;
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (i != 0) {
+                text += ", ";
+            }
+            text += items[i];
+        }
+        return text;
+    };
+    const std::string stats =
+        "routes=" + std::to_string(this->activeCount) + " fwd=" + std::to_string(totalForwarded)
+        + " ref=" + std::to_string(totalRefused) + " stale=" + std::to_string(totalStale);
+    if (!staleNames.empty()) {
+        return hypha::HealthCheck{
+            .name = "gateway/routes",
+            .level = 3,
+            .message = "unhealthy: " + join(staleNames) + " (" + stats + ")",
+        };
+    }
+    if (!waitingNames.empty()) {
+        return hypha::HealthCheck{
+            .name = "gateway/routes",
+            .level = 1,
+            .message = "waiting: " + join(waitingNames) + " (" + stats + ")",
+        };
+    }
+    return hypha::HealthCheck{
+        .name = "gateway/routes",
+        .level = 0,
+        .message = "ok (" + stats + ")",
+    };
 }
 
 }  // namespace hypha::gateway

@@ -7,7 +7,6 @@
 #include "hypha_gateway/trdp_driver.h"
 
 #include <functional>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -43,20 +42,26 @@ class TrdpBridge final : public Bridge
     /// while its bus input is fresh, and stop the source while it is not.
     void cycle() override;
 
+    hypha::HealthCheck health() const override;
+
   private:
     struct Port
     {
+        RouteId              id{0};
         uint32_t             comId{0};
         bool                 sink{false};
         bool                 sending{false};
         bool                 seen{false};
         uint32_t             sequence{0};
+        trdp::PdState        lastState{trdp::PdState::NoData};
+        bool                 putFailed{false};
         std::vector<uint8_t> buffer;
     };
 
     EndpointManager&                   endpoints;
     std::unique_ptr<trdp::ITrdpDriver> driver;
-    std::map<RouteId, Port>            ports;
+    std::vector<Port>                  ports;
+    std::string                        lastPutError;
 };
 
 /// @brief Builds the TRDP driver for trdpBridge().

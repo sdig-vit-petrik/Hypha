@@ -124,4 +124,31 @@ source stops sending while it is not, so the peer's timeout fires. On a CANopen 
 the bridge reads and writes nothing and drops each outgoing route's cached dataset; after
 recovery it writes again once a new bus message arrives.
 
-The examples are in `examples/gateway/`.
+## 6. Health, diagnostics and deployment
+
+Every `Bridge` implements `health()`, which returns a `hypha::HealthCheck` with a
+`HealthLevel` (`Ok`, `Warn`, `Error`, `Stale`) and a short status message. `runGateway()`
+collects these checks at 1 Hz off the packet path and publishes them to the node's `~/state`
+topic via `hypha::reportChecks()`. Any check at `Error` or `Stale` marks the gateway node
+`DEGRADED`, which `hypha top`, `hypha inspect` and external supervisors read directly.
+
+| Check name | Meaning |
+|---|---|
+| `gateway/routes` | Aggregated outgoing route supervision (`Stale` on silent or stagnant, `Warn` while waiting) and route counters. |
+| `gateway/cycle` | Cycle timer overrun state (`Warn` when `missedCount() > 0`). |
+| `bridge/udp` | `Error` on a socket error in the last cycle; `Warn` after recovery from earlier socket errors. |
+| `bridge/trdp` | `Error` on a source `put()` failure; `Stale` on a timed-out sink; `Warn` on corrupt or awaiting data. |
+| `bridge/canopen` | `Error` on `BusState::Fault`; `Warn` on an Object Dictionary read or write error in the last cycle. |
+
+For fault and scheduling isolation in production, run one gateway process per fieldbus under
+`hypha launch` against the same manifest. Each binary registers only its own bridge and skips
+routes of other kinds, so a segfault, bus stall or restart in one vendor stack never disrupts
+other buses and each process can run at its own `rate_hz`, CPU affinity and RT priority.
+
+`Bridge::cycle()` runs on the node event loop and must not block. When wrapping a blocking
+vendor stack (such as serial I/O or a synchronous fieldbus SDK), run the blocking calls on a
+private thread owned by the `Bridge` and exchange latest frames with `cycle()` via a lock-free
+or short-locked buffer. Call `EndpointManager` only from `cycle()` on the node thread.
+
+The example manifests and a standalone C++ starter node (`hypha_custom_gateway`) are in
+`examples/gateway/`.

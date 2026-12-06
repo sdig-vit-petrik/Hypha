@@ -14,6 +14,10 @@ namespace hypha::gateway {
 
 namespace {
 
+constexpr uint64_t GATEWAY_HEALTH_OWNER = 0x4757'484C'5448'0001ULL;
+constexpr size_t   MAX_CHECK_NAME_LEN = 128;
+constexpr size_t   MAX_REPORTED_CHECKS = 64;
+
 void report(const char* name, const std::string& reason)
 {
     static_cast<void>(std::fprintf(stderr, "%s: %s\n", name, reason.c_str()));
@@ -148,6 +152,38 @@ std::expected<void, fieldbus::Error> EndpointParams::finish() const
     return {};
 }
 
+std::vector<hypha::HealthCheck> collectGatewayHealth(
+    const EndpointManager& endpoints, std::span<Bridge* const> bridges, uint64_t missedCycles
+)
+{
+    std::vector<hypha::HealthCheck> checks;
+    checks.reserve(std::min(bridges.size() + 2, MAX_REPORTED_CHECKS));
+    checks.push_back(endpoints.supervisionHealth());
+    checks.push_back(makeHealthCheck(
+        "gateway/cycle",
+        missedCycles == 0 ? HealthLevel::Ok : HealthLevel::Warn,
+        missedCycles == 0 ? "ok (missed=0)"
+                          : "overrun (missed=" + std::to_string(missedCycles) + ")"
+    ));
+    for (const Bridge* bridge : bridges) {
+        if (bridge == nullptr || checks.size() >= MAX_REPORTED_CHECKS) {
+            continue;
+        }
+        hypha::HealthCheck check = bridge->health();
+        if (check.name.empty()) {
+            check.name = "bridge/" + std::string(bridge->kind());
+        }
+        if (check.name.size() > MAX_CHECK_NAME_LEN) {
+            check.name.resize(MAX_CHECK_NAME_LEN);
+        }
+        if (check.level > static_cast<uint8_t>(HealthLevel::Stale)) {
+            check.level = static_cast<uint8_t>(HealthLevel::Error);
+        }
+        checks.push_back(std::move(check));
+    }
+    return checks;
+}
+
 int runGateway(int argc, char** argv, const char* name, const std::vector<BridgeFactory>& factories)
 {
     if (argc < 2 || argc > 3) {
@@ -219,12 +255,23 @@ int runGateway(int argc, char** argv, const char* name, const std::vector<Bridge
         for (const std::unique_ptr<Bridge>& bridge : bridges) {
             running.push_back(bridge.get());
         }
-        hypha::Timer    timer = node.timer(Duration::fromNanos(period), [running] {
+        hypha::Timer cycleTimer = node.timer(Duration::fromNanos(period), [running] {
             for (Bridge* bridge : running) {
                 bridge->cycle();
             }
         });
+        static_cast<void>(hypha::reportChecks(
+            GATEWAY_HEALTH_OWNER, collectGatewayHealth(endpoints, running, cycleTimer.missedCount())
+        ));
+        hypha::Timer healthTimer =
+            node.timer(Duration::fromSeconds(1), [&endpoints, running, cycleTimer] {
+                static_cast<void>(hypha::reportChecks(
+                    GATEWAY_HEALTH_OWNER,
+                    collectGatewayHealth(endpoints, running, cycleTimer.missedCount())
+                ));
+            });
         const RunResult result = node.run();
+        static_cast<void>(hypha::reportChecks(GATEWAY_HEALTH_OWNER, {}));
         return result.ok() ? 0 : 1;
     } catch (const std::exception& error) {
         report(name, error.what());

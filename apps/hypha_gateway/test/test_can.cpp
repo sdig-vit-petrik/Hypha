@@ -130,10 +130,12 @@ TEST_F(Can, EntriesMapToFieldsBothWaysAndAFaultDropsTheCachedOutput)
     ASSERT_TRUE(subscriber.has_value());
     bridge.cycle();
     EXPECT_EQ(endpoints.counters(*statusId).refused, 1U);  // The entries do not exist yet.
+    EXPECT_EQ(bridge.health().level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Warn));
     this->od->entries[{5, 0x2000, 1}] = {3, 0};
     this->od->entries[{5, 0x2000, 2}] = {1};
     this->od->entries[{5, 0x6044, 0}] = {0x83, 0xFF};
     bridge.cycle();
+    EXPECT_EQ(bridge.health().level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Ok));
     ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
         return !collector.seen->empty();
     }));
@@ -158,9 +160,11 @@ TEST_F(Can, EntriesMapToFieldsBothWaysAndAFaultDropsTheCachedOutput)
     const int    writes = this->od->writes;
     const size_t published = collector.seen->size();
     bridge.cycle();
+    EXPECT_EQ(bridge.health().level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Error));
     EXPECT_EQ(this->od->writes, writes);
     this->od->state = BusState::Operational;
     bridge.cycle();
+    EXPECT_EQ(bridge.health().level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Ok));
     EXPECT_EQ(this->od->writes, writes);
     EXPECT_EQ(endpoints.output(*commandId).error(), hypha::fieldbus::Health::Waiting);
     ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {

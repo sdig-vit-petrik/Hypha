@@ -221,8 +221,10 @@ TEST_F(Trdp, ATelegramReachesTheBusOnceAndABadOneNever)
     MockTrdp::Sink& sink = this->mock->sinks.at(1001);
 
     bridge.cycle();
+    EXPECT_EQ(bridge.health().level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Warn));
     sink = {PdState::Fresh, telegram, 1};
     bridge.cycle();
+    EXPECT_EQ(bridge.health().level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Ok));
     bridge.cycle();
     ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
         return !collector.seen->empty();
@@ -244,8 +246,10 @@ TEST_F(Trdp, ATelegramReachesTheBusOnceAndABadOneNever)
     bridge.cycle();
     sink = {PdState::Corrupt, telegram, 5};
     bridge.cycle();
+    EXPECT_EQ(bridge.health().level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Warn));
     sink = {PdState::TimedOut, telegram, 5};
     bridge.cycle();
+    EXPECT_EQ(bridge.health().level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Stale));
     EXPECT_EQ(endpoints.counters(*id).refused, 4U);
     EXPECT_EQ(endpoints.counters(*id).stale, 1U);
     EXPECT_EQ(endpoints.counters(*id).forwarded, 1U);
@@ -254,6 +258,7 @@ TEST_F(Trdp, ATelegramReachesTheBusOnceAndABadOneNever)
     // After a timeout, a restarted peer reusing sequence 4 is accepted again.
     sink = {PdState::Fresh, telegram, 4};
     bridge.cycle();
+    EXPECT_EQ(bridge.health().level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Ok));
     ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
         return collector.seen->size() == 2U;
     }));

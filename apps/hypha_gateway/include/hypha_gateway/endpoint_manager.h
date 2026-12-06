@@ -5,6 +5,7 @@
 /// added before the first runFor() slice or between two slices, never during one.
 
 #include "hypha/fieldbus.h"
+#include "hypha/introspection.h"
 #include "hypha/raw_api.h"
 #include "hypha/raw_publisher.h"
 #include "hypha/status.h"
@@ -12,7 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -60,7 +60,7 @@ class EndpointManager
 
     size_t size() const
     {
-        return this->endpoints.size();
+        return this->activeCount;
     }
 
     /// The route of @p id, or null for an unknown id.
@@ -94,6 +94,9 @@ class EndpointManager
     /// The counters of @p id; all zero for an unknown id.
     RouteCounters counters(RouteId id) const;
 
+    /// Aggregated health of all active routes (supervision of outgoing bus inputs and totals).
+    hypha::HealthCheck supervisionHealth() const;
+
   private:
     struct Endpoint
     {
@@ -108,11 +111,12 @@ class EndpointManager
         RouteCounters                counters;
     };
 
-    Endpoint* find(RouteId id);
+    Endpoint*       find(RouteId id);
+    const Endpoint* find(RouteId id) const;
 
-    const fieldbus::Manifest&                    manifest;
-    std::map<RouteId, std::unique_ptr<Endpoint>> endpoints;
-    RouteId                                      next{0};
+    const fieldbus::Manifest&              manifest;
+    std::vector<std::unique_ptr<Endpoint>> endpoints;
+    size_t                                 activeCount{0};
 };
 
 }  // namespace hypha::gateway
