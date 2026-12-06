@@ -875,6 +875,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hypha_fieldbus"
+version = "0.3.0"
+dependencies = [
+ "hypha_msgdef",
+ "hypha_wire",
+ "toml",
+]
+
+[[package]]
 name = "hypha_fuzz"
 version = "0.0.0"
 dependencies = [
@@ -938,6 +947,7 @@ version = "0.3.0"
 dependencies = [
  "hypha_core",
  "hypha_cycle",
+ "hypha_fieldbus",
  "hypha_iceoryx2",
  "hypha_log",
  "hypha_msgdef",

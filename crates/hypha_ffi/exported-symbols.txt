@@ -38,6 +38,17 @@ T hypha_cycle_image_sample
 T hypha_cycle_set_class_based
 T hypha_cycle_set_clock_driver
 T hypha_cycle_set_trigger
+T hypha_fieldbus_execute_rx
+T hypha_fieldbus_execute_tx
+T hypha_fieldbus_field_info
+T hypha_fieldbus_manifest_destroy
+T hypha_fieldbus_manifest_info
+T hypha_fieldbus_manifest_load
+T hypha_fieldbus_plan_compile
+T hypha_fieldbus_plan_destroy
+T hypha_fieldbus_plan_health
+T hypha_fieldbus_plan_info
+T hypha_fieldbus_route_info
 T hypha_input_source_create
 T hypha_input_source_destroy
 T hypha_last_error

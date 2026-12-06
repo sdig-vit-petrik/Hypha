@@ -1,0 +1,49 @@
+# bus_can_bridge: Object Dictionary entries of a CANopen door drive. Needs a CANopen
+# adapter (docs/gateway.md). The keys are in docs/gateway.md.
+msg_paths = ["msg", "../../crates/hypha_msgs/msg"]
+
+[cycle]
+rate_hz = 100
+
+[supervision]
+silence_ms = 50
+
+[[routes]]
+name = "door_status"
+direction = "in"
+shm_topic = "/train/door_status"
+msg_type = "train_msgs/DoorStatus"
+endpoint = { kind = "canopen", node_id = 5 }
+
+[[routes.fields]]
+msg = "door_id"
+od = "0x2000:01"
+type = "u16"
+
+[[routes.fields]]
+msg = "open"
+od = "0x2000:02"
+type = "bool"
+
+[[routes.fields]]
+msg = "speed_kmh"
+od = "0x6044:00"
+type = "i16"
+scale = 0.1
+
+[[routes]]
+name = "door_command"
+direction = "out"
+shm_topic = "/train/door_command"
+msg_type = "train_msgs/DoorCommand"
+endpoint = { kind = "canopen", node_id = 5 }
+
+[[routes.fields]]
+msg = "door_id"
+od = "0x2100:01"
+type = "u16"
+
+[[routes.fields]]
+msg = "release"
+od = "0x2100:02"
+type = "bool"
