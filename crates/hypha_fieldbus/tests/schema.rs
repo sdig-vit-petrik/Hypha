@@ -54,10 +54,15 @@ fn a_type_without_a_file_or_with_a_broken_one_is_named() {
     let missing = common::schema("train_msgs/NoSuchType").expect_err("no file");
     assert!(matches!(missing, ConfigError::NotFound(_)), "{missing:?}");
     assert!(missing.reason().contains("train_msgs/NoSuchType"), "{missing}");
-    let mut broken = |_: &hypha_msgdef::spec::TypeName| Some(String::from("uint32 seq x y"));
+    let mut broken = |_: &hypha_msgdef::spec::TypeName| Ok(Some(String::from("uint32 seq x y")));
     let error = RosSchema::load("pkg/Broken", &mut broken).expect_err("does not parse");
     assert!(error.reason().contains("pkg/Broken.msg"), "{error}");
-    let mut cyclic = |_: &hypha_msgdef::spec::TypeName| Some(String::from("pkg/Loop next"));
+    let mut cyclic = |_: &hypha_msgdef::spec::TypeName| Ok(Some(String::from("pkg/Loop next")));
     let error = RosSchema::load("pkg/Loop", &mut cyclic).expect_err("a cycle");
     assert!(error.reason().contains("pkg/Loop"), "{error}");
+    let mut unreadable = |_: &hypha_msgdef::spec::TypeName| {
+        Err(ConfigError::Invalid(String::from("pkg/Locked.msg: permission denied")))
+    };
+    let error = RosSchema::load("pkg/Locked", &mut unreadable).expect_err("a read error");
+    assert_eq!(error.reason(), "pkg/Locked.msg: permission denied");
 }

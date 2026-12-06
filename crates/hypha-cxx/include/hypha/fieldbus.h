@@ -79,7 +79,9 @@ struct Field
     std::optional<std::string> address;  ///< Optional transport-specific address (e.g. OD entry).
 };
 
-/// @brief One route, transport-agnostic.
+/// @brief One route, transport-agnostic, as the manifest gives it. An auto-packed route
+///        (no `[[routes.fields]]`) has no fields and a datasetSize of 0 here: its layout
+///        comes from the schema, and Plan::datasetSize() gives its size.
 struct Route
 {
     size_t             index{0};  ///< The route's place in the manifest.
@@ -90,9 +92,9 @@ struct Route
     size_t             qosDepth{0};
     Endianness         endianness{Endianness::Big};
     Endpoint           endpoint;
-    size_t             datasetSize{0};
+    size_t             datasetSize{0};  ///< 0 for an auto-packed route: use the plan's.
     size_t             minLen{0};  ///< Least incoming length; 0 for exactly datasetSize.
-    std::vector<Field> fields;
+    std::vector<Field> fields;  ///< Empty for an auto-packed route.
 };
 
 /// @brief A refusal and its reason, as the library logged it.

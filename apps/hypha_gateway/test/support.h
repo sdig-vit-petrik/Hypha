@@ -28,9 +28,12 @@ inline std::string topic(const std::string& name)
     return std::string("/") + running->test_suite_name() + "/" + running->name() + name;
 }
 
-/// A manifest of @p routes, with the example and standard .msg directories, loaded.
-inline std::expected<hypha::fieldbus::Manifest, hypha::fieldbus::Error>
-manifest(const std::string& routes, const std::string& supervision = "")
+/// A manifest of @p routes, with the example and standard .msg directories, loaded. An
+/// `out` route needs a silence limit: the default is an hour, which no test reaches.
+inline std::expected<hypha::fieldbus::Manifest, hypha::fieldbus::Error> manifest(
+    const std::string& routes,
+    const std::string& supervision = "[supervision]\nsilence_ms = 3600000\n"
+)
 {
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "gateway.toml";
     {

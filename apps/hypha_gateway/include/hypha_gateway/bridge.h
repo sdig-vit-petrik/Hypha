@@ -121,6 +121,7 @@ bindPendingRoutes(std::vector<PendingRoute>& pending);
 
 /// @brief Collect the checks runGateway() publishes to `~/state`: aggregated route
 ///        supervision, cycle overrun status, pending schema waits, and one check per bridge.
+///        @p missedCycles is the cycles missed since the last report.
 std::vector<hypha::HealthCheck> collectGatewayHealth(
     const EndpointManager&        endpoints,
     std::span<Bridge* const>      bridges,
@@ -136,7 +137,8 @@ using BridgeFactory =
 ///        Loads the manifest, joins the bus, creates every bridge in @p factories, binds each
 ///        route whose `endpoint.kind` matches a bridge (deferring routes whose live schema is
 ///        not on the bus yet until a peer joins), and runs one cycle per `1 / rate_hz` on the
-///        framework clock until the node stops.
+///        framework clock until the node stops. A route of a kind no bridge handles is
+///        skipped with one line on stderr.
 /// @return 0 after a normal stop, 1 after a refused manifest, bridge, route or run,
 ///         2 for wrong arguments.
 int runGateway(

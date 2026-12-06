@@ -22,10 +22,10 @@ pub(crate) fn msg_paths() -> Vec<PathBuf> {
 /// The schema of `data_type` from the `.msg` files of the search path.
 pub(crate) fn schema(data_type: &str) -> Result<RosSchema, ConfigError> {
     RosSchema::load(data_type, &mut |type_name| {
-        msg_paths()
+        Ok(msg_paths()
             .iter()
             .flat_map(|dir| msg_file_candidates(dir, type_name))
-            .find_map(|path| std::fs::read_to_string(path).ok())
+            .find_map(|path| std::fs::read_to_string(path).ok()))
     })
 }
 
@@ -36,9 +36,10 @@ pub(crate) fn example(name: &str) -> Manifest {
     parse_manifest(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// The one route of a manifest made of `[cycle]` and `route`, a `[[routes]]` table.
+/// The one route of a manifest made of `[cycle]`, a `[supervision]` that lets an `out`
+/// route load, and `route`, a `[[routes]]` table.
 pub(crate) fn route(route: &str) -> Route {
-    let text = format!("[cycle]\nrate_hz = 10\n\n{route}");
+    let text = format!("[cycle]\nrate_hz = 10\n\n[supervision]\nsilence_ms = 1000\n\n{route}");
     let mut manifest = parse_manifest(&text).unwrap_or_else(|error| panic!("{error}\n{text}"));
     manifest.routes.remove(0)
 }

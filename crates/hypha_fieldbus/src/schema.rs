@@ -48,15 +48,15 @@ impl RosSchema {
     }
 
     /// The schema of `data_type`, with the text of each `.msg` it reaches from `load`:
-    /// `None` from `load` means the type has no file.
+    /// `Ok(None)` from `load` means the type has no file, and an error is passed on.
     ///
     /// # Errors
-    /// [`ConfigError::NotFound`] when a type has no file, and [`ConfigError::Invalid`]
-    /// when a file does not parse, the types form a cycle or nest too deep, or the schema
-    /// reaches more than [`MAX_SCHEMA_TYPES`] types.
+    /// [`ConfigError::NotFound`] when a type has no file, the error of `load`, and
+    /// [`ConfigError::Invalid`] when a file does not parse, the types form a cycle or nest
+    /// too deep, or the schema reaches more than [`MAX_SCHEMA_TYPES`] types.
     pub fn load(
         data_type: &str,
-        load: &mut dyn FnMut(&TypeName) -> Option<String>,
+        load: &mut dyn FnMut(&TypeName) -> Result<Option<String>, ConfigError>,
     ) -> Result<Self, ConfigError> {
         let root = type_name(data_type)?;
         let mut specs = SpecSet::new();
@@ -64,7 +64,7 @@ impl RosSchema {
         let mut pending = VecDeque::from([root.clone()]);
         while let Some(next) = pending.pop_front() {
             let full = next.full();
-            let text = load(&next).ok_or_else(|| {
+            let text = load(&next)?.ok_or_else(|| {
                 ConfigError::NotFound(format!("no .msg file for {full} on the search path"))
             })?;
             let spec = parse_message(next, &text)

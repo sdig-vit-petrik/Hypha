@@ -267,6 +267,15 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ConfigError> {
     if parsed.is_empty() {
         return Err(invalid("manifest: `[[routes]]` must hold at least one route"));
     }
+    // An outgoing route sends its last dataset each cycle. Without a silence limit a dead
+    // publisher's last value would go out for ever.
+    let unsupervised = parsed.iter().find(|route| route.direction == Direction::Out);
+    if let (0, Some(route)) = (supervision.silence_ms, unsupervised) {
+        return Err(invalid(format!(
+            "route `{}`: an `out` route needs `[supervision] silence_ms` above 0",
+            route.name
+        )));
+    }
     Ok(Manifest { rate_hz, supervision, msg_paths, routes: parsed })
 }
 
@@ -598,7 +607,8 @@ pub(crate) fn check_layout(
     dataset_size: usize,
     integrity: Integrity,
 ) -> Result<(), String> {
-    let mut owner: Vec<[Option<usize>; 8]> = vec![[None; 8]; dataset_size];
+    // One byte of `taken` per dataset byte, one bit per bit a field holds.
+    let mut taken = vec![0_u8; dataset_size];
     let mut msgs = BTreeSet::new();
     for (index, field) in fields.iter().enumerate() {
         if !msgs.insert(field.msg.as_str()) {
@@ -624,17 +634,15 @@ pub(crate) fn check_layout(
                 Endianness::Little => byte_in_value,
             };
             let byte = codec.offset.saturating_add(byte_in_container);
-            let slot = owner
-                .get_mut(byte)
-                .and_then(|bits| bits.get_mut(usize::try_from(value_bit % 8).unwrap_or(0)));
-            match slot {
-                Some(Some(other)) => {
+            let bit = 1_u8.checked_shl(value_bit % 8).unwrap_or(0);
+            match taken.get_mut(byte) {
+                Some(bits) if *bits & bit != 0 => {
                     return Err(format!(
-                        "field {index} (`{}`) and field {other} share byte {byte}",
+                        "field {index} (`{}`) and an earlier field share byte {byte}",
                         field.msg
                     ));
                 }
-                Some(slot) => *slot = Some(index),
+                Some(bits) => *bits |= bit,
                 None => return Err(format!("field {index} lies outside the dataset")),
             }
         }
@@ -646,9 +654,8 @@ pub(crate) fn check_layout(
         if covered.iter().all(std::ops::Range::is_empty) {
             return Err(String::from("the CRC covers no byte"));
         }
-        let on_crc = owner.get(crc).into_iter().flatten().flatten().flatten().next();
-        if let Some(field) = on_crc {
-            return Err(format!("field {field} lies on the CRC"));
+        if taken.get(crc).is_some_and(|bytes| bytes.iter().any(|bits| *bits != 0)) {
+            return Err(format!("a field lies on the CRC at byte {crc_offset}"));
         }
     }
     Ok(())

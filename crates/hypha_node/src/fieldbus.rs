@@ -151,11 +151,13 @@ pub struct HyphaFieldbusRouteInfo {
     pub endpoint_kind_len: usize,
     /// The parameters in `endpoint`, indexed from 0.
     pub endpoint_param_count: usize,
-    /// The dataset's bytes.
+    /// The dataset's bytes as the manifest gives them: 0 for an auto-packed route (no
+    /// `[[routes.fields]]`), whose size the schema sets. The size of every route is
+    /// `HyphaFieldbusPlanInfo::dataset_size`.
     pub dataset_size: usize,
     /// The least incoming payload length, 0 for exactly `dataset_size`.
     pub min_len: usize,
-    /// The fields, indexed from 0.
+    /// The fields the manifest lists, indexed from 0: none for an auto-packed route.
     pub field_count: usize,
 }
 
@@ -399,7 +401,8 @@ const fn scalar_code(scalar: ScalarType) -> HyphaFieldbusScalar {
 /// search path.
 ///
 /// # Errors
-/// `InvalidArgument` for an index past the last route or a route its schema refuses,
+/// `InvalidArgument` for an index past the last route, a route its schema refuses or a
+/// `.msg` file that cannot be read,
 /// `InvalidSchema` for a topic of two schemas or a record that does not verify,
 /// `NotAvailable` for a type with no stream and no file, and `InvalidState` inside a
 /// `WaitSet` run. The reason is in `last_error`.
@@ -425,16 +428,17 @@ pub fn fieldbus_plan_compile(
             ));
         }
         None => RosSchema::load(&route.msg_type, &mut |type_name| {
-            manifest
-                .manifest
-                .msg_paths
-                .iter()
-                .find_map(|dir| {
-                    let dir = manifest.base.join(dir);
-                    let candidates = msg_file_candidates(&dir, type_name);
-                    candidates.iter().find_map(|path| std::fs::read_to_string(path).ok())
-                })
-                .or_else(|| hypha_msgs::msg_source(&type_name.full()).map(str::to_owned))
+            let dirs = manifest.manifest.msg_paths.iter().map(|dir| manifest.base.join(dir));
+            for path in dirs.flat_map(|dir| msg_file_candidates(&dir, type_name)) {
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => return Ok(Some(text)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(ConfigError::Invalid(format!("{}: {error}", path.display())));
+                    }
+                }
+            }
+            Ok(hypha_msgs::msg_source(&type_name.full()).map(str::to_owned))
         })
         .map_err(|error| config_error(&error.within(&context)))?,
     };

@@ -165,7 +165,7 @@ TEST_F(Endpoints, AnOutgoingRouteHoldsBackASilentOrStagnantInput)
     EXPECT_GE(endpoints.counters(*id).stale, 3U);
 }
 
-TEST_F(Endpoints, ARefusedOutgoingMessageKeepsTheLastValidDatasetIntact)
+TEST_F(Endpoints, ARefusedOutgoingMessageDropsTheDatasetUntilTheNextAcceptedOne)
 {
     const std::string topic = gateway_test::topic("/command");
     auto              manifest = gateway_test::manifest(
@@ -186,9 +186,7 @@ TEST_F(Endpoints, ARefusedOutgoingMessageKeepsTheLastValidDatasetIntact)
     ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
         return endpoints.output(*id).has_value();
     }));
-    const std::array<uint8_t, 8> expected{0x01, 0x02, 0x80, 0, 0, 0, 0, 7};
-
-    // Publish a truncated message: writes door_id before failing, must not corrupt dataset.
+    // A truncated message: the route no longer has a dataset that stands for the topic.
     std::vector<uint8_t> malformed = gateway_test::doorCommand(0x0909, false, 99);
     malformed.pop_back();
     ASSERT_EQ(publisher->publish(malformed), hypha::Status::Ok);
@@ -196,11 +194,19 @@ TEST_F(Endpoints, ARefusedOutgoingMessageKeepsTheLastValidDatasetIntact)
         static_cast<void>(endpoints.output(*id));
         return endpoints.counters(*id).refused == 1U;
     }));
+    EXPECT_EQ(endpoints.output(*id).error(), hypha::fieldbus::Health::Waiting);
+    EXPECT_EQ(endpoints.counters(*id).stale, 0U) << "waiting is not stale";
+
+    // The next accepted message is sent whole: the refused one left no byte behind.
+    ASSERT_EQ(publisher->publish(gateway_test::doorCommand(0x0102, true, 8)), hypha::Status::Ok);
+    ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
+        return endpoints.output(*id).has_value();
+    }));
     auto dataset = endpoints.output(*id);
     ASSERT_TRUE(dataset.has_value());
     EXPECT_EQ(
         std::vector<uint8_t>(dataset->begin(), dataset->end()),
-        std::vector<uint8_t>(expected.begin(), expected.end())
+        (std::vector<uint8_t>{0x01, 0x02, 0x80, 0, 0, 0, 0, 8})
     );
 }
 
@@ -495,7 +501,7 @@ TEST_F(Endpoints, GatewayBindsBothDirectionsWhenATypedDriverJoinsLate)
         // No msg_paths, no msg_type, no [[routes.fields]]: the gateway learns both schemas
         // directly from the driver node once it joins the bus.
         std::ofstream file(path);
-        file << "[cycle]\nrate_hz = 100\n\n"
+        file << "[cycle]\nrate_hz = 100\n\n[supervision]\nsilence_ms = 3600000\n\n"
                 "[[routes]]\nname = \"driver_cmd\"\ndirection = \"out\"\nshm_topic = \""
              << cmdTopic << "\"\nendpoint = { kind = \"udp\", ip = \"127.0.0.1\", port = "
              << receiver->localPort()

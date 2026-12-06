@@ -1,4 +1,4 @@
-// bus_trdp_bridge (#638, #640) over a mock ITrdpDriver: the runtime DataSet, both
+// bus_trdp_bridge (#638, #640) over a mock ITrdpDriver: the dataset size, both
 // directions, and the refusal of oversized, truncated, repeated and silent telegrams.
 
 #include "hypha/raw_publisher.h"
@@ -16,8 +16,6 @@
 #include <vector>
 
 using gateway_test::Collector;
-using hypha::gateway::trdp::DataSet;
-using hypha::gateway::trdp::ElementType;
 using hypha::gateway::trdp::PdState;
 
 namespace {
@@ -32,7 +30,7 @@ struct MockTrdp
         uint32_t             sequence{0};
     };
 
-    std::map<uint32_t, DataSet>              datasets;
+    std::map<uint32_t, size_t>               datasets;  ///< Each open port's dataset bytes.
     std::map<uint32_t, Sink>                 sinks;
     std::map<uint32_t, std::vector<uint8_t>> sending;
     int                                      processed{0};
@@ -45,18 +43,16 @@ class MockDriver final : public hypha::gateway::trdp::ITrdpDriver
     {
     }
 
-    std::expected<void, std::string>
-    openSink(const hypha::gateway::trdp::PdPort& port, const DataSet& dataset) override
+    std::expected<void, std::string> openSink(const hypha::gateway::trdp::PdPort& port) override
     {
-        this->state->datasets[port.comId] = dataset;
+        this->state->datasets[port.comId] = port.datasetSize;
         this->state->sinks[port.comId] = {};
         return {};
     }
 
-    std::expected<void, std::string>
-    openSource(const hypha::gateway::trdp::PdPort& port, const DataSet& dataset) override
+    std::expected<void, std::string> openSource(const hypha::gateway::trdp::PdPort& port) override
     {
-        this->state->datasets[port.comId] = dataset;
+        this->state->datasets[port.comId] = port.datasetSize;
         return {};
     }
 
@@ -138,65 +134,6 @@ class Trdp : public ::testing::Test
 
 }  // namespace
 
-TEST_F(Trdp, TheDataSetListsEachContainerOnceAndTheGapsAsBytes)
-{
-    auto manifest =
-        hypha::fieldbus::Manifest::load(std::string(HYPHA_GATEWAY_EXAMPLE_MSG) + "/../trdp.toml");
-    ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
-    const DataSet status = hypha::gateway::dataSetOf(manifest->routes().at(0));
-    EXPECT_EQ(status.id, 1001U);
-    EXPECT_EQ(status.size, 16U);
-    EXPECT_EQ(
-        status.elements,
-        (std::vector<hypha::gateway::trdp::DataSetElement>{
-            {ElementType::UInt16, 1},
-            {ElementType::Bool8, 1},
-            {ElementType::UInt8, 1},
-            {ElementType::UInt32, 1},
-            {ElementType::UInt8, 8}
-        })
-    );
-    const DataSet command = hypha::gateway::dataSetOf(manifest->routes().at(1));
-    EXPECT_EQ(
-        command.elements,
-        (std::vector<hypha::gateway::trdp::DataSetElement>{
-            {ElementType::UInt16, 1},
-            {ElementType::Bool8, 1},
-            {ElementType::UInt8, 1},
-            {ElementType::UInt32, 1}
-        })
-    );
-
-    // Overlapping bit fields at offset 0 pick the wider container first.
-    hypha::fieldbus::Route overlapping;
-    overlapping.endpoint.kind = "trdp";
-    overlapping.endpoint.params["com_id"] = int64_t{2001};
-    overlapping.datasetSize = 4;
-    overlapping.fields = {
-        {.msg = "a",
-         .offset = 0,
-         .size = 1,
-         .scalar = hypha::fieldbus::Scalar::U8,
-         .bit = 0,
-         .bits = 4,
-         .address = std::nullopt},
-        {.msg = "b",
-         .offset = 0,
-         .size = 2,
-         .scalar = hypha::fieldbus::Scalar::U16,
-         .bit = 8,
-         .bits = 8,
-         .address = std::nullopt},
-    };
-    const DataSet wider = hypha::gateway::dataSetOf(overlapping);
-    EXPECT_EQ(
-        wider.elements,
-        (std::vector<hypha::gateway::trdp::DataSetElement>{
-            {ElementType::UInt16, 1}, {ElementType::UInt8, 2}
-        })
-    );
-}
-
 TEST_F(Trdp, ATelegramReachesTheBusOnceAndABadOneNever)
 {
     const std::string topic = gateway_test::topic("/status");
@@ -207,7 +144,7 @@ TEST_F(Trdp, ATelegramReachesTheBusOnceAndABadOneNever)
     hypha::gateway::TrdpBridge      bridge(endpoints, std::make_unique<MockDriver>(this->mock));
     auto                            id = bridge.add(route);
     ASSERT_TRUE(id.has_value()) << id.error().reason;
-    ASSERT_EQ(this->mock->datasets.at(1001).size, 16U);
+    ASSERT_EQ(this->mock->datasets.at(1001), 16U);
     Collector collector;
     auto      subscriber =
         hypha::subscribeRawOfType(topic, gateway_test::rawTypeOf(*manifest, route), collector);

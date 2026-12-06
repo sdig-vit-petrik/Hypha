@@ -13,10 +13,6 @@
 
 namespace hypha::gateway {
 
-/// @brief The dataset layout of @p route: its field containers in offset order, the
-///        bytes between them as UInt8 arrays.
-trdp::DataSet dataSetOf(const fieldbus::Route& route);
-
 class TrdpBridge final : public Bridge
 {
   public:

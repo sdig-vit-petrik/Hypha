@@ -237,21 +237,9 @@ std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& ro
     if (auto done = params.finish(); !done.has_value()) {
         return std::unexpected(std::move(done.error()));
     }
-    const auto                 port = static_cast<uint16_t>(*portValue);
-    std::shared_ptr<UdpSocket> socket;
-    UdpPeer                    peer{};
-    if (route.direction == fieldbus::Direction::In) {
-        std::expected<std::shared_ptr<UdpSocket>, SocketError> bound =
-            this->ports->acquire(*ip, port);
-        if (!bound.has_value()) {
-            return std::unexpected(
-                fieldbus::Error{
-                    Status::Backend, "route `" + route.name + "`: " + bound.error().reason
-                }
-            );
-        }
-        socket = std::move(*bound);
-    } else {
+    const auto port = static_cast<uint16_t>(*portValue);
+    UdpPeer    peer{};
+    if (route.direction == fieldbus::Direction::Out) {
         std::expected<UdpPeer, SocketError> resolved = UdpSocket::resolve(*ip, port);
         if (!resolved.has_value()) {
             return std::unexpected(
@@ -262,38 +250,61 @@ std::expected<RouteId, fieldbus::Error> UdpBridge::add(const fieldbus::Route& ro
             );
         }
         peer = *resolved;
-        if (this->sendSocket == nullptr) {
-            std::expected<UdpSocket, SocketError> opened = UdpSocket::sender();
-            if (!opened.has_value()) {
-                return std::unexpected(fieldbus::Error{Status::Backend, opened.error().reason});
-            }
-            this->sendSocket = std::make_shared<UdpSocket>(std::move(*opened));
-        }
     }
+    // The bus side first: a route that waits for its schema opens no socket meanwhile.
     std::expected<RouteId, fieldbus::Error> id = this->endpoints.add(route);
     if (!id.has_value()) {
         return id;
     }
-    if (socket != nullptr) {
-        const auto existing =
-            std::ranges::find_if(this->incoming, [&socket](const SocketGroup& group) {
-                return group.socket == socket;
-            });
-        if (existing != this->incoming.end()) {
-            existing->routes.push_back(*id);
-        } else {
-            this->incoming.push_back(SocketGroup{std::move(socket), {*id}});
+    const auto refuse = [this, &id](Status status, std::string reason) {
+        static_cast<void>(this->endpoints.remove(*id));
+        return std::unexpected(fieldbus::Error{status, std::move(reason)});
+    };
+    if (route.direction == fieldbus::Direction::Out) {
+        if (this->sendSocket == nullptr) {
+            std::expected<UdpSocket, SocketError> opened = UdpSocket::sender();
+            if (!opened.has_value()) {
+                return refuse(Status::Backend, opened.error().reason);
+            }
+            this->sendSocket = std::make_shared<UdpSocket>(std::move(*opened));
         }
-    } else {
         this->outgoing.push_back(Remote{*id, peer});
+        return id;
     }
+    std::expected<std::shared_ptr<UdpSocket>, SocketError> bound = this->ports->acquire(*ip, port);
+    if (!bound.has_value()) {
+        return refuse(Status::Backend, "route `" + route.name + "`: " + bound.error().reason);
+    }
+    const Member member{*id, this->endpoints.datasetSize(*id), route.minLen};
+    const auto existing = std::ranges::find_if(this->incoming, [&bound](const SocketGroup& group) {
+        return group.socket == *bound;
+    });
+    if (existing == this->incoming.end()) {
+        this->incoming.push_back(SocketGroup{std::move(*bound), {member}});
+        return id;
+    }
+    // Only the length tells the routes of one port apart.
+    for (const Member& other : existing->routes) {
+        if (member.overlaps(other)) {
+            const fieldbus::Route* peerRoute = this->endpoints.route(other.id);
+            return refuse(
+                Status::InvalidArgument,
+                "route `" + route.name + "`: shares " + *ip + ":" + std::to_string(port)
+                    + " with route `" + (peerRoute == nullptr ? std::string() : peerRoute->name)
+                    + "`, and a datagram of one length fits both"
+            );
+        }
+    }
+    existing->routes.push_back(member);
     return id;
 }
 
 bool UdpBridge::remove(RouteId id)
 {
     for (SocketGroup& group : this->incoming) {
-        std::erase(group.routes, id);
+        std::erase_if(group.routes, [id](const Member& member) {
+            return member.id == id;
+        });
     }
     std::erase_if(this->incoming, [](const SocketGroup& group) {
         return group.routes.empty();
@@ -307,8 +318,9 @@ bool UdpBridge::remove(RouteId id)
 void UdpBridge::cycle()
 {
     this->lastCycleHadError = false;
-    // Routes that share a port share its datagrams: each is offered to every route in the
-    // socket's group, and the plan of each refuses one of another size.
+    // Routes that share a port differ in the lengths they take: a datagram goes to the one
+    // route that takes its length. One that no route takes, or a socket error, is a refusal
+    // of every route on the port.
     for (const SocketGroup& group : this->incoming) {
         for (size_t count = 0; count < MAX_DATAGRAMS_PER_CYCLE; ++count) {
             std::expected<std::optional<size_t>, SocketError> received =
@@ -321,16 +333,23 @@ void UdpBridge::cycle()
                 this->lastCycleHadError = true;
                 this->lastError = received.error().reason;
             }
-            const std::span<const uint8_t> datagram(
-                this->buffer.data(), received.has_value() ? received->value_or(0) : 0
-            );
-            for (const RouteId id : group.routes) {
-                if (!received.has_value()) {
-                    this->endpoints.countRefused(id);
-                    continue;
+            const size_t length = received.has_value() ? received->value_or(0) : 0;
+            const auto   taker = received.has_value() ? std::ranges::find_if(
+                                                            group.routes,
+                                                            [length](const Member& member) {
+                                                              return member.takes(length);
+                                                            }
+                                                        )
+                                                      : group.routes.end();
+            if (taker == group.routes.end()) {
+                for (const Member& member : group.routes) {
+                    this->endpoints.countRefused(member.id);
                 }
+            } else {
                 // A refused dataset is counted by the manager.
-                static_cast<void>(this->endpoints.publish(id, datagram));
+                static_cast<void>(this->endpoints.publish(
+                    taker->id, std::span<const uint8_t>(this->buffer.data(), length)
+                ));
             }
             if (!received.has_value()) {
                 break;
@@ -364,12 +383,15 @@ hypha::HealthCheck UdpBridge::health() const
     const std::string stats = "in=" + std::to_string(incomingRoutes)
                             + " out=" + std::to_string(this->outgoing.size())
                             + " errors=" + std::to_string(this->socketErrors);
+    // A warning stands for the errors since the last report, not for ever.
+    const bool recent = this->socketErrors != this->reportedErrors;
+    this->reportedErrors = this->socketErrors;
     if (this->lastCycleHadError) {
         return makeHealthCheck(
             "bridge/udp", HealthLevel::Error, this->lastError + " (" + stats + ")"
         );
     }
-    if (this->socketErrors > 0) {
+    if (recent) {
         return makeHealthCheck(
             "bridge/udp",
             HealthLevel::Warn,

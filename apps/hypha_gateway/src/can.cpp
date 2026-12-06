@@ -121,6 +121,15 @@ std::expected<RouteId, fieldbus::Error> CanBridge::add(const fieldbus::Route& ro
                 }
             );
         }
+        if (field.bits != 0) {
+            return std::unexpected(
+                fieldbus::Error{
+                    Status::InvalidArgument,
+                    "route `" + route.name + "` field `" + field.msg
+                        + "`: a CANopen entry is a whole value, it takes no `bits`"
+                }
+            );
+        }
         if (!seen.emplace(parsed->index, parsed->subindex).second) {
             return std::unexpected(
                 fieldbus::Error{
@@ -157,7 +166,7 @@ std::expected<RouteId, fieldbus::Error> CanBridge::add(const fieldbus::Route& ro
         .nodeId = nodeId,
         .incoming = route.direction == fieldbus::Direction::In,
         .entries = std::move(entries),
-        .dataset = std::vector<uint8_t>(route.datasetSize),
+        .dataset = std::vector<uint8_t>(this->endpoints.datasetSize(*id)),
     };
     this->routes.push_back(std::move(node));
     return id;

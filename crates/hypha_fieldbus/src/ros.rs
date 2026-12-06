@@ -60,9 +60,9 @@ impl RosProgram {
         schema: &RosSchema,
         mapped: &BTreeMap<String, usize>,
     ) -> Result<Self, ConfigError> {
-        let mut used = BTreeSet::new();
-        let mut compiler = Compiler { schema, mapped, used: &mut used };
+        let mut compiler = Compiler { schema, mapped: Some(mapped), bound: Vec::new() };
         let steps = compiler.message(schema.root().full().as_str(), "", 1)?;
+        let used: BTreeSet<&str> = compiler.bound.iter().map(|(path, _)| path.as_str()).collect();
         if let Some(unused) = mapped.keys().find(|path| !used.contains(path.as_str())) {
             return Err(invalid(format!(
                 "{} has no number field `{unused}` outside a string or variable array",
@@ -79,13 +79,6 @@ impl RosProgram {
     #[must_use]
     pub fn written_len(&self) -> usize {
         self.written_len
-    }
-
-    /// True when the message has no strings or variable arrays (every field sits at a fixed
-    /// wire offset on both RX and TX).
-    #[must_use]
-    pub(crate) fn is_fixed(&self) -> bool {
-        self.steps.iter().all(|step| matches!(step, Step::Fixed(_) | Step::Leaf { .. }))
     }
 
     /// Precomputed `(ros_offset, ros_scalar, slot)` of every mapped field in a written
@@ -110,10 +103,20 @@ impl RosProgram {
     }
 }
 
+/// The one walk over a schema. With `mapped` it binds the listed paths to their slots;
+/// without, it binds every number in wire order, the layout of an auto-packed route.
 struct Compiler<'a> {
     schema: &'a RosSchema,
-    mapped: &'a BTreeMap<String, usize>,
-    used: &'a mut BTreeSet<String>,
+    mapped: Option<&'a BTreeMap<String, usize>>,
+    /// The paths bound so far and their ROS types, in wire order.
+    bound: Vec<(String, ScalarType)>,
+}
+
+/// Why an auto-packed route refuses `path`, which is `what`.
+fn not_packable(path: &str, what: &str) -> ConfigError {
+    invalid(format!(
+        "`{path}` is {what}: auto-packed routes require fixed-size messages; list explicit `[[routes.fields]]` to map selected fields"
+    ))
 }
 
 impl Compiler<'_> {
@@ -143,9 +146,27 @@ impl Compiler<'_> {
 
     /// True when a mapped path is `path` or lies under it.
     fn reaches(&self, path: &str) -> bool {
-        self.mapped.keys().any(|key| {
-            key == path || key.strip_prefix(path).is_some_and(|rest| rest.starts_with(['.', '[']))
+        self.mapped.is_none_or(|mapped| {
+            mapped.keys().any(|key| {
+                key == path
+                    || key.strip_prefix(path).is_some_and(|rest| rest.starts_with(['.', '[']))
+            })
         })
+    }
+
+    /// The step of the number `scalar` at `path`: a leaf when the path is bound.
+    fn number(&mut self, path: &str, scalar: ScalarType) -> Step {
+        let slot = match self.mapped {
+            Some(mapped) => mapped.get(path).copied(),
+            None => Some(self.bound.len()),
+        };
+        match slot {
+            Some(slot) => {
+                self.bound.push((path.to_owned(), scalar));
+                Step::Leaf { scalar, slot }
+            }
+            None => Step::Fixed(scalar.width()),
+        }
     }
 
     /// The steps of one value of `field_type` at `path`.
@@ -156,31 +177,17 @@ impl Compiler<'_> {
         depth: usize,
     ) -> Result<Vec<Step>, ConfigError> {
         if let Some(scalar) = scalar_of(field_type) {
-            return Ok(vec![match self.mapped.get(path) {
-                Some(&slot) => {
-                    self.used.insert(path.to_owned());
-                    Step::Leaf { scalar, slot }
-                }
-                None => Step::Fixed(scalar.width()),
-            }]);
+            return Ok(vec![self.number(path, scalar)]);
         }
         match field_type {
+            FieldType::Text if self.mapped.is_none() => Err(not_packable(path, "a string")),
             FieldType::Text => Ok(vec![Step::Text]),
             FieldType::Time | FieldType::Duration => {
                 let half =
                     if *field_type == FieldType::Time { ScalarType::U32 } else { ScalarType::I32 };
-                let mut steps = Vec::new();
-                for part in ["secs", "nsecs"] {
-                    let part_path = format!("{path}.{part}");
-                    steps.push(match self.mapped.get(&part_path) {
-                        Some(&slot) => {
-                            self.used.insert(part_path);
-                            Step::Leaf { scalar: half, slot }
-                        }
-                        None => Step::Fixed(4),
-                    });
-                }
-                Ok(steps)
+                Ok(["secs", "nsecs"]
+                    .map(|part| self.number(&format!("{path}.{part}"), half))
+                    .into())
             }
             FieldType::Message(nested) => {
                 self.message(&nested.full(), &format!("{path}."), depth.saturating_add(1))
@@ -201,6 +208,12 @@ impl Compiler<'_> {
                         &format!("{path}[{index}]"),
                         depth,
                     )?);
+                    // Each number takes a byte or more: stop a huge array early.
+                    if self.mapped.is_none() && self.bound.len() > MAX_DATASET_SIZE {
+                        return Err(invalid(format!(
+                            "`{path}` packs to more than {MAX_DATASET_SIZE} bytes"
+                        )));
+                    }
                 }
                 Ok(steps)
             }
@@ -215,6 +228,9 @@ impl Compiler<'_> {
                 })
             }
             Multiplicity::Variable => {
+                if self.mapped.is_none() {
+                    return Err(not_packable(path, "a variable array"));
+                }
                 if self.reaches(path) {
                     return Err(invalid(format!(
                         "`{path}` is a variable array: it cannot be mapped"
@@ -230,14 +246,23 @@ impl Compiler<'_> {
     }
 }
 
-/// Derive byte-packed fields in declaration order for every leaf scalar of a fixed-size
-/// ROS schema. Refuses strings, variable arrays and empty messages.
+/// The byte-packed fields of an auto-packed route: every number of a fixed-size schema in
+/// wire order, and the bytes they take. Refuses strings, variable arrays and empty messages.
 pub(crate) fn packed_fields(schema: &RosSchema) -> Result<(Vec<RouteField>, usize), ConfigError> {
-    let mut fields = Vec::new();
-    let mut offset = 0_usize;
-    pack_message(schema, schema.root().full().as_str(), "", 1, &mut offset, &mut fields)?;
-    if fields.is_empty() {
+    let mut compiler = Compiler { schema, mapped: None, bound: Vec::new() };
+    compiler.message(schema.root().full().as_str(), "", 1)?;
+    if compiler.bound.is_empty() {
         return Err(invalid(format!("{} has no fields to pack", schema.data_type)));
+    }
+    let mut offset = 0_usize;
+    let mut fields = Vec::with_capacity(compiler.bound.len());
+    for (msg, scalar) in compiler.bound {
+        fields.push(RouteField {
+            msg,
+            codec: FieldCodec { offset, scalar, bits: None, scale: 1.0 },
+            address: None,
+        });
+        offset = offset.saturating_add(scalar.width());
     }
     if offset > MAX_DATASET_SIZE {
         return Err(invalid(format!(
@@ -246,102 +271,6 @@ pub(crate) fn packed_fields(schema: &RosSchema) -> Result<(Vec<RouteField>, usiz
         )));
     }
     Ok((fields, offset))
-}
-
-fn pack_message(
-    schema: &RosSchema,
-    type_name: &str,
-    prefix: &str,
-    depth: usize,
-    offset: &mut usize,
-    fields: &mut Vec<RouteField>,
-) -> Result<(), ConfigError> {
-    if depth > crate::schema::MAX_DEPTH {
-        return Err(invalid(format!("{type_name} nests too deep")));
-    }
-    let (package, name) = type_name.split_once('/').unwrap_or_default();
-    let spec = schema
-        .specs()
-        .get(&hypha_msgdef::spec::TypeName::new(package, name))
-        .ok_or_else(|| invalid(format!("{type_name} is not in the schema")))?;
-    for field in &spec.fields {
-        let path = format!("{prefix}{}", field.name);
-        match field.multiplicity {
-            Multiplicity::Unit => {
-                pack_value(schema, &field.field_type, &path, depth, offset, fields)?;
-            }
-            Multiplicity::Fixed(count) => {
-                for index in 0..count {
-                    pack_value(
-                        schema,
-                        &field.field_type,
-                        &format!("{path}[{index}]"),
-                        depth,
-                        offset,
-                        fields,
-                    )?;
-                }
-            }
-            Multiplicity::Variable => {
-                return Err(invalid(format!(
-                    "`{path}` is a variable array: auto-packed routes require fixed-size messages; list explicit `[[routes.fields]]` to map selected fields"
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn pack_value(
-    schema: &RosSchema,
-    field_type: &FieldType,
-    path: &str,
-    depth: usize,
-    offset: &mut usize,
-    fields: &mut Vec<RouteField>,
-) -> Result<(), ConfigError> {
-    if let Some(scalar) = scalar_of(field_type) {
-        let next = offset
-            .checked_add(scalar.width())
-            .ok_or_else(|| invalid(format!("`{path}` exceeds maximum dataset size")))?;
-        fields.push(RouteField {
-            msg: path.to_owned(),
-            codec: FieldCodec { offset: *offset, scalar, bits: None, scale: 1.0 },
-            address: None,
-        });
-        *offset = next;
-        return Ok(());
-    }
-    match field_type {
-        FieldType::Time | FieldType::Duration => {
-            let scalar =
-                if *field_type == FieldType::Time { ScalarType::U32 } else { ScalarType::I32 };
-            for part in ["secs", "nsecs"] {
-                let next = offset
-                    .checked_add(4)
-                    .ok_or_else(|| invalid(format!("`{path}` exceeds maximum dataset size")))?;
-                fields.push(RouteField {
-                    msg: format!("{path}.{part}"),
-                    codec: FieldCodec { offset: *offset, scalar, bits: None, scale: 1.0 },
-                    address: None,
-                });
-                *offset = next;
-            }
-            Ok(())
-        }
-        FieldType::Message(nested) => pack_message(
-            schema,
-            &nested.full(),
-            &format!("{path}."),
-            depth.saturating_add(1),
-            offset,
-            fields,
-        ),
-        FieldType::Text => Err(invalid(format!(
-            "`{path}` is a string: auto-packed routes require fixed-size messages; list explicit `[[routes.fields]]` to map selected fields"
-        ))),
-        _ => Err(invalid(format!("`{path}` has no ROS wire type"))),
-    }
 }
 
 /// The scalar of a built-in number type, `None` for the others.

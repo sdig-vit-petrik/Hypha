@@ -150,6 +150,57 @@ TEST_F(Udp, BothDirectionsCrossTheLoopbackAndATruncatedDatagramIsRefused)
     EXPECT_EQ(endpoints.size(), 0U);
 }
 
+TEST_F(Udp, RoutesOfOnePortAreToldApartByTheirLength)
+{
+    const uint16_t port = freePort();
+    const auto     route = [port](const std::string& name, size_t size) {
+        return "[[routes]]\nname = \"" + name + "\"\ndirection = \"in\"\nshm_topic = \""
+             + gateway_test::topic("/" + name)
+             + "\"\nmsg_type = \"train_msgs/DoorStatus\"\nendpoint = { kind = \"udp\", ip = "
+               "\"127.0.0.1\", port = "
+             + std::to_string(port) + " }\ndataset_size = " + std::to_string(size)
+             + "\n[[routes.fields]]\nmsg = \"door_id\"\noffset = 0\ntype = \"u16\"\n\n";
+    };
+    auto manifest = gateway_test::manifest(route("short", 4) + route("twin", 4) + route("long", 8));
+    ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+    hypha::gateway::EndpointManager endpoints(*manifest);
+    hypha::gateway::UdpBridge       bridge(
+        endpoints, std::make_shared<hypha::gateway::BoundPortRegistry>()
+    );
+    auto shortId = bridge.add(manifest->routes().at(0));
+    ASSERT_TRUE(shortId.has_value()) << shortId.error().reason;
+
+    // A second route of the same length could not be told from the first.
+    auto twin = bridge.add(manifest->routes().at(1));
+    ASSERT_FALSE(twin.has_value());
+    EXPECT_EQ(twin.error().status, hypha::Status::InvalidArgument);
+    EXPECT_NE(twin.error().reason.find("fits both"), std::string::npos) << twin.error().reason;
+    EXPECT_EQ(endpoints.size(), 1U);
+
+    auto longId = bridge.add(manifest->routes().at(2));
+    ASSERT_TRUE(longId.has_value()) << longId.error().reason;
+
+    // A datagram reaches the one route of its length and is no refusal of the other.
+    auto sender = UdpSocket::sender();
+    ASSERT_TRUE(sender.has_value());
+    const std::array<uint8_t, 8> datagram{};
+    ASSERT_TRUE(sender->sendTo("127.0.0.1", port, std::span(datagram).first(4)).has_value());
+    ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
+        bridge.cycle();
+        return endpoints.counters(*shortId).forwarded == 1U;
+    }));
+    EXPECT_EQ(endpoints.counters(*longId).refused, 0U);
+    EXPECT_EQ(endpoints.counters(*longId).forwarded, 0U);
+
+    // A length that no route takes is a refusal of each.
+    ASSERT_TRUE(sender->sendTo("127.0.0.1", port, std::span(datagram).first(5)).has_value());
+    ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
+        bridge.cycle();
+        return endpoints.counters(*longId).refused == 1U;
+    }));
+    EXPECT_EQ(endpoints.counters(*shortId).refused, 1U);
+}
+
 TEST(BoundPortRegistry, RoutesOnOnePortShareASocketThatCloses)
 {
     hypha::gateway::BoundPortRegistry registry;

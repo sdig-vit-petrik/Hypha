@@ -6,7 +6,11 @@ fields of one ROS 1 message type. No message type is compiled into a bridge: the
 from the bus or from `.msg` files at run time. `bus_udp_bridge` ships ready to run; the CMake
 target `hypha::gateway` installs with the SDK so an application can link a proprietary TRDP or
 CANopen stack, or add a `Bridge` for any custom fieldbus (MVB, EtherCAT, Modbus, serial),
-without changing or rebuilding hypha. The design is in [design/gateway.md](design/gateway.md).
+without changing or rebuilding hypha.
+
+The logic is in the Rust crate `hypha_fieldbus`: the manifest, the schema, the translation
+plan, the integrity check and the supervision. `<hypha/fieldbus.h>` is its C++ facade.
+`apps/hypha_gateway` holds the bridges, the sockets and no translation rule.
 
 ## 1. Running a bridge
 
@@ -16,7 +20,7 @@ bus_udp_bridge examples/gateway/udp.toml [node name]
 
 The gateway joins the bus as `bus_udp_bridge`, or the name given. It opens every route matching
 its registered bridges and skips the others, so one manifest may serve separate bridges or one
-combined node. It runs one cycle each `1 / rate_hz` on the framework clock and stops on SIGINT
+combined node. Each skipped route is named on stderr, because a misspelt `kind` looks the same. It runs one cycle each `1 / rate_hz` on the framework clock and stops on SIGINT
 or SIGTERM.
 
 | Exit code | Meaning |
@@ -73,7 +77,8 @@ with its typed publisher or subscriber. With `msg_type` set and no live stream, 
 reads `<dir>/<package>/msg/<Name>.msg`, then `<dir>/<package>/<Name>.msg`, for each directory
 of `msg_paths`, and falls back to hypha's built-in standard ROS 1 packages (`std_msgs`,
 `geometry_msgs`, `sensor_msgs`, `nav_msgs`, `diagnostic_msgs`, `tf2_msgs`, `rosgraph_msgs`,
-`hypha_msgs`). A relative directory is relative to the manifest file.
+`hypha_msgs`). A relative directory is relative to the manifest file. A `.msg` file that
+exists and cannot be read is refused with its path.
 
 ## 4. Manifest keys
 
@@ -83,7 +88,7 @@ An unknown key is refused. Each refusal names the key.
 |---|---|
 | `msg_paths` | Directories of `.msg` files, searched in order. Optional. |
 | `[cycle] rate_hz` | Cycles per second, 1 to 1 000 000 000. Required. |
-| `[supervision] silence_ms` | The longest gap between two bus messages of an outgoing route. 0 or absent: not checked. |
+| `[supervision] silence_ms` | The longest gap between two bus messages of an outgoing route. Required, above 0, when the manifest has an `out` route: without it a dead publisher's last dataset would be sent for ever. |
 | `[supervision] stagnation_ms` | The longest time an outgoing route's `alive_field` may keep one value. 0 or absent: not checked. |
 
 Each `[[routes]]` entry:
@@ -104,8 +109,8 @@ Each `[[routes]]` entry:
 
 `[[routes.fields]]` is optional. When omitted, the gateway derives the byte-packed dataset
 layout from the ROS 1 `.msg` schema in declaration order (fixed-size messages only, including
-nested messages, fixed arrays, `time` and `duration`); little-endian contiguous scalars compile
-to a direct copy. Add `[[routes.fields]]` when a fieldbus protocol needs explicit offsets,
+nested messages, fixed arrays, `time` and `duration`). Such a route has no fields and a
+dataset size of 0 in `hypha::fieldbus::Route`; `Plan::datasetSize()` gives its size. Add `[[routes.fields]]` when a fieldbus protocol needs explicit offsets,
 bit fields, scaling, a subset of fields, or transport-specific `address` entries:
 
 | Key | Meaning |
@@ -114,7 +119,7 @@ bit fields, scaling, a subset of fields, or transport-specific `address` entries
 | `type` | The dataset container: `bool`, `u8` to `u64`, `i8` to `i64`, `f32`, `f64`. Required. |
 | `offset` | The container's first byte. Required when `dataset_size` is set; forbidden on a packed route. |
 | `address` | Optional transport-specific address string (e.g. `"0x2000:01"` for CANopen OD entries, required by `CanBridge`). |
-| `bit`, `bits` | A bit field inside an integer container (`bits = 1` for `bool`): first bit and width. Requires `dataset_size`. |
+| `bit`, `bits` | A bit field inside an integer container (`bits = 1` for `bool`): first bit and width. Requires `dataset_size`. Refused on a CANopen route: an Object Dictionary entry is a whole value. |
 | `scale` | The dataset holds `value / scale`, rounded. Default 1. |
 
 Fields may not overlap, bit by bit, and may not cover the CRC. Message fields with no
@@ -128,7 +133,18 @@ is refused before any byte is read; a telegram with the sequence counter of the 
 is not published again. A TRDP sink that timed out publishes nothing, so the subscribers'
 own input supervision sees the silence.
 
-An outgoing route sends only while its bus input is fresh under `[supervision]`. A TRDP
+Incoming UDP routes may share a local address and port only when no datagram length fits
+two of them; `add()` refuses the second route otherwise. A datagram goes to the one route
+that takes its length. A datagram that no route of the port takes counts as refused on each
+of them. A multicast `ip` binds the port on every interface and joins the group on the
+kernel's default interface.
+
+A TRDP driver gets each port's dataset as opaque bytes of a fixed size. The plan has
+already written every field in the route's byte order, so the driver must not marshal.
+
+An outgoing route sends its newest dataset each cycle, only while its bus input is fresh
+under `[supervision]`. A bus message that the plan refuses drops the dataset: the route
+sends nothing until the next accepted message. A TRDP
 source stops sending while it is not, so the peer's timeout fires. On a CANopen bus fault
 the bridge reads and writes nothing and drops each outgoing route's cached dataset; after
 recovery it writes again once a new bus message arrives.
@@ -144,9 +160,9 @@ topic via `hypha::reportChecks()`. Any check at `Error` or `Stale` marks the gat
 | Check name | Meaning |
 |---|---|
 | `gateway/routes` | Aggregated outgoing route supervision (`Stale` on silent or stagnant, `Warn` while waiting) and route counters. |
-| `gateway/cycle` | Cycle timer overrun state (`Warn` when `missedCount() > 0`). |
+| `gateway/cycle` | `Warn` when the cycle timer missed a cycle since the last report. |
 | `gateway/pending` | Present at `Warn` only while routes wait for a peer on the bus to publish their schema. |
-| `bridge/udp` | `Error` on a socket error in the last cycle; `Warn` after recovery from earlier socket errors. |
+| `bridge/udp` | `Error` on a socket error in the last cycle; `Warn` on a socket error since the last report. |
 | `bridge/trdp` | `Error` on a source `put()` failure; `Stale` on a timed-out sink; `Warn` on corrupt or awaiting data. |
 | `bridge/canopen` | `Error` on `BusState::Fault`; `Warn` on an Object Dictionary read or write error in the last cycle. |
 
@@ -162,3 +178,13 @@ or short-locked buffer. Call `EndpointManager` only from `cycle()` on the node t
 
 The example manifests and a standalone C++ starter node (`hypha_custom_gateway`) are in
 `examples/gateway/`.
+
+## 7. What is left out
+
+- `sdtv2` integrity is refused until its reference vectors and safety requirements exist
+  (#633). `kind = "none"` passes a safety trailer through as bytes.
+- A topic with no live stream and no `.msg` file cannot be bridged: no `.msg` is made from
+  a dataset, and no field is bound by name alone.
+- Raw CAN, CAN-FD and DBC files.
+- A `direction = "bidirectional"` route: write one `in` and one `out` route.
+- Route counters on a topic, a `--check` mode and an `emit-msgs` tool.

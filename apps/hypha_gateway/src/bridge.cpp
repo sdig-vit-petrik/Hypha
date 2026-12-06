@@ -278,6 +278,12 @@ int runGateway(int argc, char** argv, const char* name, const std::vector<Bridge
         for (const fieldbus::Route& route : manifest->routes()) {
             Bridge* bridge = findBridge(bridges, route.endpoint.kind);
             if (bridge == nullptr) {
+                // Another gateway process may own this route; say so, a typo looks the same.
+                report(
+                    name,
+                    "route `" + route.name + "` skipped: no bridge here for endpoint kind `"
+                        + route.endpoint.kind + "`"
+                );
                 continue;
             }
             pending.push_back(PendingRoute{.bridge = bridge, .route = &route});
@@ -301,11 +307,15 @@ int runGateway(int argc, char** argv, const char* name, const std::vector<Bridge
                 bridge->cycle();
             }
         });
-        const auto   publishHealth = [&endpoints, &running, &cycleTimer, &pending] {
+        // The cycles missed since the last report, so one overrun does not warn for ever.
+        uint64_t   reportedMissed = 0;
+        const auto publishHealth = [&endpoints, &running, &cycleTimer, &pending, &reportedMissed] {
+            const uint64_t missed = cycleTimer.missedCount();
             static_cast<void>(hypha::reportChecks(
                 GATEWAY_HEALTH_OWNER,
-                collectGatewayHealth(endpoints, running, cycleTimer.missedCount(), pending)
+                collectGatewayHealth(endpoints, running, missed - reportedMissed, pending)
             ));
+            reportedMissed = missed;
         };
         publishHealth();
         hypha::Timer healthTimer = node.timer(Duration::fromSeconds(1), publishHealth);

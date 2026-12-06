@@ -117,24 +117,47 @@ class UdpBridge final : public Bridge
         return "udp";
     }
 
-    /// Bind the route's port (incoming) or share the send socket (outgoing).
+    /// Bind the route's port (incoming) or share the send socket (outgoing). Two incoming
+    /// routes may share a port only when no datagram length fits both.
     [[nodiscard]] std::expected<RouteId, fieldbus::Error>
     add(const fieldbus::Route& route) override;
 
     /// Remove a route, closing its port with its last route.
     bool remove(RouteId id) override;
 
-    /// Publish every waiting datagram of the incoming routes, then send the dataset of
-    /// each outgoing route whose bus input is fresh.
+    /// Publish every waiting datagram to the route of its port that takes its length, then
+    /// send the dataset of each outgoing route whose bus input is fresh.
     void cycle() override;
 
     hypha::HealthCheck health() const override;
 
   private:
+    /// An incoming route and the datagram lengths it takes.
+    struct Member
+    {
+        RouteId id{0};
+        size_t  size{0};  ///< The dataset's bytes.
+        size_t  minLen{0};  ///< Least length taken; 0 for exactly `size`.
+
+        bool takes(size_t length) const
+        {
+            return this->minLen == 0 ? length == this->size : length >= this->minLen;
+        }
+
+        /// True when some datagram length fits both routes.
+        bool overlaps(const Member& other) const
+        {
+            if (this->minLen != 0 && other.minLen != 0) {
+                return true;
+            }
+            return this->minLen == 0 ? other.takes(this->size) : this->takes(other.size);
+        }
+    };
+
     struct SocketGroup
     {
         std::shared_ptr<UdpSocket> socket;
-        std::vector<RouteId>       routes;
+        std::vector<Member>        routes;
     };
 
     struct Remote
@@ -150,6 +173,7 @@ class UdpBridge final : public Bridge
     std::shared_ptr<UdpSocket>         sendSocket;
     std::array<uint8_t, 65536>         buffer{};
     uint64_t                           socketErrors{0};
+    mutable uint64_t                   reportedErrors{0};  ///< socketErrors at the last health().
     bool                               lastCycleHadError{false};
     std::string                        lastError;
 };

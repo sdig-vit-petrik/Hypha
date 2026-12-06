@@ -11,50 +11,18 @@
 #include <memory>
 #include <span>
 #include <string>
-#include <vector>
 
 namespace hypha::gateway::trdp {
 
-/// @brief A dataset element type, as IEC 61375-2-3 numbers it.
-enum class ElementType : uint8_t {
-    Bool8 = 1,
-    Char8 = 2,
-    Int8 = 4,
-    Int16 = 5,
-    Int32 = 6,
-    Int64 = 7,
-    UInt8 = 8,
-    UInt16 = 9,
-    UInt32 = 10,
-    UInt64 = 11,
-    Real32 = 12,
-    Real64 = 13,
-};
-
-/// @brief One element of a dataset: @p count values of @p type in a row.
-struct DataSetElement
-{
-    ElementType type{ElementType::UInt8};
-    uint32_t    count{1};
-
-    bool operator==(const DataSetElement&) const = default;
-};
-
-/// @brief A dataset, built at run time from a route's layout: each field's container in
-///        offset order, and the bytes between them (padding, a CRC) as UInt8 arrays.
-struct DataSet
-{
-    uint32_t                    id{0};  ///< The route's ComId.
-    std::vector<DataSetElement> elements;
-    size_t                      size{0};  ///< The bytes of the dataset.
-};
-
-/// @brief One PD port: the ComId, its address and its cycle.
+/// @brief One PD port: the ComId, its address, its cycle and the bytes of its dataset.
+///        The dataset is opaque to the stack: the bridge's plan writes and reads every
+///        field in the route's byte order, so the driver must not marshal it.
 struct PdPort
 {
     uint32_t    comId{0};
     std::string ip;  ///< Destination of a source, source or group of a sink; may be empty.
     uint32_t    periodMs{0};  ///< Send cycle of a source; receive timeout of a sink.
+    size_t      datasetSize{0};  ///< The bytes of the dataset.
 };
 
 /// @brief What a sink holds.
@@ -79,13 +47,11 @@ class ITrdpDriver
   public:
     virtual ~ITrdpDriver() = default;
 
-    /// Subscribe to @p port with the layout @p dataset.
-    [[nodiscard]] virtual std::expected<void, std::string>
-    openSink(const PdPort& port, const DataSet& dataset) = 0;
+    /// Subscribe to @p port.
+    [[nodiscard]] virtual std::expected<void, std::string> openSink(const PdPort& port) = 0;
 
-    /// Publish @p port with the layout @p dataset. It sends nothing before the first put().
-    [[nodiscard]] virtual std::expected<void, std::string>
-    openSource(const PdPort& port, const DataSet& dataset) = 0;
+    /// Publish @p port. It sends nothing before the first put().
+    [[nodiscard]] virtual std::expected<void, std::string> openSource(const PdPort& port) = 0;
 
     /// Close the sink or source of @p comId.
     virtual void close(uint32_t comId) = 0;
@@ -94,7 +60,7 @@ class ITrdpDriver
     /// When PdReceive::size exceeds @p buffer, no byte past it is written.
     virtual PdReceive get(uint32_t comId, std::span<uint8_t> buffer) = 0;
 
-    /// Set the dataset the source @p comId sends each period from now on.
+    /// Set the dataset the source @p comId sends each period from now on, byte for byte.
     [[nodiscard]] virtual std::expected<void, std::string>
     put(uint32_t comId, std::span<const uint8_t> dataset) = 0;
 

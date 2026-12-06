@@ -332,13 +332,11 @@ EOF_GATEWAY
 class StubTrdp final : public hypha::gateway::trdp::ITrdpDriver
 {
   public:
-    std::expected<void, std::string>
-    openSink(const hypha::gateway::trdp::PdPort&, const hypha::gateway::trdp::DataSet&) override
+    std::expected<void, std::string> openSink(const hypha::gateway::trdp::PdPort&) override
     {
         return {};
     }
-    std::expected<void, std::string>
-    openSource(const hypha::gateway::trdp::PdPort&, const hypha::gateway::trdp::DataSet&) override
+    std::expected<void, std::string> openSource(const hypha::gateway::trdp::PdPort&) override
     {
         return {};
     }

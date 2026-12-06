@@ -5,10 +5,9 @@
 //! Every mapped ROS field sits at a precomputed constant byte offset, so RX walks a flat
 //! operation list with direct copy / byte-swap fast paths for matching unscaled scalars.
 //!
-//! Transmit (`execute_tx`): the ROS 1 bytes of one message to a dataset. Fixed-size ROS
-//! messages use the same flat operation list; variable messages walk the monomorphized
-//! `RosProgram`. The dataset is zeroed, the fields are written, and the CRC, if any, is
-//! computed last.
+//! Transmit (`execute_tx`): the ROS 1 bytes of one message to a dataset. The `RosProgram`
+//! walks the message and hands each mapped value to its dataset field. The dataset is
+//! zeroed, the fields are written, and the CRC, if any, is computed last.
 //!
 //! Neither allocates.
 
@@ -18,13 +17,13 @@ use std::ops::Range;
 use hypha_wire::crc32::crc32_parts;
 
 use crate::error::{ConfigError, TranslateError};
-use crate::field::{Endianness, FieldCodec, Num, ScalarType, copy_swapped, read_ros_scalar};
+use crate::field::{Endianness, FieldCodec, Num, ScalarType, copy_swapped};
 use crate::manifest::{Integrity, Route, RouteField, check_alive, check_layout, crc_ranges};
 use crate::ros::{RosProgram, Slots, packed_fields};
 use crate::schema::RosSchema;
 use crate::supervision::{Health, Supervisor};
 
-/// How one mapped field transfers between a fieldbus dataset and a ROS 1 message.
+/// How one mapped field of a received dataset reaches the ROS 1 message.
 #[derive(Debug, Clone, Copy)]
 enum TransferMode {
     /// Identical non-bool whole scalar, unscaled, matching byte order (or 1-byte): raw copy.
@@ -35,7 +34,7 @@ enum TransferMode {
     General,
 }
 
-/// One precompiled field transfer at a constant ROS byte offset.
+/// One precompiled receive transfer to a constant ROS byte offset.
 #[derive(Debug, Clone, Copy)]
 struct TransferOp {
     ros_offset: usize,
@@ -60,7 +59,6 @@ pub struct Plan {
     schema: RosSchema,
     ros: RosProgram,
     ops: Vec<TransferOp>,
-    fixed_tx: bool,
     written_len: usize,
     fields: Vec<FieldCodec>,
     order: Endianness,
@@ -111,7 +109,7 @@ impl Plan {
                 Some(TransferOp { ros_offset, ros_scalar, slot, codec, mode })
             })
             .collect();
-        let ops = coalesce_ops(raw_ops, alive_field);
+        let ops = coalesce_ops(raw_ops);
         let crc = match route.integrity {
             Integrity::None => None,
             Integrity::Fcs32 { crc_offset, coverage, byte_order } => {
@@ -121,13 +119,11 @@ impl Plan {
                 Some(CrcPlan { crc_range, first, second, byte_order })
             }
         };
-        let fixed_tx = ros.is_fixed();
         let written_len = ros.written_len();
         Ok(Self {
             schema,
             ros,
             ops,
-            fixed_tx,
             written_len,
             fields,
             order: route.endianness,
@@ -230,64 +226,18 @@ impl Plan {
         let needed = TranslateError::OutputTooSmall { needed: self.dataset_size };
         let dataset = out.get_mut(..self.dataset_size).ok_or(needed)?;
         dataset.fill(0);
-        let alive = if self.fixed_tx {
-            self.execute_tx_fixed(message, dataset)?
-        } else {
-            let mut writer = DatasetWriter {
-                fields: &self.fields,
-                dataset,
-                order: self.order,
-                alive_field: self.alive_field,
-                alive: None,
-            };
-            self.ros.read(message, &mut writer)?;
-            writer.alive
+        let mut writer = DatasetWriter {
+            fields: &self.fields,
+            dataset,
+            order: self.order,
+            alive_field: self.alive_field,
+            alive: None,
         };
+        self.ros.read(message, &mut writer)?;
+        let alive = writer.alive;
         self.seal(dataset)?;
         self.supervisor.observe(now_nanos, alive);
         Ok(self.dataset_size)
-    }
-
-    fn execute_tx_fixed(
-        &self,
-        message: &[u8],
-        dataset: &mut [u8],
-    ) -> Result<Option<Num>, TranslateError> {
-        match message.len().cmp(&self.written_len) {
-            std::cmp::Ordering::Less => return Err(TranslateError::Truncated),
-            std::cmp::Ordering::Greater => return Err(TranslateError::TrailingBytes),
-            std::cmp::Ordering::Equal => {}
-        }
-        let mut alive = None;
-        for op in &self.ops {
-            match op.mode {
-                TransferMode::DirectCopy(width) => {
-                    let src = slice_at(message, op.ros_offset, width)?;
-                    let dst = slice_mut_at(dataset, op.codec.offset, width)?;
-                    dst.copy_from_slice(src);
-                    if self.alive_field == Some(op.slot) {
-                        alive = Some(read_ros_scalar(op.ros_scalar, src)?);
-                    }
-                }
-                TransferMode::DirectSwap(width) => {
-                    let src = slice_at(message, op.ros_offset, width)?;
-                    let dst = slice_mut_at(dataset, op.codec.offset, width)?;
-                    copy_swapped(src, dst)?;
-                    if self.alive_field == Some(op.slot) {
-                        alive = Some(read_ros_scalar(op.ros_scalar, src)?);
-                    }
-                }
-                TransferMode::General => {
-                    let src = slice_at(message, op.ros_offset, op.ros_scalar.width())?;
-                    let value = read_ros_scalar(op.ros_scalar, src)?;
-                    op.codec.write(dataset, self.order, value, op.slot)?;
-                    if self.alive_field == Some(op.slot) {
-                        alive = Some(value);
-                    }
-                }
-            }
-        }
-        Ok(alive)
     }
 
     /// The health of the bus input at `now_nanos`, as [`Plan::execute_tx`] saw it.
@@ -376,14 +326,12 @@ fn resolve_route_fields<'a>(
 }
 
 /// Merge adjacent `DirectCopy` operations that are contiguous in both the ROS message and
-/// the fieldbus dataset (skipping the `alive_field` so TX still inspects it).
-fn coalesce_ops(ops: Vec<TransferOp>, alive_field: Option<usize>) -> Vec<TransferOp> {
+/// the fieldbus dataset.
+fn coalesce_ops(ops: Vec<TransferOp>) -> Vec<TransferOp> {
     let mut merged: Vec<TransferOp> = Vec::with_capacity(ops.len());
     for op in ops {
-        if alive_field != Some(op.slot)
-            && let TransferMode::DirectCopy(width) = op.mode
+        if let TransferMode::DirectCopy(width) = op.mode
             && let Some(prev) = merged.last_mut()
-            && alive_field != Some(prev.slot)
             && let TransferMode::DirectCopy(prev_width) = &mut prev.mode
             && prev.ros_offset.checked_add(*prev_width) == Some(op.ros_offset)
             && prev.codec.offset.checked_add(*prev_width) == Some(op.codec.offset)

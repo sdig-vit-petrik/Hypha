@@ -10,91 +10,12 @@ namespace hypha::gateway {
 
 namespace {
 
-trdp::ElementType elementOf(fieldbus::Scalar scalar)
-{
-    switch (scalar) {
-        case fieldbus::Scalar::Bool:
-            return trdp::ElementType::Bool8;
-        case fieldbus::Scalar::U8:
-            return trdp::ElementType::UInt8;
-        case fieldbus::Scalar::U16:
-            return trdp::ElementType::UInt16;
-        case fieldbus::Scalar::U32:
-            return trdp::ElementType::UInt32;
-        case fieldbus::Scalar::U64:
-            return trdp::ElementType::UInt64;
-        case fieldbus::Scalar::I8:
-            return trdp::ElementType::Int8;
-        case fieldbus::Scalar::I16:
-            return trdp::ElementType::Int16;
-        case fieldbus::Scalar::I32:
-            return trdp::ElementType::Int32;
-        case fieldbus::Scalar::I64:
-            return trdp::ElementType::Int64;
-        case fieldbus::Scalar::F32:
-            return trdp::ElementType::Real32;
-        case fieldbus::Scalar::F64:
-            return trdp::ElementType::Real64;
-    }
-    return trdp::ElementType::UInt8;
-}
-
-void addBytes(trdp::DataSet& dataset, size_t count)
-{
-    if (count != 0) {
-        dataset.elements.push_back({trdp::ElementType::UInt8, static_cast<uint32_t>(count)});
-    }
-}
-
 fieldbus::Error driverRefusal(const fieldbus::Route& route, const std::string& reason)
 {
     return fieldbus::Error{Status::Backend, "route `" + route.name + "`: " + reason};
 }
 
 }  // namespace
-
-trdp::DataSet dataSetOf(const fieldbus::Route& route)
-{
-    std::vector<const fieldbus::Field*> fields;
-    fields.reserve(route.fields.size());
-    for (const fieldbus::Field& field : route.fields) {
-        fields.push_back(&field);
-    }
-    // Sort by offset, widest container first so a narrower bit field never shadows a wider
-    // container at the same offset.
-    std::ranges::stable_sort(fields, [](const fieldbus::Field* lhs, const fieldbus::Field* rhs) {
-        if (lhs->offset != rhs->offset) {
-            return lhs->offset < rhs->offset;
-        }
-        return lhs->size > rhs->size;
-    });
-    uint32_t comId = 0;
-    if (const auto found = route.endpoint.params.find("com_id");
-        found != route.endpoint.params.end()) {
-        if (const auto* value = std::get_if<int64_t>(&found->second);
-            value != nullptr && *value >= 0 && *value <= std::numeric_limits<uint32_t>::max()) {
-            comId = static_cast<uint32_t>(*value);
-        }
-    }
-    trdp::DataSet dataset{.id = comId, .elements = {}, .size = route.datasetSize};
-    size_t        next = 0;
-    for (const fieldbus::Field* field : fields) {
-        // Bit fields share their container: it is listed once.
-        if (field->offset < next) {
-            const size_t end = field->offset + field->size;
-            if (end > next) {
-                addBytes(dataset, end - next);
-                next = end;
-            }
-            continue;
-        }
-        addBytes(dataset, field->offset - next);
-        dataset.elements.push_back({elementOf(field->scalar), 1});
-        next = field->offset + field->size;
-    }
-    addBytes(dataset, route.datasetSize - std::min(next, route.datasetSize));
-    return dataset;
-}
 
 TrdpBridge::~TrdpBridge()
 {
@@ -156,19 +77,11 @@ std::expected<RouteId, fieldbus::Error> TrdpBridge::add(const fieldbus::Route& r
     if (!id.has_value()) {
         return id;
     }
-    const size_t datasetSize = this->endpoints.datasetSize(*id);
-    const trdp::DataSet dataset =
-        route.fields.empty()
-            ? trdp::DataSet{
-                  .id = comId,
-                  .elements = {{trdp::ElementType::UInt8, static_cast<uint32_t>(datasetSize)}},
-                  .size = datasetSize,
-              }
-            : dataSetOf(route);
+    const size_t                     datasetSize = this->endpoints.datasetSize(*id);
     const bool                       sink = route.direction == fieldbus::Direction::In;
-    const trdp::PdPort               port{comId, std::move(*ip), periodMs};
+    const trdp::PdPort               port{comId, std::move(*ip), periodMs, datasetSize};
     std::expected<void, std::string> opened =
-        sink ? this->driver->openSink(port, dataset) : this->driver->openSource(port, dataset);
+        sink ? this->driver->openSink(port) : this->driver->openSource(port);
     if (!opened.has_value()) {
         static_cast<void>(this->endpoints.remove(*id));
         return std::unexpected(driverRefusal(route, opened.error()));

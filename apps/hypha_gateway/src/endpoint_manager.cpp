@@ -151,13 +151,18 @@ std::expected<std::span<const uint8_t>, fieldbus::Health> EndpointManager::outpu
             endpoint->datasetValid = true;
             endpoint->counters.received += 1;
         } else {
+            // The newest message is not sendable, so the older dataset no longer stands
+            // for the topic: the route waits for the next accepted message.
+            endpoint->datasetValid = false;
             endpoint->counters.refused += 1;
         }
     }
     const fieldbus::Health health =
         endpoint->datasetValid ? endpoint->plan.health() : fieldbus::Health::Waiting;
     if (health != fieldbus::Health::Fresh) {
-        endpoint->counters.stale += 1;
+        if (health != fieldbus::Health::Waiting) {
+            endpoint->counters.stale += 1;
+        }
         return std::unexpected(health);
     }
     return std::span<const uint8_t>(endpoint->dataset);

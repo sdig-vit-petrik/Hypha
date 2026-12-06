@@ -713,11 +713,13 @@ typedef struct HyphaFieldbusRouteInfo {
   size_t endpoint_kind_len;
   // The parameters in `endpoint`, indexed from 0.
   size_t endpoint_param_count;
-  // The dataset's bytes.
+  // The dataset's bytes as the manifest gives them: 0 for an auto-packed route (no
+  // `[[routes.fields]]`), whose size the schema sets. The size of every route is
+  // `HyphaFieldbusPlanInfo::dataset_size`.
   size_t dataset_size;
   // The least incoming payload length, 0 for exactly `dataset_size`.
   size_t min_len;
-  // The fields, indexed from 0.
+  // The fields the manifest lists, indexed from 0: none for an auto-packed route.
   size_t field_count;
 } HyphaFieldbusRouteInfo;
 

@@ -171,6 +171,9 @@ const BASE: &str = r#"
 [cycle]
 rate_hz = 100
 
+[supervision]
+silence_ms = 50
+
 [[routes]]
 name = "r"
 direction = "out"
@@ -197,10 +200,11 @@ kind = "none"
 #[test]
 fn each_wrong_manifest_is_refused_with_its_reason() {
     assert!(parse_manifest(BASE).is_ok(), "the base case is valid");
-    let cases: [(&str, &str, &str); 26] = [
+    let cases: [(&str, &str, &str); 27] = [
         ("rate_hz = 100", "rate_hz = 0", "`rate_hz` must be an integer of at least 1"),
         ("rate_hz = 100", "rate_hz = 1000000001", "is above 1000000000"),
         ("rate_hz = 100", "rate_hz = 100\nextra = 1", "unknown key `extra`"),
+        ("silence_ms = 50", "silence_ms = 0", "an `out` route needs `[supervision] silence_ms`"),
         (
             "direction = \"out\"",
             "direction = \"bidirectional\"",
@@ -238,7 +242,7 @@ fn each_wrong_manifest_is_refused_with_its_reason() {
         (
             "kind = \"none\"",
             "kind = \"fcs32\"\ncrc_offset = 4\ncoverage = \"before_crc\"",
-            "lies on the CRC",
+            "a field lies on the CRC at byte 4",
         ),
     ];
     for (find, replace, reason) in cases {
@@ -291,6 +295,9 @@ fn omitting_fields_creates_an_auto_packed_route() {
     let text = r#"
 [cycle]
 rate_hz = 100
+
+[supervision]
+silence_ms = 50
 
 [[routes]]
 name = "cmd"

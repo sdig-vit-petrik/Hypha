@@ -222,4 +222,21 @@ TEST_F(Can, RefusesInvalidCanOpenEndpointAndFieldAddresses)
         EXPECT_FALSE(added.has_value()) << replace;
         EXPECT_EQ(added.error().status, hypha::Status::InvalidArgument) << replace;
     }
+
+    // A bit field: an Object Dictionary entry is a whole value.
+    auto manifest = gateway_test::manifest(
+        "[[routes]]\nname = \"bits\"\ndirection = \"in\"\nshm_topic = \""
+        + gateway_test::topic("/b")
+        + "\"\nmsg_type = \"train_msgs/DoorStatus\"\n"
+          "endpoint = { kind = \"canopen\", node_id = 5 }\nendianness = \"le\"\ndataset_size = 1\n"
+          "[[routes.fields]]\nmsg = \"open\"\naddress = \"0x2000:02\"\ntype = \"u8\"\n"
+          "offset = 0\nbit = 0\nbits = 1\n"
+    );
+    ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+    hypha::gateway::EndpointManager endpoints(*manifest);
+    hypha::gateway::CanBridge       bridge(endpoints, std::make_unique<MockDriver>(this->od));
+    auto                            added = bridge.add(manifest->routes().front());
+    ASSERT_FALSE(added.has_value());
+    EXPECT_EQ(added.error().status, hypha::Status::InvalidArgument);
+    EXPECT_NE(added.error().reason.find("takes no `bits`"), std::string::npos);
 }
