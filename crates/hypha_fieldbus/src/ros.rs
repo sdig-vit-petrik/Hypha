@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use hypha_msgdef::spec::{Field, FieldType, Multiplicity};
 
 use crate::error::{ConfigError, TranslateError, invalid};
-use crate::field::{Endianness, FieldCodec, Num, ScalarType};
+use crate::field::{Num, ScalarType};
 use crate::schema::RosSchema;
 
 /// One step of a program, in wire order.
@@ -45,8 +45,6 @@ pub struct RosProgram {
 
 /// The fields of a program's input or output.
 pub(crate) trait Slots {
-    /// The value of the route's field `slot`, for a message being written.
-    fn value(&mut self, slot: usize) -> Result<Num, TranslateError>;
     /// The value of the route's field `slot`, read from a message.
     fn take(&mut self, slot: usize, value: Num) -> Result<(), TranslateError>;
 }
@@ -82,24 +80,32 @@ impl RosProgram {
         self.written_len
     }
 
-    /// Read `message`, handing each mapped value to `slots`. The message must end where
-    /// the schema ends.
-    pub(crate) fn read(&self, message: &[u8], slots: &mut dyn Slots) -> Result<(), TranslateError> {
-        let end = read_steps(&self.steps, message, 0, slots)?;
-        if end == message.len() { Ok(()) } else { Err(TranslateError::TrailingBytes) }
+    /// True when the message has no strings or variable arrays (every field sits at a fixed
+    /// wire offset on both RX and TX).
+    #[must_use]
+    pub(crate) fn is_fixed(&self) -> bool {
+        self.steps.iter().all(|step| matches!(step, Step::Fixed(_) | Step::Leaf { .. }))
     }
 
-    /// Write one message into `out`, taking each mapped value from `slots`. Returns the
-    /// bytes written, [`written_len`](Self::written_len).
-    pub(crate) fn write(
+    /// Precomputed `(ros_offset, ros_scalar, slot)` of every mapped field in a written
+    /// message (where every string and variable array is empty).
+    #[must_use]
+    pub(crate) fn rx_leaves(&self) -> Vec<(usize, ScalarType, usize)> {
+        let mut leaves = Vec::new();
+        let _ = collect_rx_leaves(&self.steps, 0, &mut leaves);
+        leaves
+    }
+
+    /// Read `message`, handing each mapped value to `slots`. The message must end where
+    /// the schema ends.
+    #[inline]
+    pub(crate) fn read<S: Slots>(
         &self,
-        out: &mut [u8],
-        slots: &mut dyn Slots,
-    ) -> Result<usize, TranslateError> {
-        let needed = TranslateError::OutputTooSmall { needed: self.written_len };
-        let out = out.get_mut(..self.written_len).ok_or(needed)?;
-        out.fill(0);
-        write_steps(&self.steps, out, 0, slots)
+        message: &[u8],
+        slots: &mut S,
+    ) -> Result<(), TranslateError> {
+        let end = read_steps(&self.steps, message, 0, slots)?;
+        if end == message.len() { Ok(()) } else { Err(TranslateError::TrailingBytes) }
     }
 }
 
@@ -291,19 +297,44 @@ fn skip(message: &[u8], at: usize, len: usize) -> Result<usize, TranslateError> 
     if end <= message.len() { Ok(end) } else { Err(TranslateError::Truncated) }
 }
 
-fn read_steps(
+fn collect_rx_leaves(
+    steps: &[Step],
+    mut at: usize,
+    out: &mut Vec<(usize, ScalarType, usize)>,
+) -> usize {
+    for step in steps {
+        at = match step {
+            Step::Leaf { scalar, slot } => {
+                out.push((at, *scalar, *slot));
+                at.saturating_add(scalar.width())
+            }
+            Step::Fixed(len) => at.saturating_add(*len),
+            Step::Text | Step::SeqFixed { .. } | Step::SeqVar { .. } => at.saturating_add(4),
+            Step::Repeat { count, body } => {
+                for _ in 0..*count {
+                    at = collect_rx_leaves(body, at, out);
+                }
+                at
+            }
+        };
+    }
+    at
+}
+
+fn read_steps<S: Slots>(
     steps: &[Step],
     message: &[u8],
     mut at: usize,
-    slots: &mut dyn Slots,
+    slots: &mut S,
 ) -> Result<usize, TranslateError> {
     for step in steps {
         at = match step {
             Step::Fixed(len) => skip(message, at, *len)?,
             Step::Leaf { scalar, slot } => {
-                let codec = FieldCodec { offset: at, scalar: *scalar, bits: None, scale: 1.0 };
-                slots.take(*slot, codec.read(message, Endianness::Little)?)?;
-                skip(message, at, scalar.width())?
+                let end = skip(message, at, scalar.width())?;
+                let slice = message.get(at..end).ok_or(TranslateError::Truncated)?;
+                slots.take(*slot, crate::field::read_ros_scalar(*scalar, slice)?)?;
+                end
             }
             Step::Text => {
                 let (len, after) = count_at(message, at)?;
@@ -332,35 +363,6 @@ fn read_steps(
                 at
             }
         };
-    }
-    Ok(at)
-}
-
-fn write_steps(
-    steps: &[Step],
-    out: &mut [u8],
-    mut at: usize,
-    slots: &mut dyn Slots,
-) -> Result<usize, TranslateError> {
-    for step in steps {
-        at = match step {
-            Step::Leaf { scalar, slot } => {
-                let codec = FieldCodec { offset: at, scalar: *scalar, bits: None, scale: 1.0 };
-                codec.write(out, Endianness::Little, slots.value(*slot)?, *slot)?;
-                at.checked_add(scalar.width())
-            }
-            // The buffer is zero: a fixed run, an empty string and an empty array are
-            // already written.
-            Step::Fixed(len) => at.checked_add(*len),
-            Step::Text | Step::SeqFixed { .. } | Step::SeqVar { .. } => at.checked_add(4),
-            Step::Repeat { count, body } => {
-                for _ in 0..*count {
-                    at = write_steps(body, out, at, slots)?;
-                }
-                Some(at)
-            }
-        }
-        .ok_or(TranslateError::Truncated)?;
     }
     Ok(at)
 }

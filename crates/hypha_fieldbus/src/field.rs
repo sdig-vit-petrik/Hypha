@@ -169,10 +169,17 @@ impl FieldCodec {
         dataset.get(self.offset..end).ok_or(TranslateError::Truncated)
     }
 
+    /// True when the field carries the default identity scale (`1.0`).
+    #[inline]
+    pub(crate) fn is_unscaled(&self) -> bool {
+        self.scale.to_bits() == 1.0_f64.to_bits()
+    }
+
     /// The value of the field in `dataset`, scaled.
     ///
     /// # Errors
     /// [`TranslateError::Truncated`] when the container is not inside `dataset`.
+    #[inline]
     pub fn read(&self, dataset: &[u8], order: Endianness) -> Result<Num, TranslateError> {
         let raw = load(self.container(dataset)?, order);
         let value = match self.bits {
@@ -186,8 +193,7 @@ impl FieldCodec {
             }
             None => whole(self.scalar, raw),
         };
-        let is_unscaled = (self.scale - 1.0).abs() < f64::EPSILON;
-        Ok(if is_unscaled { value } else { Num::Float(value.as_f64() * self.scale) })
+        Ok(if self.is_unscaled() { value } else { Num::Float(value.as_f64() * self.scale) })
     }
 
     /// Write `value`, divided by the scale, into the field in `dataset`. The bits outside a
@@ -196,6 +202,7 @@ impl FieldCodec {
     /// # Errors
     /// [`TranslateError::Truncated`] when the container is not inside `dataset`, and
     /// [`TranslateError::OutOfRange`] when the value does not fit the field.
+    #[inline]
     pub fn write(
         &self,
         dataset: &mut [u8],
@@ -203,8 +210,8 @@ impl FieldCodec {
         value: Num,
         field_index: usize,
     ) -> Result<(), TranslateError> {
-        let is_unscaled = (self.scale - 1.0).abs() < f64::EPSILON;
-        let value = if is_unscaled { value } else { Num::Float(value.as_f64() / self.scale) };
+        let value =
+            if self.is_unscaled() { value } else { Num::Float(value.as_f64() / self.scale) };
         let out_of_range = TranslateError::OutOfRange { field: field_index };
         let raw = match self.bits {
             Some(range) => {
@@ -288,24 +295,73 @@ fn sign_extend(value: u64, bits: u32) -> i64 {
 }
 
 /// The container bytes as an integer.
+#[inline]
 fn load(bytes: &[u8], order: Endianness) -> u64 {
-    match order {
-        Endianness::Big => bytes.iter().fold(0, |acc, &byte| (acc << 8) | u64::from(byte)),
-        Endianness::Little => bytes.iter().rev().fold(0, |acc, &byte| (acc << 8) | u64::from(byte)),
+    match (bytes, order) {
+        (&[b0], _) => u64::from(b0),
+        (&[b0, b1], Endianness::Big) => u64::from(u16::from_be_bytes([b0, b1])),
+        (&[b0, b1], Endianness::Little) => u64::from(u16::from_le_bytes([b0, b1])),
+        (&[b0, b1, b2, b3], Endianness::Big) => u64::from(u32::from_be_bytes([b0, b1, b2, b3])),
+        (&[b0, b1, b2, b3], Endianness::Little) => u64::from(u32::from_le_bytes([b0, b1, b2, b3])),
+        (&[b0, b1, b2, b3, b4, b5, b6, b7], Endianness::Big) => {
+            u64::from_be_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
+        }
+        (&[b0, b1, b2, b3, b4, b5, b6, b7], Endianness::Little) => {
+            u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
+        }
+        (_, Endianness::Big) => bytes.iter().fold(0, |acc, &byte| (acc << 8) | u64::from(byte)),
+        (_, Endianness::Little) => {
+            bytes.iter().rev().fold(0, |acc, &byte| (acc << 8) | u64::from(byte))
+        }
     }
 }
 
 /// `value` into the container bytes.
+#[inline]
+#[expect(clippy::cast_possible_truncation, reason = "width matches the integer cast")]
 fn store(slot: &mut [u8], order: Endianness, value: u64) {
-    let little = value.to_le_bytes();
-    let width = slot.len();
-    for (index, byte) in slot.iter_mut().enumerate() {
-        let position = match order {
-            Endianness::Little => index,
-            Endianness::Big => width.saturating_sub(index).saturating_sub(1),
-        };
-        *byte = little.get(position).copied().unwrap_or(0);
+    match (slot.len(), order) {
+        (1, _) => slot.copy_from_slice(&[value as u8]),
+        (2, Endianness::Big) => slot.copy_from_slice(&(value as u16).to_be_bytes()),
+        (2, Endianness::Little) => slot.copy_from_slice(&(value as u16).to_le_bytes()),
+        (4, Endianness::Big) => slot.copy_from_slice(&(value as u32).to_be_bytes()),
+        (4, Endianness::Little) => slot.copy_from_slice(&(value as u32).to_le_bytes()),
+        (8, Endianness::Big) => slot.copy_from_slice(&value.to_be_bytes()),
+        (8, Endianness::Little) => slot.copy_from_slice(&value.to_le_bytes()),
+        (width, _) => {
+            let little = value.to_le_bytes();
+            for (index, byte) in slot.iter_mut().enumerate() {
+                let position = match order {
+                    Endianness::Little => index,
+                    Endianness::Big => width.saturating_sub(index).saturating_sub(1),
+                };
+                *byte = little.get(position).copied().unwrap_or(0);
+            }
+        }
     }
+}
+
+/// Copy a 2-, 4- or 8-byte scalar reversing its byte order (big <-> little endian).
+#[inline]
+pub(crate) fn copy_swapped(src: &[u8], dst: &mut [u8]) -> Result<(), TranslateError> {
+    match (src, dst.len()) {
+        (&[b0, b1], 2) => dst.copy_from_slice(&[b1, b0]),
+        (&[b0, b1, b2, b3], 4) => dst.copy_from_slice(&[b3, b2, b1, b0]),
+        (&[b0, b1, b2, b3, b4, b5, b6, b7], 8) => {
+            dst.copy_from_slice(&[b7, b6, b5, b4, b3, b2, b1, b0]);
+        }
+        _ => return Err(TranslateError::Truncated),
+    }
+    Ok(())
+}
+
+/// Read a whole little-endian ROS scalar directly as [`Num`].
+#[inline]
+pub(crate) fn read_ros_scalar(scalar: ScalarType, bytes: &[u8]) -> Result<Num, TranslateError> {
+    if bytes.len() != scalar.width() {
+        return Err(TranslateError::Truncated);
+    }
+    Ok(whole(scalar, load(bytes, Endianness::Little)))
 }
 
 #[cfg(test)]

@@ -2,32 +2,71 @@
 //!
 //! Receive (`execute_rx`): a fieldbus dataset to the ROS 1 bytes of one message. The
 //! dataset's size and integrity check come first; nothing is written for a refused one.
-//! Transmit (`execute_tx`): the ROS 1 bytes of one message to a dataset. The dataset is
-//! zeroed, the fields are written, and the CRC, if any, is computed last.
+//! Every mapped ROS field sits at a precomputed constant byte offset, so RX walks a flat
+//! operation list with direct copy / byte-swap fast paths for matching unscaled scalars.
+//!
+//! Transmit (`execute_tx`): the ROS 1 bytes of one message to a dataset. Fixed-size ROS
+//! messages use the same flat operation list; variable messages walk the monomorphized
+//! `RosProgram`. The dataset is zeroed, the fields are written, and the CRC, if any, is
+//! computed last.
 //!
 //! Neither allocates.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use hypha_wire::crc32::crc32_parts;
 
 use crate::error::{ConfigError, TranslateError};
-use crate::field::{Endianness, FieldCodec, Num, ScalarType};
+use crate::field::{Endianness, FieldCodec, Num, ScalarType, copy_swapped, read_ros_scalar};
 use crate::manifest::{Integrity, Route, crc_ranges};
 use crate::ros::{RosProgram, Slots};
 use crate::schema::RosSchema;
 use crate::supervision::{Health, Supervisor};
+
+/// How one mapped field transfers between a fieldbus dataset and a ROS 1 message.
+#[derive(Debug, Clone, Copy)]
+enum TransferMode {
+    /// Identical non-bool whole scalar, unscaled, matching byte order (or 1-byte): raw copy.
+    DirectCopy(usize),
+    /// Identical non-bool whole scalar, unscaled, big-endian (2, 4 or 8 bytes): byte swap.
+    DirectSwap(usize),
+    /// Bit field, non-unit scale, bool normalization/check, or cross-type conversion.
+    General,
+}
+
+/// One precompiled field transfer at a constant ROS byte offset.
+#[derive(Debug, Clone, Copy)]
+struct TransferOp {
+    ros_offset: usize,
+    ros_scalar: ScalarType,
+    slot: usize,
+    codec: FieldCodec,
+    mode: TransferMode,
+}
+
+/// Precomputed ranges of an `Fcs32` integrity check.
+#[derive(Debug, Clone)]
+struct CrcPlan {
+    crc_range: Range<usize>,
+    first: Range<usize>,
+    second: Range<usize>,
+    byte_order: Endianness,
+}
 
 /// The compiled plan of one route, with the supervision state of its bus input.
 #[derive(Debug, Clone)]
 pub struct Plan {
     schema: RosSchema,
     ros: RosProgram,
+    ops: Vec<TransferOp>,
+    fixed_tx: bool,
+    written_len: usize,
     fields: Vec<FieldCodec>,
     order: Endianness,
     dataset_size: usize,
     min_len: Option<usize>,
-    integrity: Integrity,
+    crc: Option<CrcPlan>,
     alive_field: Option<usize>,
     supervisor: Supervisor,
 }
@@ -59,14 +98,38 @@ impl Plan {
             .map(|(index, field)| (field.msg.clone(), index))
             .collect();
         let ros = RosProgram::compile(&schema, &mapped).map_err(|error| error.within(&context))?;
+        let fields: Vec<FieldCodec> = route.fields.iter().map(|field| field.codec).collect();
+        let ops = ros
+            .rx_leaves()
+            .into_iter()
+            .filter_map(|(ros_offset, ros_scalar, slot)| {
+                let codec = *fields.get(slot)?;
+                let mode = transfer_mode(codec, ros_scalar, route.endianness);
+                Some(TransferOp { ros_offset, ros_scalar, slot, codec, mode })
+            })
+            .collect();
+        let crc = match route.integrity {
+            Integrity::None => None,
+            Integrity::Fcs32 { crc_offset, coverage, byte_order } => {
+                let (crc_range, [first, second]) =
+                    crc_ranges(route.dataset_size, crc_offset, coverage)
+                        .ok_or_else(|| ConfigError::Invalid(format!("{context}: invalid CRC")))?;
+                Some(CrcPlan { crc_range, first, second, byte_order })
+            }
+        };
+        let fixed_tx = ros.is_fixed();
+        let written_len = ros.written_len();
         Ok(Self {
             schema,
             ros,
-            fields: route.fields.iter().map(|field| field.codec).collect(),
+            ops,
+            fixed_tx,
+            written_len,
+            fields,
             order: route.endianness,
             dataset_size: route.dataset_size,
             min_len: route.min_len,
-            integrity: route.integrity,
+            crc,
             alive_field: route.alive_field,
             supervisor: Supervisor::new(silence_ms, stagnation_ms, route.alive_field.is_some()),
         })
@@ -81,7 +144,7 @@ impl Plan {
     /// The bytes of each message [`Plan::execute_rx`] writes.
     #[must_use]
     pub fn message_len(&self) -> usize {
-        self.ros.written_len()
+        self.written_len
     }
 
     /// The bytes of the dataset.
@@ -92,6 +155,7 @@ impl Plan {
 
     /// The dataset of `received`: exactly the dataset size, or at least the route's
     /// `min_len`, of which the first dataset-size bytes are read.
+    #[inline]
     fn dataset<'a>(&self, received: &'a [u8]) -> Result<&'a [u8], TranslateError> {
         let expected = self.min_len.unwrap_or(self.dataset_size);
         let fits = match self.min_len {
@@ -114,8 +178,34 @@ impl Plan {
         if !self.integrity_holds(dataset) {
             return Err(TranslateError::Integrity);
         }
-        let mut reader = DatasetReader { fields: &self.fields, dataset, order: self.order };
-        self.ros.write(out, &mut reader)
+        let needed = TranslateError::OutputTooSmall { needed: self.written_len };
+        let message = out.get_mut(..self.written_len).ok_or(needed)?;
+        message.fill(0);
+        for op in &self.ops {
+            match op.mode {
+                TransferMode::DirectCopy(width) => {
+                    let src = slice_at(dataset, op.codec.offset, width)?;
+                    let dst = slice_mut_at(message, op.ros_offset, width)?;
+                    dst.copy_from_slice(src);
+                }
+                TransferMode::DirectSwap(width) => {
+                    let src = slice_at(dataset, op.codec.offset, width)?;
+                    let dst = slice_mut_at(message, op.ros_offset, width)?;
+                    copy_swapped(src, dst)?;
+                }
+                TransferMode::General => {
+                    let value = op.codec.read(dataset, self.order)?;
+                    let ros_codec = FieldCodec {
+                        offset: op.ros_offset,
+                        scalar: op.ros_scalar,
+                        bits: None,
+                        scale: 1.0,
+                    };
+                    ros_codec.write(message, Endianness::Little, value, op.slot)?;
+                }
+            }
+        }
+        Ok(self.written_len)
     }
 
     /// Translate the ROS 1 message `message` into the dataset `out`, at `now_nanos` on the
@@ -136,18 +226,64 @@ impl Plan {
         let needed = TranslateError::OutputTooSmall { needed: self.dataset_size };
         let dataset = out.get_mut(..self.dataset_size).ok_or(needed)?;
         dataset.fill(0);
-        let mut writer = DatasetWriter {
-            fields: &self.fields,
-            dataset,
-            order: self.order,
-            alive_field: self.alive_field,
-            alive: None,
+        let alive = if self.fixed_tx {
+            self.execute_tx_fixed(message, dataset)?
+        } else {
+            let mut writer = DatasetWriter {
+                fields: &self.fields,
+                dataset,
+                order: self.order,
+                alive_field: self.alive_field,
+                alive: None,
+            };
+            self.ros.read(message, &mut writer)?;
+            writer.alive
         };
-        self.ros.read(message, &mut writer)?;
-        let alive = writer.alive;
         self.seal(dataset)?;
         self.supervisor.observe(now_nanos, alive);
         Ok(self.dataset_size)
+    }
+
+    fn execute_tx_fixed(
+        &self,
+        message: &[u8],
+        dataset: &mut [u8],
+    ) -> Result<Option<Num>, TranslateError> {
+        match message.len().cmp(&self.written_len) {
+            std::cmp::Ordering::Less => return Err(TranslateError::Truncated),
+            std::cmp::Ordering::Greater => return Err(TranslateError::TrailingBytes),
+            std::cmp::Ordering::Equal => {}
+        }
+        let mut alive = None;
+        for op in &self.ops {
+            match op.mode {
+                TransferMode::DirectCopy(width) => {
+                    let src = slice_at(message, op.ros_offset, width)?;
+                    let dst = slice_mut_at(dataset, op.codec.offset, width)?;
+                    dst.copy_from_slice(src);
+                    if self.alive_field == Some(op.slot) {
+                        alive = Some(read_ros_scalar(op.ros_scalar, src)?);
+                    }
+                }
+                TransferMode::DirectSwap(width) => {
+                    let src = slice_at(message, op.ros_offset, width)?;
+                    let dst = slice_mut_at(dataset, op.codec.offset, width)?;
+                    copy_swapped(src, dst)?;
+                    if self.alive_field == Some(op.slot) {
+                        alive = Some(read_ros_scalar(op.ros_scalar, src)?);
+                    }
+                }
+                TransferMode::General => {
+                    let src = slice_at(message, op.ros_offset, op.ros_scalar.width())?;
+                    let value = read_ros_scalar(op.ros_scalar, src)?;
+                    op.codec.write(dataset, self.order, value, op.slot)?;
+                    if self.alive_field == Some(op.slot) {
+                        alive = Some(value);
+                    }
+                }
+            }
+        }
+        Ok(alive)
     }
 
     /// The health of the bus input at `now_nanos`, as [`Plan::execute_tx`] saw it.
@@ -156,59 +292,71 @@ impl Plan {
         self.supervisor.health(now_nanos)
     }
 
+    #[inline]
     fn integrity_holds(&self, dataset: &[u8]) -> bool {
-        match self.crc(dataset) {
-            None => true,
-            Some((crc, stored)) => stored == Some(crc),
-        }
+        let Some(plan) = &self.crc else {
+            return true;
+        };
+        let Some(stored_bytes) = dataset.get(plan.crc_range.clone()) else {
+            return false;
+        };
+        let Ok(word): Result<[u8; 4], _> = stored_bytes.try_into() else {
+            return false;
+        };
+        let stored = match plan.byte_order {
+            Endianness::Little => u32::from_le_bytes(word),
+            Endianness::Big => u32::from_be_bytes(word),
+        };
+        let first = dataset.get(plan.first.clone()).unwrap_or_default();
+        let second = dataset.get(plan.second.clone()).unwrap_or_default();
+        crc32_parts(&[first, second]) == stored
     }
 
     /// Write the CRC of `dataset` into it, when the route has one.
+    #[inline]
     fn seal(&self, dataset: &mut [u8]) -> Result<(), TranslateError> {
-        let Integrity::Fcs32 { crc_offset, byte_order, .. } = self.integrity else {
+        let Some(plan) = &self.crc else {
             return Ok(());
         };
-        let Some((crc, _)) = self.crc(dataset) else {
-            return Err(TranslateError::Integrity);
+        let first = dataset.get(plan.first.clone()).unwrap_or_default();
+        let second = dataset.get(plan.second.clone()).unwrap_or_default();
+        let crc = crc32_parts(&[first, second]);
+        let bytes = match plan.byte_order {
+            Endianness::Little => crc.to_le_bytes(),
+            Endianness::Big => crc.to_be_bytes(),
         };
-        let codec =
-            FieldCodec { offset: crc_offset, scalar: ScalarType::U32, bits: None, scale: 1.0 };
-        codec.write(dataset, byte_order, Num::Unsigned(u64::from(crc)), 0)
-    }
-
-    /// The CRC of `dataset` and the one stored in it, `None` without a CRC.
-    fn crc(&self, dataset: &[u8]) -> Option<(u32, Option<u32>)> {
-        let Integrity::Fcs32 { crc_offset, coverage, byte_order } = self.integrity else {
-            return None;
-        };
-        let (_, [first, second]) = crc_ranges(self.dataset_size, crc_offset, coverage)?;
-        let first = dataset.get(first).unwrap_or_default();
-        let second = dataset.get(second).unwrap_or_default();
-        let codec =
-            FieldCodec { offset: crc_offset, scalar: ScalarType::U32, bits: None, scale: 1.0 };
-        let stored = match codec.read(dataset, byte_order) {
-            Ok(Num::Unsigned(stored)) => u32::try_from(stored).ok(),
-            _ => None,
-        };
-        Some((crc32_parts(&[first, second]), stored))
+        let slot = dataset.get_mut(plan.crc_range.clone()).ok_or(TranslateError::Integrity)?;
+        slot.copy_from_slice(&bytes);
+        Ok(())
     }
 }
 
-struct DatasetReader<'a> {
-    fields: &'a [FieldCodec],
-    dataset: &'a [u8],
-    order: Endianness,
+fn transfer_mode(codec: FieldCodec, ros_scalar: ScalarType, order: Endianness) -> TransferMode {
+    if codec.bits.is_some()
+        || !codec.is_unscaled()
+        || codec.scalar != ros_scalar
+        || ros_scalar == ScalarType::Bool
+    {
+        return TransferMode::General;
+    }
+    let width = ros_scalar.width();
+    if width == 1 || order == Endianness::Little {
+        TransferMode::DirectCopy(width)
+    } else {
+        TransferMode::DirectSwap(width)
+    }
 }
 
-impl Slots for DatasetReader<'_> {
-    fn value(&mut self, slot: usize) -> Result<Num, TranslateError> {
-        let field = self.fields.get(slot).ok_or(TranslateError::OutOfRange { field: slot })?;
-        field.read(self.dataset, self.order)
-    }
+#[inline]
+fn slice_at(bytes: &[u8], offset: usize, len: usize) -> Result<&[u8], TranslateError> {
+    let end = offset.checked_add(len).ok_or(TranslateError::Truncated)?;
+    bytes.get(offset..end).ok_or(TranslateError::Truncated)
+}
 
-    fn take(&mut self, slot: usize, _value: Num) -> Result<(), TranslateError> {
-        Err(TranslateError::OutOfRange { field: slot })
-    }
+#[inline]
+fn slice_mut_at(bytes: &mut [u8], offset: usize, len: usize) -> Result<&mut [u8], TranslateError> {
+    let end = offset.checked_add(len).ok_or(TranslateError::Truncated)?;
+    bytes.get_mut(offset..end).ok_or(TranslateError::Truncated)
 }
 
 struct DatasetWriter<'a> {
@@ -220,10 +368,7 @@ struct DatasetWriter<'a> {
 }
 
 impl Slots for DatasetWriter<'_> {
-    fn value(&mut self, slot: usize) -> Result<Num, TranslateError> {
-        Err(TranslateError::OutOfRange { field: slot })
-    }
-
+    #[inline]
     fn take(&mut self, slot: usize, value: Num) -> Result<(), TranslateError> {
         let field = self.fields.get(slot).ok_or(TranslateError::OutOfRange { field: slot })?;
         field.write(self.dataset, self.order, value, slot)?;
