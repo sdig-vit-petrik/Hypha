@@ -2,7 +2,7 @@
 
 Status: draft, awaiting the owner's approval (#646).
 
-This document draws the line between the kernel, which carries the SIL 1 claim (milestone 18), and the code around it. It gives a verdict for every crate and every C function. It replaces the milestone-16 census ([usage-evidence.md](usage-evidence.md)). Later issues cite it instead of arguing scope again: #531 and #647 to #656.
+This document draws the line between the kernel, which carries the SIL 1 claim (milestone 18), and the code around it. It gives a verdict for every crate and every C function. It replaces the milestone-16 census ([usage-evidence.md](../usage-evidence.md)). Later issues cite it instead of arguing scope again: #531 and #647 to #656.
 
 The counts are snapshots of 2026-12-07 and approximate. A line is a production line of Rust under `src/`: not blank, not a comment, and not in a test module. Count again before you rely on a figure.
 
@@ -51,7 +51,7 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 
 ## C functions
 
-`hypha_ffi.h` declares 101 functions at `abi.revision` 32. `scripts/check-features.sh` already marks each as `subset` or `not needed` for a safety function ([safety-manual.md](safety-manual.md) §4). That mark says what a safety function may call. The verdict here says what happens to the function. The families below add up to 101.
+`hypha_ffi.h` declares 101 functions at `abi.revision` 32. `scripts/check-features.sh` already marks each as `subset` or `not needed` for a safety function ([safety-manual.md](../safety-manual.md) §4). That mark says what a safety function may call. The verdict here says what happens to the function. The families below add up to 101.
 
 | Family | Count | Tier | Verdict | Issue |
 |---|---:|---|---|---|
