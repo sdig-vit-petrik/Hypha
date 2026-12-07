@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 
 use hypha_sdk::codec::{CodecError, Reader};
+use hypha_sdk::msgdef::spec::{FieldType, Kind};
 
 /// One builtin value, decoded.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,17 +40,12 @@ pub enum Radix {
 /// Byte width of an integer type, or `None` for any other type.
 #[must_use]
 pub fn integer_width(type_name: &str) -> Option<usize> {
-    match type_name {
-        "int8" | "byte" | "uint8" | "char" => Some(1),
-        "int16" | "uint16" => Some(2),
-        "int32" | "uint32" => Some(4),
-        "int64" | "uint64" => Some(8),
-        _ => None,
-    }
+    let field_type = FieldType::from_name(type_name)?;
+    matches!(field_type.kind(), Kind::Signed | Kind::Unsigned).then(|| field_type.width()).flatten()
 }
 
 fn is_signed(type_name: &str) -> bool {
-    matches!(type_name, "int8" | "byte" | "int16" | "int32" | "int64")
+    FieldType::from_name(type_name).is_some_and(|field_type| field_type.kind() == Kind::Signed)
 }
 
 /// Decodes one builtin value from its full wire encoding.
