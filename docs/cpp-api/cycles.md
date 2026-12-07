@@ -220,8 +220,8 @@ A second rate inside a step (the `ros::Timer` beside a loop) is application code
 
 #### Loss counters
 
-Each loss has its own counter (execution-model.md §6.5); do not add them up. iceoryx2 counts no
-queue evictions: a transport drop shows only as a gap in `overrun_total`.
+Each loss has its own counter (execution-model.md §6.5); do not add them up. A transport drop
+shows only as a gap in `overrun_total`.
 
 | Counter | Reads | Counts |
 |---|---|---|

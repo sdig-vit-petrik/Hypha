@@ -1,7 +1,7 @@
 //! Removing the shared memory of the bus domains nobody uses: the rules of `hypha clean`.
 //!
 //! A domain is kept while one of its nodes lives (the backend's node liveness tells it, and
-//! a node of another user or in an undefined state counts as living), or while its run
+//! a node of another user counts as living), or while its run
 //! lives: under a prefix, the process whose id follows the prefix in the domain's name
 //! (a test domain is `t_<pid of its run>_...`). Every resource of any other matching
 //! domain is removed; nothing is killed.
@@ -66,8 +66,6 @@ pub enum KeepReason {
     },
     /// One of its nodes belongs to another user, so whether it lives is unknown.
     NodeInaccessible,
-    /// One of its nodes is in an undefined state, so whether it lives is unknown.
-    NodeUndefined,
     /// The run whose process id follows the prefix lives.
     RunAlive(u32),
 }
@@ -84,9 +82,6 @@ impl fmt::Display for KeepReason {
             }
             Self::NodeInaccessible => {
                 formatter.write_str("a node of another user, which this user cannot check")
-            }
-            Self::NodeUndefined => {
-                formatter.write_str("a node in an undefined state, which may still live")
             }
             Self::RunAlive(pid) => write!(formatter, "its run, pid {pid}, is alive"),
         }
@@ -201,9 +196,6 @@ fn keep_reason(selection: &DomainSelection, domain: &str) -> Result<Option<KeepR
         NodeLiveness::Alive { name, pid } => Some(KeepReason::NodeAlive { name, pid }),
         NodeLiveness::Inaccessible => Some(KeepReason::NodeInaccessible),
         NodeLiveness::Dead => None,
-        // COVERAGE: `hypha_shm` tells a node's liveness from a file lock and has no undefined
-        // state; the variant stays on the shared surface until `hypha_iceoryx2` is removed.
-        NodeLiveness::Undefined => Some(KeepReason::NodeUndefined),
     }))
 }
 
@@ -241,7 +233,6 @@ mod tests {
             ),
             (KeepReason::NodeAlive { name: String::new(), pid: None }, "node a node is alive"),
             (KeepReason::NodeInaccessible, "a node of another user, which this user cannot check"),
-            (KeepReason::NodeUndefined, "a node in an undefined state, which may still live"),
         ];
         for (reason, expected) in cases {
             assert_eq!(reason.to_string(), expected);

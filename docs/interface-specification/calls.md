@@ -14,7 +14,7 @@ Every call that can fail returns `HyphaStatus`:
 | 3 | `PoolExhausted` | No buffer was free. A send or `hypha_publisher_loan_frame` drops this message, and subscribers count it lost; `hypha_publisher_reserve_frame` takes no sequence, and its caller may ask again. |
 | 4 | `TooLarge` | The requested buffer is larger than the transport carries. |
 | 5 | `Disconnected` | The endpoint is closed. |
-| 6 | `Backend` | The transport failed for a reason of its own: a send that fails inside the transport, or an internal loan failure. Each cause has its own backend code in `crates/hypha_iceoryx2/src/lib.rs`. |
+| 6 | `Backend` | The transport failed for a reason of its own: a send that fails inside the transport, or an internal loan failure. Each cause has its own backend code in the table of `crates/hypha_shm/src/lib.rs`. |
 | 7 | `Panic` | A foreign callback threw, or returned this status. What the callback did before it threw stays done. A Rust fault inside the library never returns this status: it aborts the process. |
 | 8 | `BorrowLimit` | The subscriber already holds its effective maximum. No sample was consumed. |
 | 9 | `InvalidFrame` | The received bytes are not an hypha frame. Accessor outputs are unchanged. |
@@ -25,7 +25,7 @@ Every call that can fail returns `HyphaStatus`:
 | 14 | — | Retired. No function returns it. |
 | 15 | `CorruptPayload` | The frame CRC-32C does not match the sample's header fields, payload and topic. |
 | 16 | `SequenceGap` | The frame sequence was not newer than the last one from its publisher. |
-| 17 | `QosMismatch` | iceoryx2 refused to open the service for this endpoint: its payload or header type or its overflow behaviour does not fit the existing service, its declared `HyphaQos` policy (name, `max_publishers`, `max_subscribers` or `max_depth`) differs from the service's stamp, or its `hypha.qos` attribute is missing or names no policy of this build (another hypha build or a stale segment made it). An endpoint that declares no policy adopts the service's policy and is never refused for it. |
+| 17 | `QosMismatch` | The transport refused to open the stream for this endpoint: its declared `HyphaQos` policy (name, `max_publishers`, `max_subscribers` or `max_depth`) differs from the stream's stamp. An endpoint that declares no policy adopts the service's policy and is never refused for it. A control segment that another hypha build or a stale domain made is `Backend`, not this status. |
 | 18 | `Timeout` | A wait did not finish within its caller-supplied timeout. |
 | 19 | — | Retired (`ServerUnavailable`, unused since application RPC was removed). No function returns it. |
 | 20 | `InvalidState` | The call is not valid in the current state: a configuration call during a run, a nested run, a cycle call after its commit, an emission reservation left open. |

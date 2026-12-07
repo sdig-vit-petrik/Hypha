@@ -48,9 +48,6 @@ pub enum NodeLiveness {
     Dead,
     /// This user may not read whether it lives: the domain's directory cannot be read.
     Inaccessible,
-    /// Its files are inconsistent, so whether it lives is unknown. This transport reports
-    /// no such node: a file that does not parse is left out of the registry's listing.
-    Undefined,
 }
 
 /// The domain whose resource is named `name`: `Some("")` for the domain without a name,
@@ -247,7 +244,7 @@ mod tests {
     fn a_name_belongs_to_the_domain_its_directory_names() {
         assert_eq!(domain_of_name("hypha-t_12_3"), Some("t_12_3"));
         assert_eq!(domain_of_name("hypha"), Some(""));
-        for name in ["hyphax", "hypha-", "hypha-Bad", "iox2_x", "hypha_t", "nodes"] {
+        for name in ["hyphax", "hypha-", "hypha-Bad", "other_x", "hypha_t", "nodes"] {
             assert_eq!(domain_of_name(name), None, "{name}");
         }
     }

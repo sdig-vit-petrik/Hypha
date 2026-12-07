@@ -7,19 +7,17 @@
 //! - [`set_scheduling`]: a child's nice value, and on Linux its policy and CPU set (#369).
 //! - [`lock_memory`]: `mlockall` of this process, for a node that must meet no page fault.
 //! - [`process_lives`]: whether a process exists, for the run a test domain names.
-//! - [`monotonic_nanos`]: the host's monotonic clock; on Linux `MonotonicTimer`, a
-//!   `timerfd` that expires at a time on it.
+//! - [`monotonic_nanos`]: the host's monotonic clock.
 //! - [`file_status`], [`send_without_waiting`], `open_append_without_waiting` (Linux):
 //!   how the console writes standard error without blocking.
 //! - [`filesystem_space`]: the free space of `/dev/shm`.
-//! - [`open_file_limit`], [`set_open_file_limit`], [`effective_uid`]: what the transport
-//!   checks before it opens services.
+//! - [`effective_uid`]: the user a domain directory must belong to.
 //! - [`shm`]: the shared memory of the native transport `hypha_shm`: mappings, atomic and
 //!   slot views, pre-allocation.
 //! - [`bell`]: the wait word of a `WaitSet`, a futex (Linux) or `os_sync_wait_on_address`
 //!   (macOS) in a mapped file.
 //!
-//! `hypha_time`, `hypha_log`, `hypha_iceoryx2`, `hypha_shm` and `hypha_node` depend on this
+//! `hypha_time`, `hypha_log`, `hypha_shm` and `hypha_node` depend on this
 //! crate. Each `unsafe` block does one operation.
 
 pub mod bell;
@@ -32,8 +30,6 @@ mod resources;
 pub mod shm;
 pub mod signal;
 
-#[cfg(target_os = "linux")]
-pub use clock::MonotonicTimer;
 pub use clock::monotonic_nanos;
 #[cfg(target_os = "linux")]
 pub use file::open_append_without_waiting;
@@ -46,4 +42,4 @@ pub use map::{ReadOnlyMap, map_read_only};
 #[cfg(target_os = "linux")]
 pub use process::set_parent_death_signal;
 pub use process::{Policy, Scheduling, lock_memory, set_scheduling};
-pub use resources::{Limit, effective_uid, open_file_limit, set_open_file_limit};
+pub use resources::effective_uid;

@@ -203,7 +203,7 @@ mod tests {
             let name = directory.file_name().and_then(|name| name.to_str()).expect("name");
             assert_eq!(domain_of_directory(name), Some(domain));
         }
-        for foreign in ["hyphax", "hypha-", "hypha-Bad", "iox2_x", "hypha_t"] {
+        for foreign in ["hyphax", "hypha-", "hypha-Bad", "other_x", "hypha_t"] {
             assert_eq!(domain_of_directory(foreign), None, "{foreign}");
         }
     }

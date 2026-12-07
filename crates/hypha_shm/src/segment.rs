@@ -1,7 +1,7 @@
 //! A publisher port's segment: its slot masks, its rings and its payload slots
 //! (`docs/design/shm-transport.md` §6.1).
 //!
-//! The file `streams/<key>/p<port>` is sized whole but sparse, as iceoryx2's are: its
+//! The file `streams/<key>/p<port>` is sized whole but sparse: its
 //! control part is reserved before it is mapped, and each payload slot the first time the
 //! publisher claims it, so a write into it never raises SIGBUS (SHM-D1) and a pool costs
 //! only the slots it used. The control part is mapped read-write by the publisher and every

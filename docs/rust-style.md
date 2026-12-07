@@ -11,7 +11,7 @@ When two sources disagree, the earlier one wins.
 2. This file.
 3. Clippy and rustc as configured: `[workspace.lints]` in `Cargo.toml`, the
    `[lints]` tables of the crates that repeat it with a change (`hypha_ffi`,
-   `hypha_iceoryx2`, `hypha_node`, `hypha_sdk`, `hypha_sys`, `hypha_testing_mcap`,
+   `hypha_node`, `hypha_sdk`, `hypha_sys`, `hypha_testing_mcap`,
    `hypha_testkit`, `hypha_tools` and `hypha_wire`), and `clippy.toml`.
 4. The [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/).
 5. The [Safety-Critical Rust Coding Guidelines](https://coding-guidelines.arewesafetycriticalyet.org/)
@@ -70,10 +70,8 @@ These are not visible from the lint configuration alone.
   (the operating-system calls), the test-only module `hypha_testkit/src/env.rs`,
   whose `set_env` / `remove_env` wrap the edition-2024 `unsafe` `std::env::set_var` /
   `remove_var` for every test, and the C boundary module
-  `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader, and the one function
-  `loan_slice_unwritten` in `hypha_iceoryx2/src/endpoint.rs` (a slot's bytes before the
-  encoder writes them). The lint levels hold this: the workspace forbids `unsafe_code`;
-  `hypha_iceoryx2` denies it and allows it on that function; `hypha_ffi` and `hypha_sys` allow it;
+  `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader. The lint levels hold this:
+  the workspace forbids `unsafe_code`; `hypha_ffi` and `hypha_sys` allow it;
   `hypha_testkit` denies it and `src/env.rs` allows it; `hypha_testing_mcap` denies it
   and `src/ffi.rs` allows it; `hypha_node`, `hypha_sdk` and `hypha_tools` forbid it, and
   `hypha_tools` reaches its two OS calls through `hypha_sdk::sys`.
@@ -119,8 +117,8 @@ id. "planned (RSn)" is a phase 7 card that will turn the rule on; it becomes
 | Small `macro_rules!` only where a function cannot do it | gui_2jjWUoF1teOY A macro should not be used in place of a function | partial: by review |
 | Macros are used (std formatting, derives, `clap`) | gui_a1mHfjgKk4Xr Shall not invoke macros; gui_WJlWqgIxmE8P Shall not use Function-like Macros; gui_h0uG1C9ZjryA Shall not use Declarative Macros; gui_66FSqzD55VRZ Procedural macros should not be used; gui_13XWp3mb0g2P Attribute macros shall not be used; gui_uuDOArzyO3Qw Shall not write code that expands macros | not adopted: `format!`, `write!`, derives and `clap` are idiomatic and checked by the compiler |
 | The few `macro_rules!` use `$crate`/std paths and local names only | gui_SJMrWDYZ0dN4 Names in a macro definition shall use a fully qualified path; gui_8hs33nyp0ipX Shall ensure complete hygiene of macros | partial: by review |
-| `unsafe_code` = forbid, except `hypha_ffi`, `hypha_sys`, `hypha_testkit/src/env.rs`, `hypha_testing_mcap/src/ffi.rs` and `loan_slice_unwritten` in `hypha_iceoryx2` | none (Unsafety chapter empty) | enforced |
-| `unsafe` only in `hypha_ffi`, `hypha_sys`, the test-only `hypha_testkit/src/env.rs`, the test-only `hypha_testing_mcap/src/ffi.rs` and `loan_slice_unwritten` in `hypha_iceoryx2` | none (Unsafety chapter empty) | enforced |
+| `unsafe_code` = forbid, except `hypha_ffi`, `hypha_sys`, `hypha_testkit/src/env.rs`, `hypha_testing_mcap/src/ffi.rs` | none (Unsafety chapter empty) | enforced |
+| `unsafe` only in `hypha_ffi`, `hypha_sys`, the test-only `hypha_testkit/src/env.rs`, the test-only `hypha_testing_mcap/src/ffi.rs` | none (Unsafety chapter empty) | enforced |
 | `clippy::missing_safety_doc` = deny (`hypha_ffi`, `hypha_node`, `hypha_sdk`, `hypha_tools`) | none (Unsafety chapter empty) | enforced |
 | `clippy::undocumented_unsafe_blocks`, `clippy::multiple_unsafe_ops_per_block` = deny | none (Unsafety chapter empty) | enforced; `hypha_wire` enforces the first only (house rules) |
 | `clippy::non_send_fields_in_send_ty` = deny | none (Concurrency chapter empty) | enforced |
