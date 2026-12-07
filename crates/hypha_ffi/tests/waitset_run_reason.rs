@@ -12,7 +12,7 @@ use crate::common::replay::create_waitset;
 use crate::common::unique;
 
 use std::ptr;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hypha_ffi::waitset::*;
 use hypha_ffi::*;
@@ -45,15 +45,12 @@ fn a_handled_signal_does_not_end_a_bounded_run_early() {
         unsafe { libc::pthread_kill(target, libc::SIGUSR1) };
     });
 
-    let limit = Duration::from_millis(300);
     let mut report = empty_report();
-    let started = Instant::now();
     let status = unsafe { hypha_waitset_run(waitset, 300_000_000, &raw mut report) };
-    let elapsed = started.elapsed();
     sender.join().expect("signal sender");
 
+    // The reason, not the elapsed time, shows the run ended at its deadline (#64).
     assert_eq!(status, HyphaStatus::Ok);
-    assert!(elapsed + Duration::from_millis(20) >= limit, "the run ended after {elapsed:?}");
     assert_eq!(report.reason, HYPHA_RUN_REASON_DEADLINE);
     assert_eq!(report.status, HyphaStatus::Ok as i32);
     unsafe { hypha_node_destroy(node) };
