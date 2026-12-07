@@ -22,6 +22,7 @@ pub mod clock;
 pub mod config;
 pub mod cycle;
 pub mod domain;
+pub mod fieldbus;
 pub mod last_error;
 pub mod loan;
 pub mod log;
@@ -59,6 +60,12 @@ pub use cycle::{
     HyphaInputSupervisionResult, HyphaSupervisionLimits, HyphaSupervisionReport,
 };
 
+pub use fieldbus::{
+    HyphaFieldbusDirection, HyphaFieldbusEndianness, HyphaFieldbusEndpointParamInfo,
+    HyphaFieldbusFieldInfo, HyphaFieldbusHealth, HyphaFieldbusManifest, HyphaFieldbusManifestInfo,
+    HyphaFieldbusParamKind, HyphaFieldbusPlan, HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo,
+    HyphaFieldbusScalar,
+};
 pub use loan::HyphaLoan;
 pub use log::{HyphaLogLevel, HyphaLogModule};
 pub use node::HyphaNode;

@@ -2,7 +2,7 @@
 // header is the only identity that crosses the wire, so every typed receive path must
 // compare it, not only the callback path.
 
-#include "hypha/testing/raw_publisher.h"
+#include "hypha/raw_publisher.h"
 
 #include "test_types.h"
 
@@ -206,7 +206,7 @@ TEST_F(SchemaIdentityFixture, AZeroSchemaHashDoesNotBypassTheCallbackCheck)
     const std::string topic = testTopic("identity_zero_callback");
     // An empty MD5 makes the publisher stamp a zero schema hash. The payload
     // still decodes as BetaCount, so only the identity rule can refuse it.
-    auto publisher = hypha::testing::rawPublisher(
+    auto publisher = hypha::rawPublisher(
                          topic,
                          {.dataType = "hypha_test/BetaCount",
                           .md5 = "00000000000000000000000000000000",

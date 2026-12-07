@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::fmt::Write as _;
 
 use crate::md5::md5_hex;
 use crate::spec::{
@@ -237,6 +238,27 @@ fn render_body(spec: &MessageSpec) -> String {
     constants.chain(fields).collect::<Vec<_>>().join("\n")
 }
 
+/// Renders a message body with its private padding and CRC directives in wire position.
+fn render_body_with_padding(spec: &MessageSpec) -> String {
+    let mut lines: Vec<String> = spec.constants.iter().map(constant_line).collect();
+    for field_index in 0..=spec.fields.len() {
+        lines.extend(
+            spec.padding.iter().filter(|padding| padding.after_fields == field_index).map(
+                |padding| {
+                    format!("##@Padding {} {}", padding.field.render_type(), padding.field.name)
+                },
+            ),
+        );
+        if let Some(crc) = spec.crc.as_ref().filter(|crc| crc.field_index == field_index) {
+            lines.push(format!("##@CRC {}", crc.function));
+        }
+        if let Some(field) = spec.fields.get(field_index) {
+            lines.push(format!("{} {}", field.render_type(), field.name));
+        }
+    }
+    lines.join("\n")
+}
+
 /// One constant as a definition-text line, `type NAME=value`.
 fn constant_line(constant: &Constant) -> String {
     format!("{} {}={}", constant.constant_type.render(), constant.name, constant.value)
@@ -262,6 +284,28 @@ pub fn definition_text(specs: &SpecSet, root: &TypeName) -> Result<String, Resol
         let body = walk.bodies.get(type_name).map_or("", String::as_str);
         format!("\n{separator}\nMSG: {}\n{body}", type_name.full())
     }));
+    Ok(text)
+}
+
+/// The runtime definition text for `root`, including private padding and CRC annotations.
+///
+/// The annotations remain comments to ROS 1, so they do not change the message's fields or
+/// identity. Use [`definition_text`] for a canonical ROS 1 definition without extensions.
+///
+/// # Errors
+///
+/// Returns the same errors as [`definition_text`].
+pub fn definition_text_with_padding(
+    specs: &SpecSet,
+    root: &TypeName,
+) -> Result<String, ResolveError> {
+    let (root_spec, walk) = checked_walk(specs, root)?;
+    let separator = "=".repeat(SEPARATOR_WIDTH);
+    let mut text = render_body_with_padding(root_spec);
+    for type_name in &walk.order {
+        let body = specs.get(type_name).map_or_else(String::new, render_body_with_padding);
+        let _ = write!(text, "\n{separator}\nMSG: {}\n{body}", type_name.full());
+    }
     Ok(text)
 }
 

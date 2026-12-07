@@ -88,3 +88,6 @@ foreach(link IN LISTS HYPHA_TOOL_LINKS)
           COMPONENT apps)
 endforeach()
 install(FILES "${tools_file}" DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/hypha COMPONENT apps)
+
+# The fieldbus bridges, C++ over the SDK.
+add_subdirectory(hypha_gateway)

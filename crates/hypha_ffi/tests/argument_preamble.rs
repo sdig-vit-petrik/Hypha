@@ -264,6 +264,47 @@ static ROWS: &[Row] = rows! {
     hypha_input_source_destroy => |_live| {
         assert_eq!(unsafe { hypha_input_source_destroy(null_mut()) }, INVALID);
     }
+    hypha_fieldbus_manifest_load => |_live| {
+        assert_eq!(unsafe { hypha_fieldbus_manifest_load(null(), 1, &mut null_mut()) }, INVALID);
+        assert_eq!(unsafe { hypha_fieldbus_manifest_load(c"m.toml".as_ptr(), 6, null_mut()) }, INVALID);
+    }
+    hypha_fieldbus_manifest_destroy => |_live| { unsafe { hypha_fieldbus_manifest_destroy(null_mut()) } }
+    hypha_fieldbus_manifest_info => |_live| {
+        assert_eq!(unsafe { hypha_fieldbus_manifest_info(null(), null_mut()) }, INVALID);
+    }
+    hypha_fieldbus_route_info => |_live| {
+        assert_eq!(unsafe { hypha_fieldbus_route_info(null(), 0, null_mut()) }, INVALID);
+    }
+    hypha_fieldbus_endpoint_param_info => |_live| {
+        assert_eq!(unsafe { hypha_fieldbus_endpoint_param_info(null(), 0, 0, null_mut()) }, INVALID);
+    }
+    hypha_fieldbus_field_info => |_live| {
+        assert_eq!(unsafe { hypha_fieldbus_field_info(null(), 0, 0, null_mut()) }, INVALID);
+    }
+    hypha_fieldbus_plan_compile => |live| {
+        assert_eq!(unsafe { hypha_fieldbus_plan_compile(live.node, null(), 0, &mut null_mut()) }, INVALID);
+    }
+    hypha_fieldbus_plan_destroy => |_live| { unsafe { hypha_fieldbus_plan_destroy(null_mut()) } }
+    hypha_fieldbus_plan_info => |_live| {
+        assert_eq!(unsafe { hypha_fieldbus_plan_info(null(), null_mut()) }, INVALID);
+    }
+    hypha_fieldbus_execute_rx => |_live| {
+        let mut written = 0_usize;
+        assert_eq!(
+            unsafe { hypha_fieldbus_execute_rx(null(), null(), 0, null_mut(), 0, &raw mut written) },
+            INVALID
+        );
+    }
+    hypha_fieldbus_execute_tx => |_live| {
+        let mut written = 0_usize;
+        assert_eq!(
+            unsafe { hypha_fieldbus_execute_tx(null_mut(), null(), 0, null_mut(), 0, &raw mut written) },
+            INVALID
+        );
+    }
+    hypha_fieldbus_plan_health => |_live| {
+        assert_eq!(unsafe { hypha_fieldbus_plan_health(null(), null_mut()) }, INVALID);
+    }
     hypha_node_state => |live| {
         let mut length = 0_usize;
         assert_eq!(unsafe { hypha_node_state(null(), null_mut(), 0, &raw mut length) }, INVALID);

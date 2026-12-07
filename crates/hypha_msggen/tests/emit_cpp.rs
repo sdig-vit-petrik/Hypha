@@ -13,7 +13,7 @@ fn constant(constant_type: FieldType, name: &str, value: &str) -> Constant {
 }
 
 fn spec(type_name: TypeName, constants: Vec<Constant>, fields: Vec<Field>) -> MessageSpec {
-    MessageSpec { type_name, constants, fields }
+    MessageSpec { type_name, constants, fields, padding: Vec::new(), crc: None }
 }
 
 fn emit(spec: &MessageSpec, md5: &str) -> String {

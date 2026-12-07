@@ -33,6 +33,7 @@ add_library(hypha STATIC
   src/report.cpp
   src/session.cpp
   src/endpoints.cpp
+  src/fieldbus.cpp
   src/config.cpp
   src/runtime.cpp
   src/step_harness.cpp
@@ -386,6 +387,7 @@ if(HYPHA_BUILD_TESTS)
     test/test_application_skeleton.cpp
     test/test_step_harness.cpp
     test/test_raw_endpoints.cpp
+    test/test_fieldbus.cpp
     test/test_qos.cpp
     test/test_qos_map.cpp
     test/test_topic_overloading.cpp
@@ -430,7 +432,9 @@ if(HYPHA_BUILD_TESTS)
   add_dependencies(test_hypha test_hypha_log_header_order)
 
   target_link_libraries(test_hypha PRIVATE hypha GTest::gtest)
-  target_compile_definitions(test_hypha PRIVATE HYPHA_NO_LOGGING)
+  target_compile_definitions(test_hypha PRIVATE
+    HYPHA_NO_LOGGING
+    HYPHA_GATEWAY_EXAMPLES="${PROJECT_SOURCE_DIR}/../../examples/gateway")
   # One ctest entry per gtest shard, one per core, so `ctest -j` runs the shards in
   # parallel. test_main.cpp gives each process a bus domain and a TMPDIR of its own.
   cmake_host_system_information(RESULT HYPHA_TEST_SHARDS QUERY NUMBER_OF_LOGICAL_CORES)

@@ -301,10 +301,10 @@ bool masks() const  // ROS: hasExpired() || getMessage().data
 
 ## 6. Raw and type-erased API
 
-A test or a benchmark that cannot name its types at compile time sends a topic identity and bytes.
-`hypha::testing::rawPublisher` (`<hypha/testing/raw_publisher.h>`) is the peer side of a test:
+A bridge, a test or a benchmark that cannot name its types at compile time sends a topic identity
+and bytes with `hypha::rawPublisher` (`<hypha/raw_publisher.h>`):
 `examples/large_payload/src/large_source.cpp` publishes its loans, and `large_sink.cpp` reads
-them with `subscribeRawOfType`. An application publishes with
+them with `subscribeRawOfType`. A node whose types are compiled in publishes with
 `Publisher<M>`. A pattern subscription is the tools' (`hypha_sdk`); the C++ SDK has none.
 
 - A `RawType` needs a data type and an md5 of 32 lower-case hex digits. The md5 names the stream, so
@@ -312,4 +312,4 @@ them with `subscribeRawOfType`. An application publishes with
 - A raw endpoint without a `hypha::Qos` adopts the stream's service (section 7).
 - A raw callback's bytes are valid only during the callback; copy them to keep them.
 
-Reference: `<hypha/raw_api.h>`, `<hypha/raw.h>`, `<hypha/testing/raw_publisher.h>`.
+Reference: `<hypha/raw_api.h>`, `<hypha/raw.h>`, `<hypha/raw_publisher.h>`.

@@ -3,7 +3,7 @@
 
 #include "hypha/cycle_node.h"
 #include "hypha/hypha.h"
-#include "hypha/testing/raw_publisher.h"
+#include "hypha/raw_publisher.h"
 #include <hypha_msgs/NodeState.h>
 
 #include "test_types.h"
@@ -224,9 +224,9 @@ TEST_F(CycleStepFaultFixture, ASampleLargerThanItsOutputsBoundNamesTheOutputTheT
 }
 
 /// A raw publisher of Float64 frames on @p topic, which sends any bytes.
-hypha::testing::RawPublisher float64Raw(const std::string& topic)
+hypha::RawPublisher float64Raw(const std::string& topic)
 {
-    return hypha::testing::rawPublisher(
+    return hypha::rawPublisher(
                topic,
                {.dataType = hypha::codec::dataType<Float64>(),
                 .md5 = hypha::codec::md5Sum<Float64>(),
@@ -438,7 +438,7 @@ TEST_F(CycleStepFaultFixture, ANonCanonicalRosTrueReachesTheStepAsTrue)
 {
     hypha::Node&      nodeRef = *this->node;
     const std::string inputTopic = faultTopic("flag");
-    auto              raw = hypha::testing::rawPublisher(
+    auto              raw = hypha::rawPublisher(
                                 inputTopic,
                                 {.dataType = hypha::codec::dataType<std_msgs::Bool>(),
                                  .md5 = hypha::codec::md5Sum<std_msgs::Bool>(),

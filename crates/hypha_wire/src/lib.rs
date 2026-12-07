@@ -99,6 +99,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod codec;
+pub mod crc32;
 pub mod crc32c;
 pub mod frame;
 pub mod integrity;

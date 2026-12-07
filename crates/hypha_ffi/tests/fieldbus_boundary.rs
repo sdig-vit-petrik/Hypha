@@ -1,0 +1,264 @@
+#![expect(
+    clippy::multiple_unsafe_ops_per_block,
+    clippy::undocumented_unsafe_blocks,
+    reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires; a block may make several such calls on the same handles"
+)]
+//! The fieldbus gateway's C ABI: null and invalid arguments, index limits, and the status
+//! of each refused translation. The translation itself is tested in `hypha_fieldbus`.
+
+#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+
+mod common;
+
+use std::ptr::{null, null_mut};
+
+use hypha_ffi::*;
+
+fn example_path() -> String {
+    format!("{}/../../examples/gateway/udp.toml", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn load(path: &str) -> (HyphaStatus, *mut HyphaFieldbusManifest) {
+    let mut manifest = null_mut();
+    // SAFETY: `path` is `path.len()` readable bytes and `manifest` is writable.
+    let status = unsafe {
+        hypha_fieldbus_manifest_load(path.as_ptr().cast(), path.len(), &raw mut manifest)
+    };
+    (status, manifest)
+}
+
+/// The text of an info field: `len` bytes at `text`, valid while its handle lives.
+fn text<'a>(text: *const std::os::raw::c_char, len: usize) -> &'a str {
+    // SAFETY: the library filled `text` and `len` from a live handle.
+    let bytes = unsafe { std::slice::from_raw_parts(text.cast::<u8>(), len) };
+    std::str::from_utf8(bytes).expect("UTF-8")
+}
+
+#[test]
+fn a_manifest_loads_and_reports_its_routes_within_their_indices() {
+    let (status, manifest) = load(&example_path());
+    assert_eq!(status, HyphaStatus::Ok);
+    let mut info =
+        HyphaFieldbusManifestInfo { rate_hz: 0, silence_ms: 0, stagnation_ms: 0, route_count: 0 };
+    // SAFETY: `manifest` is live and `info` writable.
+    assert_eq!(unsafe { hypha_fieldbus_manifest_info(manifest, &raw mut info) }, HyphaStatus::Ok);
+    assert_eq!((info.rate_hz, info.silence_ms, info.route_count), (100, 50, 2));
+    let mut route = std::mem::MaybeUninit::<HyphaFieldbusRouteInfo>::uninit();
+    // SAFETY: `manifest` is live and `route` writable.
+    assert_eq!(
+        unsafe { hypha_fieldbus_route_info(manifest, 0, route.as_mut_ptr()) },
+        HyphaStatus::Ok
+    );
+    // SAFETY: the call returned Ok, so it wrote the whole struct.
+    let route = unsafe { route.assume_init() };
+    assert_eq!(text(route.name, route.name_len), "door_status");
+    assert_eq!(text(route.endpoint_kind, route.endpoint_kind_len), "udp");
+    assert_eq!(
+        (route.direction, route.endianness, route.endpoint_param_count, route.field_count),
+        (HyphaFieldbusDirection::In, HyphaFieldbusEndianness::Big, 2, 4)
+    );
+    let mut param = std::mem::MaybeUninit::<HyphaFieldbusEndpointParamInfo>::uninit();
+    // SAFETY: `manifest` is live and `param` writable.
+    assert_eq!(
+        unsafe { hypha_fieldbus_endpoint_param_info(manifest, 0, 0, param.as_mut_ptr()) },
+        HyphaStatus::Ok
+    );
+    // SAFETY: the call returned Ok, so it wrote the whole struct.
+    let param = unsafe { param.assume_init() };
+    assert_eq!(text(param.key, param.key_len), "ip");
+    assert_eq!(param.kind, HyphaFieldbusParamKind::String);
+    assert_eq!(text(param.string_value, param.string_value_len), "127.0.0.1");
+    let mut field = std::mem::MaybeUninit::<HyphaFieldbusFieldInfo>::uninit();
+    // SAFETY: `manifest` is live and `field` writable.
+    assert_eq!(
+        unsafe { hypha_fieldbus_field_info(manifest, 0, 1, field.as_mut_ptr()) },
+        HyphaStatus::Ok
+    );
+    // SAFETY: the call returned Ok, so it wrote the whole struct.
+    let field = unsafe { field.assume_init() };
+    assert_eq!(text(field.msg, field.msg_len), "open");
+    assert_eq!(
+        (field.offset, field.size, field.scalar, field.bit, field.bits, field.address_len),
+        (2, 1, HyphaFieldbusScalar::U8, 0, 1, 0)
+    );
+    let mut unwritten = std::mem::MaybeUninit::<HyphaFieldbusFieldInfo>::uninit();
+    let mut unwritten_param = std::mem::MaybeUninit::<HyphaFieldbusEndpointParamInfo>::uninit();
+    // SAFETY: `manifest` is live; out-of-range indices write nothing.
+    unsafe {
+        assert_eq!(
+            hypha_fieldbus_route_info(manifest, 2, null_mut()),
+            HyphaStatus::InvalidArgument
+        );
+        assert_eq!(
+            hypha_fieldbus_endpoint_param_info(manifest, 0, 2, unwritten_param.as_mut_ptr()),
+            HyphaStatus::InvalidArgument
+        );
+        assert_eq!(
+            hypha_fieldbus_field_info(manifest, 0, 4, unwritten.as_mut_ptr()),
+            HyphaStatus::InvalidArgument
+        );
+        assert_eq!(
+            hypha_fieldbus_field_info(manifest, 9, 0, unwritten.as_mut_ptr()),
+            HyphaStatus::InvalidArgument
+        );
+        assert_eq!(
+            hypha_fieldbus_manifest_info(manifest, null_mut()),
+            HyphaStatus::InvalidArgument
+        );
+        hypha_fieldbus_manifest_destroy(manifest);
+        hypha_fieldbus_manifest_destroy(null_mut());
+    }
+}
+
+#[test]
+fn a_missing_or_invalid_manifest_is_refused_with_a_reason() {
+    let (status, manifest) = load("/nonexistent/gateway.toml");
+    assert_eq!((status, manifest), (HyphaStatus::NotAvailable, null_mut()));
+    assert!(common::last_error().contains("/nonexistent/gateway.toml"));
+    let invalid =
+        std::env::temp_dir().join(format!("hypha_fieldbus_boundary_{}.toml", std::process::id()));
+    std::fs::write(&invalid, "[cycle]\nrate_hz = 0\n").expect("write a temporary manifest");
+    let (status, _) = load(invalid.to_str().expect("UTF-8"));
+    std::fs::remove_file(&invalid).expect("remove the temporary manifest");
+    assert_eq!(status, HyphaStatus::InvalidArgument);
+    assert!(common::last_error().contains("rate_hz"), "{}", common::last_error());
+    // SAFETY: null arguments are refused before any read.
+    unsafe {
+        let mut out = null_mut();
+        assert_eq!(
+            hypha_fieldbus_manifest_load(null(), 3, &raw mut out),
+            HyphaStatus::InvalidArgument
+        );
+        assert_eq!(
+            hypha_fieldbus_manifest_load(c"x".as_ptr(), 1, null_mut()),
+            HyphaStatus::InvalidArgument
+        );
+    }
+}
+
+fn advertise_door_status(node: *mut HyphaNode) -> *mut HyphaPublisher {
+    let topic = "/train/door_status";
+    let data_type = "train_msgs/DoorStatus";
+    let md5 = "736fe693fd956cddc7574700c38f478f";
+    let definition = concat!(
+        "std_msgs/Header header\n",
+        "uint16 door_id\n",
+        "bool open\n",
+        "float32 speed_kmh\n",
+        "uint32 life_sign\n",
+        "================================================================================\n",
+        "MSG: std_msgs/Header\n",
+        "uint32 seq\n",
+        "time stamp\n",
+        "string frame_id\n",
+    );
+    let options = HyphaPublisherOptions { latch: 0, loaned_samples: 0, qos: common::test_qos() };
+    let mut peer = null_mut();
+    let opened = unsafe {
+        hypha_publish_with_qos(
+            node,
+            topic.as_ptr().cast(),
+            topic.len(),
+            data_type.as_ptr().cast(),
+            data_type.len(),
+            md5.as_ptr().cast(),
+            md5.len(),
+            definition.as_ptr().cast(),
+            definition.len(),
+            &raw const options,
+            &raw mut peer,
+        )
+    };
+    assert_eq!(opened, HyphaStatus::Ok, "{}", common::last_error());
+    peer
+}
+
+#[test]
+fn each_refused_translation_has_its_status() {
+    let node = common::create_unique_node("fieldbus_boundary");
+    let (_, manifest) = load(&example_path());
+    let mut plan = null_mut();
+    // Before any live peer opens `/train/door_status`, compiling returns NotAvailable.
+    let pending = unsafe { hypha_fieldbus_plan_compile(node, manifest, 0, &raw mut plan) };
+    assert_eq!(pending, HyphaStatus::NotAvailable, "{}", common::last_error());
+    let peer = advertise_door_status(node);
+    let compiled = unsafe { hypha_fieldbus_plan_compile(node, manifest, 0, &raw mut plan) };
+    assert_eq!(compiled, HyphaStatus::Ok, "{}", common::last_error());
+    let mut info = std::mem::MaybeUninit::<HyphaFieldbusPlanInfo>::uninit();
+    // SAFETY: `plan` is live and `info` writable.
+    assert_eq!(unsafe { hypha_fieldbus_plan_info(plan, info.as_mut_ptr()) }, HyphaStatus::Ok);
+    // SAFETY: the call returned Ok, so it wrote the whole struct.
+    let info = unsafe { info.assume_init() };
+    assert_eq!(text(info.data_type, info.data_type_len), "train_msgs/DoorStatus");
+    assert_eq!((info.message_len, info.dataset_size), (27, 12));
+    let mut message = [0_u8; 27];
+    let mut written = 0_usize;
+    let mut health = HyphaFieldbusHealth::Fresh;
+    let mut dataset = [0_u8; 12];
+    // SAFETY: every pointer is live and sized as passed.
+    unsafe {
+        assert_eq!(hypha_fieldbus_plan_health(plan, &raw mut health), HyphaStatus::Ok);
+        assert_eq!(health, HyphaFieldbusHealth::Waiting);
+        let tx = hypha_fieldbus_execute_tx(
+            plan,
+            message.as_ptr(),
+            27,
+            dataset.as_mut_ptr(),
+            12,
+            &raw mut written,
+        );
+        assert_eq!((tx, written), (HyphaStatus::Ok, 12), "an empty message is a valid one");
+        let mut corrupt = dataset;
+        corrupt[11] ^= 1;
+        let rx = |input: &[u8], out: &mut [u8], written: &mut usize| {
+            hypha_fieldbus_execute_rx(
+                plan,
+                input.as_ptr(),
+                input.len(),
+                out.as_mut_ptr(),
+                out.len(),
+                written,
+            )
+        };
+        assert_eq!(rx(&dataset[..11], &mut message, &mut written), HyphaStatus::InvalidFrame);
+        assert_eq!(rx(&corrupt, &mut message, &mut written), HyphaStatus::CorruptPayload);
+        assert_eq!(rx(&dataset, &mut message[..26], &mut written), HyphaStatus::TooLarge);
+        let tx = hypha_fieldbus_execute_tx(
+            plan,
+            message.as_ptr(),
+            3,
+            corrupt.as_mut_ptr(),
+            12,
+            &raw mut written,
+        );
+        assert_eq!(tx, HyphaStatus::InvalidFrame);
+        assert_eq!(
+            hypha_fieldbus_execute_rx(plan, null(), 12, message.as_mut_ptr(), 27, &raw mut written),
+            HyphaStatus::InvalidArgument
+        );
+        assert_eq!(
+            hypha_fieldbus_execute_tx(
+                null_mut(),
+                message.as_ptr(),
+                27,
+                corrupt.as_mut_ptr(),
+                12,
+                &raw mut written
+            ),
+            HyphaStatus::InvalidArgument
+        );
+        assert_eq!(
+            hypha_fieldbus_plan_compile(node, manifest, 5, &raw mut plan),
+            HyphaStatus::InvalidArgument
+        );
+        assert_eq!(
+            hypha_fieldbus_plan_compile(null(), manifest, 0, &raw mut plan),
+            HyphaStatus::InvalidArgument
+        );
+        hypha_fieldbus_plan_destroy(plan);
+        hypha_fieldbus_plan_destroy(null_mut());
+        hypha_publisher_destroy(peer);
+        hypha_fieldbus_manifest_destroy(manifest);
+        hypha_node_destroy(node);
+    }
+}

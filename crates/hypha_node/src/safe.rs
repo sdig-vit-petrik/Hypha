@@ -23,6 +23,11 @@ pub use crate::cycle::{
     input_source_in_place, step_cycle_create,
 };
 pub use crate::domain::domain;
+pub use crate::fieldbus::{
+    HyphaFieldbusManifest, HyphaFieldbusPlan, fieldbus_endpoint_param_info, fieldbus_execute_rx,
+    fieldbus_execute_tx, fieldbus_field_info, fieldbus_manifest_info, fieldbus_manifest_load,
+    fieldbus_plan_compile, fieldbus_plan_health, fieldbus_plan_info, fieldbus_route_info,
+};
 pub use crate::last_error::last_error;
 pub use crate::loan::{
     HyphaLoan, loan_send, loan_shrink, publisher_loan_frame, publisher_reserve_frame,

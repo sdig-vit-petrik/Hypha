@@ -17,7 +17,23 @@ fn constant(constant_type: FieldType, name: &str, value: &str) -> Constant {
 }
 
 fn spec_with_fields(fields: Vec<Field>) -> MessageSpec {
-    MessageSpec { type_name: own_type(), constants: Vec::new(), fields }
+    MessageSpec {
+        type_name: own_type(),
+        constants: Vec::new(),
+        fields,
+        padding: Vec::new(),
+        crc: None,
+    }
+}
+
+fn spec_with_constants(constants: Vec<Constant>) -> MessageSpec {
+    MessageSpec {
+        type_name: own_type(),
+        constants,
+        fields: Vec::new(),
+        padding: Vec::new(),
+        crc: None,
+    }
 }
 
 #[test]
@@ -137,36 +153,22 @@ fn crlf_line_endings_work() {
 #[test]
 fn string_constant_keeps_hash_and_spaces_verbatim() {
     let text = "string A=hello # not a comment";
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: vec![constant(FieldType::Text, "A", "hello # not a comment")],
-        fields: Vec::new(),
-    };
-
+    let expected =
+        spec_with_constants(vec![constant(FieldType::Text, "A", "hello # not a comment")]);
     assert_eq!(parse_message(own_type(), text), Ok(expected));
 }
 
 #[test]
 fn numeric_constant_is_trimmed_and_comment_stripped() {
     let text = "int32 FOO=  5  # a magic number";
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: vec![constant(FieldType::Int32, "FOO", "5")],
-        fields: Vec::new(),
-    };
-
+    let expected = spec_with_constants(vec![constant(FieldType::Int32, "FOO", "5")]);
     assert_eq!(parse_message(own_type(), text), Ok(expected));
 }
 
 #[test]
 fn string_equation_splits_on_the_first_equals_only() {
     let text = "string EQUATION=a=b";
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: vec![constant(FieldType::Text, "EQUATION", "a=b")],
-        fields: Vec::new(),
-    };
-
+    let expected = spec_with_constants(vec![constant(FieldType::Text, "EQUATION", "a=b")]);
     assert_eq!(parse_message(own_type(), text), Ok(expected));
 }
 
@@ -183,6 +185,8 @@ fn constants_and_fields_land_in_separate_vectors_in_written_order() {
             field(FieldType::UInt32, Multiplicity::Unit, "seq"),
             field(FieldType::Text, Multiplicity::Unit, "frame_id"),
         ],
+        padding: Vec::new(),
+        crc: None,
     };
 
     assert_eq!(parse_message(own_type(), text), Ok(expected));
@@ -319,6 +323,8 @@ fn names_with_digits_and_underscores_are_accepted() {
             field(FieldType::UInt8, Multiplicity::Fixed(3), "Rgb_8"),
             field(FieldType::Text, Multiplicity::Unit, "class"),
         ],
+        padding: Vec::new(),
+        crc: None,
     };
 
     assert_eq!(parse_message(own_type(), text), Ok(expected));
@@ -461,14 +467,10 @@ fn each_integer_type_accepts_both_limits_and_refuses_one_past() {
 #[test]
 fn a_hexadecimal_integer_constant_is_accepted_and_kept_as_written() {
     let text = "uint32 MASK=0x01000000\nint8 LOW=-0x80\n";
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: vec![
-            constant(FieldType::UInt32, "MASK", "0x01000000"),
-            constant(FieldType::Int8, "LOW", "-0x80"),
-        ],
-        fields: Vec::new(),
-    };
+    let expected = spec_with_constants(vec![
+        constant(FieldType::UInt32, "MASK", "0x01000000"),
+        constant(FieldType::Int8, "LOW", "-0x80"),
+    ]);
     assert_eq!(parse_message(own_type(), text), Ok(expected));
 
     let too_wide = parse_one_constant("uint8 X=0x100\n");
@@ -552,11 +554,7 @@ fn an_array_constant_is_refused() {
 
 #[test]
 fn a_constant_value_keeps_its_comment_out() {
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: vec![constant(FieldType::Int32, "X", "5")],
-        fields: Vec::new(),
-    };
+    let expected = spec_with_constants(vec![constant(FieldType::Int32, "X", "5")]);
     assert_eq!(parse_one_constant("int32 X=5 # five\n"), Ok(expected));
 }
 

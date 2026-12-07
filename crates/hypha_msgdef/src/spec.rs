@@ -161,6 +161,24 @@ impl Field {
     }
 }
 
+/// One private fixed-layout field carried by a message definition annotation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Padding {
+    /// The private field's type and name.
+    pub field: Field,
+    /// The number of ROS fields preceding this private field.
+    pub after_fields: usize,
+}
+
+/// A serializer directive that recalculates one message field as a checksum.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Crc {
+    /// The inline message checksum function, such as `fcs32`.
+    pub function: String,
+    /// The index of the checksum field in `MessageSpec::fields`.
+    pub field_index: usize,
+}
+
 /// One named constant of a message.
 ///
 /// A constant never crosses the wire. It takes part in the identity.
@@ -183,6 +201,10 @@ pub struct MessageSpec {
     pub constants: Vec<Constant>,
     /// The fields, in the order they were written. Wire order follows this.
     pub fields: Vec<Field>,
+    /// Private fields declared by `##@Padding`, kept separate from ROS fields and identity.
+    pub padding: Vec<Padding>,
+    /// The optional checksum directive, kept separate from ROS fields and identity.
+    pub crc: Option<Crc>,
 }
 
 impl MessageSpec {

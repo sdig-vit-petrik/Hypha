@@ -142,6 +142,26 @@ struct HandleRelease<HyphaStepCycle>
     }
 };
 
+template <>
+struct HandleRelease<HyphaFieldbusManifest>
+{
+    static void release(HyphaFieldbusManifest* handle) noexcept
+    {
+        hypha_fieldbus_manifest_destroy(handle);
+    }
+};
+
+template <>
+struct HandleRelease<HyphaFieldbusPlan>
+{
+    static void release(HyphaFieldbusPlan* handle) noexcept
+    {
+        hypha_fieldbus_plan_destroy(handle);
+    }
+};
+
+using UniqueFieldbusManifest = UniqueHandle<HyphaFieldbusManifest>;
+using UniqueFieldbusPlan = UniqueHandle<HyphaFieldbusPlan>;
 using UniqueInputSource = UniqueHandle<HyphaInputSource>;
 using UniqueLoan = UniqueHandle<HyphaLoan>;
 using UniquePublisher = UniqueHandle<HyphaPublisher>;

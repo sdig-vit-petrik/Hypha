@@ -18,6 +18,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("std_msgs", "Header"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::UInt32,
@@ -40,6 +42,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("std_msgs", "Bool"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Bool,
             multiplicity: Multiplicity::Unit,
@@ -50,6 +54,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("std_msgs", "String"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Text,
             multiplicity: Multiplicity::Unit,
@@ -60,6 +66,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("std_msgs", "Float64"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Float64,
             multiplicity: Multiplicity::Unit,
@@ -70,6 +78,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "Point"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Float64,
@@ -92,6 +102,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "Vector3"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Float64,
@@ -114,6 +126,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "Quaternion"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Float64,
@@ -141,6 +155,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "Pose"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Message(TypeName::new("geometry_msgs", "Point")),
@@ -158,6 +174,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "PoseStamped"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Message(TypeName::new("std_msgs", "Header")),
@@ -175,6 +193,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "Transform"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Message(TypeName::new("geometry_msgs", "Vector3")),
@@ -192,6 +212,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "TransformStamped"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Message(TypeName::new("std_msgs", "Header")),
@@ -214,6 +236,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("tf2_msgs", "TFMessage"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Message(TypeName::new("geometry_msgs", "TransformStamped")),
             multiplicity: Multiplicity::Variable,
@@ -368,6 +392,8 @@ fn missing_type_error() {
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "Root"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Message(TypeName::new("test", "Missing")),
             multiplicity: Multiplicity::Unit,
@@ -392,6 +418,8 @@ fn cycle_detection_direct() {
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "A"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Message(TypeName::new("test", "A")),
             multiplicity: Multiplicity::Unit,
@@ -415,6 +443,8 @@ fn cycle_detection_indirect() {
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "A"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Message(TypeName::new("test", "B")),
             multiplicity: Multiplicity::Unit,
@@ -424,6 +454,8 @@ fn cycle_detection_indirect() {
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "B"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Message(TypeName::new("test", "A")),
             multiplicity: Multiplicity::Unit,
@@ -462,6 +494,8 @@ fn constants_before_fields() {
                 value: "100".to_string(),
             },
         ],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Float64,
             multiplicity: Multiplicity::Unit,
@@ -485,6 +519,8 @@ fn fixed_array_field_rendering() {
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "ArrayTest"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Float64,
             multiplicity: Multiplicity::Fixed(3),
@@ -504,6 +540,8 @@ fn variable_array_field_rendering() {
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "VarArray"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::UInt8,
             multiplicity: Multiplicity::Variable,

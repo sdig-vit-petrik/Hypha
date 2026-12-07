@@ -1,0 +1,72 @@
+# TRDP process data of a door controller. Run with a gateway linking hypha::gateway and a
+# TRDP adapter (docs/gateway.md). The keys are in docs/gateway.md.
+
+[cycle]
+rate_hz = 100
+
+[supervision]
+silence_ms = 50
+stagnation_ms = 200
+
+[[routes]]
+name = "door_status"
+direction = "in"
+shm_topic = "/train/door_status"
+msg_type = "train_msgs/DoorStatus"
+qos_depth = 4
+endpoint = { kind = "trdp", com_id = 1001, ip = "239.1.1.1", period_ms = 100 }
+endianness = "be"
+dataset_size = 16
+
+[[routes.fields]]
+msg = "door_id"
+offset = 0
+type = "u16"
+
+[[routes.fields]]
+msg = "open"
+offset = 2
+bit = 0
+bits = 1
+type = "bool"
+
+[[routes.fields]]
+msg = "speed_kmh"
+offset = 3
+type = "u8"
+scale = 0.5
+
+[[routes.fields]]
+msg = "life_sign"
+offset = 4
+type = "u32"
+
+[routes.integrity]
+kind = "fcs32"
+crc_offset = 12
+coverage = "before_crc"
+byte_order = "le"
+
+[[routes]]
+name = "door_command"
+direction = "out"
+shm_topic = "/train/door_command"
+msg_type = "train_msgs/DoorCommand"
+endpoint = { kind = "trdp", com_id = 1002, ip = "239.1.1.2", period_ms = 100 }
+dataset_size = 8
+alive_field = "life_sign"
+
+[[routes.fields]]
+msg = "door_id"
+offset = 0
+type = "u16"
+
+[[routes.fields]]
+msg = "release"
+offset = 2
+type = "bool"
+
+[[routes.fields]]
+msg = "life_sign"
+offset = 4
+type = "u32"

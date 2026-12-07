@@ -1,7 +1,9 @@
 //! Pure core of `hypha play`: opens MCAP containers, resolves schemas & MD5s, and generates playback decisions.
 
 use crate::approx_f64;
-use crate::recorder::{MD5_METADATA_KEY, read_policy};
+use crate::recorder::{
+    MD5_METADATA_KEY, RUNTIME_DEFINITION_METADATA_KEY, normalize_runtime_definition, read_policy,
+};
 use crate::utc_time::UtcRange;
 use hypha_sdk::md5::md5_from_definition;
 use hypha_sdk::{QosPolicy, StreamKey};
@@ -94,6 +96,29 @@ fn max_payloads(storage: &[u8], summary: &mcap::Summary) -> Option<HashMap<u16, 
 
 fn topic_allowed(topics_filter: &[String], topic: &str) -> bool {
     topics_filter.is_empty() || topics_filter.iter().any(|allowed| allowed == topic)
+}
+
+fn resolve_runtime_definition(
+    topic: &str,
+    data_type: &str,
+    md5: &str,
+    schema_definition: &str,
+    runtime_extension: Option<&str>,
+) -> Result<String, String> {
+    let Some(extended) = runtime_extension else {
+        return Ok(schema_definition.to_owned());
+    };
+    let (canonical, runtime) =
+        normalize_runtime_definition(data_type, md5, extended).map_err(|cause| {
+            format!("channel '{topic}': invalid runtime definition metadata: {cause}")
+        })?;
+    if canonical != schema_definition {
+        return Err(format!(
+            "channel '{topic}': runtime definition metadata does not match its ROS schema"
+        ));
+    }
+    runtime
+        .ok_or_else(|| format!("channel '{topic}': runtime definition metadata has no extensions"))
 }
 
 /// Core MCAP reader and channel resolver for playback.
@@ -206,6 +231,14 @@ impl Player {
             {
                 md5 = derived;
             }
+
+            let definition = resolve_runtime_definition(
+                &ch.topic,
+                &data_type,
+                &md5,
+                &definition,
+                ch.metadata.get(RUNTIME_DEFINITION_METADATA_KEY).map(String::as_str),
+            )?;
 
             let max_payload = max_payloads.get(&ch.id).copied();
             let schema_hash = hypha_sdk::schema_hash_from_md5(&md5).unwrap_or(0);

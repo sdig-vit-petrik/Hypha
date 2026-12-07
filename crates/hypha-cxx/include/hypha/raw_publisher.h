@@ -1,8 +1,8 @@
 #pragma once
 
 /// @file
-/// hypha::testing::RawPublisher: the peer side of a test or a benchmark, which publishes raw
-/// bytes under an explicit type identity. An application publishes with Publisher<M>.
+/// hypha::RawPublisher: publishes raw bytes under a type identity known at run time, as a
+/// bridge or a test does. A node whose types are compiled in publishes with Publisher<M>.
 
 #include "hypha/backend/endpoint_factory.h"
 #include "hypha/backend/raw_publisher.h"
@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-namespace hypha::testing {
+namespace hypha {
 
 /// @brief Publishes raw bytes under an explicit type identity. A default-constructed one
 ///        reports InvalidState on each loan() and publish().
@@ -131,4 +131,4 @@ rawPublisher(const std::string& topic, const RawType& type, Options... options)
     return created;
 }
 
-}  // namespace hypha::testing
+}  // namespace hypha

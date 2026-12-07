@@ -9,8 +9,8 @@ authority on its flags, and this page is a map.
   `hy<tool>`: `hytopic`, `hytop`, `hynode`, `hyrecord`, `hyplay`, `hyconvert`,
   `hyintercept`, `hyfoxglove`, `hylaunch`, `hyparam`, `hyclean`, `hyload`. The install makes them;
   the old names `hypha_<tool>` are gone. Messages say `hypha play: ...` whatever name started the
-  tool. In CMake, `hypha::<tool>` (`hypha::topic`, ...) runs a tool's link. `hypha_ros_bridge` and
-  `hypha_msggen` are separate executables.
+  tool. In CMake, `hypha::<tool>` (`hypha::topic`, ...) runs a tool's link. `hypha_ros_bridge`,
+  `hypha_msggen` and the fieldbus bridges ([gateway.md](gateway.md)) are separate executables.
 - Bus nodes: the tools join the bus through the framework, never around it. `hypha convert` and
   `hypha param` work on files and do not join; `hypha clean` removes a domain's resources without
   joining.

@@ -1,0 +1,20 @@
+[package]
+name = "hypha_fieldbus"
+description = "The fieldbus gateway core: route manifests, runtime schemas and translation plans between fieldbus datasets and ROS 1 messages."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+hypha_msgdef = { path = "../hypha_msgdef" }
+hypha_wire = { path = "../hypha_wire" }
+toml = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[lints]
+workspace = true

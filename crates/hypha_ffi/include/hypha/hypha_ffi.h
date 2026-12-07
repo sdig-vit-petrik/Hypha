@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 31
+#define HYPHA_ABI_REVISION 32
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -187,6 +187,72 @@ typedef int32_t HyphaParamResult;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
+// Which way a route carries data.
+typedef enum HyphaFieldbusDirection {
+  // From the fieldbus to a bus topic: the bridge publishes.
+  HYPHA_FIELDBUS_DIRECTION_IN = 0,
+  // From a bus topic to the fieldbus: the bridge subscribes.
+  HYPHA_FIELDBUS_DIRECTION_OUT = 1,
+} HyphaFieldbusDirection;
+
+// The byte order of a dataset's multi-byte fields.
+typedef enum HyphaFieldbusEndianness {
+  // Most significant byte first.
+  HYPHA_FIELDBUS_ENDIANNESS_BIG = 0,
+  // Least significant byte first.
+  HYPHA_FIELDBUS_ENDIANNESS_LITTLE = 1,
+} HyphaFieldbusEndianness;
+
+// The type of one parameter in a route's `[routes.endpoint]` table.
+typedef enum HyphaFieldbusParamKind {
+  // `string_value` / `string_value_len`.
+  HYPHA_FIELDBUS_PARAM_KIND_STRING = 0,
+  // `int_value`.
+  HYPHA_FIELDBUS_PARAM_KIND_INTEGER = 1,
+  // `float_value`.
+  HYPHA_FIELDBUS_PARAM_KIND_FLOAT = 2,
+  // `bool_value` (0 or 1).
+  HYPHA_FIELDBUS_PARAM_KIND_BOOL = 3,
+} HyphaFieldbusParamKind;
+
+// The container type of a dataset field.
+typedef enum HyphaFieldbusScalar {
+  // One byte, 0 false.
+  HYPHA_FIELDBUS_SCALAR_BOOL = 0,
+  // `uint8_t`.
+  HYPHA_FIELDBUS_SCALAR_U8 = 1,
+  // `uint16_t`.
+  HYPHA_FIELDBUS_SCALAR_U16 = 2,
+  // `uint32_t`.
+  HYPHA_FIELDBUS_SCALAR_U32 = 3,
+  // `uint64_t`.
+  HYPHA_FIELDBUS_SCALAR_U64 = 4,
+  // `int8_t`.
+  HYPHA_FIELDBUS_SCALAR_I8 = 5,
+  // `int16_t`.
+  HYPHA_FIELDBUS_SCALAR_I16 = 6,
+  // `int32_t`.
+  HYPHA_FIELDBUS_SCALAR_I32 = 7,
+  // `int64_t`.
+  HYPHA_FIELDBUS_SCALAR_I64 = 8,
+  // `float`.
+  HYPHA_FIELDBUS_SCALAR_F32 = 9,
+  // `double`.
+  HYPHA_FIELDBUS_SCALAR_F64 = 10,
+} HyphaFieldbusScalar;
+
+// The health of an outgoing route's bus input.
+typedef enum HyphaFieldbusHealth {
+  // Every check holds.
+  HYPHA_FIELDBUS_HEALTH_FRESH = 0,
+  // No message was accepted yet.
+  HYPHA_FIELDBUS_HEALTH_WAITING = 1,
+  // The last accepted message is older than `silence_ms`.
+  HYPHA_FIELDBUS_HEALTH_SILENT = 2,
+  // The alive field kept one value for longer than `stagnation_ms`.
+  HYPHA_FIELDBUS_HEALTH_STAGNANT = 3,
+} HyphaFieldbusHealth;
+
 // How one cycle input binding consumes retained samples.
 enum HyphaCycleInputMode
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -290,6 +356,12 @@ typedef struct HyphaCycleEmission HyphaCycleEmission;
 
 // One callback-scoped frozen input image. Opaque to callers.
 typedef struct HyphaCycleImage HyphaCycleImage;
+
+// A loaded route manifest.
+typedef struct HyphaFieldbusManifest HyphaFieldbusManifest;
+
+// A route's compiled plan, with the supervision state of its bus input.
+typedef struct HyphaFieldbusPlan HyphaFieldbusPlan;
 
 // An owned managed input source. Opaque to callers.
 typedef struct HyphaInputSource HyphaInputSource;
@@ -601,6 +673,118 @@ typedef struct HyphaInputSupervisionResult {
   // The limits that attached, in nanoseconds; zero when `attached` is zero.
   struct HyphaSupervisionLimits limits;
 } HyphaInputSupervisionResult;
+
+// The manifest-wide settings.
+typedef struct HyphaFieldbusManifestInfo {
+  // `[cycle] rate_hz`.
+  uint32_t rate_hz;
+  // `[supervision] silence_ms`, 0 when off.
+  uint32_t silence_ms;
+  // `[supervision] stagnation_ms`, 0 when off.
+  uint32_t stagnation_ms;
+  // The routes, indexed from 0.
+  size_t route_count;
+} HyphaFieldbusManifestInfo;
+
+// One route's settings, transport-agnostic. Endpoint parameters are read by index with
+// `hypha_fieldbus_endpoint_param_info`.
+typedef struct HyphaFieldbusRouteInfo {
+  // The route's name.
+  const char *name;
+  // The bytes of `name`.
+  size_t name_len;
+  // The bus topic.
+  const char *shm_topic;
+  // The bytes of `shm_topic`.
+  size_t shm_topic_len;
+  // The ROS type, `package/Name`.
+  const char *msg_type;
+  // The bytes of `msg_type`.
+  size_t msg_type_len;
+  // Which way the route carries data.
+  enum HyphaFieldbusDirection direction;
+  // The queue depth of the bus endpoint.
+  size_t qos_depth;
+  // The byte order of the dataset's multi-byte scalars.
+  enum HyphaFieldbusEndianness endianness;
+  // The opaque transport kind (`endpoint.kind`).
+  const char *endpoint_kind;
+  // The bytes of `endpoint_kind`.
+  size_t endpoint_kind_len;
+  // The parameters in `endpoint`, indexed from 0.
+  size_t endpoint_param_count;
+  // The dataset's bytes as the manifest gives them: 0 for an auto-packed route (no
+  // `[[routes.fields]]`), whose size the schema sets. The size of every route is
+  // `HyphaFieldbusPlanInfo::dataset_size`.
+  size_t dataset_size;
+  // The least incoming payload length, 0 for exactly `dataset_size`.
+  size_t min_len;
+  // The fields the manifest lists, indexed from 0: none for an auto-packed route.
+  size_t field_count;
+} HyphaFieldbusRouteInfo;
+
+// One scalar parameter from a route's `[routes.endpoint]` table. Fields of the other
+// kinds are zero or null.
+typedef struct HyphaFieldbusEndpointParamInfo {
+  // The parameter key.
+  const char *key;
+  // The bytes of `key`.
+  size_t key_len;
+  // Which value field is active.
+  enum HyphaFieldbusParamKind kind;
+  // Active when `kind == String`.
+  const char *string_value;
+  // The bytes of `string_value`.
+  size_t string_value_len;
+  // Active when `kind == Integer`.
+  int64_t int_value;
+  // Active when `kind == Float`.
+  double float_value;
+  // Active when `kind == Bool` (0 or 1).
+  uint8_t bool_value;
+} HyphaFieldbusEndpointParamInfo;
+
+// One field of a route.
+typedef struct HyphaFieldbusFieldInfo {
+  // The ROS field path.
+  const char *msg;
+  // The bytes of `msg`.
+  size_t msg_len;
+  // The first byte of the container in the dataset.
+  size_t offset;
+  // The bytes of the container.
+  size_t size;
+  // The container's type.
+  enum HyphaFieldbusScalar scalar;
+  // The first bit of a bit field.
+  uint32_t bit;
+  // The width of a bit field, 0 for the whole container.
+  uint32_t bits;
+  // The opaque transport-specific address string, null when absent.
+  const char *address;
+  // The bytes of `address`, 0 when absent.
+  size_t address_len;
+} HyphaFieldbusFieldInfo;
+
+// A compiled plan's ROS type and sizes.
+typedef struct HyphaFieldbusPlanInfo {
+  // The type name.
+  const char *data_type;
+  // The bytes of `data_type`.
+  size_t data_type_len;
+  // The MD5 identity.
+  const char *md5;
+  // The bytes of `md5`.
+  size_t md5_len;
+  // The canonical definition.
+  const char *definition;
+  // The bytes of `definition`.
+  size_t definition_len;
+  // The bytes of each message `execute_rx` writes.
+  size_t message_len;
+  // The bytes of the dataset.
+  size_t dataset_size;
+} HyphaFieldbusPlanInfo;
 
 // The identifier of a registered module.
 typedef uint32_t HyphaLogModule;
@@ -1415,6 +1599,132 @@ HyphaStatus hypha_input_source_create(struct HyphaWaitSet *waitset,
 // # Safety
 // `source` must be a live source handle.
 HyphaStatus hypha_input_source_destroy(struct HyphaInputSource *source);
+
+// Read and check the route manifest at `path` (`path_len` bytes of UTF-8, no
+// terminator). `NotAvailable` when the file cannot be read, `InvalidArgument` when it is
+// not a valid manifest or an argument is null; `hypha_last_error` gives the reason.
+//
+// # Safety
+// `path` is null or `path_len` readable bytes. `out` is null or writable. The caller
+// releases the manifest with `hypha_fieldbus_manifest_destroy`; plans compiled from it
+// stay valid.
+HyphaStatus hypha_fieldbus_manifest_load(const char *path,
+                                         size_t path_len,
+                                         struct HyphaFieldbusManifest **out);
+
+// Release a manifest. Null is allowed and does nothing. A plan compiled from it stays
+// valid.
+//
+// # Safety
+// `manifest` comes from `hypha_fieldbus_manifest_load` and is not used afterwards.
+void hypha_fieldbus_manifest_destroy(struct HyphaFieldbusManifest *manifest);
+
+// Write the manifest-wide settings to `out`. `InvalidArgument` for a null argument.
+//
+// # Safety
+// `manifest` is null or a live manifest. `out` is null or writable.
+HyphaStatus hypha_fieldbus_manifest_info(const struct HyphaFieldbusManifest *manifest,
+                                         struct HyphaFieldbusManifestInfo *out);
+
+// Write the settings of route `route` to `out`. `InvalidArgument` for a null argument or
+// an index past the last route.
+//
+// # Safety
+// `manifest` is null or a live manifest. `out` is null or writable.
+HyphaStatus hypha_fieldbus_route_info(const struct HyphaFieldbusManifest *manifest,
+                                      size_t route,
+                                      struct HyphaFieldbusRouteInfo *out);
+
+// Write endpoint parameter `param` of route `route` to `out`. `InvalidArgument` for a
+// null argument or an index past the last route or parameter.
+//
+// # Safety
+// `manifest` is null or a live manifest. `out` is null or writable.
+HyphaStatus hypha_fieldbus_endpoint_param_info(const struct HyphaFieldbusManifest *manifest,
+                                               size_t route,
+                                               size_t param,
+                                               struct HyphaFieldbusEndpointParamInfo *out);
+
+// Write field `field` of route `route` to `out`. `InvalidArgument` for a null argument or
+// an index past the last route or field.
+//
+// # Safety
+// `manifest` is null or a live manifest. `out` is null or writable.
+HyphaStatus hypha_fieldbus_field_info(const struct HyphaFieldbusManifest *manifest,
+                                      size_t route,
+                                      size_t field,
+                                      struct HyphaFieldbusFieldInfo *out);
+
+// Compile route `route` of `manifest` on `node` against the schema of the topic's live
+// stream. `InvalidArgument` for a null argument, an index past the last route or a route
+// the schema refuses; `InvalidSchema` for a topic of two schemas; `NotAvailable` when no
+// live stream has opened the topic yet; `InvalidState` inside a `WaitSet` run.
+// `hypha_last_error` gives the reason.
+//
+// # Safety
+// `node` and `manifest` are null or live handles. `out` is null or writable. The caller
+// releases the plan with `hypha_fieldbus_plan_destroy`.
+HyphaStatus hypha_fieldbus_plan_compile(const struct HyphaNode *node,
+                                        const struct HyphaFieldbusManifest *manifest,
+                                        size_t route,
+                                        struct HyphaFieldbusPlan **out);
+
+// Release a plan. Null is allowed and does nothing.
+//
+// # Safety
+// `plan` comes from `hypha_fieldbus_plan_compile` and is not used afterwards.
+void hypha_fieldbus_plan_destroy(struct HyphaFieldbusPlan *plan);
+
+// Write the plan's ROS type and sizes to `out`. `InvalidArgument` for a null argument.
+//
+// # Safety
+// `plan` is null or a live plan. `out` is null or writable.
+HyphaStatus hypha_fieldbus_plan_info(const struct HyphaFieldbusPlan *plan,
+                                     struct HyphaFieldbusPlanInfo *out);
+
+// Translate the fieldbus bytes `input` (`input_len`) into one ROS 1 message in `out`
+// (`out_capacity` bytes, at least `message_len` of the plan info); `*written` receives
+// its length. `InvalidFrame` for a dataset of the wrong size or a value out of range,
+// `CorruptPayload` for a failed integrity check, `TooLarge` for a small `out`,
+// `InvalidArgument` for a null argument. Nothing in `out` is valid after a refusal.
+//
+// # Safety
+// `plan` is null or a live plan. `input` is null or `input_len` readable bytes; `out` is
+// null or `out_capacity` writable bytes, apart from `input`. `written` is null or
+// writable.
+HyphaStatus hypha_fieldbus_execute_rx(const struct HyphaFieldbusPlan *plan,
+                                      const uint8_t *input,
+                                      size_t input_len,
+                                      uint8_t *out,
+                                      size_t out_capacity,
+                                      size_t *written);
+
+// Translate the ROS 1 message `input` (`input_len`) into the dataset `out`
+// (`out_capacity` bytes, at least `dataset_size` of the plan info); `*written` receives
+// its length. The message counts as an arrival of the route's bus input at the
+// framework clock's now (`hypha_fieldbus_plan_health`). `InvalidFrame` for a message
+// that is not one of the type or holds a value out of range, `TooLarge` for a small
+// `out`, `InvalidArgument` for a null argument.
+//
+// # Safety
+// `plan` is null or a live plan no other thread uses during the call. `input` is null or
+// `input_len` readable bytes; `out` is null or `out_capacity` writable bytes, apart from
+// `input`. `written` is null or writable.
+HyphaStatus hypha_fieldbus_execute_tx(struct HyphaFieldbusPlan *plan,
+                                      const uint8_t *input,
+                                      size_t input_len,
+                                      uint8_t *out,
+                                      size_t out_capacity,
+                                      size_t *written);
+
+// Write the health of the route's bus input at the framework clock's now to `out`:
+// silence and stagnation against the manifest's `[supervision]`. `InvalidArgument` for
+// a null argument.
+//
+// # Safety
+// `plan` is null or a live plan. `out` is null or writable.
+HyphaStatus hypha_fieldbus_plan_health(const struct HyphaFieldbusPlan *plan,
+                                       enum HyphaFieldbusHealth *out);
 
 // Borrow a payload buffer of `payload_size` bytes for one sample.
 //
