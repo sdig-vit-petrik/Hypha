@@ -108,7 +108,7 @@ impl Iox2WaitSet {
         if self.registrations.len() >= MAX_REGISTRATIONS {
             return Err(PortError::ResourceLimit);
         }
-        if trigger == Trigger::Event && listeners.is_empty() {
+        if matches!(trigger, Trigger::Event | Trigger::Wake) && listeners.is_empty() {
             return Err(PortError::InvalidTopic);
         }
         let id = self.claim_id()?;

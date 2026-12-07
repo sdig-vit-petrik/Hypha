@@ -69,6 +69,11 @@ impl Iox2WaitSet {
         let count = registrations.len();
         let ids: Vec<_> = registrations.iter().map(|registration| registration.id).collect();
         let mut state = TurnState::new(count);
+        for (index, registration) in registrations.iter().enumerate() {
+            if registration.trigger == Trigger::Wake {
+                state.start_idle(index);
+            }
+        }
         let mut first_turn = true;
 
         loop {
@@ -169,7 +174,7 @@ fn build_guards<'w, 'l>(
             continue;
         }
         let attached = match (registration.trigger, listeners.get(index)) {
-            (Trigger::Event, Some(listeners)) if !listeners.is_empty() => {
+            (Trigger::Event | Trigger::Wake, Some(listeners)) if !listeners.is_empty() => {
                 listeners.iter().try_for_each(|listener| {
                     waitset
                         .attach_notification(listener)

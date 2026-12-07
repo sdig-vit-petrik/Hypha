@@ -6,6 +6,7 @@ use hypha_sdk::SchemaIdentityCache;
 use hypha_sdk::{BusNode, ResolvedSchema, StreamKey, TopicInfo};
 use hypha_tools::delay::Delays;
 use hypha_tools::echo_args::EchoArgs;
+use hypha_tools::following::IDLE_WAIT;
 use hypha_tools::msg_plot::{plot_header, plot_row, plot_values};
 use hypha_tools::msg_reflect::{MAX_ARRAY_PRINT_ELEMENTS, SchemaCache, decode_message_limited};
 use hypha_tools::stream::{StreamFlags, stream_label, type_label};
@@ -13,7 +14,6 @@ use hypha_tools::{approx_f64, approx_f64_usize};
 use std::collections::{BTreeMap, VecDeque};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant};
 
 mod follow;
@@ -232,12 +232,21 @@ fn run_echo(bus: &Arc<BusNode>, echo: &EchoArgs) -> ExitCode {
             let mut out = String::new();
             decode_message_limited(&mut out, data_type, schema, &sample.bytes, array_limit);
             print!("{out}");
-        } else {
-            thread::sleep(Duration::from_millis(2));
+        } else if let Err(code) = followed.wait(IDLE_WAIT) {
+            return code;
         }
     }
 
     ExitCode::SUCCESS
+}
+
+/// How often `hz`, `delay` and `bw` print their figures.
+const REPORT_PERIOD: Duration = Duration::from_secs(1);
+
+/// How long a verb that reports once a second blocks: until its report is due, at most
+/// [`IDLE_WAIT`].
+fn wait_span(last_report: Instant) -> Duration {
+    REPORT_PERIOD.saturating_sub(last_report.elapsed()).min(IDLE_WAIT)
 }
 
 /// The comment line that says which stream the lines after it are of, for a topic that has
@@ -342,14 +351,16 @@ fn run_hz(bus: &Arc<BusNode>, topic: &str, window: usize, streams: &StreamFlags)
                 .on_arrival(sample.transport_sent_nanos);
         }
 
-        if last_report.elapsed() >= Duration::from_secs(1) {
+        if last_report.elapsed() >= REPORT_PERIOD {
             last_report = Instant::now();
             report_streams(&followed, &rates, RateWindow::has_data, RateWindow::print_report);
             if !rates.values().any(RateWindow::has_data) {
                 println!("no messages received yet on '{topic}'");
             }
         }
-        thread::sleep(Duration::from_millis(5));
+        if let Err(code) = followed.wait(wait_span(last_report)) {
+            return code;
+        }
     }
     ExitCode::SUCCESS
 }
@@ -403,14 +414,17 @@ fn run_delay(bus: &Arc<BusNode>, input: &str, output: &str, window: usize) -> Ex
             delays.on_output(sent);
         }
 
-        if last_report.elapsed() >= Duration::from_secs(1) {
+        if last_report.elapsed() >= REPORT_PERIOD {
             last_report = Instant::now();
             match delays.report() {
                 Some(report) => println!("{report}"),
                 None => println!("no output on '{output}' after an input on '{input}' yet"),
             }
         }
-        thread::sleep(Duration::from_millis(1));
+        // A sample of either topic ends the wait: the attachments are the node's.
+        if let Err(code) = outputs.arm().and_then(|()| inputs.wait(wait_span(last_report))) {
+            return code;
+        }
     }
     ExitCode::SUCCESS
 }
@@ -419,48 +433,51 @@ fn run_delay(bus: &Arc<BusNode>, input: &str, output: &str, window: usize) -> Ex
 const NOT_ENOUGH_DATA: &str = "not enough data yet";
 
 struct BandwidthWindow {
-    samples: VecDeque<(Instant, usize)>,
-    window_sec: u64,
+    /// The send stamp and the size of each message in the window.
+    samples: VecDeque<(u64, usize)>,
+    window_nanos: u64,
 }
 
 impl BandwidthWindow {
     fn new(window_sec: u64) -> Self {
-        Self { samples: VecDeque::new(), window_sec }
+        Self { samples: VecDeque::new(), window_nanos: window_sec.saturating_mul(1_000_000_000) }
     }
 
-    fn on_sample(&mut self, size: usize) {
-        let now = Instant::now();
-        self.samples.push_back((now, size));
-        let cutoff = now.checked_sub(Duration::from_secs(self.window_sec)).unwrap_or(now);
-        while let Some(&(time, _)) = self.samples.front() {
-            if time < cutoff {
-                self.samples.pop_front();
-            } else {
-                break;
-            }
+    /// Records one message of `size` bytes at the sender's own wire timestamp, as
+    /// [`RateWindow::on_arrival`] does: the figure does not depend on when this tool looks.
+    fn on_sample(&mut self, stamp_nanos: u64, size: usize) {
+        self.samples.push_back((stamp_nanos, size));
+        let cutoff = stamp_nanos.saturating_sub(self.window_nanos);
+        while self.samples.front().is_some_and(|&(stamp, _)| stamp < cutoff) {
+            self.samples.pop_front();
         }
     }
 
-    fn print_report(&self) {
+    /// The figures of the window: bytes a second between its first and last stamp, the mean
+    /// size, the messages in it and the seconds it spans; `None` before it has two messages.
+    fn figures(&self) -> Option<(f64, f64, usize, f64)> {
         if self.samples.len() < 2 {
-            println!("{NOT_ENOUGH_DATA}");
-            return;
+            return None;
         }
-
         let total_bytes: usize = self.samples.iter().map(|&(_, s)| s).sum();
-        let first_time = self.samples.front().map_or_else(Instant::now, |&(t, _)| t);
-        let last_time = self.samples.back().map_or_else(Instant::now, |&(t, _)| t);
-        let elapsed_sec = last_time.duration_since(first_time).as_secs_f64();
-
+        let first_nanos = self.samples.front().map_or(0, |&(stamp, _)| stamp);
+        let last_nanos = self.samples.back().map_or(0, |&(stamp, _)| stamp);
+        let elapsed_sec = approx_f64(last_nanos.saturating_sub(first_nanos)) / 1_000_000_000.0;
         let total = approx_f64_usize(total_bytes);
         let bytes_per_sec = if elapsed_sec > 0.0 { total / elapsed_sec } else { 0.0 };
         let mean_size = total / approx_f64_usize(self.samples.len());
+        Some((bytes_per_sec, mean_size, self.samples.len(), elapsed_sec))
+    }
 
+    fn print_report(&self) {
+        let Some((bytes_per_sec, mean_size, messages, elapsed_sec)) = self.figures() else {
+            println!("{NOT_ENOUGH_DATA}");
+            return;
+        };
         println!(
             "average: {:.2} KB/s
-	mean size: {mean_size:.0} bytes  window: {} messages, {elapsed_sec:.1}s",
+	mean size: {mean_size:.0} bytes  window: {messages} messages, {elapsed_sec:.1}s",
             bytes_per_sec / 1024.0,
-            self.samples.len()
         );
     }
 }
@@ -482,17 +499,19 @@ fn run_bw(bus: &Arc<BusNode>, topic: &str, streams: &StreamFlags) -> ExitCode {
             windows
                 .entry(stream)
                 .or_insert_with(|| BandwidthWindow::new(5))
-                .on_sample(sample.bytes.len());
+                .on_sample(sample.transport_sent_nanos, sample.bytes.len());
         }
 
-        if last_report.elapsed() >= Duration::from_secs(1) {
+        if last_report.elapsed() >= REPORT_PERIOD {
             last_report = Instant::now();
             if windows.is_empty() {
                 println!("{NOT_ENOUGH_DATA}");
             }
             report_streams(&followed, &windows, |_| true, BandwidthWindow::print_report);
         }
-        thread::sleep(Duration::from_millis(5));
+        if let Err(code) = followed.wait(wait_span(last_report)) {
+            return code;
+        }
     }
     ExitCode::SUCCESS
 }
@@ -540,5 +559,43 @@ fn resolve_identity(
             eprintln!("hypha topic: schema lookup failed for '{topic}': {cause}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BandwidthWindow;
+
+    const SEC: u64 = 1_000_000_000;
+
+    #[test]
+    fn the_figures_follow_the_send_stamps_and_nothing_else() {
+        let mut window = BandwidthWindow::new(5);
+        assert_eq!(window.figures(), None, "no message");
+        window.on_sample(10 * SEC, 1000);
+        assert_eq!(window.figures(), None, "one message");
+        window.on_sample(12 * SEC, 3000);
+        // 4000 bytes over the 2 s between the stamps.
+        assert_eq!(window.figures(), Some((2000.0, 2000.0, 2, 2.0)));
+    }
+
+    #[test]
+    fn a_message_older_than_the_window_falls_out_by_the_newest_stamp() {
+        let mut window = BandwidthWindow::new(5);
+        for (stamp, size) in [(SEC, 100), (3 * SEC, 100), (6 * SEC, 100), (7 * SEC, 100)] {
+            window.on_sample(stamp, size);
+        }
+        // The cutoff is 7 s - 5 s: the message at 1 s is out, the one at 3 s is in.
+        assert_eq!(window.figures(), Some((75.0, 100.0, 3, 4.0)));
+        window.on_sample(20 * SEC, 100);
+        assert_eq!(window.figures(), None, "only the newest message is left");
+    }
+
+    #[test]
+    fn stamps_that_run_backwards_do_not_underflow() {
+        let mut window = BandwidthWindow::new(5);
+        window.on_sample(3 * SEC, 10);
+        window.on_sample(2 * SEC, 10);
+        assert_eq!(window.figures(), Some((0.0, 10.0, 2, 0.0)));
     }
 }

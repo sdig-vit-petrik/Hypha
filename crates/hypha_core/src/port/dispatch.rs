@@ -92,6 +92,11 @@ impl RunReport {
 pub enum Trigger {
     /// Run when one of its listeners is notified.
     Event,
+    /// As [`Trigger::Event`], but not at the start of a run: only a notification, one that
+    /// came before the run included, makes it ready. A registration that ends the run when
+    /// data arrives needs this, for the call every other registration gets at the start
+    /// would end every run.
+    Wake,
     /// Run on a fixed period, whatever the publisher does.
     Periodic(core::time::Duration),
     /// Run when the dispatcher's own deadline is due, with no native guard (see
@@ -178,6 +183,14 @@ impl TurnState {
     #[must_use]
     pub fn has_pending_work(&self) -> bool {
         self.ready.iter().any(|slot| *slot)
+    }
+
+    /// Makes registration `index` wait for a notification: it is not ready at the start of
+    /// the run. See [`Trigger::Wake`].
+    pub fn start_idle(&mut self, index: usize) {
+        if let Some(ready) = self.ready.get_mut(index) {
+            *ready = false;
+        }
     }
 
     /// Record `ticks` periods of registration `index`: it is ready for one turn.

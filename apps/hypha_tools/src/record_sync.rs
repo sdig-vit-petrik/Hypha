@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber};
+use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, RawSubscriber, WaitSet};
 
 use crate::CLOCK_TOPIC;
 use crate::replay_bus;
@@ -164,6 +164,17 @@ impl SyncParticipant {
         };
         participant.announce()?;
         Ok(participant)
+    }
+
+    /// Makes a `/clock` sample or a report of another participant end the next wait of the
+    /// node's `WaitSet` (the recorder's wait for its streams), so the recorder answers a chunk
+    /// as soon as it can and sleeps in between. The attachment stays on the node.
+    ///
+    /// # Errors
+    /// Returns a message when the node's `WaitSet` cannot be taken or refuses the attachment.
+    pub fn arm(&self, bus: &BusNode) -> Result<(), String> {
+        let mut waitset = WaitSet::new(bus)?;
+        waitset.attach_wake(&[&self.clock, &self.progress_in]).map(drop)
     }
 
     /// Makes a player aware of the recorder before it has answered a sample: a report that

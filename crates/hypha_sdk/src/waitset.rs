@@ -249,6 +249,27 @@ impl<'node> WaitSet<'node> {
             .map_err(|status| status_error("cannot attach the subscription", status))
     }
 
+    /// End each run of this `WaitSet` when a sample reaches any of `subscribers`, and leave the
+    /// sample in the subscriber's queue: the caller reads it with
+    /// [`RawSubscriber::try_receive`]. This is how a reader that owns its subscribers (a
+    /// [`crate::StreamFollower`]) blocks in [`WaitSet::run_for`] in place of a sleep. One
+    /// attachment covers all of `subscribers`. A sample that came since the notification was
+    /// last taken ends the next run at once, and one that comes during a run ends it. A wake
+    /// may be spurious (a sample the reader already took): read until the subscribers are
+    /// empty, then run again. Refused while the `WaitSet` runs.
+    ///
+    /// # Errors
+    /// Returns a message when the library refuses the attachment, as for a subscriber of a
+    /// wildcard pattern, which has no event to wait on.
+    pub fn attach_wake(&mut self, subscribers: &[&RawSubscriber]) -> Result<AttachmentId, String> {
+        let shared: Vec<&ffi::HyphaSubscriber> =
+            subscribers.iter().map(|one| &*one.subscriber).collect();
+        let attached = self
+            .set()
+            .and_then(|set| ffi::waitset_attach_data_wake(set, &shared).map_err(ffi::status_code));
+        attached.map(AttachmentId).map_err(|status| status_error("cannot attach the wake", status))
+    }
+
     /// Remove an attachment and release what it owns. Refused while the `WaitSet`
     /// runs, and for an id it does not hold.
     ///

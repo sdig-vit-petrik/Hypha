@@ -15,8 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use crate::{
-    BusNode, GraphWatch, QosPolicy, RawSubscriber, ReceivedSample, ResolvedSchema, SampleIdentity,
-    StreamSubscribeError, SubscriberOptions, TopicInfo, topic_matches_pattern,
+    AttachmentId, BusNode, GraphWatch, QosPolicy, RawSubscriber, ReceivedSample, ResolvedSchema,
+    SampleIdentity, StreamSubscribeError, SubscriberOptions, TopicInfo, WaitSet,
+    topic_matches_pattern,
 };
 
 /// One stream of the bus: the frames of one schema on one topic name.
@@ -252,6 +253,8 @@ struct Followed {
     counted_from: Option<u64>,
     /// The service policy of the stream, as the listing that first showed it carried it.
     policy: Option<QosPolicy>,
+    /// Whether a sample of the stream ends [`StreamFollower::wait`].
+    woken: bool,
 }
 
 /// One subscription for each followed stream, fed with listings.
@@ -266,6 +269,8 @@ pub struct StreamFollower {
     /// The streams of followed names that the selector let go, with their schema when known.
     skipped: BTreeMap<StreamKey, Option<ResolvedSchema>>,
     next_index: usize,
+    /// The wake attachments [`StreamFollower::wait`] made on the node's `WaitSet`.
+    wakes: Vec<AttachmentId>,
 }
 
 impl StreamFollower {
@@ -282,6 +287,7 @@ impl StreamFollower {
             order: Vec::new(),
             skipped: BTreeMap::new(),
             next_index: 0,
+            wakes: Vec::new(),
         }
     }
 
@@ -388,6 +394,7 @@ impl StreamFollower {
                             counted_at_listing: 0,
                             counted_from: came_after.then_some(0),
                             policy: info.policy.clone(),
+                            woken: false,
                         },
                     );
                     added = added.saturating_add(1);
@@ -430,6 +437,80 @@ impl StreamFollower {
             }
         }
         Ok(None)
+    }
+
+    /// Blocks up to `timeout` for a sample to reach a followed stream, on the node's `WaitSet`:
+    /// the caller's thread sleeps in the kernel, where a sleep and a poll would wake it for
+    /// nothing. The sample stays queued for [`StreamFollower::next_sample`]. It returns at the
+    /// limit when nothing came, and at once for a sample that came since the last call, also
+    /// one that landed after the caller's last read: read until [`StreamFollower::next_sample`]
+    /// gives `None`, then wait. A wake can be spurious. A stream followed since the last call is
+    /// covered by this one. Each call builds the wait again, at a cost per attachment
+    /// (`WaitSet::run_for`).
+    ///
+    /// # Errors
+    /// Returns a message when the `WaitSet` of the node cannot be taken (another handle
+    /// lives), refuses the attachment, or fails the run.
+    pub fn wait(&mut self, bus: &BusNode, timeout: Duration) -> Result<(), String> {
+        let mut waitset = WaitSet::new(bus)?;
+        self.attach_wakes(&mut waitset)?;
+        waitset.run_for(timeout).err().map_or(Ok(()), Err)
+    }
+
+    /// Makes the streams followed since the last call end a [`StreamFollower::wait`], of this
+    /// follower or of another on the same node, which share the node's `WaitSet`: a tool that
+    /// blocks on one follower while it reads two arms the other with this.
+    ///
+    /// # Errors
+    /// Returns a message when the `WaitSet` of the node cannot be taken (another handle
+    /// lives) or refuses the attachment.
+    pub fn arm(&mut self, bus: &BusNode) -> Result<(), String> {
+        let mut waitset = WaitSet::new(bus)?;
+        self.attach_wakes(&mut waitset)
+    }
+
+    fn attach_wakes(&mut self, waitset: &mut WaitSet<'_>) -> Result<(), String> {
+        let fresh: Vec<StreamKey> = self
+            .order
+            .iter()
+            .filter(|key| self.followed.get(*key).is_some_and(|followed| !followed.woken))
+            .cloned()
+            .collect();
+        if fresh.is_empty() {
+            return Ok(());
+        }
+        let subscribers: Vec<&RawSubscriber> = fresh
+            .iter()
+            .filter_map(|key| self.followed.get(key))
+            .map(|followed| &followed.subscriber)
+            .collect();
+        let wake = waitset.attach_wake(&subscribers)?;
+        self.wakes.push(wake);
+        for key in &fresh {
+            if let Some(followed) = self.followed.get_mut(key) {
+                followed.woken = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes the attachments [`StreamFollower::wait`] made, which otherwise stay on the
+    /// node's `WaitSet` until the node ends. The streams are not woken afterwards.
+    ///
+    /// # Errors
+    /// Returns a message when the `WaitSet` of the node cannot be taken or refuses a detach.
+    pub fn release_wakes(&mut self, bus: &BusNode) -> Result<(), String> {
+        if self.wakes.is_empty() {
+            return Ok(());
+        }
+        let mut waitset = WaitSet::new(bus)?;
+        for wake in self.wakes.drain(..) {
+            waitset.detach(wake)?;
+        }
+        for followed in self.followed.values_mut() {
+            followed.woken = false;
+        }
+        Ok(())
     }
 
     /// Followed streams that lost frames before this follower read them, in follow order,
