@@ -270,7 +270,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   node is destroyed. A relative sink path resolves against the directory of the
   file that wrote it. Another process that holds the lock on a sink file also gives
   `InvalidState`. A second `Node` with another parameter file also throws
-  `std::runtime_error` with status `InvalidState` (cpp-api §2). The engine
+  `hypha::StatusError` with status `InvalidState` (cpp-api §2). The engine
   creates no thread: a slow disk delays the thread that logs.
 - `unsafe` is `forbid` workspace-wide. Eight crates set their own
   `[lints]` table: `hypha_node`, `hypha_sdk` and `hypha_tools` repeat the workspace levels and forbid
