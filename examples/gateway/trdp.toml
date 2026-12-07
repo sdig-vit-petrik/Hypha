@@ -1,6 +1,5 @@
 # TRDP process data of a door controller. Run with a gateway linking hypha::gateway and a
 # TRDP adapter (docs/gateway.md). The keys are in docs/gateway.md.
-msg_paths = ["msg"]
 
 [cycle]
 rate_hz = 100

@@ -136,12 +136,52 @@ fn a_missing_or_invalid_manifest_is_refused_with_a_reason() {
     }
 }
 
+fn advertise_door_status(node: *mut HyphaNode) -> *mut HyphaPublisher {
+    let topic = "/train/door_status";
+    let data_type = "train_msgs/DoorStatus";
+    let md5 = "736fe693fd956cddc7574700c38f478f";
+    let definition = concat!(
+        "std_msgs/Header header\n",
+        "uint16 door_id\n",
+        "bool open\n",
+        "float32 speed_kmh\n",
+        "uint32 life_sign\n",
+        "================================================================================\n",
+        "MSG: std_msgs/Header\n",
+        "uint32 seq\n",
+        "time stamp\n",
+        "string frame_id\n",
+    );
+    let options = HyphaPublisherOptions { latch: 0, loaned_samples: 0, qos: common::test_qos() };
+    let mut peer = null_mut();
+    let opened = unsafe {
+        hypha_publish_with_qos(
+            node,
+            topic.as_ptr().cast(),
+            topic.len(),
+            data_type.as_ptr().cast(),
+            data_type.len(),
+            md5.as_ptr().cast(),
+            md5.len(),
+            definition.as_ptr().cast(),
+            definition.len(),
+            &raw const options,
+            &raw mut peer,
+        )
+    };
+    assert_eq!(opened, HyphaStatus::Ok, "{}", common::last_error());
+    peer
+}
+
 #[test]
 fn each_refused_translation_has_its_status() {
     let node = common::create_unique_node("fieldbus_boundary");
     let (_, manifest) = load(&example_path());
     let mut plan = null_mut();
-    // SAFETY: `node` and `manifest` are live and `plan` writable.
+    // Before any live peer opens `/train/door_status`, compiling returns NotAvailable.
+    let pending = unsafe { hypha_fieldbus_plan_compile(node, manifest, 0, &raw mut plan) };
+    assert_eq!(pending, HyphaStatus::NotAvailable, "{}", common::last_error());
+    let peer = advertise_door_status(node);
     let compiled = unsafe { hypha_fieldbus_plan_compile(node, manifest, 0, &raw mut plan) };
     assert_eq!(compiled, HyphaStatus::Ok, "{}", common::last_error());
     let mut info = std::mem::MaybeUninit::<HyphaFieldbusPlanInfo>::uninit();
@@ -217,6 +257,7 @@ fn each_refused_translation_has_its_status() {
         );
         hypha_fieldbus_plan_destroy(plan);
         hypha_fieldbus_plan_destroy(null_mut());
+        hypha_publisher_destroy(peer);
         hypha_fieldbus_manifest_destroy(manifest);
         hypha_node_destroy(node);
     }

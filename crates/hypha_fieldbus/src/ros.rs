@@ -54,7 +54,7 @@ impl RosProgram {
     /// The program of `schema` with each path of `mapped` bound to its slot.
     ///
     /// # Errors
-    /// [`ConfigError::Invalid`] naming a path the message does not have, or one that
+    /// [`ConfigError`] naming a path the message does not have, or one that
     /// names a string, a nested message, an array or a field inside a variable array.
     pub fn compile(
         schema: &RosSchema,

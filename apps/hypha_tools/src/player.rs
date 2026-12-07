@@ -2,8 +2,7 @@
 
 use crate::approx_f64;
 use crate::recorder::{
-    MD5_METADATA_KEY, RUNTIME_DEFINITION_METADATA_KEY,
-    normalize_runtime_definition, read_policy,
+    MD5_METADATA_KEY, RUNTIME_DEFINITION_METADATA_KEY, normalize_runtime_definition, read_policy,
 };
 use crate::utc_time::UtcRange;
 use hypha_sdk::md5::md5_from_definition;

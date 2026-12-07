@@ -23,8 +23,6 @@ pub struct Manifest {
     pub rate_hz: u32,
     /// The supervision of the routes' bus inputs, `[supervision]`.
     pub supervision: Supervision,
-    /// The `.msg` search directories as written, relative to the manifest's directory.
-    pub msg_paths: Vec<String>,
     /// The routes, in file order.
     pub routes: Vec<Route>,
 }
@@ -217,7 +215,7 @@ impl<'a> Keys<'a> {
 /// The manifest of `text`.
 ///
 /// # Errors
-/// [`ConfigError::Invalid`] naming the first key that is wrong.
+/// [`ConfigError`] naming the first key that is wrong.
 pub fn parse_manifest(text: &str) -> Result<Manifest, ConfigError> {
     let root: Table = text.parse().map_err(|error| invalid(format!("not TOML: {error}")))?;
     let mut keys = Keys::new(&root, "manifest");
@@ -239,15 +237,6 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ConfigError> {
             supervision_keys.finish()?;
             supervision
         }
-    };
-    let msg_paths = match keys.get("msg_paths") {
-        None => Vec::new(),
-        Some(Value::Array(paths)) => paths
-            .iter()
-            .map(|path| path.as_str().map(String::from))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| keys.fail("`msg_paths` must be a list of strings"))?,
-        Some(_) => return Err(keys.fail("`msg_paths` must be a list of strings")),
     };
     let Some(Value::Array(routes)) = keys.get("routes") else {
         return Err(keys.fail("`[[routes]]` must hold at least one route"));
@@ -276,7 +265,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ConfigError> {
             route.name
         )));
     }
-    Ok(Manifest { rate_hz, supervision, msg_paths, routes: parsed })
+    Ok(Manifest { rate_hz, supervision, routes: parsed })
 }
 
 fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {

@@ -139,16 +139,18 @@ TEST_F(Trdp, ATelegramReachesTheBusOnceAndABadOneNever)
     const std::string topic = gateway_test::topic("/status");
     auto              manifest = gateway_test::manifest(statusRoute(topic));
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
-    const hypha::fieldbus::Route&   route = manifest->routes().front();
+    const hypha::fieldbus::Route& route = manifest->routes().front();
+    Collector                     collector;
+    auto                          subscriber = hypha::subscribeRawOfType(
+        topic, gateway_test::doorStatusType(), collector, 0, hypha::defaultQos
+    );
+    ASSERT_TRUE(subscriber.has_value());
+
     hypha::gateway::EndpointManager endpoints(*manifest);
     hypha::gateway::TrdpBridge      bridge(endpoints, std::make_unique<MockDriver>(this->mock));
     auto                            id = bridge.add(route);
     ASSERT_TRUE(id.has_value()) << id.error().reason;
     ASSERT_EQ(this->mock->datasets.at(1001), 16U);
-    Collector collector;
-    auto      subscriber =
-        hypha::subscribeRawOfType(topic, gateway_test::rawTypeOf(*manifest, route), collector);
-    ASSERT_TRUE(subscriber.has_value());
 
     auto plan = hypha::fieldbus::Plan::compile(*manifest, route);
     ASSERT_TRUE(plan.has_value());
@@ -216,6 +218,11 @@ TEST_F(Trdp, DestroyingTheBridgeClosesRemainingPorts)
     const std::string topic = gateway_test::topic("/status");
     auto              manifest = gateway_test::manifest(statusRoute(topic));
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+    Collector collector;
+    auto      subscriber = hypha::subscribeRawOfType(
+        topic, gateway_test::doorStatusType(), collector, 0, hypha::defaultQos
+    );
+    ASSERT_TRUE(subscriber.has_value());
     hypha::gateway::EndpointManager endpoints(*manifest);
     {
         hypha::gateway::TrdpBridge bridge(endpoints, std::make_unique<MockDriver>(this->mock));
@@ -231,13 +238,13 @@ TEST_F(Trdp, ABusMessageIsSentUntilItsInputFallsSilent)
     const std::string topic = gateway_test::topic("/command");
     auto manifest = gateway_test::manifest(commandRoute(topic), "[supervision]\nsilence_ms = 50\n");
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
-    const hypha::fieldbus::Route&   route = manifest->routes().front();
+    const hypha::fieldbus::Route& route = manifest->routes().front();
+    auto publisher = hypha::rawPublisher(topic, gateway_test::doorCommandType());
+    ASSERT_TRUE(publisher.has_value());
     hypha::gateway::EndpointManager endpoints(*manifest);
     hypha::gateway::TrdpBridge      bridge(endpoints, std::make_unique<MockDriver>(this->mock));
     auto                            id = bridge.add(route);
     ASSERT_TRUE(id.has_value()) << id.error().reason;
-    auto publisher = hypha::rawPublisher(topic, gateway_test::rawTypeOf(*manifest, route));
-    ASSERT_TRUE(publisher.has_value());
     ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
         return publisher->subscriberCount() == 1U;
     }));

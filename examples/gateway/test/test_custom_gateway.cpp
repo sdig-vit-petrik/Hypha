@@ -39,21 +39,28 @@ TEST(GatewayExample, CustomBridgeTranslatesDatasetOntoTheBus)
     ASSERT_EQ(demoRoute.endpoint.kind, "demo_bus");
     ASSERT_EQ(demoRoute.fields.front().address, "ch1:door_id");
 
+    const hypha::RawType doorCommand{
+        .dataType = "train_msgs/DoorCommand",
+        .md5 = "463afa8e607c5c1ba4db5cef92b85527",
+        .definition = "uint16 door_id\nbool release\nuint32 life_sign\n",
+    };
+
+    auto received = std::make_shared<std::vector<std::vector<uint8_t>>>();
+    auto subscriber = hypha::subscribeRawOfType(
+        demoRoute.shmTopic,
+        doorCommand,
+        [received](const hypha::RawSample& sample) {
+            received->emplace_back(sample.bytes.begin(), sample.bytes.end());
+        },
+        0,
+        hypha::defaultQos
+    );
+    ASSERT_TRUE(subscriber.has_value());
+
     hypha::gateway::EndpointManager endpoints(*manifest);
     demo_gateway::DemoBusBridge     bridge(endpoints);
     auto                            id = bridge.add(demoRoute);
     ASSERT_TRUE(id.has_value()) << id.error().reason;
-
-    auto plan = hypha::fieldbus::Plan::compile(*manifest, demoRoute);
-    ASSERT_TRUE(plan.has_value()) << plan.error().reason;
-
-    auto received = std::make_shared<std::vector<std::vector<uint8_t>>>();
-    auto subscriber = hypha::subscribeRawOfType(
-        demoRoute.shmTopic, plan->rawType(), [received](const hypha::RawSample& sample) {
-            received->emplace_back(sample.bytes.begin(), sample.bytes.end());
-        }
-    );
-    ASSERT_TRUE(subscriber.has_value());
 
     // door_id = 0x0102 (be), release = bit 7 of byte 2, life_sign = 7 (be).
     bridge.inject(1, {0x01, 0x02, 0x80, 0, 0, 0, 0, 7});
@@ -70,6 +77,8 @@ TEST(GatewayExample, CustomBridgeTranslatesDatasetOntoTheBus)
     ASSERT_GE(manifest->routes().size(), 2U);
     const hypha::fieldbus::Route& autoRoute = manifest->routes().at(1);
     EXPECT_TRUE(autoRoute.fields.empty());
+    auto autoPeer = hypha::rawPublisher(autoRoute.shmTopic, doorCommand);
+    ASSERT_TRUE(autoPeer.has_value());
     auto autoPlan = hypha::fieldbus::Plan::compile(*manifest, autoRoute);
     ASSERT_TRUE(autoPlan.has_value()) << autoPlan.error().reason;
     EXPECT_EQ(autoPlan->datasetSize(), 7U);

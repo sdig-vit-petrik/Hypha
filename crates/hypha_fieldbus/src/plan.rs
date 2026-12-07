@@ -18,7 +18,7 @@ use std::ops::Range;
 use hypha_msgdef::spec::{FieldType, Multiplicity};
 use hypha_wire::crc32::crc32_parts;
 
-use crate::error::{ConfigError, TranslateError};
+use crate::error::{ConfigError, TranslateError, invalid};
 use crate::field::{Endianness, FieldCodec, Num, ScalarType, copy_swapped};
 use crate::manifest::{Integrity, Route, RouteField, check_alive, check_layout, crc_ranges};
 use crate::ros::{RosProgram, Slots, packed_fields};
@@ -100,7 +100,7 @@ impl Plan {
     /// `stagnation_ms` supervise the input of [`Plan::execute_tx`]; zero turns one off.
     ///
     /// # Errors
-    /// [`ConfigError::Invalid`] when the schema's type is not the route's, or a field's
+    /// [`ConfigError`] when the schema's type is not the route's, or a field's
     /// path is not a number field of the message.
     pub fn compile(
         route: &Route,
@@ -110,7 +110,7 @@ impl Plan {
     ) -> Result<Self, ConfigError> {
         let context = format!("route `{}`", route.name);
         if !route.msg_type.is_empty() && schema.data_type != route.msg_type {
-            return Err(ConfigError::Invalid(format!(
+            return Err(invalid(format!(
                 "{context}: the topic carries {}, the route names {}",
                 schema.data_type, route.msg_type
             )));
@@ -142,7 +142,7 @@ impl Plan {
             Integrity::Fcs32 { crc_offset, coverage, byte_order } => {
                 let (crc_range, [first, second]) =
                     crc_ranges(dataset_size, crc_offset, coverage)
-                        .ok_or_else(|| ConfigError::Invalid(format!("{context}: invalid CRC")))?;
+                        .ok_or_else(|| invalid(format!("{context}: invalid CRC")))?;
                 Some(CrcPlan { crc_range, first, second, byte_order })
             }
         };
@@ -324,45 +324,44 @@ fn message_crc_plan(
     let root_spec = schema
         .specs()
         .get(root)
-        .ok_or_else(|| ConfigError::Invalid(format!("{context}: the root schema is missing")))?;
+        .ok_or_else(|| invalid(format!("{context}: the root schema is missing")))?;
     if schema.specs().values().any(|spec| &spec.type_name != root && spec.crc.is_some()) {
-        return Err(ConfigError::Invalid(format!(
-            "{context}: `##@CRC` in a nested message is not supported"
-        )));
+        return Err(invalid(format!("{context}: `##@CRC` in a nested message is not supported")));
     }
     let Some(crc) = &root_spec.crc else {
         return Ok(None);
     };
     if crc.function != "fcs32" {
-        return Err(ConfigError::Invalid(format!(
+        return Err(invalid(format!(
             "{context}: unsupported `##@CRC` function `{}` (only `fcs32` is supported)",
             crc.function
         )));
     }
     if !route.fields.is_empty() {
-        return Err(ConfigError::Invalid(format!(
-            "{context}: `##@CRC` requires an auto-packed route"
-        )));
+        return Err(invalid(format!("{context}: `##@CRC` requires an auto-packed route")));
     }
-    let field = root_spec.fields.get(crc.field_index).ok_or_else(|| {
-        ConfigError::Invalid(format!("{context}: the `##@CRC` field index is invalid"))
-    })?;
+    let field = root_spec
+        .fields
+        .get(crc.field_index)
+        .ok_or_else(|| invalid(format!("{context}: the `##@CRC` field index is invalid")))?;
     if field.field_type != FieldType::UInt32 || field.multiplicity != Multiplicity::Unit {
-        return Err(ConfigError::Invalid(format!(
+        return Err(invalid(format!(
             "{context}: `##@CRC fcs32` must annotate a scalar `uint32` field"
         )));
     }
     let mapped =
         fields.iter().find(|route_field| route_field.msg == field.name).ok_or_else(|| {
-            ConfigError::Invalid(format!(
+            invalid(format!(
                 "{context}: the `##@CRC` field `{}` is not in the packed dataset",
                 field.name
             ))
         })?;
-    let end =
-        mapped.codec.offset.checked_add(4).filter(|end| *end <= dataset_size).ok_or_else(|| {
-            ConfigError::Invalid(format!("{context}: the `##@CRC` field is out of bounds"))
-        })?;
+    let end = mapped
+        .codec
+        .offset
+        .checked_add(4)
+        .filter(|end| *end <= dataset_size)
+        .ok_or_else(|| invalid(format!("{context}: the `##@CRC` field is out of bounds")))?;
     Ok(Some(MessageCrcPlan {
         crc_range: mapped.codec.offset..end,
         covered: 0..mapped.codec.offset,
@@ -381,7 +380,7 @@ fn resolve_route_fields<'a>(
     schema: &RosSchema,
     context: &str,
 ) -> Result<ResolvedFields<'a>, ConfigError> {
-    let refused = |reason: String| ConfigError::Invalid(format!("{context}: {reason}"));
+    let refused = |reason: String| invalid(format!("{context}: {reason}"));
     let (fields, dataset_size) = if route.fields.is_empty() {
         let (fields, packed) = packed_fields(schema).map_err(|error| error.within(context))?;
         let size = if route.dataset_size == 0 { packed } else { route.dataset_size };

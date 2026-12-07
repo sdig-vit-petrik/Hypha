@@ -7,7 +7,7 @@
 //!
 //! # Module map
 //! - `manifest`: the TOML route manifest and its checks
-//! - `schema`: a route's ROS type, from a stream's schema record or from `.msg` files
+//! - `schema`: a route's ROS type, from a live stream's schema record
 //! - `field`: one dataset field: container, bit range, byte order, scale
 //! - `ros`: the ROS 1 side of a plan, compiled from the schema
 //! - `plan`: the compiled plan of a route, receive and transmit, the `Fcs32` check

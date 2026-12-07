@@ -1,5 +1,5 @@
-// bus_udp_bridge (#637): a 127.0.0.1 loopback of both directions with schemas loaded from
-// .msg files at run time, a truncated datagram refused, and shared local ports.
+// bus_udp_bridge (#637): a 127.0.0.1 loopback of both directions with schemas resolved
+// from live bus streams, a truncated datagram refused, and shared local ports.
 
 #include "hypha/raw_publisher.h"
 #include "hypha_gateway/udp.h"
@@ -72,6 +72,14 @@ TEST_F(Udp, BothDirectionsCrossTheLoopbackAndATruncatedDatagramIsRefused)
     const hypha::fieldbus::Route& status = manifest->routes().at(0);
     const hypha::fieldbus::Route& command = manifest->routes().at(1);
 
+    Collector collector;
+    auto      subscriber = hypha::subscribeRawOfType(
+        statusTopic, gateway_test::doorStatusType(), collector, 0, hypha::defaultQos
+    );
+    ASSERT_TRUE(subscriber.has_value());
+    auto publisher = hypha::rawPublisher(commandTopic, gateway_test::doorCommandType());
+    ASSERT_TRUE(publisher.has_value());
+
     hypha::gateway::EndpointManager endpoints(*manifest);
     hypha::gateway::UdpBridge       bridge(
         endpoints, std::make_shared<hypha::gateway::BoundPortRegistry>()
@@ -82,11 +90,6 @@ TEST_F(Udp, BothDirectionsCrossTheLoopbackAndATruncatedDatagramIsRefused)
     ASSERT_TRUE(commandId.has_value()) << commandId.error().reason;
 
     // Fieldbus to bus: a datagram that the route's own plan sealed with its CRC.
-    Collector collector;
-    auto      subscriber = hypha::subscribeRawOfType(
-        statusTopic, gateway_test::rawTypeOf(*manifest, status), collector
-    );
-    ASSERT_TRUE(subscriber.has_value());
     auto statusPlan = hypha::fieldbus::Plan::compile(*manifest, status);
     ASSERT_TRUE(statusPlan.has_value());
     const std::vector<uint8_t> message = gateway_test::doorStatus(3, true, 10.5F, 7);
@@ -118,8 +121,6 @@ TEST_F(Udp, BothDirectionsCrossTheLoopbackAndATruncatedDatagramIsRefused)
     EXPECT_EQ(endpoints.counters(*statusId).refused, 2U);
 
     // Bus to fieldbus.
-    auto publisher = hypha::rawPublisher(commandTopic, gateway_test::rawTypeOf(*manifest, command));
-    ASSERT_TRUE(publisher.has_value());
     ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
         return publisher->subscriberCount() == 1U;
     }));
@@ -163,6 +164,15 @@ TEST_F(Udp, RoutesOfOnePortAreToldApartByTheirLength)
     };
     auto manifest = gateway_test::manifest(route("short", 4) + route("twin", 4) + route("long", 8));
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+    std::vector<hypha::RawSubscriber> peers;
+    for (const hypha::fieldbus::Route& item : manifest->routes()) {
+        Collector unused;
+        auto      sub = hypha::subscribeRawOfType(
+            item.shmTopic, gateway_test::doorStatusType(), unused, 0, hypha::defaultQos
+        );
+        ASSERT_TRUE(sub.has_value());
+        peers.push_back(std::move(*sub));
+    }
     hypha::gateway::EndpointManager endpoints(*manifest);
     hypha::gateway::UdpBridge       bridge(
         endpoints, std::make_shared<hypha::gateway::BoundPortRegistry>()

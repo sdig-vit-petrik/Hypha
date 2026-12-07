@@ -148,9 +148,9 @@ class Manifest
 class Plan
 {
   public:
-    /// Compile @p route on this process's node: the schema of the topic's live stream when
-    /// one exists, otherwise the manifest's `.msg` search path. A hypha::Node must exist,
-    /// and no WaitSet run may be in progress on this thread.
+    /// Compile @p route on this process's node against the schema of the topic's live
+    /// stream. Returns NotAvailable when no peer has opened the topic yet. A hypha::Node
+    /// must exist, and no WaitSet run may be in progress on this thread.
     [[nodiscard]] static std::expected<Plan, Error>
     compile(const Manifest& manifest, const Route& route);
 

@@ -32,7 +32,6 @@ fn the_trdp_example_loads_to_its_golden_routes() {
     let manifest = common::example("trdp");
     assert_eq!(manifest.rate_hz, 100);
     assert_eq!(manifest.supervision, Supervision { silence_ms: 50, stagnation_ms: 200 });
-    assert_eq!(manifest.msg_paths, ["msg"]);
     let status = Route {
         name: "door_status".into(),
         direction: Direction::In,
@@ -200,10 +199,11 @@ kind = "none"
 #[test]
 fn each_wrong_manifest_is_refused_with_its_reason() {
     assert!(parse_manifest(BASE).is_ok(), "the base case is valid");
-    let cases: [(&str, &str, &str); 27] = [
+    let cases: [(&str, &str, &str); 28] = [
         ("rate_hz = 100", "rate_hz = 0", "`rate_hz` must be an integer of at least 1"),
         ("rate_hz = 100", "rate_hz = 1000000001", "is above 1000000000"),
         ("rate_hz = 100", "rate_hz = 100\nextra = 1", "unknown key `extra`"),
+        ("[cycle]", "msg_paths = [\"msg\"]\n[cycle]", "unknown key `msg_paths`"),
         ("silence_ms = 50", "silence_ms = 0", "an `out` route needs `[supervision] silence_ms`"),
         (
             "direction = \"out\"",

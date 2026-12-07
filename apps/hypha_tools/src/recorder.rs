@@ -181,7 +181,6 @@ impl Recorder {
 
     /// Records a single sample, declaring schema and channel if its stream, the topic and the
     /// MD5, is first seen. One topic with two schemas is two channels.
-    #[allow(clippy::manual_let_else, reason = "retain the schema validation error for the caller")]
     pub fn record(&mut self, sample: &RecordSample<'_>) -> bool {
         self.record_error = None;
         if self.writer.is_none() {

@@ -137,11 +137,11 @@ pub unsafe extern "C" fn hypha_fieldbus_field_info(
     })
 }
 
-/// Compile route `route` of `manifest` on `node`: the schema of the topic's live stream
-/// when one exists, otherwise the manifest's `.msg` search path. `InvalidArgument` for a
-/// null argument, an index past the last route or a route the schema refuses;
-/// `InvalidSchema` for a topic of two schemas; `NotAvailable` for no stream and no file;
-/// `InvalidState` inside a `WaitSet` run. `hypha_last_error` gives the reason.
+/// Compile route `route` of `manifest` on `node` against the schema of the topic's live
+/// stream. `InvalidArgument` for a null argument, an index past the last route or a route
+/// the schema refuses; `InvalidSchema` for a topic of two schemas; `NotAvailable` when no
+/// live stream has opened the topic yet; `InvalidState` inside a `WaitSet` run.
+/// `hypha_last_error` gives the reason.
 ///
 /// # Safety
 /// `node` and `manifest` are null or live handles. `out` is null or writable. The caller

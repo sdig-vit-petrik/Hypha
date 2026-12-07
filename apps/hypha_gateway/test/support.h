@@ -1,7 +1,7 @@
 #pragma once
 
-// What the gateway tests share: a manifest written for one test, a bus pump, and the
-// messages of examples/gateway/msg.
+// What the gateway tests share: a manifest written for one test, a bus pump, and live
+// schema records for train_msgs/DoorCommand and train_msgs/DoorStatus.
 
 #include "hypha/fieldbus.h"
 #include "hypha/node.h"
@@ -28,8 +28,8 @@ inline std::string topic(const std::string& name)
     return std::string("/") + running->test_suite_name() + "/" + running->name() + name;
 }
 
-/// A manifest of @p routes, with the example and standard .msg directories, loaded. An
-/// `out` route needs a silence limit: the default is an hour, which no test reaches.
+/// A manifest of @p routes, loaded. An `out` route needs a silence limit: the default is
+/// an hour, which no test reaches.
 inline std::expected<hypha::fieldbus::Manifest, hypha::fieldbus::Error> manifest(
     const std::string& routes,
     const std::string& supervision = "[supervision]\nsilence_ms = 3600000\n"
@@ -38,14 +38,41 @@ inline std::expected<hypha::fieldbus::Manifest, hypha::fieldbus::Error> manifest
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "gateway.toml";
     {
         std::ofstream file(path);
-        file << "msg_paths = [\"" HYPHA_GATEWAY_EXAMPLE_MSG "\"]\n"
-             << "[cycle]\nrate_hz = 100\n"
-             << supervision << "\n"
-             << routes;
+        file << "[cycle]\nrate_hz = 100\n" << supervision << "\n" << routes;
     }
     auto loaded = hypha::fieldbus::Manifest::load(path.string());
     std::filesystem::remove(path);
     return loaded;
+}
+
+/// Live schema identity of `train_msgs/DoorCommand`.
+inline hypha::RawType doorCommandType()
+{
+    return hypha::RawType{
+        .dataType = "train_msgs/DoorCommand",
+        .md5 = "463afa8e607c5c1ba4db5cef92b85527",
+        .definition = "uint16 door_id\nbool release\nuint32 life_sign\n",
+    };
+}
+
+/// Live schema identity of `train_msgs/DoorStatus`.
+inline hypha::RawType doorStatusType()
+{
+    return hypha::RawType{
+        .dataType = "train_msgs/DoorStatus",
+        .md5 = "736fe693fd956cddc7574700c38f478f",
+        .definition =
+            "std_msgs/Header header\n"
+            "uint16 door_id\n"
+            "bool open\n"
+            "float32 speed_kmh\n"
+            "uint32 life_sign\n"
+            "================================================================================\n"
+            "MSG: std_msgs/Header\n"
+            "uint32 seq\n"
+            "time stamp\n"
+            "string frame_id\n",
+    };
 }
 
 /// Collects the payloads of a raw subscriber.
@@ -59,14 +86,6 @@ struct Collector
         this->seen->emplace_back(sample.bytes.begin(), sample.bytes.end());
     }
 };
-
-/// The ROS type of @p route, as its plan resolves it.
-inline hypha::RawType
-rawTypeOf(const hypha::fieldbus::Manifest& manifest, const hypha::fieldbus::Route& route)
-{
-    auto plan = hypha::fieldbus::Plan::compile(manifest, route);
-    return plan.has_value() ? plan->rawType() : hypha::RawType{};
-}
 
 /// Run @p node in short slices until @p done holds; false when it never does. A slice
 /// on a loaded machine can end before a sample arrives, so the count is generous.

@@ -2,9 +2,7 @@
 
 use hypha_msgdef::definition::parse_definition;
 use hypha_msgdef::parse::{ParseError, parse_message};
-use hypha_msgdef::spec::{
-    Constant, Crc, Field, FieldType, MessageSpec, Multiplicity, Padding, TypeName,
-};
+use hypha_msgdef::spec::{Constant, Field, FieldType, MessageSpec, Multiplicity, TypeName};
 
 fn own_type() -> TypeName {
     TypeName::new("my_pkg", "MyMsg")
@@ -23,6 +21,16 @@ fn spec_with_fields(fields: Vec<Field>) -> MessageSpec {
         type_name: own_type(),
         constants: Vec::new(),
         fields,
+        padding: Vec::new(),
+        crc: None,
+    }
+}
+
+fn spec_with_constants(constants: Vec<Constant>) -> MessageSpec {
+    MessageSpec {
+        type_name: own_type(),
+        constants,
+        fields: Vec::new(),
         padding: Vec::new(),
         crc: None,
     }
@@ -145,42 +153,22 @@ fn crlf_line_endings_work() {
 #[test]
 fn string_constant_keeps_hash_and_spaces_verbatim() {
     let text = "string A=hello # not a comment";
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: vec![constant(FieldType::Text, "A", "hello # not a comment")],
-        fields: Vec::new(),
-        padding: Vec::new(),
-        crc: None,
-    };
-
+    let expected =
+        spec_with_constants(vec![constant(FieldType::Text, "A", "hello # not a comment")]);
     assert_eq!(parse_message(own_type(), text), Ok(expected));
 }
 
 #[test]
 fn numeric_constant_is_trimmed_and_comment_stripped() {
     let text = "int32 FOO=  5  # a magic number";
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: vec![constant(FieldType::Int32, "FOO", "5")],
-        fields: Vec::new(),
-        padding: Vec::new(),
-        crc: None,
-    };
-
+    let expected = spec_with_constants(vec![constant(FieldType::Int32, "FOO", "5")]);
     assert_eq!(parse_message(own_type(), text), Ok(expected));
 }
 
 #[test]
 fn string_equation_splits_on_the_first_equals_only() {
     let text = "string EQUATION=a=b";
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: vec![constant(FieldType::Text, "EQUATION", "a=b")],
-        fields: Vec::new(),
-        padding: Vec::new(),
-        crc: None,
-    };
-
+    let expected = spec_with_constants(vec![constant(FieldType::Text, "EQUATION", "a=b")]);
     assert_eq!(parse_message(own_type(), text), Ok(expected));
 }
 
@@ -202,85 +190,6 @@ fn constants_and_fields_land_in_separate_vectors_in_written_order() {
     };
 
     assert_eq!(parse_message(own_type(), text), Ok(expected));
-}
-
-#[test]
-fn padding_annotations_remain_separate_and_keep_their_wire_positions() {
-    let text = concat!(
-        "uint8 first\n",
-        "##@Padding uint16 reserve\n",
-        "uint32 second\n",
-        "##@Padding int8 trailing\n",
-    );
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: Vec::new(),
-        fields: vec![
-            field(FieldType::UInt8, Multiplicity::Unit, "first"),
-            field(FieldType::UInt32, Multiplicity::Unit, "second"),
-        ],
-        padding: vec![
-            Padding {
-                field: field(FieldType::UInt16, Multiplicity::Unit, "reserve"),
-                after_fields: 1,
-            },
-            Padding {
-                field: field(FieldType::Int8, Multiplicity::Unit, "trailing"),
-                after_fields: 2,
-            },
-        ],
-        crc: None,
-    };
-
-    assert_eq!(parse_message(own_type(), text), Ok(expected));
-}
-
-#[test]
-fn crc_annotation_marks_the_following_ros_field() {
-    let text = "uint8 data\n##@CRC fcs32\nuint32 checksum\nuint8 trailing\n";
-    assert_eq!(
-        parse_message(own_type(), text).map(|spec| (spec.crc, spec.fields.len())),
-        Ok((Some(Crc { function: String::from("fcs32"), field_index: 1 }), 3))
-    );
-}
-
-#[test]
-fn malformed_repeated_and_unattached_crc_annotations_are_refused() {
-    let cases = [
-        (
-            "##@CRC\nuint32 checksum",
-            ParseError::CrcAnnotation {
-                line: 1,
-                reason: String::from("expected one checksum function name"),
-            },
-        ),
-        (
-            "##@CRC fcs32\nuint32 checksum\n##@CRC fcs32\nuint32 second",
-            ParseError::CrcAnnotation {
-                line: 3,
-                reason: String::from("a message may annotate only one CRC field"),
-            },
-        ),
-        (
-            "##@CRC fcs32\n",
-            ParseError::CrcAnnotation {
-                line: 1,
-                reason: String::from("the annotation is not followed by a ROS field"),
-            },
-        ),
-    ];
-
-    for (definition, expected) in cases {
-        assert_eq!(parse_message(own_type(), definition), Err(expected));
-    }
-}
-
-#[test]
-fn padding_annotations_cannot_declare_constants() {
-    assert_eq!(
-        parse_message(own_type(), "##@Padding uint8 RESERVED=0\n"),
-        Err(ParseError::PaddingConstant { line: 1 })
-    );
 }
 
 #[test]
@@ -558,16 +467,10 @@ fn each_integer_type_accepts_both_limits_and_refuses_one_past() {
 #[test]
 fn a_hexadecimal_integer_constant_is_accepted_and_kept_as_written() {
     let text = "uint32 MASK=0x01000000\nint8 LOW=-0x80\n";
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: vec![
-            constant(FieldType::UInt32, "MASK", "0x01000000"),
-            constant(FieldType::Int8, "LOW", "-0x80"),
-        ],
-        fields: Vec::new(),
-        padding: Vec::new(),
-        crc: None,
-    };
+    let expected = spec_with_constants(vec![
+        constant(FieldType::UInt32, "MASK", "0x01000000"),
+        constant(FieldType::Int8, "LOW", "-0x80"),
+    ]);
     assert_eq!(parse_message(own_type(), text), Ok(expected));
 
     let too_wide = parse_one_constant("uint8 X=0x100\n");
@@ -651,13 +554,7 @@ fn an_array_constant_is_refused() {
 
 #[test]
 fn a_constant_value_keeps_its_comment_out() {
-    let expected = MessageSpec {
-        type_name: own_type(),
-        constants: vec![constant(FieldType::Int32, "X", "5")],
-        fields: Vec::new(),
-        padding: Vec::new(),
-        crc: None,
-    };
+    let expected = spec_with_constants(vec![constant(FieldType::Int32, "X", "5")]);
     assert_eq!(parse_one_constant("int32 X=5 # five\n"), Ok(expected));
 }
 

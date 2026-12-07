@@ -114,6 +114,14 @@ TEST_F(Can, EntriesMapToFieldsBothWaysAndAFaultDropsTheCachedOutput)
     const hypha::fieldbus::Route& command = manifest->routes().at(1);
     EXPECT_EQ(status.datasetSize, 5U);
 
+    Collector collector;
+    auto      subscriber = hypha::subscribeRawOfType(
+        statusTopic, gateway_test::doorStatusType(), collector, 0, hypha::defaultQos
+    );
+    ASSERT_TRUE(subscriber.has_value());
+    auto publisher = hypha::rawPublisher(commandTopic, gateway_test::doorCommandType());
+    ASSERT_TRUE(publisher.has_value());
+
     hypha::gateway::EndpointManager endpoints(*manifest);
     hypha::gateway::CanBridge       bridge(endpoints, std::make_unique<MockDriver>(this->od));
     auto                            statusId = bridge.add(status);
@@ -123,11 +131,6 @@ TEST_F(Can, EntriesMapToFieldsBothWaysAndAFaultDropsTheCachedOutput)
     EXPECT_EQ(this->od->open, (std::set<uint8_t>{5}));
 
     // OD to bus: door 3, open, -12.5 km/h as i16 -125, little-endian.
-    Collector collector;
-    auto      subscriber = hypha::subscribeRawOfType(
-        statusTopic, gateway_test::rawTypeOf(*manifest, status), collector
-    );
-    ASSERT_TRUE(subscriber.has_value());
     bridge.cycle();
     EXPECT_EQ(endpoints.counters(*statusId).refused, 1U);  // The entries do not exist yet.
     EXPECT_EQ(bridge.health().level, static_cast<uint8_t>(hypha::gateway::HealthLevel::Warn));
@@ -142,8 +145,6 @@ TEST_F(Can, EntriesMapToFieldsBothWaysAndAFaultDropsTheCachedOutput)
     EXPECT_EQ(collector.seen->front(), gateway_test::doorStatus(3, true, -12.5F, 0));
 
     // Bus to OD.
-    auto publisher = hypha::rawPublisher(commandTopic, gateway_test::rawTypeOf(*manifest, command));
-    ASSERT_TRUE(publisher.has_value());
     ASSERT_TRUE(gateway_test::pumpUntil(this->node, [&] {
         return publisher->subscriberCount() == 1U;
     }));
@@ -191,6 +192,11 @@ TEST_F(Can, DestroyingTheBridgeClosesRemainingNodes)
     const std::string commandTopic = gateway_test::topic("/command");
     auto              manifest = gateway_test::manifest(routes(statusTopic, commandTopic));
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
+    Collector collector;
+    auto      subscriber = hypha::subscribeRawOfType(
+        statusTopic, gateway_test::doorStatusType(), collector, 0, hypha::defaultQos
+    );
+    ASSERT_TRUE(subscriber.has_value());
     hypha::gateway::EndpointManager endpoints(*manifest);
     {
         hypha::gateway::CanBridge bridge(endpoints, std::make_unique<MockDriver>(this->od));

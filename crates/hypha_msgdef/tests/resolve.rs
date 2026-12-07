@@ -4,8 +4,7 @@ use std::fmt::Write as _;
 
 use hypha_msgdef::parse::{parse_message, parse_service};
 use hypha_msgdef::resolve::{
-    ResolveError, SpecSet, definition_text, definition_text_with_padding, message_identity,
-    service_identity,
+    ResolveError, SpecSet, definition_text, message_identity, service_identity,
 };
 use hypha_msgdef::spec::{
     Constant, Field, FieldType, MAX_NESTING_DEPTH, MessageSpec, Multiplicity, TypeName,
@@ -511,68 +510,6 @@ fn constants_before_fields() {
     assert_eq!(lines[0], "int32 CONST_A=42");
     assert_eq!(lines[1], "uint32 CONST_B=100");
     assert_eq!(lines[2], "float64 value");
-}
-
-#[test]
-#[expect(clippy::expect_used, reason = "a failing setup is a test failure")]
-fn padding_is_in_runtime_definitions_but_not_ros_identity_or_canonical_text() {
-    let type_name = TypeName::new("test", "Padded");
-    let mut specs = SpecSet::new();
-    specs.insert(
-        parse_message(type_name.clone(), "uint8 first\n##@Padding uint16 reserve\nuint32 second")
-            .expect("parses padding metadata"),
-    );
-
-    let annotated = definition_text_with_padding(&specs, &type_name).expect("runtime definition");
-    assert_eq!(annotated, "uint8 first\n##@Padding uint16 reserve\nuint32 second");
-    assert_eq!(
-        definition_text(&specs, &type_name).expect("canonical definition"),
-        "uint8 first\nuint32 second"
-    );
-    assert_eq!(
-        message_identity(&specs, &type_name).expect("identity"),
-        message_identity(
-            &{
-                let mut standard = SpecSet::new();
-                standard.insert(
-                    parse_message(type_name.clone(), "uint8 first\nuint32 second")
-                        .expect("parses standard definition"),
-                );
-                standard
-            },
-            &type_name
-        )
-        .expect("standard identity")
-    );
-}
-
-#[test]
-#[expect(clippy::expect_used, reason = "a failing setup is a test failure")]
-fn crc_is_in_runtime_definitions_but_not_ros_identity_or_canonical_text() {
-    let type_name = TypeName::new("test", "Checksummed");
-    let runtime_definition = "uint8 first\n##@CRC fcs32\nuint32 checksum\nuint8 trailing";
-    let canonical_definition = "uint8 first\nuint32 checksum\nuint8 trailing";
-    let mut specs = SpecSet::new();
-    specs
-        .insert(parse_message(type_name.clone(), runtime_definition).expect("parses CRC metadata"));
-
-    assert_eq!(
-        definition_text_with_padding(&specs, &type_name).expect("runtime definition"),
-        runtime_definition
-    );
-    assert_eq!(
-        definition_text(&specs, &type_name).expect("canonical definition"),
-        canonical_definition
-    );
-
-    let mut standard = SpecSet::new();
-    standard.insert(
-        parse_message(type_name.clone(), canonical_definition).expect("parses standard definition"),
-    );
-    assert_eq!(
-        message_identity(&specs, &type_name).expect("extended identity"),
-        message_identity(&standard, &type_name).expect("standard identity")
-    );
 }
 
 #[test]

@@ -3,31 +3,27 @@
 
 use std::fmt;
 
-/// Why a manifest, a schema or a plan was refused. Each carries the reason as text.
+/// Why a manifest, a schema or a plan was refused. Carries the reason as text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConfigError {
-    /// Something the configuration names does not exist: a `.msg` file, a route.
-    NotFound(String),
-    /// The configuration exists and is wrong.
-    Invalid(String),
-}
+pub struct ConfigError(String);
 
 impl ConfigError {
+    /// A configuration error with `reason`.
+    #[must_use]
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self(reason.into())
+    }
+
     /// The reason, as text.
     #[must_use]
     pub fn reason(&self) -> &str {
-        match self {
-            Self::NotFound(reason) | Self::Invalid(reason) => reason,
-        }
+        &self.0
     }
 
     /// The same error with `context` before its reason.
     #[must_use]
     pub fn within(self, context: &str) -> Self {
-        match self {
-            Self::NotFound(reason) => Self::NotFound(format!("{context}: {reason}")),
-            Self::Invalid(reason) => Self::Invalid(format!("{context}: {reason}")),
-        }
+        Self(format!("{context}: {}", self.0))
     }
 }
 
@@ -39,9 +35,9 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-/// An [`ConfigError::Invalid`] from a formatted reason.
+/// A [`ConfigError`] from a formatted reason.
 pub(crate) fn invalid(reason: impl Into<String>) -> ConfigError {
-    ConfigError::Invalid(reason.into())
+    ConfigError::new(reason)
 }
 
 /// Why one translation was refused. Nothing a refused translation wrote is valid.

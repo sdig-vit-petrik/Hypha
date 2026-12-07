@@ -9,6 +9,7 @@
 
 #include "support.h"
 
+#include <geometry_msgs/Twist.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -56,8 +57,7 @@ TEST_F(Endpoints, ARouteAddedBetweenSlicesCarriesTrafficAndLeavesNoHandle)
     auto              manifest = gateway_test::manifest(commandRoute(topic));
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
     hypha::gateway::EndpointManager endpoints(*manifest);
-    auto                            publisher =
-        hypha::rawPublisher(topic, gateway_test::rawTypeOf(*manifest, manifest->routes().front()));
+    auto publisher = hypha::rawPublisher(topic, gateway_test::doorCommandType());
     ASSERT_TRUE(publisher.has_value());
     static_cast<void>(this->node->runFor(hypha::Duration::fromMillis(2)));
 
@@ -97,13 +97,13 @@ TEST_F(Endpoints, AnIncomingRoutePublishesItsDatasetAndCountsARefusal)
     auto manifest = gateway_test::manifest(routes);
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
     hypha::gateway::EndpointManager endpoints(*manifest);
-    auto                            id = endpoints.add(manifest->routes().front());
-    ASSERT_TRUE(id.has_value()) << id.error().reason;
-    Collector collector;
-    auto      subscriber = hypha::subscribeRawOfType(
-        topic, gateway_test::rawTypeOf(*manifest, manifest->routes().front()), collector
+    Collector                       collector;
+    auto                            subscriber = hypha::subscribeRawOfType(
+        topic, gateway_test::doorCommandType(), collector, 0, hypha::defaultQos
     );
     ASSERT_TRUE(subscriber.has_value());
+    auto id = endpoints.add(manifest->routes().front());
+    ASSERT_TRUE(id.has_value()) << id.error().reason;
 
     const std::array<uint8_t, 8> dataset{0x01, 0x02, 0x80, 0, 0, 0, 0, 7};
     EXPECT_EQ(endpoints.publish(*id, dataset), hypha::Status::Ok);
@@ -124,11 +124,10 @@ TEST_F(Endpoints, AnOutgoingRouteHoldsBackASilentOrStagnantInput)
     );
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
     hypha::gateway::EndpointManager endpoints(*manifest);
-    auto                            id = endpoints.add(manifest->routes().front());
-    ASSERT_TRUE(id.has_value()) << id.error().reason;
-    auto publisher =
-        hypha::rawPublisher(topic, gateway_test::rawTypeOf(*manifest, manifest->routes().front()));
+    auto publisher = hypha::rawPublisher(topic, gateway_test::doorCommandType());
     ASSERT_TRUE(publisher.has_value());
+    auto id = endpoints.add(manifest->routes().front());
+    ASSERT_TRUE(id.has_value()) << id.error().reason;
     ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
         return publisher->subscriberCount() == 1U;
     }));
@@ -173,11 +172,10 @@ TEST_F(Endpoints, ARefusedOutgoingMessageDropsTheDatasetUntilTheNextAcceptedOne)
     );
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
     hypha::gateway::EndpointManager endpoints(*manifest);
-    auto                            id = endpoints.add(manifest->routes().front());
-    ASSERT_TRUE(id.has_value()) << id.error().reason;
-    auto publisher =
-        hypha::rawPublisher(topic, gateway_test::rawTypeOf(*manifest, manifest->routes().front()));
+    auto publisher = hypha::rawPublisher(topic, gateway_test::doorCommandType());
     ASSERT_TRUE(publisher.has_value());
+    auto id = endpoints.add(manifest->routes().front());
+    ASSERT_TRUE(id.has_value()) << id.error().reason;
     ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
         return publisher->subscriberCount() == 1U;
     }));
@@ -305,17 +303,18 @@ TEST_F(Endpoints, ACustomTransportBridgeUsesEndpointParamsAndFieldAddresses)
     EXPECT_EQ(route.endpoint.kind, "mvb");
     EXPECT_EQ(route.fields.front().address, "p42:0");
 
+    Collector collector;
+    auto      subscriber = hypha::subscribeRawOfType(
+        topic, gateway_test::doorCommandType(), collector, 0, hypha::defaultQos
+    );
+    ASSERT_TRUE(subscriber.has_value());
+
     hypha::gateway::EndpointManager endpoints(*manifest);
     MvbBridge                       bridge(endpoints);
     auto                            id = bridge.add(route);
     ASSERT_TRUE(id.has_value()) << id.error().reason;
     EXPECT_EQ(bridge.mvbPort, 42);
     EXPECT_TRUE(bridge.isRedundant);
-
-    Collector collector;
-    auto      subscriber =
-        hypha::subscribeRawOfType(topic, gateway_test::rawTypeOf(*manifest, route), collector);
-    ASSERT_TRUE(subscriber.has_value());
 
     bridge.incoming = {0x01, 0x02, 0x80, 0, 0, 0, 0, 7};
     bridge.cycle();
@@ -365,11 +364,10 @@ TEST_F(Endpoints, HealthChecksReportToNodeStateAndMarkNodeDegraded)
     );
     ASSERT_TRUE(manifest.has_value()) << manifest.error().reason;
     hypha::gateway::EndpointManager endpoints(*manifest);
-    auto                            id = endpoints.add(manifest->routes().front());
-    ASSERT_TRUE(id.has_value()) << id.error().reason;
-    auto publisher =
-        hypha::rawPublisher(topic, gateway_test::rawTypeOf(*manifest, manifest->routes().front()));
+    auto publisher = hypha::rawPublisher(topic, gateway_test::doorCommandType());
     ASSERT_TRUE(publisher.has_value());
+    auto id = endpoints.add(manifest->routes().front());
+    ASSERT_TRUE(id.has_value()) << id.error().reason;
     ASSERT_TRUE(gateway_test::pumpUntil(*this->node, [&] {
         return publisher->subscriberCount() == 1U;
     }));
@@ -436,7 +434,7 @@ TEST_F(Endpoints, HealthChecksReportToNodeStateAndMarkNodeDegraded)
     ASSERT_EQ(hypha::reportChecks(OWNER, {}), hypha::Status::Ok);
 }
 
-TEST_F(Endpoints, BuiltInStandardMessageAutoPacksWithoutMsgPathsOrFields)
+TEST_F(Endpoints, LiveStandardMessageAutoPacksWithoutFields)
 {
     const std::string           topic = gateway_test::topic("/twist");
     const std::filesystem::path path =
@@ -446,8 +444,7 @@ TEST_F(Endpoints, BuiltInStandardMessageAutoPacksWithoutMsgPathsOrFields)
         file << "[cycle]\nrate_hz = 100\n\n"
                 "[[routes]]\nname = \"twist\"\ndirection = \"in\"\nshm_topic = \""
              << topic
-             << "\"\nmsg_type = \"geometry_msgs/Twist\"\n"
-                "endpoint = { kind = \"udp\", ip = \"127.0.0.1\", port = 9 }\n"
+             << "\"\nendpoint = { kind = \"udp\", ip = \"127.0.0.1\", port = 9 }\n"
                 "endianness = \"le\"\n";
     }
     auto loaded = hypha::fieldbus::Manifest::load(path.string());
@@ -456,15 +453,19 @@ TEST_F(Endpoints, BuiltInStandardMessageAutoPacksWithoutMsgPathsOrFields)
     const hypha::fieldbus::Route& route = loaded->routes().front();
     EXPECT_TRUE(route.fields.empty());
 
+    const hypha::RawType twistType{
+        .dataType = "geometry_msgs/Twist",
+        .md5 = geometry_msgs::Twist::MD5,
+        .definition = ros::message_traits::Definition<geometry_msgs::Twist>::value(),
+    };
+    Collector collector;
+    auto subscriber = hypha::subscribeRawOfType(topic, twistType, collector, 0, hypha::defaultQos);
+    ASSERT_TRUE(subscriber.has_value());
+
     hypha::gateway::EndpointManager endpoints(*loaded);
     auto                            id = endpoints.add(route);
     ASSERT_TRUE(id.has_value()) << id.error().reason;
     EXPECT_EQ(endpoints.datasetSize(*id), 48U);
-
-    Collector collector;
-    auto      subscriber =
-        hypha::subscribeRawOfType(topic, gateway_test::rawTypeOf(*loaded, route), collector);
-    ASSERT_TRUE(subscriber.has_value());
 
     std::array<uint8_t, 48> wire{};
     wire[0] = 0x42;

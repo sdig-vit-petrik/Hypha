@@ -1,17 +1,16 @@
 //! The fieldbus gateway's core on a node: a route manifest read from its file, and a
-//! route's plan compiled against the schema of a live stream or of the manifest's `.msg`
-//! search path. The logic is in `hypha_fieldbus`; this module does the file and bus I/O
-//! and gives the C ABI its plain views.
+//! route's plan compiled against the schema of a live stream on the bus. The logic is in
+//! `hypha_fieldbus`; this module does the file and bus I/O and gives the C ABI its plain
+//! views.
 //!
 //! The text of each view (`name`, `name_len`, ...) points into the manifest or the plan
 //! that gave it, is not NUL-terminated, and lives as long as that handle.
 
 use std::os::raw::c_char;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use hypha_fieldbus::field::{Endianness, ScalarType};
 use hypha_fieldbus::manifest::{Direction, EndpointParam};
-use hypha_fieldbus::schema::msg_file_candidates;
 use hypha_fieldbus::{ConfigError, Health, Manifest, Plan, RosSchema, Route, TranslateError};
 
 use crate::last_error::refuse;
@@ -22,8 +21,6 @@ use crate::status::Error;
 #[derive(Debug)]
 pub struct HyphaFieldbusManifest {
     manifest: Manifest,
-    /// The directory the manifest's relative `msg_paths` start from.
-    base: PathBuf,
 }
 
 /// A route's compiled plan, with the supervision state of its bus input.
@@ -235,11 +232,7 @@ fn text(value: &str) -> (*const c_char, usize) {
 }
 
 fn config_error(error: &ConfigError) -> Error {
-    let status = match error {
-        ConfigError::NotFound(_) => Error::NotAvailable,
-        ConfigError::Invalid(_) => Error::InvalidArgument,
-    };
-    refuse(status, &format!("fieldbus: {error}"))
+    refuse(Error::InvalidArgument, &format!("fieldbus: {error}"))
 }
 
 /// Read and check the manifest at `path`.
@@ -253,8 +246,7 @@ pub fn fieldbus_manifest_load(path: &str) -> Result<HyphaFieldbusManifest, Error
         .map_err(|error| refuse(Error::NotAvailable, &format!("fieldbus: {path}: {error}")))?;
     let manifest =
         hypha_fieldbus::parse_manifest(&text).map_err(|error| config_error(&error.within(path)))?;
-    let base = file.parent().map(Path::to_path_buf).unwrap_or_default();
-    Ok(HyphaFieldbusManifest { manifest, base })
+    Ok(HyphaFieldbusManifest { manifest })
 }
 
 /// The manifest-wide settings of `manifest`.
@@ -396,16 +388,14 @@ const fn scalar_code(scalar: ScalarType) -> HyphaFieldbusScalar {
     }
 }
 
-/// Compile route `route` of `manifest` on `node`. The schema comes from the retained
-/// record of the topic's stream when one exists, otherwise from the manifest's `.msg`
-/// search path.
+/// Compile route `route` of `manifest` on `node` against the retained schema record of
+/// the topic's live stream.
 ///
 /// # Errors
-/// `InvalidArgument` for an index past the last route, a route its schema refuses or a
-/// `.msg` file that cannot be read,
+/// `InvalidArgument` for an index past the last route or a route its schema refuses,
 /// `InvalidSchema` for a topic of two schemas or a record that does not verify,
-/// `NotAvailable` for a type with no stream and no file, and `InvalidState` inside a
-/// `WaitSet` run. The reason is in `last_error`.
+/// `NotAvailable` when no live stream has opened the topic yet, and `InvalidState` inside
+/// a `WaitSet` run. The reason is in `last_error`.
 pub fn fieldbus_plan_compile(
     node: &HyphaNode,
     manifest: &HyphaFieldbusManifest,
@@ -415,32 +405,11 @@ pub fn fieldbus_plan_compile(
         return Err(Error::InvalidState);
     }
     let route = route_at(manifest, route)?;
-    let context = format!("route `{}`", route.name);
-    let schema = match live_schema(node, route)? {
-        Some(schema) => schema,
-        None if route.msg_type.is_empty() => {
-            return Err(refuse(
-                Error::NotAvailable,
-                &format!(
-                    "fieldbus: {context}: no live stream on {} yet (no `msg_type` configured)",
-                    route.shm_topic
-                ),
-            ));
-        }
-        None => RosSchema::load(&route.msg_type, &mut |type_name| {
-            let dirs = manifest.manifest.msg_paths.iter().map(|dir| manifest.base.join(dir));
-            for path in dirs.flat_map(|dir| msg_file_candidates(&dir, type_name)) {
-                match std::fs::read_to_string(&path) {
-                    Ok(text) => return Ok(Some(text)),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        return Err(ConfigError::Invalid(format!("{}: {error}", path.display())));
-                    }
-                }
-            }
-            Ok(hypha_msgs::msg_source(&type_name.full()).map(str::to_owned))
-        })
-        .map_err(|error| config_error(&error.within(&context)))?,
+    let Some(schema) = live_schema(node, route)? else {
+        return Err(refuse(
+            Error::NotAvailable,
+            &format!("fieldbus: route `{}`: no live stream on {} yet", route.name, route.shm_topic),
+        ));
     };
     let supervision = manifest.manifest.supervision;
     Plan::compile(route, schema, supervision.silence_ms, supervision.stagnation_ms)

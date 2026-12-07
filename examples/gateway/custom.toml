@@ -1,6 +1,5 @@
 # hypha_custom_gateway: mixes a user-defined transport (`demo_bus`) with built-in `udp`
 # in one process. The keys are in docs/gateway.md.
-msg_paths = ["msg"]
 
 [cycle]
 rate_hz = 100

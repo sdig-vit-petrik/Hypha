@@ -2,8 +2,9 @@
 
 The fieldbus gateway is a transport-agnostic bridge between binary fieldbuses and hypha topics,
 driven by a TOML manifest of routes. A route maps the bytes of one fieldbus dataset to the
-fields of one ROS 1 message type. No message type is compiled into a bridge: the schema comes
-from the bus or from `.msg` files at run time. `bus_udp_bridge` ships ready to run; the CMake
+fields of one ROS 1 message type. No message type is compiled into a bridge and no `.msg`
+files are needed at run time: the schema comes directly from the topic's live stream on the
+bus. `bus_udp_bridge` ships ready to run; the CMake
 target `hypha::gateway` installs with the SDK so an application can link a proprietary TRDP or
 CANopen stack, or add a `Bridge` for any custom fieldbus (MVB, EtherCAT, Modbus, serial),
 without changing or rebuilding hypha.
@@ -69,16 +70,12 @@ not build hypha from source.
 
 ## 3. Schema of a route
 
-A route compiles against the schema of its topic's live stream when a publisher or subscriber
-has opened it. A topic with streams of two schemas is refused (`InvalidSchema`). If a route
-omits `msg_type` (or its `.msg` file is not on disk) and no peer has opened the topic yet,
-`runGateway()` keeps the route pending and retries between cycles until a driver node joins
-with its typed publisher or subscriber. With `msg_type` set and no live stream, the bridge
-reads `<dir>/<package>/msg/<Name>.msg`, then `<dir>/<package>/<Name>.msg`, for each directory
-of `msg_paths`, and falls back to hypha's built-in standard ROS 1 packages (`std_msgs`,
-`geometry_msgs`, `sensor_msgs`, `nav_msgs`, `diagnostic_msgs`, `tf2_msgs`, `rosgraph_msgs`,
-`hypha_msgs`). A relative directory is relative to the manifest file. A `.msg` file that
-exists and cannot be read is refused with its path.
+A route compiles against the schema retained by its topic's live stream on the bus once a
+typed publisher or subscriber has opened it. No `.msg` files are read from disk. A topic
+with streams of two schemas is refused (`InvalidSchema`). If no peer has opened the topic
+yet, `runGateway()` keeps the route pending (reporting `gateway/pending` at `Warn`) and
+retries between cycles until a peer joins. Setting `msg_type` on a route is optional and
+acts as a guard that refuses the route if the live stream carries a different ROS type.
 
 ## 4. Manifest keys
 
@@ -86,7 +83,6 @@ An unknown key is refused. Each refusal names the key.
 
 | Key | Meaning |
 |---|---|
-| `msg_paths` | Directories of `.msg` files, searched in order. Optional. |
 | `[cycle] rate_hz` | Cycles per second, 1 to 1 000 000 000. Required. |
 | `[supervision] silence_ms` | The longest gap between two bus messages of an outgoing route. Required, above 0, when the manifest has an `out` route: without it a dead publisher's last dataset would be sent for ever. |
 | `[supervision] stagnation_ms` | The longest time an outgoing route's `alive_field` may keep one value. 0 or absent: not checked. |
@@ -98,7 +94,7 @@ Each `[[routes]]` entry:
 | `name` | Unique in the manifest. Required. |
 | `direction` | `in` (fieldbus to topic) or `out` (topic to fieldbus). Required. |
 | `shm_topic` | The hypha topic, non-empty. Required. |
-| `msg_type` | Optional `package/Name` of the message. Omit it to discover the schema purely from the driver node's live stream on `shm_topic`. |
+| `msg_type` | Optional `package/Name` guard. When set, the route is refused if the live stream on `shm_topic` carries another ROS type. |
 | `qos_depth` | Queue depth of an outgoing route's subscriber, at least 1. Default 4. |
 | `endpoint` | `{ kind = "<bridge>", ... }`: `kind` selects the bridge and any scalar keys (`string`, `int`, `float`, `bool`) pass to it. Built-in bridges: `udp` (`ip`, `port`), `trdp` (`com_id`, `ip`, `period_ms`), `canopen` (`node_id` 1 to 127). Required. |
 | `endianness` | `be` or `le` for the dataset's scalars. Default `be`; CANopen routes require `le`. |
@@ -183,8 +179,8 @@ The example manifests and a standalone C++ starter node (`hypha_custom_gateway`)
 
 - `sdtv2` integrity is refused until its reference vectors and safety requirements exist
   (#633). `kind = "none"` passes a safety trailer through as bytes.
-- A topic with no live stream and no `.msg` file cannot be bridged: no `.msg` is made from
-  a dataset, and no field is bound by name alone.
+- A topic with no live stream cannot be bridged: no schema is read from `.msg` files on disk,
+  no schema is invented from a dataset, and no field is bound by name alone.
 - Raw CAN, CAN-FD and DBC files.
 - A `direction = "bidirectional"` route: write one `in` and one `out` route.
 - Route counters on a topic, a `--check` mode and an `emit-msgs` tool.

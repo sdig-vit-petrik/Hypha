@@ -57,9 +57,6 @@ if(HYPHA_BUILD_TESTS)
   if(TARGET hypha_strict_warnings)
     target_link_libraries(test_hypha_gateway PRIVATE hypha_strict_warnings)
   endif()
-  target_compile_definitions(test_hypha_gateway PRIVATE
-    HYPHA_GATEWAY_EXAMPLE_MSG="${PROJECT_SOURCE_DIR}/examples/gateway/msg"
-    HYPHA_STANDARD_MSG="${PROJECT_SOURCE_DIR}/crates/hypha_msgs/msg")
   if(HYPHA_GATEWAY_SANITIZE AND NOT MSVC)
     target_compile_options(test_hypha_gateway PRIVATE
       -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)

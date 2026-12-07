@@ -1,8 +1,8 @@
 # Fieldbus gateway example
 
-This directory holds example manifests (`udp.toml`, `trdp.toml`, `canopen.toml`, `custom.toml`),
-sample `.msg` files (`msg/train_msgs/`), and a self-contained C++ starter node
-(`hypha_custom_gateway`) that links `hypha::gateway`.
+This directory holds example manifests (`udp.toml`, `trdp.toml`, `canopen.toml`, `custom.toml`)
+and a self-contained C++ starter node (`hypha_custom_gateway`) that links `hypha::gateway`.
+Schemas come directly from live peers on the bus; no `.msg` files are needed at run time.
 
 `hypha_custom_gateway` combines hypha's built-in `udpBridge()` with a minimal custom
 `hypha::gateway::Bridge` (`demo_bus` in `inc/demo_bus_bridge.h`) to show how an application

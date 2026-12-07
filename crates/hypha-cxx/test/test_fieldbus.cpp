@@ -1,6 +1,6 @@
-// The fieldbus facade over the C ABI: a manifest loads, one route compiles against a
-// live stream and one from a .msg search path, and both translate each way. The
-// translation rules are tested in crates/hypha_fieldbus.
+// The fieldbus facade over the C ABI: a manifest loads, routes compile against live
+// streams on the bus, and translate each way. The translation rules are tested in
+// crates/hypha_fieldbus.
 
 #include "hypha/fieldbus.h"
 #include "hypha/raw_publisher.h"
@@ -46,7 +46,7 @@ class Fieldbus : public ::testing::Test
 
 }  // namespace
 
-TEST_F(Fieldbus, ARouteCompilesFromTheMsgPathAndTranslatesBothWays)
+TEST_F(Fieldbus, AnExampleRouteCompilesAgainstALiveStreamAndTranslatesBothWays)
 {
     auto manifest =
         hypha::fieldbus::Manifest::load(std::string(HYPHA_GATEWAY_EXAMPLES) + "/udp.toml");
@@ -58,6 +58,14 @@ TEST_F(Fieldbus, ARouteCompilesFromTheMsgPathAndTranslatesBothWays)
     EXPECT_EQ(command.endpoint.kind, "udp");
     EXPECT_EQ(std::get<int64_t>(command.endpoint.params.at("port")), 5001);
     EXPECT_EQ(command.fields.at(1).bit, 7U);
+
+    const hypha::RawType doorCommand{
+        .dataType = "train_msgs/DoorCommand",
+        .md5 = "463afa8e607c5c1ba4db5cef92b85527",
+        .definition = "uint16 door_id\nbool release\nuint32 life_sign\n",
+    };
+    auto peer = hypha::rawPublisher(command.shmTopic, doorCommand);
+    ASSERT_TRUE(peer.has_value());
 
     auto plan = hypha::fieldbus::Plan::compile(*manifest, command);
     ASSERT_TRUE(plan.has_value()) << plan.error().reason;
@@ -98,8 +106,7 @@ TEST_F(Fieldbus, ARouteCompilesAgainstTheSchemaOfALiveStream)
     auto missing = hypha::fieldbus::Plan::compile(*manifest, route);
     ASSERT_FALSE(missing.has_value());
     EXPECT_EQ(missing.error().status, hypha::Status::NotAvailable);
-    EXPECT_NE(missing.error().reason.find("custom_msgs/LiveHeader"), std::string::npos)
-        << missing.error().reason;
+    EXPECT_NE(missing.error().reason.find(topic), std::string::npos) << missing.error().reason;
 
     const hypha::RawType header{
         .dataType = "custom_msgs/LiveHeader",
