@@ -537,16 +537,18 @@ fn message_stamp(simulated_time: bool) -> Option<i64> {
     }
 }
 
+/// The C form of a step's time: an absent gap or stamp is 0 with its flag cleared, as
+/// `HyphaCycleTime` documents.
 fn abi_time(time: CycleTime) -> HyphaCycleTime {
     HyphaCycleTime {
         scheduled_nanos: time.scheduled_nanos,
         callback_start_nanos: time.callback_start_nanos,
         capture_steady_nanos: time.capture_steady_nanos,
-        elapsed_nanos: time.elapsed_nanos,
+        elapsed_nanos: time.elapsed_nanos.unwrap_or(0),
         missed_periods: time.missed_periods,
-        has_elapsed: u8::from(time.has_elapsed),
+        has_elapsed: u8::from(time.elapsed_nanos.is_some()),
         at_deadline: u8::from(time.trigger_step.is_some_and(hypha_cycle::TriggerStep::is_deadline)),
-        message_stamp_nanos: time.message_stamp_nanos,
+        message_stamp_nanos: time.message_stamp_nanos.unwrap_or(0),
         message_stamp_valid: u8::from(time.message_stamp_valid),
     }
 }
