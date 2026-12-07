@@ -14,6 +14,8 @@ rustc --version
 result_step generated
 ./scripts/gen-ffi-header.sh --verify
 ./scripts/gen-mcap-reader-header.sh --verify
+# A changed C header needs a raised abi.revision.
+python3 -I scripts/check-abi-revision.py
 # docs/traceability.md is generated; every requirement has an entry and every test
 # reference names a test in the tree.
 result_step traceability
