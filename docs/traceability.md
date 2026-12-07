@@ -30,7 +30,7 @@ mode of class C, R or F there has at least one.
 | FSR-11 | FM-16, FM-17, FM-36, FM-73, FM-95, FM-101, FM-104, FM-106 | `hypha_cycle/input_supervision`, `cxx:test_input_supervision` |  |
 | FSR-12 |  | `hypha_node/runtime`, `cxx:test_subscriber` |  |
 | FSR-13 | FM-24, FM-32, FM-100, FM-103, FM-111 | `hypha_shm/waitset_wake_cadence`, `hypha_iceoryx2/notification`, `hypha_node/runtime`, `hypha_iceoryx2/waitset_wake_cadence`, `hypha_core/dispatch_batch_turn` | No test of `hypha_shm` makes a wake-up fail and reads its count. |
-| FSR-14 |  | `hypha_shm/housekeeping_creates_no_thread`, `hypha_iceoryx2/housekeeping_creates_no_thread`, `hypha_ffi/waitset_cross_thread_stop` |  |
+| FSR-14 |  | `hypha_shm/housekeeping_creates_no_thread`, `hypha_iceoryx2/housekeeping_creates_no_thread`, `hypha_node/runtime` |  |
 | FSR-15 | FM-33, FM-95, FM-104, FM-106, FM-111 | `hypha_core/timer_missed_count`, `hypha_core/timer_reset`, `hypha_time/cadence_policies` |  |
 | FSR-16 | FM-60, FM-62 | `hypha_time/clock`, `hypha_time/cross_process_monotonic`, `cxx:test_clock` |  |
 | FSR-17 |  | `hypha_node/runtime`, `cxx:test_clock_driver`, `cxx:test_time_jump` |  |
@@ -56,7 +56,7 @@ mode of class C, R or F there has at least one.
 | FSR-37 |  | `hypha_tools/playback_scenarios`, `hypha_core/timer_time_jump`, `hypha_node/runtime` |  |
 | FSR-38 | FM-05, FM-06, FM-34 | `hypha_cycle/*`, `hypha_node/runtime`, `hypha_ffi/cycle_*`, `cxx:test_cycle_node`, `cxx:test_cycle_step_faults` | No test makes a send fail after an earlier output of the same iteration was sent (FM-05). |
 | FSR-39 | FM-17, FM-19 | `hypha_cycle/input_supervision`, `cxx:test_input_supervision` |  |
-| FSR-46 | FM-37 | `hypha_ffi/waitset_cross_thread_refusals`, `hypha_ffi/waitset_claim` |  |
+| FSR-46 | FM-37 | `hypha_node/runtime`, `hypha_ffi/waitset_claim` |  |
 | FSR-41 |  | `hypha_node/runtime`, `hypha_ffi/abi_boundary_values`, `cxx:test_node_health` |  |
 
 ## Non-functional requirements

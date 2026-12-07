@@ -8,6 +8,7 @@
 mod common;
 use crate::common::attach;
 use crate::common::create_node;
+use crate::common::replay::create_waitset;
 use crate::common::unique;
 
 use std::os::raw::c_void;
@@ -21,12 +22,6 @@ const MAX_REGISTRATIONS: usize = 128;
 
 extern "C" fn ignore_interval(_missed: u64, _context: *mut c_void) -> HyphaCallbackResult {
     HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
-}
-
-unsafe fn create_waitset(node: *mut HyphaNode) -> *mut HyphaWaitSet {
-    let mut waitset = ptr::null_mut();
-    assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
-    waitset
 }
 
 unsafe fn attach_timer(waitset: *mut HyphaWaitSet) -> (HyphaStatus, HyphaAttachmentId) {
