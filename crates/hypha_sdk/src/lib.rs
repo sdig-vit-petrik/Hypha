@@ -114,7 +114,7 @@ pub use hypha_node::safe::pool_size;
 pub mod sys {
     #[cfg(target_os = "linux")]
     pub use hypha_node::safe::set_parent_death_signal;
-    pub use hypha_node::safe::{Policy, ReadOnlyMap, Scheduling, map_read_only, set_scheduling};
+    pub use hypha_node::safe::{Policy, Scheduling, set_scheduling};
 }
 
 pub use follow::{FollowError, Refusal, StreamFollower, StreamKey, StreamListings, StreamSelector};
