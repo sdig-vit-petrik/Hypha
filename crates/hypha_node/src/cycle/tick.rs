@@ -9,17 +9,16 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use hypha_cycle::{
-    BindingCapture, CycleRuntime, CycleTime, EmissionBudget, OutputError, StagedMessage,
-    counts_losses, is_short_history,
+    BindingCapture, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, OutputError,
+    StagedMessage, counts_losses, is_short_history,
 };
 
 use super::image::{
     CycleOutputs, EmissionView, ImageView, LentMessage, OutputBuffer, SupervisionCopy,
-    binding_report,
+    begin_supervision, binding_report,
 };
 use super::registration::{Cycle, CycleOutput, CycleStep};
 use super::source::{CycleInputSource, DrainClock};
-use super::state::CycleStepHandler;
 use super::types::{
     DeadlineRequest, HyphaCycleBindingHealth, HyphaCycleBindingView, HyphaCycleHealth,
     HyphaCycleHeldReport, HyphaCycleTime, HyphaSupervisionReport, StepCall,
@@ -52,18 +51,92 @@ pub(super) struct StepEnd<R> {
     pub(super) supervised: bool,
 }
 
-struct StepState<'a> {
-    step: &'a mut dyn CycleStepHandler,
-    frame: StepFrame<'a>,
-    /// The cycle's outputs. A reserve takes its loan from the output's publisher.
-    outputs: &'a [CycleOutput],
-    /// The end of the step, when it ran: its answer and the host monotonic duration of the
-    /// SDK step call.
-    outcome: &'a mut Option<StepEnd<(CallbackAction, u64)>>,
-    /// The `WaitSet` of the cycle: a failure the application requested holds the step's outputs.
-    waitset: &'a crate::waitset::HyphaWaitSet,
-    /// The host monotonic reading when the step returned: the transport stamp of its outputs.
-    returned_at: &'a std::cell::Cell<Option<i64>>,
+/// What a step has latched through its views so far: the part of [`EmissionView`] and
+/// [`ImageView`] that outlives one access. The views themselves borrow, so each access
+/// builds them again from the owned state and saves what they changed.
+#[derive(Default)]
+struct StepLatch {
+    /// A reserve with no commit yet.
+    open: bool,
+    /// The first emission error of the step.
+    error: Option<Error>,
+    /// What the step asked of its wake-up.
+    deadline: DeadlineRequest,
+    /// Whether the step changed the supervision of an input.
+    supervised: bool,
+}
+
+impl StepLatch {
+    /// Call `body` with the image of `captures` and an emission view onto `outputs`, and
+    /// keep what it latched.
+    fn access<R>(
+        &mut self,
+        frame: &mut StepFrame<'_>,
+        captures: &[BindingCapture],
+        emissions: &mut Vec<StagedMessage<Option<OutputBuffer>>>,
+        outputs: CycleOutputs<'_>,
+        budget: &mut EmissionBudget<'_>,
+        body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
+    ) -> R {
+        let mut emission = EmissionView::new(emissions, outputs, budget, &mut *frame.lent);
+        emission.triggered = frame.triggered;
+        emission.open = self.open;
+        emission.error = self.error;
+        emission.deadline = self.deadline;
+        let image = ImageView::new(
+            captures,
+            frame.inputs,
+            frame.input_options,
+            &*frame.supervision,
+            frame.is_replay,
+        );
+        image.supervised.set(self.supervised);
+        let answer = body(&image, &mut emission);
+        *self = Self {
+            open: emission.open,
+            error: emission.error,
+            deadline: emission.deadline,
+            supervised: image.supervised.get(),
+        };
+        answer
+    }
+
+    /// Close the step: a reservation it did not commit latches `InvalidState`, and a loan
+    /// it did not send goes back unsent.
+    fn close<R>(self, answer: R, lent: &mut Vec<Option<LentMessage>>) -> StepEnd<R> {
+        let error = match self.error {
+            None if self.open => Some(Error::InvalidState),
+            error => error,
+        };
+        lent.clear();
+        StepEnd { answer, error, deadline: self.deadline, supervised: self.supervised }
+    }
+}
+
+/// A step between its begin and its end, held in the step state of its cycle.
+///
+/// It owns what the two halves share: the iteration of `hypha_cycle`, the latch of the
+/// views, the step's time, and what the handler left.
+pub(super) struct OpenStep {
+    /// The iteration `begin_iteration` opened, or the status that failed its capture, in
+    /// which case no step runs.
+    iteration: Result<OpenIteration, i32>,
+    /// The timing the caller asked for, before the runtime derived the rest.
+    timing: CycleTime,
+    /// The framework time of the step, held on this thread while it runs.
+    step_nanos: i64,
+    /// Whether the step is a replay step.
+    is_replay: bool,
+    /// Whether the step is a triggered cycle's.
+    triggered: bool,
+    latch: StepLatch,
+    /// What the handler returned and the host monotonic duration of its call; `None` when
+    /// it did not run.
+    answer: Option<(CallbackAction, u64)>,
+    /// The host monotonic reading when the handler returned: the transport stamp of the
+    /// step's outputs.
+    returned_at: Option<i64>,
+    _step_time: hypha_time::StepTimeGuard,
 }
 
 /// One step of a committed cycle, as `call` asks. `set` is the `WaitSet` that owns `cycle`.
@@ -80,11 +153,23 @@ pub(crate) fn cycle_timer_tick(
         return CallbackAction::Fail(Error::InvalidState);
     };
     let state: &mut CycleStep = &mut state;
-    let Some(step) = state.callback.as_deref_mut() else {
+    if let Err(action) = begin_step(state, call) {
+        return action;
+    }
+    run_handler(state);
+    end_step(cycle, set, state)
+}
+
+/// The first half of a step: drain the inputs, capture, and open the step in `state`.
+///
+/// # Errors
+/// The action that fails the run, when the step does not begin: nothing is open then.
+fn begin_step(state: &mut CycleStep, call: StepCall) -> Result<(), CallbackAction> {
+    if state.callback.is_none() {
         // COVERAGE: the callback is `None` only while its cycle drops (`Drop for Cycle`), and
         // nothing ticks a cycle that is dropping.
-        return CallbackAction::Fail(Error::InvalidState);
-    };
+        return Err(CallbackAction::Fail(Error::InvalidState));
+    }
     let replay_cut = call.replay_cut();
     // A replay or triggered step finds its inputs drained by the dispatcher.
     let trigger_step = call.trigger_step();
@@ -94,24 +179,24 @@ pub(crate) fn cycle_timer_tick(
     {
         // COVERAGE: a host drain fails only on a transport receive fault (`CycleInputSource`
         // drain), which no test can cause; the step does not run and the run fails.
-        return CallbackAction::Fail(status);
+        return Err(CallbackAction::Fail(status));
     }
     let is_replay = replay_cut.is_some();
     let Ok(replay_cut_nanos) = replay_cut.map(u64::try_from).transpose() else {
         // COVERAGE: a replay cut is a simulated-time reading, and simulated time is never
         // negative (`clock_set_sim_time` refuses it and a `/clock` frame carries unsigned
         // seconds), so the conversion cannot fail.
-        return CallbackAction::Fail(Error::InvalidState);
+        return Err(CallbackAction::Fail(Error::InvalidState));
     };
-    let outputs: &[CycleOutput] = &state.outputs;
-    let runtime = &mut state.runtime;
     // One reading of the clock for the whole step. A replay step reads its deadline,
     // because the clock has not moved while the catch-up steps run.
     let stamp = replay_cut.or_else(|| message_stamp(hypha_time::is_sim_time()));
     // A wall clock before the Unix epoch gives no stamp, and the step's stamp is invalid.
     let step_nanos = stamp.unwrap_or(0);
+    // A step left open by an unwound tick drops its time guard before this one is held.
+    state.open = None;
     // Every line about this step carries the step's time.
-    let _step_time = hypha_time::StepTimeGuard::hold(step_nanos);
+    let step_time = hypha_time::StepTimeGuard::hold(step_nanos);
     let timing = CycleTime {
         scheduled_nanos: call.scheduled_nanos(),
         capture_steady_nanos: hypha_time::steady_now().nanos(),
@@ -120,44 +205,129 @@ pub(crate) fn cycle_timer_tick(
         trigger_step,
         ..CycleTime::default()
     };
-    let inputs = &state.inputs;
-    let input_options = &state.input_options;
-    let supervision = &mut state.supervision;
-    let emissions = &mut state.emissions;
-    let cycle_name = cycle.name();
-    let mut step_outcome = None;
-    let returned_at = std::cell::Cell::new(None);
-    let mut step_state = StepState {
-        step,
-        frame: StepFrame {
-            inputs,
-            input_options,
-            supervision,
-            lent: &mut state.lent,
-            is_replay,
-            triggered: trigger_step.is_some(),
-        },
-        outputs,
-        outcome: &mut step_outcome,
-        waitset: set,
-        returned_at: &returned_at,
-    };
-
-    let mut send_stamps: Option<(u64, u64)> = None;
-    let result = runtime.run_iteration_with_emissions(
+    let iteration =
+        state.runtime.begin_iteration(timing, || step_nanos, stamp, &mut state.emissions);
+    if let Ok(open) = &iteration {
+        let (captures, _) = state.runtime.open_parts(open);
+        begin_supervision(&mut state.supervision, captures);
+    }
+    state.open = Some(OpenStep {
+        iteration,
         timing,
-        || step_nanos,
-        stamp,
+        step_nanos,
+        is_replay,
+        triggered: trigger_step.is_some(),
+        latch: StepLatch::default(),
+        answer: None,
+        returned_at: None,
+        _step_time: step_time,
+    });
+    Ok(())
+}
+
+/// The middle of a step: call the SDK step on the views of the open step, if its capture
+/// succeeded. What it latched stays in the open step for [`end_step`].
+fn run_handler(state: &mut CycleStep) {
+    let CycleStep {
+        callback,
+        runtime,
+        inputs,
+        input_options,
+        supervision,
+        outputs,
         emissions,
-        |captures, time, emissions, budget| {
-            run_step(captures, time, emissions, budget, &mut step_state)
-        },
-        |index, loan| {
-            send_output(outputs, index, loan, (returned_at.get(), step_nanos), &mut send_stamps)
+        lent,
+        open,
+        ..
+    } = state;
+    let Some(open) = open.as_mut() else {
+        // COVERAGE: `begin_step` opened the step just before and nothing took it.
+        return;
+    };
+    let Ok(iteration) = &open.iteration else {
+        return;
+    };
+    let Some(step) = callback.as_deref_mut() else {
+        // COVERAGE: `begin_step` found the callback; nothing takes it in between.
+        return;
+    };
+    let abi_time = abi_time(iteration.time());
+    let (captures, mut budget) = runtime.open_parts(iteration);
+    let mut frame = StepFrame {
+        inputs,
+        input_options,
+        supervision,
+        lent,
+        is_replay: open.is_replay,
+        triggered: open.triggered,
+    };
+    let returned_at = &mut open.returned_at;
+    let answer = open.latch.access(
+        &mut frame,
+        captures,
+        emissions,
+        CycleOutputs::Live(outputs),
+        &mut budget,
+        |image, emission| {
+            let called_at = hypha_time::steady_now().nanos();
+            let answer = step.step(image, &abi_time, emission);
+            let returned = hypha_time::steady_now().nanos();
+            *returned_at = Some(returned);
+            // The monotonic clock never runs back, so the difference is never negative.
+            (answer, u64::try_from(returned.saturating_sub(called_at)).unwrap_or(0))
         },
     );
-    state.deadline_request =
-        step_outcome.as_ref().map_or(DeadlineRequest::Keep, |end| end.deadline);
+    open.answer = Some(answer);
+}
+
+/// The last half of a step: close the step, send what it staged, apply what it changed in
+/// the supervision, and store the health.
+fn end_step(
+    cycle: &Cycle,
+    set: &crate::waitset::HyphaWaitSet,
+    state: &mut CycleStep,
+) -> CallbackAction {
+    let CycleStep {
+        runtime,
+        inputs,
+        input_options,
+        supervision,
+        outputs,
+        emissions,
+        lent,
+        open,
+        port_names,
+        deadline_request,
+        ..
+    } = state;
+    let Some(OpenStep {
+        iteration,
+        timing,
+        step_nanos,
+        is_replay,
+        latch,
+        answer,
+        returned_at,
+        _step_time,
+        ..
+    }) = open.take()
+    else {
+        // COVERAGE: `begin_step` opens the step before every `end_step`.
+        return CallbackAction::Fail(Error::InvalidState);
+    };
+    let replay_cut_nanos = timing.replay_cut_nanos;
+    let step_outcome = answer.map(|answer| latch.close(answer, lent));
+    let result = match iteration {
+        Err(status) => Err(status),
+        Ok(iteration) => {
+            let stepped = step_result(set, emissions, step_outcome.as_ref());
+            let mut send_stamps: Option<(u64, u64)> = None;
+            runtime.end_iteration(iteration, stepped, emissions, |index, loan| {
+                send_output(outputs, index, loan, (returned_at, step_nanos), &mut send_stamps)
+            })
+        }
+    };
+    *deadline_request = step_outcome.as_ref().map_or(DeadlineRequest::Keep, |end| end.deadline);
 
     // A replay step that lost samples is not faithful, so it fails, after its
     // supervision and health are applied. Outside the lockstep nothing paces the inputs,
@@ -168,9 +338,9 @@ pub(crate) fn cycle_timer_tick(
         }
         _ => Ok(()),
     };
+    let cycle_name = cycle.name();
     // A step that changed no supervision left nothing to apply.
     if step_outcome.as_ref().is_some_and(|end| end.supervised) {
-        let port_names = &state.port_names;
         apply_supervision(runtime, supervision, |index, newly| {
             note_undecodable(cycle_name, inputs, port_names, index, newly);
         });
@@ -181,12 +351,45 @@ pub(crate) fn cycle_timer_tick(
         let period = if host_rate { u64::try_from(cycle.period_nanos()).unwrap_or(0) } else { 0 };
         runtime.record_step(duration_nanos, period);
     }
-    log_judgement_events(cycle_name, inputs, &state.port_names, input_options, runtime);
+    log_judgement_events(cycle_name, inputs, port_names, input_options, runtime);
     store_health(cycle, inputs, input_options, runtime, is_replay);
     match (result, fidelity) {
         (Err(status), _) => CallbackAction::Fail(Error::from_code(status)),
         (Ok(()), Err(status)) => CallbackAction::Fail(status),
         (Ok(()), Ok(())) => step_outcome.map_or(CallbackAction::Continue, |end| end.answer.0),
+    }
+}
+
+/// What the finished step means for its iteration: Ok to send what it staged, or the status
+/// that fails the iteration.
+///
+/// A latched emission error wins over a successful callback result. A callback
+/// that stops the run or continues with a status authorizes no publication.
+fn step_result(
+    set: &crate::waitset::HyphaWaitSet,
+    emissions: &mut Vec<StagedMessage<Option<OutputBuffer>>>,
+    end: Option<&StepEnd<(CallbackAction, u64)>>,
+) -> Result<(), i32> {
+    let Some(end) = end else {
+        // COVERAGE: the handler runs whenever the capture succeeded, and `begin_step`
+        // checked the callback; a step that did not run is not a success.
+        return Err(HyphaStatus::InvalidState as i32);
+    };
+    if set.failure_requested() {
+        emissions.clear();
+        return Err(HyphaStatus::ApplicationFailed as i32);
+    }
+    if let Some(error) = end.error {
+        return Err(error as i32);
+    }
+    // An unknown action of a C step is refused where it returns ([`CallbackAction::of_step`]).
+    match end.answer.0 {
+        CallbackAction::Continue => Ok(()),
+        CallbackAction::ContinueAfter(_) | CallbackAction::Stop | CallbackAction::StopAfter(_) => {
+            emissions.clear();
+            Ok(())
+        }
+        CallbackAction::Fail(error) => Err(error as i32),
     }
 }
 
@@ -216,70 +419,10 @@ pub(super) fn call_step<R>(
     budget: &mut EmissionBudget<'_>,
     body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
 ) -> StepEnd<R> {
-    let mut emission = EmissionView::new(emissions, outputs, budget, &mut *frame.lent);
-    emission.triggered = frame.triggered;
-    let image = ImageView::new(
-        captures,
-        frame.inputs,
-        frame.input_options,
-        &mut *frame.supervision,
-        frame.is_replay,
-    );
-    let answer = body(&image, &mut emission);
-    if emission.open && emission.error.is_none() {
-        emission.error = Some(Error::InvalidState);
-    }
-    emission.lent.clear();
-    StepEnd {
-        answer,
-        error: emission.error,
-        deadline: emission.deadline,
-        supervised: image.supervised.get(),
-    }
-}
-
-/// Call the SDK step and turn its answer into the emissions to dispatch.
-///
-/// A latched emission error wins over a successful callback result. A callback
-/// that stops the run or continues with a status authorizes no publication.
-fn run_step(
-    captures: &[BindingCapture],
-    time: CycleTime,
-    emissions: &mut Vec<StagedMessage<Option<OutputBuffer>>>,
-    budget: &mut EmissionBudget<'_>,
-    state: &mut StepState<'_>,
-) -> Result<(), i32> {
-    let abi_time = abi_time(time);
-    let step = &mut *state.step;
-    let outputs = CycleOutputs::Live(state.outputs);
-    let returned = state.returned_at;
-    let end =
-        call_step(&mut state.frame, captures, emissions, outputs, budget, |image, emission| {
-            let called_at = hypha_time::steady_now().nanos();
-            let answer = step.step(image, &abi_time, emission);
-            let returned_at = hypha_time::steady_now().nanos();
-            returned.set(Some(returned_at));
-            // The monotonic clock never runs back, so the difference is never negative.
-            (answer, u64::try_from(returned_at.saturating_sub(called_at)).unwrap_or(0))
-        });
-    let (answer, error) = (end.answer.0, end.error);
-    *state.outcome = Some(end);
-    if state.waitset.failure_requested() {
-        emissions.clear();
-        return Err(HyphaStatus::ApplicationFailed as i32);
-    }
-    if let Some(error) = error {
-        return Err(error as i32);
-    }
-    // An unknown action of a C step is refused where it returns ([`CallbackAction::of_step`]).
-    match answer {
-        CallbackAction::Continue => Ok(()),
-        CallbackAction::ContinueAfter(_) | CallbackAction::Stop | CallbackAction::StopAfter(_) => {
-            emissions.clear();
-            Ok(())
-        }
-        CallbackAction::Fail(error) => Err(error as i32),
-    }
+    begin_supervision(&mut *frame.supervision, captures);
+    let mut latch = StepLatch::default();
+    let answer = latch.access(frame, captures, emissions, outputs, budget, body);
+    latch.close(answer, &mut *frame.lent)
 }
 
 /// Apply what the finished step changed in the supervision of its inputs: the samples it

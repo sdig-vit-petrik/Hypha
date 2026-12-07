@@ -119,6 +119,24 @@ pub struct StagedMessage<T> {
     pub value: T,
 }
 
+/// An iteration between [`CycleRuntime::begin_iteration`] and [`CycleRuntime::end_iteration`].
+///
+/// It owns what the step needs of the begin: the step's time. The output counts the step
+/// spends are the runtime's ([`CycleRuntime::open_parts`]).
+#[must_use = "an open iteration is closed by `end_iteration`"]
+#[derive(Debug)]
+pub struct OpenIteration {
+    time: CycleTime,
+}
+
+impl OpenIteration {
+    /// The time of the step, with the fields the runtime derives.
+    #[must_use]
+    pub const fn time(&self) -> CycleTime {
+        self.time
+    }
+}
+
 struct BindingSlot {
     /// `None` for a disabled source, which has no history to read.
     history: Option<Arc<Mutex<CycleHistory>>>,
@@ -246,13 +264,16 @@ impl CycleRuntime {
     /// `emissions` is caller-owned staging. A failed step or validation drops every staged
     /// value unsent, so a loan in `T` is released; otherwise `send` receives them in order.
     ///
+    /// This is [`CycleRuntime::begin_iteration`], `step`, and [`CycleRuntime::end_iteration`]
+    /// in one call, for a driver that runs the step inside it.
+    ///
     /// # Errors
     ///
     /// Returns the status that failed the iteration: capture, step, emission
     /// validation, or the first output send the policy does not drop.
     pub fn run_iteration_with_emissions<ReadClock, S, D, T>(
         &mut self,
-        mut time: CycleTime,
+        time: CycleTime,
         callback_start: ReadClock,
         message_stamp: Option<i64>,
         emissions: &mut Vec<StagedMessage<T>>,
@@ -269,14 +290,40 @@ impl CycleRuntime {
         ) -> Result<(), i32>,
         D: FnMut(u32, T) -> Result<(), OutputError>,
     {
+        let open = self.begin_iteration(time, callback_start, message_stamp, emissions)?;
+        let (captures, mut budget) = self.open_parts(&open);
+        let result = step(captures, open.time, emissions, &mut budget);
+        self.end_iteration(open, result, emissions, send)
+    }
+
+    /// The first half of an iteration: capture inputs, read the clock through
+    /// `callback_start` (at most once, after capture), derive the step's time, set the
+    /// message stamp, clear `emissions` and zero the output counts. The step runs on the
+    /// [`OpenIteration`] ([`CycleRuntime::open_parts`]) and the driver closes it with
+    /// [`CycleRuntime::end_iteration`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the status that failed the capture. The iteration is then counted as failed
+    /// and nothing is open: the step does not run and there is no `end_iteration`.
+    pub fn begin_iteration<ReadClock, T>(
+        &mut self,
+        mut time: CycleTime,
+        callback_start: ReadClock,
+        message_stamp: Option<i64>,
+        emissions: &mut Vec<StagedMessage<T>>,
+    ) -> Result<OpenIteration, i32>
+    where
+        ReadClock: FnOnce() -> i64,
+    {
         let Ok(capture_steady_u64) = u64::try_from(time.capture_steady_nanos) else {
-            return self.fail(STATUS_INVALID_ARGUMENT);
+            return Err(self.failed(STATUS_INVALID_ARGUMENT));
         };
         let triggered = time.trigger_step.is_some();
         let clock = CaptureClock::of_step(time.replay_cut_nanos, triggered, capture_steady_u64);
         let sent_through = self.firing_sent_nanos(clock, time);
         if let Err(status) = self.capture_bindings(clock, sent_through, time) {
-            return self.fail(status);
+            return Err(self.failed(status));
         }
         let callback_start_nanos = callback_start();
         // Host time measures the gap on the monotonic clock, so a wall step cannot make it negative.
@@ -299,9 +346,39 @@ impl CycleRuntime {
         time.message_stamp_valid = message_stamp.is_some_and(message_stamp_fits_ros_time);
 
         emissions.clear();
-        let mut budget = EmissionBudget::new(&self.outputs, &mut self.output_counts);
+        // The step starts with no message counted.
+        EmissionBudget::reset(&self.outputs, &mut self.output_counts);
+        Ok(OpenIteration { time })
+    }
+
+    /// What the step of the open iteration `open` reads and may stage: the captures it
+    /// sees, and the output budget as the step has left it. Asking again after earlier
+    /// messages keeps their counts.
+    pub fn open_parts(&mut self, _open: &OpenIteration) -> (&[BindingCapture], EmissionBudget<'_>) {
+        (&self.captures, EmissionBudget::resume(&self.outputs, &mut self.output_counts))
+    }
+
+    /// The second half of an iteration: close `open` with the `result` of its step, then
+    /// send what the step staged. A failed step or validation drops every staged value
+    /// unsent, so a loan in `T` is released; otherwise `send` receives them in order.
+    ///
+    /// # Errors
+    ///
+    /// Returns the status that failed the iteration: step, emission validation, or the
+    /// first output send the policy does not drop.
+    pub fn end_iteration<T, D>(
+        &mut self,
+        open: OpenIteration,
+        result: Result<(), i32>,
+        emissions: &mut Vec<StagedMessage<T>>,
+        send: D,
+    ) -> Result<(), i32>
+    where
+        D: FnMut(u32, T) -> Result<(), OutputError>,
+    {
+        drop(open);
         // A failed step drops what it staged unsent, so no staged loan outlives it.
-        if let Err(status) = step(&self.captures, time, emissions, &mut budget) {
+        if let Err(status) = result {
             emissions.clear();
             return self.fail(status);
         }
@@ -486,12 +563,22 @@ impl CycleRuntime {
     }
 
     fn fail(&mut self, status: i32) -> Result<(), i32> {
+        Err(self.failed(status))
+    }
+
+    /// Count one failed iteration and return its status.
+    fn failed(&mut self, status: i32) -> i32 {
         self.health.callback_failures = self.health.callback_failures.wrapping_add(1);
-        Self::failure(status)
+        Self::nonzero(status)
     }
 
     fn failure(status: i32) -> Result<(), i32> {
-        Err(if status == 0 { STATUS_BACKEND } else { status })
+        Err(Self::nonzero(status))
+    }
+
+    /// A failure never reports success: status 0 becomes `STATUS_BACKEND`.
+    const fn nonzero(status: i32) -> i32 {
+        if status == 0 { STATUS_BACKEND } else { status }
     }
 }
 

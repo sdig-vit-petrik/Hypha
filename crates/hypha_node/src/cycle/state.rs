@@ -111,6 +111,8 @@ pub(crate) struct CycleStep {
     pub(crate) driver: Option<super::DriverSetup>,
     /// What the last step asked of its wake-up instant. The dispatcher takes it after the step.
     pub(crate) deadline_request: super::types::DeadlineRequest,
+    /// The step that has begun and not ended: `Some` only inside a tick.
+    pub(super) open: Option<super::tick::OpenStep>,
 }
 
 impl Cycle {

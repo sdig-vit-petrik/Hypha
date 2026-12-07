@@ -43,7 +43,7 @@ pub use replay_fidelity::{
     ReplayFidelity, TIME_BASE_BOUND_PERIODS, counts_losses, is_short_history,
 };
 pub use runtime::{
-    CycleHealth, CycleRuntime, CycleTime, EmissionBudget, OutputError, StagedMessage,
+    CycleHealth, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, OutputError, StagedMessage,
 };
 pub use schema::{ResolvedIdentity, SchemaFailure, SchemaHealth, SchemaState, SchemaTransport};
 pub use supervision::{FAULT_STAGNANT, FAULT_STALE, Supervision, SupervisionLimits};
