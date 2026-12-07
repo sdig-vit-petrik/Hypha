@@ -452,7 +452,9 @@ impl HyphaSubscriber {
 }
 
 pub(crate) fn host_now_nanos() -> u64 {
-    u64::try_from(hypha_time::steady_now().nanos()).unwrap_or(0)
+    // The monotonic clock counts from a fixed start and is never negative.
+    u64::try_from(hypha_time::steady_now().nanos())
+        .unwrap_or_else(|_| hypha_sys::fail_stop("the steady clock read a negative time"))
 }
 
 /// Validate one received sample. Every rejection is counted before it is returned and

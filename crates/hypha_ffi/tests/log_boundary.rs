@@ -87,13 +87,29 @@ fn write_accepts_null_text_with_zero_length() {
 
 /// Runs in its own process under nextest: the module table is process-wide.
 #[test]
-fn module_register_past_256_returns_the_default_identifier() {
-    for index in 0..300_u32 {
-        let _id = register(&format!("abi_fill_{index}"));
-    }
-    assert_eq!(register("abi_one_more"), 0, "a new name past the limit gets `default`");
-    let name = "bad name";
+fn module_register_past_256_is_refused_with_a_reason() {
     let mut id: HyphaLogModule = 7;
+    let mut name = String::new();
+    let mut status = HyphaStatus::Ok;
+    for index in 0..300_u32 {
+        name = format!("abi_fill_{index}");
+        id = 7;
+        status =
+            unsafe { hypha_log_module_register(name.as_ptr().cast(), name.len(), &raw mut id) };
+        if status != HyphaStatus::Ok {
+            break;
+        }
+    }
+    assert_eq!(status, HyphaStatus::ResourceLimit, "a new name past the limit is refused");
+    assert_eq!(id, 7, "a refusal leaves `out` untouched");
+    let mut reason = [0_u8; 256];
+    let mut len = 0_usize;
+    let read = unsafe { hypha_last_error(reason.as_mut_ptr().cast(), reason.len(), &raw mut len) };
+    assert_eq!(read, HyphaStatus::Ok);
+    let reason = std::str::from_utf8(reason.get(..len).expect("a length in range")).expect("utf-8");
+    assert!(reason.contains("256 modules") && reason.contains(&name), "{reason}");
+    assert_eq!(register("abi_fill_0"), register("abi_fill_0"), "a known name still resolves");
+    let name = "bad name";
     let status =
         unsafe { hypha_log_module_register(name.as_ptr().cast(), name.len(), &raw mut id) };
     assert_eq!(status, HyphaStatus::InvalidArgument);

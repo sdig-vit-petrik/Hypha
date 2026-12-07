@@ -108,8 +108,11 @@ pub(crate) fn cycle_timer_tick(
     // One reading of the clock for the whole step. A replay step reads its deadline,
     // because the clock has not moved while the catch-up steps run.
     let stamp = replay_cut.or_else(|| message_stamp(hypha_time::is_sim_time()));
-    // A wall clock before the Unix epoch gives no stamp, and the step's stamp is invalid.
-    let step_nanos = stamp.unwrap_or(0);
+    // A wall clock before the Unix epoch gives no stamp, and the step's stamp is invalid
+    // (`HyphaCycleTime::message_stamp_valid`, and the step still runs). Framework time is then
+    // the clock's own reading, which `hypha_time` clamps to zero for such a clock: the zero is
+    // the clock's value, not a stand-in.
+    let step_nanos = stamp.unwrap_or_else(|| hypha_time::wall_now().nanos());
     // Every line about this step carries the step's time.
     let _step_time = hypha_time::StepTimeGuard::hold(step_nanos);
     let timing = CycleTime {

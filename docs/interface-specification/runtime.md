@@ -317,8 +317,9 @@ no user-space buffer; each line is written on the thread that logs.
   budget of every callback of that node (0: no warning line), and two nodes of one process
   may differ in it though the rest of the table must be equal. execution-model.md §5.
 - Modules: `default` is registered at start as identifier 0. The engine keeps at
-  most 256 modules; past that a new name (from the C ABI, the Rust `log` facade or a
-  framework report) writes under `default`, with no warning. A module's level is
+  most 256 modules; past that `hypha_log_module_register` refuses a new name with
+  `HYPHA_STATUS_RESOURCE_LIMIT` and records the reason (`hypha_last_error`), and the C++
+  SDK, the Rust `log` facade and a framework report write that name under `default`. A module's level is
   `log.module.<name>.level`, else `log.level`; `enabled = false` is `off`.
 - Lines: the prefix is `[<UTC wall time>]`, then under simulated time
   `[sim <seconds>]` (the step's time on the thread of a running cycle step, else the
