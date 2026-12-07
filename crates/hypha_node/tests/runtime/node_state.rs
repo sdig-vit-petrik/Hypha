@@ -1,5 +1,5 @@
-//! What a node reports of its inputs in `~/state` when its cycles cannot be read: the `WaitSet`
-//! is lent to its owner, or no step has run. The judgement rules are tested in
+//! What a node reports of its inputs in `~/state` while its `WaitSet` is lent to its owner, or
+//! before a step has judged them. The judgement rules are tested in
 //! `src/node_state.rs`.
 
 use hypha_node::cycle::HyphaCycleInputMode::Latest;
@@ -16,7 +16,7 @@ fn verdicts(state: &NodeState) -> Vec<(&str, u8)> {
 }
 
 #[test]
-fn a_required_input_whose_cycle_cannot_be_read_never_arrived_until_a_step_judges_it() {
+fn a_required_input_never_arrived_until_a_step_judges_it() {
     let bus = Bus::new("state_inputs");
     let (topic, publisher, subscriber) = bus.topic(4);
     let lease = bus.lease();
@@ -25,8 +25,8 @@ fn a_required_input_whose_cycle_cannot_be_read_never_arrived_until_a_step_judges
     let cycle = cycle(set, 5 * MS);
     cycle.bind(set, &input, Latest, 1).expect("a required input");
     safe::cycle_commit(set, cycle.id).expect("a commit");
-    // The `WaitSet` is lent: the node cannot read its cycle, so the input never arrived.
-    let unread = safe::node_state(&bus.node);
+    // No step has judged the input yet, though the `WaitSet` is lent: it never arrived.
+    let unread = safe::node_state(&bus.node).expect("a readable state");
     assert_eq!(unread.state, NodeState::WAITING);
     assert_eq!(verdicts(&unread), [(topic.as_str(), RequiredInput::NEVER_ARRIVED)]);
 
@@ -34,7 +34,25 @@ fn a_required_input_whose_cycle_cannot_be_read_never_arrived_until_a_step_judges
     assert!(run_until(set, || cycle.steps() > 0 && cycle.binding(0).held.received_total > 0));
     drop(lease);
     // The `WaitSet` is back in the node: the cycle's last step judges the input.
-    let judged = safe::node_state(&bus.node);
+    let judged = safe::node_state(&bus.node).expect("a readable state");
     assert_eq!(judged.state, NodeState::INPUTS_USABLE);
     assert_eq!(verdicts(&judged), [(topic.as_str(), RequiredInput::USABLE)]);
+}
+
+#[test]
+fn an_input_that_arrived_is_not_waiting_while_the_waitset_is_lent() {
+    let bus = Bus::new("state_lent");
+    let (topic, publisher, subscriber) = bus.topic(4);
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let input = source(set, Some(subscriber));
+    let cycle = cycle(set, 5 * MS);
+    cycle.bind(set, &input, Latest, 1).expect("a required input");
+    safe::cycle_commit(set, cycle.id).expect("a commit");
+    send(&publisher, &[1]);
+    assert!(run_until(set, || cycle.steps() > 0 && cycle.binding(0).held.received_total > 0));
+    // The lease is still held: the owner of the `WaitSet` reads the node's state.
+    let state = safe::node_state(&bus.node).expect("a readable state");
+    assert_eq!(state.state, NodeState::INPUTS_USABLE);
+    assert_eq!(verdicts(&state), [(topic.as_str(), RequiredInput::USABLE)]);
 }

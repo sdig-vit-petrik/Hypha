@@ -45,14 +45,6 @@ pub(crate) enum WaitSetSlot {
 }
 
 impl WaitSetSlot {
-    /// The `WaitSet` held here, if one is.
-    pub(crate) fn held(&self) -> Option<&HyphaWaitSet> {
-        match self {
-            Self::Held(set) => Some(set),
-            Self::Absent | Self::Lent | Self::Closed => None,
-        }
-    }
-
     /// Close the slot for a node that is destroyed, and hand out what it held.
     pub(crate) fn close(&mut self) -> Option<Box<HyphaWaitSet>> {
         match std::mem::replace(self, Self::Closed) {

@@ -2,7 +2,7 @@
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use hypha_cycle::StagedMessage;
 use hypha_wire::ros_time::check_clock_value;
@@ -72,6 +72,41 @@ pub struct Cycle {
     pub(crate) id: CycleId,
     pub(crate) snapshots: Arc<CycleSnapshots>,
     pub(crate) step: RefCell<CycleStep>,
+    /// Keeps the snapshots in the node's list while this cycle lives. Last, so it goes after
+    /// the input rows `step` holds: a row never names a cycle the list lacks.
+    pub(crate) _listed: Listed,
+}
+
+/// The snapshots of the cycles of a node, by name: what `~/state` reads. The node owns
+/// the list, so reading it needs neither the `WaitSet` slot (lent to a Rust owner) nor
+/// the `WaitSet`'s cycle list (borrowed by a configuration call).
+#[derive(Default)]
+pub(crate) struct CycleList(Mutex<Vec<Weak<CycleSnapshots>>>);
+
+impl CycleList {
+    /// List `snapshots` until the result drops.
+    pub(crate) fn add(self: &Arc<Self>, snapshots: &Arc<CycleSnapshots>) -> Listed {
+        let weak = Arc::downgrade(snapshots);
+        crate::locked(&self.0).push(weak.clone());
+        Listed { list: Arc::clone(self), snapshots: weak }
+    }
+
+    /// The snapshots of the cycle called `name`.
+    pub(crate) fn find(&self, name: &str) -> Option<Arc<CycleSnapshots>> {
+        crate::locked(&self.0).iter().filter_map(Weak::upgrade).find(|held| held.name == name)
+    }
+}
+
+/// One cycle's place in the node's [`CycleList`], released when it drops.
+pub(crate) struct Listed {
+    list: Arc<CycleList>,
+    snapshots: Weak<CycleSnapshots>,
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        crate::locked(&self.list.0).retain(|held| !Weak::ptr_eq(held, &self.snapshots));
+    }
 }
 
 /// The counters of one input's source that `~/state` reports.

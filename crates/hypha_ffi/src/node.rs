@@ -189,7 +189,8 @@ pub unsafe extern "C" fn hypha_node_set_checks(
 ///
 /// `out_len` receives the length. When `capacity` is smaller, nothing is copied and
 /// `TooLarge` is returned. `out` may be null only when `capacity` is 0. The caller owns
-/// `out`.
+/// `out`. `InvalidState`: the state of a required input cannot be read; the reason is
+/// `hypha_last_error`, and no verdict is made up for the input.
 ///
 /// # Safety
 /// `node` is live. `out` is null or `capacity` writable bytes. `out_len` points to a
@@ -205,9 +206,10 @@ pub unsafe extern "C" fn hypha_node_state(
         // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let session = unsafe { handle_ref(node) }?;
+        let state = node_state(session)?;
         // SAFETY: `out` is null or `capacity` writable bytes, and `out_len` points to a
         // writable `size_t` (`# Safety` of this function).
-        unsafe { write_encoded(&node_state(session), out, capacity, out_len) }
+        unsafe { write_encoded(&state, out, capacity, out_len) }
     })
 }
 

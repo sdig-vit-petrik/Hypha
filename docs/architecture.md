@@ -280,7 +280,9 @@ at its cycle's last capture: the verdict (usable, also when an Arrivals port had
 new sample; stale; or never arrived), the stale fault and the age come from it, and
 the `ok` bit adds the rest (an unwired or advisory input is ok, else ok means usable
 and not stagnant). `hypha_node_state` reads the verdict and the `ok` bit of each input
-that counts for health.
+that counts for health. The node lists the snapshots of its cycles, so the read needs no
+step and no `WaitSet` slot. An input whose cycle the node cannot read gives `InvalidState`,
+never a verdict.
 Bindings of one topic give one input with the worst verdict. The node is `WAITING`
 while a binding that never arrived is not ok, else `DEGRADED` while any is not ok:
 a stagnant input degrades the node. A check that the

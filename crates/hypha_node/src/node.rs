@@ -33,6 +33,8 @@ pub struct HyphaNode {
     pub(crate) timeline: Box<dyn crate::timeline::Timeline>,
     /// Committed cycles of this node. A node with a clock driver runs no other cycle.
     pub(crate) committed_cycles: std::sync::atomic::AtomicUsize,
+    /// The snapshots of every cycle of this node, for `~/state`.
+    pub(crate) cycle_list: std::sync::Arc<crate::cycle::CycleList>,
     /// True while a committed cycle of this node drives `/clock`.
     pub(crate) drives_clock: std::sync::atomic::AtomicBool,
     pub(crate) schema: crate::schema::SchemaState,
@@ -274,6 +276,7 @@ pub fn node_create(
         default_waitset: std::sync::Mutex::new(crate::waitset::WaitSetSlot::Absent),
         timeline,
         committed_cycles: std::sync::atomic::AtomicUsize::new(0),
+        cycle_list: std::sync::Arc::default(),
         drives_clock: std::sync::atomic::AtomicBool::new(false),
         schema: crate::schema::SchemaState::default(),
         slow_callback_ms,

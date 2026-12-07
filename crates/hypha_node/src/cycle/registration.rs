@@ -41,7 +41,8 @@ pub fn cycle_create(
         Arc::new(CycleSnapshots { name: name.to_owned(), period_nanos, ..Default::default() });
     // Nothing refuses the create from here: the caller's context changes owner.
     let step = CycleStep { callback: Some(adopt(id, &snapshots)), ..CycleStep::default() };
-    let cycle = Cycle { id, snapshots, step: RefCell::new(step) };
+    let listed = set.node().cycle_list.add(&snapshots);
+    let cycle = Cycle { id, snapshots, step: RefCell::new(step), _listed: listed };
     cycles.push(cycle);
     Ok(id)
 }
