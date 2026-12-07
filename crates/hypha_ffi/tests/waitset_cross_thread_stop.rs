@@ -170,6 +170,37 @@ fn a_subscriber_released_by_its_creator_is_still_dispatched_until_detach() {
     unsafe { hypha_node_destroy(node) };
 }
 
+/// A run that waits with nothing due (one subscription, no timer, no deadline) has no limit
+/// on its wait: only a ring ends it. Another thread's `hypha_node_shutdown` rings it.
+#[test]
+fn another_thread_shuts_the_node_down_under_an_idle_run() {
+    let node = create_node(&unique("idle_shutdown"));
+    let waitset = unsafe { create_waitset(node) };
+    let (publisher, subscriber) =
+        unsafe { create_pubsub(node, &format!("/{}", unique("idle_shutdown")), 8) };
+    let attachment = unsafe { attach_subscription(waitset, subscriber) };
+
+    let handle = waitset as usize;
+    let runner = std::thread::spawn(move || {
+        let waitset = handle as *mut HyphaWaitSet;
+        let mut report =
+            HyphaWaitSetRunReport { reason: 9, status: 9, attachment: 9, slow_callbacks: 9 };
+        let status = unsafe { hypha_waitset_run(waitset, 0, &raw mut report) };
+        (status, report)
+    });
+    // A pause lets the run reach its wait; the result is the same if it has not yet.
+    std::thread::sleep(Duration::from_millis(50));
+    unsafe { hypha_node_shutdown(node) };
+    let (status, report) = runner.join().expect("the run thread finished");
+    assert_eq!(status, HyphaStatus::Ok);
+    assert_eq!(report.reason, HYPHA_RUN_REASON_STOPPED);
+
+    assert_eq!(unsafe { hypha_waitset_detach(waitset, attachment) }, HyphaStatus::Ok);
+    unsafe { hypha_subscriber_destroy(subscriber) };
+    unsafe { hypha_publisher_destroy(publisher) };
+    unsafe { hypha_node_destroy(node) };
+}
+
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
 extern "C" fn count_tick(_missed: u64, _context: *mut c_void) -> HyphaCallbackResult {

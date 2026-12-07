@@ -78,7 +78,7 @@ flowchart TD
     LOG --> TIME
 
     subgraph TRANSPORT_LAYER["Transport Backend (named once, by hypha_node)"]
-        NSHM["hypha_shm (Linux)<br/>pre-allocated segments, slot rings<br/>registry and wake-up sockets"]
+        NSHM["hypha_shm (Linux)<br/>pre-allocated segments, slot rings<br/>registry and futex wake-ups"]
         IOX2["hypha_iceoryx2 (macOS, Windows)<br/>ipc_threadsafe::Service<br/>zero-copy loan allocator"]
     end
 

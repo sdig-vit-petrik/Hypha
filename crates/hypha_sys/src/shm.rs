@@ -23,9 +23,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Internal shared mapping of a file region. Unmapped on drop.
 #[derive(Debug)]
-struct RawMapping {
-    start: NonNull<u8>,
-    len: usize,
+pub(crate) struct RawMapping {
+    pub(crate) start: NonNull<u8>,
+    pub(crate) len: usize,
 }
 
 // SAFETY: `RawMapping` is private and only exposed through `AtomicMapping` (atomic views),
@@ -37,7 +37,12 @@ unsafe impl Send for RawMapping {}
 unsafe impl Sync for RawMapping {}
 
 impl RawMapping {
-    fn map(file: &File, offset: u64, len: usize, writable: bool) -> std::io::Result<Self> {
+    pub(crate) fn map(
+        file: &File,
+        offset: u64,
+        len: usize,
+        writable: bool,
+    ) -> std::io::Result<Self> {
         let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
         let file_len = file.metadata()?.len();
         let end = offset.checked_add(u64::try_from(len).map_err(|_| invalid())?);

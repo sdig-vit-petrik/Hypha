@@ -16,17 +16,17 @@
 //!   checks before it opens services.
 //! - [`shm`]: the shared memory of the native transport `hypha_shm`: mappings, atomic and
 //!   slot views, pre-allocation (Linux).
-//! - [`poll`]: the timed wait of a `WaitSet` on its wake-up socket (Linux).
+//! - [`bell`]: the wait word of a `WaitSet`, a futex in a mapped file (Linux).
 //!
 //! `hypha_time`, `hypha_log`, `hypha_iceoryx2`, `hypha_shm` and `hypha_node` depend on this
 //! crate. Each `unsafe` block does one operation.
 
+#[cfg(target_os = "linux")]
+pub mod bell;
 mod clock;
 mod file;
 mod liveness;
 mod map;
-#[cfg(target_os = "linux")]
-pub mod poll;
 mod process;
 mod resources;
 pub mod shm;

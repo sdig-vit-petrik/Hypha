@@ -1,7 +1,7 @@
 //! Each deadline a dispatcher names is offered to the native wait before the wait ends.
 //!
 //! The run loop waits `time_until(deadline, now)` nanoseconds (`turn_state.rs`), and
-//! `hypha_sys::poll` hands that to `ppoll` unrounded (its unit test). This file checks the
+//! `hypha_sys::bell` hands that to `FUTEX_WAIT` unrounded (its unit test). This file checks the
 //! step between them: every turn asks the dispatcher for its deadline again, so one that an
 //! interval moved during a wait is the limit of the next wait. No assertion reads a clock.
 #![cfg(target_os = "linux")]
