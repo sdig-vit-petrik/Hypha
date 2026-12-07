@@ -497,7 +497,17 @@ fn every_builtin_type_reads_and_writes_as_a_scalar_and_in_arrays() {
         assert_eq!(read_scalar(type_name, &wire), Ok(value.clone()), "{type_name}");
         let tag = BUILTIN_TYPES.iter().copied().find(|builtin| *builtin == type_name).expect("tag");
         let one = || Value::Scalar(tag, value.clone());
+        // The walk reads an array of `uint8`, `byte` or `char` as raw bytes.
+        let raw = matches!(type_name, "byte" | "char" | "uint8");
+        let two = || {
+            if raw { Value::Bytes(tag, wire.repeat(2)) } else { Value::Array(vec![one(), one()]) }
+        };
         let tree = Value::Message(vec![
+            ("one".to_owned(), one()),
+            ("many".to_owned(), two()),
+            ("pair".to_owned(), two()),
+        ]);
+        let elements = Value::Message(vec![
             ("one".to_owned(), one()),
             ("many".to_owned(), Value::Array(vec![one(), one()])),
             ("pair".to_owned(), Value::Array(vec![one(), one()])),
@@ -515,6 +525,9 @@ fn every_builtin_type_reads_and_writes_as_a_scalar_and_in_arrays() {
         let mut written = Vec::new();
         write_tree(&mut schema, "test_msgs/All", &tree, &mut written).expect(type_name);
         assert_eq!(written, message, "{type_name}");
+        written.clear();
+        write_tree(&mut schema, "test_msgs/All", &elements, &mut written).expect(type_name);
+        assert_eq!(written, message, "{type_name} as elements");
         let zeroed = encode_scalar(type_name, &zero_scalar(type_name)).expect(type_name);
         assert!(zeroed.iter().all(|byte| *byte == 0), "{type_name} zero is all zero bytes");
     }

@@ -1,4 +1,5 @@
-//! CDR, the serialization of ROS 2, to the ROS 1 serialization of hypha, driven by the
+//! CDR, the serialization of ROS 2, read into the value tree of the shared codec
+//! ([`crate::msg_reflect`]), which writes the ROS 1 serialization of hypha, driven by the
 //! ROS 1 definition of a type.
 //!
 //! The two encodings hold the same fields in the same order. They differ in four ways:
@@ -15,8 +16,8 @@
 //! rosbag2 records. Any other encapsulation, a message that ends early, or one with more
 //! than its trailing alignment left over is an error that names what was found.
 
-use hypha_sdk::msgdef::resolve::SpecSet;
-use hypha_sdk::msgdef::spec::{Field, FieldType, Multiplicity, TypeName};
+use crate::msg_reflect::{MessageSchema, ReflectedField, Value, builtin_name, write_tree};
+use crate::msg_scalar::{ScalarValue, fixed_width, read_scalar};
 
 /// Bytes of the CDR encapsulation header in front of every message.
 const ENCAPSULATION: usize = 4;
@@ -47,6 +48,8 @@ pub enum CdrError {
     MissingType(String),
     /// A count or a size does not fit this machine.
     TooLarge,
+    /// The shared codec refused a value it was given.
+    Codec(String),
 }
 
 impl std::fmt::Display for CdrError {
@@ -70,21 +73,21 @@ impl std::fmt::Display for CdrError {
             }
             Self::MissingType(name) => write!(formatter, "no definition of {name}"),
             Self::TooLarge => write!(formatter, "a count or a size does not fit this machine"),
+            Self::Codec(reason) => write!(formatter, "{reason}"),
         }
     }
 }
 
 impl std::error::Error for CdrError {}
 
-/// The ROS 1 encoding of `cdr`, a CDR message of type `root`, whose definition and those
-/// of the types it names are in `specs`. Every `std_msgs/Header` in it gets `header_seq`
-/// as its `seq`.
+/// The ROS 1 encoding of `cdr`, a CDR message of type `root` (`package/Type`) of
+/// `schema`. Every `std_msgs/Header` in it gets `header_seq` as its `seq`.
 ///
 /// # Errors
 /// A [`CdrError`] that says what in the message could not be read.
 pub fn transcode(
-    specs: &SpecSet,
-    root: &TypeName,
+    schema: &mut MessageSchema,
+    root: &str,
     cdr: &[u8],
     header_seq: u32,
 ) -> Result<Vec<u8>, CdrError> {
@@ -98,20 +101,15 @@ pub fn transcode(
         return Err(CdrError::Truncated { offset: 0, needed: ENCAPSULATION });
     }
     let mut reader = Reader { data: cdr, position: ENCAPSULATION };
-    // A ROS 1 message is never larger than its CDR one, but strings shrink by one byte.
-    let mut out = Vec::with_capacity(cdr.len());
-    let transcoder = Transcoder { specs, header_seq };
-    transcoder.message(&mut reader, &mut out, root)?;
+    let tree = message(schema, &mut reader, root, header_seq)?;
     let left = cdr.len().saturating_sub(reader.position);
     if left > MAX_TRAILING_PADDING {
         return Err(CdrError::Trailing(left));
     }
+    // A ROS 1 message is never larger than its CDR one, but strings shrink by one byte.
+    let mut out = Vec::with_capacity(cdr.len());
+    write_tree(schema, root, &tree, &mut out).map_err(CdrError::Codec)?;
     Ok(out)
-}
-
-struct Transcoder<'s> {
-    specs: &'s SpecSet,
-    header_seq: u32,
 }
 
 /// A read cursor over one CDR message; `position` counts from the message's first byte.
@@ -169,110 +167,85 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The size in bytes of a primitive, `None` for a string, a time, a duration or a message.
-const fn primitive_size(field_type: &FieldType) -> Option<usize> {
-    match field_type {
-        FieldType::Bool
-        | FieldType::Byte
-        | FieldType::Char
-        | FieldType::Int8
-        | FieldType::UInt8 => Some(1),
-        FieldType::Int16 | FieldType::UInt16 => Some(2),
-        FieldType::Int32 | FieldType::UInt32 | FieldType::Float32 => Some(4),
-        FieldType::Int64 | FieldType::UInt64 | FieldType::Float64 => Some(8),
-        FieldType::Text | FieldType::Time | FieldType::Duration | FieldType::Message(_) => None,
-    }
-}
-
-fn push_u32(out: &mut Vec<u8>, value: u32) {
-    out.extend_from_slice(&value.to_le_bytes());
-}
-
-impl Transcoder<'_> {
-    fn message(
-        &self,
-        reader: &mut Reader<'_>,
-        out: &mut Vec<u8>,
-        name: &TypeName,
-    ) -> Result<(), CdrError> {
-        let spec = self.specs.get(name).ok_or_else(|| CdrError::MissingType(name.full()))?;
-        let is_header = name.package == "std_msgs" && name.name == "Header";
-        for field in &spec.fields {
-            if is_header && field.name == "seq" && field.field_type == FieldType::UInt32 {
-                // ROS 2's header has no sequence number.
-                push_u32(out, self.header_seq);
-                continue;
-            }
-            self.field(reader, out, field)?;
-        }
-        Ok(())
-    }
-
-    fn field(
-        &self,
-        reader: &mut Reader<'_>,
-        out: &mut Vec<u8>,
-        field: &Field,
-    ) -> Result<(), CdrError> {
-        let count = match field.multiplicity {
-            Multiplicity::Unit => return self.value(reader, out, &field.field_type),
-            Multiplicity::Fixed(count) => count,
-            Multiplicity::Variable => {
-                let count = reader.length()?;
-                push_u32(out, u32::try_from(count).map_err(|_| CdrError::TooLarge)?);
-                count
-            }
+fn message(
+    schema: &mut MessageSchema,
+    reader: &mut Reader<'_>,
+    type_name: &str,
+    header_seq: u32,
+) -> Result<Value, CdrError> {
+    let fields =
+        schema.fields_for(type_name).ok_or_else(|| CdrError::MissingType(type_name.to_owned()))?;
+    let is_header = type_name == "std_msgs/Header";
+    let mut values = Vec::with_capacity(fields.len());
+    for field in fields.iter() {
+        let value = if is_header && field.name == "seq" && field.type_name == "uint32" {
+            // ROS 2's header has no sequence number.
+            Value::Scalar("uint32", ScalarValue::UInt(header_seq.into()))
+        } else {
+            field_value(schema, reader, field, header_seq)?
         };
-        if primitive_size(&field.field_type) == Some(1) {
-            // Bytes need no alignment: copy them whole, a point cloud's data included.
-            out.extend_from_slice(reader.take(count)?);
-            return Ok(());
-        }
-        for _ in 0..count {
-            self.value(reader, out, &field.field_type)?;
-        }
-        Ok(())
+        values.push((field.name.clone(), value));
     }
+    Ok(Value::Message(values))
+}
 
-    fn value(
-        &self,
-        reader: &mut Reader<'_>,
-        out: &mut Vec<u8>,
-        field_type: &FieldType,
-    ) -> Result<(), CdrError> {
-        match field_type {
-            FieldType::Text => {
-                let length = reader.length()?;
-                let bytes = reader.take(length)?;
-                // The length counts the terminating NUL; an empty CDR string may be 0.
-                let text = bytes.strip_suffix(&[0]).unwrap_or(bytes);
-                push_u32(out, u32::try_from(text.len()).map_err(|_| CdrError::TooLarge)?);
-                out.extend_from_slice(text);
-            }
-            FieldType::Time => {
-                let second = reader.i32()?;
-                let nanosecond = reader.u32()?;
-                let second = u32::try_from(second).map_err(|_| CdrError::NegativeTime(second))?;
-                push_u32(out, second);
-                push_u32(out, nanosecond);
-            }
-            FieldType::Duration => {
-                let second = reader.i32()?;
-                let nanosecond = reader.u32()?;
-                let nanosecond = i32::try_from(nanosecond)
-                    .map_err(|_| CdrError::DurationNanoseconds(nanosecond))?;
-                out.extend_from_slice(&second.to_le_bytes());
-                out.extend_from_slice(&nanosecond.to_le_bytes());
-            }
-            FieldType::Message(name) => self.message(reader, out, name)?,
-            primitive => {
-                // Both encodings are little-endian: only the alignment differs.
-                let size = primitive_size(primitive).ok_or(CdrError::TooLarge)?;
-                out.extend_from_slice(reader.primitive(size)?);
-            }
-        }
-        Ok(())
+fn field_value(
+    schema: &mut MessageSchema,
+    reader: &mut Reader<'_>,
+    field: &ReflectedField,
+    header_seq: u32,
+) -> Result<Value, CdrError> {
+    if !field.is_array {
+        return value(schema, reader, &field.type_name, header_seq);
     }
+    let count = if field.is_fixed_length { field.array_length } else { reader.length()? };
+    if let (Some(1), Some(tag)) = (fixed_width(&field.type_name), builtin_name(&field.type_name)) {
+        // Bytes need no alignment: copy them whole, a point cloud's data included.
+        return Ok(Value::Bytes(tag, reader.take(count)?.to_vec()));
+    }
+    let mut items = Vec::new();
+    for _ in 0..count {
+        items.push(value(schema, reader, &field.type_name, header_seq)?);
+    }
+    Ok(Value::Array(items))
+}
+
+fn value(
+    schema: &mut MessageSchema,
+    reader: &mut Reader<'_>,
+    type_name: &str,
+    header_seq: u32,
+) -> Result<Value, CdrError> {
+    let Some(tag) = builtin_name(type_name) else {
+        return message(schema, reader, type_name, header_seq);
+    };
+    let scalar = match type_name {
+        "string" => {
+            let length = reader.length()?;
+            let bytes = reader.take(length)?;
+            // The length counts the terminating NUL; an empty CDR string may be 0.
+            ScalarValue::Text(bytes.strip_suffix(&[0]).unwrap_or(bytes).to_vec())
+        }
+        "time" => {
+            let second = reader.i32()?;
+            let nanosecond = reader.u32()?;
+            let second = u32::try_from(second).map_err(|_| CdrError::NegativeTime(second))?;
+            ScalarValue::Time(second, nanosecond)
+        }
+        "duration" => {
+            let second = reader.i32()?;
+            let nanosecond = reader.u32()?;
+            let nanosecond =
+                i32::try_from(nanosecond).map_err(|_| CdrError::DurationNanoseconds(nanosecond))?;
+            ScalarValue::Duration(second, nanosecond)
+        }
+        primitive => {
+            // Both encodings are little-endian: only the alignment differs.
+            let size = fixed_width(primitive).ok_or(CdrError::TooLarge)?;
+            read_scalar(primitive, reader.primitive(size)?).map_err(CdrError::Codec)?
+        }
+    };
+    Ok(Value::Scalar(tag, scalar))
 }
 
 #[cfg(test)]
@@ -283,7 +256,6 @@ impl Transcoder<'_> {
 )]
 mod tests {
     use hypha_sdk::message::EncodeInto;
-    use hypha_sdk::msgdef::resolve::SpecSet;
     use hypha_sdk::msgdef::spec::TypeName;
     use hypha_sdk::msgs::geometry_msgs::{Quaternion, Transform, TransformStamped, Vector3};
     use hypha_sdk::msgs::sensor_msgs::{Imu, PointCloud2, PointField};
@@ -293,6 +265,7 @@ mod tests {
 
     use super::{CdrError, transcode};
     use crate::msg_library::MessageLibrary;
+    use crate::msg_reflect::MessageSchema;
 
     /// A CDR writer for the tests: little-endian plain CDR, each primitive aligned to its
     /// size from the end of the encapsulation header.
@@ -341,14 +314,14 @@ mod tests {
         }
     }
 
-    fn specs(types: &[(&str, &str)]) -> SpecSet {
+    fn schema(package: &str, name: &str) -> MessageSchema {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/hypha_msgs/msg");
-        let mut library = MessageLibrary::new(vec![path]);
-        for (package, name) in types {
-            library.resolve(&TypeName::new(package, name)).expect("a hypha message");
-        }
-        library.specs().clone()
+        let resolved = MessageLibrary::new(vec![path])
+            .resolve(&TypeName::new(package, name))
+            .expect("a hypha message");
+        MessageSchema::from_definition(&resolved.type_name, &resolved.definition)
+            .expect("a definition")
     }
 
     fn ros1<M: EncodeInto>(message: &M) -> Vec<u8> {
@@ -364,7 +337,7 @@ mod tests {
 
     #[test]
     fn an_imu_gets_its_header_sequence_and_loses_its_alignment() {
-        let specs = specs(&[("sensor_msgs", "Imu")]);
+        let mut schema = schema("sensor_msgs", "Imu");
         let covariance = [0.5, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5];
         let mut cdr = Cdr::new();
         // "base_link" leaves the cursor off 8: the quaternion's first double is padded.
@@ -389,13 +362,13 @@ mod tests {
             linear_acceleration: Vector3 { x: 0.0, y: 0.0, z: 9.81 },
             linear_acceleration_covariance: covariance,
         };
-        let root = TypeName::new("sensor_msgs", "Imu");
-        assert_eq!(transcode(&specs, &root, &cdr.0, 7), Ok(ros1(&expected)));
+        let root = "sensor_msgs/Imu";
+        assert_eq!(transcode(&mut schema, root, &cdr.0, 7), Ok(ros1(&expected)));
     }
 
     #[test]
     fn a_point_cloud_keeps_its_fields_and_copies_its_data_whole() {
-        let specs = specs(&[("sensor_msgs", "PointCloud2")]);
+        let mut schema = schema("sensor_msgs", "PointCloud2");
         let data: Vec<u8> = (0..32).collect();
         let mut cdr = Cdr::new();
         cdr.header(10, 20, "lidar").u32(1).u32(2).u32(2);
@@ -424,13 +397,13 @@ mod tests {
             data,
             is_dense: true,
         };
-        let root = TypeName::new("sensor_msgs", "PointCloud2");
-        assert_eq!(transcode(&specs, &root, &cdr.0, 0), Ok(ros1(&expected)));
+        let root = "sensor_msgs/PointCloud2";
+        assert_eq!(transcode(&mut schema, root, &cdr.0, 0), Ok(ros1(&expected)));
     }
 
     #[test]
     fn every_nested_header_gets_the_sequence() {
-        let specs = specs(&[("tf2_msgs", "TFMessage")]);
+        let mut schema = schema("tf2_msgs", "TFMessage");
         let mut cdr = Cdr::new();
         cdr.u32(2);
         for child in ["lidar", "camera"] {
@@ -446,58 +419,63 @@ mod tests {
             },
         };
         let expected = TFMessage { transforms: vec![transform("lidar"), transform("camera")] };
-        let root = TypeName::new("tf2_msgs", "TFMessage");
-        assert_eq!(transcode(&specs, &root, &cdr.0, 3), Ok(ros1(&expected)));
+        let root = "tf2_msgs/TFMessage";
+        assert_eq!(transcode(&mut schema, root, &cdr.0, 3), Ok(ros1(&expected)));
     }
 
     #[test]
     fn a_string_loses_its_terminator_and_an_empty_one_may_have_none() {
-        let specs = specs(&[("std_msgs", "String")]);
-        let root = TypeName::new("std_msgs", "String");
+        let mut schema = schema("std_msgs", "String");
+        let root = "std_msgs/String";
         let mut cdr = Cdr::new();
         cdr.text("hello");
         let expected = ros1(&Text { data: "hello".to_owned() });
-        assert_eq!(transcode(&specs, &root, &cdr.0, 0), Ok(expected));
+        assert_eq!(transcode(&mut schema, root, &cdr.0, 0), Ok(expected));
         let mut empty = Cdr::new();
         empty.u32(0);
-        assert_eq!(transcode(&specs, &root, &empty.0, 0), Ok(ros1(&Text { data: String::new() })));
+        assert_eq!(
+            transcode(&mut schema, root, &empty.0, 0),
+            Ok(ros1(&Text { data: String::new() }))
+        );
     }
 
     #[test]
     fn a_duration_keeps_its_sign() {
-        let specs = specs(&[("std_msgs", "Duration")]);
-        let root = TypeName::new("std_msgs", "Duration");
+        let mut schema = schema("std_msgs", "Duration");
+        let root = "std_msgs/Duration";
         let mut cdr = Cdr::new();
         cdr.i32(-3).u32(500);
         let expected = ros1(&Duration { data: RosDuration { secs: -3, nsecs: 500 } });
-        assert_eq!(transcode(&specs, &root, &cdr.0, 0), Ok(expected));
+        assert_eq!(transcode(&mut schema, root, &cdr.0, 0), Ok(expected));
         let mut huge = Cdr::new();
         huge.i32(1).u32(u32::MAX);
         assert_eq!(
-            transcode(&specs, &root, &huge.0, 0),
+            transcode(&mut schema, root, &huge.0, 0),
             Err(CdrError::DurationNanoseconds(u32::MAX))
         );
     }
 
     #[test]
     fn what_cannot_be_read_is_named() {
-        let specs = specs(&[("std_msgs", "Header")]);
-        let root = TypeName::new("std_msgs", "Header");
+        let mut schema = schema("std_msgs", "Header");
+        let root = "std_msgs/Header";
         let mut cdr = Cdr::new();
         cdr.header(1, 2, "frame");
         let big_endian = [&[0x00, 0x00, 0x00, 0x00][..], cdr.0.get(4..).expect("a body")].concat();
-        assert_eq!(transcode(&specs, &root, &big_endian, 0), Err(CdrError::Encapsulation([0, 0])));
+        assert_eq!(
+            transcode(&mut schema, root, &big_endian, 0),
+            Err(CdrError::Encapsulation([0, 0]))
+        );
         let short = cdr.0.get(..cdr.0.len() - 2).expect("a prefix");
-        assert!(matches!(transcode(&specs, &root, short, 0), Err(CdrError::Truncated { .. })));
+        assert!(matches!(transcode(&mut schema, root, short, 0), Err(CdrError::Truncated { .. })));
         let mut negative = Cdr::new();
         negative.header(-1, 0, "frame");
-        assert_eq!(transcode(&specs, &root, &negative.0, 0), Err(CdrError::NegativeTime(-1)));
+        assert_eq!(transcode(&mut schema, root, &negative.0, 0), Err(CdrError::NegativeTime(-1)));
         let mut trailing = cdr.0.clone();
         trailing.extend_from_slice(&[0; 12]);
-        assert_eq!(transcode(&specs, &root, &trailing, 0), Err(CdrError::Trailing(12)));
-        let unknown = TypeName::new("vendor_msgs", "Missing");
+        assert_eq!(transcode(&mut schema, root, &trailing, 0), Err(CdrError::Trailing(12)));
         assert_eq!(
-            transcode(&specs, &unknown, &cdr.0, 0),
+            transcode(&mut schema, "vendor_msgs/Missing", &cdr.0, 0),
             Err(CdrError::MissingType("vendor_msgs/Missing".to_owned()))
         );
     }

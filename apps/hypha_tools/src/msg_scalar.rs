@@ -48,6 +48,29 @@ pub fn integer_width(type_name: &str) -> Option<usize> {
     }
 }
 
+/// Byte width of a builtin on the wire, `None` for a `string`, which has a length
+/// prefix, and for any other type.
+#[must_use]
+pub fn fixed_width(type_name: &str) -> Option<usize> {
+    match type_name {
+        "bool" => Some(1),
+        "float32" => Some(4),
+        "float64" | "time" | "duration" => Some(8),
+        _ => integer_width(type_name),
+    }
+}
+
+/// The value of one byte of a one-byte builtin: `bool`, `byte`, `int8`, `uint8` or
+/// `char`. Any other type reads as unsigned.
+#[must_use]
+pub fn byte_scalar(type_name: &str, byte: u8) -> ScalarValue {
+    match type_name {
+        "bool" => ScalarValue::Bool(byte != 0),
+        "int8" | "byte" => ScalarValue::Int(i8::from_le_bytes([byte]).into()),
+        _ => ScalarValue::UInt(byte.into()),
+    }
+}
+
 fn is_signed(type_name: &str) -> bool {
     matches!(type_name, "int8" | "byte" | "int16" | "int32" | "int64")
 }
@@ -60,9 +83,9 @@ pub fn read_scalar(type_name: &str, wire: &[u8]) -> Result<ScalarValue, String> 
     let mut reader = Reader::new(wire);
     let failed = |cause: CodecError| format!("{type_name}: {cause}");
     let value = match type_name {
-        "bool" => ScalarValue::Bool(reader.read_u8().map_err(failed)? != 0),
-        "int8" | "byte" => ScalarValue::Int(reader.read_i8().map_err(failed)?.into()),
-        "uint8" | "char" => ScalarValue::UInt(reader.read_u8().map_err(failed)?.into()),
+        "bool" | "int8" | "byte" | "uint8" | "char" => {
+            byte_scalar(type_name, reader.read_u8().map_err(failed)?)
+        }
         "int16" => ScalarValue::Int(reader.read_i16().map_err(failed)?.into()),
         "uint16" => ScalarValue::UInt(reader.read_u16().map_err(failed)?.into()),
         "int32" => ScalarValue::Int(reader.read_i32().map_err(failed)?.into()),
