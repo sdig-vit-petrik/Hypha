@@ -7,7 +7,7 @@
 Shared-memory middleware for C++23 robotics nodes on one host.
 
 Hypha replaces the local ROS 1 data plane of a robot. Nodes talk through shared
-memory (`hypha_shm` on Linux, `iceoryx2` on macOS and Windows), with no master process. Messages are generated from ROS 1 `.msg` and `.srv` files.
+memory (`hypha_shm` on Linux and macOS), with no master process. Messages are generated from ROS 1 `.msg` and `.srv` files.
 Each input has a freshness rule. The runtime is Rust, shipped as one shared library
 (`libhypha_ffi`) under a C++23 SDK.
 
@@ -28,7 +28,7 @@ Network code runs only in the bridge processes.
 
 ## Requirements
 
-- Ubuntu 26.04 (amd64 or arm64). macOS works for development.
+- Ubuntu 26.04 (amd64 or arm64). macOS 14.4 or later works for development.
 - GCC or Clang with C++23, and CMake 3.24 or newer.
 - A Rust toolchain (`rust-toolchain.toml`), only to build Hypha itself. Applications are
   plain C++23.

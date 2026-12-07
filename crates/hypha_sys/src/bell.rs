@@ -1,4 +1,5 @@
-//! The wait word of a `WaitSet` (`docs/design/shm-transport.md` section 7), on Linux a futex.
+//! The wait word of a `WaitSet` (`docs/design/shm-transport.md` section 7): a futex on Linux,
+//! `os_sync_wait_on_address` on macOS (14.4 or later).
 //!
 //! A [`Bell`] is a mapped page of a file that the `WaitSet`'s owner and every sender map. Its
 //! first 32-bit word counts rings; the second says the owner has gone. A sender
@@ -14,6 +15,12 @@
 //! The wait and the wake are the only operating-system calls here, each in one private
 //! function of `os`, so that another system's implementation takes its place without a
 //! change of the safe API.
+//!
+//! Apple documents no `os_sync_*` call as async-signal-safe: its header and the `sigaction`
+//! man page of the SDK do not list one. A signal handler therefore does not wake on macOS
+//! ([`ring_all`] counts the rings only there); the wait of macOS ends after
+//! `os::STOP_POLL` instead, so a `WaitSet` whose thread the signal did not interrupt sees
+//! the stop at its next turn.
 
 use std::fs::File;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -159,28 +166,32 @@ impl Drop for Bell {
     }
 }
 
-/// Ring every enrolled bell of this process. Async-signal-safe: atomics and one wake call
-/// each, no lock, no allocation. A failed wake is ignored: nothing can be done about it.
-pub fn ring_all() {
+/// Ring every enrolled bell of this process. On Linux async-signal-safe: atomics and one wake
+/// call each, no lock, no allocation. A failed wake is ignored: nothing can be done about it.
+/// On macOS it makes no wake call when `from_handler`: no wake call there is documented as
+/// async-signal-safe, so a waiter finds the new count at its next wait (`os::STOP_POLL`).
+pub fn ring_all(from_handler: bool) {
     RINGING.fetch_add(1, Ordering::SeqCst);
     for slot in &WAITERS {
         let address = slot.load(Ordering::SeqCst);
         if address != 0 {
-            ring_address(address);
+            ring_address(address, from_handler);
         }
     }
     RINGING.fetch_sub(1, Ordering::SeqCst);
 }
 
 /// Ring the counter word at `address`, which a [`Bell`] enrolled.
-fn ring_address(address: usize) {
+fn ring_address(address: usize, from_handler: bool) {
     let word = std::ptr::with_exposed_provenance::<AtomicU32>(address);
     // SAFETY: `address` is the counter word of a mapped bell, aligned. The bell leaves
     // `WAITERS` and waits for `RINGING` to reach zero before it unmaps, and the caller raised
     // `RINGING` before it read `address`, so the mapping is live for this call.
     let word = unsafe { &*word };
     word.fetch_add(1, Ordering::AcqRel);
-    let _ = os::wake(word);
+    if !(from_handler && os::WAKE_UNSAFE_IN_HANDLER) {
+        let _ = os::wake(word);
+    }
 }
 
 /// The futex calls of Linux.
@@ -190,6 +201,9 @@ mod os {
     use std::time::Duration;
 
     use super::Waited;
+
+    /// `FUTEX_WAKE` is a system call and async-signal-safe.
+    pub(super) const WAKE_UNSAFE_IN_HANDLER: bool = false;
 
     /// The `futex` limit of a timeout, to the nanosecond.
     pub(super) fn timespec_of(timeout: Duration) -> libc::timespec {
@@ -261,13 +275,110 @@ mod os {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+/// The `os_sync_wait_on_address` calls of macOS 14.4 and later (`<os/os_sync_wait_on_address.h>`).
+#[cfg(target_os = "macos")]
+mod os {
+    use std::ffi::{c_int, c_void};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+
+    use super::Waited;
+
+    /// Apple lists no `os_sync_*` call as async-signal-safe, so a handler does not wake.
+    pub(super) const WAKE_UNSAFE_IN_HANDLER: bool = true;
+
+    /// The longest a wait lasts: a stop that no wake announced (a signal on another thread)
+    /// is seen after this much at most. `Bell::wait` returns `TimedOut` then; the caller
+    /// looks for work and for the stop, and waits again.
+    const STOP_POLL: Duration = Duration::from_secs(1);
+
+    /// `OS_CLOCK_MACH_ABSOLUTE_TIME`, the one clock of the timeout calls.
+    const CLOCK_MACH_ABSOLUTE_TIME: u32 = 32;
+    /// `OS_SYNC_WAIT_ON_ADDRESS_SHARED` and `OS_SYNC_WAKE_BY_ADDRESS_SHARED`: the word is in
+    /// memory that several processes map.
+    const SHARED: u32 = 1;
+    /// The size of the wait word, in bytes.
+    const WORD_BYTES: usize = 4;
+
+    unsafe extern "C" {
+        fn os_sync_wait_on_address_with_timeout(
+            addr: *mut c_void,
+            value: u64,
+            size: usize,
+            flags: u32,
+            clockid: u32,
+            timeout_ns: u64,
+        ) -> c_int;
+        fn os_sync_wake_by_address_all(addr: *mut c_void, size: usize, flags: u32) -> c_int;
+    }
+
+    /// Wait on `word` while it holds `seen`, shared between processes, for `timeout` at most
+    /// ([`STOP_POLL`] when none or longer).
+    pub(super) fn wait(
+        word: &AtomicU32,
+        seen: u32,
+        timeout: Option<Duration>,
+    ) -> std::io::Result<Waited> {
+        let timeout = timeout.map_or(STOP_POLL, |timeout| timeout.min(STOP_POLL));
+        if timeout.is_zero() {
+            // The call refuses a zero timeout: look at the word, as a zero wait does.
+            let changed = word.load(Ordering::Acquire) != seen;
+            return Ok(if changed { Waited::Rung } else { Waited::TimedOut });
+        }
+        let nanoseconds = u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX);
+        // SAFETY: `word` is a live, aligned 32-bit word; the call reads it and nothing else;
+        // the flags, the size and the clock are the documented ones.
+        let result = unsafe {
+            os_sync_wait_on_address_with_timeout(
+                word.as_ptr().cast(),
+                u64::from(seen),
+                WORD_BYTES,
+                SHARED,
+                CLOCK_MACH_ABSOLUTE_TIME,
+                nanoseconds,
+            )
+        };
+        if result >= 0 {
+            return Ok(Waited::Rung);
+        }
+        let cause = std::io::Error::last_os_error();
+        match cause.raw_os_error() {
+            Some(libc::ETIMEDOUT) => Ok(Waited::TimedOut),
+            // The header: an interruption, or a transient failure (low memory) that the caller
+            // is to retry after it reads the word again, which every caller does.
+            Some(libc::EINTR | libc::EFAULT | libc::ENOMEM) => Ok(Waited::Interrupted),
+            // COVERAGE: the word, size, flags and clock are valid for the whole call, so the
+            // kernel refuses with no other error (EINVAL) than one a test cannot make.
+            _ => Err(cause),
+        }
+    }
+
+    /// Wake every waiter on `word`, shared between processes.
+    pub(super) fn wake(word: &AtomicU32) -> std::io::Result<()> {
+        // SAFETY: `word` is a live, aligned 32-bit word; the call looks up the waiters of its
+        // address and neither reads nor writes through it.
+        let result =
+            unsafe { os_sync_wake_by_address_all(word.as_ptr().cast(), WORD_BYTES, SHARED) };
+        if result == 0 {
+            return Ok(());
+        }
+        let cause = std::io::Error::last_os_error();
+        // ENOENT: no waiter, which a ring finds most of the time.
+        if cause.raw_os_error() == Some(libc::ENOENT) {
+            return Ok(());
+        }
+        // COVERAGE: a valid word makes the wake succeed; EINVAL cannot be made.
+        Err(cause)
+    }
+}
+
+#[cfg(test)]
 #[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 mod tests {
     use std::fs::File;
     use std::time::Duration;
 
-    use super::{Bell, Waited, os::timespec_of};
+    use super::{Bell, Waited};
 
     fn bell_file(label: &str) -> (std::path::PathBuf, File) {
         let path =
@@ -283,8 +394,10 @@ mod tests {
         (path, file)
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_timeout_reaches_the_futex_to_the_nanosecond() {
+        use super::os::timespec_of;
         let cases: [(Duration, libc::time_t, libc::c_long); 4] = [
             (Duration::ZERO, 0, 0),
             (Duration::from_nanos(1_300_000), 0, 1_300_000),
@@ -303,6 +416,7 @@ mod tests {
         let bell = Bell::map(&file).expect("map");
         let seen = bell.current();
         assert_eq!(bell.wait(seen, Some(Duration::ZERO)).expect("wait"), Waited::TimedOut);
+        assert_eq!(bell.wait(seen, Some(Duration::from_nanos(1))).expect("wait"), Waited::TimedOut);
         bell.ring().expect("ring");
         assert_eq!(bell.current(), seen.wrapping_add(1), "a ring counts once");
         assert_eq!(bell.wait(seen, None).expect("wait"), Waited::Rung, "a ring since `seen`");

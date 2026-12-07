@@ -11,8 +11,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hypha_core::port::TopicSpec;
-#[cfg(not(target_os = "linux"))]
-use hypha_iceoryx2::Iox2Transport as BackendTransport;
 use hypha_node::cycle::HyphaCycleTime;
 use hypha_node::safe::{
     self, CallbackAction, CycleSnapshots, CycleStepHandler, EmissionView,
@@ -22,7 +20,6 @@ use hypha_node::safe::{
 use hypha_node::{
     HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HyphaCycleBindingOptions, HyphaCycleInputMode,
 };
-#[cfg(target_os = "linux")]
 use hypha_shm::Transport as BackendTransport;
 use hypha_testkit::{unique_name, wait_until};
 

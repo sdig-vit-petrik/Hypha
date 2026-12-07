@@ -24,7 +24,7 @@ CLI and Antigravity use these same rules.
 
 ## Architecture
 
-- `crates/hypha_node` alone depends on a transport backend: `hypha_shm` on Linux, `hypha_iceoryx2` on other systems (module `backend`). No Rust crate depends on `hypha_ffi`; `scripts/check-deps.sh` checks the rules. It holds the node runtime as safe Rust functions; `crates/hypha_ffi` holds only the C wrappers over them. Nodes, apps, tools, examples, and the C++ SDK must use framework APIs.
+- `crates/hypha_node` alone depends on a transport backend: `hypha_shm` on Linux and macOS (module `backend`; `hypha_iceoryx2` is unused until #654 step 2 removes it). No Rust crate depends on `hypha_ffi`; `scripts/check-deps.sh` checks the rules. It holds the node runtime as safe Rust functions; `crates/hypha_ffi` holds only the C wrappers over them. Nodes, apps, tools, examples, and the C++ SDK must use framework APIs.
 - Shared runtime logic belongs below the C ABI in Rust. A backend header under `include/hypha/backend/` exists where it adds ownership or conversion, and a public C++ header may call a C function whose arguments it already holds; C++ stays a thin facade. Keep the dynamic `libhypha_ffi` as the deliverable.
 - C++ SDK ergonomics and performance take priority. Keep existing Rust bindings correct when the ABI changes, but new capabilities need no matching Rust facade in the same change.
 - Replace old mechanisms rather than add compatibility paths. An ABI change updates the header, `abi.revision`, affected SDKs, and tests together.
@@ -46,7 +46,7 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 | Simulated time, replay lockstep, clock driver, replay rules | `hypha_replay` (behind `hypha_node::timeline`) | `hypha_node`, `hypha_cycle`, `hypha_ffi` |
 | Logging engine | `hypha_log` | `hypha_ffi`, `apps/` |
 | Fieldbus manifest, transfer plan, dataset integrity, route supervision | `hypha_fieldbus` (bound to the node in `hypha_node::fieldbus`) | `hypha_ffi`, `hypha-cxx`, `apps/hypha_gateway` |
-| Native shared-memory transport on Linux: segments, rings, registry, wake-ups, QoS, loans | `hypha_shm` | any other crate or `apps/` |
+| Native shared-memory transport on Linux and macOS: segments, rings, registry, wake-ups, QoS, loans | `hypha_shm` | any other crate or `apps/` |
 | iceoryx2 services, QoS, loans (macOS, Windows) | `hypha_iceoryx2` | any other crate or `apps/` |
 | Node runtime, WaitSet, safe Rust API | `hypha_node` (`safe`) | `hypha_ffi` (C wrappers only) |
 | Rust SDK of the tools | `hypha_sdk` (over `hypha_node::safe`, installs `hypha_replay`) | `hypha_node`, `apps/` |
@@ -89,5 +89,5 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 - The owner's own hypha stack may be running on the host (`pgrep -fl "hypha launch"`). `cargo nextest` and ctest put each test in a bus domain of its own; a plain `cargo test` on the host needs `HYPHA_DOMAIN=t_<name>`. Never clear a domain outside `t_`.
 - The full gate (`./test.sh --clean` and `./check.sh`) runs only when the owner asks for it: before a release, or after a wide refactor. `develop` may break between gates; fix it forward in the next change. A failure in a wide run that the change does not touch gets its own issue, not a rerun of everything.
 - The PR's Checks section names the targeted runs; Not run says "full gate". Reserve "all green" for the full gate.
-- Transport tests need writable shared-memory paths: `/dev/shm` on Linux (`hypha_shm`), `/tmp/iceoryx2` on macOS. After a capacity change, clear stale segments with `./clean-shm.sh`.
+- Transport tests need writable shared-memory paths (`hypha_shm`): `/dev/shm` on Linux, `/tmp` on macOS. After a capacity change, clear stale segments with `./clean-shm.sh`.
 - Verify behavior with a binary or bus traffic when the change affects runtime behavior. A source review alone has missed replay ordering, topic rates, and stalled UI loops here.

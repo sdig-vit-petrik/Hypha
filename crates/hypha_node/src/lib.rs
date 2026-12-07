@@ -1,7 +1,7 @@
 //! Safe Rust node runtime for hypha (`hypha_node::safe`).
 //!
-//! Only this crate depends on the transport backend (`hypha_shm` on Linux,
-//! `hypha_iceoryx2` elsewhere; module `backend`) and on `hypha_sys`. `hypha_ffi` wraps
+//! Only this crate depends on the transport backend (`hypha_shm`; module `backend`) and on
+//! `hypha_sys`. `hypha_ffi` wraps
 //! `hypha_node::safe` as the C ABI; the Rust SDK of the tools, the crate `hypha_sdk`,
 //! calls the same functions.
 //!

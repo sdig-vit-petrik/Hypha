@@ -254,7 +254,7 @@ mod tests {
             slot_size: slot_size(64),
             subscribers: 2,
             ring_capacity: 2,
-            page: 4096,
+            page: usize::try_from(hypha_sys::shm::page_size()).expect("a page"),
         }
     }
 

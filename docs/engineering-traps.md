@@ -198,8 +198,10 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
     and the frame CRC detects neither (`docs/architecture.md` §3.4).
   `/dev/shm` must hold the sum of the publishers' `.data` segments that gets
   written: a segment is a sparse tmpfs file, and a write past the free space
-  stops the process with SIGBUS. On Linux the process first writes one line that names the
-  full `/dev/shm` (`crates/hypha_sys/src/signal.rs`). Freed slots are reused last-in first-out, so
+  stops the process with SIGBUS. The process first writes one line that names the full
+  shared-memory directory (`crates/hypha_sys/src/signal.rs`). On macOS the directory is `/tmp`,
+  on the disk's file system, and `com.apple.tmp_cleaner` deletes files there that nothing
+  accessed, changed or modified for 3 days, so a domain left idle that long loses its files. Freed slots are reused last-in first-out, so
   only the samples held at one moment are resident; a full pool is every subscriber
   queue full. A bounded publisher whose full pool exceeds the free space at creation
   logs `may need <n> bytes of shared memory`: slots × (104 B of headers + payload,
