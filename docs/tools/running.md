@@ -190,9 +190,9 @@ hypha clean                     the domain of HYPHA_DOMAIN, the domain "none" wh
 
 A process that ends without cleanup (a crash, a kill) leaves its domain's resources behind, and
 a segment made by another hypha build or with other limits fails the next open
-(`docs/engineering-traps.md`). `hypha clean` removes every resource of a domain nobody uses. On Linux
-a domain is one directory, `/dev/shm/hypha` for the domain "none" and `/dev/shm/hypha-<domain>` for
-another, and `hypha clean` removes it whole. On other systems (iceoryx2) it removes the shared-memory
+(`docs/engineering-traps.md`). `hypha clean` removes every resource of a domain nobody uses. A domain
+is one directory, `/dev/shm/hypha` for the domain "none" and `/dev/shm/hypha-<domain>` for
+another (under `/tmp` on macOS), and `hypha clean` removes it whole. For iceoryx2 leftovers it removes the shared-memory
 objects that `/tmp/iox2*.shm_state` names and the services, node files, sockets and schema files under
 `/tmp/iceoryx2`; it matches names inside the per-node directories `nodes/<id>/`, which several domains
 share, and removes such a directory only once it is empty. It kills nothing.

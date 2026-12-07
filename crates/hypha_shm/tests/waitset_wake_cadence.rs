@@ -1,5 +1,4 @@
 //! A `WaitSet` wakes for its timers and its notifications alone: nothing polls.
-#![cfg(target_os = "linux")]
 #![expect(
     clippy::expect_used,
     clippy::arithmetic_side_effects,

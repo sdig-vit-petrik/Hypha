@@ -1,5 +1,4 @@
 //! A subscription with a malformed wildcard pattern is refused at creation.
-#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_core::port::{PortError, TopicSpec};

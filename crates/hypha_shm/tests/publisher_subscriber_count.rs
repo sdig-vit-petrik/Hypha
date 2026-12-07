@@ -1,5 +1,4 @@
 //! A publisher reports how many subscribers are connected to its topic.
-#![cfg(target_os = "linux")]
 
 use hypha_core::port::TopicSpec;
 use hypha_shm::Transport;

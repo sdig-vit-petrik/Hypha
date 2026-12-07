@@ -1,5 +1,4 @@
 //! A ring from one mapping of a bell wakes a thread that waits on another.
-#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 
 use std::sync::Arc;

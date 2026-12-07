@@ -302,18 +302,49 @@ pub fn page_size() -> u64 {
 
 /// Reserve the blocks of the `len` bytes of `file` at `offset`, growing it to their end, so
 /// a later write into a mapping of them cannot fail for want of space (no SIGBUS on a full
-/// `/dev/shm`).
+/// file system).
+///
+/// On macOS the reservation is of `len` bytes for the file, not of that range: `fcntl`
+/// `F_PREALLOCATE` has no position inside a file that is sized already. The sum of the
+/// reservations of a file is the sum of its ranges, which the callers reserve once each.
 ///
 /// # Errors
-/// The failure of `posix_fallocate`, `ENOSPC` when the file system is full.
-#[cfg(target_os = "linux")]
+/// The failure of `posix_fallocate` or `F_PREALLOCATE`, `ENOSPC` when the file system is full.
 pub fn preallocate(file: &File, offset: u64, len: u64) -> std::io::Result<()> {
     let invalid = |_| std::io::Error::from(std::io::ErrorKind::InvalidInput);
-    let offset = libc::off_t::try_from(offset).map_err(invalid)?;
-    let len = libc::off_t::try_from(len).map_err(invalid)?;
+    let start = libc::off_t::try_from(offset).map_err(invalid)?;
+    let bytes = libc::off_t::try_from(len).map_err(invalid)?;
+    reserve(file, start, bytes)
+}
+
+#[cfg(target_os = "linux")]
+fn reserve(file: &File, offset: libc::off_t, len: libc::off_t) -> std::io::Result<()> {
     // SAFETY: a plain system call on a valid open file descriptor; no memory is passed.
     let result = unsafe { libc::posix_fallocate(file.as_raw_fd(), offset, len) };
     if result == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(result)) }
+}
+
+#[cfg(target_os = "macos")]
+fn reserve(file: &File, offset: libc::off_t, len: libc::off_t) -> std::io::Result<()> {
+    let mut store = libc::fstore_t {
+        fst_flags: libc::F_ALLOCATEALL,
+        fst_posmode: libc::F_PEOFPOSMODE,
+        fst_offset: 0,
+        fst_length: len,
+        fst_bytesalloc: 0,
+    };
+    // SAFETY: `F_PREALLOCATE` reads and writes the `fstore_t` this call passes, a live local,
+    // and nothing else; the descriptor is valid.
+    let result = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut store) };
+    if result == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // `posix_fallocate` grows the file to the end of the range, and never shortens it.
+    let end = u64::try_from(offset.saturating_add(len)).unwrap_or(u64::MAX);
+    if file.metadata()?.len() < end {
+        file.set_len(end)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -326,7 +357,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use super::{AtomicMapping, ReadMapping, SlotPool, page_size};
+    use super::{AtomicMapping, ReadMapping, SlotPool, page_size, preallocate};
 
     fn file_of(len: u64, label: &str) -> (std::path::PathBuf, std::fs::File) {
         let path =
@@ -340,6 +371,23 @@ mod tests {
             .expect("create");
         file.set_len(len).expect("size");
         (path, file)
+    }
+
+    /// A reservation grows a file to the end of its range and never shortens one that is
+    /// longer; a range that cannot be expressed is refused.
+    #[test]
+    fn a_reservation_grows_a_file_to_the_end_of_its_range_and_never_shortens_it() {
+        let page = page_size();
+        let (path, file) = file_of(0, "reserve");
+        preallocate(&file, 0, page).expect("a page");
+        assert_eq!(file.metadata().expect("metadata").len(), page);
+        preallocate(&file, page, page).expect("the next page");
+        assert_eq!(file.metadata().expect("metadata").len(), page * 2);
+        preallocate(&file, 0, page).expect("a page already there");
+        assert_eq!(file.metadata().expect("metadata").len(), page * 2, "never shortened");
+        let refused = preallocate(&file, u64::MAX, 1).expect_err("an offset past the signed range");
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
+        std::fs::remove_file(path).expect("remove");
     }
 
     #[test]

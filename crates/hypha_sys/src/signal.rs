@@ -19,14 +19,12 @@ static INSTALL: Once = Once::new();
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 static EARLIER_INTERRUPT: EarlierHandler = EarlierHandler::new();
 static EARLIER_TERMINATE: EarlierHandler = EarlierHandler::new();
-#[cfg(target_os = "linux")]
 static EARLIER_BUS: EarlierHandler = EarlierHandler::new();
 
 /// The line written when the process takes SIGBUS.
-#[cfg(target_os = "linux")]
 const SHARED_MEMORY_EXHAUSTED: &[u8] =
-    b"hypha: this process is ending on SIGBUS, most likely because shared memory (/dev/shm) is full; \
-    free /dev/shm (stale iox2* segments, with the domain stopped) and restart it\n";
+    b"hypha: this process is ending on SIGBUS, most likely because shared memory (/dev/shm on Linux, /tmp on macOS) is full; \
+    free it (`hypha clean` with the domain stopped) and restart it\n";
 
 /// The signature of a handler installed with `SA_SIGINFO`.
 type InfoHandler = extern "C" fn(c_int, *mut libc::siginfo_t, *mut c_void);
@@ -43,11 +41,12 @@ pub fn stop_requested() -> bool {
 /// a signal did not interrupt (the signal ran on another thread) learns of the stop by the
 /// wake.
 ///
-/// Async-signal-safe: one atomic swap, and atomics and a wake call for each waiting `WaitSet`.
+/// Async-signal-safe: one atomic swap, and atomics and, on Linux, a wake call for each
+/// waiting `WaitSet`. On macOS no wake call is documented as async-signal-safe, so a
+/// `WaitSet` learns of the stop at its next wait of `bell::os::STOP_POLL` at most.
 pub fn request_stop() -> bool {
     let repeated = STOP_REQUESTED.swap(true, Ordering::AcqRel);
-    #[cfg(target_os = "linux")]
-    crate::bell::ring_all();
+    crate::bell::ring_all(true);
     repeated
 }
 
@@ -89,7 +88,6 @@ pub fn install() {
     INSTALL.call_once(|| {
         install_for(libc::SIGINT, &EARLIER_INTERRUPT);
         install_for(libc::SIGTERM, &EARLIER_TERMINATE);
-        #[cfg(target_os = "linux")]
         install_bus_error();
     });
 }
@@ -117,13 +115,12 @@ fn set_action(signal: c_int, handler: libc::sighandler_t, flags: c_int) -> bool 
 }
 
 /// Installs the SIGBUS handler, keeping the handler that was in place before it.
-#[cfg(target_os = "linux")]
 fn install_bus_error() {
     let Some(previous) = current_action(libc::SIGBUS) else {
         // COVERAGE: `sigaction` reads the action of a valid signal such as SIGBUS without
         // fail; an error would leave the process with no SIGBUS handler and a stderr line.
         eprintln!(
-            "hypha: cannot read the handler of SIGBUS; a full /dev/shm ends the process silently"
+            "hypha: cannot read the handler of SIGBUS; a full shared-memory directory ends the process silently"
         );
         return;
     };
@@ -139,7 +136,7 @@ fn install_bus_error() {
         // COVERAGE: `sigaction` accepts a handler for SIGBUS, which can be caught; a refusal
         // would leave the process with no SIGBUS handler and a stderr line.
         eprintln!(
-            "hypha: cannot install the handler of SIGBUS; a full /dev/shm ends the process silently"
+            "hypha: cannot install the handler of SIGBUS; a full shared-memory directory ends the process silently"
         );
     }
 }
@@ -179,7 +176,6 @@ extern "C" fn on_stop_signal(signal: c_int, info: *mut libc::siginfo_t, context:
 
 /// The SIGBUS handler: one line to standard error, the earlier handler if any, then the
 /// default action and the signal raised again. Async-signal-safe.
-#[cfg(target_os = "linux")]
 // COVERAGE: this handler runs only in a process that the raised SIGBUS then ends, so the
 // counters of its lines are never written; tests/bus_error_line.rs checks its output. It
 // stands last, because a mark at this level covers every item below it.
@@ -203,7 +199,6 @@ extern "C" fn on_bus_error(signal: c_int, info: *mut libc::siginfo_t, context: *
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failed call is a test failure")]
 mod tests {
     use std::sync::atomic::Ordering;
 
@@ -238,8 +233,10 @@ mod tests {
         assert!(!set_action(libc::SIGKILL, handler, 0), "the kernel refuses SIGKILL");
         let earlier = EarlierHandler::new();
         install_for(libc::SIGKILL, &earlier);
-        let action = current_action(libc::SIGKILL).expect("SIGKILL is readable");
-        assert_eq!(action.sa_sigaction, libc::SIG_DFL);
+        // Linux tells the action of SIGKILL; macOS refuses to read it.
+        if let Some(action) = current_action(libc::SIGKILL) {
+            assert_eq!(action.sa_sigaction, libc::SIG_DFL);
+        }
         assert!(!earlier.is_function());
     }
 }

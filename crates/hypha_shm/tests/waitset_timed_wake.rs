@@ -4,7 +4,6 @@
 //! `hypha_sys::bell` hands that to `FUTEX_WAIT` unrounded (its unit test). This file checks the
 //! step between them: every turn asks the dispatcher for its deadline again, so one that an
 //! interval moved during a wait is the limit of the next wait. No assertion reads a clock.
-#![cfg(target_os = "linux")]
 #![expect(
     clippy::expect_used,
     clippy::arithmetic_side_effects,

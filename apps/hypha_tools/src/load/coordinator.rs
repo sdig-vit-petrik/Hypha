@@ -758,12 +758,7 @@ impl<'a> Session<'a> {
                 reason: SHARED_MEMORY_UNAVAILABLE.into(),
             });
         }
-        let domain_reason = self.domain_error.clone().or_else(|| {
-            (!cfg!(target_os = "linux")).then(|| {
-                "only Linux tells the written part of a shared-memory object (allocated blocks of /dev/shm)".to_owned()
-            })
-        });
-        if let Some(reason) = domain_reason {
+        if let Some(reason) = self.domain_error.clone() {
             missing.push(NotMeasured {
                 quantity: "domain_shared_memory, series.points[].domain_shm".into(),
                 reason,

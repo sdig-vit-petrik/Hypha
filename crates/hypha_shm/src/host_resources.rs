@@ -218,6 +218,7 @@ mod tests {
         NodeLiveness, Resource, domain_of_name, nodes_in, remove_resource, resources_in,
         shared_memory_in,
     };
+    use crate::domain::SHARED_MEMORY_ROOT;
     use crate::registry::{Access, NodeFile, Registry, node_path};
 
     fn root(label: &str) -> PathBuf {
@@ -342,13 +343,13 @@ mod tests {
         std::fs::remove_dir_all(root).expect("remove");
     }
 
-    /// A shared-memory object is removed by its name, from `/dev/shm`; one already gone
-    /// counts as removed.
+    /// A shared-memory object is removed by its name, from the shared-memory root; one
+    /// already gone counts as removed.
     #[test]
     fn a_shared_memory_object_is_removed_by_name() {
         let name = format!("hypha_shm_host_resources_object_{}", std::process::id());
-        let path = Path::new("/dev/shm").join(&name);
-        std::fs::write(&path, b"x").expect("an object in /dev/shm");
+        let path = Path::new(SHARED_MEMORY_ROOT).join(&name);
+        std::fs::write(&path, b"x").expect("an object in the root");
         remove_resource(&Resource::SharedMemory(name.clone())).expect("remove");
         assert!(!path.exists());
         remove_resource(&Resource::SharedMemory(name)).expect("already gone");

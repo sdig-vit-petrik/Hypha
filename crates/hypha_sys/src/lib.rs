@@ -15,13 +15,13 @@
 //! - [`open_file_limit`], [`set_open_file_limit`], [`effective_uid`]: what the transport
 //!   checks before it opens services.
 //! - [`shm`]: the shared memory of the native transport `hypha_shm`: mappings, atomic and
-//!   slot views, pre-allocation (Linux).
-//! - [`bell`]: the wait word of a `WaitSet`, a futex in a mapped file (Linux).
+//!   slot views, pre-allocation.
+//! - [`bell`]: the wait word of a `WaitSet`, a futex (Linux) or `os_sync_wait_on_address`
+//!   (macOS) in a mapped file.
 //!
 //! `hypha_time`, `hypha_log`, `hypha_iceoryx2`, `hypha_shm` and `hypha_node` depend on this
 //! crate. Each `unsafe` block does one operation.
 
-#[cfg(target_os = "linux")]
 pub mod bell;
 mod clock;
 mod file;

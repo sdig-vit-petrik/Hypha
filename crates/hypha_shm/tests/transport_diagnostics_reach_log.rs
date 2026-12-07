@@ -1,5 +1,4 @@
 //! A transport diagnostic reaches the `hypha_log` file sinks as `hypha/transport`.
-#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::path::PathBuf;

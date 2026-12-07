@@ -8,13 +8,10 @@
 use std::time::{Duration, Instant};
 
 use hypha_core::port::TopicSpec;
-#[cfg(not(target_os = "linux"))]
-use hypha_iceoryx2::Iox2Transport as BackendTransport;
 use hypha_node::safe::{
     HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, QosRequest, SubscriberIdentity,
     SubscriberSettings, node_create, subscribe_typed, subscriber_metrics, subscriber_receive,
 };
-#[cfg(target_os = "linux")]
 use hypha_shm::Transport as BackendTransport;
 use hypha_testkit::unique_name;
 

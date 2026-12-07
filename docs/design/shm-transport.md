@@ -14,16 +14,15 @@ the node itself: no stray write, no unbounded wait, no heap growth after open.
 
 ## 2. Baseline (measured 2026-12-04, `origin/develop` 0f8af00d)
 
-`libhypha_ffi` on aarch64 Linux depended on 51 third-party crates (1,071,236 lines of
-`src/`), 22 of them iceoryx2 (112,344 lines), and on a patched `vendor/iceoryx2-cal`.
+`libhypha_ffi` on aarch64 Linux depended on 51 third-party crates, 22 of them iceoryx2.
 
 ## 3. Decisions
 
 | Question | Decision |
 |---|---|
-| Platforms | `hypha_shm` is Linux only. macOS and Windows keep `hypha_iceoryx2` as a compatibility backend (owner, 2026-12-04). `hypha_node` picks the backend at compile time by `target_os`. Linux builds no iceoryx2 crate. |
+| Platforms | `hypha_shm` runs on Linux and on macOS 14.4 or later (owner, 2026-12-07; section 4). `hypha_node` uses it on both. Windows is not supported. `hypha_iceoryx2` stays in the workspace, unused, until it is removed (#654). |
 | New crate | `crates/hypha_shm`, depended on by `hypha_node` alone. It forbids `unsafe`. |
-| Unsafe boundary | Every `unsafe` block is in `crates/hypha_sys`, module `shm` (mapping, atomic views, slot views, pre-allocation) and `bell` (the wait word and its futex calls). |
+| Unsafe boundary | Every `unsafe` block is in `crates/hypha_sys`, module `shm` (mapping, atomic views, slot views, pre-allocation) and `bell` (the wait word and its wait and wake calls). |
 | Shared policy | The backend-neutral rules (QoS policies, pool sizes, subscriber slots, stream names, the dispatch loop's types) move to `hypha_core::port`, so the two backends cannot drift. |
 | Registry | A directory per domain, serialized by `flock` on one lock file. No `registry.shm` table: a directory of small files is enough for O(streams) discovery and is readable with `ls`. |
 | Growable pools | Kept in v1: undeclared variable-size topics (`PointCloud2`, images) exist in every application. A growable publisher replaces its port with one of twice the slot size when a loan does not fit (section 6.5). `HYPHA_BOUNDED_MEMORY=1` refuses them, as today. |
@@ -35,6 +34,12 @@ the node itself: no stray write, no unbounded wait, no heap growth after open.
 
 The domain `d` lives in `/dev/shm/hypha-d/`; the domain without a name in `/dev/shm/hypha/`.
 A directory name never begins another one's, so `hypha clean` removes one domain alone.
+
+On macOS the root is `/tmp`: plain files on the disk's file system, mapped shared, in the same
+layout. `com.apple.tmp_cleaner` deletes, daily at midnight, files of `/tmp` whose access,
+modification and change times are all over 3 days old, so a domain idle that long loses files.
+A new directory takes the group of `/tmp` (wheel), so only the UID of a domain directory is
+checked. `preallocate` uses `fcntl(F_PREALLOCATE)`: it reserves bytes for the file, not a range.
 
 ```
 /dev/shm/hypha-d/
@@ -219,13 +224,16 @@ different words, past 62 subscriber slots). The rest are kept:
   the file. A sender maps it at its first wake of the id (the only allocating wake, SHM-D3)
   and keeps it; a missing file, a closed flag or an unlocked file means the WaitSet is gone.
 - A subscriber entry holds its WaitSet's id and a pending flag. A publisher, after a push:
-  `if pending.swap(1) == 0 { word += 1; FUTEX_WAKE(word) }`. A subscriber with the flag
+  `if pending.swap(1) == 0 { word += 1; FUTEX_WAKE(word) }` (on macOS
+  `os_sync_wait_on_address` and `os_sync_wake_by_address_all`, which need macOS 14.4). A subscriber with the flag
   raised costs no call; an idle one costs one (SHM-W1). A failed wake lowers the flag.
 - The WaitSet reads the word, then `pending.swap(0)` on each attached entry, dispatches,
   then `FUTEX_WAIT`s on the value it read: a ring after the read ends the wait (SHM-W2).
   The wait ends at the earliest of the dispatcher's deadline and the periodic registrations'
   next ticks, or at a ring; with none due it has no limit. A stop signal's handler and a
   node's shutdown ring every bell of the process (`bell::ring_all`, a fixed table of words).
+  Apple documents no `os_sync_*` call as async-signal-safe, so on macOS the handler only
+  counts the ring and a wait ends after 1 s at most (`bell::os::STOP_POLL`).
 - `StopHandle` sets the stop flag and rings the bell. A graph change bumps the epoch in
   `graph` and rings each bell marked in `graph.d/`; `GraphWatch::wait` has a bell of its own.
 
@@ -282,19 +290,11 @@ values in every shared word) and `churn` (endpoints joining and leaving while fr
 
 ## 11. Go/no-go (measured 2026-12-04)
 
-`cargo bench -p hypha_sdk` on aarch64 Linux (OrbStack VM, 4 GiB `/dev/shm`), this branch
-against `4d42d584`, the same tree with `hypha_node` still on iceoryx2. Medians, iceoryx2 →
-hypha_shm: `dispatch/publish_to_callback` (4 B) 11.1 → 2.7 µs; `…_beside_32_idle` 96.8 →
-4.5 µs; `dispatch/empty_run_1_subscription` 9.6 → 0.58 µs; `…_33_subscriptions` 79.6 → 2.4
-µs; `large_frame/5MiB/publish` 228 → 248 µs (second run; the first, 305 µs, was noisy);
-`…/receive` 90 → 88 µs; `large_frame/15MiB/*` 833 / 276 µs → refused (649 slots of 15 MiB
-need 10.2 GB).
+`cargo bench -p hypha_sdk` on aarch64 Linux (OrbStack VM), this branch against `4d42d584`, the
+same tree with `hypha_node` on iceoryx2. Medians, iceoryx2 → hypha_shm:
+`dispatch/publish_to_callback` (4 B) 11.1 → 2.7 µs; `…_beside_32_idle` 96.8 → 4.5 µs;
+`large_frame/5MiB/publish` 228 → 248 µs; `…/receive` 90 → 88 µs.
 
-Go: small messages are 4 to 30 times faster, and a large frame is within 10 %; its cost is
-the copy and the CRC, the same in both. `libhypha_ffi` on Linux depends on 13 third-party
-crates instead of 73, and `vendor/iceoryx2-cal` is removed (upstream `iceoryx2-cal` is
-used on macOS and Windows).
-
-Pool reservation: normal deployments use sparse segments (slots reserved on first use,
-lowest free slot first, so `nav2d` holds ~9 MB of `/dev/shm`), while bounded deployments
-(`HYPHA_BOUNDED_MEMORY=1`) reserve the entire segment up front at creation.
+Go: small messages are 4 to 30 times faster and a large frame is within 10 %; its cost is the
+copy and the CRC, the same in both. `libhypha_ffi` on Linux depends on 13 third-party crates
+instead of 73, and `vendor/iceoryx2-cal` is removed.

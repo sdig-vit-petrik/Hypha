@@ -78,12 +78,11 @@ flowchart TD
     LOG --> TIME
 
     subgraph TRANSPORT_LAYER["Transport Backend (named once, by hypha_node)"]
-        NSHM["hypha_shm (Linux)<br/>pre-allocated segments, slot rings<br/>registry and futex wake-ups"]
-        IOX2["hypha_iceoryx2 (macOS, Windows)<br/>ipc_threadsafe::Service<br/>zero-copy loan allocator"]
+        NSHM["hypha_shm (Linux, macOS)<br/>pre-allocated segments, slot rings<br/>registry and futex wake-ups"]
+        IOX2["hypha_iceoryx2 (unused until removed)<br/>ipc_threadsafe::Service<br/>zero-copy loan allocator"]
     end
 
-    NODE -->|backend binding, by target| NSHM
-    NODE -->|backend binding, by target| IOX2
+    NODE -->|backend binding| NSHM
     NSHM -->|uses values from| CORE
     NSHM --> WIRE
     NSHM --> MSGDEF
@@ -187,8 +186,8 @@ down.
   and allows it on that function, and `hypha_node`, `hypha_replay`,
   `hypha_sdk` and `hypha_tools` forbid it.
 - `scripts/check-deps.sh` checks the dependency rules on `cargo metadata`: only
-  `hypha_node` depends on a transport backend (`hypha_shm` on Linux, `hypha_iceoryx2`
-  elsewhere); only `hypha_time`, `hypha_log`, the two backends and `hypha_node` on
+  `hypha_node` depends on a transport backend (`hypha_shm`; `hypha_iceoryx2`
+  depends on nothing until it is removed); only `hypha_time`, `hypha_log`, the two backends and `hypha_node` on
   `hypha_sys`; only `hypha_replay`, `hypha_ffi` and `hypha_sdk` on `hypha_node` (and a
   tool's test, as a dev-dependency); only `hypha_ffi` and `hypha_sdk` on `hypha_replay`;
   nothing on `hypha_ffi`; `hypha_testing_mcap` on no workspace crate and nothing on it; and a
@@ -361,7 +360,7 @@ The keep rule ([features.md](features.md) §1, rule 6) decides what tier 1 holds
 - `HYPHA_STATUS_PANIC` reports only a foreign callback that threw (a C++ exception caught by the SDK, or a C callback that returned status 7).
 
 ### 3.4 Safety communication layer (SCL) and black channel pattern
-- The shared memory transport (`hypha_shm` on Linux, `iceoryx2` elsewhere) and host shared memory (`/dev/shm`) are treated as an untrusted **Black Channel** in the sense of **IEC 61784-3**, inside a closed system.
+- The shared memory transport (`hypha_shm` on Linux and macOS) and host shared memory (`/dev/shm`) are treated as an untrusted **Black Channel** in the sense of **IEC 61784-3**, inside a closed system.
 - Every publish-subscribe sample has one fixed format: a frame header (version-specific magic, flags, schema hash, publisher id, sequence, host monotonic send time, framework send time, and a CRC-32C over those fields and the payload, started from a code of the topic so that a frame of another topic fails it) carried as the iceoryx2 user header, next to the message payload. No topic selects an optional profile.
 - The ABI validates the header, magic, send time and per-publisher sequence before a sample reaches any callback or accessor. A corrupted, truncated, duplicate, reordered or future-dated frame is refused with an explicit status and counted. A managed cycle input judges transport age per binding at capture. A low-level subscriber does not reject by age (FSR-10). The sequence wraps to zero after its maximum value, and the receiver compares it modulo 2^64, so the wrap is accepted as the next frame in order.
 - Every subscriber validates the header and payload, diagnostic tools such as the `hypha record` MCAP logger included. The publisher computes the CRC once per send; the receiver checks it once per receive.
@@ -569,7 +568,7 @@ Each ring tests only what it adds and trusts the inner rings to have tested thei
 | Ring | Crates | What its tests own | What it must not re-test |
 |---|---|---|---|
 | **1. Pure core** | `hypha_wire`, `hypha_time`, `hypha_msgdef`, `hypha_msggen`, `hypha_core`, `hypha_cycle`, `hypha_log` | All logic matrices, edge cases, state machines, and `proptest` invariants (codecs, clocks, TOML rules, supervision, triggers, replay cuts). | — |
-| **2. Transport** | `hypha_shm` (Linux), `hypha_iceoryx2` (other systems) | IPC mechanics only: SHM loans, service open races, dead-node reclaim, QoS stamping, WaitSet wakes, crash/SIGKILL handling. | Wire/codec edge cases, cycle or TOML rules. |
+| **2. Transport** | `hypha_shm` (Linux, macOS) | IPC mechanics only: SHM loans, service open races, dead-node reclaim, QoS stamping, WaitSet wakes, crash/SIGKILL handling. | Wire/codec edge cases, cycle or TOML rules. |
 | **3. Node runtime** | `hypha_node`, `hypha_sdk` | Orchestration between core and transport: WaitSet loop, lockstep `/clock_progress`, stream discovery, rewind/shutdown lifecycle. | Pure state-machine permutations already proven in `hypha_cycle`. |
 | **4. C ABI** | `hypha_ffi` | FFI boundary contracts only: null/invalid args, buffer-too-small, status mapping, ownership/drop, 1 smoke call per symbol (`argument_preamble`). | Cycle or replay permutation matrices. |
 | **5. C++ SDK** | `crates/hypha-cxx` | C++ facade only: RAII/move/drop, compile-time tags, exception/status mapping, `StepHarness` wiring, 1 happy + 1 error smoke test per API. | Re-testing Rust core or FFI matrices through C++. |
