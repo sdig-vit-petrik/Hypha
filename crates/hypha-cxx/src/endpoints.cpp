@@ -279,14 +279,13 @@ hypha::SubscriberMetrics SubscriberHandle::counters() const
     if (subscriber == nullptr) {
         return metrics;
     }
-    static_assert(sizeof(HyphaSubscriberCounters) == 8 * sizeof(uint64_t));
+    static_assert(sizeof(HyphaSubscriberCounters) == 7 * sizeof(uint64_t));
     HyphaSubscriberCounters raw{};
     require(Status(hypha_subscriber_counters(subscriber, &raw)), "subscriber counters");
     metrics.sequenceGap = raw.sequence_gap;
     metrics.invalidFrame = raw.invalid_frame;
     metrics.corruptPayload = raw.corrupt_payload;
     metrics.schemaMismatch = raw.schema_mismatch;
-    metrics.invalidTimestamp = raw.invalid_timestamp;
     metrics.loanBudget = raw.loan_budget;
     metrics.loanHeld = raw.loan_held;
     metrics.loanRefused = raw.loan_refused;

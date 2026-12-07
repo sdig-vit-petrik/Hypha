@@ -14,14 +14,13 @@ use std::ptr;
 
 use hypha_ffi::*;
 
-/// The eight counters, read through the C ABI.
+/// The seven counters, read through the C ABI.
 fn counters(subscriber: *const HyphaSubscriber) -> HyphaSubscriberCounters {
     let mut out = HyphaSubscriberCounters {
         sequence_gap: u64::MAX,
         invalid_frame: u64::MAX,
         corrupt_payload: u64::MAX,
         schema_mismatch: u64::MAX,
-        invalid_timestamp: u64::MAX,
         loan_budget: u64::MAX,
         loan_held: u64::MAX,
         loan_refused: u64::MAX,
@@ -40,7 +39,6 @@ fn emitted(subscriber: *const HyphaSubscriber) -> HyphaSubscriberCounters {
         invalid_frame: value("integrity.invalid_frame"),
         corrupt_payload: value("integrity.corrupt_payload"),
         schema_mismatch: value("integrity.schema_mismatch"),
-        invalid_timestamp: value("integrity.invalid_timestamp"),
         loan_budget: value("loan.budget"),
         loan_held: value("loan.held"),
         loan_refused: value("loan.refused"),

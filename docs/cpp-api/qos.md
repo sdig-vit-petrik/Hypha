@@ -63,7 +63,7 @@ struct hypha::QosOf<my_msgs::Image>
   came after the subscriber, `communication-integrity.md` §3). `sub.metrics()` returns a
   `hypha::SubscriberMetrics`: `sequenceGap` counts frames that arrived and were refused as not newer
   (a lost frame raises `missingSequences()`, not `sequenceGap`); `invalidFrame`, `corruptPayload`,
-  `schemaMismatch` and `invalidTimestamp` count the other refusals; `loanBudget`, `loanHeld` and
+  `schemaMismatch` count the other refusals; `loanBudget`, `loanHeld` and
   `loanRefused` describe held samples. Both read from any thread while the node runs and give zeros
   for a disabled subscriber. A `RawSubscriber` has the same two; a cycle port has neither.
 

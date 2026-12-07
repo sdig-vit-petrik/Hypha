@@ -105,7 +105,7 @@ The timer prints three lines every `report_period_ms` (500 ms), and the destruct
 once more at exit with `final` in place of `report`:
 
 ```text
-report t=<s> imu received=<n> missing=<n> sequence_gap=<n> invalid_frame=<n> corrupt_payload=<n> schema_mismatch=<n> invalid_timestamp=<n> loan_budget=<n> loan_held=<n> loan_refused=<n>
+report t=<s> imu received=<n> missing=<n> sequence_gap=<n> invalid_frame=<n> corrupt_payload=<n> schema_mismatch=<n> loan_budget=<n> loan_held=<n> loan_refused=<n>
 report t=<s> cloud received=<n> missing=<n> ... (the same fields)
 report t=<s> node timer_missed=<n> handover_dropped=<n> processed=<n> published=<n> publish_failed=<n> bad_cloud=<n>
 ```

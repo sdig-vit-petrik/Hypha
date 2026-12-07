@@ -147,7 +147,7 @@ Command command(double target)
 bool refusedNothing(const hypha::SubscriberMetrics& metrics)
 {
     return metrics.sequenceGap == 0 && metrics.invalidFrame == 0 && metrics.corruptPayload == 0
-        && metrics.schemaMismatch == 0 && metrics.invalidTimestamp == 0;
+        && metrics.schemaMismatch == 0;
 }
 
 /// Runs short slices of simulated time until @p done holds, or fails after a generous

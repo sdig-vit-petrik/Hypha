@@ -158,8 +158,6 @@ struct SubscriberMetrics
     /// Frames whose header names another schema than the stream they arrived on: a fault
     /// of their sender. A frame of another type of the topic is on another stream.
     uint64_t schemaMismatch{0};
-    /// Frames sent later than the host clock reads.
-    uint64_t invalidTimestamp{0};
     /// The owning samples the subscriber may hold at once.
     uint64_t loanBudget{0};
     /// The owning samples it holds now.

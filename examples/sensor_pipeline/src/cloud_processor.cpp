@@ -402,7 +402,7 @@ class Reporter
     {
         std::printf(
             "%s t=%.3f %s received=%llu missing=%llu sequence_gap=%llu invalid_frame=%llu "
-            "corrupt_payload=%llu schema_mismatch=%llu invalid_timestamp=%llu loan_budget=%llu "
+            "corrupt_payload=%llu schema_mismatch=%llu loan_budget=%llu "
             "loan_held=%llu loan_refused=%llu\n",
             kind,
             seconds,
@@ -413,7 +413,6 @@ class Reporter
             static_cast<unsigned long long>(metrics.invalidFrame),
             static_cast<unsigned long long>(metrics.corruptPayload),
             static_cast<unsigned long long>(metrics.schemaMismatch),
-            static_cast<unsigned long long>(metrics.invalidTimestamp),
             static_cast<unsigned long long>(metrics.loanBudget),
             static_cast<unsigned long long>(metrics.loanHeld),
             static_cast<unsigned long long>(metrics.loanRefused)

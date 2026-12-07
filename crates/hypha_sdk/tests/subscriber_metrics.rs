@@ -4,12 +4,11 @@
 use hypha_sdk::{BusNode, SubscriberOptions};
 use hypha_testkit::unique_name;
 
-const SUBSCRIBER_NAMES: [&str; 8] = [
+const SUBSCRIBER_NAMES: [&str; 7] = [
     "integrity.invalid_frame",
     "integrity.corrupt_payload",
     "integrity.schema_mismatch",
     "integrity.sequence_gap",
-    "integrity.invalid_timestamp",
     "loan.budget",
     "loan.held",
     "loan.refused",

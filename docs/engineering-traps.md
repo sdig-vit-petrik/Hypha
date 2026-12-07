@@ -440,9 +440,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   sends SIGKILL only after the supervisor's own grace period (`apps/hypha_tools/tests/playback/mod.rs`, #92).
 - A managed drain validates and copies each frame once. Pass the parsed frame
   into history while the transport sample is borrowed. Calling `sample.bytes()`
-  again takes another transport shared-state lock. Reuse one host timestamp for
-  the drain, refreshing it when a frame's send time exceeds it, before deciding
-  whether to reject a future timestamp. Never skip integrity or sequence checks.
+  again takes another transport shared-state lock. The transport does not judge a
+  frame's send time: age and a stamp from the future are input supervision's
+  (`hypha_cycle`). Never skip integrity or sequence checks.
 - Cycle callback scratch belongs to the committed cycle. Output limits are
   fixed at commit, and supervision copies reuse their storage each step. Reset
   every supervision update before invoking the callback, and apply updates only

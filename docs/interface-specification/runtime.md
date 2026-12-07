@@ -49,8 +49,8 @@ program reads a cycle's counters with `hypha_cycle_health` (`Cycle::health()`), 
 counters in its `~/state` record (`hypha_node_state`, `hypha::nodeState()`) and a subscriber's with
 `hypha_subscriber_counters`. The node's callback counts reach it only as log lines.
 
-`hypha_subscriber_counters` writes the nine subscriber counters as one
-`HyphaSubscriberCounters` struct (one `uint64_t` each, owned by the caller); the eight
+`hypha_subscriber_counters` writes the seven subscriber counters as one
+`HyphaSubscriberCounters` struct (one `uint64_t` each, owned by the caller); the seven
 subscriber metrics are emitted from that struct, so the C, C++ and Rust numbers cannot differ. Any
 thread may read it, also during a run that dispatches the subscriber.
 `integrity.sequence_gap` counts refused duplicate or reordered frames; a lost frame is
@@ -73,7 +73,7 @@ counted by `hypha_subscriber_missing_sequences`.
 | Transport (process-wide) | `transport.failed_notifications` | `WaitSet::metrics`: sends of this process whose wake notification failed; their samples wait for the next notification of the topic |
 | Schema | `schema.invalid_records`, `schema.unavailable_lookups`, `schema.resource_limit_failures` | `WaitSet::metrics` |
 | Log (process-wide) | `log.lines_written`, `log.write_failures`, `log.rejected_lines` | `WaitSet::metrics` |
-| Subscriber | `integrity.invalid_frame`, `integrity.corrupt_payload`, `integrity.schema_mismatch`, `integrity.sequence_gap`, `integrity.invalid_timestamp`, `loan.budget`, `loan.held`, `loan.refused` | `RawSubscriber::metrics` (Rust SDK); `hypha_subscriber_counters` (C ABI, as a struct) |
+| Subscriber | `integrity.invalid_frame`, `integrity.corrupt_payload`, `integrity.schema_mismatch`, `integrity.sequence_gap`, `loan.budget`, `loan.held`, `loan.refused` | `RawSubscriber::metrics` (Rust SDK); `hypha_subscriber_counters` (C ABI, as a struct) |
 
 `loan.budget` is the effective per-subscriber budget of owning samples, or for a
 subscriber a `WaitSet` dispatches, of deliveries its callbacks keep (1); `loan.held`
@@ -271,7 +271,6 @@ frame for these conditions:
 | Unsupported magic | `InvalidFrame` |
 | CRC-32C mismatch: a header field or a payload byte changed, or the frame was sealed for another topic | `CorruptPayload` |
 | `payload_len` longer than the sample's slice | `CorruptPayload` |
-| Send time later than the host clock | `InvalidFrame` |
 | Sequence that is not newer than the last one from its publisher | `SequenceGap` |
 
 Every refusal is counted. The `integrity.*` subscriber metrics (`RawSubscriber::metrics`) read the

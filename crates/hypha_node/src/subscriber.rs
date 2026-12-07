@@ -174,27 +174,24 @@ impl HyphaSubscriber {
         self.validator.sent_before_first()
     }
 
-    /// Take one sample and validate its header, payload, send time, age and sequence.
+    /// Take one sample and validate its header, payload and sequence.
     ///
     /// # Errors
     /// [`ReceiveFailure::Transport`] when no sample could be taken, and
     /// [`ReceiveFailure::Refused`] when validation rejected one. A caller that drains in a
     /// loop must stop on the first and may continue on the second.
     pub(crate) fn receive_validated(&self) -> Result<Option<BackendSample>, ReceiveFailure> {
-        // A zero cache reads the clock only after a frame with a nonzero send time arrives.
-        self.receive_validated_with(&mut 0, |_| ())
-            .map(|received| received.map(|(sample, ())| sample))
+        self.receive_validated_with(|_| ()).map(|received| received.map(|(sample, ())| sample))
     }
 
     /// Process the authenticated frame while its sample is borrowed.
     pub(crate) fn receive_validated_with<T>(
         &self,
-        now_nanos: &mut u64,
         consume: impl FnOnce(hypha_wire::frame::ParsedFrame<'_>) -> T,
     ) -> Result<Option<(BackendSample, T)>, ReceiveFailure> {
         let received = self.port.try_receive();
         match received {
-            Ok(Some(sample)) => match validate_integrity(self, &sample, now_nanos) {
+            Ok(Some(sample)) => match validate_integrity(self, &sample) {
                 Ok(frame) => {
                     let value = consume(frame);
                     Ok(Some((sample, value)))
@@ -447,7 +444,6 @@ impl HyphaSubscriber {
             .invalid_frame
             .wrapping_add(validation.corrupt_payload)
             .wrapping_add(validation.schema_mismatch)
-            .wrapping_add(validation.invalid_timestamp)
     }
 }
 
@@ -460,19 +456,13 @@ pub(crate) fn host_now_nanos() -> u64 {
 fn validate_integrity<'a>(
     endpoint: &HyphaSubscriber,
     sample: &'a BackendSample,
-    now_nanos: &mut u64,
 ) -> Result<hypha_wire::frame::ParsedFrame<'a>, Error> {
     let header = sample.header();
     endpoint
         .validator
-        .validate_with_clock(
-            sample.topic_code(),
-            &header,
-            sample.payload(),
-            || endpoint.port.publisher_came_after(sample),
-            now_nanos,
-            host_now_nanos,
-        )
+        .validate_with(sample.topic_code(), &header, sample.payload(), || {
+            endpoint.port.publisher_came_after(sample)
+        })
         .inspect_err(|rejection| {
             if let Some(more) = endpoint.rejection_report.due(host_now_nanos()) {
                 log::warn!(target: "hypha/subscriber",
@@ -535,8 +525,8 @@ pub fn subscriber_receive(
     }
 }
 
-/// The counters of one subscriber, as `hypha_subscriber_counters` writes them: eight
-/// `uint64_t`, 64 bytes, owned by the caller, with nothing to destroy. Every counter but
+/// The counters of one subscriber, as `hypha_subscriber_counters` writes them: seven
+/// `uint64_t`, 56 bytes, owned by the caller, with nothing to destroy. Every counter but
 /// `loan_budget` and `loan_held` only grows, and wraps.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -551,8 +541,6 @@ pub struct HyphaSubscriberCounters {
     /// `integrity.schema_mismatch`: frames whose header names another schema than the
     /// stream they arrived on, a fault of their sender.
     pub schema_mismatch: u64,
-    /// `integrity.invalid_timestamp`: frames sent later than the host clock reads.
-    pub invalid_timestamp: u64,
     /// `loan.budget`: the owning samples the subscriber may hold at once.
     pub loan_budget: u64,
     /// `loan.held`: the owning samples it holds now.
@@ -561,7 +549,7 @@ pub struct HyphaSubscriberCounters {
     pub loan_refused: u64,
 }
 
-/// The counters of `endpoint`. Each counter is read atomically, the eight not at one instant.
+/// The counters of `endpoint`. Each counter is read atomically, the seven not at one instant.
 #[must_use]
 pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> HyphaSubscriberCounters {
     let validation = endpoint.validator.stats();
@@ -570,7 +558,6 @@ pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> HyphaSubscriberCounter
         invalid_frame: validation.invalid_frame,
         corrupt_payload: validation.corrupt_payload,
         schema_mismatch: validation.schema_mismatch,
-        invalid_timestamp: validation.invalid_timestamp,
         // `usize` is at most 64 bits on every supported target.
         loan_budget: u64::try_from(endpoint.budget.budget.load(Ordering::Acquire)).unwrap_or(0),
         loan_held: u64::try_from(endpoint.budget.held.load(Ordering::Acquire)).unwrap_or(0),
@@ -585,7 +572,6 @@ pub(crate) fn emit_subscriber_metrics(endpoint: &HyphaSubscriber, emit: &mut dyn
     emit("integrity.corrupt_payload", counters.corrupt_payload);
     emit("integrity.schema_mismatch", counters.schema_mismatch);
     emit("integrity.sequence_gap", counters.sequence_gap);
-    emit("integrity.invalid_timestamp", counters.invalid_timestamp);
     emit("loan.budget", counters.loan_budget);
     emit("loan.held", counters.loan_held);
     emit("loan.refused", counters.loan_refused);

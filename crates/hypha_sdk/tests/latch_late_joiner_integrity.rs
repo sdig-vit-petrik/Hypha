@@ -87,5 +87,4 @@ fn a_late_subscriber_of_a_latched_topic_gets_the_last_latched_frame_once() {
     assert_eq!(integrity(&subscriber, "integrity.invalid_frame"), 0);
     assert_eq!(integrity(&subscriber, "integrity.corrupt_payload"), 0);
     assert_eq!(integrity(&subscriber, "integrity.schema_mismatch"), 0);
-    assert_eq!(integrity(&subscriber, "integrity.invalid_timestamp"), 0);
 }

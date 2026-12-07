@@ -72,8 +72,8 @@ application and a counter of the subscriber grows. The counters are the
 | Re-sequencing | `sequence` older than the last accepted | Refused | `sequence_gap` |
 | Deletion | `sequence` jumps forward | Accepted; the skipped values are counted | `missingSequences()` |
 | Delay | age from `transport_sent_nanos`, on the one monotonic clock of the host | A cycle input older than `silence_ms` is stale and not usable | `stale()`, `age_rejections_total`, `~/state` |
+| Send time in the future | `transport_sent_nanos` later than the capture clock | Accepted by the transport. A cycle input does not deliver it and is not usable: `Stale` | `stale()`, `~/state` |
 | Sender stopped | no frame within `silence_ms` | The cycle input turns stale | `stale()`, `~/state` |
-| Send time in the future | `transport_sent_nanos` later than now | Refused | `invalid_timestamp` |
 | Relayed source stopped while its relay sends | a life sign in the payload, `setAlive()` with `stagnation_ms` | The cycle input turns stagnant | `stagnant()`, `~/state` |
 | Wrong address: a frame reaches a subscriber of another topic | the CRC starts from the code of the topic | Refused | `corrupt_payload` |
 | Insertion, masquerade by a process of the domain that publishes on the topic | none | Accepted | — |
@@ -91,8 +91,8 @@ Notes:
   input is marked by input supervision. `hypha topic list -v` and `hypha top` name the
   other definitions of a topic from their own listing of the bus.
 - Each check covers its own faults, and none stands in for another. The CRC says
-  nothing about order, the sequence nothing about age, and the send time nothing
-  about content.
+  nothing about order, and the sequence nothing about age. The transport does not judge
+  the send time: age and a stamp from the future are for input supervision.
 - A payload that does not change is not a fault. A periodic sender may publish the
   same value for ever; its sequence advances and its frames are current.
 - The sequence is tracked for each publisher. The first frame of a publisher is

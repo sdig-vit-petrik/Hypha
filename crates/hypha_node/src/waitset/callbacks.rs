@@ -7,22 +7,18 @@ use super::{
     IntervalHandler, SampleDelivery, host_now_nanos,
 };
 
-/// Deliver one validated sample. `received_nanos` is the host time validation
-/// read for it, or zero when validation read no clock. The sample is released on return.
+/// Deliver one validated sample. The sample is released on return.
 pub(super) fn invoke_data(
     health: &ExecutionHealth,
     callback: &mut DataCallback,
     sample: &crate::backend::Sample,
-    received_nanos: u64,
     set: &HyphaWaitSet,
 ) -> CallbackAction {
     let answer = match callback {
         DataCallback::Foreign(Some(foreign)) => {
-            foreign.deliver(&HyphaDelivery::from_view(&sample_delivery(sample, received_nanos)))
+            foreign.deliver(&HyphaDelivery::from_view(&sample_delivery(sample)))
         }
-        DataCallback::Native(handler) => {
-            handler.deliver(&sample_delivery(sample, received_nanos), set)
-        }
+        DataCallback::Native(handler) => handler.deliver(&sample_delivery(sample), set),
         // COVERAGE: a registration's context is released only as it leaves the registry, and a
         // registration that left is never dispatched; a released one would answer Continue.
         DataCallback::Foreign(None) => return CallbackAction::Continue,
@@ -45,12 +41,9 @@ pub(super) fn invoke_interval(
 }
 
 /// The delivery of one sample, which the dispatcher has validated.
-fn sample_delivery(sample: &crate::backend::Sample, received_nanos: u64) -> SampleDelivery<'_> {
+fn sample_delivery(sample: &crate::backend::Sample) -> SampleDelivery<'_> {
     let header = sample.header().metadata;
-    // Validation read the clock for any frame with a send time, so only a frame stamped
-    // zero needs a read here.
-    let now = if received_nanos == 0 { host_now_nanos() } else { received_nanos };
-    let age = now.saturating_sub(header.transport_sent_nanos);
+    let age = host_now_nanos().saturating_sub(header.transport_sent_nanos);
     SampleDelivery {
         payload: sample.payload(),
         identity: FrameIdentity {
