@@ -10,20 +10,14 @@ use std::sync::Arc;
 use hypha_sdk::codec::{CodecError, Reader};
 use hypha_sdk::msgdef::definition::parse_definition;
 use hypha_sdk::msgdef::resolve::SpecSet;
-use hypha_sdk::msgdef::spec::{Field, MAX_NESTING_DEPTH, Multiplicity, TypeName};
+use hypha_sdk::msgdef::spec::{Field, FieldType, MAX_NESTING_DEPTH, Multiplicity, TypeName};
 
 use crate::msg_scalar::{ScalarValue, encode_scalar, fixed_width, format_significant, read_scalar};
-
-/// Builtin scalar and primitive types in ROS 1.
-pub const BUILTIN_TYPES: &[&str] = &[
-    "bool", "byte", "char", "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64",
-    "uint64", "float32", "float64", "string", "time", "duration",
-];
 
 /// Checks if a type string is a built-in primitive.
 #[must_use]
 pub fn is_builtin_type(t: &str) -> bool {
-    BUILTIN_TYPES.contains(&t)
+    FieldType::from_name(t).is_some()
 }
 
 /// A reflected field of a message type.
@@ -338,29 +332,22 @@ pub fn is_byte_array(field: &ReflectedField) -> bool {
 /// Reads one builtin value and returns its bytes in the payload.
 fn scalar_span(type_name: &str, reader: &mut Reader<'_>) -> Result<Range<usize>, CodecError> {
     let start = reader.position();
-    match type_name {
-        "bool" | "byte" | "char" | "int8" | "uint8" => {
-            reader.read_u8()?;
-        }
-        "int16" | "uint16" => {
-            reader.read_u16()?;
-        }
-        "int32" | "uint32" | "float32" => {
-            reader.read_u32()?;
-        }
-        "int64" | "uint64" | "float64" => {
-            reader.read_u64()?;
-        }
-        "string" => {
+    match FieldType::from_name(type_name) {
+        Some(FieldType::Text) => {
             reader.read_string()?;
         }
-        "time" => {
+        Some(FieldType::Time) => {
             reader.read_time()?;
         }
-        "duration" => {
+        Some(FieldType::Duration) => {
             reader.read_duration()?;
         }
-        _ => {}
+        Some(scalar) => {
+            if let Some(width) = scalar.width() {
+                reader.read_bytes(width)?;
+            }
+        }
+        None => {}
     }
     Ok(start..reader.position())
 }
@@ -545,7 +532,7 @@ pub enum Value {
 /// The static name of a builtin type, `None` for any other type.
 #[must_use]
 pub fn builtin_name(type_name: &str) -> Option<&'static str> {
-    BUILTIN_TYPES.iter().copied().find(|builtin| *builtin == type_name)
+    FieldType::from_name(type_name)?.builtin_name()
 }
 
 fn undefined(type_name: &str) -> String {

@@ -496,23 +496,10 @@ fn split_array_suffix(line: usize, type_token: &str) -> Result<(&str, Multiplici
 /// ROS 2's `builtin_interfaces/Time` and `Duration` are the primitives `time` and `duration`:
 /// the wire holds the same two 32-bit words, so a ROS 2 `.msg` file is read as it is (#416).
 fn resolve_type(line: usize, base_type: &str, own_package: &str) -> Result<FieldType, ParseError> {
+    if let Some(builtin) = FieldType::from_name(base_type) {
+        return Ok(builtin);
+    }
     let field_type = match base_type {
-        "bool" => FieldType::Bool,
-        "byte" => FieldType::Byte,
-        "char" => FieldType::Char,
-        "int8" => FieldType::Int8,
-        "uint8" => FieldType::UInt8,
-        "int16" => FieldType::Int16,
-        "uint16" => FieldType::UInt16,
-        "int32" => FieldType::Int32,
-        "uint32" => FieldType::UInt32,
-        "int64" => FieldType::Int64,
-        "uint64" => FieldType::UInt64,
-        "float32" => FieldType::Float32,
-        "float64" => FieldType::Float64,
-        "string" => FieldType::Text,
-        "time" | "builtin_interfaces/Time" => FieldType::Time,
-        "duration" | "builtin_interfaces/Duration" => FieldType::Duration,
         "Header" => FieldType::Message(TypeName::new("std_msgs", "Header")),
         _ => match base_type.split_once('/') {
             Some((package, name)) if package.is_empty() || name.is_empty() => {

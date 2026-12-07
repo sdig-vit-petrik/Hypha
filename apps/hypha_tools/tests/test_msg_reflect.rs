@@ -4,8 +4,9 @@
 
 use std::fmt::Write as _;
 
+use hypha_sdk::msgdef::spec::builtin_names;
 use hypha_tools::msg_reflect::{
-    BUILTIN_TYPES, MessageSchema, Value, WalkEvent, decode_message, decode_message_limited,
+    MessageSchema, Value, WalkEvent, builtin_name, decode_message, decode_message_limited,
     read_tree, walk, write_tree,
 };
 use hypha_tools::msg_scalar::{ScalarValue, encode_scalar, read_scalar, zero_scalar};
@@ -488,14 +489,14 @@ fn every_builtin_type_reads_and_writes_as_a_scalar_and_in_arrays() {
     ];
     let mut covered: Vec<&str> = cases.iter().map(|(type_name, ..)| *type_name).collect();
     covered.sort_unstable();
-    let mut builtin = BUILTIN_TYPES.to_vec();
+    let mut builtin: Vec<&str> = builtin_names().collect();
     builtin.sort_unstable();
     assert_eq!(covered, builtin, "the table lists every builtin type once");
 
     for (type_name, value, wire) in cases {
         assert_eq!(encode_scalar(type_name, &value).as_deref(), Ok(wire.as_slice()), "{type_name}");
         assert_eq!(read_scalar(type_name, &wire), Ok(value.clone()), "{type_name}");
-        let tag = BUILTIN_TYPES.iter().copied().find(|builtin| *builtin == type_name).expect("tag");
+        let tag = builtin_name(type_name).expect("tag");
         let one = || Value::Scalar(tag, value.clone());
         // The walk reads an array of `uint8`, `byte` or `char` as raw bytes.
         let raw = matches!(type_name, "byte" | "char" | "uint8");
