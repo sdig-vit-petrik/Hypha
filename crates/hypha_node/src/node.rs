@@ -329,7 +329,9 @@ pub fn node_ok(node: &HyphaNode) -> bool {
     node.is_running()
 }
 
-/// Ask the node to stop.
+/// Ask the node to stop. A `WaitSet` of the process that waits is woken, to see it.
 pub fn node_shutdown(node: &HyphaNode) {
     node.running.store(false, Ordering::Release);
+    #[cfg(target_os = "linux")]
+    hypha_sys::bell::ring_all();
 }

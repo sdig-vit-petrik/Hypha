@@ -38,11 +38,17 @@ pub fn stop_requested() -> bool {
     STOP_REQUESTED.load(Ordering::Acquire)
 }
 
-/// Record a stop of the process, and return whether one was recorded before.
+/// Record a stop of the process, wake every `WaitSet` of it that waits, and return whether
+/// a stop was recorded before. The handlers of SIGINT and SIGTERM call it; a `WaitSet` that
+/// a signal did not interrupt (the signal ran on another thread) learns of the stop by the
+/// wake.
 ///
-/// Async-signal-safe: one atomic swap.
+/// Async-signal-safe: one atomic swap, and atomics and a wake call for each waiting `WaitSet`.
 pub fn request_stop() -> bool {
-    STOP_REQUESTED.swap(true, Ordering::AcqRel)
+    let repeated = STOP_REQUESTED.swap(true, Ordering::AcqRel);
+    #[cfg(target_os = "linux")]
+    crate::bell::ring_all();
+    repeated
 }
 
 /// The handler that was in place before this one, for one signal, in lock-free atomics.

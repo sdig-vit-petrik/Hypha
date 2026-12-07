@@ -23,7 +23,7 @@ the node itself: no stray write, no unbounded wait, no heap growth after open.
 |---|---|
 | Platforms | `hypha_shm` is Linux only. macOS and Windows keep `hypha_iceoryx2` as a compatibility backend (owner, 2026-12-04). `hypha_node` picks the backend at compile time by `target_os`. Linux builds no iceoryx2 crate. |
 | New crate | `crates/hypha_shm`, depended on by `hypha_node` alone. It forbids `unsafe`. |
-| Unsafe boundary | Every `unsafe` block is in `crates/hypha_sys`, module `shm` (mapping, atomic views, slot views, pre-allocation) and `poll` (the timed wait). |
+| Unsafe boundary | Every `unsafe` block is in `crates/hypha_sys`, module `shm` (mapping, atomic views, slot views, pre-allocation) and `bell` (the wait word and its futex calls). |
 | Shared policy | The backend-neutral rules (QoS policies, pool sizes, subscriber slots, stream names, the dispatch loop's types) move to `hypha_core::port`, so the two backends cannot drift. |
 | Registry | A directory per domain, serialized by `flock` on one lock file. No `registry.shm` table: a directory of small files is enough for O(streams) discovery and is readable with `ls`. |
 | Growable pools | Kept in v1: undeclared variable-size topics (`PointCloud2`, images) exist in every application. A growable publisher replaces its port with one of twice the slot size when a loan does not fit (section 6.5). `HYPHA_BOUNDED_MEMORY=1` refuses them, as today. |
@@ -42,8 +42,8 @@ A directory name never begins another one's, so `hypha clean` removes one domain
   nodes/<id>.node          a node: name, pid, executable; flock'ed by its process while it lives
   streams/<key>/ctl        a stream's control segment: policy stamp, port tables, flags
   streams/<key>/p<id>      a publisher's segment: slot masks, rings, payload slots
-  graph                    the domain graph event: an epoch and the wake addresses of watchers
-  waitsets/<id>.sock       a WaitSet's datagram socket
+  graph, graph.d/<id>      the domain graph event: an epoch, and a mark for each watcher
+  waitsets/<id>.bell       a WaitSet's bell: one page with its wait word
   schemas/<topic hex>/<hash>  schema records, as today
 ```
 
@@ -197,7 +197,7 @@ model). Threads stand for processes: the words are one coherent `MAP_SHARED` map
 ordered by the same memory model. The waker's compare-and-swap is one word, so a detach
 never undoes a newer attach. Not modelled: the publisher table and its epochs, the latch
 hand-over and the retirement of a growable port. Miri runs the ring stress test under 32
-seeds. Planted bugs fail the models (2026-12-05): the flag taken before the socket drain,
+seeds. Planted bugs fail the models (2026-12-05): the flag taken before the word is read,
 an entry read without its second generation check or with Relaxed loads, an entry's state
 stored before its fields, and a Relaxed clear.
 
@@ -214,20 +214,20 @@ different words, past 62 subscriber slots). The rest are kept:
 
 ## 7. Wake-up and WaitSet
 
-- One non-blocking `AF_UNIX` datagram socket per WaitSet, bound to `waitsets/<id>.sock`.
-- An event-driven subscriber entry holds its WaitSet's id and a pending flag.
-- A publisher, after a push: `if pending.swap(1) == 0 { sendto(socket) }`. `EAGAIN` means
-  the socket already holds a datagram, so the WaitSet wakes anyway (SHM-W1).
-- The WaitSet: drain the socket, then `pending.swap(0)` on each attached entry and mark the
-  ready ones, then dispatch. The drain comes first, so a send after the scan leaves a
-  datagram and the next wait returns at once (SHM-W2).
-- The wait is `ppoll` with a nanosecond timeout: the earliest of the dispatcher's deadline,
-  the periodic registrations' next ticks, and the 1 s backstop. No timerfd, no epoll: one
-  file descriptor per WaitSet.
-- `StopHandle` sets the stop flag and sends one datagram to the socket.
-- The graph event: `graph` holds an epoch and a table of watcher sockets. Creating or
-  dropping an endpoint bumps the epoch and wakes every watcher. `GraphWatch::changed`
-  compares the epoch; `GraphWatch::wait` waits on a socket of its own.
+- One bell per WaitSet: the page of `waitsets/<id>.bell`, a 32-bit wait word and a closed
+  flag. The owner `flock`s it for its life (SHM-C1) and on drop sets the flag and removes
+  the file. A sender maps it at its first wake of the id (the only allocating wake, SHM-D3)
+  and keeps it; a missing file, a closed flag or an unlocked file means the WaitSet is gone.
+- A subscriber entry holds its WaitSet's id and a pending flag. A publisher, after a push:
+  `if pending.swap(1) == 0 { word += 1; FUTEX_WAKE(word) }`. A subscriber with the flag
+  raised costs no call; an idle one costs one (SHM-W1). A failed wake lowers the flag.
+- The WaitSet reads the word, then `pending.swap(0)` on each attached entry, dispatches,
+  then `FUTEX_WAIT`s on the value it read: a ring after the read ends the wait (SHM-W2).
+  The wait ends at the earliest of the dispatcher's deadline and the periodic registrations'
+  next ticks, or at a ring; with none due it has no limit. A stop signal's handler and a
+  node's shutdown ring every bell of the process (`bell::ring_all`, a fixed table of words).
+- `StopHandle` sets the stop flag and rings the bell. A graph change bumps the epoch in
+  `graph` and rings each bell marked in `graph.d/`; `GraphWatch::wait` has a bell of its own.
 
 ## 8. Unsafe boundary (hypha_sys)
 
@@ -237,7 +237,7 @@ different words, past 62 subscriber slots). The rest are kept:
 | `shm::ReadMapping::map(file, offset, len)` | `PROT_READ` `mmap` viewed only as initialized `&[u8]`; bytes change under the reader only if a writer breaks SHM-P1..P3. |
 | `shm::SlotPool::map(file, offset, len, slot_size)` | writable payload `mmap` cut into slots; `slot_mut(index)` hands out one `&mut` per slot in the process via an in-process claim flag. |
 | `shm::preallocate(file, offset, len)` | `posix_fallocate`. |
-| `poll::wait_readable(fd, timeout)` | `ppoll` of one descriptor. |
+| `bell::Bell::map(file)`, `wait(seen, timeout)`, `ring()` | one shared page viewed only as two aligned `AtomicU32` words (ring counter, closed flag); `FUTEX_WAIT` while the counter holds `seen`; increment plus `FUTEX_WAKE`. |
 
 ## 9. Transport fault table (freedom from interference)
 

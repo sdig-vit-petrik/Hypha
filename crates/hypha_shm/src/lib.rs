@@ -4,12 +4,12 @@
 //! [`stream_service_name`] names it. Each stream has a control segment with its policy
 //! stamp and port tables, and each publisher port a segment of its own: slot masks, one
 //! safely-overflowing ring per subscriber slot, and the payload slots. A subscriber maps a
-//! publisher's payload read-only. A `WaitSet` sleeps in `ppoll` on one datagram socket.
+//! publisher's payload read-only. A `WaitSet` sleeps on a futex word in a bell file of its own.
 //!
 //! The domain lives in `/dev/shm/hypha-<domain>/` (`/dev/shm/hypha/` for the domain
 //! without a name). Every change of its tables is made under one `flock`; no lock is taken
 //! on the data path. This crate creates no thread and forbids `unsafe`: the mappings and
-//! the timed wait are in `hypha_sys`.
+//! the futex wait are in `hypha_sys`.
 //!
 //! # Backend error codes
 //!
@@ -21,7 +21,7 @@
 //! | 0 | a file of the domain could not be opened, read, written or mapped | no permission on `/dev/shm`, or it is full |
 //! | 20 | the registry lock was held by another process for 2 s | a frozen process of the domain |
 //! | 22 | a control or publisher segment is not of this build | another hypha build, or a stale domain: `hypha clean` |
-//! | 32 | a `WaitSet`'s socket could not be created or bound | no file descriptor left |
+//! | 32 | a `WaitSet`'s bell could not be created, locked or mapped | no file descriptor left, `/dev/shm` full, or the id is bound already |
 //! | 34 | a `WaitSet`'s wait failed | an internal kernel failure |
 //! | 41 | the dead run of the node's own name could not be reclaimed | `hypha clean` with the domain stopped |
 //!
