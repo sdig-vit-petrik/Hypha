@@ -67,7 +67,7 @@ fn the_trdp_example_loads_to_its_golden_routes() {
         direction: Direction::Out,
         shm_topic: "/train/door_command".into(),
         msg_type: "train_msgs/DoorCommand".into(),
-        qos_depth: 4,
+        qos_depth: 0,
         endpoint: Endpoint {
             kind: "trdp".into(),
             params: vec![

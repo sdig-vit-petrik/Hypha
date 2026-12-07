@@ -294,7 +294,7 @@ fn parse_route(table: &Table, index: usize) -> Result<Route, ConfigError> {
         Some(name) if !name.is_empty() => name.to_owned(),
         Some(_) => return Err(keys.fail("`msg_type` must not be empty")),
     };
-    let qos_depth = keys.integer("qos_depth", 1)?.unwrap_or(4);
+    let qos_depth = keys.integer("qos_depth", 0)?.unwrap_or(0);
     let endpoint_table =
         keys.table("endpoint")?.ok_or_else(|| keys.fail("`endpoint` is required"))?;
     let endpoint = parse_endpoint(endpoint_table, &name)?;

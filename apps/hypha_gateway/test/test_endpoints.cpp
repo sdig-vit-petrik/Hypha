@@ -498,7 +498,8 @@ TEST_F(Endpoints, GatewayBindsBothDirectionsWhenATypedDriverJoinsLate)
         std::ofstream file(path);
         file << "[cycle]\nrate_hz = 100\n\n[supervision]\nsilence_ms = 3600000\n\n"
                 "[[routes]]\nname = \"driver_cmd\"\ndirection = \"out\"\nshm_topic = \""
-             << cmdTopic << "\"\nendpoint = { kind = \"udp\", ip = \"127.0.0.1\", port = "
+             << cmdTopic
+             << "\"\nqos_depth = 8\nendpoint = { kind = \"udp\", ip = \"127.0.0.1\", port = "
              << receiver->localPort()
              << " }\nendianness = \"be\"\n\n"
                 "[[routes]]\nname = \"driver_status\"\ndirection = \"in\"\nshm_topic = \""
@@ -541,11 +542,14 @@ TEST_F(Endpoints, GatewayBindsBothDirectionsWhenATypedDriverJoinsLate)
         .md5 = "463afa8e607c5c1ba4db5cef92b85527",
         .definition = "uint16 door_id\nbool release\nuint32 life_sign\n",
     };
-    auto driverPub = hypha::rawPublisher(cmdTopic, customCmd);
+    constexpr hypha::Qos customQos{
+        .name = "driver_tight", .publishers = 2, .subscribers = 2, .maxDepth = 2
+    };
+    auto driverPub = hypha::rawPublisher(cmdTopic, customCmd, customQos);
     ASSERT_TRUE(driverPub.has_value());
     Collector driverSubInbox;
     auto      driverSub =
-        hypha::subscribeRawOfType(statusTopic, customStatus, driverSubInbox, 0, hypha::defaultQos);
+        hypha::subscribeRawOfType(statusTopic, customStatus, driverSubInbox, 0, customQos);
     ASSERT_TRUE(driverSub.has_value()) << driverSub.error().name();
 
     // Gateway retries between slices and automatically binds both directions.

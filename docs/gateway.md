@@ -95,7 +95,7 @@ Each `[[routes]]` entry:
 | `direction` | `in` (fieldbus to topic) or `out` (topic to fieldbus). Required. |
 | `shm_topic` | The hypha topic, non-empty. Required. |
 | `msg_type` | Optional `package/Name` guard. When set, the route is refused if the live stream on `shm_topic` carries another ROS type. |
-| `qos_depth` | Queue depth of an outgoing route's subscriber, at least 1. Default 4. |
+| `qos_depth` | Queue depth of an outgoing route's subscriber. 0 or absent adopts the stream's maximum depth. The gateway always adopts the live stream's QoS policy. |
 | `endpoint` | `{ kind = "<bridge>", ... }`: `kind` selects the bridge and any scalar keys (`string`, `int`, `float`, `bool`) pass to it. Built-in bridges: `udp` (`ip`, `port`), `trdp` (`com_id`, `ip`, `period_ms`), `canopen` (`node_id` 1 to 127). Required. |
 | `endianness` | `be` or `le` for the dataset's scalars. Default `be`; CANopen routes require `le`. |
 | `dataset_size` | Dataset bytes, at most 65507. Omit it (and field `offset`s) to byte-pack fields in order, or omit `[[routes.fields]]` altogether to byte-pack every field of a fixed-size `.msg` schema automatically. |
