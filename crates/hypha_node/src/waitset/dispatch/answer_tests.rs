@@ -7,6 +7,7 @@ use super::super::{HyphaCallbackResult, HyphaStatus, Progression};
 use super::{Subject, record_action};
 use crate::node_state::ExecutionHealth;
 use crate::status::CallbackAction;
+use hypha_core::port::PortError;
 
 /// What the run loop makes of one answer.
 #[derive(Debug, PartialEq, Eq)]
@@ -20,16 +21,13 @@ enum Read {
 /// when the answer counts as a failed callback.
 fn read(result: HyphaCallbackResult, running: bool) -> (Read, Option<HyphaStatus>) {
     let health = ExecutionHealth::default();
-    let mut failure = None;
-    let decision = match record_action(
-        running,
-        &mut failure,
-        7,
-        health.recorded(CallbackAction::from(result)),
-    ) {
+    let decision = match record_action(running, 7, health.recorded(CallbackAction::from(result))) {
         Progression::Continue => Read::Continue,
         Progression::Stop => Read::Stop,
-        Progression::Fail(_) => Read::Fail(failure.map_or(HyphaStatus::Ok, |(_, status)| status)),
+        Progression::Fail(PortError::Callback { status, .. }) => {
+            Read::Fail(HyphaStatus::from_i32(status))
+        }
+        Progression::Fail(_) => Read::Fail(HyphaStatus::Ok),
     };
     let (mut failed, mut last) = (0, 0);
     health.emit_metrics(&mut |name, value| match name {

@@ -1,13 +1,13 @@
 //! `WaitSet` dispatch ownership and C ABI implementation.
 
+use super::work::RunState;
 use super::{
-    AttachmentId, BatchStep, BatchTurn, CallbackWarnings, Dispatcher, Duration, EventOutcome,
-    ExecutionHealth, HyphaNode, HyphaStatus, HyphaWaitSet, Instant, Progression, ReceiveFailure,
-    Registration, Target, Turn, invoke_data,
+    AttachmentId, CallbackWarnings, Dispatcher, Duration, EventOutcome, ExecutionHealth, HyphaNode,
+    HyphaStatus, HyphaWaitSet, Instant, Progression, Registration, Target, Turn,
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::status::{CallbackAction, Error};
-use hypha_core::dispatch::{CallbackBudget, callback_budget};
+use hypha_core::dispatch::CallbackBudget;
 
 mod timer_due;
 pub use timer_due::observe_with_delta;
@@ -44,18 +44,19 @@ pub(super) struct CallbackDispatcher<'a> {
     pub(super) framework_backlog: bool,
     pub(super) warn_interval_nanos: u64,
     pub(super) slow_callbacks: u64,
-    pub(super) failure: Option<(AttachmentId, HyphaStatus)>,
     /// Counts every callback answer, over every run of every `WaitSet` on the node.
     pub(super) health: &'a ExecutionHealth,
     pub(super) due: Vec<Due>,
-    /// The index in `due` of the item that runs now.
+    /// The index in `due` of the item that comes next.
     pub(super) due_index: usize,
+    /// Where the turn in progress stands: what its next work item is.
+    pub(super) state: RunState,
     /// Registrations a callback detached during this run: never dispatched again.
     pub(super) detached: &'a std::cell::RefCell<Vec<AttachmentId>>,
 }
 
 impl Due {
-    fn attachment(&self) -> AttachmentId {
+    pub(super) fn attachment(&self) -> AttachmentId {
         match *self {
             Self::Timer { attachment, .. }
             | Self::Cycle(attachment)
@@ -88,32 +89,34 @@ impl CallbackDispatcher<'_> {
         self.health.add_slow_callbacks(slow);
     }
 
-    /// Run the turn of `attachment` on its state, which `state_of` finds in its target
-    /// (#282). The registrations are taken out of the dispatcher for the turn, so the turn
-    /// holds its own state and the dispatcher at once; nothing reaches them through the
-    /// dispatcher meanwhile (an attach during a run waits in `run_attaches`). A registration
-    /// that is gone or of another kind ends the run.
-    fn turn<S: ?Sized>(
+    /// Run `run` on the state of `attachment`, which `state_of` finds in its target (#282).
+    /// The registrations are taken out of the dispatcher for the call, so `run` holds the
+    /// state and the dispatcher at once; nothing reaches them through the dispatcher
+    /// meanwhile (an attach during a run waits in `run_attaches`).
+    ///
+    /// # Errors
+    /// The decision that ends the run: a registration that is gone or of another kind.
+    pub(super) fn with_target<S: ?Sized, R>(
         &mut self,
         attachment: AttachmentId,
         state_of: fn(&mut Target) -> Option<&mut S>,
-        run: impl FnOnce(&mut Self, &mut S) -> Progression,
-    ) -> Progression {
+        run: impl FnOnce(&mut Self, &mut S) -> R,
+    ) -> Result<R, Progression> {
         let mut registrations = std::mem::take(self.registrations);
         let own = registrations.iter_mut().find(|registration| registration.id == attachment);
-        let decision = match own.and_then(|registration| state_of(&mut registration.target)) {
-            Some(state) => run(self, state),
+        let outcome = match own.and_then(|registration| state_of(&mut registration.target)) {
+            Some(state) => Ok(run(self, state)),
             // COVERAGE: the registration is found by the turn's own lookup just before, and
             // nothing detaches it in between; if it were gone the run would fail with InvalidState.
-            None => fail_with(&mut self.failure, attachment, HyphaStatus::InvalidState),
+            None => Err(fail_with(attachment, HyphaStatus::InvalidState)),
         };
         // Any registration that joined meanwhile stays, after the others.
         let joined = std::mem::replace(self.registrations, registrations);
         self.registrations.extend(joined);
-        decision
+        outcome
     }
 
-    fn find(&mut self, attachment: AttachmentId) -> Option<&mut Registration> {
+    pub(super) fn find(&mut self, attachment: AttachmentId) -> Option<&mut Registration> {
         self.registrations.iter_mut().find(|registration| registration.id == attachment)
     }
 
@@ -148,7 +151,7 @@ impl CallbackDispatcher<'_> {
             match due {
                 Ok(Some(item)) => self.due.push(item),
                 Ok(None) => {}
-                Err(status) => return fail_with(&mut self.failure, registration.id, status),
+                Err(status) => return fail_with(registration.id, status),
             }
         }
         self.run_due(now)
@@ -156,63 +159,28 @@ impl CallbackDispatcher<'_> {
 
     /// Run the due items of this turn in order, until one does not continue.
     fn run_due(&mut self, now: hypha_time::Time) -> Progression {
-        for index in 0..self.due.len() {
-            let Some(&item) = self.due.get(index) else {
-                // COVERAGE: `index` counts up to the length of `due`, which no callback
-                // changes during the loop; an index past the end would end the turn's loop.
-                break;
-            };
-            self.due_index = index;
-            // A callback earlier in this turn may have detached the registration.
-            if self.is_detached(item.attachment()) {
-                // COVERAGE: only a C callback can detach a timer that is due in the same turn,
-                // through the C ABI; no Rust timer handler holds the WaitSet. The item is skipped.
-                continue;
-            }
-            let decision = match item {
-                Due::Timer { attachment, missed } => {
-                    let result = self.invoke_timer(attachment, missed);
-                    self.act(attachment, result)
-                }
-                // Each of these finds its registration once and works on its state (#282).
-                Due::Cycle(attachment) => self.run_cycle(attachment),
-                Due::Triggered(attachment) => self.turn(
-                    attachment,
-                    |target| match target {
-                        Target::Triggered(state) => Some(&mut **state),
-                        // COVERAGE: a `Due::Triggered` item is built from a triggered target in
-                        // the same turn; another kind would end the run with InvalidState.
-                        _ => None,
-                    },
-                    |dispatcher, state| dispatcher.run_triggered(state, attachment, now.nanos()),
-                ),
-            };
-            if decision != Progression::Continue {
-                return decision;
-            }
-        }
-        Progression::Continue
+        self.due_index = 0;
+        self.state.begin_due(now.nanos());
+        let decision = self.drive();
+        self.state.end();
+        decision
     }
 
     pub(super) fn act(&mut self, attachment: AttachmentId, answer: CallbackAction) -> Progression {
-        record_action(self.node.is_running(), &mut self.failure, attachment, answer)
+        record_action(self.node.is_running(), attachment, answer)
     }
 }
 
-/// Turn a callback answer into a run-loop decision, recording any failure in `failure`;
-/// `running` is whether the node still runs.
-///
-/// Takes the dispatcher's fields apart so the borrow of the registration never
-/// overlaps a borrow of the whole dispatcher.
+/// Turn a callback answer into a run-loop decision; a failure carries its attachment and
+/// status. `running` is whether the node still runs.
 pub(super) fn record_action(
     running: bool,
-    failure: &mut Option<(AttachmentId, HyphaStatus)>,
     attachment: AttachmentId,
     answer: CallbackAction,
 ) -> Progression {
     match answer {
         CallbackAction::Stop | CallbackAction::StopAfter(_) => Progression::Stop,
-        CallbackAction::Fail(error) => fail_with(failure, attachment, error),
+        CallbackAction::Fail(error) => fail_with(attachment, error),
         // A continue after a failure is a failure the run survives.
         CallbackAction::Continue | CallbackAction::ContinueAfter(_) if !running => {
             Progression::Stop
@@ -221,13 +189,10 @@ pub(super) fn record_action(
     }
 }
 
-pub(super) fn fail_with(
-    failure: &mut Option<(AttachmentId, HyphaStatus)>,
-    attachment: AttachmentId,
-    status: impl Into<HyphaStatus>,
-) -> Progression {
-    *failure = Some((attachment, status.into()));
-    Progression::Fail(hypha_core::port::PortError::Backend(35))
+/// The decision that fails the run with `status`, for the callback of `attachment`.
+pub(super) fn fail_with(attachment: AttachmentId, status: impl Into<HyphaStatus>) -> Progression {
+    let status: HyphaStatus = status.into();
+    Progression::Fail(hypha_core::port::PortError::Callback { attachment, status: status as i32 })
 }
 
 /// The due item of a cycle that decides its own steps: a triggered cycle.
@@ -272,13 +237,26 @@ pub(super) fn timed<F: FnOnce() -> CallbackAction>(
 ) -> (CallbackAction, bool) {
     let started = Instant::now();
     let result = body();
+    let was_slow = slow_since(warnings, started, subject, budget, warn_interval_nanos);
+    (result, was_slow)
+}
+
+/// Whether a callback of `subject` that began at `started` was slow for its `budget`: it
+/// counts in `warnings`, and a line names it when the budget says so and one is due.
+pub(super) fn slow_since(
+    warnings: &mut CallbackWarnings,
+    started: Instant,
+    subject: Subject<'_>,
+    budget: CallbackBudget,
+    warn_interval_nanos: u64,
+) -> bool {
     let elapsed = started.elapsed();
     if !hypha_core::dispatch::is_slow_callback(elapsed, budget.nanos) {
-        return (result, false);
+        return false;
     }
     warnings.slow_callbacks = warnings.slow_callbacks.wrapping_add(1);
     if !budget.warns {
-        return (result, true);
+        return true;
     }
 
     let interval = Duration::from_nanos(warn_interval_nanos);
@@ -300,115 +278,17 @@ pub(super) fn timed<F: FnOnce() -> CallbackAction>(
     } else {
         warnings.suppressed_warnings = warnings.suppressed_warnings.wrapping_add(1);
     }
-    (result, true)
+    true
 }
 
 impl Dispatcher for CallbackDispatcher<'_> {
     fn on_event(&mut self, attachment: AttachmentId) -> EventOutcome {
-        let batch_size = self.batch_size;
-        let budget = callback_budget(self.node.slow_callback_ms, None);
-        let warn_interval = self.warn_interval_nanos;
-        let health = self.health;
-        let set = self.set;
-
-        if self.is_detached(attachment) {
-            return EventOutcome::Drained;
-        }
-        let detached = self.detached;
-        let mut outcome = EventOutcome::Drained;
-        let mut answer: Option<CallbackAction> = None;
-        let mut slow = 0_u64;
-
-        {
-            let Some(registration) = self.find(attachment) else {
-                // COVERAGE: the wait reports only ids of attached registrations, and a detach
-                // during the run is caught above; an unknown id drains nothing.
-                return EventOutcome::Drained;
-            };
-            let Registration { id, ref mut target, ref mut warnings, ref mut transport_failing } =
-                *registration;
-            let (subscriber, callback) = match *target {
-                Target::Subscription { ref subscriber, ref mut callback, .. } => {
-                    (subscriber, callback)
-                }
-                Target::LatchReplay => {
-                    // An endpoint came or went: replay latched topics to a new subscriber.
-                    self.node.transport.replay_latched();
-                    return EventOutcome::Drained;
-                }
-                // These are time-driven. A trigger wake only wakes the turn.
-                Target::FrameworkWake
-                | Target::Timer { .. }
-                | Target::Cycle { .. }
-                | Target::Triggered(_)
-                | Target::TriggerWake => return EventOutcome::Drained,
-            };
-
-            let mut turn = BatchTurn::new(batch_size);
-            loop {
-                // The one validated receive: a refused frame is counted inside it and never
-                // reaches the callback.
-                let mut received_nanos = 0;
-                let received = subscriber
-                    .receive_validated_with(&mut received_nanos, |_| ())
-                    .map(|received| received.map(|(sample, ())| sample));
-                let failed = matches!(received, Err(ReceiveFailure::Transport(_)));
-                let starts =
-                    hypha_core::dispatch::transport_failure_starts(*transport_failing, failed);
-                if starts && let Err(ReceiveFailure::Transport(status)) = received {
-                    // COVERAGE: the transport fails a receive only on a corrupt segment, which
-                    // no test builds; the failure is then logged once and the sample is not delivered.
-                    log::error!(target: "hypha", "hypha: attachment {id} lost its subscriber transport: status {status:?}; \
-                                 its samples are not delivered until the transport recovers");
-                }
-                *transport_failing = failed;
-                let (step, stop_early) = match received {
-                    Ok(Some(sample)) => {
-                        let (result, was_slow) = timed(
-                            warnings,
-                            Subject::Topic(&subscriber.topic),
-                            budget,
-                            warn_interval,
-                            || invoke_data(health, callback, &sample, received_nanos, set),
-                        );
-                        if was_slow {
-                            slow = slow.saturating_add(1);
-                        }
-                        let stop_early = !result.continues();
-                        if stop_early {
-                            answer = Some(result);
-                        }
-                        (BatchStep::Accepted, stop_early)
-                    }
-                    // A refused frame was taken from the queue, so valid traffic behind it
-                    // still reaches its callback.
-                    Err(ReceiveFailure::Refused(_)) => (BatchStep::Refused, false),
-                    // A transport failure took no sample, so repeating it makes no progress.
-                    Ok(None) | Err(ReceiveFailure::Transport(_)) => (BatchStep::Exhausted, false),
-                };
-                let should_continue = turn.record(step);
-                // The callback may have detached its own registration: no further sample.
-                let detached_now = is_detached_in(detached, attachment);
-                if stop_early || !should_continue || detached_now {
-                    break;
-                }
-            }
-            if turn.is_full() {
-                outcome = EventOutcome::MoreWork;
-            }
-        }
-
-        self.count_slow(slow);
-        let Some(result) = answer else {
+        if let Err(outcome) = self.begin_drain(attachment) {
             return outcome;
-        };
-        match self.act(attachment, result) {
-            Progression::Stop => EventOutcome::Stop,
-            Progression::Fail(cause) => EventOutcome::Fail(cause),
-            // COVERAGE: `answer` holds only an answer that stops or fails the run, which `act`
-            // never turns into Continue; it would leave the outcome as it is.
-            Progression::Continue => outcome,
         }
+        // A drain's items continue the run: its answer is acted on once it ends.
+        let _decision = self.drive();
+        self.end_drain()
     }
 
     fn on_timers(&mut self) -> Progression {

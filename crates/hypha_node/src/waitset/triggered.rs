@@ -4,7 +4,7 @@
 use hypha_cycle::TriggerStep;
 use hypha_cycle::trigger_schedule::{TriggerAdmit, TriggerClock, TriggerEvent, TriggerSchedule};
 
-use super::dispatch::{CallbackDispatcher, fail_with, record_action};
+use super::dispatch::{CallbackDispatcher, record_action};
 use super::{AttachmentId, Progression};
 use crate::cycle::types::DeadlineRequest;
 use crate::cycle::{Cycle, CycleId, DrainClock};
@@ -31,12 +31,21 @@ pub(super) struct TriggeredCycle {
     pub(super) events: Vec<TriggerEvent>,
     /// The clock of the last turn, to see a rewind.
     pub(super) last_now: Option<i64>,
+    /// The index in `events` of the event the turn runs next.
+    pub(super) event_index: usize,
 }
 
 impl TriggeredCycle {
     /// The state of `cycle`, whose trigger ports fall silent after `schedule`'s limits.
     pub(super) fn new(cycle: CycleId, schedule: TriggerSchedule) -> Box<Self> {
-        Box::new(Self { cycle, schedule, pending: Vec::new(), events: Vec::new(), last_now: None })
+        Box::new(Self {
+            cycle,
+            schedule,
+            pending: Vec::new(),
+            events: Vec::new(),
+            last_now: None,
+            event_index: 0,
+        })
     }
 
     /// Take the clock of a turn: the first evaluation starts the silence of every trigger
@@ -76,34 +85,26 @@ impl TriggeredCycle {
     }
 }
 
-impl CallbackDispatcher<'_> {
-    /// Run the due steps of the triggered cycle `attachment` at `now`: one per sample of
-    /// any trigger port, in merge order, and the fallbacks due before them.
+impl<'a> CallbackDispatcher<'a> {
+    /// Open the turn of the triggered cycle `attachment` at `now`: take the clock, drain the
+    /// inputs and admit the events of the turn, one per sample of any trigger port in merge
+    /// order, and the fallbacks due before them. `Some(sim)` says whether the turn runs on
+    /// simulated time, and its events follow ([`Self::triggered_event`]); `None` when
+    /// nothing runs this turn.
     ///
     /// Under simulated time a step at `t` runs once the clock reached `t`, and every input
     /// is read through `t`. In the lockstep the scheduler settles each `/clock` value in
     /// rounds, so every sample stamped `t` that an earlier round sent is in the inputs.
     /// `state` is the state of its registration (#282).
-    pub(super) fn run_triggered(
+    pub(super) fn triggered_open(
         &mut self,
         state: &mut TriggeredCycle,
-        attachment: AttachmentId,
         now: i64,
-    ) -> Progression {
-        self.triggered_turn(state, attachment, now)
-            .unwrap_or_else(|status| fail_with(&mut self.failure, attachment, status))
-    }
-
-    fn triggered_turn(
-        &mut self,
-        state: &mut TriggeredCycle,
-        attachment: AttachmentId,
-        now: i64,
-    ) -> Result<Progression, Error> {
+    ) -> Result<Option<bool>, Error> {
         let sim = self.node.on_sim_time();
         if sim && !hypha_time::sim_time_has_value() {
             // Nothing runs before the first clock value, as for a grid timer.
-            return Ok(Progression::Continue);
+            return Ok(None);
         }
         // On host time the turn takes its own steady and wall readings, together: a trigger
         // stamp is mapped from the wall clock onto the steady one by their difference.
@@ -113,9 +114,6 @@ impl CallbackDispatcher<'_> {
             (hypha_time::steady_now().nanos(), hypha_time::wall_now().nanos())
         };
         let node = self.node;
-        let health = self.health;
-        let set = self.set;
-        let detached = self.detached;
         let cycle: &Cycle = self.cycle(state.cycle)?;
         state.observe(cycle, now)?;
         let drain = if sim { DrainClock::Simulated } else { DrainClock::Host };
@@ -133,15 +131,32 @@ impl CallbackDispatcher<'_> {
             }
         };
         state.admit(cycle, clock)?;
-        let mut decision = Progression::Continue;
-        for &event in &state.events {
+        state.event_index = 0;
+        Ok(Some(sim))
+    }
+
+    /// The next step of the open turn of the triggered cycle `attachment`: its cycle and
+    /// call. A newer or older sample that no step takes is passed on the way. `None` when no
+    /// event is left, or a step detached the registration.
+    pub(super) fn triggered_event(
+        &mut self,
+        state: &mut TriggeredCycle,
+        attachment: AttachmentId,
+        sim: bool,
+    ) -> Result<Option<(&'a Cycle, crate::cycle::StepCall)>, Error> {
+        let cycle: &'a Cycle = self.cycle(state.cycle)?;
+        loop {
             // A step may detach its own cycle's registration: no further step then.
-            let gone = detached.try_borrow().is_ok_and(|ids| ids.contains(&attachment));
+            let gone = self.detached.try_borrow().is_ok_and(|ids| ids.contains(&attachment));
             if gone {
                 // COVERAGE: only a C step can detach its own cycle's registration, through the
                 // C ABI; a Rust step has no WaitSet. No further step of this turn then runs.
-                break;
+                return Ok(None);
             }
+            let Some(&event) = state.events.get(state.event_index) else {
+                return Ok(None);
+            };
+            state.event_index = state.event_index.saturating_add(1);
             let (time, trigger) = match event {
                 TriggerEvent::Trigger { time, port } => (time, TriggerStep::Sample { port }),
                 TriggerEvent::Fallback { time, due } => (time, TriggerStep::Fallback { due }),
@@ -171,15 +186,28 @@ impl CallbackDispatcher<'_> {
             };
             // Under simulated time the step reads its inputs through `time`.
             let call = crate::cycle::StepCall::Triggered { time_nanos: time, trigger, cut: sim };
-            let result = health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call));
-            take_deadline(cycle, &mut state.schedule, sim)?;
-            decision = record_action(node.is_running(), &mut self.failure, attachment, result);
-            if decision != Progression::Continue {
-                break;
-            }
+            return Ok(Some((cycle, call)));
         }
-        state.read_pending(cycle)?;
-        Ok(decision)
+    }
+
+    /// The step of the triggered cycle `attachment` has ended with `result`: pass on the
+    /// wake-up it asked for and turn its answer into the run's decision.
+    pub(super) fn triggered_after(
+        &mut self,
+        state: &mut TriggeredCycle,
+        cycle: &Cycle,
+        sim: bool,
+        attachment: AttachmentId,
+        result: crate::status::CallbackAction,
+    ) -> Result<Progression, Error> {
+        take_deadline(cycle, &mut state.schedule, sim)?;
+        Ok(record_action(self.node.is_running(), attachment, result))
+    }
+
+    /// Close the turn of the triggered cycle: read the stamps its ports still hold.
+    pub(super) fn triggered_close(&mut self, state: &mut TriggeredCycle) -> Result<(), Error> {
+        let cycle: &Cycle = self.cycle(state.cycle)?;
+        state.read_pending(cycle)
     }
 }
 

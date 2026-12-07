@@ -12,10 +12,11 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use hypha_core::port::PortError;
 use hypha_core::port::dispatch::RunReport;
 
 use super::{
-    AttachmentId, CallbackDispatcher, Duration, Error, HYPHA_RUN_REASON_DEADLINE,
+    CallbackDispatcher, Duration, Error, HYPHA_RUN_REASON_DEADLINE,
     HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED,
     HyphaStatus, HyphaWaitSet, HyphaWaitSetRunReport, IN_DISPATCH, StopReason, in_dispatch,
 };
@@ -25,7 +26,6 @@ use super::{
 struct Dispatched {
     report: RunReport,
     slow_callbacks: u64,
-    callback_failure: Option<(AttachmentId, HyphaStatus)>,
 }
 
 /// Clears the running flag of a `WaitSet` when the run ends, also by a panic.
@@ -51,7 +51,7 @@ fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatc
             error: Some(hypha_core::port::PortError::InvalidState),
             attachment: None,
         };
-        return Dispatched { report, slow_callbacks: 0, callback_failure: None };
+        return Dispatched { report, slow_callbacks: 0 };
     };
     IN_DISPATCH.with(|active| active.set(true));
     if let Ok(mut attaches) = set.run_attaches.try_borrow_mut() {
@@ -60,6 +60,7 @@ fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatc
     let due = Vec::with_capacity(registrations.len());
     let mut dispatcher = CallbackDispatcher {
         due_index: 0,
+        state: super::work::RunState::default(),
         registrations: &mut registrations,
         cycles: &cycles,
         waitset: std::ptr::from_ref(set) as usize,
@@ -69,7 +70,6 @@ fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatc
         framework_backlog: false,
         warn_interval_nanos: set.warn_interval_nanos,
         slow_callbacks: 0,
-        failure: None,
         health: &set.health,
         due,
         detached: &set.pending_detach,
@@ -79,7 +79,6 @@ fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatc
         None => native.run(budget, &mut dispatcher),
     };
     let slow_callbacks = dispatcher.slow_callbacks;
-    let callback_failure = dispatcher.failure;
     drop(dispatcher);
     // A timer a callback attached after the last wait joins for the next run, before
     // the deferred detaches, which may name it.
@@ -93,7 +92,7 @@ fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatc
     // nested run.
     super::registrations::finish_deferred_detaches(set);
     IN_DISPATCH.with(|active| active.set(false));
-    Dispatched { report, slow_callbacks, callback_failure }
+    Dispatched { report, slow_callbacks }
 }
 
 /// Run `set` on the calling thread until a stop or a failure, or for at most `limit` of
@@ -119,7 +118,7 @@ pub fn waitset_run(
         let _running = RunningGuard(running);
         dispatch(set, set.limits.dispatch_budget(), limit)
     };
-    let Dispatched { report, slow_callbacks, callback_failure } = dispatched;
+    let Dispatched { report, slow_callbacks } = dispatched;
 
     // The application's failure request wins over whatever ended the loop.
     let failure_requested = set.shared.take_failure();
@@ -129,11 +128,13 @@ pub fn waitset_run(
         }
         StopReason::Requested => (HYPHA_RUN_REASON_STOPPED, HyphaStatus::Ok, 0),
         StopReason::Deadline => (HYPHA_RUN_REASON_DEADLINE, HyphaStatus::Ok, 0),
-        StopReason::RuntimeFailed => match callback_failure {
-            Some((attachment, status)) => (HYPHA_RUN_REASON_RUNTIME_FAILED, status, attachment),
+        StopReason::RuntimeFailed => match report.error {
+            Some(PortError::Callback { attachment, status }) => {
+                (HYPHA_RUN_REASON_RUNTIME_FAILED, HyphaStatus::from_i32(status), attachment)
+            }
             // COVERAGE: a run fails without a callback failure only when the native wait itself
             // fails, which only a faulty transport does; the report then names its status.
-            None => (
+            _ => (
                 HYPHA_RUN_REASON_RUNTIME_FAILED,
                 report.error.map_or(HyphaStatus::Backend, HyphaStatus::from),
                 report.attachment.unwrap_or(0),

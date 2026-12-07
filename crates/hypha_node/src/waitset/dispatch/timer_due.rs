@@ -89,33 +89,31 @@ fn plain_due(
 }
 
 impl super::CallbackDispatcher<'_> {
-    /// Run one call of the plain timer `attachment`, timed as a subscription callback is.
-    pub(super) fn invoke_timer(
+    /// Run one call of the plain timer `attachment`, timed as a subscription callback is:
+    /// its answer, and whether it was slow.
+    pub(in crate::waitset) fn invoke_timer(
         &mut self,
         attachment: AttachmentId,
         missed: u64,
-    ) -> crate::status::CallbackAction {
+    ) -> (crate::status::CallbackAction, bool) {
         let (configured, warn_interval, health) =
             (self.node.slow_callback_ms, self.warn_interval_nanos, self.health);
         let Some(registration) = self.find(attachment) else {
             // COVERAGE: the due item was built from this registration in the same turn and a
             // detach in between is caught before the call; a missing one fails the run.
-            return CallbackAction::Fail(Error::InvalidState);
+            return (CallbackAction::Fail(Error::InvalidState), false);
         };
         let Registration { ref mut target, ref mut warnings, .. } = *registration;
         let Target::Timer { ref timer, ref mut callback, .. } = *target else {
             // COVERAGE: a `Due::Timer` item is built from a timer target only; another kind
             // fails the run with InvalidState.
-            return CallbackAction::Fail(Error::InvalidState);
+            return (CallbackAction::Fail(Error::InvalidState), false);
         };
         let period = timer.period().nanos();
         let budget = callback_budget(configured, Some(period.unsigned_abs()));
-        let (result, was_slow) =
-            timed(warnings, Subject::Timer(period), budget, warn_interval, || {
-                invoke_interval(health, callback, missed)
-            });
-        self.count_slow(u64::from(was_slow));
-        result
+        timed(warnings, Subject::Timer(period), budget, warn_interval, || {
+            invoke_interval(health, callback, missed)
+        })
     }
 }
 

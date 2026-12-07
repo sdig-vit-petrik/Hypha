@@ -40,6 +40,14 @@ pub enum PortError {
     /// The domain's shared files cannot be used by this process: another user owns them,
     /// or this process sees other mounts.
     InvalidState,
+    /// A callback of a registration of the dispatcher failed the run. `status` is the
+    /// dispatcher's own number for the failure; the transport does not read it.
+    Callback {
+        /// The registration whose callback failed; zero when it belongs to none.
+        attachment: u64,
+        /// The status number the dispatcher gave the failure.
+        status: i32,
+    },
 }
 
 impl core::error::Error for PortError {}
@@ -64,6 +72,9 @@ impl fmt::Display for PortError {
             Self::InvalidDomain => write!(out, "the selected domain name is not valid"),
             Self::InvalidState => {
                 write!(out, "the domain's shared files cannot be used by this process")
+            }
+            Self::Callback { attachment, status } => {
+                write!(out, "a callback of attachment {attachment} failed with status {status}")
             }
         }
     }

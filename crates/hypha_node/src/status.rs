@@ -318,6 +318,7 @@ impl From<PortError> for Error {
             PortError::Backend(_) => Self::Backend,
             PortError::InvalidState => Self::InvalidState,
             PortError::InvalidArgument | PortError::InvalidDomain => Self::InvalidArgument,
+            PortError::Callback { status, .. } => Self::from_code(status),
         }
     }
 }
