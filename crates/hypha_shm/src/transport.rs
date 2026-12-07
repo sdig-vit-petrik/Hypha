@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration as StdDuration;
+use std::time::{Duration as StdDuration, Instant};
 
 use hypha_core::port::stream::Stream;
 use hypha_core::port::{
@@ -385,7 +385,20 @@ impl GraphWatch {
         if self.changed()? {
             return Ok(true);
         }
-        self.doorbell.wait(seen, Some(timeout))?;
-        self.changed()
+        let deadline = Instant::now().checked_add(timeout);
+        loop {
+            let remaining = deadline.map(|end| end.saturating_duration_since(Instant::now()));
+            if remaining == Some(StdDuration::ZERO) {
+                return Ok(false);
+            }
+            self.doorbell.wait(seen, remaining)?;
+            if self.changed()? {
+                return Ok(true);
+            }
+            // A ring that was not a graph event (process stop, node shutdown) ends the wait.
+            if self.doorbell.current() != seen {
+                return Ok(false);
+            }
+        }
     }
 }

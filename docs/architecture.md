@@ -186,8 +186,8 @@ down.
   and allows it on that function, and `hypha_node`, `hypha_replay`,
   `hypha_sdk` and `hypha_tools` forbid it.
 - `scripts/check-deps.sh` checks the dependency rules on `cargo metadata`: only
-  `hypha_node` depends on a transport backend (`hypha_shm`; `hypha_iceoryx2`
-  depends on nothing until it is removed); only `hypha_time`, `hypha_log`, the two backends and `hypha_node` on
+  `hypha_node` depends on a transport backend (`hypha_shm`; nothing depends on
+  `hypha_iceoryx2` until it is removed); only `hypha_time`, `hypha_log`, the two backends and `hypha_node` on
   `hypha_sys`; only `hypha_replay`, `hypha_ffi` and `hypha_sdk` on `hypha_node` (and a
   tool's test, as a dev-dependency); only `hypha_ffi` and `hypha_sdk` on `hypha_replay`;
   nothing on `hypha_ffi`; `hypha_testing_mcap` on no workspace crate and nothing on it; and a

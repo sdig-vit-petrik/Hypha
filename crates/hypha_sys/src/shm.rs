@@ -311,9 +311,11 @@ pub fn page_size() -> u64 {
 /// # Errors
 /// The failure of `posix_fallocate` or `F_PREALLOCATE`, `ENOSPC` when the file system is full.
 pub fn preallocate(file: &File, offset: u64, len: u64) -> std::io::Result<()> {
-    let invalid = |_| std::io::Error::from(std::io::ErrorKind::InvalidInput);
-    let start = libc::off_t::try_from(offset).map_err(invalid)?;
-    let bytes = libc::off_t::try_from(len).map_err(invalid)?;
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    let end = offset.checked_add(len).ok_or_else(invalid)?;
+    let _ = libc::off_t::try_from(end).map_err(|_| invalid())?;
+    let start = libc::off_t::try_from(offset).map_err(|_| invalid())?;
+    let bytes = libc::off_t::try_from(len).map_err(|_| invalid())?;
     reserve(file, start, bytes)
 }
 
@@ -387,6 +389,10 @@ mod tests {
         assert_eq!(file.metadata().expect("metadata").len(), page * 2, "never shortened");
         let refused = preallocate(&file, u64::MAX, 1).expect_err("an offset past the signed range");
         assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
+        let max_offset = u64::try_from(libc::off_t::MAX).expect("positive off_t limit");
+        let overflow =
+            preallocate(&file, max_offset, 1).expect_err("a range past the signed limit");
+        assert_eq!(overflow.kind(), std::io::ErrorKind::InvalidInput);
         std::fs::remove_file(path).expect("remove");
     }
 

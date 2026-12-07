@@ -201,17 +201,15 @@ fn keep_reason(selection: &DomainSelection, domain: &str) -> Result<Option<KeepR
         NodeLiveness::Alive { name, pid } => Some(KeepReason::NodeAlive { name, pid }),
         NodeLiveness::Inaccessible => Some(KeepReason::NodeInaccessible),
         NodeLiveness::Dead => None,
-        // COVERAGE: the Linux transport tells a node's liveness from a file lock and has no
-        // undefined state; only the iceoryx2 backend of macOS and Windows reports one, and the
-        // domain is then kept.
+        // COVERAGE: `hypha_shm` tells a node's liveness from a file lock and has no undefined
+        // state; the variant stays on the shared surface until `hypha_iceoryx2` is removed.
         NodeLiveness::Undefined => Some(KeepReason::NodeUndefined),
     }))
 }
 
 /// The bytes of shared memory the domain `domain` (empty for the domain "none") has
-/// written: the blocks its shared-memory objects hold, not the size they reserve. A
-/// domain with no objects holds 0. `None` on a system that does not tell it (every
-/// system but Linux, whose objects are sparse `/dev/shm` files).
+/// written: the blocks its shared-memory files hold, not the size they reserve. A
+/// domain with no files holds 0.
 ///
 /// # Errors
 /// A message for a domain name that is not one, or for an object that cannot be read.

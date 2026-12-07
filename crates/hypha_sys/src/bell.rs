@@ -416,6 +416,7 @@ mod tests {
         let bell = Bell::map(&file).expect("map");
         let seen = bell.current();
         assert_eq!(bell.wait(seen, Some(Duration::ZERO)).expect("wait"), Waited::TimedOut);
+        assert_eq!(bell.wait(seen, Some(Duration::from_nanos(1))).expect("wait"), Waited::TimedOut);
         bell.ring().expect("ring");
         assert_eq!(bell.current(), seen.wrapping_add(1), "a ring counts once");
         assert_eq!(bell.wait(seen, None).expect("wait"), Waited::Rung, "a ring since `seen`");

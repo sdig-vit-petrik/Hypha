@@ -24,8 +24,14 @@ fn a_pool_larger_than_the_free_shared_memory_costs_only_the_slots_it_uses() {
     let policy = qos::default_policy();
     let subscribers = qos::subscriber_capacity("/shm_cap", &policy);
     let samples = qos::pool_samples(&policy, subscribers, PUBLISHER_LOANED_SAMPLES);
-    let payload = usize::try_from(free * 2 / u64::try_from(samples).expect("samples fit u64"))
-        .expect("payload fits usize");
+    let Some(payload) =
+        usize::try_from(free.saturating_mul(2) / u64::try_from(samples).expect("samples fit u64"))
+            .ok()
+            .filter(|size| *size <= MAX_PAYLOAD_LEN)
+    else {
+        // A frame cannot say a payload this large: a full pool fits this file system.
+        return;
+    };
     let transport = Transport::with_name(&unique_name("shm_cap")).expect("transport");
     let big = format!("/{}", unique_name("shm_cap_big"));
     let publisher = transport
