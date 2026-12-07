@@ -69,7 +69,6 @@ pub use fieldbus::{
 pub use loan::HyphaLoan;
 pub use log::{HyphaLogLevel, HyphaLogModule};
 pub use node::HyphaNode;
-pub use node_discovery::{HyphaNodeCallback, HyphaNodeInfo, HyphaTopicCallback, HyphaTopicInfo};
 
 pub use param_topic::{
     HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,

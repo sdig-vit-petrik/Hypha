@@ -186,7 +186,7 @@ fault.**
 
 | Feature | Question it answers | API | Users |
 |---|---|---|---|
-| Node and stream lists | Who is on the bus, and which streams does each node use? | `hypha_list_nodes`, `hypha::listNodes()`; `hypha_list_topics`, `hypha::listTopics()`, `TopicInfo`: each stream with its publishers and subscribers outside the calling node. The Rust SDK also names the node of each port; `hypha top` and `hypha node info` draw the graph from it | tools |
+| Node and stream lists | Who is on the bus, and which streams does each node use? | `hypha_graph_snapshot` (one listing, read with `hypha_graph_node` and `hypha_graph_topic`, released with `hypha_graph_destroy`), `hypha::listNodes()`, `hypha::listTopics()`, `TopicInfo`: each stream with its publishers and subscribers outside the calling node. The Rust SDK also names the node of each port; `hypha top` and `hypha node info` draw the graph from it | tools |
 | Schema | What is the definition of a type I received? | Rust: `BusNode::resolve_schema_hash` (no C ABI), `hypha::SchemaIdentityCache` (one cache for the tools and the ROS bridge, replaces their copies), `hypha::is_valid_md5` | tools, ros bridge |
 | Topic patterns | Does this topic match a pattern? | `hypha::topic_matches_pattern` (Rust, from `hypha_core`) | tools |
 

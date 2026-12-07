@@ -81,7 +81,14 @@ extern "C" fn step_ok(
 
 extern "C" fn bytes_cb(_bytes: *const u8, _len: usize, _context: *mut std::ffi::c_void) {}
 
-extern "C" fn count_topic(_info: *const HyphaTopicInfo, _user_data: *mut std::ffi::c_void) {}
+/// A listing of the bus seen from `node`, with its node and topic counts.
+fn snapshot(node: *const HyphaNode) -> (*mut HyphaGraph, usize, usize) {
+    let (mut graph, mut nodes, mut topics) = (null_mut(), 0, 0);
+    let status =
+        unsafe { hypha_graph_snapshot(node, &raw mut graph, &raw mut nodes, &raw mut topics) };
+    assert_eq!(status, HyphaStatus::Ok);
+    (graph, nodes, topics)
+}
 
 struct Row {
     name: &'static str,
@@ -427,13 +434,29 @@ static ROWS: &[Row] = rows! {
     hypha_node_destroy => |_live| { unsafe { hypha_node_destroy(null_mut()) } }
     hypha_node_ok => |_live| { assert_eq!(unsafe { hypha_node_ok(null()) }, 0) }
     hypha_node_shutdown => |_live| { unsafe { hypha_node_shutdown(null_mut()) } }
-    hypha_list_nodes => |_live| {
-        assert_eq!(unsafe { hypha_list_nodes(None, null_mut()) }, INVALID);
+    hypha_graph_snapshot => |live| {
+        let (mut graph, mut nodes, mut topics) = (null_mut(), 0, 0);
+        assert_eq!(unsafe { hypha_graph_snapshot(live.node, null_mut(), &raw mut nodes, &raw mut topics) }, INVALID);
+        assert_eq!(unsafe { hypha_graph_snapshot(live.node, &raw mut graph, null_mut(), &raw mut topics) }, INVALID);
+        assert_eq!(unsafe { hypha_graph_snapshot(live.node, &raw mut graph, &raw mut nodes, null_mut()) }, INVALID);
+        assert!(graph.is_null(), "a refused snapshot writes no listing");
     }
-    hypha_list_topics => |live| {
-        assert_eq!(unsafe { hypha_list_topics(null(), Some(count_topic), null_mut()) }, INVALID);
-        assert_eq!(unsafe { hypha_list_topics(live.node, None, null_mut()) }, INVALID);
+    hypha_graph_node => |live| {
+        let mut info = std::mem::MaybeUninit::<HyphaNodeInfo>::uninit();
+        assert_eq!(unsafe { hypha_graph_node(null(), 0, info.as_mut_ptr()) }, INVALID);
+        let (graph, nodes, _) = snapshot(live.node);
+        assert_eq!(unsafe { hypha_graph_node(graph, nodes, info.as_mut_ptr()) }, INVALID, "past the end");
+        assert_eq!(unsafe { hypha_graph_node(graph, 0, null_mut()) }, INVALID);
+        unsafe { hypha_graph_destroy(graph) };
     }
+    hypha_graph_topic => |live| {
+        let mut info = std::mem::MaybeUninit::<HyphaTopicInfo>::uninit();
+        assert_eq!(unsafe { hypha_graph_topic(null(), 0, info.as_mut_ptr()) }, INVALID);
+        let (graph, _, topics) = snapshot(live.node);
+        assert_eq!(unsafe { hypha_graph_topic(graph, topics, info.as_mut_ptr()) }, INVALID, "past the end");
+        unsafe { hypha_graph_destroy(graph) };
+    }
+    hypha_graph_destroy => |_live| { unsafe { hypha_graph_destroy(null_mut()) } }
     hypha_topic_validate_public_name => |_live| {
         assert_eq!(unsafe { hypha_topic_validate_public_name(null(), 3) }, INVALID);
     }
