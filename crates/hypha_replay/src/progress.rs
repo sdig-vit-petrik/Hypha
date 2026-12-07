@@ -57,6 +57,10 @@ impl SimTimeline {
         if self.open_loop() {
             return;
         }
+        // The report is sent with the progress lock held, so that a due report goes out
+        // once and the reports of several WaitSets stay in order. The send does not wait:
+        // the progress publisher has a bounded pool, so its loan neither grows nor takes the
+        // registry lock. Only the open, which may wait, runs without the lock.
         let mut reporter = crate::locked(&self.progress);
         reporter.rules.offer(waitset, read, next_nanos);
         let mut reporter = self.open_if_due(node, reporter);

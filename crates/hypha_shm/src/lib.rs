@@ -38,11 +38,7 @@ mod atomic {
     pub(crate) use core::sync::atomic::{AtomicU64, Ordering};
 }
 
-/// Read a lock whose holder panicked: the guarded state stays consistent between steps.
-/// The crate's one recovery of a poisoned lock (`docs/rust-style.md`, "Locks").
-pub(crate) fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+pub(crate) use hypha_core::locked;
 
 mod control;
 mod discovery;

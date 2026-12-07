@@ -81,11 +81,7 @@
 
 #![forbid(unsafe_code)]
 
-/// The guard of `mutex`, taken as it is when a holder panicked.
-#[inline]
-pub(crate) fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+pub(crate) use hypha_node::safe::locked;
 
 /// `hypha clean`: removing the shared memory of the bus domains nobody uses.
 pub mod clean {
