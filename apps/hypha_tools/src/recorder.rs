@@ -2,6 +2,9 @@
 
 use crate::stream::{stream_title, type_label};
 use hypha_sdk::QosPolicy;
+use hypha_sdk::msgdef::definition::parse_definition;
+use hypha_sdk::msgdef::resolve::{definition_text, definition_text_with_padding, message_identity};
+use hypha_sdk::msgdef::spec::TypeName;
 use mcap::records::MessageHeader;
 use mcap::{Compression, WriteOptions, Writer};
 use std::collections::BTreeMap;
@@ -18,6 +21,11 @@ pub const ROS1_SCHEMA_ENCODING: &str = "ros1msg";
 /// Key for MD5 hash in channel metadata. `hypha_testing_mcap::MD5_METADATA_KEY`, the
 /// golden-sample reader's copy, must stay equal to it.
 pub const MD5_METADATA_KEY: &str = "md5sum";
+/// Channel metadata key for Hypha's runtime-only definition extensions.
+///
+/// The MCAP `ros1msg` schema stays canonical; this metadata lets playback restore the
+/// private wire-layout and checksum information without adding it to ROS fields or identity.
+pub const RUNTIME_DEFINITION_METADATA_KEY: &str = "hypha.ros1.runtime_definition";
 /// Channel metadata keys of the stream's service policy: its name, the publishers and the
 /// subscribers it admits, and the deepest queue a subscriber may ask for. A recording
 /// without them plays with no policy declared.
@@ -71,6 +79,8 @@ struct ChannelState {
     messages: u64,
     /// The channel's type as a line names it, `type (md5 start)`.
     label: String,
+    /// The normalized runtime definition used to restore private annotations on playback.
+    runtime_definition: Option<String>,
 }
 
 /// What a recording holds of one channel.
@@ -102,6 +112,7 @@ pub struct Recorder {
     writer: Option<Writer<BufWriter<File>>>,
     opened: bool,
     error: String,
+    record_error: Option<String>,
     state: RecorderState,
 }
 
@@ -119,7 +130,13 @@ impl Recorder {
 
     /// A recorder that failed to open, with the reason.
     fn failed(error: String) -> Self {
-        Self { writer: None, opened: false, error, state: RecorderState::default() }
+        Self {
+            writer: None,
+            opened: false,
+            error,
+            record_error: None,
+            state: RecorderState::default(),
+        }
     }
 
     /// Creates a new `Recorder` with specified compression algorithm.
@@ -140,6 +157,7 @@ impl Recorder {
                         writer: Some(writer),
                         opened: true,
                         error: String::new(),
+                        record_error: None,
                         state: RecorderState::default(),
                     },
                     Err(e) => Self::failed(e.to_string()),
@@ -163,44 +181,81 @@ impl Recorder {
 
     /// Records a single sample, declaring schema and channel if its stream, the topic and the
     /// MD5, is first seen. One topic with two schemas is two channels.
+    #[allow(clippy::manual_let_else, reason = "retain the schema validation error for the caller")]
     pub fn record(&mut self, sample: &RecordSample<'_>) -> bool {
+        self.record_error = None;
+        if self.writer.is_none() {
+            self.record_error = Some("the recorder is not open or has been finished".to_string());
+            return false;
+        }
+        let (schema_definition, runtime_definition) =
+            match normalize_runtime_definition(sample.data_type, sample.md5, sample.definition) {
+                Ok(definition) => definition,
+                Err(cause) => {
+                    self.record_error = Some(format!(
+                        "invalid {} definition for {}: {cause}",
+                        ROS1_SCHEMA_ENCODING, sample.data_type
+                    ));
+                    return false;
+                }
+            };
         let Some(ref mut writer) = self.writer else {
+            self.record_error = Some("the recorder is not open or has been finished".to_string());
             return false;
         };
 
         let state = &mut self.state;
         let key = (sample.topic.to_owned(), sample.md5.to_ascii_lowercase());
         let (channel_id, sequence) = if let Some(ts) = state.channels.get_mut(&key) {
+            if ts.runtime_definition != runtime_definition {
+                self.record_error = Some(format!(
+                    "topic '{}' has conflicting runtime definition metadata for MD5 {}",
+                    sample.topic, sample.md5
+                ));
+                return false;
+            }
             let seq = ts.sequence;
             ts.sequence = ts.sequence.saturating_add(1);
             ts.messages = ts.messages.saturating_add(1);
             (ts.channel_id, seq)
         } else {
-            let Ok(schema_id) = writer.add_schema(
+            let schema_id = match writer.add_schema(
                 sample.data_type,
                 ROS1_SCHEMA_ENCODING,
-                sample.definition.as_bytes(),
-            ) else {
-                return false;
+                schema_definition.as_bytes(),
+            ) {
+                Ok(schema_id) => schema_id,
+                Err(error) => {
+                    self.record_error = Some(error.to_string());
+                    return false;
+                }
             };
 
             let mut metadata = BTreeMap::new();
             metadata.insert(MD5_METADATA_KEY.to_string(), sample.md5.to_owned());
+            if let Some(definition) = &runtime_definition {
+                metadata.insert(RUNTIME_DEFINITION_METADATA_KEY.to_owned(), definition.clone());
+            }
             if let Some(policy) = sample.policy {
                 write_policy(&mut metadata, policy);
             }
 
-            let Ok(channel_id) =
-                writer.add_channel(schema_id, sample.topic, ROS1_MESSAGE_ENCODING, &metadata)
-            else {
-                return false;
-            };
+            let channel_id =
+                match writer.add_channel(schema_id, sample.topic, ROS1_MESSAGE_ENCODING, &metadata)
+                {
+                    Ok(channel_id) => channel_id,
+                    Err(error) => {
+                        self.record_error = Some(error.to_string());
+                        return false;
+                    }
+                };
 
             state.channel_order.push(key.clone());
             let label = type_label(sample.data_type, sample.md5);
-            state
-                .channels
-                .insert(key, ChannelState { channel_id, sequence: 1, messages: 1, label });
+            state.channels.insert(
+                key,
+                ChannelState { channel_id, sequence: 1, messages: 1, label, runtime_definition },
+            );
 
             (channel_id, 0)
         };
@@ -212,7 +267,19 @@ impl Recorder {
             publish_time: sample.publish_time_nanos,
         };
 
-        writer.write_to_known_channel(&header, sample.bytes).is_ok()
+        match writer.write_to_known_channel(&header, sample.bytes) {
+            Ok(()) => true,
+            Err(error) => {
+                self.record_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    /// Why the last call to [`Recorder::record`] was refused, if it was.
+    #[must_use]
+    pub fn last_record_error(&self) -> Option<&str> {
+        self.record_error.as_deref()
     }
 
     /// Finalizes the MCAP file, writing the summary section and footer. Only the first
@@ -247,6 +314,46 @@ impl Recorder {
             })
             .collect()
     }
+}
+
+/// Keeps private annotations out of the MCAP ROS schema while retaining them for Hypha playback.
+///
+/// # Errors
+/// A malformed extended definition, unresolved dependency, or MD5 mismatch.
+pub(crate) fn normalize_runtime_definition(
+    data_type: &str,
+    md5: &str,
+    definition: &str,
+) -> Result<(String, Option<String>), String> {
+    let has_runtime_annotation = definition.lines().any(|line| {
+        let line = line.trim();
+        ["##@Padding", "##@CRC"].iter().any(|annotation| {
+            line.strip_prefix(annotation)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        })
+    });
+    if !has_runtime_annotation {
+        return Ok((definition.to_owned(), None));
+    }
+
+    let (package, name) = data_type
+        .split_once('/')
+        .filter(|(package, name)| {
+            !package.is_empty() && !name.is_empty() && !package.contains('/') && !name.contains('/')
+        })
+        .ok_or_else(|| format!("`{data_type}` is not a `package/Name` type"))?;
+    let root = TypeName::new(package, name);
+    let specs = parse_definition(&root, definition).map_err(|error| error.to_string())?;
+    if !specs.values().any(|spec| !spec.padding.is_empty() || spec.crc.is_some()) {
+        return Ok((definition.to_owned(), None));
+    }
+    let canonical = definition_text(&specs, &root).map_err(|error| error.to_string())?;
+    let actual_md5 = message_identity(&specs, &root).map_err(|error| error.to_string())?;
+    if !actual_md5.eq_ignore_ascii_case(md5) {
+        return Err(format!("the definition hashes to {actual_md5}, not to {md5}"));
+    }
+    let runtime = definition_text_with_padding(&specs, &root).map_err(|error| error.to_string())?;
+    Ok((canonical, Some(runtime)))
 }
 
 /// Writes `policy` under the `QOS_*` keys of a channel's metadata.

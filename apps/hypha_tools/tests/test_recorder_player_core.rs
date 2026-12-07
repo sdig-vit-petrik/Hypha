@@ -5,7 +5,9 @@
 
 use hypha_sdk::QosPolicy;
 use hypha_tools::player::Player;
-use hypha_tools::recorder::{McapCompression, RecordSample, Recorder};
+use hypha_tools::recorder::{
+    McapCompression, RUNTIME_DEFINITION_METADATA_KEY, RecordSample, Recorder,
+};
 use hypha_tools::utc_time::UtcRange;
 use std::fs;
 use std::path::PathBuf;
@@ -281,6 +283,117 @@ fn a_stream_policy_is_recorded_on_its_channel_and_read_back() {
     assert!(player.is_open(), "error: {}", player.open_error());
     assert_eq!(player.channels()[0].policy, Some(policy));
     let _ = fs::remove_file(&path);
+}
+
+#[test]
+#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+fn padding_is_side_metadata_and_is_restored_for_playback() {
+    let path = temp_mcap_path("padding_metadata", "mcap");
+    let data_type = "pad_msgs/Padded";
+    let runtime_definition = "uint8 first\n##@Padding uint16 reserve\nuint32 second";
+    let canonical_definition = "uint8 first\nuint32 second";
+    let md5 = hypha_sdk::md5::md5_from_definition(data_type, canonical_definition)
+        .expect("canonical definition has an MD5");
+
+    {
+        let mut recorder = Recorder::new(&path);
+        assert!(recorder.is_open(), "error: {}", recorder.open_error());
+        assert!(recorder.record(&RecordSample {
+            topic: "/padded",
+            data_type,
+            md5: &md5,
+            definition: runtime_definition,
+            bytes: &[0x12, 0x78, 0x56, 0x34, 0x12],
+            log_time_nanos: 1,
+            publish_time_nanos: 1,
+            policy: None,
+        }));
+        assert_eq!(recorder.finish(), Ok(()));
+    }
+
+    let bytes = fs::read(&path).expect("reads MCAP");
+    let summary =
+        mcap::Summary::read(&bytes).expect("reads MCAP summary").expect("recording has a summary");
+    let channel = summary.channels.values().next().expect("one recorded channel");
+    let schema = channel.schema.as_ref().expect("channel has a schema");
+    assert_eq!(String::from_utf8_lossy(&schema.data), canonical_definition);
+    assert_eq!(
+        channel.metadata.get(RUNTIME_DEFINITION_METADATA_KEY).map(String::as_str),
+        Some(runtime_definition)
+    );
+
+    let player = Player::new(&path);
+    assert!(player.is_open(), "error: {}", player.open_error());
+    assert_eq!(player.channels()[0].definition, runtime_definition);
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+fn crc_is_side_metadata_and_is_restored_for_playback() {
+    let path = temp_mcap_path("crc_metadata", "mcap");
+    let data_type = "checksum_msgs/Checksummed";
+    let runtime_definition = "uint8 first\n##@CRC fcs32\nuint32 checksum\nuint8 trailing";
+    let canonical_definition = "uint8 first\nuint32 checksum\nuint8 trailing";
+    let md5 = hypha_sdk::md5::md5_from_definition(data_type, canonical_definition)
+        .expect("canonical definition has an MD5");
+
+    {
+        let mut recorder = Recorder::new(&path);
+        assert!(recorder.is_open(), "error: {}", recorder.open_error());
+        assert!(recorder.record(&RecordSample {
+            topic: "/checksummed",
+            data_type,
+            md5: &md5,
+            definition: runtime_definition,
+            bytes: &[0x42, 0, 0, 0, 0, 0x7E],
+            log_time_nanos: 1,
+            publish_time_nanos: 1,
+            policy: None,
+        }));
+        assert_eq!(recorder.finish(), Ok(()));
+    }
+
+    let bytes = fs::read(&path).expect("reads MCAP");
+    let summary =
+        mcap::Summary::read(&bytes).expect("reads MCAP summary").expect("recording has a summary");
+    let channel = summary.channels.values().next().expect("one recorded channel");
+    let schema = channel.schema.as_ref().expect("channel has a schema");
+    assert_eq!(String::from_utf8_lossy(&schema.data), canonical_definition);
+    assert_eq!(
+        channel.metadata.get(RUNTIME_DEFINITION_METADATA_KEY).map(String::as_str),
+        Some(runtime_definition)
+    );
+
+    let player = Player::new(&path);
+    assert!(player.is_open(), "error: {}", player.open_error());
+    assert_eq!(player.channels()[0].definition, runtime_definition);
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn malformed_padding_definition_is_refused_with_its_reason() {
+    let path = temp_mcap_path("bad_padding_metadata", "mcap");
+    let mut recorder = Recorder::new(&path);
+    assert!(recorder.is_open(), "error: {}", recorder.open_error());
+    assert!(!recorder.record(&RecordSample {
+        topic: "/padded",
+        data_type: "pad_msgs/Padded",
+        md5: "0123456789abcdef0123456789abcdef",
+        definition: "##@Padding uint8\nuint32 value",
+        bytes: &[0; 4],
+        log_time_nanos: 1,
+        publish_time_nanos: 1,
+        policy: None,
+    }));
+    assert!(
+        recorder.last_record_error().is_some_and(|error| error.contains("line 1")),
+        "invalid schema reason should be available"
+    );
+    assert_eq!(recorder.finish(), Ok(()));
+    let _ = fs::remove_file(path);
 }
 
 /// Replay reads each chunk into the one buffer it keeps, whatever the compression: the

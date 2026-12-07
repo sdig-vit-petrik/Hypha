@@ -4,7 +4,8 @@ use std::fmt::Write as _;
 
 use hypha_msgdef::parse::{parse_message, parse_service};
 use hypha_msgdef::resolve::{
-    ResolveError, SpecSet, definition_text, message_identity, service_identity,
+    ResolveError, SpecSet, definition_text, definition_text_with_padding, message_identity,
+    service_identity,
 };
 use hypha_msgdef::spec::{
     Constant, Field, FieldType, MAX_NESTING_DEPTH, MessageSpec, Multiplicity, TypeName,
@@ -18,6 +19,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("std_msgs", "Header"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::UInt32,
@@ -40,6 +43,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("std_msgs", "Bool"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Bool,
             multiplicity: Multiplicity::Unit,
@@ -50,6 +55,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("std_msgs", "String"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Text,
             multiplicity: Multiplicity::Unit,
@@ -60,6 +67,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("std_msgs", "Float64"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Float64,
             multiplicity: Multiplicity::Unit,
@@ -70,6 +79,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "Point"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Float64,
@@ -92,6 +103,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "Vector3"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Float64,
@@ -114,6 +127,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "Quaternion"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Float64,
@@ -141,6 +156,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "Pose"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Message(TypeName::new("geometry_msgs", "Point")),
@@ -158,6 +175,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "PoseStamped"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Message(TypeName::new("std_msgs", "Header")),
@@ -175,6 +194,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "Transform"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Message(TypeName::new("geometry_msgs", "Vector3")),
@@ -192,6 +213,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("geometry_msgs", "TransformStamped"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![
             Field {
                 field_type: FieldType::Message(TypeName::new("std_msgs", "Header")),
@@ -214,6 +237,8 @@ fn build_full_spec_set() -> SpecSet {
     specs.insert(MessageSpec {
         type_name: TypeName::new("tf2_msgs", "TFMessage"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Message(TypeName::new("geometry_msgs", "TransformStamped")),
             multiplicity: Multiplicity::Variable,
@@ -368,6 +393,8 @@ fn missing_type_error() {
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "Root"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Message(TypeName::new("test", "Missing")),
             multiplicity: Multiplicity::Unit,
@@ -392,6 +419,8 @@ fn cycle_detection_direct() {
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "A"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Message(TypeName::new("test", "A")),
             multiplicity: Multiplicity::Unit,
@@ -415,6 +444,8 @@ fn cycle_detection_indirect() {
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "A"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Message(TypeName::new("test", "B")),
             multiplicity: Multiplicity::Unit,
@@ -424,6 +455,8 @@ fn cycle_detection_indirect() {
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "B"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Message(TypeName::new("test", "A")),
             multiplicity: Multiplicity::Unit,
@@ -462,6 +495,8 @@ fn constants_before_fields() {
                 value: "100".to_string(),
             },
         ],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Float64,
             multiplicity: Multiplicity::Unit,
@@ -479,12 +514,76 @@ fn constants_before_fields() {
 }
 
 #[test]
+#[expect(clippy::expect_used, reason = "a failing setup is a test failure")]
+fn padding_is_in_runtime_definitions_but_not_ros_identity_or_canonical_text() {
+    let type_name = TypeName::new("test", "Padded");
+    let mut specs = SpecSet::new();
+    specs.insert(
+        parse_message(type_name.clone(), "uint8 first\n##@Padding uint16 reserve\nuint32 second")
+            .expect("parses padding metadata"),
+    );
+
+    let annotated = definition_text_with_padding(&specs, &type_name).expect("runtime definition");
+    assert_eq!(annotated, "uint8 first\n##@Padding uint16 reserve\nuint32 second");
+    assert_eq!(
+        definition_text(&specs, &type_name).expect("canonical definition"),
+        "uint8 first\nuint32 second"
+    );
+    assert_eq!(
+        message_identity(&specs, &type_name).expect("identity"),
+        message_identity(
+            &{
+                let mut standard = SpecSet::new();
+                standard.insert(
+                    parse_message(type_name.clone(), "uint8 first\nuint32 second")
+                        .expect("parses standard definition"),
+                );
+                standard
+            },
+            &type_name
+        )
+        .expect("standard identity")
+    );
+}
+
+#[test]
+#[expect(clippy::expect_used, reason = "a failing setup is a test failure")]
+fn crc_is_in_runtime_definitions_but_not_ros_identity_or_canonical_text() {
+    let type_name = TypeName::new("test", "Checksummed");
+    let runtime_definition = "uint8 first\n##@CRC fcs32\nuint32 checksum\nuint8 trailing";
+    let canonical_definition = "uint8 first\nuint32 checksum\nuint8 trailing";
+    let mut specs = SpecSet::new();
+    specs
+        .insert(parse_message(type_name.clone(), runtime_definition).expect("parses CRC metadata"));
+
+    assert_eq!(
+        definition_text_with_padding(&specs, &type_name).expect("runtime definition"),
+        runtime_definition
+    );
+    assert_eq!(
+        definition_text(&specs, &type_name).expect("canonical definition"),
+        canonical_definition
+    );
+
+    let mut standard = SpecSet::new();
+    standard.insert(
+        parse_message(type_name.clone(), canonical_definition).expect("parses standard definition"),
+    );
+    assert_eq!(
+        message_identity(&specs, &type_name).expect("extended identity"),
+        message_identity(&standard, &type_name).expect("standard identity")
+    );
+}
+
+#[test]
 #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn fixed_array_field_rendering() {
     let mut specs = SpecSet::new();
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "ArrayTest"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::Float64,
             multiplicity: Multiplicity::Fixed(3),
@@ -504,6 +603,8 @@ fn variable_array_field_rendering() {
     specs.insert(MessageSpec {
         type_name: TypeName::new("test", "VarArray"),
         constants: vec![],
+        padding: vec![],
+        crc: None,
         fields: vec![Field {
             field_type: FieldType::UInt8,
             multiplicity: Multiplicity::Variable,

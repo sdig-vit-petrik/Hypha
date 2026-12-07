@@ -5,7 +5,9 @@
 //! A name follows ROS 1's rule: a letter, then letters, digits or `_`.
 
 use crate::constant::{ConstantValueError, constant_value};
-use crate::spec::{Constant, Field, FieldType, MessageSpec, Multiplicity, ServiceSpec, TypeName};
+use crate::spec::{
+    Constant, Crc, Field, FieldType, MessageSpec, Multiplicity, Padding, ServiceSpec, TypeName,
+};
 
 /// Why a ROS 1 service definition could not be split or parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +169,18 @@ pub enum ParseError {
         /// The type text, with its brackets.
         text: String,
     },
+    /// A `##@Padding` annotation declares a constant instead of a field.
+    PaddingConstant {
+        /// The line number, counted from 1.
+        line: usize,
+    },
+    /// A `##@CRC` annotation is malformed, repeated, or has no following field.
+    CrcAnnotation {
+        /// The line number, counted from 1.
+        line: usize,
+        /// Why the annotation is invalid.
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for ParseError {
@@ -220,6 +234,12 @@ impl std::fmt::Display for ParseError {
             Self::ArrayConstant { line, text } => {
                 write!(out, "line {line}: a constant cannot be an array: \"{text}\"")
             }
+            Self::PaddingConstant { line } => {
+                write!(out, "line {line}: a `##@Padding` annotation must declare a field")
+            }
+            Self::CrcAnnotation { line, reason } => {
+                write!(out, "line {line}: invalid `##@CRC` annotation: {reason}")
+            }
             Self::QuotedStringConstant { line, name, text } => write!(
                 out,
                 "line {line}: string constant `{name}` is written in quotes ({text}); ROS 1 keeps them in the value, where ROS 2 drops them, which is not supported: write the value without quotes"
@@ -248,22 +268,84 @@ enum Declaration {
 pub fn parse_message(type_name: TypeName, text: &str) -> Result<MessageSpec, ParseError> {
     let mut fields = Vec::new();
     let mut constants = Vec::new();
+    let mut padding = Vec::new();
+    let mut crc = None;
+    let mut pending_crc: Option<(String, usize)> = None;
 
     for (index, raw_line) in text.lines().enumerate() {
         let line_number = index.saturating_add(1);
         let trimmed = raw_line.trim();
+        if let Some(rest) = trimmed.strip_prefix("##@CRC")
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
+            if crc.is_some() || pending_crc.is_some() {
+                return Err(ParseError::CrcAnnotation {
+                    line: line_number,
+                    reason: String::from("a message may annotate only one CRC field"),
+                });
+            }
+            let function = rest.trim();
+            if function.is_empty()
+                || !function.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            {
+                return Err(ParseError::CrcAnnotation {
+                    line: line_number,
+                    reason: String::from("expected one checksum function name"),
+                });
+            }
+            pending_crc = Some((function.to_owned(), line_number));
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("##@Padding")
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
+            if let Some((_, crc_line)) = pending_crc {
+                return Err(ParseError::CrcAnnotation {
+                    line: crc_line,
+                    reason: String::from("the checksum annotation must precede a ROS field"),
+                });
+            }
+            let declaration = rest.trim();
+            if declaration.is_empty() {
+                return Err(ParseError::MissingName {
+                    line: line_number,
+                    text: String::from(trimmed),
+                });
+            }
+            match parse_declaration(line_number, declaration, &type_name.package)? {
+                Declaration::Field(field) => {
+                    padding.push(Padding { field, after_fields: fields.len() });
+                }
+                Declaration::Constant(_) => {
+                    return Err(ParseError::PaddingConstant { line: line_number });
+                }
+            }
+            continue;
+        }
         let skip_line = trimmed.is_empty() || trimmed.starts_with('#');
         if skip_line {
             continue;
         }
 
         match parse_declaration(line_number, trimmed, &type_name.package)? {
-            Declaration::Field(field) => fields.push(field),
+            Declaration::Field(field) => {
+                if let Some((function, _)) = pending_crc.take() {
+                    crc = Some(Crc { function, field_index: fields.len() });
+                }
+                fields.push(field);
+            }
             Declaration::Constant(constant) => constants.push(constant),
         }
     }
 
-    Ok(MessageSpec { type_name, constants, fields })
+    if let Some((_, line)) = pending_crc {
+        return Err(ParseError::CrcAnnotation {
+            line,
+            reason: String::from("the annotation is not followed by a ROS field"),
+        });
+    }
+
+    Ok(MessageSpec { type_name, constants, fields, padding, crc })
 }
 
 /// Parses one already-trimmed, non-comment line into a field or a constant.

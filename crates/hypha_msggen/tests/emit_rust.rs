@@ -12,7 +12,7 @@ fn constant(constant_type: FieldType, name: &str, value: &str) -> Constant {
 }
 
 fn spec_with_fields(type_name: TypeName, fields: Vec<Field>) -> MessageSpec {
-    MessageSpec { type_name, constants: Vec::new(), fields }
+    MessageSpec { type_name, constants: Vec::new(), fields, padding: Vec::new(), crc: None }
 }
 
 fn spec_with_constants_and_fields(
@@ -20,7 +20,7 @@ fn spec_with_constants_and_fields(
     constants: Vec<Constant>,
     fields: Vec<Field>,
 ) -> MessageSpec {
-    MessageSpec { type_name, constants, fields }
+    MessageSpec { type_name, constants, fields, padding: Vec::new(), crc: None }
 }
 
 #[test]

@@ -2,7 +2,9 @@
 
 use hypha_msgdef::definition::parse_definition;
 use hypha_msgdef::parse::{ParseError, parse_message};
-use hypha_msgdef::spec::{Constant, Field, FieldType, MessageSpec, Multiplicity, TypeName};
+use hypha_msgdef::spec::{
+    Constant, Crc, Field, FieldType, MessageSpec, Multiplicity, Padding, TypeName,
+};
 
 fn own_type() -> TypeName {
     TypeName::new("my_pkg", "MyMsg")
@@ -17,7 +19,13 @@ fn constant(constant_type: FieldType, name: &str, value: &str) -> Constant {
 }
 
 fn spec_with_fields(fields: Vec<Field>) -> MessageSpec {
-    MessageSpec { type_name: own_type(), constants: Vec::new(), fields }
+    MessageSpec {
+        type_name: own_type(),
+        constants: Vec::new(),
+        fields,
+        padding: Vec::new(),
+        crc: None,
+    }
 }
 
 #[test]
@@ -141,6 +149,8 @@ fn string_constant_keeps_hash_and_spaces_verbatim() {
         type_name: own_type(),
         constants: vec![constant(FieldType::Text, "A", "hello # not a comment")],
         fields: Vec::new(),
+        padding: Vec::new(),
+        crc: None,
     };
 
     assert_eq!(parse_message(own_type(), text), Ok(expected));
@@ -153,6 +163,8 @@ fn numeric_constant_is_trimmed_and_comment_stripped() {
         type_name: own_type(),
         constants: vec![constant(FieldType::Int32, "FOO", "5")],
         fields: Vec::new(),
+        padding: Vec::new(),
+        crc: None,
     };
 
     assert_eq!(parse_message(own_type(), text), Ok(expected));
@@ -165,6 +177,8 @@ fn string_equation_splits_on_the_first_equals_only() {
         type_name: own_type(),
         constants: vec![constant(FieldType::Text, "EQUATION", "a=b")],
         fields: Vec::new(),
+        padding: Vec::new(),
+        crc: None,
     };
 
     assert_eq!(parse_message(own_type(), text), Ok(expected));
@@ -183,9 +197,90 @@ fn constants_and_fields_land_in_separate_vectors_in_written_order() {
             field(FieldType::UInt32, Multiplicity::Unit, "seq"),
             field(FieldType::Text, Multiplicity::Unit, "frame_id"),
         ],
+        padding: Vec::new(),
+        crc: None,
     };
 
     assert_eq!(parse_message(own_type(), text), Ok(expected));
+}
+
+#[test]
+fn padding_annotations_remain_separate_and_keep_their_wire_positions() {
+    let text = concat!(
+        "uint8 first\n",
+        "##@Padding uint16 reserve\n",
+        "uint32 second\n",
+        "##@Padding int8 trailing\n",
+    );
+    let expected = MessageSpec {
+        type_name: own_type(),
+        constants: Vec::new(),
+        fields: vec![
+            field(FieldType::UInt8, Multiplicity::Unit, "first"),
+            field(FieldType::UInt32, Multiplicity::Unit, "second"),
+        ],
+        padding: vec![
+            Padding {
+                field: field(FieldType::UInt16, Multiplicity::Unit, "reserve"),
+                after_fields: 1,
+            },
+            Padding {
+                field: field(FieldType::Int8, Multiplicity::Unit, "trailing"),
+                after_fields: 2,
+            },
+        ],
+        crc: None,
+    };
+
+    assert_eq!(parse_message(own_type(), text), Ok(expected));
+}
+
+#[test]
+fn crc_annotation_marks_the_following_ros_field() {
+    let text = "uint8 data\n##@CRC fcs32\nuint32 checksum\nuint8 trailing\n";
+    assert_eq!(
+        parse_message(own_type(), text).map(|spec| (spec.crc, spec.fields.len())),
+        Ok((Some(Crc { function: String::from("fcs32"), field_index: 1 }), 3))
+    );
+}
+
+#[test]
+fn malformed_repeated_and_unattached_crc_annotations_are_refused() {
+    let cases = [
+        (
+            "##@CRC\nuint32 checksum",
+            ParseError::CrcAnnotation {
+                line: 1,
+                reason: String::from("expected one checksum function name"),
+            },
+        ),
+        (
+            "##@CRC fcs32\nuint32 checksum\n##@CRC fcs32\nuint32 second",
+            ParseError::CrcAnnotation {
+                line: 3,
+                reason: String::from("a message may annotate only one CRC field"),
+            },
+        ),
+        (
+            "##@CRC fcs32\n",
+            ParseError::CrcAnnotation {
+                line: 1,
+                reason: String::from("the annotation is not followed by a ROS field"),
+            },
+        ),
+    ];
+
+    for (definition, expected) in cases {
+        assert_eq!(parse_message(own_type(), definition), Err(expected));
+    }
+}
+
+#[test]
+fn padding_annotations_cannot_declare_constants() {
+    assert_eq!(
+        parse_message(own_type(), "##@Padding uint8 RESERVED=0\n"),
+        Err(ParseError::PaddingConstant { line: 1 })
+    );
 }
 
 #[test]
@@ -319,6 +414,8 @@ fn names_with_digits_and_underscores_are_accepted() {
             field(FieldType::UInt8, Multiplicity::Fixed(3), "Rgb_8"),
             field(FieldType::Text, Multiplicity::Unit, "class"),
         ],
+        padding: Vec::new(),
+        crc: None,
     };
 
     assert_eq!(parse_message(own_type(), text), Ok(expected));
@@ -468,6 +565,8 @@ fn a_hexadecimal_integer_constant_is_accepted_and_kept_as_written() {
             constant(FieldType::Int8, "LOW", "-0x80"),
         ],
         fields: Vec::new(),
+        padding: Vec::new(),
+        crc: None,
     };
     assert_eq!(parse_message(own_type(), text), Ok(expected));
 
@@ -556,6 +655,8 @@ fn a_constant_value_keeps_its_comment_out() {
         type_name: own_type(),
         constants: vec![constant(FieldType::Int32, "X", "5")],
         fields: Vec::new(),
+        padding: Vec::new(),
+        crc: None,
     };
     assert_eq!(parse_one_constant("int32 X=5 # five\n"), Ok(expected));
 }

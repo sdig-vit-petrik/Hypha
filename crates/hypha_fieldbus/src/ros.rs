@@ -60,7 +60,8 @@ impl RosProgram {
         schema: &RosSchema,
         mapped: &BTreeMap<String, usize>,
     ) -> Result<Self, ConfigError> {
-        let mut compiler = Compiler { schema, mapped: Some(mapped), bound: Vec::new() };
+        let mut compiler =
+            Compiler { schema, mapped: Some(mapped), include_padding: false, bound: Vec::new() };
         let steps = compiler.message(schema.root().full().as_str(), "", 1)?;
         let used: BTreeSet<&str> = compiler.bound.iter().map(|(path, _)| path.as_str()).collect();
         if let Some(unused) = mapped.keys().find(|path| !used.contains(path.as_str())) {
@@ -108,6 +109,8 @@ impl RosProgram {
 struct Compiler<'a> {
     schema: &'a RosSchema,
     mapped: Option<&'a BTreeMap<String, usize>>,
+    /// Private padding contributes to an auto-packed dataset, not to ROS wire offsets.
+    include_padding: bool,
     /// The paths bound so far and their ROS types, in wire order.
     bound: Vec<(String, ScalarType)>,
 }
@@ -137,9 +140,25 @@ impl Compiler<'_> {
             .get(&hypha_msgdef::spec::TypeName::new(package, name))
             .ok_or_else(|| invalid(format!("{type_name} is not in the schema")))?;
         let mut steps = Vec::new();
-        for field in &spec.fields {
-            let path = format!("{prefix}{}", field.name);
-            steps.extend(self.field(field, &path, depth)?);
+        for field_index in 0..=spec.fields.len() {
+            if self.include_padding {
+                for padding in
+                    spec.padding.iter().filter(|padding| padding.after_fields == field_index)
+                {
+                    let path = format!("{prefix}{}", padding.field.name);
+                    let len = fixed_field_len(self.schema, &padding.field, &path, depth)?;
+                    steps.push(Step::Fixed(len));
+                }
+            }
+            if let Some(field) = spec.fields.get(field_index) {
+                let path = format!("{prefix}{}", field.name);
+                steps.extend(self.field(field, &path, depth)?);
+            }
+        }
+        if self.include_padding
+            && spec.padding.iter().any(|padding| padding.after_fields > spec.fields.len())
+        {
+            return Err(invalid(format!("{type_name} has padding after its last field")));
         }
         Ok(steps)
     }
@@ -249,21 +268,13 @@ impl Compiler<'_> {
 /// The byte-packed fields of an auto-packed route: every number of a fixed-size schema in
 /// wire order, and the bytes they take. Refuses strings, variable arrays and empty messages.
 pub(crate) fn packed_fields(schema: &RosSchema) -> Result<(Vec<RouteField>, usize), ConfigError> {
-    let mut compiler = Compiler { schema, mapped: None, bound: Vec::new() };
-    compiler.message(schema.root().full().as_str(), "", 1)?;
+    let mut compiler = Compiler { schema, mapped: None, include_padding: true, bound: Vec::new() };
+    let steps = compiler.message(schema.root().full().as_str(), "", 1)?;
     if compiler.bound.is_empty() {
         return Err(invalid(format!("{} has no fields to pack", schema.data_type)));
     }
-    let mut offset = 0_usize;
     let mut fields = Vec::with_capacity(compiler.bound.len());
-    for (msg, scalar) in compiler.bound {
-        fields.push(RouteField {
-            msg,
-            codec: FieldCodec { offset, scalar, bits: None, scale: 1.0 },
-            address: None,
-        });
-        offset = offset.saturating_add(scalar.width());
-    }
+    let offset = collect_packed_fields(&steps, &compiler.bound, &mut fields, 0)?;
     if offset > MAX_DATASET_SIZE {
         return Err(invalid(format!(
             "{} packs to {offset} bytes, above {MAX_DATASET_SIZE}",
@@ -271,6 +282,115 @@ pub(crate) fn packed_fields(schema: &RosSchema) -> Result<(Vec<RouteField>, usiz
         )));
     }
     Ok((fields, offset))
+}
+
+/// Resolves each numeric leaf to a dataset field; fixed steps reserve private padding.
+fn collect_packed_fields(
+    steps: &[Step],
+    bound: &[(String, ScalarType)],
+    fields: &mut Vec<RouteField>,
+    mut offset: usize,
+) -> Result<usize, ConfigError> {
+    for step in steps {
+        offset = match step {
+            Step::Fixed(len) => offset
+                .checked_add(*len)
+                .ok_or_else(|| invalid("auto-packed dataset is too large"))?,
+            Step::Leaf { scalar, slot } => {
+                let (msg, expected_scalar) =
+                    bound.get(*slot).ok_or_else(|| invalid("auto-packed field slot is missing"))?;
+                if *expected_scalar != *scalar {
+                    return Err(invalid("auto-packed field slot has the wrong type"));
+                }
+                fields.push(RouteField {
+                    msg: msg.clone(),
+                    codec: FieldCodec { offset, scalar: *scalar, bits: None, scale: 1.0 },
+                    address: None,
+                });
+                offset
+                    .checked_add(scalar.width())
+                    .ok_or_else(|| invalid("auto-packed dataset is too large"))?
+            }
+            Step::Repeat { count, body } => {
+                for _ in 0..*count {
+                    offset = collect_packed_fields(body, bound, fields, offset)?;
+                }
+                offset
+            }
+            Step::Text | Step::SeqFixed { .. } | Step::SeqVar { .. } => {
+                return Err(invalid("auto-packed dataset contains a variable-length field"));
+            }
+        };
+    }
+    Ok(offset)
+}
+
+/// The fixed byte length of a private field, including fixed nested messages.
+fn fixed_field_len(
+    schema: &RosSchema,
+    field: &Field,
+    path: &str,
+    depth: usize,
+) -> Result<usize, ConfigError> {
+    let value_len = match scalar_of(&field.field_type) {
+        Some(scalar) => scalar.width(),
+        None => match &field.field_type {
+            FieldType::Time | FieldType::Duration => 8,
+            FieldType::Message(nested) => fixed_message_len(
+                schema,
+                &nested.full(),
+                &format!("{path}."),
+                depth.saturating_add(1),
+            )?,
+            FieldType::Text => return Err(not_packable(path, "a string")),
+            _ => return Err(invalid(format!("`{path}` has no fixed ROS wire size"))),
+        },
+    };
+    match field.multiplicity {
+        Multiplicity::Unit => Ok(value_len),
+        Multiplicity::Fixed(count) => {
+            value_len.checked_mul(count).ok_or_else(|| invalid(format!("`{path}` is too large")))
+        }
+        Multiplicity::Variable => Err(not_packable(path, "a variable array")),
+    }
+}
+
+/// The fixed ROS wire length of a nested message, with its private padding.
+fn fixed_message_len(
+    schema: &RosSchema,
+    type_name: &str,
+    prefix: &str,
+    depth: usize,
+) -> Result<usize, ConfigError> {
+    if depth > crate::schema::MAX_DEPTH {
+        return Err(invalid(format!("{type_name} nests too deep")));
+    }
+    let (package, name) = type_name.split_once('/').unwrap_or_default();
+    let spec = schema
+        .specs()
+        .get(&hypha_msgdef::spec::TypeName::new(package, name))
+        .ok_or_else(|| invalid(format!("{type_name} is not in the schema")))?;
+    let mut len = 0_usize;
+    for field_index in 0..=spec.fields.len() {
+        for padding in spec.padding.iter().filter(|padding| padding.after_fields == field_index) {
+            let path = format!("{prefix}{}", padding.field.name);
+            let field_len = fixed_field_len(schema, &padding.field, &path, depth)?;
+            len = len
+                .checked_add(field_len)
+                .ok_or_else(|| invalid(format!("{type_name} is too large")))?;
+        }
+        if let Some(field) = spec.fields.get(field_index) {
+            let path = format!("{prefix}{}", field.name);
+            let field_len = fixed_field_len(schema, field, &path, depth)?;
+            len = len
+                .checked_add(field_len)
+                .ok_or_else(|| invalid(format!("{type_name} is too large")))?;
+        }
+    }
+    if spec.padding.iter().any(|padding| padding.after_fields > spec.fields.len()) {
+        return Err(invalid(format!("{type_name} has padding after its last field")));
+    }
+    Ok(len)
 }
 
 /// The scalar of a built-in number type, `None` for the others.

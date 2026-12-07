@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use hypha_msgdef::spec::{FieldType, Multiplicity};
 use hypha_wire::crc32::crc32_parts;
 
 use crate::error::{ConfigError, TranslateError};
@@ -67,6 +68,16 @@ impl CrcPlan {
     }
 }
 
+/// An inline `##@CRC fcs32` field: the CRC of the message bytes before its slot.
+///
+/// `fcs32` is the standard IEEE 802.3 CRC-32, the FCS-32 of RFC 1662 (PPP in HDLC-like
+/// framing); its parameters and check value are in [`hypha_wire::crc32`].
+#[derive(Debug, Clone)]
+struct MessageCrcPlan {
+    crc_range: Range<usize>,
+    covered: Range<usize>,
+}
+
 /// The compiled plan of one route, with the supervision state of its bus input.
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -79,6 +90,7 @@ pub struct Plan {
     dataset_size: usize,
     min_len: Option<usize>,
     crc: Option<CrcPlan>,
+    message_crc: Option<MessageCrcPlan>,
     alive_field: Option<usize>,
     supervisor: Supervisor,
 }
@@ -107,6 +119,7 @@ impl Plan {
         let route_fields = resolved.fields;
         let dataset_size = resolved.dataset_size;
         let alive_field = resolved.alive_field;
+        let message_crc = message_crc_plan(route, &schema, &route_fields, dataset_size, &context)?;
         let mapped: BTreeMap<String, usize> = route_fields
             .iter()
             .enumerate()
@@ -144,6 +157,7 @@ impl Plan {
             dataset_size,
             min_len: route.min_len,
             crc,
+            message_crc,
             alive_field,
             supervisor: Supervisor::new(silence_ms, stagnation_ms, alive_field.is_some()),
         })
@@ -249,6 +263,7 @@ impl Plan {
         };
         self.ros.read(message, &mut writer)?;
         let alive = writer.alive;
+        self.seal_message_crc(dataset)?;
         self.seal(dataset)?;
         self.supervisor.observe(now_nanos, alive);
         Ok(self.dataset_size)
@@ -278,6 +293,80 @@ impl Plan {
         slot.copy_from_slice(&bytes);
         Ok(())
     }
+
+    /// Writes the schema-declared inline FCS-32 field, covering the bytes before it.
+    #[inline]
+    fn seal_message_crc(&self, dataset: &mut [u8]) -> Result<(), TranslateError> {
+        let Some(plan) = &self.message_crc else {
+            return Ok(());
+        };
+        let covered = dataset.get(plan.covered.clone()).ok_or(TranslateError::Integrity)?;
+        let crc = crc32_parts(&[covered]);
+        let bytes = match self.order {
+            Endianness::Little => crc.to_le_bytes(),
+            Endianness::Big => crc.to_be_bytes(),
+        };
+        let slot = dataset.get_mut(plan.crc_range.clone()).ok_or(TranslateError::Integrity)?;
+        slot.copy_from_slice(&bytes);
+        Ok(())
+    }
+}
+
+/// Compiles an inline message checksum for the root of an auto-packed route.
+fn message_crc_plan(
+    route: &Route,
+    schema: &RosSchema,
+    fields: &[RouteField],
+    dataset_size: usize,
+    context: &str,
+) -> Result<Option<MessageCrcPlan>, ConfigError> {
+    let root = schema.root();
+    let root_spec = schema
+        .specs()
+        .get(root)
+        .ok_or_else(|| ConfigError::Invalid(format!("{context}: the root schema is missing")))?;
+    if schema.specs().values().any(|spec| &spec.type_name != root && spec.crc.is_some()) {
+        return Err(ConfigError::Invalid(format!(
+            "{context}: `##@CRC` in a nested message is not supported"
+        )));
+    }
+    let Some(crc) = &root_spec.crc else {
+        return Ok(None);
+    };
+    if crc.function != "fcs32" {
+        return Err(ConfigError::Invalid(format!(
+            "{context}: unsupported `##@CRC` function `{}` (only `fcs32` is supported)",
+            crc.function
+        )));
+    }
+    if !route.fields.is_empty() {
+        return Err(ConfigError::Invalid(format!(
+            "{context}: `##@CRC` requires an auto-packed route"
+        )));
+    }
+    let field = root_spec.fields.get(crc.field_index).ok_or_else(|| {
+        ConfigError::Invalid(format!("{context}: the `##@CRC` field index is invalid"))
+    })?;
+    if field.field_type != FieldType::UInt32 || field.multiplicity != Multiplicity::Unit {
+        return Err(ConfigError::Invalid(format!(
+            "{context}: `##@CRC fcs32` must annotate a scalar `uint32` field"
+        )));
+    }
+    let mapped =
+        fields.iter().find(|route_field| route_field.msg == field.name).ok_or_else(|| {
+            ConfigError::Invalid(format!(
+                "{context}: the `##@CRC` field `{}` is not in the packed dataset",
+                field.name
+            ))
+        })?;
+    let end =
+        mapped.codec.offset.checked_add(4).filter(|end| *end <= dataset_size).ok_or_else(|| {
+            ConfigError::Invalid(format!("{context}: the `##@CRC` field is out of bounds"))
+        })?;
+    Ok(Some(MessageCrcPlan {
+        crc_range: mapped.codec.offset..end,
+        covered: 0..mapped.codec.offset,
+    }))
 }
 
 struct ResolvedFields<'a> {
@@ -296,6 +385,11 @@ fn resolve_route_fields<'a>(
     let (fields, dataset_size) = if route.fields.is_empty() {
         let (fields, packed) = packed_fields(schema).map_err(|error| error.within(context))?;
         let size = if route.dataset_size == 0 { packed } else { route.dataset_size };
+        if size < packed {
+            return Err(refused(format!(
+                "dataset_size {size} is below the {packed}-byte auto-packed layout"
+            )));
+        }
         check_layout(&fields, route.endianness, size, route.integrity).map_err(refused)?;
         (Cow::Owned(fields), size)
     } else {

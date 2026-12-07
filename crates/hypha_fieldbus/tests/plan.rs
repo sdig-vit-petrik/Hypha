@@ -7,6 +7,7 @@
 mod common;
 
 use hypha_fieldbus::plan::Plan;
+use hypha_fieldbus::schema::RosSchema;
 use hypha_fieldbus::{Health, TranslateError};
 use hypha_wire::crc32::crc32_parts;
 use proptest::prelude::*;
@@ -482,6 +483,113 @@ endianness = "be"
     let dyn_plan = Plan::compile(&dynamic_route, schema, 0, 0).expect("compiles without msg_type");
     assert_eq!(dyn_plan.dataset_size(), 7);
     assert_eq!(dyn_plan.schema().data_type, "train_msgs/DoorCommand");
+}
+
+#[test]
+fn private_padding_shifts_auto_packed_dataset_fields_but_not_ros_wire_offsets() {
+    let definition = "uint8 first\n##@Padding uint16 reserve\nuint32 second";
+    let loaded = RosSchema::load("pad_msgs/Padded", &mut |_| Ok(Some(definition.to_string())))
+        .expect("loads annotated definition");
+    let schema = RosSchema::from_record("pad_msgs/Padded", &loaded.md5, definition)
+        .expect("resolves live annotated definition");
+    assert_eq!(schema.definition, "uint8 first\nuint32 second");
+
+    let route = common::route(
+        r#"[[routes]]
+name = "padded"
+direction = "in"
+shm_topic = "/padded"
+msg_type = "pad_msgs/Padded"
+endpoint = { kind = "udp", ip = "127.0.0.1", port = 5000 }
+endianness = "le"
+"#,
+    );
+    let mut plan = Plan::compile(&route, schema, 0, 0).expect("compiles padded route");
+    assert_eq!(plan.dataset_size(), 7);
+    assert_eq!(plan.message_len(), 5);
+
+    let ros_message = [0x12, 0x78, 0x56, 0x34, 0x12];
+    let mut dataset = [0xFF; 7];
+    assert_eq!(plan.execute_tx(&ros_message, &mut dataset, 0), Ok(7));
+    assert_eq!(dataset, [0x12, 0, 0, 0x78, 0x56, 0x34, 0x12]);
+
+    let mut decoded = [0xFF; 5];
+    assert_eq!(plan.execute_rx(&dataset, &mut decoded), Ok(5));
+    assert_eq!(decoded, ros_message);
+}
+
+#[test]
+fn message_crc_covers_bytes_before_its_field_in_route_endianness() {
+    let definition = concat!(
+        "uint8 first\n",
+        "##@Padding uint16 reserve\n",
+        "##@CRC fcs32\n",
+        "uint32 checksum\n",
+        "uint8 trailing"
+    );
+    let loaded = RosSchema::load("crc_msgs/Checksummed", &mut |_| Ok(Some(definition.to_string())))
+        .expect("loads annotated definition");
+    let schema = RosSchema::from_record("crc_msgs/Checksummed", &loaded.md5, definition)
+        .expect("resolves live annotated definition");
+    let ros_message = [0x42, 0, 0, 0, 0, 0x7E];
+    let crc = crc32_parts(&[&[0x42, 0, 0]]);
+    assert_eq!(crc, 0x8C5F_80BC);
+
+    for (endianness, crc_bytes) in [("be", crc.to_be_bytes()), ("le", crc.to_le_bytes())] {
+        let route = common::route(&format!(
+            r#"[[routes]]
+name = "checksummed"
+direction = "in"
+shm_topic = "/checksummed"
+msg_type = "crc_msgs/Checksummed"
+endpoint = {{ kind = "udp", ip = "127.0.0.1", port = 5000 }}
+endianness = "{endianness}"
+"#
+        ));
+        let mut plan = Plan::compile(&route, schema.clone(), 0, 0).expect("compiles route");
+        let mut dataset = [0xFF; 8];
+        assert_eq!(plan.execute_tx(&ros_message, &mut dataset, 0), Ok(8));
+        let mut expected_dataset = vec![0x42, 0, 0];
+        expected_dataset.extend(crc_bytes);
+        expected_dataset.push(0x7E);
+        assert_eq!(dataset.as_slice(), expected_dataset.as_slice());
+
+        let mut decoded = [0xFF; 6];
+        assert_eq!(plan.execute_rx(&dataset, &mut decoded), Ok(6));
+        let mut expected_ros_message = vec![0x42];
+        expected_ros_message.extend(crc.to_le_bytes());
+        expected_ros_message.push(0x7E);
+        assert_eq!(decoded.as_slice(), expected_ros_message.as_slice());
+    }
+
+    let route = common::route(
+        r#"[[routes]]
+name = "checksummed"
+direction = "in"
+shm_topic = "/checksummed"
+msg_type = "crc_msgs/Checksummed"
+endpoint = { kind = "udp", ip = "127.0.0.1", port = 5000 }
+endianness = "be"
+dataset_size = 12
+[routes.integrity]
+kind = "fcs32"
+crc_offset = 8
+coverage = "before_crc"
+byte_order = "le"
+"#,
+    );
+    let mut plan = Plan::compile(&route, schema, 0, 0).expect("compiles both CRCs");
+    let mut dataset = [0xFF; 12];
+    assert_eq!(plan.execute_tx(&ros_message, &mut dataset, 0), Ok(12));
+    let mut expected = vec![0x42, 0, 0];
+    expected.extend(crc.to_be_bytes());
+    expected.push(0x7E);
+    let route_crc = crc32_parts(&[&expected]);
+    expected.extend(route_crc.to_le_bytes());
+    assert_eq!(dataset.as_slice(), expected.as_slice());
+
+    let mut decoded = [0xFF; 6];
+    assert_eq!(plan.execute_rx(&dataset, &mut decoded), Ok(6));
 }
 
 #[test]

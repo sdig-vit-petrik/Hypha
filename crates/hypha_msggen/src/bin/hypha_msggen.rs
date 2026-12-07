@@ -8,7 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use hypha_msgdef::parse::{parse_message, parse_service};
-use hypha_msgdef::resolve::{SpecSet, definition_text, message_identity, service_identity};
+use hypha_msgdef::resolve::{
+    SpecSet, definition_text_with_padding, message_identity, service_identity,
+};
 use hypha_msgdef::spec::{ServiceSpec, TypeName};
 use hypha_msggen::emit_cpp::emit_message_with_definition;
 use hypha_msggen::naming::camel_to_snake;
@@ -283,9 +285,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         let type_name = TypeName::new(&src.package, &src.name);
         let spec = specs.get(&type_name).ok_or_else(|| format!("{}: spec vanished", src.name))?;
         let md5 = message_identity(&specs, &type_name)?;
-        let def = definition_text(&specs, &type_name)?;
         let generated = match cli.language {
-            Language::Cpp => emit_message_with_definition(spec, &md5, &def),
+            Language::Cpp => {
+                let def = definition_text_with_padding(&specs, &type_name)?;
+                emit_message_with_definition(spec, &md5, &def)
+            }
             Language::Rust => hypha_msggen::emit_rust::emit_message(spec, &md5),
         };
 

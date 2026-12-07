@@ -111,8 +111,10 @@ impl<'bus> RecorderSession<'bus> {
         if self.recorder.record(&record_sample) {
             Ok(())
         } else {
-            Err("the output could not take the message: disk full, unwritable, or already finished"
-                .to_string())
+            Err(self
+                .recorder
+                .last_record_error()
+                .map_or_else(|| "the output could not take the message".to_string(), str::to_owned))
         }
     }
 
