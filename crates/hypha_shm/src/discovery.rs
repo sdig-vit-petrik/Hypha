@@ -481,12 +481,12 @@ mod tests {
         let shared = stream();
         let control = open(&registry, &shared);
         control.add_publisher(&registry, alive.id(), 10, false).expect("publisher");
-        control.add_publisher(&registry, 90, 11, false).expect("publisher");
+        control.place_publisher(&registry, 90, 11, false).expect("publisher");
         control
-            .add_subscriber(&registry, 91, 21, 1, SubscriberSlots::Unsplit, "/odom")
+            .place_subscriber(&registry, 91, 21, 1, SubscriberSlots::Unsplit, "/odom")
             .expect("subscriber");
         let solo = Stream { topic: "/solo".to_owned(), schema_hash: 1 };
-        open(&registry, &solo).add_publisher(&registry, 90, 12, false).expect("publisher");
+        open(&registry, &solo).place_publisher(&registry, 90, 12, false).expect("publisher");
         let shared_dir = stream_directory(&directory, &shared.service_name());
         let solo_dir = stream_directory(&directory, &solo.service_name());
         for (path, port) in [(&shared_dir, 11), (&solo_dir, 12)] {
@@ -511,6 +511,35 @@ mod tests {
         assert!(!crate::segment::segment_path(&shared_dir, 11).exists());
         assert!(!solo_dir.exists(), "a stream with no port is removed");
         assert!(!record.exists(), "and its record");
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// Adding an entry frees the entries of any dead node first, whatever its name, with the
+    /// segment of a dead publisher; a live node's entries stay (#678).
+    #[test]
+    fn an_added_entry_frees_the_ports_of_any_dead_node() {
+        let directory = domain_directory("sweep");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let alive = NodeFile::register(&registry, "camera").expect("node");
+        dead_node(&directory, 90, "other");
+        let shared = stream();
+        let control = open(&registry, &shared);
+        control.place_publisher(&registry, alive.id(), 10, false).expect("publisher");
+        control.place_publisher(&registry, 90, 11, false).expect("publisher");
+        control
+            .place_subscriber(&registry, 90, 21, 1, SubscriberSlots::Unsplit, "/odom")
+            .expect("subscriber");
+        let shared_dir = stream_directory(&directory, &shared.service_name());
+        std::fs::write(crate::segment::segment_path(&shared_dir, 11), b"x").expect("segment");
+
+        control
+            .add_subscriber(&registry, alive.id(), 22, 1, SubscriberSlots::Unsplit, "/odom")
+            .expect("subscriber");
+
+        assert_eq!(control.publishers().map(|entry| entry.port).collect::<Vec<_>>(), [10]);
+        assert_eq!(control.subscribers().map(|entry| entry.port).collect::<Vec<_>>(), [22]);
+        assert!(!crate::segment::segment_path(&shared_dir, 11).exists());
+        assert!(node_path(&directory, 90).exists(), "the node stays listed as dead");
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
@@ -609,7 +638,7 @@ mod tests {
         dead_node(&directory, 90, "camera");
         std::fs::create_dir_all(directory.join("streams/empty")).expect("create");
         let control = open(&registry, &stream());
-        control.add_publisher(&registry, 90, 11, false).expect("publisher");
+        control.place_publisher(&registry, 90, 11, false).expect("publisher");
         control.add_publisher(&registry, 91, 12, false).expect("publisher");
         reclaim_dead_nodes(&registry, "camera").expect("reclaim");
         assert!(!node_path(&directory, 90).exists());
@@ -632,7 +661,7 @@ mod tests {
         let registry = Registry::lock(&directory, Access::Write).expect("lock");
         let shared = stream();
         let control = open(&registry, &shared);
-        control.add_publisher(&registry, 90, 11, false).expect("publisher");
+        control.place_publisher(&registry, 90, 11, false).expect("publisher");
         let shared_dir = stream_directory(&directory, &shared.service_name());
         let segment = crate::segment::segment_path(&shared_dir, 11);
         std::fs::create_dir_all(&segment).expect("a directory in place of the segment");
