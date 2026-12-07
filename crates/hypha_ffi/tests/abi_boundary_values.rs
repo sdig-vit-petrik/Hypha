@@ -74,13 +74,10 @@ fn node_and_parameter_apis_report_invalid_arguments() {
     let (result, text) = config_value(unsafe { hypha_node_config(node) }, "name");
     assert_eq!((result, text.kind), (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_TEXT));
     assert_eq!(stored_text(&text), b"value");
-    let (mut graph, mut nodes, mut topics) = (ptr::null_mut(), 0, 0);
-    let status = unsafe {
-        hypha_graph_snapshot(ptr::null(), &raw mut graph, &raw mut nodes, &raw mut topics)
-    };
+    let (mut graph, mut nodes) = (ptr::null_mut(), 0);
+    let status = unsafe { hypha_graph_snapshot_nodes(&raw mut graph, &raw mut nodes) };
     assert_eq!(status, HyphaStatus::Ok);
     assert!(nodes > 0, "this node is listed");
-    assert_eq!(topics, 0, "a listing without a node holds no streams");
     unsafe { hypha_graph_destroy(graph) };
     unsafe { hypha_node_destroy(node) };
 }
@@ -104,8 +101,9 @@ fn a_topic_listing_counts_the_ports_of_other_nodes_only() {
                     HyphaStatus::Ok
                 );
                 let info = unsafe { info.assume_init() };
-                let name = unsafe { std::ffi::CStr::from_ptr(info.name) };
-                (name.to_bytes() == topic.as_bytes()).then_some((info.publishers, info.subscribers))
+                let name =
+                    unsafe { std::slice::from_raw_parts(info.name.cast::<u8>(), info.name_len) };
+                (name == topic.as_bytes()).then_some((info.publishers, info.subscribers))
             })
             .collect::<Vec<_>>();
         unsafe { hypha_graph_destroy(graph) };

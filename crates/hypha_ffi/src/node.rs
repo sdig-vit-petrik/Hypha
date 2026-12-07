@@ -1,6 +1,5 @@
 //! The C ABI wrappers of `hypha_node::node`, checks, discovery and state.
 
-use std::ffi::CString;
 use std::os::raw::c_char;
 use std::sync::Arc;
 
@@ -211,14 +210,18 @@ pub unsafe extern "C" fn hypha_node_state(
     })
 }
 
-/// One node of a [`HyphaGraph`], as `hypha_graph_node` reads it.
+/// One node of a [`HyphaGraph`], as `hypha_graph_node` reads it. The strings are UTF-8,
+/// not NUL-terminated, and stay valid until `hypha_graph_destroy`.
 #[repr(C)]
 pub struct HyphaNodeInfo {
-    /// The node's registered name, NUL-terminated; valid until `hypha_graph_destroy`.
+    /// The node's registered name.
     pub name: *const c_char,
-    /// The node's executable name or path, NUL-terminated, empty when unknown; valid until
-    /// `hypha_graph_destroy`.
+    /// The byte count of `name`.
+    pub name_len: usize,
+    /// The node's executable name or path; empty when unknown.
     pub executable: *const c_char,
+    /// The byte count of `executable`.
+    pub executable_len: usize,
     /// Process ID.
     pub pid: i32,
     /// Whether the process is alive (1) or dead (0).
@@ -228,8 +231,10 @@ pub struct HyphaNodeInfo {
 /// One stream of a [`HyphaGraph`], a topic and a schema, as `hypha_graph_topic` reads it.
 #[repr(C)]
 pub struct HyphaTopicInfo {
-    /// The topic name, NUL-terminated; valid until `hypha_graph_destroy`.
+    /// The topic name: UTF-8, not NUL-terminated, valid until `hypha_graph_destroy`.
     pub name: *const c_char,
+    /// The byte count of `name`.
+    pub name_len: usize,
     /// The schema hash of the stream's frames: the first eight bytes of the MD5, 0 for the
     /// stream of no schema.
     pub schema_hash: u64,
@@ -239,21 +244,37 @@ pub struct HyphaTopicInfo {
     pub subscribers: usize,
 }
 
-/// One listing of the bus, taken at once by `hypha_graph_snapshot`: its nodes and streams
-/// do not change while it lives. Opaque to C.
+/// One listing of the bus, taken at once by `hypha_graph_snapshot` or
+/// `hypha_graph_snapshot_nodes`: its entries do not change while it lives. Opaque to C.
 pub struct HyphaGraph {
-    nodes: Vec<(CString, CString, i32, bool)>,
-    topics: Vec<(CString, u64, usize, usize)>,
+    nodes: Vec<(Vec<u8>, Vec<u8>, i32, bool)>,
+    topics: Vec<(Vec<u8>, u64, usize, usize)>,
 }
 
-/// Take one listing of the bus: every node the registry knows, and, when `node` is not
-/// null, every stream of the domain with its publishers and subscribers outside `node`. A
-/// topic of two schemas is listed twice. A null `node` lists the nodes only. The counts go
-/// to `node_count` and `topic_count`; read the entries with `hypha_graph_node` and
-/// `hypha_graph_topic`. The caller owns `*out` and releases it with `hypha_graph_destroy`.
-/// `InvalidArgument`: a null `out`, `node_count` or `topic_count`. `Backend`: the registry
-/// or the services cannot be read. `InvalidFrame`: a topic name could not be listed. On an
-/// error `*out` is not written.
+impl HyphaGraph {
+    /// Every node the registry knows.
+    fn of_nodes() -> Result<Self, HyphaStatus> {
+        let mut graph = Self { nodes: Vec::new(), topics: Vec::new() };
+        list_nodes(&mut |listed: &ListedNode<'_>| {
+            graph.nodes.push((
+                listed.name.to_bytes().to_vec(),
+                listed.executable.to_bytes().to_vec(),
+                listed.pid,
+                listed.alive,
+            ));
+        })
+        .map_err(HyphaStatus::from)?;
+        Ok(graph)
+    }
+}
+
+/// Take one listing of the bus: every node the registry knows, and every stream of the
+/// domain with its publishers and subscribers outside `node`. A topic of two schemas is
+/// listed twice. The counts go to `node_count` and `topic_count`; read the entries with
+/// `hypha_graph_node` and `hypha_graph_topic`. The caller owns `*out` and releases it with
+/// `hypha_graph_destroy`. `*out` is set to null first, so it is null after any error.
+/// `InvalidArgument`: a null argument. `Backend`: the registry or the services cannot be
+/// read. `InvalidFrame`: a topic name could not be listed.
 ///
 /// # Safety
 /// `node` is live or null. `out`, `node_count` and `topic_count` are null or writable.
@@ -265,44 +286,58 @@ pub unsafe extern "C" fn hypha_graph_snapshot(
     topic_count: *mut usize,
 ) -> HyphaStatus {
     try_guard(|| {
-        if out.is_null() || node_count.is_null() || topic_count.is_null() {
+        // SAFETY: `out` is null or writable (`# Safety` of this function).
+        unsafe { write_out(out, std::ptr::null_mut()) }?;
+        if node_count.is_null() || topic_count.is_null() {
             return Err(HyphaStatus::InvalidArgument);
         }
-        let mut graph = HyphaGraph { nodes: Vec::new(), topics: Vec::new() };
-        list_nodes(&mut |listed: &ListedNode<'_>| {
-            graph.nodes.push((
-                listed.name.to_owned(),
-                listed.executable.to_owned(),
-                listed.pid,
-                listed.alive,
+        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
+        let session = unsafe { handle_ref(node) }?;
+        let mut graph = HyphaGraph::of_nodes()?;
+        list_service_ports(session, &mut |port: &ListedServicePort<'_>| {
+            graph.topics.push((
+                port.name.to_bytes().to_vec(),
+                port.schema_hash,
+                port.publishers,
+                port.subscribers,
             ));
         })
         .map_err(HyphaStatus::from)?;
-        if !node.is_null() {
-            // SAFETY: `node` is a live handle that nothing writes during the call (`# Safety`
-            // of this function).
-            let session = unsafe { handle_ref(node) }?;
-            list_service_ports(session, &mut |port: &ListedServicePort<'_>| {
-                graph.topics.push((
-                    port.name.to_owned(),
-                    port.schema_hash,
-                    port.publishers,
-                    port.subscribers,
-                ));
-            })
-            .map_err(HyphaStatus::from)?;
-        }
-        let counts = (graph.nodes.len(), graph.topics.len());
         // SAFETY: `node_count` and `topic_count` are writable and not null, checked above
         // (`# Safety` of this function).
-        unsafe {
-            write_out(node_count, counts.0)?;
-        }
+        unsafe { write_out(node_count, graph.nodes.len()) }?;
         // SAFETY: as above.
-        unsafe {
-            write_out(topic_count, counts.1)?;
+        unsafe { write_out(topic_count, graph.topics.len()) }?;
+        // SAFETY: `out` is writable and not null, written above (`# Safety` of this function).
+        unsafe { write_out(out, Box::into_raw(Box::new(graph))) }
+    })
+}
+
+/// Take one listing of the nodes the registry knows, without a node of this process: it
+/// holds no stream. The count goes to `node_count`; read the entries with
+/// `hypha_graph_node`. The caller owns `*out` and releases it with `hypha_graph_destroy`.
+/// `*out` is set to null first, so it is null after any error. `InvalidArgument`: a null
+/// argument. `Backend`: the registry cannot be read.
+///
+/// # Safety
+/// `out` and `node_count` are null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_graph_snapshot_nodes(
+    out: *mut *mut HyphaGraph,
+    node_count: *mut usize,
+) -> HyphaStatus {
+    try_guard(|| {
+        // SAFETY: `out` is null or writable (`# Safety` of this function).
+        unsafe { write_out(out, std::ptr::null_mut()) }?;
+        if node_count.is_null() {
+            return Err(HyphaStatus::InvalidArgument);
         }
-        // SAFETY: `out` is writable and not null, checked above (`# Safety` of this function).
+        let graph = HyphaGraph::of_nodes()?;
+        // SAFETY: `node_count` is writable and not null, checked above (`# Safety` of this
+        // function).
+        unsafe { write_out(node_count, graph.nodes.len()) }?;
+        // SAFETY: `out` is writable and not null, written above (`# Safety` of this function).
         unsafe { write_out(out, Box::into_raw(Box::new(graph))) }
     })
 }
@@ -326,8 +361,10 @@ pub unsafe extern "C" fn hypha_graph_node(
         let (name, executable, pid, alive) =
             graph.nodes.get(index).ok_or(HyphaStatus::InvalidArgument)?;
         let entry = HyphaNodeInfo {
-            name: name.as_ptr(),
-            executable: executable.as_ptr(),
+            name: name.as_ptr().cast(),
+            name_len: name.len(),
+            executable: executable.as_ptr().cast(),
+            executable_len: executable.len(),
             pid: *pid,
             alive: i32::from(*alive),
         };
@@ -355,7 +392,8 @@ pub unsafe extern "C" fn hypha_graph_topic(
         let (name, schema_hash, publishers, subscribers) =
             graph.topics.get(index).ok_or(HyphaStatus::InvalidArgument)?;
         let entry = HyphaTopicInfo {
-            name: name.as_ptr(),
+            name: name.as_ptr().cast(),
+            name_len: name.len(),
             schema_hash: *schema_hash,
             publishers: *publishers,
             subscribers: *subscribers,

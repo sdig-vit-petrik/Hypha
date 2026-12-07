@@ -363,8 +363,8 @@ typedef struct HyphaFieldbusManifest HyphaFieldbusManifest;
 // A route's compiled plan, with the supervision state of its bus input.
 typedef struct HyphaFieldbusPlan HyphaFieldbusPlan;
 
-// One listing of the bus, taken at once by `hypha_graph_snapshot`: its nodes and streams
-// do not change while it lives. Opaque to C.
+// One listing of the bus, taken at once by `hypha_graph_snapshot` or
+// `hypha_graph_snapshot_nodes`: its entries do not change while it lives. Opaque to C.
 typedef struct HyphaGraph HyphaGraph;
 
 // An owned managed input source. Opaque to callers.
@@ -809,13 +809,17 @@ typedef struct HyphaNodeCheck {
   size_t message_len;
 } HyphaNodeCheck;
 
-// One node of a [`HyphaGraph`], as `hypha_graph_node` reads it.
+// One node of a [`HyphaGraph`], as `hypha_graph_node` reads it. The strings are UTF-8,
+// not NUL-terminated, and stay valid until `hypha_graph_destroy`.
 typedef struct HyphaNodeInfo {
-  // The node's registered name, NUL-terminated; valid until `hypha_graph_destroy`.
+  // The node's registered name.
   const char *name;
-  // The node's executable name or path, NUL-terminated, empty when unknown; valid until
-  // `hypha_graph_destroy`.
+  // The byte count of `name`.
+  size_t name_len;
+  // The node's executable name or path; empty when unknown.
   const char *executable;
+  // The byte count of `executable`.
+  size_t executable_len;
   // Process ID.
   int32_t pid;
   // Whether the process is alive (1) or dead (0).
@@ -824,8 +828,10 @@ typedef struct HyphaNodeInfo {
 
 // One stream of a [`HyphaGraph`], a topic and a schema, as `hypha_graph_topic` reads it.
 typedef struct HyphaTopicInfo {
-  // The topic name, NUL-terminated; valid until `hypha_graph_destroy`.
+  // The topic name: UTF-8, not NUL-terminated, valid until `hypha_graph_destroy`.
   const char *name;
+  // The byte count of `name`.
+  size_t name_len;
   // The schema hash of the stream's frames: the first eight bytes of the MD5, 0 for the
   // stream of no schema.
   uint64_t schema_hash;
@@ -1903,14 +1909,13 @@ HyphaStatus hypha_node_state(const struct HyphaNode *node,
                              size_t capacity,
                              size_t *out_len);
 
-// Take one listing of the bus: every node the registry knows, and, when `node` is not
-// null, every stream of the domain with its publishers and subscribers outside `node`. A
-// topic of two schemas is listed twice. A null `node` lists the nodes only. The counts go
-// to `node_count` and `topic_count`; read the entries with `hypha_graph_node` and
-// `hypha_graph_topic`. The caller owns `*out` and releases it with `hypha_graph_destroy`.
-// `InvalidArgument`: a null `out`, `node_count` or `topic_count`. `Backend`: the registry
-// or the services cannot be read. `InvalidFrame`: a topic name could not be listed. On an
-// error `*out` is not written.
+// Take one listing of the bus: every node the registry knows, and every stream of the
+// domain with its publishers and subscribers outside `node`. A topic of two schemas is
+// listed twice. The counts go to `node_count` and `topic_count`; read the entries with
+// `hypha_graph_node` and `hypha_graph_topic`. The caller owns `*out` and releases it with
+// `hypha_graph_destroy`. `*out` is set to null first, so it is null after any error.
+// `InvalidArgument`: a null argument. `Backend`: the registry or the services cannot be
+// read. `InvalidFrame`: a topic name could not be listed.
 //
 // # Safety
 // `node` is live or null. `out`, `node_count` and `topic_count` are null or writable.
@@ -1918,6 +1923,17 @@ HyphaStatus hypha_graph_snapshot(const struct HyphaNode *node,
                                  struct HyphaGraph **out,
                                  size_t *node_count,
                                  size_t *topic_count);
+
+// Take one listing of the nodes the registry knows, without a node of this process: it
+// holds no stream. The count goes to `node_count`; read the entries with
+// `hypha_graph_node`. The caller owns `*out` and releases it with `hypha_graph_destroy`.
+// `*out` is set to null first, so it is null after any error. `InvalidArgument`: a null
+// argument. `Backend`: the registry cannot be read.
+//
+// # Safety
+// `out` and `node_count` are null or writable.
+HyphaStatus hypha_graph_snapshot_nodes(struct HyphaGraph **out,
+                                       size_t *node_count);
 
 // Read node `index` of `graph` into `info`. Its strings stay valid until
 // `hypha_graph_destroy`. `InvalidArgument`: a null argument, or `index` not below the

@@ -434,6 +434,12 @@ struct GraphSnapshot
     size_t      topics{0};
     Status      status{Status::Ok};
 
+    /// Every node the registry knows, without streams.
+    GraphSnapshot() : status(::hypha_graph_snapshot_nodes(&graph, &nodes))
+    {
+    }
+
+    /// Every node, and every stream seen from `node`.
     explicit GraphSnapshot(const HyphaNode* node)
         : status(::hypha_graph_snapshot(node, &graph, &nodes, &topics))
     {
@@ -472,7 +478,7 @@ std::expected<std::vector<uint8_t>, Status> readEncoded(Call call, HyphaNode* no
 
 std::vector<hypha::NodeInfo> listNodes()
 {
-    const GraphSnapshot          snapshot(nullptr);
+    const GraphSnapshot          snapshot;
     std::vector<hypha::NodeInfo> out;
     if (snapshot.status != Status::Ok) {
         return out;
@@ -485,8 +491,8 @@ std::vector<hypha::NodeInfo> listNodes()
         }
         out.push_back(
             hypha::NodeInfo{
-                .name = info.name != nullptr ? info.name : "",
-                .executable = info.executable != nullptr ? info.executable : "",
+                .name = std::string(info.name, info.name_len),
+                .executable = std::string(info.executable, info.executable_len),
                 .pid = info.pid,
                 .alive = info.alive != 0,
             }
@@ -510,7 +516,7 @@ std::expected<std::vector<hypha::TopicInfo>, Status> listTopics(HyphaNode* node)
         }
         out.push_back(
             hypha::TopicInfo{
-                .name = info.name != nullptr ? info.name : "",
+                .name = std::string(info.name, info.name_len),
                 .schemaHash = info.schema_hash,
                 .publishers = info.publishers,
                 .subscribers = info.subscribers,

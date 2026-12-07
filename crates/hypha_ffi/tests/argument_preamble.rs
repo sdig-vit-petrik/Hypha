@@ -435,11 +435,21 @@ static ROWS: &[Row] = rows! {
     hypha_node_ok => |_live| { assert_eq!(unsafe { hypha_node_ok(null()) }, 0) }
     hypha_node_shutdown => |_live| { unsafe { hypha_node_shutdown(null_mut()) } }
     hypha_graph_snapshot => |live| {
-        let (mut graph, mut nodes, mut topics) = (null_mut(), 0, 0);
+        let (mut nodes, mut topics) = (0, 0);
+        let mut graph = std::ptr::dangling_mut::<HyphaGraph>();
+        assert_eq!(unsafe { hypha_graph_snapshot(null(), &raw mut graph, &raw mut nodes, &raw mut topics) }, INVALID);
+        assert!(graph.is_null(), "a refused snapshot nulls the listing");
         assert_eq!(unsafe { hypha_graph_snapshot(live.node, null_mut(), &raw mut nodes, &raw mut topics) }, INVALID);
         assert_eq!(unsafe { hypha_graph_snapshot(live.node, &raw mut graph, null_mut(), &raw mut topics) }, INVALID);
         assert_eq!(unsafe { hypha_graph_snapshot(live.node, &raw mut graph, &raw mut nodes, null_mut()) }, INVALID);
         assert!(graph.is_null(), "a refused snapshot writes no listing");
+    }
+    hypha_graph_snapshot_nodes => |_live| {
+        let mut nodes = 0;
+        let mut graph = std::ptr::dangling_mut::<HyphaGraph>();
+        assert_eq!(unsafe { hypha_graph_snapshot_nodes(null_mut(), &raw mut nodes) }, INVALID);
+        assert_eq!(unsafe { hypha_graph_snapshot_nodes(&raw mut graph, null_mut()) }, INVALID);
+        assert!(graph.is_null(), "a refused snapshot nulls the listing");
     }
     hypha_graph_node => |live| {
         let mut info = std::mem::MaybeUninit::<HyphaNodeInfo>::uninit();
