@@ -74,6 +74,7 @@ Rust crate docs: `cargo doc --workspace --no-deps --open`.
 | [requirements-specification.md](requirements-specification.md) | The requirements (FSR, NFR) and their class |
 | [traceability.md](traceability.md) | Each requirement and the tests that verify it (generated from `traceability.toml`) |
 | [architecture.md](architecture.md) | Layers and the C ABI boundary |
+| [architecture/safety-kernel.md](architecture/safety-kernel.md) | The safety kernel, its line budget, and a keep, change or remove verdict for every crate and C function (draft) |
 | [interface-specification.md](interface-specification.md) | The C ABI contract: status codes, ownership, QoS, the wire frame |
 | [communication-integrity.md](communication-integrity.md) | The frame checks, the faults they cover, and the application's part |
 | [failure-analysis.md](failure-analysis.md) | Failure modes, kernel services and freedom from interference |

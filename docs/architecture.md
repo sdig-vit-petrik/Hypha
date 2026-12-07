@@ -342,6 +342,12 @@ C ABI symbol.
 The keep rule ([features.md](features.md) §1, rule 6) decides what tier 1 holds. [features.md](features.md)
 §5 lists what applications build themselves.
 
+### 2.6 The safety kernel
+
+Status: draft, awaiting the owner's approval (#646).
+
+[architecture/safety-kernel.md](architecture/safety-kernel.md) draws the line between the kernel that carries the SIL 1 claim and the code around it. It holds the kernel's line budget and a keep, change or remove verdict for every crate and every C function. Later issues cite it instead of arguing scope again.
+
 ---
 
 ## 3. Freedom from interference (FFI) and safety barriers
