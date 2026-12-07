@@ -74,6 +74,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri supports only stream socket pairs")]
     fn a_socket_with_a_datagram_is_readable_and_an_empty_one_times_out() {
         let (sender, receiver) = UnixDatagram::pair().expect("pair");
         let waited = wait_readable(receiver.as_fd(), Some(Duration::ZERO)).expect("wait");

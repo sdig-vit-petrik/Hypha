@@ -160,6 +160,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call statvfs")]
     fn filesystem_space_reads_the_root_and_refuses_a_missing_path() {
         let space = filesystem_space(Path::new("/")).expect("statvfs /");
         assert!(space.total >= space.free && space.total > 0);

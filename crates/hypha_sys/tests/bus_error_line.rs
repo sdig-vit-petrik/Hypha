@@ -92,6 +92,7 @@ fn run_child(test: &str, mode: &str) -> Output {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call posix_spawnattr_init")]
 fn a_bus_error_names_the_full_shared_memory_and_ends_on_sigbus() {
     if std::env::var_os(CHILD_VARIABLE).is_some() {
         child();
@@ -109,6 +110,7 @@ fn a_bus_error_names_the_full_shared_memory_and_ends_on_sigbus() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call posix_spawnattr_init")]
 fn a_bus_error_calls_the_handler_installed_before_the_node() {
     if std::env::var_os(CHILD_VARIABLE).is_some_and(|mode| mode == WITH_EARLIER_HANDLER) {
         let handler = earlier_handler as *const () as libc::sighandler_t;
@@ -133,6 +135,7 @@ fn a_bus_error_calls_the_handler_installed_before_the_node() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call posix_spawnattr_init")]
 fn a_bus_error_calls_the_siginfo_handler_installed_before_the_node_with_its_three_arguments() {
     if std::env::var_os(CHILD_VARIABLE).is_some_and(|mode| mode == WITH_EARLIER_INFO_HANDLER) {
         install_earlier_info_handler();
@@ -156,6 +159,7 @@ fn a_bus_error_calls_the_siginfo_handler_installed_before_the_node_with_its_thre
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call posix_spawnattr_init")]
 fn a_bus_error_ignored_before_the_node_stays_ignored() {
     if std::env::var_os(CHILD_VARIABLE).is_some_and(|mode| mode == IGNORING) {
         // SAFETY: `signal` takes no pointer.

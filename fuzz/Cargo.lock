@@ -889,8 +889,10 @@ version = "0.0.0"
 dependencies = [
  "crc32c",
  "hypha_core",
+ "hypha_fieldbus",
  "hypha_msgdef",
  "hypha_msgs",
+ "hypha_testing_mcap",
  "hypha_tools",
  "hypha_wire",
  "libfuzzer-sys",
@@ -997,6 +999,13 @@ name = "hypha_sys"
 version = "0.3.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "hypha_testing_mcap"
+version = "0.3.0"
+dependencies = [
+ "mcap",
 ]
 
 [[package]]

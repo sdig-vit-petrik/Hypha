@@ -155,6 +155,7 @@ mod timer_tests {
     use crate::poll::{Wake, wait_readable};
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call timerfd_create")]
     fn a_timer_expires_once_and_setting_it_clears_an_expiry_nobody_read() {
         let timer = MonotonicTimer::new().expect("timerfd");
         assert!(!timer.take_expiry().expect("read"), "a new timer is disarmed");
@@ -170,6 +171,7 @@ mod timer_tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call timerfd_create")]
     fn both_descriptor_views_of_a_timer_name_the_same_descriptor() {
         let timer = MonotonicTimer::new().expect("timerfd");
         assert_eq!(timer.as_fd().as_raw_fd(), timer.as_raw_fd());

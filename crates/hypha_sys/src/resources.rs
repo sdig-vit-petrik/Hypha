@@ -56,6 +56,7 @@ mod tests {
     use super::{Limit, open_file_limit, set_open_file_limit};
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call getrlimit")]
     fn setting_the_open_file_limit_it_holds_keeps_it() {
         let limit = open_file_limit().expect("getrlimit");
         assert!(limit.current.is_none_or(|soft| limit.maximum.is_none_or(|hard| soft <= hard)));
@@ -64,6 +65,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call getrlimit")]
     fn a_soft_limit_above_the_hard_limit_is_refused_and_changes_nothing() {
         let before = open_file_limit().expect("getrlimit");
         let inverted = Limit { current: Some(64), maximum: Some(32) };

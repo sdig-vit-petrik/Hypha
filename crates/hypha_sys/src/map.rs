@@ -92,6 +92,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri does not support file-backed memory mappings")]
     fn a_map_reads_the_bytes_of_its_file() {
         let bytes: Vec<u8> = (0..=u8::MAX).cycle().take(70_000).collect();
         let (path, file) = file_with(&bytes, "bytes");
@@ -110,6 +111,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri does not support file-backed memory mappings")]
     fn a_file_that_cannot_be_read_is_refused() {
         let (path, _) = file_with(b"x", "write_only");
         let write_only = std::fs::OpenOptions::new().write(true).open(&path).expect("open");

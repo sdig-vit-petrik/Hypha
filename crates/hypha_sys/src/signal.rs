@@ -217,6 +217,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call sigaction")]
     fn a_signal_number_no_system_has_is_neither_read_nor_installed() {
         assert!(current_action(0).is_none());
         assert!(current_action(libc::SIGTERM).is_some());
@@ -227,6 +228,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call sigemptyset")]
     fn a_signal_that_cannot_be_caught_keeps_its_action_when_installing_is_refused() {
         let handler = a_handler as *const () as libc::sighandler_t;
         assert!(!set_action(libc::SIGKILL, handler, 0), "the kernel refuses SIGKILL");
