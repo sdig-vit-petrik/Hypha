@@ -1,7 +1,7 @@
 //! Cost of one cycle tick with one input and one output over the real transport, and of
 //! one `WaitSet` turn of a replay cycle with idle inputs under simulated time, through
 //! the C ABI a C++ node uses.
-//! Needs writable `/dev/shm` and `/tmp/iceoryx2`. Run with
+//! Needs writable shared-memory paths (`/dev/shm` on Linux, `/tmp` on macOS). Run with
 //! `cargo bench -p hypha_ffi --bench cycle`. Not a CI gate.
 #![expect(clippy::expect_used, reason = "a refused setup or a lost message stops the run")]
 
@@ -268,8 +268,8 @@ extern "C" fn idle_step(
 /// One `WaitSet` turn under simulated time that runs no step: a 1 s replay cycle with
 /// [`IDLE_INPUTS`] `Latest` inputs by default, none of which holds a sample, and a clock that never
 /// reaches its first deadline. The turn drains every input once. Most of a run call is
-/// its setup (on macOS iceoryx2 formats a debug string at each attach), so the cost of
-/// the drain is the difference to a run with `BENCH_IDLE_INPUTS=0`, per input.
+/// its setup, so the cost of the drain is the difference to a run with
+/// `BENCH_IDLE_INPUTS=0`, per input.
 fn sim_turn_idle_inputs(c: &mut Criterion) {
     assert_eq!(hypha_clock_enable_sim_time(1_000), HyphaStatus::Ok as i32, "simulated time");
     let name = c_text(&unique_name("bench_sim_turn"));
