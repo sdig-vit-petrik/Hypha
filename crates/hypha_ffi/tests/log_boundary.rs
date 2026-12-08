@@ -3,7 +3,6 @@
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
 )]
 //! The logging C ABI: argument checks and fault counting.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 
@@ -11,16 +10,7 @@ use std::ptr;
 
 use hypha_ffi::*;
 
-/// The `log.*` counters, read through the process-wide metrics call (a null node).
-struct Health {
-    lines_written: u64,
-    rejected_lines: u64,
-}
-
-fn health() -> Health {
-    let log = |name: &str| common::node_metric(ptr::null(), name).expect("a log metric");
-    Health { lines_written: log("log.lines_written"), rejected_lines: log("log.rejected_lines") }
-}
+use hypha_log::health;
 
 fn register(name: &str) -> HyphaLogModule {
     let mut id: HyphaLogModule = 0;

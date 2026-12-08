@@ -2,16 +2,10 @@
 #![expect(clippy::expect_used, reason = "a failed setup or receive is a test failure")]
 
 use hypha_node::HyphaStatus;
-use hypha_sdk::{BusNode, RawSubscriber, ReceiveError, SubscriberOptions};
+use hypha_sdk::{BusNode, ReceiveError, SubscriberOptions};
 use hypha_testkit::unique_name;
 
 const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
-
-/// The value of the named metric of `subscriber`, or `None` when it does not emit that name.
-fn metric(subscriber: &RawSubscriber, name: &str) -> Option<u64> {
-    let list = subscriber.metrics().expect("metrics");
-    list.into_iter().find(|(metric, _)| metric == name).map(|(_, value)| value)
-}
 
 #[test]
 fn exhausting_the_loan_budget_refuses_until_a_sample_is_released() {
@@ -37,9 +31,9 @@ fn exhausting_the_loan_budget_refuses_until_a_sample_is_released() {
     let refused = third.err().map(ReceiveError::status);
     assert_eq!(refused, Some(HyphaStatus::BorrowLimit as i32));
 
-    assert_eq!(metric(&subscriber, "loan.budget"), Some(2));
-    assert_eq!(metric(&subscriber, "loan.held"), Some(2));
-    assert!(metric(&subscriber, "loan.refused").is_some_and(|refused| refused > 0));
+    let counters = subscriber.counters().read();
+    assert_eq!((counters.loan_budget, counters.loan_held), (2, 2));
+    assert!(counters.loan_refused > 0);
 
     drop(first);
 
