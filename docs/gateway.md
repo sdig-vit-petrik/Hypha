@@ -121,6 +121,24 @@ bit fields, scaling, a subset of fields, or transport-specific `address` entries
 Fields may not overlap, bit by bit, and may not cover the CRC. Message fields with no
 mapping are zero, empty strings or empty arrays on an incoming route.
 
+### 4.1 Message annotations on an auto-packed route
+
+A `.msg` file can describe wire gaps and a checksum for a route without `[[routes.fields]]`.
+Both annotations are comment lines (`##@`), so other ROS tools ignore them. They do not change
+the message's MD5 or its ROS serialization.
+
+| Annotation | Meaning |
+|---|---|
+| `##@Padding <type> <name>` | A private field in the dataset, between the field before it and the field after it. It is zero on an outgoing route and has no ROS field. It must have a ROS field after it. |
+| `##@CRC fcs32` | The next field is the checksum. It must be a scalar `uint32`. It holds the CRC-32 of the dataset bytes before it, written in the route's `endianness`. Only `fcs32` is known. One per message, in the route's own message type (not a nested one). |
+
+`##@CRC` needs an auto-packed route: a route with `[[routes.fields]]` is refused.
+
+Use the annotation when the checksum is part of the message and sits at a fixed place in it.
+Use `[routes.integrity]` when the layout has explicit offsets, when the checksum covers bytes
+after it (`coverage`), or when you cannot change the `.msg` file. Both give the same CRC-32
+value. A route declares its checksum in one of the two places.
+
 ## 5. What a bridge refuses and counts
 
 An incoming dataset is refused, counted and never published when its size is wrong, its
