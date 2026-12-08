@@ -114,9 +114,8 @@ impl HyphaSampleIdentity {
 /// first claim fixes the style and a detach does not release it; the other style then
 /// returns `InvalidOperation` and consumes no sample. A notification is a wake hint, never data.
 pub struct HyphaSubscriber {
-    /// The address of the node that created this subscriber, compared and never
-    /// dereferenced. Zero for a framework subscriber.
-    pub(crate) owner_node: usize,
+    /// The node that created this subscriber; `None` for a framework subscriber.
+    pub(crate) owner_node: Option<crate::node::NodeId>,
     pub(crate) topic: String,
     /// The message type it was opened with, empty for none.
     pub(crate) data_type: String,
@@ -403,7 +402,7 @@ fn open(
         refused: AtomicU64::new(0),
     });
     Ok(Arc::new(HyphaSubscriber {
-        owner_node: std::ptr::from_ref(node) as usize,
+        owner_node: Some(node.id),
         topic: name.clone(),
         data_type: data_type.to_owned(),
         port,

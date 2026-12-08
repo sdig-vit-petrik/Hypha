@@ -27,6 +27,7 @@ fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
         run_attaches: RefCell::new(RunAttaches::new()),
         live: RefCell::new(Vec::new()),
         input_sources: RefCell::new(Vec::new()),
+        id: super::WaitSetId::next(),
     }))
 }
 

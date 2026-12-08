@@ -46,9 +46,9 @@ pub struct ProgressReporter {
     newest: Option<ClockRead>,
     /// The send time and the clock of the newest report. `None` before the first one.
     last: Option<(u64, u64)>,
-    /// The newest offer of each `WaitSet` with a replay or triggered cycle, by address,
-    /// with the earliest event that `WaitSet` has not run.
-    offers: BTreeMap<usize, (ClockRead, u64)>,
+    /// The newest offer of each `WaitSet` with a replay or triggered cycle, by its
+    /// identity, with the earliest event that `WaitSet` has not run.
+    offers: BTreeMap<u64, (ClockRead, u64)>,
 }
 
 /// What a `WaitSet` turn does with its progress.
@@ -113,7 +113,7 @@ impl ProgressReporter {
 
     /// Replace the offer of the `WaitSet` keyed `waitset` with `read`, and with
     /// `next_nanos`, the earliest event it has not run ([`NO_NEXT_EVENT`] for none).
-    pub fn offer(&mut self, waitset: usize, read: ClockRead, next_nanos: u64) {
+    pub fn offer(&mut self, waitset: u64, read: ClockRead, next_nanos: u64) {
         self.offers.insert(waitset, (read, next_nanos));
     }
 
@@ -125,7 +125,7 @@ impl ProgressReporter {
     }
 
     /// Forget the offer of the `WaitSet` keyed `waitset`. Returns whether it had one.
-    pub fn withdraw(&mut self, waitset: usize) -> bool {
+    pub fn withdraw(&mut self, waitset: u64) -> bool {
         self.offers.remove(&waitset).is_some()
     }
 

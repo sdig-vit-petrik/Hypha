@@ -169,7 +169,7 @@ impl Cycle {
 
     /// Whether `source` was created on `set`, this cycle's `WaitSet`.
     pub(crate) fn owns_source(set: &HyphaWaitSet, source: &CycleInputSource) -> bool {
-        source.created_on(set) && source.node == set.node_address()
+        source.created_on(set)
     }
 
     /// The step state, for a call that may change it: `InvalidState` once committed,

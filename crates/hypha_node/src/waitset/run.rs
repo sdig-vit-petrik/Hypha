@@ -63,7 +63,7 @@ fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatc
         state: super::work::RunState::default(),
         registrations: &mut registrations,
         cycles: &cycles,
-        waitset: std::ptr::from_ref(set) as usize,
+        waitset: set.id(),
         set,
         node: set.node(),
         batch_size: set.limits.batch_size(),
@@ -151,7 +151,7 @@ pub fn waitset_run(
     // Only a deadline pauses the run; any other end leaves the replay.
     if reason != HYPHA_RUN_REASON_DEADLINE {
         let node = set.node();
-        node.timeline.leave(node, std::ptr::from_ref(set) as usize);
+        node.timeline.leave(node, set.id());
     }
 
     Ok(HyphaWaitSetRunReport { reason, status: status as i32, attachment, slow_callbacks })

@@ -1,11 +1,11 @@
 //! The output limits of one step: which messages a step may stage.
 
-use super::{OutputBinding, STATUS_INVALID_ARGUMENT, STATUS_RESOURCE_LIMIT, STATUS_TOO_LARGE};
+use super::{CycleError, OutputBinding};
 
 /// The output limits of one step, which admits each message as the step stages it.
 ///
-/// A message over its output's count gets `STATUS_RESOURCE_LIMIT`, one over its
-/// payload limit `STATUS_TOO_LARGE`, and an unknown output `STATUS_INVALID_ARGUMENT`.
+/// A message over its output's count gets `CycleError::ResourceLimit`, one over its
+/// payload limit `CycleError::TooLarge`, and an unknown output `CycleError::InvalidArgument`.
 pub struct EmissionBudget<'a> {
     outputs: &'a [OutputBinding],
     counts: &'a mut [u32],
@@ -34,17 +34,17 @@ impl<'a> EmissionBudget<'a> {
     ///
     /// # Errors
     /// The status code of the limit the message breaks, as documented on the type.
-    pub fn admit(&mut self, output: u32, len: usize) -> Result<(), i32> {
+    pub fn admit(&mut self, output: u32, len: usize) -> Result<(), CycleError> {
         let index = crate::widen(output);
-        let limits = self.outputs.get(index).ok_or(STATUS_INVALID_ARGUMENT)?;
-        let count = self.counts.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+        let limits = self.outputs.get(index).ok_or(CycleError::InvalidArgument)?;
+        let count = self.counts.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         if *count >= limits.max_messages_per_iteration {
-            return Err(STATUS_RESOURCE_LIMIT);
+            return Err(CycleError::ResourceLimit);
         }
         if len > limits.max_payload_bytes {
-            return Err(STATUS_TOO_LARGE);
+            return Err(CycleError::TooLarge);
         }
-        *count = count.checked_add(1).ok_or(STATUS_RESOURCE_LIMIT)?;
+        *count = count.checked_add(1).ok_or(CycleError::ResourceLimit)?;
         Ok(())
     }
 

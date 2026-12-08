@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use hypha_cycle::port_limits::{MISSING_SILENCE, Port, PortError, read_silence};
 use hypha_cycle::{
-    CaptureMode, CycleHistory, CycleRuntime, CycleTime, OutputError, ReplayFidelity, StagedMessage,
+    CaptureMode, CycleHistory, CycleRuntime, CycleTime, ReplayFidelity, StagedMessage,
 };
 
 use super::image::{
@@ -104,7 +104,8 @@ pub fn step_cycle_create(config: Option<&HyphaConfig>, triggered: bool) -> Hypha
 fn headless_source(history: Option<Arc<Mutex<CycleHistory>>>) -> Arc<CycleInputSource> {
     Arc::new(CycleInputSource {
         waitset: Weak::new(),
-        node: 0,
+        // A fresh identity: no WaitSet owns a headless source.
+        created_on: crate::waitset::WaitSetId::next(),
         subscriber: None,
         history,
         topic: String::new(),
@@ -161,13 +162,11 @@ impl HyphaStepCycle {
             let history = CycleHistory::new(capacity)
                 .map(|history| Arc::new(Mutex::new(history)))
                 .ok_or(Error::InvalidArgument)?;
-            let index = self
-                .runtime
-                .add_binding(Arc::clone(&history), options)
-                .map_err(Error::from_code)?;
+            let index =
+                self.runtime.add_binding(Arc::clone(&history), options).map_err(Error::from)?;
             (Some(history), index)
         } else {
-            let index = self.runtime.add_disabled_binding(options).map_err(Error::from_code)?;
+            let index = self.runtime.add_disabled_binding(options).map_err(Error::from)?;
             (None, index)
         };
         self.inputs.push(headless_source(history));
@@ -198,7 +197,7 @@ impl HyphaStepCycle {
         let index = self
             .runtime
             .add_output(HEADLESS_MAX_PAYLOAD, spec.max_messages_per_step)
-            .map_err(Error::from_code)?;
+            .map_err(Error::from)?;
         self.output_enabled.push(enabled);
         self.sent_outputs.push(Vec::new());
         Ok((index, enabled))
@@ -263,9 +262,9 @@ impl HyphaStepCycle {
         let silence_u64 = u64::try_from(silence_nanos).map_err(|_| Error::InvalidArgument)?;
         // A test may state a send time before the epoch ("ten hours before now"): it reads as 0.
         let sent_u64 = u64::try_from(sent_nanos).unwrap_or(0);
-        self.runtime.set_binding_silence(index, silence_u64).map_err(Error::from_code)?;
+        self.runtime.set_binding_silence(index, silence_u64).map_err(Error::from)?;
         if queued {
-            self.runtime.discard_pending_arrivals(index).map_err(Error::from_code)?;
+            self.runtime.discard_pending_arrivals(index).map_err(Error::from)?;
         }
         let history = self
             .inputs
@@ -284,7 +283,7 @@ impl HyphaStepCycle {
         }
         drop(guard);
         if payloads.is_empty() && queued {
-            self.runtime.skip_pending_arrivals(index).map_err(Error::from_code)?;
+            self.runtime.skip_pending_arrivals(index).map_err(Error::from)?;
         }
         Ok(silence_nanos)
     }
@@ -305,9 +304,9 @@ impl HyphaStepCycle {
             return Err(Error::InvalidState);
         }
         let queued = meta.queued;
-        self.runtime.set_binding_silence(index, 0).map_err(Error::from_code)?;
+        self.runtime.set_binding_silence(index, 0).map_err(Error::from)?;
         if queued {
-            self.runtime.discard_pending_arrivals(index).map_err(Error::from_code)?;
+            self.runtime.discard_pending_arrivals(index).map_err(Error::from)?;
         }
         let history = self
             .inputs
@@ -326,9 +325,9 @@ impl HyphaStepCycle {
         let held = (!queued).then(|| guard.samples().back().cloned()).flatten();
         drop(guard);
         if payloads.is_empty() && queued {
-            self.runtime.skip_pending_arrivals(index).map_err(Error::from_code)?;
+            self.runtime.skip_pending_arrivals(index).map_err(Error::from)?;
         }
-        self.runtime.preview_binding_usable(index, held).map_err(Error::from_code)?;
+        self.runtime.preview_binding_usable(index, held).map_err(Error::from)?;
         self.binding_view_of(index)
     }
 
@@ -342,7 +341,7 @@ impl HyphaStepCycle {
         if !meta.enabled {
             return Err(Error::InvalidState);
         }
-        self.runtime.force_binding_stale(index).map_err(Error::from_code)?;
+        self.runtime.force_binding_stale(index).map_err(Error::from)?;
         self.binding_view_of(index)
     }
 
@@ -358,7 +357,7 @@ impl HyphaStepCycle {
         if index >= self.input_meta.len() {
             return Err(Error::InvalidArgument);
         }
-        self.runtime.reset_binding(index).map_err(Error::from_code)?;
+        self.runtime.reset_binding(index).map_err(Error::from)?;
         self.binding_view_of(index)
     }
 
@@ -376,7 +375,7 @@ impl HyphaStepCycle {
         if !meta.enabled {
             return Err(Error::InvalidState);
         }
-        self.runtime.set_binding_stagnant(index, stagnant).map_err(Error::from_code)?;
+        self.runtime.set_binding_stagnant(index, stagnant).map_err(Error::from)?;
         self.binding_view_of(index)
     }
 
@@ -478,12 +477,12 @@ impl HyphaStepCycle {
             },
             // COVERAGE: the step closure above drains every staged message before the runtime
             // sends, so this sink never receives one.
-            |_index, _value: Option<OutputBuffer>| Ok::<(), OutputError>(()),
+            |_index, _value: Option<OutputBuffer>| Ok::<(), Error>(()),
         );
 
         let Some(end) = end else {
             // A capture that failed ran no step.
-            return ran.map_err(Error::from_code);
+            return ran;
         };
         if end.supervised {
             apply_supervision(&mut self.runtime, &mut self.supervision, |_, _| {});
@@ -496,7 +495,7 @@ impl HyphaStepCycle {
         // The step latches its own failure.
         match end.error {
             Some(error) => Err(error),
-            None => ran.map_err(Error::from_code),
+            None => ran,
         }
     }
 }

@@ -51,8 +51,8 @@ pub(crate) struct CycleInputSource {
     /// The shared state of the `WaitSet` that created this source; it does not keep the
     /// `WaitSet` alive.
     pub(crate) waitset: Weak<WaitSetShared>,
-    /// The address of the `WaitSet`'s node, compared and never dereferenced.
-    pub(crate) node: usize,
+    /// The `WaitSet` that created this source.
+    pub(crate) created_on: crate::waitset::WaitSetId,
     /// The receiver this source drains, owned here. `None` for an unwired input.
     pub(crate) subscriber: Option<Arc<HyphaSubscriber>>,
     pub(crate) history: Option<Arc<Mutex<hypha_cycle::CycleHistory>>>,
@@ -136,10 +136,9 @@ fn origin_of(frame: &hypha_wire::frame::ParsedFrame<'_>) -> hypha_cycle::SampleO
 }
 
 impl CycleInputSource {
-    /// Whether this source was created on `set`. Compares addresses only; a destroyed
-    /// `WaitSet`'s shared state stays allocated while this source names it.
+    /// Whether this source was created on `set`.
     pub(crate) fn created_on(&self, set: &HyphaWaitSet) -> bool {
-        std::ptr::eq(self.waitset.as_ptr(), Arc::as_ptr(&set.shared))
+        self.created_on == set.id()
     }
 
     /// Keep room in the history for full subscriber queues plus `arrivals` samples
@@ -426,7 +425,7 @@ fn check_input_source<'set>(
         // the create is then refused with ResourceLimit.
         return Err(Error::ResourceLimit);
     }
-    let node = set.node_address();
+    let node = Some(set.node_id());
     if endpoint.is_some_and(|endpoint| endpoint.owner_node != node) {
         return Err(Error::InvalidArgument);
     }
@@ -454,7 +453,7 @@ fn add_input_source(
         subscriber.as_deref().map_or(0, |s| s.port.queue_capacity().saturating_add(1));
     let inner = Arc::new(CycleInputSource {
         waitset: Arc::downgrade(&set.shared),
-        node: set.node_address(),
+        created_on: set.id(),
         subscriber,
         history,
         topic,

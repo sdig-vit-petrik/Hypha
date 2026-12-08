@@ -45,7 +45,7 @@ pub mod waitset;
 pub use waitset::{
     HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, HyphaAttachmentId,
     HyphaCallbackResult, HyphaContextRelease, HyphaDelivery, HyphaIntervalCallback,
-    HyphaSubscriptionCallback, HyphaWaitSet, HyphaWaitSetRunReport,
+    HyphaSubscriptionCallback, HyphaWaitSet, HyphaWaitSetRunReport, WaitSetId,
 };
 
 pub use config::HyphaConfig;

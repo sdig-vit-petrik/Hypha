@@ -323,6 +323,62 @@ impl From<PortError> for Error {
     }
 }
 
+impl Error {
+    /// The error a status code stands for: `None` for `Ok`, `Backend` for a code that names
+    /// no status.
+    #[must_use]
+    pub const fn from_status_code(code: i32) -> Option<Self> {
+        if code == 0 { None } else { Some(Self::from_code(code)) }
+    }
+
+    /// What the error means, in a few words a person reads.
+    #[must_use]
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Self::InvalidArgument => "invalid argument",
+            Self::InvalidTopic => "invalid topic",
+            Self::PoolExhausted => "no free buffer",
+            Self::BorrowLimit => "too many received samples held",
+            Self::TooLarge => "too large",
+            Self::Disconnected => "disconnected",
+            Self::Backend => "transport failure",
+            Self::Panic => "callback threw",
+            Self::InvalidFrame => "not an hypha frame",
+            Self::InvalidOperation => "delivery styles mixed on one subscriber",
+            Self::NotAvailable => "not available",
+            Self::InvalidSchema => "invalid schema",
+            Self::ResourceLimit => "resource limit",
+            Self::CorruptPayload => "corrupt payload",
+            Self::SequenceGap => "sequence not newer than the last",
+            Self::QosMismatch => "QoS mismatch",
+            Self::Timeout => "timeout",
+            Self::InvalidState => "invalid state",
+            Self::ClockRewound => "the clock went back",
+            Self::ApplicationFailed => "the application failed the run",
+            Self::LoanLimit => "every loan of the publisher is held",
+        }
+    }
+}
+
+impl std::fmt::Display for Error {
+    /// The description and the status code, as in "invalid state (status 20)".
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} (status {})", self.describe(), *self as i32)
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<hypha_cycle::CycleError> for Error {
+    fn from(cause: hypha_cycle::CycleError) -> Self {
+        match cause {
+            hypha_cycle::CycleError::InvalidArgument => Self::InvalidArgument,
+            hypha_cycle::CycleError::ResourceLimit => Self::ResourceLimit,
+            hypha_cycle::CycleError::TooLarge => Self::TooLarge,
+        }
+    }
+}
+
 impl From<PortError> for HyphaStatus {
     fn from(cause: PortError) -> Self {
         Self::from(Error::from(cause))

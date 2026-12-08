@@ -25,12 +25,8 @@ pub(crate) const HYPHA_STATUS_INVALID_TOPIC: i32 = HyphaStatus::InvalidTopic as 
 pub(crate) const HYPHA_STATUS_TOO_LARGE: i32 = HyphaStatus::TooLarge as i32;
 pub(crate) const HYPHA_STATUS_DISCONNECTED: i32 = HyphaStatus::Disconnected as i32;
 pub(crate) const HYPHA_STATUS_BACKEND: i32 = HyphaStatus::Backend as i32;
-pub(crate) const HYPHA_STATUS_PANIC: i32 = HyphaStatus::Panic as i32;
-pub(crate) const HYPHA_STATUS_NOT_AVAILABLE: i32 = HyphaStatus::NotAvailable as i32;
 pub(crate) const HYPHA_STATUS_INVALID_SCHEMA: i32 = HyphaStatus::InvalidSchema as i32;
 pub(crate) const HYPHA_STATUS_RESOURCE_LIMIT: i32 = HyphaStatus::ResourceLimit as i32;
-pub(crate) const HYPHA_STATUS_QOS_MISMATCH: i32 = HyphaStatus::QosMismatch as i32;
-pub(crate) const HYPHA_STATUS_INVALID_STATE: i32 = HyphaStatus::InvalidState as i32;
 
 /// The C ABI status number of `error`, as the SDK's messages and errors name it.
 pub(crate) fn status_code(error: Error) -> i32 {

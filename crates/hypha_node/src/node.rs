@@ -2,7 +2,9 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use hypha_core::port::NodeKind;
 
 use crate::status::Error;
 use crate::timeline::TimeMode;
@@ -22,6 +24,10 @@ use crate::timeline::TimeMode;
 pub struct HyphaNode {
     /// The node name: from code, or from the `node.name` parameter.
     pub(crate) name: String,
+    /// What the node is, decided from its name at creation.
+    pub(crate) kind: NodeKind,
+    /// The node's identity in this process, as its endpoints record it.
+    pub(crate) id: NodeId,
     pub(crate) parameters: crate::config::HyphaConfig,
     pub(crate) running: AtomicBool,
     /// The node's own execution configuration, created on first use. Released before
@@ -63,6 +69,19 @@ pub struct HyphaNode {
     pub(crate) transport: crate::backend::Transport,
 }
 
+/// A node's identity in this process. Never reused while the process lives, unlike the
+/// node's address, which a later node may take after the first is freed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NodeId(u64);
+
+impl NodeId {
+    /// A new identity, unique in the process.
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// The `node.name` parameter, or `None` when the file does not set it.
 pub(crate) fn configured_node_name(
     parameters: &hypha_core::parameters::Parameters,
@@ -98,8 +117,7 @@ fn effective_node_name(
 ) -> Result<String, Error> {
     let node_name = configured_node_name(parameters)?.unwrap_or(code_name);
     check_node_name(node_name)?;
-    let is_cli_name = hypha_core::port::is_cli_node_name(node_name);
-    if is_cli_name {
+    if NodeKind::of_name(node_name) == NodeKind::CliTool {
         return Ok(node_name.to_string());
     }
     // A node of this process can stay in the registry until its last port is
@@ -159,8 +177,7 @@ impl HyphaNode {
     /// A CLI tool node has no `~/` names: every process of the tool holds its name.
     pub(crate) fn resolve_name(&self, name: &str) -> Result<String, Error> {
         let is_node_scoped = name.starts_with('~');
-        let is_cli_node = hypha_core::port::is_cli_node_name(&self.name);
-        let scoped_name_of_cli_node = is_node_scoped && is_cli_node;
+        let scoped_name_of_cli_node = is_node_scoped && self.kind == NodeKind::CliTool;
         if scoped_name_of_cli_node {
             log::error!(target: "hypha", "hypha: '{name}' is refused: the CLI tool node '{}' has no `~/` names", self.name);
             return Err(Error::InvalidTopic);
@@ -189,6 +206,12 @@ fn node_config(
         return Err(Error::InvalidArgument);
     }
     Ok(config.clone())
+}
+
+/// What the node is: an application or a CLI tool.
+#[must_use]
+pub fn node_kind(node: &HyphaNode) -> NodeKind {
+    node.kind
 }
 
 /// The node name: the `node.name` parameter when the parameter file sets it, else the
@@ -271,6 +294,8 @@ pub fn node_create(
         log::info!(target: "hypha", "hypha: parameter '{}' is not read on purpose: {}", listed.key, listed.reason);
     }
     let node = HyphaNode {
+        kind: NodeKind::of_name(&node_name),
+        id: NodeId::next(),
         name: node_name,
         parameters: config,
         running: AtomicBool::new(true),

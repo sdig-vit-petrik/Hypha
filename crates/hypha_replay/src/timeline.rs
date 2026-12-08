@@ -178,7 +178,8 @@ impl Timeline for SimTimeline {
         };
         let node = turn.node();
         let name = hypha_node::node::node_name(node);
-        let refuses_rewind = !hypha_core::port::is_cli_node_name(name);
+        let refuses_rewind =
+            hypha_node::node::node_kind(node) == hypha_core::port::NodeKind::Application;
         turn.drain(clock, |sample| {
             let read = read_clock_sample(sample)?;
             if refuses_rewind
@@ -215,7 +216,7 @@ impl Timeline for SimTimeline {
         }
     }
 
-    fn leave(&self, node: &HyphaNode, waitset: usize) {
+    fn leave(&self, node: &HyphaNode, waitset: hypha_node::WaitSetId) {
         self.withdraw(node, waitset);
     }
 

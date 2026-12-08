@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::ffi;
 use crate::options::SubscriberOptions;
-use crate::status::{named_error, numbered_error};
+use crate::status::named_error;
 
 /// A raw receive operation the runtime refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,7 +177,7 @@ pub(crate) fn subscribe_on(
     };
     ffi::subscribe_typed(node, topic_pattern, &identity, settings)
         .map(|subscriber| RawSubscriber { subscriber })
-        .map_err(|error| numbered_error(format!("subscribe failed for '{topic_pattern}'"), error))
+        .map_err(|error| named_error(format!("subscribe failed for '{topic_pattern}'"), error))
 }
 
 /// Why a stream could not be subscribed to.
@@ -224,7 +224,7 @@ pub(crate) fn subscribe_stream_on(
             if ffi::status_code(error) == ffi::HYPHA_STATUS_RESOURCE_LIMIT {
                 StreamSubscribeError::SlotsTaken
             } else {
-                StreamSubscribeError::Refused(numbered_error(
+                StreamSubscribeError::Refused(named_error(
                     format!("subscribe failed for '{topic}'"),
                     error,
                 ))

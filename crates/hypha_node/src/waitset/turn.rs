@@ -25,9 +25,9 @@ impl<'t, 'a> Turn<'t, 'a> {
         self.dispatcher.node
     }
 
-    /// The key of this `WaitSet` among the node's progress offers: its address.
+    /// The key of this `WaitSet` among the node's progress offers.
     #[must_use]
-    pub const fn waitset(&self) -> usize {
+    pub const fn waitset(&self) -> super::WaitSetId {
         self.dispatcher.waitset
     }
 

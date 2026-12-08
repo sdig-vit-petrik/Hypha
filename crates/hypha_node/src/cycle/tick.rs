@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use hypha_cycle::{
-    BindingCapture, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, OutputError,
-    StagedMessage, counts_losses, is_short_history,
+    BindingCapture, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, StagedMessage,
+    counts_losses, is_short_history,
 };
 
 use super::image::{
@@ -25,7 +25,7 @@ use super::types::{
 };
 use crate::loan::take_sequence;
 use crate::status::CallbackAction;
-use crate::status::{Error, HyphaStatus};
+use crate::status::Error;
 
 /// The state of a cycle that one step reads and changes, live or headless.
 pub(super) struct StepFrame<'a> {
@@ -121,7 +121,7 @@ impl StepLatch {
 pub(super) struct OpenStep {
     /// The iteration `begin_iteration` opened, or the status that failed its capture, in
     /// which case no step runs.
-    iteration: Result<OpenIteration, i32>,
+    iteration: Result<OpenIteration, Error>,
     /// The timing the caller asked for, before the runtime derived the rest.
     timing: CycleTime,
     /// The framework time of the step.
@@ -233,8 +233,10 @@ fn begin_step(state: &mut CycleStep, call: StepCall) -> Result<(), CallbackActio
         trigger_step,
         ..CycleTime::default()
     };
-    let iteration =
-        state.runtime.begin_iteration(timing, || step_nanos, stamp, &mut state.emissions);
+    let iteration = state
+        .runtime
+        .begin_iteration(timing, || step_nanos, stamp, &mut state.emissions)
+        .map_err(Error::from);
     if let Ok(open) = &iteration {
         let (captures, _) = state.runtime.open_parts(open);
         begin_supervision(&mut state.supervision, captures);
@@ -375,7 +377,7 @@ fn end_step(
     log_judgement_events(cycle_name, inputs, port_names, input_options, runtime);
     store_health(cycle, inputs, input_options, runtime, is_replay);
     match (result, fidelity) {
-        (Err(status), _) => CallbackAction::Fail(Error::from_code(status)),
+        (Err(error), _) => CallbackAction::Fail(error),
         (Ok(()), Err(status)) => CallbackAction::Fail(status),
         (Ok(()), Ok(())) => step_outcome.map_or(CallbackAction::Continue, |end| end.answer.0),
     }
@@ -390,18 +392,18 @@ fn step_result(
     set: &crate::waitset::HyphaWaitSet,
     emissions: &mut Vec<StagedMessage<Option<OutputBuffer>>>,
     end: Option<&StepEnd<(CallbackAction, u64)>>,
-) -> Result<(), i32> {
+) -> Result<(), Error> {
     let Some(end) = end else {
         // COVERAGE: the handler runs whenever the capture succeeded, and `begin_step`
         // checked the callback; a step that did not run is not a success.
-        return Err(HyphaStatus::InvalidState as i32);
+        return Err(Error::InvalidState);
     };
     if set.failure_requested() {
         emissions.clear();
-        return Err(HyphaStatus::ApplicationFailed as i32);
+        return Err(Error::ApplicationFailed);
     }
     if let Some(error) = end.error {
-        return Err(error as i32);
+        return Err(error);
     }
     // An unknown action of a C step is refused where it returns ([`CallbackAction::of_step`]).
     match end.answer.0 {
@@ -410,7 +412,7 @@ fn step_result(
             emissions.clear();
             Ok(())
         }
-        CallbackAction::Fail(error) => Err(error as i32),
+        CallbackAction::Fail(error) => Err(error),
     }
 }
 
@@ -654,41 +656,27 @@ fn send_output(
     loan: Option<OutputBuffer>,
     times: (Option<i64>, i64),
     stamps: &mut Option<(u64, u64)>,
-) -> Result<(), OutputError> {
+) -> Result<(), Error> {
     let (returned_at, step_nanos) = times;
-    let output = outputs
-        .get(hypha_cycle::widen(index))
-        .ok_or(OutputError::Failure(HyphaStatus::InvalidArgument as i32))?;
+    let output = outputs.get(hypha_cycle::widen(index)).ok_or(Error::InvalidArgument)?;
     let Some(mut loan) = loan.and_then(OutputBuffer::into_loan) else {
         take_sequence(&output.publisher.next_sequence);
-        return Err(OutputError::PoolExhausted);
+        return Err(Error::PoolExhausted);
     };
     let (steady_stamp, framework_stamp) = if let Some(cached) = *stamps {
         cached
     } else {
         let steady = returned_at.unwrap_or_else(|| hypha_time::steady_now().nanos());
-        let steady = u64::try_from(steady)
-            .map_err(|_| OutputError::Failure(HyphaStatus::InvalidState as i32))?;
+        let steady = u64::try_from(steady).map_err(|_| Error::InvalidState)?;
         // A replay cut is refused before the step when negative; the clock reading is not.
-        let framework = u64::try_from(step_nanos)
-            .map_err(|_| OutputError::Failure(HyphaStatus::InvalidState as i32))?;
+        let framework = u64::try_from(step_nanos).map_err(|_| Error::InvalidState)?;
         let resolved = (steady, framework);
         *stamps = Some(resolved);
         resolved
     };
     loan.stamp_transport_sent(steady_stamp);
     loan.stamp_framework_sent(framework_stamp);
-    loan.send_frame().map_err(|error| classify_output_error(HyphaStatus::from(error)))
-}
-
-fn classify_output_error(status: HyphaStatus) -> OutputError {
-    if status == HyphaStatus::PoolExhausted {
-        // COVERAGE: a full pool is found at the loan. A send reports it only for a loan taken
-        // before a growth of the pool, when the larger port has no slot to move the frame to.
-        OutputError::PoolExhausted
-    } else {
-        OutputError::Failure(status as i32)
-    }
+    loan.send_frame()
 }
 
 /// Framework time under simulated time, else Unix wall time. `None` when the

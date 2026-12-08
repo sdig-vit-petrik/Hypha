@@ -8,6 +8,7 @@ use hypha_msgs::hypha_msgs::ReplayProgress;
 
 use crate::rules::replay_progress::PROGRESS_TOPIC;
 use crate::rules::replay_progress::{self as runtime, ClockRead, REPLAY_PROGRESS_DEFINITION};
+use hypha_node::WaitSetId;
 use hypha_node::node::HyphaNode;
 use hypha_node::status::HyphaStatus;
 use hypha_node::timeline::{FrameworkOutput, FrameworkTopic};
@@ -44,13 +45,13 @@ impl NodeProgress {
 }
 
 impl SimTimeline {
-    /// Offer `read` as the progress of the `WaitSet` at `waitset`, with `next_nanos`, the
+    /// Offer `read` as the progress of the `WaitSet` `waitset`, with `next_nanos`, the
     /// earliest event it has not run, and send the node's report if every offer now answers
     /// one sample. A failure is logged once, and the node keeps running.
     pub(crate) fn report(
         &self,
         node: &HyphaNode,
-        waitset: usize,
+        waitset: WaitSetId,
         read: ClockRead,
         next_nanos: u64,
     ) {
@@ -62,18 +63,18 @@ impl SimTimeline {
         // the progress publisher has a bounded pool, so its loan neither grows nor takes the
         // registry lock. Only the open, which may wait, runs without the lock.
         let mut reporter = crate::locked(&self.progress);
-        reporter.rules.offer(waitset, read, next_nanos);
+        reporter.rules.offer(waitset.get(), read, next_nanos);
         let mut reporter = self.open_if_due(node, reporter);
         send_due(node, &mut reporter);
     }
 
-    /// Forget the `WaitSet` at `waitset`. The offers left may now all answer one sample.
-    pub(crate) fn withdraw(&self, node: &HyphaNode, waitset: usize) {
+    /// Forget the `WaitSet` `waitset`. The offers left may now all answer one sample.
+    pub(crate) fn withdraw(&self, node: &HyphaNode, waitset: WaitSetId) {
         if self.open_loop() {
             return;
         }
         let mut reporter = crate::locked(&self.progress);
-        if reporter.rules.withdraw(waitset) {
+        if reporter.rules.withdraw(waitset.get()) {
             let mut reporter = self.open_if_due(node, reporter);
             send_due(node, &mut reporter);
         }

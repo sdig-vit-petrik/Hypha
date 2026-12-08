@@ -2,20 +2,22 @@
 
 use std::sync::Arc;
 
-use super::{
-    BindingCapture, CycleRuntime, STATUS_INVALID_ARGUMENT, Supervision, SupervisionLimits,
-};
+use super::{BindingCapture, CycleError, CycleRuntime, Supervision, SupervisionLimits};
 
 impl CycleRuntime {
     /// Update a binding's silence limit in place (for headless step tests).
     ///
     /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` if `index` names no binding.
-    pub fn set_binding_silence(&mut self, index: usize, silence_nanos: u64) -> Result<(), i32> {
-        let slot = self.bindings.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+    /// Returns `CycleError::InvalidArgument` if `index` names no binding.
+    pub fn set_binding_silence(
+        &mut self,
+        index: usize,
+        silence_nanos: u64,
+    ) -> Result<(), CycleError> {
+        let slot = self.bindings.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         slot.options.silence_nanos = silence_nanos;
         slot.forced_stale = false;
-        let capture = self.captures.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         if let Some(supervision) = capture.supervision_mut() {
             supervision.set_silence_limit(silence_nanos);
         } else if silence_nanos != 0 {
@@ -30,11 +32,11 @@ impl CycleRuntime {
     /// Force a binding stale unconditionally, discarding uncaptured queued samples.
     ///
     /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` if `index` names no binding.
-    pub fn force_binding_stale(&mut self, index: usize) -> Result<(), i32> {
-        let slot = self.bindings.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+    /// Returns `CycleError::InvalidArgument` if `index` names no binding.
+    pub fn force_binding_stale(&mut self, index: usize) -> Result<(), CycleError> {
+        let slot = self.bindings.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         slot.forced_stale = true;
-        let capture = self.captures.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         if let Some(history) = slot.history.as_ref() {
             capture.skip_all_pending(&crate::locked(history));
         }
@@ -51,11 +53,11 @@ impl CycleRuntime {
     /// Force or clear the stagnant fault of a binding directly (for headless step tests).
     ///
     /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` if `index` names no binding.
-    pub fn set_binding_stagnant(&mut self, index: usize, stagnant: bool) -> Result<(), i32> {
+    /// Returns `CycleError::InvalidArgument` if `index` names no binding.
+    pub fn set_binding_stagnant(&mut self, index: usize, stagnant: bool) -> Result<(), CycleError> {
         let silence_nanos =
-            self.bindings.get(index).ok_or(STATUS_INVALID_ARGUMENT)?.options.silence_nanos;
-        let capture = self.captures.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+            self.bindings.get(index).ok_or(CycleError::InvalidArgument)?.options.silence_nanos;
+        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         if capture.supervision_mut().is_none() {
             capture.set_supervision(Some(Supervision::new(SupervisionLimits {
                 silence_nanos,
@@ -71,9 +73,9 @@ impl CycleRuntime {
     /// Reset a binding and its history back to `NeverArrived` with zero counters.
     ///
     /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` if `index` names no binding.
-    pub fn reset_binding(&mut self, index: usize) -> Result<(), i32> {
-        let slot = self.bindings.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+    /// Returns `CycleError::InvalidArgument` if `index` names no binding.
+    pub fn reset_binding(&mut self, index: usize) -> Result<(), CycleError> {
+        let slot = self.bindings.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         slot.options.silence_nanos = 0;
         slot.forced_stale = false;
         let fresh = if let Some(history) = slot.history.as_ref() {
@@ -83,7 +85,7 @@ impl CycleRuntime {
         } else {
             BindingCapture::absent(slot.options.mode, slot.options.max_samples_per_iteration)
         }
-        .ok_or(STATUS_INVALID_ARGUMENT)?;
+        .ok_or(CycleError::InvalidArgument)?;
         if let Some(capture) = self.captures.get_mut(index) {
             *capture = fresh;
         }
@@ -93,15 +95,15 @@ impl CycleRuntime {
     /// Preview a binding as usable before the next step captures its queued sample.
     ///
     /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` if `index` names no binding.
+    /// Returns `CycleError::InvalidArgument` if `index` names no binding.
     pub fn preview_binding_usable(
         &mut self,
         index: usize,
         held: Option<Arc<crate::HistorySample>>,
-    ) -> Result<(), i32> {
-        let slot = self.bindings.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+    ) -> Result<(), CycleError> {
+        let slot = self.bindings.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         slot.forced_stale = false;
-        let capture = self.captures.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         capture.preview_usable(held);
         Ok(())
     }
@@ -109,10 +111,10 @@ impl CycleRuntime {
     /// Drop uncaptured samples in a binding's history (used when replacing a queued batch).
     ///
     /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` if `index` names no binding.
-    pub fn discard_pending_arrivals(&mut self, index: usize) -> Result<(), i32> {
-        let slot = self.bindings.get(index).ok_or(STATUS_INVALID_ARGUMENT)?;
-        let capture = self.captures.get(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+    /// Returns `CycleError::InvalidArgument` if `index` names no binding.
+    pub fn discard_pending_arrivals(&mut self, index: usize) -> Result<(), CycleError> {
+        let slot = self.bindings.get(index).ok_or(CycleError::InvalidArgument)?;
+        let capture = self.captures.get(index).ok_or(CycleError::InvalidArgument)?;
         if let Some(history) = slot.history.as_ref() {
             capture.discard_pending(&mut crate::locked(history));
         }
@@ -123,10 +125,10 @@ impl CycleRuntime {
     /// history (so an empty queued delivery still carries its `newest_sent_at` timestamp).
     ///
     /// # Errors
-    /// Returns `STATUS_INVALID_ARGUMENT` if `index` names no binding.
-    pub fn skip_pending_arrivals(&mut self, index: usize) -> Result<(), i32> {
-        let slot = self.bindings.get(index).ok_or(STATUS_INVALID_ARGUMENT)?;
-        let capture = self.captures.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+    /// Returns `CycleError::InvalidArgument` if `index` names no binding.
+    pub fn skip_pending_arrivals(&mut self, index: usize) -> Result<(), CycleError> {
+        let slot = self.bindings.get(index).ok_or(CycleError::InvalidArgument)?;
+        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         if let Some(history) = slot.history.as_ref() {
             capture.skip_all_pending(&crate::locked(history));
         }

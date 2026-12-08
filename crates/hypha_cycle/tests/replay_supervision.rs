@@ -2,7 +2,7 @@
 #![cfg(test)]
 
 mod common;
-use common::RunIteration;
+use common::{RunIteration, TestError};
 use hypha_cycle::{
     BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime, FAULT_STALE,
     QueueOverflowPolicy, SupervisionLimits,
@@ -21,7 +21,7 @@ fn queued(max_samples_per_iteration: usize) -> BindingOptions {
 }
 
 /// One replay step at `cut`, with the inputs cut at that deadline.
-fn replay_step(runtime: &mut CycleRuntime, cut: u64) -> Result<(), i32> {
+fn replay_step(runtime: &mut CycleRuntime, cut: u64) -> Result<(), TestError> {
     let time = CycleTime {
         scheduled_nanos: i64::try_from(cut).expect("cut fits"),
         capture_steady_nanos: 0,

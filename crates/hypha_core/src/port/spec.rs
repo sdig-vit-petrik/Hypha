@@ -436,6 +436,25 @@ pub fn is_cli_node_name(name: &str) -> bool {
     is_identifier(tool, max_tool_length)
 }
 
+/// What a node is, decided once from its name when it is created.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeKind {
+    /// An application node: `~/` names, cycles, and a replay that refuses a rewind.
+    Application,
+    /// A CLI tool node ([`CLI_NODE_PREFIX`]): every process of the tool holds its name, it
+    /// has no `~/` names and no cycles, follows a rewound clock, and any node creation
+    /// reclaims it once it is dead.
+    CliTool,
+}
+
+impl NodeKind {
+    /// The kind a node name states: [`NodeKind::CliTool`] for a CLI tool node name.
+    #[must_use]
+    pub fn of_name(name: &str) -> Self {
+        if is_cli_node_name(name) { Self::CliTool } else { Self::Application }
+    }
+}
+
 /// Resolves a topic name that the node `node` owns.
 ///
 /// `~/x` resolves to `/<node>/x`. Every other name is returned unchanged.
