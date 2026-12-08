@@ -26,8 +26,6 @@ use crate::{Publisher, Sample, Subscriber, Transport};
 pub(super) const DEPTH: usize = 4;
 /// The payload of a frame that makes a default port grow.
 pub(super) const LARGE: usize = 6_000;
-/// Added to a publisher's id for its frames sent on a retired port.
-const LATE: u64 = 1 << 32;
 
 /// The rounds of a storm: `default`, or `HYPHA_STRESS_ROUNDS`.
 fn rounds(default: u64) -> u64 {
@@ -115,23 +113,22 @@ fn churn_step(
                 send_sized(&publisher, publisher_id, *sequence, 8).expect("a send never waits");
             }
             if kind == 1 {
-                // A loan from the first port, sent after the growth retired it. A subscriber
-                // reads the retired port first, so this frame overtakes the one that grew
-                // the port (#743): it goes out under an id of its own, which keeps the
-                // order check to the frames whose order the transport keeps.
+                // A loan from the first port, sent after the growth retired it: its frame
+                // follows the one that grew the port, under the publisher's own id.
                 let mut early = publisher.loan(8).expect("a loan");
                 *sequence = sequence.wrapping_add(1);
-                early.as_mut_bytes().copy_from_slice(&sequence.to_le_bytes());
                 send_sized(&publisher, publisher_id, *sequence, LARGE).expect("a growth");
+                *sequence = sequence.wrapping_add(1);
+                early.as_mut_bytes().copy_from_slice(&sequence.to_le_bytes());
                 let now = steady_nanos().expect("a steady time");
                 let metadata = FrameMetadata {
                     schema_hash: SCHEMA_HASH,
-                    publisher_id: publisher_id.wrapping_add(LATE),
+                    publisher_id,
                     sequence: *sequence,
                     transport_sent_nanos: now,
                     framework_sent_nanos: now,
                 };
-                early.send_frame(metadata, 0).expect("a send on the retired port");
+                early.send_frame(metadata, 0).expect("a send of a loan from the retired port");
             }
         }
         2 => {
@@ -172,6 +169,13 @@ fn child() {
     }
 }
 
+/// The nodes of the domain in `directory` that died without leaving.
+fn dead_nodes(directory: &std::path::Path) -> Vec<crate::registry::NodeRecord> {
+    let mut nodes = crate::registry::nodes(directory).expect("the nodes");
+    nodes.retain(|node| node.liveness == crate::registry::Liveness::Dead);
+    nodes
+}
+
 /// The endpoints of the test that outlive every peer: a publisher and a subscriber of the
 /// peers' topic, and what the domain held before the first peer.
 pub(super) struct Survivors {
@@ -182,6 +186,8 @@ pub(super) struct Survivors {
     sequence: u64,
     directory: &'static std::path::Path,
     before: std::collections::BTreeSet<std::path::PathBuf>,
+    /// The dead nodes another test left in the domain, which nextest reuses.
+    left_dead: Vec<u64>,
 }
 
 impl Survivors {
@@ -190,6 +196,7 @@ impl Survivors {
         let publisher = transport.publish(&spec(topic, DEPTH)).expect("a publisher");
         let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("a subscriber");
         let directory = crate::domain::directory().expect("the domain directory");
+        let left_dead = dead_nodes(directory).iter().map(|node| node.id).collect();
         Self {
             _transport: transport,
             publisher,
@@ -198,6 +205,7 @@ impl Survivors {
             sequence: 0,
             directory,
             before: paths_under(directory),
+            left_dead,
         }
     }
 
@@ -219,11 +227,8 @@ impl Survivors {
             .iter()
             .map(|name| Transport::with_name(name).expect("a node that reclaims its dead run"))
             .collect();
-        let dead: Vec<_> = crate::registry::nodes(self.directory)
-            .expect("the nodes")
-            .into_iter()
-            .filter(|node| node.liveness == crate::registry::Liveness::Dead)
-            .collect();
+        let mut dead = dead_nodes(self.directory);
+        dead.retain(|node| !self.left_dead.contains(&node.id));
         assert!(dead.is_empty(), "{round}: dead nodes stay listed: {dead:?}");
         while !self.order.receive(&self.subscriber, 64).is_empty() {}
         let (free, slots) = self.publisher.pool();

@@ -186,10 +186,11 @@ A growable publisher starts with slots of its initial payload. A loan that does 
 prepares a new port with slots of the next power of two that fits, registers it, and retires
 the old port: its entry stays readable until its rings are empty and every mask is zero, then
 its segment is unlinked. A subscriber drains a retired port's ring before the new port's, so
-the order of one publisher's frames holds. The growth allocates; a bounded publisher never
-grows. A port is prepared before the registry lock: `p<pid>-<n>.new` is sized and reserved.
-The lock covers the id, the rename to `p<id>` and the entry. A loan takes it for that, or to
-remove a drained port, never with the `ports` mutex held.
+the order of one publisher's frames holds. A retired port takes no frame: a loan that was out
+at the growth moves to a slot of the current port when it is sent. The growth allocates; a
+bounded publisher never grows. A port is prepared before the registry lock: `p<pid>-<n>.new`
+is sized and reserved. The lock covers the id, the rename to `p<id>` and the entry. A loan
+takes it for that, or to remove a drained port, never with the `ports` mutex held.
 
 ### 6.6 Ordering evidence
 

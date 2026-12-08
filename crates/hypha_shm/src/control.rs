@@ -9,7 +9,7 @@
 
 use std::fs::{DirBuilder, File};
 use std::io::Write as _;
-use std::os::unix::fs::{DirBuilderExt as _, FileExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, FileExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -59,6 +59,8 @@ pub(crate) struct SubscriberEntry {
 #[derive(Debug)]
 pub(crate) struct Control {
     map: AtomicMapping,
+    /// The device and inode of the file mapped: [`Self::is_current`] compares them.
+    identity: (u64, u64),
     shape: ControlShape,
     directory: PathBuf,
     name: String,
@@ -124,8 +126,10 @@ impl Control {
     }
 
     fn map(file: &File, path: &Path, directory: &Path) -> Result<Self, PortError> {
-        let len =
-            file.metadata().map_err(|cause| failed("cannot read a control segment", cause))?.len();
+        let metadata =
+            file.metadata().map_err(|cause| failed("cannot read a control segment", cause))?;
+        let identity = (metadata.dev(), metadata.ino());
+        let len = metadata.len();
         let len = usize::try_from(len).map_err(|_| corrupted(path, "is too large"))?;
         let map = AtomicMapping::map(file, 0, len)
             .map_err(|cause| failed("cannot map a control segment", cause))?;
@@ -171,6 +175,7 @@ impl Control {
         let (name, creator) = (name.to_owned(), creator.to_owned());
         Ok(Self {
             map,
+            identity,
             shape,
             directory: directory.to_path_buf(),
             name,
@@ -213,6 +218,15 @@ impl Control {
 
     fn header_word(&self, index: usize) -> Option<&AtomicU64> {
         self.map.atomics_u64(index.saturating_mul(WORD), 1)?.first()
+    }
+
+    /// True while the stream's directory holds the segment this value maps. A stream that its
+    /// last port left is removed, and another endpoint may create it again at the same path:
+    /// a port added to the old table is listed by nobody. Call it under the registry lock,
+    /// before adding an entry to a table that was opened before the lock was taken.
+    pub(crate) fn is_current(&self) -> bool {
+        std::fs::metadata(self.directory.join("ctl"))
+            .is_ok_and(|metadata| (metadata.dev(), metadata.ino()) == self.identity)
     }
 
     /// The publisher table's epoch.
