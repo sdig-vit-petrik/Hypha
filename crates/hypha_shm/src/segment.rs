@@ -58,6 +58,12 @@ pub(crate) struct Segment {
     file: Option<File>,
 }
 
+/// The port in `name` when it is the name of a placed segment, `p<port>`
+/// ([`segment_path`]); a temporary is none.
+pub(crate) fn port_of_name(name: &str) -> Option<u64> {
+    name.strip_prefix('p')?.parse().ok()
+}
+
 /// The pid in `name` when it is the name of a segment temporary, `p<pid>-<n>.new`
 /// ([`Segment::prepare`]); a reclaim removes those of a dead pid.
 pub(crate) fn temporary_pid(name: &str) -> Option<i32> {
