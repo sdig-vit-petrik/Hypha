@@ -9,7 +9,7 @@ Level ([safety-manual.md](safety-manual.md) §1).
 This specification defines the functional and non-functional requirements for `hypha`.
 
 `hypha` has these goals:
-- Carry ROS 1 messages over iceoryx2 shared memory.
+- Carry ROS 1 messages over shared memory.
 - Give node developers a simple interface in C++ and Rust.
 - Supply command-line tools and introspection of a running system.
 - Support simulated time.
@@ -83,7 +83,7 @@ serialization, MCAP, the Foxglove protocol.
 | ID | Functional Requirement | Class | Verify |
 |---|---|---|---|
 | **FSR-09** | Every transmitted message **shall** carry a sender identity, a sequence number that increases per sender, the host monotonic send time, and an error-detecting checksum over the whole frame. No configuration **shall** remove these fields or skip their verification. | SR | T |
-| **FSR-10** | A subscriber **shall** verify every received frame before the application can read it. A frame that is corrupted, truncated, of an unknown format, sealed for another topic, sent in the future, or a duplicate or reordered sequence **shall** be rejected and counted. A gap in a sender's sequence **shall** be counted as lost messages, and the next frame accepted. A managed cycle input **shall** mark data older than its configured maximum transport age as stale, exclude it from usable input, and count the age rejection. A low-level subscriber without an age limit does not reject data by age. | SR | T, A |
+| **FSR-10** | A subscriber **shall** verify every received frame before the application can read it. A frame that is corrupted, truncated, of an unknown format, sealed for another topic, or a duplicate or reordered sequence **shall** be rejected and counted. A gap in a sender's sequence **shall** be counted as lost messages, and the next frame accepted. A managed cycle input **shall** mark data older than its configured maximum transport age, or sent later than its capture clock, as stale, exclude it from usable input, and count the age rejection. A low-level subscriber without an age limit does not reject data by age. | SR | T, A |
 | **FSR-11** | For each managed cycle input, the software **shall** report whether its most recent captured data is usable, stale, or has never arrived. A read of a stale or absent value **shall** report an explicit unavailable condition rather than return it as current. | SR | T |
 
 ### 2.3 Execution
@@ -135,7 +135,7 @@ serialization, MCAP, the Foxglove protocol.
 | ID | Functional Requirement | Class | Verify |
 |---|---|---|---|
 | **FSR-25** | The order in which nodes are started **shall not** affect whether communication is established or whether the system behaves correctly once all nodes are running. | SR | T, D |
-| **FSR-26** | Normal termination of a node **shall** release every resource it holds — message buffers, communication endpoints, operating-system-level handles, and any registry entries describing it — such that no trace of the terminated node constrains the resources available to the rest of the system. A node that did not end normally (a crash, a kill) stays registered as dead, holding its ports, until a node of the same name starts and reclaims it or `hypha clean` removes the stopped domain. | S | T |
+| **FSR-26** | Normal termination of a node **shall** release every resource it holds — message buffers, communication endpoints, operating-system-level handles, and any registry entries describing it — such that no trace of the terminated node constrains the resources available to the rest of the system. A node that did not end normally (a crash, a kill) stays registered as dead until a node of the same name starts and reclaims it or `hypha clean` removes the stopped domain; on Linux it holds its ports only until another node adds a port to the same stream, which frees the entries of every dead node of that stream. | S | T |
 | **FSR-27** | Abnormal termination of one node **shall not** corrupt the communication path shared with other nodes, and **shall not** cause a surviving node to fail, regardless of how closely the terminated node's resources were associated with the surviving nodes' (Freedom from Interference). A fault of a subscriber's process **shall not** change a message that another subscriber receives. | SR | T, D |
 | **FSR-40** | A process **shall** be able to select a host-local communication domain. Nodes in different domains **shall not** discover or communicate with each other, and an invalid domain name **shall** be reported as an error. | SR | T |
 
@@ -221,3 +221,4 @@ An ID is not used again.
 | 2026-11-28 | FSR-17 and FSR-37 promised sleeps, loop rates and application waits that follow `/clock`; no SDK has them, so the requirements name timers and cycles. NFR-02 states the Rust core and its `unsafe` modules; it named a C++ alternative and an audit that do not exist. NFR-10 names the crate and the script. NFR-11 is a target like NFR-03: its test no longer asserts a host speed (#64). The verification methods name what runs. |
 | 2026-12-04 | FSR-42, FSR-43 and FSR-44 were withdrawn with request/response services; the halves of a `.srv` are plain messages on topics, and a replay of them needs no rule of its own (#552). |
 | 2026-12-04 | The class SR marks the software safety requirements, each traced to its failure modes (#599); the title no longer says SIL0 only. FSR-06: a message over the payload limit, or with no room in shared memory, is refused. FSR-10: a sequence gap is counted. FSR-13: a failed wake-up is counted, a dispatch turn is bounded, and a failed wait ends the run. FSR-27: a faulty subscriber cannot change another subscriber's message. FSR-36 moves from class N to SR: logging does not wait for standard error. FSR-38: a send that fails after an earlier output ends the run, and surplus samples are discarded and counted. FSR-45 (refusals at creation) and FSR-46 (one thread per `WaitSet`) state behaviour that the failure analysis relied on with no requirement. |
+| 2026-12-07 | FSR-10: the transport no longer refuses a frame for its send time (#651). A cycle input marks a send time later than its capture clock as stale. |

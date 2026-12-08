@@ -18,7 +18,7 @@ use hypha_core::port::{PortError, QosPolicy, QosRequest, qos};
 use hypha_sys::shm::AtomicMapping;
 
 use crate::layout::{ControlShape, PortState, WORD, control, publisher_entry, subscriber_entry};
-use crate::registry::{Registry, failed, open_private};
+use crate::registry::{Liveness, Registry, failed, open_private};
 
 /// Backend code of a control segment that is not one of this build, or of another stream.
 pub(crate) const BACKEND_CORRUPTED: u32 = 22;
@@ -162,6 +162,12 @@ impl Control {
         };
         let policy = qos::parse_stamp(stamp)
             .ok_or_else(|| corrupted(path, "names no policy of this build"))?;
+        // The header sizes every ring and table: only the stamp's policy may state it. The
+        // stamp is bounded by `QosPolicy::validate`, so this caps the depth as well.
+        let topic = Stream::of_service(name).map_or_else(String::new, |stream| stream.topic);
+        if (shape_of(&topic, &policy), policy.max_depth) != (shape, max_depth) {
+            return Err(corrupted(path, "has a header that disagrees with its stamp"));
+        }
         let (name, creator) = (name.to_owned(), creator.to_owned());
         Ok(Self {
             map,
@@ -285,6 +291,38 @@ impl Control {
         })
     }
 
+    /// Free the entries of every node of this stream that is not alive, and unlink the
+    /// segments of its publisher ports (#678). Liveness is the node file's lock (SHM-C1).
+    /// A subscriber's slots are cleared from every mask by the publishers at their next
+    /// send (SHM-P4); a sample of a dead publisher's segment that a subscriber still holds
+    /// stays readable (SHM-D1). Called before an entry is added, so a node that died never
+    /// holds the table against a live one.
+    fn reclaim_dead(&self, registry: &Registry) {
+        let mut nodes: Vec<u64> = self
+            .publishers()
+            .map(|entry| entry.node)
+            .chain(self.subscribers().map(|entry| entry.node))
+            .collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        for node in nodes {
+            if crate::registry::probe(registry.directory(), node) == Liveness::Alive {
+                continue;
+            }
+            log::info!(target: "hypha/transport",
+                "hypha_shm: stream '{}': the ports of node {node} are reclaimed: it is dead", self.name);
+            for port in self.remove_node(registry, node) {
+                let segment = crate::segment::segment_path(&self.directory, port);
+                match std::fs::remove_file(&segment) {
+                    Ok(()) => {}
+                    Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(cause) => log::warn!(target: "hypha/transport",
+                        "hypha_shm: cannot remove {}: {cause}; it stays until `hypha clean`", segment.display()),
+                }
+            }
+        }
+    }
+
     /// Add a publisher port under the locked registry; its entry's index. A port
     /// `replacing` an older port of its publisher (growth) is not counted against the
     /// policy's publishers: the table has room for each to be replaced once.
@@ -292,6 +330,18 @@ impl Control {
     /// # Errors
     /// [`PortError::ResourceLimit`] when the stream holds its policy's publishers.
     pub(crate) fn add_publisher(
+        &self,
+        registry: &Registry,
+        node: u64,
+        port: u64,
+        replacing: bool,
+    ) -> Result<usize, PortError> {
+        self.reclaim_dead(registry);
+        self.place_publisher(registry, node, port, replacing)
+    }
+
+    /// [`Self::add_publisher`] without the reclaim of dead nodes' entries.
+    pub(crate) fn place_publisher(
         &self,
         _registry: &Registry,
         node: u64,
@@ -339,6 +389,20 @@ impl Control {
     /// # Errors
     /// [`PortError::ResourceLimit`] when the slots of its kind (`slots`) are full.
     pub(crate) fn add_subscriber(
+        &self,
+        registry: &Registry,
+        node: u64,
+        port: u64,
+        depth: usize,
+        slots: qos::SubscriberSlots,
+        topic: &str,
+    ) -> Result<(usize, u64), PortError> {
+        self.reclaim_dead(registry);
+        self.place_subscriber(registry, node, port, depth, slots, topic)
+    }
+
+    /// [`Self::add_subscriber`] without the reclaim of dead nodes' entries.
+    pub(crate) fn place_subscriber(
         &self,
         _registry: &Registry,
         node: u64,
@@ -404,6 +468,15 @@ impl Control {
     }
 }
 
+/// The tables of `topic`'s control segment under `policy`. Each publisher has room to
+/// replace its port once while the old one drains (growth).
+fn shape_of(topic: &str, policy: &QosPolicy) -> ControlShape {
+    ControlShape {
+        max_publishers: policy.max_publishers.saturating_mul(2),
+        subscribers: qos::subscriber_capacity(topic, policy),
+    }
+}
+
 /// Write the control segment of `stream` in `directory`, whole, then rename it into place.
 fn write_segment(
     directory: &Path,
@@ -412,11 +485,7 @@ fn write_segment(
     policy: &QosPolicy,
     creator: &str,
 ) -> Result<(), PortError> {
-    // Room for each publisher to replace its port once while the old one drains (growth).
-    let shape = ControlShape {
-        max_publishers: policy.max_publishers.saturating_mul(2),
-        subscribers: qos::subscriber_capacity(&stream.topic, policy),
-    };
+    let shape = shape_of(&stream.topic, policy);
     let text = format!("{name}\n{}\n{creator}", qos::stamp_text(policy));
     let text_bytes = control::TEXT_WORDS.saturating_mul(WORD);
     if text.len() > text_bytes {
@@ -513,7 +582,7 @@ mod tests {
         install();
         let stamp = qos::stamp_text(&qos::creation_policy("/odom", &QosRequest::Undeclared));
         let text_bytes = control::TEXT_WORDS * WORD;
-        let cases: [Damage<'_>; 8] = [
+        let cases: [Damage<'_>; 11] = [
             ("magic", &|ctl| patch_word(ctl, control::MAGIC, 0), "has no control magic"),
             (
                 "short",
@@ -543,6 +612,21 @@ mod tests {
                 "is shorter than its tables",
             ),
             ("depth", &|ctl| patch_word(ctl, control::MAX_DEPTH, 0), "is shorter than its tables"),
+            (
+                "stamped depth",
+                &|ctl| patch_word(ctl, control::MAX_DEPTH, 1 << 30),
+                "has a header that disagrees with its stamp",
+            ),
+            (
+                "stamped subscribers",
+                &|ctl| patch_word(ctl, control::SUBSCRIBERS, 1),
+                "has a header that disagrees with its stamp",
+            ),
+            (
+                "stamped publishers",
+                &|ctl| patch_word(ctl, control::MAX_PUBLISHERS, 1),
+                "has a header that disagrees with its stamp",
+            ),
             (
                 "text_len",
                 &|ctl| {

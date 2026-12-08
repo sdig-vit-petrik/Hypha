@@ -220,7 +220,7 @@ impl From<hypha_core::frame_validation::FrameRejection> for Error {
     fn from(rejection: hypha_core::frame_validation::FrameRejection) -> Self {
         use hypha_core::frame_validation::FrameRejection;
         match rejection {
-            FrameRejection::InvalidFrame | FrameRejection::Future => Self::InvalidFrame,
+            FrameRejection::InvalidFrame => Self::InvalidFrame,
             FrameRejection::CorruptPayload => Self::CorruptPayload,
             FrameRejection::SchemaMismatch => Self::InvalidSchema,
             FrameRejection::Sequence => Self::SequenceGap,
@@ -378,11 +378,10 @@ mod error_code_tests {
     #[test]
     fn every_frame_rejection_has_its_error() {
         use hypha_core::frame_validation::FrameRejection::{
-            CorruptPayload, Future, InvalidFrame, SchemaMismatch, Sequence,
+            CorruptPayload, InvalidFrame, SchemaMismatch, Sequence,
         };
         let cases = [
             (InvalidFrame, Error::InvalidFrame),
-            (Future, Error::InvalidFrame),
             (CorruptPayload, Error::CorruptPayload),
             (SchemaMismatch, Error::InvalidSchema),
             (Sequence, Error::SequenceGap),

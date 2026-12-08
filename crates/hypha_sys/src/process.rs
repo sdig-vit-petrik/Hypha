@@ -157,6 +157,7 @@ mod nice_tests {
     use super::set_nice;
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call getpriority")]
     fn the_nice_value_it_holds_is_kept_and_a_raise_needs_a_privilege() {
         // SAFETY: `getpriority` of this thread (`who` 0) has no other precondition.
         let current = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
@@ -227,6 +228,7 @@ mod tests {
     use super::{Scheduling, set_scheduling};
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri supports only stream socket pairs")]
     fn a_child_runs_at_the_nice_value_and_a_refused_one_does_not_run() {
         let lowered = Scheduling { nice: Some(7), ..Scheduling::default() };
         let mut command = std::process::Command::new("/bin/sh");
@@ -248,6 +250,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    #[cfg_attr(miri, ignore = "Miri supports only stream socket pairs")]
     fn a_child_runs_on_its_cpu_set_and_a_missing_cpu_is_refused() {
         let pinned = Scheduling { cpus: vec![0], ..Scheduling::default() };
         let mut command = std::process::Command::new("/bin/sh");
@@ -287,6 +290,7 @@ mod death_signal_tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call getppid")]
     fn the_pre_exec_step_sets_the_signal_then_checks_the_parent() {
         // SAFETY: `getppid` has no precondition and cannot fail.
         let parent = unsafe { libc::getppid() };
@@ -300,6 +304,7 @@ mod death_signal_tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call getppid")]
     fn a_signal_number_the_kernel_refuses_fails_the_pre_exec_step() {
         // SAFETY: `getppid` has no precondition and cannot fail.
         let parent = unsafe { libc::getppid() };
@@ -357,6 +362,7 @@ mod scheduling_tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call sched_setscheduler")]
     fn the_default_policy_applies_and_a_real_time_policy_without_a_priority_is_refused() {
         apply(Some(Policy::Other), None).expect("SCHED_OTHER at priority 0");
         // A real-time policy needs a priority of 1 to 99: the kernel checks that before any
@@ -408,6 +414,7 @@ mod lock_memory_tests {
     /// `CAP_IPC_LOCK` is not bound by the limit and locks. The test process locks its own
     /// memory and ends with it: nextest runs each test in a process of its own.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call setrlimit")]
     #[cfg(target_os = "linux")]
     fn locking_memory_without_an_allowance_is_refused_with_the_systems_error() {
         let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };

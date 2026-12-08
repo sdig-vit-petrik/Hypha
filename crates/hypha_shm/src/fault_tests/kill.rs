@@ -14,6 +14,8 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 
+use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+
 use super::{drain, send, spec, whole_frame};
 use crate::Transport;
 use crate::waitset::Trigger;
@@ -41,7 +43,9 @@ fn child() {
     let transport = Transport::with_name(node).expect("a transport");
     match role {
         "publisher" => {
-            let publisher = transport.publish(&spec(topic, DEPTH)).expect("a publisher");
+            let wanted =
+                if step == "single" { single_publisher(topic) } else { spec(topic, DEPTH) };
+            let publisher = transport.publish(&wanted).expect("a publisher");
             say("published");
             read_line();
             for sequence in 1..=count {
@@ -81,6 +85,14 @@ fn child() {
         }
         other => assert_eq!(other, "subscriber", "the child knows no role '{other}'"),
     }
+}
+
+/// A topic that admits one publisher.
+fn single_publisher(topic: &str) -> TopicSpec {
+    TopicSpec::new(topic)
+        .with_type("std_msgs/String")
+        .with_qos(QosRequest::Declared(QosPolicy::new("single", 1, 2, DEPTH)))
+        .keeping(DEPTH)
 }
 
 /// One line of the child's stdin; `None` once it is closed.
@@ -256,4 +268,48 @@ fn a_publisher_killed_at_any_step_leaves_only_whole_frames() {
         send(&publisher, PARENT, 1).expect("a send");
         assert_eq!(drain(&subscriber), [1], "the subscriber reads the new publisher");
     }
+}
+
+/// The only publisher of a topic is killed: a publisher of another node, which was refused
+/// while the first lived, opens the topic with no `hypha clean` (#678). The dead one's
+/// segment is gone, and its table entry.
+#[test]
+fn a_publisher_of_another_node_replaces_a_killed_only_publisher() {
+    let topic = "/kill/single";
+    let transport = Transport::with_name("kill_single_parent").expect("a transport");
+    let mut peer = Peer::start(&format!("publisher kill_single_child {topic} single 0"));
+    peer.wait_for("published");
+    assert_eq!(
+        transport.publish(&single_publisher(topic)).err(),
+        Some(PortError::ResourceLimit),
+        "a live publisher holds the topic"
+    );
+    peer.kill();
+
+    let publisher = transport.publish(&single_publisher(topic)).expect("the dead one is replaced");
+    let subscriber = transport.subscribe(&single_publisher(topic)).expect("a subscriber");
+    send(&publisher, PARENT, 1).expect("a send");
+    assert_eq!(drain(&subscriber), [1]);
+    let entries =
+        subscriber.with_entry(|control, _| control.publishers().count()).expect("a stream");
+    assert_eq!(entries, 1, "only the new publisher is listed");
+}
+
+/// A subscriber restarted under a new node name 20 times, each run killed: the dead runs
+/// do not hold the stream's slots, so the next subscriber is not refused (#678).
+#[test]
+fn a_subscriber_restarted_under_new_names_does_not_leak_its_slot() {
+    let topic = "/kill/restarts";
+    let transport = Transport::with_name("kill_restarts_parent").expect("a transport");
+    let publisher = transport.publish(&spec(topic, DEPTH)).expect("a publisher");
+    for run in 0..20 {
+        let mut peer = Peer::start(&format!("subscriber kill_restarts_{run} {topic} queued 0"));
+        peer.wait_for("subscribed");
+        peer.kill();
+    }
+    let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("the 21st subscribes");
+    send(&publisher, PARENT, 1).expect("a send");
+    assert_eq!(drain(&subscriber), [1]);
+    let held = subscriber.with_entry(|control, _| control.subscribers().count());
+    assert_eq!(held, Some(1), "no dead subscriber is listed");
 }

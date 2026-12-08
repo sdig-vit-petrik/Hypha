@@ -344,9 +344,8 @@ impl Dispatcher for CallbackDispatcher<'_> {
             loop {
                 // The one validated receive: a refused frame is counted inside it and never
                 // reaches the callback.
-                let mut received_nanos = 0;
                 let received = subscriber
-                    .receive_validated_with(&mut received_nanos, |_| ())
+                    .receive_validated_with(|_| ())
                     .map(|received| received.map(|(sample, ())| sample));
                 let failed = matches!(received, Err(ReceiveFailure::Transport(_)));
                 let starts =
@@ -365,7 +364,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
                             Subject::Topic(&subscriber.topic),
                             budget,
                             warn_interval,
-                            || invoke_data(callback, &sample, received_nanos, set),
+                            || invoke_data(callback, &sample, set),
                         );
                         if was_slow {
                             slow = slow.saturating_add(1);

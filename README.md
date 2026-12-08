@@ -11,7 +11,7 @@ memory (`hypha_shm` on Linux and macOS), with no master process. Messages are ge
 Each input has a freshness rule. The runtime is Rust, shipped as one shared library
 (`libhypha_ffi`) under a C++23 SDK.
 
-![C++ and Rust nodes share one iceoryx2 shared-memory segment on one host with no broker; bridge processes connect it to ROS 1 and Foxglove](docs/hypha.svg)
+![C++ and Rust nodes share one shared-memory bus on one host with no broker; bridge processes connect it to ROS 1 and Foxglove](docs/hypha.svg)
 
 ## What it does
 

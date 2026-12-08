@@ -1,15 +1,11 @@
-//! What the node refuses when a cycle is created, bound, configured and committed, and while
-//! its `WaitSet` runs. The trigger rules of one capture are tested in `hypha_cycle`
-//! (`tests/trigger_capture.rs`) and the port tables in `hypha_cycle` (`tests/port_limits.rs`).
-
-use std::sync::{Arc, Mutex};
+//! What the node refuses when a cycle is created, bound, configured and committed; what it
+//! refuses while its `WaitSet` runs is in `waitset_refusals.rs`. The trigger rules of one
+//! capture are tested in `hypha_cycle` (`tests/trigger_capture.rs`) and the port tables in `hypha_cycle` (`tests/port_limits.rs`).
 
 use hypha_node::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode};
-use hypha_node::safe::{
-    self, CallbackAction, Error, HyphaWaitSet, SampleDelivery, SubscriptionHandler,
-};
+use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet};
 
-use crate::common::{Bus, Cycle, MS, cycle, run, send, source, try_cycle};
+use crate::common::{Bus, Cycle, MS, cycle, source, try_cycle};
 
 use HyphaCycleInputMode::{Latest, Newest, Queued};
 
@@ -465,58 +461,4 @@ fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
     assert_eq!(refusal(7), Err(InvalidArgument), "an unknown binding");
     safe::cycle_commit(set, cycle.id).expect("a commit");
     assert_eq!(refusal(index), Err(InvalidState), "a bind after the commit");
-}
-
-/// Inside a delivery of a running `WaitSet`: every registration call on another cycle and
-/// source, and what each returned.
-struct Registers {
-    pending: u64,
-    statuses: Arc<Mutex<Vec<Result<(), Error>>>>,
-    subscriber: Arc<safe::HyphaSubscriber>,
-}
-
-impl SubscriptionHandler for Registers {
-    fn deliver(&mut self, _: &SampleDelivery<'_>, set: &HyphaWaitSet) -> CallbackAction {
-        let unwired = safe::input_source_create(set, None).map(drop).map_err(|(error, _)| error);
-        let wired = safe::input_source_create(set, Some(Arc::clone(&self.subscriber)));
-        let statuses = [
-            try_cycle(set, "inside", 10 * MS, continues).map(drop),
-            unwired,
-            wired.map(drop).map_err(|(error, _)| error),
-            safe::cycle_commit(set, self.pending),
-            safe::cycle_set_class_based(set, self.pending, true),
-            safe::cycle_destroy(set, self.pending),
-        ];
-        if let Ok(mut all) = self.statuses.lock() {
-            all.extend(statuses);
-        }
-        CallbackAction::Stop
-    }
-}
-
-#[test]
-fn a_running_waitset_refuses_every_registration_and_keeps_the_caller_its_ports() {
-    let bus = Bus::new("running");
-    let lease = bus.lease();
-    let set = lease.waitset().expect("the WaitSet");
-    let pending = cycle(set, 10 * MS);
-    let (_, publisher, delivered) = bus.topic(4);
-    let (_, _, spare) = bus.topic(4);
-    let statuses = Arc::new(Mutex::new(Vec::new()));
-    let handler = Registers {
-        pending: pending.id,
-        statuses: Arc::clone(&statuses),
-        subscriber: Arc::clone(&spare),
-    };
-    safe::waitset_attach_subscription(set, delivered, Box::new(handler)).expect("a subscription");
-    send(&publisher, &[1]);
-    let report = run(set, 10_000 * MS);
-    assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "the delivery ran");
-    let statuses = statuses.lock().map(|all| all.clone()).expect("the statuses");
-    assert_eq!(statuses, [Err(Error::InvalidState); 6]);
-    // Nothing changed owner: after the run the same calls are accepted.
-    let input = source(set, Some(spare));
-    pending.bind(set, &input, Latest, 1).expect("an input");
-    safe::cycle_commit(set, pending.id).expect("a commit");
-    safe::cycle_destroy(set, pending.id).expect("a destroy");
 }

@@ -21,6 +21,7 @@ fn raise(signal: libc::c_int) {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call signal")]
 fn a_handler_installed_before_the_node_still_runs() {
     let handler = earlier_handler as *const () as libc::sighandler_t;
     // SAFETY: `signal` takes no pointer; `earlier_handler` has the signature it calls.
@@ -116,6 +117,7 @@ fn current_handler(signal: c_int) -> libc::sighandler_t {
 const INFO_TEST: &str = "a_siginfo_handler_installed_before_the_node_gets_its_three_arguments";
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call posix_spawnattr_init")]
 fn a_siginfo_handler_installed_before_the_node_gets_its_three_arguments() {
     if !is_child_of(INFO_TEST) {
         run_child(INFO_TEST);
@@ -145,6 +147,7 @@ fn a_siginfo_handler_installed_before_the_node_gets_its_three_arguments() {
 const IGNORED_TEST: &str = "a_stop_signal_ignored_before_the_node_stays_ignored";
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call posix_spawnattr_init")]
 fn a_stop_signal_ignored_before_the_node_stays_ignored() {
     if !is_child_of(IGNORED_TEST) {
         run_child(IGNORED_TEST);
@@ -169,6 +172,7 @@ fn a_stop_signal_ignored_before_the_node_stays_ignored() {
 const REPEATED_TEST: &str = "a_second_stop_signal_ends_the_process_with_128_plus_the_signal";
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call posix_spawnattr_init")]
 fn a_second_stop_signal_ends_the_process_with_128_plus_the_signal() {
     if !is_child_of(REPEATED_TEST) {
         for signal in [libc::SIGINT, libc::SIGTERM] {

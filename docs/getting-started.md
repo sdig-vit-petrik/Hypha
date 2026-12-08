@@ -73,7 +73,7 @@ stale shared memory: an old segment keeps its old limits while anything uses it.
 
 - A starting node reclaims the dead runs of its own name and of every dead CLI tool node
   (`_hyphacli_<tool>`). If it cannot reclaim its own name, it does not start.
-- Any other dead node keeps its resources until a node of its name starts again.
+- Any other dead node keeps its resources until a node of its name starts again. On Linux, a node that adds a publisher or subscriber to a stream also frees the entries of every dead node of that stream.
 - For a stuck process or a dead node whose name never returns, stop the domain and clean it.
   `hypha clean` kills nothing ([tools.md](tools.md)):
 

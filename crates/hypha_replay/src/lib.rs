@@ -56,8 +56,4 @@ pub fn install() {
     hypha_node::timeline::install(&Replay);
 }
 
-/// Lock `mutex`, taking the value of a poisoned one: a panic elsewhere leaves the
-/// progress state as consistent as each field.
-fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+pub(crate) use hypha_core::locked;

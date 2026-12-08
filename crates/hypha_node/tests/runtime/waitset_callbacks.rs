@@ -13,8 +13,8 @@ use hypha_node::safe::{
 };
 use hypha_node::waitset::HyphaAttachmentId;
 
-use crate::common::step::{Log, attach_subscription, handler, push, try_attach_timer};
-use crate::common::{Bus, HANG_LIMIT, MS, log, run_until, send};
+use crate::common::step::{Log, attach_subscription, push, try_attach_timer};
+use crate::common::{Bus, HANG_LIMIT, MS, log, run, run_until, send};
 
 /// A subscription callback that is a closure over the `WaitSet` that runs it.
 struct WithSet<F>(F);
@@ -38,54 +38,29 @@ fn until_stopped(set: &HyphaWaitSet) -> HyphaWaitSetRunReport {
     safe::waitset_run(set, Some(HANG_LIMIT)).expect("a run")
 }
 
-/// What one callback was refused while its `WaitSet` ran.
-#[derive(Debug, Clone, PartialEq)]
-struct Refusals {
-    detach_unknown: Result<(), Error>,
-    attach_subscription: Result<HyphaAttachmentId, Error>,
-    nested_run: Result<(), Error>,
-    timer_after_the_limit: Error,
-}
-
 #[test]
 fn a_callback_may_attach_timers_up_to_the_limit_and_is_refused_the_rest() {
     let bus = Bus::new("callback_attaches");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(8);
-    let (_, _, another) = bus.topic(8);
-    let seen: Log<(Refusals, u64)> = Log::default();
+    let seen: Log<(u64, Error)> = Log::default();
     let kept = Arc::clone(&seen);
     attach_with_set(set, subscriber, move |set| {
-        let detach_unknown = safe::waitset_detach(set, 9_999);
-        let attach_subscription = safe::waitset_attach_subscription(
-            set,
-            Arc::clone(&another),
-            handler(|_| CallbackAction::Continue),
-        );
-        let nested_run = safe::waitset_run(set, Some(Duration::ZERO)).map(drop);
         let mut attached = 0;
-        let timer_after_the_limit = loop {
+        let refusal = loop {
             match try_attach_timer(set, 10 * MS, |_| CallbackAction::Continue) {
                 Ok(_) => attached += 1,
                 Err(refusal) => break refusal,
             }
         };
-        let refusals =
-            Refusals { detach_unknown, attach_subscription, nested_run, timer_after_the_limit };
-        push(&kept, (refusals, attached));
+        push(&kept, (attached, refusal));
         CallbackAction::Stop
     });
     send(&publisher, &[1]);
     assert_eq!(until_stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
-    let (refusals, attached) = log(&seen).pop().expect("one delivery");
-    let expected = Refusals {
-        detach_unknown: Err(Error::InvalidArgument),
-        attach_subscription: Err(Error::InvalidState),
-        nested_run: Err(Error::InvalidState),
-        timer_after_the_limit: Error::ResourceLimit,
-    };
-    assert_eq!(refusals, expected);
+    let (attached, refusal) = log(&seen).pop().expect("one delivery");
+    assert_eq!(refusal, Error::ResourceLimit);
     // The limit is 128 registrations, and the default `WaitSet` holds a few of its own.
     assert!((100..128).contains(&attached), "{attached} timers attached");
 }
@@ -201,4 +176,65 @@ fn a_subscription_that_answers_with_a_failure_and_goes_on_keeps_its_run() {
     // The run goes on: the next sample is delivered too.
     send(&publisher, &[2]);
     assert!(run_until(set, || delivered.load(Ordering::SeqCst) == 2));
+}
+
+/// What a self-detaching callback saw: its detach, its nested run, and the drops so far.
+type Seen = (Result<(), Error>, Result<(), Error>, u64);
+
+/// Counts its drops: a registration releases its context by dropping its callback.
+struct Released(Arc<AtomicU64>);
+
+impl Drop for Released {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_subscription_that_detaches_itself_is_not_called_again_and_is_released_once_after_the_run() {
+    let bus = Bus::new("detach_self");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, publisher, subscriber) = bus.topic(8);
+    let dropped = Arc::new(AtomicU64::new(0));
+    let guard = Released(Arc::clone(&dropped));
+    let own = Arc::new(AtomicU64::new(0));
+    let seen: Log<Seen> = Log::default();
+    let (id, kept, so_far) = (Arc::clone(&own), Arc::clone(&seen), Arc::clone(&dropped));
+    let attached = attach_with_set(set, subscriber, move |set| {
+        let _context = &guard;
+        let detached = safe::waitset_detach(set, id.load(Ordering::SeqCst));
+        let nested = safe::waitset_run(set, Some(Duration::ZERO)).map(drop);
+        push(&kept, (detached, nested, so_far.load(Ordering::SeqCst)));
+        CallbackAction::Continue
+    });
+    own.store(attached, Ordering::SeqCst);
+    for value in 1..=3 {
+        send(&publisher, &[value]);
+    }
+    assert!(run_until(set, || !log(&seen).is_empty()));
+    // The two samples still queued are not delivered to it, and nothing releases it again.
+    run(set, 20 * MS);
+    assert_eq!(log(&seen), [(Ok(()), Err(Error::InvalidState), 0)]);
+    assert_eq!(dropped.load(Ordering::SeqCst), 1, "released once, when the run returned");
+    assert_eq!(safe::waitset_detach(set, attached), Err(Error::InvalidArgument));
+}
+
+#[test]
+fn a_hundred_and_fifty_runs_of_attach_and_self_detach_never_reach_the_registration_limit() {
+    let bus = Bus::new("detach_many");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (topic, publisher, _) = bus.topic(8);
+    for _ in 0..150 {
+        let own = Arc::new(AtomicU64::new(0));
+        let id = Arc::clone(&own);
+        let attached = attach_with_set(set, bus.subscriber(&topic, 8), move |set| {
+            safe::waitset_detach(set, id.load(Ordering::SeqCst)).expect("a detach of its own");
+            CallbackAction::Stop
+        });
+        own.store(attached, Ordering::SeqCst);
+        send(&publisher, &[1]);
+        assert_eq!(until_stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
+    }
 }

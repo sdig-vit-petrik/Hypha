@@ -78,5 +78,4 @@ fn a_late_subscriber_of_a_latched_topic_gets_the_last_latched_frame_once() {
     assert_eq!(counters.invalid_frame, 0);
     assert_eq!(counters.corrupt_payload, 0);
     assert_eq!(counters.schema_mismatch, 0);
-    assert_eq!(counters.invalid_timestamp, 0);
 }

@@ -153,7 +153,12 @@ impl StreamReader {
             if ports.readers.iter().any(|(reader, _)| reader.id == id) {
                 continue;
             }
-            match Segment::open(control.directory(), id) {
+            match Segment::open(
+                control.directory(),
+                id,
+                control.subscriber_slots(),
+                control.max_depth(),
+            ) {
                 Ok(Some((segment, payload))) => {
                     let reader = PortReader { id, segment, payload, borrowed: AtomicUsize::new(0) };
                     ports.readers.push((Arc::new(reader), true));
@@ -186,6 +191,7 @@ impl StreamReader {
         self.refresh(&mut ports).map_err(Missed::Failed)?;
         let mut missed = Missed::Empty;
         let mut found = None;
+        let mut outside_pool = 0_usize;
         'ports: for (reader, _) in &ports.readers {
             let Some(ring) = reader.segment.ring(entry.index) else { continue };
             if ring.generation() != entry.generation || ring.is_empty() {
@@ -195,15 +201,14 @@ impl StreamReader {
                 missed = Missed::BorrowLimit;
                 continue;
             }
-            // At most one pop per entry the ring holds (SHM-R5): a ring that keeps refilling
-            // or names no slot of the pool is read again next time.
-            for _ in 0..ring.capacity() {
+            // At most one pop per entry of this subscriber's queue (SHM-R5): a ring that keeps
+            // refilling or names no slot of the pool is read again next time.
+            for _ in 0..entry.depth {
                 let Some(slot) = ring.pop() else { break };
                 let Some(slot) =
                     usize::try_from(slot).ok().filter(|slot| *slot < reader.segment.shape().slots)
                 else {
-                    log::warn!(target: "hypha/transport",
-                        "hypha_shm: topic '{}': a ring named a slot outside its pool; it is skipped", entry.topic);
+                    outside_pool = outside_pool.saturating_add(1);
                     continue;
                 };
                 reader.borrowed.fetch_add(1, Ordering::AcqRel);
@@ -220,6 +225,11 @@ impl StreamReader {
                 found = Some(sample);
                 break 'ports;
             }
+        }
+        if outside_pool > 0 {
+            log::warn!(target: "hypha/transport",
+                "hypha_shm: topic '{}': a ring named a slot outside its pool ({outside_pool} \
+                 entries); they are skipped", entry.topic);
         }
         ports.readers.retain(|(reader, listed)| {
             *listed
@@ -709,8 +719,14 @@ mod tests {
 
         let entry = &subscriber.streams[0].entry;
         let port = entry.control.publishers().next().expect("the publisher's port").port;
-        let (segment, _payload) =
-            Segment::open(entry.control.directory(), port).expect("open").expect("present");
+        let (segment, _payload) = Segment::open(
+            entry.control.directory(),
+            port,
+            entry.control.subscriber_slots(),
+            entry.control.max_depth(),
+        )
+        .expect("open")
+        .expect("present");
         let ring = segment.ring(entry.index).expect("the subscriber's ring");
         let outside = u64::try_from(segment.shape().slots).expect("slots");
         ring.push(2, outside, |_| {});

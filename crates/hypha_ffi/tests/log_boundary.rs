@@ -96,8 +96,8 @@ fn module_register_past_256_is_refused_with_a_reason() {
     let mut len = 0_usize;
     let read = unsafe { hypha_last_error(reason.as_mut_ptr().cast(), reason.len(), &raw mut len) };
     assert_eq!(read, HyphaStatus::Ok);
-    let reason = std::str::from_utf8(reason.get(..len).expect("a length in range")).expect("utf-8");
-    assert!(reason.contains("256 modules") && reason.contains(&name), "{reason}");
+    let reason = reason.get(..len).and_then(|bytes| std::str::from_utf8(bytes).ok());
+    assert!(reason.is_some_and(|text| text.contains("256 modules") && text.contains(&name)));
     assert_eq!(register("abi_fill_0"), register("abi_fill_0"), "a known name still resolves");
     let name = "bad name";
     let status =

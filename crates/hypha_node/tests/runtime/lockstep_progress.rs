@@ -207,7 +207,7 @@ fn report(name: &str, clock_nanos: u64) -> Vec<u8> {
 
 #[test]
 fn a_progress_input_keeps_one_report_of_each_publisher_and_counts_a_burst_past_its_depth() {
-    // iceoryx2 gives each publisher connection its own queue, so a depth bounds the unread
+    // `hypha_shm` gives each publisher its own ring, so a depth bounds the unread
     // reports of one publisher, not of all of them.
     let bus = Bus::new("progress_premise");
     let message = (

@@ -1,33 +1,33 @@
 # Native shared-memory transport (hypha_shm)
 
-Status: the design of `hypha_shm` (milestone 17, #572): its layout, invariants and
-decisions. It is folded into the architecture and safety documents (#576).
+Status: the transport of hypha on Linux and macOS (milestone 17, #572, #654). This note
+holds its layout, invariants and decisions; the code and the other documents cite its
+section numbers and requirement IDs.
 
 ## 1. Why
 
-`libhypha_ffi` runs a patched iceoryx2 tree inside every node. An assessor of a SIL 1
-claim cannot argue freedom from interference for ~100k lines of third-party lock-free
-`unsafe` code that shares the node's address space. The wire layer already treats the
-transport as a black channel for message faults (`hypha_wire` CRC, topic code, sequence,
-schema hash). What is missing is a transport small enough to argue that it cannot corrupt
-the node itself: no stray write, no unbounded wait, no heap growth after open.
+An assessor of a SIL 1 claim cannot argue freedom from interference for a large body of
+third-party lock-free `unsafe` code that shares the node's address space. The wire layer
+treats the transport as a black channel for message faults (`hypha_wire` CRC, topic code,
+sequence, schema hash). The transport must also be small enough to argue that it cannot
+corrupt the node itself: no stray write, no unbounded wait, no heap growth after open.
 
-## 2. Baseline (measured 2026-12-04, `origin/develop` 0f8af00d)
+## 2. Scope
 
-`libhypha_ffi` on aarch64 Linux depended on 51 third-party crates, 22 of them iceoryx2.
+The transport carries samples between the processes of one host. It is not a network
+transport. It does not change the wire frame, the QoS policies or the topic names.
 
 ## 3. Decisions
 
 | Question | Decision |
 |---|---|
-| Platforms | `hypha_shm` runs on Linux and on macOS 14.4 or later (owner, 2026-12-07; section 4). `hypha_node` uses it on both. Windows is not supported. `hypha_iceoryx2` stays in the workspace, unused, until it is removed (#654). |
+| Platforms | `hypha_shm` runs on Linux and on macOS 14.4 or later (owner, 2026-12-07; section 4). `hypha_node` uses it on both. Windows is not supported. |
 | New crate | `crates/hypha_shm`, depended on by `hypha_node` alone. It forbids `unsafe`. |
 | Unsafe boundary | Every `unsafe` block is in `crates/hypha_sys`, module `shm` (mapping, atomic views, slot views, pre-allocation) and `bell` (the wait word and its wait and wake calls). |
-| Shared policy | The backend-neutral rules (QoS policies, pool sizes, subscriber slots, stream names, the dispatch loop's types) move to `hypha_core::port`, so the two backends cannot drift. |
+| Shared policy | The backend-neutral rules (QoS policies, pool sizes, subscriber slots, stream names, the dispatch loop's types) are in `hypha_core::port`. |
 | Registry | A directory per domain, serialized by `flock` on one lock file. No `registry.shm` table: a directory of small files is enough for O(streams) discovery and is readable with `ls`. |
-| Growable pools | Kept in v1: undeclared variable-size topics (`PointCloud2`, images) exist in every application. A growable publisher replaces its port with one of twice the slot size when a loan does not fit (section 6.5). `HYPHA_BOUNDED_MEMORY=1` refuses them, as today. |
+| Growable pools | Supported: undeclared variable-size topics (`PointCloud2`, images) exist in every application. A growable publisher replaces its port with one of twice the slot size when a loan does not fit (section 6.5). `HYPHA_BOUNDED_MEMORY=1` refuses them. |
 | Verification | loom models of the ring, masks and wake-up flag (6.6), Miri over the ring stress test, interleaving tests of every step pair of the ring, and the fault tests of section 9. |
-| Performance margin | Publish-to-receive latency and throughput within 20 % of `hypha_iceoryx2` on the same host, for 64 B and 1 MB payloads. A worse result is a no-go. |
 | Threads | None. Every call runs on the caller's thread (FSR-14). |
 
 ## 4. Domain layout
@@ -49,7 +49,7 @@ checked. `preallocate` uses `fcntl(F_PREALLOCATE)`: it reserves bytes for the fi
   streams/<key>/p<id>      a publisher's segment: slot masks, rings, payload slots
   graph, graph.d/<id>      the domain graph event: an epoch, and a mark for each watcher
   waitsets/<id>.bell       a WaitSet's bell: one page with its wait word
-  schemas/<topic hex>/<hash>  schema records, as today
+  schemas/<topic hex>/<hash>  schema records
 ```
 
 `<key>` is the hex MD5 of the stream's service name (`odom@<hash>`): a topic name may hold
@@ -82,30 +82,28 @@ A stream's control segment holds:
   observer flag, wake address, pending flag;
 - two epochs, bumped on every change of each table.
 
-The first endpoint creates the segment and stamps its policy; an opener that declares another policy
-is refused with `QosMismatch` (unchanged rules, `hypha_core::port::qos`). Table entries are added
-and removed under the registry lock only, so a creation order is total: a publisher registered after
-a subscriber reads the subscriber in its first scan, and a subscriber lists the publishers
-registered before it exactly. This replaces the SeqCst fences of `PublishersBefore` (SHM-C2).
+The first endpoint creates the segment and stamps its policy; an opener that declares another policy is
+refused with `QosMismatch` (the rules of `hypha_core::port::qos`). An opener refuses a header whose
+tables or `max_depth` differ from the stamp (code 22), and a subscriber a publisher segment whose slots
+or ring capacity differ from it. Table entries are added and removed under the registry lock only, so a
+creation order is total: a publisher registered after a subscriber reads the subscriber in its first scan,
+and a subscriber lists the publishers registered before it exactly. This replaces the SeqCst fences of `PublishersBefore` (SHM-C2).
 
 ### 5.3 Discovery and reclaim
 
 `list_nodes` reads `nodes/` and probes each lock. `list_service_ports` reads each stream's
 control segment once, under the shared registry lock. Both cost O(nodes + streams).
 
-A node reclaims at creation its own name's dead runs and dead `_hyphacli_*` tools: it removes
-their table entries, publisher segments, node file, unheld bells, orphan graph marks and
-`ctl.new`, and the dead pid's `p<pid>-<n>.new` and schema `.tmp` files. Other dead nodes stay listed as dead until `hypha
-clean`. A reclaimed subscriber entry gets a new generation when reused; each publisher then
-clears its bit from every slot mask and resets its ring before it delivers (SHM-P4).
+A node reclaims at creation its own name's dead runs and dead `_hyphacli_*` tools: table entries, publisher segments, node file, unheld bells, orphan graph marks, `ctl.new`, and the dead pid's `p<pid>-<n>.new` and `.tmp` files.
+Adding a port to a stream under the registry write lock also probes each entry's node and frees entries and segments of dead nodes (#678); their node files stay until `hypha clean`.
+A reclaimed subscriber entry gets a new generation when reused; each publisher then clears its bit from every slot mask and resets its ring before it delivers (SHM-P4).
 
 ## 6. Data plane
 
 ### 6.1 Publisher segment
 
-One file per publisher port, sized whole. In normal deployments it is sparse, as
-iceoryx2's are: its control part is reserved with `posix_fallocate` before it is mapped,
-each payload slot is reserved the first time the publisher claims it, and the publisher
+One file per publisher port, sized whole. In normal deployments it is sparse: its control part is reserved with `posix_fallocate`
+before it is mapped, each payload slot is reserved the first time the publisher claims it, and the publisher
 claims the lowest free slot, so a pool costs the slots it held at once. In a bounded
 deployment (`HYPHA_BOUNDED_MEMORY=1`), the whole segment (control and all payload slots)
 is reserved up front at creation so no loan later invokes `posix_fallocate` or fails with
@@ -119,11 +117,9 @@ can raise SIGBUS (SHM-D1).
 - The control part is mapped read-write by the publisher and every subscriber.
 - The payload part is mapped read-write by the publisher alone and `PROT_READ` by every
   subscriber, so a subscriber cannot corrupt a payload (SHM-D2).
-- A slot is a frame header (56 bytes, the `hypha_wire` header) and the payload, aligned
-  to 8.
+- A slot is a frame header (56 bytes, the `hypha_wire` header) and the payload, aligned to 8.
 
-The pool holds `subscribers x (depth + 2) + 1 + loans` slots, the same count as before, so
-`PoolSize` and its documentation do not change. Nothing is allocated on the heap after the
+The pool holds `subscribers x (depth + 2) + 1 + loans` slots (`PoolSize`). Nothing is allocated on the heap after the
 port is open (SHM-D3); `/dev/shm` pages are, a slot at a time (SHM-D1).
 
 ### 6.2 Slot ownership
@@ -170,7 +166,7 @@ push(slot):                         pop():
   subscriber via wire sequence gaps).
 - SHM-R5: a ring holding more than `depth` entries, or a push that loses its swap more
   than `depth` times, was written by a peer. A pop takes nothing from it, and the push
-  empties it and logs a warning. Every loop over a ring ends within its capacity.
+  empties it and logs a warning. A receive pops at most `depth` and logs one line.
 
 ### 6.4 Latch
 
@@ -224,9 +220,9 @@ different words, past 62 subscriber slots). The rest are kept:
   the file. A sender maps it at its first wake of the id (the only allocating wake, SHM-D3)
   and keeps it; a missing file, a closed flag or an unlocked file means the WaitSet is gone.
 - A subscriber entry holds its WaitSet's id and a pending flag. A publisher, after a push:
-  `if pending.swap(1) == 0 { word += 1; FUTEX_WAKE(word) }` (on macOS
-  `os_sync_wait_on_address` and `os_sync_wake_by_address_all`, which need macOS 14.4). A subscriber with the flag
-  raised costs no call; an idle one costs one (SHM-W1). A failed wake lowers the flag.
+  `if pending.swap(1) == 0 { word += 1; FUTEX_WAKE(word) }` (on macOS `os_sync_wait_on_address`
+  and `os_sync_wake_by_address_all`, which need macOS 14.4). A subscriber with the flag raised
+  costs no call; an idle one costs one (SHM-W1). A failed wake lowers the flag.
 - The WaitSet reads the word, then `pending.swap(0)` on each attached entry, dispatches,
   then `FUTEX_WAIT`s on the value it read: a ring after the read ends the wait (SHM-W2).
   The wait ends at the earliest of the dispatcher's deadline and the periodic registrations'
@@ -261,7 +257,7 @@ values in every shared word) and `churn` (endpoints joining and leaving while fr
 | Repetition | Wire sequence; a ring entry is taken once (SHM-R1) | loom; `corruption` (cleared masks, a repeated entry) |
 | Reordering | One ring per publisher, FIFO; retired ports drained first (6.5) | loom; `churn` |
 | Delay | Frame send time and the input supervision of `hypha_cycle` | `hypha_cycle/tests/input_supervision.rs` |
-| Masquerade, wrong topic | Wire topic code and schema hash; stream key verified on open | `corruption` (segment and control headers) |
+| Masquerade, wrong topic | Wire topic code and schema hash; stream key verified on open; headers checked against the stamp | `corruption` (segment and control headers) |
 | Stale latch | `FLAG_LATCHED` and the send time against the subscriber's creation | `hypha_core` `port::stream` (`is_unlatched_history`); `tests/latch_history.rs` |
 | Slot leak | SHM-P2, SHM-P4 | loom; `kill`, `churn` (every slot free at the end) |
 | Blocked publisher | The publisher never waits: full rings evict (6.3), a full pool returns `PoolExhausted` (FSR-06); SHM-R5 | `corruption` (ring words, all masks set); `kill` |
@@ -278,23 +274,12 @@ values in every shared word) and `churn` (endpoints joining and leaving while fr
 | FSR-02 | One push of a slot index per subscriber ring; the payload is written once |
 | FSR-03 | No copy; 56 bytes of frame header per slot, under the 128 limit |
 | FSR-04 | Payload bytes untouched; schema hash in the frame header |
-| FSR-05 | One stream per schema hash (unchanged naming); wire check of the hash |
+| FSR-05 | One stream per schema hash (by service name); wire check of the hash |
 | FSR-06 | `PoolExhausted` and `LoanLimit` at once, no wait |
 | FSR-07 | Latch slot (6.4) |
 | FSR-12 | `try_receive` is a ring pop: no system call |
 | FSR-13 | Every publisher wakes event-driven subscribers (7) |
 | FSR-14 | No thread in `hypha_shm` |
 | FSR-15 | Periodic registrations computed in the WaitSet, `missed` counted |
-| FSR-22 | An observer is one more subscriber slot (reserved, unchanged) |
+| FSR-22 | An observer is one more subscriber slot (reserved) |
 | FSR-41 | Discovery reads the stream tables (5.3) |
-
-## 11. Go/no-go (measured 2026-12-04)
-
-`cargo bench -p hypha_sdk` on aarch64 Linux (OrbStack VM), this branch against `4d42d584`, the
-same tree with `hypha_node` on iceoryx2. Medians, iceoryx2 → hypha_shm:
-`dispatch/publish_to_callback` (4 B) 11.1 → 2.7 µs; `…_beside_32_idle` 96.8 → 4.5 µs;
-`large_frame/5MiB/publish` 228 → 248 µs; `…/receive` 90 → 88 µs.
-
-Go: small messages are 4 to 30 times faster and a large frame is within 10 %; its cost is the
-copy and the CRC, the same in both. `libhypha_ffi` on Linux depends on 13 third-party crates
-instead of 73, and `vendor/iceoryx2-cal` is removed.

@@ -1,7 +1,7 @@
 //! A publisher port's segment: its slot masks, its rings and its payload slots
 //! (`docs/design/shm-transport.md` §6.1).
 //!
-//! The file `streams/<key>/p<port>` is sized whole but sparse, as iceoryx2's are: its
+//! The file `streams/<key>/p<port>` is sized whole but sparse: its
 //! control part is reserved before it is mapped, and each payload slot the first time the
 //! publisher claims it, so a write into it never raises SIGBUS (SHM-D1) and a pool costs
 //! only the slots it used. The control part is mapped read-write by the publisher and every
@@ -194,14 +194,21 @@ impl Segment {
     }
 
     /// Open port `port`'s segment in the stream directory `stream` as a subscriber: the
-    /// control part and the read-only slots. `None` when it is gone.
+    /// control part and the read-only slots. `None` when it is gone. The segment must state
+    /// the `subscribers` and `ring_capacity` of the stream's control segment: its own header
+    /// is no more than a claim.
     ///
     /// # Errors
     /// [`PortError::ResourceLimit`] when the system has no memory or address space for a
     /// mapping (`ENOMEM`, or `EAGAIN` under `RLIMIT_MEMLOCK`): the segment is sound and
-    /// may open later. [`PortError::Backend`] for a segment that cannot be opened or is not
-    /// one of this build.
-    pub(crate) fn open(stream: &Path, port: u64) -> Result<Option<(Self, ReadMapping)>, PortError> {
+    /// may open later. [`PortError::Backend`] for a segment that cannot be mapped, is not one
+    /// of this build or states another shape than its stream.
+    pub(crate) fn open(
+        stream: &Path,
+        port: u64,
+        subscribers: usize,
+        ring_capacity: usize,
+    ) -> Result<Option<(Self, ReadMapping)>, PortError> {
         let path = segment_path(stream, port);
         let file = match OpenOptions::new().read(true).write(true).open(&path) {
             Ok(file) => file,
@@ -236,6 +243,8 @@ impl Segment {
         };
         if shape.payload_offset() != word(segment::PAYLOAD_OFFSET)
             || shape.slot_size < FRAME_HEADER_BYTES
+            || shape.subscribers != subscribers
+            || shape.ring_capacity != ring_capacity
         {
             return Err(failed(
                 "a publisher segment",
@@ -361,7 +370,8 @@ mod tests {
         assert_eq!(publisher.slot_offset(3), Some(3 * shape().slot_size));
         assert_eq!(publisher.slot_offset(4), None);
 
-        let (reader, _payload) = Segment::open(&directory, 3).expect("open").expect("present");
+        let (reader, _payload) =
+            Segment::open(&directory, 3, 2, 2).expect("open").expect("present");
         assert_eq!(reader.shape(), publisher.shape());
         assert_eq!(reader.max_payload(), 64);
         let refused = reader.reserve_slot(0).expect_err("a subscriber reserves nothing");
@@ -400,7 +410,7 @@ mod tests {
         patch_word(&path, segment::SLOT_SIZE, slot_size);
         let file = std::fs::OpenOptions::new().write(true).open(&path).expect("open");
         file.set_len(payload_offset + (1_u64 << 48)).expect("a sparse file");
-        assert_eq!(Segment::open(&directory, 6).err(), Some(PortError::ResourceLimit));
+        assert_eq!(Segment::open(&directory, 6, 2, 2).err(), Some(PortError::ResourceLimit));
         let line = "cannot map the slots of a publisher";
         assert!(logged(log::Level::Debug, line), "no line holds '{line}'");
         std::fs::remove_dir_all(directory).expect("remove");
@@ -441,10 +451,10 @@ mod tests {
     fn a_segment_that_is_absent_unreadable_or_not_of_this_build_is_refused() {
         install();
         let directory = stream_directory("open");
-        assert!(Segment::open(&directory, 1).expect("absent").is_none());
+        assert!(Segment::open(&directory, 1, 2, 2).expect("absent").is_none());
 
         std::fs::create_dir_all(segment_path(&directory, 2)).expect("a directory in place of it");
-        assert_eq!(Segment::open(&directory, 2).err(), Some(PortError::Backend(0)));
+        assert_eq!(Segment::open(&directory, 2, 2, 2).err(), Some(PortError::Backend(0)));
         assert!(logged(log::Level::Error, "cannot open a publisher segment: Is a directory"));
 
         let rows: [(u64, usize, u64, &str); 3] = [
@@ -458,7 +468,7 @@ mod tests {
             let path = segment_path(&directory, port);
             patch_word(&path, word, value);
             assert_eq!(
-                Segment::open(&directory, port).err(),
+                Segment::open(&directory, port, 2, 2).err(),
                 Some(PortError::Backend(0)),
                 "{what}"
             );
