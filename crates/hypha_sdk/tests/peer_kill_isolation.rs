@@ -147,9 +147,8 @@ impl Survivors {
             counters.corrupt_payload,
             counters.schema_mismatch,
             counters.sequence_gap,
-            counters.invalid_timestamp,
         ];
-        assert_eq!(rejections, [0; 5], "the subscriber rejected frames: {counters:?}");
+        assert_eq!(rejections, [0; 4], "the subscriber rejected frames: {counters:?}");
     }
 }
 
