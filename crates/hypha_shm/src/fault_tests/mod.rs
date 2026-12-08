@@ -2,7 +2,8 @@
 //! send, a receive and a release ([`kill`]); shared words overwritten by a faulty peer
 //! ([`corruption`]); endpoints that join and leave while samples flow ([`churn`]); both at
 //! once, at moments nobody chose ([`storm`]); a process that dies at each step that
-//! changes a file or a table, in turn ([`crash`]). Each counts and none times (#64). They read the slot masks and rings in place, so they live
+//! changes a file or a table, in turn ([`crash`]); a process short of file descriptors at
+//! each point of its start ([`exhaust`]). Each counts and none times (#64). They read the slot masks and rings in place, so they live
 //! in the crate.
 //!
 //! A frame of these tests carries its sequence as its eight-byte payload and its publisher
@@ -17,6 +18,7 @@
 mod churn;
 mod corruption;
 pub(crate) mod crash;
+mod exhaust;
 mod kill;
 mod limits;
 mod storm;

@@ -141,7 +141,23 @@ impl Peer {
 
     /// Start the ignored test `child` of this binary as a process, and give it `script`.
     pub(super) fn start_test(child: &str, script: &str) -> Self {
-        let mut process = Command::new(std::env::current_exe().expect("the test binary"))
+        let command = Command::new(std::env::current_exe().expect("the test binary"));
+        Self::spawn(command, child, script)
+    }
+
+    /// [`Self::start_test`] with at most `descriptors` open files: a shell lowers the limit,
+    /// then becomes the test binary.
+    pub(super) fn start_test_limited(child: &str, script: &str, descriptors: u32) -> Self {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "limit=$1; shift; ulimit -n \"$limit\" && exec \"$@\"", "sh"])
+            .arg(descriptors.to_string())
+            .arg(std::env::current_exe().expect("the test binary"));
+        Self::spawn(command, child, script)
+    }
+
+    fn spawn(mut command: Command, child: &str, script: &str) -> Self {
+        let mut process = command
             .args([child, "--exact", "--ignored", "--nocapture"])
             .args(["--test-threads", "1"])
             .stdin(Stdio::piped())

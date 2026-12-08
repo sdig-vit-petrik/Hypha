@@ -72,6 +72,7 @@ A node creates its file as `nodes/<id>.node.new`, takes an exclusive `flock` on 
 it and renames it to `nodes/<id>.node`: a listed node file is always locked. It holds the
 lock for its life. A
 prober takes a shared lock without waiting: `EWOULDBLOCK` means alive, success means dead.
+A node file that cannot be opened for another reason than its absence (no descriptor left) gives no answer and counts as alive.
 The kernel drops the lock when the process dies in any way, SIGKILL included (SHM-C1).
 
 ### 5.2 Streams and ports
@@ -251,7 +252,9 @@ different words, past 62 subscriber slots). The rest are kept:
 
 The tests are in `crates/hypha_shm/src/fault_tests`: `kill` (a peer killed with SIGKILL at
 each step of a loan, a send, a receive and a release), `corruption` (chosen and seeded
-values in every shared word) and `churn` (endpoints joining and leaving while frames flow).
+values in every shared word), `churn` (endpoints joining and leaving while frames flow),
+`storm` (peers killed wherever they are, and nodes that churn together), `crash` (a node ended
+at each step that changes a file or a table) and `exhaust` (a node short of file descriptors).
 
 | Fault the transport could cause | Prevented or detected by | Test |
 |---|---|---|

@@ -280,10 +280,14 @@ pub(crate) enum Liveness {
     Gone,
 }
 
-/// Probe node `id` (SHM-C1).
+/// Probe node `id` (SHM-C1). Only a lock that can be taken says the node is dead: a file
+/// that cannot be opened for another reason than its absence (no descriptor left, no
+/// permission) gives no answer, so the node counts as alive and nothing of it is reclaimed.
 pub(crate) fn probe(directory: &Path, id: u64) -> Liveness {
-    let Ok(file) = File::open(node_path(directory, id)) else {
-        return Liveness::Gone;
+    let file = match File::open(node_path(directory, id)) {
+        Ok(file) => file,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Liveness::Gone,
+        Err(_) => return Liveness::Alive,
     };
     match file.try_lock_shared() {
         Ok(()) => Liveness::Dead,
