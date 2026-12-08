@@ -50,5 +50,7 @@ mod trigger_clock;
 mod trigger_steps;
 #[path = "runtime/waitset_callbacks.rs"]
 mod waitset_callbacks;
+#[path = "runtime/waitset_refusals.rs"]
+mod waitset_refusals;
 #[path = "runtime/waitset_runs.rs"]
 mod waitset_runs;
