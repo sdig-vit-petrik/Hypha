@@ -327,6 +327,9 @@ impl Dispatcher for CallbackDispatcher<'_> {
                 Target::Subscription { ref subscriber, ref mut callback, .. } => {
                     (subscriber, callback)
                 }
+                // The application reads these subscribers itself: the run ends and the sample
+                // stays in the queue.
+                Target::DataWake => return EventOutcome::Stop,
                 Target::LatchReplay => {
                     // An endpoint came or went: replay latched topics to a new subscriber.
                     self.node.transport.replay_latched();

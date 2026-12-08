@@ -11,12 +11,12 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::Ordering;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
 use hypha_sdk::msgdef::spec::TypeName;
-use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, WaitSet};
+use hypha_sdk::{BusNode, GraphWatch, PublisherOptions, RawPublisher, WaitSet};
+use hypha_tools::following::IDLE_WAIT;
 use hypha_tools::msg_library::{MessageLibrary, installed_message_path};
 use hypha_tools::msg_reflect::MessageSchema;
 use hypha_tools::msg_toml::{encode_message, parse_request, template};
@@ -112,24 +112,29 @@ pub(crate) fn run(bus: &BusNode, args: &PubArgs) -> ExitCode {
     };
     // A latched message reaches a subscriber that joins later through the node's WaitSet,
     // which replays the latched topics when the graph changes: it runs while the tool waits.
-    let mut waitset = if args.latched || one_shot {
-        match WaitSet::new(bus) {
-            Ok(waitset) => Some(waitset),
-            Err(cause) => return fail(&cause),
-        }
-    } else {
-        None
+    // Every wait of the tool is a run of it, so a stop ends the wait at once.
+    let mut waitset = match WaitSet::new(bus) {
+        Ok(waitset) => waitset,
+        Err(cause) => return fail(&cause),
     };
-    let mut idle = |span: Duration| match waitset.as_mut() {
-        Some(waitset) => drop(waitset.run_for(span)),
-        None => thread::sleep(span),
-    };
+    let mut idle = |span: Duration| waitset.run_for(span).err().map_or(Ok(()), Err);
     let stopped = || stop.load(Ordering::Relaxed);
-    if !wait_for_subscriber(&publisher, wait, &stopped) && !args.latched && !one_shot {
-        eprintln!(
-            "{TOOL}: no subscriber of '{}' within {} s: the message reaches nobody",
-            args.topic, args.wait
-        );
+    // Opened before the first look, so a subscriber that joins after it is not missed.
+    let watch = match bus.graph_watch() {
+        Ok(watch) => watch,
+        Err(cause) => return fail(&cause),
+    };
+    match wait_for_subscriber(&publisher, &watch, wait, &stopped) {
+        Ok(true) => {}
+        Ok(false) => {
+            if !args.latched && !one_shot {
+                eprintln!(
+                    "{TOOL}: no subscriber of '{}' within {} s: the message reaches nobody",
+                    args.topic, args.wait
+                );
+            }
+        }
+        Err(cause) => return fail(&cause),
     }
     let mut next = Instant::now();
     loop {
@@ -138,13 +143,17 @@ pub(crate) fn run(bus: &BusNode, args: &PubArgs) -> ExitCode {
         }
         let Some(period) = period else { break };
         next = next.checked_add(period).unwrap_or_else(Instant::now);
-        if !sleep_until(next, &stopped, &mut idle) {
-            return ExitCode::SUCCESS;
+        match sleep_until(next, &stopped, &mut idle) {
+            Ok(true) => {}
+            Ok(false) => return ExitCode::SUCCESS,
+            Err(cause) => return fail(&cause),
         }
     }
     if one_shot {
         let held = Instant::now().checked_add(LINGER).unwrap_or_else(Instant::now);
-        sleep_until(held, &stopped, &mut idle);
+        if let Err(cause) = sleep_until(held, &stopped, &mut idle) {
+            return fail(&cause);
+        }
         if !has_subscriber(&publisher) {
             eprintln!("{TOOL}: no subscriber of '{}' came: the message reached nobody", args.topic);
         }
@@ -152,7 +161,9 @@ pub(crate) fn run(bus: &BusNode, args: &PubArgs) -> ExitCode {
     if args.latched {
         println!("{TOOL}: holding the latched message on '{}'; Ctrl-C to stop", args.topic);
         while !stopped() {
-            idle(Duration::from_millis(50));
+            if let Err(cause) = idle(IDLE_WAIT) {
+                return fail(&cause);
+            }
         }
     }
     ExitCode::SUCCESS
@@ -212,38 +223,47 @@ fn has_subscriber(publisher: &RawPublisher) -> bool {
     matches!(publisher.min_subscriber_buffer(), Ok(Some(_)))
 }
 
-/// Wait up to `limit` for a subscriber of `publisher`; false when none came.
+/// Wait up to `limit` for a subscriber of `publisher`; false when none came. A subscriber that
+/// joins is a graph event, which `watch` hears: the thread sleeps in the kernel until then.
+///
+/// # Errors
+/// The text of the failure when the graph event cannot be read.
 fn wait_for_subscriber(
     publisher: &RawPublisher,
+    watch: &GraphWatch,
     limit: Duration,
     stopped: &impl Fn() -> bool,
-) -> bool {
+) -> Result<bool, String> {
     let deadline = Instant::now().checked_add(limit).unwrap_or_else(Instant::now);
     loop {
         if has_subscriber(publisher) {
-            return true;
+            return Ok(true);
         }
-        if Instant::now() >= deadline || stopped() {
-            return false;
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || stopped() {
+            return Ok(false);
         }
-        thread::sleep(Duration::from_millis(5));
+        watch.wait(left.min(IDLE_WAIT))?;
     }
 }
 
-/// Wait until `deadline` in spans of `idle`; false when stopped first.
+/// Wait until `deadline` in spans of at most [`IDLE_WAIT`]; false when stopped first.
+///
+/// # Errors
+/// The text of the failure when `idle` fails.
 fn sleep_until(
     deadline: Instant,
     stopped: &impl Fn() -> bool,
-    idle: &mut impl FnMut(Duration),
-) -> bool {
+    idle: &mut impl FnMut(Duration) -> Result<(), String>,
+) -> Result<bool, String> {
     while Instant::now() < deadline {
         if stopped() {
-            return false;
+            return Ok(false);
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        idle(left.min(Duration::from_millis(50)));
+        idle(left.min(IDLE_WAIT))?;
     }
-    !stopped()
+    Ok(!stopped())
 }
 
 fn fail(cause: &str) -> ExitCode {

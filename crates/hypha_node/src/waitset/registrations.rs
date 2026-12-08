@@ -109,6 +109,11 @@ pub(crate) enum Request {
     TriggerWake {
         listener: Box<crate::backend::Listener>,
     },
+    /// The listeners of subscribers that another reader drains: a sample on any of them ends
+    /// the run.
+    DataWake {
+        listeners: Vec<crate::backend::Listener>,
+    },
 }
 
 impl Request {
@@ -265,6 +270,33 @@ pub fn waitset_attach_subscription(
     attach(set, Request::Subscription { subscriber, callback })
 }
 
+/// Attach the listeners of `subscribers` as one registration that ends a run when a sample
+/// reaches any of them, and takes none: the caller reads the subscribers itself, so a tool
+/// that follows streams blocks on the `WaitSet` instead of polling them. The subscribers are
+/// not claimed for dispatch, and the registration does not keep them alive. A sample that
+/// came since the last run ends the next run at its first turn, and one that comes during a
+/// run ends it.
+///
+/// # Errors
+/// `InvalidState` during a run, `InvalidArgument` for a subscriber of a wildcard pattern
+/// (it has no listener), `ResourceLimit` at the registration limit, and the transport's
+/// error otherwise.
+pub fn waitset_attach_data_wake(
+    set: &HyphaWaitSet,
+    subscribers: &[&HyphaSubscriber],
+) -> Result<HyphaAttachmentId, Error> {
+    let mut listeners = Vec::new();
+    for subscriber in subscribers {
+        let opened = subscriber.port.open_listeners().map_err(Error::from)?;
+        // A wildcard subscriber has no listener, so no sample of it could wake the run.
+        if opened.is_empty() {
+            return Err(Error::InvalidArgument);
+        }
+        listeners.extend(opened);
+    }
+    attach(set, Request::DataWake { listeners })
+}
+
 fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, Target), Error> {
     match request {
         Request::Subscription { subscriber, callback } => {
@@ -353,6 +385,10 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
         Request::TriggerWake { listener } => {
             let id = set.native_attach(vec![*listener], Trigger::Event)?;
             Ok((id, Target::TriggerWake))
+        }
+        Request::DataWake { listeners } => {
+            let id = set.native_attach(listeners, Trigger::Wake)?;
+            Ok((id, Target::DataWake))
         }
     }
 }

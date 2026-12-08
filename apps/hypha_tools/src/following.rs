@@ -14,6 +14,11 @@ use std::time::Duration;
 
 use hypha_sdk::{BusNode, FollowError, StreamFollower, StreamListings, TopicInfo};
 
+/// How long a tool blocks in [`StreamFollower::wait`] when it has nothing else due: the longest
+/// a new stream, a report that is due or a stop request goes unseen while the bus is quiet.
+/// Five wake-ups a second.
+pub const IDLE_WAIT: Duration = Duration::from_millis(200);
+
 /// How long the helper thread waits for the graph before it looks at its stop flag.
 const STOP_CHECK: Duration = Duration::from_millis(200);
 
@@ -34,8 +39,11 @@ enum Source {
     },
 }
 
-/// A follower and the listings that feed it.
+/// A follower and the listings that feed it. A tool reads it, and blocks in
+/// [`StreamFollower::wait`] (through `Deref`) while the streams are quiet.
 pub struct Following {
+    /// The bus the follower's wake-ups are attached to, released at the drop.
+    bus: Arc<BusNode>,
     follower: StreamFollower,
     source: Source,
     /// What the first listing's streams refused, told by the first pass.
@@ -74,9 +82,10 @@ impl Following {
         let mut listings = StreamListings::new(bus).map_err(FollowError::Listing)?;
         let first = listings.list(bus).map_err(FollowError::Listing)?;
         let refused = follower.apply(bus, &first).err();
+        follower.arm(bus).map_err(FollowError::Listing)?;
         let source =
             if threaded { spawn(bus, listings) } else { Source::Inline(Box::new(listings)) };
-        Ok(Self { follower, source, refused, listing: first })
+        Ok(Self { bus: Arc::clone(bus), follower, source, refused, listing: first })
     }
 
     /// Follows what the listings found since the last call, and tells whether one came.
@@ -118,6 +127,14 @@ impl Following {
         if let Some(listing) = latest {
             self.listing = listing;
         }
+        // A stream that joined is listened to from now, not from the next wait: a sample it
+        // sent in between would not end that wait.
+        if applied
+            && failure.is_none()
+            && let Err(error) = self.follower.arm(bus)
+        {
+            failure = Some(FollowError::Listing(format!("cannot wait for the streams: {error}")));
+        }
         match (failure, refusals.is_empty()) {
             (Some(error), _) => Err(error),
             (None, false) => Err(FollowError::Refused(refusals)),
@@ -149,6 +166,10 @@ impl DerefMut for Following {
 
 impl Drop for Following {
     fn drop(&mut self) {
+        // The wake-ups stay on the node's `WaitSet` until the node ends otherwise.
+        if let Err(error) = self.follower.release_wakes(&self.bus) {
+            eprintln!("hypha: cannot release the wake-ups of the followed streams: {error}");
+        }
         if let Source::Thread { stop, handle, .. } = &mut self.source {
             stop.store(true, Ordering::Relaxed);
             if let Some(handle) = handle.take() {
