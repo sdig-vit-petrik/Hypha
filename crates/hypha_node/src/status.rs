@@ -58,6 +58,13 @@ pub enum HyphaStatus {
 }
 
 impl HyphaStatus {
+    /// Whether `code` is the value of a status, `Ok` included.
+    #[must_use]
+    pub const fn is_status(code: i32) -> bool {
+        // `from_i32` reads a code that names no status as `Backend`, whose own code is 6.
+        Self::from_i32(code) as i32 == code
+    }
+
     /// Convert an integer error code back into an [`HyphaStatus`].
     #[must_use]
     pub const fn from_i32(val: i32) -> Self {
@@ -230,10 +237,14 @@ impl From<hypha_core::frame_validation::FrameRejection> for Error {
 
 impl From<crate::waitset::HyphaCallbackResult> for CallbackAction {
     /// FAIL fails, with `Backend` when it names no status; STOP stops; any other action,
-    /// known or not, continues. A nonzero status is a failure whatever the action, and a
-    /// status that names no error is `Backend`.
+    /// known or not, continues. A nonzero status is a failure whatever the action. A status
+    /// that is no `HyphaStatus` value breaks the answer's contract and fails the run with
+    /// `InvalidArgument`, whatever the action (#698).
     fn from(result: crate::waitset::HyphaCallbackResult) -> Self {
         use crate::waitset::{HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP};
+        if !HyphaStatus::is_status(result.status) {
+            return Self::Fail(Error::InvalidArgument);
+        }
         let failure = (result.status != 0).then(|| Error::from_code(result.status));
         match (result.action, failure) {
             (HYPHA_ACTION_FAIL, _) => Self::Fail(Error::from_code(result.status)),
@@ -429,6 +440,17 @@ mod error_code_tests {
         for error in EVERY_ERROR {
             assert_eq!(error as i32, HyphaStatus::from(error) as i32, "{error:?}");
             assert_eq!(Error::from_code(error as i32), error, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn a_code_is_a_status_only_when_it_reads_back_as_itself() {
+        for error in EVERY_ERROR {
+            assert!(HyphaStatus::is_status(error as i32), "{error:?}");
+        }
+        assert!(HyphaStatus::is_status(0));
+        for code in [-1, 14, 19, 21, 25, 999, i32::MIN, i32::MAX] {
+            assert!(!HyphaStatus::is_status(code), "{code}");
         }
     }
 
