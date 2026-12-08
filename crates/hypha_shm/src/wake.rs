@@ -1,4 +1,4 @@
-//! Wake-ups (`docs/design/shm-transport.md` §7).
+//! Wake-ups (`docs/architecture/shm-transport.md` §7).
 //!
 //! A `WaitSet` owns one bell, the file `waitsets/<id>.bell`: a page that holds a 32-bit wait
 //! word (`hypha_sys::bell`). A sender maps the bell once, keeps the mapping by id and rings

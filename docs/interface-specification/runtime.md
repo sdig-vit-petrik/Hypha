@@ -115,7 +115,7 @@ A topic name carries one **stream** for each schema hash (topic name overloading
 the first eight bytes of the MD5, the `schema_hash` of the frame header. A stream is named
 `<topic without its leading />@<schema hash in 16 lower-case hex digits>` (its service
 name) and has a control segment and one segment for each publisher
-(`docs/design/shm-transport.md` §4). So each stream has its own policy, its
+([architecture/shm-transport.md](../architecture/shm-transport.md) §4). So each stream has its own policy, its
 own subscriber queues and publisher slots, and wakes only its own subscribers.
 
 | Endpoint | Stream |

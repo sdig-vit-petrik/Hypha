@@ -2,7 +2,7 @@
 //! the slots a publisher writes.
 //!
 //! Each mapping has one fixed role so safe code cannot alias incompatible views of the
-//! same region (`docs/design/shm-transport.md` §8):
+//! same region (`docs/architecture/shm-transport.md` §8):
 //!
 //! - [`AtomicMapping`]: a read-write mapping viewed only as 64-bit atomics
 //!   (`&[AtomicU64]`), never as plain bytes or mixed-width atomics;

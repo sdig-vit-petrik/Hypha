@@ -4,7 +4,7 @@
 //! subscriber's queue equal those it received, plus those the queue evicted and counted
 //! (SHM-R4), plus those still queued when the publisher left before the subscriber mapped
 //! its port. A subscriber maps a port at its first receive after the port joined, so a
-//! publisher that leaves first takes those frames with it (§9 of the design, #616). The
+//! publisher that leaves first takes those frames with it (`docs/failure-analysis.md` FM-15, #616). The
 //! second runs the endpoints on threads of their own; it checks what holds under any
 //! interleaving: order, whole frames, and no slot held at the end.
 

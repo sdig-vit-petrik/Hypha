@@ -1,5 +1,5 @@
 //! The byte layout of a stream's control segment and of a publisher's segment
-//! (`docs/design/shm-transport.md` §5.2, §6.1). Every field is a little-endian 64-bit
+//! (`docs/architecture/shm-transport.md` §5.2, §6.1). Every field is a little-endian 64-bit
 //! word; a segment is written whole into a fresh file before it is renamed into place, so
 //! no process maps a half-written one.
 

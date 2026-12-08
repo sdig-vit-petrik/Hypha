@@ -1,4 +1,4 @@
-//! The wait word of a `WaitSet` (`docs/design/shm-transport.md` section 7): a futex on Linux,
+//! The wait word of a `WaitSet` (`docs/architecture/shm-transport.md` section 7): a futex on Linux,
 //! `os_sync_wait_on_address` on macOS (14.4 or later).
 //!
 //! A [`Bell`] is a mapped page of a file that the `WaitSet`'s owner and every sender map. Its

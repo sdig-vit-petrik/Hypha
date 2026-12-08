@@ -43,11 +43,11 @@ The argument is fail-stop:
 
 Memory isolation (TR-11 for `hypha_shm`, [dependency-assessment.md](dependency-assessment.md)
 §3). This is the decision on TR-11: it is argued, and the argument is tested by fault
-injection (`crates/hypha_shm/src/fault_tests`, `docs/design/shm-transport.md` §9).
+injection (`crates/hypha_shm/src/fault_tests`, [failure-analysis.md](failure-analysis.md)).
 
 - `hypha_shm` forbids `unsafe`. It reaches shared memory only through `hypha_sys`, which
   hands out 64-bit atomics and initialized bytes, each view checked against its mapping
-  (`docs/design/shm-transport.md` §8).
+  ([architecture/shm-transport.md](architecture/shm-transport.md) §8).
 - Any value in a shared mapping is therefore a valid value to the code that reads it. A
   damaged control part can give a wrong slot, a lost sample, or a refused send or
   subscribe. It cannot write outside the mapping into the memory of the process. After a

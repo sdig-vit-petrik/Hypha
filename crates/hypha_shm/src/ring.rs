@@ -1,6 +1,6 @@
 //! The safely-overflowing ring of one connection: a publisher pushes slot indices, one
 //! subscriber pops them, and a push to a full ring evicts the oldest entry
-//! (`docs/design/shm-transport.md` §6.3).
+//! (`docs/architecture/shm-transport.md` §6.3).
 //!
 //! `tail` is written by the publisher alone. `head` is advanced by compare-and-swap by
 //! both sides: by the subscriber to take an entry, by the publisher to evict one. The side

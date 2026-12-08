@@ -1,5 +1,5 @@
-//! A faulty peer writes into the shared words (#593 item 3, `docs/design/shm-transport.md`
-//! §9). Every subscriber maps a publisher's control part writable, and every endpoint the
+//! A faulty peer writes into the shared words (#593 item 3, `docs/failure-analysis.md`,
+//! `docs/architecture/shm-transport.md`). Every subscriber maps a publisher's control part writable, and every endpoint the
 //! stream's control segment, so a faulty process of the domain can write any value there.
 //! The payload a subscriber maps read-only (SHM-D2).
 //!

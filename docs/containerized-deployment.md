@@ -6,7 +6,7 @@ several Compose projects that are started, stopped and updated independently.
 ## 1. What the containers share
 
 A container runs Linux, so hypha's transport there is `hypha_shm`: shared memory on
-one host (`docs/design/shm-transport.md`). One directory makes up the bus, and every
+one host ([architecture/shm-transport.md](architecture/shm-transport.md)). One directory makes up the bus, and every
 container of a system mounts it:
 
 | Path in the container | Holds | Shared as |

@@ -229,7 +229,7 @@ fn corrupted_schema_file_is_rejected_and_increments_invalid_records() {
     assert_eq!(hypha_shm::invalid_record_count(), before_invalid + 1);
 }
 
-/// Every file a node creates has mode 0600 and every directory 0700 (`shm-transport.md` §4):
+/// Every file a node creates has mode 0600 and every directory 0700 (`docs/architecture/shm-transport.md` §4):
 /// the domain, the registry, the node, a publisher, a subscriber, a `WaitSet` with its graph
 /// mark, a graph watch, and a schema record.
 #[test]

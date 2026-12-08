@@ -1,7 +1,7 @@
 //! Discovery and introspection for nodes and streams, and the reclaim of dead nodes.
 //!
 //! A listing reads the node files and the control segment of each stream under the
-//! shared registry lock (`docs/design/shm-transport.md` §5.3). A reclaim runs under the
+//! shared registry lock (`docs/architecture/shm-transport.md` §5.3). A reclaim runs under the
 //! exclusive one, when a node starts.
 
 use std::collections::BTreeMap;

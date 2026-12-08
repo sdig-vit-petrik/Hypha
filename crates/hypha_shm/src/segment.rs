@@ -1,5 +1,5 @@
 //! A publisher port's segment: its slot masks, its rings and its payload slots
-//! (`docs/design/shm-transport.md` §6.1).
+//! (`docs/architecture/shm-transport.md` §6.1).
 //!
 //! The file `streams/<key>/p<port>` is sized whole but sparse: its
 //! control part is reserved before it is mapped, and each payload slot the first time the

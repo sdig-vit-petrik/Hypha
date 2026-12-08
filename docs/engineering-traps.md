@@ -360,7 +360,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   writes directly into a loan, then seals its header and CRC through the same
   send path as the ABI. A write failure releases the loan unsent. A refused loan
   still consumes its sequence, as the owning ABI loan path does. avoiding the ABI wrapper removes hypha's loan box.
-- A late subscriber gets a latched topic's last sample from the latch slot. A latched publisher keeps its last sent slot with the latch bit, and pushes it to a subscriber that joined since, before any newer slot (`docs/design/shm-transport.md` §6.4). The transport sets `FLAG_LATCHED` in the header of every sample of a latched publisher; a subscriber drops a sample sent before it was created unless that flag is set (`is_unlatched_history` in `hypha_core::port::stream`). The check reads the header only. Keep the flag in the header that the CRC covers, and a changed history size must keep the rule.
+- A late subscriber gets a latched topic's last sample from the latch slot. A latched publisher keeps its last sent slot with the latch bit, and pushes it to a subscriber that joined since, before any newer slot ([architecture/shm-transport.md](architecture/shm-transport.md) §6.4). The transport sets `FLAG_LATCHED` in the header of every sample of a latched publisher; a subscriber drops a sample sent before it was created unless that flag is set (`is_unlatched_history` in `hypha_core::port::stream`). The check reads the header only. Keep the flag in the header that the CRC covers, and a changed history size must keep the rule.
 - `/clock` is one topic for every process on the bus. A test or tool that
   publishes `/clock` moves the clock of every simulated-time cycle that is
   listening, in every process. `/clock_progress` is shared the same way. `.config/nextest.toml` therefore runs every test process through
@@ -433,7 +433,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   and the frames before the first are counted lost (`communication-integrity.md` §3). A port
   that is not listed and no longer registered may have left before the listing, and is not
   judged. Table entries are added and removed under the registry lock only, so the creation
-  order is total and no fence is needed (`docs/design/shm-transport.md` §5.2). The same-instant
+  order is total and no fence is needed ([architecture/shm-transport.md](architecture/shm-transport.md) §5.2). The same-instant
   race is exercised by `a_subscriber_and_a_publisher_created_at_once_count_no_loss`.
 - Benchmarks: a green test run misses a slowdown. A hot-path change (dispatch,
   publish, receive, cycle tick, wire codec) reports its benchmark numbers before and
@@ -468,7 +468,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - Loom checks the lock-free parts of `hypha_shm` exhaustively. `scripts/loom.sh`
   builds with `--cfg loom` into `target-loom/` and runs `crates/hypha_shm/tests/loom.rs`,
   which compiles `ring.rs` and `masks.rs` again with loom's atomics (`crate::atomic`).
-  Its models and the orderings they cover: `docs/design/shm-transport.md` §6.6. A
+  Its models and the orderings they cover: [architecture/shm-transport.md](architecture/shm-transport.md) §6.6. A
   change to an ordering in those files reruns it.
 - Fuzzing covers the parsers, not the transport. `scripts/fuzz.sh [seconds]`
   runs each target of `fuzz/` (its own workspace and lock file, excluded from the

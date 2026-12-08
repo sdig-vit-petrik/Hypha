@@ -1,5 +1,5 @@
 //! A stream's control segment: its policy stamp and its port tables
-//! (`docs/design/shm-transport.md` §5.2).
+//! (`docs/architecture/shm-transport.md` §5.2).
 //!
 //! The segment lives in `streams/<key>/ctl`, `<key>` the hex MD5 of the stream name. It is
 //! written whole and renamed into place under the registry lock, then only its atomics
