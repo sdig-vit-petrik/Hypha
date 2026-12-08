@@ -204,7 +204,7 @@ fn an_iteration_begun_and_ended_apart_counts_its_messages_once() {
     let open = runtime.begin_iteration(time(), || 5, Some(7), &mut emissions);
     assert!(open.is_ok(), "the capture failed: {open:?}");
     let Ok(open) = open else { return };
-    assert_eq!((open.time().callback_start_nanos, open.time().message_stamp_nanos), (5, 7));
+    assert_eq!((open.time().callback_start_nanos, open.time().message_stamp_nanos), (5, Some(7)));
 
     let admitted: Vec<_> = (0..3u8)
         .map(|n| {
