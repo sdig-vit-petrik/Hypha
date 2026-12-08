@@ -1,5 +1,4 @@
 //! A domain separates whole systems on one host.
-#![cfg(target_os = "linux")]
 
 mod support;
 use support::sealed_send;

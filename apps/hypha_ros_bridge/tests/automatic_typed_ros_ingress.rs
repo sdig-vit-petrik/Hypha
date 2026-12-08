@@ -432,13 +432,7 @@ where
 
 /// The frames the library refused because their schema hash was another one.
 fn schema_mismatches(subscriber: &RawSubscriber) -> u64 {
-    subscriber
-        .metrics()
-        .expect("subscriber metrics")
-        .into_iter()
-        .find(|(name, _)| name == "integrity.schema_mismatch")
-        .map(|(_, value)| value)
-        .expect("the schema mismatch metric")
+    subscriber.counters().read().schema_mismatch
 }
 
 /// The body of the schema reader process. Without a topic it does nothing.

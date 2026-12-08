@@ -1,11 +1,9 @@
-//! The rules by which the run loop reads a callback's answer (#283): what it decides, and
-//! what the node's counters keep. The C answer is read into a [`CallbackAction`] where a C
+//! The rules by which the run loop reads a callback's answer (#283): what it decides. The C answer is read into a [`CallbackAction`] where a C
 //! callback returns; the table stayed as it was when the answer got that type.
 
 use super::super::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP};
 use super::super::{HyphaCallbackResult, HyphaStatus, Progression};
 use super::{Subject, record_action};
-use crate::node_state::ExecutionHealth;
 use crate::status::CallbackAction;
 use hypha_core::port::PortError;
 
@@ -17,77 +15,43 @@ enum Read {
     Fail(HyphaStatus),
 }
 
-/// The decision for `result` while the node runs or not, and the status the counters keep
-/// when the answer counts as a failed callback.
-fn read(result: HyphaCallbackResult, running: bool) -> (Read, Option<HyphaStatus>) {
-    let health = ExecutionHealth::default();
-    let decision = match record_action(running, 7, health.recorded(CallbackAction::from(result))) {
+/// The decision for `result` while the node runs or not.
+fn read(result: HyphaCallbackResult, running: bool) -> Read {
+    match record_action(running, 7, CallbackAction::from(result)) {
         Progression::Continue => Read::Continue,
         Progression::Stop => Read::Stop,
         Progression::Fail(PortError::Callback { status, .. }) => {
             Read::Fail(HyphaStatus::from_i32(status))
         }
         Progression::Fail(_) => Read::Fail(HyphaStatus::Ok),
-    };
-    let (mut failed, mut last) = (0, 0);
-    health.emit_metrics(&mut |name, value| match name {
-        "node.callback_failures" => failed = value,
-        "node.last_callback_status" => last = i32::try_from(value).unwrap_or(-1),
-        _ => {}
-    });
-    (decision, (failed > 0).then(|| HyphaStatus::from_i32(last)))
+    }
 }
 
 #[test]
-fn an_answer_decides_the_run_and_a_nonzero_status_is_counted_whatever_the_action() {
+fn an_answer_decides_the_run() {
     let answer = |action, status| HyphaCallbackResult { action, status };
     let invalid = HyphaStatus::InvalidState as i32;
     let unknown_action = 77;
     let unknown_status = 999;
     let cases = [
-        (answer(HYPHA_ACTION_CONTINUE, 0), true, Read::Continue, None),
-        (
-            answer(HYPHA_ACTION_CONTINUE, invalid),
-            true,
-            Read::Continue,
-            Some(HyphaStatus::InvalidState),
-        ),
-        (answer(HYPHA_ACTION_STOP, 0), true, Read::Stop, None),
-        (answer(HYPHA_ACTION_STOP, invalid), true, Read::Stop, Some(HyphaStatus::InvalidState)),
+        (answer(HYPHA_ACTION_CONTINUE, 0), true, Read::Continue),
+        (answer(HYPHA_ACTION_CONTINUE, invalid), true, Read::Continue),
+        (answer(HYPHA_ACTION_STOP, 0), true, Read::Stop),
+        (answer(HYPHA_ACTION_STOP, invalid), true, Read::Stop),
         // A failure the callback did not qualify is still a failure.
-        (
-            answer(HYPHA_ACTION_FAIL, 0),
-            true,
-            Read::Fail(HyphaStatus::Backend),
-            Some(HyphaStatus::Backend),
-        ),
-        (
-            answer(HYPHA_ACTION_FAIL, invalid),
-            true,
-            Read::Fail(HyphaStatus::InvalidState),
-            Some(HyphaStatus::InvalidState),
-        ),
+        (answer(HYPHA_ACTION_FAIL, 0), true, Read::Fail(HyphaStatus::Backend)),
+        (answer(HYPHA_ACTION_FAIL, invalid), true, Read::Fail(HyphaStatus::InvalidState)),
         // An unknown action continues; an unknown status is a backend failure.
-        (answer(unknown_action, 0), true, Read::Continue, None),
-        (answer(unknown_action, unknown_status), true, Read::Continue, Some(HyphaStatus::Backend)),
-        (
-            answer(HYPHA_ACTION_FAIL, unknown_status),
-            true,
-            Read::Fail(HyphaStatus::Backend),
-            Some(HyphaStatus::Backend),
-        ),
+        (answer(unknown_action, 0), true, Read::Continue),
+        (answer(unknown_action, unknown_status), true, Read::Continue),
+        (answer(HYPHA_ACTION_FAIL, unknown_status), true, Read::Fail(HyphaStatus::Backend)),
         // A node asked to stop ends the run on any answer that would continue it.
-        (answer(HYPHA_ACTION_CONTINUE, 0), false, Read::Stop, None),
-        (answer(unknown_action, invalid), false, Read::Stop, Some(HyphaStatus::InvalidState)),
-        (
-            answer(HYPHA_ACTION_FAIL, invalid),
-            false,
-            Read::Fail(HyphaStatus::InvalidState),
-            Some(HyphaStatus::InvalidState),
-        ),
+        (answer(HYPHA_ACTION_CONTINUE, 0), false, Read::Stop),
+        (answer(unknown_action, invalid), false, Read::Stop),
+        (answer(HYPHA_ACTION_FAIL, invalid), false, Read::Fail(HyphaStatus::InvalidState)),
     ];
-    for (result, running, decision, kept) in cases {
-        assert_eq!(read(result, running), (decision, kept), "{result:?}, running {running}");
+    for (result, running, decision) in cases {
+        assert_eq!(read(result, running), decision, "{result:?}, running {running}");
     }
 }
 

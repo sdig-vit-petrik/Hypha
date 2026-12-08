@@ -301,7 +301,8 @@ void SubscriberHandle::release()
     this->subscription->active.store(false, std::memory_order_release);
     HyphaNode* node = nodeHandle();
     const bool isRegistered = this->subscription->executorId != 0;
-    if (node != nullptr && isRegistered) {
+    const bool isSameSession = this->subscription->generation == sessionGeneration();
+    if (node != nullptr && isRegistered && isSameSession) {
         HyphaWaitSet* waitset = defaultWaitSet();
         if (waitset != nullptr) {
             const ::HyphaStatus status =
@@ -416,6 +417,7 @@ std::expected<SubscriberHandle, Status> attachSubscription(
         held->subscriber.reset();
         return std::unexpected(Status::InvalidState);
     }
+    held->generation = sessionGeneration();
     auto*           retained = new ffi::SubscriptionPtr(held);
     HyphaAttachment record{};
     record.kind = HYPHA_ATTACH_SUBSCRIPTION;
@@ -492,7 +494,8 @@ void TimerHandle::release()
     this->timer->active.store(false, std::memory_order_release);
     HyphaNode* node = nodeHandle();
     const bool isRegistered = this->timer->executorId != 0;
-    if (node != nullptr && isRegistered) {
+    const bool isSameSession = this->timer->generation == sessionGeneration();
+    if (node != nullptr && isRegistered && isSameSession) {
         HyphaWaitSet* waitset = defaultWaitSet();
         if (waitset != nullptr) {
             const Status status = hypha_waitset_detach(waitset, this->timer->executorId);
@@ -520,6 +523,7 @@ std::expected<TimerHandle, Status> createTimer(Duration period, std::function<vo
     }
     const uint64_t periodNanos = period.nanos() > 0 ? static_cast<uint64_t>(period.nanos()) : 0U;
     held->attachmentRef = held;
+    held->generation = sessionGeneration();
     HyphaAttachment record{};
     record.kind = HYPHA_ATTACH_TIMER;
     record.period_nanos = periodNanos;

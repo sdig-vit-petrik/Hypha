@@ -265,6 +265,70 @@ TEST_F(HandleLifetimeFixture, SubscriberHandleReplacedByAnEmptyHandleStops)
     EXPECT_EQ(values.size(), 1U);
 }
 
+// Attachment ids restart for each WaitSet. A handle that outlives its node must not detach
+// the registration of the next node that has the same id.
+TEST_F(HandleLifetimeFixture, TimerOfAnEarlierNodeDoesNotDetachASubscriptionOfTheNext)
+{
+    const std::string topic = testTopic("handle_lifetime_stale_timer");
+
+    std::optional<hypha::Node>  first;
+    hypha::backend::TimerHandle staleTimer;
+    int                         fired = 0;
+    first.emplace("handle_lifetime_first");
+    staleTimer = hypha::require(hypha::backend::createTimer(100_ms, CountingCallback{&fired}));
+    ASSERT_TRUE(staleTimer.isValid());
+    first.reset();
+
+    this->node.emplace("handle_lifetime_second");
+    auto             publisher = hypha::Node().advertise<Reading>(hypha::Topic{topic});
+    std::vector<int> values;
+    auto             subscriber = hypha::backend::subscribeWithQos<Reading>(
+        topic, hypha::backend::defaultSubscriberQos(8), ReadingCollector{&values}
+    );
+    ASSERT_TRUE(subscriber.has_value());
+
+    staleTimer = hypha::backend::TimerHandle();
+
+    ASSERT_TRUE(publisher.publish(Reading{1, "after"}));
+    EXPECT_TRUE(hypha_test::runUntil(*node, [&] {
+        return !values.empty();
+    }));
+    EXPECT_EQ(values.size(), 1U);
+}
+
+TEST_F(HandleLifetimeFixture, SubscriberOfAnEarlierNodeDoesNotDetachATimerOfTheNext)
+{
+    const std::string topic = testTopic("handle_lifetime_stale_sub");
+
+    std::optional<hypha::Node>       first;
+    hypha::backend::SubscriberHandle staleSubscriber;
+    std::vector<int>                 staleValues;
+    first.emplace("handle_lifetime_first");
+    {
+        auto publisher = first->advertise<Reading>(hypha::Topic{topic});
+        auto subscribed = hypha::backend::subscribeWithQos<Reading>(
+            topic, hypha::backend::defaultSubscriberQos(8), ReadingCollector{&staleValues}
+        );
+        ASSERT_TRUE(subscribed.has_value());
+        staleSubscriber = std::move(*subscribed);
+    }
+    ASSERT_TRUE(staleSubscriber.isValid());
+    first.reset();
+
+    this->node.emplace("handle_lifetime_second");
+    int  fired = 0;
+    auto timer = hypha::require(hypha::backend::createTimer(100_ms, CountingCallback{&fired}));
+    ASSERT_TRUE(timer.isValid());
+
+    staleSubscriber = hypha::backend::SubscriberHandle();
+
+    advance(150_ms);
+    EXPECT_TRUE(hypha_test::runUntil(*node, [&] {
+        return fired >= 1;
+    }));
+    EXPECT_EQ(fired, 1);
+}
+
 /// A step that holds `token`, so a test can see when its cycle releases it.
 struct TokenStep
 {

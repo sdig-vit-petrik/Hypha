@@ -138,8 +138,8 @@ std::vector<uint8_t> wireOf(M message, uint32_t seq)
 /// The property over every loanable standard type, the 15 the generator marks. It holds the
 /// payload bytes; that the headers agree but for the sequence and the send times (magic,
 /// flags, schema hash, publisher id and payload_len equal) is held at the transport, by
-/// hypha_iceoryx2's a_shrunk_loan_sends_the_frame_of_a_loan_of_its_kept_size. For each of
-/// capacities 0, 1, 3 and 1001 elements, and each of used = all, 0 and half:
+/// the shrunk-loan tests of hypha_shm. For each of capacities 0, 1, 3 and 1001 elements,
+/// and each of used = all, 0 and half:
 /// the loan's frame, and the frame of publish(msg) for the same message right after it,
 /// both equal the reference encoding, with consecutive header.seq.
 template <typename M>
@@ -393,7 +393,7 @@ TEST_F(TypedLoanContract, HeadChangesOfTheSameLengthsAreSentAndOthersRefused)
     EXPECT_EQ(seen[1], wireOf(expected, 1));
 }
 
-// An unwritten loan sends zeros (iceoryx2 fills the loan), never the bytes of an earlier frame.
+// An unwritten loan sends zeros, never the bytes of an earlier frame.
 TEST_F(TypedLoanContract, AnUnwrittenLoanSendsZerosNotAnEarlierFrame)
 {
     const std::string                 topic = testTopic("/image");

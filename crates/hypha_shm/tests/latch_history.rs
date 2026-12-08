@@ -1,5 +1,4 @@
 //! A latched publisher hands its last sample to a late subscriber, once; an unlatched one nothing.
-#![cfg(target_os = "linux")]
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

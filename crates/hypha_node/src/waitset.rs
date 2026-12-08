@@ -16,7 +16,7 @@ pub use turn::Turn;
 pub mod callbacks;
 use callbacks::{invoke_data, invoke_interval};
 pub mod configuration;
-pub use configuration::{WaitSetLease, node_default_waitset};
+pub use configuration::{WaitSetLease, node_default_waitset, waitset_turns};
 pub(crate) use configuration::{WaitSetSlot, attach_framework_input};
 pub mod registrations;
 pub use registrations::{
@@ -39,7 +39,6 @@ use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
 use hypha_core::port::dispatch::{AttachmentId, FIRST_DISPATCHER_IDENTIFIER, StopReason};
 
 use crate::node::HyphaNode;
-use crate::node_state::ExecutionHealth;
 use crate::status::{CallbackAction, Error, HyphaStatus};
 use crate::subscriber::{
     FrameIdentity, HyphaSampleIdentity, HyphaSubscriber, ReceiveFailure, host_now_nanos,
@@ -108,8 +107,6 @@ pub struct HyphaWaitSet {
     /// a callback's detach can tell a known registration from an unknown one.
     live: RefCell<Vec<AttachmentId>>,
     input_sources: RefCell<Vec<Weak<crate::cycle::CycleInputSource>>>,
-    /// The node's execution counters, shared from this `WaitSet`'s creation.
-    pub(crate) health: Arc<ExecutionHealth>,
 }
 
 /// The cycles a `WaitSet` owns; nothing holds a cycle's address, so it may move in the list.

@@ -22,6 +22,7 @@ mod tests {
     use super::process_lives;
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call kill")]
     fn this_process_lives_and_no_ordinary_process_has_id_0_or_1() {
         assert!(process_lives(std::process::id()));
         assert!(!process_lives(0));

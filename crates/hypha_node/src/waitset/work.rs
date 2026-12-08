@@ -330,7 +330,7 @@ impl<'a> CallbackDispatcher<'a> {
     /// Call the callback of the subscription of `work`, timed as a callback is.
     fn run_sample(&mut self, work: &mut SampleWork) -> CallbackAction {
         let budget = callback_budget(self.node.slow_callback_ms, None);
-        let (warn_interval, health, set) = (self.warn_interval_nanos, self.health, self.set);
+        let (warn_interval, set) = (self.warn_interval_nanos, self.set);
         let Some(registration) = self.find(work.attachment) else {
             // COVERAGE: the sample was received from this registration just before, and a
             // detach only marks it until the run ends; a missing one fails the run.
@@ -343,7 +343,7 @@ impl<'a> CallbackDispatcher<'a> {
         };
         let (result, slow) =
             timed(warnings, Subject::Topic(&subscriber.topic), budget, warn_interval, || {
-                invoke_data(health, callback, &work.sample, work.received_nanos, set)
+                invoke_data(callback, &work.sample, work.received_nanos, set)
             });
         work.slow = slow;
         result
@@ -504,8 +504,7 @@ impl<'a> CallbackDispatcher<'a> {
     /// End the step of `work` and turn its answer into the run's decision.
     fn finish_step(&mut self, work: StepWork<'a>) -> Progression {
         let StepWork { attachment, cycle, from, refused, timing } = work;
-        let action = refused.unwrap_or_else(|| crate::cycle::step_end(cycle, self.set));
-        let result = self.health.recorded(action);
+        let result = refused.unwrap_or_else(|| crate::cycle::step_end(cycle, self.set));
         if let Some((started, period)) = timing {
             let budget = callback_budget(self.node.slow_callback_ms, Some(period.unsigned_abs()));
             let interval = self.warn_interval_nanos;

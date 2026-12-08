@@ -2,8 +2,8 @@
 
 use super::work::RunState;
 use super::{
-    AttachmentId, CallbackWarnings, Dispatcher, Duration, EventOutcome, ExecutionHealth, HyphaNode,
-    HyphaStatus, HyphaWaitSet, Instant, Progression, Registration, Target, Turn,
+    AttachmentId, CallbackWarnings, Dispatcher, Duration, EventOutcome, HyphaNode, HyphaStatus,
+    HyphaWaitSet, Instant, Progression, Registration, Target, Turn,
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::status::{CallbackAction, Error};
@@ -44,8 +44,6 @@ pub(super) struct CallbackDispatcher<'a> {
     pub(super) framework_backlog: bool,
     pub(super) warn_interval_nanos: u64,
     pub(super) slow_callbacks: u64,
-    /// Counts every callback answer, over every run of every `WaitSet` on the node.
-    pub(super) health: &'a ExecutionHealth,
     pub(super) due: Vec<Due>,
     /// The index in `due` of the item that comes next.
     pub(super) due_index: usize,
@@ -83,10 +81,9 @@ fn find_cycle(cycles: &[Cycle], id: CycleId) -> Result<&Cycle, Error> {
 }
 
 impl CallbackDispatcher<'_> {
-    /// Add slow callbacks to this run's report and to the node's health.
+    /// Add slow callbacks to this run's report.
     pub(super) fn count_slow(&mut self, slow: u64) {
         self.slow_callbacks = self.slow_callbacks.wrapping_add(slow);
-        self.health.add_slow_callbacks(slow);
     }
 
     /// Run `run` on the state of `attachment`, which `state_of` finds in its target (#282).
@@ -332,8 +329,8 @@ impl Dispatcher for CallbackDispatcher<'_> {
         for cycle in self.cycles {
             crate::cycle::check_input_publishers(cycle, now_nanos);
         }
-        // Every dispatch sweep ends here, so an unbounded run is observed too.
-        self.health.record_sweep_end();
+        // Every dispatch sweep ends here, so an unbounded run is counted too.
+        self.node.turns.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Progression::Continue
     }
 

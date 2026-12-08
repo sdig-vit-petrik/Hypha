@@ -1,7 +1,6 @@
-//! A publisher's pool is sparse, as iceoryx2's are: a pool larger than the free `/dev/shm`
+//! A publisher's pool is sparse: a pool larger than the free `/dev/shm`
 //! is created with a warning, it costs only the slots it uses, and a slot that finds no room
 //! fails its loan (`ResourceLimit`) instead of raising SIGBUS.
-#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
@@ -9,7 +8,7 @@ use support::sealed_send;
 use support::test_log::{install, logged};
 
 use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use hypha_core::port::{PUBLISHER_LOANED_SAMPLES, PayloadCapacity, PortError, TopicSpec};
 use hypha_shm::{Transport, qos};
@@ -25,8 +24,14 @@ fn a_pool_larger_than_the_free_shared_memory_costs_only_the_slots_it_uses() {
     let policy = qos::default_policy();
     let subscribers = qos::subscriber_capacity("/shm_cap", &policy);
     let samples = qos::pool_samples(&policy, subscribers, PUBLISHER_LOANED_SAMPLES);
-    let payload = usize::try_from(free * 2 / u64::try_from(samples).expect("samples fit u64"))
-        .expect("payload fits usize");
+    let Some(payload) =
+        usize::try_from(free.saturating_mul(2) / u64::try_from(samples).expect("samples fit u64"))
+            .ok()
+            .filter(|size| *size <= MAX_PAYLOAD_LEN)
+    else {
+        // A frame cannot say a payload this large: a full pool fits this file system.
+        return;
+    };
     let transport = Transport::with_name(&unique_name("shm_cap")).expect("transport");
     let big = format!("/{}", unique_name("shm_cap_big"));
     let publisher = transport
@@ -82,12 +87,7 @@ fn a_slot_larger_than_the_free_shared_memory_fails_its_loan() {
 
 /// The one segment file of this process's domain whose size exceeds `free`: the big pool.
 fn segment_larger_than(free: u64) -> PathBuf {
-    let domain = hypha_shm::domain::domain().expect("domain");
-    let root = if domain.is_empty() {
-        PathBuf::from("/dev/shm/hypha")
-    } else {
-        Path::new("/dev/shm").join(format!("hypha-{domain}"))
-    };
+    let root = hypha_shm::domain::directory().expect("domain directory");
     std::fs::read_dir(root.join("streams"))
         .expect("streams")
         .flatten()
@@ -97,15 +97,8 @@ fn segment_larger_than(free: u64) -> PathBuf {
         .expect("the big pool's segment")
 }
 
-/// Free bytes of `/dev/shm`, read the way `df` does.
+/// Free bytes of the file system that holds the domain.
 fn shm_free_bytes() -> u64 {
-    let output = std::process::Command::new("df")
-        .args(["--output=avail", "-B1", "/dev/shm"])
-        .output()
-        .expect("df");
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .nth(1)
-        .and_then(|line| line.trim().parse().ok())
-        .expect("df prints the free bytes")
+    let root = hypha_shm::domain::directory().expect("domain directory");
+    hypha_sys::filesystem_space(root).expect("the free space of the domain's file system").free
 }

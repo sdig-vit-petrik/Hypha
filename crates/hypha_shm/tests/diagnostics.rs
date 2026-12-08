@@ -1,7 +1,6 @@
 //! A refusal, or a damaged file of the domain, is reported in the log with what it names,
 //! and the endpoints go on: the publisher past its policy, a reserved topic name, a segment
 //! a subscriber cannot read, a schema record that cannot be removed.
-#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;
@@ -32,12 +31,7 @@ fn segments_of(spec: &TopicSpec) -> Vec<PathBuf> {
     let stream = Stream::of(spec).expect("a stream");
     let name = stream_service_name(&stream.topic, stream.schema_hash);
     let key = hypha_msgdef::md5::md5_hex(name.as_bytes());
-    let domain = hypha_shm::domain::domain().expect("domain");
-    let root = if domain.is_empty() {
-        PathBuf::from("/dev/shm/hypha")
-    } else {
-        PathBuf::from(format!("/dev/shm/hypha-{domain}"))
-    };
+    let root = hypha_shm::domain::directory().expect("domain directory");
     std::fs::read_dir(root.join("streams").join(key))
         .expect("the stream's directory")
         .flatten()

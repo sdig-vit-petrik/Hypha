@@ -40,8 +40,9 @@ pub struct HyphaNode {
     /// this node, 0 for no warning line. `None` leaves each callback its own default
     /// (`hypha_core::dispatch::callback_budget`).
     pub(crate) slow_callback_ms: Option<u32>,
-    /// Execution counters every `WaitSet` on this node adds to.
-    pub(crate) health: std::sync::Arc<crate::node_state::ExecutionHealth>,
+    /// The turns that every `WaitSet` of this node has run to their tick. The tests that count
+    /// wake-ups read it ([`crate::safe::waitset_turns`]); no clock is read for it.
+    pub(crate) turns: std::sync::atomic::AtomicU64,
     /// The checks the application reports about itself, for `~/state`.
     pub(crate) checks: std::sync::Mutex<crate::node_checks::NodeChecks>,
     /// The subscriber and input binding rows `~/state` reads. Endpoints keep a handle to it.
@@ -277,7 +278,7 @@ pub fn node_create(
         drives_clock: std::sync::atomic::AtomicBool::new(false),
         schema: crate::schema::SchemaState::default(),
         slow_callback_ms,
-        health: std::sync::Arc::default(),
+        turns: std::sync::atomic::AtomicU64::new(0),
         checks: std::sync::Mutex::default(),
         introspection,
         left: std::sync::Arc::default(),
@@ -329,7 +330,8 @@ pub fn node_ok(node: &HyphaNode) -> bool {
     node.is_running()
 }
 
-/// Ask the node to stop.
+/// Ask the node to stop. A `WaitSet` of the process that waits is woken, to see it.
 pub fn node_shutdown(node: &HyphaNode) {
     node.running.store(false, Ordering::Release);
+    hypha_sys::bell::ring_all(false);
 }

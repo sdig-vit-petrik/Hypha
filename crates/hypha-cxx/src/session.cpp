@@ -426,36 +426,33 @@ void runFail()
 
 namespace {
 
-void onListedNode(const HyphaNodeInfo* info, void* userData)
+/// One listing of the bus, released when it goes out of scope.
+struct GraphSnapshot
 {
-    const bool missing = info == nullptr || userData == nullptr;
-    if (missing) {
-        return;
-    }
-    auto*           list = static_cast<std::vector<hypha::NodeInfo>*>(userData);
-    hypha::NodeInfo node;
-    node.name = info->name != nullptr ? info->name : "";
-    node.executable = info->executable != nullptr ? info->executable : "";
-    node.pid = info->pid;
-    node.alive = (info->alive != 0);
-    list->push_back(std::move(node));
-}
+    HyphaGraph* graph{nullptr};
+    size_t      nodes{0};
+    size_t      topics{0};
+    Status      status{Status::Ok};
 
-void onListedTopic(const HyphaTopicInfo* info, void* userData)
-{
-    const bool missing = info == nullptr || userData == nullptr;
-    if (missing) {
-        return;
+    /// Every node the registry knows, without streams.
+    GraphSnapshot() : status(::hypha_graph_snapshot_nodes(&graph, &nodes))
+    {
     }
-    static_cast<std::vector<hypha::TopicInfo>*>(userData)->push_back(
-        hypha::TopicInfo{
-            .name = info->name != nullptr ? info->name : "",
-            .schemaHash = info->schema_hash,
-            .publishers = info->publishers,
-            .subscribers = info->subscribers,
-        }
-    );
-}
+
+    /// Every node, and every stream seen from `node`.
+    explicit GraphSnapshot(const HyphaNode* node)
+        : status(::hypha_graph_snapshot(node, &graph, &nodes, &topics))
+    {
+    }
+
+    GraphSnapshot(const GraphSnapshot&) = delete;
+    GraphSnapshot& operator=(const GraphSnapshot&) = delete;
+
+    ~GraphSnapshot()
+    {
+        ::hypha_graph_destroy(graph);
+    }
+};
 
 template <typename Call>
 std::expected<std::vector<uint8_t>, Status> readEncoded(Call call, HyphaNode* node)
@@ -481,17 +478,50 @@ std::expected<std::vector<uint8_t>, Status> readEncoded(Call call, HyphaNode* no
 
 std::vector<hypha::NodeInfo> listNodes()
 {
+    const GraphSnapshot          snapshot;
     std::vector<hypha::NodeInfo> out;
-    ::hypha_list_nodes(onListedNode, &out);
+    if (snapshot.status != Status::Ok) {
+        return out;
+    }
+    out.reserve(snapshot.nodes);
+    for (size_t index = 0; index < snapshot.nodes; ++index) {
+        HyphaNodeInfo info{};
+        if (::hypha_graph_node(snapshot.graph, index, &info) != HYPHA_STATUS_OK) {
+            continue;
+        }
+        out.push_back(
+            hypha::NodeInfo{
+                .name = std::string(info.name, info.name_len),
+                .executable = std::string(info.executable, info.executable_len),
+                .pid = info.pid,
+                .alive = info.alive != 0,
+            }
+        );
+    }
     return out;
 }
 
 std::expected<std::vector<hypha::TopicInfo>, Status> listTopics(HyphaNode* node)
 {
+    const GraphSnapshot snapshot(node);
+    if (snapshot.status != Status::Ok) {
+        return std::unexpected(snapshot.status);
+    }
     std::vector<hypha::TopicInfo> out;
-    const Status                  status(::hypha_list_topics(node, onListedTopic, &out));
-    if (status != Status::Ok) {
-        return std::unexpected(status);
+    out.reserve(snapshot.topics);
+    for (size_t index = 0; index < snapshot.topics; ++index) {
+        HyphaTopicInfo info{};
+        if (::hypha_graph_topic(snapshot.graph, index, &info) != HYPHA_STATUS_OK) {
+            continue;
+        }
+        out.push_back(
+            hypha::TopicInfo{
+                .name = std::string(info.name, info.name_len),
+                .schemaHash = info.schema_hash,
+                .publishers = info.publishers,
+                .subscribers = info.subscribers,
+            }
+        );
     }
     return out;
 }

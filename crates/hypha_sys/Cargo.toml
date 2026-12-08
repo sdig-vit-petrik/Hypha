@@ -1,6 +1,6 @@
 [package]
 name = "hypha_sys"
-description = "The operating-system calls of hypha that need `unsafe`, behind a safe API: the signal handlers, a read-only file map and the parent-death signal of a child."
+description = "The operating-system calls of hypha that need `unsafe`, behind a safe API: the signal handlers and the parent-death signal of a child."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

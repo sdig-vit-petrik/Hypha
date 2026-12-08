@@ -36,14 +36,12 @@ pub struct CycleTime {
     /// Host monotonic time used to evaluate binding ages. Set by the caller.
     pub capture_steady_nanos: i64,
     /// Time between the previous step and this one, on the monotonic clock on host time
-    /// or the framework clock under simulated time. Derived.
-    pub elapsed_nanos: i64,
+    /// or the framework clock under simulated time; `None` before a previous step. Derived.
+    pub elapsed_nanos: Option<i64>,
     /// Periods that passed since the previous step without a step. Set by the caller.
     pub missed_periods: u64,
-    /// True when a previous callback time exists. Derived.
-    pub has_elapsed: bool,
-    /// Header stamp in nanoseconds since the Unix epoch; zero without a stamp. Derived.
-    pub message_stamp_nanos: i64,
+    /// Header stamp in nanoseconds since the Unix epoch; `None` without a stamp. Derived.
+    pub message_stamp_nanos: Option<i64>,
     /// True when the message stamp is present and a `RosTime` can hold it. Derived.
     pub message_stamp_valid: bool,
     /// The data-time cut of a replay step, in framework nanoseconds: only samples stamped
@@ -340,9 +338,8 @@ impl CycleRuntime {
         self.health.observed_steady_nanos = time.capture_steady_nanos;
         self.health.missed_periods = self.health.missed_periods.wrapping_add(time.missed_periods);
         time.callback_start_nanos = callback_start_nanos;
-        time.elapsed_nanos = elapsed.unwrap_or(0);
-        time.has_elapsed = elapsed.is_some();
-        time.message_stamp_nanos = message_stamp.unwrap_or(0);
+        time.elapsed_nanos = elapsed;
+        time.message_stamp_nanos = message_stamp;
         time.message_stamp_valid = message_stamp.is_some_and(message_stamp_fits_ros_time);
 
         emissions.clear();

@@ -1,8 +1,8 @@
 //! The domain of the process: its name, its directory, and the checks of its first use.
 //!
 //! `HYPHA_DOMAIN` names the domain, read once. Unset, the process is in the domain
-//! without a name. The domain `d` lives in `/dev/shm/hypha-d/`, the one without a name in
-//! `/dev/shm/hypha/`. `HYPHA_BOUNDED_MEMORY=1` refuses growable publishers.
+//! without a name. The domain `d` lives in `<root>/hypha-d/`, the one without a name in
+//! `<root>/hypha/`, where `<root>` is `/dev/shm` on Linux and `/tmp` on macOS. `HYPHA_BOUNDED_MEMORY=1` refuses growable publishers.
 
 use std::ffi::OsString;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
@@ -22,8 +22,14 @@ pub const BOUNDED_MEMORY_VARIABLE: &str = "HYPHA_BOUNDED_MEMORY";
 /// The longest domain name.
 pub const MAX_DOMAIN_LENGTH: usize = 32;
 
+/// The directory that holds every domain: the memory file system of Linux. macOS has none,
+/// so a domain there is files of `/tmp`, which every user and sandbox of the host shares.
+#[cfg(target_os = "linux")]
+pub const SHARED_MEMORY_ROOT: &str = "/dev/shm";
+
 /// The directory that holds every domain.
-pub(crate) const SHARED_MEMORY_ROOT: &str = "/dev/shm";
+#[cfg(target_os = "macos")]
+pub const SHARED_MEMORY_ROOT: &str = "/tmp";
 
 /// The name of the directory of the domain without a name, and the start of every other.
 pub(crate) const DIRECTORY_STEM: &str = "hypha";
@@ -95,7 +101,7 @@ fn parse_bounded_memory(variable: Option<OsString>) -> Result<bool, String> {
 }
 
 /// Create the domain directory if needed, and refuse one this process may not share: one
-/// owned by another user or group, or not a directory.
+/// owned by another user or group, open to a group or others, or not a directory.
 pub(crate) fn prepare_directory(directory: &Path) -> Result<(), String> {
     match std::fs::DirBuilder::new().mode(0o700).create(directory) {
         Ok(()) => {}
@@ -113,7 +119,10 @@ pub(crate) fn prepare_directory(directory: &Path) -> Result<(), String> {
         return Err(format!("hypha: {} is not a directory; remove it", directory.display()));
     }
     let (uid, gid) = hypha_sys::shm::effective_ids();
-    if metadata.uid() != uid || metadata.gid() != gid {
+    // A BSD file system gives a new directory the group of its parent (`/tmp`: wheel), so on
+    // macOS the owner alone says whose directory it is; mode 0700 keeps every group out.
+    let group_differs = cfg!(not(target_os = "macos")) && metadata.gid() != gid;
+    if metadata.uid() != uid || group_differs {
         return Err(format!(
             "hypha: the domain directory {} belongs to uid {} gid {}, not to this process's uid {uid} \
              gid {gid}: every process of a domain runs as the same numeric user and group (a container \
@@ -121,6 +130,17 @@ pub(crate) fn prepare_directory(directory: &Path) -> Result<(), String> {
             directory.display(),
             metadata.uid(),
             metadata.gid()
+        ));
+    }
+    // A mode set at creation (0700) is cut by the umask only to a narrower one, so a group or
+    // other bit is another's `chmod`, or a directory made by another program.
+    if metadata.mode() & 0o077 != 0 {
+        return Err(format!(
+            "hypha: the domain directory {} has mode {:o}: it must allow its owner alone (0700); \
+             run `chmod 700 {}`",
+            directory.display(),
+            metadata.mode() & 0o7777,
+            directory.display()
         ));
     }
     for sub in ["nodes", "streams", "waitsets", "schemas"] {
@@ -163,7 +183,7 @@ pub fn domain() -> Result<&'static str, PortError> {
 ///
 /// # Errors
 /// As [`domain`].
-pub(crate) fn directory() -> Result<&'static Path, PortError> {
+pub fn directory() -> Result<&'static Path, PortError> {
     domain_state().map(|domain| domain.directory.as_path())
 }
 
@@ -186,15 +206,15 @@ mod tests {
 
     #[test]
     fn a_domain_has_its_own_directory_and_no_name_begins_another() {
-        let root = Path::new("/dev/shm");
-        assert_eq!(directory_of(root, ""), Path::new("/dev/shm/hypha"));
-        assert_eq!(directory_of(root, "t_1"), Path::new("/dev/shm/hypha-t_1"));
+        let root = Path::new("/shared");
+        assert_eq!(directory_of(root, ""), Path::new("/shared/hypha"));
+        assert_eq!(directory_of(root, "t_1"), Path::new("/shared/hypha-t_1"));
         for domain in ["", "t", "t_1", "robot"] {
             let directory = directory_of(root, domain);
             let name = directory.file_name().and_then(|name| name.to_str()).expect("name");
             assert_eq!(domain_of_directory(name), Some(domain));
         }
-        for foreign in ["hyphax", "hypha-", "hypha-Bad", "iox2_x", "hypha_t"] {
+        for foreign in ["hyphax", "hypha-", "hypha-Bad", "other_x", "hypha_t"] {
             assert_eq!(domain_of_directory(foreign), None, "{foreign}");
         }
     }
@@ -259,18 +279,49 @@ mod tests {
         std::fs::remove_dir_all(root).expect("remove");
     }
 
+    /// An existing domain directory with a group or other permission bit is refused with the
+    /// message of a foreign owner; mode 0700 passes.
+    #[test]
+    fn a_domain_directory_open_to_a_group_or_others_is_refused() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = scratch("modes");
+        let directory = root.join("domain");
+        for (mode, refused) in
+            [(0o700, false), (0o750, true), (0o770, true), (0o705, true), (0o701, true)]
+        {
+            std::fs::create_dir_all(&directory).expect("create");
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(mode))
+                .expect("chmod");
+            let result = prepare_directory(&directory);
+            if refused {
+                let message = result.expect_err(&format!("{mode:o}"));
+                assert!(message.contains("has mode"), "{mode:o}: {message}");
+                assert!(message.contains(&directory.display().to_string()), "{message}");
+            } else {
+                assert_eq!(result, Ok(()), "{mode:o}");
+            }
+            std::fs::remove_dir_all(&directory).expect("remove");
+        }
+        std::fs::remove_dir_all(root).expect("remove");
+    }
+
     /// A sub-directory that cannot be created fails the domain's first use with the path.
     /// The domain directory is as long as a path may be, so `<directory>/nodes` is too long.
     #[test]
     fn a_sub_directory_the_system_refuses_fails_the_domain_with_its_path() {
-        let root = scratch("long");
+        // Resolved: a symlink in the path (`/var` on macOS) would lengthen it for the system.
+        let root = std::fs::canonicalize(scratch("long")).expect("a resolved root");
         let mut deep = root.clone();
-        while deep.as_os_str().len() + 201 < 4090 {
+        // The longest path of the system, less room for "/nodes" to be too long.
+        let longest: usize = if cfg!(target_os = "macos") { 1018 } else { 4090 };
+        while deep.as_os_str().len() + 201 < longest {
             deep.push("d".repeat(200));
         }
-        let rest = 4090_usize.saturating_sub(deep.as_os_str().len() + 1);
+        let rest = longest.saturating_sub(deep.as_os_str().len() + 1);
         deep.push("e".repeat(rest));
         std::fs::create_dir_all(&deep).expect("a directory of the longest path");
+        std::fs::set_permissions(&deep, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .expect("a private domain directory");
         let refused = prepare_directory(&deep).expect_err("its sub-directories are too long");
         assert!(refused.starts_with("hypha: cannot create "), "{refused}");
         assert!(refused.contains("nodes"), "{refused}");

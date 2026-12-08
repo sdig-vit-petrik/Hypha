@@ -7,7 +7,9 @@ use crate::naming::camel_to_snake;
 use crate::put;
 use hypha_msgdef::constant::{ConstantValue, constant_value};
 use hypha_msgdef::resolve::ServiceIdentity;
-use hypha_msgdef::spec::{Constant, Field, FieldType, MessageSpec, Multiplicity, ServiceSpec};
+use hypha_msgdef::spec::{
+    Constant, Field, FieldType, Kind, MessageSpec, Multiplicity, ServiceSpec,
+};
 
 /// The Rust sources generated for one service.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,33 +241,14 @@ fn base_type(field_type: &FieldType) -> String {
     }
 }
 
-/// Bytes one element of `field_type` occupies on the wire, when that is a constant.
-fn fixed_width(field_type: &FieldType) -> Option<usize> {
-    match field_type {
-        FieldType::Bool
-        | FieldType::Byte
-        | FieldType::Char
-        | FieldType::Int8
-        | FieldType::UInt8 => Some(1),
-        FieldType::Int16 | FieldType::UInt16 => Some(2),
-        FieldType::Int32 | FieldType::UInt32 | FieldType::Float32 => Some(4),
-        FieldType::Int64
-        | FieldType::UInt64
-        | FieldType::Float64
-        | FieldType::Time
-        | FieldType::Duration => Some(8),
-        FieldType::Text | FieldType::Message(_) => None,
-    }
-}
-
 /// True for an unsigned byte element (`char`, `uint8`), copied as one slice.
 fn is_unsigned_byte(field_type: &FieldType) -> bool {
-    matches!(field_type, FieldType::Char | FieldType::UInt8)
+    field_type.kind() == Kind::Unsigned && field_type.width() == Some(1)
 }
 
 /// True for a signed byte element (`byte`, `int8`), read as one slice and converted to `i8`.
 fn is_signed_byte(field_type: &FieldType) -> bool {
-    matches!(field_type, FieldType::Byte | FieldType::Int8)
+    field_type.kind() == Kind::Signed && field_type.width() == Some(1)
 }
 
 fn emit_impl(out: &mut String, spec: &MessageSpec, md5: &str) {

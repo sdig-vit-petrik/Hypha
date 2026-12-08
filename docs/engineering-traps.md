@@ -15,29 +15,16 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   guard against a hang, in whole seconds; nextest ends a test after 180 s. A latency
   figure is a measurement (`hypha load`, `cargo bench`), not a pass/fail test, and a flaky timing
   test is rewritten, never given a wider window or a per-platform one (#64).
-- Every limit has one source: the domain `Config`, a service policy or `EventLimits`. Any other builder that calls a limit setter is a bug.
-  Publish-subscribe, event and RPC limits, safe overflow with `DiscardData`, the one-sample
-  history and the expired-connection buffer live in `crates/hypha_iceoryx2/src/domain.rs` and follow
-  `rmw_iceoryx2`. A publisher's allocation strategy and payload capacity are its own, not a
-  service limit, so the transport sets them on each publisher. Two kinds of service set limits
-  that depend on the service, each from one place: a data service takes its policy
-  (`qos.rs`: the publishers, subscribers and depth it admits), and an event service takes
-  `EventLimits` (`notification.rs`), a topic's from its data service and a `WaitSet` control
-  service 1 / 1 / 1. The 128 ports of the `Config` are for the graph event only: a notifier
-  keeps 1.3 KB of heap per listener its service allows, which was 160 KB in every publisher
-  while topics took the 128. Every process in a domain loads the same `Config`, and every
-  creator stamps its policy on the service, so every creator creates the same service
-  whatever the start order. A subscriber sets only `buffer_size` (unset: the service's
-  `max_depth`, 32 for `default`), and a larger one is refused with `ResourceLimit`.
-  A stale segment keeps old limits and fails the open; run `hypha clean` with the domain stopped
-  (`./clean-shm.sh` for every domain of the host) after changing a value or upgrading hypha.
-- **On macOS and Windows (`hypha_iceoryx2`), a growable publisher keeps bookkeeping of 8 bytes
-  per pool sample for each of 255 segments, and reserves its pool at its first slot size.**
-  iceoryx2's `PowerOfTwo` allocation sizes its bookkeeping for every segment it could create:
-  the publisher's reference counters and segment table, and each subscriber connection's
-  segment table and used-chunk list. On Linux (`hypha_shm`), a growable publisher creates one
-  segment at its initial slot size and replaces it on growth, with no per-growth bookkeeping
-  table. The publisher's pool size is `subscribers × (max_depth + 2) + 1 + loans`
+- Every limit has one source: the stream's policy (`hypha_core::port::qos`). The creator
+  stamps it, with its node's name, in the stream's control segment, and every opener is
+  checked against the stamp, so every creator creates the same stream whatever the start
+  order. A publisher's allocation strategy and payload capacity are its own, not part of
+  the policy. A subscriber sets only `buffer_size` (unset: the policy's `max_depth`, 32 for
+  `default`), and a larger one is refused with `ResourceLimit`. A stale segment keeps old
+  limits and fails the open; run `hypha clean` with the domain stopped (`./clean-shm.sh`
+  for every domain of the host) after changing a value or upgrading hypha.
+- **A growable publisher reserves its pool at its first slot size.** It creates one segment
+  at its initial slot size and replaces it on growth. The publisher's pool size is `subscribers × (max_depth + 2) + 1 + loans`
   (`qos::pool_samples`), where `subscribers` is `max_subscribers` plus the 3 reserved observer
   slots (`qos::subscriber_capacity`). For the `default` policy that is 649 samples; for the
   framework topics 1,091 samples. The initial slot size is 4096 B unless the endpoint names
@@ -45,14 +32,14 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   of 200 B messages reserves 20 times what it uses. A past-the-limit growth fails the loan
   (`OutOfMemory`). A variable-size endpoint is growable unless it names a byte limit
   (`max_payload_dynamic`, or `PayloadCapacity::Bounded` in Rust); a bounded one reserves
-  address space of samples × limit (on Linux, sparse by default or preallocated up front under
+  address space of samples × limit (sparse by default, or preallocated up front under
   `HYPHA_BOUNDED_MEMORY=1`). A fixed-size type is bounded to its exact size from its
   definition whatever is asked. Measure before naming a limit on a publisher that does not need
   one, and before making a large-payload publisher growable.
-  A growable publisher's growth is not checked against the free space of `/dev/shm`.
-- **An undeclared publisher creates the service with the `default` policy, and a subscriber that
+  A growable publisher's growth is not checked against the free space of the shared-memory directory.
+- **An undeclared publisher creates the stream with the `default` policy, and a subscriber that
   declares nothing never creates one.** A publisher with no declared policy adopts whatever
-  service exists, and creates `default` (depth 32, 16 subscribers, 8 publishers) when none does.
+  stream exists, and creates `default` (depth 32, 16 subscribers, 8 publishers) when none does.
   A framework topic (`/clock`, `/clock_progress`) is created with the framework's
   limits (32 / 32 / 32) by whichever process opens it first, because `qos::FRAMEWORK_TOPICS`
   names it: the `/clock_progress` input of a node asks for depth 32 (one report per node), and a
@@ -61,86 +48,34 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   subscribes first waits until `BusNode::list_topics` lists the topic. The creator's policy then
   binds every later endpoint: an endpoint that declares a different policy is refused with
   `QosMismatch`.
-- macOS has no `/dev/shm`, and the transport still works. iceoryx2 keeps
-  every resource under `/tmp/iceoryx2` there and reaches shared memory through
-  `shm_open`, which no directory exposes. Do not read the absent `/dev/shm` as
-  a broken environment: bus-backed tests run normally. Look for stale
-  `iox2*` under `/tmp/iceoryx2` on macOS, not `/dev/shm`.
-- A node with a few dozen ports needs more than 256 open files. iceoryx2 holds
-  several descriptors per service (shared memory, static configuration, event
-  sockets): the `control_manager` of the MRS port held about 320. A macOS terminal starts
-  processes with a soft limit of 256, and past it every service creation fails with
-  `InternalFailure`, which names no cause. The first use of the domain therefore
-  raises the soft limit to the hard limit, at most 10240 (macOS `OPEN_MAX`), in
-  `crates/hypha_iceoryx2/src/preflight.rs`. It warns when that fails. A hard limit
-  that is itself too low (`ulimit -n 256` in bash sets both) still fails with
-  `InternalFailure`. A tmux
-  server passes its own limits to every window.
-- A domain prefix must not begin another. iceoryx2 lists a domain's services by
-  file-name prefix. With `iox2_<domain>_`, a default-domain tool (`iox2_`) listed every
-  domain's services: long names warned `violates the naming rule.
-  [ExceedsMaximumLength]`, short ones were read as its own; domain `t` listed `t_1`.
-  A domain's prefix is `iox2-<domain>-` (`domain_prefix` in
-  `crates/hypha_iceoryx2/src/domain.rs`): `-` is in no domain name.
-- **Stale `/dev/shm/iox2*` survives rebuilds.** A `PortError::Backend(...)` right
-  after a capacity or version change is usually stale shared memory, not code.
-  Dead-node cleanup is hypha's. The domain `Config`
-  (`crates/hypha_iceoryx2/src/domain.rs`) turns `cleanup-dead-nodes-on-creation`,
-  `cleanup-dead-nodes-on-destruction` and `cleanup-dead-nodes-on-open` off, and reads
-  no host `iceoryx2.toml`. A node that starts reclaims the nodes iceoryx2 reports
-  `Dead` that have its own name, and every dead CLI tool node (`_hyphacli_<tool>`;
-  `transport.rs::reclaim_dead_nodes`). A dead application node of another name
+- macOS has no `/dev/shm`, and the transport still works. `hypha_shm` keeps a domain under
+  `/tmp/hypha[-<domain>]` there, as plain files mapped shared. Do not read the absent
+  `/dev/shm` as a broken environment: bus-backed tests run normally. Look for stale
+  domains under `/tmp/hypha*` on macOS, not `/dev/shm`.
+- **A stale domain survives rebuilds.** A `PortError::Backend(...)` right
+  after a capacity or version change is usually stale shared memory, not code (code 22:
+  a segment of another build). Dead-node cleanup is hypha's. A node that starts reclaims the
+  dead nodes that have its own name, and every dead CLI tool node (`_hyphacli_<tool>`;
+  `reclaim_dead_nodes` in `hypha_shm/src/discovery.rs`). A dead application node of another name
   stays listed, so the tools show the crash, and keeps its ports: a topic whose
   slots it holds stays full until the node restarts or the domain is wiped.
-  This does not remove the need for `hypha clean`: a segment whose owning
-  process is still alive but wedged is not `Dead`, a node iceoryx2 reports as
-  `Inaccessible` is left untouched, and a dead node whose name never returns is
-  never reclaimed. A dead node is removed by `hypha clean` of its stopped domain;
+  `hypha_shm` frees the entries of any dead node of a stream when a port is added to
+  it, so a full stream needs no `hypha clean` (#678).
+  This does not remove the need for `hypha clean`: a node whose process is alive but
+  wedged is not dead, a node of another user is left untouched, and a dead node whose
+  name never returns is never reclaimed. A dead node is removed by `hypha clean` of its stopped domain;
   a wedged process keeps its domain in use until it is stopped (or
   `./clean-shm.sh --force` kills it).
   A dead CLI tool node is reclaimed by any node creation in the domain, not only
   in the process that kills it. A test that kills one and inspects the registry
   can therefore be reaped early by another process's node creation in its domain,
   one reason every nextest process runs in a domain of its own (below).
-- **Two endpoints opening one service at the same moment is normal, and the
-  backend reports it as an error.** iceoryx2 answers `HangsInCreation`,
-  `IsBeingCreatedByAnotherInstance`, `IsMarkedForDestruction` or `SystemInFlux`
-  while another endpoint is working on the same service. iceoryx2 waits up to its
-  own `creation_timeout` inside an attempt (1 s by default in 0.10; the same setting
-  bounds connection setup, so hypha leaves it alone). Nodes that start together fail
-  together and then retry together, so the wait between attempts is offset per
-  endpoint. `crates/hypha_iceoryx2/src/service_open.rs` holds the one retry: no new
-  attempt starts 500 ms after the first, and the node lock is held for one attempt
-  only. A retry is logged at DEBUG (`hypha/transport`, "is in use by another endpoint,
-  attempt N"); a WARN for the normal start of a publisher and a subscriber reads as a
-  fault. An open that outlasts the window is logged once at ERROR by its caller, with the
-  cause. Every `open_or_create` site goes through it. Do not add an `open_or_create` that
-  bypasses it, and do not widen the retry to a state that cannot change — an
-  incompatible type or capacity must still fail at once.
-- **`ServiceInCorruptedState` on an event service is usually contention, not
-  corruption.** A service is created and released in two steps: a static part
-  and a dynamic part. An endpoint that reads the pair while another endpoint is
-  between those two steps — creating them, or releasing them as its last
-  endpoint drops — gets this state, and it clears by itself. It therefore
-  belongs in `event_is_transient` and goes through the same bounded retry as
-  every other overlap state; only an exhausted retry reports `Backend(22)`.
-  Before this, node churn on a shared event service refused roughly one
-  endpoint in twenty-five under four concurrent workers, and the failure looked
-  like shared-memory corruption.
-  `crates/hypha_iceoryx2/tests/event_service_creation_race.rs` holds it as a
-  test.
-- A wildcard subscription resolves its pattern once, at creation. One
-  discovery pass calls `iceoryx2::Service::list`, which builds every service's
-  node states while it enumerates, so the cost is O(services x nodes)
-  file-lock probes and grows with the machine, not with the subscription:
-  57 ms at 40 topics, 175 ms at 120. It therefore runs in
-  `Iox2Subscriber::new_wildcard` and never on the receive path, which is a
-  plain round robin over a fixed set. Do not put discovery back into
-  `try_receive` -- not on a timer either. Repeating it at 50 ms cost
-  `fluid_view` 99.4 % of a core with 40 particles (95 % inside
-  `Service::list`, while the 40 publishers together cost 6 %) and `hypha top`
-  61.6 %; pacing it to 2 s traded that for a 766 ms frame stall every
-  ceiling. A failed enumeration refuses the subscription, because a partial
+- A wildcard subscription resolves its pattern once, at creation. Matching lists every
+  stream of the machine, so the cost grows with the machine, not with the subscription.
+  It therefore runs when the subscriber is created and never on the receive path, which is
+  a plain round robin over a fixed set. Do not put discovery back into `try_receive`, not on
+  a timer either: repeated at 50 ms it took most of a core in a node with 40 publishers and
+  in `hypha top`. A failed enumeration refuses the subscription, because a partial
   one would silently follow only some matching topics for the life of the
   subscription.
   A node that must follow a topic created later lists topics itself and
@@ -149,62 +84,45 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   writes a second matcher. `hypha_core::port::is_valid_topic_pattern` owns which
   patterns are accepted: a `*` must be a whole segment, and `**` only the last
   one. `open_subscriber` refuses any other pattern with `InvalidTopic`. `apps/` owns topic-following
-  behavior in tools and the ROS bridge. `crates/hypha_iceoryx2/tests/wildcard_topic_lifecycle.rs`
+  behavior in tools and the ROS bridge. `crates/hypha_shm/tests/wildcard_topic_lifecycle.rs`
   holds both halves of the contract.
-  A wildcard subscription is itself an endpoint of every service it follows,
-  so a service never disappears from a scan while the subscription holds it.
-  Do not add code that reaps a topic when its service vanishes: it cannot
-  run.
-- Several nodes reclaim one dead node at once. Two nodes that start
-  together can both reclaim the same dead node: two runs of a CLI tool, or any
-  two starts and a dead CLI tool node. iceoryx2 lets one process clean it; the
-  other waits up to `RECLAIM_TIMEOUT` (1 s) and then finds it clean. In one
-  process only one thread reclaims at a time, so `hypha top`'s schema resolvers,
-  which start together, wait for each other. A reclaim that fails for the node's
-  own dead run stops the node from starting (`Backend`, code 41), because the run
-  still holds the name's ports. A dead CLI tool node's failed reclaim is logged at
-  `Error` with its name and pid, and the new node still starts. A reclaim that
-  fails because another process reclaimed the node first is not a failure.
+- A reclaim that fails for the node's own dead run stops the node from starting
+  (`Backend`, code 41), because the run still holds the name's ports. A dead CLI tool
+  node's failed reclaim is logged at `Error` with its name and pid, and the new node still
+  starts. Reclaims run under the registry lock, one at a time.
 - An undeclared subscriber takes only the reserved observer slots. A monitoring
   tool that opens `**` cannot take the policy's slots of a declared subscriber:
-  observers are counted by their port name's prefix (`hypha:observer:`), and a declared
-  subscriber is refused only when the declared ones fill the policy (`qos::declared_slots`).
-  A crashed publisher is not counted: `publisher_count` drops the ports of nodes the
-  registry reports dead, and that listing runs only when a service has a publisher.
-- Contention is not a `QosMismatch`. Reporting a busy service as a settings
-  mismatch sends the operator to inspect a `QoS` that was never wrong. When the
-  attempts run out, `service_open.rs` reports `Backend(20)` for a contended
-  service, and keeps `QosMismatch` for a service whose fixed settings genuinely
-  do not admit the endpoint.
-- Isolated containers share two mounts, not one. Mount common writable
-  storage at `/dev/shm` and `/tmp/iceoryx2`, and use the same numeric UID/GID.
+  observers carry the observer flag of their table entry, and a declared
+  subscriber is refused only when the declared ones fill the policy.
+  A crashed publisher is not counted: the publisher count drops the ports of nodes whose
+  node file shows them dead.
+- Contention is not a `QosMismatch`. Reporting a busy registry as a settings
+  mismatch sends the operator to inspect a `QoS` that was never wrong. A registry lock
+  held by another process past 2 s is `Backend(20)`; `QosMismatch` is for a stream whose
+  stamp differs from the declared policy.
+- Isolated containers share one mount, `/dev/shm`, and use the same numeric UID/GID.
   The deployment recipe is `docs/containerized-deployment.md`.
-  The latter path holds metadata and notification Unix sockets. Shared PID,
-  IPC, and network namespaces are not required by the current backend.
-  The first use of a domain in each process checks both (`preflight.rs`):
-  - An entry of `/tmp/iceoryx2` or a `/dev/shm` file of the domain owned by
-    another UID refuses the node with `InvalidState` and `domain '<d>' belongs
-    to uid <owner>, this process runs as uid <me>`. iceoryx2 itself reports only
-    an internal error.
-  - A marker file `<prefix>hypha_mount_id` in both places must agree. A process
-    with its own `/tmp/iceoryx2` is refused with `InvalidState` and `/dev/shm and
-    /tmp/iceoryx2 are not shared by the same processes`; without the check it
-    would only find no publisher. A shared `/tmp/iceoryx2` with separate
-    `/dev/shm` mounts passes this check (every `/dev/shm` gets the shared id).
+  Shared PID, IPC, and network namespaces are not required.
+  The first use of a domain in each process checks the domain directory
+  (`prepare_directory` in `hypha_shm/src/domain.rs`):
+  - A domain directory owned by another UID or GID refuses the node with an error that
+    says `belongs to uid <owner>`, and the process's own uid.
   - Give the hypha volumes only to hypha containers, run them under one
     dedicated UID that nothing else uses, and do not mount the host's
     `/dev/shm` into unrelated containers. Any process with that UID can change
     a sample before its publisher seals it or after the subscriber validated it,
     and the frame CRC detects neither (`docs/architecture.md` §3.4).
-  `/dev/shm` must hold the sum of the publishers' `.data` segments that gets
+  `/dev/shm` must hold the sum of the publishers' segments that gets
   written: a segment is a sparse tmpfs file, and a write past the free space
-  stops the process with SIGBUS. On Linux the process first writes one line that names the
-  full `/dev/shm` (`crates/hypha_sys/src/signal.rs`). Freed slots are reused last-in first-out, so
+  stops the process with SIGBUS. The process first writes one line that names the full
+  shared-memory directory (`crates/hypha_sys/src/signal.rs`). On macOS the directory is `/tmp`,
+  on the disk's file system, and `com.apple.tmp_cleaner` deletes files there that nothing
+  accessed, changed or modified for 3 days, so a domain left idle that long loses its files. Freed slots are reused last-in first-out, so
   only the samples held at one moment are resident; a full pool is every subscriber
   queue full. A bounded publisher whose full pool exceeds the free space at creation
   logs `may need <n> bytes of shared memory`: slots × (104 B of headers + payload,
   aligned to 8), with slots = subscribers × (depth + 2 borrowed) + history + loans of
-  the topic's service policy (`qos::pool_samples`): 649 for `default` (a 64 KiB topic about
+  the topic's stream policy (`qos::pool_samples`): 649 for `default` (a 64 KiB topic about
   43 MB), and 1,091 for the framework topics (a 64 KiB topic about 71 MB).
   Budget for the whole pool: with subscribers that drain at different rates every slot was
   written, so a large-message topic needs the whole pool resident. Give a variable-size
@@ -217,14 +135,14 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   publisher whose pool is a megabyte or more logs it at start (`publisher pool: <n> samples
   of <b> bytes, <t> bytes`), and `hypha topic pool` gives the number before a node exists.
   The rule and worked numbers for an image or a cloud are in `docs/cpp-api.md` §7.1.
-- A sample's slice is not its message. Since `IOX7` the message is the first
-  `payload_len` bytes of the iceoryx2 slice; the slice keeps the size the publisher loaned,
-  so a shrunk loan (`hypha_loan_shrink`) leaves bytes past the message (zeros, never an
-  earlier frame's). A new reader, raw or zero-copy (recorder, bridge, probe), takes
-  `Iox2Sample::payload()` after `receive_validated*`, never `sample.payload()` of iceoryx2
-  or the slice's length. `payload()` before verify gives no bytes for a header whose
-  `payload_len` exceeds the slice, but its bytes are not covered by any CRC yet.
-- A subscriber has two borrowed samples, and a held one takes one of them. iceoryx2
+- A sample's slot is not its message. The message is the first `payload_len` bytes after
+  the frame header; the slot keeps the size the publisher loaned, so a shrunk loan
+  (`hypha_loan_shrink`) leaves bytes past the message (zeros, never an earlier frame's). A new
+  reader, raw or zero-copy (recorder, bridge, probe), takes `hypha_shm::Sample::payload()`
+  after `receive_validated*`, never the length of the slot. `payload()` of a header whose
+  `payload_len` exceeds the slot gives the whole slot, and its bytes are not covered by any
+  CRC until the frame is verified.
+- A subscriber has two borrowed samples, and a held one takes one of them. `hypha_shm`
   lets a subscriber borrow `MAX_BORROWED_SAMPLES` (2) samples at once, and a receive needs
   one free. A `WaitSet` subscriber's callbacks therefore keep no delivery past the call,
   and a cycle input reads at most one sample in place at a
@@ -242,20 +160,15 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   UBSan reports and a compiler may exploit when it vectorises. A reader of `data` copies
   with `std::memcpy`, or calls `Loan::put`. The PointCloud2 iterators of Hypha-playground's
   `ports/hypha_companions` do (#291, #550).
-- The transport uses `iceoryx2::service::ipc_threadsafe::Service`, not `ipc`.
-  `ipc` ports are `!Send`, and an executor worker serving an endpoint the
-  application created on another thread would then be undefined behaviour.
-  `crates/hypha_iceoryx2/src/lib.rs` asserts `Send` on the transport and its
-  endpoints at compile time; do not switch the alias back to `ipc`.
-- Nothing polls a listener: a sample wakes its reader only by its notification.
-  A `Trigger::Event` registration runs when its listener is notified, and the run
-  loop otherwise waits for its timers, at most `IDLE_BACKSTOP` (1 s) for a signal
-  (`tests/waitset_wake_cadence.rs`). A sample whose notification is lost or fails waits
-  for the next notification of its topic. iceoryx2 0.10.0 lost notifications (its
-  event state stayed `NOTIFIED` with an empty socket); 0.10.1 fixes it (iceoryx2
-  #2214), so do not pin an older iceoryx2. A failed `notify()` after a send is logged
-  and counted (`transport.failed_notifications`), never retried: the sample is already
-  visible. Do not add a periodic read to recover a lost wake: a cycle input reports a
+- Nothing polls a listener: a sample wakes its reader only by its wake-up.
+  A `Trigger::Event` registration runs when its subscriber is woken, and the run
+  loop otherwise waits for its timers; with none due it waits without limit on Linux, since a
+  stop signal or a node's shutdown rings every WaitSet bell of the process
+  (`tests/waitset_wake_cadence.rs`). On macOS the stop-signal handler only counts the ring,
+  so a wait ends after 1 s at most. A sample whose wake-up is lost or fails waits for the next
+  wake-up of its topic. A failed wake after a send is logged
+  and counted (`hypha_shm::failed_notifications`, a Rust function that no tool reads), and `hypha_shm` lowers the pending flag so the
+  next send retries. Do not add a periodic read to recover a lost wake: a cycle input reports a
   silent topic as `Stale` after `silence_ms`. Application event ids and counts stay
   queued until their callbacks run, including across a stop.
 - A `WaitSet` is built once per run loop. Re-creating it per
@@ -270,15 +183,14 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   node is destroyed. A relative sink path resolves against the directory of the
   file that wrote it. Another process that holds the lock on a sink file also gives
   `InvalidState`. A second `Node` with another parameter file also throws
-  `std::runtime_error` with status `InvalidState` (cpp-api §2). The engine
+  `hypha::StatusError` with status `InvalidState` (cpp-api §2). The engine
   creates no thread: a slow disk delays the thread that logs.
-- `unsafe` is `forbid` workspace-wide. Eight crates set their own
+- `unsafe` is `forbid` workspace-wide. Seven crates set their own
   `[lints]` table: `hypha_node`, `hypha_sdk` and `hypha_tools` repeat the workspace levels and forbid
   `unsafe` too; `hypha_ffi` (C ABI) and `hypha_sys` (operating-system calls) allow
   `unsafe`, and `hypha_testkit` denies it and allows it in `src/env.rs` alone (the
   tests' `set_env` / `remove_env`). `hypha_testing_mcap`, the test-only MCAP reader,
-  denies it and allows it in `src/ffi.rs` alone (its C boundary). `hypha_iceoryx2` denies it and allows it on `loan_slice_unwritten` alone (a
-  slot's bytes before the encoder writes them). `hypha_node` repeats the table and forbids it. The
+  denies it and allows it in `src/ffi.rs` alone (its C boundary). `hypha_node` repeats the table and forbids it. The
   SDK `hypha_sdk` calls the safe functions of `hypha_node::safe` and forbids `unsafe`
   itself. The per-crate table must repeat every other workspace lint — relaxing
   one must not relax the rest. Do not add another crate without a real reason.
@@ -291,9 +203,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   installed *after* the node replaces it, and `ok()` then never sees the
   signal. Register yours before the node, or check your own flag, so the app
   reaches its own cleanup instead of dying in raw mode. See
-  `hypha topic`. iceoryx2 installs no handler: every node and `WaitSet` that
-  hypha builds sets `SignalHandlingMode::Disabled`. Keep it that way, or
-  iceoryx2's handler replaces hypha's at the first wait.
+  `hypha topic`.
 - A data frame carries a schema hash, not a type identity. `RawSample`'s
   `data_type` and `md5` are empty on receive paths; the wire header holds only
   `schema_hash`. Resolve the hash through `BusNode::resolve_schema_hash` or
@@ -397,15 +307,14 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   - The output's publisher must hold one loan per message of the step. Its loan
     count is the output's `perStep()`, set at bind. A publisher with fewer loans is refused
     with `ResourceLimit`, because its shortfall would look like a full pool.
-  - iceoryx2 reserves the loan count in each publisher's own data segment, so
+  - The loan count is part of the pool size of each publisher's segment (`qos::pool_samples`), so
     raising it changes the segment size. Run `hypha clean` with the domain stopped after changing it.
   - The sequence number is assigned at dispatch, not at reserve. A reserved message
     that is never sent therefore leaves no gap. A message dropped for lack of a loan
     still takes its number, so the subscriber counts it as a loss.
-  - Each loan costs one heap allocation inside iceoryx2 (`loan_slice` creates the
-    chunk's shared state). hypha's staging and dispatch allocate nothing per message.
-    A latched publisher keeps its last sample in the iceoryx2 service history, with
-    no copy of its own.
+  - hypha's staging and dispatch allocate nothing per message
+    (`hypha_ffi/tests/cycle_emission.rs` bounds a tick at one allocation per loan).
+    A latched publisher keeps its last sent slot, marked with the latch bit, with no copy of its own.
 - History sequence order does not imply timestamp order. Accepted history
   sequences are contiguous across wrap, so a queued cursor indexes the retained
   deque directly. Framework timestamps can descend after a rewind or when
@@ -428,12 +337,12 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   maps to now and the later-sent one before it, so the later-sent one is consumed as
   `Late` and counted although it is fresh. It happens only across a
   backward step of the wall clock.
-- One subscriber does not read several publishers in send order. iceoryx2 gives each
-  publisher its own queue, and a receive takes the first queue with data in the order of the
-  subscriber's connection slots; a slot freed by a publisher that left is reused by the next
-  one. Two samples of different publishers queued at one read come out in slot order, not in
-  the order they were sent. A test must not infer causality from that order: compare what the
-  samples carry, as `record_sync.rs` compares the send time a report answers (#92).
+- One subscriber does not read several publishers in send order. `hypha_shm` gives each
+  publisher its own ring, and a receive takes the first ring with data, the ports in the order
+  of their ids. Two samples of different publishers queued at one read come out in port
+  order, not in the order they were sent. A test must not infer causality from that order:
+  compare what the samples carry, as `record_sync.rs` compares the send time a report
+  answers (#92).
 - A test stops a supervisor as an operator does. `hypha launch unit` passes a SIGTERM on
   to its node's process group and waits for it; a SIGKILL cannot be passed on, and on macOS
   the node keeps running with parent 1. A test ends a supervisor with SIGTERM and a wait, and
@@ -450,9 +359,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - Internal publication keeps its loan on the stack. `publisher::send_frame_with`
   writes directly into a loan, then seals its header and CRC through the same
   send path as the ABI. A write failure releases the loan unsent. A refused loan
-  still consumes its sequence, as the owning ABI loan path does. iceoryx2's own
-  loan allocation remains; avoiding the ABI wrapper removes hypha's loan box.
-- A late subscriber gets a latched topic's last sample from iceoryx2 history. A latched publisher uses `publisher_history_size = 1`, so a late subscriber receives the last sample through the service history. The transport sets `FLAG_LATCHED` in the header of every sample of a latched publisher; a subscriber drops a sample sent before it was created unless that flag is set (`crates/hypha_iceoryx2/src/latch.rs`). The check reads the header only. Keep the flag in the header that the CRC covers, and a changed history size must keep the rule.
+  still consumes its sequence, as the owning ABI loan path does. avoiding the ABI wrapper removes hypha's loan box.
+- A late subscriber gets a latched topic's last sample from the latch slot. A latched publisher keeps its last sent slot with the latch bit, and pushes it to a subscriber that joined since, before any newer slot (`docs/design/shm-transport.md` §6.4). The transport sets `FLAG_LATCHED` in the header of every sample of a latched publisher; a subscriber drops a sample sent before it was created unless that flag is set (`is_unlatched_history` in `hypha_core::port::stream`). The check reads the header only. Keep the flag in the header that the CRC covers, and a changed history size must keep the rule.
 - `/clock` is one topic for every process on the bus. A test or tool that
   publishes `/clock` moves the clock of every simulated-time cycle that is
   listening, in every process. `/clock_progress` is shared the same way. `.config/nextest.toml` therefore runs every test process through
@@ -480,9 +388,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   cycle on another `WaitSet` has not run yet. A callback that waits on simulated
   time stalls every replay until `hypha play --timeout` stops it. Limits in
   `replay-flow-control.md`, section 6.7.
-- `/clock_progress` limits are uniform domain-wide. Service limits come from the
-  domain's iceoryx2 `Config`, not from the creator's builder, so whichever process starts
-  first (player, recorder, or application node) creates the service with the same capacity.
+- `/clock_progress` limits are uniform domain-wide. Its limits are the framework's
+  (`qos::FRAMEWORK_TOPICS`), not the creator's, so whichever process starts
+  first (player, recorder, or application node) creates the stream with the same capacity.
   `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, recorder, and
   node start in any order without start-order refusals.
 - A node reads no report of another node. Only the scheduler reads `/clock_progress`: the
@@ -519,20 +427,14 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   selection supersedes fails the step (#222), and a loss before a publisher's first
   accepted frame is not counted when the publisher existed before the subscriber
   (#247). Host time keeps its drain at the step.
-- **A publisher that came after a subscriber is told by the creation order, and two
-  fences.** A subscriber lists the publisher ports of each stream right after its own
-  port exists; at a publisher's first frame, a port that is not on that list and is still
-  registered owes it every frame, and the frames before the first are counted lost
-  (`communication-integrity.md` §3). A port that is not listed and no longer registered
-  may have left before the listing, and is not judged. iceoryx2 orders its registry with
-  acquire and release only, so hypha adds a SeqCst fence after creating a subscriber and
-  after creating a publisher: without them, a publisher and a subscriber created at once
-  could each miss the other, and the subscriber would count the frames sent before it as
-  lost. A publisher from a build without the fence, or a native iceoryx2 application on
-  the topic, can in principle hit that race; in practice the hosts order it anyway (ARMv8
-  load-acquire after a store-release, x86 `lock xadd`), which is also why no test can show
-  the fences are needed. The same-instant race is exercised by
-  `a_subscriber_and_a_publisher_created_at_once_count_no_loss`.
+- **A publisher that came after a subscriber is told by the creation order.** A subscriber
+  lists the publisher ports of each stream right after its own port exists; at a publisher's
+  first frame, a port that is not on that list and is still registered owes it every frame,
+  and the frames before the first are counted lost (`communication-integrity.md` §3). A port
+  that is not listed and no longer registered may have left before the listing, and is not
+  judged. Table entries are added and removed under the registry lock only, so the creation
+  order is total and no fence is needed (`docs/design/shm-transport.md` §5.2). The same-instant
+  race is exercised by `a_subscriber_and_a_publisher_created_at_once_count_no_loss`.
 - Benchmarks: a green test run misses a slowdown. A hot-path change (dispatch,
   publish, receive, cycle tick, wire codec) reports its benchmark numbers before and
   after, in the commit message. `cargo bench -p hypha_wire --bench codec` measures the
@@ -540,16 +442,19 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `cargo bench -p hypha_sdk --bench dispatch` one sample from publish through a
   `WaitSet` turn to the subscription callback; `cargo bench -p hypha_ffi --bench cycle`
   one cycle tick with one input and one output through the C ABI. The two transport
-  benchmarks need `/dev/shm` and `/tmp/iceoryx2`. Compare medians run on the same idle
+  benchmarks need the shared-memory directory (`/dev/shm` on Linux, `/tmp` on macOS). Compare medians run on the same idle
   machine; a difference within the reported spread is noise. They are not a CI gate:
   shared runners are too noisy.
 - Miri runs the Rust that needs no transport, and no node. `scripts/miri.sh`
   runs the tests of `hypha_time`, `hypha_wire`, `hypha_msgdef`, `hypha_cycle`,
   `hypha_core`, `hypha_log`, `hypha_msgs`, the node-free tests of
-  `hypha_node` and the ring, mask and layout tests of `hypha_shm` under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
+  `hypha_node`, the ring, mask and layout tests of `hypha_shm`, and the tests of
+  `hypha_sys` and `hypha_testing_mcap` that call no foreign function (those that map
+  a file, signal, spawn a process or compress with lz4 or zstd are ignored under Miri)
+  under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
   `target-miri/`, with isolation off (the crates read the wall clock and write temp
   files). It finds undefined behaviour, data races and leaks in Rust only: no
-  iceoryx2 shared memory (a node calls `getrlimit` and opens it), no C or C++, no
+  node, so no shared memory of a domain, no C or C++, no
   spawned process, no `O_NONBLOCK` reopen of fd 2. Property tests run four cases
   under `cfg!(miri)`; a test Miri cannot run names the reason in
   `cfg_attr(miri, ignore = "...")`, and a test that spawns itself through
@@ -569,8 +474,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   runs each target of `fuzz/` (its own workspace and lock file, excluded from the
   root one) with `cargo fuzz`: the wire `Reader`, frame verification and the schema
   record, the definition parser and resolution, the configuration loader, two
-  generated decoders with nested arrays, the subscriber's frame validation and the
-  tools' dynamic walker. Each asserts its property test's invariants. A crash input
+  generated decoders with nested arrays, the subscriber's frame validation, the
+  tools' dynamic walker, the fieldbus manifest and plans, and the MCAP test reader
+  (Rust and C API). Each asserts its property test's invariants. A crash input
   lands in `fuzz/artifacts/<target>/`; minimise it with `cargo fuzz tmin` and keep it
   as a named test in its crate. Seeds are `fuzz/corpus/<target>/seed-*`; the grown
   corpus is ignored. Where an `/etc/ld.so.preload` library breaks AddressSanitizer

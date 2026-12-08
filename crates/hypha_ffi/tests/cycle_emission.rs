@@ -271,8 +271,8 @@ fn a_step_sending_messages_allocates_no_more_than_a_step_sending_none() {
     let with_messages = allocations_during(|| {
         assert_eq!(tick(cycle).action, HYPHA_ACTION_CONTINUE);
     });
-    // iceoryx2 allocates one shared state per loan (`SampleMutUninit::new`); hypha adds
-    // none, so two messages add at most two.
+    // The transport allocates nothing after open (SHM-D3), so two messages add at most the
+    // one allocation per loan that is allowed.
     let added = with_messages.saturating_sub(without_messages);
     assert!(added <= 2, "two messages added {added} allocations; at most one per loan is allowed");
     // Warm-up sent 4 ticks of 2 messages, and the measured pair sent 0 and 2.

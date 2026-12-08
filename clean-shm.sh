@@ -2,11 +2,9 @@
 # usage: clean-shm.sh [--force]
 #
 # Removes the shared-memory resources of every bus domain of this machine: the
-# domain directories /dev/shm/hypha and /dev/shm/hypha-* of hypha_shm (Linux), and the
-# iceoryx2 ones: segments under /dev/shm, the shared-memory objects and their
-# state files /tmp/iox2*.shm_state (macOS), and the metadata and sockets under
-# /tmp/iceoryx2. A process that still holds one of them stops the removal; --force
-# kills it first. It needs lsof to find the holders.
+# domain directories /dev/shm/hypha and /dev/shm/hypha-* of hypha_shm (/tmp/hypha and
+# /tmp/hypha-* on macOS). A process that still holds one of them stops the removal;
+# --force kills it first. It needs lsof to find the holders.
 #
 # This script is for that one job, the whole host. To remove the domains nobody uses,
 # one domain or the test domains under t_, run `hypha clean` (docs/tools.md): it kills
@@ -52,18 +50,8 @@ describe_process() {
 }
 
 list_holders() {
-  local segments=()
-  if compgen -G "/dev/shm/iox2*" >/dev/null; then
-    segments=(/dev/shm/iox2*)
-  fi
-  if [ "${#segments[@]}" -gt 0 ]; then
-    lsof -t "${segments[@]}" 2>/dev/null || true
-  fi
-  if [ -d /tmp/iceoryx2 ]; then
-    lsof -t +D /tmp/iceoryx2 2>/dev/null || true
-  fi
   local domain
-  for domain in /dev/shm/hypha /dev/shm/hypha-*; do
+  for domain in /dev/shm/hypha /dev/shm/hypha-* /tmp/hypha /tmp/hypha-*; do
     if [ -d "${domain}" ]; then
       lsof -t +D "${domain}" 2>/dev/null || true
     fi
@@ -71,8 +59,8 @@ list_holders() {
 }
 
 has_resources=false
-if compgen -G "/dev/shm/iox2*" >/dev/null || compgen -G "/tmp/iox2*.shm_state" >/dev/null \
-  || [ -d /tmp/iceoryx2 ] || [ -d /dev/shm/hypha ] || compgen -G "/dev/shm/hypha-*" >/dev/null; then
+if [ -d /dev/shm/hypha ] || compgen -G "/dev/shm/hypha-*" >/dev/null \
+  || [ -d /tmp/hypha ] || compgen -G "/tmp/hypha-*" >/dev/null; then
   has_resources=true
 fi
 
@@ -105,31 +93,5 @@ if [ "${has_resources}" = true ]; then
   fi
 fi
 
-rm -rf /dev/shm/iox2* /tmp/iceoryx2 /dev/shm/hypha /dev/shm/hypha-*
-if compgen -G "/tmp/iox2*.shm_state" >/dev/null; then
-  # A state file holds the name of its kernel object: unlink that, then the file.
-  python3 -I - <<'PY'
-import glob
-import os
-import sys
-
-import _posixshmem
-
-failed = 0
-for state in glob.glob("/tmp/iox2*.shm_state"):
-    try:
-        with open(state, "rb") as handle:
-            name = handle.read(255).split(b"\0", 1)[0].decode()
-        if name:
-            try:
-                _posixshmem.shm_unlink(name)
-            except FileNotFoundError:
-                pass
-        os.remove(state)
-    except OSError as cause:
-        failed += 1
-        print(f"clean-shm.sh: cannot remove {state}: {cause}", file=sys.stderr)
-sys.exit(1 if failed else 0)
-PY
-fi
+rm -rf /dev/shm/hypha /dev/shm/hypha-* /tmp/hypha /tmp/hypha-*
 echo "clean-shm.sh: cleared"
