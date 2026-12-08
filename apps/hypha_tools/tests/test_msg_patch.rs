@@ -8,11 +8,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use hypha_tools::msg_patch::{
-    Override, Radix, ScalarValue, apply, encode_scalar, format_value, index_slots, parse_value,
-    read_scalar,
-};
+use hypha_tools::msg_patch::{Override, apply, index_slots};
 use hypha_tools::msg_reflect::{MessageSchema, decode_message};
+use hypha_tools::msg_scalar::{
+    Radix, ScalarValue, encode_scalar, format_value, parse_value, read_scalar,
+};
 
 const ROOT: &str = "test_msgs/Battery";
 const DEFINITION: &str = "uint16 status

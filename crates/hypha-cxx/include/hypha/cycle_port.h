@@ -166,7 +166,8 @@ class Port
         return std::exchange(this->stepFailure_, std::nullopt);
     }
 
-    Cycle&                       owner_;
+    /// Null once the cycle is destroyed (~Cycle clears it).
+    Cycle*                       owner_;
     HyphaCycleEmission*          emission_{nullptr};
     std::optional<::HyphaStatus> stepFailure_;
 };

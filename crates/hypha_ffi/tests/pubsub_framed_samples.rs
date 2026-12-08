@@ -7,7 +7,7 @@
 
 mod common;
 use crate::common::replay::{open_publisher, open_subscriber, send_payload};
-use crate::common::{create_node, subscriber_metric, unique};
+use crate::common::{create_node, unique};
 
 use std::ptr;
 
@@ -67,10 +67,10 @@ fn publisher_and_subscriber_exchange_framed_samples() {
     let frame = received.ok().flatten().expect("the sent frame is queued");
     assert_eq!(frame.payload.len(), 7);
     // The send time of the header: hypha_sdk `sample_transport_timing.rs`.
-    assert!(
-        unsafe { subscriber_metric(owner_subscriber, "loan.budget") }
-            .is_some_and(|budget| budget > 0)
-    );
+    let mut counters = HyphaSubscriberCounters::default();
+    let counted = unsafe { hypha_subscriber_counters(owner_subscriber, &raw mut counters) };
+    assert_eq!(counted, HyphaStatus::Ok);
+    assert!(counters.loan_budget > 0);
     unsafe { hypha_subscriber_destroy(owner_subscriber) };
     unsafe { hypha_publisher_destroy(publisher) };
     unsafe { hypha_subscriber_destroy(subscriber) };

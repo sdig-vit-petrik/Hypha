@@ -20,6 +20,10 @@ use crate::wake::{Doorbell, Graph, Waker, WatchMark};
 /// The first buffer size of a growable publisher that names none.
 const GROWABLE_INITIAL_PAYLOAD: usize = 4096;
 
+/// How often a publisher opens its stream again when the stream is removed before the port
+/// is placed.
+const STREAM_ATTEMPTS: usize = 3;
+
 /// The size of a pool from which its line is an info message at start, not a debug one.
 const NOTEWORTHY_POOL_BYTES: u64 = 1 << 20;
 
@@ -138,8 +142,11 @@ impl Transport {
     /// # Errors
     /// [`PortError::Backend`] when its bell cannot be created.
     pub fn graph_watch(&self) -> Result<GraphWatch, PortError> {
-        let id = Registry::lock(self.session.directory(), Access::Write)?.next_id()?;
-        let doorbell = Doorbell::bind(self.session.directory(), id)?;
+        let (id, doorbell) = {
+            let registry = Registry::lock(self.session.directory(), Access::Write)?;
+            let id = registry.next_id()?;
+            (id, Doorbell::bind(self.session.directory(), id)?)
+        };
         let mark = self.session.watch_graph(id)?;
         let seen = std::sync::atomic::AtomicU64::new(self.session.graph_epoch());
         Ok(GraphWatch { session: Arc::clone(&self.session), doorbell, _mark: mark, seen })
@@ -236,30 +243,51 @@ impl Transport {
                 },
             ),
         };
-        // Declared before the lock, so on an early return it drops after it.
-        let schema_release = crate::schema::SchemaRelease::new(&stream);
-        let registry = Registry::lock(self.session.directory(), Access::Write)?;
-        let control =
-            Control::open_or_create(&registry, &stream, &spec.qos, true, self.session.name())?;
-        let policy = control.policy().clone();
-        announce_pool(spec, &policy, max_payload, initial_payload, bounded_deployment);
-        let settings = PublisherSettings {
-            session: Arc::clone(&self.session),
-            control: Arc::new(control),
-            topic: spec.name.clone(),
-            latched: spec.latch,
-            max_payload,
-            initial_payload,
-            max_loans: spec.loaned_samples,
-            preallocate_all: bounded_deployment,
-        };
-        let publisher = Publisher::create(registry, settings, schema_release)?;
+        let publisher =
+            self.create_publisher(spec, &stream, max_payload, initial_payload, bounded_deployment)?;
         crate::schema::write_schema_file(spec)?;
         if spec.latch {
             locked(&self.latched).push(Arc::downgrade(publisher.shared()));
         }
         self.session.notify_graph();
         Ok(publisher)
+    }
+
+    /// Open the stream of `spec`, then create its publisher: the registry is locked to open
+    /// the stream and again to place the port, never while the segment is reserved. A stream
+    /// removed in between is opened again, a few times.
+    fn create_publisher(
+        &self,
+        spec: &TopicSpec,
+        stream: &Stream,
+        max_payload: Option<usize>,
+        initial_payload: usize,
+        bounded_deployment: bool,
+    ) -> Result<Publisher, PortError> {
+        for _ in 0..STREAM_ATTEMPTS {
+            // Declared before the lock, so on an early return it drops after it.
+            let schema_release = crate::schema::SchemaRelease::new(stream);
+            let control = {
+                let registry = Registry::lock(self.session.directory(), Access::Write)?;
+                Control::open_or_create(&registry, stream, &spec.qos, true, self.session.name())?
+            };
+            let policy = control.policy().clone();
+            announce_pool(spec, &policy, max_payload, initial_payload, bounded_deployment);
+            let settings = PublisherSettings {
+                session: Arc::clone(&self.session),
+                control: Arc::new(control),
+                topic: spec.name.clone(),
+                latched: spec.latch,
+                max_payload,
+                initial_payload,
+                max_loans: spec.loaned_samples,
+                preallocate_all: bounded_deployment,
+            };
+            if let Some(publisher) = Publisher::create(settings, schema_release)? {
+                return Ok(publisher);
+            }
+        }
+        Err(crate::registry::failed("cannot create a publisher", "its stream keeps being removed"))
     }
 
     /// Create a subscriber for `spec`.

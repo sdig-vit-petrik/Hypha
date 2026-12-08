@@ -137,7 +137,7 @@ class Publisher
     friend class Node;
 
     /// @throws ConfigError when its port table is missing or refused, or the policy
-    ///         mismatches (QosMismatch); std::runtime_error for any other refusal.
+    ///         mismatches (QosMismatch); StatusError for any other refusal.
     Publisher(const detail::TopicSource& source, const detail::EndpointSettings& settings)
     {
         const std::string topic = source.resolveOrThrow();

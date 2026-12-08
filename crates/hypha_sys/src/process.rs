@@ -128,6 +128,21 @@ pub fn lock_memory() -> std::io::Result<()> {
     Err(std::io::Error::from_raw_os_error(libc::EINVAL))
 }
 
+/// Stop this process on a broken internal invariant: write `hypha: fail-stop: <reason>` to
+/// standard error and abort (`SIGABRT`), with no unwinding and no destructors.
+///
+/// This is the defined safe reaction of hypha when its own state contradicts itself
+/// (`docs/rust-style.md`, fail-stop rule): the integrator's supervisor sees the death
+/// and brings the system to its safe state. Bad input is an error, never a `fail_stop`.
+pub fn fail_stop(reason: &str) -> ! {
+    use std::io::Write as _;
+    let mut stderr = std::io::stderr().lock();
+    // The process aborts next: a failed write has no one left to report to.
+    let _ = writeln!(stderr, "hypha: fail-stop: {reason}");
+    let _ = stderr.flush();
+    std::process::abort()
+}
+
 /// Set the nice value of this process; the raw errno on a refusal.
 fn set_nice(nice: c_int) -> std::io::Result<()> {
     // SAFETY: `setpriority` of this process (`who` 0) takes the value and has no other

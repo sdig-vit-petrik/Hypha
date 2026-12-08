@@ -15,7 +15,7 @@ use hypha_node::cycle::HyphaCycleTime;
 use hypha_node::safe::{
     self, CallbackAction, CycleSnapshots, CycleStepHandler, EmissionView,
     HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, ImageView, QosRequest,
-    SubscriberIdentity, SubscriberSettings, node_create, subscribe_typed, subscriber_metrics,
+    SubscriberIdentity, SubscriberSettings, node_create, subscribe_typed, subscriber_counters,
 };
 use hypha_node::{
     HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HyphaCycleBindingOptions, HyphaCycleInputMode,
@@ -52,13 +52,7 @@ impl CycleStepHandler for Observer {
 }
 
 fn mismatches(subscriber: &HyphaSubscriber) -> u64 {
-    let mut found = None;
-    subscriber_metrics(subscriber, &mut |metric, value| {
-        if metric == "integrity.schema_mismatch" {
-            found = Some(value);
-        }
-    });
-    found.expect("the metric")
+    subscriber_counters(subscriber).schema_mismatch
 }
 
 #[test]

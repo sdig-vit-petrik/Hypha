@@ -57,8 +57,8 @@ any non-space character and be 238 bytes long, so it cannot be a file name. The 
 segment stores the full name and an opener with another name is refused (a collision).
 
 Every file is created with mode 0600 in a directory of mode 0700. Preflight refuses a
-domain directory owned by another UID or GID: two users cannot share a domain, and a
-container must run as the same numeric UID and GID and share `/dev/shm` (one mount).
+domain directory owned by another UID or GID, or open to a group or others: two users
+cannot share a domain; a container must run as the same numeric UID and GID, sharing `/dev/shm`.
 
 ## 5. Control plane
 
@@ -76,30 +76,28 @@ The kernel drops the lock when the process dies in any way, SIGKILL included (SH
 
 A stream's control segment holds:
 
-- the stamp: policy name and limits, creator node, topic, schema hash, full service name;
-- a publisher table of `max_publishers` entries: state, node id, port id, slot size, slot
-  count;
-- a subscriber table of `subscriber_capacity` entries: state, generation, node id, port id,
-  depth, observer flag, wake address, pending flag;
+- the stamp: policy, limits, creator node, topic, schema hash, full service name;
+- a publisher table of `max_publishers` entries: state, node id, port id, slot size, slot count;
+- a subscriber table of `subscriber_capacity` entries: state, generation, node id, port id, depth,
+  observer flag, wake address, pending flag;
 - two epochs, bumped on every change of each table.
 
-The first endpoint creates the segment and stamps its policy; an opener that declares
-another policy is refused with `QosMismatch` (unchanged rules, `hypha_core::port::qos`).
-Table entries are added and removed under the registry lock only, so a creation order is
-total: a publisher registered after a subscriber reads the subscriber in its first scan,
-and a subscriber lists the publishers registered before it exactly. This replaces the
-SeqCst fences of `PublishersBefore` (SHM-C2).
+The first endpoint creates the segment and stamps its policy; an opener that declares another policy
+is refused with `QosMismatch` (unchanged rules, `hypha_core::port::qos`). Table entries are added
+and removed under the registry lock only, so a creation order is total: a publisher registered after
+a subscriber reads the subscriber in its first scan, and a subscriber lists the publishers
+registered before it exactly. This replaces the SeqCst fences of `PublishersBefore` (SHM-C2).
 
 ### 5.3 Discovery and reclaim
 
 `list_nodes` reads `nodes/` and probes each lock. `list_service_ports` reads each stream's
 control segment once, under the shared registry lock. Both cost O(nodes + streams).
 
-A node reclaims, at creation, its own name's dead runs and dead `_hyphacli_*` tools: it
-removes their table entries, their publisher segments and their node file. Other dead
-nodes stay listed as dead until `hypha clean`. A subscriber entry that is reclaimed gets a
-new generation when reused; each publisher then clears that subscriber's bit from every
-slot mask and resets its ring before it delivers to the new one (SHM-P4).
+A node reclaims at creation its own name's dead runs and dead `_hyphacli_*` tools: it removes
+their table entries, publisher segments, node file, unheld bells, orphan graph marks and
+`ctl.new`, and the dead pid's `p<pid>-<n>.new` and schema `.tmp` files. Other dead nodes stay listed as dead until `hypha
+clean`. A reclaimed subscriber entry gets a new generation when reused; each publisher then
+clears its bit from every slot mask and resets its ring before it delivers (SHM-P4).
 
 ## 6. Data plane
 
@@ -184,11 +182,13 @@ subscriber's history filter stay as they are.
 ### 6.5 Growable publishers
 
 A growable publisher starts with slots of its initial payload. A loan that does not fit
-opens a new port with slots of the next power of two that fits, registers it, and retires
-the old port: the old port's entry stays readable until its rings are empty and every mask
-is zero, then the old segment is unlinked. A subscriber drains a retired port's ring before
-the new port's, so the order of one publisher's frames holds. The growth allocates; a
-bounded publisher never grows.
+prepares a new port with slots of the next power of two that fits, registers it, and retires
+the old port: its entry stays readable until its rings are empty and every mask is zero, then
+its segment is unlinked. A subscriber drains a retired port's ring before the new port's, so
+the order of one publisher's frames holds. The growth allocates; a bounded publisher never
+grows. A port is prepared before the registry lock: `p<pid>-<n>.new` is sized and reserved.
+The lock covers the id, the rename to `p<id>` and the entry. A loan takes it for that, or to
+remove a drained port, never with the `ports` mutex held.
 
 ### 6.6 Ordering evidence
 

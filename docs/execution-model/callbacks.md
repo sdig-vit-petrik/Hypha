@@ -24,8 +24,7 @@ run entry, and never rebuilds it during the run. A subscriber read on a schedule
 listener. When a listener fires, the run marks the subscription ready, consumes the pending
 notifications (so an unread event cannot spin the loop) and takes a bounded batch. A
 notification is a wake hint, not a count: the queue is authoritative. Nothing polls, so a
-sample whose notification was lost waits for the next one; the failure is counted
-(`transport.failed_notifications`). There is no relay thread: the thread in `run()` waits on
+sample whose notification was lost waits for the next one; the failure is logged. There is no relay thread: the thread in `run()` waits on
 the listener.
 
 ## 8. Wildcard subscriptions
@@ -85,10 +84,8 @@ A raw span lives only for the call, unlike a ROS 1 `ConstPtr`.
 ### 10.4 Exceptions
 
 An exception from a subscription or timer callback does not propagate. The C++ SDK catches
-it at the C ABI and returns continue with the status `Panic`: the failure is counted and the
-run goes on. It logs the first failure of each callback, then at most one line every 10 s.
-A cycle's own count is `Cycle::health()`; the Rust SDK's `node.callback_failures` metric
-counts every callback. Handle your own
+it at the C ABI and returns continue with the status `Panic`: the run goes on. It logs the first failure of each callback, then at most one line every 10 s.
+A cycle's own count is `Cycle::health()`; a subscription or timer callback has none. Handle your own
 errors; do not rely on an exception reaching `main`.
 
 ### 10.5 A frame that does not parse

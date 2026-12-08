@@ -1,4 +1,4 @@
-//! Schema lookup validation, caching, health counters and the identity bound.
+//! Schema lookup validation, caching and the identity bound.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -76,7 +76,7 @@ fn lookup_validates_and_caches_the_definition() {
 }
 
 #[test]
-fn lookup_counts_unavailable_resource_and_invalid_responses() {
+fn lookup_names_unavailable_resource_and_invalid_responses() {
     let invalid_record = vec![0, 1, 2];
     let transport =
         FakeTransport::new(vec![Ok(None), Err(PortError::ResourceLimit), Ok(Some(invalid_record))]);
@@ -90,10 +90,6 @@ fn lookup_counts_unavailable_resource_and_invalid_responses() {
         state.lookup(&transport, &spec(), Duration::ZERO),
         Err(SchemaFailure::InvalidSchema)
     );
-    let health = state.health();
-    assert_eq!(health.unavailable_lookups, 1);
-    assert_eq!(health.resource_limit_failures, 1);
-    assert_eq!(health.invalid_records, 1);
 }
 
 #[test]
@@ -109,7 +105,6 @@ fn lookup_refuses_a_record_with_a_different_identity() {
         state.lookup(&transport, &spec(), Duration::ZERO),
         Err(SchemaFailure::InvalidSchema)
     );
-    assert_eq!(state.health().invalid_records, 1);
 }
 
 #[test]
@@ -147,7 +142,7 @@ fn hash_cache_evicts_oldest_identity_after_its_fixed_bound() {
 
 #[test]
 #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
-fn hash_resolution_counts_unavailable_resource_and_invalid_responses() {
+fn hash_resolution_names_unavailable_resource_and_invalid_responses() {
     let invalid_record = vec![0, 1, 2];
     let transport =
         FakeTransport::new(vec![Ok(None), Err(PortError::ResourceLimit), Ok(Some(invalid_record))]);
@@ -162,10 +157,6 @@ fn hash_resolution_counts_unavailable_resource_and_invalid_responses() {
         state.resolve_hash(&transport, "/values", hash, Duration::ZERO),
         Err(SchemaFailure::InvalidSchema)
     );
-    let health = state.health();
-    assert_eq!(health.unavailable_lookups, 1);
-    assert_eq!(health.resource_limit_failures, 1);
-    assert_eq!(health.invalid_records, 1);
 }
 
 #[test]
@@ -224,11 +215,9 @@ const OTHER_CAUSES: [PortError; 3] =
     [PortError::Disconnected, PortError::Timeout, PortError::Backend(5)];
 
 #[test]
-fn a_hash_lookup_counts_a_resource_cause_and_passes_every_cause_on() {
+fn a_hash_lookup_passes_every_cause_on() {
     let hash = 7;
-    for (cause, counted) in
-        RESOURCE_LIMITS.iter().map(|cause| (*cause, 1)).chain(OTHER_CAUSES.iter().map(|c| (*c, 0)))
-    {
+    for cause in RESOURCE_LIMITS.into_iter().chain(OTHER_CAUSES) {
         let transport = FakeTransport::new(vec![Err(cause)]);
         let state = SchemaState::default();
         assert_eq!(
@@ -236,7 +225,6 @@ fn a_hash_lookup_counts_a_resource_cause_and_passes_every_cause_on() {
             Err(SchemaFailure::Transport(cause)),
             "{cause:?}"
         );
-        assert_eq!(state.health().resource_limit_failures, counted, "{cause:?}");
     }
 }
 
@@ -250,7 +238,6 @@ fn a_definition_lookup_names_a_resource_cause_and_any_other_a_backend_failure() 
             Err(SchemaFailure::ResourceLimit),
             "{cause:?}"
         );
-        assert_eq!(state.health().resource_limit_failures, 1, "{cause:?}");
     }
     for cause in OTHER_CAUSES {
         let state = SchemaState::default();
@@ -260,6 +247,5 @@ fn a_definition_lookup_names_a_resource_cause_and_any_other_a_backend_failure() 
             Err(SchemaFailure::Backend),
             "{cause:?}"
         );
-        assert_eq!(state.health(), hypha_cycle::SchemaHealth::default(), "{cause:?}");
     }
 }
