@@ -1,8 +1,7 @@
 //! `hypha clean`'s command line: what it prints and its exit codes, on scratch domains
 //! of this test, `t_<pid of this test>_k..._`. The keep rules themselves are tested in
 //! `crates/hypha_sdk/tests/clean_domains.rs`.
-
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 use std::path::PathBuf;
 use std::process::{Command, Output};

@@ -1,7 +1,6 @@
 //! The C API of the MCAP test reader, called through the `extern "C"` functions.
-
+#![cfg(test)]
 #![expect(unsafe_code, reason = "these tests call the C functions with raw pointers")]
-#![expect(clippy::expect_used, reason = "a failed test setup stops the test with its message")]
 
 mod common;
 

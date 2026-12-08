@@ -1,6 +1,6 @@
 //! A message as TOML against a runtime schema, as `hypha topic pub` takes one and prints
 //! its template, and the decoding back to TOML.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use hypha_tools::msg_reflect::MessageSchema;
 use hypha_tools::msg_toml::{decode_message, encode_message, parse_request, template};

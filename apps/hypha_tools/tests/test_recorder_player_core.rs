@@ -1,8 +1,5 @@
 //! Tests for pure MCAP recording and replay core functionality across all compression modes.
 
-#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
-#![expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
-
 use hypha_sdk::QosPolicy;
 use hypha_tools::player::Player;
 use hypha_tools::recorder::{
@@ -286,7 +283,6 @@ fn a_stream_policy_is_recorded_on_its_channel_and_read_back() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 fn padding_is_side_metadata_and_is_restored_for_playback() {
     let path = temp_mcap_path("padding_metadata", "mcap");
     let data_type = "pad_msgs/Padded";
@@ -330,7 +326,6 @@ fn padding_is_side_metadata_and_is_restored_for_playback() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 fn crc_is_side_metadata_and_is_restored_for_playback() {
     let path = temp_mcap_path("crc_metadata", "mcap");
     let data_type = "checksum_msgs/Checksummed";

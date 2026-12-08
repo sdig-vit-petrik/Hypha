@@ -1,10 +1,10 @@
+#![cfg(test)]
 #![expect(
     clippy::undocumented_unsafe_blocks,
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
 )]
 //! Schema calls from a dispatcher callback: one that waits for a round trip is refused
 //! with `InvalidState`; a lookup of a definition the node holds is not.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::attach;

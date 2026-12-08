@@ -1,9 +1,8 @@
 //! The transport queue of a replayed topic.
+#![cfg(test)]
 #![expect(
-    clippy::expect_used,
-    clippy::panic,
     clippy::arithmetic_side_effects,
-    reason = "a failing test stops with its message"
+    reason = "test counts and durations are small known constants"
 )]
 
 mod common;

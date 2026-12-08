@@ -4,8 +4,7 @@
 //! tables in `hypha_cycle` (`tests/port_limits.rs`).
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    reason = "a test asserts on known values and fails loudly"
+    reason = "test step counts and timestamps are small known constants"
 )]
 
 use std::sync::atomic::{AtomicBool, Ordering};

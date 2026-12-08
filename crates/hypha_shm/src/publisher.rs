@@ -743,5 +743,4 @@ impl Drop for Loan {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 mod tests;

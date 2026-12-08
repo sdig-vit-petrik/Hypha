@@ -379,7 +379,6 @@ impl Drop for WatchMark {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 mod tests {
     use core::time::Duration;
     use std::sync::atomic::{AtomicU64, Ordering};

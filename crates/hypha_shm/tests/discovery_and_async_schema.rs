@@ -1,5 +1,4 @@
 //! Service discovery, and the non-blocking schema primitives above it.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::time::Duration;
 

@@ -686,9 +686,4 @@ impl Drop for Sample {
 pub(crate) type EntryHandle = Weak<StreamEntry>;
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failed setup is a test failure"
-)]
 mod tests;

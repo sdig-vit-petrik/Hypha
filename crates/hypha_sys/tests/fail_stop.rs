@@ -1,7 +1,5 @@
 //! `fail_stop` writes its reason and aborts the process.
 
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
-
 use std::os::unix::process::ExitStatusExt as _;
 
 #[test]

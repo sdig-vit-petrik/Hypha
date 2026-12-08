@@ -1,6 +1,5 @@
 //! The raw cycle calls the boundary tests repeat: create, bind, commit and read back. A
 //! changed C signature is absorbed here.
-#![allow(clippy::expect_used, reason = "a refused setup call is a test failure")]
 
 use std::ffi::c_void;
 use std::ptr;

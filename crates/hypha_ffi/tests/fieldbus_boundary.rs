@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![expect(
     clippy::multiple_unsafe_ops_per_block,
     clippy::undocumented_unsafe_blocks,
@@ -5,8 +6,6 @@
 )]
 //! The fieldbus gateway's C ABI: null and invalid arguments, index limits, and the status
 //! of each refused translation. The translation itself is tested in `hypha_fieldbus`.
-
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 
 mod common;
 

@@ -4,7 +4,6 @@ use hypha_wire::codec::{CodecError, Reader};
 use hypha_wire::slice_writer::SliceWriter;
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn test_exact_byte_output() {
     let mut buffer = [0u8; 19];
     {
@@ -28,11 +27,6 @@ fn test_exact_byte_output() {
 }
 
 #[test]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
 fn test_scalar_roundtrip() {
     let mut buffer = [0u8; 128];
     let mut writer = SliceWriter::new(&mut buffer);
@@ -97,7 +91,6 @@ fn test_buffer_too_small_fails() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn test_failed_write_preserves_cursor() {
     let mut buffer = [0u8; 10];
     let mut writer = SliceWriter::new(&mut buffer);
@@ -136,7 +129,6 @@ fn test_string_insufficient_payload_space() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn test_write_empty_bytes() {
     let mut buffer = [0u8; 10];
     let mut writer = SliceWriter::new(&mut buffer);
@@ -147,7 +139,6 @@ fn test_write_empty_bytes() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn test_remaining_and_written_consistency() {
     let mut buffer = [0u8; 20];
     let mut writer = SliceWriter::new(&mut buffer);
@@ -179,7 +170,6 @@ fn test_array_too_long() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn test_write_bytes_with_content() {
     let mut buffer = [0u8; 10];
     let mut writer = SliceWriter::new(&mut buffer);
@@ -193,11 +183,6 @@ fn test_write_bytes_with_content() {
 }
 
 #[test]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
 fn test_sequential_writes() {
     let mut buffer = [0u8; 30];
     let written_len = {
@@ -220,7 +205,6 @@ fn test_sequential_writes() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn test_duration() {
     let mut buffer = [0u8; 8];
     {
@@ -237,11 +221,6 @@ fn test_duration() {
 }
 
 #[test]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
 fn test_string_empty() {
     let mut buffer = [0u8; 10];
     let written_len = {
@@ -259,7 +238,6 @@ fn test_string_empty() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn test_is_full() {
     let mut buffer = [0u8; 4];
     let mut writer = SliceWriter::new(&mut buffer);
@@ -270,11 +248,6 @@ fn test_is_full() {
 }
 
 #[test]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
 fn ros_time_encodes_into_a_fixed_buffer() {
     use hypha_wire::ros_time::{RosDuration, RosTime};
 
@@ -310,11 +283,6 @@ fn ros_time_encoding_refuses_a_short_buffer_without_advancing() {
 }
 
 #[test]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
 fn point_matches_ground_truth_bytes() {
     let mut buffer = [0_u8; 16];
     let written = {
@@ -331,11 +299,6 @@ fn point_matches_ground_truth_bytes() {
 }
 
 #[test]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
 fn header_with_float_array_matches_ground_truth_bytes() {
     let mut buffer = [0_u8; 32];
     let written = {
@@ -357,11 +320,6 @@ fn header_with_float_array_matches_ground_truth_bytes() {
 }
 
 #[test]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
 fn every_scalar_matches_ground_truth_bytes() {
     let mut buffer = [0_u8; 44];
     let written = {
@@ -390,7 +348,6 @@ fn every_scalar_matches_ground_truth_bytes() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn zero_length_array_has_a_four_byte_count() {
     let mut buffer = [0xff_u8; 4];
     {
@@ -402,7 +359,6 @@ fn zero_length_array_has_a_four_byte_count() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn signed_duration_has_little_endian_golden_bytes() {
     let mut buffer = [0_u8; 8];
     {

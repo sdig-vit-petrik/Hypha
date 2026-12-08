@@ -1,5 +1,5 @@
 //! Several endpoints may open the same service at the same moment.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::sync::{Arc, Barrier};
 use std::time::Instant;

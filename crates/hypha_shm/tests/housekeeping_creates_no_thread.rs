@@ -1,5 +1,5 @@
 //! Housekeeping runs on the caller's `WaitSet`, not on a thread of its own.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use hypha_core::port::TopicSpec;
 use hypha_shm::Transport;

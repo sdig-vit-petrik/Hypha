@@ -2,7 +2,6 @@
 //! live-style ROS definitions via `RosSchema::from_record`.
 
 #![allow(dead_code, reason = "each test file uses a part of the fixtures")]
-#![allow(clippy::panic, reason = "a fixture that cannot be built is a test failure")]
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};

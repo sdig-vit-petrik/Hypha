@@ -1,4 +1,5 @@
 //! The graph event wakes a `WaitSet` on a new subscriber, and the latched sample reaches it.
+#![cfg(test)]
 
 use std::time::Duration;
 
@@ -8,7 +9,6 @@ use hypha_testkit::unique_name as unique;
 use hypha_wire::frame::FrameMetadata;
 
 /// Send one sample whose payload is `value`, sent now.
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn send(publisher: &mut Publisher, sequence: u64, value: u8) {
     let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
     let mut loan = publisher.loan(1).expect("loan");
@@ -27,7 +27,6 @@ fn send(publisher: &mut Publisher, sequence: u64, value: u8) {
 }
 
 /// The payload byte of every pending sample.
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn drain(subscriber: &mut Subscriber) -> Vec<u8> {
     let mut values = Vec::new();
     while let Some(sample) = subscriber.try_receive().expect("receive") {
@@ -37,7 +36,6 @@ fn drain(subscriber: &mut Subscriber) -> Vec<u8> {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn creating_a_subscriber_fires_the_graph_event() {
     let transport = Transport::with_name(&unique("graph_fires")).expect("transport");
     let watch = transport.graph_watch().expect("graph watch");
@@ -52,7 +50,6 @@ fn creating_a_subscriber_fires_the_graph_event() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_late_subscriber_receives_the_latched_sample_once_the_graph_event_fires() {
     let transport = Transport::with_name(&unique("graph_latch")).expect("transport");
     let watch = transport.graph_watch().expect("graph watch");

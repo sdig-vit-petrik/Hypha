@@ -222,11 +222,6 @@ pub(crate) fn first_in_order(
 }
 
 #[cfg(all(test, not(loom)))]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failed check stops the test with its message"
-)]
 mod tests {
     use core::sync::atomic::{AtomicU64, Ordering};
     use std::cell::RefCell;

@@ -1,12 +1,8 @@
 //! The follower follows streams, not names (#209): a version that joins a followed name later
 //! is read, each stream on its own, and the flags that name a type or an MD5 follow only
 //! the streams they select.
-#![expect(
-    clippy::expect_used,
-    clippy::print_stdout,
-    clippy::panic,
-    reason = "a failing test stops with its message"
-)]
+#![cfg(test)]
+#![expect(clippy::print_stdout, reason = "diagnostics report the failing case")]
 
 use std::time::{Duration, Instant};
 

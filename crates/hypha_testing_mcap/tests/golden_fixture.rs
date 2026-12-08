@@ -1,6 +1,5 @@
 //! The committed `McapReplay` fixtures are exactly what the example `golden_fixture` writes.
-
-#![expect(clippy::expect_used, reason = "a failed test setup stops the test with its message")]
+#![cfg(test)]
 
 #[path = "../examples/golden_fixture/fixture.rs"]
 mod fixture;

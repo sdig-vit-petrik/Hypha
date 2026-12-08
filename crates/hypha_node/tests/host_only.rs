@@ -3,7 +3,7 @@
 //! why. A process that is put on simulated time through the C ABI refuses a cycle, which
 //! needs the grid or the driver of a replay. This is its own test binary, because the runtime
 //! suite installs the replay.
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 use std::sync::Arc;
 

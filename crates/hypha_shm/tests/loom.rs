@@ -11,14 +11,7 @@
 //! which no value check can, since loom never lets a load read a later store. The
 //! cell is only marked, never dereferenced, so no `unsafe` is needed. Run with
 //! `scripts/loom.sh`.
-//!
-//! Loom orders a store against the last access of its atomic only. A push reads the tail
-//! it then stores, so a load made earlier by another thread is hidden behind that read
-//! and never reordered. A model that checks a pop against a push therefore pops on a
-//! spawned thread and pushes first, on the main thread: with the pop on the main thread
-//! it passes on one interleaving (#743).
-#![cfg(loom)]
-#![expect(clippy::expect_used, reason = "a failed check stops the model with its message")]
+#![cfg(all(test, loom))]
 
 /// Loom's atomics in place of `core`'s, for the modules below.
 mod atomic {

@@ -1,5 +1,5 @@
 //! Size-based rotation of a file sink.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod support;
 

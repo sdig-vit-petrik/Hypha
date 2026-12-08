@@ -1,7 +1,7 @@
 //! A lockstep wait of `hypha play` never ends in silence (#148): a wait names the nodes it
 //! waits for, and one that cannot end stops the player with their names, against real
 //! processes. Every assertion is on the player's lines and exit code, never on its speed.
-#![expect(clippy::expect_used, reason = "a refused setup step is a failed test")]
+#![cfg(test)]
 
 use hypha_sdk::BusNode;
 use hypha_tools::utc_time::parse_utc_nanos;

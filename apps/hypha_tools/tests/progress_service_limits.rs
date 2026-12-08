@@ -1,5 +1,5 @@
 //! `/clock_progress` has one service limit for the whole domain.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;

@@ -344,11 +344,6 @@ pub(crate) fn nodes(directory: &Path) -> Result<Vec<NodeRecord>, PortError> {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failed setup is a test failure"
-)]
 mod tests {
     use hypha_core::port::PortError;
 

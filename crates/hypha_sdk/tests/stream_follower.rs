@@ -1,4 +1,5 @@
 //! Verifies that a stream follower picks up streams created after it starts.
+#![cfg(test)]
 
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,6 @@ mod following;
 use following::Following;
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_topic_created_after_the_follower_is_picked_up() {
     let bus = BusNode::new(&unique_name("follow_rt")).expect("bus node");
     let prefix = format!("/{}", unique_name("follow"));
@@ -42,7 +42,6 @@ fn a_topic_created_after_the_follower_is_picked_up() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_wait_ends_on_a_sample_of_a_followed_stream_and_leaves_it_queued() {
     let bus = BusNode::new(&unique_name("follow_wait_rt")).expect("bus node");
     let topic = format!("/{}", unique_name("waited"));
@@ -64,7 +63,6 @@ fn a_wait_ends_on_a_sample_of_a_followed_stream_and_leaves_it_queued() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_topic_outside_the_keys_is_not_followed() {
     let bus = BusNode::new(&unique_name("follow_skip_rt")).expect("bus node");
     let wanted = format!("/{}", unique_name("wanted"));
@@ -81,7 +79,6 @@ fn a_topic_outside_the_keys_is_not_followed() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_subscription_failure_is_reported() {
     let bus = BusNode::new(&unique_name("follow_limit_rt")).expect("bus node");
     let topic = format!("/{}", unique_name("limited"));
@@ -105,7 +102,6 @@ fn a_subscription_failure_is_reported() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_followed_topic_that_overflows_is_listed_by_lost() {
     let bus = BusNode::new(&unique_name("follow_lost_rt")).expect("bus node");
     let topic = format!("/{}", unique_name("lost"));
@@ -131,7 +127,6 @@ fn a_followed_topic_that_overflows_is_listed_by_lost() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn missing_lists_the_names_that_have_no_followed_stream_with_a_publisher() {
     let bus = BusNode::new(&unique_name("follow_missing_rt")).expect("bus node");
     let peer = BusNode::new(&unique_name("follow_missing_peer")).expect("peer");
@@ -149,7 +144,6 @@ fn missing_lists_the_names_that_have_no_followed_stream_with_a_publisher() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_followed_stream_reports_the_policy_it_was_created_under() {
     const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
     let bus = BusNode::new(&unique_name("follow_policy_rt")).expect("bus node");

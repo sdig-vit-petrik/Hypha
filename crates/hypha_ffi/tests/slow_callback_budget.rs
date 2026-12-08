@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![expect(
     clippy::undocumented_unsafe_blocks,
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
@@ -7,10 +8,6 @@
 //! 10 ms of a subscription included, are tested where they are built (`hypha_core`). A callback here only ever sleeps past a
 //! budget: a sleep never ends early, so no assertion depends on the speed of the host (#64).
 //! The sleeps keep these cases here rather than in `hypha_node/tests/runtime/`.
-#![expect(
-    clippy::expect_used,
-    reason = "a failed test setup should stop the test with its message"
-)]
 
 mod common;
 use crate::common::{attach, create_node_with_file, unique};

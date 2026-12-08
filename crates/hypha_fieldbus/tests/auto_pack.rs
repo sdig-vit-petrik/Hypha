@@ -1,7 +1,6 @@
 //! Auto-packed translation plans: schema-driven field layouts, `##@Padding` wire gaps,
 //! and inline `##@CRC fcs32` checksums.
-
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 mod common;
 

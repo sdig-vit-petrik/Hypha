@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![expect(
     clippy::multiple_unsafe_ops_per_block,
     clippy::undocumented_unsafe_blocks,
@@ -6,7 +7,6 @@
 //! A node created without a parameter file beside a prepared configuration shares it: the
 //! C++ SDK's second `Node` of a process relies on this (#208). A node that names another
 //! file is refused with its cause (`node_creation_error_lines.rs`).
-#![expect(clippy::expect_used, reason = "test setup must succeed")]
 
 mod common;
 use crate::common::{c_text, unique};

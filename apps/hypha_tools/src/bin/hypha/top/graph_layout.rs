@@ -435,7 +435,6 @@ fn place_rows(
 }
 
 #[cfg(test)]
-#[expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
 mod tests {
     use super::*;
 

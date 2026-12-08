@@ -286,7 +286,6 @@ mod tests {
     /// A domain whose node directory cannot be read may have a live node: the clean keeps it,
     /// and removes it once the directory reads.
     #[test]
-    #[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
     fn a_domain_whose_nodes_cannot_be_listed_is_kept_until_they_can() {
         use super::clean;
 

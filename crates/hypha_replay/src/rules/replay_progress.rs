@@ -184,7 +184,6 @@ pub fn reportable_clock(read: u64, frontier: Option<i64>) -> u64 {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tests {
     use hypha_core::message::EncodeInto as _;
     use hypha_msgs::hypha_msgs::ReplayProgress;

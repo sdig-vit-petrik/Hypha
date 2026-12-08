@@ -1,5 +1,4 @@
 //! The texts of the resolution errors, and the identity of a service whose halves share types.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_msgdef::parse::parse_service;
 use hypha_msgdef::resolve::{ResolveError, SpecSet, message_identity, service_identity};

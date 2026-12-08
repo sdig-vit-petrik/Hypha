@@ -1,7 +1,5 @@
 //! The timestamp-inversion count of a history, which only the replay search reads.
 
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
-
 use super::{CycleHistory, SampleOrigin};
 
 fn push(history: &mut CycleHistory, publisher_id: u64, stamp: u64) {

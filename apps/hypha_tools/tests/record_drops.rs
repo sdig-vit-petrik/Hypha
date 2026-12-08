@@ -1,5 +1,5 @@
 //! Recorder drops (a sample it cannot write) and losses (a sample the transport overwrote).
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 // The helpers of `common` that the other replay tests use are unused here.
 #[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]

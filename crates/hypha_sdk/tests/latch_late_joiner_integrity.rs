@@ -1,5 +1,4 @@
 //! A late subscriber of a latched topic receives the last latched frame once.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::time::Duration;
 

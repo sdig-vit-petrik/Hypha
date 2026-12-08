@@ -9,12 +9,6 @@
 //! A frame of these tests carries its sequence as its eight-byte payload and its publisher
 //! in `publisher_id`, so a receiver can check what it got against what was sent.
 
-#![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failed check stops the test with its message"
-)]
-
 mod churn;
 mod corruption;
 pub(crate) mod crash;

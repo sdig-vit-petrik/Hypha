@@ -1,5 +1,5 @@
 //! `hypha record --sync` against a real player and a real recorder process.
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod common;
 

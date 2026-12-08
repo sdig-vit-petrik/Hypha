@@ -1,10 +1,5 @@
 //! Per-binding work limits and overflow behavior.
-
-#![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a test asserts on known values and fails loudly"
-)]
+#![cfg(test)]
 
 mod common;
 use common::RunIteration;

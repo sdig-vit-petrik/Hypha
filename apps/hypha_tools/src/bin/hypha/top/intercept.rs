@@ -1017,12 +1017,6 @@ fn remove_char(text: &mut String, at: usize) {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
 pub(crate) mod tests {
     use super::*;
     use crate::top::state::AppState;
@@ -1433,7 +1427,6 @@ MSG: test_msgs/Cell\nfloat32 voltage\n";
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
 mod guard_tests {
     use super::*;
 

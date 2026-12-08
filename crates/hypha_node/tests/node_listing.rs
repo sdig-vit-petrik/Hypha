@@ -1,6 +1,5 @@
 //! The node listing of a domain leaves out a node whose registered name or executable the
 //! C string cannot carry. This is its own test binary: the domain is read once per process.
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 
 use hypha_node::safe;
 

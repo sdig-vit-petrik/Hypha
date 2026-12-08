@@ -1,4 +1,5 @@
 //! Tests for C++ message source generation with `##@Padding` and `##@CRC` annotations.
+#![cfg(test)]
 
 use hypha_msgdef::resolve::SpecSet;
 use hypha_msgdef::spec::{Crc, Field, FieldType, MessageSpec, Multiplicity, Padding, TypeName};
@@ -8,7 +9,6 @@ fn field(field_type: FieldType, multiplicity: Multiplicity, name: &str) -> Field
     Field { field_type, multiplicity, name: String::from(name) }
 }
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn emit(spec: &MessageSpec, md5: &str) -> String {
     let mut specs = SpecSet::new();
     specs.insert(spec.clone());

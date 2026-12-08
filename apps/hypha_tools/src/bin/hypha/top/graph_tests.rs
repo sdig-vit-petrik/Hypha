@@ -1,9 +1,4 @@
 //! Tests of the node graph: edges, loop grading, filters and the DOT export.
-#![expect(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
 
 use super::*;
 

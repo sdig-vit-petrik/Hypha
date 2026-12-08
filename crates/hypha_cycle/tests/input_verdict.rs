@@ -1,6 +1,5 @@
 //! One freshness verdict per binding, and the `ok` bit derived from it.
-
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, InputVerdict,

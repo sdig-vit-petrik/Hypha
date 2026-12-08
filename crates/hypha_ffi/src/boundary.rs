@@ -242,9 +242,8 @@ pub unsafe extern "C" fn hypha_last_error(
 
 #[cfg(test)]
 #[expect(
-    clippy::indexing_slicing,
     clippy::multiple_unsafe_ops_per_block,
-    reason = "a test indexes buffers it sized itself, and one block makes the calls on them"
+    reason = "one unsafe block makes the calls on buffers the test sized itself"
 )]
 mod tests {
     use super::*;

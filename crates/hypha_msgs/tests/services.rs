@@ -2,8 +2,6 @@
 //! of each, the message identity of each half, and a request and a response of one through
 //! the codec. A half is a plain message: an application sends it on a topic.
 
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
-
 use hypha_core::message::{DecodeOwned, EncodeInto, MessageIdentity};
 use hypha_msgs::nav_msgs::{GetMapRequest, GetMapResponse, MapMetaData, OccupancyGrid};
 use hypha_msgs::sensor_msgs::{CameraInfo, SetCameraInfoRequest};

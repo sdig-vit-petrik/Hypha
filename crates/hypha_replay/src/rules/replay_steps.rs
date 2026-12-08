@@ -74,7 +74,6 @@ impl Iterator for Steps {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tests {
     use super::*;
 

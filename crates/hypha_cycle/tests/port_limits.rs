@@ -1,8 +1,8 @@
 //! The keys of an input port table: allowed set, declared limits and ranges.
+#![cfg(test)]
 #![expect(
-    clippy::expect_used,
     clippy::unnecessary_wraps,
-    reason = "test setup must succeed; the expected-result helpers mirror the Result they compare"
+    reason = "the expected-result helpers mirror the Result they compare"
 )]
 
 use std::sync::atomic::{AtomicUsize, Ordering};

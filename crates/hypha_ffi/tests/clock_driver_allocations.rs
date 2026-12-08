@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![expect(
     clippy::undocumented_unsafe_blocks,
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
@@ -6,10 +7,6 @@
 //!
 //! This test binary owns a counting global allocator; it needs `unsafe`, which only the
 //! C boundary crate may use.
-#![expect(
-    clippy::expect_used,
-    reason = "a failed test setup should stop the test with its message"
-)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

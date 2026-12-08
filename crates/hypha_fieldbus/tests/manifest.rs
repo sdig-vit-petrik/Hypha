@@ -1,8 +1,7 @@
 //! The route manifest (#635): each example loads to its golden route list, any transport
 //! kind and scalar endpoint parameters pass through untouched, and each kind of wrong
 //! manifest is refused with the key named.
-
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 mod common;
 

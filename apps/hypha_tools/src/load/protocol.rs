@@ -211,7 +211,6 @@ pub fn decode_worker_line(line: &str) -> Result<Option<FromWorker>, String> {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a test fails on the first refused step")]
 mod tests {
     use super::*;
 

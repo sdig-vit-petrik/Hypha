@@ -1,4 +1,5 @@
 //! A domain separates whole systems on one host.
+#![cfg(test)]
 
 mod support;
 use support::sealed_send;
@@ -24,7 +25,6 @@ fn spawn_child(role: &str, domain: Option<&str>, topic: &str, node: &str) -> std
     spawn_child_in(role, domain.map(OsStr::new), topic, node)
 }
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn spawn_child_in(
     role: &str,
     domain: Option<&OsStr>,
@@ -44,12 +44,10 @@ fn spawn_child_in(
     command.spawn().expect("spawn child")
 }
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn run_child(role: &str, domain: Option<&str>, topic: &str, node: &str) -> ExitStatus {
     spawn_child(role, domain, topic, node).wait().expect("child exit")
 }
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn publish_until_deadline(topic: &str, node: &str) {
     let transport = Transport::with_name(node).expect("transport");
     let publisher =
@@ -63,7 +61,6 @@ fn publish_until_deadline(topic: &str, node: &str) {
     }
 }
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn received_within(topic: &str, node: &str, window: Duration) -> bool {
     let transport = Transport::with_name(node).expect("transport");
     let subscriber = transport
@@ -85,7 +82,6 @@ fn received_within(topic: &str, node: &str, window: Duration) -> bool {
 
 /// The body of every child process. Without a role it does nothing.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn domain_child() {
     let Ok(role) = std::env::var(ROLE) else {
         return;
@@ -122,7 +118,6 @@ fn test_domain(side: &str) -> String {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn two_domains_do_not_see_each_others_samples_or_nodes() {
     let topic = format!("/{}", unique_name("domain_topic"));
     let publisher_node = unique_name("domain_pub");
@@ -151,7 +146,6 @@ fn an_invalid_domain_is_refused() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_domain_that_is_not_utf8_is_refused() {
     let not_utf8 = OsStr::from_bytes(b"left\xff");
     let refused =

@@ -1,7 +1,7 @@
 //! A bounded deployment (`HYPHA_BOUNDED_MEMORY=1`): the shared memory of a domain is
 //! the sum of the segments its publishers declare. A publisher without a payload
 //! limit is refused; a publisher with a limit that fits is created as before.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::path::PathBuf;
 

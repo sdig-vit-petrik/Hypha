@@ -3,8 +3,7 @@
 //! scenario runs in the lockstep and, where it applies, in the open loop
 //! (`HYPHA_OPEN_LOOP=1`). Assertions are on counts and exit codes, never on host speed;
 //! the wait limit only ends a run that never gets there.
-
-#![expect(clippy::expect_used, reason = "test setup must succeed")]
+#![cfg(test)]
 
 mod playback;
 

@@ -1,5 +1,4 @@
 //! End-to-end generator command tests.
-#![expect(clippy::expect_used, reason = "a failed test setup stops the test with its message")]
 
 use std::path::PathBuf;
 use std::process::Command;

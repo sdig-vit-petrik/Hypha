@@ -1,7 +1,7 @@
 //! A refusal, or a damaged file of the domain, is reported in the log with what it names,
 //! and the endpoints go on: the publisher past its policy, a reserved topic name, a segment
 //! a subscriber cannot read, a schema record that cannot be removed.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod support;
 use support::sealed_send;

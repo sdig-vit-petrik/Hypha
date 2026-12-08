@@ -4,7 +4,6 @@ use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::Transport;
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn subscriber_depth_above_the_service_limit_is_refused() {
     let transport = Transport::new().expect("a transport: /dev/shm must be writable");
     let dir = std::env::temp_dir().join(format!("hypha_depth_log_{}", std::process::id()));
@@ -29,7 +28,6 @@ fn subscriber_depth_above_the_service_limit_is_refused() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn an_unset_subscriber_depth_is_the_service_maximum() {
     let transport = Transport::new().expect("a transport: /dev/shm must be writable");
     let _publisher = transport

@@ -2,7 +2,6 @@
 //! in bounded slices; a step judges and cuts its inputs by data time and stamps its outputs
 //! with its deadline; the drains of a turn; plain callbacks take no part in the lockstep
 //! (#153). The deadline windows are tested in `hypha_cycle` (`replay_steps`).
-#![expect(clippy::indexing_slicing, reason = "a test asserts on known values and fails loudly")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};

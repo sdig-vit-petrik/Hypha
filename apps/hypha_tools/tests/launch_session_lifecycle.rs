@@ -1,9 +1,9 @@
 //! Tests that build, inspect and stop real tmux sessions on a private server (tmux 3.0 or newer).
-
-#![expect(clippy::unwrap_used, reason = "a failing test stops with its message")]
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
-#![expect(clippy::panic, reason = "a failing test stops with its message")]
-#![expect(clippy::arithmetic_side_effects, reason = "a failing test stops with its message")]
+#![cfg(test)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test counts and durations are small known constants"
+)]
 
 use hypha_tools::launch_session::tmux_args;
 use hypha_tools::launch_tmux::{Tmux, session_attach, session_down, session_up};

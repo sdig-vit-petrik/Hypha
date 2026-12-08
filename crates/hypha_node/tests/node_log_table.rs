@@ -1,7 +1,7 @@
 //! The `[log]` table of a parameter file at node creation: what refuses the node after the file
 //! loaded. The log engine is process-wide, so each test needs a process of its own (nextest).
 //! A table that fails to load is tested in `config_framework_values.rs`.
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 use hypha_node::safe::{self, Error};
 use hypha_testkit::unique_name;

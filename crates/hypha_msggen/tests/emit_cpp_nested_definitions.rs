@@ -6,7 +6,6 @@ use hypha_msgdef::spec::TypeName;
 use hypha_msggen::emit_cpp::{emit_message, emit_service};
 
 #[test]
-#[allow(clippy::expect_used)]
 fn service_request_definition_includes_nested_message_sections() {
     let service = parse_service(
         TypeName::new("demo_msgs", "Move"),
@@ -34,7 +33,6 @@ fn service_request_definition_includes_nested_message_sections() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
 fn each_service_half_is_emitted_with_its_own_md5() {
     let service =
         parse_service(TypeName::new("demo_msgs", "Scale"), "float64 k\n---\nfloat64 out\n")
@@ -55,7 +53,6 @@ fn each_service_half_is_emitted_with_its_own_md5() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
 fn message_with_nested_type_includes_nested_message_sections() {
     let point = parse_message(TypeName::new("geometry_msgs", "Point"), "float64 x\nfloat64 y\n")
         .expect("point parses");
@@ -69,7 +66,6 @@ fn message_with_nested_type_includes_nested_message_sections() {
 }
 
 #[test]
-#[allow(clippy::expect_used)]
 fn service_header_includes_its_halves_at_the_package_path() {
     let service =
         parse_service(TypeName::new("demo_msgs", "Scale"), "float64 k\n---\nfloat64 out\n")
