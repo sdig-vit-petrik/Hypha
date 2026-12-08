@@ -10,7 +10,6 @@ struct Integrity {
     corrupt_payload: u64,
     schema_mismatch: u64,
     sequence_gap: u64,
-    invalid_timestamp: u64,
 }
 
 fn assert_no_rejections(stats: &Integrity, context: &str) {
@@ -18,7 +17,6 @@ fn assert_no_rejections(stats: &Integrity, context: &str) {
     assert_eq!(stats.corrupt_payload, 0, "{context}: corrupt_payload");
     assert_eq!(stats.schema_mismatch, 0, "{context}: schema_mismatch");
     assert_eq!(stats.sequence_gap, 0, "{context}: sequence_gap");
-    assert_eq!(stats.invalid_timestamp, 0, "{context}: invalid_timestamp");
 }
 
 struct Fixture {
@@ -51,7 +49,6 @@ impl Fixture {
             corrupt_payload: counters.corrupt_payload,
             schema_mismatch: counters.schema_mismatch,
             sequence_gap: counters.sequence_gap,
-            invalid_timestamp: counters.invalid_timestamp,
         }
     }
 }

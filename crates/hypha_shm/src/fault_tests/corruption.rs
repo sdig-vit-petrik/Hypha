@@ -23,7 +23,6 @@ use crate::layout::{
     PUBLISHER_MAGIC, SegmentShape, control, publisher_entry, segment, subscriber_entry,
 };
 use crate::ring::RING_HEADER_WORDS;
-use crate::subscriber::steady_nanos;
 use crate::{Publisher, Subscriber, Transport};
 
 /// The depth of the subscriber's queue.
@@ -427,9 +426,8 @@ fn receive_some(
                 return;
             }
         };
-        let now = steady_nanos().expect("the steady clock");
         let header = sample.header();
-        match checks.validate(sample.topic_code(), &header, sample.payload(), now) {
+        match checks.validate(sample.topic_code(), &header, sample.payload()) {
             Ok(_) => accepted.push(header.metadata.sequence),
             Err(_) => *refused = refused.wrapping_add(1),
         }
@@ -444,9 +442,8 @@ fn receive(
     refused: &mut u64,
 ) {
     while let Some(sample) = subscriber.try_receive().expect("a receive") {
-        let now = steady_nanos().expect("the steady clock");
         let header = sample.header();
-        match checks.validate(sample.topic_code(), &header, sample.payload(), now) {
+        match checks.validate(sample.topic_code(), &header, sample.payload()) {
             Ok(_) => accepted.push(header.metadata.sequence),
             Err(_) => *refused = refused.wrapping_add(1),
         }
