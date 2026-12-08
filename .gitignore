@@ -92,6 +92,7 @@ build-*/
 /image-refs.txt
 builder.env
 ctest-junit.xml
+*.profraw
 
 # Personal agent path allowlist
 .agent-allowed-paths.local

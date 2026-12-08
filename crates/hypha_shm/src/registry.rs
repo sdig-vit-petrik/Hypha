@@ -205,20 +205,38 @@ pub(crate) struct NodeFile {
 impl NodeFile {
     /// Register the node `name` in the locked `registry`.
     ///
+    /// The file is made under another name, locked and written, and only then renamed to
+    /// `<id>.node`. A listing probes node files without the registry lock: it never finds a
+    /// node file that is not yet locked, which it would take for a dead node, and whose
+    /// lock its probe would keep from the node.
+    ///
     /// # Errors
     /// [`PortError::Backend`] when its file cannot be written or locked.
     pub(crate) fn register(registry: &Registry, name: &str) -> Result<Self, PortError> {
         let id = registry.next_id()?;
         let path = node_path(registry.directory(), id);
-        let mut file =
-            create_private(&path).map_err(|cause| failed("cannot create the node file", cause))?;
-        file.try_lock().map_err(|cause| failed("cannot lock the node file", cause))?;
+        let unlisted = path.with_extension("node.new");
+        let mut file = create_private(&unlisted)
+            .map_err(|cause| failed("cannot create the node file", cause))?;
         let executable = std::env::current_exe()
             .ok()
             .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
             .unwrap_or_default();
-        writeln!(file, "{name}\n{}\n{executable}", std::process::id())
-            .map_err(|cause| failed("cannot write the node file", cause))?;
+        let placed = file
+            .try_lock()
+            .map_err(|cause| failed("cannot lock the node file", cause))
+            .and_then(|()| {
+                writeln!(file, "{name}\n{}\n{executable}", std::process::id())
+                    .map_err(|cause| failed("cannot write the node file", cause))
+            })
+            .and_then(|()| {
+                std::fs::rename(&unlisted, &path)
+                    .map_err(|cause| failed("cannot place the node file", cause))
+            });
+        if let Err(cause) = placed {
+            let _ = std::fs::remove_file(&unlisted);
+            return Err(cause);
+        }
         Ok(Self { _file: file, path, id })
     }
 
@@ -356,6 +374,26 @@ mod tests {
         drop(node);
         assert_eq!(probe(&directory, id), Liveness::Gone);
         assert!(nodes(&directory).expect("nodes").is_empty());
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A node file is listed only once it is locked and written: the file a registration
+    /// has not placed yet is no node of the listing, and none stays behind (#743).
+    #[test]
+    fn a_node_file_that_is_not_placed_yet_is_not_listed() {
+        let directory = directory("placing");
+        std::fs::write(super::node_path(&directory, 9).with_extension("node.new"), "")
+            .expect("a file a registration has not placed yet");
+        assert!(nodes(&directory).expect("nodes").is_empty(), "it is no node yet");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let node = NodeFile::register(&registry, "camera").expect("node");
+        drop(registry);
+        let listed = nodes(&directory).expect("nodes");
+        assert_eq!(listed.len(), 1);
+        assert_eq!((listed[0].id, listed[0].liveness), (node.id(), Liveness::Alive));
+        let unplaced = super::node_path(&directory, node.id()).with_extension("node.new");
+        assert!(!unplaced.exists(), "the registration leaves no file under the other name");
+        drop(node);
         std::fs::remove_dir_all(directory).expect("remove");
     }
 

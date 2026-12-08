@@ -1688,12 +1688,13 @@ HyphaStatus hypha_fieldbus_plan_info(const struct HyphaFieldbusPlan *plan,
 // (`out_capacity` bytes, at least `message_len` of the plan info); `*written` receives
 // its length. `InvalidFrame` for a dataset of the wrong size or a value out of range,
 // `CorruptPayload` for a failed integrity check, `TooLarge` for a small `out`,
-// `InvalidArgument` for a null argument. Nothing in `out` is valid after a refusal.
+// `InvalidArgument` for a null argument or for an `out` that overlaps `input`. Nothing in
+// `out` is valid after a refusal.
 //
 // # Safety
 // `plan` is null or a live plan. `input` is null or `input_len` readable bytes; `out` is
-// null or `out_capacity` writable bytes, apart from `input`. `written` is null or
-// writable.
+// null or `out_capacity` writable bytes. The two ranges must not overlap: the call refuses
+// an overlap before it reads. `written` is null or writable.
 HyphaStatus hypha_fieldbus_execute_rx(const struct HyphaFieldbusPlan *plan,
                                       const uint8_t *input,
                                       size_t input_len,
@@ -1706,12 +1707,13 @@ HyphaStatus hypha_fieldbus_execute_rx(const struct HyphaFieldbusPlan *plan,
 // its length. The message counts as an arrival of the route's bus input at the
 // framework clock's now (`hypha_fieldbus_plan_health`). `InvalidFrame` for a message
 // that is not one of the type or holds a value out of range, `TooLarge` for a small
-// `out`, `InvalidArgument` for a null argument.
+// `out`, `InvalidArgument` for a null argument or for an `out` that overlaps `input`.
 //
 // # Safety
 // `plan` is null or a live plan no other thread uses during the call. `input` is null or
-// `input_len` readable bytes; `out` is null or `out_capacity` writable bytes, apart from
-// `input`. `written` is null or writable.
+// `input_len` readable bytes; `out` is null or `out_capacity` writable bytes. The two
+// ranges must not overlap: the call refuses an overlap before it reads. `written` is null
+// or writable.
 HyphaStatus hypha_fieldbus_execute_tx(struct HyphaFieldbusPlan *plan,
                                       const uint8_t *input,
                                       size_t input_len,

@@ -771,7 +771,6 @@ name = "hypha_cycle"
 version = "0.3.0"
 dependencies = [
  "hypha_core",
- "hypha_msgs",
  "hypha_time",
  "hypha_wire",
  "log",

@@ -23,6 +23,9 @@ fn spec_with_constants_and_fields(
     MessageSpec { type_name, constants, fields, padding: Vec::new(), crc: None }
 }
 
+#[path = "emit_rust/names.rs"]
+mod names;
+
 #[test]
 fn header_exact_output() {
     let spec = spec_with_fields(
@@ -207,18 +210,37 @@ fn with_constants() {
     assert!(output.contains("pub const MODE_DEFAULT: &'static str = \"default_mode\";"));
 }
 
+/// Past 32 elements `Default` is not derived, so the array is built by hand. A `Default`
+/// that is not `const` cannot sit in an array repeat expression (E0015).
 #[test]
-fn keyword_field_name() {
+fn a_fixed_array_of_more_than_32_non_copy_elements_is_built_without_a_const_block() {
     let spec = spec_with_fields(
-        TypeName::new("my_msgs", "KeywordMsg"),
-        vec![field(FieldType::UInt8, Multiplicity::Unit, "type")],
+        TypeName::new("my_msgs", "Wide"),
+        vec![
+            field(FieldType::Time, Multiplicity::Fixed(40), "stamps"),
+            field(FieldType::Duration, Multiplicity::Fixed(33), "spans"),
+            field(FieldType::Text, Multiplicity::Fixed(34), "names"),
+            field(
+                FieldType::Message(TypeName::new("geometry_msgs", "Point")),
+                Multiplicity::Fixed(40),
+                "points",
+            ),
+            field(FieldType::Float64, Multiplicity::Fixed(40), "values"),
+            field(FieldType::Bool, Multiplicity::Fixed(40), "flags"),
+        ],
     );
 
-    let output = emit_message(&spec, "kw_hash");
+    let output = emit_message(&spec, "wide_hash");
 
-    assert!(output.contains("pub r#type: u8,"));
-    assert!(output.contains("let r#type = reader.read_u8()?;"));
-    assert!(output.contains("writer.write_u8(self.r#type)?;"));
+    assert!(output.contains("#[derive(Debug, Clone, PartialEq)]\npub struct Wide"));
+    assert!(output.contains("impl Default for Wide {"));
+    assert!(output.contains("stamps: ::core::array::from_fn(|_| RosTime::default()),"));
+    assert!(output.contains("spans: ::core::array::from_fn(|_| RosDuration::default()),"));
+    assert!(output.contains("names: ::core::array::from_fn(|_| ::alloc::string::String::new()),"));
+    assert!(output.contains("points: ::core::array::from_fn(|_| Point::default()),"));
+    assert!(output.contains("values: [0.0f64; 40],"));
+    assert!(output.contains("flags: [false; 40],"));
+    assert!(!output.contains("const {"));
 }
 
 #[test]

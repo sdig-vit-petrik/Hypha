@@ -145,8 +145,22 @@ settles the last value again, so that every participant reports its next event (
 that data. Then each value is the earliest `next_nanos` of the participants, at most the chunk's
 value, and is settled before the next. A cycle therefore runs one event time per value: a chunk of
 many deadlines no longer reaches the next node as one burst. The rules are
-`round_state` and `next_value` of `hypha_replay::rules::clock_barrier`; the design and its measurements
-are in [design/single-scheduler-lockstep.md](design/single-scheduler-lockstep.md).
+`round_state` and `next_value` of `hypha_replay::rules::clock_barrier`.
+
+One scheduler orders the replay (#443) for two reasons. First, when each node held its own deadlines
+for its upstream nodes, each kind of edge had its own rule, and some edges had none: a topic between two
+`WaitSet`s of one node, a topic from a plain callback, a loop of triggered cycles and a cycle triggered
+by its own output. The same rules also existed in the node, in the player, in the recorder and in the
+test harness. Second, a cycle that ran every deadline of a chunk in one turn overflowed the queue of the
+next node. In a chain of a 100 Hz rate cycle and a triggered cycle with a chunk of 100 ms, the reader
+lost one sample and the replay failed with `replay not faithful`. A flow control added on top of the
+node-side holds fixed that and made the replay 15 to 30 times slower, so it was dropped.
+
+The scheduler fixed both. Measured in a 4-core container with a release player, `--rate max` and three C++
+nodes in a chain (a 100 Hz rate cycle and two triggered cycles), the chain runs at 8.9x real time with a
+chunk of 1 ms, 44.7x with 10 ms and 48.4x with 100 ms. The node-side holds ran it at 9.4x and 22.8x for
+1 ms and 10 ms, and failed at 100 ms. The cost follows the number of event times and the depth of the
+chain, not the chunk. A trigger topic at 1 kHz and chains of more than three nodes were not measured.
 
 Data in flight is bounded by one chunk. The rule: **a chunk closed at `T` holds every message
 stamped at or before `T`**, on every topic. `/clock = T` is published only after all of them are

@@ -126,7 +126,7 @@ pub(crate) fn prepare_directory(directory: &Path) -> Result<(), String> {
         return Err(format!(
             "hypha: the domain directory {} belongs to uid {} gid {}, not to this process's uid {uid} \
              gid {gid}: every process of a domain runs as the same numeric user and group (a container \
-             too, which shares /dev/shm)",
+             too, which shares {SHARED_MEMORY_ROOT})",
             directory.display(),
             metadata.uid(),
             metadata.gid()

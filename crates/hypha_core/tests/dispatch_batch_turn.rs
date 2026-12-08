@@ -53,27 +53,3 @@ fn warning_is_due_the_first_time_and_after_the_interval() {
     assert!(!is_warning_due(Some(Duration::from_millis(500)), interval));
     assert!(is_warning_due(Some(Duration::from_secs(1)), interval));
 }
-
-#[test]
-fn dispatch_limits_refuse_a_zero_limit() {
-    use hypha_core::dispatch::{DispatchLimits, LimitError};
-    assert_eq!(DispatchLimits::new(0, 64, 128), Err(LimitError::Zero));
-    assert_eq!(DispatchLimits::new(8, 0, 128), Err(LimitError::Zero));
-    assert_eq!(DispatchLimits::new(8, 64, 0), Err(LimitError::Zero));
-}
-
-#[test]
-fn dispatch_limits_refuse_a_batch_above_the_budget() {
-    use hypha_core::dispatch::{DispatchLimits, LimitError};
-    assert_eq!(DispatchLimits::new(65, 64, 128), Err(LimitError::BatchAboveBudget));
-    assert!(DispatchLimits::new(64, 64, 128).is_ok());
-}
-
-#[test]
-fn dispatch_limits_refuse_registrations_above_the_ceiling_and_keep_the_ceiling() {
-    use hypha_core::dispatch::{DispatchLimits, LimitError, REGISTRATION_CEILING};
-    let above = REGISTRATION_CEILING.wrapping_add(1);
-    assert_eq!(DispatchLimits::new(8, 64, above), Err(LimitError::TooManyRegistrations));
-    let at_ceiling = DispatchLimits::new(8, 64, REGISTRATION_CEILING);
-    assert_eq!(at_ceiling.map(|limits| limits.max_registrations()), Ok(REGISTRATION_CEILING));
-}

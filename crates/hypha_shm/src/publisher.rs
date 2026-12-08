@@ -12,12 +12,12 @@ use std::sync::{Arc, Mutex};
 
 use hypha_core::port::{PortError, QosPolicy};
 use hypha_sys::shm::{SlotMut, SlotPool};
-use hypha_wire::frame::{FLAG_LATCHED, FrameMetadata, MAX_PAYLOAD_LEN, TopicCode, seal};
+use hypha_wire::frame::{
+    FLAG_LATCHED, FrameHeader, FrameMetadata, MAX_PAYLOAD_LEN, TopicCode, seal,
+};
 
 use crate::control::Control;
-use crate::layout::{
-    FRAME_HEADER_BYTES, PortState, SegmentShape, encode_header, slot_size, subscriber_entry,
-};
+use crate::layout::{PortState, SegmentShape, slot_size, subscriber_entry};
 use crate::locked;
 use crate::registry::{Access, Registry, failed};
 use crate::segment::{Prepared, Segment, segment_path};
@@ -36,6 +36,8 @@ struct PortSync {
     reserved: Vec<bool>,
     /// The slot kept for late subscribers, of a latched publisher.
     latched: Option<usize>,
+    /// True once a larger port replaced this one (§6.5).
+    retired: bool,
 }
 
 /// One port: a segment and its writable slots.
@@ -98,6 +100,7 @@ impl Port {
             depths: vec![0; control.subscriber_slots()],
             reserved: vec![shared.preallocate_all; segment.shape().slots],
             latched: None,
+            retired: false,
         };
         Ok(Some(Self { id, entry, segment, pool: Arc::new(pool), sync: Mutex::new(sync) }))
     }
@@ -166,9 +169,10 @@ impl Port {
                 if let Err(cause) = self.segment.reserve_slot(slot) {
                     masks.unloan(slot);
                     log::error!(target: "hypha/transport",
-                        "hypha_shm: topic '{}': cannot reserve slot {slot} of {} bytes in /dev/shm: {cause}; \
-                         free /dev/shm or enlarge it (container: shm_size or the tmpfs volume)",
-                        shared.topic, self.segment.shape().slot_size);
+                        "hypha_shm: topic '{}': cannot reserve slot {slot} of {} bytes in {root}: {cause}; \
+                         free {root} or enlarge it (container: shm_size or the tmpfs volume)",
+                        shared.topic, self.segment.shape().slot_size,
+                        root = crate::domain::SHARED_MEMORY_ROOT);
                     return Err(PortError::ResourceLimit);
                 }
                 if let Some(reserved) = sync.reserved.get_mut(slot) {
@@ -194,14 +198,12 @@ impl Port {
         self.sync_subscribers(shared, &mut sync);
         let holders =
             sync.depths.iter().enumerate().filter(|(_, depth)| **depth > 0).map(|(index, _)| index);
-        masks.hand_over(slot, holders, shared.latched);
-        if shared.latched {
-            if let Some(previous) = sync.latched.replace(slot) {
-                masks.unlatch(previous);
-            }
-            if let Some(latch) = self.segment.latch() {
-                latch.store(u64::try_from(slot).unwrap_or(0).saturating_add(1), Ordering::Release);
-            }
+        // A retired port latches nothing: a loan taken from it before the growth and sent
+        // after it would keep a slot of the port for good, and the port would never drain.
+        let latched = shared.latched && !sync.retired;
+        masks.hand_over(slot, holders, latched);
+        if latched && let Some(previous) = sync.latched.replace(slot) {
+            masks.unlatch(previous);
         }
         let entry = u64::try_from(slot).unwrap_or(u64::MAX);
         for (index, depth) in sync.depths.iter().enumerate().filter(|(_, depth)| **depth > 0) {
@@ -214,17 +216,15 @@ impl Port {
         }
     }
 
-    /// Drop any latch bit held on this port when it is retired, so its slot can free
-    /// once all subscribers have drained it.
-    fn clear_latch(&self) {
+    /// Retire the port: drop the latch bit it holds, so its slot can free once all
+    /// subscribers have drained it, and latch no later send of a loan it still has out.
+    fn retire(&self) {
         let mut sync = locked(&self.sync);
-        if let Some(slot) = sync.latched.take() {
-            if let Some(masks) = self.segment.masks() {
-                masks.unlatch(slot);
-            }
-            if let Some(latch) = self.segment.latch() {
-                latch.store(0, Ordering::Release);
-            }
+        sync.retired = true;
+        if let Some(slot) = sync.latched.take()
+            && let Some(masks) = self.segment.masks()
+        {
+            masks.unlatch(slot);
         }
     }
 
@@ -312,9 +312,14 @@ impl Publisher {
     /// the registry is locked for the port's id, entry and name alone, and unlocked before
     /// `schema_release` can drop (it takes the lock). `None` when the stream was removed
     /// meanwhile; the caller opens it again.
+    ///
+    /// With `held`, the write lock the caller opened the stream under, the segment is
+    /// prepared under that lock: the stream cannot be removed, at the price of the other
+    /// nodes' wait for the reservation.
     pub(crate) fn create(
         settings: PublisherSettings,
         schema_release: crate::schema::SchemaRelease,
+        held: Option<Registry>,
     ) -> Result<Option<Self>, PortError> {
         let policy = settings.control.policy().clone();
         let context = PortContext {
@@ -325,10 +330,18 @@ impl Publisher {
             max_loans: settings.max_loans,
             preallocate_all: settings.preallocate_all,
         };
-        let Some(prepared) = Port::prepare(&context, settings.initial_payload)? else {
-            return Ok(None);
+        let prepared = match Port::prepare(&context, settings.initial_payload) {
+            Ok(Some(prepared)) => prepared,
+            refused => {
+                // Unlocked here, by name: `schema_release` takes the lock when it drops.
+                drop(held);
+                return refused.map(|_| None);
+            }
         };
-        let registry = Registry::lock(settings.session.directory(), Access::Write)?;
+        let registry = match held {
+            Some(registry) => registry,
+            None => Registry::lock(settings.session.directory(), Access::Write)?,
+        };
         let created = Port::place(prepared, &registry, &context, false);
         drop(registry);
         let Some(current) = created? else { return Ok(None) };
@@ -470,9 +483,9 @@ impl Publisher {
             "hypha_shm: topic '{}' grew its slots to {payload} bytes for a loan of {size}", shared.topic);
         let mut ports = locked(&shared.ports);
         let old = std::mem::replace(&mut ports.current, Arc::clone(&grown));
-        // Clear the retired port's latch bit so it can drain and be removed once all
+        // The retired port drops its latch bit so it can drain and be removed once all
         // subscribers release its slots; the next send latches on the new port.
-        old.clear_latch();
+        old.retire();
         ports.retired.push(old);
         Ok(grown)
     }
@@ -599,7 +612,7 @@ pub struct Loan {
 
 impl Loan {
     fn range(&self) -> core::ops::Range<usize> {
-        FRAME_HEADER_BYTES..FRAME_HEADER_BYTES.saturating_add(self.used)
+        FrameHeader::ENCODED_LEN..FrameHeader::ENCODED_LEN.saturating_add(self.used)
     }
 
     /// The bytes of the message currently in the buffer.
@@ -648,7 +661,7 @@ impl Loan {
         let flags = if self.shared.latched { flags | FLAG_LATCHED } else { flags };
         let header = seal(self.shared.topic_code, metadata, flags, self.as_bytes());
         let mut slot = self.slot.take().ok_or(PortError::Disconnected)?;
-        encode_header(&header, slot.as_mut_bytes());
+        header.write_to(slot.as_mut_bytes());
         let index = slot.index();
         // The view goes first, so a loan of another thread can take the slot once it is free.
         drop(slot);
@@ -672,126 +685,4 @@ impl Drop for Loan {
 
 #[cfg(test)]
 #[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
-mod tests {
-    use std::time::{Duration, Instant};
-
-    use hypha_core::port::{PortError, TopicSpec};
-    use hypha_testkit::unique_name;
-
-    use super::{Port, PortState, remove_ports};
-    use crate::locked;
-    use crate::registry::{Access, Registry, count};
-    use crate::segment::segment_path;
-    use crate::test_log::{install, logged};
-    use crate::transport::Transport;
-
-    /// A publisher sizes and reserves its segment before it takes the registry lock, which it
-    /// holds for the id, the table entry and the rename alone (#680).
-    #[test]
-    fn a_publisher_reserves_its_segment_without_the_registry_lock() {
-        let transport = Transport::with_name(&unique_name("reserve")).expect("transport");
-        let topic = format!("/{}", unique_name("reserve"));
-        let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
-        let _ = count::take_reserved_under_lock();
-        let publisher = transport.publish(&spec).expect("publisher");
-        assert!(!count::take_reserved_under_lock(), "the segment was reserved under the lock");
-        assert!(publisher.loan(1).is_ok());
-    }
-
-    /// A port is prepared, its pool reserved, while another holder has the registry: only the
-    /// placing waits for the lock, and only then does the table gain the entry.
-    #[test]
-    fn a_port_is_prepared_while_the_registry_is_held_and_placed_after() {
-        let transport = Transport::with_name(&unique_name("prepare")).expect("transport");
-        let topic = format!("/{}", unique_name("prepare"));
-        let spec = TopicSpec::new(&topic)
-            .with_type("hypha_test/Data")
-            .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable);
-        let publisher = transport.publish(&spec).expect("publisher");
-        let shared = publisher.shared();
-        let context = super::PortContext {
-            session: &shared.session,
-            control: &shared.control,
-            topic: &shared.topic,
-            policy: &shared.policy,
-            max_loans: shared.max_loans,
-            preallocate_all: true,
-        };
-        let held = Registry::lock(shared.session.directory(), Access::Write).expect("lock");
-        // A second lock of this process would wait 2 s and fail: the preparing takes none.
-        let prepared = Port::prepare(&context, 1 << 20).expect("prepare").expect("a stream");
-        let entries = shared.control.publishers().count();
-        let port = Port::place(prepared, &held, &context, true).expect("place").expect("placed");
-        assert_eq!(shared.control.publishers().count(), entries + 1, "placing adds the entry");
-        assert!(segment_path(shared.control.directory(), port.id).exists());
-        assert_eq!(port.segment.shape().slots, port.segment.masks().expect("masks").slots());
-        shared.control.set_publisher_state(&held, port.entry, PortState::Free);
-        drop(held);
-        remove_ports(shared, &[std::sync::Arc::new(port)]);
-    }
-
-    /// A loan takes no registry lock. The loan that grows the pool takes it once, to place
-    /// the new port, and reserves nothing under it; the first loan after it removes the
-    /// drained old port under it; every later loan takes none.
-    #[test]
-    fn loans_take_no_registry_lock_and_growth_takes_it_only_to_place_the_port() {
-        let transport = Transport::with_name(&unique_name("grow_lock")).expect("transport");
-        let topic = format!("/{}", unique_name("grow_lock"));
-        let spec = TopicSpec::new(&topic)
-            .with_type("hypha_test/Data")
-            .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable)
-            .with_initial_payload(64);
-        let publisher = transport.publish(&spec).expect("publisher");
-        let first = publisher.port_id();
-        let _ = count::take_reserved_under_lock();
-
-        let before = count::writes();
-        for _ in 0..8 {
-            drop(publisher.loan(64).expect("a loan that fits"));
-        }
-        assert_eq!(count::writes(), before, "a loan that fits takes no registry lock");
-
-        drop(publisher.loan(1000).expect("a loan that grows the pool"));
-        assert_ne!(publisher.port_id(), first, "the pool grew");
-        assert_eq!(count::writes(), before + 1, "growth takes the lock once, to place the port");
-        assert!(!count::take_reserved_under_lock(), "the new segment was reserved under the lock");
-
-        drop(publisher.loan(1000).expect("a loan that removes the drained port"));
-        assert_eq!(count::writes(), before + 2, "the drained old port is removed under the lock");
-        for _ in 0..8 {
-            drop(publisher.loan(1000).expect("a loan after the growth"));
-        }
-        assert_eq!(count::writes(), before + 2, "a loan takes no registry lock");
-    }
-
-    /// A pool that has no free slot refuses a loan below the publisher's loan limit, without
-    /// keeping the loan it counted; a run of such refusals that lasts is reported once.
-    #[test]
-    fn an_exhausted_pool_refuses_loans_and_a_lasting_refusal_is_reported() {
-        install();
-        let transport = Transport::with_name(&unique_name("pool_out")).expect("transport");
-        let topic = format!("/{}", unique_name("pool_out"));
-        let publisher = transport
-            .publish(&TopicSpec::new(&topic).with_type("hypha_test/Data"))
-            .expect("publisher");
-        let shared = publisher.shared();
-        let port = std::sync::Arc::clone(&locked(&shared.ports).current);
-        let masks = port.segment.masks().expect("masks");
-        let held: Vec<usize> = (0..masks.slots()).filter(|slot| masks.claim(*slot)).collect();
-        assert_eq!(held.len(), masks.slots(), "every slot is claimed");
-
-        // A refusal that began two seconds ago: the next one shows the run has lasted.
-        let began = Instant::now().checked_sub(Duration::from_secs(2)).expect("an instant");
-        assert!(!locked(&shared.pool_refusals).observe(true, || began));
-        assert_eq!(publisher.loan(1).err(), Some(PortError::PoolExhausted));
-        assert_eq!(publisher.loan(1).err(), Some(PortError::PoolExhausted), "no loan is kept");
-        let line = format!("topic '{topic}' refuses loans although this publisher is below");
-        assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
-
-        for slot in held {
-            masks.unloan(slot);
-        }
-        assert!(publisher.loan(1).is_ok(), "a free slot ends the refusals");
-        assert!(!shared.pool_refusing.load(std::sync::atomic::Ordering::Relaxed));
-    }
-}
+mod tests;

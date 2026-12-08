@@ -28,7 +28,7 @@ pub(crate) fn stream_directory(directory: &Path, name: &str) -> PathBuf {
     directory.join("streams").join(hypha_msgdef::md5::md5_hex(name.as_bytes()))
 }
 
-fn corrupted(path: &Path, what: &str) -> PortError {
+pub(crate) fn corrupted(path: &Path, what: &str) -> PortError {
     log::error!(target: "hypha/transport",
         "hypha_shm: {}: {what}; another hypha build or a stale domain made it (run `hypha clean` with \
          the domain stopped)", path.display());
