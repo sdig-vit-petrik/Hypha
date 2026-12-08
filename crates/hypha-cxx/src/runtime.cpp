@@ -38,12 +38,19 @@ std::string failureText(std::string_view context, Status status, std::string_vie
     return text;
 }
 
+std::string currentFailureText(std::string_view context, Status status)
+{
+    return failureText(context, status, backend::lastError());
+}
+
 void throwFailure(std::string_view context, Status status)
 {
+    std::string reason = backend::lastError();
+    std::string text = failureText(context, status, reason);
     if (status == Status::QosMismatch) {
-        throw ConfigError(failureText(context, status));
+        throw ConfigError(text, status, std::move(reason));
     }
-    throw std::runtime_error(failureText(context, status));
+    throw StatusError(status, text, std::move(reason));
 }
 
 int exitCodeFor(std::string_view phase, Failure failure)
@@ -361,9 +368,9 @@ Node::Node(const std::string& name, const std::string& parameterFile)
     std::string  refusal;
     const Status status = backend::init(name, parameterFile, nullptr, &refusal);
     this->joined_ = status == Status::Ok;
-    if (status != Status::Ok) {
-        throw std::runtime_error(
-            detail::failureText("node '" + name + "' creation", status, refusal)
+    if (!status.ok()) {
+        throw StatusError(
+            status, detail::failureText("node '" + name + "' creation", status, refusal), refusal
         );
     }
 }

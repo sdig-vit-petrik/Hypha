@@ -13,7 +13,9 @@
 namespace hypha {
 
 /// @brief The status of a framework call: the C ABI's `::HyphaStatus` as a C++ value.
-///        It converts implicitly to and from the C enum.
+///        A `Status::Code` or a `::HyphaStatus` converts to it implicitly. It converts out
+///        only explicitly, to the code or to the C enum, and it is not a bool: test it with
+///        ok().
 struct Status
 {
     enum Code : int32_t {
@@ -53,14 +55,20 @@ struct Status
     {
     }
 
-    constexpr operator Code() const
+    explicit constexpr operator Code() const
     {
         return this->code;
     }
 
-    constexpr operator ::HyphaStatus() const
+    explicit constexpr operator ::HyphaStatus() const
     {
         return static_cast<::HyphaStatus>(this->code);
+    }
+
+    /// @brief True for Status::Ok.
+    constexpr bool ok() const
+    {
+        return this->code == Ok;
     }
 
     constexpr bool operator==(const Status& other) const = default;
@@ -133,12 +141,52 @@ struct Status
     }
 };
 
-/// @brief A refused configuration: a restart cannot fix it. Thrown before the run,
-///        runNode() returns kExitConfiguration for it.
-class ConfigError : public std::runtime_error
+/// @brief A failed framework call, as an exception: what() names the call and the status,
+///        and adds the reason that the library gave. Thrown by require() and by the
+///        calls that throw (Node::advertise, subscribe, timer).
+class StatusError : public std::runtime_error
 {
   public:
-    using std::runtime_error::runtime_error;
+    /// @param status The status of the failed call.
+    /// @param what   The full message.
+    /// @param reason The reason of the library alone; empty when it gave none.
+    StatusError(Status status, const std::string& what, std::string reason = {})
+        : std::runtime_error(what), status_(status), reason_(std::move(reason))
+    {
+    }
+
+    Status status() const noexcept
+    {
+        return this->status_;
+    }
+
+    /// @brief The reason of the library (`hypha_last_error`); empty when it gave none.
+    const std::string& reason() const noexcept
+    {
+        return this->reason_;
+    }
+
+  private:
+    Status      status_;
+    std::string reason_;
+};
+
+/// @brief A refused configuration: a restart cannot fix it. Thrown before the run,
+///        runNode() returns kExitConfiguration for it. Its status is InvalidArgument
+///        unless the failed call gave another (QosMismatch).
+class ConfigError : public StatusError
+{
+  public:
+    explicit ConfigError(
+        const std::string& what, Status status = Status::InvalidArgument, std::string reason = {}
+    )
+        : StatusError(status, what, std::move(reason))
+    {
+    }
+
+    explicit ConfigError(const char* what) : ConfigError(std::string(what))
+    {
+    }
 };
 
 namespace detail {
@@ -147,14 +195,17 @@ namespace detail {
 ///        one, the reason that the library gives for it.
 std::string failureText(std::string_view context, Status status, std::string_view reason = {});
 
-/// @brief Throw the failure of @p context: ConfigError for QosMismatch, std::runtime_error
-///        otherwise.
+/// @brief failureText() with the reason of the call that just failed (`hypha_last_error`).
+std::string currentFailureText(std::string_view context, Status status);
+
+/// @brief Throw the failure of @p context: ConfigError for QosMismatch, StatusError
+///        otherwise. Both carry the reason of the library (`hypha_last_error`).
 [[noreturn]] void throwFailure(std::string_view context, Status status);
 
 }  // namespace detail
 
 /// @brief The value of @p result, or an exception naming @p context and the status:
-///        ConfigError for QosMismatch, std::runtime_error otherwise.
+///        ConfigError for QosMismatch, StatusError otherwise.
 template <typename T>
     requires(!std::is_void_v<T>)
 T require(std::expected<T, Status>&& result, std::string_view context = "setup")

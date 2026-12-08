@@ -290,8 +290,11 @@ class Output final : public Port
                 );
             }
             if (reserved != HYPHA_STATUS_OK) {
-                throw std::runtime_error(
-                    "hypha: output send failed: " + std::string(Status(reserved).name())
+                this->failStep(
+                    reserved,
+                    detail::currentFailureText(
+                        "output '" + this->topic_.paramName + "' send", Status(reserved)
+                    )
                 );
             }
             if (payload == nullptr) {
@@ -306,8 +309,11 @@ class Output final : public Port
             }
             const ::HyphaStatus committed = hypha_cycle_emission_commit(emission);
             if (committed != HYPHA_STATUS_OK) {
-                throw std::runtime_error(
-                    "hypha: output commit failed: " + std::string(Status(committed).name())
+                this->failStep(
+                    committed,
+                    detail::currentFailureText(
+                        "output '" + this->topic_.paramName + "' commit", Status(committed)
+                    )
                 );
             }
         } catch (const detail::StepFailure&) {
