@@ -162,6 +162,12 @@ impl Control {
         };
         let policy = qos::parse_stamp(stamp)
             .ok_or_else(|| corrupted(path, "names no policy of this build"))?;
+        // The header sizes every ring and table: only the stamp's policy may state it. The
+        // stamp is bounded by `QosPolicy::validate`, so this caps the depth as well.
+        let topic = Stream::of_service(name).map_or_else(String::new, |stream| stream.topic);
+        if (shape_of(&topic, &policy), policy.max_depth) != (shape, max_depth) {
+            return Err(corrupted(path, "has a header that disagrees with its stamp"));
+        }
         let (name, creator) = (name.to_owned(), creator.to_owned());
         Ok(Self {
             map,
@@ -462,6 +468,15 @@ impl Control {
     }
 }
 
+/// The tables of `topic`'s control segment under `policy`. Each publisher has room to
+/// replace its port once while the old one drains (growth).
+fn shape_of(topic: &str, policy: &QosPolicy) -> ControlShape {
+    ControlShape {
+        max_publishers: policy.max_publishers.saturating_mul(2),
+        subscribers: qos::subscriber_capacity(topic, policy),
+    }
+}
+
 /// Write the control segment of `stream` in `directory`, whole, then rename it into place.
 fn write_segment(
     directory: &Path,
@@ -470,11 +485,7 @@ fn write_segment(
     policy: &QosPolicy,
     creator: &str,
 ) -> Result<(), PortError> {
-    // Room for each publisher to replace its port once while the old one drains (growth).
-    let shape = ControlShape {
-        max_publishers: policy.max_publishers.saturating_mul(2),
-        subscribers: qos::subscriber_capacity(&stream.topic, policy),
-    };
+    let shape = shape_of(&stream.topic, policy);
     let text = format!("{name}\n{}\n{creator}", qos::stamp_text(policy));
     let text_bytes = control::TEXT_WORDS.saturating_mul(WORD);
     if text.len() > text_bytes {
@@ -571,7 +582,7 @@ mod tests {
         install();
         let stamp = qos::stamp_text(&qos::creation_policy("/odom", &QosRequest::Undeclared));
         let text_bytes = control::TEXT_WORDS * WORD;
-        let cases: [Damage<'_>; 8] = [
+        let cases: [Damage<'_>; 11] = [
             ("magic", &|ctl| patch_word(ctl, control::MAGIC, 0), "has no control magic"),
             (
                 "short",
@@ -601,6 +612,21 @@ mod tests {
                 "is shorter than its tables",
             ),
             ("depth", &|ctl| patch_word(ctl, control::MAX_DEPTH, 0), "is shorter than its tables"),
+            (
+                "stamped depth",
+                &|ctl| patch_word(ctl, control::MAX_DEPTH, 1 << 30),
+                "has a header that disagrees with its stamp",
+            ),
+            (
+                "stamped subscribers",
+                &|ctl| patch_word(ctl, control::SUBSCRIBERS, 1),
+                "has a header that disagrees with its stamp",
+            ),
+            (
+                "stamped publishers",
+                &|ctl| patch_word(ctl, control::MAX_PUBLISHERS, 1),
+                "has a header that disagrees with its stamp",
+            ),
             (
                 "text_len",
                 &|ctl| {

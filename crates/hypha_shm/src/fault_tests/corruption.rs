@@ -15,10 +15,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_core::frame_validation::FrameValidator;
 use hypha_core::port::PortError;
+use hypha_core::port::qos::DEFAULT_MAX_DEPTH;
 use hypha_testkit::unique_name;
 
 use super::{SCHEMA_HASH, Schedule, send, spec};
-use crate::layout::{control, publisher_entry, segment, subscriber_entry};
+use crate::layout::{
+    PUBLISHER_MAGIC, SegmentShape, control, publisher_entry, segment, subscriber_entry,
+};
 use crate::ring::RING_HEADER_WORDS;
 use crate::subscriber::steady_nanos;
 use crate::{Publisher, Subscriber, Transport};
@@ -227,6 +230,103 @@ fn a_peer_that_writes_into_the_shared_words_costs_samples_never_the_process() {
             None => assert!(!logged.contains("WARN"), "{name}: an unexpected warning {logged:?}"),
         }
     }
+}
+
+/// A segment of `shape` that is whole and sparse, as a faulty peer writes one: a header
+/// that agrees with itself and a file of the right length, nothing else.
+fn rogue_segment(directory: &std::path::Path, port: u64, shape: SegmentShape, max_payload: usize) {
+    use std::os::unix::fs::FileExt as _;
+
+    let file = std::fs::File::create(directory.join(format!("p{port}"))).expect("a file");
+    file.set_len(u64::try_from(shape.total_bytes()).expect("a length")).expect("a sparse file");
+    let header = [
+        (segment::MAGIC, PUBLISHER_MAGIC),
+        (segment::SLOTS, shape.slots as u64),
+        (segment::SLOT_SIZE, shape.slot_size as u64),
+        (segment::SUBSCRIBERS, shape.subscribers as u64),
+        (segment::RING_CAPACITY, shape.ring_capacity as u64),
+        (segment::PAYLOAD_OFFSET, shape.payload_offset() as u64),
+        (segment::MAX_PAYLOAD, max_payload as u64),
+    ];
+    for (index, value) in header {
+        let at = u64::try_from(index.saturating_mul(8)).expect("an offset");
+        file.write_all_at(&value.to_le_bytes(), at).expect("a header word");
+    }
+}
+
+/// A subscriber trusts no shape a publisher segment states about itself (#679): a segment
+/// whose subscriber slots or ring capacity differ from the stream's control segment is
+/// refused at its first read, however well its header agrees with its length. The sparse
+/// row would otherwise let one receive pop a ring of a million entries.
+#[test]
+fn a_segment_that_states_another_shape_than_its_stream_is_refused() {
+    let log = Log::capture();
+    let run = unique_name("corruption_shape");
+    let topic = format!("/{run}");
+    let transport = Transport::with_name(&run).expect("a transport");
+    let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
+    let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
+    let (shape, max_payload) = publisher.with_segment(|s| (*s.shape(), s.max_payload()));
+    let rows = [
+        ("ring capacity above the depth", SegmentShape { ring_capacity: 1 << 20, ..shape }),
+        (
+            "ring capacity one above",
+            SegmentShape { ring_capacity: shape.ring_capacity + 1, ..shape },
+        ),
+        (
+            "ring capacity one below",
+            SegmentShape { ring_capacity: shape.ring_capacity - 1, ..shape },
+        ),
+        ("one subscriber slot fewer", SegmentShape { subscribers: shape.subscribers - 1, ..shape }),
+    ];
+    let directory =
+        subscriber.with_entry(|control, _| control.directory().to_owned()).expect("an entry");
+    for (offset, (name, rogue)) in (1_u64..).zip(rows) {
+        let port = publisher.port_id() + offset * 1000;
+        rogue_segment(&directory, port, rogue, max_payload);
+        subscriber.with_entry(|table, _| {
+            let at = control::HEADER_WORDS.saturating_add(control::TEXT_WORDS);
+            store(table.words(), at.saturating_add(publisher_entry::PORT), port);
+        });
+        header_word(&subscriber, control::PUBLISHER_EPOCH, |epoch| epoch.wrapping_add(1));
+        assert!(subscriber.try_receive().expect("a receive").is_none(), "{name}");
+        assert!(!subscriber.maps_port(port), "{name}: the segment is mapped");
+        let line = format!("publisher port {port} cannot be read and is skipped");
+        assert!(log.text().contains(&line), "{name}: no line holds '{line}'");
+    }
+}
+
+/// A ring full of entries that name no slot costs one receive at most as many pops as the
+/// subscriber's depth, and one line, not one line for each entry (SHM-R5, #679). The ring
+/// holds the whole capacity of the stream, deeper than the subscriber's queue.
+#[test]
+fn a_ring_of_bad_entries_costs_a_receive_its_depth_in_pops_and_one_line() {
+    let log = Log::capture();
+    let run = unique_name("corruption_pops");
+    let topic = format!("/{run}");
+    let transport = Transport::with_name(&run).expect("a transport");
+    let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
+    let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
+    send(&publisher, 1, 1).expect("a send");
+    let capacity = publisher.with_segment(|segment| segment.shape().ring_capacity);
+    assert!(capacity > DEPTH, "the ring is deeper than the subscriber's queue");
+    ring_entries(&publisher, &subscriber, |_| u64::MAX);
+    ring_word(&publisher, &subscriber, 1, |_| 0);
+    ring_word(&publisher, &subscriber, 2, |_| DEFAULT_MAX_DEPTH as u64);
+
+    assert!(subscriber.try_receive().expect("a receive").is_none());
+    let head = || {
+        let index = subscriber.with_entry(|_, index| index).expect("an entry");
+        publisher.with_segment(|segment| {
+            let shape = segment.shape();
+            let at = shape.rings_at().saturating_add(index.saturating_mul(shape.ring_words()));
+            segment.control_words()[at + 1].load(Ordering::Acquire)
+        })
+    };
+    assert_eq!(head(), DEPTH as u64, "the pops of one receive");
+    let line = "a ring named a slot outside its pool";
+    let lines = log.text().lines().filter(|l| l.contains(line) && l.contains(&topic)).count();
+    assert_eq!(lines, 1, "the lines of one receive");
 }
 
 /// The transport's log, written to a file of its own for the tests of this process.
