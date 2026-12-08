@@ -94,11 +94,9 @@ SeqCst fences of `PublishersBefore` (SHM-C2).
 `list_nodes` reads `nodes/` and probes each lock. `list_service_ports` reads each stream's
 control segment once, under the shared registry lock. Both cost O(nodes + streams).
 
-A node reclaims at creation its own name's dead runs and dead `_hyphacli_*` tools: it removes
-their table entries, publisher segments, node file, unheld bells, orphan graph marks and
-`ctl.new`, and the dead pid's `p<pid>-<n>.new` and schema `.tmp` files. Other dead nodes stay listed as dead until `hypha
-clean`. A reclaimed subscriber entry gets a new generation when reused; each publisher then
-clears its bit from every slot mask and resets its ring before it delivers (SHM-P4).
+A node reclaims at creation its own name's dead runs and dead `_hyphacli_*` tools: table entries, publisher segments, node file, unheld bells, orphan graph marks, `ctl.new`, and the dead pid's `p<pid>-<n>.new` and `.tmp` files.
+Adding a port to a stream under the registry write lock also probes each entry's node and frees entries and segments of dead nodes (#678); their node files stay until `hypha clean`.
+A reclaimed subscriber entry gets a new generation when reused; each publisher then clears its bit from every slot mask and resets its ring before it delivers (SHM-P4).
 
 ## 6. Data plane
 

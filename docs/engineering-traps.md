@@ -59,6 +59,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   `reclaim_dead_nodes` in `hypha_shm/src/discovery.rs`). A dead application node of another name
   stays listed, so the tools show the crash, and keeps its ports: a topic whose
   slots it holds stays full until the node restarts or the domain is wiped.
+  `hypha_shm` frees the entries of any dead node of a stream when a port is added to
+  it, so a full stream needs no `hypha clean` (#678).
   This does not remove the need for `hypha clean`: a node whose process is alive but
   wedged is not dead, a node of another user is left untouched, and a dead node whose
   name never returns is never reclaimed. A dead node is removed by `hypha clean` of its stopped domain;
