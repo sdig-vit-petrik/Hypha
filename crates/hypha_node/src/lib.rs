@@ -85,8 +85,4 @@ pub use subscriber::{
     HyphaSubscriberCounters, HyphaSubscriberOptions,
 };
 
-/// The guard of `mutex`, taken as it is when a holder panicked.
-#[inline]
-pub(crate) fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+pub(crate) use hypha_core::locked;
