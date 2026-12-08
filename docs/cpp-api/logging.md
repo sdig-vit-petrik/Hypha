@@ -11,8 +11,8 @@ translation unit, and set levels and files in the `[log]` table.
 
 The engine is in `libhypha_ffi`. It is synchronous, with no thread and no buffer, so a slow disk delays
 the logging thread and nothing needs cleaning up. Rust code logs through the `log` crate, which node
-creation routes to the same engine; iceoryx2 lines arrive at `Warn` and above under targets such as
-`iceoryx2/service`. The write failures and dropped console lines are in `~/state` (`log_write_failures`, `log_lines_dropped`).
+creation routes to the same engine; a record of another crate arrives at `Warn` and above, under
+its module path with `::` written as `/`. The write failures and dropped console lines are in `~/state` (`log_write_failures`, `log_lines_dropped`).
 
 ```toml
 [log]

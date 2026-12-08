@@ -8,9 +8,9 @@ use hypha_node::status::HyphaStatus;
 use std::os::raw::c_char;
 
 /// Register a module by name; the same name gives the same identifier. Once 256 modules
-/// (`default` included) exist, a new name gives `HYPHA_STATUS_OK` and the identifier of
-/// `default` (0). A name has 1 to 64 bytes from `A-Z`, `a-z`, `0-9`, `_` and `/`.
-/// `InvalidArgument` for a null `out` or an invalid name.
+/// (`default` included) exist, a new name gives `HYPHA_STATUS_RESOURCE_LIMIT`, `out`
+/// untouched and the reason for `hypha_last_error`. A name has 1 to 64 bytes from `A-Z`,
+/// `a-z`, `0-9`, `_` and `/`. `InvalidArgument` for a null `out` or an invalid name.
 ///
 /// # Safety
 /// `name` holds `name_len` bytes. `out` points to writable storage for one identifier.
@@ -25,10 +25,16 @@ pub unsafe extern "C" fn hypha_log_module_register(
         // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
         // function).
         let name = unsafe { borrow_str(name, name_len) }?;
-        match hypha_log::module_or_default(name) {
+        match hypha_log::register_module(name) {
             // SAFETY: `out` is null or writable storage for one value (`# Safety` of this
             // function).
             Ok(ModuleId(id)) => unsafe { write_out(out, id) },
+            Err(hypha_log::LogError::ResourceLimit) => Err(hypha_node::last_error::refuse(
+                HyphaStatus::ResourceLimit,
+                &format!(
+                    "hypha_log_module_register: the engine has 256 modules; refused \"{name}\""
+                ),
+            )),
             Err(_) => Err(HyphaStatus::InvalidArgument),
         }
     })

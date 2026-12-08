@@ -77,7 +77,7 @@ long forward jump did not reach every due deadline (4.2). The scheduler then sen
 `/clock_progress` has the fixed framework limits (32 publishers, 32 subscribers, depth 32); a policy
 an endpoint declares is ignored, so the first process to start decides nothing. A node
 only publishes there. The progress input of the player, of a clock driver and of a `--sync`
-recorder asks for depth 8: iceoryx2 gives each publisher its own queue, so 8 is the unread reports
+recorder asks for depth 8: `hypha_shm` gives each publisher its own ring, so 8 is the unread reports
 of one node. `apps/hypha_tools/tests/progress_service_limits.rs` checks that a player, a recorder or a
 node starts in any order.
 
@@ -98,8 +98,8 @@ replay (4.3, 4.5). On each `/clock` sample a `WaitSet` that holds a replay cycle
 - It runs each event at or before the sample's value: a rate deadline, a trigger sample, a
   fallback. A step cuts its inputs by stamp, as before: strictly before a rate deadline, through
   the time of a triggered step.
-- It publishes the outputs of a step before it reports. On one host, iceoryx2 places a sample in
-  each subscriber's queue during `send`, so the next round finds them. `hypha_node/tests/runtime/lockstep_progress.rs`
+- It publishes the outputs of a step before it reports. On one host, `hypha_shm` places a sample in
+  each subscriber's ring during `send`, so the next round finds them. `hypha_node/tests/runtime/lockstep_progress.rs`
   checks the order, including from another thread.
 - It reports once per sample, identified by the sample's host send time. A report is never
   skipped because the clock value equals an earlier one: a round or a later pass reuses values.

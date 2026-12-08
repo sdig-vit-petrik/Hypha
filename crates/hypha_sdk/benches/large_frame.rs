@@ -4,7 +4,7 @@
 //! - receive: take the sample and verify it (the integrity code again), no copy.
 //!
 //! Neither call waits, so the time of each is the CPU time of its thread. Sizes 5 MiB
-//! (an image) and 15 MiB (a large image). Needs writable `/dev/shm` and `/tmp/iceoryx2`.
+//! (an image) and 15 MiB (a large image). Needs writable shared-memory paths (`/dev/shm` on Linux, `/tmp` on macOS).
 //! Run with `cargo bench -p hypha_sdk --bench large_frame`. Not a CI gate: see
 //! `docs/engineering-traps.md`, "Benchmarks".
 #![expect(clippy::expect_used, reason = "a refused setup or a lost sample stops the run")]

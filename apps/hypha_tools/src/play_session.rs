@@ -528,7 +528,7 @@ pub fn run_play_session(
         _ => None,
     };
     if published > 0 && !session.config.publish_clock {
-        // Fixed pause: iceoryx2 loses a sample whose publisher left before a subscriber connects.
+        // Fixed pause: a sample is lost when its publisher leaves before a subscriber connects.
         std::thread::sleep(PUBLISHER_LINGER);
     }
     PlaySessionResult { published, counters, error, rate }

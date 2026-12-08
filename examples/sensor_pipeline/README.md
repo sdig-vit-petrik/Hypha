@@ -161,7 +161,7 @@ HYPHA_DOMAIN=demo build/examples/sensor_pipeline/hypha_cloud_processor examples/
 The processor exits with code 78:
 
 ```text
-[ERROR] [hypha/transport] hypha_iceoryx2: topic '/imu': the declared QoS policy 'imu' (max_publishers 2, max_subscribers 4, max_depth 200) differs from the policy 'default' (max_publishers 8, max_subscribers 16, max_depth 32) of the service, created by node 'hypha_play'; this endpoint is refused
+[ERROR] [hypha/transport] hypha_shm: topic '/imu': the declared QoS policy 'imu' (max_publishers 2, max_subscribers 4, max_depth 200) differs from the policy 'default' (max_publishers 8, max_subscribers 16, max_depth 32) of the service, created by node 'hypha_play'; this endpoint is refused
 [ERROR] [cloud_processor] hypha: ports.inputs.imu failed: QosMismatch
 ```
 
@@ -213,7 +213,7 @@ The script then checks:
   processor, so a loaded host can make the hand-over drop a cloud.
 
 It stops only the processes it started, uses its own domain `sp_<pid>`, and at the end
-removes only that domain's files in `/dev/shm` and `/tmp/iceoryx2`, after `lsof` shows
+removes only that domain's files in `/dev/shm` (`/tmp` on macOS), after `lsof` shows
 that no process holds them. One run takes 17 s; ctest gives it 120 s.
 
 The output of one run, shortened:

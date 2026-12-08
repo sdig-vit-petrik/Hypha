@@ -92,7 +92,7 @@ pub unsafe extern "C" fn hypha_publisher_subscriber_count(
         return 0;
     };
     let Some(subscriber_count) = publisher_subscriber_count(endpoint) else {
-        // COVERAGE: the Linux backend `hypha_shm` always knows its subscriber count; only a backend that cannot count (iceoryx2 on macOS or Windows) returns `None`, and then the call reports 0.
+        // COVERAGE: `hypha_shm` always knows its subscriber count; `None` would be a backend that cannot count, and then the call reports 0.
         return 0;
     };
     // SAFETY: `count` is null or writable storage for one value (`# Safety` of this function).

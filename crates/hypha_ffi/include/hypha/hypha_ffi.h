@@ -1084,7 +1084,8 @@ uint32_t hypha_abi_revision(void);
 // Copy the reason of the last refusal on this thread to `out`, UTF-8 without a
 // terminator; empty when none was recorded since the last `hypha_cycle_create` or
 // `hypha_cycle_commit` on this thread. `hypha_cycle_set_clock_driver` records the reason
-// of a start value it refuses. `*out_len` receives the length; `TooLarge`, with
+// of a start value it refuses, and `hypha_log_module_register` that of a full module
+// table. `*out_len` receives the length; `TooLarge`, with
 // `out` untouched, when `capacity` is too small. `InvalidArgument` for a null `out_len`.
 //
 // # Safety
@@ -1794,9 +1795,9 @@ HyphaStatus hypha_loan_send(struct HyphaLoan *loan,
 void hypha_loan_drop(struct HyphaLoan *loan);
 
 // Register a module by name; the same name gives the same identifier. Once 256 modules
-// (`default` included) exist, a new name gives `HYPHA_STATUS_OK` and the identifier of
-// `default` (0). A name has 1 to 64 bytes from `A-Z`, `a-z`, `0-9`, `_` and `/`.
-// `InvalidArgument` for a null `out` or an invalid name.
+// (`default` included) exist, a new name gives `HYPHA_STATUS_RESOURCE_LIMIT`, `out`
+// untouched and the reason for `hypha_last_error`. A name has 1 to 64 bytes from `A-Z`,
+// `a-z`, `0-9`, `_` and `/`. `InvalidArgument` for a null `out` or an invalid name.
 //
 // # Safety
 // `name` holds `name_len` bytes. `out` points to writable storage for one identifier.
