@@ -95,7 +95,7 @@ class Node
     /// name and shares the process configuration: a process reads one parameter file, so
     /// the second Node names no file or the first Node's file, and any other file is
     /// refused.
-    /// @throws std::runtime_error when the node cannot be created; for another parameter
+    /// @throws StatusError when the node cannot be created; for another parameter
     ///         file than the process holds it names both files.
     Node(const std::string& name, const std::string& parameterFile);
 
@@ -103,7 +103,7 @@ class Node
     ///        latched, maxPayloadDynamic(), a Qos. With optionalTopic a table without a
     ///        topic gives a disabled publisher. Create endpoints before run().
     /// @throws ConfigError when its port table is missing or refused, or the policy
-    ///         mismatches (QosMismatch); std::runtime_error for any other refusal.
+    ///         mismatches (QosMismatch); StatusError for any other refusal.
     template <typename M, PublisherOption... Options>
     [[nodiscard]] Publisher<M> advertise(std::string port, Options... options)
     {
@@ -116,7 +116,7 @@ class Node
 
     /// @brief A publisher on a topic that code fixes: `advertise<M>(hypha::Topic{"/tf"})`.
     ///        Options: latched, maxPayloadDynamic(), a Qos.
-    /// @throws ConfigError for a policy mismatch (QosMismatch); std::runtime_error for any
+    /// @throws ConfigError for a policy mismatch (QosMismatch); StatusError for any
     ///         other refusal.
     template <typename M, PublisherOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
@@ -133,7 +133,7 @@ class Node
     ///        optionalTopic a table without a topic gives a disabled subscriber. Create
     ///        endpoints before run().
     /// @throws ConfigError when its port table is missing or refused, or the policy
-    ///         mismatches (QosMismatch); std::runtime_error for any other refusal.
+    ///         mismatches (QosMismatch); StatusError for any other refusal.
     template <typename M, SubscriberOption... Options>
     [[nodiscard]] Subscriber<M>
     subscribe(std::string port, typename Subscriber<M>::Callback callback = {}, Options... options)
@@ -148,7 +148,7 @@ class Node
     }
 
     /// @brief A subscriber on a topic, or a wildcard pattern, that code fixes. Option: a Qos.
-    /// @throws ConfigError for a policy mismatch (QosMismatch); std::runtime_error for any
+    /// @throws ConfigError for a policy mismatch (QosMismatch); StatusError for any
     ///         other refusal.
     template <typename M, SubscriberOption... Options>
         requires(detail::FixedTopicOption<Options> && ...)
@@ -166,7 +166,7 @@ class Node
     ///        period after the timer starts. Create timers before run(), or from a callback
     ///        of the run on host time or on the node's own simulated clock: such a timer
     ///        joins before the run next waits.
-    /// @throws std::runtime_error when the timer is refused: a period that is not
+    /// @throws StatusError when the timer is refused: a period that is not
     ///         positive (InvalidArgument), no session, another thread during a run, or a
     ///         run on a simulated clock the node does not own (InvalidState).
     [[nodiscard]] Timer timer(Duration period, std::function<void()> callback);

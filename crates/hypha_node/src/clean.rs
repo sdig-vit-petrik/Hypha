@@ -1,7 +1,7 @@
 //! Removing the shared memory of the bus domains nobody uses: the rules of `hypha clean`.
 //!
 //! A domain is kept while one of its nodes lives (the backend's node liveness tells it, and
-//! a node of another user or in an undefined state counts as living), or while its run
+//! a node of another user counts as living), or while its run
 //! lives: under a prefix, the process whose id follows the prefix in the domain's name
 //! (a test domain is `t_<pid of its run>_...`). Every resource of any other matching
 //! domain is removed; nothing is killed.
@@ -66,8 +66,6 @@ pub enum KeepReason {
     },
     /// One of its nodes belongs to another user, so whether it lives is unknown.
     NodeInaccessible,
-    /// One of its nodes is in an undefined state, so whether it lives is unknown.
-    NodeUndefined,
     /// The run whose process id follows the prefix lives.
     RunAlive(u32),
 }
@@ -84,9 +82,6 @@ impl fmt::Display for KeepReason {
             }
             Self::NodeInaccessible => {
                 formatter.write_str("a node of another user, which this user cannot check")
-            }
-            Self::NodeUndefined => {
-                formatter.write_str("a node in an undefined state, which may still live")
             }
             Self::RunAlive(pid) => write!(formatter, "its run, pid {pid}, is alive"),
         }
@@ -201,17 +196,12 @@ fn keep_reason(selection: &DomainSelection, domain: &str) -> Result<Option<KeepR
         NodeLiveness::Alive { name, pid } => Some(KeepReason::NodeAlive { name, pid }),
         NodeLiveness::Inaccessible => Some(KeepReason::NodeInaccessible),
         NodeLiveness::Dead => None,
-        // COVERAGE: the Linux transport tells a node's liveness from a file lock and has no
-        // undefined state; only the iceoryx2 backend of macOS and Windows reports one, and the
-        // domain is then kept.
-        NodeLiveness::Undefined => Some(KeepReason::NodeUndefined),
     }))
 }
 
 /// The bytes of shared memory the domain `domain` (empty for the domain "none") has
-/// written: the blocks its shared-memory objects hold, not the size they reserve. A
-/// domain with no objects holds 0. `None` on a system that does not tell it (every
-/// system but Linux, whose objects are sparse `/dev/shm` files).
+/// written: the blocks its shared-memory files hold, not the size they reserve. A
+/// domain with no files holds 0.
 ///
 /// # Errors
 /// A message for a domain name that is not one, or for an object that cannot be read.
@@ -243,7 +233,6 @@ mod tests {
             ),
             (KeepReason::NodeAlive { name: String::new(), pid: None }, "node a node is alive"),
             (KeepReason::NodeInaccessible, "a node of another user, which this user cannot check"),
-            (KeepReason::NodeUndefined, "a node in an undefined state, which may still live"),
         ];
         for (reason, expected) in cases {
             assert_eq!(reason.to_string(), expected);
@@ -296,14 +285,14 @@ mod tests {
 
     /// A domain whose node directory cannot be read may have a live node: the clean keeps it,
     /// and removes it once the directory reads.
-    #[cfg(target_os = "linux")]
     #[test]
     #[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
     fn a_domain_whose_nodes_cannot_be_listed_is_kept_until_they_can() {
         use super::clean;
 
         let domain = format!("t_clean_unreadable_{}", std::process::id());
-        let directory = std::path::Path::new("/dev/shm").join(format!("hypha-{domain}"));
+        let directory = std::path::Path::new(crate::backend::domain::SHARED_MEMORY_ROOT)
+            .join(format!("hypha-{domain}"));
         std::fs::create_dir_all(&directory).expect("the domain directory");
         // `nodes` is a file, so listing it fails with "not a directory".
         std::fs::write(directory.join("nodes"), b"").expect("the nodes file");

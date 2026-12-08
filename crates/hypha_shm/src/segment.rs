@@ -1,7 +1,7 @@
 //! A publisher port's segment: its slot masks, its rings and its payload slots
 //! (`docs/design/shm-transport.md` §6.1).
 //!
-//! The file `streams/<key>/p<port>` is sized whole but sparse, as iceoryx2's are: its
+//! The file `streams/<key>/p<port>` is sized whole but sparse: its
 //! control part is reserved before it is mapped, and each payload slot the first time the
 //! publisher claims it, so a write into it never raises SIGBUS (SHM-D1) and a pool costs
 //! only the slots it used. The control part is mapped read-write by the publisher and every
@@ -9,21 +9,41 @@
 //! subscriber (SHM-D2).
 
 use std::fs::{File, OpenOptions};
-use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_core::port::PortError;
 use hypha_sys::shm::{AtomicMapping, ReadMapping, SlotPool};
 
 use crate::layout::{FRAME_HEADER_BYTES, PUBLISHER_MAGIC, SegmentShape, WORD, segment};
 use crate::masks::Masks;
-use crate::registry::failed;
+use crate::registry::{create_private, failed};
 use crate::ring::Ring;
 
 /// The path of port `port`'s segment in the stream directory `stream`.
 pub(crate) fn segment_path(stream: &Path, port: u64) -> PathBuf {
     stream.join(format!("p{port}"))
+}
+
+impl Prepared {
+    /// Give the segment port `port`'s name in the stream directory `stream`. `None` when the
+    /// stream was removed since [`Segment::prepare`]: its files went with it.
+    ///
+    /// # Errors
+    /// [`PortError::Backend`] when the file cannot be renamed.
+    pub(crate) fn place(
+        mut self,
+        stream: &Path,
+        port: u64,
+    ) -> Result<Option<(Segment, SlotPool)>, PortError> {
+        match std::fs::rename(&self.temporary.path, segment_path(stream, port)) {
+            Ok(()) => self.temporary.placed = true,
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(cause) => return Err(failed("cannot place a publisher segment", cause)),
+        }
+        Ok(Some((self.segment, self.pool)))
+    }
 }
 
 /// The control part of a mapped segment.
@@ -36,39 +56,74 @@ pub(crate) struct Segment {
     file: Option<File>,
 }
 
+/// The pid in `name` when it is the name of a segment temporary, `p<pid>-<n>.new`
+/// ([`Segment::prepare`]); a reclaim removes those of a dead pid.
+pub(crate) fn temporary_pid(name: &str) -> Option<i32> {
+    let (pid, count) = name.strip_prefix('p')?.strip_suffix(".new")?.split_once('-')?;
+    count.parse::<u64>().ok()?;
+    pid.parse().ok()
+}
+
+/// A segment file under its temporary name, unlinked when it drops unplaced.
+#[derive(Debug)]
+struct Temporary {
+    path: PathBuf,
+    placed: bool,
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        if !self.placed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// A publisher segment that is sized, reserved, written and mapped, but not yet in the
+/// stream: it holds no port id. [`Self::place`] gives it one, in a single `rename`.
+#[derive(Debug)]
+pub(crate) struct Prepared {
+    segment: Segment,
+    pool: SlotPool,
+    temporary: Temporary,
+}
+
 impl Segment {
-    /// Create port `port`'s segment of `shape` for payloads of `max_payload` bytes in the
-    /// stream directory `stream`: the control part and the writable slots. When
+    /// Prepare a segment of `shape` for payloads of `max_payload` bytes under a temporary
+    /// name in the stream directory `stream`: the control part and the writable slots. It
+    /// takes no registry lock, so a pool of gigabytes costs the other nodes nothing. When
     /// `preallocate_all` is true (`HYPHA_BOUNDED_MEMORY=1`), every payload slot is reserved
-    /// up front at creation so no loan later invokes `posix_fallocate` or fails with
-    /// `ENOSPC`.
+    /// up front so no loan later invokes `posix_fallocate` or fails with `ENOSPC`.
+    ///
+    /// The temporary name is `p<pid>-<n>.new`; a crash leaves it for the reclaim of a dead
+    /// node, which removes the `.new` files of a stream. `None` when `stream` is gone.
     ///
     /// # Errors
     /// [`PortError::ResourceLimit`] when `/dev/shm` has no room for it, [`PortError::Backend`]
     /// when it cannot be written or mapped.
-    pub(crate) fn create(
+    pub(crate) fn prepare(
         stream: &Path,
-        port: u64,
         shape: SegmentShape,
         max_payload: usize,
         preallocate_all: bool,
-    ) -> Result<(Self, SlotPool), PortError> {
-        let path = segment_path(stream, port);
-        let temporary = stream.join(format!("p{port}.new"));
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
-            .map_err(|cause| failed("cannot create a publisher segment", cause))?;
+    ) -> Result<Option<Prepared>, PortError> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let name = format!("p{}-{}.new", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let path = stream.join(name);
+        let file = match create_private(&path) {
+            Ok(file) => file,
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(cause) => return Err(failed("cannot create a publisher segment", cause)),
+        };
+        let temporary = Temporary { path, placed: false };
+        #[cfg(test)]
+        crate::registry::count::note_reservation();
         let total = u64::try_from(shape.total_bytes()).unwrap_or(u64::MAX);
         let control_bytes = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
         let reserve_bytes = if preallocate_all { total } else { control_bytes };
         let sized =
             file.set_len(total).and_then(|()| hypha_sys::shm::preallocate(&file, 0, reserve_bytes));
         if let Err(cause) = sized {
-            let _ = std::fs::remove_file(&temporary);
             log::error!(target: "hypha/transport",
                 "hypha_shm: cannot reserve {reserve_bytes} bytes of shared memory for a \
                  publisher of {}: {cause}; free /dev/shm",
@@ -95,14 +150,13 @@ impl Segment {
             file.write_all_at(&value, at)
                 .map_err(|cause| failed("cannot write a publisher segment", cause))?;
         }
-        std::fs::rename(&temporary, &path)
-            .map_err(|cause| failed("cannot place a publisher segment", cause))?;
         let control = AtomicMapping::map(&file, 0, shape.payload_offset())
             .map_err(|cause| failed("cannot map a publisher segment", cause))?;
         let offset = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
         let pool = SlotPool::map(&file, offset, shape.payload_bytes(), shape.slot_size)
             .map_err(|cause| failed("cannot map the slots of a publisher", cause))?;
-        Ok((Self { control, shape, max_payload, file: Some(file) }, pool))
+        let segment = Self { control, shape, max_payload, file: Some(file) };
+        Ok(Some(Prepared { segment, pool, temporary }))
     }
 
     /// Reserve the pages of payload slot `slot`, before the publisher first writes it.
@@ -254,8 +308,19 @@ mod tests {
             slot_size: slot_size(64),
             subscribers: 2,
             ring_capacity: 2,
-            page: 4096,
+            page: usize::try_from(hypha_sys::shm::page_size()).expect("a page"),
         }
+    }
+
+    /// Prepare a segment and place it as port `port`, as a publisher does.
+    fn create(
+        stream: &Path,
+        port: u64,
+        shape: SegmentShape,
+        preallocate_all: bool,
+    ) -> Result<(Segment, hypha_sys::shm::SlotPool), PortError> {
+        let prepared = Segment::prepare(stream, shape, 64, preallocate_all)?.expect("a stream");
+        Ok(prepared.place(stream, port)?.expect("placed"))
     }
 
     fn patch_word(path: &Path, index: usize, value: u64) {
@@ -270,8 +335,7 @@ mod tests {
     #[test]
     fn a_segment_is_created_and_opened_and_refuses_what_lies_outside_it() {
         let directory = stream_directory("shape");
-        let (publisher, _pool) =
-            Segment::create(&directory, 3, shape(), 64, false).expect("create");
+        let (publisher, _pool) = create(&directory, 3, shape(), false).expect("create");
         assert!(publisher.reserve_slot(3).is_ok());
         let past = publisher.reserve_slot(4).expect_err("a slot past the pool");
         assert_eq!(past.kind(), std::io::ErrorKind::InvalidInput);
@@ -295,12 +359,42 @@ mod tests {
         install();
         let directory = stream_directory("impossible");
         let huge = SegmentShape { slots: usize::MAX, ..shape() };
-        let refused = Segment::create(&directory, 5, huge, 64, false);
+        let refused = create(&directory, 5, huge, false);
         assert_eq!(refused.err(), Some(PortError::ResourceLimit));
         let line = format!("for a publisher of {}", directory.display());
         assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
         assert_eq!(std::fs::read_dir(&directory).expect("list").count(), 0);
         std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A prepared segment waits under a `.new` name and is unlinked unless it is placed; a
+    /// stream removed meanwhile gives `None`, at the start and at the placing.
+    #[test]
+    fn a_prepared_segment_is_unlinked_unless_placed_and_a_removed_stream_gives_none() {
+        let directory = stream_directory("prepared");
+        let temporaries = || {
+            std::fs::read_dir(&directory)
+                .expect("list")
+                .flatten()
+                .filter(|entry| entry.file_name().to_string_lossy().ends_with(".new"))
+                .map(|entry| entry.path())
+                .collect::<Vec<_>>()
+        };
+        let prepared = Segment::prepare(&directory, shape(), 64, false).expect("prepare");
+        assert_eq!(temporaries().len(), 1, "the segment waits under its temporary name");
+        assert!(!segment_path(&directory, 7).exists());
+        drop(prepared);
+        assert!(temporaries().is_empty(), "an unplaced segment is unlinked");
+
+        let prepared = Segment::prepare(&directory, shape(), 64, false).expect("prepare");
+        for path in temporaries() {
+            std::fs::remove_file(path).expect("a removal of the stream's files");
+        }
+        assert!(prepared.expect("some").place(&directory, 7).expect("place").is_none());
+        assert!(!segment_path(&directory, 7).exists());
+
+        std::fs::remove_dir_all(&directory).expect("remove");
+        assert!(Segment::prepare(&directory, shape(), 64, false).expect("prepare").is_none());
     }
 
     /// A segment a subscriber cannot trust is refused with code 0 and a line that names it.
@@ -320,8 +414,7 @@ mod tests {
             (5, segment::SLOT_SIZE, 8, "has another layout"),
         ];
         for (port, word, value, what) in rows {
-            let (segment, _pool) =
-                Segment::create(&directory, port, shape(), 64, false).expect("create");
+            let (segment, _pool) = create(&directory, port, shape(), false).expect("create");
             drop(segment);
             let path = segment_path(&directory, port);
             patch_word(&path, word, value);

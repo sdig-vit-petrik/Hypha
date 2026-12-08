@@ -5,6 +5,7 @@ use std::sync::Arc;
 use hypha_core::message::MessageIdentity;
 use hypha_core::port::TopicSpec;
 use hypha_msgs::hypha_msgs::NodeState;
+use hypha_wire::frame::MAX_PAYLOAD_LEN;
 
 use crate::node::HyphaNode;
 use crate::qos::{Declaration, HyphaQos, read_declaration};
@@ -32,6 +33,13 @@ pub struct HyphaPublisher {
     /// The node's count of the samples its own publishers sent; `None` for a publisher of
     /// the framework, whose samples are no output of the application.
     pub(crate) node_sent: Option<Arc<std::sync::atomic::AtomicU64>>,
+}
+
+/// The largest message a cycle output of this publisher may stage: the port's bound, or for
+/// a growable port (no bound) the largest message a frame can carry. A bound above that is
+/// cut to it, as the transport does at the loan.
+fn payload_bound(port_bound: Option<usize>) -> usize {
+    port_bound.map_or(MAX_PAYLOAD_LEN, |bound| bound.min(MAX_PAYLOAD_LEN))
 }
 
 /// Endpoint options of a publisher, passed to `hypha_publish_with_qos`.
@@ -145,7 +153,7 @@ pub(crate) fn open_publisher(
     }
     let schema_hash = hypha_wire::schema_hash_from_md5(md5).ok_or(Error::InvalidTopic)?;
     let port = node.transport.publish(&spec).map_err(Error::from)?;
-    let max_payload_bytes = port.max_payload().unwrap_or(usize::MAX);
+    let max_payload_bytes = payload_bound(port.max_payload());
     Ok(HyphaPublisher {
         owner_node: 0,
         cycle_owned: std::sync::atomic::AtomicBool::new(false),
@@ -215,4 +223,16 @@ pub(crate) fn send_frame_with(
 #[must_use]
 pub fn publisher_subscriber_count(publisher: &HyphaPublisher) -> Option<usize> {
     publisher.port.subscriber_count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_PAYLOAD_LEN, payload_bound};
+
+    #[test]
+    fn a_growable_port_is_bounded_by_the_frame_not_unbounded() {
+        assert_eq!(payload_bound(Some(8)), 8);
+        assert_eq!(payload_bound(None), MAX_PAYLOAD_LEN);
+        assert_eq!(payload_bound(Some(usize::MAX)), MAX_PAYLOAD_LEN);
+    }
 }

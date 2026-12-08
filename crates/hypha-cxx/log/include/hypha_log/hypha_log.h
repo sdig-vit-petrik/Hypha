@@ -81,13 +81,18 @@ consteval std::string_view checkedModuleName(std::string_view name)
     return name;
 }
 
-/// @brief Register @p name with the engine; abort on failure.
+/// @brief Register @p name with the engine; abort on failure. Once the engine has 256 modules
+/// it refuses a new name (`HYPHA_STATUS_RESOURCE_LIMIT`, the reason logged), and the name
+/// writes under "default", module 0.
 inline HyphaLogModule registerModule(std::string_view name)
 {
     HyphaLogModule      module = 0;
     const ::HyphaStatus status = hypha_log_module_register(name.data(), name.size(), &module);
     if (status == HYPHA_STATUS_OK) {
         return module;
+    }
+    if (status == HYPHA_STATUS_RESOURCE_LIMIT) {
+        return 0;
     }
     std::fprintf(
         stderr,

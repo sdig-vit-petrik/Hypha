@@ -157,9 +157,6 @@ pub trait Dispatcher {
 /// How many registrations one `WaitSet` accepts, including internal ones.
 pub const MAX_REGISTRATIONS: usize = 128;
 
-/// The longest native wait. A signal delivered to another thread is seen within it.
-pub const IDLE_BACKSTOP: core::time::Duration = core::time::Duration::from_secs(1);
-
 /// The per-registration state one run carries between its turns, index-aligned with the
 /// run's registrations.
 #[derive(Debug)]
@@ -274,7 +271,8 @@ pub fn terminal(progression: Progression, attachment: AttachmentId) -> Option<Ru
     }
 }
 
-/// How long the next native wait blocks, or `None` when the run's `deadline` elapsed.
+/// How long the next native wait blocks: `None` when the run's `deadline` elapsed,
+/// `Some(None)` for no limit (nothing is due and the run has no deadline), else the limit.
 ///
 /// The first turn always happens without blocking: setup on a loaded host can outlast a
 /// short limit.
@@ -283,16 +281,16 @@ pub fn next_wait_slice(
     deadline: Option<std::time::Instant>,
     has_pending_work: bool,
     first_turn: bool,
-) -> Option<core::time::Duration> {
-    let slice = if has_pending_work { core::time::Duration::ZERO } else { IDLE_BACKSTOP };
+) -> Option<Option<core::time::Duration>> {
+    let slice = has_pending_work.then_some(core::time::Duration::ZERO);
     let Some(deadline) = deadline else {
         return Some(slice);
     };
     let remaining = deadline.saturating_duration_since(std::time::Instant::now());
     if remaining.is_zero() {
-        return first_turn.then_some(core::time::Duration::ZERO);
+        return first_turn.then_some(Some(core::time::Duration::ZERO));
     }
-    Some(slice.min(remaining))
+    Some(Some(slice.map_or(remaining, |slice| slice.min(remaining))))
 }
 
 /// How long from `now` until `deadline` on the host's monotonic clock; zero once it passed.

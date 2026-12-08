@@ -257,7 +257,6 @@ if(HYPHA_BUILD_TESTS)
         -DEXPECTED=${case_code}
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/test/run_node_exit_code.cmake)
-    set_tests_properties(run_node_exit_code_${case_name} PROPERTIES LABELS "needs-iceoryx2")
   endforeach()
 
   # A library with another ABI revision is refused before any startup call.
@@ -406,7 +405,6 @@ if(HYPHA_BUILD_TESTS)
   if(NOT HYPHA_BUILD_TESTING_MCAP)
     list(REMOVE_ITEM HYPHA_PUBLIC_HEADERS
       "hypha/testing/mcap_replay.h"
-      "hypha/testing/mcap_replay_impl.h"
       "hypha/testing/mcap_file.h")
   endif()
   set(HYPHA_HEADER_UNITS)
@@ -448,7 +446,7 @@ if(HYPHA_BUILD_TESTS)
   set(HYPHA_SHARD_FILTER "-*StopSignalProcess.*:${HYPHA_WALL_TIME_FILTER}")
   foreach(shard RANGE ${HYPHA_LAST_TEST_SHARD})
     add_test(NAME test_hypha_${shard} COMMAND test_hypha --gtest_filter=${HYPHA_SHARD_FILTER})
-    set_tests_properties(test_hypha_${shard} PROPERTIES LABELS "needs-iceoryx2"
+    set_tests_properties(test_hypha_${shard} PROPERTIES
       ENVIRONMENT "GTEST_TOTAL_SHARDS=${HYPHA_TEST_SHARDS};GTEST_SHARD_INDEX=${shard}")
     hypha_gtest_report(test_hypha_${shard})
   endforeach()
@@ -459,7 +457,6 @@ if(HYPHA_BUILD_TESTS)
   target_link_libraries(test_typed_loan_contract PRIVATE hypha GTest::gtest)
   target_compile_definitions(test_typed_loan_contract PRIVATE HYPHA_NO_LOGGING)
   add_test(NAME test_typed_loan_contract COMMAND test_typed_loan_contract)
-  set_tests_properties(test_typed_loan_contract PROPERTIES LABELS "needs-iceoryx2")
   hypha_gtest_report(test_typed_loan_contract)
   # The MCAP replay of the testing component, in its own program: test_hypha links
   # nothing of hypha::testing_mcap, as an application that does not replay links nothing.
@@ -474,7 +471,6 @@ if(HYPHA_BUILD_TESTS)
       HYPHA_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data"
     )
     add_test(NAME test_hypha_mcap_replay COMMAND test_hypha_mcap_replay)
-    set_tests_properties(test_hypha_mcap_replay PROPERTIES LABELS "needs-iceoryx2")
     hypha_gtest_report(test_hypha_mcap_replay)
     # `hypha record` stores the bytes of a typed loan shrunk at the publish.
     if(HYPHA_BUILD_APPS)
@@ -483,7 +479,7 @@ if(HYPHA_BUILD_TESTS)
       target_compile_definitions(test_typed_loan_record PRIVATE
         HYPHA_NO_LOGGING HYPHA_TEST_HYPHA_TOOL="$<TARGET_FILE:hypha::hypha>")
       add_test(NAME test_typed_loan_record COMMAND test_typed_loan_record)
-      set_tests_properties(test_typed_loan_record PROPERTIES LABELS "needs-iceoryx2" TIMEOUT 120)
+      set_tests_properties(test_typed_loan_record PROPERTIES TIMEOUT 120)
       hypha_gtest_report(test_typed_loan_record)
     endif()
   endif()
@@ -492,12 +488,11 @@ if(HYPHA_BUILD_TESTS)
       NodeStopSignalProcess.ANewNodeAfterAStopSignalIsStoppedFromTheStart
       CycleShutdownStopSignalProcess.NodeDestructionReleasesCyclesBeforeTheSession)
     add_test(NAME test_hypha_${alone} COMMAND test_hypha --gtest_filter=${alone})
-    set_tests_properties(test_hypha_${alone} PROPERTIES LABELS "needs-iceoryx2")
     hypha_gtest_report(test_hypha_${alone})
   endforeach()
   foreach(wall_time ${HYPHA_WALL_TIME_TESTS})
     add_test(NAME test_hypha_${wall_time} COMMAND test_hypha --gtest_filter=${wall_time})
-    set_tests_properties(test_hypha_${wall_time} PROPERTIES LABELS "needs-iceoryx2;wall-time"
+    set_tests_properties(test_hypha_${wall_time} PROPERTIES LABELS "wall-time"
       RUN_SERIAL TRUE)
     hypha_gtest_report(test_hypha_${wall_time})
   endforeach()
@@ -505,12 +500,12 @@ endif()
 
 # The typed loan's and the views' tests under AddressSanitizer and UBSan, on request: a
 # moved-from loan, a loan that outlives its publisher, its node or its step, a span past
-# the publish, a view kept past its callback or its step.
+# the publish, a view kept past its callback or its step, a port that outlives its cycle.
 option(HYPHA_TYPED_LOAN_SANITIZE "Build test_typed_loan_sanitized with ASan and UBSan" OFF)
 if(HYPHA_BUILD_TESTS AND HYPHA_TYPED_LOAN_SANITIZE)
   add_executable(test_typed_loan_sanitized
     test/test_main.cpp test/test_typed_loan.cpp test/test_typed_loan_contract.cpp
-    test/test_typed_view.cpp test/test_cycle_view.cpp)
+    test/test_typed_view.cpp test/test_cycle_view.cpp test/test_cycle_registry_lifetime.cpp)
   target_link_libraries(test_typed_loan_sanitized PRIVATE hypha GTest::gtest)
   target_compile_definitions(test_typed_loan_sanitized PRIVATE HYPHA_NO_LOGGING)
   target_compile_options(test_typed_loan_sanitized PRIVATE

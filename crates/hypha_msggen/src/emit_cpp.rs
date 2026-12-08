@@ -255,16 +255,7 @@ fn emit_serializer(output: &mut String, spec: &MessageSpec) {
 /// would have to be filled in the head. The fixed tail (`PointCloud2::is_dense`) is placed
 /// after however many bytes the field turns out to hold.
 fn loaned_field(spec: &MessageSpec) -> Option<&Field> {
-    let is_number = |field_type: &FieldType| {
-        !matches!(
-            field_type,
-            FieldType::Bool
-                | FieldType::Text
-                | FieldType::Time
-                | FieldType::Duration
-                | FieldType::Message(_)
-        )
-    };
+    let is_number = |field_type: &FieldType| field_type.kind().is_number();
     let is_number_array = |field: &Field| {
         field.multiplicity == Multiplicity::Variable && is_number(&field.field_type)
     };
@@ -301,10 +292,7 @@ fn emit_view(output: &mut String, spec: &MessageSpec) {
     let Some(loaned) = loaned_field(spec) else {
         return;
     };
-    let is_byte = matches!(
-        loaned.field_type,
-        FieldType::UInt8 | FieldType::Int8 | FieldType::Char | FieldType::Byte
-    );
+    let is_byte = loaned.field_type.width() == Some(1) && loaned.field_type.kind().is_number();
     if !is_byte {
         return;
     }

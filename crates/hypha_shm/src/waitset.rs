@@ -2,9 +2,11 @@
 //! [`WaitSet::run`] on a thread it owns. This module creates no thread
 //! (`docs/design/shm-transport.md` §7).
 //!
-//! A `WaitSet` sleeps in `ppoll` on its one datagram socket, at most until the dispatcher's
-//! deadline, the next periodic tick or the 1 s backstop. After a wake it drains the socket
-//! first, then takes each attached entry's pending flag (SHM-W2), then dispatches.
+//! A `WaitSet` sleeps on the wait word of its bell (a futex), at most until the dispatcher's
+//! deadline or the next periodic tick; with neither it waits for a ring: a sample, a stop
+//! request, a process stop or a node's shutdown. After a wake it reads the word
+//! first, then takes each attached entry's pending flag (SHM-W2), then dispatches; the next
+//! wait is on the value it read, so a ring after that read ends the wait at once.
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::time::Duration;
@@ -25,6 +27,11 @@ use crate::layout::subscriber_entry;
 use crate::subscriber::EntryHandle;
 use crate::transport::Session;
 use crate::wake::{Doorbell, WatchMark};
+
+/// The shorter of a wait limit (`None`: no limit) and `limit`.
+fn shorter(wait: Option<Duration>, limit: Duration) -> Duration {
+    wait.map_or(limit, |wait| wait.min(limit))
+}
 
 /// What a listener watches.
 #[derive(Debug)]
@@ -111,19 +118,21 @@ pub struct WaitSet {
 }
 
 impl WaitSet {
-    /// Create a `WaitSet` of `session`, with a socket of its own.
+    /// Create a `WaitSet` of `session`, with a bell of its own.
     ///
     /// # Errors
-    /// [`PortError::Backend`] (32) when its socket cannot be bound.
+    /// [`PortError::Backend`] (32) when its bell cannot be created.
     pub(crate) fn new(session: Arc<Session>) -> Result<Self, PortError> {
-        let id = {
+        // The bell is bound under the registry lock, so a reclaim, which removes the bells
+        // no process holds under it, never meets one that is still being bound.
+        let (id, doorbell) = {
             let registry = crate::registry::Registry::lock(
                 session.directory(),
                 crate::registry::Access::Write,
             )?;
-            registry.next_id()?
+            let id = registry.next_id()?;
+            (id, Arc::new(Doorbell::bind(session.directory(), id)?))
         };
-        let doorbell = Arc::new(Doorbell::bind(session.directory(), id)?);
         Ok(Self {
             session,
             id,
@@ -254,6 +263,8 @@ impl WaitSet {
                 state.start_idle(index);
             }
         }
+        // The word as of the last scan: a ring after it ends the next wait at once.
+        let mut seen = self.doorbell.current();
         // An event that came before the run attached its wake-ups is found on the first turn.
         for (index, registration) in self.registrations.iter().enumerate() {
             if registration.trigger == Trigger::Event
@@ -268,26 +279,28 @@ impl WaitSet {
                 return RunReport::requested();
             }
             let first = core::mem::take(&mut first_turn);
-            let Some(slice) = next_wait_slice(deadline, state.has_pending_work(), first) else {
+            let Some(mut slice) = next_wait_slice(deadline, state.has_pending_work(), first) else {
                 return RunReport::deadline();
             };
             let now = hypha_time::steady_now();
-            let due = dispatcher.next_deadline(now);
-            let mut slice = due.map_or(slice, |due| slice.min(time_until(due, now)));
+            if let Some(due) = dispatcher.next_deadline(now) {
+                slice = Some(shorter(slice, time_until(due, now)));
+            }
             let instant = Instant::now();
             for (_, next) in ticks.iter().flatten() {
-                slice = slice.min(next.saturating_duration_since(instant));
+                slice = Some(shorter(slice, next.saturating_duration_since(instant)));
             }
-            if !slice.is_zero()
-                && let Err(cause) = self.doorbell.wait(Some(slice))
+            if slice != Some(Duration::ZERO)
+                && let Err(cause) = self.doorbell.wait(seen, slice)
             {
-                // COVERAGE: `ppoll` on the open socket of this `WaitSet` fails only with
-                // ENOMEM or EFAULT, which no test can make the kernel return; the run ends
+                // COVERAGE: `FUTEX_WAIT` on the mapped word of this `WaitSet` fails only with
+                // EFAULT or EINVAL, which no test can make the kernel return; the run ends
                 // with a runtime failure that carries the error (Backend 34).
                 return RunReport::runtime_failed(cause, None);
             }
-            // SHM-W2: the socket first, then the flags, so a send after the scan wakes again.
-            self.doorbell.drain();
+            // SHM-W2: the word first, then the flags, so a send after the scan ends the next
+            // wait at once.
+            seen = self.doorbell.current();
             if self.stop.load(Ordering::SeqCst) {
                 return RunReport::requested();
             }

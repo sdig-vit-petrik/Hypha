@@ -1,5 +1,4 @@
 //! The caller-owned `WaitSet` serves event, periodic, and silence work on the calling thread.
-#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;

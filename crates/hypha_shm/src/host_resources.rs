@@ -1,12 +1,12 @@
 //! The resources of every domain on this host, for `hypha clean`: the domain each one
 //! belongs to, the liveness of a domain's nodes, and the removal of one.
 //!
-//! A domain is one directory of `/dev/shm`: `hypha` for the domain without a name,
-//! `hypha-<domain>` for another (`domain.rs`). The directory is the domain's only
-//! resource, so removing it removes everything the domain holds: the registry, the stream
-//! and publisher segments, the sockets and the schema records. The kernel tells whether a
-//! node lives: its process holds a lock on the node's file, which the kernel releases when
-//! the process ends (`registry.rs`).
+//! A domain is one directory under `/dev/shm` (Linux) or `/tmp` (macOS): `hypha` for the
+//! domain without a name, `hypha-<domain>` for another (`domain.rs`). The directory is the
+//! domain's only resource, so removing it removes everything the domain holds: the registry,
+//! the stream and publisher segments, the bells and the schema records. The kernel tells
+//! whether a node lives: its process holds a lock on the node's file, which the kernel
+//! releases when the process ends (`registry.rs`).
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ pub enum Resource {
     Path(PathBuf),
     /// A shared-memory object, by its name. No listing of this transport returns it: a
     /// domain keeps its segments in its directory. It stays for the callers that match on
-    /// both kinds; removing one removes the file of that name under `/dev/shm`.
+    /// both kinds; removing one removes the file of that name under the shared-memory root.
     SharedMemory(String),
 }
 
@@ -48,9 +48,6 @@ pub enum NodeLiveness {
     Dead,
     /// This user may not read whether it lives: the domain's directory cannot be read.
     Inaccessible,
-    /// Its files are inconsistent, so whether it lives is unknown. This transport reports
-    /// no such node: a file that does not parse is left out of the registry's listing.
-    Undefined,
 }
 
 /// The domain whose resource is named `name`: `Some("")` for the domain without a name,
@@ -89,7 +86,7 @@ fn resources_in(root: &Path) -> Result<Vec<(String, Resource)>, String> {
 
 /// The bytes the files of `domain` (empty for the domain without a name) hold: their
 /// allocated blocks, so a file that is sparse counts the pages written. A domain without a
-/// directory holds 0 bytes; `None` is never returned on Linux, which always tells.
+/// directory holds 0 bytes; `None` is never returned.
 ///
 /// # Errors
 /// The message of a domain name that is not one, or of a file that cannot be read.
@@ -182,22 +179,23 @@ fn nodes_in(root: &Path, domain: &str) -> Result<Vec<NodeLiveness>, String> {
         .collect())
 }
 
-/// Removes `resource`: a directory with all it holds, or a file. A resource another
-/// process removed first counts as removed.
+/// Removes `resource`: a domain directory with all it holds, or a file of that name. A
+/// resource another process removed first counts as removed.
 ///
 /// # Errors
 /// The message of a removal the operating system refuses.
 pub fn remove_resource(resource: &Resource) -> Result<(), String> {
     let refused = |cause: &dyn std::fmt::Display| format!("cannot remove {resource}: {cause}");
-    let path = match resource {
-        Resource::Path(path) => path.clone(),
+    let (path, name) = match resource {
+        Resource::Path(path) => (path.clone(), path.file_name().and_then(|name| name.to_str())),
         Resource::SharedMemory(name) => {
-            if name.is_empty() || name.contains('/') {
-                return Err(refused(&"it is not the name of a shared-memory object"));
-            }
-            Path::new(SHARED_MEMORY_ROOT).join(name)
+            (Path::new(SHARED_MEMORY_ROOT).join(name), Some(name.as_str()))
         }
     };
+    // Only a domain directory goes: `..`, `.` and a name with `/` are none.
+    if name.is_none_or(|name| domain_of_name(name).is_none()) {
+        return Err(refused(&"it is not the name of a domain directory"));
+    }
     let removed = match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_dir() => std::fs::remove_dir_all(&path),
         Ok(_) => std::fs::remove_file(&path),
@@ -218,6 +216,7 @@ mod tests {
         NodeLiveness, Resource, domain_of_name, nodes_in, remove_resource, resources_in,
         shared_memory_in,
     };
+    use crate::domain::SHARED_MEMORY_ROOT;
     use crate::registry::{Access, NodeFile, Registry, node_path};
 
     fn root(label: &str) -> PathBuf {
@@ -246,7 +245,7 @@ mod tests {
     fn a_name_belongs_to_the_domain_its_directory_names() {
         assert_eq!(domain_of_name("hypha-t_12_3"), Some("t_12_3"));
         assert_eq!(domain_of_name("hypha"), Some(""));
-        for name in ["hyphax", "hypha-", "hypha-Bad", "iox2_x", "hypha_t", "nodes"] {
+        for name in ["hyphax", "hypha-", "hypha-Bad", "other_x", "hypha_t", "nodes"] {
             assert_eq!(domain_of_name(name), None, "{name}");
         }
     }
@@ -342,16 +341,35 @@ mod tests {
         std::fs::remove_dir_all(root).expect("remove");
     }
 
-    /// A shared-memory object is removed by its name, from `/dev/shm`; one already gone
-    /// counts as removed.
+    /// A shared-memory object is removed by its name, from the shared-memory root; one
+    /// already gone counts as removed.
     #[test]
     fn a_shared_memory_object_is_removed_by_name() {
-        let name = format!("hypha_shm_host_resources_object_{}", std::process::id());
-        let path = Path::new("/dev/shm").join(&name);
-        std::fs::write(&path, b"x").expect("an object in /dev/shm");
+        let name = format!("hypha-t_hr_object_{}", std::process::id());
+        let path = Path::new(SHARED_MEMORY_ROOT).join(&name);
+        std::fs::write(&path, b"x").expect("an object in the root");
         remove_resource(&Resource::SharedMemory(name.clone())).expect("remove");
         assert!(!path.exists());
         remove_resource(&Resource::SharedMemory(name)).expect("already gone");
-        assert!(remove_resource(&Resource::SharedMemory(String::new())).is_err());
+    }
+
+    /// Only a direct child of the root with a domain directory's name is removed: `..` would
+    /// reach the parent of the root, `.` the root itself.
+    #[test]
+    fn only_a_domain_directory_of_the_root_is_removed() {
+        let root = root("refuse");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).expect("create");
+        for name in ["..", ".", "", "a/b", "hypha/..", "hyphax", "nodes", "hypha-Bad"] {
+            let refused = remove_resource(&Resource::SharedMemory(name.into()));
+            let message = refused.expect_err(name);
+            assert!(message.contains("not the name of a domain directory"), "{name}: {message}");
+        }
+        for path in [root.join(".."), root.join("."), PathBuf::from("/"), outside.clone()] {
+            let refused = remove_resource(&Resource::Path(path.clone()));
+            assert!(refused.is_err(), "{}", path.display());
+        }
+        assert!(outside.is_dir(), "a refused removal leaves the directory");
+        std::fs::remove_dir_all(root).expect("remove");
     }
 }

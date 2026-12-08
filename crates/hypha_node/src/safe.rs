@@ -32,7 +32,6 @@ pub use crate::last_error::last_error;
 pub use crate::loan::{
     HyphaLoan, loan_send, loan_shrink, publisher_loan_frame, publisher_reserve_frame,
 };
-pub use crate::metrics::{node_metrics, subscriber_metrics};
 pub use crate::node::{HyphaNode, node_create, node_destroy, node_name, node_ok, node_shutdown};
 pub use crate::node_checks::{HyphaNodeCheck, check_row, node_set_checks};
 pub use crate::node_discovery::{
@@ -60,7 +59,7 @@ pub use crate::waitset::{
     HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED, HyphaWaitSet, HyphaWaitSetRunReport,
     IntervalHandler, SampleDelivery, SubscriptionHandler, WaitSetClaim, WaitSetLease,
     WaitSetShared, node_default_waitset, waitset_attach_data_wake, waitset_attach_subscription,
-    waitset_detach, waitset_request_stop, waitset_run,
+    waitset_detach, waitset_request_stop, waitset_run, waitset_turns,
 };
 
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or
@@ -70,13 +69,13 @@ pub use hypha_core::port::{
     PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosPolicy, QosRequest, is_cli_node_name,
     topic_matches_pattern,
 };
-pub use hypha_core::{message, parameters};
+pub use hypha_core::{locked, message, parameters};
 pub use hypha_cycle::ResolvedIdentity;
 pub use hypha_msgdef as msgdef;
 pub use hypha_msgs as msgs;
 #[cfg(target_os = "linux")]
 pub use hypha_sys::set_parent_death_signal;
-pub use hypha_sys::{Policy, ReadOnlyMap, Scheduling, map_read_only, set_scheduling};
+pub use hypha_sys::{Policy, Scheduling, set_scheduling};
 pub use hypha_wire::codec;
 pub use hypha_wire::ros_time::{RosDuration, RosTime};
 pub use hypha_wire::{is_valid_md5, schema_hash_from_md5};

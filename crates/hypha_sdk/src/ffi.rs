@@ -12,12 +12,11 @@ pub(crate) use hypha_node::safe::{
     ListedServicePort, PublisherSettings, QosRequest, SampleDelivery, SubscriberIdentity,
     SubscriberSettings, SubscriptionHandler, WaitSetLease, clock_now_nanos, clock_steady_now_nanos,
     domain, graph_watch, list_nodes, list_service_ports, loan_send, node_create,
-    node_default_waitset, node_destroy, node_metrics, node_name, node_ok, node_shutdown,
-    publish_with_qos, publisher_loan_frame, publisher_min_subscriber_buffer, sample_identity,
-    sample_payload, schema_lookup, schema_resolve_hash, schema_resolve_hash_now, subscribe_stream,
-    subscribe_typed, subscriber_metrics, subscriber_publisher_count, subscriber_receive,
-    waitset_attach_data_wake, waitset_attach_subscription, waitset_detach, waitset_request_stop,
-    waitset_run,
+    node_default_waitset, node_destroy, node_name, node_ok, node_shutdown, publish_with_qos,
+    publisher_loan_frame, publisher_min_subscriber_buffer, sample_identity, sample_payload,
+    schema_lookup, schema_resolve_hash, schema_resolve_hash_now, subscribe_stream, subscribe_typed,
+    subscriber_counters, subscriber_publisher_count, subscriber_receive, waitset_attach_data_wake,
+    waitset_attach_subscription, waitset_detach, waitset_request_stop, waitset_run,
 };
 
 pub(crate) const HYPHA_STATUS_OK: i32 = HyphaStatus::Ok as i32;

@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use hypha_msgdef::spec::{Field, FieldType, Multiplicity};
+use hypha_msgdef::spec::{Field, FieldType, Kind, Multiplicity};
 
 use crate::error::{ConfigError, TranslateError, invalid};
 use crate::field::{FieldCodec, Num, ScalarType};
@@ -332,19 +332,14 @@ fn fixed_field_len(
     path: &str,
     depth: usize,
 ) -> Result<usize, ConfigError> {
-    let value_len = match scalar_of(&field.field_type) {
-        Some(scalar) => scalar.width(),
-        None => match &field.field_type {
-            FieldType::Time | FieldType::Duration => 8,
-            FieldType::Message(nested) => fixed_message_len(
-                schema,
-                &nested.full(),
-                &format!("{path}."),
-                depth.saturating_add(1),
-            )?,
-            FieldType::Text => return Err(not_packable(path, "a string")),
-            _ => return Err(invalid(format!("`{path}` has no fixed ROS wire size"))),
-        },
+    let value_len = match &field.field_type {
+        FieldType::Message(nested) => {
+            fixed_message_len(schema, &nested.full(), &format!("{path}."), depth.saturating_add(1))?
+        }
+        FieldType::Text => return Err(not_packable(path, "a string")),
+        other => {
+            other.width().ok_or_else(|| invalid(format!("`{path}` has no fixed ROS wire size")))?
+        }
     };
     match field.multiplicity {
         Multiplicity::Unit => Ok(value_len),
@@ -395,18 +390,18 @@ fn fixed_message_len(
 
 /// The scalar of a built-in number type, `None` for the others.
 fn scalar_of(field_type: &FieldType) -> Option<ScalarType> {
-    Some(match field_type {
-        FieldType::Bool => ScalarType::Bool,
-        FieldType::Byte | FieldType::Int8 => ScalarType::I8,
-        FieldType::Char | FieldType::UInt8 => ScalarType::U8,
-        FieldType::Int16 => ScalarType::I16,
-        FieldType::UInt16 => ScalarType::U16,
-        FieldType::Int32 => ScalarType::I32,
-        FieldType::UInt32 => ScalarType::U32,
-        FieldType::Int64 => ScalarType::I64,
-        FieldType::UInt64 => ScalarType::U64,
-        FieldType::Float32 => ScalarType::F32,
-        FieldType::Float64 => ScalarType::F64,
+    Some(match (field_type.kind(), field_type.width()?) {
+        (Kind::Bool, _) => ScalarType::Bool,
+        (Kind::Signed, 1) => ScalarType::I8,
+        (Kind::Unsigned, 1) => ScalarType::U8,
+        (Kind::Signed, 2) => ScalarType::I16,
+        (Kind::Unsigned, 2) => ScalarType::U16,
+        (Kind::Signed, 4) => ScalarType::I32,
+        (Kind::Unsigned, 4) => ScalarType::U32,
+        (Kind::Signed, 8) => ScalarType::I64,
+        (Kind::Unsigned, 8) => ScalarType::U64,
+        (Kind::Float, 4) => ScalarType::F32,
+        (Kind::Float, 8) => ScalarType::F64,
         _ => return None,
     })
 }

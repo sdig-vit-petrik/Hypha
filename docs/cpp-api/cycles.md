@@ -220,8 +220,8 @@ A second rate inside a step (the `ros::Timer` beside a loop) is application code
 
 #### Loss counters
 
-Each loss has its own counter (execution-model.md §6.5); do not add them up. iceoryx2 counts no
-queue evictions: a transport drop shows only as a gap in `overrun_total`.
+Each loss has its own counter (execution-model.md §6.5); do not add them up. A transport drop
+shows only as a gap in `overrun_total`.
 
 | Counter | Reads | Counts |
 |---|---|---|
@@ -264,9 +264,11 @@ the bound, that trigger and its `perStep()` (#409):
 
 - A step stamp that `RosTime` cannot hold fails the step with `InvalidState`; the step is not called,
   and `runNode` returns 70.
-- A port's destructor releases its cycle. While the `WaitSet` runs, the destroy is refused: the cycle
-  fails at its next tick with `InvalidState` without touching the freed ports, and the node keeps it
-  until the `Node` is destroyed. A cycle that outlives its `Node` does nothing when destroyed.
+- A port's destructor removes only that port. The cycle keeps running; its step must not use the
+  destroyed port. The destructor of the `Cycle` releases it, and tells each port that is still alive
+  that its cycle is gone. While the `WaitSet` runs, the destroy is refused: the cycle fails at its
+  next tick with `InvalidState` without touching the freed ports, and the node keeps it until the
+  `Node` is destroyed. A cycle that outlives its `Node` does nothing when destroyed.
 - A stream that sends only what changed (a costmap's update windows) sends its whole state to a
   subscriber that joined (#358). A `latched` output keeps only the last message, which for such a
   stream is a change, not the state. The step compares `subscriberCount()` with the count it saw at
@@ -449,6 +451,6 @@ cycle.setRate(hypha::Hz(50.0));
 hypha::require(cycle.start(node, Relay{&inputs, &sum}));
 ```
 
-A composed cycle reads no `[cycle]` table. Declare it before its ports, so each port is destroyed
-first and releases the cycle. The rules of §5.4 apply to its ports, triggers and supervision.
+A composed cycle reads no `[cycle]` table. Its ports and the `Cycle` may be destroyed in any order.
+The rules of §5.4 apply to its ports, triggers and supervision.
 Reference: `<hypha/cycle_runtime.h>`.

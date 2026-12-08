@@ -309,14 +309,3 @@ impl<'node> WaitSet<'node> {
         result
     }
 }
-
-impl BusNode {
-    /// Every metric of this node, in the order the runtime emits them.
-    ///
-    /// # Errors
-    /// Never fails: a node always has its metrics.
-    pub fn metrics(&self) -> Result<Vec<(String, u64)>, String> {
-        let node: &ffi::HyphaNode = &self.node;
-        Ok(crate::metrics::collect(|emit| ffi::node_metrics(Some(node), emit)))
-    }
-}

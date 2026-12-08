@@ -11,8 +11,8 @@ translation unit, and set levels and files in the `[log]` table.
 
 The engine is in `libhypha_ffi`. It is synchronous, with no thread and no buffer, so a slow disk delays
 the logging thread and nothing needs cleaning up. Rust code logs through the `log` crate, which node
-creation routes to the same engine; iceoryx2 lines arrive at `Warn` and above under targets such as
-`iceoryx2/service`. The counters are the `log.*` metrics (section 2.4).
+creation routes to the same engine; a record of another crate arrives at `Warn` and above, under
+its module path with `::` written as `/`. The write failures and dropped console lines are in `~/state` (`log_write_failures`, `log_lines_dropped`).
 
 ```toml
 [log]
@@ -36,7 +36,7 @@ once a second per callback: `hypha: callback of topic '/sensing/lidar/points' to
 9 warnings suppressed` (`timer 100 ms` and `cycle 'ekf'` for the others). Without the key a timer or
 cycle is judged against its own period (a 10 Hz callback that takes 45 ms logs nothing) and a
 subscription against 10 ms; a value replaces that for every callback of the node, and 0 writes no line.
-`node.slow_callbacks` (section 2.4) counts either way. An invalid value refuses the file at load (exit
+The `slow_callbacks` of a run's report counts either way. An invalid value refuses the file at load (exit
 78), like the rest of the table. Node creation reads it; it needs no C function. Rules:
 execution-model.md section 5.
 
