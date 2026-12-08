@@ -750,18 +750,18 @@ mod tests {
         let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
         let subscriber = transport.subscribe(&spec).expect("subscriber");
         let _publisher = transport.publish(&spec).expect("publisher");
-        let entry = &subscriber.streams[0].entry;
-        let port = entry.control.publishers().next().expect("the publisher's port").port;
-        let path = crate::segment::segment_path(entry.control.directory(), port);
+        let ctl = &subscriber.streams[0].entry.control;
+        let port = ctl.publishers().next().expect("the publisher's port").port;
+        let path = crate::segment::segment_path(ctl.directory(), port);
         let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).expect("open");
         let at =
             u64::try_from(crate::layout::segment::SLOT_SIZE * crate::layout::WORD).expect("at");
         let mut word = [0_u8; 8];
         file.read_exact_at(&mut word, at).expect("the slot size");
         let (slots, size) = {
-            let (segment, _pool) =
-                Segment::open(entry.control.directory(), port).expect("open").expect("present");
-            (segment.shape().slots, u64::from_le_bytes(word))
+            let open =
+                Segment::open(ctl.directory(), port, ctl.subscriber_slots(), ctl.max_depth());
+            (open.expect("open").expect("present").0.shape().slots, u64::from_le_bytes(word))
         };
         let length = file.metadata().expect("metadata").len();
         // 2^48 bytes of payload do not fit the address space.
