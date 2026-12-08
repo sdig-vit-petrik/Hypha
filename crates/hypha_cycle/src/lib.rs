@@ -11,12 +11,10 @@
 //! - `schema`: process-wide schema identity and definition cache
 //! - `port_limits`: input supervision requirement checks (`silence_ms`, `unsupervised`, `advisory`)
 //! - `timer_schedule` / `trigger_schedule`: deadline grids and triggered-cycle scheduling
-//! - `execution`: execution counters and snapshots
 
 #![forbid(unsafe_code)]
 
 mod capture;
-mod execution;
 mod history;
 mod judgement;
 pub mod port_limits;
@@ -33,7 +31,6 @@ pub use capture::{
     BindingCapture, BindingCounters, BindingOptions, CaptureClock, CaptureMode, HeldReport,
     InputVerdict, Passed, QueueOverflowPolicy, held_report,
 };
-pub use execution::{ExecutionCounters, ExecutionSnapshot};
 pub use history::{
     CycleHistory, HistorySample, HistoryStats, PinLedger, PinReaders, PinnedBytes, PinnedPayload,
     SampleOrigin, SamplePayload,
@@ -45,7 +42,7 @@ pub use replay_fidelity::{
 pub use runtime::{
     CycleHealth, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, OutputError, StagedMessage,
 };
-pub use schema::{ResolvedIdentity, SchemaFailure, SchemaHealth, SchemaState, SchemaTransport};
+pub use schema::{ResolvedIdentity, SchemaFailure, SchemaState, SchemaTransport};
 pub use supervision::{FAULT_STAGNANT, FAULT_STALE, Supervision, SupervisionLimits};
 pub use trigger::{TriggerPorts, TriggerStep};
 
@@ -60,10 +57,4 @@ pub const fn widen(value: u32) -> usize {
     value as usize
 }
 
-/// The guard of `mutex`, taken as it is when a holder panicked. A shipped build aborts
-/// on a panic, so no lock is ever poisoned there: the recovery serves test builds,
-/// which unwind (`docs/rust-style.md`, "Locks").
-#[inline]
-pub(crate) fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+pub(crate) use hypha_core::locked;

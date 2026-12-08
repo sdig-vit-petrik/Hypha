@@ -38,7 +38,7 @@ mix two lines in one domain.
 | Rust | One exact version, 1.89.0, the `channel` of `rust-toolchain.toml`. It is the MSRV, `rust-version` of `Cargo.toml`: the highest `rust-version` of the dependencies |
 | Builder image | `docker/Dockerfile`, which installs exactly these |
 
-macOS is a development platform with no guarantee. `.github/workflows/ci.yml` defines the
+macOS 14.4 or later is a development platform with no guarantee. `.github/workflows/ci.yml` defines the
 gate on amd64 for pushes and pull requests, and a nightly run of the arm64 C++ suite and the
 qualification. CI minutes are limited, so the workflow is switched off and the owner
 enables it for a run; the gate that counts is the local one, `./check.sh` and

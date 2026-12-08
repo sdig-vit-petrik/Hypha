@@ -1056,7 +1056,7 @@ class StopInExecutorTurn final : public hypha::CycleNode
 };
 
 /// Bounds a runNode call that runs on the test's own thread. Node creation needs
-/// the main-thread stack (iceoryx2 config parsing recurses under ASan).
+/// the main-thread stack (node creation recurses deeply under ASan).
 /// The watchdog thread only requests the stop; it never runs hypha calls otherwise.
 class RunWatchdog
 {

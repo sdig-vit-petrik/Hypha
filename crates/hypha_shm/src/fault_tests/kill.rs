@@ -14,6 +14,8 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 
+use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
+
 use super::{drain, send, spec, whole_frame};
 use crate::Transport;
 use crate::waitset::Trigger;
@@ -41,7 +43,9 @@ fn child() {
     let transport = Transport::with_name(node).expect("a transport");
     match role {
         "publisher" => {
-            let publisher = transport.publish(&spec(topic, DEPTH)).expect("a publisher");
+            let wanted =
+                if step == "single" { single_publisher(topic) } else { spec(topic, DEPTH) };
+            let publisher = transport.publish(&wanted).expect("a publisher");
             say("published");
             read_line();
             for sequence in 1..=count {
@@ -59,7 +63,8 @@ fn child() {
             let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("a subscriber");
             let mut waitset = transport.waitset("kill").expect("a WaitSet");
             if step == "waiting" {
-                let listeners = subscriber.open_listeners().expect("listeners");
+                let mut listeners = subscriber.open_listeners().expect("listeners");
+                listeners.push(transport.graph_listener().expect("a graph listener"));
                 waitset.attach(listeners, Trigger::Event).expect("an attached subscriber");
             }
             say("subscribed");
@@ -82,6 +87,14 @@ fn child() {
     }
 }
 
+/// A topic that admits one publisher.
+fn single_publisher(topic: &str) -> TopicSpec {
+    TopicSpec::new(topic)
+        .with_type("std_msgs/String")
+        .with_qos(QosRequest::Declared(QosPolicy::new("single", 1, 2, DEPTH)))
+        .keeping(DEPTH)
+}
+
 /// One line of the child's stdin; `None` once it is closed.
 fn read_line() -> Option<String> {
     let mut line = String::new();
@@ -94,6 +107,21 @@ fn say(word: &str) {
     let mut stdout = std::io::stdout();
     writeln!(stdout, "{SAYS}{word}").expect("the child's stdout");
     stdout.flush().expect("the child's stdout");
+}
+
+/// Every file and directory under `directory`, by path.
+fn paths_under(directory: &std::path::Path) -> std::collections::BTreeSet<std::path::PathBuf> {
+    let mut found = std::collections::BTreeSet::new();
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(
+                std::fs::read_dir(&path).expect("list").map(|entry| entry.expect("entry").path()),
+            );
+        }
+        found.insert(path);
+    }
+    found
 }
 
 /// A running child and its pipes.
@@ -150,7 +178,8 @@ impl Peer {
 /// A subscriber killed with samples queued, held, released, or while its `WaitSet` waits:
 /// the publisher keeps sending without waiting, and once a node of the dead one's name
 /// reclaims it, every slot of the pool is free (SHM-P2, SHM-P4) and a new subscriber in
-/// the reclaimed table slot gets only what was sent after it joined.
+/// the reclaimed table slot gets only what was sent after it joined. The domain directory
+/// then holds no file of the dead node: its bell, its graph mark and its node file are gone.
 #[test]
 fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
     // The step, the samples it holds, and the frames sent before the kill.
@@ -162,6 +191,8 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
         let transport = Transport::with_name("kill_parent").expect("a transport");
         let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
         let failed_before = crate::failed_notifications();
+        let directory = crate::domain::directory().expect("the domain directory");
+        let before = paths_under(directory);
 
         let mut peer = Peer::start(&format!("subscriber {node} {topic} {step} {held}"));
         peer.wait_for("subscribed");
@@ -185,8 +216,12 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
         let (free, slots) = publisher.pool();
         assert!(free < slots, "{step}: the dead subscriber holds slots until it is reclaimed");
 
-        let _reclaimer = Transport::with_name(&node).expect("a node that reclaims its dead run");
+        let reclaimer = Transport::with_name(&node).expect("a node that reclaims its dead run");
         assert_eq!(publisher.pool(), (slots, slots), "{step}: every slot is free again");
+        let mut expected = before;
+        let id = reclaimer.node_id().and_then(|id| u64::try_from(id).ok());
+        expected.insert(crate::registry::node_path(directory, id.expect("a node id")));
+        assert_eq!(paths_under(directory), expected, "{step}: nothing of the dead node is left");
 
         let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
         subscriber.with_entry(|_, index| assert_eq!(index, 0, "the reclaimed table slot"));
@@ -233,4 +268,48 @@ fn a_publisher_killed_at_any_step_leaves_only_whole_frames() {
         send(&publisher, PARENT, 1).expect("a send");
         assert_eq!(drain(&subscriber), [1], "the subscriber reads the new publisher");
     }
+}
+
+/// The only publisher of a topic is killed: a publisher of another node, which was refused
+/// while the first lived, opens the topic with no `hypha clean` (#678). The dead one's
+/// segment is gone, and its table entry.
+#[test]
+fn a_publisher_of_another_node_replaces_a_killed_only_publisher() {
+    let topic = "/kill/single";
+    let transport = Transport::with_name("kill_single_parent").expect("a transport");
+    let mut peer = Peer::start(&format!("publisher kill_single_child {topic} single 0"));
+    peer.wait_for("published");
+    assert_eq!(
+        transport.publish(&single_publisher(topic)).err(),
+        Some(PortError::ResourceLimit),
+        "a live publisher holds the topic"
+    );
+    peer.kill();
+
+    let publisher = transport.publish(&single_publisher(topic)).expect("the dead one is replaced");
+    let subscriber = transport.subscribe(&single_publisher(topic)).expect("a subscriber");
+    send(&publisher, PARENT, 1).expect("a send");
+    assert_eq!(drain(&subscriber), [1]);
+    let entries =
+        subscriber.with_entry(|control, _| control.publishers().count()).expect("a stream");
+    assert_eq!(entries, 1, "only the new publisher is listed");
+}
+
+/// A subscriber restarted under a new node name 20 times, each run killed: the dead runs
+/// do not hold the stream's slots, so the next subscriber is not refused (#678).
+#[test]
+fn a_subscriber_restarted_under_new_names_does_not_leak_its_slot() {
+    let topic = "/kill/restarts";
+    let transport = Transport::with_name("kill_restarts_parent").expect("a transport");
+    let publisher = transport.publish(&spec(topic, DEPTH)).expect("a publisher");
+    for run in 0..20 {
+        let mut peer = Peer::start(&format!("subscriber kill_restarts_{run} {topic} queued 0"));
+        peer.wait_for("subscribed");
+        peer.kill();
+    }
+    let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("the 21st subscribes");
+    send(&publisher, PARENT, 1).expect("a send");
+    assert_eq!(drain(&subscriber), [1]);
+    let held = subscriber.with_entry(|control, _| control.subscribers().count());
+    assert_eq!(held, Some(1), "no dead subscriber is listed");
 }

@@ -132,20 +132,9 @@ impl Bus {
         safe::node_default_waitset(&self.node).expect("the default WaitSet")
     }
 
-    /// The turns the node's `WaitSet` has run (`node.sweeps`).
+    /// The turns the node's `WaitSet` has run.
     pub(crate) fn sweeps(&self) -> u64 {
-        self.metric("node.sweeps")
-    }
-
-    /// The node's metric `name`.
-    pub(crate) fn metric(&self, name: &str) -> u64 {
-        let mut found = None;
-        safe::node_metrics(Some(&self.node), &mut |metric, value| {
-            if metric == name {
-                found = Some(value);
-            }
-        });
-        found.expect("the node emits the metric")
+        safe::waitset_turns(&self.node)
     }
 
     /// A publisher of `topic` under the test policy, with a payload bound of `bound`
@@ -207,15 +196,7 @@ impl Bus {
         port: &str,
         checks: (bool, bool),
     ) -> Result<Option<HyphaInputSupervisionResult>, (Error, String)> {
-        let request = HyphaInputSupervisionRequest {
-            node: std::ptr::null(),
-            name: std::ptr::null(),
-            name_len: 0,
-            unsupervised: u8::from(!checks.0),
-            check_stagnation: u8::from(checks.1),
-            takes_topic: 1,
-        };
-        safe::cycle_bind_input_supervision(set, cycle.id, &self.node, &request, port, index)
+        supervise_port(&self.node, set, cycle.id, index, port, checks)
     }
 
     /// Make binding `index` of `cycle` a trigger read as the port `port`, whose table gives
@@ -233,6 +214,26 @@ impl Drop for Bus {
             safe::clock_disable_sim_time();
         }
     }
+}
+
+/// [`Bus::supervise`] for the node `node` and the cycle `cycle`.
+pub(crate) fn supervise_port(
+    node: &HyphaNode,
+    set: &HyphaWaitSet,
+    cycle: CycleId,
+    index: u32,
+    port: &str,
+    checks: (bool, bool),
+) -> Result<Option<HyphaInputSupervisionResult>, (Error, String)> {
+    let request = HyphaInputSupervisionRequest {
+        node: std::ptr::null(),
+        name: std::ptr::null(),
+        name_len: 0,
+        unsupervised: u8::from(!checks.0),
+        check_stagnation: u8::from(checks.1),
+        takes_topic: 1,
+    };
+    safe::cycle_bind_input_supervision(set, cycle, node, &request, port, index)
 }
 
 /// A parameter table with one input port `trigger_<ms>` per silence limit in `limits_ms`.

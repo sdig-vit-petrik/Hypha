@@ -2,6 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt::Write as _;
 
 use crate::definition::parse_definition;
 use crate::resolve::message_identity;
@@ -109,10 +110,11 @@ pub fn md5_digest(bytes: &[u8]) -> [u8; 16] {
 /// Computes the MD5 digest of `bytes` as 32 lowercase hex digits.
 #[must_use]
 pub fn md5_hex(bytes: &[u8]) -> String {
-    md5_digest(bytes)
-        .into_iter()
-        .flat_map(|byte| [hex_digit(byte >> 4), hex_digit(byte & 0x0f)])
-        .collect()
+    md5_digest(bytes).iter().fold(String::with_capacity(32), |mut hex, byte| {
+        // Writing to a `String` cannot fail.
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
 }
 
 /// Pads per RFC 1321: a `0x80` byte, zeros to a 56-mod-64 boundary, then the bit length
@@ -141,10 +143,17 @@ fn words_from_block(block: &[u8]) -> Block {
 fn process_block(state: [u32; 4], block: &[u8]) -> [u32; 4] {
     let words = words_from_block(block);
     let [state_a, state_b, state_c, state_d] = state;
-    let (a, b, c, d) = (0..64usize)
-        .fold((state_a, state_b, state_c, state_d), |(a, b, c, d), round| {
-            round_step(a, b, c, d, &words, round)
-        });
+    let rounds = MSG_INDEX.into_iter().zip(K).zip(SHIFT).enumerate();
+    let (a, b, c, d) = rounds.fold(
+        (state_a, state_b, state_c, state_d),
+        |(a, b, c, d), (round, ((word_index, constant), shift))| {
+            // The RFC 1321 tables hold word indices 0 to 15 only; an index past the block
+            // is a broken table and stops here rather than read a made-up word.
+            #[expect(clippy::indexing_slicing, reason = "MSG_INDEX holds indices below 16")]
+            let word = words[word_index];
+            round_step([a, b, c, d], round / 16, word, constant, shift)
+        },
+    );
 
     [
         state_a.wrapping_add(a),
@@ -154,25 +163,26 @@ fn process_block(state: [u32; 4], block: &[u8]) -> [u32; 4] {
     ]
 }
 
-/// One MD5 round.
+/// One MD5 round of `group` (0 to 3, sixteen rounds each), with its message word,
+/// additive constant and rotation.
 // RFC 1321 names the four chaining words A, B, C, D.
 #[expect(
     clippy::many_single_char_names,
     reason = "a, b, c, d and f are the names RFC 1321 gives the MD5 state"
 )]
-fn round_step(a: u32, b: u32, c: u32, d: u32, words: &Block, round: usize) -> (u32, u32, u32, u32) {
-    let group = round.checked_div(16).unwrap_or(0);
+fn round_step(
+    [a, b, c, d]: [u32; 4],
+    group: usize,
+    word: u32,
+    constant: u32,
+    shift: u32,
+) -> (u32, u32, u32, u32) {
     let f = match group {
         0 => (b & c) | (!b & d),
         1 => (d & b) | (!d & c),
         2 => b ^ c ^ d,
         _ => c ^ (b | !d),
     };
-    let word_index = MSG_INDEX.get(round).copied().unwrap_or(0);
-    let word = words.get(word_index).copied().unwrap_or(0);
-    let constant = K.get(round).copied().unwrap_or(0);
-    let shift = SHIFT.get(round).copied().unwrap_or(0);
-
     let sum = a.wrapping_add(f).wrapping_add(constant).wrapping_add(word);
     let rotated = sum.rotate_left(shift);
     let new_b = b.wrapping_add(rotated);
@@ -186,11 +196,6 @@ fn digest_bytes(state: [u32; 4]) -> [u8; 16] {
         *chunk = word.to_le_bytes();
     }
     bytes
-}
-
-/// Renders one nibble (0..16) as a lowercase hex digit.
-fn hex_digit(nibble: u8) -> char {
-    char::from_digit(u32::from(nibble), 16).unwrap_or('0')
 }
 
 /// Computes a ROS 1 message's identity hash from its definition text.

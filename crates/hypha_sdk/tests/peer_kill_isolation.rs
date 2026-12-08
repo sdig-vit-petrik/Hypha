@@ -9,7 +9,7 @@
 //! single loan, and one that stands for a cycle between the two sends of one step.
 //!
 //! The peer is `tests/support/kill_peer.rs`. The tests need writable
-//! shared-memory paths (`/dev/shm`; `/tmp/iceoryx2` off Linux), outside a sandbox.
+//! shared-memory paths (`/dev/shm` on Linux, `/tmp` on macOS), outside a sandbox.
 
 #![expect(clippy::expect_used, reason = "a failed setup or receive is a test failure")]
 
@@ -141,12 +141,15 @@ impl Survivors {
         self.drain();
         let expected: Vec<u64> = (0..self.next_to_send).collect();
         assert_eq!(self.survivor_frames, expected, "the surviving publisher's frames");
-        let metrics = self.subscriber.metrics().expect("metrics");
-        let rejections: Vec<&(String, u64)> = metrics
-            .iter()
-            .filter(|(name, value)| name.starts_with("integrity.") && *value != 0)
-            .collect();
-        assert!(rejections.is_empty(), "the subscriber rejected frames: {rejections:?}");
+        let counters = self.subscriber.counters().read();
+        let rejections = [
+            counters.invalid_frame,
+            counters.corrupt_payload,
+            counters.schema_mismatch,
+            counters.sequence_gap,
+            counters.invalid_timestamp,
+        ];
+        assert_eq!(rejections, [0; 5], "the subscriber rejected frames: {counters:?}");
     }
 }
 

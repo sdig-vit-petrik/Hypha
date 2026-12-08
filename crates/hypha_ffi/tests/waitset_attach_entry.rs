@@ -9,6 +9,7 @@
 mod common;
 use crate::common::attach;
 use crate::common::create_node;
+use crate::common::replay::create_waitset;
 use crate::common::unique;
 
 use std::os::raw::c_void;
@@ -42,96 +43,42 @@ extern "C" fn no_op_delivery(
     HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
 }
 
-unsafe fn create_waitset(node: *mut HyphaNode) -> *mut HyphaWaitSet {
-    let mut waitset = ptr::null_mut();
-    let status = unsafe { hypha_node_default_waitset(node, &raw mut waitset) };
-    assert_eq!(status, HyphaStatus::Ok);
-    waitset
-}
-
 /// A pointer that a refused record must never read.
 fn unread_pointer<T>() -> *mut T {
     NonNull::<T>::dangling().as_ptr()
 }
 
 #[test]
-fn an_unknown_kind_is_refused_and_writes_no_identifier() {
-    let node = create_node(&unique("entry_kind"));
-    let waitset = unsafe { create_waitset(node) };
-    let record = attach::record(99);
-    let mut out: HyphaAttachmentId = 77;
-
-    let status = unsafe { hypha_waitset_attach(waitset, &raw const record, &raw mut out) };
-
-    assert_eq!(status, HyphaStatus::InvalidArgument);
-    assert_eq!(out, 0);
-    unsafe { hypha_node_destroy(node) };
-}
-
-#[test]
-fn an_unknown_attachment_kind_is_refused() {
-    // A record that is a valid timer in every field but its kind is refused, and the caller
-    // keeps its context.
-    let node = create_node(&unique("entry_kind_one"));
+fn a_record_that_is_refused_fills_no_id_and_keeps_its_context_with_the_caller() {
+    let node = create_node(&unique("entry_refused"));
     let waitset = unsafe { create_waitset(node) };
     let releases = AtomicU64::new(0);
-    let mut record = attach::timer(
-        1_000_000,
-        Some(no_op_interval),
-        counter_context(&releases),
-        Some(count_release),
-    );
-    record.kind = 1;
-    let mut out: HyphaAttachmentId = 77;
-
-    let status = unsafe { hypha_waitset_attach(waitset, &raw const record, &raw mut out) };
+    let context = counter_context(&releases);
+    let timer = |period, callback| attach::timer(period, callback, context, Some(count_release));
+    // A timer valid in every field but its kind, and a subscription with a periodic field.
+    let mut other_kind = timer(1_000_000, Some(no_op_interval));
+    other_kind.kind = 1;
+    let mut stray_period =
+        attach::subscription(unread_pointer(), Some(no_op_delivery), context, Some(count_release));
+    stray_period.period_nanos = 1_000_000;
+    let without_callback =
+        attach::subscription(unread_pointer(), None, context, Some(count_release));
+    let records = [
+        ("an unknown kind", attach::record(99)),
+        ("a timer's fields under another kind", other_kind),
+        ("a zero timer period", timer(0, Some(no_op_interval))),
+        ("a period framework time cannot hold", timer(u64::MAX, Some(no_op_interval))),
+        ("a subscription with a periodic field", stray_period),
+        ("a subscription without its callback", without_callback),
+        ("a timer without its callback", timer(1_000_000, None)),
+    ];
+    for (what, record) in records {
+        let mut out: HyphaAttachmentId = 77;
+        let status = unsafe { hypha_waitset_attach(waitset, &raw const record, &raw mut out) };
+        assert_eq!(status, HyphaStatus::InvalidArgument, "{what}");
+        assert_eq!(out, 0, "{what}: a refused attach fills no id");
+    }
     unsafe { hypha_node_destroy(node) };
-
-    assert_eq!(status, HyphaStatus::InvalidArgument);
-    assert_eq!(out, 0, "a refused attach fills no id");
-    assert_eq!(releases.load(Ordering::SeqCst), 0, "a refused attach must not release");
-}
-
-#[test]
-fn a_zero_timer_period_is_refused() {
-    let node = create_node(&unique("entry_period"));
-    let waitset = unsafe { create_waitset(node) };
-    let timer = attach::timer(0, Some(no_op_interval), ptr::null_mut(), None);
-    let mut out: HyphaAttachmentId = 0;
-
-    let timer_status = unsafe { hypha_waitset_attach(waitset, &raw const timer, &raw mut out) };
-
-    assert_eq!(timer_status, HyphaStatus::InvalidArgument);
-    unsafe { hypha_node_destroy(node) };
-}
-
-#[test]
-fn a_timer_period_framework_time_cannot_hold_is_refused() {
-    let node = create_node(&unique("entry_timer_max"));
-    let waitset = unsafe { create_waitset(node) };
-    let timer = attach::timer(u64::MAX, Some(no_op_interval), ptr::null_mut(), None);
-    let mut out: HyphaAttachmentId = 0;
-
-    let status = unsafe { hypha_waitset_attach(waitset, &raw const timer, &raw mut out) };
-
-    assert_eq!(status, HyphaStatus::InvalidArgument);
-    unsafe { hypha_node_destroy(node) };
-}
-
-#[test]
-fn a_refused_attach_keeps_the_context_with_the_caller() {
-    let node = create_node(&unique("entry_refused_context"));
-    let waitset = unsafe { create_waitset(node) };
-    let releases = AtomicU64::new(0);
-    let record =
-        attach::timer(0, Some(no_op_interval), counter_context(&releases), Some(count_release));
-    let mut out: HyphaAttachmentId = 7;
-
-    let status = unsafe { hypha_waitset_attach(waitset, &raw const record, &raw mut out) };
-    unsafe { hypha_node_destroy(node) };
-
-    assert_eq!(status, HyphaStatus::InvalidArgument);
-    assert_eq!(out, 0, "a refused attach fills no id");
     assert_eq!(releases.load(Ordering::SeqCst), 0, "a refused attach must not release");
 }
 
@@ -155,41 +102,6 @@ fn an_accepted_attach_releases_its_context_once_at_destroy() {
 
     unsafe { hypha_node_destroy(node) };
     assert_eq!(releases.load(Ordering::SeqCst), 1, "destroy releases exactly once");
-}
-
-#[test]
-fn a_subscription_with_a_periodic_field_is_refused() {
-    let node = create_node(&unique("stray_subscription"));
-    let waitset = unsafe { create_waitset(node) };
-    let mut record =
-        attach::subscription(unread_pointer(), Some(no_op_delivery), ptr::null_mut(), None);
-    record.period_nanos = 1_000_000;
-    let mut out: HyphaAttachmentId = 0;
-
-    let status = unsafe { hypha_waitset_attach(waitset, &raw const record, &raw mut out) };
-
-    assert_eq!(status, HyphaStatus::InvalidArgument);
-    assert_eq!(out, 0);
-    unsafe { hypha_node_destroy(node) };
-}
-
-// A callback that is required for a kind must be present.
-
-#[test]
-fn a_kind_without_its_callback_is_refused() {
-    let node = create_node(&unique("nocb"));
-    let waitset = unsafe { create_waitset(node) };
-    let records = [
-        ("subscription", attach::subscription(unread_pointer(), None, ptr::null_mut(), None)),
-        ("timer", attach::timer(1_000_000, None, ptr::null_mut(), None)),
-    ];
-    for (kind, record) in records {
-        let mut out: HyphaAttachmentId = 0;
-        let status = unsafe { hypha_waitset_attach(waitset, &raw const record, &raw mut out) };
-        assert_eq!(status, HyphaStatus::InvalidArgument, "{kind} without a callback");
-        assert_eq!(out, 0, "{kind}: a refused attach fills no id");
-    }
-    unsafe { hypha_node_destroy(node) };
 }
 
 /// A publisher and a subscriber of the live `node` on a fresh topic named after `label`.

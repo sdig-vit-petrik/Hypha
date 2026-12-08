@@ -78,28 +78,19 @@ flowchart TD
     LOG --> TIME
 
     subgraph TRANSPORT_LAYER["Transport Backend (named once, by hypha_node)"]
-        NSHM["hypha_shm (Linux)<br/>pre-allocated segments, slot rings<br/>registry and wake-up sockets"]
-        IOX2["hypha_iceoryx2 (macOS, Windows)<br/>ipc_threadsafe::Service<br/>zero-copy loan allocator"]
+        NSHM["hypha_shm (Linux, macOS)<br/>pre-allocated segments, slot rings<br/>registry and futex wake-ups"]
     end
 
-    NODE -->|backend binding, by target| NSHM
-    NODE -->|backend binding, by target| IOX2
+    NODE -->|backend binding| NSHM
     NSHM -->|uses values from| CORE
     NSHM --> WIRE
     NSHM --> MSGDEF
-    IOX2 -->|uses values from| CORE
-    IOX2 --> WIRE
-    IOX2 --> MSGDEF
 
     subgraph OS_IPC["Operating System IPC Primitives"]
-        SHMD[("/dev/shm/hypha[-domain]<br/>segments, registry, sockets")]
-        SHM[("/dev/shm<br/>iceoryx2 segments")]
-        TMP[("/tmp/iceoryx2<br/>metadata and notification sockets")]
+        SHMD[("/dev/shm/hypha[-domain]<br/>(/tmp on macOS)<br/>segments, registry, bells")]
     end
 
     NSHM <--> SHMD
-    IOX2 <--> SHM
-    IOX2 <--> TMP
 
     classDef app fill:#1a1626,stroke:#5ec8ff,color:#ebe6f7,stroke-width:1.5px
     classDef boundary fill:#2a2440,stroke:#b48cff,color:#ebe6f7,stroke-width:2.5px
@@ -114,8 +105,8 @@ flowchart TD
     class NODE runtime
     class RUNTIME,CYCLE,CORE,MSGS,MSGDEF,LOG engine
     class TIME,WIRE leaf
-    class IOX2 transport
-    class SHM,TMP os
+    class NSHM transport
+    class SHMD os
 
     style APPS fill:#0f0c17,stroke:#5ec8ff,color:#5ec8ff
     style CXX_SDK fill:#0f0c17,stroke:#5ec8ff,color:#5ec8ff
@@ -162,8 +153,8 @@ down.
 | `hypha_core` | Message traits, frame validation, dispatch limits, parameter parsing, timers, the subscriber and input-binding rows that the node state is judged from and the registry that holds them, and the transport values and rules in `hypha_core::port` (topic specs, names, pattern matcher, errors). | `hypha_time`, `hypha_wire` and `toml` |
 | `hypha_cycle` | Bounded sample history, capture, the held sample, input verdicts, supervision, queued-work budget, overflow discard, iteration order, output policy, replay fidelity, schema and identity caches (generic over `SchemaTransport`), port table rules, execution counters, and the timer and trigger schedules (`timer_schedule`, `trigger_schedule`). `#![forbid(unsafe_code)]`. | `hypha_core`, `hypha_msgs`, `hypha_time`, `hypha_wire`, `log` |
 | `hypha_msgdef` | ROS 1 message definitions: the `.msg` and `.srv` parser, the dependency walk over a set of definitions, the definition-text reader and the MD5 identity rule. The only message parser in the workspace; `hypha_msggen`, the SDK and the tools use it. | `std` only |
-| `hypha_sys` | The operating-system calls that need `unsafe`, behind safe functions: the SIGINT, SIGTERM and SIGBUS handlers and the process stop flag they set, a read-only file map (`map_read_only`, the player's recording), a child's parent-death signal (`set_parent_death_signal`, the launch supervisor), the monotonic clock and the Linux deadline timer (`timerfd`), the console's non-blocking writes to standard error, the free space of `/dev/shm`, the open-file limit and the effective user id. `hypha_time`, `hypha_log`, `hypha_iceoryx2` and `hypha_node` use it. | `libc` |
-| `hypha_node` | The node runtime as safe Rust functions (`hypha_node::safe`): nodes, publishers, subscribers, the `WaitSet`, cycles, configuration, and the node state. Its `timeline` module is the seam to the replay: the traits `Timeline`, `CycleClock` and `TimelineSource`, the `install` of one source per process, and the framework endpoints a source uses. With no source installed, a node runs on `HostOnly`, which refuses simulated time with `NotAvailable`. The C types of the ABI, which its functions take; the C callbacks reach it as trait objects (`DeliveryHandler`, `IntervalHandler`, `CycleStepHandler`) that `hypha_ffi` builds. It names the backend once, implements `SchemaTransport` for it and owns the run of a `WaitSet`. `safe` also re-exports the items of the crates below that the Rust SDK names, such as the two `hypha_sys` calls a tool needs. | all of the above, `hypha_iceoryx2`, `hypha_sys` |
+| `hypha_sys` | The operating-system calls that need `unsafe`, behind safe functions: the SIGINT, SIGTERM and SIGBUS handlers and the process stop flag they set, a read-only file map (`map_read_only`, the player's recording), a child's parent-death signal (`set_parent_death_signal`, the launch supervisor), the monotonic clock, the console's non-blocking writes to standard error, the free space of `/dev/shm`, the shared-memory mappings and wait words of `hypha_shm` (`shm`, `bell`) and the effective user id. `hypha_time`, `hypha_log`, `hypha_shm` and `hypha_node` use it. | `libc` |
+| `hypha_node` | The node runtime as safe Rust functions (`hypha_node::safe`): nodes, publishers, subscribers, the `WaitSet`, cycles, configuration, and the node state. Its `timeline` module is the seam to the replay: the traits `Timeline`, `CycleClock` and `TimelineSource`, the `install` of one source per process, and the framework endpoints a source uses. With no source installed, a node runs on `HostOnly`, which refuses simulated time with `NotAvailable`. The C types of the ABI, which its functions take; the C callbacks reach it as trait objects (`DeliveryHandler`, `IntervalHandler`, `CycleStepHandler`) that `hypha_ffi` builds. It names the backend once, implements `SchemaTransport` for it and owns the run of a `WaitSet`. `safe` also re-exports the items of the crates below that the Rust SDK names, such as the two `hypha_sys` calls a tool needs. | all of the above, `hypha_shm`, `hypha_sys` |
 | `hypha_replay` | Simulated time and the replay, behind `hypha_node::timeline`: `Replay`, the `TimelineSource` that `install()` puts in place, the simulated timeline that follows `/clock`, the replay progress topic, the lockstep grid clock, the clock driver and the in-process restart after a seek. `rules` holds the pure rules `clock_barrier`, `replay_progress`, `replay_steps` and `process_restart`. `#![forbid(unsafe_code)]`. | `hypha_node`, `hypha_cycle`, `hypha_core`, `hypha_msgs`, `hypha_time`, `hypha_wire`, `log` |
 | `hypha_sdk` | The Rust SDK of the tools, over `hypha_node::safe`: `BusNode`, raw publishers and subscribers, the `WaitSet` of a tool, `StreamFollower`, the schema identity cache, `clean`, and the re-exports a tool needs (`msgs`, `codec`, `sys`, `clock_barrier`). `BusNode::new` installs the replay. `#![forbid(unsafe_code)]`. | `hypha_node`, `hypha_replay` |
 | `hypha_ffi` | The C ABI: one thin `extern "C"` wrapper over a `hypha_node` function for each exported function, the raw-pointer helpers (`boundary.rs`), the owners of the C callbacks (`callbacks.rs`), the cycle handle (`cycle/mod.rs`), the thread check of a `WaitSet` call (`waitset.rs`) and the `#define` constants of the header (`abi.rs`). Two default-on features: `replay` installs `hypha_replay` at node creation (`replay.rs`), and `testing` holds the step harness. The vehicle build (`--no-default-features`) has neither: it exports the same C functions, which refuse with `NotAvailable`; `scripts/check-vehicle.sh` checks it. Panic policy: a Rust panic aborts the process. The shared library `libhypha_ffi`. | `hypha_node`, `hypha_core`, `hypha_log`, `hypha_msgs`; `hypha_replay` with `replay` |
@@ -178,17 +169,13 @@ down.
   their contexts, and the cycle handle), `hypha_sys` (the operating-system calls),
   the test-only module `hypha_testkit/src/env.rs` (the tests' wrappers of the
   edition-2024 `unsafe` `std::env::set_var` / `remove_var`) and the C boundary
-  module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader, and the one
-  function `loan_slice_unwritten` in `hypha_iceoryx2/src/endpoint.rs` (a slot's bytes
-  before the encoder writes them). The lint
+  module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader. The lint
   levels hold the policy: the workspace sets `unsafe_code = "forbid"`, `hypha_ffi`
   and `hypha_sys` allow it, `hypha_testkit` denies it and `src/env.rs` allows it,
-  `hypha_testing_mcap` denies it and `src/ffi.rs` allows it, `hypha_iceoryx2` denies it
-  and allows it on that function, and `hypha_node`, `hypha_replay`,
+  `hypha_testing_mcap` denies it and `src/ffi.rs` allows it, and `hypha_node`, `hypha_replay`,
   `hypha_sdk` and `hypha_tools` forbid it.
 - `scripts/check-deps.sh` checks the dependency rules on `cargo metadata`: only
-  `hypha_node` depends on a transport backend (`hypha_shm` on Linux, `hypha_iceoryx2`
-  elsewhere); only `hypha_time`, `hypha_log`, the two backends and `hypha_node` on
+  `hypha_node` depends on a transport backend (`hypha_shm`); only `hypha_time`, `hypha_log`, `hypha_shm` and `hypha_node` on
   `hypha_sys`; only `hypha_replay`, `hypha_ffi` and `hypha_sdk` on `hypha_node` (and a
   tool's test, as a dev-dependency); only `hypha_ffi` and `hypha_sdk` on `hypha_replay`;
   nothing on `hypha_ffi`; `hypha_testing_mcap` on no workspace crate and nothing on it; and a
@@ -248,8 +235,8 @@ and `hypha_ffi` alone dereferences it. A publisher and a subscriber record the a
 compared and never dereferenced, so a cycle binds only its own node's endpoints and
 the types stay `Send + Sync` by construction.
 
-Lending and receiving take `&self`: `Iox2Publisher::loan`, `lend_frame`,
-`take_sequence` (an `AtomicU64`), `Iox2Subscriber::try_receive` and
+Lending and receiving take `&self`: `hypha_shm::Publisher::loan`, `lend_frame`,
+`take_sequence` (an `AtomicU64`), `hypha_shm::Subscriber::try_receive` and
 `HyphaSubscriber::receive_validated`. A step therefore shares its outputs as a slice
 between the reserve and the dispatch, and a source drains its subscriber through the
 `Arc`. The output limits live in `hypha_cycle`: the runtime hands the step an
@@ -361,17 +348,17 @@ The keep rule ([features.md](features.md) §1, rule 6) decides what tier 1 holds
 - `HYPHA_STATUS_PANIC` reports only a foreign callback that threw (a C++ exception caught by the SDK, or a C callback that returned status 7).
 
 ### 3.4 Safety communication layer (SCL) and black channel pattern
-- The shared memory transport (`hypha_shm` on Linux, `iceoryx2` elsewhere) and host shared memory (`/dev/shm`) are treated as an untrusted **Black Channel** in the sense of **IEC 61784-3**, inside a closed system.
-- Every publish-subscribe sample has one fixed format: a frame header (version-specific magic, flags, schema hash, publisher id, sequence, host monotonic send time, framework send time, and a CRC-32C over those fields and the payload, started from a code of the topic so that a frame of another topic fails it) carried as the iceoryx2 user header, next to the message payload. No topic selects an optional profile.
+- The shared memory transport (`hypha_shm` on Linux and macOS) and host shared memory (`/dev/shm`) are treated as an untrusted **Black Channel** in the sense of **IEC 61784-3**, inside a closed system.
+- Every publish-subscribe sample has one fixed format: a frame header (version-specific magic, flags, schema hash, publisher id, sequence, host monotonic send time, framework send time, and a CRC-32C over those fields and the payload, started from a code of the topic so that a frame of another topic fails it) stored in front of the message payload in the same slot. No topic selects an optional profile.
 - The ABI validates the header, magic, send time and per-publisher sequence before a sample reaches any callback or accessor. A corrupted, truncated, duplicate, reordered or future-dated frame is refused with an explicit status and counted. A managed cycle input judges transport age per binding at capture. A low-level subscriber does not reject by age (FSR-10). The sequence wraps to zero after its maximum value, and the receiver compares it modulo 2^64, so the wrap is accepted as the next frame in order.
 - Every subscriber validates the header and payload, diagnostic tools such as the `hypha record` MCAP logger included. The publisher computes the CRC once per send; the receiver checks it once per receive.
 - A refused frame is also logged: at most one warning per subscriber per second (`refused a frame: <reason>; <n> more refused since the last report`), next to the `integrity.*` counters.
 - What the CRC proves, and the trust boundary. The CRC proves the bytes between `publishLoan` and validation. It does not prove them before or after:
   - *Before sealing.* `seal()` (`crates/hypha_wire/src/frame.rs`) certifies whatever the loan holds when it is sent. A loan changed while its publisher fills it carries a valid CRC over the changed bytes.
   - *After validation.* Delivery is zero-copy: a callback, a raw sample and an owning sample read the payload where the publisher wrote it. A change there after the check is not detected. A cycle input copies the payload into its history right after the check, so its window is that copy.
-  - Only the publisher process and processes outside hypha can make either change. `hypha_shm` maps the payload of a publisher's segment read-only in every subscriber, and so does iceoryx2: it maps a publisher's data segment read-only in every subscriber (`AccessMode::Read`), so another hypha node cannot write it. A writer is therefore the faulty publisher itself, or a process that runs with the domain's UID (or as root) and opens the segment files. Such writers are inside the trust boundary: give the domain's shared memory only to hypha processes, under one dedicated UID (`docs/engineering-traps.md`, containers).
-  - *What enforces the boundary.* Only file permissions do. `hypha_shm` creates every file of a domain, under `/dev/shm/hypha[-<domain>]/`, readable and writable by its owner alone; the slot masks and rings of a segment are writable by every participant, because a subscriber returns its samples through them. iceoryx2 creates its segments as named files readable and writable by their owner. The read-only mapping is the subscriber's own choice, not a lock on the file: any process with the domain's UID can open `/dev/shm/iox2_*.data` for writing. The container study's corruptor does exactly that, from a plain Python process. iceoryx2 uses no file seals, and a write seal could not help: it would also stop the publisher, which writes into its loans. The connection segments are writable by every participant by design, because a subscriber returns its samples through them. A domain therefore needs one UID (enforced by `preflight.rs`), and one UID is one trust domain. Nothing inside the operating system separates one thread of the publisher from another before `seal()`.
-  - *Faults, not attacks.* The CRC detects accidental change. A deliberate writer with the domain's UID recomputes it. A keyed MAC does not help against that writer either: it can usually read the key from the publisher's memory (`ptrace`, `/proc/<pid>/mem`). This is the closed-system assumption: a system whose access control keeps unauthorised writers out. Protection against a hostile writer inside the boundary would need a separate UID per role and a transport in which subscribers write no shared state; iceoryx2 0.10 provides neither.
+  - Only the publisher process and processes outside hypha can make either change. `hypha_shm` maps the payload of a publisher's segment read-only in every subscriber, so another hypha node cannot write it. A writer is therefore the faulty publisher itself, or a process that runs with the domain's UID (or as root) and opens the segment files. Such writers are inside the trust boundary: give the domain's shared memory only to hypha processes, under one dedicated UID (`docs/engineering-traps.md`, containers).
+  - *What enforces the boundary.* Only file permissions do. `hypha_shm` creates every file of a domain, under `/dev/shm/hypha[-<domain>]/`, readable and writable by its owner alone; the slot masks and rings of a segment are writable by every participant, because a subscriber returns its samples through them. The read-only mapping is the subscriber's own choice, not a lock on the file: any process with the domain's UID can open a publisher's segment file for writing. The container study's corruptor does exactly that, from a plain Python process. `hypha_shm` uses no file seals, and a write seal could not help: it would also stop the publisher, which writes into its loans. A domain therefore needs one UID (enforced by `prepare_directory` in `hypha_shm`'s `domain.rs`), and one UID is one trust domain. Nothing inside the operating system separates one thread of the publisher from another before `seal()`.
+  - *Faults, not attacks.* The CRC detects accidental change. A deliberate writer with the domain's UID recomputes it. A keyed MAC does not help against that writer either: it can usually read the key from the publisher's memory (`ptrace`, `/proc/<pid>/mem`). This is the closed-system assumption: a system whose access control keeps unauthorised writers out. Protection against a hostile writer inside the boundary would need a separate UID per role and a transport in which subscribers write no shared state; `hypha_shm` provides neither.
   - An application that needs end-to-end protection against them computes its own checksum while it fills the payload and checks it on receipt. hypha adds no copy for this case: the container study measured it only under deliberate high-rate corruption of shared memory.
 
 ---
@@ -379,9 +366,9 @@ The keep rule ([features.md](features.md) §1, rule 6) decides what tier 1 holds
 ## 4. Inter-process and inter-subsystem communication
 
 ### 4.1 Intra-host bus (shared memory)
-- Transport: `hypha_shm` on Linux (`docs/design/shm-transport.md`), `iceoryx2` with `ipc_threadsafe::Service` on other systems. `hypha_node` names the backend once, in its module `backend`.
+- Transport: `hypha_shm` on Linux and macOS (`docs/design/shm-transport.md`); Windows is not supported. `hypha_node` names the backend once, in its module `backend`.
 - Zero-copy loans: a publisher loans a pre-allocated shared-memory sample, writes the payload in place and sends it; a subscriber reads it where it lies.
-- Fixed capacities: sample sizes, queue depths and loan limits are fixed when the service is created ([cpp-api.md](cpp-api.md) §7).
+- Fixed capacities: sample sizes, queue depths and loan limits are fixed when the stream is created ([cpp-api.md](cpp-api.md) §7).
 
 ### 4.2 External network boundary
 - The transport is single-host, and no library crate holds network code.
@@ -396,7 +383,7 @@ The build units:
 
 | Unit | Language / Build System | Role |
 |---|---|---|
-| `crates/hypha_log` | Rust (Cargo) | Logging engine and backend of the `log` crate facade: validates the `[log]` table, renders lines, writes the console and rotating file sinks. Creates no thread. Rust crates log with `log` macros, and `hypha_iceoryx2`'s internal logs arrive at `Warn` and above. Depends on `hypha_time`, `hypha_sys`, `toml` and `log`, has no `unsafe` and uses the file system, so it is not a leaf crate. `hypha_core` keeps the `[log]` table as plain TOML and depends on no logging code; node creation hands the table to the engine, and the framework's own diagnostics go through the same engine. |
+| `crates/hypha_log` | Rust (Cargo) | Logging engine and backend of the `log` crate facade: validates the `[log]` table, renders lines, writes the console and rotating file sinks. Creates no thread. Rust crates log with `log` macros; a record of a crate other than hypha arrives at `Warn` and above. Depends on `hypha_time`, `hypha_sys`, `toml` and `log`, has no `unsafe` and uses the file system, so it is not a leaf crate. `hypha_core` keeps the `[log]` table as plain TOML and depends on no logging code; node creation hands the table to the engine, and the framework's own diagnostics go through the same engine. |
 | `crates/hypha_node` | Rust (Cargo) | The node runtime as safe Rust functions; the C types of the ABI. |
 | `crates/hypha_replay` | Rust (Cargo) | Simulated time and the replay, installed behind `hypha_node::timeline`; not in the vehicle build. |
 | `crates/hypha_sdk` | Rust (Cargo) | The Rust SDK of the tools over `hypha_node::safe`; no `unsafe`, and no deployed node runs it. |
@@ -513,7 +500,7 @@ detaches it before it gives up its state, as `SubscriberHandle` does.
 |---|---|---|
 | A production Rust file | 600 lines (300 in `hypha_ffi`); a file already over it may only shrink | `scripts/check-size-and-boundaries.sh` |
 | A test file, a document | 600 lines (a `docs/design/` note 300) | the same |
-| A C++ public header | 400 lines | `./check.sh` |
+| A C++ public header | 500 code lines | `./check.sh` |
 | `#[allow]` in shipped Rust, `sleep` in tests, the share of top-layer tests | counted ratchets that may not grow | `scripts/check-size-and-boundaries.sh` |
 | Line coverage of each gated Rust crate | 80 % | `scripts/coverage.sh`, run by hand |
 
@@ -569,7 +556,7 @@ Each ring tests only what it adds and trusts the inner rings to have tested thei
 | Ring | Crates | What its tests own | What it must not re-test |
 |---|---|---|---|
 | **1. Pure core** | `hypha_wire`, `hypha_time`, `hypha_msgdef`, `hypha_msggen`, `hypha_core`, `hypha_cycle`, `hypha_log` | All logic matrices, edge cases, state machines, and `proptest` invariants (codecs, clocks, TOML rules, supervision, triggers, replay cuts). | — |
-| **2. Transport** | `hypha_shm` (Linux), `hypha_iceoryx2` (other systems) | IPC mechanics only: SHM loans, service open races, dead-node reclaim, QoS stamping, WaitSet wakes, crash/SIGKILL handling. | Wire/codec edge cases, cycle or TOML rules. |
+| **2. Transport** | `hypha_shm` (Linux, macOS) | IPC mechanics only: SHM loans, service open races, dead-node reclaim, QoS stamping, WaitSet wakes, crash/SIGKILL handling. | Wire/codec edge cases, cycle or TOML rules. |
 | **3. Node runtime** | `hypha_node`, `hypha_sdk` | Orchestration between core and transport: WaitSet loop, lockstep `/clock_progress`, stream discovery, rewind/shutdown lifecycle. | Pure state-machine permutations already proven in `hypha_cycle`. |
 | **4. C ABI** | `hypha_ffi` | FFI boundary contracts only: null/invalid args, buffer-too-small, status mapping, ownership/drop, 1 smoke call per symbol (`argument_preamble`). | Cycle or replay permutation matrices. |
 | **5. C++ SDK** | `crates/hypha-cxx` | C++ facade only: RAII/move/drop, compile-time tags, exception/status mapping, `StepHarness` wiring, 1 happy + 1 error smoke test per API. | Re-testing Rust core or FFI matrices through C++. |

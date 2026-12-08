@@ -48,7 +48,7 @@ pub struct FrameMetadata {
     pub framework_sent_nanos: u64,
 }
 
-/// The header of one sample, sent as the iceoryx2 user header.
+/// The header of one sample, sent in front of its payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameHeader {
     /// Must equal [`FRAME_MAGIC`].
@@ -195,6 +195,13 @@ pub fn verify<'a>(
 /// `payload_len`, little-endian.
 const COVERED_HEADER_LEN: usize = 52;
 
+// The fields `integrity_code` puts in the buffer fill it exactly, so `put` never truncates a
+// field and the CRC never covers a byte that no field wrote.
+const _: () = assert!(
+    COVERED_HEADER_LEN == 2 * size_of::<u32>() + 5 * size_of::<u64>() + size_of::<u32>(),
+    "the covered header length disagrees with the fields the CRC covers"
+);
+
 /// CRC-32C that starts from the topic code and runs over the little-endian magic,
 /// flags, metadata fields and `payload_len`, then the payload. The header bytes go in one
 /// call (the CRC of a concatenation is that of its parts in order): each call has a fixed
@@ -214,10 +221,13 @@ fn integrity_code(topic: TopicCode, header: &FrameHeader, payload: &[u8]) -> u32
     crc32c_append(crc, payload)
 }
 
-/// Write `bytes` at the front of `rest` and return the bytes after them. The caller sizes
-/// the buffer for every field, so a field never falls off its end.
+/// Write `bytes` at the front of `rest` and return the bytes after them. The buffer holds
+/// every field (`COVERED_HEADER_LEN`, checked at compile time), so a field never falls off
+/// its end.
 fn put<const N: usize>(rest: &mut [u8], bytes: [u8; N]) -> &mut [u8] {
     let (head, tail) = rest.split_at_mut(rest.len().min(N));
-    head.copy_from_slice(bytes.get(..head.len()).unwrap_or_default());
+    for (slot, byte) in head.iter_mut().zip(bytes) {
+        *slot = byte;
+    }
     tail
 }

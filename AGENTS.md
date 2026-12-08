@@ -24,13 +24,13 @@ CLI and Antigravity use these same rules.
 
 ## Architecture
 
-- `crates/hypha_node` alone depends on a transport backend: `hypha_shm` on Linux, `hypha_iceoryx2` on other systems (module `backend`). No Rust crate depends on `hypha_ffi`; `scripts/check-deps.sh` checks the rules. It holds the node runtime as safe Rust functions; `crates/hypha_ffi` holds only the C wrappers over them. Nodes, apps, tools, examples, and the C++ SDK must use framework APIs.
+- `crates/hypha_node` alone depends on a transport backend: `hypha_shm` on Linux and macOS (module `backend`). No Rust crate depends on `hypha_ffi`; `scripts/check-deps.sh` checks the rules. It holds the node runtime as safe Rust functions; `crates/hypha_ffi` holds only the C wrappers over them. Nodes, apps, tools, examples, and the C++ SDK must use framework APIs.
 - Shared runtime logic belongs below the C ABI in Rust. A backend header under `include/hypha/backend/` exists where it adds ownership or conversion, and a public C++ header may call a C function whose arguments it already holds; C++ stays a thin facade. Keep the dynamic `libhypha_ffi` as the deliverable.
 - C++ SDK ergonomics and performance take priority. Keep existing Rust bindings correct when the ABI changes, but new capabilities need no matching Rust facade in the same change.
 - Replace old mechanisms rather than add compatibility paths. An ABI change updates the header, `abi.revision`, affected SDKs, and tests together.
 - One process uses one SDK: never load the C++ SDK's `libhypha_ffi` and link the Rust SDK in the same process. Each copy would hold its own simulated clock, log engine and signal handler.
-- Fail explicitly on invalid or stale data. Do not invent values or silently discard a fallible result. Rust code under `crates/` forbids unsafe: `unsafe` only in `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only module `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; the hardware CRC-32C intrinsic kernels `hypha_wire/src/crc32c/{aarch64,x86_64}.rs`; and the one function `loan_slice_unwritten` in `hypha_iceoryx2/src/endpoint.rs`, which loans a slot without the zero fill for the encode path; the Rust SDK `hypha_sdk` calls the safe functions of `hypha_node` (`hypha_node::safe`) and forbids `unsafe`; shipped paths obey the workspace panic and arithmetic lints.
-- A crate with rules of its own keeps them in its `AGENTS.md`: `crates/hypha_ffi`, `crates/hypha-cxx`, `crates/hypha_iceoryx2`, `crates/hypha_node`, `crates/hypha_shm` and `apps`. Claude Code and Codex read that file when they open a file there.
+- Fail explicitly on invalid or stale data. Do not invent values or silently discard a fallible result. Rust code under `crates/` forbids unsafe: `unsafe` only in `hypha_ffi` (the C boundary), `hypha_sys` (OS calls), the test-only module `hypha_testkit/src/env.rs` and the C boundary module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader; the hardware CRC-32C intrinsic kernels `hypha_wire/src/crc32c/{aarch64,x86_64}.rs`; the Rust SDK `hypha_sdk` calls the safe functions of `hypha_node` (`hypha_node::safe`) and forbids `unsafe`; shipped paths obey the workspace panic and arithmetic lints.
+- A crate with rules of its own keeps them in its `AGENTS.md`: `crates/hypha_ffi`, `crates/hypha-cxx`, `crates/hypha_node`, `crates/hypha_shm` and `apps`. Claude Code and Codex read that file when they open a file there.
 
 ### Single-owner map
 
@@ -38,7 +38,7 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 
 | Concern | Single owning crate / module | Never put in |
 |---|---|---|
-| Wire frame, codec, CRC | `hypha_wire` | `hypha_shm`, `hypha_iceoryx2`, `hypha_node`, `hypha-cxx` |
+| Wire frame, codec, CRC | `hypha_wire` | `hypha_shm`, `hypha_node`, `hypha-cxx` |
 | Time, duration, cadence, clocks | `hypha_time` | ad-hoc clock math in `hypha_ffi` / `hypha-cxx` / `apps/` |
 | `.msg`/`.srv` parsing, MD5, codegen | `hypha_msgdef`, `hypha_msggen` | runtime crates or `apps/` |
 | Frame validation, params, ports, introspection | `hypha_core` | `hypha_ffi`, `hypha-cxx`, `apps/` |
@@ -46,12 +46,11 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 | Simulated time, replay lockstep, clock driver, replay rules | `hypha_replay` (behind `hypha_node::timeline`) | `hypha_node`, `hypha_cycle`, `hypha_ffi` |
 | Logging engine | `hypha_log` | `hypha_ffi`, `apps/` |
 | Fieldbus manifest, transfer plan, dataset integrity, route supervision | `hypha_fieldbus` (bound to the node in `hypha_node::fieldbus`) | `hypha_ffi`, `hypha-cxx`, `apps/hypha_gateway` |
-| Native shared-memory transport on Linux: segments, rings, registry, wake-ups, QoS, loans | `hypha_shm` | any other crate or `apps/` |
-| iceoryx2 services, QoS, loans (macOS, Windows) | `hypha_iceoryx2` | any other crate or `apps/` |
+| Native shared-memory transport on Linux and macOS: segments, rings, registry, wake-ups, QoS, loans | `hypha_shm` | any other crate or `apps/` |
 | Node runtime, WaitSet, safe Rust API | `hypha_node` (`safe`) | `hypha_ffi` (C wrappers only) |
 | Rust SDK of the tools | `hypha_sdk` (over `hypha_node::safe`, installs `hypha_replay`) | `hypha_node`, `apps/` |
 | C ABI shims & raw-pointer conversion | `hypha_ffi` (thin wrappers, ≤500 lines/file) | policy, state machines, or retry loops |
-| C++23 ergonomics | `crates/hypha-cxx` (thin facade, ≤400 lines/header) | runtime logic or OS threads |
+| C++23 ergonomics | `crates/hypha-cxx` (thin facade, ≤500 code lines/header) | runtime logic or OS threads |
 | Robotics helpers (TF, `DiagnosticUpdater`, PointCloud2 iterators) | Hypha-playground `ports/hypha_companions`, on the public SDK (#550) | any crate of this repository |
 | CLI tools, loadgen, ROS bridge, OS threads | `apps/*` (Rust via `hypha_sdk` only; the C++ gateway via the C++ SDK) | `crates/*/src/` (no `thread::spawn`) |
 
@@ -89,5 +88,5 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 - The owner's own hypha stack may be running on the host (`pgrep -fl "hypha launch"`). `cargo nextest` and ctest put each test in a bus domain of its own; a plain `cargo test` on the host needs `HYPHA_DOMAIN=t_<name>`. Never clear a domain outside `t_`.
 - The full gate (`./test.sh --clean` and `./check.sh`) runs only when the owner asks for it: before a release, or after a wide refactor. `develop` may break between gates; fix it forward in the next change. A failure in a wide run that the change does not touch gets its own issue, not a rerun of everything.
 - The PR's Checks section names the targeted runs; Not run says "full gate". Reserve "all green" for the full gate.
-- Transport tests need writable shared-memory paths: `/dev/shm` on Linux (`hypha_shm`), `/tmp/iceoryx2` on macOS. After a capacity change, clear stale segments with `./clean-shm.sh`.
+- Transport tests need writable shared-memory paths (`hypha_shm`): `/dev/shm` on Linux, `/tmp` on macOS. After a capacity change, clear stale segments with `./clean-shm.sh`.
 - Verify behavior with a binary or bus traffic when the change affects runtime behavior. A source review alone has missed replay ordering, topic rates, and stalled UI loops here.
