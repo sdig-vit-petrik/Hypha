@@ -1,4 +1,4 @@
-# C ABI specification: clocks, metrics, streams, wire and threading
+# C ABI specification: clocks, counters, streams, wire and threading
 
 Part of [C ABI specification](../interface-specification.md).
 
@@ -11,7 +11,6 @@ Two clocks drive the framework, and the split is deliberate:
 | `hypha_waitset_attach` (timer kind) under simulated time | `hypha_waitset_attach` (timer kind) on host time |
 | | `hypha_waitset_run` limits |
 | | schema-lookup timeouts |
-| `node.last_sweep_end_nanos` metric | |
 | | transport age and slow-callback measurement |
 
 A transport timeout detects a fault in the transport or in a peer. A paused
@@ -40,45 +39,23 @@ frame was sent after that instant. A binding without a limit never expires. Node
 health judges the same bindings with the same rule, so no SDK keeps an age rule of
 its own.
 
-## Metrics
+## Counters
 
-The Rust SDK's `WaitSet::metrics` reports named counters of the node and the process,
-and `RawSubscriber::metrics` the counters of one subscriber. Each call emits every metric
-in the fixed order of the table below. No C function emits them (#510): a C or C++
-program reads a cycle's counters with `hypha_cycle_health` (`Cycle::health()`), its input and log
-counters in its `~/state` record (`hypha_node_state`, `hypha::nodeState()`) and a subscriber's with
-`hypha_subscriber_counters`. The node's callback counts reach it only as log lines.
+A C or C++ program reads a cycle's counters with `hypha_cycle_health` (`Cycle::health()`),
+its input and log counters in its `~/state` record (`hypha_node_state`,
+`hypha::nodeState()`) and a subscriber's with `hypha_subscriber_counters`. The Rust SDK
+reads a subscriber's with `RawSubscriber::counters().read()`. The node's callback counts
+reach a program only as log lines (#510).
 
-`hypha_subscriber_counters` writes the nine subscriber counters as one
-`HyphaSubscriberCounters` struct (one `uint64_t` each, owned by the caller); the eight
-subscriber metrics are emitted from that struct, so the C, C++ and Rust numbers cannot differ. Any
-thread may read it, also during a run that dispatches the subscriber.
-`integrity.sequence_gap` counts refused duplicate or reordered frames; a lost frame is
-counted by `hypha_subscriber_missing_sequences`.
-
-- Node counters: every counter starts at node creation, and every `WaitSet` on
-  the node adds to the same counters: the callbacks the executor called, the
-  callbacks that reported a failure (a nonzero status or the fail action), the status
-  of the last failure, the slow callbacks, and the framework time at which the last
-  dispatch sweep ended. A fail action without a status is recorded as `Backend`.
-- Values: each counter wraps. `node.last_callback_status` is the status of the
-  last failed callback; a negative code is reported as `0`. `node.is_sim_time` is `1`
-  while framework time is simulated, else `0`. `node.sweeps` counts the dispatch
-  sweeps that ended, one per `WaitSet` turn; `node.last_sweep_end_nanos` is framework
-  time and is `0` until a sweep ends.
-
-| Source | Metrics, in order | Emitted by |
-|---|---|---|
-| Node execution | `node.callbacks_invoked`, `node.callback_failures`, `node.slow_callbacks`, `node.sweeps`, `node.last_sweep_end_nanos`, `node.last_callback_status`, `node.is_sim_time` | `WaitSet::metrics` (Rust SDK) |
-| Transport (process-wide) | `transport.failed_notifications` | `WaitSet::metrics`: sends of this process whose wake notification failed; their samples wait for the next notification of the topic |
-| Schema | `schema.invalid_records`, `schema.unavailable_lookups`, `schema.resource_limit_failures` | `WaitSet::metrics` |
-| Log (process-wide) | `log.lines_written`, `log.write_failures`, `log.rejected_lines` | `WaitSet::metrics` |
-| Subscriber | `integrity.invalid_frame`, `integrity.corrupt_payload`, `integrity.schema_mismatch`, `integrity.sequence_gap`, `integrity.invalid_timestamp`, `loan.budget`, `loan.held`, `loan.refused` | `RawSubscriber::metrics` (Rust SDK); `hypha_subscriber_counters` (C ABI, as a struct) |
-
-`loan.budget` is the effective per-subscriber budget of owning samples, or for a
-subscriber a `WaitSet` dispatches, of deliveries its callbacks keep (1); `loan.held`
-is the number of samples the subscriber holds; `loan.refused` counts receives, or keeps
-of a delivery, refused because the budget was full.
+`hypha_subscriber_counters` writes the eight subscriber counters as one
+`HyphaSubscriberCounters` struct (one `uint64_t` each, owned by the caller), so the C, C++
+and Rust numbers cannot differ. Any thread may read it, also during a run that dispatches
+the subscriber. `sequence_gap` counts refused duplicate or reordered frames; a lost frame
+is counted by `hypha_subscriber_missing_sequences`. `loan_budget` is the effective
+per-subscriber budget of owning samples, or for a subscriber a `WaitSet` dispatches, of
+deliveries its callbacks keep (1); `loan_held` is the number of samples the subscriber
+holds; `loan_refused` counts receives, or keeps of a delivery, refused because the budget
+was full.
 
 ## Service limits and wildcards
 
@@ -274,8 +251,8 @@ frame for these conditions:
 | Send time later than the host clock | `InvalidFrame` |
 | Sequence that is not newer than the last one from its publisher | `SequenceGap` |
 
-Every refusal is counted. The `integrity.*` subscriber metrics (`RawSubscriber::metrics`) read the
-counters. The forward gaps that the receiver accepts are counted by
+Every refusal is counted. The subscriber's counters (`hypha_subscriber_counters`) read the
+refusals. The forward gaps that the receiver accepts are counted by
 `hypha_subscriber_missing_sequences`.
 
 A publisher never stops for lack of sequence numbers: after the maximum
@@ -327,12 +304,12 @@ no user-space buffer; each line is written on the thread that logs.
   gets a final newline only when it lacks one. A message above 16 KiB is cut and ends
   with `[truncated <n> bytes]`. The text need not be UTF-8. Only a terminal console is
   coloured. A rejected line (unknown module, invalid level or `off`, null text with a
-  length above zero) counts in `log.rejected_lines`; `log.lines_written` counts lines
-  that reached at least one target.
+  length above zero) counts in `rejected_lines` of the log's health; `lines_written` counts
+  lines that reached at least one target.
 - Writes: a line is rendered once and written to each target with one `write`
   call, without `fsync`, so a crash loses no written line. Each file sink is an append
   file behind its own mutex, locked through `<path>.lock`, which stays across
-  rotations. A failed write counts in `log.write_failures` and writes nothing to
+  rotations. A failed write counts in `write_failures` (`log_write_failures` of `~/state`) and writes nothing to
   standard error. Logging never stops a node.
 - Rotation: the line that takes a file above `rotation_mb` is written whole, then
   `<path>` renames to `<path>.1`, `.1` to `.2`, and `<path>.<rotation_count>` is

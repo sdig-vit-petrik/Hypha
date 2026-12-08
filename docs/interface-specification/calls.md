@@ -99,7 +99,7 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 - A callback context moves only on success. A successful attach or cycle
   creation takes the `context` and its `release`, and calls `release` exactly once,
   after no callback can run again. A refused call leaves the context to the caller.
-- Counters wrap: every counter the ABI reports, in the metrics, a run report, a
+- Counters wrap: every counter the ABI reports, in a subscriber's counters, a run report, a
   cycle's health and a timer's missed count, is 64 bits wide and wraps to zero after
   its maximum value. It never stops at the maximum and never makes a call fail. A
   reader computes the difference of two readings modulo 2^64. Every `_nanos` field is

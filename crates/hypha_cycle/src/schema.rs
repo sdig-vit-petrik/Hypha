@@ -51,17 +51,6 @@ pub struct ResolvedIdentity {
     pub definition: String,
 }
 
-/// Safe counters for schema lookup policy.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct SchemaHealth {
-    /// Schema records rejected by parsing, validation, or identity checks.
-    pub invalid_records: u64,
-    /// Queries that found no currently retained schema.
-    pub unavailable_lookups: u64,
-    /// Operations refused due to a fixed resource bound.
-    pub resource_limit_failures: u64,
-}
-
 /// Topic, ROS message type and MD5.
 type SchemaKey = (String, String, String);
 type IdentityKey = (String, u64);
@@ -110,12 +99,11 @@ fn is_resource_limit(cause: &PortError) -> bool {
     )
 }
 
-/// Synchronized schema cache and lookup health for one node session.
+/// Synchronized schema cache for one node session.
 #[derive(Default)]
 pub struct SchemaState {
     definitions: Mutex<BoundedCache<SchemaKey, String>>,
     identities: Mutex<BoundedCache<IdentityKey, ResolvedIdentity>>,
-    health: Mutex<SchemaHealth>,
 }
 
 impl SchemaState {
@@ -152,22 +140,14 @@ impl SchemaState {
             timeout,
         ) {
             Ok(Some(response)) => response,
-            Ok(None) => {
-                self.record(|health| &mut health.unavailable_lookups);
-                return Err(SchemaFailure::NotAvailable);
-            }
-            Err(cause) if is_resource_limit(&cause) => {
-                self.record(|health| &mut health.resource_limit_failures);
-                return Err(SchemaFailure::ResourceLimit);
-            }
+            Ok(None) => return Err(SchemaFailure::NotAvailable),
+            Err(cause) if is_resource_limit(&cause) => return Err(SchemaFailure::ResourceLimit),
             Err(_) => return Err(SchemaFailure::Backend),
         };
         let Ok(parsed) = parse_schema_record(&response) else {
-            self.record(|health| &mut health.invalid_records);
             return Err(SchemaFailure::InvalidSchema);
         };
         if parsed.md5() != spec.md5 || parsed.data_type() != spec.data_type {
-            self.record(|health| &mut health.invalid_records);
             return Err(SchemaFailure::InvalidSchema);
         }
         let definition = parsed.definition().to_owned();
@@ -193,19 +173,10 @@ impl SchemaState {
         let bytes = match transport.lookup_schema(topic, SchemaSelector::Hash(schema_hash), timeout)
         {
             Ok(Some(bytes)) => bytes,
-            Ok(None) => {
-                self.record(|health| &mut health.unavailable_lookups);
-                return Ok(None);
-            }
-            Err(cause) => {
-                if is_resource_limit(&cause) {
-                    self.record(|health| &mut health.resource_limit_failures);
-                }
-                return Err(SchemaFailure::Transport(cause));
-            }
+            Ok(None) => return Ok(None),
+            Err(cause) => return Err(SchemaFailure::Transport(cause)),
         };
         let Ok(schema) = parse_schema_record(&bytes) else {
-            self.record(|health| &mut health.invalid_records);
             return Err(SchemaFailure::InvalidSchema);
         };
         let identity = ResolvedIdentity {
@@ -215,18 +186,6 @@ impl SchemaState {
         };
         locked(&self.identities).insert((topic.to_owned(), schema_hash), identity.clone());
         Ok(Some(identity))
-    }
-
-    /// Copy schema resolution counters for the C ABI to combine with backend health.
-    pub fn health(&self) -> SchemaHealth {
-        *locked(&self.health)
-    }
-
-    /// Count one event in the health counter that `counter` selects.
-    fn record(&self, counter: fn(&mut SchemaHealth) -> &mut u64) {
-        let mut health = locked(&self.health);
-        let slot = counter(&mut health);
-        *slot = slot.wrapping_add(1);
     }
 }
 

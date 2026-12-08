@@ -100,7 +100,6 @@ pub use hypha_replay::rules::clock_barrier;
 pub(crate) mod ffi;
 mod follow;
 mod loan;
-mod metrics;
 mod options;
 mod raw;
 pub mod schema;
