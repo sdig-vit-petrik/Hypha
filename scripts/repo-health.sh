@@ -26,7 +26,6 @@ CORE_RUST_CRATES = {
     "crates/hypha_runtime/",
     "crates/hypha_log/",
     "crates/hypha_sys/",
-    "crates/hypha_iceoryx2/",
     "crates/hypha_node/",
     "crates/hypha_ffi/",
 }

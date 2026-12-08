@@ -63,7 +63,6 @@ if(SENSOR_PIPELINE_TESTS AND COMMAND hypha_add_test)
           -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}
           -P "${CMAKE_CURRENT_SOURCE_DIR}/startup_exit_code.cmake")
     endforeach()
-    set_tests_properties(${node}_startup_noports PROPERTIES LABELS "needs-iceoryx2")
   endforeach()
 endif()
 
@@ -78,6 +77,5 @@ if(SENSOR_PIPELINE_TESTS AND TARGET hypha::hypha AND TARGET sensor_pipeline_comp
       --compare "$<TARGET_FILE:sensor_pipeline_compare>"
       --work "${CMAKE_CURRENT_BINARY_DIR}/replay_check")
   set_tests_properties(sensor_pipeline_replay_check PROPERTIES
-    LABELS "needs-iceoryx2"
     TIMEOUT 120)
 endif()

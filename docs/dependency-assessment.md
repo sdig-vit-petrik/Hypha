@@ -42,9 +42,8 @@ A node runs in two phases:
 | C++ runtime | The standard library of the builder image's GCC | In the application | The SDK headers use it |
 | Kernel | Linux | Both | Pre-existing software ([failure-analysis.md](failure-analysis.md) §3.7, AoU-23) |
 
-On macOS and Windows `hypha_node` uses `hypha_iceoryx2` and iceoryx2 0.10.1 in place of
-`hypha_shm`. Those systems are development hosts outside the item, and this document
-does not assess them.
+On macOS `hypha_node` uses `hypha_shm` too. That system is a development host outside the
+item, and this document does not assess it. Windows is not supported.
 
 ## 3. What hypha requires of the transport
 
