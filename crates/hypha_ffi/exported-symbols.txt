@@ -50,11 +50,14 @@ T hypha_fieldbus_plan_destroy
 T hypha_fieldbus_plan_health
 T hypha_fieldbus_plan_info
 T hypha_fieldbus_route_info
+T hypha_graph_destroy
+T hypha_graph_node
+T hypha_graph_snapshot
+T hypha_graph_snapshot_nodes
+T hypha_graph_topic
 T hypha_input_source_create
 T hypha_input_source_destroy
 T hypha_last_error
-T hypha_list_nodes
-T hypha_list_topics
 T hypha_loan_drop
 T hypha_loan_send
 T hypha_loan_shrink
