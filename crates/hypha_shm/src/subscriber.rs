@@ -300,9 +300,13 @@ impl StreamReader {
             // refilling or names no slot of the pool is read again next time.
             for _ in 0..entry.depth {
                 let Some(slot) = ring.pop() else { break };
-                let Some(slot) =
-                    usize::try_from(slot).ok().filter(|slot| *slot < reader.segment.shape().slots)
-                else {
+                // A slot the pool holds, mapped whole: what `Sample::frame` relies on.
+                let Some(slot) = usize::try_from(slot).ok().filter(|slot| {
+                    *slot < reader.segment.shape().slots
+                        && reader
+                            .slot_bytes(*slot)
+                            .is_some_and(|bytes| bytes.len() >= FrameHeader::ENCODED_LEN)
+                }) else {
                     outside_pool = outside_pool.saturating_add(1);
                     continue;
                 };
@@ -658,18 +662,26 @@ impl Sample {
     /// [`hypha_wire::frame::verify`] against [`Self::topic_code`] and [`Self::payload`].
     #[must_use]
     pub fn header(&self) -> FrameHeader {
-        FrameHeader::read_from(self.port.slot_bytes(self.slot).unwrap_or_default())
+        FrameHeader::read_from(self.frame())
     }
 
     /// The message bytes: the first `payload_len` bytes after the header. A header that
     /// claims more gives the whole slot, which [`hypha_wire::frame::verify`] refuses.
     #[must_use]
     pub fn payload(&self) -> &[u8] {
-        let bytes = self.port.slot_bytes(self.slot).unwrap_or_default();
-        message_bytes(
-            &FrameHeader::read_from(bytes),
-            bytes.get(FrameHeader::ENCODED_LEN..).unwrap_or_default(),
-        )
+        let bytes = self.frame();
+        let Some(body) = bytes.get(FrameHeader::ENCODED_LEN..) else {
+            hypha_sys::fail_stop("a received slot is shorter than a frame header")
+        };
+        message_bytes(&FrameHeader::read_from(bytes), body)
+    }
+
+    /// The whole slot. The receive made the sample only for a slot that the mapping holds
+    /// whole, so a slot that is gone is a broken invariant (#652), not an empty message.
+    fn frame(&self) -> &[u8] {
+        self.port.slot_bytes(self.slot).unwrap_or_else(|| {
+            hypha_sys::fail_stop("a received slot is outside its pool's mapping")
+        })
     }
 }
 

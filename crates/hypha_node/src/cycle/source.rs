@@ -70,8 +70,8 @@ pub(crate) struct CycleInputSource {
     pub(super) open_loop: bool,
     /// Samples a port of this source could not decode, each counted once.
     pub(crate) undecodable: std::sync::atomic::AtomicU64,
-    /// When the undecodable line was last written: at most once per 10 s.
-    pub(crate) undecodable_logged: Mutex<Option<std::time::Instant>>,
+    /// The undecodable line: at most once per 10 s.
+    pub(crate) undecodable_logged: hypha_time::Throttle,
     /// The receives of one simulated-time drain: every publisher queue of the input, plus
     /// one. Fixed at creation.
     pub(super) sim_drain_limit: usize,
@@ -87,9 +87,12 @@ pub(crate) struct CycleInputSource {
     pub(super) pins: Mutex<hypha_cycle::PinLedger>,
     /// Samples read in place whose bytes a drain copied out, to free a slot for the next.
     pub(crate) pins_copied: std::sync::atomic::AtomicU64,
-    /// When the copied line was last written, in host steady nanoseconds: at most once per 10 s.
-    pub(super) pins_copied_logged: Mutex<Option<i64>>,
+    /// The copied line: at most once per 10 s.
+    pub(super) pins_copied_logged: hypha_time::Throttle,
 }
+
+/// The least time between two lines of one input about its samples, in nanoseconds.
+pub(crate) const LOG_INTERVAL_NANOS: u64 = 10_000_000_000;
 
 /// The smallest message a drain reads in place rather than copies: below it a
 /// copy costs less than a slot of the subscriber's borrow budget.
@@ -297,11 +300,8 @@ impl CycleInputSource {
     /// Count a sample read in place that a drain copied out, and say so at most every 10 s.
     fn note_copied(&self) {
         let total = self.pins_copied.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut logged = crate::locked(&self.pins_copied_logged);
-        let now = hypha_time::steady_now().nanos();
-        let due = logged.is_none_or(|at| now.saturating_sub(at) >= 10_000_000_000);
-        if due {
-            *logged = Some(now);
+        let now = crate::subscriber::host_now_nanos();
+        if self.pins_copied_logged.due(now).is_some() {
             log::warn!(target: "hypha/cycle", "hypha: input '{}': a sample read in place was copied, to free a slot of its subscriber for the next (copied {} so far); the step takes fewer samples than arrive", self.topic, total.saturating_add(1));
         }
     }
@@ -462,14 +462,14 @@ fn add_input_source(
         replayed: std::sync::atomic::AtomicBool::new(false),
         open_loop: set.node().open_loop(),
         undecodable: std::sync::atomic::AtomicU64::new(0),
-        undecodable_logged: Mutex::new(None),
+        undecodable_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
         sim_drain_limit,
         visible_before: Arc::clone(&set.node().visible_before),
         held: Mutex::new(std::collections::VecDeque::new()),
         latest_bindings: std::sync::atomic::AtomicUsize::new(0),
         pins: Mutex::new(hypha_cycle::PinLedger::default()),
         pins_copied: std::sync::atomic::AtomicU64::new(0),
-        pins_copied_logged: Mutex::new(None),
+        pins_copied_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
     });
     input_sources.push(Arc::downgrade(&inner));
     HyphaInputSource { inner }

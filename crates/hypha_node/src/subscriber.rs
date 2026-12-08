@@ -40,28 +40,8 @@ pub(crate) const MODE_SOURCE: u8 = 3;
 /// The node drains this framework input (`/clock`, `/clock_progress`) itself.
 pub(crate) const MODE_FRAMEWORK: u8 = 4;
 
-/// Rate limit of the refused-frame warning: one line per subscriber per second.
-#[derive(Debug, Default)]
-struct RejectionReport {
-    /// Host time before which no line is written.
-    next_nanos: AtomicU64,
-    /// Refusals counted but not written since the last line.
-    suppressed: AtomicU64,
-}
-
-impl RejectionReport {
-    const INTERVAL_NANOS: u64 = 1_000_000_000;
-
-    /// The count suppressed since the last line when a line is due at `now`.
-    fn due(&self, now: u64) -> Option<u64> {
-        if now < self.next_nanos.load(Ordering::Relaxed) {
-            self.suppressed.fetch_add(1, Ordering::Relaxed);
-            return None;
-        }
-        self.next_nanos.store(now.saturating_add(Self::INTERVAL_NANOS), Ordering::Relaxed);
-        Some(self.suppressed.swap(0, Ordering::Relaxed))
-    }
-}
+/// The refused-frame warning: one line per subscriber per second.
+pub(crate) const REJECTION_REPORT_NANOS: u64 = 1_000_000_000;
 
 /// Identity joined from the subscription topic and the frame header.
 #[repr(C)]
@@ -128,7 +108,7 @@ pub struct HyphaSubscriber {
     /// The warning when this subscriber's stream has no publisher.
     no_publisher_watch: NoPublisherWatch,
     /// Rate limit of the refused-frame warning.
-    rejection_report: RejectionReport,
+    rejection_report: hypha_time::Throttle,
     /// The subscriber row `~/state` reads, removed with this subscriber.
     pub(crate) introspection: hypha_core::introspection::IntrospectionRow,
 }
@@ -414,7 +394,7 @@ fn open(
             no_publisher_delay(&name, settings.no_publisher_warning_after_nanos),
             std::time::Instant::now(),
         ),
-        rejection_report: RejectionReport::default(),
+        rejection_report: hypha_time::Throttle::new(REJECTION_REPORT_NANOS),
         introspection: hypha_core::introspection::IntrospectionRow::new(
             &node.introspection,
             hypha_core::introspection::Row::Subscriber(hypha_core::introspection::EndpointRow {

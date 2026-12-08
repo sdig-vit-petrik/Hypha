@@ -97,7 +97,6 @@ pub struct HyphaWaitSet {
     /// The id the next cycle takes. Starts at one and only grows.
     next_cycle: std::cell::Cell<crate::cycle::CycleId>,
     limits: DispatchLimits,
-    warn_interval_nanos: u64,
     /// Registrations detached by a callback during the current run, removed and released
     /// once the run returns.
     pending_detach: RefCell<Vec<AttachmentId>>,
@@ -484,12 +483,20 @@ enum Target {
 }
 
 /// The slow-callback diagnostics of one registration, apart from its target.
-#[derive(Default)]
 struct CallbackWarnings {
     slow_callbacks: u64,
-    suppressed_warnings: u64,
-    last_warning: Option<Instant>,
+    /// The slow-callback line of this registration: once per warning interval.
+    lines: hypha_time::Throttle,
 }
+
+impl Default for CallbackWarnings {
+    fn default() -> Self {
+        Self { slow_callbacks: 0, lines: hypha_time::Throttle::new(WARNING_INTERVAL_NANOS) }
+    }
+}
+
+/// The least time between two slow-callback lines of one registration.
+const WARNING_INTERVAL_NANOS: u64 = 1_000_000_000;
 
 struct Registration {
     id: AttachmentId,

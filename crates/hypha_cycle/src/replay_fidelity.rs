@@ -4,16 +4,14 @@
 //! A step that cannot have its inputs (a transport overflow, or an eviction a cursor
 //! had not passed) is not faithful: it is logged and fails the run.
 
-use std::time::{Duration, Instant};
-
 use crate::CaptureMode;
 
 /// How far ahead of its cut, in periods, a sample may be stamped before a replay
 /// step reports it as a time-base mismatch.
 pub const TIME_BASE_BOUND_PERIODS: u64 = 250;
 
-/// The shortest interval between two fidelity warnings for one topic.
-pub(crate) const WARNING_INTERVAL: Duration = Duration::from_secs(1);
+/// The shortest interval between two fidelity warnings for one topic, in nanoseconds.
+pub(crate) const WARNING_INTERVAL_NANOS: u64 = 1_000_000_000;
 
 /// Whether a binding of `mode` counts the losses it sees: a queued binding always, a
 /// latest binding only in replay.
@@ -44,25 +42,8 @@ pub fn is_short_history(
     retained
 }
 
-/// Lets a warning through at most once per interval.
-#[derive(Debug, Default)]
-struct WarningGate {
-    last: Option<Instant>,
-}
-
-impl WarningGate {
-    /// True when no warning went out within `interval` before `now`; starts a new interval.
-    fn due(&mut self, now: Instant, interval: Duration) -> bool {
-        let due = self.last.is_none_or(|last| now.saturating_duration_since(last) >= interval);
-        if due {
-            self.last = Some(now);
-        }
-        due
-    }
-}
-
 /// The fidelity state of one managed input: its unfaithful losses and their warnings.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ReplayFidelity {
     /// Transport sequence gaps already reported.
     reported_missing: u64,
@@ -71,11 +52,24 @@ pub struct ReplayFidelity {
     /// Losses since the source was created.
     total: u64,
     /// The warning gate of the loss warning.
-    loss: WarningGate,
+    loss: hypha_time::Throttle,
     /// The warning gate of the time-base check.
-    time_base: WarningGate,
+    time_base: hypha_time::Throttle,
     /// The warning gate of the short-history check.
-    short_history: WarningGate,
+    short_history: hypha_time::Throttle,
+}
+
+impl Default for ReplayFidelity {
+    fn default() -> Self {
+        Self {
+            reported_missing: 0,
+            pending: 0,
+            total: 0,
+            loss: hypha_time::Throttle::new(WARNING_INTERVAL_NANOS),
+            time_base: hypha_time::Throttle::new(WARNING_INTERVAL_NANOS),
+            short_history: hypha_time::Throttle::new(WARNING_INTERVAL_NANOS),
+        }
+    }
 }
 
 impl ReplayFidelity {
@@ -89,14 +83,14 @@ impl ReplayFidelity {
         topic: &str,
         lost: u64,
         missing_total: u64,
-        now: Instant,
+        now_nanos: u64,
     ) -> (u64, Option<String>) {
         let missing = missing_total.saturating_sub(self.reported_missing);
         self.reported_missing = missing_total;
         let new_losses = lost.saturating_add(missing);
         self.pending = self.pending.saturating_add(new_losses);
         self.total = self.total.saturating_add(new_losses);
-        if self.pending == 0 || !self.loss.due(now, WARNING_INTERVAL) {
+        if self.pending == 0 || self.loss.due(now_nanos).is_none() {
             return (new_losses, None);
         }
         let count = std::mem::take(&mut self.pending);
@@ -114,9 +108,9 @@ impl ReplayFidelity {
         topic: &str,
         ahead: usize,
         bound_nanos: u64,
-        now: Instant,
+        now_nanos: u64,
     ) -> Option<String> {
-        if ahead == 0 || !self.time_base.due(now, WARNING_INTERVAL) {
+        if ahead == 0 || self.time_base.due(now_nanos).is_none() {
             return None;
         }
         Some(format!(
@@ -135,9 +129,9 @@ impl ReplayFidelity {
         topic: &str,
         retained: usize,
         deadline: u64,
-        now: Instant,
+        now_nanos: u64,
     ) -> Option<String> {
-        if retained == 0 || !self.short_history.due(now, WARNING_INTERVAL) {
+        if retained == 0 || self.short_history.due(now_nanos).is_none() {
             return None;
         }
         Some(format!(
@@ -153,7 +147,7 @@ mod tests {
 
     #[test]
     fn a_loss_is_reported_at_once_and_a_repeat_waits_for_the_interval() {
-        let start = Instant::now();
+        let start = 7;
         let mut fidelity = ReplayFidelity::default();
         let (_, first) = fidelity.record("/imu", 37, 0, start);
         assert_eq!(
@@ -161,7 +155,7 @@ mod tests {
             "replay not faithful: 37 samples lost on /imu (37 in total)"
         );
         assert!(fidelity.record("/imu", 3, 0, start).1.is_none());
-        let later = start + WARNING_INTERVAL;
+        let later = later(start);
         let (_, second) = fidelity.record("/imu", 0, 0, later);
         assert_eq!(
             second.expect("the summed losses follow"),
@@ -171,7 +165,7 @@ mod tests {
 
     #[test]
     fn a_rate_limited_loss_still_counts_as_this_steps_loss() {
-        let start = Instant::now();
+        let start = 7;
         let mut fidelity = ReplayFidelity::default();
         assert_eq!(fidelity.record("/imu", 1, 0, start).0, 1);
         // The warning waits for the interval, but the step lost two samples all the same.
@@ -182,11 +176,11 @@ mod tests {
 
     #[test]
     fn a_transport_gap_is_counted_once() {
-        let start = Instant::now();
+        let start = 7;
         let mut fidelity = ReplayFidelity::default();
         assert!(fidelity.record("/imu", 0, 5, start).1.is_some());
-        assert!(fidelity.record("/imu", 0, 5, start + WARNING_INTERVAL).1.is_none());
-        let (new_losses, warning) = fidelity.record("/imu", 0, 7, start + WARNING_INTERVAL);
+        assert!(fidelity.record("/imu", 0, 5, later(start)).1.is_none());
+        let (new_losses, warning) = fidelity.record("/imu", 0, 7, start + WARNING_INTERVAL_NANOS);
         assert_eq!(new_losses, 2);
         assert!(warning.is_some());
     }
@@ -194,7 +188,7 @@ mod tests {
     #[test]
     fn no_loss_writes_nothing() {
         let mut fidelity = ReplayFidelity::default();
-        assert_eq!(fidelity.record("/imu", 0, 0, Instant::now()), (0, None));
+        assert_eq!(fidelity.record("/imu", 0, 0, 7), (0, None));
     }
 
     #[test]
@@ -226,7 +220,7 @@ mod tests {
 
     #[test]
     fn short_history_is_warned_once_per_interval() {
-        let start = Instant::now();
+        let start = 7;
         let mut fidelity = ReplayFidelity::default();
         assert!(fidelity.record_short_history("/kinematics", 0, 100_000_000, start).is_none());
         let first = fidelity
@@ -245,7 +239,7 @@ mod tests {
 
     #[test]
     fn samples_far_ahead_of_the_cut_are_warned_once_per_interval() {
-        let start = Instant::now();
+        let start = 7;
         let mut fidelity = ReplayFidelity::default();
         assert!(fidelity.record_time_base("/clock_in", 0, 5_000_000_000, start).is_none());
         let first = fidelity
@@ -257,16 +251,7 @@ mod tests {
         assert!(fidelity.record_time_base("/speed", 50, 5_000_000_000, later(start)).is_some());
     }
 
-    #[test]
-    fn the_warning_gate_lets_one_through_per_interval() {
-        let start = Instant::now();
-        let mut gate = WarningGate::default();
-        assert!(gate.due(start, WARNING_INTERVAL));
-        assert!(!gate.due(start, WARNING_INTERVAL));
-        assert!(gate.due(later(start), WARNING_INTERVAL));
-    }
-
-    fn later(start: Instant) -> Instant {
-        start.checked_add(WARNING_INTERVAL).expect("a later instant")
+    fn later(start: u64) -> u64 {
+        start.checked_add(WARNING_INTERVAL_NANOS).expect("a later time")
     }
 }

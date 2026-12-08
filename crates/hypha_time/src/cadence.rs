@@ -150,3 +150,40 @@ fn exact_time(nanos: i128) -> (Time, bool) {
     i64::try_from(nanos)
         .map_or((Time::from_nanos(i64::MAX), false), |exact| (Time::from_nanos(exact), true))
 }
+
+/// A limit on how often a repeated line is written: at most once per interval, counting the
+/// lines it held back. Safe to share between threads; it reads no clock, so the caller passes
+/// the host steady time and a test passes any time it likes.
+#[derive(Debug)]
+pub struct Throttle {
+    interval_nanos: u64,
+    /// Steady time before which no line is due. Zero before the first line.
+    next_nanos: core::sync::atomic::AtomicU64,
+    /// Lines held back since the last one that was due.
+    suppressed: core::sync::atomic::AtomicU64,
+}
+
+impl Throttle {
+    /// A throttle that lets one line through per `interval_nanos` of steady time.
+    #[must_use]
+    pub const fn new(interval_nanos: u64) -> Self {
+        Self {
+            interval_nanos,
+            next_nanos: core::sync::atomic::AtomicU64::new(0),
+            suppressed: core::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// `Some(held_back)` when a line is due at `now_nanos`, with the count of lines held back
+    /// since the last one; `None` when the line is held back, which it counts. Two threads
+    /// may both find a line due at the same moment; neither loses a count.
+    pub fn due(&self, now_nanos: u64) -> Option<u64> {
+        use core::sync::atomic::Ordering::Relaxed;
+        if now_nanos < self.next_nanos.load(Relaxed) {
+            self.suppressed.fetch_add(1, Relaxed);
+            return None;
+        }
+        self.next_nanos.store(now_nanos.saturating_add(self.interval_nanos), Relaxed);
+        Some(self.suppressed.swap(0, Relaxed))
+    }
+}

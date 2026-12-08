@@ -326,7 +326,7 @@ impl<'a> CallbackDispatcher<'a> {
     /// Call the callback of the subscription of `work`, timed as a callback is.
     fn run_sample(&mut self, work: &mut SampleWork) -> CallbackAction {
         let budget = callback_budget(self.node.slow_callback_ms, None);
-        let (warn_interval, set) = (self.warn_interval_nanos, self.set);
+        let set = self.set;
         let Some(registration) = self.find(work.attachment) else {
             // COVERAGE: the sample was received from this registration just before, and a
             // detach only marks it until the run ends; a missing one fails the run.
@@ -337,10 +337,9 @@ impl<'a> CallbackDispatcher<'a> {
             // COVERAGE: the sample came from a subscription, and a registration keeps its kind.
             return CallbackAction::Fail(Error::InvalidState);
         };
-        let (result, slow) =
-            timed(warnings, Subject::Topic(&subscriber.topic), budget, warn_interval, || {
-                invoke_data(callback, &work.sample, set)
-            });
+        let (result, slow) = timed(warnings, Subject::Topic(&subscriber.topic), budget, || {
+            invoke_data(callback, &work.sample, set)
+        });
         work.slow = slow;
         result
     }
@@ -503,10 +502,9 @@ impl<'a> CallbackDispatcher<'a> {
         let result = refused.unwrap_or_else(|| crate::cycle::step_end(cycle, self.set));
         if let Some((started, period)) = timing {
             let budget = callback_budget(self.node.slow_callback_ms, Some(period.unsigned_abs()));
-            let interval = self.warn_interval_nanos;
             let subject = Subject::Cycle(cycle.name());
             let slow = self.find(attachment).is_some_and(|registration| {
-                slow_since(&mut registration.warnings, started, subject, budget, interval)
+                slow_since(&mut registration.warnings, started, subject, budget)
             });
             self.count_slow(u64::from(slow));
         }

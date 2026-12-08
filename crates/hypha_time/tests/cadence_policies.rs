@@ -1,7 +1,7 @@
 //! The period kernel that serves `hypha_core::Timer`: expiry counting, rewinds,
 //! the epoch grid and the representable range.
 
-use hypha_time::{Cadence, Duration, Time};
+use hypha_time::{Cadence, Duration, Throttle, Time};
 
 fn ms(millis: i64) -> Time {
     Time::from_nanos(millis.saturating_mul(1_000_000))
@@ -118,5 +118,17 @@ fn a_grid_cadence_without_a_positive_period_falls_back_to_a_plain_one() {
         let plain = Cadence::new(period, ms(250));
         assert_eq!(grid.next_deadline(), plain.next_deadline(), "{period:?}");
         assert_eq!(grid.advance(ms(10_000)).expired, 0, "{period:?} never expires");
+    }
+}
+
+/// A throttle lets one line through per interval and counts the lines it held back, on the
+/// times the caller passes: the first line, those inside the interval, the line at its end.
+#[test]
+fn a_throttle_lets_one_line_through_per_interval_and_counts_the_rest() {
+    let throttle = Throttle::new(1_000);
+    let rows: [(u64, Option<u64>); 6] =
+        [(5, Some(0)), (6, None), (1_004, None), (1_005, Some(2)), (1_005, None), (9_000, Some(1))];
+    for (now, expected) in rows {
+        assert_eq!(throttle.due(now), expected, "at {now}");
     }
 }

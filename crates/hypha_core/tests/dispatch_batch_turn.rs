@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use hypha_core::dispatch::{BatchStep, BatchTurn, is_slow_callback, is_warning_due};
+use hypha_core::dispatch::{BatchStep, BatchTurn, is_slow_callback};
 
 #[test]
 fn a_fresh_turn_with_a_positive_batch_size_is_not_full() {
@@ -44,12 +44,4 @@ fn slow_callback_threshold_is_exclusive_and_zero_disables_it() {
     assert!(!is_slow_callback(Duration::from_millis(50), 0));
     assert!(!is_slow_callback(Duration::from_nanos(10), 10));
     assert!(is_slow_callback(Duration::from_nanos(11), 10));
-}
-
-#[test]
-fn warning_is_due_the_first_time_and_after_the_interval() {
-    let interval = Duration::from_secs(1);
-    assert!(is_warning_due(None, interval));
-    assert!(!is_warning_due(Some(Duration::from_millis(500)), interval));
-    assert!(is_warning_due(Some(Duration::from_secs(1)), interval));
 }
