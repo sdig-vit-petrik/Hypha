@@ -5,6 +5,7 @@ use super::super::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP};
 use super::super::{HyphaCallbackResult, HyphaStatus, Progression};
 use super::{Subject, record_action};
 use crate::status::CallbackAction;
+use hypha_core::port::PortError;
 
 /// What the run loop makes of one answer.
 #[derive(Debug, PartialEq, Eq)]
@@ -16,11 +17,13 @@ enum Read {
 
 /// The decision for `result` while the node runs or not.
 fn read(result: HyphaCallbackResult, running: bool) -> Read {
-    let mut failure = None;
-    match record_action(running, &mut failure, 7, CallbackAction::from(result)) {
+    match record_action(running, 7, CallbackAction::from(result)) {
         Progression::Continue => Read::Continue,
         Progression::Stop => Read::Stop,
-        Progression::Fail(_) => Read::Fail(failure.map_or(HyphaStatus::Ok, |(_, status)| status)),
+        Progression::Fail(PortError::Callback { status, .. }) => {
+            Read::Fail(HyphaStatus::from_i32(status))
+        }
+        Progression::Fail(_) => Read::Fail(HyphaStatus::Ok),
     }
 }
 

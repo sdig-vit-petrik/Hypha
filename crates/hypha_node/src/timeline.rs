@@ -85,6 +85,35 @@ pub trait Timeline: Send + Sync {
     fn commit(&self, node: &HyphaNode) -> Result<(), Error>;
 }
 
+/// One step a [`CycleClock`] asks the dispatcher to run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepRequest {
+    /// A step at the simulated deadline, with the inputs cut at it.
+    Replay {
+        /// The deadline, in nanoseconds of framework time.
+        deadline_nanos: i64,
+    },
+    /// A step of a rate cycle on host time, for its deadline. It is timed as a callback is,
+    /// against the budget of a cycle with `period_nanos`.
+    Host {
+        /// The deadline the step runs for, in nanoseconds.
+        deadline_nanos: i64,
+        /// The periods that passed since the previous step without one.
+        missed_periods: u64,
+        /// The period of the cycle, in nanoseconds.
+        period_nanos: i64,
+    },
+}
+
+/// What a [`CycleClock`] asks of the dispatcher next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClockTurn {
+    /// Run this step, then call `after_step`.
+    Step(StepRequest),
+    /// The clock has no step left in this turn. Anything but `Continue` ends the run.
+    End(Progression),
+}
+
 /// When one timer cycle of a `WaitSet` steps, and with which step calls: at its host
 /// deadline, at each expired deadline of its grid on simulated time, or when it drives
 /// `/clock` itself.
@@ -104,8 +133,22 @@ pub trait CycleClock: Send {
         cycle: &Cycle,
     ) -> Result<bool, HyphaStatus>;
 
-    /// Run the steps that the last `observe` found due.
-    fn run(&mut self, steps: &mut StepRunner<'_, '_>) -> Progression;
+    /// The next step of the turn, after the last `observe` found steps due, or the end of
+    /// the turn. A clock keeps its place between calls, in itself. The dispatcher runs the
+    /// step it asks for, tells the clock its [`after_step`](Self::after_step), and asks
+    /// again.
+    fn next_step(&mut self, steps: &mut StepRunner<'_, '_>) -> ClockTurn;
+
+    /// The step that [`next_step`](Self::next_step) asked for has run, and `decision` is
+    /// what its answer asks of the run. Return the decision that goes on: anything but
+    /// `Continue` ends the turn. A clock that has more to do after a step does it here.
+    fn after_step(
+        &mut self,
+        _steps: &mut StepRunner<'_, '_>,
+        decision: Progression,
+    ) -> Progression {
+        decision
+    }
 
     /// Whether due steps are left over from a sliced turn: the next turn starts at once.
     fn sliced(&self) -> bool {

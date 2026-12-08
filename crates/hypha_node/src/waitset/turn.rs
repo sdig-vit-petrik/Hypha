@@ -83,7 +83,7 @@ impl CallbackDispatcher<'_> {
                         last = Some(value);
                         BatchStep::Accepted
                     }
-                    Err(status) => return Err(fail_with(&mut self.failure, 0, status)),
+                    Err(status) => return Err(fail_with(0, status)),
                 },
                 Ok(None) | Err(ReceiveFailure::Transport(_)) => BatchStep::Exhausted,
                 // COVERAGE: a framework input carries frames of the node's own peers, which
@@ -123,7 +123,7 @@ impl CallbackDispatcher<'_> {
             if let Err(status) = drained {
                 // COVERAGE: the drain fails only when a source's receive fails on a corrupt
                 // segment, or inside a step; the run then fails with that status.
-                return fail_with(&mut self.failure, attachment, status);
+                return fail_with(attachment, status);
             }
         }
         Progression::Continue

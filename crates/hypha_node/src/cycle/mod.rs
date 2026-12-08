@@ -44,5 +44,5 @@ pub use state::{
 pub(crate) use state::{CycleList, InputCounts};
 pub use step_cycle::{HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create};
 pub use tick::cycle_tick;
-pub(crate) use tick::{cycle_timer_tick, report_time_base};
+pub(crate) use tick::{report_time_base, step_begin, step_end, step_run};
 pub(crate) use types::StepCall;

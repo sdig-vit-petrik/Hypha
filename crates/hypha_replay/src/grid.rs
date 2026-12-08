@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use crate::rules::replay_steps::{Step, Window, join_windows, window_steps};
+use crate::rules::replay_steps::{Step, Steps, Window, join_windows, window_steps};
 use hypha_cycle::timer_schedule::nth_deadline;
 use hypha_cycle::timer_schedule::replay_periods;
 
@@ -16,7 +16,9 @@ use hypha_cycle::TIME_BASE_BOUND_PERIODS;
 use hypha_node::cycle::Cycle;
 use hypha_node::node::HyphaNode;
 use hypha_node::status::HyphaStatus;
-use hypha_node::timeline::{CycleClock, Progression, StepRunner, observe_with_delta};
+use hypha_node::timeline::{
+    ClockTurn, CycleClock, Progression, StepRequest, StepRunner, observe_with_delta,
+};
 
 /// The most steps a replay cycle runs in one `WaitSet` turn.
 const MAX_STEPS_PER_TURN: u64 = 1024;
@@ -34,16 +36,61 @@ pub(crate) struct GridClock {
     /// The expired deadlines the last observation found: `periods` of them from
     /// `first_nanos`, which may be zero when only `deferred` is due.
     due: Option<Window>,
+    /// The window the turn is stepping through, from the first step to its end.
+    walk: Option<Walk>,
+}
+
+/// The place of a turn in its window of expired deadlines.
+struct Walk {
+    window: Window,
+    steps: Steps,
+    /// The steps that have run.
+    ran: u64,
+    /// When the turn began stepping, for its slice.
+    started: Instant,
 }
 
 impl GridClock {
     /// The clock of a grid `timer`, with no deadline left over.
     pub(crate) const fn new(timer: hypha_core::timer::Timer) -> Self {
-        Self { timer, deferred: None, due: None }
+        Self { timer, deferred: None, due: None, walk: None }
     }
 
     fn period_nanos(&self) -> i64 {
         self.timer.period().nanos()
+    }
+
+    /// Begin the turn on the `due` window: drain the inputs once, report the time base, and
+    /// join the deadlines a sliced turn left to the new ones. `None` when no step is due.
+    ///
+    /// # Errors
+    /// The decision that ends the run.
+    fn open_walk(
+        &mut self,
+        steps: &mut StepRunner<'_, '_>,
+        due: Window,
+    ) -> Result<Option<Walk>, Progression> {
+        let Window { first_nanos, periods } = due;
+        let period_nanos = self.period_nanos();
+        let cycle = steps.cycle();
+        if let Err(status) = steps.drain_inputs() {
+            return Err(steps.fail(status));
+        }
+        let fresh = (periods > 0).then_some(Window { first_nanos, periods });
+        if periods > MAX_STEPS_PER_TURN {
+            let last_nanos = nth_deadline(first_nanos, period_nanos, periods.saturating_sub(1));
+            log::info!(target: "hypha", "hypha: cycle '{}' steps {periods} periods for a forward jump of /clock from {first_nanos} ns to {} ns", cycle.name(), last_nanos.unwrap_or(i64::MAX));
+        }
+        if let Some(last) = periods.checked_sub(1) {
+            report_counted(steps, nth_deadline(first_nanos, period_nanos, last), period_nanos);
+        }
+        let window = match join_windows(self.deferred.take(), fresh, period_nanos) {
+            Ok(Some(window)) => window,
+            Ok(None) => return Ok(None),
+            Err(_) => return Err(steps.fail(HyphaStatus::InvalidState)),
+        };
+        let steps = window_steps(window, period_nanos);
+        Ok(Some(Walk { window, steps, ran: 0, started: Instant::now() }))
     }
 }
 
@@ -55,6 +102,7 @@ impl CycleClock for GridClock {
         cycle: &Cycle,
     ) -> Result<bool, HyphaStatus> {
         self.due = None;
+        self.walk = None;
         if self.timer.awaiting_anchor() {
             // Nothing fires before the first clock value sets the phase.
             if !hypha_time::sim_time_has_value() {
@@ -78,58 +126,66 @@ impl CycleClock for GridClock {
         Ok(true)
     }
 
-    /// Run the expired deadlines, one step each. The inputs are drained once, and every
-    /// step then captures the samples stamped before its own deadline.
-    fn run(&mut self, steps: &mut StepRunner<'_, '_>) -> Progression {
-        let Some(Window { first_nanos, periods }) = self.due.take() else {
-            return Progression::Continue;
-        };
-        let period_nanos = self.period_nanos();
-        let cycle = steps.cycle();
-        if let Err(status) = steps.drain_inputs() {
-            return steps.fail(status);
-        }
-        let fresh = (periods > 0).then_some(Window { first_nanos, periods });
-        if periods > MAX_STEPS_PER_TURN {
-            let last_nanos = nth_deadline(first_nanos, period_nanos, periods.saturating_sub(1));
-            log::info!(target: "hypha", "hypha: cycle '{}' steps {periods} periods for a forward jump of /clock from {first_nanos} ns to {} ns", cycle.name(), last_nanos.unwrap_or(i64::MAX));
-        }
-        if let Some(last) = periods.checked_sub(1) {
-            report_counted(steps, nth_deadline(first_nanos, period_nanos, last), period_nanos);
-        }
-        let window = match join_windows(self.deferred.take(), fresh, period_nanos) {
-            Ok(Some(window)) => window,
-            Ok(None) => return Progression::Continue,
-            Err(_) => return steps.fail(HyphaStatus::InvalidState),
-        };
-        let started = Instant::now();
-        let mut ran: u64 = 0;
-        for step in window_steps(window, period_nanos) {
-            let Ok(Step { deadline }) = step else {
-                return steps.fail(HyphaStatus::InvalidState);
+    /// The next expired deadline to step. The first call of a turn drains the inputs once;
+    /// every step then captures the samples stamped before its own deadline.
+    fn next_step(&mut self, steps: &mut StepRunner<'_, '_>) -> ClockTurn {
+        if self.walk.is_none() {
+            let Some(due) = self.due.take() else {
+                return ClockTurn::End(Progression::Continue);
             };
-            // A step may detach its own cycle's registration: no further step then.
-            if steps.is_detached() {
-                return Progression::Continue;
+            match self.open_walk(steps, due) {
+                Ok(walk) => self.walk = walk,
+                Err(decision) => return ClockTurn::End(decision),
             }
-            let slice_is_over = ran >= MAX_STEPS_PER_TURN || started.elapsed() >= STEP_SLICE_BUDGET;
-            if ran > 0 && slice_is_over {
-                // Keep the deadlines after the first `ran` for the next turn.
-                let Some(first_nanos) = nth_deadline(window.first_nanos, period_nanos, ran) else {
-                    return steps.fail(HyphaStatus::InvalidState);
-                };
-                let periods = window.periods.saturating_sub(ran);
-                self.deferred = Some(Window { first_nanos, periods });
-                return Progression::Continue;
-            }
-            // One replay step at `deadline`, with the inputs cut at that deadline.
-            let decision = steps.step_at(deadline);
-            if decision != Progression::Continue {
-                return decision;
-            }
-            ran = ran.saturating_add(1);
         }
-        Progression::Continue
+        let Some(walk) = self.walk.as_mut() else {
+            return ClockTurn::End(Progression::Continue);
+        };
+        let period_nanos = self.timer.period().nanos();
+        let Some(step) = walk.steps.next() else {
+            self.walk = None;
+            return ClockTurn::End(Progression::Continue);
+        };
+        let Ok(Step { deadline }) = step else {
+            self.walk = None;
+            return ClockTurn::End(steps.fail(HyphaStatus::InvalidState));
+        };
+        // A step may detach its own cycle's registration: no further step then.
+        if steps.is_detached() {
+            self.walk = None;
+            return ClockTurn::End(Progression::Continue);
+        }
+        let slice_is_over =
+            walk.ran >= MAX_STEPS_PER_TURN || walk.started.elapsed() >= STEP_SLICE_BUDGET;
+        if walk.ran > 0 && slice_is_over {
+            // Keep the deadlines after the first `ran` for the next turn.
+            let first = nth_deadline(walk.window.first_nanos, period_nanos, walk.ran);
+            let periods = walk.window.periods.saturating_sub(walk.ran);
+            self.walk = None;
+            let Some(first_nanos) = first else {
+                return ClockTurn::End(steps.fail(HyphaStatus::InvalidState));
+            };
+            self.deferred = Some(Window { first_nanos, periods });
+            return ClockTurn::End(Progression::Continue);
+        }
+        // One replay step at `deadline`, with the inputs cut at that deadline.
+        ClockTurn::Step(StepRequest::Replay { deadline_nanos: deadline })
+    }
+
+    /// Count the step that ran, or give up the window when its answer ends the turn.
+    fn after_step(
+        &mut self,
+        _steps: &mut StepRunner<'_, '_>,
+        decision: Progression,
+    ) -> Progression {
+        if decision != Progression::Continue {
+            self.walk = None;
+            return decision;
+        }
+        if let Some(walk) = self.walk.as_mut() {
+            walk.ran = walk.ran.saturating_add(1);
+        }
+        decision
     }
 
     fn host_deadline(&self) -> Option<i64> {

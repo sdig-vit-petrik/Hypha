@@ -15,8 +15,8 @@ use hypha_node::cycle::{Cycle, DriverSetup};
 use hypha_node::node::HyphaNode;
 use hypha_node::status::{Error, HyphaStatus};
 use hypha_node::timeline::{
-    CycleClock, FrameworkInput, FrameworkOutput, FrameworkTopic, Progression, Received, StepRunner,
-    topic_has_live_publisher,
+    ClockTurn, CycleClock, FrameworkInput, FrameworkOutput, FrameworkTopic, Progression, Received,
+    StepRequest, StepRunner, topic_has_live_publisher,
 };
 use hypha_node::waitset::HyphaWaitSet;
 
@@ -36,6 +36,10 @@ pub(crate) struct DriverClock {
     lockstep: bool,
     clock: FrameworkOutput,
     progress: FrameworkInput,
+    /// The value `/clock` takes once the step the turn asked for has run.
+    announce: Option<i64>,
+    /// The turn's step has run: the turn ends.
+    stepped: bool,
 }
 
 impl Drop for DriverClock {
@@ -96,7 +100,7 @@ impl DriverClock {
         let progress = FrameworkInput::open(node, crate::progress::PROGRESS, depth)?;
         hypha_node::clock::clock_enable_sim_time(setup.options.start_nanos)?;
         // From here a failure drops the driver, which turns simulated time off again.
-        Ok(Self { schedule, lockstep, clock, progress })
+        Ok(Self { schedule, lockstep, clock, progress, announce: None, stepped: false })
     }
 }
 
@@ -112,14 +116,32 @@ impl CycleClock for DriverClock {
     }
 
     /// One turn of the driver: read the reports, then step, announce, wait or fail as its
-    /// schedule says.
-    fn run(&mut self, steps: &mut StepRunner<'_, '_>) -> Progression {
-        self.turn(steps).unwrap_or_else(|status| steps.fail(status))
+    /// schedule says. A step is the whole turn; `/clock` is published after it.
+    fn next_step(&mut self, steps: &mut StepRunner<'_, '_>) -> ClockTurn {
+        if std::mem::take(&mut self.stepped) {
+            return ClockTurn::End(Progression::Continue);
+        }
+        self.turn(steps).unwrap_or_else(|status| ClockTurn::End(steps.fail(status)))
+    }
+
+    /// Publish `/clock` for the step that ran, unless its answer ends the run.
+    fn after_step(&mut self, steps: &mut StepRunner<'_, '_>, decision: Progression) -> Progression {
+        let Some(deadline) = self.announce.take() else {
+            return decision;
+        };
+        if decision != Progression::Continue {
+            return decision;
+        }
+        self.stepped = true;
+        match publish_clock(self, deadline) {
+            Ok(()) => Progression::Continue,
+            Err(status) => steps.fail(status),
+        }
     }
 }
 
 impl DriverClock {
-    fn turn(&mut self, steps: &mut StepRunner<'_, '_>) -> Result<Progression, Error> {
+    fn turn(&mut self, steps: &mut StepRunner<'_, '_>) -> Result<ClockTurn, Error> {
         let cycle = steps.cycle();
         let own = hypha_node::node::node_name(steps.node());
         let state = self;
@@ -147,14 +169,14 @@ impl DriverClock {
             }
         }
         match state.schedule.next(Instant::now()) {
-            DriverAction::Wait => Ok(Progression::Continue),
+            DriverAction::Wait => Ok(ClockTurn::End(Progression::Continue)),
             DriverAction::Exhausted => {
                 log::error!(target: "hypha", "hypha: clock driver '{}': the next clock value is not representable", cycle.name());
                 Err(Error::InvalidState)
             }
             DriverAction::Announce { value } => {
                 publish_clock(state, value)?;
-                Ok(Progression::Continue)
+                Ok(ClockTurn::End(Progression::Continue))
             }
             DriverAction::Unsettled { busy } => {
                 log::error!(target: "hypha", "hypha: clock driver '{}': a /clock value does not settle: '{}' still send or hold steps at it after {} rounds, and no clock rises: a loop with no delay", cycle.name(), busy.join("', '"), crate::rules::clock_barrier::MAX_FRUITLESS_ROUNDS);
@@ -171,12 +193,8 @@ impl DriverClock {
             DriverAction::Step { deadline } => {
                 hypha_node::clock::clock_set_sim_time(deadline)?;
                 steps.drain_inputs()?;
-                let decision = steps.step_at(deadline);
-                if decision != Progression::Continue {
-                    return Ok(decision);
-                }
-                publish_clock(state, deadline)?;
-                Ok(Progression::Continue)
+                state.announce = Some(deadline);
+                Ok(ClockTurn::Step(StepRequest::Replay { deadline_nanos: deadline }))
             }
         }
     }
