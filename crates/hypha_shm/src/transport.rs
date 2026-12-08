@@ -20,9 +20,10 @@ use crate::wake::{Doorbell, Graph, Waker, WatchMark};
 /// The first buffer size of a growable publisher that names none.
 const GROWABLE_INITIAL_PAYLOAD: usize = 4096;
 
-/// How often a publisher opens its stream again when the stream is removed before the port
-/// is placed.
-const STREAM_ATTEMPTS: usize = 3;
+/// How often a publisher prepares its segment with no registry lock and finds its stream
+/// removed before the port is placed. The next try keeps the lock from the open of the
+/// stream to the placing of the port, where no port can leave and take the stream with it.
+const UNLOCKED_ATTEMPTS: usize = 3;
 
 /// The size of a pool from which its line is an info message at start, not a debug one.
 const NOTEWORTHY_POOL_BYTES: u64 = 1 << 20;
@@ -254,8 +255,10 @@ impl Transport {
     }
 
     /// Open the stream of `spec`, then create its publisher: the registry is locked to open
-    /// the stream and again to place the port, never while the segment is reserved. A stream
-    /// removed in between is opened again, a few times.
+    /// the stream and again to place the port, not while the segment is reserved. A stream
+    /// removed in between is opened again. After [`UNLOCKED_ATTEMPTS`] such removals (nodes
+    /// that leave the topic one after another) the lock is kept across the reservation
+    /// once, so a publisher is never refused for the churn of others.
     fn create_publisher(
         &self,
         spec: &TopicSpec,
@@ -264,13 +267,13 @@ impl Transport {
         initial_payload: usize,
         bounded_deployment: bool,
     ) -> Result<Publisher, PortError> {
-        for _ in 0..STREAM_ATTEMPTS {
+        for attempt in 0..=UNLOCKED_ATTEMPTS {
             // Declared before the lock, so on an early return it drops after it.
             let schema_release = crate::schema::SchemaRelease::new(stream);
-            let control = {
-                let registry = Registry::lock(self.session.directory(), Access::Write)?;
-                Control::open_or_create(&registry, stream, &spec.qos, true, self.session.name())?
-            };
+            let registry = Registry::lock(self.session.directory(), Access::Write)?;
+            let control =
+                Control::open_or_create(&registry, stream, &spec.qos, true, self.session.name())?;
+            let held = (attempt == UNLOCKED_ATTEMPTS).then_some(registry);
             let policy = control.policy().clone();
             announce_pool(spec, &policy, max_payload, initial_payload, bounded_deployment);
             let settings = PublisherSettings {
@@ -283,11 +286,17 @@ impl Transport {
                 max_loans: spec.loaned_samples,
                 preallocate_all: bounded_deployment,
             };
-            if let Some(publisher) = Publisher::create(settings, schema_release)? {
+            if let Some(publisher) = Publisher::create(settings, schema_release, held)? {
                 return Ok(publisher);
             }
         }
-        Err(crate::registry::failed("cannot create a publisher", "its stream keeps being removed"))
+        // COVERAGE: the last try holds the registry write lock from the open of the stream
+        // to the placing of the port, and a stream is removed only under that lock; only a
+        // process that removes files without it makes this line run.
+        Err(crate::registry::failed(
+            "cannot create a publisher",
+            "its stream was removed under the lock",
+        ))
     }
 
     /// Create a subscriber for `spec`.

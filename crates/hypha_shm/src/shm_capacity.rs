@@ -52,13 +52,13 @@ pub(crate) fn check(topic: &str, samples: usize, payload: usize) {
         Fit::Fits => {}
         Fit::LargeShare => log::warn!(target: "hypha/transport",
             "hypha_shm: topic '{topic}': a full publisher pool takes {need} bytes of the {total} bytes of \
-             /dev/shm ({samples} samples of {payload} bytes), more than {LARGE_SHARE_PERCENT} %, and the other \
+             {SHM_DIR} ({samples} samples of {payload} bytes), more than {LARGE_SHARE_PERCENT} %, and the other \
              topics of the domain share it. Lower the topic's payload limit or its policy's subscribers or depth, \
-             or enlarge /dev/shm (container: shm_size or the tmpfs volume)."),
+             or enlarge {SHM_DIR} (container: shm_size or the tmpfs volume)."),
         Fit::Shortfall => log::warn!(target: "hypha/transport",
             "hypha_shm: topic '{topic}': a full publisher pool needs {need} bytes of shared memory \
-             ({samples} samples of {payload} bytes); /dev/shm has {free} bytes free. Slots are reserved as they \
-             are used: a loan fails when none is left. Enlarge /dev/shm (container: shm_size or the tmpfs \
+             ({samples} samples of {payload} bytes); {SHM_DIR} has {free} bytes free. Slots are reserved as they \
+             are used: a loan fails when none is left. Enlarge {SHM_DIR} (container: shm_size or the tmpfs \
              volume) or lower the topic's payload limit."),
     }
 }

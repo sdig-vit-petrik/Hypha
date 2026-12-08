@@ -69,9 +69,37 @@ impl<'a> Ring<'a> {
 
     /// True while the ring holds no entry a pop can take: it is empty, or corrupt (SHM-R5).
     pub(crate) fn is_empty(&self) -> bool {
-        let head = self.head.load(Ordering::Acquire);
-        let tail = self.tail.load(Ordering::Acquire);
-        !self.holds(tail.wrapping_sub(head))
+        self.counters(|| {}).is_none()
+    }
+
+    /// The head and the count of held entries, when a pop can take one: `None` for a ring
+    /// that is empty or corrupt (SHM-R5).
+    ///
+    /// The two counters are two reads. A push into a full ring evicts and appends between
+    /// them, so a head read before it and a tail read after it are more than the capacity
+    /// apart although the ring never held that many. The head is therefore read again:
+    /// a head that did not move means the tail was read while it stood, and the difference
+    /// is a count the ring held. A head that moved is read again, at most once per entry of
+    /// the capacity, since a ring of intact words loses the head that often at most while
+    /// its tail stands; a head that still moves then is a peer's, and the ring gives nothing.
+    /// `between` runs between the read of the head and of the tail, for the interleaving tests.
+    fn counters(&self, mut between: impl FnMut()) -> Option<(u64, u64)> {
+        let mut head = self.head.load(Ordering::Acquire);
+        let mut moved = 0_u64;
+        loop {
+            between();
+            let tail = self.tail.load(Ordering::Acquire);
+            let again = self.head.load(Ordering::Acquire);
+            if again == head {
+                let count = tail.wrapping_sub(head);
+                return self.holds(count).then_some((head, count));
+            }
+            if moved >= self.capacity() {
+                return None;
+            }
+            moved = moved.saturating_add(1);
+            head = again;
+        }
     }
 
     /// True for a count of held entries a push or pop can leave: one up to the capacity.
@@ -149,18 +177,19 @@ impl<'a> Ring<'a> {
     /// Subscriber: take the oldest entry, or `None` when the ring is empty or corrupt
     /// (SHM-R5).
     pub(crate) fn pop(&self) -> Option<u64> {
-        self.pop_interleaved(|| {})
+        self.pop_interleaved(|| {}, || {})
     }
 
-    /// [`Self::pop`] with `between` run after the entry is read and before it is taken:
-    /// the interleaving tests put a push there.
-    fn pop_interleaved(&self, mut between: impl FnMut()) -> Option<u64> {
+    /// [`Self::pop`] with `between_reads` run between the reads of the two counters, and
+    /// `between` run after the entry is read and before it is taken: the interleaving tests
+    /// put a push there.
+    fn pop_interleaved(
+        &self,
+        mut between_reads: impl FnMut(),
+        mut between: impl FnMut(),
+    ) -> Option<u64> {
         loop {
-            let head = self.head.load(Ordering::Acquire);
-            let tail = self.tail.load(Ordering::Acquire);
-            if !self.holds(tail.wrapping_sub(head)) {
-                return None;
-            }
+            let (head, _) = self.counters(&mut between_reads)?;
             let entry = self.entry(head)?.load(Ordering::Relaxed);
             between();
             let taken = self
@@ -235,15 +264,79 @@ mod tests {
         ring.push(2, 11, |_| {});
         let evicted = RefCell::new(Vec::new());
         let mut pushed = false;
-        let popped = ring.pop_interleaved(|| {
-            if !std::mem::replace(&mut pushed, true) {
-                ring.push(2, 12, |old| evicted.borrow_mut().push(old));
-            }
-        });
+        let popped = ring.pop_interleaved(
+            || {},
+            || {
+                if !std::mem::replace(&mut pushed, true) {
+                    ring.push(2, 12, |old| evicted.borrow_mut().push(old));
+                }
+            },
+        );
         assert_eq!(evicted.into_inner(), [10], "the publisher took the oldest");
         assert_eq!(popped, Some(11), "the pop retried and took the next");
         assert_eq!(ring.pop(), Some(12));
         assert_eq!(ring.pop(), None);
+    }
+
+    /// A push into a full ring between a pop's reads of the head and of the tail moves both
+    /// counters. The pop reads them again and takes the oldest entry that is left; it does
+    /// not take the full ring for a corrupt one and give nothing (#743).
+    #[test]
+    fn a_pop_whose_reads_straddle_a_push_into_a_full_ring_still_takes_an_entry() {
+        let words = words(2);
+        let ring = Ring::new(&words).expect("ring");
+        ring.push(2, 10, |_| {});
+        ring.push(2, 11, |_| {});
+        let evicted = RefCell::new(Vec::new());
+        let mut pushed = false;
+        let popped = ring.pop_interleaved(
+            || {
+                if !std::mem::replace(&mut pushed, true) {
+                    ring.push(2, 12, |old| evicted.borrow_mut().push(old));
+                }
+            },
+            || {},
+        );
+        assert_eq!(evicted.into_inner(), [10], "the push evicted the oldest");
+        assert_eq!(popped, Some(11), "the pop read the counters again");
+        assert_eq!((ring.pop(), ring.pop()), (Some(12), None));
+    }
+
+    /// The same straddle seen by `is_empty`: a full ring is never reported empty.
+    #[test]
+    fn a_full_ring_is_not_empty_while_a_push_evicts() {
+        let words = words(1);
+        let ring = Ring::new(&words).expect("ring");
+        ring.push(1, 10, |_| {});
+        let mut pushed = false;
+        let counters = ring.counters(|| {
+            if !std::mem::replace(&mut pushed, true) {
+                ring.push(1, 11, |_| {});
+            }
+        });
+        assert_eq!(counters.map(|(_, held)| held), Some(1), "one entry, read consistently");
+        assert!(!ring.is_empty());
+    }
+
+    /// SHM-R5: a peer that moves the head at every read gives the pop no consistent pair of
+    /// counters; after one more try than the capacity the pop gives nothing and returns.
+    #[test]
+    fn a_head_that_moves_at_every_read_ends_the_pop() {
+        let words = words(3);
+        let ring = Ring::new(&words).expect("ring");
+        for slot in 0..3 {
+            ring.push(3, slot, |_| {});
+        }
+        let mut moves = 0_u64;
+        let popped = ring.pop_interleaved(
+            || {
+                moves = moves.wrapping_add(1);
+                words[HEAD].store(moves & 1, Ordering::Relaxed);
+            },
+            || {},
+        );
+        assert_eq!(popped, None);
+        assert_eq!(moves, 4, "the capacity plus one reads");
     }
 
     /// SHM-R1: an eviction that read the oldest entry loses it to a pop that takes it

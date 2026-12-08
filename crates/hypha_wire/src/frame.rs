@@ -64,6 +64,91 @@ pub struct FrameHeader {
     pub crc: u32,
 }
 
+impl FrameHeader {
+    /// The bytes of a stored header: every field, little-endian.
+    pub const ENCODED_LEN: usize = 56;
+
+    /// Write the header into the first [`Self::ENCODED_LEN`] bytes of `out`: magic, flags,
+    /// the five metadata fields, the CRC and `payload_len`. A shorter `out` takes the fields
+    /// that fit whole.
+    pub fn write_to(&self, out: &mut [u8]) {
+        // Destructured in full: a field added to the header does not compile until it is
+        // stored here and read in `read_from`.
+        let Self { magic, flags, metadata, payload_len, crc } = *self;
+        let FrameMetadata {
+            schema_hash,
+            publisher_id,
+            sequence,
+            transport_sent_nanos,
+            framework_sent_nanos,
+        } = metadata;
+        let mut rest = put_whole(out, magic.to_le_bytes());
+        rest = put_whole(rest, flags.to_le_bytes());
+        for field in
+            [schema_hash, publisher_id, sequence, transport_sent_nanos, framework_sent_nanos]
+        {
+            rest = put_whole(rest, field.to_le_bytes());
+        }
+        rest = put_whole(rest, crc.to_le_bytes());
+        put_whole(rest, payload_len.to_le_bytes());
+    }
+
+    /// The header [`Self::write_to`] stored at the front of `bytes`. A field that `bytes` is
+    /// too short to hold reads as zero, and [`verify`] refuses such a header by its magic or
+    /// its CRC.
+    #[must_use]
+    pub fn read_from(bytes: &[u8]) -> Self {
+        let (magic, rest) = take(bytes);
+        let (flags, rest) = take(rest);
+        let (schema_hash, rest) = take(rest);
+        let (publisher_id, rest) = take(rest);
+        let (sequence, rest) = take(rest);
+        let (transport_sent_nanos, rest) = take(rest);
+        let (framework_sent_nanos, rest) = take(rest);
+        let (crc, rest) = take(rest);
+        let (payload_len, _) = take(rest);
+        Self {
+            magic: u32::from_le_bytes(magic),
+            flags: u32::from_le_bytes(flags),
+            metadata: FrameMetadata {
+                schema_hash: u64::from_le_bytes(schema_hash),
+                publisher_id: u64::from_le_bytes(publisher_id),
+                sequence: u64::from_le_bytes(sequence),
+                transport_sent_nanos: u64::from_le_bytes(transport_sent_nanos),
+                framework_sent_nanos: u64::from_le_bytes(framework_sent_nanos),
+            },
+            payload_len: u32::from_le_bytes(payload_len),
+            crc: u32::from_le_bytes(crc),
+        }
+    }
+}
+
+// The stored header is the covered fields and the CRC.
+const _: () = assert!(
+    FrameHeader::ENCODED_LEN == COVERED_HEADER_LEN + size_of::<u32>(),
+    "the stored header length disagrees with the fields of the header"
+);
+
+/// Write `bytes` at the front of `rest` when they fit whole, and return the bytes after them.
+fn put_whole<const N: usize>(rest: &mut [u8], bytes: [u8; N]) -> &mut [u8] {
+    match rest.split_first_chunk_mut::<N>() {
+        Some((head, tail)) => {
+            *head = bytes;
+            tail
+        }
+        None => &mut [],
+    }
+}
+
+/// The first `N` bytes of `bytes` and the bytes after them; zeros and nothing when `bytes`
+/// is shorter.
+fn take<const N: usize>(bytes: &[u8]) -> ([u8; N], &[u8]) {
+    match bytes.split_first_chunk::<N>() {
+        Some((head, tail)) => (*head, tail),
+        None => ([0; N], &[]),
+    }
+}
+
 /// Errors raised while parsing a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseError {

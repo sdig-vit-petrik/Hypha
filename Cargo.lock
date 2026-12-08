@@ -1386,7 +1386,6 @@ name = "hypha_cycle"
 version = "0.3.0"
 dependencies = [
  "hypha_core",
- "hypha_msgs",
  "hypha_time",
  "hypha_wire",
  "log",
@@ -1401,12 +1400,9 @@ dependencies = [
  "hypha_core",
  "hypha_cycle",
  "hypha_log",
- "hypha_msggen",
- "hypha_msgs",
  "hypha_node",
  "hypha_replay",
  "hypha_testkit",
- "hypha_wire",
  "libc",
  "log",
 ]
@@ -1467,7 +1463,6 @@ dependencies = [
  "hypha_fieldbus",
  "hypha_log",
  "hypha_msgdef",
- "hypha_msggen",
  "hypha_msgs",
  "hypha_replay",
  "hypha_shm",

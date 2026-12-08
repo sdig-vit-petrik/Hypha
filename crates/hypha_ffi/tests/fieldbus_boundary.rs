@@ -173,6 +173,53 @@ fn advertise_door_status(node: *mut HyphaNode) -> *mut HyphaPublisher {
     peer
 }
 
+/// An `out` that overlaps `input` is refused before any read or write; one that only touches
+/// it is not. `dataset` is a valid dataset of the plan.
+///
+/// # Safety
+/// `plan` is a live plan of the door status route.
+unsafe fn refuses_overlapping_buffers(plan: *mut HyphaFieldbusPlan, dataset: &[u8; 12]) {
+    // SAFETY: every pointer is into `buffer`, which is live and sized as passed.
+    unsafe {
+        let mut buffer = [0_u8; 39];
+        buffer[..12].copy_from_slice(dataset);
+        let base = buffer.as_mut_ptr();
+        let mut written = 0_usize;
+        for (offset, status) in
+            [(0, HyphaStatus::InvalidArgument), (11, HyphaStatus::InvalidArgument)]
+        {
+            let rx =
+                hypha_fieldbus_execute_rx(plan, base, 12, base.add(offset), 27, &raw mut written);
+            assert_eq!((rx, written), (status, 0), "rx out at {offset}");
+        }
+        let rx = hypha_fieldbus_execute_rx(plan, base, 12, base.add(12), 27, &raw mut written);
+        assert_eq!((rx, written), (HyphaStatus::Ok, 27), "an out that touches the input");
+        // The message the receive wrote is at 12..39.
+        for offset in [1, 27] {
+            let tx = hypha_fieldbus_execute_tx(
+                plan,
+                base.add(12),
+                27,
+                base.add(offset),
+                12,
+                &raw mut written,
+            );
+            assert_eq!((tx, written), (HyphaStatus::InvalidArgument, 27), "tx out at {offset}");
+        }
+        let tx = hypha_fieldbus_execute_tx(plan, base.add(12), 27, base, 12, &raw mut written);
+        assert_eq!((tx, written), (HyphaStatus::Ok, 12), "an out that touches the input");
+        // A null or an oversized `out` is refused whatever its capacity.
+        assert_eq!(
+            hypha_fieldbus_execute_rx(plan, base, 12, null_mut(), 27, &raw mut written),
+            HyphaStatus::InvalidArgument
+        );
+        assert_eq!(
+            hypha_fieldbus_execute_rx(plan, base, 12, base.add(12), usize::MAX, &raw mut written),
+            HyphaStatus::InvalidArgument
+        );
+    }
+}
+
 #[test]
 fn each_refused_translation_has_its_status() {
     let node = common::create_unique_node("fieldbus_boundary");
@@ -247,6 +294,7 @@ fn each_refused_translation_has_its_status() {
             ),
             HyphaStatus::InvalidArgument
         );
+        refuses_overlapping_buffers(plan, &dataset);
         assert_eq!(
             hypha_fieldbus_plan_compile(node, manifest, 5, &raw mut plan),
             HyphaStatus::InvalidArgument

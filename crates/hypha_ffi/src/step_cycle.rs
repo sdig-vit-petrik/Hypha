@@ -14,7 +14,8 @@ use hypha_node::{
 };
 
 use crate::boundary::{
-    borrow_bytes, borrow_str, handle_mut, handle_ref, read_in, take_box, try_guard, write_out,
+    borrow_bytes, borrow_slice, borrow_str, handle_mut, handle_ref, read_in, take_box, try_guard,
+    write_out,
 };
 
 /// Refuse every call of a library built without the step harness (the `testing` feature),
@@ -325,6 +326,7 @@ pub const HYPHA_STEP_SET_STAGNANT: u32 = 3;
 pub const HYPHA_STEP_SET_NOT_STAGNANT: u32 = 4;
 
 /// Borrow `count` payload slices from `payloads` (may be null when `count` is 0).
+/// `InvalidArgument` for a null `payloads` with a `count`, or a `count` no slice can have.
 ///
 /// # Safety
 /// `payloads` must point to `count` valid `HyphaStepPayload` entries when `count > 0`.
@@ -332,15 +334,9 @@ unsafe fn borrow_payloads<'a>(
     payloads: *const HyphaStepPayload,
     count: usize,
 ) -> Result<Vec<&'a [u8]>, HyphaStatus> {
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-    if payloads.is_null() {
-        return Err(HyphaStatus::InvalidArgument);
-    }
     // SAFETY: Caller guarantees `payloads` points to `count` initialized entries.
-    let items = unsafe { std::slice::from_raw_parts(payloads, count) };
-    let mut borrowed = Vec::with_capacity(count);
+    let items = unsafe { borrow_slice(payloads, count) }?;
+    let mut borrowed = Vec::with_capacity(items.len());
     for item in items {
         let bytes = if item.len == 0 {
             &[][..]

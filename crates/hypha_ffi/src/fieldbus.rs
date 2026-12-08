@@ -19,8 +19,8 @@ use hypha_node::safe::{
 use hypha_node::status::HyphaStatus;
 
 use crate::boundary::{
-    borrow_bytes, borrow_bytes_mut, borrow_str, handle_mut, handle_ref, require_non_null, take_box,
-    try_guard, write_out,
+    borrow_bytes, borrow_bytes_mut, borrow_str, handle_mut, handle_ref, require_disjoint,
+    require_non_null, take_box, try_guard, write_out,
 };
 
 /// Read and check the route manifest at `path` (`path_len` bytes of UTF-8, no
@@ -196,12 +196,13 @@ pub unsafe extern "C" fn hypha_fieldbus_plan_info(
 /// (`out_capacity` bytes, at least `message_len` of the plan info); `*written` receives
 /// its length. `InvalidFrame` for a dataset of the wrong size or a value out of range,
 /// `CorruptPayload` for a failed integrity check, `TooLarge` for a small `out`,
-/// `InvalidArgument` for a null argument. Nothing in `out` is valid after a refusal.
+/// `InvalidArgument` for a null argument or for an `out` that overlaps `input`. Nothing in
+/// `out` is valid after a refusal.
 ///
 /// # Safety
 /// `plan` is null or a live plan. `input` is null or `input_len` readable bytes; `out` is
-/// null or `out_capacity` writable bytes, apart from `input`. `written` is null or
-/// writable.
+/// null or `out_capacity` writable bytes. The two ranges must not overlap: the call refuses
+/// an overlap before it reads. `written` is null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_fieldbus_execute_rx(
     plan: *const HyphaFieldbusPlan,
@@ -215,9 +216,11 @@ pub unsafe extern "C" fn hypha_fieldbus_execute_rx(
         // SAFETY: null or a live plan that nothing writes during the call (`# Safety`).
         let plan = unsafe { handle_ref(plan) }?;
         require_non_null(written)?;
+        require_disjoint(input, input_len, out, out_capacity)?;
         // SAFETY: `input` is null or `input_len` readable bytes (`# Safety`).
         let input = unsafe { borrow_bytes(input, input_len) }?;
-        // SAFETY: `out` is null or `out_capacity` writable bytes apart from `input`.
+        // SAFETY: `out` is null or `out_capacity` writable bytes, disjoint from `input` by the
+        // check above.
         let out = unsafe { borrow_bytes_mut(out, out_capacity) }?;
         let length = fieldbus_execute_rx(plan, input, out)?;
         // SAFETY: `written` is null or writable (`# Safety` of this function).
@@ -230,12 +233,13 @@ pub unsafe extern "C" fn hypha_fieldbus_execute_rx(
 /// its length. The message counts as an arrival of the route's bus input at the
 /// framework clock's now (`hypha_fieldbus_plan_health`). `InvalidFrame` for a message
 /// that is not one of the type or holds a value out of range, `TooLarge` for a small
-/// `out`, `InvalidArgument` for a null argument.
+/// `out`, `InvalidArgument` for a null argument or for an `out` that overlaps `input`.
 ///
 /// # Safety
 /// `plan` is null or a live plan no other thread uses during the call. `input` is null or
-/// `input_len` readable bytes; `out` is null or `out_capacity` writable bytes, apart from
-/// `input`. `written` is null or writable.
+/// `input_len` readable bytes; `out` is null or `out_capacity` writable bytes. The two
+/// ranges must not overlap: the call refuses an overlap before it reads. `written` is null
+/// or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_fieldbus_execute_tx(
     plan: *mut HyphaFieldbusPlan,
@@ -249,9 +253,11 @@ pub unsafe extern "C" fn hypha_fieldbus_execute_tx(
         // SAFETY: null or a live plan that nothing else touches during the call (`# Safety`).
         let plan = unsafe { handle_mut(plan) }?;
         require_non_null(written)?;
+        require_disjoint(input, input_len, out, out_capacity)?;
         // SAFETY: `input` is null or `input_len` readable bytes (`# Safety`).
         let input = unsafe { borrow_bytes(input, input_len) }?;
-        // SAFETY: `out` is null or `out_capacity` writable bytes apart from `input`.
+        // SAFETY: `out` is null or `out_capacity` writable bytes, disjoint from `input` by the
+        // check above.
         let out = unsafe { borrow_bytes_mut(out, out_capacity) }?;
         let length = fieldbus_execute_tx(plan, input, out)?;
         // SAFETY: `written` is null or writable (`# Safety` of this function).

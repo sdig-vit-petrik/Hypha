@@ -4,7 +4,8 @@ use std::os::raw::c_char;
 use std::sync::Arc;
 
 use crate::boundary::{
-    borrow_bytes_mut, borrow_str, handle_ref, take_box, try_guard, write_out, write_text,
+    borrow_bytes_mut, borrow_slice, borrow_str, handle_ref, take_box, try_guard, write_out,
+    write_text,
 };
 use hypha_core::message::EncodeInto;
 use hypha_node::safe::{
@@ -155,19 +156,8 @@ pub unsafe extern "C" fn hypha_node_set_checks(
         // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let session = unsafe { handle_ref(node) }?;
-        let given: &[HyphaNodeCheck] = if count == 0 {
-            &[]
-        } else if checks.is_null()
-            || count
-                .checked_mul(size_of::<HyphaNodeCheck>())
-                .is_none_or(|bytes| bytes > isize::MAX as usize)
-        {
-            return Err(HyphaStatus::InvalidArgument);
-        } else {
-            // SAFETY: non-null and a size no slice can exceed, by the checks; readable by
-            // the caller.
-            unsafe { std::slice::from_raw_parts(checks, count) }
-        };
+        // SAFETY: `checks` is null or `count` readable checks (`# Safety` of this function).
+        let given = unsafe { borrow_slice(checks, count) }?;
         let mut rows = Vec::with_capacity(given.len());
         for check in given {
             // SAFETY: each check's `name` points to `name_len` readable bytes (`# Safety` of

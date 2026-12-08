@@ -58,6 +58,23 @@ fn a_delivery_writes_the_silence_only_when_asked_and_takes_an_empty_payload_with
 
     let status = unsafe { hypha_step_cycle_deliver_input(cycle, 0, null(), 1, 7, null_mut()) };
     assert_eq!(status, HyphaStatus::InvalidArgument, "a count needs payloads");
+
+    // A count whose payload array no slice can hold is refused before any read.
+    let status = unsafe {
+        hypha_step_cycle_deliver_input(cycle, 0, payloads.as_ptr(), usize::MAX, 8, null_mut())
+    };
+    assert_eq!(status, HyphaStatus::InvalidArgument, "an oversized count");
+    let status = unsafe {
+        hypha_step_cycle_set_input(
+            cycle,
+            0,
+            HYPHA_STEP_SET_USABLE,
+            payloads.as_ptr(),
+            usize::MAX,
+            null_mut(),
+        )
+    };
+    assert_eq!(status, HyphaStatus::InvalidArgument, "an oversized count");
     unsafe { hypha_step_cycle_destroy(cycle) };
 }
 

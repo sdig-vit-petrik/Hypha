@@ -165,49 +165,82 @@ fn field_default(field: &Field) -> String {
         Multiplicity::Variable => "::alloc::vec::Vec::new()".to_string(),
         Multiplicity::Fixed(count) => match field_type {
             FieldType::Bool => format!("[{unit}; {count}]"),
+            // `Time`, `Duration` and a message have a `Default` that is not `const`.
             FieldType::Text | FieldType::Time | FieldType::Duration | FieldType::Message(_) => {
-                format!("[const {{ {unit} }}; {count}]")
+                format!("::core::array::from_fn(|_| {unit})")
             }
             scalar => format!("[{unit}{}; {count}]", base_type(scalar)),
         },
     }
 }
 
-/// A field name as a Rust identifier: a keyword becomes a raw identifier.
+/// A field name as a Rust identifier: a keyword becomes a raw identifier, and the four
+/// keywords that cannot be raw identifiers (`self`, `Self`, `super`, `crate`) get a trailing
+/// underscore. Only the Rust name changes: the wire carries no field names, and the doc
+/// comment and the definition text keep the ROS name.
 fn field_ident(name: &str) -> String {
-    if is_rust_keyword(name) { format!("r#{name}") } else { name.to_string() }
+    match name {
+        "self" | "Self" | "super" | "crate" => format!("{name}_"),
+        _ if is_rust_keyword(name) => format!("r#{name}"),
+        _ => name.to_string(),
+    }
 }
 
+/// The strict and reserved keywords of Rust 2024.
 fn is_rust_keyword(name: &str) -> bool {
     matches!(
         name,
-        "type"
-            | "match"
-            | "move"
-            | "ref"
-            | "fn"
-            | "impl"
-            | "let"
-            | "mut"
-            | "self"
-            | "struct"
-            | "enum"
+        "as" | "async"
+            | "await"
+            | "break"
             | "const"
-            | "static"
-            | "use"
-            | "mod"
-            | "pub"
+            | "continue"
             | "crate"
-            | "where"
-            | "loop"
-            | "while"
-            | "for"
-            | "if"
+            | "dyn"
             | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "gen"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
             | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "try"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+            | "abstract"
+            | "become"
             | "box"
+            | "do"
             | "final"
+            | "macro"
             | "override"
+            | "priv"
+            | "typeof"
+            | "unsized"
+            | "virtual"
+            | "yield"
     )
 }
 
