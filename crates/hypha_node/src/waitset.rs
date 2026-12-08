@@ -347,7 +347,8 @@ pub struct HyphaCallbackResult {
     /// One of the `HYPHA_ACTION_*` values.
     pub action: u32,
     /// An [`HyphaStatus`] value. Zero reports success. A nonzero status with
-    /// the continue action reports a failure that does not stop the run.
+    /// the continue action reports a failure that does not stop the run. A value that is no
+    /// status fails the run with `InvalidArgument`.
     pub status: i32,
 }
 

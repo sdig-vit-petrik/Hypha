@@ -41,10 +41,15 @@ fn an_answer_decides_the_run() {
         // A failure the callback did not qualify is still a failure.
         (answer(HYPHA_ACTION_FAIL, 0), true, Read::Fail(HyphaStatus::Backend)),
         (answer(HYPHA_ACTION_FAIL, invalid), true, Read::Fail(HyphaStatus::InvalidState)),
-        // An unknown action continues; an unknown status is a backend failure.
+        // An unknown action continues; a status that is no status value fails the run.
         (answer(unknown_action, 0), true, Read::Continue),
-        (answer(unknown_action, unknown_status), true, Read::Continue),
-        (answer(HYPHA_ACTION_FAIL, unknown_status), true, Read::Fail(HyphaStatus::Backend)),
+        (answer(unknown_action, unknown_status), true, Read::Fail(HyphaStatus::InvalidArgument)),
+        (
+            answer(HYPHA_ACTION_CONTINUE, unknown_status),
+            true,
+            Read::Fail(HyphaStatus::InvalidArgument),
+        ),
+        (answer(HYPHA_ACTION_FAIL, unknown_status), true, Read::Fail(HyphaStatus::InvalidArgument)),
         // A node asked to stop ends the run on any answer that would continue it.
         (answer(HYPHA_ACTION_CONTINUE, 0), false, Read::Stop),
         (answer(unknown_action, invalid), false, Read::Stop),
