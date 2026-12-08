@@ -8,8 +8,10 @@ The workspace is a fixed table, so no case depends on cargo metadata.
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import affected
@@ -124,6 +126,29 @@ class Plans(unittest.TestCase):
         self.assertNotIn(
             "cargo nextest run --locked -p hypha_ffi --test argument_preamble", commands
         )
+
+    def test_helper_module_reading_examples_is_not_a_test_target(self) -> None:
+        workspace = {
+            **WORKSPACE,
+            "crates/hypha_fieldbus": {"name": "hypha_fieldbus", "deps": set()},
+        }
+        commands = [c for c, _ in affected.plan(["examples/gateway/udp.toml"], workspace).steps]
+        self.assertIn("cargo nextest run --locked -p hypha_fieldbus --test manifest", commands)
+        self.assertFalse(any("--test mod" in c for c in commands), commands)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests_dir = root / "crates" / "demo" / "tests"
+            (tests_dir / "common").mkdir(parents=True)
+            (tests_dir / "common" / "mod.rs").write_text("// examples/demo\n", encoding="utf-8")
+            (tests_dir / "real_test.rs").write_text("// examples/demo\n", encoding="utf-8")
+            with mock.patch.object(affected, "REPO", root):
+                affected.git("init")
+                affected.git("add", "crates/demo/tests")
+                demo_ws = {"crates/demo": {"name": "demo", "deps": set()}}
+                demo_cmds = [c for c, _ in affected.plan(["examples/demo/c.toml"], demo_ws).steps]
+        self.assertIn("cargo nextest run --locked -p demo --test real_test", demo_cmds)
+        self.assertFalse(any("--test mod" in c for c in demo_cmds), demo_cmds)
 
 
 if __name__ == "__main__":

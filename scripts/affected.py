@@ -116,7 +116,14 @@ def cxx_tests_including(header: str) -> list[Path]:
 
 def rust_tests_reading_examples() -> list[tuple[str, str]]:
     """(package, test target) of each Rust test that reads files under examples/."""
-    hits = git("grep", "-l", "examples", "--", "apps/*/tests/*.rs", "crates/*/tests/*.rs")
+    hits = git(
+        "grep",
+        "-l",
+        "examples",
+        "--",
+        ":(glob)apps/*/tests/*.rs",
+        ":(glob)crates/*/tests/*.rs",
+    )
     found = []
     for path in hits.split():
         member = "/".join(Path(path).parts[:2])
