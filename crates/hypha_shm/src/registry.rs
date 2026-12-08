@@ -71,6 +71,55 @@ pub(crate) struct Registry {
     directory: PathBuf,
 }
 
+#[cfg(test)]
+impl Drop for Registry {
+    fn drop(&mut self) {
+        count::unlocked();
+    }
+}
+
+/// What the tests of a transport count of the registry lock, on their own thread.
+#[cfg(test)]
+pub(crate) mod count {
+    use std::cell::Cell;
+
+    use super::Access;
+
+    thread_local! {
+        static HELD: Cell<usize> = const { Cell::new(0) };
+        static WRITES: Cell<u64> = const { Cell::new(0) };
+        static RESERVED_UNDER_LOCK: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(super) fn locked(access: Access) {
+        HELD.with(|held| held.set(held.get().saturating_add(1)));
+        if access == Access::Write {
+            WRITES.with(|writes| writes.set(writes.get().saturating_add(1)));
+        }
+    }
+
+    pub(super) fn unlocked() {
+        HELD.with(|held| held.set(held.get().saturating_sub(1)));
+    }
+
+    /// How many times this thread has taken the write lock.
+    pub(crate) fn writes() -> u64 {
+        WRITES.with(Cell::get)
+    }
+
+    /// A segment is about to be sized and reserved: note whether this thread holds the lock.
+    pub(crate) fn note_reservation() {
+        if HELD.with(Cell::get) > 0 {
+            RESERVED_UNDER_LOCK.with(|noted| noted.set(true));
+        }
+    }
+
+    /// Whether a segment was reserved while this thread held the lock; clears the note.
+    pub(crate) fn take_reserved_under_lock() -> bool {
+        RESERVED_UNDER_LOCK.with(|noted| noted.replace(false))
+    }
+}
+
 /// How the registry is locked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
@@ -97,7 +146,11 @@ impl Registry {
                 Access::Write => file.try_lock(),
             };
             match attempt {
-                Ok(()) => return Ok(Self { file, directory: directory.to_path_buf() }),
+                Ok(()) => {
+                    #[cfg(test)]
+                    count::locked(access);
+                    return Ok(Self { file, directory: directory.to_path_buf() });
+                }
                 Err(TryLockError::WouldBlock) if started.elapsed() >= LOCK_TIMEOUT => {
                     log::error!(target: "hypha/transport",
                         "hypha_shm: another process held the registry lock of {} for {} ms; it may be \
