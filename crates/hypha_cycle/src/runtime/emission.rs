@@ -12,9 +12,21 @@ pub struct EmissionBudget<'a> {
 }
 
 impl<'a> EmissionBudget<'a> {
+    /// A budget with every count at zero.
     pub(super) fn new(outputs: &'a [OutputBinding], counts: &'a mut Vec<u32>) -> Self {
+        Self::reset(outputs, counts);
+        Self { outputs, counts }
+    }
+
+    /// Size `counts` to `outputs` and zero them: the start of a step.
+    pub(super) fn reset(outputs: &[OutputBinding], counts: &mut Vec<u32>) {
         counts.resize(outputs.len(), 0);
         counts.fill(0);
+    }
+
+    /// The budget of a step already begun, with the counts it has: a step the driver
+    /// resumes after earlier messages. `counts` is the list [`EmissionBudget::new`] sized.
+    pub(super) fn resume(outputs: &'a [OutputBinding], counts: &'a mut [u32]) -> Self {
         Self { outputs, counts }
     }
 

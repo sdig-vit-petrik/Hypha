@@ -75,20 +75,29 @@ impl SupervisionCopy {
 }
 
 impl<'a> ImageView<'a> {
+    /// The view of a step on `captures`, over the supervision copies [`begin_supervision`]
+    /// prepared.
     pub(super) fn new(
         captures: &'a [hypha_cycle::BindingCapture],
         inputs: &'a [Arc<CycleInputSource>],
         input_options: &'a [super::HyphaCycleBindingOptions],
-        supervision: &'a mut [RefCell<SupervisionCopy>],
+        supervision: &'a [RefCell<SupervisionCopy>],
         is_replay: bool,
     ) -> Self {
-        // The updates, rejections and re-judged capture of a step are taken after it, when
-        // it set `supervised`; a step that did not set it left them empty.
-        for (copy, capture) in supervision.iter_mut().zip(captures) {
-            copy.get_mut().state = capture.supervision().cloned();
-        }
         let supervised = std::cell::Cell::new(false);
         Self { captures, inputs, input_options, supervision, is_replay, supervised }
+    }
+}
+
+/// Start the supervision copies of a step from the supervision of its `captures`. The
+/// updates, rejections and re-judged capture of a step are taken after it, when it set
+/// `supervised`; a step that did not set it left them empty.
+pub(super) fn begin_supervision(
+    supervision: &mut [RefCell<SupervisionCopy>],
+    captures: &[hypha_cycle::BindingCapture],
+) {
+    for (copy, capture) in supervision.iter_mut().zip(captures) {
+        copy.get_mut().state = capture.supervision().cloned();
     }
 }
 

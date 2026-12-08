@@ -193,3 +193,72 @@ fn a_step_that_stages_without_the_budget_is_refused_before_any_send() {
         assert_eq!(runtime.health().output_attempts, 0, "{name}");
     }
 }
+
+/// The two halves of an iteration, with the step run between them in two accesses, do what
+/// the one call does: the second access keeps the counts of the first, so the count is per
+/// step, and the end sends the staged messages in order.
+#[test]
+fn an_iteration_begun_and_ended_apart_counts_its_messages_once() {
+    let mut runtime = runtime(1, 2, 8);
+    let mut emissions: Vec<StagedMessage<Vec<u8>>> = Vec::new();
+    let open = runtime.begin_iteration(time(), || 5, Some(7), &mut emissions);
+    assert!(open.is_ok(), "the capture failed: {open:?}");
+    let Ok(open) = open else { return };
+    assert_eq!((open.time().callback_start_nanos, open.time().message_stamp_nanos), (5, Some(7)));
+
+    let admitted: Vec<_> = (0..3u8)
+        .map(|n| {
+            let (_, mut budget) = runtime.open_parts(&open);
+            let admitted = budget.admit(0, 1);
+            if admitted.is_ok() {
+                emissions.push(StagedMessage { output: 0, len: 1, value: vec![n] });
+            }
+            admitted
+        })
+        .collect();
+    assert_eq!(admitted, [Ok(()), Ok(()), Err(13)]);
+
+    let mut sent = Vec::new();
+    let result = runtime.end_iteration(open, Ok(()), &mut emissions, |index, payload| {
+        sent.push((index, payload));
+        Ok(())
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(sent, [(0, vec![0]), (0, vec![1])]);
+    assert_eq!(runtime.health().iterations, 1);
+    assert_eq!(runtime.health().output_attempts, 2);
+
+    // The next iteration starts from zero counts again.
+    let open = runtime.begin_iteration(time(), || 6, Some(7), &mut emissions);
+    assert!(open.is_ok(), "the capture failed: {open:?}");
+    let Ok(open) = open else { return };
+    assert_eq!(runtime.open_parts(&open).1.admit(0, 1), Ok(()));
+    assert_eq!(runtime.end_iteration(open, Err(6), &mut emissions, |_, _: Vec<u8>| Ok(())), Err(6));
+    assert_eq!(runtime.health().callback_failures, 1);
+}
+
+/// A capture that fails opens nothing and counts as a failed iteration, as in the one call.
+#[test]
+fn a_begin_that_fails_opens_no_iteration() {
+    let mut runtime = runtime(1, 1, 8);
+    let mut emissions: Vec<StagedMessage<Vec<u8>>> = Vec::new();
+    let failing = CycleTime { capture_steady_nanos: -1, ..time() };
+    let open = runtime.begin_iteration(failing, || 1, Some(0), &mut emissions);
+    assert!(matches!(open, Err(1)), "{open:?}");
+    assert_eq!(runtime.health().callback_failures, 1);
+
+    let mut stepped = false;
+    let result = runtime.run_iteration_with_emissions(
+        failing,
+        || 1,
+        Some(0),
+        &mut emissions,
+        |_, _, _, _| {
+            stepped = true;
+            Ok(())
+        },
+        |_, _: Vec<u8>| Ok(()),
+    );
+    assert_eq!((result, stepped), (Err(1), false));
+    assert_eq!(runtime.health().callback_failures, 2);
+}
