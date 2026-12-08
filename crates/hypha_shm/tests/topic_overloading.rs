@@ -1,6 +1,5 @@
 //! Topic name overloading (#209): a topic name carries one stream for each schema, and
 //! each stream is a service of its own, with its own policy, queues and publishers.
-#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod support;

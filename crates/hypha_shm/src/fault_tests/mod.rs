@@ -41,7 +41,7 @@ const SCHEMA_HASH: u64 = 1;
 
 /// A topic of `depth`-deep queues, under the default policy that every endpoint declares,
 /// as a node's do: its subscribers are not the few slots kept for tools.
-fn spec(topic: &str, depth: usize) -> TopicSpec {
+pub(crate) fn spec(topic: &str, depth: usize) -> TopicSpec {
     TopicSpec::new(topic)
         .with_type("std_msgs/String")
         .with_qos(QosRequest::Declared(hypha_core::port::qos::default_policy()))
@@ -49,7 +49,11 @@ fn spec(topic: &str, depth: usize) -> TopicSpec {
 }
 
 /// Send frame `sequence` of publisher `publisher_id`.
-fn send(publisher: &Publisher, publisher_id: u64, sequence: u64) -> Result<(), PortError> {
+pub(crate) fn send(
+    publisher: &Publisher,
+    publisher_id: u64,
+    sequence: u64,
+) -> Result<(), PortError> {
     let mut loan = publisher.loan(8)?;
     loan.as_mut_bytes().copy_from_slice(&sequence.to_le_bytes());
     let now = steady_nanos()?;

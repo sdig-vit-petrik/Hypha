@@ -2,8 +2,8 @@
 
 use super::{
     AttachmentId, BatchStep, BatchTurn, CallbackWarnings, Dispatcher, Duration, EventOutcome,
-    ExecutionHealth, HyphaNode, HyphaStatus, HyphaWaitSet, Instant, Progression, ReceiveFailure,
-    Registration, Target, Turn, invoke_data,
+    HyphaNode, HyphaStatus, HyphaWaitSet, Instant, Progression, ReceiveFailure, Registration,
+    Target, Turn, invoke_data,
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::status::{CallbackAction, Error};
@@ -45,8 +45,6 @@ pub(super) struct CallbackDispatcher<'a> {
     pub(super) warn_interval_nanos: u64,
     pub(super) slow_callbacks: u64,
     pub(super) failure: Option<(AttachmentId, HyphaStatus)>,
-    /// Counts every callback answer, over every run of every `WaitSet` on the node.
-    pub(super) health: &'a ExecutionHealth,
     pub(super) due: Vec<Due>,
     /// The index in `due` of the item that runs now.
     pub(super) due_index: usize,
@@ -82,10 +80,9 @@ fn find_cycle(cycles: &[Cycle], id: CycleId) -> Result<&Cycle, Error> {
 }
 
 impl CallbackDispatcher<'_> {
-    /// Add slow callbacks to this run's report and to the node's health.
+    /// Add slow callbacks to this run's report.
     pub(super) fn count_slow(&mut self, slow: u64) {
         self.slow_callbacks = self.slow_callbacks.wrapping_add(slow);
-        self.health.add_slow_callbacks(slow);
     }
 
     /// Run the turn of `attachment` on its state, which `state_of` finds in its target
@@ -308,7 +305,6 @@ impl Dispatcher for CallbackDispatcher<'_> {
         let batch_size = self.batch_size;
         let budget = callback_budget(self.node.slow_callback_ms, None);
         let warn_interval = self.warn_interval_nanos;
-        let health = self.health;
         let set = self.set;
 
         if self.is_detached(attachment) {
@@ -369,7 +365,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
                             Subject::Topic(&subscriber.topic),
                             budget,
                             warn_interval,
-                            || invoke_data(health, callback, &sample, received_nanos, set),
+                            || invoke_data(callback, &sample, received_nanos, set),
                         );
                         if was_slow {
                             slow = slow.saturating_add(1);
@@ -452,8 +448,8 @@ impl Dispatcher for CallbackDispatcher<'_> {
         for cycle in self.cycles {
             crate::cycle::check_input_publishers(cycle, now_nanos);
         }
-        // Every dispatch sweep ends here, so an unbounded run is observed too.
-        self.health.record_sweep_end();
+        // Every dispatch sweep ends here, so an unbounded run is counted too.
+        self.node.turns.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Progression::Continue
     }
 

@@ -152,7 +152,15 @@ mod timer_tests {
     use std::os::fd::{AsFd as _, AsRawFd as _};
 
     use super::MonotonicTimer;
-    use crate::poll::{Wake, wait_readable};
+
+    /// Block until `timer` has expired.
+    fn wait_readable(timer: &MonotonicTimer) {
+        let mut poll = libc::pollfd { fd: timer.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: `poll` lives on this stack frame for the whole call, the count is one, and
+        // a negative timeout waits without limit.
+        let result = unsafe { libc::poll(&raw mut poll, 1, -1) };
+        assert_eq!(result, 1, "the timer is readable");
+    }
 
     #[test]
     #[cfg_attr(miri, ignore = "Miri cannot call timerfd_create")]
@@ -161,11 +169,11 @@ mod timer_tests {
         assert!(!timer.take_expiry().expect("read"), "a new timer is disarmed");
         // A time at or before the origin has passed: the timer expires at once.
         timer.set(Some(0)).expect("arm");
-        assert_eq!(wait_readable(timer.as_fd(), None).expect("wait"), Wake::Readable);
+        wait_readable(&timer);
         assert!(timer.take_expiry().expect("read"), "expired");
         assert!(!timer.take_expiry().expect("read"), "reading clears the expiry");
         timer.set(Some(0)).expect("arm");
-        assert_eq!(wait_readable(timer.as_fd(), None).expect("wait"), Wake::Readable);
+        wait_readable(&timer);
         timer.set(None).expect("disarm");
         assert!(!timer.take_expiry().expect("read"), "setting clears the unread expiry");
     }

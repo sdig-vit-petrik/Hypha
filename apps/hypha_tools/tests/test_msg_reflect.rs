@@ -4,9 +4,12 @@
 
 use std::fmt::Write as _;
 
+use hypha_sdk::msgdef::spec::builtin_names;
 use hypha_tools::msg_reflect::{
-    MessageSchema, WalkEvent, decode_message, decode_message_limited, walk,
+    MessageSchema, Value, WalkEvent, builtin_name, decode_message, decode_message_limited,
+    read_tree, walk, write_tree,
 };
+use hypha_tools::msg_scalar::{ScalarValue, encode_scalar, read_scalar, zero_scalar};
 
 fn append_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());
@@ -455,4 +458,65 @@ fn a_ladder_of_empty_messages_is_refused_before_walking() {
     let refused = MessageSchema::from_definition("p/T0", &text);
     let message = refused.map(|_| ()).err().unwrap_or_default();
     assert!(message.contains("expands to more than 65536 nested messages"), "{message}");
+}
+
+/// Every builtin type once, as a scalar, a variable array and a fixed array: the wire
+/// bytes, the value tree and the scalar rules agree both ways.
+#[test]
+fn every_builtin_type_reads_and_writes_as_a_scalar_and_in_arrays() {
+    let le = |bytes: &[&[u8]]| bytes.concat();
+    let cases: Vec<(&str, ScalarValue, Vec<u8>)> = vec![
+        ("bool", ScalarValue::Bool(true), vec![1]),
+        ("byte", ScalarValue::Int(-1), vec![0xFF]),
+        ("char", ScalarValue::UInt(200), vec![200]),
+        ("int8", ScalarValue::Int(-128), vec![0x80]),
+        ("uint8", ScalarValue::UInt(255), vec![255]),
+        ("int16", ScalarValue::Int(-2), (-2_i16).to_le_bytes().to_vec()),
+        ("uint16", ScalarValue::UInt(513), 513_u16.to_le_bytes().to_vec()),
+        ("int32", ScalarValue::Int(-3), (-3_i32).to_le_bytes().to_vec()),
+        ("uint32", ScalarValue::UInt(7), 7_u32.to_le_bytes().to_vec()),
+        ("int64", ScalarValue::Int(i64::MIN), i64::MIN.to_le_bytes().to_vec()),
+        ("uint64", ScalarValue::UInt(u64::MAX), u64::MAX.to_le_bytes().to_vec()),
+        ("float32", ScalarValue::Float(0.5), 0.5_f32.to_le_bytes().to_vec()),
+        ("float64", ScalarValue::Float(-2.25), (-2.25_f64).to_le_bytes().to_vec()),
+        ("string", ScalarValue::Text(b"hi".to_vec()), le(&[&2_u32.to_le_bytes(), b"hi"])),
+        ("time", ScalarValue::Time(1, 2), le(&[&1_u32.to_le_bytes(), &2_u32.to_le_bytes()])),
+        (
+            "duration",
+            ScalarValue::Duration(-1, -2),
+            le(&[&(-1_i32).to_le_bytes(), &(-2_i32).to_le_bytes()]),
+        ),
+    ];
+    let mut covered: Vec<&str> = cases.iter().map(|(type_name, ..)| *type_name).collect();
+    covered.sort_unstable();
+    let mut builtin: Vec<&str> = builtin_names().collect();
+    builtin.sort_unstable();
+    assert_eq!(covered, builtin, "the table lists every builtin type once");
+
+    for (type_name, value, wire) in cases {
+        assert_eq!(encode_scalar(type_name, &value).as_deref(), Ok(wire.as_slice()), "{type_name}");
+        assert_eq!(read_scalar(type_name, &wire), Ok(value.clone()), "{type_name}");
+        let tag = builtin_name(type_name).expect("tag");
+        let one = || Value::Scalar(tag, value.clone());
+        let tree = Value::Message(vec![
+            ("one".to_owned(), one()),
+            ("many".to_owned(), Value::Array(vec![one(), one()])),
+            ("pair".to_owned(), Value::Array(vec![one(), one()])),
+        ]);
+        let mut message = [wire.clone(), 2_u32.to_le_bytes().to_vec()].concat();
+        message.extend(wire.repeat(4));
+        let definition = format!("{type_name} one\n{type_name}[] many\n{type_name}[2] pair\n");
+        let mut schema = MessageSchema::from_definition("test_msgs/All", &definition)
+            .expect("definition parses");
+        assert_eq!(
+            read_tree(&mut schema, "test_msgs/All", &message),
+            Ok(tree.clone()),
+            "{type_name}"
+        );
+        let mut written = Vec::new();
+        write_tree(&mut schema, "test_msgs/All", &tree, &mut written).expect(type_name);
+        assert_eq!(written, message, "{type_name}");
+        let zeroed = encode_scalar(type_name, &zero_scalar(type_name)).expect(type_name);
+        assert!(zeroed.iter().all(|byte| *byte == 0), "{type_name} zero is all zero bytes");
+    }
 }
