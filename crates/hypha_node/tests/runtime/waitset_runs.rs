@@ -188,3 +188,23 @@ fn a_failure_the_run_survives_goes_on_and_a_failure_ends_each_run() {
     let ended = safe::HYPHA_RUN_REASON_RUNTIME_FAILED;
     assert_eq!(reasons_after(vec![fail, fail], 2), [ended, ended], "a failure ends each run");
 }
+
+/// A run that waits with nothing due (one subscription, no timer, no deadline) has no limit
+/// on its wait: only a ring ends it. Another thread's `node_shutdown` rings it.
+#[test]
+fn another_thread_shuts_the_node_down_under_an_idle_run() {
+    let bus = Bus::new("idle_shutdown");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, _publisher, subscriber) = bus.topic(8);
+    attach_subscription(set, subscriber, |_| CallbackAction::Continue);
+    let waiting = bus.sweeps();
+    let report = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            assert!(hypha_testkit::wait_until(HANG_LIMIT, || bus.sweeps() > waiting));
+            safe::node_shutdown(&bus.node);
+        });
+        safe::waitset_run(set, None).expect("a run")
+    });
+    assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
+}

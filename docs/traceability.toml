@@ -125,7 +125,7 @@ gap = "No test of `hypha_shm` makes a wake-up fail and reads its count."
 id = "FSR-14"
 tests = [
   "hypha_shm/housekeeping_creates_no_thread",
-  "hypha_ffi/waitset_cross_thread_stop",
+  "hypha_node/runtime",
 ]
 
 [[requirement]]
@@ -287,7 +287,7 @@ tests = ["hypha_cycle/input_supervision", "cxx:test_input_supervision"]
 [[requirement]]
 id = "FSR-46"
 failure_modes = ["FM-37"]
-tests = ["hypha_ffi/waitset_cross_thread_refusals", "hypha_ffi/waitset_claim"]
+tests = ["hypha_node/runtime", "hypha_ffi/waitset_claim"]
 
 [[requirement]]
 id = "FSR-41"
