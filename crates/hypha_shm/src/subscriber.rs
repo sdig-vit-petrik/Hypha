@@ -51,6 +51,8 @@ struct Ports {
     epoch: u64,
     /// Sorted by id. A port no longer in the table stays until its ring is empty.
     readers: Vec<(Arc<PortReader>, bool)>,
+    /// Set while a publisher's pool cannot be mapped, so that each failure is logged once.
+    unmapped_logged: bool,
     /// The listed ports whose segment could not be opened, to open again.
     unread: Vec<Unread>,
 }
@@ -137,19 +139,31 @@ struct StreamReader {
 enum Missed {
     Empty,
     BorrowLimit,
+    /// A publisher's pool cannot be mapped: the subscriber fails, it does not skip the port.
+    Failed(PortError),
 }
 
 impl StreamReader {
     fn new(entry: StreamEntry) -> Self {
         Self {
             entry: Arc::new(entry),
-            ports: Mutex::new(Ports { epoch: u64::MAX, readers: Vec::new(), unread: Vec::new() }),
+            ports: Mutex::new(Ports {
+                epoch: u64::MAX,
+                readers: Vec::new(),
+                unmapped_logged: false,
+                unread: Vec::new(),
+            }),
         }
     }
 
     /// Read the publisher table again when it changed, and open again the ports that could
     /// not be opened and are due.
-    fn refresh(&self, ports: &mut Ports) {
+    ///
+    /// # Errors
+    /// [`PortError::ResourceLimit`] when the system refuses the mapping of a publisher's
+    /// pool (`ENOMEM`, or `EAGAIN` under `RLIMIT_MEMLOCK`): the port stays queued and is
+    /// tried again at the next call.
+    fn refresh(&self, ports: &mut Ports) -> Result<(), PortError> {
         let control = &self.entry.control;
         let epoch = control.publisher_epoch();
         for port in &mut ports.unread {
@@ -158,8 +172,9 @@ impl StreamReader {
         let due: Vec<u64> =
             ports.unread.iter().filter(|port| port.is_due()).map(|port| port.id).collect();
         if epoch == ports.epoch && due.is_empty() {
-            return;
+            return Ok(());
         }
+        let mut resource_limit = false;
         if epoch != ports.epoch {
             ports.epoch = epoch;
             let listed: Vec<u64> = control
@@ -174,22 +189,27 @@ impl StreamReader {
             for id in listed {
                 let known = ports.readers.iter().any(|(reader, _)| reader.id == id)
                     || ports.unread.iter().any(|port| port.id == id);
-                if !known {
-                    self.open_port(ports, id);
+                if !known && self.open_port(ports, id).is_err() {
+                    resource_limit = true;
                 }
             }
         }
         for id in due {
-            if ports.unread.iter().any(|port| port.id == id) {
-                self.open_port(ports, id);
+            if ports.unread.iter().any(|port| port.id == id) && self.open_port(ports, id).is_err() {
+                resource_limit = true;
             }
         }
         ports.readers.sort_by_key(|(reader, _)| reader.id);
+        if resource_limit {
+            return Err(PortError::ResourceLimit);
+        }
+        ports.unmapped_logged = false;
+        Ok(())
     }
 
     /// Open the segment of the listed port `id`. A segment that cannot be opened is kept as
     /// unread and tried again ([`Unread`]); the first failure and the recovery each log a line.
-    fn open_port(&self, ports: &mut Ports, id: u64) {
+    fn open_port(&self, ports: &mut Ports, id: u64) -> Result<(), PortError> {
         let unread = ports.unread.iter().position(|port| port.id == id);
         let control = &self.entry.control;
         let opened =
@@ -203,16 +223,32 @@ impl StreamReader {
                     log::info!(target: "hypha/transport",
                         "hypha_shm: topic '{}': publisher port {id} is read again", self.entry.topic);
                 }
+                Ok(())
             }
             Ok(None) => {
                 if let Some(at) = unread {
                     ports.unread.swap_remove(at);
                 }
+                Ok(())
+            }
+            Err(PortError::ResourceLimit) => {
+                if unread.is_none() {
+                    ports.unread.push(Unread { id, skipped: 0, interval: Some(0) });
+                }
+                if !ports.unmapped_logged {
+                    ports.unmapped_logged = true;
+                    log::error!(target: "hypha/transport",
+                        "hypha_shm: topic '{}': the system refuses to map the pool of publisher port {id} \
+                         (no memory or address space, or RLIMIT_MEMLOCK under HYPHA_MLOCK=1); each receive \
+                         fails with a resource limit and tries again", self.entry.topic);
+                }
+                Err(PortError::ResourceLimit)
             }
             Err(PortError::Backend(crate::control::BACKEND_CORRUPTED)) => {
                 ports.unread.push(Unread { id, skipped: 0, interval: None });
                 log::warn!(target: "hypha/transport",
                     "hypha_shm: topic '{}': publisher port {id} cannot be read and is skipped", self.entry.topic);
+                Ok(())
             }
             Err(_) => {
                 if let Some(port) = unread.and_then(|at| ports.unread.get_mut(at)) {
@@ -226,6 +262,7 @@ impl StreamReader {
                         "hypha_shm: topic '{}': publisher port {id} cannot be read now; its samples \
                          wait, and it is opened again at later receives", self.entry.topic);
                 }
+                Ok(())
             }
         }
     }
@@ -234,7 +271,7 @@ impl StreamReader {
     fn receive(&self) -> Result<Sample, Missed> {
         let entry = &self.entry;
         let mut ports = locked(&self.ports);
-        self.refresh(&mut ports);
+        self.refresh(&mut ports).map_err(Missed::Failed)?;
         let mut missed = Missed::Empty;
         let mut found = None;
         let mut outside_pool = 0_usize;
@@ -447,6 +484,8 @@ impl Subscriber {
     ///
     /// # Errors
     /// [`PortError::BorrowLimit`] when samples of a port with pending data are all held.
+    /// [`PortError::ResourceLimit`] when the system refuses the mapping of a publisher's pool
+    /// (no memory, or `RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`); the next call tries again.
     pub fn try_receive(&self) -> Result<Option<Sample>, PortError> {
         let count = self.streams.len();
         if count == 0 {
@@ -464,6 +503,7 @@ impl Subscriber {
                 }
                 Err(Missed::BorrowLimit) => limited = true,
                 Err(Missed::Empty) => {}
+                Err(Missed::Failed(cause)) => return Err(cause),
             }
         }
         if limited { Err(PortError::BorrowLimit) } else { Ok(None) }

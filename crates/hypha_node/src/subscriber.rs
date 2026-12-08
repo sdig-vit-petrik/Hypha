@@ -199,8 +199,9 @@ impl HyphaSubscriber {
                 Err(status) => Err(ReceiveFailure::Refused(status)),
             },
             Ok(None) => Ok(None),
-            // COVERAGE: the transport fails a receive only on a corrupt segment, which no test
-            // builds; the failure goes to the caller as ReceiveFailure::Transport.
+            // COVERAGE: the transport fails a receive only when it cannot map a publisher's pool
+            // (`ResourceLimit`, tested in `hypha_shm`) or on a corrupt segment, which no test
+            // builds here; the failure goes to the caller as ReceiveFailure::Transport.
             Err(cause) => Err(ReceiveFailure::Transport(Error::from(cause))),
         }
     }

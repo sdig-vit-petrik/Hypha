@@ -186,6 +186,45 @@ fn a_port_that_could_not_be_opened_is_opened_again_and_read() {
     assert!(logged(log::Level::Info, &line), "no line holds '{line}'");
 }
 
+/// A publisher's pool that the system will not map fails the receive with a resource
+/// limit, in place of a skipped port; the next receive maps it once it can.
+#[test]
+fn a_pool_that_cannot_be_mapped_fails_the_receive_until_it_can() {
+    use std::os::unix::fs::FileExt as _;
+
+    install();
+    let transport = Transport::with_name(&unique_name("no_map")).expect("transport");
+    let topic = format!("/{}", unique_name("no_map"));
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+    let subscriber = transport.subscribe(&spec).expect("subscriber");
+    let _publisher = transport.publish(&spec).expect("publisher");
+    let ctl = &subscriber.streams[0].entry.control;
+    let port = ctl.publishers().next().expect("the publisher's port").port;
+    let path = crate::segment::segment_path(ctl.directory(), port);
+    let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).expect("open");
+    let at = u64::try_from(crate::layout::segment::SLOT_SIZE * crate::layout::WORD).expect("at");
+    let mut word = [0_u8; 8];
+    file.read_exact_at(&mut word, at).expect("the slot size");
+    let (slots, size) = {
+        let open = Segment::open(ctl.directory(), port, ctl.subscriber_slots(), ctl.max_depth());
+        (open.expect("open").expect("present").0.shape().slots, u64::from_le_bytes(word))
+    };
+    let length = file.metadata().expect("metadata").len();
+    // 2^48 bytes of payload do not fit the address space.
+    let huge = (1_u64 << 48) / u64::try_from(slots).expect("slots");
+    file.write_all_at(&huge.to_le_bytes(), at).expect("patch");
+    file.set_len(length + (1_u64 << 48)).expect("a sparse file");
+
+    assert_eq!(subscriber.try_receive().err(), Some(PortError::ResourceLimit));
+    assert_eq!(subscriber.try_receive().err(), Some(PortError::ResourceLimit), "again");
+    let refused = format!("topic '{topic}': the system refuses to map the pool");
+    let lines = crate::test_log::logged_count(log::Level::Error, &refused);
+    assert_eq!(lines, 1, "one line for the two failed receives");
+    file.write_all_at(&size.to_le_bytes(), at).expect("restore");
+    file.set_len(length).expect("restore the length");
+    assert!(subscriber.try_receive().expect("the pool maps now").is_none());
+}
+
 /// The streams a pattern can match are those of the streams directory: none before there
 /// is one, an error when it cannot be listed.
 #[test]
