@@ -105,8 +105,7 @@ fn a_corrupt_chunk_stops_the_replay_at_that_chunk_and_names_the_file() {
     write_chunked_recording(&path, true, 1, true);
     let data_offset = corrupt_chunk_of_message(&path, 2);
 
-    let player = Player::new(&path);
-    assert!(player.is_open(), "the summary is intact: {}", player.open_error());
+    let player = Player::open(&path).expect("the recording opens");
     let mut delivered_times = Vec::new();
     let result = player.for_each_item(&[], UtcRange::default(), |item| {
         delivered_times.push(item.log_time_nanos);
@@ -127,8 +126,7 @@ fn a_recording_truncated_while_replayed_stops_the_replay_and_names_the_file() {
     write_chunked_recording(&path, true, 64 * 1024, true);
     let (data_start, _) = chunk_data_range(&path, 2);
 
-    let player = Player::new(&path);
-    assert!(player.is_open(), "the recording is intact when opened: {}", player.open_error());
+    let player = Player::open(&path).expect("the recording opens");
     File::options()
         .write(true)
         .open(&path)
@@ -152,8 +150,7 @@ fn a_recording_truncated_while_replayed_stops_the_replay_and_names_the_file() {
 fn an_unindexed_recording_replays_by_a_scan_and_a_cut_one_names_the_file() {
     let path = scratch("unindexed");
     write_chunked_recording(&path, true, 8, false);
-    let player = Player::new(&path);
-    assert!(player.is_open(), "the scan resolves the channel: {}", player.open_error());
+    let player = Player::open(&path).expect("the recording opens");
     let replay = |player: &Player| player.for_each_item(&[], UtcRange::default(), |_| true);
     assert_eq!(replay(&player), Ok(6), "every message of the scan goes out");
 
@@ -179,15 +176,13 @@ fn a_truncated_recording_does_not_open_and_names_the_file() {
     let bytes = std::fs::read(&path).expect("the recording");
     std::fs::write(&path, &bytes[..bytes.len() / 2]).expect("truncate the recording");
 
-    let player = Player::new(&path);
+    let opened = Player::open(&path);
     std::fs::remove_file(&path).expect("remove the recording");
 
-    assert!(!player.is_open(), "a truncated recording must not replay");
-    assert!(
-        player.open_error().contains(&*path.display().to_string()),
-        "the open error names the file: {}",
-        player.open_error()
-    );
+    let Err(error) = opened else {
+        panic!("a truncated recording must not replay");
+    };
+    assert!(error.contains(&*path.display().to_string()), "the open error names the file: {error}");
 }
 
 /// Starts `hypha play` on `path` at maximum rate, with stdout and stderr piped.

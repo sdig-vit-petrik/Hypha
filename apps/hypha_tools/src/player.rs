@@ -387,51 +387,40 @@ fn resolve_runtime_definition(
 }
 
 /// Core MCAP reader and channel resolver for playback.
-#[derive(Default)]
 pub struct Player {
-    recording: Option<Recording>,
+    recording: Recording,
     /// The summary of the recording, read once when it opened; `None` when it has none.
     summary: Option<mcap::Summary>,
     channels: Vec<ChannelResolution>,
     channel_map: HashMap<u16, ChannelResolution>,
-    opened: bool,
-    error: String,
     total_messages: u64,
     start_log_time_nanos: u64,
     end_log_time_nanos: u64,
 }
 
 impl Player {
-    /// Opens an MCAP file from path.
-    pub fn new<P: AsRef<Path>>(path: P) -> Self {
+    /// Opens the MCAP file at `path` and resolves its channels.
+    ///
+    /// # Errors
+    /// Why the file cannot be opened, or why its messages cannot be read: a recording
+    /// whose messages cannot be read does not open, since a replay would stop at the same
+    /// point after publishing part of it.
+    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self, String> {
         // Read in bounded pieces at positions, never mapped: a recording can be larger than
         // memory, and one that is cut short while it is replayed must end the replay with
         // an error, not the process with SIGBUS.
-        match Recording::open(path.as_ref()) {
-            Ok(recording) => {
-                let mut player = Self { recording: Some(recording), ..Self::default() };
-                // A recording whose messages cannot be read does not open: a replay
-                // would stop at the same point, after publishing part of it.
-                match player.resolve_channels() {
-                    Ok(()) => player.opened = true,
-                    Err(error) => player.error = error,
-                }
-                player
-            }
-            Err(e) => Self { error: e.to_string(), ..Self::default() },
-        }
-    }
-
-    /// Whether the file opened successfully.
-    #[must_use]
-    pub fn is_open(&self) -> bool {
-        self.opened
-    }
-
-    /// Open failure error message if `is_open()` is false.
-    #[must_use]
-    pub fn open_error(&self) -> &str {
-        &self.error
+        let recording = Recording::open(path.as_ref()).map_err(|error| error.to_string())?;
+        let mut player = Self {
+            recording,
+            summary: None,
+            channels: Vec::new(),
+            channel_map: HashMap::new(),
+            total_messages: 0,
+            start_log_time_nanos: 0,
+            end_log_time_nanos: 0,
+        };
+        player.resolve_channels()?;
+        Ok(player)
     }
 
     /// Returns list of resolved channels.
@@ -460,9 +449,7 @@ impl Player {
     /// Resolves the channels from the summary, or from a sequential scan when the
     /// summary is missing or unreadable. A failing scan is an error.
     fn resolve_channels(&mut self) -> Result<(), String> {
-        let Some(recording) = self.recording.as_ref() else {
-            return Ok(());
-        };
+        let recording = &self.recording;
         let fail = |error: &dyn Display| read_failure(&recording.source, None, error);
 
         // A summary that cannot be parsed is no summary: the scan below reads the recording.
@@ -551,10 +538,7 @@ impl Player {
     ) -> Result<Vec<CandidateMessage<'_>>, String> {
         let mut candidates: Vec<CandidateMessage<'_>> = Vec::new();
 
-        let Some(recording) = self.recording.as_ref() else {
-            return Ok(candidates);
-        };
-        recording.scan_messages(|m| {
+        self.recording.scan_messages(|m| {
             let Some(ch) = self.channel_map.get(&m.channel.id) else {
                 return Ok(());
             };
@@ -581,8 +565,8 @@ impl Player {
     where
         F: FnMut(&PlaybackItem<'_>) -> bool,
     {
-        let (Some(recording), Some(summary)) = (self.recording.as_ref(), self.summary.as_ref())
-        else {
+        let recording = &self.recording;
+        let Some(summary) = self.summary.as_ref() else {
             return Ok(None);
         };
         let fail = |offset: Option<u64>, error: &dyn Display| {
@@ -671,9 +655,6 @@ impl Player {
     where
         F: FnMut(&PlaybackItem<'_>) -> bool,
     {
-        if !self.opened {
-            return Err(self.error.clone());
-        }
         let mut delivered = 0_usize;
         if let Some(start) = range.start() {
             for (stream, bytes) in self.latched_before(topics_filter, start)? {

@@ -216,11 +216,13 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         Err(code) => return code,
     };
 
-    let player = Player::new(&cli.input);
-    if !player.is_open() {
-        eprintln!("hypha play: cannot open '{}': {}", cli.input, player.open_error());
-        return ExitCode::FAILURE;
-    }
+    let player = match Player::open(&cli.input) {
+        Ok(player) => player,
+        Err(error) => {
+            eprintln!("hypha play: cannot open '{}': {error}", cli.input);
+            return ExitCode::FAILURE;
+        }
+    };
 
     println!("Playing back '{}' (rate: {pace}, loop: {})...", cli.input, cli.loop_playback);
     for topic in &cli.topics {

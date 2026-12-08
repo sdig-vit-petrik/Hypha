@@ -108,14 +108,7 @@ impl<'bus> RecorderSession<'bus> {
             publish_time_nanos: stamp,
             policy,
         };
-        if self.recorder.record(&record_sample) {
-            Ok(())
-        } else {
-            Err(self
-                .recorder
-                .last_record_error()
-                .map_or_else(|| "the output could not take the message".to_string(), str::to_owned))
-        }
+        self.recorder.record(&record_sample)
     }
 
     /// Remembers that a frame of `sample`'s schema came on its topic.

@@ -126,8 +126,15 @@ fn bus() -> hypha_sdk::BusNode {
 }
 
 fn player() -> crate::player::Player {
-    // The session reads the recording only for its progress line and a restart's publishers.
-    crate::player::Player::new("/nonexistent/play_session_tests.mcap")
+    // The session reads the recording only for its progress line and a restart's publishers:
+    // an empty recording serves.
+    let path = std::env::temp_dir()
+        .join(format!("{}.mcap", hypha_testkit::unique_name("play_session_tests")));
+    let mut recorder = crate::recorder::Recorder::create(&path).expect("an empty recording");
+    recorder.finish().expect("a finished recording");
+    let player = crate::player::Player::open(&path).expect("the empty recording opens");
+    std::fs::remove_file(&path).expect("remove the recording");
+    player
 }
 
 impl<'bus> ClockedSession<'bus> {

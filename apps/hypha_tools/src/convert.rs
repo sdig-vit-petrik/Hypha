@@ -95,10 +95,8 @@ pub fn convert(options: &ConvertOptions) -> Result<ConvertReport, String> {
     let mut library = MessageLibrary::new(options.message_paths.clone());
     let mut report = ConvertReport::default();
     let mut plans = plan_topics(options, &topics, &mut library, &mut report)?;
-    let mut recorder = Recorder::with_compression(&options.output, options.compression);
-    if !recorder.is_open() {
-        return Err(format!("{}: {}", options.output.display(), recorder.open_error()));
-    }
+    let mut recorder = Recorder::with_compression(&options.output, options.compression)
+        .map_err(|error| format!("{}: {error}", options.output.display()))?;
     bag.for_each_message(|message| {
         let Some(plan) = plans.get_mut(&message.topic_id) else {
             return Ok(());
@@ -223,9 +221,9 @@ fn record_one(
         publish_time_nanos: time,
         policy: None,
     };
-    if !recorder.record(&sample) {
-        return Err(at(String::from("the recording could not take it")));
-    }
+    recorder
+        .record(&sample)
+        .map_err(|error| at(format!("the recording could not take it: {error}")))?;
     plan.messages = plan.messages.saturating_add(1);
     Ok(())
 }

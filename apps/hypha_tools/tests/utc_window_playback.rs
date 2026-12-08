@@ -41,8 +41,7 @@ fn utc_window_filters_before_and_after_and_preserves_message_order() {
         }
         writer.finish().expect("finish MCAP");
         drop(writer);
-        let player = Player::new(&path);
-        assert!(player.is_open());
+        let player = Player::open(&path).expect("the recording opens");
         let mut found = Vec::new();
         let count = player
             .for_each_item(&[], UtcRange::new(Some(start), Some(end)).expect("range"), |item| {
@@ -95,8 +94,7 @@ fn a_window_after_the_latched_topic_delivers_its_last_message_first() {
         }
         writer.finish().expect("finish MCAP");
         drop(writer);
-        let player = Player::new(&path);
-        assert!(player.is_open());
+        let player = Player::open(&path).expect("the recording opens");
         let play = |topics: &[String], start: Option<u64>| {
             let mut found = Vec::new();
             let range = UtcRange::new(start, None).expect("range");

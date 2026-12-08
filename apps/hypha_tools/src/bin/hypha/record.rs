@@ -92,11 +92,13 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
         Err(code) => return code,
     };
 
-    let recorder = Recorder::with_compression(&output, compression);
-    if !recorder.is_open() {
-        eprintln!("hypha record: cannot open '{output}': {}", recorder.open_error());
-        return ExitCode::FAILURE;
-    }
+    let recorder = match Recorder::with_compression(&output, compression) {
+        Ok(recorder) => recorder,
+        Err(error) => {
+            eprintln!("hypha record: cannot open '{output}': {error}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     println!("Recording to '{output}' (compression: {compression:?})...");
 

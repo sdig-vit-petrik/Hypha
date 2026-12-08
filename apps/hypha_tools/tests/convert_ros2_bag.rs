@@ -174,8 +174,7 @@ fn a_bag_becomes_a_recording_the_player_opens() {
     assert!(stdout.contains("left out /vendor (vendor_msgs/msg/Thing)"), "{stdout}");
     assert!(stdout.contains("highest intensity 200"), "{stdout}");
 
-    let player = Player::new(&output);
-    assert!(player.is_open(), "{}", player.open_error());
+    let player = Player::open(&output).expect("the recording opens");
     assert_eq!(player.total_messages(), 3);
     let identities: Vec<(&str, &str, &str)> = player
         .channels()

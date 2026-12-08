@@ -26,8 +26,7 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
     let gripper_bytes = vec![1u8];
 
     {
-        let mut rec = Recorder::new(&path);
-        assert!(rec.is_open(), "error: {}", rec.open_error());
+        let mut rec = Recorder::create(&path).expect("the recorder opens");
 
         let sample_a = RecordSample {
             topic: "/odom_speed",
@@ -39,7 +38,7 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             publish_time_nanos: 1_000_000,
             policy: None,
         };
-        assert!(rec.record(&sample_a));
+        rec.record(&sample_a).expect("the sample is recorded");
 
         let sample_b = RecordSample {
             topic: "/odom_speed",
@@ -51,7 +50,7 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             publish_time_nanos: 1_500_000,
             policy: None,
         };
-        assert!(rec.record(&sample_b));
+        rec.record(&sample_b).expect("the sample is recorded");
 
         let sample_sw = RecordSample {
             topic: "/gripper_report",
@@ -63,7 +62,7 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
             publish_time_nanos: 1_200_000,
             policy: None,
         };
-        assert!(rec.record(&sample_sw));
+        rec.record(&sample_sw).expect("the sample is recorded");
 
         let counts = rec.counters();
         assert_eq!(counts.len(), 2);
@@ -75,8 +74,7 @@ fn roundtrips_channels_schemas_md5_and_bytes() {
     }
 
     {
-        let player = Player::new(&path);
-        assert!(player.is_open(), "error: {}", player.open_error());
+        let player = Player::open(&path).expect("the recording opens");
         assert_eq!(player.channels().len(), 2);
 
         let mut items = Vec::new();
@@ -115,8 +113,7 @@ fn roundtrips_zstd_and_uncompressed() {
     for (comp, ext) in test_compressions {
         let path = temp_mcap_path("comp_test", ext);
         {
-            let mut rec = Recorder::with_compression(&path, comp);
-            assert!(rec.is_open(), "failed open {comp:?}: {}", rec.open_error());
+            let mut rec = Recorder::with_compression(&path, comp).expect("the recorder opens");
 
             let sample = RecordSample {
                 topic: "/imu/data",
@@ -128,13 +125,12 @@ fn roundtrips_zstd_and_uncompressed() {
                 publish_time_nanos: 500_000,
                 policy: None,
             };
-            assert!(rec.record(&sample));
+            rec.record(&sample).expect("the sample is recorded");
             assert_eq!(rec.finish(), Ok(()));
         }
 
         {
-            let player = Player::new(&path);
-            assert!(player.is_open(), "failed player open {comp:?}: {}", player.open_error());
+            let player = Player::open(&path).expect("the recording opens");
             let mut count = 0;
             player
                 .for_each_item(&[], UtcRange::default(), |item| {
@@ -155,8 +151,7 @@ fn roundtrips_zstd_and_uncompressed() {
 fn topics_filter_excludes_unlisted_channels() {
     let path = temp_mcap_path("filter", "mcap");
     {
-        let mut rec = Recorder::new(&path);
-        assert!(rec.is_open());
+        let mut rec = Recorder::create(&path).expect("the recorder opens");
 
         let kept = RecordSample {
             topic: "/kept",
@@ -168,7 +163,7 @@ fn topics_filter_excludes_unlisted_channels() {
             publish_time_nanos: 10_000,
             policy: None,
         };
-        assert!(rec.record(&kept));
+        rec.record(&kept).expect("the sample is recorded");
 
         let dropped = RecordSample {
             topic: "/dropped",
@@ -180,7 +175,7 @@ fn topics_filter_excludes_unlisted_channels() {
             publish_time_nanos: 10_100,
             policy: None,
         };
-        assert!(rec.record(&dropped));
+        rec.record(&dropped).expect("the sample is recorded");
 
         let kept_again = RecordSample {
             topic: "/kept",
@@ -192,13 +187,12 @@ fn topics_filter_excludes_unlisted_channels() {
             publish_time_nanos: 10_900,
             policy: None,
         };
-        assert!(rec.record(&kept_again));
+        rec.record(&kept_again).expect("the sample is recorded");
         assert_eq!(rec.finish(), Ok(()));
     }
 
     {
-        let player = Player::new(&path);
-        assert!(player.is_open());
+        let player = Player::open(&path).expect("the recording opens");
 
         let mut items = Vec::new();
         let delivered = player
@@ -227,11 +221,10 @@ fn channels_are_listed_in_recording_order() {
     let md5 = "fdb28210bfa9d7c91146260178d9a584".to_string();
     let topics: Vec<String> = (0..12).map(|index| format!("/topic_{index:02}")).collect();
     {
-        let mut rec = Recorder::new(&path);
-        assert!(rec.is_open(), "error: {}", rec.open_error());
+        let mut rec = Recorder::create(&path).expect("the recorder opens");
         for (index, topic) in topics.iter().enumerate() {
             let time = 1_000_000 * (index as u64 + 1);
-            assert!(rec.record(&RecordSample {
+            rec.record(&RecordSample {
                 topic,
                 data_type: "std_msgs/Float64",
                 md5: &md5,
@@ -240,13 +233,13 @@ fn channels_are_listed_in_recording_order() {
                 log_time_nanos: time,
                 publish_time_nanos: time,
                 policy: None,
-            }));
+            })
+            .expect("the sample is recorded");
         }
         assert_eq!(rec.finish(), Ok(()));
     }
 
-    let player = Player::new(&path);
-    assert!(player.is_open(), "error: {}", player.open_error());
+    let player = Player::open(&path).expect("the recording opens");
     let listed: Vec<&str> =
         player.channels().iter().map(|channel| channel.topic.as_str()).collect();
     assert_eq!(listed, topics);
@@ -261,8 +254,7 @@ fn a_stream_policy_is_recorded_on_its_channel_and_read_back() {
     let md5 = "fdb28210bfa9d7c91146260178d9a584";
     let policy = QosPolicy::new("twist", 2, 4, 100);
     {
-        let mut rec = Recorder::new(&path);
-        assert!(rec.is_open(), "error: {}", rec.open_error());
+        let mut rec = Recorder::create(&path).expect("the recorder opens");
         let sample = RecordSample {
             topic: "/twist",
             data_type: "std_msgs/Float64",
@@ -273,11 +265,10 @@ fn a_stream_policy_is_recorded_on_its_channel_and_read_back() {
             publish_time_nanos: 1,
             policy: Some(&policy),
         };
-        assert!(rec.record(&sample));
+        rec.record(&sample).expect("the sample is recorded");
         assert_eq!(rec.finish(), Ok(()));
     }
-    let player = Player::new(&path);
-    assert!(player.is_open(), "error: {}", player.open_error());
+    let player = Player::open(&path).expect("the recording opens");
     assert_eq!(player.channels()[0].policy, Some(policy));
     let _ = fs::remove_file(&path);
 }
@@ -292,18 +283,19 @@ fn padding_is_side_metadata_and_is_restored_for_playback() {
         .expect("canonical definition has an MD5");
 
     {
-        let mut recorder = Recorder::new(&path);
-        assert!(recorder.is_open(), "error: {}", recorder.open_error());
-        assert!(recorder.record(&RecordSample {
-            topic: "/padded",
-            data_type,
-            md5: &md5,
-            definition: runtime_definition,
-            bytes: &[0x12, 0x78, 0x56, 0x34, 0x12],
-            log_time_nanos: 1,
-            publish_time_nanos: 1,
-            policy: None,
-        }));
+        let mut recorder = Recorder::create(&path).expect("the recorder opens");
+        recorder
+            .record(&RecordSample {
+                topic: "/padded",
+                data_type,
+                md5: &md5,
+                definition: runtime_definition,
+                bytes: &[0x12, 0x78, 0x56, 0x34, 0x12],
+                log_time_nanos: 1,
+                publish_time_nanos: 1,
+                policy: None,
+            })
+            .expect("the sample is recorded");
         assert_eq!(recorder.finish(), Ok(()));
     }
 
@@ -318,8 +310,7 @@ fn padding_is_side_metadata_and_is_restored_for_playback() {
         Some(runtime_definition)
     );
 
-    let player = Player::new(&path);
-    assert!(player.is_open(), "error: {}", player.open_error());
+    let player = Player::open(&path).expect("the recording opens");
     assert_eq!(player.channels()[0].definition, runtime_definition);
 
     let _ = fs::remove_file(path);
@@ -335,18 +326,19 @@ fn crc_is_side_metadata_and_is_restored_for_playback() {
         .expect("canonical definition has an MD5");
 
     {
-        let mut recorder = Recorder::new(&path);
-        assert!(recorder.is_open(), "error: {}", recorder.open_error());
-        assert!(recorder.record(&RecordSample {
-            topic: "/checksummed",
-            data_type,
-            md5: &md5,
-            definition: runtime_definition,
-            bytes: &[0x42, 0, 0, 0, 0, 0x7E],
-            log_time_nanos: 1,
-            publish_time_nanos: 1,
-            policy: None,
-        }));
+        let mut recorder = Recorder::create(&path).expect("the recorder opens");
+        recorder
+            .record(&RecordSample {
+                topic: "/checksummed",
+                data_type,
+                md5: &md5,
+                definition: runtime_definition,
+                bytes: &[0x42, 0, 0, 0, 0, 0x7E],
+                log_time_nanos: 1,
+                publish_time_nanos: 1,
+                policy: None,
+            })
+            .expect("the sample is recorded");
         assert_eq!(recorder.finish(), Ok(()));
     }
 
@@ -361,8 +353,7 @@ fn crc_is_side_metadata_and_is_restored_for_playback() {
         Some(runtime_definition)
     );
 
-    let player = Player::new(&path);
-    assert!(player.is_open(), "error: {}", player.open_error());
+    let player = Player::open(&path).expect("the recording opens");
     assert_eq!(player.channels()[0].definition, runtime_definition);
 
     let _ = fs::remove_file(path);
@@ -371,9 +362,8 @@ fn crc_is_side_metadata_and_is_restored_for_playback() {
 #[test]
 fn malformed_padding_definition_is_refused_with_its_reason() {
     let path = temp_mcap_path("bad_padding_metadata", "mcap");
-    let mut recorder = Recorder::new(&path);
-    assert!(recorder.is_open(), "error: {}", recorder.open_error());
-    assert!(!recorder.record(&RecordSample {
+    let mut recorder = Recorder::create(&path).expect("the recorder opens");
+    let refused = recorder.record(&RecordSample {
         topic: "/padded",
         data_type: "pad_msgs/Padded",
         md5: "0123456789abcdef0123456789abcdef",
@@ -382,9 +372,9 @@ fn malformed_padding_definition_is_refused_with_its_reason() {
         log_time_nanos: 1,
         publish_time_nanos: 1,
         policy: None,
-    }));
+    });
     assert!(
-        recorder.last_record_error().is_some_and(|error| error.contains("line 1")),
+        refused.is_err_and(|error| error.contains("line 1")),
         "invalid schema reason should be available"
     );
     assert_eq!(recorder.finish(), Ok(()));
@@ -407,13 +397,13 @@ fn replay_reads_every_chunk_into_one_reused_buffer() {
     ] {
         let path = temp_mcap_path(&format!("reuse_{name}"), "mcap");
         {
-            let mut rec = Recorder::with_compression(&path, compression);
-            assert!(rec.is_open(), "{name}: {}", rec.open_error());
+            let mut rec =
+                Recorder::with_compression(&path, compression).expect("the recorder opens");
             let mut payload = vec![0u8; PAYLOAD_BYTES];
             for index in 0..MESSAGES {
                 payload[0] = u8::try_from(index).unwrap();
                 let time = 1_000_000 * (index as u64 + 1);
-                assert!(rec.record(&RecordSample {
+                rec.record(&RecordSample {
                     topic: "/lidar",
                     data_type: "std_msgs/UInt8MultiArray",
                     md5,
@@ -422,13 +412,13 @@ fn replay_reads_every_chunk_into_one_reused_buffer() {
                     log_time_nanos: time,
                     publish_time_nanos: time,
                     policy: None,
-                }));
+                })
+                .expect("the sample is recorded");
             }
             assert_eq!(rec.finish(), Ok(()));
         }
 
-        let player = Player::new(&path);
-        assert!(player.is_open(), "{name}: {}", player.open_error());
+        let player = Player::open(&path).expect("the recording opens");
         let mut chunk_starts: Vec<usize> = Vec::new();
         let mut previous = usize::MAX;
         let delivered = player
