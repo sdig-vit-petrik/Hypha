@@ -1,7 +1,7 @@
 //! A signal handler installed before hypha's (`install`, which a node calls) still runs, and an ignored stop signal
 //! stays ignored. Without an earlier handler, the second stop signal ends the process. All but the first
 //! test run in a child process: this binary, run again.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::os::raw::{c_int, c_void};
 use std::process::{Command, Output};

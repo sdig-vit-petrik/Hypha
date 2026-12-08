@@ -152,7 +152,6 @@ fn set_nice(nice: c_int) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failed call is a test failure")]
 mod nice_tests {
     use super::set_nice;
 
@@ -223,7 +222,6 @@ mod linux {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a test asserts the refusal")]
 mod tests {
     use super::{Scheduling, set_scheduling};
 
@@ -276,7 +274,6 @@ mod tests {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[expect(clippy::expect_used, reason = "a test asserts the refusal")]
 mod death_signal_tests {
     use super::{death_signal_hook, parent_is, set_parent_death_signal};
 
@@ -335,7 +332,6 @@ mod death_signal_tests {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[expect(clippy::expect_used, reason = "a failed call is a test failure")]
 mod scheduling_tests {
     use super::Policy;
     use super::linux::apply;
@@ -403,7 +399,6 @@ mod lock_memory_tests {
 
     #[test]
     #[cfg(not(target_os = "linux"))]
-    #[expect(clippy::expect_used, reason = "a test asserts the refusal")]
     fn locking_memory_is_refused_off_linux() {
         let error = lock_memory().expect_err("no mlockall here");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);

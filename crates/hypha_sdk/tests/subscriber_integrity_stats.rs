@@ -1,5 +1,5 @@
 //! The integrity rejection counters a subscriber keeps.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use hypha_sdk::{BusNode, RawPublisher, RawSubscriber, SubscriberOptions};
 use hypha_testkit::unique_name;

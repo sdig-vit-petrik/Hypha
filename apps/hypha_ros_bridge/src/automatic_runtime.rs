@@ -750,7 +750,6 @@ async fn forward_to_ros(
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tests {
     use super::*;
     use hypha_testkit::unique_name;

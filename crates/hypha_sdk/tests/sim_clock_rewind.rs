@@ -1,7 +1,7 @@
 //! A node on simulated time never rewinds in place (#130): a `/clock` sample lower than
 //! the last one the node applied ends its `WaitSet` run with `ClockRewound`, whatever is
 //! attached, in the lockstep and in an open-loop playback (`HYPHA_OPEN_LOOP=1`).
-#![expect(clippy::expect_used, reason = "a test fails on a refused setup step")]
+#![cfg(test)]
 
 use std::time::Duration;
 

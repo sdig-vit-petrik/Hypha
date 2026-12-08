@@ -1,10 +1,5 @@
 //! Override values and the byte-level message patcher.
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
+#![cfg(test)]
 
 use std::collections::{BTreeMap, BTreeSet};
 

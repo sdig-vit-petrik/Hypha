@@ -1,7 +1,7 @@
 //! `hypha topic list` lists the streams of the bus from the transport's service listing (#178):
 //! a topic that is advertised and has not published yet is listed with its type, as are the
 //! topics that publish, and the command does not listen.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use hypha_sdk::md5::md5_from_definition;
 use hypha_sdk::{BusNode, RawPublisher};

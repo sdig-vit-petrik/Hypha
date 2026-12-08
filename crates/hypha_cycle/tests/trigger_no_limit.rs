@@ -1,10 +1,5 @@
 //! A trigger port without a silence limit is never marked stale by a fallback step.
-
-#![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a test asserts on known values and fails loudly"
-)]
+#![cfg(test)]
 
 mod common;
 use common::RunIteration;

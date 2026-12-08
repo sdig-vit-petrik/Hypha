@@ -4,7 +4,7 @@
 //! the one of `Latest` inputs only and the general one. The refusal itself is tested in
 //! `tests/schema_mismatch_frame.rs`; this test needs a transport publisher to stamp the
 //! wrong schema, which only this crate can make.
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};

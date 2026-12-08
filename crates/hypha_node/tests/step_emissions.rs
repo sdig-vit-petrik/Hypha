@@ -3,7 +3,7 @@
 //! first emission error, which latches, the wake-up of a triggered step, a sample the step
 //! rejects, and the port tables a bind reads. The budget of a step is tested in `hypha_cycle`;
 //! the live cycle's emissions in `tests/runtime/cycle_steps.rs`.
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 use hypha_node::safe::{
     self, Error, HyphaConfig, HyphaStepCycle, StepInputSpec, StepOutputSpec, config_create,

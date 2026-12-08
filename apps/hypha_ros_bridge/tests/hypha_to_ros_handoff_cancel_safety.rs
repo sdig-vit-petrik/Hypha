@@ -1,7 +1,5 @@
 //! Cancel safety of the hypha to ROS 1 message handoff.
 
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
-
 use std::sync::mpsc;
 use std::time::Duration;
 

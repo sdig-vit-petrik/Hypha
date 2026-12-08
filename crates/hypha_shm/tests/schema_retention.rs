@@ -1,5 +1,5 @@
 //! Per-topic schema resolution over the RPC transport.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod support;
 use support::sealed_send;

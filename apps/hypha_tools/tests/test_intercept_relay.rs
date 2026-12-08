@@ -1,10 +1,5 @@
 //! The bus-independent relay of one interception.
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "a failing test stops with its message"
-)]
+#![cfg(test)]
 
 use hypha_sdk::ResolvedSchema;
 use hypha_tools::intercept_doc::{InterceptionSpec, OverrideSpec, RelayState};

@@ -11,8 +11,7 @@
 //! which no value check can, since loom never lets a load read a later store. The
 //! cell is only marked, never dereferenced, so no `unsafe` is needed. Run with
 //! `scripts/loom.sh`.
-#![cfg(loom)]
-#![expect(clippy::expect_used, reason = "a failed check stops the model with its message")]
+#![cfg(all(test, loom))]
 
 /// Loom's atomics in place of `core`'s, for the modules below.
 mod atomic {

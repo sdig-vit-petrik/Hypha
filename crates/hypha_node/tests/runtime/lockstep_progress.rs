@@ -2,7 +2,6 @@
 //! `/clock` sample with its send time, after the outputs of its steps, never before a
 //! deadline it names has stepped. The report's fields are computed in `hypha_cycle`
 //! (`replay_progress`).
-#![expect(clippy::indexing_slicing, reason = "a test asserts on known values and fails loudly")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

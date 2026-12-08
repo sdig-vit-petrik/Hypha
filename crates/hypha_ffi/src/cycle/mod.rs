@@ -240,7 +240,6 @@ pub unsafe fn cycle_timer_tick(missed_periods: u64, cycle: *mut c_void) -> Hypha
 #[cfg(test)]
 mod tests {
     //! The handle is freed with its cycle, and only then.
-    #![expect(clippy::expect_used, reason = "a failed test setup should stop the test")]
 
     use std::os::raw::c_void;
     use std::ptr;

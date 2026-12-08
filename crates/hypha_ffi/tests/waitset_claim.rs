@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![expect(
     clippy::multiple_unsafe_ops_per_block,
     clippy::undocumented_unsafe_blocks,
@@ -7,10 +8,6 @@
 //! `InvalidState` and changes nothing (#83): the wrapper claims the `WaitSet` before it forms
 //! a reference. The state rules behind the wrappers are one table in
 //! `hypha_node/tests/runtime/waitset_refusals.rs`; this is the boundary row of each function.
-#![expect(
-    clippy::expect_used,
-    reason = "a failed test setup should stop the test with its message"
-)]
 
 mod common;
 use common::replay::{create_pubsub, create_waitset};

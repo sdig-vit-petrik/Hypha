@@ -1,5 +1,4 @@
 //! Shared fixtures for input supervision.
-#![allow(clippy::expect_used, reason = "test setup must succeed")]
 
 use std::fmt::Write as _;
 use std::ptr;

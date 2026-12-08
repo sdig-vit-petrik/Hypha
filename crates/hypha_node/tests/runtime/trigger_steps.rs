@@ -3,11 +3,6 @@
 //! wall time at its start; on simulated time it runs at the trigger sample's send time T and
 //! its outputs carry T. Which sample steps is decided in `hypha_cycle::trigger_schedule`,
 //! the count of the passed samples in `hypha_cycle`. Every bound below holds by construction.
-#![expect(
-    clippy::indexing_slicing,
-    clippy::panic,
-    reason = "a test asserts on known values and fails loudly"
-)]
 
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};

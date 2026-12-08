@@ -1,5 +1,5 @@
 //! Verification of topic resource and capacity limits in `hypha_shm`.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod support;
 use support::sealed_send;
@@ -30,7 +30,6 @@ fn safe_defaults_are_applied_to_service() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn subscriber_resource_limit_enforced_at_capacity() {
     let transport = Transport::new().expect("a transport: /dev/shm must be writable");
     let topic = unique_topic("sub_limit");
@@ -82,7 +81,6 @@ fn multiple_publishers_succeed_because_domain_config_owns_limits() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn endpoint_opens_service_with_more_capacity_than_it_needs() {
     let transport = Transport::new().expect("a transport: /dev/shm must be writable");
 
@@ -102,7 +100,6 @@ fn endpoint_opens_service_with_more_capacity_than_it_needs() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn subscriber_exceeding_service_max_buffer_size_fails_in_every_start_order() {
     let transport = Transport::new().expect("a transport: /dev/shm must be writable");
 
@@ -126,7 +123,6 @@ fn subscriber_exceeding_service_max_buffer_size_fails_in_every_start_order() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn wildcard_attaches_to_services_without_altering_configuration() {
     let transport = Transport::new().expect("a transport: /dev/shm must be writable");
     let base = unique_topic("wc");

@@ -10,8 +10,7 @@ mod start;
 #[cfg(test)]
 #[expect(
     clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    reason = "a failing test stops with its message"
+    reason = "test timestamps and counters are small known constants"
 )]
 mod tests;
 mod waiting;

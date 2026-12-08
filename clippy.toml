@@ -8,3 +8,9 @@
 
 # Words the documentation writes as names, beside clippy's own list ("..").
 doc-valid-idents = ["SQLite", ".."]
+
+# Tests stop with a panic message when setup or an assertion fails.
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

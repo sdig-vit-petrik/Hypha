@@ -10,7 +10,6 @@ use hypha_testkit::unique_name;
 const RUN_BOUND: Duration = Duration::from_secs(10);
 
 #[test]
-#[expect(clippy::expect_used, reason = "a test fails on the first refused step")]
 fn the_missing_sequence_count_reads_after_the_subscriber_was_attached_to_a_waitset() {
     let bus = BusNode::new(&unique_name("counters_rust")).expect("node");
     let topic = format!("/{}", unique_name("counters"));

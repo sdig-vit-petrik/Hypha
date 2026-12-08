@@ -338,7 +338,6 @@ fn impossible_constant_silently_skipped() {
 
 #[test]
 // The test checks deterministic sorted imports by position.
-#[allow(clippy::indexing_slicing)]
 fn nested_types_use_statements_sorted_and_deduped() {
     let spec = spec_with_fields(
         TypeName::new("nav_msgs", "Path"),

@@ -10,8 +10,7 @@
 //!
 //! The peer is `tests/support/kill_peer.rs`. The tests need writable
 //! shared-memory paths (`/dev/shm` on Linux, `/tmp` on macOS), outside a sandbox.
-
-#![expect(clippy::expect_used, reason = "a failed setup or receive is a test failure")]
+#![cfg(test)]
 
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, ChildStdout, Command, Stdio};

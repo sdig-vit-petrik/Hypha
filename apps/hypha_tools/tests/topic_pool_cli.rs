@@ -1,5 +1,5 @@
 //! `hypha topic pool` answers from the rule of the transport and needs no bus (issue 241).
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::process::Command;
 

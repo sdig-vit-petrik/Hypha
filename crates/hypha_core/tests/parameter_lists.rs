@@ -1,9 +1,5 @@
 //! Native TOML arrays: a list of tables or of scalars, read by name and index.
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "a failing test stops with its message"
-)]
+#![cfg(test)]
 
 use std::path::PathBuf;
 

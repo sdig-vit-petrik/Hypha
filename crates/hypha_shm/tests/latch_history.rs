@@ -1,4 +1,5 @@
 //! A latched publisher hands its last sample to a late subscriber, once; an unlatched one nothing.
+#![cfg(test)]
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,7 +13,6 @@ fn unique_topic(label: &str) -> String {
 }
 
 /// Send one sample whose payload is `value`, sent now.
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn send(publisher: &mut Publisher, sequence: u64, value: u8) {
     let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
     let mut loan = publisher.loan(1).expect("loan");
@@ -31,7 +31,6 @@ fn send(publisher: &mut Publisher, sequence: u64, value: u8) {
 }
 
 /// The payload byte of every pending sample.
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn drain(subscriber: &mut Subscriber) -> Vec<u8> {
     let mut values = Vec::new();
     while let Some(sample) = subscriber.try_receive().expect("receive") {
@@ -40,13 +39,11 @@ fn drain(subscriber: &mut Subscriber) -> Vec<u8> {
     values
 }
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn transport(label: &str) -> Transport {
     Transport::with_name(&unique_topic(label).replace('/', "")).expect("transport")
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_latched_sample_carries_the_flag_in_its_verified_header() {
     let transport = transport("latch_flag");
     let latched =
@@ -69,7 +66,6 @@ fn a_latched_sample_carries_the_flag_in_its_verified_header() {
 }
 
 /// Verify the header of `sample` against its payload and return its latch flag.
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn verified_latch(sample: &hypha_shm::Sample) -> bool {
     let header = sample.header();
     hypha_wire::frame::verify(sample.topic_code(), &header, sample.payload())
@@ -78,7 +74,6 @@ fn verified_latch(sample: &hypha_shm::Sample) -> bool {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_late_subscriber_of_a_latched_topic_receives_the_last_sample_once() {
     let transport = transport("latch_late");
     let spec = TopicSpec::new(&unique_topic("latch_late")).with_type("hypha_test/Data").latched();
@@ -96,7 +91,6 @@ fn a_late_subscriber_of_a_latched_topic_receives_the_last_sample_once() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_subscriber_that_exists_first_receives_each_latched_sample_once() {
     let transport = transport("latch_first");
     let topic = unique_topic("latch_first");
@@ -114,7 +108,6 @@ fn a_subscriber_that_exists_first_receives_each_latched_sample_once() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_subscriber_that_replaces_a_leaving_one_between_checks_receives_the_latched_sample() {
     let transport = transport("latch_replace");
     let spec =
@@ -133,7 +126,6 @@ fn a_subscriber_that_replaces_a_leaving_one_between_checks_receives_the_latched_
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_late_subscriber_of_an_unlatched_topic_receives_nothing_old() {
     let transport = transport("latch_none");
     let spec = TopicSpec::new(&unique_topic("latch_none")).with_type("hypha_test/Data");
@@ -150,7 +142,6 @@ fn a_late_subscriber_of_an_unlatched_topic_receives_nothing_old() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn an_unlatched_publisher_beside_a_latched_one_stays_unlatched() {
     let transport = transport("latch_mixed");
     let topic = unique_topic("latch_mixed");
@@ -167,7 +158,6 @@ fn an_unlatched_publisher_beside_a_latched_one_stays_unlatched() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_growable_latched_publisher_drains_retired_ports_across_multiple_growths() {
     let transport = transport("latch_grow");
     let policy = QosPolicy {
@@ -220,7 +210,6 @@ fn a_growable_latched_publisher_drains_retired_ports_across_multiple_growths() {
 /// A loan taken before a growth and sent after it goes out on the retired port, which
 /// latches nothing: the port drains, and the next growth finds its table entry free (#743).
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_loan_sent_after_its_port_retired_does_not_keep_the_port() {
     let transport = transport("latch_late_send");
     let policy = QosPolicy {
@@ -265,7 +254,6 @@ fn a_loan_sent_after_its_port_retired_does_not_keep_the_port() {
 /// A frame the framework stamped before the subscriber existed is history of an unlatched
 /// publisher: it is dropped on arrival, and a frame stamped after it is delivered.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_frame_stamped_before_the_subscriber_existed_is_skipped() {
     let transport = transport("history_stamp");
     let spec = TopicSpec::new(&unique_topic("history_stamp")).with_type("hypha_test/Data");

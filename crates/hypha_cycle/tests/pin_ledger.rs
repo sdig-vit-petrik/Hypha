@@ -1,11 +1,6 @@
 //! Which samples read in place keep their transport slot (#255), decided on fake slots:
 //! a spent sample gives its slot back, the newest that a `Latest` binding reads stays, and
 //! the oldest are copied out until a slot is free for the receive and the sample in hand.
-#![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failed setup is a test failure"
-)]
 
 use std::sync::Arc;
 

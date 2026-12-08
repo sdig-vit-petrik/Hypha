@@ -217,12 +217,6 @@ pub fn format_memory(bytes: u64) -> String {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
 mod tests {
     use super::*;
 

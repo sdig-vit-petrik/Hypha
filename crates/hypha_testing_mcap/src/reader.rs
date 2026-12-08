@@ -755,7 +755,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[expect(clippy::expect_used, reason = "a failed test setup stops the test with its message")]
     fn a_file_above_the_size_bound_is_refused_with_its_size_and_path() {
         let path = std::env::temp_dir()
             .join(format!("hypha_testing_mcap_{}_too_large.mcap", std::process::id()));
@@ -776,7 +775,6 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
-    #[expect(clippy::expect_used, reason = "a failed test setup stops the test with its message")]
     fn record_and_total_decompressed_bounds_refuse_files_above_the_cap() {
         let seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fuzz/corpus/mcap_reader/seed-zstd");

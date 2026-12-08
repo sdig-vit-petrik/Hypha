@@ -1,6 +1,5 @@
 //! The Rust API of the MCAP test reader.
-
-#![expect(clippy::expect_used, reason = "a failed test setup stops the test with its message")]
+#![cfg(test)]
 
 mod common;
 

@@ -1,5 +1,6 @@
 //! `--dependency`: message packages the generator reads to resolve a field type, and
 //! does not emit code for, so one include namespace keeps one owner.
+#![cfg(test)]
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -12,7 +13,6 @@ fn output_dir(case: &str) -> PathBuf {
     std::env::temp_dir().join(format!("hypha_msggen_dependency_{case}_{}", std::process::id()))
 }
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn run_generator(args: &[&str]) -> bool {
     Command::new(env!("CARGO_BIN_EXE_hypha_msggen"))
         .args(args)
@@ -22,7 +22,6 @@ fn run_generator(args: &[&str]) -> bool {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn dependency_resolves_a_foreign_field_without_emitting_its_package() {
     let output = output_dir("resolves");
     if output.exists() {
@@ -64,7 +63,6 @@ fn dependency_resolves_a_foreign_field_without_emitting_its_package() {
 /// A message may hold the half of a dependency's service: a request sent on a topic carries
 /// a request id beside it (#552).
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_field_may_hold_the_half_of_a_dependency_service() {
     let output = output_dir("srv_half");
     if output.exists() {
@@ -96,7 +94,6 @@ fn a_field_may_hold_the_half_of_a_dependency_service() {
 /// Without the dependency the generator refuses rather than emit a header naming a type
 /// it never read.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_missing_dependency_refuses_the_generation() {
     let output = output_dir("refuses");
     if output.exists() {
@@ -120,7 +117,6 @@ fn a_missing_dependency_refuses_the_generation() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_package_name_that_leaves_the_output_directory_is_refused() {
     let output = output_dir("escape").join("inside");
     let app = fixture_dir("app_msgs");
@@ -144,7 +140,6 @@ fn a_package_name_that_leaves_the_output_directory_is_refused() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn one_package_named_twice_as_a_dependency_is_refused() {
     let output = output_dir("twice");
     let app = fixture_dir("app_msgs");

@@ -1,10 +1,5 @@
 //! Independent loss accounting when queued sequence numbers wrap.
-
-#![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "test fixtures assert known values"
-)]
+#![cfg(test)]
 
 use std::sync::{Arc, Mutex};
 

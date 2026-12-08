@@ -1,10 +1,5 @@
 //! Held sample, received and delivered counts, and message stamp validity.
-
-#![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
+#![cfg(test)]
 
 mod common;
 use common::RunIteration;

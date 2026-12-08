@@ -570,8 +570,6 @@ fn latest_multiple(last: i64, silence: i64, bound: i64) -> Result<i64, ScheduleE
 #[cfg(test)]
 #[expect(
     clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    reason = "a test computes and indexes known values and fails loudly"
+    reason = "test timestamps and counters are small known constants"
 )]
 mod tests;

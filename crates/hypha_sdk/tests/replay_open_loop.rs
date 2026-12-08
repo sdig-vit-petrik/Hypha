@@ -2,7 +2,7 @@
 //! #549): a replay cycle that lost input samples warns and keeps running. Each lockstep
 //! case beside it shows the lockstep. Plain
 //! callbacks run as their samples arrive in both modes (#153).
-#![expect(clippy::expect_used, reason = "a test fails on a refused setup step")]
+#![cfg(test)]
 #![expect(clippy::arithmetic_side_effects, reason = "test times are small constants")]
 
 use std::sync::Arc;

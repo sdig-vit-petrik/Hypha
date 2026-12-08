@@ -367,9 +367,4 @@ fn remove_node_file(directory: &Path, id: u64) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failed setup is a test failure"
-)]
 mod tests;

@@ -1,10 +1,10 @@
 //! Signed byte arrays, `byte[]` and `int8[]`, round-trip through the generated codec.
+#![cfg(test)]
 
 use hypha_core::message::{DecodeOwned, EncodeInto};
 use hypha_msgs::std_msgs::{ByteMultiArray, Int8MultiArray};
 
 /// The wire bytes of a message, sized by its own `encoded_len`.
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn encoded<T: EncodeInto>(message: &T) -> Vec<u8> {
     let mut buffer = vec![0_u8; message.encoded_len()];
     let written = message.encode_into(&mut buffer).expect("the buffer is sized to the message");
@@ -21,7 +21,6 @@ fn set_count(wire: &mut [u8], data_bytes: usize, count: u32) {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_byte_array_round_trips_with_each_element_as_its_signed_byte() {
     let original = ByteMultiArray { data: vec![-1, 0, 127, -128], ..Default::default() };
     let wire = encoded(&original);
@@ -36,7 +35,6 @@ fn a_byte_array_round_trips_with_each_element_as_its_signed_byte() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn an_int8_array_round_trips_with_each_element_as_its_signed_byte() {
     let original = Int8MultiArray { data: vec![-128, 1, -2], ..Default::default() };
     let wire = encoded(&original);

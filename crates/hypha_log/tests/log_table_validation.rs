@@ -1,5 +1,5 @@
 //! Refusal of an invalid `[log]` table, and acceptance of the valid bounds.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod support;
 

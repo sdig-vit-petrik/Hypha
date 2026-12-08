@@ -1,10 +1,10 @@
+#![cfg(test)]
 #![expect(
     clippy::undocumented_unsafe_blocks,
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
 )]
 //! `hypha_subscriber_topic` gives the topic a subscriber resolved at creation. The name
 //! rules are tested in `hypha_core` (`node_name_resolution`).
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::replay::open_subscriber;

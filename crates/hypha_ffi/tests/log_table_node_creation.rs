@@ -1,10 +1,10 @@
+#![cfg(test)]
 #![expect(
     clippy::undocumented_unsafe_blocks,
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
 )]
 //! The `[log]` table at node creation. Each test needs its own process (nextest). The table's
 //! rules (an equal table accepted, a relative path) are tested in `hypha_log`.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::unique;

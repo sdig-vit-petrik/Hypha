@@ -1,5 +1,5 @@
 //! A `hypha play --clock` is refused while another process publishes `/clock`.
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 #[allow(dead_code, reason = "each test binary uses part of the shared helpers")]
 mod common;

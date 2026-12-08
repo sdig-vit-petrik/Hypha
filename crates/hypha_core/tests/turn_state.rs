@@ -1,5 +1,4 @@
 //! The per-registration state of one run: ready flags, due ticks and the bounded turn.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use core::time::Duration;
 

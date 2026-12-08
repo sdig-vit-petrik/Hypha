@@ -1,9 +1,5 @@
 //! A `WaitSet` wakes for its timers and its notifications alone: nothing polls.
-#![expect(
-    clippy::expect_used,
-    clippy::arithmetic_side_effects,
-    reason = "a failed setup stops the test with its message; the turn counts are small"
-)]
+#![expect(clippy::arithmetic_side_effects, reason = "the turn counts are small")]
 
 use core::time::Duration;
 

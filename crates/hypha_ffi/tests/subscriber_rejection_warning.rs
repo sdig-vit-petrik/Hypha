@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![expect(
     clippy::multiple_unsafe_ops_per_block,
     clippy::undocumented_unsafe_blocks,
@@ -5,7 +6,6 @@
 )]
 //! A refused frame is logged once per subscriber per second. Each test needs its own
 //! process (nextest): the logging configuration is process-wide.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::replay::{open_publisher, open_subscriber};

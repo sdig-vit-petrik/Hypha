@@ -1,9 +1,3 @@
-#![expect(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "a failing test stops with its message"
-)]
-
 use super::*;
 
 fn names(list: &[&str]) -> Vec<String> {

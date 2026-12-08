@@ -2,7 +2,6 @@
 //! published check values, to a frame sealed by the earlier implementation (the `crc32c`
 //! crate, 0.6.8), and to that implementation over arbitrary lengths and alignments. A
 //! frame of an older build verifies in a newer one and the other way round.
-#![expect(clippy::expect_used, reason = "a test stops at a slice outside its own pattern")]
 
 use hypha_wire::crc32c::{Backend, crc32c, crc32c_append, crc32c_with_backend};
 use hypha_wire::frame::{FLAG_LATCHED, FrameHeader, FrameMetadata, TopicCode, seal, verify};

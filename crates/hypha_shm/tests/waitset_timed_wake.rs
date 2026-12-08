@@ -4,11 +4,8 @@
 //! `hypha_sys::bell` hands that to `FUTEX_WAIT` unrounded (its unit test). This file checks the
 //! step between them: every turn asks the dispatcher for its deadline again, so one that an
 //! interval moved during a wait is the limit of the next wait. No assertion reads a clock.
-#![expect(
-    clippy::expect_used,
-    clippy::arithmetic_side_effects,
-    reason = "a failed setup stops the test with its message; Time and Duration operators saturate"
-)]
+#![cfg(test)]
+#![expect(clippy::arithmetic_side_effects, reason = "Time and Duration operators saturate")]
 
 use core::time::Duration;
 

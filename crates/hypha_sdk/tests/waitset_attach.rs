@@ -1,9 +1,5 @@
 //! Subscription attachments of the Rust `WaitSet` facade.
-#![expect(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "a failing test stops with its message"
-)]
+#![cfg(test)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

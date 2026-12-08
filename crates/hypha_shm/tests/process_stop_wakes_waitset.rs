@@ -2,7 +2,6 @@
 //! which a signal handler records on any thread, ends it by a ring, not by a timeout.
 //!
 //! One test per file: the process stop is recorded for the life of the process.
-#![expect(clippy::expect_used, reason = "a failed setup stops the test with its message")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

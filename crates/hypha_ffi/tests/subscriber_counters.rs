@@ -1,10 +1,10 @@
+#![cfg(test)]
 #![expect(
     clippy::multiple_unsafe_ops_per_block,
     clippy::undocumented_unsafe_blocks,
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires; a block may make several such calls on the same handles"
 )]
 //! The counters of one subscriber through `hypha_subscriber_counters`.
-#![expect(clippy::expect_used, reason = "a failed test setup stops the test with its message")]
 
 mod common;
 use crate::common::replay::{create_pubsub, send_payload};

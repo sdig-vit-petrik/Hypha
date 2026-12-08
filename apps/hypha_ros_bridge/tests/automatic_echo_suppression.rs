@@ -1,7 +1,5 @@
 //! Echo suppression for automatic same-name bridging.
 
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
-
 use hypha_ros_bridge::automatic::{RecentSample, RecentSamples};
 
 fn sample(topic: &str, stamp_nanos: u64, bytes: &[u8]) -> RecentSample {

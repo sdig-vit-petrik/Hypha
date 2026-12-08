@@ -1,11 +1,10 @@
+#![cfg(test)]
 #![expect(
     clippy::undocumented_unsafe_blocks,
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
 )]
 //! A parameter file that `hypha_config_create` refuses is reported on standard error.
 //! The refusal runs in a child process: the log engine is process-wide.
-
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::process::Command;
 
