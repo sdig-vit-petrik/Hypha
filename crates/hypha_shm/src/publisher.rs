@@ -19,8 +19,8 @@ use crate::layout::{
     FRAME_HEADER_BYTES, PortState, SegmentShape, encode_header, slot_size, subscriber_entry,
 };
 use crate::locked;
-use crate::registry::{Access, Registry};
-use crate::segment::{Segment, segment_path};
+use crate::registry::{Access, Registry, failed};
+use crate::segment::{Prepared, Segment, segment_path};
 use crate::transport::Session;
 
 /// What a port knows of the subscriber table.
@@ -50,13 +50,9 @@ pub(crate) struct Port {
 }
 
 impl Port {
-    /// Create a port of `payload` bytes a slot, and its table entry, under `registry`.
-    fn create(
-        registry: &Registry,
-        shared: &PortContext<'_>,
-        payload: usize,
-        replacing: bool,
-    ) -> Result<Self, PortError> {
+    /// Prepare a segment for a port of `payload` bytes a slot: size and reserve it under a
+    /// temporary name, with no registry lock held. `None` when the stream is gone.
+    fn prepare(shared: &PortContext<'_>, payload: usize) -> Result<Option<Prepared>, PortError> {
         let control = shared.control;
         let shape = SegmentShape {
             slots: hypha_core::port::qos::pool_samples(
@@ -69,9 +65,23 @@ impl Port {
             ring_capacity: control.max_depth(),
             page: usize::try_from(hypha_sys::shm::page_size()).unwrap_or(4096),
         };
+        Segment::prepare(control.directory(), shape, payload, shared.preallocate_all)
+    }
+
+    /// Take an id for the `prepared` segment, move it into the stream and add its table
+    /// entry, under `registry`: the only steps of a port's creation that need the lock.
+    /// `None` when the stream is gone.
+    fn place(
+        prepared: Prepared,
+        registry: &Registry,
+        shared: &PortContext<'_>,
+        replacing: bool,
+    ) -> Result<Option<Self>, PortError> {
+        let control = shared.control;
         let id = registry.next_id()?;
-        let (segment, pool) =
-            Segment::create(control.directory(), id, shape, payload, shared.preallocate_all)?;
+        let Some((segment, pool)) = prepared.place(control.directory(), id)? else {
+            return Ok(None);
+        };
         let entry = match control.add_publisher(registry, shared.session.node_id(), id, replacing) {
             Ok(entry) => entry,
             // `add_publisher` refuses only with `ResourceLimit`: the table is full.
@@ -86,10 +96,10 @@ impl Port {
         let sync = PortSync {
             epoch: u64::MAX,
             depths: vec![0; control.subscriber_slots()],
-            reserved: vec![shared.preallocate_all; shape.slots],
+            reserved: vec![shared.preallocate_all; segment.shape().slots],
             latched: None,
         };
-        Ok(Self { id, entry, segment, pool: Arc::new(pool), sync: Mutex::new(sync) })
+        Ok(Some(Self { id, entry, segment, pool: Arc::new(pool), sync: Mutex::new(sync) }))
     }
 
     /// The largest payload a slot holds.
@@ -241,6 +251,9 @@ pub(crate) struct Shared {
     pub(crate) preallocate_all: bool,
     loans: AtomicUsize,
     ports: Mutex<Ports>,
+    /// Held while the pool grows, so one growth runs at a time and the loans of other threads
+    /// go on with the current port.
+    growth: Mutex<()>,
     pool_refusals: Mutex<hypha_core::port::RefusalEpisode>,
     pool_refusing: AtomicBool,
     /// After the ports, so the record goes when no port is left.
@@ -295,13 +308,14 @@ pub(crate) struct PublisherSettings {
 }
 
 impl Publisher {
-    /// Create the publisher and its first port under `registry`, which is unlocked before
-    /// the call returns, and before `schema_release` can drop (it takes the lock).
+    /// Create the publisher and its first port: the segment is prepared with no lock, then
+    /// the registry is locked for the port's id, entry and name alone, and unlocked before
+    /// `schema_release` can drop (it takes the lock). `None` when the stream was removed
+    /// meanwhile; the caller opens it again.
     pub(crate) fn create(
-        registry: Registry,
         settings: PublisherSettings,
         schema_release: crate::schema::SchemaRelease,
-    ) -> Result<Self, PortError> {
+    ) -> Result<Option<Self>, PortError> {
         let policy = settings.control.policy().clone();
         let context = PortContext {
             session: &settings.session,
@@ -311,9 +325,14 @@ impl Publisher {
             max_loans: settings.max_loans,
             preallocate_all: settings.preallocate_all,
         };
-        let created = Port::create(&registry, &context, settings.initial_payload, false);
+        let Some(prepared) = Port::prepare(&context, settings.initial_payload)? else {
+            return Ok(None);
+        };
+        let registry = Registry::lock(settings.session.directory(), Access::Write)?;
+        let created = Port::place(prepared, &registry, &context, false);
         drop(registry);
-        let current = Arc::new(created?);
+        let Some(current) = created? else { return Ok(None) };
+        let current = Arc::new(current);
         let shared = Shared {
             topic_code: TopicCode::of(&settings.topic),
             session: settings.session,
@@ -326,11 +345,12 @@ impl Publisher {
             preallocate_all: settings.preallocate_all,
             loans: AtomicUsize::new(0),
             ports: Mutex::new(Ports { current, retired: Vec::new() }),
+            growth: Mutex::new(()),
             pool_refusals: Mutex::new(hypha_core::port::RefusalEpisode::default()),
             pool_refusing: AtomicBool::new(false),
             _schema_release: schema_release,
         };
-        Ok(Self { shared: Arc::new(shared) })
+        Ok(Some(Self { shared: Arc::new(shared) }))
     }
 
     /// The largest message this publisher sends, or `None` for a growable publisher.
@@ -391,23 +411,42 @@ impl Publisher {
 
     /// The port a loan of `size` bytes is taken from: the current one, or for a growable
     /// publisher whose slots are too small, a new larger one (§6.5). Retired ports that
-    /// drained are removed on the way.
+    /// drained are removed on the way. The registry lock is taken only for those two
+    /// changes, never with the `ports` mutex held.
     fn port_for(&self, size: usize) -> Result<Arc<Port>, PortError> {
         let shared = &self.shared;
-        let mut ports = locked(&shared.ports);
-        if !ports.retired.is_empty() {
-            let (drained, rest): (Vec<_>, Vec<_>) =
-                ports.retired.drain(..).partition(|port| port.is_drained(shared));
-            ports.retired = rest;
-            if !drained.is_empty() {
-                remove_ports(shared, &drained);
+        let (current, drained) = {
+            let mut ports = locked(&shared.ports);
+            let mut drained = Vec::new();
+            if !ports.retired.is_empty() {
+                let (done, rest): (Vec<_>, Vec<_>) =
+                    ports.retired.drain(..).partition(|port| port.is_drained(shared));
+                ports.retired = rest;
+                drained = done;
             }
+            (Arc::clone(&ports.current), drained)
+        };
+        if !drained.is_empty() {
+            remove_ports(shared, &drained);
         }
-        if size <= ports.current.max_payload() {
-            return Ok(Arc::clone(&ports.current));
+        if size <= current.max_payload() {
+            return Ok(current);
+        }
+        self.grow(size)
+    }
+
+    /// Replace the current port with one whose slots hold `size` bytes. The segment is
+    /// reserved with no lock; the registry lock covers its id, entry and name. Loans of
+    /// other threads go on with the old port meanwhile.
+    fn grow(&self, size: usize) -> Result<Arc<Port>, PortError> {
+        let shared = &self.shared;
+        let _growing = locked(&shared.growth);
+        let current = Arc::clone(&locked(&shared.ports).current);
+        if size <= current.max_payload() {
+            // Another thread grew the pool while this one waited.
+            return Ok(current);
         }
         let payload = size.checked_next_power_of_two().unwrap_or(size);
-        let registry = Registry::lock(shared.session.directory(), Access::Write)?;
         let context = PortContext {
             session: &shared.session,
             control: &shared.control,
@@ -416,11 +455,20 @@ impl Publisher {
             max_loans: shared.max_loans,
             preallocate_all: shared.preallocate_all,
         };
-        let grown = Arc::new(Port::create(&registry, &context, payload, true)?);
-        shared.control.set_publisher_state(&registry, ports.current.entry, PortState::Retired);
+        let gone = || failed("cannot grow a publisher", "its stream was removed");
+        let prepared = Port::prepare(&context, payload)?.ok_or_else(gone)?;
+        let registry = Registry::lock(shared.session.directory(), Access::Write)?;
+        let placed = Port::place(prepared, &registry, &context, true);
+        let grown = match placed {
+            Ok(Some(port)) => Arc::new(port),
+            Ok(None) => return Err(gone()),
+            Err(cause) => return Err(cause),
+        };
+        shared.control.set_publisher_state(&registry, current.entry, PortState::Retired);
         drop(registry);
         log::info!(target: "hypha/transport",
             "hypha_shm: topic '{}' grew its slots to {payload} bytes for a loan of {size}", shared.topic);
+        let mut ports = locked(&shared.ports);
         let old = std::mem::replace(&mut ports.current, Arc::clone(&grown));
         // Clear the retired port's latch bit so it can drain and be removed once all
         // subscribers release its slots; the next send latches on the new port.
@@ -630,9 +678,91 @@ mod tests {
     use hypha_core::port::{PortError, TopicSpec};
     use hypha_testkit::unique_name;
 
+    use super::{Port, PortState, remove_ports};
     use crate::locked;
+    use crate::registry::{Access, Registry, count};
+    use crate::segment::segment_path;
     use crate::test_log::{install, logged};
     use crate::transport::Transport;
+
+    /// A publisher sizes and reserves its segment before it takes the registry lock, which it
+    /// holds for the id, the table entry and the rename alone (#680).
+    #[test]
+    fn a_publisher_reserves_its_segment_without_the_registry_lock() {
+        let transport = Transport::with_name(&unique_name("reserve")).expect("transport");
+        let topic = format!("/{}", unique_name("reserve"));
+        let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
+        let _ = count::take_reserved_under_lock();
+        let publisher = transport.publish(&spec).expect("publisher");
+        assert!(!count::take_reserved_under_lock(), "the segment was reserved under the lock");
+        assert!(publisher.loan(1).is_ok());
+    }
+
+    /// A port is prepared, its pool reserved, while another holder has the registry: only the
+    /// placing waits for the lock, and only then does the table gain the entry.
+    #[test]
+    fn a_port_is_prepared_while_the_registry_is_held_and_placed_after() {
+        let transport = Transport::with_name(&unique_name("prepare")).expect("transport");
+        let topic = format!("/{}", unique_name("prepare"));
+        let spec = TopicSpec::new(&topic)
+            .with_type("hypha_test/Data")
+            .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable);
+        let publisher = transport.publish(&spec).expect("publisher");
+        let shared = publisher.shared();
+        let context = super::PortContext {
+            session: &shared.session,
+            control: &shared.control,
+            topic: &shared.topic,
+            policy: &shared.policy,
+            max_loans: shared.max_loans,
+            preallocate_all: true,
+        };
+        let held = Registry::lock(shared.session.directory(), Access::Write).expect("lock");
+        // A second lock of this process would wait 2 s and fail: the preparing takes none.
+        let prepared = Port::prepare(&context, 1 << 20).expect("prepare").expect("a stream");
+        let entries = shared.control.publishers().count();
+        let port = Port::place(prepared, &held, &context, true).expect("place").expect("placed");
+        assert_eq!(shared.control.publishers().count(), entries + 1, "placing adds the entry");
+        assert!(segment_path(shared.control.directory(), port.id).exists());
+        assert_eq!(port.segment.shape().slots, port.segment.masks().expect("masks").slots());
+        shared.control.set_publisher_state(&held, port.entry, PortState::Free);
+        drop(held);
+        remove_ports(shared, &[std::sync::Arc::new(port)]);
+    }
+
+    /// A loan takes no registry lock. The loan that grows the pool takes it once, to place
+    /// the new port, and reserves nothing under it; the first loan after it removes the
+    /// drained old port under it; every later loan takes none.
+    #[test]
+    fn loans_take_no_registry_lock_and_growth_takes_it_only_to_place_the_port() {
+        let transport = Transport::with_name(&unique_name("grow_lock")).expect("transport");
+        let topic = format!("/{}", unique_name("grow_lock"));
+        let spec = TopicSpec::new(&topic)
+            .with_type("hypha_test/Data")
+            .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable)
+            .with_initial_payload(64);
+        let publisher = transport.publish(&spec).expect("publisher");
+        let first = publisher.port_id();
+        let _ = count::take_reserved_under_lock();
+
+        let before = count::writes();
+        for _ in 0..8 {
+            drop(publisher.loan(64).expect("a loan that fits"));
+        }
+        assert_eq!(count::writes(), before, "a loan that fits takes no registry lock");
+
+        drop(publisher.loan(1000).expect("a loan that grows the pool"));
+        assert_ne!(publisher.port_id(), first, "the pool grew");
+        assert_eq!(count::writes(), before + 1, "growth takes the lock once, to place the port");
+        assert!(!count::take_reserved_under_lock(), "the new segment was reserved under the lock");
+
+        drop(publisher.loan(1000).expect("a loan that removes the drained port"));
+        assert_eq!(count::writes(), before + 2, "the drained old port is removed under the lock");
+        for _ in 0..8 {
+            drop(publisher.loan(1000).expect("a loan after the growth"));
+        }
+        assert_eq!(count::writes(), before + 2, "a loan takes no registry lock");
+    }
 
     /// A pool that has no free slot refuses a loan below the publisher's loan limit, without
     /// keeping the loan it counted; a run of such refusals that lasts is reported once.

@@ -5,16 +5,6 @@
 use hypha_sdk::BusNode;
 use hypha_testkit::unique_name;
 
-/// One named schema metric of the node. Fails the test when the node does not emit it.
-fn schema_metric(node: &BusNode, name: &str) -> u64 {
-    node.metrics()
-        .expect("metrics")
-        .into_iter()
-        .find(|(metric, _)| metric == name)
-        .map(|(_, value)| value)
-        .expect("a schema metric")
-}
-
 #[test]
 fn lookup_api_keys_definitions_by_topic_type_and_md5() {
     let publisher_node =
@@ -93,15 +83,13 @@ fn lookup_api_resolves_one_hundred_independent_services() {
 }
 
 #[test]
-fn lookup_definition_resolves_and_reports_health() {
+fn lookup_definition_resolves_a_published_definition() {
     let publisher_node = BusNode::new(&unique_name("schema_for_pub")).expect("pub node");
     let resolver_node = BusNode::new(&unique_name("schema_for_res")).expect("res node");
     let topic = format!("/{}", unique_name("schema_for_top"));
     let data_type = format!("{}/Direct", unique_name("schema_explicit_type"));
     let md5 = "74697ed3d931f6eede8bf3a8dfeca160";
     let definition = "string text";
-
-    assert_eq!(schema_metric(&resolver_node, "schema.invalid_records"), 0);
 
     let _publisher =
         publisher_node.publish_raw(&topic, &data_type, md5, definition).expect("publisher");
@@ -115,6 +103,4 @@ fn lookup_definition_resolves_and_reports_health() {
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
     assert_eq!(resolved.as_deref(), Some(definition));
-
-    assert_eq!(schema_metric(&resolver_node, "schema.invalid_records"), 0);
 }

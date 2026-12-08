@@ -1,6 +1,5 @@
 //! The node listing of a domain leaves out a node whose registered name or executable the
 //! C string cannot carry. This is its own test binary: the domain is read once per process.
-#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 
 use hypha_node::safe;
@@ -11,7 +10,9 @@ fn a_node_file_with_a_nul_byte_in_its_name_or_executable_is_left_out_of_the_list
     hypha_testkit::set_env("HYPHA_DOMAIN", &domain);
     let name = hypha_testkit::unique_name("listed");
     let node = safe::node_create(&name, None, None).expect("a node");
-    let nodes = std::path::Path::new("/dev/shm").join(format!("hypha-{domain}")).join("nodes");
+    let nodes = std::path::Path::new(hypha_shm::domain::SHARED_MEMORY_ROOT)
+        .join(format!("hypha-{domain}"))
+        .join("nodes");
     // A node file is the name, the pid and the executable, one per line. Nothing holds the
     // lock of these files, so their nodes are dead.
     let forged =

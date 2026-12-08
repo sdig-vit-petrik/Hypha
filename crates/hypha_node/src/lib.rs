@@ -1,7 +1,7 @@
 //! Safe Rust node runtime for hypha (`hypha_node::safe`).
 //!
-//! Only this crate depends on the transport backend (`hypha_shm` on Linux,
-//! `hypha_iceoryx2` elsewhere; module `backend`) and on `hypha_sys`. `hypha_ffi` wraps
+//! Only this crate depends on the transport backend (`hypha_shm`; module `backend`) and on
+//! `hypha_sys`. `hypha_ffi` wraps
 //! `hypha_node::safe` as the C ABI; the Rust SDK of the tools, the crate `hypha_sdk`,
 //! calls the same functions.
 //!
@@ -14,7 +14,7 @@
 //! - `config` / `param_topic` / `parameter_parse`: TOML parameter & port wiring
 //! - `clock`: the framework clock across the C boundary
 //! - `timeline`: where a node's time comes from, and its part in a replay
-//! - `schema` / `node_state` / `node_discovery` / `metrics` / `log`: schemas, reporting, logging
+//! - `schema` / `node_state` / `node_discovery` / `log`: schemas, reporting, logging
 
 mod backend;
 pub mod clean;
@@ -26,7 +26,6 @@ pub mod fieldbus;
 pub mod last_error;
 pub mod loan;
 pub mod log;
-pub mod metrics;
 pub mod node;
 pub mod node_checks;
 pub mod node_discovery;

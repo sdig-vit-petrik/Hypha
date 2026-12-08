@@ -103,7 +103,7 @@ class Subscriber
     friend class Node;
 
     /// @throws ConfigError when its port table is missing or refused, or the policy
-    ///         mismatches (QosMismatch); std::runtime_error for any other refusal.
+    ///         mismatches (QosMismatch); StatusError for any other refusal.
     Subscriber(
         const detail::TopicSource&      source,
         Callback                        callback,

@@ -967,23 +967,23 @@ typedef struct HyphaSubscriberOptions {
 // `uint64_t`, 64 bytes, owned by the caller, with nothing to destroy. Every counter but
 // `loan_budget` and `loan_held` only grows, and wraps.
 typedef struct HyphaSubscriberCounters {
-  // `integrity.sequence_gap`: frames refused because their sequence was not newer
+  // `sequence_gap`: frames refused because their sequence was not newer
   // than the last accepted one of their publisher. A lost frame is not one.
   uint64_t sequence_gap;
-  // `integrity.invalid_frame`: frames whose layout is not an hypha frame.
+  // `invalid_frame`: frames whose layout is not an hypha frame.
   uint64_t invalid_frame;
-  // `integrity.corrupt_payload`: frames whose CRC-32C does not match.
+  // `corrupt_payload`: frames whose CRC-32C does not match.
   uint64_t corrupt_payload;
-  // `integrity.schema_mismatch`: frames whose header names another schema than the
+  // `schema_mismatch`: frames whose header names another schema than the
   // stream they arrived on, a fault of their sender.
   uint64_t schema_mismatch;
-  // `integrity.invalid_timestamp`: frames sent later than the host clock reads.
+  // `invalid_timestamp`: frames sent later than the host clock reads.
   uint64_t invalid_timestamp;
-  // `loan.budget`: the owning samples the subscriber may hold at once.
+  // `loan_budget`: the owning samples the subscriber may hold at once.
   uint64_t loan_budget;
-  // `loan.held`: the owning samples it holds now.
+  // `loan_held`: the owning samples it holds now.
   uint64_t loan_held;
-  // `loan.refused`: owning receives refused because the budget was full.
+  // `loan_refused`: owning receives refused because the budget was full.
   uint64_t loan_refused;
 } HyphaSubscriberCounters;
 
@@ -2156,10 +2156,9 @@ HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const struct HyphaSubscriberOptions *options,
                                   struct HyphaSubscriber **out);
 
-// Write the eight counters of `subscriber` to `*out`, the values of the subscriber
-// metrics of the same names. Each is read atomically, the eight not at one instant. Any
-// thread may call it. `InvalidArgument`, with `*out` unwritten, when `subscriber` or
-// `out` is null.
+// Write the eight counters of `subscriber` to `*out`. Each is read atomically, the eight
+// not at one instant. Any thread may call it. `InvalidArgument`, with `*out`
+// unwritten, when `subscriber` or `out` is null.
 //
 // # Safety
 // `subscriber` is null or live for the call. `out` is null or one writable

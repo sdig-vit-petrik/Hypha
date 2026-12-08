@@ -1,5 +1,4 @@
 //! Latching must not treat raw bytes as wire frames.
-#![cfg(target_os = "linux")]
 
 mod support;
 use support::sealed_send;

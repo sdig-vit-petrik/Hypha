@@ -1,7 +1,5 @@
-//! A process that takes SIGBUS because `/dev/shm` is full says why, then ends on SIGBUS.
+//! A process that takes SIGBUS because the shared-memory directory is full says why, then ends on SIGBUS.
 //! The test raises SIGBUS in a child process: this test binary, run again.
-//! Linux only: elsewhere hypha installs no SIGBUS handler (`hypha_sys::signal`).
-#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::os::unix::process::ExitStatusExt as _;
@@ -26,7 +24,7 @@ const IGNORED_TEST_NAME: &str = "a_bus_error_ignored_before_the_node_stays_ignor
 /// What the ignoring child prints once it is past the raised SIGBUS.
 const IGNORED_CHILD_PASSED: &str = "hypha bus-error child: still running after an ignored SIGBUS";
 
-const HYPHA_LINE: &str = "ending on SIGBUS, most likely because shared memory (/dev/shm) is full";
+const HYPHA_LINE: &str = "ending on SIGBUS, most likely because shared memory (/dev/shm on Linux, /tmp on macOS) is full";
 
 /// The body of the child: the handlers a node installs, then SIGBUS. Without the handler it
 /// returns and the parent's status check fails.

@@ -153,6 +153,10 @@ the `main()` forms are for bounded probes and tools (section 2). SIGINT and SIGT
 The reference is the doc comments of the public headers; no build runs Doxygen (`docs/Doxyfile`
 renders them for a reader who has it). Every result type prints as a name: `Status::name()`, and
 `hypha::name()` of an `InputVerdict` or a `StopReason`; a value outside the enum reads `"Unknown"`.
+A `Status` is not a bool and does not convert to an integer: test it with `ok()`, and cast it
+explicitly to reach the code or the C `HyphaStatus`. A call that throws on failure throws
+`hypha::StatusError` (a `std::runtime_error`) with `status()` and the library's `reason()`;
+`ConfigError` derives from it.
 `<hypha/hypha.h>` includes all of them except `hypha/testing.h`.
 
 | Header | Holds |
@@ -168,7 +172,7 @@ renders them for a reader who has it). Every result type prints as a name: `Stat
 | `hypha/testing.h` | `testing::StepHarness` |
 | `hypha/raw_publisher.h` | `RawPublisher`, `rawPublisher`, `LoanedBuffer`: publishes bytes under a type identity known at run time (a bridge, a test) |
 | `hypha/raw_api.h`, `hypha/raw.h` | `subscribeRawOfType`, `RawSubscriber`, `RawType`, `listNodes`, `listTopics`; `RawSample`, `NodeInfo` (name, executable, pid, alive), `TopicInfo` (name, schema hash, publishers and subscribers outside this node), `SubscriberMetrics` |
-| `hypha/status.h` | `Status`, `ConfigError`, `require` |
+| `hypha/status.h` | `Status`, `StatusError`, `ConfigError`, `require` |
 | `hypha/config.h` | `config()`, `ConfigView`, `ParameterError`; it includes `config_file.h` (`ConfigContext`, `ConfigFile`), `config_list.h` (`ConfigList`) and `constraints.h` (`constraints`) |
 | `hypha/introspection.h` | `nodeState`, `reportChecks`, `HealthCheck` |
 | `hypha_base/time.h`, `hypha_base/clock.h`, `hypha/message_stamp.h` | `Duration`, `Time`, literals; `now`, `steadyNow`, simulated time; `toRosTime`, `rosTimeFromSeconds`, `rosTimeFromNanos`, `fromRosTime` |
