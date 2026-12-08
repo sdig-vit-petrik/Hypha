@@ -5,6 +5,7 @@
 //! - [`set_parent_death_signal`]: a child that gets a signal when its parent dies.
 //! - [`set_scheduling`]: a child's nice value, and on Linux its policy and CPU set (#369).
 //! - [`lock_memory`]: `mlockall` of this process, for a node that must meet no page fault.
+//! - [`fail_stop`]: log a broken invariant and abort, the defined safe reaction.
 //! - [`process_lives`]: whether a process exists, for the run a test domain names.
 //! - [`monotonic_nanos`]: the host's monotonic clock.
 //! - [`file_status`], [`send_without_waiting`], `open_append_without_waiting` (Linux):
@@ -38,5 +39,5 @@ pub use file::{
 pub use liveness::process_lives;
 #[cfg(target_os = "linux")]
 pub use process::set_parent_death_signal;
-pub use process::{Policy, Scheduling, lock_memory, set_scheduling};
+pub use process::{Policy, Scheduling, fail_stop, lock_memory, set_scheduling};
 pub use resources::effective_uid;

@@ -42,6 +42,13 @@ These are not visible from the lint configuration alone.
   `unimplemented!` in shipped code.** Clippy denies them. A test may suppress
   `unwrap_used` / `expect_used` for itself (with a reason, see below); a test
   does not need a typed error.
+- **A broken invariant stops the process.** Bad input from outside is an error.
+  A state that the code itself guarantees and finds broken calls
+  `hypha_sys::fail_stop(reason)`: it writes `hypha: fail-stop: <reason>` to
+  standard error and aborts. A default value (`unwrap_or(0)`,
+  `unwrap_or_default()`) never stands in for "cannot happen". A default is allowed
+  only where it is the documented meaning, such as an absent value in a C struct
+  with its flag cleared, and a comment says so (#652).
 - **Fallible conversions use `TryFrom` and report the failure.** A length, an
   index or a C enum value from outside is converted with `try_from`; the error
   becomes a status or an error variant, never a silent truncation or a default.

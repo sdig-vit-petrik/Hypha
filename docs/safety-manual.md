@@ -161,6 +161,7 @@ effect and the measure of each fault are in [failure-analysis.md](failure-analys
 | A `WaitSet` is used by two threads | FM-37 | `InvalidState`, and nothing changes | Treat it as a fault of the application's threading (AoU-22) |
 | Creation is refused | FM-42, FM-51, FM-52, FM-70, FM-71, FM-90, FM-91, FM-98, FM-102 | Node, endpoint or `WaitSet` creation fails with an explicit status and a log line, for example `QosMismatch` or `ResourceLimit` | Treat it as a deployment fault, not a case to retry (§5) |
 | The node's process ends | FM-35, FM-40, FM-50, FM-94, FM-97, FM-112 | Other nodes see silence: their inputs turn `Stale` | Reach the safe state by the watchdog (AoU-01) and restart under a supervisor (AoU-16) |
+| hypha finds its own state broken | — | The process aborts after the line `hypha: fail-stop: <reason>` on standard error (`hypha_sys::fail_stop`) | As when the process ends: the watchdog (AoU-01) and a supervisor (AoU-16) |
 | Standard error is not read | FM-110 | Log lines are dropped and counted; the next line says how many | Keep the hot path silent (AoU-20) |
 | The wall clock steps; nodes start in another order | FM-43, FM-60, FM-62 | Nothing: timers, ages and connections are not affected | — |
 

@@ -8,7 +8,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::msg_patch::{Override, ScalarValue, parse_value};
+use crate::msg_patch::Override;
+use crate::msg_scalar::{ScalarValue, parse_value};
 
 /// The config file: what should be intercepted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
