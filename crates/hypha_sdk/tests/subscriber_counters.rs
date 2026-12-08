@@ -36,6 +36,5 @@ fn the_missing_sequence_count_reads_after_the_subscriber_was_attached_to_a_waits
     // A queue of one keeps the newest of the five: frames 1 to 4 are dropped.
     assert_eq!(counters.missing_sequences(), 4);
     // A dropped frame is a missing sequence, not a refused one: no frame came out of order.
-    let refused = counters.metrics().into_iter().find(|(name, _)| name == "integrity.sequence_gap");
-    assert_eq!(refused, Some(("integrity.sequence_gap".to_owned(), 0)));
+    assert_eq!(counters.read().sequence_gap, 0);
 }

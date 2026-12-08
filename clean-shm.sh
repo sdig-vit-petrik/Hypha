@@ -2,8 +2,8 @@
 # usage: clean-shm.sh [--force]
 #
 # Removes the shared-memory resources of every bus domain of this machine: the
-# domain directories /dev/shm/hypha and /dev/shm/hypha-* of hypha_shm (Linux), and the
-# iceoryx2 ones: segments under /dev/shm, the shared-memory objects and their
+# domain directories /dev/shm/hypha and /dev/shm/hypha-* of hypha_shm (/tmp/hypha and
+# /tmp/hypha-* on macOS), and the leftovers of iceoryx2: segments under /dev/shm, the shared-memory objects and their
 # state files /tmp/iox2*.shm_state (macOS), and the metadata and sockets under
 # /tmp/iceoryx2. A process that still holds one of them stops the removal; --force
 # kills it first. It needs lsof to find the holders.
@@ -63,7 +63,7 @@ list_holders() {
     lsof -t +D /tmp/iceoryx2 2>/dev/null || true
   fi
   local domain
-  for domain in /dev/shm/hypha /dev/shm/hypha-*; do
+  for domain in /dev/shm/hypha /dev/shm/hypha-* /tmp/hypha /tmp/hypha-*; do
     if [ -d "${domain}" ]; then
       lsof -t +D "${domain}" 2>/dev/null || true
     fi
@@ -72,7 +72,8 @@ list_holders() {
 
 has_resources=false
 if compgen -G "/dev/shm/iox2*" >/dev/null || compgen -G "/tmp/iox2*.shm_state" >/dev/null \
-  || [ -d /tmp/iceoryx2 ] || [ -d /dev/shm/hypha ] || compgen -G "/dev/shm/hypha-*" >/dev/null; then
+  || [ -d /tmp/iceoryx2 ] || [ -d /dev/shm/hypha ] || compgen -G "/dev/shm/hypha-*" >/dev/null \
+  || [ -d /tmp/hypha ] || compgen -G "/tmp/hypha-*" >/dev/null; then
   has_resources=true
 fi
 
@@ -105,7 +106,7 @@ if [ "${has_resources}" = true ]; then
   fi
 fi
 
-rm -rf /dev/shm/iox2* /tmp/iceoryx2 /dev/shm/hypha /dev/shm/hypha-*
+rm -rf /dev/shm/iox2* /tmp/iceoryx2 /dev/shm/hypha /dev/shm/hypha-* /tmp/hypha /tmp/hypha-*
 if compgen -G "/tmp/iox2*.shm_state" >/dev/null; then
   # A state file holds the name of its kernel object: unlink that, then the file.
   python3 -I - <<'PY'

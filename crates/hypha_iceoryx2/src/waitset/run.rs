@@ -10,6 +10,10 @@ use iceoryx2::port::listener::Listener;
 use iceoryx2::prelude::CallbackProgression;
 use iceoryx2::waitset::{WaitSetBuilder, WaitSetRunResult};
 
+/// The longest native wait of this backend: a signal delivered to another thread is seen
+/// within it.
+const IDLE_BACKSTOP: core::time::Duration = core::time::Duration::from_secs(1);
+
 impl Iox2WaitSet {
     pub(super) fn run_bounded(
         &mut self,
@@ -80,6 +84,8 @@ impl Iox2WaitSet {
             let Some(wait_slice) = next_wait_slice(deadline, has_pending_work, first) else {
                 return RunReport::deadline();
             };
+            // iceoryx2 bounds each wait: a signal delivered to another thread is seen within it.
+            let wait_slice = wait_slice.unwrap_or(IDLE_BACKSTOP);
             // One reading before the wait, for the deadlines and the wait until them.
             let now = hypha_time::steady_now();
             let due = dispatcher.next_deadline(now);

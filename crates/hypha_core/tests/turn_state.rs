@@ -6,7 +6,7 @@ use core::time::Duration;
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::{
     AttachmentId, Dispatcher, EventOutcome, Progression, RunReport, StopReason, TurnState,
-    time_until,
+    next_wait_slice, time_until,
 };
 use hypha_time::Time;
 
@@ -101,4 +101,23 @@ fn a_wait_lasts_until_the_deadline_to_the_nanosecond_and_never_below_zero() {
         let deadline = Time::from_nanos(now.nanos() + ahead);
         assert_eq!(time_until(deadline, now), wait, "a deadline {ahead} ns ahead");
     }
+}
+
+#[test]
+fn a_wait_has_no_limit_unless_work_or_a_deadline_bounds_it() {
+    use core::time::Duration as Wait;
+    let soon = std::time::Instant::now() + Wait::from_secs(3600);
+    // (deadline, work waiting, first turn) -> wait; `None` is a deadline that has passed.
+    assert_eq!(next_wait_slice(None, false, false), Some(None), "nothing due: no limit");
+    assert_eq!(next_wait_slice(None, true, false), Some(Some(Wait::ZERO)), "work waits");
+    let bounded = next_wait_slice(Some(soon), false, false).expect("a run before its deadline");
+    assert!(bounded.is_some_and(|wait| wait <= Wait::from_secs(3600)), "the deadline bounds it");
+    assert_eq!(next_wait_slice(Some(soon), true, false), Some(Some(Wait::ZERO)));
+    let passed = std::time::Instant::now();
+    assert_eq!(next_wait_slice(Some(passed), false, false), None, "the run is over");
+    assert_eq!(
+        next_wait_slice(Some(passed), false, true),
+        Some(Some(Wait::ZERO)),
+        "the first turn still happens"
+    );
 }

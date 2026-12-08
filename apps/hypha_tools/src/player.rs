@@ -7,11 +7,20 @@ use crate::recorder::{
 use crate::utc_time::UtcRange;
 use hypha_sdk::md5::md5_from_definition;
 use hypha_sdk::{QosPolicy, StreamKey};
-use mcap::MessageStream;
+use mcap::records::Record;
 use mcap::sans_io::indexed_reader::{IndexedReadEvent, IndexedReader, IndexedReaderOptions};
+use mcap::sans_io::linear_reader::{LinearReadEvent, LinearReader, LinearReaderOptions};
+use mcap::sans_io::summary_reader::{SummaryReadEvent, SummaryReader, SummaryReaderOptions};
+use mcap::{McapResult, Message, Schema, parse_record};
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt::Display;
+use std::fs::File;
+use std::io::{self, ErrorKind, SeekFrom};
+use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::sync::Arc;
 
 /// The message of a read failure in the recording `source`. `chunk_offset` is the file
 /// offset of the chunk data the reader was in, when the reader gave one: an MCAP error
@@ -21,6 +30,227 @@ fn read_failure(source: &str, chunk_offset: Option<u64>, error: impl Display) ->
         Some(offset) => format!("'{source}' (chunk data at offset {offset}): {error}"),
         None => format!("'{source}': {error}"),
     }
+}
+
+/// A recording read in bounded pieces at given positions. It is never mapped or held
+/// whole: a recording can be larger than memory, and a file that another process cuts
+/// short makes a read fail with an error that names the offset, where a mapping would
+/// end the process on SIGBUS.
+struct Recording {
+    /// The path as given, named in every read failure.
+    source: String,
+    file: File,
+    /// The length of the file when it was opened. No read goes past it.
+    len: u64,
+}
+
+fn widen(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+impl Recording {
+    fn open(path: &Path) -> io::Result<Self> {
+        let file = File::open(path)?;
+        let len = file.metadata()?.len();
+        Ok(Self { source: path.display().to_string(), file, len })
+    }
+
+    /// The failure of a read of `len` bytes at `offset`.
+    fn read_error(offset: u64, len: usize, error: &io::Error) -> io::Error {
+        io::Error::new(error.kind(), format!("cannot read {len} bytes at offset {offset}: {error}"))
+    }
+
+    /// Whether `len` bytes at `offset` lie inside the file as it was opened.
+    fn contains(&self, offset: u64, len: u64) -> bool {
+        offset.checked_add(len).is_some_and(|end| end <= self.len)
+    }
+
+    /// Exactly `len` bytes at `offset`. The file ending before them is an error.
+    fn read_vec(&self, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        let size = usize::try_from(len).map_err(|_| {
+            io::Error::new(
+                ErrorKind::InvalidData,
+                format!("{len} bytes at offset {offset} do not fit in memory"),
+            )
+        })?;
+        if !self.contains(offset, len) {
+            let message = format!(
+                "the {len} bytes at offset {offset} lie outside the recording of {} bytes",
+                self.len
+            );
+            return Err(io::Error::new(ErrorKind::InvalidData, message));
+        }
+        let mut bytes = vec![0_u8; size];
+        self.file
+            .read_exact_at(&mut bytes, offset)
+            .map_err(|error| Self::read_error(offset, size, &error))?;
+        Ok(bytes)
+    }
+
+    /// How many of `wanted` bytes a reader may take at `offset`: none past the opened length.
+    fn within(&self, offset: u64, wanted: usize) -> usize {
+        let remaining = usize::try_from(self.len.saturating_sub(offset)).unwrap_or(usize::MAX);
+        wanted.min(remaining)
+    }
+
+    /// Fills at least one byte of `buffer` from `offset` (the buffer is within the opened
+    /// length, see [`within`](Self::within)), or none when it is empty. The file ending
+    /// first is an error: it was cut short after it was opened.
+    fn read_some(&self, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            match self.file.read_at(buffer, offset) {
+                Ok(0) => {
+                    let ended = io::Error::from(ErrorKind::UnexpectedEof);
+                    return Err(Self::read_error(offset, buffer.len(), &ended));
+                }
+                Ok(read) => return Ok(read),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(Self::read_error(offset, buffer.len(), &error)),
+            }
+        }
+    }
+
+    /// The summary section. The outer error is a failed read; the inner one is a
+    /// recording whose summary cannot be parsed. `None` when the recording has no summary.
+    fn summary(&self) -> io::Result<McapResult<Option<mcap::Summary>>> {
+        let options = SummaryReaderOptions::default().with_file_size(self.len);
+        let mut reader = SummaryReader::new_with_options(options);
+        let mut position = 0_u64;
+        while let Some(event) = reader.next_event() {
+            match event {
+                Err(error) => return Ok(Err(error)),
+                Ok(SummaryReadEvent::SeekRequest(to)) => {
+                    let target = match to {
+                        SeekFrom::Start(offset) => Some(offset),
+                        SeekFrom::End(delta) => self.len.checked_add_signed(delta),
+                        SeekFrom::Current(delta) => position.checked_add_signed(delta),
+                    };
+                    position = target.ok_or_else(|| {
+                        io::Error::new(
+                            ErrorKind::InvalidInput,
+                            "the summary reader seeked before the start",
+                        )
+                    })?;
+                    reader.notify_seeked(position);
+                }
+                Ok(SummaryReadEvent::ReadRequest(wanted)) => {
+                    let read =
+                        self.read_some(position, reader.insert(self.within(position, wanted)))?;
+                    reader.notify_read(read);
+                    position = position.saturating_add(widen(read));
+                }
+            }
+        }
+        Ok(Ok(reader.finish()))
+    }
+
+    /// Calls `on_message` for every message of the recording in file order, reading
+    /// it front to back without an index. A failure of `on_message` is a read failure
+    /// of the recording too.
+    fn scan_messages<F>(&self, mut on_message: F) -> Result<(), String>
+    where
+        F: FnMut(&Message<'_>) -> Result<(), String>,
+    {
+        let fail = |error: &dyn Display| read_failure(&self.source, None, error);
+        let options = LinearReaderOptions::default()
+            .with_validate_chunk_crcs(true)
+            .with_record_length_limit(usize::try_from(self.len).unwrap_or(usize::MAX));
+        let mut reader = LinearReader::new_with_options(options);
+        let mut position = 0_u64;
+        let mut schemas: HashMap<u16, Arc<Schema<'static>>> = HashMap::new();
+        let mut channels: HashMap<u16, Arc<mcap::Channel<'static>>> = HashMap::new();
+        while let Some(event) = reader.next_event() {
+            match event.map_err(|error| fail(&error))? {
+                LinearReadEvent::ReadRequest(wanted) => {
+                    let buffer = reader.insert(self.within(position, wanted));
+                    let read = self.read_some(position, buffer).map_err(|error| fail(&error))?;
+                    reader.notify_read(read);
+                    position = position.saturating_add(widen(read));
+                }
+                LinearReadEvent::Record { opcode, data } => {
+                    match parse_record(opcode, data).map_err(|error| fail(&error))? {
+                        Record::Schema { header, data } => {
+                            let schema = Schema {
+                                id: header.id,
+                                name: header.name,
+                                encoding: header.encoding,
+                                data: Cow::Owned(data.into_owned()),
+                            };
+                            define(&mut schemas, header.id, schema, "schema")
+                                .map_err(|e| fail(&e))?;
+                        }
+                        Record::Channel(record) => {
+                            let schema = match record.schema_id {
+                                0 => None,
+                                id => Some(schemas.get(&id).map(Arc::clone).ok_or_else(|| {
+                                    fail(&format!(
+                                        "channel {} names the unknown schema {id}",
+                                        record.id
+                                    ))
+                                })?),
+                            };
+                            let channel = mcap::Channel {
+                                id: record.id,
+                                topic: record.topic,
+                                schema,
+                                message_encoding: record.message_encoding,
+                                metadata: record.metadata,
+                            };
+                            define(&mut channels, record.id, channel, "channel")
+                                .map_err(|e| fail(&e))?;
+                        }
+                        Record::Message { header, data } => {
+                            let channel = channels.get(&header.channel_id).ok_or_else(|| {
+                                fail(&format!(
+                                    "a message on the undefined channel {}",
+                                    header.channel_id
+                                ))
+                            })?;
+                            let message = Message {
+                                channel: Arc::clone(channel),
+                                sequence: header.sequence,
+                                log_time: header.log_time,
+                                publish_time: header.publish_time,
+                                data,
+                            };
+                            on_message(&message).map_err(|error| fail(&error))?;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Records `item` under `id`. A second definition of the same id must be identical.
+fn define<T: PartialEq>(
+    known: &mut HashMap<u16, Arc<T>>,
+    id: u16,
+    item: T,
+    what: &str,
+) -> Result<(), String> {
+    match known.entry(id) {
+        Entry::Vacant(slot) => {
+            slot.insert(Arc::new(item));
+            Ok(())
+        }
+        Entry::Occupied(held) if **held.get() == item => Ok(()),
+        Entry::Occupied(_) => Err(format!("{what} {id} is defined twice, differently")),
+    }
+}
+
+/// The summary of the recording at `path`; `None` when it has none.
+///
+/// # Errors
+/// The failed read or the summary that cannot be parsed, as text.
+pub(crate) fn read_summary(path: &Path) -> Result<Option<mcap::Summary>, String> {
+    let recording = Recording::open(path).map_err(|error| error.to_string())?;
+    recording.summary().map_err(|error| error.to_string())?.map_err(|error| error.to_string())
 }
 
 /// Resolved metadata for an MCAP channel.
@@ -71,27 +301,62 @@ pub struct PlaybackItem<'a> {
 /// sequence, log time and publish time.
 const MESSAGE_RECORD_OVERHEAD: u64 = 1 + 8 + 2 + 4 + 8 + 8;
 
+/// The message index record at `at` in `bytes`, the message-index bytes of one chunk.
+fn message_index_at(bytes: &[u8], at: u64) -> Option<mcap::records::MessageIndex> {
+    let record = bytes.get(usize::try_from(at).ok()?..)?;
+    let (&opcode, rest) = record.split_first()?;
+    let (length, rest) = rest.split_first_chunk::<8>()?;
+    let body = rest.get(..usize::try_from(u64::from_le_bytes(*length)).ok()?)?;
+    match parse_record(opcode, body).ok()? {
+        Record::MessageIndex(index) => Some(index),
+        _ => None,
+    }
+}
+
 /// At least the largest message data of each channel, from the message indexes of
-/// every chunk. No chunk is decompressed. `None` when a chunk has no message index.
-fn max_payloads(storage: &[u8], summary: &mcap::Summary) -> Option<HashMap<u16, usize>> {
+/// every chunk. Only the message indexes are read: no chunk is, and none is
+/// decompressed. `None` when a chunk has no usable message index.
+fn max_payloads(
+    recording: &Recording,
+    summary: &mcap::Summary,
+) -> io::Result<Option<HashMap<u16, usize>>> {
     let mut largest: HashMap<u16, usize> = HashMap::new();
     for chunk in &summary.chunk_indexes {
-        let indexes = summary.read_message_indexes(storage, chunk).ok()?;
-        let mut starts: Vec<(u64, u16)> = indexes
-            .iter()
-            .flat_map(|(channel, entries)| entries.iter().map(|entry| (entry.offset, channel.id)))
-            .collect();
+        // The message indexes of a chunk are contiguous, after the chunk.
+        let Some(base) = chunk.message_index_offsets.values().min().copied() else {
+            return Ok(None);
+        };
+        if !recording.contains(base, chunk.message_index_length) {
+            return Ok(None);
+        }
+        let bytes = recording.read_vec(base, chunk.message_index_length)?;
+        let mut starts: Vec<(u64, u16)> = Vec::new();
+        for (channel, offset) in &chunk.message_index_offsets {
+            let Some(index) = offset.checked_sub(base).and_then(|at| message_index_at(&bytes, at))
+            else {
+                return Ok(None);
+            };
+            if index.channel_id != *channel {
+                return Ok(None);
+            }
+            starts.extend(index.records.iter().map(|entry| (entry.offset, *channel)));
+        }
         starts.sort_unstable();
         let ends =
             starts.iter().skip(1).map(|(offset, _)| *offset).chain([chunk.uncompressed_size]);
         for ((start, channel), end) in starts.iter().zip(ends) {
-            let data = end.checked_sub(*start)?.checked_sub(MESSAGE_RECORD_OVERHEAD)?;
-            let data = usize::try_from(data).ok()?;
+            let Some(data) = end
+                .checked_sub(*start)
+                .and_then(|size| size.checked_sub(MESSAGE_RECORD_OVERHEAD))
+                .and_then(|data| usize::try_from(data).ok())
+            else {
+                return Ok(None);
+            };
             let entry = largest.entry(*channel).or_default();
             *entry = (*entry).max(data);
         }
     }
-    Some(largest)
+    Ok(Some(largest))
 }
 
 fn topic_allowed(topics_filter: &[String], topic: &str) -> bool {
@@ -124,9 +389,9 @@ fn resolve_runtime_definition(
 /// Core MCAP reader and channel resolver for playback.
 #[derive(Default)]
 pub struct Player {
-    /// The path as given, named in every read failure.
-    source: String,
-    storage: Option<hypha_sdk::sys::ReadOnlyMap>,
+    recording: Option<Recording>,
+    /// The summary of the recording, read once when it opened; `None` when it has none.
+    summary: Option<mcap::Summary>,
     channels: Vec<ChannelResolution>,
     channel_map: HashMap<u16, ChannelResolution>,
     opened: bool,
@@ -139,15 +404,12 @@ pub struct Player {
 impl Player {
     /// Opens an MCAP file from path.
     pub fn new<P: AsRef<Path>>(path: P) -> Self {
-        let source = path.as_ref().display().to_string();
-        // Mapped, because a recording can be larger than memory. The map is sound only
-        // for a complete recording that nothing changes while it is replayed.
-        let storage_res = std::fs::File::open(path.as_ref())
-            .and_then(|file| hypha_sdk::sys::map_read_only(&file));
-
-        match storage_res {
-            Ok(storage) => {
-                let mut player = Self { source, storage: Some(storage), ..Self::default() };
+        // Read in bounded pieces at positions, never mapped: a recording can be larger than
+        // memory, and one that is cut short while it is replayed must end the replay with
+        // an error, not the process with SIGBUS.
+        match Recording::open(path.as_ref()) {
+            Ok(recording) => {
+                let mut player = Self { recording: Some(recording), ..Self::default() };
                 // A recording whose messages cannot be read does not open: a replay
                 // would stop at the same point, after publishing part of it.
                 match player.resolve_channels() {
@@ -156,7 +418,7 @@ impl Player {
                 }
                 player
             }
-            Err(e) => Self { source, error: e.to_string(), ..Self::default() },
+            Err(e) => Self { error: e.to_string(), ..Self::default() },
         }
     }
 
@@ -198,18 +460,19 @@ impl Player {
     /// Resolves the channels from the summary, or from a sequential scan when the
     /// summary is missing or unreadable. A failing scan is an error.
     fn resolve_channels(&mut self) -> Result<(), String> {
-        let Some(storage) = self.storage.as_deref() else {
+        let Some(recording) = self.recording.as_ref() else {
             return Ok(());
         };
+        let fail = |error: &dyn Display| read_failure(&recording.source, None, error);
 
-        let summary_opt = match mcap::Summary::read(storage) {
-            Ok(Some(s)) => Some(s),
-            _ => None,
+        // A summary that cannot be parsed is no summary: the scan below reads the recording.
+        self.summary = recording.summary().map_err(|error| fail(&error))?.ok().flatten();
+        let max_payloads = match &self.summary {
+            Some(summary) => {
+                max_payloads(recording, summary).map_err(|error| fail(&error))?.unwrap_or_default()
+            }
+            None => HashMap::new(),
         };
-        let max_payloads = summary_opt
-            .as_ref()
-            .and_then(|summary| max_payloads(storage, summary))
-            .unwrap_or_default();
 
         let mut process_channel = |ch: &mcap::Channel<'_>| -> Result<(), String> {
             if self.channel_map.contains_key(&ch.id) {
@@ -259,7 +522,7 @@ impl Player {
             Ok(())
         };
 
-        if let Some(summary) = &summary_opt {
+        if let Some(summary) = &self.summary {
             if let Some(stats) = &summary.stats {
                 self.total_messages = stats.message_count;
                 self.start_log_time_nanos = stats.message_start_time;
@@ -270,18 +533,11 @@ impl Player {
             let mut channels: Vec<_> = summary.channels.iter().collect();
             channels.sort_unstable_by_key(|(id, _)| **id);
             for (_, ch) in channels {
-                process_channel(ch.as_ref())
-                    .map_err(|error| read_failure(&self.source, None, error))?;
+                process_channel(ch.as_ref()).map_err(|error| fail(&error))?;
             }
         } else {
             // Fallback: sequential scan
-            let messages = MessageStream::new(storage)
-                .map_err(|error| read_failure(&self.source, None, error))?;
-            for message in messages {
-                let msg = message.map_err(|error| read_failure(&self.source, None, error))?;
-                process_channel(&msg.channel)
-                    .map_err(|error| read_failure(&self.source, None, error))?;
-            }
+            recording.scan_messages(|message| process_channel(&message.channel))?;
         }
         Ok(())
     }
@@ -295,30 +551,22 @@ impl Player {
     ) -> Result<Vec<CandidateMessage<'_>>, String> {
         let mut candidates: Vec<CandidateMessage<'_>> = Vec::new();
 
-        let Some(storage) = self.storage.as_deref() else {
+        let Some(recording) = self.recording.as_ref() else {
             return Ok(candidates);
         };
-        let messages =
-            MessageStream::new(storage).map_err(|error| read_failure(&self.source, None, error))?;
-
-        for msg_res in messages {
-            let m = msg_res.map_err(|error| read_failure(&self.source, None, error))?;
+        recording.scan_messages(|m| {
             let Some(ch) = self.channel_map.get(&m.channel.id) else {
-                continue;
+                return Ok(());
             };
             let channel_unresolved = ch.md5.is_empty();
-            if channel_unresolved {
-                continue;
+            if channel_unresolved || !topic_allowed(topics_filter, &ch.topic) {
+                return Ok(());
             }
-            if !topic_allowed(topics_filter, &ch.topic) {
-                continue;
-            }
-
             if range.contains(m.log_time) {
-                candidates.push((m.log_time, ch, m.data.into_owned()));
+                candidates.push((m.log_time, ch, m.data.to_vec()));
             }
-        }
-
+            Ok(())
+        })?;
         Ok(candidates)
     }
 
@@ -333,11 +581,12 @@ impl Player {
     where
         F: FnMut(&PlaybackItem<'_>) -> bool,
     {
-        let Some(storage) = self.storage.as_deref() else {
+        let (Some(recording), Some(summary)) = (self.recording.as_ref(), self.summary.as_ref())
+        else {
             return Ok(None);
         };
-        let Ok(Some(summary)) = mcap::Summary::read(storage) else {
-            return Ok(None);
+        let fail = |offset: Option<u64>, error: &dyn Display| {
+            read_failure(&recording.source, offset, error)
         };
         if summary.chunk_indexes.is_empty() {
             return Ok(None);
@@ -349,8 +598,8 @@ impl Player {
         if let Some(end) = range.end() {
             options = options.log_time_before(end);
         }
-        let mut reader = IndexedReader::new_with_options(&summary, options)
-            .map_err(|error| read_failure(&self.source, None, error))?;
+        let mut reader = IndexedReader::new_with_options(summary, options)
+            .map_err(|error| fail(None, &error))?;
 
         let mut delivered = 0usize;
         let mut previous_log_time = 0u64;
@@ -388,24 +637,15 @@ impl Player {
                 }
                 Ok(IndexedReadEvent::ReadChunkRequest { offset, length }) => {
                     current_chunk = Some(offset);
-                    let Ok(start) = usize::try_from(offset) else {
-                        let message = "the chunk offset exceeds this platform's address space";
-                        return Err(read_failure(&self.source, Some(offset), message));
-                    };
-                    let Some(end) = start.checked_add(length) else {
-                        let message = "the chunk length overflows this platform's address space";
-                        return Err(read_failure(&self.source, Some(offset), message));
-                    };
-                    let Some(chunk) = storage.get(start..end) else {
-                        let message = "the index requested a chunk outside the recording";
-                        return Err(read_failure(&self.source, Some(offset), message));
-                    };
+                    let chunk = recording
+                        .read_vec(offset, widen(length))
+                        .map_err(|error| fail(None, &error))?;
                     reader
-                        .insert_chunk_record_data(offset, chunk)
-                        .map_err(|error| read_failure(&self.source, Some(offset), error))?;
+                        .insert_chunk_record_data(offset, &chunk)
+                        .map_err(|error| fail(Some(offset), &error))?;
                 }
                 Err(error) => {
-                    return Err(read_failure(&self.source, current_chunk, error));
+                    return Err(fail(current_chunk, &error));
                 }
             }
         }

@@ -108,8 +108,11 @@ pub(crate) fn cycle_timer_tick(
     // One reading of the clock for the whole step. A replay step reads its deadline,
     // because the clock has not moved while the catch-up steps run.
     let stamp = replay_cut.or_else(|| message_stamp(hypha_time::is_sim_time()));
-    // A wall clock before the Unix epoch gives no stamp, and the step's stamp is invalid.
-    let step_nanos = stamp.unwrap_or(0);
+    // A wall clock before the Unix epoch gives no stamp, and the step's stamp is invalid
+    // (`HyphaCycleTime::message_stamp_valid`, and the step still runs). Framework time is then
+    // the clock's own reading, which `hypha_time` clamps to zero for such a clock: the zero is
+    // the clock's value, not a stand-in.
+    let step_nanos = stamp.unwrap_or_else(|| hypha_time::wall_now().nanos());
     // Every line about this step carries the step's time.
     let _step_time = hypha_time::StepTimeGuard::hold(step_nanos);
     let timing = CycleTime {
@@ -537,16 +540,18 @@ fn message_stamp(simulated_time: bool) -> Option<i64> {
     }
 }
 
+/// The C form of a step's time: an absent gap or stamp is 0 with its flag cleared, as
+/// `HyphaCycleTime` documents.
 fn abi_time(time: CycleTime) -> HyphaCycleTime {
     HyphaCycleTime {
         scheduled_nanos: time.scheduled_nanos,
         callback_start_nanos: time.callback_start_nanos,
         capture_steady_nanos: time.capture_steady_nanos,
-        elapsed_nanos: time.elapsed_nanos,
+        elapsed_nanos: time.elapsed_nanos.unwrap_or(0),
         missed_periods: time.missed_periods,
-        has_elapsed: u8::from(time.has_elapsed),
+        has_elapsed: u8::from(time.elapsed_nanos.is_some()),
         at_deadline: u8::from(time.trigger_step.is_some_and(hypha_cycle::TriggerStep::is_deadline)),
-        message_stamp_nanos: time.message_stamp_nanos,
+        message_stamp_nanos: time.message_stamp_nanos.unwrap_or(0),
         message_stamp_valid: u8::from(time.message_stamp_valid),
     }
 }

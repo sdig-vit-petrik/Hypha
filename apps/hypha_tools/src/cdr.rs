@@ -16,7 +16,7 @@
 //! than its trailing alignment left over is an error that names what was found.
 
 use hypha_sdk::msgdef::resolve::SpecSet;
-use hypha_sdk::msgdef::spec::{Field, FieldType, Multiplicity, TypeName};
+use hypha_sdk::msgdef::spec::{Field, FieldType, Kind, Multiplicity, TypeName};
 
 /// Bytes of the CDR encapsulation header in front of every message.
 const ENCAPSULATION: usize = 4;
@@ -170,17 +170,10 @@ impl<'a> Reader<'a> {
 }
 
 /// The size in bytes of a primitive, `None` for a string, a time, a duration or a message.
-const fn primitive_size(field_type: &FieldType) -> Option<usize> {
-    match field_type {
-        FieldType::Bool
-        | FieldType::Byte
-        | FieldType::Char
-        | FieldType::Int8
-        | FieldType::UInt8 => Some(1),
-        FieldType::Int16 | FieldType::UInt16 => Some(2),
-        FieldType::Int32 | FieldType::UInt32 | FieldType::Float32 => Some(4),
-        FieldType::Int64 | FieldType::UInt64 | FieldType::Float64 => Some(8),
-        FieldType::Text | FieldType::Time | FieldType::Duration | FieldType::Message(_) => None,
+fn primitive_size(field_type: &FieldType) -> Option<usize> {
+    match field_type.kind() {
+        Kind::Bool | Kind::Signed | Kind::Unsigned | Kind::Float => field_type.width(),
+        Kind::Text | Kind::Time | Kind::Duration | Kind::Message => None,
     }
 }
 
