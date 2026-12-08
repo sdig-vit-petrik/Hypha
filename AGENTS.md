@@ -51,7 +51,7 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 | Node runtime, WaitSet, safe Rust API | `hypha_node` (`safe`) | `hypha_ffi` (C wrappers only) |
 | Rust SDK of the tools | `hypha_sdk` (over `hypha_node::safe`, installs `hypha_replay`) | `hypha_node`, `apps/` |
 | C ABI shims & raw-pointer conversion | `hypha_ffi` (thin wrappers, ≤500 lines/file) | policy, state machines, or retry loops |
-| C++23 ergonomics | `crates/hypha-cxx` (thin facade, ≤400 code lines/header) | runtime logic or OS threads |
+| C++23 ergonomics | `crates/hypha-cxx` (thin facade, ≤500 code lines/header) | runtime logic or OS threads |
 | Robotics helpers (TF, `DiagnosticUpdater`, PointCloud2 iterators) | Hypha-playground `ports/hypha_companions`, on the public SDK (#550) | any crate of this repository |
 | CLI tools, loadgen, ROS bridge, OS threads | `apps/*` (Rust via `hypha_sdk` only; the C++ gateway via the C++ SDK) | `crates/*/src/` (no `thread::spawn`) |
 

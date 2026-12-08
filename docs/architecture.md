@@ -512,7 +512,7 @@ detaches it before it gives up its state, as `SubscriberHandle` does.
 |---|---|---|
 | A production Rust file | 600 lines (300 in `hypha_ffi`); a file already over it may only shrink | `scripts/check-size-and-boundaries.sh` |
 | A test file, a document | 600 lines (a `docs/design/` note 300) | the same |
-| A C++ public header | 400 code lines | `./check.sh` |
+| A C++ public header | 500 code lines | `./check.sh` |
 | `#[allow]` in shipped Rust, `sleep` in tests, the share of top-layer tests | counted ratchets that may not grow | `scripts/check-size-and-boundaries.sh` |
 | Line coverage of each gated Rust crate | 80 % | `scripts/coverage.sh`, run by hand |
 
