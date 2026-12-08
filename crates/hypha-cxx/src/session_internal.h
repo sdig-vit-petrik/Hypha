@@ -27,6 +27,8 @@ struct Subscription
     hypha::detail::RecurringFault                callbackFailures;
     std::atomic<bool>                            active{true};
     uint64_t                                     executorId{0};
+    /// The session this registration belongs to; ids restart with each WaitSet.
+    uint64_t generation{0};
     /// Declared last, so it is released before the callback it outlives.
     UniqueSubscriber subscriber;
 };
@@ -42,6 +44,8 @@ struct TimerState
     hypha::detail::RecurringFault callbackFailures;
     std::atomic<bool>             active{true};
     uint64_t                      executorId{0};
+    /// The session this registration belongs to; ids restart with each WaitSet.
+    uint64_t generation{0};
     /// The registration's own reference, so a refused detach keeps the state alive.
     std::shared_ptr<TimerState> attachmentRef;
 };

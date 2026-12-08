@@ -7,7 +7,8 @@
 //! A signal the process ignores stays ignored.
 //!
 //! On Linux a `/dev/shm` out of pages raises SIGBUS on the first write into a new
-//! segment. The handler writes one line naming the cause, chains to the earlier handler,
+//! segment; a segment file cut short while mapped raises it on any access. The handler
+//! writes one line naming both causes, chains to the earlier handler,
 //! then re-raises with the default action. macOS keeps its SIGBUS, which also reports a
 //! stack overflow.
 
@@ -23,8 +24,8 @@ static EARLIER_BUS: EarlierHandler = EarlierHandler::new();
 
 /// The line written when the process takes SIGBUS.
 const SHARED_MEMORY_EXHAUSTED: &[u8] =
-    b"hypha: this process is ending on SIGBUS, most likely because shared memory (/dev/shm on Linux, /tmp on macOS) is full; \
-    free it (`hypha clean` with the domain stopped) and restart it\n";
+    b"hypha: this process is ending on SIGBUS, most likely because shared memory (/dev/shm on Linux, /tmp on macOS) is full \
+    or a mapped segment file was truncated; free space or remove the segments (`hypha clean` with the domain stopped) and restart\n";
 
 /// The signature of a handler installed with `SA_SIGINFO`.
 type InfoHandler = extern "C" fn(c_int, *mut libc::siginfo_t, *mut c_void);

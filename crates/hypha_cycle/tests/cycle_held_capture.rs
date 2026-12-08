@@ -182,7 +182,7 @@ fn the_message_stamp_is_copied_into_the_step_time_and_marked_valid() {
         |_, _| Ok(()),
     );
     assert_eq!(result, Ok(()));
-    assert_eq!(seen, Some((1_500_000_000, true)));
+    assert_eq!(seen, Some((Some(1_500_000_000), true)));
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn an_unreadable_clock_gives_an_invalid_stamp_and_the_step_still_runs() {
         |_, _| Ok(()),
     );
     assert_eq!(result, Ok(()));
-    assert_eq!(seen, Some((0, false)));
+    assert_eq!(seen, Some((None, false)));
 }
 
 /// A reader may reject a sample before the binding captured anything: there is no

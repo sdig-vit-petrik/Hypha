@@ -228,3 +228,58 @@ fn corrupted_schema_file_is_rejected_and_increments_invalid_records() {
     assert_eq!(result, None);
     assert_eq!(hypha_shm::invalid_record_count(), before_invalid + 1);
 }
+
+/// Every file a node creates has mode 0600 and every directory 0700 (`shm-transport.md` §4):
+/// the domain, the registry, the node, a publisher, a subscriber, a `WaitSet` with its graph
+/// mark, a graph watch, and a schema record.
+#[test]
+fn every_file_and_directory_of_a_node_is_private() {
+    use hypha_shm::waitset::Trigger;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let transport = Transport::with_name(&unique_name("modes")).expect("transport");
+    let topic = format!("/{}", unique_name("modes_topic"));
+    let spec = TopicSpec::new(&topic)
+        .with_type("std_msgs/String")
+        .with_md5("d9d213e8c146065ec958333c617eb1a6")
+        .with_definition("uint32 value");
+    let _publisher = transport.publish(&spec).expect("publisher");
+    let subscriber = transport.subscribe(&spec).expect("subscriber");
+    let mut waitset = transport.waitset("modes").expect("a WaitSet");
+    let mut listeners = subscriber.open_listeners().expect("listeners");
+    listeners.push(transport.graph_listener().expect("a graph listener"));
+    waitset.attach(listeners, Trigger::Event).expect("attach");
+    let _watch = transport.graph_watch().expect("a graph watch");
+
+    let mut listed = Vec::new();
+    let mut pending = vec![hypha_shm::domain::directory().expect("the domain").to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let metadata = std::fs::symlink_metadata(&path).expect("metadata");
+        listed.push((path.clone(), metadata.is_dir(), metadata.permissions().mode() & 0o7777));
+        if metadata.is_dir() {
+            pending.extend(
+                std::fs::read_dir(&path).expect("list").map(|entry| entry.expect("entry").path()),
+            );
+        }
+    }
+    for (name, expected) in
+        [("waitsets", "bell"), ("graph.d", "mark"), ("schemas", "record"), ("streams", "ctl")]
+    {
+        assert!(
+            listed.iter().any(|(path, ..)| path.components().any(|part| part.as_os_str() == name)
+                && path.is_file()),
+            "the test reaches a {expected} file under {name}"
+        );
+    }
+    let wrong: Vec<String> = listed
+        .iter()
+        .filter(|(_, is_dir, mode)| *mode != if *is_dir { 0o700 } else { 0o600 })
+        .map(|(path, is_dir, mode)| {
+            format!("{} {} {mode:o}", if *is_dir { "dir" } else { "file" }, path.display())
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "files and directories with a mode other than 0600 or 0700: {wrong:#?}"
+    );
+}

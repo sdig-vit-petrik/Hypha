@@ -11,10 +11,10 @@ use hypha_tools::intercept_doc::{
     BackendState, InterceptConfig, InterceptionSpec, InterceptionState, OverrideSpec, load_config,
     parse_config, write_config_atomic,
 };
-use hypha_tools::msg_patch::{
+use hypha_tools::msg_reflect::{MessageSchema, WalkEvent, is_byte_array, walk};
+use hypha_tools::msg_scalar::{
     Radix, ScalarValue, escape, format_value, integer_width, parse_value, read_scalar,
 };
-use hypha_tools::msg_reflect::{MessageSchema, WalkEvent, is_byte_array, walk};
 
 use crate::top::state::Topics;
 

@@ -3,7 +3,7 @@
 
 pub(crate) use hypha_shm::{
     GraphWatch, Listener, Loan, MAX_BORROWED_SAMPLES, Publisher, Sample, Subscriber, Transport,
-    domain, failed_notifications, host_resources, invalid_record_count, list_nodes, qos, waitset,
+    domain, host_resources, list_nodes, qos, waitset,
 };
 
 /// The paths every process of a domain must share, for messages that name them.

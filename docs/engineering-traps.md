@@ -257,7 +257,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   notification is lost or fails waits for the next notification of its topic. iceoryx2 0.10.0 lost notifications (its
   event state stayed `NOTIFIED` with an empty socket); 0.10.1 fixes it (iceoryx2
   #2214), so do not pin an older iceoryx2. A failed `notify()` after a send is logged
-  and counted (`transport.failed_notifications`); `hypha_iceoryx2` never retries it, since
+  and counted (`hypha_shm::failed_notifications`, a Rust function that no tool reads); `hypha_iceoryx2` never retries it, since
   the sample is already visible, and `hypha_shm` lowers the flag so the next send retries. Do not add a periodic read to recover a lost wake: a cycle input reports a
   silent topic as `Stale` after `silence_ms`. Application event ids and counts stay
   queued until their callbacks run, including across a stop.
@@ -273,7 +273,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   node is destroyed. A relative sink path resolves against the directory of the
   file that wrote it. Another process that holds the lock on a sink file also gives
   `InvalidState`. A second `Node` with another parameter file also throws
-  `std::runtime_error` with status `InvalidState` (cpp-api §2). The engine
+  `hypha::StatusError` with status `InvalidState` (cpp-api §2). The engine
   creates no thread: a slow disk delays the thread that logs.
 - `unsafe` is `forbid` workspace-wide. Eight crates set their own
   `[lints]` table: `hypha_node`, `hypha_sdk` and `hypha_tools` repeat the workspace levels and forbid

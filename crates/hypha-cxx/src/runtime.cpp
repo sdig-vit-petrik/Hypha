@@ -38,12 +38,19 @@ std::string failureText(std::string_view context, Status status, std::string_vie
     return text;
 }
 
+std::string currentFailureText(std::string_view context, Status status)
+{
+    return failureText(context, status, backend::lastError());
+}
+
 void throwFailure(std::string_view context, Status status)
 {
+    std::string reason = backend::lastError();
+    std::string text = failureText(context, status, reason);
     if (status == Status::QosMismatch) {
-        throw ConfigError(failureText(context, status));
+        throw ConfigError(text, status, std::move(reason));
     }
-    throw std::runtime_error(failureText(context, status));
+    throw StatusError(status, text, std::move(reason));
 }
 
 int exitCodeFor(std::string_view phase, Failure failure)
@@ -361,9 +368,9 @@ Node::Node(const std::string& name, const std::string& parameterFile)
     std::string  refusal;
     const Status status = backend::init(name, parameterFile, nullptr, &refusal);
     this->joined_ = status == Status::Ok;
-    if (status != Status::Ok) {
-        throw std::runtime_error(
-            detail::failureText("node '" + name + "' creation", status, refusal)
+    if (!status.ok()) {
+        throw StatusError(
+            status, detail::failureText("node '" + name + "' creation", status, refusal), refusal
         );
     }
 }
@@ -466,6 +473,9 @@ Cycle::Cycle() : classBased_(true)
 Cycle::~Cycle()
 {
     this->release();
+    for (Port* port : this->ports_) {
+        port->owner_ = nullptr;
+    }
 }
 
 void Cycle::setRate(Hz rate)
@@ -551,6 +561,9 @@ void Cycle::removePort(Port* port) noexcept
 {
     std::erase(this->ports_, port);
     std::erase(this->triggers_, port);
+    if (this->link_) {
+        std::erase(this->link_->ports, port);
+    }
 }
 
 void Cycle::requestDeadline(const char* call, Time at, bool armed)
@@ -578,15 +591,16 @@ void Cycle::clearDeadline()
     this->requestDeadline("clearDeadline()", Time{}, false);
 }
 
-Port::Port(Cycle& owner) : owner_(owner)
+Port::Port(Cycle& owner) : owner_(&owner)
 {
-    this->owner_.addPort(this);
+    owner.addPort(this);
 }
 
 Port::~Port()
 {
-    this->owner_.release();
-    this->owner_.removePort(this);
+    if (this->owner_ != nullptr) {
+        this->owner_->removePort(this);
+    }
 }
 
 ::HyphaStatus Port::bindInputSource(
@@ -611,10 +625,12 @@ Port::~Port()
 void Port::failPerStep(const std::string& output, uint32_t bound)
 {
     std::optional<detail::StepSamples> busiest;
-    for (const Port* trigger : this->owner_.triggers_) {
-        std::optional<detail::StepSamples> step = trigger->stepSamples();
-        if (step.has_value() && (!busiest.has_value() || step->samples > busiest->samples)) {
-            busiest = std::move(step);
+    if (this->owner_ != nullptr) {
+        for (const Port* trigger : this->owner_->triggers_) {
+            std::optional<detail::StepSamples> step = trigger->stepSamples();
+            if (step.has_value() && (!busiest.has_value() || step->samples > busiest->samples)) {
+                busiest = std::move(step);
+            }
         }
     }
     const detail::StepSamples* named = busiest.has_value() ? &*busiest : nullptr;
@@ -631,27 +647,31 @@ void Port::failStep(::HyphaStatus status, const std::string& what)
 
 bool Port::started() const
 {
-    return this->owner_.started_;
+    return this->owner_ != nullptr && this->owner_->started_;
 }
 
 void Port::refuseAfterStart(const char* call) const
 {
-    if (this->owner_.started_) {
+    if (this->owner_ != nullptr && this->owner_->started_) {
         throw std::logic_error(
-            std::string("hypha: cycle '") + this->owner_.name_ + "': " + call + " after start()"
+            std::string("hypha: cycle '") + this->owner_->name_ + "': " + call + " after start()"
         );
     }
 }
 
 const std::string& Port::cycleName() const
 {
-    return this->owner_.name_;
+    static const std::string none;
+    return this->owner_ != nullptr ? this->owner_->name_ : none;
 }
 
 HyphaCycle* Port::liveCycle() const
 {
-    const bool live = this->owner_.cycle_ != nullptr && this->owner_.nodeOwnsCycle();
-    return live ? this->owner_.cycle_ : nullptr;
+    if (this->owner_ == nullptr) {
+        return nullptr;
+    }
+    const bool live = this->owner_->cycle_ != nullptr && this->owner_->nodeOwnsCycle();
+    return live ? this->owner_->cycle_ : nullptr;
 }
 
 std::expected<void, std::string> CycleNode::start(Node& node)
