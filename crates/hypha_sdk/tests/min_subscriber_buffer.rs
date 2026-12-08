@@ -1,6 +1,6 @@
 //! The smallest subscriber queue reported by a raw publisher.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hypha_sdk::BusNode;
 use hypha_testkit::unique_name;
@@ -13,16 +13,12 @@ fn wait_for_min(
     publisher: &hypha_sdk::RawPublisher,
     expected: Option<usize>,
 ) -> Result<Option<usize>, String> {
-    let Some(deadline) = Instant::now().checked_add(Duration::from_secs(1)) else {
-        return Ok(None);
-    };
-    loop {
-        let current = publisher.min_subscriber_buffer()?;
-        if current == expected || Instant::now() >= deadline {
-            return Ok(current);
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let mut last = publisher.min_subscriber_buffer();
+    hypha_testkit::wait_until(Duration::from_secs(1), || {
+        last = publisher.min_subscriber_buffer();
+        last.as_ref().map_or(true, |current| *current == expected)
+    });
+    last
 }
 
 #[test]

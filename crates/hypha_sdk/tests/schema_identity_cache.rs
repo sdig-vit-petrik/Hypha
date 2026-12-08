@@ -11,16 +11,16 @@ fn first_schema_hash(
     publisher: &mut hypha_sdk::RawPublisher,
     subscriber: &mut hypha_sdk::RawSubscriber,
 ) -> u64 {
-    for _ in 0..100 {
+    let mut received = None;
+    hypha_testkit::wait_until(Duration::from_secs(2), || {
         assert!(publisher.publish(&[1, 2, 3, 4]));
-        if let Ok(Some(sample)) = subscriber.try_receive() {
-            let schema_hash = sample.identity().map_or(0, |identity| identity.schema_hash);
-            assert_ne!(schema_hash, 0, "a frame must carry a schema hash");
-            return schema_hash;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    panic!("no sample received");
+        received = subscriber.try_receive().ok().flatten();
+        received.is_some()
+    });
+    let sample = received.expect("no sample received");
+    let schema_hash = sample.identity().map_or(0, |identity| identity.schema_hash);
+    assert_ne!(schema_hash, 0, "a frame must carry a schema hash");
+    schema_hash
 }
 
 #[test]
@@ -39,14 +39,11 @@ fn a_frame_hash_resolves_to_the_complete_published_identity() {
 
     let cache = SchemaIdentityCache::new();
     let mut resolved = None;
-    for _ in 0..50 {
+    hypha_testkit::wait_until(RETRY_INTERVAL * 50, || {
         resolved =
             cache.resolve(&reader_node, &topic, schema_hash, Instant::now()).expect("lookup");
-        if resolved.is_some() {
-            break;
-        }
-        std::thread::sleep(RETRY_INTERVAL);
-    }
+        resolved.is_some()
+    });
 
     let identity = resolved.expect("retained identity");
     assert_eq!(identity.data_type, data_type);
@@ -68,14 +65,11 @@ fn a_resolved_identity_is_served_from_the_cache() {
     let schema_hash = first_schema_hash(&mut publisher, &mut subscriber);
 
     let cache = SchemaIdentityCache::new();
-    for _ in 0..50 {
+    hypha_testkit::wait_until(RETRY_INTERVAL * 50, || {
         let found =
             cache.resolve(&reader_node, &topic, schema_hash, Instant::now()).expect("lookup");
-        if found.is_some() {
-            break;
-        }
-        std::thread::sleep(RETRY_INTERVAL);
-    }
+        found.is_some()
+    });
 
     assert!(cache.cached(&topic, schema_hash).is_some(), "a resolved identity must be retained");
     // The publisher is gone, so only the cache can still answer.

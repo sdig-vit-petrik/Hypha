@@ -68,7 +68,7 @@ fn a_matched_frame_releases_its_payload() {
 #[test]
 fn a_frame_the_bridge_published_is_recognised_when_the_bus_hands_it_back() {
     use hypha_sdk::{BusNode, StreamFollower, StreamListings, StreamSelector};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     hypha_testkit::set_env("HYPHA_DOMAIN", format!("t_{}_echo", std::process::id()));
     let topic = format!("/{}", hypha_testkit::unique_name("echo"));
     let bus = BusNode::new(&hypha_testkit::unique_name("echo_bridge")).expect("bus node");
@@ -80,10 +80,9 @@ fn a_frame_the_bridge_published_is_recognised_when_the_bus_hands_it_back() {
     let mut recent = RecentSamples::new(8);
     // The stamp the bridge takes at ROS receive, on the framework clock.
     let stamp = u64::try_from(hypha_sdk::clock::now_nanos()).expect("a stamp");
-    let deadline = Instant::now() + Duration::from_secs(10);
     let mut sent = false;
     let mut recognised = None;
-    while recognised.is_none() && Instant::now() < deadline {
+    hypha_testkit::wait_until(Duration::from_secs(10), || {
         let listing = listings.list(&bus).expect("a listing");
         follower.apply(&bus, &listing).expect("followed");
         if !sent {
@@ -95,8 +94,8 @@ fn a_frame_the_bridge_published_is_recognised_when_the_bus_hands_it_back() {
             let bytes = received.bytes().expect("a payload");
             recognised = Some((recent.take_echo(&identity, bytes), format!("{identity:?}")));
         }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        recognised.is_some()
+    });
     let (matched, identity) = recognised.expect("the follower read nothing within 10 s");
     assert!(
         matched,

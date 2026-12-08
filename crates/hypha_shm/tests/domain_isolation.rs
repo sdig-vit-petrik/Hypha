@@ -5,8 +5,9 @@ mod support;
 use support::sealed_send;
 
 use std::ffi::OsStr;
+use std::io::{BufRead as _, BufReader};
 use std::os::unix::ffi::OsStrExt as _;
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
@@ -19,6 +20,7 @@ const TOPIC: &str = "HYPHA_DOMAIN_TEST_TOPIC";
 const NODE: &str = "HYPHA_DOMAIN_TEST_NODE";
 const PUBLISH_FOR: Duration = Duration::from_secs(4);
 const WAIT_FOR_SAMPLE: Duration = Duration::from_secs(3);
+const READY: &str = "domain_publisher_ready";
 const LISTEN_FOR_LEAK: Duration = Duration::from_millis(1500);
 
 fn spawn_child(role: &str, domain: Option<&str>, topic: &str, node: &str) -> std::process::Child {
@@ -41,7 +43,21 @@ fn spawn_child_in(
         Some(name) => command.env("HYPHA_DOMAIN", name),
         None => command.env_remove("HYPHA_DOMAIN"),
     };
+    if role == "publish" {
+        command.stdout(Stdio::piped());
+    }
     command.spawn().expect("spawn child")
+}
+
+/// Reads the publisher child's output until it says its publisher exists.
+fn await_ready(child: &mut std::process::Child) -> BufReader<std::process::ChildStdout> {
+    let mut output = BufReader::new(child.stdout.take().expect("the child's output"));
+    let mut line = String::new();
+    while !line.contains(READY) {
+        line.clear();
+        assert!(output.read_line(&mut line).expect("a line") > 0, "the publisher ended early");
+    }
+    output
 }
 
 fn run_child(role: &str, domain: Option<&str>, topic: &str, node: &str) -> ExitStatus {
@@ -52,6 +68,7 @@ fn publish_until_deadline(topic: &str, node: &str) {
     let transport = Transport::with_name(node).expect("transport");
     let publisher =
         transport.publish(&TopicSpec::new(topic).with_type("hypha_test/Data")).expect("publisher");
+    println!("{READY}");
     let started = Instant::now();
     while started.elapsed() < PUBLISH_FOR {
         let mut loan = publisher.loan(4).expect("loan");
@@ -70,14 +87,7 @@ fn received_within(topic: &str, node: &str, window: Duration) -> bool {
                 .with_qos(QosRequest::Declared(QosPolicy::new("default", 8, 16, 32))),
         )
         .expect("subscriber");
-    let started = Instant::now();
-    while started.elapsed() < window {
-        if subscriber.try_receive().expect("receive").is_some() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    false
+    hypha_testkit::wait_until(window, || subscriber.try_receive().expect("receive").is_some())
 }
 
 /// The body of every child process. Without a role it does nothing.
@@ -123,7 +133,7 @@ fn two_domains_do_not_see_each_others_samples_or_nodes() {
     let publisher_node = unique_name("domain_pub");
     let (left, right) = (test_domain("left"), test_domain("right"));
     let mut publisher = spawn_child("publish", Some(&left), &topic, &publisher_node);
-    std::thread::sleep(Duration::from_millis(300));
+    let _publisher_output = await_ready(&mut publisher);
 
     let same_domain = run_child("expect_samples", Some(&left), &topic, &publisher_node);
     let other_domain = run_child("expect_no_samples", Some(&right), &topic, &publisher_node);
