@@ -16,7 +16,8 @@ system on the same host. `test.sh` then removes the test domains that no process
 
 The library name carries the ABI revision from the file `abi.revision`:
 `libhypha_ffi.so.<revision>` on Linux (also its SONAME), `libhypha_ffi.<revision>.dylib` on
-macOS. A binary runs only with the revision it was built against.
+macOS. A binary runs only with the revision it was built against. macOS needs version 14.4
+or later, for the wake-up call of the transport.
 
 ## Use the SDK
 

@@ -137,7 +137,6 @@ fn schema_api_reports_unavailable_invalid_and_displayed_errors() {
     for error in errors {
         assert_ne!(error.to_string(), "");
     }
-    assert!(node.metrics().is_ok());
 }
 
 #[test]

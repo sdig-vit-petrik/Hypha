@@ -12,7 +12,6 @@
 //! cannot read is an error (`InvalidState`), never a verdict.
 
 use hypha_core::introspection::{EndpointRow, InputBindingRow, InputRole};
-use hypha_cycle::ExecutionCounters;
 use hypha_msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
 
 use crate::cycle::InputCounts;
@@ -21,54 +20,7 @@ use crate::cycle::{
     HyphaCycleBindingView,
 };
 use crate::node::HyphaNode;
-use crate::status::{CallbackAction, Error};
-
-/// The counters behind the `node.*` metrics; `transport.*` is process-wide.
-///
-/// The node owns them; each `WaitSet` holds a shared reference from its creation.
-#[derive(Debug, Default)]
-pub(crate) struct ExecutionHealth {
-    counters: ExecutionCounters,
-}
-
-impl ExecutionHealth {
-    /// Count one callback answer and return it unchanged.
-    ///
-    /// An answer that reports a failure counts as a failed callback, whatever the run
-    /// does next ([`CallbackAction::failure`]).
-    pub(crate) fn recorded(&self, answer: CallbackAction) -> CallbackAction {
-        let failure = answer.failure();
-        let status = failure.map_or(0, |error| error as i32);
-        self.counters.record_callback(status, failure.is_some(), status);
-        answer
-    }
-
-    pub(crate) fn add_slow_callbacks(&self, count: u64) {
-        self.counters.add_slow_callbacks(count);
-    }
-
-    /// Record the end of one dispatch sweep at the current framework time.
-    pub(crate) fn record_sweep_end(&self) {
-        let now = u64::try_from(hypha_time::now().nanos()).unwrap_or(0);
-        self.counters.record_sweep_end(now);
-    }
-
-    /// Emit the `node.*` metrics, in the order the metrics ABI documents.
-    pub(crate) fn emit_metrics(&self, emit: &mut dyn FnMut(&str, u64)) {
-        let snapshot = self.counters.snapshot();
-        emit("node.callbacks_invoked", snapshot.callbacks_invoked);
-        emit("node.callback_failures", snapshot.callback_failures);
-        emit("node.slow_callbacks", snapshot.slow_callbacks);
-        emit("node.sweeps", snapshot.sweeps);
-        emit("node.last_sweep_end_nanos", snapshot.last_sweep_end_nanos);
-        emit(
-            "node.last_callback_status",
-            u64::try_from(snapshot.last_callback_status).unwrap_or(0),
-        );
-        emit("node.is_sim_time", u64::from(hypha_time::is_sim_time()));
-        emit("transport.failed_notifications", crate::backend::failed_notifications());
-    }
-}
+use crate::status::Error;
 
 /// The `RequiredInput` verdict of one capture verdict.
 fn verdict_code(capture_verdict: u32) -> u8 {

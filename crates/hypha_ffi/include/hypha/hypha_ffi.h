@@ -964,23 +964,23 @@ typedef struct HyphaSubscriberOptions {
 // `uint64_t`, 64 bytes, owned by the caller, with nothing to destroy. Every counter but
 // `loan_budget` and `loan_held` only grows, and wraps.
 typedef struct HyphaSubscriberCounters {
-  // `integrity.sequence_gap`: frames refused because their sequence was not newer
+  // `sequence_gap`: frames refused because their sequence was not newer
   // than the last accepted one of their publisher. A lost frame is not one.
   uint64_t sequence_gap;
-  // `integrity.invalid_frame`: frames whose layout is not an hypha frame.
+  // `invalid_frame`: frames whose layout is not an hypha frame.
   uint64_t invalid_frame;
-  // `integrity.corrupt_payload`: frames whose CRC-32C does not match.
+  // `corrupt_payload`: frames whose CRC-32C does not match.
   uint64_t corrupt_payload;
-  // `integrity.schema_mismatch`: frames whose header names another schema than the
+  // `schema_mismatch`: frames whose header names another schema than the
   // stream they arrived on, a fault of their sender.
   uint64_t schema_mismatch;
-  // `integrity.invalid_timestamp`: frames sent later than the host clock reads.
+  // `invalid_timestamp`: frames sent later than the host clock reads.
   uint64_t invalid_timestamp;
-  // `loan.budget`: the owning samples the subscriber may hold at once.
+  // `loan_budget`: the owning samples the subscriber may hold at once.
   uint64_t loan_budget;
-  // `loan.held`: the owning samples it holds now.
+  // `loan_held`: the owning samples it holds now.
   uint64_t loan_held;
-  // `loan.refused`: owning receives refused because the budget was full.
+  // `loan_refused`: owning receives refused because the budget was full.
   uint64_t loan_refused;
 } HyphaSubscriberCounters;
 
@@ -1081,7 +1081,8 @@ uint32_t hypha_abi_revision(void);
 // Copy the reason of the last refusal on this thread to `out`, UTF-8 without a
 // terminator; empty when none was recorded since the last `hypha_cycle_create` or
 // `hypha_cycle_commit` on this thread. `hypha_cycle_set_clock_driver` records the reason
-// of a start value it refuses. `*out_len` receives the length; `TooLarge`, with
+// of a start value it refuses, and `hypha_log_module_register` that of a full module
+// table. `*out_len` receives the length; `TooLarge`, with
 // `out` untouched, when `capacity` is too small. `InvalidArgument` for a null `out_len`.
 //
 // # Safety
@@ -1791,9 +1792,9 @@ HyphaStatus hypha_loan_send(struct HyphaLoan *loan,
 void hypha_loan_drop(struct HyphaLoan *loan);
 
 // Register a module by name; the same name gives the same identifier. Once 256 modules
-// (`default` included) exist, a new name gives `HYPHA_STATUS_OK` and the identifier of
-// `default` (0). A name has 1 to 64 bytes from `A-Z`, `a-z`, `0-9`, `_` and `/`.
-// `InvalidArgument` for a null `out` or an invalid name.
+// (`default` included) exist, a new name gives `HYPHA_STATUS_RESOURCE_LIMIT`, `out`
+// untouched and the reason for `hypha_last_error`. A name has 1 to 64 bytes from `A-Z`,
+// `a-z`, `0-9`, `_` and `/`. `InvalidArgument` for a null `out` or an invalid name.
 //
 // # Safety
 // `name` holds `name_len` bytes. `out` points to writable storage for one identifier.
@@ -2120,10 +2121,9 @@ HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const struct HyphaSubscriberOptions *options,
                                   struct HyphaSubscriber **out);
 
-// Write the eight counters of `subscriber` to `*out`, the values of the subscriber
-// metrics of the same names. Each is read atomically, the eight not at one instant. Any
-// thread may call it. `InvalidArgument`, with `*out` unwritten, when `subscriber` or
-// `out` is null.
+// Write the eight counters of `subscriber` to `*out`. Each is read atomically, the eight
+// not at one instant. Any thread may call it. `InvalidArgument`, with `*out`
+// unwritten, when `subscriber` or `out` is null.
 //
 // # Safety
 // `subscriber` is null or live for the call. `out` is null or one writable

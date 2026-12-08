@@ -113,7 +113,6 @@ impl CallbackDispatcher<'_> {
             (hypha_time::steady_now().nanos(), hypha_time::wall_now().nanos())
         };
         let node = self.node;
-        let health = self.health;
         let set = self.set;
         let detached = self.detached;
         let cycle: &Cycle = self.cycle(state.cycle)?;
@@ -171,7 +170,7 @@ impl CallbackDispatcher<'_> {
             };
             // Under simulated time the step reads its inputs through `time`.
             let call = crate::cycle::StepCall::Triggered { time_nanos: time, trigger, cut: sim };
-            let result = health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call));
+            let result = crate::cycle::cycle_timer_tick(cycle, set, call);
             take_deadline(cycle, &mut state.schedule, sim)?;
             decision = record_action(node.is_running(), &mut self.failure, attachment, result);
             if decision != Progression::Continue {

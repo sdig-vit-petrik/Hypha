@@ -1,7 +1,6 @@
 //! A bounded deployment (`HYPHA_BOUNDED_MEMORY=1`): the shared memory of a domain is
 //! the sum of the segments its publishers declare. A publisher without a payload
 //! limit is refused; a publisher with a limit that fits is created as before.
-#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::path::PathBuf;
@@ -93,12 +92,7 @@ fn a_bounded_deployment_preallocates_the_whole_pool_up_front() {
         .expect("bounded publisher");
 
     // Before a single loan is taken, the segment's entire payload area must be resident.
-    let domain = hypha_shm::domain::domain().expect("domain");
-    let root = if domain.is_empty() {
-        PathBuf::from("/dev/shm/hypha")
-    } else {
-        std::path::Path::new("/dev/shm").join(format!("hypha-{domain}"))
-    };
+    let root = hypha_shm::domain::directory().expect("domain directory");
     let segment = std::fs::read_dir(root.join("streams"))
         .expect("streams")
         .flatten()
