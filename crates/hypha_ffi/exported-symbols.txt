@@ -53,6 +53,7 @@ T hypha_fieldbus_route_info
 T hypha_graph_destroy
 T hypha_graph_node
 T hypha_graph_snapshot
+T hypha_graph_snapshot_nodes
 T hypha_graph_topic
 T hypha_input_source_create
 T hypha_input_source_destroy
@@ -101,4 +102,3 @@ T hypha_waitset_detach
 T hypha_waitset_request_failure
 T hypha_waitset_request_stop
 T hypha_waitset_run
-hypha_graph_snapshot_nodes
