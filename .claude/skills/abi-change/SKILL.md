@@ -9,7 +9,7 @@ An ABI change is one change: header, revision, SDKs and tests together. `crates/
 
 1. Placement. A new public C symbol needs the owner's approval and a `docs/features.md` row before any edit. Ask first, naming the symbol and the question it answers.
 2. Logic goes in the crate that owns it and in `hypha_node::safe`. The wrapper in `crates/hypha_ffi/src/` converts pointers and status codes and calls one safe function.
-3. Beside each changed declaration, state buffer sizes, pointer ownership, what null does and who destroys what.
+3. Beside each changed declaration, state buffer sizes, pointer ownership, what null does and who destroys what. Check the declaration against the eight rules for new and changed functions in `crates/hypha_ffi/AGENTS.md`.
 4. Regenerate the header: `./scripts/gen-ffi-header.sh`. Never edit `include/hypha/hypha_ffi.h` by hand.
 5. Raise the integer in `abi.revision` by one. `crates/hypha_ffi/build.rs` reads it into `hypha_abi_revision()`, the header carries it as `HYPHA_ABI_REVISION`, and `hypha/backend/abi.h` refuses a library whose revision differs.
 6. Update the C++ backend header under `crates/hypha-cxx/include/hypha/backend/` and the facade that uses it. Keep the existing Rust bindings correct.
