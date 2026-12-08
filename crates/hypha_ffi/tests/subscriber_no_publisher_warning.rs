@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![expect(
     clippy::multiple_unsafe_ops_per_block,
     clippy::undocumented_unsafe_blocks,
@@ -6,7 +7,6 @@
 //! The no-publisher warning of a subscription, wired to the log and to the subscriber's own
 //! stream. Each test needs its own process (nextest). When it is due is tested on
 //! `NoPublisherWatch` in `hypha_node/src/subscriber/tests.rs`.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::HANG_LIMIT;

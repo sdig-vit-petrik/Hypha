@@ -20,6 +20,7 @@ use crate::domain::MAX_BORROWED_SAMPLES;
 use crate::layout::{PortState, subscriber_entry};
 use crate::locked;
 use crate::registry::{Access, Registry};
+use crate::ring::first_in_order;
 use crate::segment::Segment;
 use crate::transport::Session;
 
@@ -117,6 +118,7 @@ impl Drop for StreamEntry {
                     self.control.remove_subscriber(&registry, self.index);
                 }
                 if !self.control.has_ports() {
+                    crate::registry::step();
                     let _ = std::fs::remove_dir_all(self.control.directory());
                 }
             }
@@ -275,15 +277,25 @@ impl StreamReader {
         let mut missed = Missed::Empty;
         let mut found = None;
         let mut outside_pool = 0_usize;
-        'ports: for (reader, _) in &ports.readers {
-            let Some(ring) = reader.segment.ring(entry.index) else { continue };
+        // The ports are read in the order they were made (`first_in_order`). A port at its
+        // borrow limit is passed over; one whose pops gave no sample is not read again now.
+        let mut from = 0;
+        let mut readable = |at: usize| {
+            let Some((reader, _)) = ports.readers.get(at) else { return false };
+            let Some(ring) = reader.segment.ring(entry.index) else { return false };
             if ring.generation() != entry.generation || ring.is_empty() {
-                continue;
+                return false;
             }
             if reader.borrowed.load(Ordering::Acquire) >= MAX_BORROWED_SAMPLES {
                 missed = Missed::BorrowLimit;
-                continue;
+                return false;
             }
+            true
+        };
+        'ports: while let Some(at) = first_in_order(from..ports.readers.len(), &mut readable) {
+            from = at.saturating_add(1);
+            let Some((reader, _)) = ports.readers.get(at) else { break };
+            let Some(ring) = reader.segment.ring(entry.index) else { continue };
             // At most one pop per entry of this subscriber's queue (SHM-R5): a ring that keeps
             // refilling or names no slot of the pool is read again next time.
             for _ in 0..entry.depth {
@@ -674,9 +686,4 @@ impl Drop for Sample {
 pub(crate) type EntryHandle = Weak<StreamEntry>;
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failed setup is a test failure"
-)]
 mod tests;

@@ -4,7 +4,6 @@ use hypha_sdk::{BusNode, SubscriberOptions};
 use hypha_testkit::unique_name;
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn loan_round_trip_reports_payload_and_identity() {
     let bus = BusNode::new(&unique_name("loan_rust")).expect("node");
     let mut publisher = bus

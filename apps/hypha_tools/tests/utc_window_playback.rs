@@ -1,5 +1,4 @@
 //! Customer UTC windows use the same boundaries in indexed and unindexed MCAP.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use hypha_tools::player::Player;
 use hypha_tools::utc_time::{UtcRange, parse_utc_nanos};

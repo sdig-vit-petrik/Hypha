@@ -35,19 +35,31 @@ pub(crate) fn failed(what: &str, cause: impl core::fmt::Display) -> PortError {
     PortError::Backend(BACKEND_REGISTRY)
 }
 
+/// A step that changes a file or a table of the domain. A process may die after any of
+/// them, and what it leaves must be reclaimed. The crash tests end the process at a step
+/// of their choice (`fault_tests::crash`); any other build does nothing here.
+#[inline]
+pub(crate) fn step() {
+    #[cfg(test)]
+    crate::fault_tests::crash::step();
+}
+
 /// Open a file of the domain for reading and writing, creating it with mode 0600.
 pub(crate) fn open_private(path: &Path, create: bool) -> std::io::Result<File> {
+    step();
     OpenOptions::new().read(true).write(true).create(create).truncate(false).mode(0o600).open(path)
 }
 
 /// Create a new file of the domain for reading and writing with mode 0600; an existing file
 /// is an error.
 pub(crate) fn create_private(path: &Path) -> std::io::Result<File> {
+    step();
     OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path)
 }
 
 /// Remove `path`; a file already gone counts as removed.
 pub(crate) fn remove_file_if_present(path: &Path) -> Result<(), String> {
+    step();
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -74,6 +86,7 @@ pub(crate) struct Registry {
 #[cfg(test)]
 impl Drop for Registry {
     fn drop(&mut self) {
+        step();
         count::unlocked();
     }
 }
@@ -149,6 +162,7 @@ impl Registry {
                 Ok(()) => {
                     #[cfg(test)]
                     count::locked(access);
+                    step();
                     return Ok(Self { file, directory: directory.to_path_buf() });
                 }
                 Err(TryLockError::WouldBlock) if started.elapsed() >= LOCK_TIMEOUT => {
@@ -266,10 +280,14 @@ pub(crate) enum Liveness {
     Gone,
 }
 
-/// Probe node `id` (SHM-C1).
+/// Probe node `id` (SHM-C1). Only a lock that can be taken says the node is dead: a file
+/// that cannot be opened for another reason than its absence (no descriptor left, no
+/// permission) gives no answer, so the node counts as alive and nothing of it is reclaimed.
 pub(crate) fn probe(directory: &Path, id: u64) -> Liveness {
-    let Ok(file) = File::open(node_path(directory, id)) else {
-        return Liveness::Gone;
+    let file = match File::open(node_path(directory, id)) {
+        Ok(file) => file,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Liveness::Gone,
+        Err(_) => return Liveness::Alive,
     };
     match file.try_lock_shared() {
         Ok(()) => Liveness::Dead,
@@ -326,11 +344,6 @@ pub(crate) fn nodes(directory: &Path) -> Result<Vec<NodeRecord>, PortError> {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failed setup is a test failure"
-)]
 mod tests {
     use hypha_core::port::PortError;
 

@@ -2,7 +2,7 @@
 //! `hypha::testing::StepHarness` drives), decided once here on ports with no table and no
 //! time limit: what a step reads after a delivery, a direct state setter or a replaced
 //! batch, and what a step that cannot run reports. The C++ harness keeps its wiring cases.
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 use hypha_node::safe::{
     Error, HyphaStepCycle, StepInputSpec, image_binding, image_sample, step_cycle_create,

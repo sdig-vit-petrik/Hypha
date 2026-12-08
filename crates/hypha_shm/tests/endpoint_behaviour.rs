@@ -1,4 +1,5 @@
 //! Public endpoint behaviour of the transport: listing, refusal, delivery, latching.
+#![cfg(test)]
 
 mod support;
 use support::sealed_send;
@@ -7,7 +8,6 @@ use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
 use hypha_shm::{MAX_BORROWED_SAMPLES, Publisher, Transport, list_nodes};
 use hypha_testkit::unique_name;
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn send(publisher: &mut Publisher, payload: &[u8]) {
     let mut loan = publisher.loan(payload.len()).expect("loan");
     loan.as_mut_bytes().copy_from_slice(payload);
@@ -15,7 +15,6 @@ fn send(publisher: &mut Publisher, payload: &[u8]) {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn all_active_nodes_and_services_are_listed() {
     let transport = Transport::with_name(&unique_name("coverage_registry")).expect("transport");
     let services = transport.list_service_ports().expect("services");
@@ -25,7 +24,6 @@ fn all_active_nodes_and_services_are_listed() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn list_nodes_reports_executable_for_live_transport() {
     let name = unique_name("node_exec");
     let _transport = Transport::with_name(&name).expect("transport");
@@ -36,7 +34,6 @@ fn list_nodes_reports_executable_for_live_transport() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn invalid_topics_are_refused() {
     let transport = Transport::with_name(&unique_name("coverage_invalid")).expect("transport");
     assert!(matches!(
@@ -57,7 +54,6 @@ fn invalid_topics_are_refused() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_published_message_arrives_in_shared_storage() {
     let transport = Transport::with_name(&unique_name("coverage_round_trip")).expect("transport");
     let topic = format!("/{}", unique_name("round_trip"));
@@ -73,7 +69,6 @@ fn a_published_message_arrives_in_shared_storage() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_shrunk_loan_arrives_with_its_first_bytes_and_a_longer_size_is_refused() {
     let transport = Transport::with_name(&unique_name("loan_shrink")).expect("transport");
     let topic = format!("/{}", unique_name("shrink"));
@@ -97,7 +92,6 @@ fn a_shrunk_loan_arrives_with_its_first_bytes_and_a_longer_size_is_refused() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_wildcard_subscriber_discovers_matching_topics() {
     let transport = Transport::with_name(&unique_name("coverage_wildcard")).expect("transport");
     let prefix = format!("/{}", unique_name("wildcard"));
@@ -124,7 +118,6 @@ fn a_wildcard_subscriber_discovers_matching_topics() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_latched_message_is_replayed_to_a_late_subscriber() {
     let transport = Transport::with_name(&unique_name("coverage_schema")).expect("transport");
     let topic = format!("/{}", unique_name("schema"));
@@ -145,7 +138,6 @@ fn a_latched_message_is_replayed_to_a_late_subscriber() {
 /// review/255: a loan shrunk to nothing arrives empty and verifies, and a slot shrunk at
 /// every send goes back to the pool whole: a full-size loan is granted on every round.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_loan_shrunk_to_nothing_arrives_empty_and_every_slot_returns_whole() {
     let transport = Transport::with_name(&unique_name("loan_shrink_pool")).expect("transport");
     let topic = format!("/{}", unique_name("shrink_pool"));
@@ -171,7 +163,6 @@ fn a_loan_shrunk_to_nothing_arrives_empty_and_every_slot_returns_whole() {
 /// is the limit: a longer loan is `TooLarge` before anything is allocated, never a frame
 /// whose `payload_len` its receivers would refuse.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_loan_past_what_payload_len_can_say_is_too_large_on_a_growable_topic() {
     use hypha_wire::frame::MAX_PAYLOAD_LEN;
     let transport = Transport::with_name(&unique_name("loan_max")).expect("transport");
@@ -189,7 +180,6 @@ fn a_loan_past_what_payload_len_can_say_is_too_large_on_a_growable_topic() {
 /// A shrunk loan dropped unsent returns its slot whole: far more rounds than the pool has
 /// slots or the publisher has loans, each followed by a full-size loan.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_shrunk_loan_dropped_unsent_returns_its_slot() {
     let transport = Transport::with_name(&unique_name("loan_drop")).expect("transport");
     let topic = format!("/{}", unique_name("loan_drop"));
@@ -209,7 +199,6 @@ fn a_shrunk_loan_dropped_unsent_returns_its_slot() {
 /// bytes it kept: with the same metadata the two headers are equal field by field, the CRC
 /// and `payload_len` included, and the payloads are equal.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_shrunk_loan_sends_the_frame_of_a_loan_of_its_kept_size() {
     let transport = Transport::with_name(&unique_name("loan_shrink_same")).expect("transport");
     let topic = format!("/{}", unique_name("shrink_same"));
@@ -236,7 +225,6 @@ fn a_shrunk_loan_sends_the_frame_of_a_loan_of_its_kept_size() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn only_the_unwritten_loan_keeps_the_bytes_of_the_slot() {
     let transport = Transport::with_name(&unique_name("loan_fill")).expect("transport");
     let topic = format!("/{}", unique_name("loan_fill_topic"));
@@ -261,7 +249,6 @@ fn only_the_unwritten_loan_keeps_the_bytes_of_the_slot() {
 
 /// A session's name is a line of its node file, and each session has an id of its own.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_session_name_that_cannot_be_a_node_file_line_is_refused() {
     for name in ["", "two\nlines", "a/b"] {
         assert!(matches!(Transport::with_name(name), Err(PortError::InvalidTopic)), "{name:?}");
@@ -275,7 +262,6 @@ fn a_session_name_that_cannot_be_a_node_file_line_is_refused() {
 /// A publisher without a loan could send nothing, and a subscriber needs a name and a
 /// schema identity it can resolve: each is refused before a stream exists.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_publisher_without_loans_and_a_subscriber_without_an_identity_are_refused() {
     let transport = Transport::with_name(&unique_name("refused_specs")).expect("transport");
     let topic = format!("/{}", unique_name("refused_specs"));
@@ -292,7 +278,6 @@ fn a_publisher_without_loans_and_a_subscriber_without_an_identity_are_refused() 
 /// A subscriber holds at most `MAX_BORROWED_SAMPLES` samples of a port: with all held and
 /// more queued it is told so, and a release lets the next one through.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_subscriber_holding_its_samples_is_told_of_the_borrow_limit() {
     let transport = Transport::with_name(&unique_name("borrow_limit")).expect("transport");
     let topic = format!("/{}", unique_name("borrow_limit"));
@@ -317,7 +302,6 @@ fn a_subscriber_holding_its_samples_is_told_of_the_borrow_limit() {
 /// port when it needs a third: the loan is refused, keeps nothing, and works once the old
 /// port drains.
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_second_growth_before_the_first_port_drains_is_refused() {
     let transport = Transport::with_name(&unique_name("growth_full")).expect("transport");
     let topic = format!("/{}", unique_name("growth_full"));

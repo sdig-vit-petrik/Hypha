@@ -53,6 +53,7 @@ impl Prepared {
         stream: &Path,
         port: u64,
     ) -> Result<Option<(Segment, SlotPool)>, PortError> {
+        crate::registry::step();
         match std::fs::rename(&self.temporary.path, segment_path(stream, port)) {
             Ok(()) => self.temporary.placed = true,
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -70,6 +71,12 @@ pub(crate) struct Segment {
     max_payload: usize,
     /// The publisher's handle of the file, to reserve slots with; `None` for a subscriber.
     file: Option<File>,
+}
+
+/// The port in `name` when it is the name of a placed segment, `p<port>`
+/// ([`segment_path`]); a temporary is none.
+pub(crate) fn port_of_name(name: &str) -> Option<u64> {
+    name.strip_prefix('p')?.parse().ok()
 }
 
 /// The pid in `name` when it is the name of a segment temporary, `p<pid>-<n>.new`
@@ -90,6 +97,7 @@ struct Temporary {
 impl Drop for Temporary {
     fn drop(&mut self) {
         if !self.placed {
+            crate::registry::step();
             let _ = std::fs::remove_file(&self.path);
         }
     }
@@ -311,7 +319,6 @@ impl Segment {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 mod tests {
     use std::os::unix::fs::FileExt as _;
     use std::path::{Path, PathBuf};

@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![expect(
     clippy::multiple_unsafe_ops_per_block,
     clippy::undocumented_unsafe_blocks,
@@ -8,10 +9,6 @@
 //! its own cycle through the C handle, are C contracts: a safe step holds no handle of its
 //! publisher or cycle. What a step's messages and answer do is tested in
 //! `hypha_node/tests/runtime` (`cycle_steps.rs`).
-#![expect(
-    clippy::expect_used,
-    reason = "a failed test setup should stop the test with its message"
-)]
 
 mod common;
 use crate::common::unique;

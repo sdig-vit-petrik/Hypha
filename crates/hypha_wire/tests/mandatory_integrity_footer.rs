@@ -1,5 +1,4 @@
 //! The integrity code covers the whole header and the payload, and is mandatory.
-#![expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
 
 use hypha_wire::frame::{FrameHeader, FrameMetadata, ParseError, seal, verify};
 

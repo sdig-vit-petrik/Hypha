@@ -53,6 +53,50 @@ pub(crate) mod publisher_entry {
     pub(crate) const NODE: usize = 1;
     /// The port's id: its segment is `p<id>`.
     pub(crate) const PORT: usize = 2;
+
+    use super::PortState;
+    use crate::atomic::{AtomicU64, Ordering};
+
+    /// Read the entry in `words`, when not free: its state, node and port. Writers change
+    /// an entry under the registry lock alone; this reader takes no lock. It reads `PORT`
+    /// and `STATE` before and after `NODE`, and reads again when either changed, so an
+    /// entry freed and taken for another port during the read never gives a mix of the
+    /// two. `None` after 16 changed reads.
+    pub(crate) fn read(words: &[AtomicU64]) -> Option<(PortState, u64, u64)> {
+        let read = |field: usize| words.get(field).map_or(0, |word| word.load(Ordering::Acquire));
+        // COVERAGE: the retry runs out only when the entry changes between its two reads
+        // sixteen times in a row, which needs another process that rewrites it without
+        // pause; one thread cannot stage that. The entry is then left out of the listing.
+        for _ in 0..16 {
+            let port = read(PORT);
+            let state = PortState::of(read(STATE));
+            if state == PortState::Free {
+                return None;
+            }
+            let node = read(NODE);
+            if PortState::of(read(STATE)) == state && read(PORT) == port {
+                return Some((state, node, port));
+            }
+        }
+        None
+    }
+
+    /// Writer: take the free entry in `words` for the port `port` of `node`. `STATE` is
+    /// stored last, so a reader that sees the entry active sees its fields.
+    pub(crate) fn take(words: &[AtomicU64], node: u64, port: u64) {
+        for (field, value) in [(NODE, node), (PORT, port), (STATE, PortState::Active as u64)] {
+            if let Some(word) = words.get(field) {
+                word.store(value, Ordering::Release);
+            }
+        }
+    }
+
+    /// Writer: set the state of the entry in `words`; `Free` removes it.
+    pub(crate) fn set_state(words: &[AtomicU64], state: PortState) {
+        if let Some(word) = words.get(STATE) {
+            word.store(state as u64, Ordering::Release);
+        }
+    }
 }
 
 /// The words of a subscriber entry.

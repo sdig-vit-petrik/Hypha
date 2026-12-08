@@ -195,8 +195,14 @@ pub fn bounded_memory() -> Result<bool, PortError> {
     domain_state().map(|domain| domain.bounded_memory)
 }
 
+/// The rounds of a storm test: `default`, or `HYPHA_STRESS_ROUNDS`. It is here because this
+/// module reads the environment of the crate.
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+pub(crate) fn stress_rounds(default: u64) -> u64 {
+    std::env::var("HYPHA_STRESS_ROUNDS").ok().and_then(|text| text.parse().ok()).unwrap_or(default)
+}
+
+#[cfg(test)]
 mod tests {
     use std::path::Path;
 

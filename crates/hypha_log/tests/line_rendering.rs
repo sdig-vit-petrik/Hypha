@@ -1,5 +1,5 @@
 //! The text of a rendered line.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod support;
 

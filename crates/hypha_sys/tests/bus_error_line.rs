@@ -1,6 +1,6 @@
 //! A process that takes SIGBUS because the shared-memory directory is full says why, then ends on SIGBUS.
 //! The test raises SIGBUS in a child process: this test binary, run again.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::os::unix::process::ExitStatusExt as _;
 use std::process::{Command, Output};

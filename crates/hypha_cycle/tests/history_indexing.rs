@@ -1,11 +1,5 @@
 //! Indexed capture must preserve cut boundaries, wraparound and unordered arrivals.
 
-#![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failing test stops with its message"
-)]
-
 use hypha_cycle::{
     BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, InputVerdict,
     PinnedBytes, PinnedPayload, QueueOverflowPolicy, SampleOrigin,

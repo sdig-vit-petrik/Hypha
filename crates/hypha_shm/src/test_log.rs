@@ -12,7 +12,6 @@ static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The lines so far. A test that panicked while it held them has failed already, and
 /// nextest runs no other test in its process, so a poisoned lock is a failure too.
-#[expect(clippy::expect_used, reason = "a poisoned capture belongs to a failed test")]
 fn lines() -> MutexGuard<'static, Vec<String>> {
     LINES.lock().expect("the captured lines")
 }

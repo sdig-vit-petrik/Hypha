@@ -23,7 +23,7 @@ use crate::waitset::Trigger;
 /// The depth of every queue of these tests.
 const DEPTH: usize = 4;
 /// What the child prints before each word it says.
-const SAYS: &str = "kill-child: ";
+pub(super) const SAYS: &str = "kill-child: ";
 /// The publisher id of the frames the test process sends.
 const PARENT: u64 = 1;
 /// The publisher id of the frames a child sends.
@@ -96,21 +96,23 @@ fn single_publisher(topic: &str) -> TopicSpec {
 }
 
 /// One line of the child's stdin; `None` once it is closed.
-fn read_line() -> Option<String> {
+pub(super) fn read_line() -> Option<String> {
     let mut line = String::new();
     let read = std::io::stdin().read_line(&mut line).expect("the child's stdin");
     (read > 0).then_some(line)
 }
 
 /// Tell the test the child reached `word`.
-fn say(word: &str) {
+pub(super) fn say(word: &str) {
     let mut stdout = std::io::stdout();
     writeln!(stdout, "{SAYS}{word}").expect("the child's stdout");
     stdout.flush().expect("the child's stdout");
 }
 
 /// Every file and directory under `directory`, by path.
-fn paths_under(directory: &std::path::Path) -> std::collections::BTreeSet<std::path::PathBuf> {
+pub(super) fn paths_under(
+    directory: &std::path::Path,
+) -> std::collections::BTreeSet<std::path::PathBuf> {
     let mut found = std::collections::BTreeSet::new();
     let mut pending = vec![directory.to_path_buf()];
     while let Some(path) = pending.pop() {
@@ -125,7 +127,7 @@ fn paths_under(directory: &std::path::Path) -> std::collections::BTreeSet<std::p
 }
 
 /// A running child and its pipes.
-struct Peer {
+pub(super) struct Peer {
     process: std::process::Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -134,8 +136,29 @@ struct Peer {
 impl Peer {
     /// Start a child on `script`: a role, a node name, a topic, a step and a count.
     fn start(script: &str) -> Self {
-        let mut process = Command::new(std::env::current_exe().expect("the test binary"))
-            .args(["fault_tests::kill::child", "--exact", "--ignored", "--nocapture"])
+        Self::start_test("fault_tests::kill::child", script)
+    }
+
+    /// Start the ignored test `child` of this binary as a process, and give it `script`.
+    pub(super) fn start_test(child: &str, script: &str) -> Self {
+        let command = Command::new(std::env::current_exe().expect("the test binary"));
+        Self::spawn(command, child, script)
+    }
+
+    /// [`Self::start_test`] with at most `descriptors` open files: a shell lowers the limit,
+    /// then becomes the test binary.
+    pub(super) fn start_test_limited(child: &str, script: &str, descriptors: u32) -> Self {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "limit=$1; shift; ulimit -n \"$limit\" && exec \"$@\"", "sh"])
+            .arg(descriptors.to_string())
+            .arg(std::env::current_exe().expect("the test binary"));
+        Self::spawn(command, child, script)
+    }
+
+    fn spawn(mut command: Command, child: &str, script: &str) -> Self {
+        let mut process = command
+            .args([child, "--exact", "--ignored", "--nocapture"])
             .args(["--test-threads", "1"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -148,13 +171,13 @@ impl Peer {
         peer
     }
 
-    fn tell(&mut self, line: &str) {
+    pub(super) fn tell(&mut self, line: &str) {
         writeln!(self.input, "{line}").expect("a line to the child");
     }
 
     /// Read the child's output until it says `word`. Its first word ends libtest's line
     /// `test fault_tests::kill::child ... `.
-    fn wait_for(&mut self, word: &str) {
+    pub(super) fn wait_for(&mut self, word: &str) {
         let said = format!("{SAYS}{word}");
         let mut line = String::new();
         loop {
@@ -167,8 +190,13 @@ impl Peer {
         }
     }
 
+    /// Wait for the child to end by itself: how it ended.
+    pub(super) fn ended(mut self) -> std::process::ExitStatus {
+        self.process.wait().expect("a reaped child")
+    }
+
     /// Kill the child with SIGKILL and reap it.
-    fn kill(mut self) {
+    pub(super) fn kill(mut self) {
         self.process.kill().expect("a kill");
         let status = self.process.wait().expect("a reaped child");
         assert_eq!(status.signal(), Some(9), "the child died of SIGKILL, not of {status}");

@@ -1,12 +1,6 @@
 //! Publishers, subscribers and the frames they send and take, for the boundary tests. A case
 //! that changes process-wide state holds [`SERIAL`].
 
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    reason = "a module shared by several test binaries: each uses only some of it"
-)]
-
 use std::ptr;
 use std::sync::Mutex;
 

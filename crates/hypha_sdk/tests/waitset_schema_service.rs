@@ -1,5 +1,5 @@
 //! Retained schemas are resolvable across processes without running a `WaitSet`.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};

@@ -1,10 +1,8 @@
 //! The trigger bindings of a data-triggered cycle.
-
+#![cfg(test)]
 #![expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
-    reason = "a test asserts on known values and fails loudly"
+    reason = "test timestamps and counters are small known constants"
 )]
 
 mod common;

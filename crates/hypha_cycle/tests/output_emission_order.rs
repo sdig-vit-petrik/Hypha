@@ -1,4 +1,5 @@
 //! Ordered output emission validation for one cycle iteration.
+#![cfg(test)]
 
 mod common;
 use common::RunIteration;

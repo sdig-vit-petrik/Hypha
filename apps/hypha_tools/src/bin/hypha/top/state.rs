@@ -514,8 +514,6 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
-#[expect(clippy::indexing_slicing, reason = "a failing test stops with its message")]
 mod tests {
     use super::*;
 
@@ -659,7 +657,6 @@ mod tests {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod tab_tests {
     use super::*;
 
@@ -712,7 +709,6 @@ mod tab_tests {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 mod identity_tests {
     use super::*;
     use hypha_sdk::msgs::hypha_msgs::NodeState;

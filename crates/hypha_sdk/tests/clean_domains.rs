@@ -8,8 +8,7 @@
 //! and a publisher in a domain, and a SIGKILL leaves that domain to a dead node. It
 //! needs a writable shared-memory root (`/dev/shm`; `/tmp` on macOS), outside a
 //! sandbox.
-
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};

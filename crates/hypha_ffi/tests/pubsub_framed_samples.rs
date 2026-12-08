@@ -1,9 +1,9 @@
+#![cfg(test)]
 #![expect(
     clippy::undocumented_unsafe_blocks,
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
 )]
 //! C ABI publisher/subscriber lifecycle: framed sample exchange and envelope rejection.
-#![expect(clippy::expect_used, reason = "a frame that does not arrive is a test failure")]
 
 mod common;
 use crate::common::replay::{open_publisher, open_subscriber, send_payload};

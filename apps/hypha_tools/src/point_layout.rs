@@ -94,7 +94,6 @@ pub fn xyzi_to_xyzirc(cloud: &mut PointCloud2) -> Result<f32, String> {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a test whose setup fails is a failed test")]
 mod tests {
     use hypha_sdk::msgs::sensor_msgs::{PointCloud2, PointField};
 

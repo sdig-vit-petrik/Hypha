@@ -1,8 +1,7 @@
 //! A route's ROS schema resolved at run time (#631): the MD5 and canonical definition of
 //! a live stream's retained record match the ROS 1 golden vectors, and mismatched or
 //! malformed records are refused.
-
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 mod common;
 

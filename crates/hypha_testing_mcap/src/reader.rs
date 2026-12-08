@@ -19,6 +19,38 @@ pub const MD5_METADATA_KEY: &str = "md5sum";
 /// The largest file [`Reader::open`] reads, 1 GiB: the whole file is held in memory.
 pub const MAX_FILE_BYTES: u64 = 1_073_741_824;
 
+/// Fixed cap on one MCAP record's body length (64 MiB).
+const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
+
+/// Fixed cap on one chunk's declared uncompressed size (64 MiB).
+const MAX_DECOMPRESSED_CHUNK_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Minimum serialized size of an MCAP record (`opcode: u8` + `length: u64`).
+const MIN_RECORD_BYTES: u64 = 9;
+
+/// Total fixed bytes of a `ChunkHeader` (`8 + 8 + 8 + 4 + 4 + 8`).
+const CHUNK_HEADER_FIXED_BYTES: usize = 40;
+
+/// Byte offset of `uncompressed_crc` inside a `Chunk` record body.
+const CHUNK_CRC_OFFSET: usize = 24;
+
+#[derive(Clone, Copy)]
+struct Limits {
+    file: u64,
+    record: usize,
+    chunk_uncompressed: u64,
+    total_decompressed: u64,
+}
+
+impl Limits {
+    const DEFAULT: Self = Self {
+        file: MAX_FILE_BYTES,
+        record: MAX_RECORD_BYTES,
+        chunk_uncompressed: MAX_DECOMPRESSED_CHUNK_BYTES,
+        total_decompressed: MAX_FILE_BYTES,
+    };
+}
+
 /// Why a file could not be read, or a topic not selected. Each variant names the file.
 #[derive(Debug)]
 pub enum Error {
@@ -202,13 +234,19 @@ impl Reader {
     /// [`Error::ConflictingSchema`], [`Error::ConflictingChannel`] or
     /// [`Error::UnknownChannel`] for a file that is not a valid MCAP file.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        Self::open_with_limit(path.as_ref(), MAX_FILE_BYTES)
+        Self::open_with_limits(path.as_ref(), Limits::DEFAULT)
     }
 
     /// [`Reader::open`] with another size bound.
+    #[cfg(test)]
     fn open_with_limit(path: &Path, limit: u64) -> Result<Self, Error> {
-        let bytes = read_bounded(path, limit)?;
-        let mut scan = Scan::new(path);
+        Self::open_with_limits(path, Limits { file: limit, ..Limits::DEFAULT })
+    }
+
+    /// [`Reader::open`] with explicit bounds.
+    fn open_with_limits(path: &Path, limits: Limits) -> Result<Self, Error> {
+        let bytes = read_bounded(path, limits.file)?;
+        let mut scan = Scan::new(path, limits);
         scan.run(&bytes)?;
         let Scan { channels, mut messages, .. } = scan;
         // A stable sort: messages with equal log times keep their file order.
@@ -311,6 +349,8 @@ struct ChannelRecord {
 /// The state of one pass over the file's records.
 struct Scan<'p> {
     path: &'p Path,
+    limits: Limits,
+    decompressed_bytes: u64,
     schemas: BTreeMap<u16, SchemaRecord>,
     channel_records: BTreeMap<u16, ChannelRecord>,
     channels: Vec<Channel>,
@@ -318,9 +358,11 @@ struct Scan<'p> {
 }
 
 impl<'p> Scan<'p> {
-    fn new(path: &'p Path) -> Self {
+    fn new(path: &'p Path, limits: Limits) -> Self {
         Self {
             path,
+            limits,
+            decompressed_bytes: 0,
             schemas: BTreeMap::new(),
             channel_records: BTreeMap::new(),
             channels: Vec::new(),
@@ -336,26 +378,126 @@ impl<'p> Scan<'p> {
     fn run(&mut self, bytes: &[u8]) -> Result<(), Error> {
         let options = LinearReaderOptions::default()
             .with_check_finishes_after_end_magic(true)
-            .with_validate_chunk_crcs(true)
             .with_validate_data_section_crc(true)
             .with_validate_summary_section_crc(true)
-            .with_record_length_limit(bytes.len());
+            .with_emit_chunks(true)
+            .with_record_length_limit(bytes.len().min(self.limits.record));
         let mut reader = LinearReader::new_with_options(options);
         let mut rest = bytes;
         while let Some(event) = reader.next_event() {
             match event.map_err(|source| self.format(source))? {
                 LinearReadEvent::ReadRequest(wanted) => {
-                    let (head, tail) = rest.split_at(wanted.min(rest.len()));
-                    reader.insert(head.len()).copy_from_slice(head);
-                    // Zero bytes tell the reader the file has ended.
-                    reader.notify_read(head.len());
-                    rest = tail;
+                    feed_read_request(&mut reader, &mut rest, wanted);
+                }
+                LinearReadEvent::Record { data, opcode } if opcode == records::op::CHUNK => {
+                    self.read_chunk(data)?;
                 }
                 LinearReadEvent::Record { data, opcode } => {
-                    let record =
-                        mcap::parse_record(opcode, data).map_err(|source| self.format(source))?;
-                    self.add(record)?;
+                    self.parse_and_add(opcode, data)?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_and_add(&mut self, opcode: u8, data: &[u8]) -> Result<(), Error> {
+        validate_record_bounds(opcode, data).map_err(|source| self.format(source))?;
+        let record = mcap::parse_record(opcode, data).map_err(|source| self.format(source))?;
+        self.add(record)
+    }
+
+    fn read_chunk(&mut self, data: &[u8]) -> Result<(), Error> {
+        validate_record_bounds(records::op::CHUNK, data).map_err(|source| self.format(source))?;
+        let Record::Chunk { header, data: compressed } =
+            mcap::parse_record(records::op::CHUNK, data).map_err(|source| self.format(source))?
+        else {
+            return Err(self.format(McapError::UnexpectedEof));
+        };
+        if header.uncompressed_size > self.limits.chunk_uncompressed {
+            return Err(self.format(McapError::ChunkTooLarge(header.uncompressed_size)));
+        }
+        if header.uncompressed_size > 0 && header.uncompressed_size < MIN_RECORD_BYTES {
+            return Err(self.format(McapError::UnexpectedEoc));
+        }
+        let next_total = self
+            .decompressed_bytes
+            .checked_add(header.uncompressed_size)
+            .filter(|&total| total <= self.limits.total_decompressed)
+            .ok_or_else(|| self.format(McapError::ChunkTooLarge(header.uncompressed_size)))?;
+        self.decompressed_bytes = next_total;
+
+        if header.compression.is_empty() {
+            let compressed_u64 = u64::try_from(compressed.len()).unwrap_or(u64::MAX);
+            if compressed_u64 > self.limits.chunk_uncompressed {
+                return Err(self.format(McapError::ChunkTooLarge(compressed_u64)));
+            }
+            validate_uncompressed_chunk_records(compressed.as_ref(), self.limits.record)
+                .map_err(|source| self.format(source))?;
+        }
+
+        let payload_len = CHUNK_HEADER_FIXED_BYTES
+            .checked_add(header.compression.len())
+            .and_then(|n| n.checked_add(compressed.len()))
+            .ok_or_else(|| self.format(McapError::UnexpectedEof))?;
+        let chunk_payload =
+            data.get(..payload_len).ok_or_else(|| self.format(McapError::UnexpectedEof))?;
+        let payload_len_u64 = u64::try_from(chunk_payload.len())
+            .map_err(|_| self.format(McapError::UnexpectedEof))?;
+        let record_limit = if header.compression.is_empty() {
+            compressed.len().min(self.limits.record)
+        } else {
+            usize::try_from(header.uncompressed_size)
+                .unwrap_or(self.limits.record)
+                .min(self.limits.record)
+        };
+
+        // Isolate the chunk (without trailing padding or later file records) so `LinearReader`
+        // hits EOF at `compressed_size` instead of looping on `decompress_inner`.
+        let mut framed = Vec::with_capacity(9_usize.saturating_add(chunk_payload.len()));
+        framed.push(records::op::CHUNK);
+        framed.extend_from_slice(&payload_len_u64.to_le_bytes());
+        framed.extend_from_slice(chunk_payload);
+
+        if !header.compression.is_empty() && header.uncompressed_crc == 0 {
+            // `LinearReader` skips `ValidatingChunkCrc` when `uncompressed_crc == 0`, which
+            // lets `ChunkRecord` underflow `uncompressed_remaining` if output exceeds the
+            // declared size. Probe with CRC=1 first, then replay with the computed CRC.
+            patch_chunk_crc(&mut framed, 1).map_err(|source| self.format(source))?;
+            match self.scan_isolated_chunk(&framed, record_limit, true) {
+                Ok(()) => return Ok(()),
+                Err(Error::Format {
+                    source: McapError::BadChunkCrc { calculated, .. }, ..
+                }) => {
+                    patch_chunk_crc(&mut framed, calculated)
+                        .map_err(|source| self.format(source))?;
+                    return self.scan_isolated_chunk(&framed, record_limit, calculated != 0);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        self.scan_isolated_chunk(&framed, record_limit, true)
+    }
+
+    fn scan_isolated_chunk(
+        &mut self,
+        framed: &[u8],
+        record_limit: usize,
+        validate_crc: bool,
+    ) -> Result<(), Error> {
+        let options = LinearReaderOptions::default()
+            .with_skip_start_magic(true)
+            .with_skip_end_magic(true)
+            .with_validate_chunk_crcs(validate_crc)
+            .with_prevalidate_chunk_crcs(validate_crc)
+            .with_record_length_limit(record_limit);
+        let mut reader = LinearReader::new_with_options(options);
+        let mut rest = framed;
+        while let Some(event) = reader.next_event() {
+            match event.map_err(|source| self.format(source))? {
+                LinearReadEvent::ReadRequest(wanted) => {
+                    feed_read_request(&mut reader, &mut rest, wanted);
+                }
+                LinearReadEvent::Record { data, opcode } => self.parse_and_add(opcode, data)?,
             }
         }
         Ok(())
@@ -461,12 +603,158 @@ impl<'p> Scan<'p> {
     }
 }
 
+fn feed_read_request(reader: &mut LinearReader, rest: &mut &[u8], wanted: usize) {
+    let (head, tail) = rest.split_at(wanted.min(rest.len()));
+    reader.insert(head.len()).copy_from_slice(head);
+    // Zero bytes tell the reader the file has ended.
+    reader.notify_read(head.len());
+    *rest = tail;
+}
+
+fn patch_chunk_crc(framed: &mut [u8], crc: u32) -> Result<(), McapError> {
+    let start = 9_usize.checked_add(CHUNK_CRC_OFFSET).ok_or(McapError::UnexpectedEof)?;
+    let end = start.checked_add(4).ok_or(McapError::UnexpectedEof)?;
+    framed.get_mut(start..end).ok_or(McapError::UnexpectedEof)?.copy_from_slice(&crc.to_le_bytes());
+    Ok(())
+}
+
+/// Check that every record inside an uncompressed chunk fits within `bytes` and `record_limit`
+/// before handing the chunk to `mcap::sans_io::LinearReader`.
+fn validate_uncompressed_chunk_records(bytes: &[u8], record_limit: usize) -> Result<(), McapError> {
+    let mut pos = bytes;
+    while !pos.is_empty() {
+        let (&[opcode], rest) = pos.split_first_chunk::<1>().ok_or(McapError::UnexpectedEoc)?;
+        let (&len_bytes, rest) = rest.split_first_chunk::<8>().ok_or(McapError::UnexpectedEoc)?;
+        let len = u64::from_le_bytes(len_bytes);
+        let len_usize = usize::try_from(len)
+            .ok()
+            .filter(|&l| l <= record_limit)
+            .ok_or(McapError::RecordTooLarge { opcode, len })?;
+        let (body, tail) = rest.split_at_checked(len_usize).ok_or(McapError::UnexpectedEoc)?;
+        validate_record_bounds(opcode, body)?;
+        pos = tail;
+    }
+    Ok(())
+}
+
+/// Bounds-checks every length-prefixed field of a record against `data` before calling
+/// `mcap::parse_record`, preventing `McapString` preallocation OOMs and slice panics.
+fn validate_record_bounds(opcode: u8, data: &[u8]) -> Result<(), McapError> {
+    let mut cur = SliceCursor { rest: data, opcode };
+    match opcode {
+        records::op::HEADER => cur.skip_u32s(2)?,
+        records::op::SCHEMA => {
+            cur.skip_then_u32s(2, 2)?;
+            let data_len = cur.read_u32_le()?;
+            let available = u32::try_from(cur.rest.len()).unwrap_or(u32::MAX);
+            if data_len > available {
+                return Err(McapError::BadSchemaLength { header: data_len, available });
+            }
+        }
+        records::op::CHANNEL => {
+            cur.skip_then_u32s(4, 2)?;
+            cur.skip_string_map()?;
+        }
+        records::op::CHUNK => {
+            cur.skip_then_u32s(28, 1)?;
+            let compressed_size = cur.read_u64_le()?;
+            let available = u64::try_from(cur.rest.len()).unwrap_or(u64::MAX);
+            if compressed_size > available {
+                return Err(McapError::BadChunkLength { header: compressed_size, available });
+            }
+        }
+        records::op::MESSAGE_INDEX => cur.skip_then_u32s(2, 1)?,
+        records::op::CHUNK_INDEX => {
+            cur.skip_then_u32s(32, 1)?;
+            cur.skip_then_u32s(8, 1)?;
+        }
+        records::op::ATTACHMENT => {
+            cur.skip_then_u32s(16, 2)?;
+            let data_len = cur.read_u64_le()?;
+            let available = cur.rest.len().checked_sub(4).ok_or(McapError::UnexpectedEof)?;
+            let available_u64 = u64::try_from(available).unwrap_or(u64::MAX);
+            if data_len > available_u64 {
+                return Err(McapError::BadAttachmentLength {
+                    header: data_len,
+                    available: available_u64,
+                });
+            }
+        }
+        records::op::ATTACHMENT_INDEX => cur.skip_then_u32s(40, 2)?,
+        records::op::STATISTICS => cur.skip_then_u32s(42, 1)?,
+        records::op::METADATA => {
+            cur.skip_u32s(1)?;
+            cur.skip_string_map()?;
+        }
+        records::op::METADATA_INDEX => cur.skip_then_u32s(16, 1)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+struct SliceCursor<'a> {
+    rest: &'a [u8],
+    opcode: u8,
+}
+
+impl<'a> SliceCursor<'a> {
+    fn skip(&mut self, n: usize) -> Result<(), McapError> {
+        let (_, tail) = self.rest.split_at_checked(n).ok_or(McapError::UnexpectedEof)?;
+        self.rest = tail;
+        Ok(())
+    }
+
+    fn read_u32_le(&mut self) -> Result<u32, McapError> {
+        let (bytes, tail) = self.rest.split_first_chunk::<4>().ok_or(McapError::UnexpectedEof)?;
+        self.rest = tail;
+        Ok(u32::from_le_bytes(*bytes))
+    }
+
+    fn read_u64_le(&mut self) -> Result<u64, McapError> {
+        let (bytes, tail) = self.rest.split_first_chunk::<8>().ok_or(McapError::UnexpectedEof)?;
+        self.rest = tail;
+        Ok(u64::from_le_bytes(*bytes))
+    }
+
+    fn take_u32_prefixed(&mut self) -> Result<&'a [u8], McapError> {
+        let len = self.read_u32_le()?;
+        let len_usize = usize::try_from(len)
+            .map_err(|_| McapError::RecordTooLarge { opcode: self.opcode, len: u64::from(len) })?;
+        let (slice, tail) = self
+            .rest
+            .split_at_checked(len_usize)
+            .ok_or(McapError::RecordTooLarge { opcode: self.opcode, len: u64::from(len) })?;
+        self.rest = tail;
+        Ok(slice)
+    }
+
+    fn skip_u32s(&mut self, count: usize) -> Result<(), McapError> {
+        for _ in 0..count {
+            self.take_u32_prefixed()?;
+        }
+        Ok(())
+    }
+
+    fn skip_then_u32s(&mut self, bytes: usize, count: usize) -> Result<(), McapError> {
+        self.skip(bytes)?;
+        self.skip_u32s(count)
+    }
+
+    fn skip_string_map(&mut self) -> Result<(), McapError> {
+        let map_bytes = self.take_u32_prefixed()?;
+        let mut inner = SliceCursor { rest: map_bytes, opcode: self.opcode };
+        while !inner.rest.is_empty() {
+            inner.skip_u32s(2)?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    #[expect(clippy::expect_used, reason = "a failed test setup stops the test with its message")]
     fn a_file_above_the_size_bound_is_refused_with_its_size_and_path() {
         let path = std::env::temp_dir()
             .join(format!("hypha_testing_mcap_{}_too_large.mcap", std::process::id()));
@@ -483,5 +771,19 @@ mod tests {
     #[test]
     fn the_size_bound_is_one_gibibyte() {
         assert_eq!(MAX_FILE_BYTES, 1024 * 1024 * 1024);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
+    fn record_and_total_decompressed_bounds_refuse_files_above_the_cap() {
+        let seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fuzz/corpus/mcap_reader/seed-zstd");
+        let rec_err = Reader::open_with_limits(&seed, Limits { record: 100, ..Limits::DEFAULT })
+            .expect_err("record limit enforced");
+        assert!(matches!(rec_err, Error::Format { source: McapError::RecordTooLarge { .. }, .. }));
+        let tot_err =
+            Reader::open_with_limits(&seed, Limits { total_decompressed: 1200, ..Limits::DEFAULT })
+                .expect_err("total decompressed limit enforced");
+        assert!(matches!(tot_err, Error::Format { source: McapError::ChunkTooLarge(_), .. }));
     }
 }

@@ -1,10 +1,10 @@
+#![cfg(test)]
 #![expect(
     clippy::undocumented_unsafe_blocks,
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
 )]
 //! A handled signal does not end a bounded run early. The other run reasons are tested over
 //! the safe functions in `hypha_node/tests/runtime/waitset_runs.rs`.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::create_node;

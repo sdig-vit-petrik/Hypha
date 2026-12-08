@@ -1,4 +1,5 @@
 //! A latch must not outlive its publisher.
+#![cfg(test)]
 
 mod support;
 use support::sealed_send;
@@ -8,7 +9,6 @@ use hypha_shm::Transport;
 use hypha_testkit::unique_name;
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn dropped_latched_publisher_does_not_replay_to_a_late_subscriber() {
     let transport = Transport::with_name(&unique_name("latch_lifetime"))
         .expect("a transport: /dev/shm must be writable");
@@ -30,7 +30,6 @@ fn dropped_latched_publisher_does_not_replay_to_a_late_subscriber() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_latched_publisher_made_again_takes_the_notifier_its_dropped_one_gave_back() {
     let transport = Transport::with_name(&unique_name("latch_again"))
         .expect("a transport: /dev/shm must be writable");

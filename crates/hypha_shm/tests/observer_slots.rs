@@ -6,7 +6,6 @@ use hypha_shm::qos::RESERVED_OBSERVER_SUBSCRIBERS;
 use hypha_testkit::unique_name as unique;
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn an_undeclared_subscriber_never_takes_a_declared_subscribers_slot() {
     const DECLARED_SUBSCRIBERS: usize = 2;
     let transport = Transport::with_name(&unique("observer_slots")).expect("transport");

@@ -94,7 +94,6 @@ fn padding_annotations_cannot_declare_constants() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing setup is a test failure")]
 fn padding_is_in_runtime_definitions_but_not_ros_identity_or_canonical_text() {
     let type_name = TypeName::new("test", "Padded");
     let mut specs = SpecSet::new();
@@ -127,7 +126,6 @@ fn padding_is_in_runtime_definitions_but_not_ros_identity_or_canonical_text() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing setup is a test failure")]
 fn crc_is_in_runtime_definitions_but_not_ros_identity_or_canonical_text() {
     let type_name = TypeName::new("test", "Checksummed");
     let runtime_definition = "uint8 first\n##@CRC fcs32\nuint32 checksum\nuint8 trailing";

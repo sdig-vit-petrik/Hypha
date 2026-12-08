@@ -1,7 +1,6 @@
 //! `hypha load` end to end: its exit codes and one small run, asserting counted facts
 //! only, never a speed or a latency of the host.
-
-#![expect(clippy::expect_used, reason = "a test fails on the first refused step")]
+#![cfg(test)]
 
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};

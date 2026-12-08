@@ -1,4 +1,5 @@
 //! Latching must not treat raw bytes as wire frames.
+#![cfg(test)]
 
 mod support;
 use support::sealed_send;
@@ -7,7 +8,6 @@ use hypha_core::port::TopicSpec;
 use hypha_shm::{Publisher, Transport};
 use hypha_testkit::unique_name;
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn send(publisher: &mut Publisher, payload: &[u8]) {
     let mut loan = publisher.loan(payload.len()).expect("loan");
     loan.as_mut_bytes().copy_from_slice(payload);
@@ -15,7 +15,6 @@ fn send(publisher: &mut Publisher, payload: &[u8]) {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_latch_retains_only_the_last_raw_payload() {
     let transport = Transport::with_name(&unique_name("latch_raw")).expect("transport");
     let topic = format!("/{}", unique_name("latch_raw_topic"));

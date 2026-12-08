@@ -132,7 +132,6 @@ pub(super) fn missing_reason(node: &str, runs: bool) -> String {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a missing message is a failed test")]
 mod tests {
     use super::{AckWait, Participants, WAIT_NOTICE, missing_reason};
     use std::time::{Duration, Instant};

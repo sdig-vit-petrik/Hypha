@@ -83,7 +83,6 @@ pub(crate) fn run(args: &PoolArgs) -> ExitCode {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 mod tests {
     use super::*;
 

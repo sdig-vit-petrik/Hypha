@@ -683,8 +683,8 @@ fn send_output(
 
 fn classify_output_error(status: HyphaStatus) -> OutputError {
     if status == HyphaStatus::PoolExhausted {
-        // COVERAGE: a sent loan reports a full pool only from its transport; the backend send
-        // never does, as a full pool is found at the loan.
+        // COVERAGE: a full pool is found at the loan. A send reports it only for a loan taken
+        // before a growth of the pool, when the larger port has no slot to move the frame to.
         OutputError::PoolExhausted
     } else {
         OutputError::Failure(status as i32)

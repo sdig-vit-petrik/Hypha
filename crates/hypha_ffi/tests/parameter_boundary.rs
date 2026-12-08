@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![expect(
     clippy::undocumented_unsafe_blocks,
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
@@ -5,7 +6,6 @@
 //! Reading parameters through the C ABI: what each read writes, a text value borrowed from
 //! the configuration, a name that is not UTF-8, and the unread-keys buffer. What a read finds
 //! is tested over the safe functions in `hypha_node/tests/runtime/parameters.rs`.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::{

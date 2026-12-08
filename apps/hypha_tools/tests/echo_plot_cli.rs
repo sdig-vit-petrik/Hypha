@@ -1,5 +1,5 @@
 //! The real `hypha topic echo -p` prints a header and one row for each message.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};

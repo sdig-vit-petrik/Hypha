@@ -1,7 +1,5 @@
 //! Rust API tests for retained schema housekeeping.
 
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
-
 use hypha_sdk::BusNode;
 use hypha_testkit::unique_name;
 

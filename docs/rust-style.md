@@ -39,9 +39,9 @@ These are not visible from the lint configuration alone.
   build, which unwinds, a poisoned lock fails a `debug_assert!`. `check.sh` refuses
   a recovery anywhere else under `crates/*/src`.
 - **No `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!` or
-  `unimplemented!` in shipped code.** Clippy denies them. A test may suppress
-  `unwrap_used` / `expect_used` for itself (with a reason, see below); a test
-  does not need a typed error.
+  `unimplemented!` in shipped code.** Clippy denies them. `clippy.toml` allows
+  `unwrap_used`, `expect_used` and `panic` in tests (`allow-*-in-tests`); a
+  test does not need a typed error.
 - **A broken invariant stops the process.** Bad input from outside is an error.
   A state that the code itself guarantees and finds broken calls
   `hypha_sys::fail_stop(reason)`: it writes `hypha: fail-stop: <reason>` to
@@ -57,8 +57,9 @@ These are not visible from the lint configuration alone.
 - **No raw arithmetic on integers.** `arithmetic_side_effects` is denied: use
   `checked_*` and report the overflow, or `saturating_*` / `wrapping_*` where
   that is the meaning. `clippy.toml` explains the operator cases.
-- **No indexing that can panic.** `indexing_slicing` is denied: use `get`,
-  `split_at_checked`, `chunks_exact` or an iterator.
+- **No indexing that can panic.** `indexing_slicing` is denied in shipped
+  code: use `get`, `split_at_checked`, `chunks_exact` or an iterator.
+  `clippy.toml` allows it in tests (`allow-indexing-slicing-in-tests`).
 - **Every lint suppression is `#[expect(lint, reason = "...")]`.** The reason
   states the fact that makes the code correct, not "needed" or "clippy". An
   `expect` goes stale loudly when the lint stops firing. An `allow` stays only
@@ -93,9 +94,13 @@ These are not visible from the lint configuration alone.
 - **Public items are documented and reachable.** `missing_docs` and
   `unreachable_pub` are denied: an item is `pub` only if a caller outside the
   crate uses it; otherwise `pub(crate)` or private.
-- **Test code obeys the same lints** as shipped code, except that an
-  integration-test file which calls the C ABI may carry one crate-level
-  `#![expect(...)]` naming only the unsafe and cast lints that fire in it.
+- **Test code obeys the same lints** as shipped code, except for the four panic
+  lints allowed in `clippy.toml` (`unwrap_used`, `expect_used`, `panic`,
+  `indexing_slicing`). Clippy applies those options inside `#[test]` functions
+  and `#[cfg(test)]` items, so an integration-test file (`tests/*.rs`) with
+  helpers or submodules carries `#![cfg(test)]`. An integration-test file that
+  calls the C ABI may carry one crate-level `#![expect(...)]` naming only the
+  unsafe and cast lints that fire in it.
 
 ## Lints and rules mapped to SCRC
 
@@ -129,8 +134,8 @@ id. "planned (RSn)" is a phase 7 card that will turn the rule on; it becomes
 | `clippy::missing_safety_doc` = deny (`hypha_ffi`, `hypha_node`, `hypha_sdk`, `hypha_tools`) | none (Unsafety chapter empty) | enforced |
 | `clippy::undocumented_unsafe_blocks`, `clippy::multiple_unsafe_ops_per_block` = deny | none (Unsafety chapter empty) | enforced; `hypha_wire` enforces the first only (house rules) |
 | `clippy::non_send_fields_in_send_ty` = deny | none (Concurrency chapter empty) | enforced |
-| `clippy::unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`, `exit` = deny | none (Exceptions And Errors chapter empty) | enforced |
-| `clippy::indexing_slicing` = deny | none found | enforced |
+| `clippy::unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`, `exit` = deny | none (Exceptions And Errors chapter empty) | enforced in shipped code; `unwrap_used`, `expect_used` and `panic` allowed in tests (`clippy.toml`) |
+| `clippy::indexing_slicing` = deny | none found | enforced in shipped code; allowed in tests (`clippy.toml`) |
 | `clippy::allow_attributes`, `allow_attributes_without_reason` = deny | none found (Compliance: Deviation Process is the nearest topic) | planned (RS2) |
 | Nursery: `use_self`, `derive_partial_eq_without_eq`, `or_fun_call`, `redundant_clone`, `needless_pass_by_ref_mut`, `useless_let_if_seq`, `equatable_if_let`, `trailing_empty_array`, `significant_drop_in_scrutinee`, `significant_drop_tightening` = deny | none found | planned (RS5) |
 | `clippy::rc_buffer`, `rc_mutex` = deny | none found | enforced |

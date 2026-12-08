@@ -350,11 +350,6 @@ fn reserve(file: &File, offset: libc::off_t, len: libc::off_t) -> std::io::Resul
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "a failed setup is a test failure"
-)]
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;

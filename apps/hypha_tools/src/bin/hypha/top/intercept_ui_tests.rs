@@ -1,8 +1,7 @@
 //! Drawing tests of the Intercept tab, on a `TestBackend`.
 #![expect(
-    clippy::unwrap_used,
     clippy::arithmetic_side_effects,
-    reason = "a failing test stops with its message"
+    reason = "test indices and layout sizes are small known constants"
 )]
 
 use super::*;

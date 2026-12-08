@@ -1,7 +1,5 @@
 //! Recorder schema-retention integration tests.
 
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
-
 use std::time::Duration;
 
 use hypha_sdk::{BusNode, SampleIdentity};

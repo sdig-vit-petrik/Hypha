@@ -1,10 +1,10 @@
 //! The console never blocks the thread that logs.
 //! Linux only: off Linux a pipe on fd 2 is written as it is (`console.rs`).
+#![cfg(test)]
 #![cfg(target_os = "linux")]
 #![expect(
-    clippy::expect_used,
     clippy::arithmetic_side_effects,
-    reason = "a failing test stops with its message"
+    reason = "test counters and durations are small known constants"
 )]
 
 mod support;

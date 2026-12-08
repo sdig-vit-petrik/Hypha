@@ -6,8 +6,7 @@
 //! carries k ([`Step::samples`]).
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    reason = "a test asserts on known values and fails loudly"
+    reason = "test step counts and timestamps are small known constants"
 )]
 
 use std::sync::Arc;

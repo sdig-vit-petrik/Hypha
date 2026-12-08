@@ -8,7 +8,6 @@ use hypha_shm::Transport;
 use hypha_testkit::unique_name;
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_crashed_publisher_stops_being_counted() {
     let topic = format!("/{}", unique_name("dead_pub_topic"));
     let node = unique_name("dead_pub_node");

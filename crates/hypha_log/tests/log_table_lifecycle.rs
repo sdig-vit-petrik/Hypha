@@ -1,5 +1,5 @@
 //! The process holds one logging configuration; each test starts from the default.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod support;
 

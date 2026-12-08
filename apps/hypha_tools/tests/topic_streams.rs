@@ -1,7 +1,7 @@
 //! `hypha topic echo`, `hz` and `bw` read every stream of a topic name (#209): each stream is
 //! labelled with its type and MD5 start, each is measured on its own, a stream that joins
 //! later is followed, and `--type`/`--md5` choose among them.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 #[allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 mod common;

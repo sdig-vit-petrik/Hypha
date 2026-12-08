@@ -1,4 +1,5 @@
 //! Schema lookup validation, caching and the identity bound.
+#![cfg(test)]
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -39,7 +40,6 @@ impl SchemaTransport for FakeTransport {
     }
 }
 
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn record_for(md5: &str) -> Vec<u8> {
     let mut bytes = vec![0; 128];
     let written = write_schema_record(&mut bytes, TYPE, md5, "float64 data").expect("valid record");
@@ -93,7 +93,6 @@ fn lookup_names_unavailable_resource_and_invalid_responses() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn lookup_refuses_a_record_with_a_different_identity() {
     let mut bytes = vec![0; 128];
     let written = write_schema_record(&mut bytes, "std_msgs/String", MD5, "string data")
@@ -108,7 +107,6 @@ fn lookup_refuses_a_record_with_a_different_identity() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn hash_resolution_caches_identity() {
     let transport = FakeTransport::new(vec![Ok(Some(record()))]);
     let state = SchemaState::default();
@@ -141,7 +139,6 @@ fn hash_cache_evicts_oldest_identity_after_its_fixed_bound() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn hash_resolution_names_unavailable_resource_and_invalid_responses() {
     let invalid_record = vec![0, 1, 2];
     let transport =
@@ -160,7 +157,6 @@ fn hash_resolution_names_unavailable_resource_and_invalid_responses() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn definition_cache_evicts_oldest_definition_after_its_fixed_bound() {
     let md5s: Vec<String> = (0_u128..513).map(|n| format!("{n:032x}")).collect();
     let oldest = md5s.first().expect("513 digests").clone();
@@ -190,7 +186,6 @@ fn invalid_answer_is_not_cached_so_a_later_valid_answer_is_accepted() {
 }
 
 #[test]
-#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn cache_hit_with_a_different_type_asks_the_transport_again() {
     let mut string_bytes = vec![0; 128];
     let written = write_schema_record(&mut string_bytes, "std_msgs/String", MD5, "string data")

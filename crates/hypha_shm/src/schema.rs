@@ -57,17 +57,20 @@ pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()
     let write_res = (|| -> std::io::Result<()> {
         use std::io::Write;
         // A temporary of this name is the leftover of a dead process that had this pid.
+        crate::registry::step();
         match std::fs::remove_file(&temp_path) {
             Err(cause) if cause.kind() != std::io::ErrorKind::NotFound => return Err(cause),
             _ => {}
         }
         let mut file = create_private(&temp_path)?;
         file.write_all(bytes)?;
+        crate::registry::step();
         std::fs::rename(&temp_path, path)?;
         Ok(())
     })();
 
     if write_res.is_err() {
+        crate::registry::step();
         let _ = std::fs::remove_file(&temp_path);
     }
     write_res
@@ -129,6 +132,7 @@ pub fn schema_file_path(topic: &str, schema_hash: u64) -> Result<PathBuf, PortEr
 /// when it is empty. The caller holds the registry lock.
 fn remove_record_in(directory: &Path, stream: &Stream) -> Result<(), String> {
     let record = record_path_in(directory, &stream.topic, stream.schema_hash);
+    crate::registry::step();
     match std::fs::remove_file(&record) {
         Ok(()) => {}
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
@@ -145,6 +149,7 @@ pub(crate) fn remove_record_locked(registry: &Registry, stream: &Stream) -> Resu
 
 /// Removes `dir` if it is empty; a missing or non-empty directory is left as it is.
 fn remove_empty_dir(dir: &Path) -> Result<(), String> {
+    crate::registry::step();
     match std::fs::remove_dir(dir) {
         Ok(()) => Ok(()),
         Err(cause)
@@ -432,7 +437,6 @@ fn lookup_schema_in(
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;

@@ -1,5 +1,5 @@
 //! The `/clock` flow control of `hypha play`, against a real player process.
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod common;
 

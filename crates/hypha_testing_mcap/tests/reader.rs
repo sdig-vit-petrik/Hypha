@@ -1,6 +1,5 @@
 //! The Rust API of the MCAP test reader.
-
-#![expect(clippy::expect_used, reason = "a failed test setup stops the test with its message")]
+#![cfg(test)]
 
 mod common;
 
@@ -275,4 +274,163 @@ fn a_channel_whose_schema_the_file_does_not_define_is_refused() {
 fn the_md5_metadata_key_is_the_one_the_recorder_writes() {
     // apps/hypha_tools/src/recorder.rs `MD5_METADATA_KEY` must stay equal to this.
     assert_eq!(hypha_testing_mcap::MD5_METADATA_KEY, "md5sum");
+}
+
+fn corpus_seed(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fuzz/corpus/mcap_reader")
+        .join(name)
+}
+
+#[test]
+fn reproducer_oom_is_refused_without_allocating_its_stated_length() {
+    let error = Reader::open(corpus_seed("seed-oom")).expect_err("oom reproducer refused");
+    assert!(
+        matches!(error, Error::Format { source: mcap::McapError::RecordTooLarge { .. }, .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
+fn reproducer_timeout_is_refused_without_stalling() {
+    let error = Reader::open(corpus_seed("seed-timeout")).expect_err("timeout reproducer refused");
+    assert!(
+        matches!(error, Error::Format { source: mcap::McapError::ChunkTooLarge(_), .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn huge_mcap_string_inside_uncompressed_chunk_is_refused() {
+    let mut bytes = interleaved(None);
+    // Zero the chunk's `uncompressed_crc` (`MAGIC` + `Header` + `Chunk` header offset 24)
+    // so the reader enters chunk-record parsing and hits `validate_record_bounds`.
+    let schema = find(&bytes, b"geometry_msgs/Point");
+    let chunk_crc = 8 + 9 + 24 + 9 + 24;
+    bytes
+        .get_mut(chunk_crc..chunk_crc + 4)
+        .expect("chunk crc")
+        .copy_from_slice(&0_u32.to_le_bytes());
+    bytes
+        .get_mut(schema - 4..schema)
+        .expect("schema name length")
+        .copy_from_slice(&0xc3c3_c3c3_u32.to_le_bytes());
+    let (error, _) = open_error(&bytes, "inner-string-oom");
+    assert!(
+        matches!(
+            error,
+            Error::Format { source: mcap::McapError::RecordTooLarge { opcode: 0x03, .. }, .. }
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn huge_mcap_string_in_channel_metadata_is_refused() {
+    let writer_options = WriteOptions::new()
+        .use_chunks(false)
+        .emit_summary_records(false)
+        .calculate_data_section_crc(false);
+    let mut bytes = write_mcap(writer_options, &ros1_channels(), &[message(0, 1)]);
+    let md5_key = find(&bytes, b"md5sum");
+    bytes
+        .get_mut(md5_key - 4..md5_key)
+        .expect("metadata key length")
+        .copy_from_slice(&u32::MAX.to_le_bytes());
+    let (error, _) = open_error(&bytes, "metadata-string-oom");
+    assert!(
+        matches!(
+            error,
+            Error::Format { source: mcap::McapError::RecordTooLarge { opcode: 0x04, .. }, .. }
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn attachment_with_truncated_trailer_is_refused_without_panic() {
+    // Build a minimal file with an `Attachment` whose body ends right after `data_len`
+    // (missing the 4-byte CRC trailer, which panics `mcap::parse_record` without bounds checks).
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(mcap::MAGIC);
+    let mut att = Vec::new();
+    att.extend_from_slice(&0_u64.to_le_bytes()); // log_time
+    att.extend_from_slice(&0_u64.to_le_bytes()); // create_time
+    att.extend_from_slice(&1_u32.to_le_bytes()); // name len
+    att.push(b'a');
+    att.extend_from_slice(&1_u32.to_le_bytes()); // media_type len
+    att.push(b'b');
+    att.extend_from_slice(&0_u64.to_le_bytes()); // data_len (no 4-byte CRC follows)
+    bytes.push(mcap::records::op::ATTACHMENT);
+    bytes.extend_from_slice(&u64::try_from(att.len()).expect("att len").to_le_bytes());
+    bytes.extend_from_slice(&att);
+    bytes.extend_from_slice(mcap::MAGIC);
+    let (error, _) = open_error(&bytes, "truncated-attachment");
+    assert!(matches!(error, Error::Format { .. }), "{error:?}");
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
+fn compressed_chunk_with_mismatched_uncompressed_size_is_refused() {
+    let base = interleaved(Some(Compression::Zstd));
+    // First chunk starts after MAGIC (8) + Header (9 + 24) = 41.
+    // `ChunkHeader::uncompressed_size` is at chunk offset 9 + 16 = 25 -> file offset 66..74.
+    let us_offset = 41 + 9 + 16;
+    let crc_offset = 41 + 9 + 24;
+    let original_us = u64::from_le_bytes(
+        base.get(us_offset..us_offset + 8).expect("us").try_into().expect("8 bytes"),
+    );
+
+    for (patched_us, zero_crc) in [
+        (128_u64 * 1024 * 1024, false),
+        (original_us + 10, false),
+        (original_us + 10, true),
+        (5, true),
+        (12, true),
+    ] {
+        let mut bytes = base.clone();
+        bytes
+            .get_mut(us_offset..us_offset + 8)
+            .expect("patch us")
+            .copy_from_slice(&patched_us.to_le_bytes());
+        if zero_crc {
+            bytes
+                .get_mut(crc_offset..crc_offset + 4)
+                .expect("patch crc")
+                .copy_from_slice(&0_u32.to_le_bytes());
+        }
+        let (error, _) = open_error(&bytes, "mismatched-uncompressed-size");
+        assert!(
+            matches!(error, Error::Format { .. }),
+            "us={patched_us} crc0={zero_crc}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn uncompressed_chunk_with_oversized_inner_record_and_padding_is_refused() {
+    // Construct an uncompressed chunk with `compressed_size = 12`, 30 bytes of chunk padding,
+    // and an inner record claiming `len = 20` (would underflow `compressed_remaining` in `mcap`).
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(mcap::MAGIC);
+    let mut inner = Vec::new();
+    inner.push(0x99); // unknown opcode
+    inner.extend_from_slice(&20_u64.to_le_bytes());
+    inner.extend_from_slice(&[0_u8; 3]);
+    let mut chunk = Vec::new();
+    chunk.extend_from_slice(&0_u64.to_le_bytes()); // start
+    chunk.extend_from_slice(&0_u64.to_le_bytes()); // end
+    chunk.extend_from_slice(&u64::try_from(inner.len()).expect("inner len").to_le_bytes()); // uncompressed_size
+    chunk.extend_from_slice(&0_u32.to_le_bytes()); // crc
+    chunk.extend_from_slice(&0_u32.to_le_bytes()); // compression len = 0
+    chunk.extend_from_slice(&u64::try_from(inner.len()).expect("inner len").to_le_bytes()); // compressed_size = 12
+    chunk.extend_from_slice(&inner);
+    chunk.extend_from_slice(&[0_u8; 30]); // padding after compressed_size
+    bytes.push(mcap::records::op::CHUNK);
+    bytes.extend_from_slice(&u64::try_from(chunk.len()).expect("chunk len").to_le_bytes());
+    bytes.extend_from_slice(&chunk);
+    bytes.extend_from_slice(mcap::MAGIC);
+    let (error, _) = open_error(&bytes, "chunk-inner-overflow");
+    assert!(matches!(error, Error::Format { .. }), "{error:?}");
 }

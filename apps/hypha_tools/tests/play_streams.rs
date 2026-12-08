@@ -1,11 +1,10 @@
 //! `hypha play` replays a recording of two versions on one topic as two streams (#209): each
 //! typed subscriber gets exactly its version in order, and under `--clock` the chunk and queue
 //! rules count each stream on its own.
+#![cfg(test)]
 #![expect(
-    clippy::expect_used,
-    clippy::panic,
     clippy::arithmetic_side_effects,
-    reason = "a failing test stops with its message"
+    reason = "test timestamps and counters are small known constants"
 )]
 
 mod common;

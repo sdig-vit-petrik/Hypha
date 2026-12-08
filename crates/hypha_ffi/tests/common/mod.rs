@@ -70,7 +70,6 @@ pub(crate) fn create_node(name: &str) -> *mut hypha_ffi::HyphaNode {
     create_node_with_file(name, None)
 }
 
-#[allow(clippy::expect_used, reason = "an invalid test node name or path is a setup failure")]
 pub(crate) fn create_node_with_file(
     name: &str,
     parameters: Option<&std::path::Path>,
@@ -96,7 +95,6 @@ pub(crate) fn create_node_with_file(
     node
 }
 
-#[allow(clippy::expect_used, reason = "test setup text must be a valid C string")]
 pub(crate) fn c_text(text: &str) -> std::ffi::CString {
     std::ffi::CString::new(text).expect("valid C string")
 }

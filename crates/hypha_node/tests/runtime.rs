@@ -4,7 +4,7 @@
 //! the simulated-time switch. The C boundary keeps its argument and ownership contracts in
 //! `hypha_ffi/tests`; the rules below the node are tested in `hypha_cycle`, `hypha_cycle`
 //! and `hypha_core`.
-#![expect(clippy::expect_used, reason = "a failed setup or call is a test failure")]
+#![cfg(test)]
 
 mod common;
 

@@ -1,6 +1,5 @@
 //! `SchemaIdentityCache`: retained-schema resolution shared by the tools and the ROS bridge.
-
-#![expect(clippy::expect_used, clippy::panic, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use std::time::{Duration, Instant};
 

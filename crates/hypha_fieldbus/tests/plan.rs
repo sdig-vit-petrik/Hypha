@@ -1,8 +1,7 @@
 //! Translation plans (#632, #633): byte order and bit packing both ways, the `Fcs32`
 //! check of each coverage and byte order, and the ROS 1 side over fixed and variable
 //! messages, with truncated and oversized input refused.
-
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
+#![cfg(test)]
 
 mod common;
 

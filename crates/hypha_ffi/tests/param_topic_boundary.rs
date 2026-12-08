@@ -1,3 +1,4 @@
+#![cfg(test)]
 #![expect(
     clippy::undocumented_unsafe_blocks,
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
@@ -5,7 +6,6 @@
 //! The buffer and out-parameter rules of `hypha_param_topic` and
 //! `hypha_cycle_bind_input_supervision`. The port-table rules are tested over the safe
 //! functions in `hypha_node/tests/runtime/ports.rs` and `cycle_rules.rs`.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 mod common;
 use crate::common::supervision::{bind_with_capacity, cycle_with_input};

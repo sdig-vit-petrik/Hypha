@@ -149,8 +149,17 @@ fn a_reclaim_removes_the_own_dead_run_and_dead_tools_only() {
     std::fs::create_dir_all(record.parent().expect("parent")).expect("create");
     std::fs::write(&record, b"").expect("record");
 
+    // A segment no entry names: its publisher was killed between the naming of the file
+    // and the writing of its entry, or between the freeing of the entry and the removal.
+    let unlisted = crate::segment::segment_path(&shared_dir, 77);
+    std::fs::write(&unlisted, b"x").expect("segment");
+    let listed = crate::segment::segment_path(&shared_dir, 10);
+    std::fs::write(&listed, b"x").expect("segment");
+
     reclaim_dead_nodes(&registry, "camera").expect("reclaim");
 
+    assert!(!unlisted.exists(), "a segment no entry names is removed");
+    assert!(listed.exists(), "the segment of a live port stays");
     assert!(logged(log::Level::Info, "node 'camera' reclaimed the dead node 'camera' of pid 4242"));
     assert!(!node_path(&directory, 90).exists() && !node_path(&directory, 91).exists());
     assert!(node_path(&directory, 92).exists(), "another dead node stays");
@@ -318,6 +327,8 @@ fn a_reclaim_counts_what_is_already_gone_as_removed() {
     reclaim_dead_nodes(&registry, "camera").expect("reclaim");
     assert!(!node_path(&directory, 90).exists());
     assert_eq!(control.publishers().map(|entry| entry.port).collect::<Vec<_>>(), [12]);
+    let empty = directory.join("streams/empty");
+    assert!(!empty.exists(), "a stream whose creator died before its control segment");
 
     std::fs::remove_dir_all(directory.join("streams")).expect("remove");
     dead_node(&directory, 92, "camera");

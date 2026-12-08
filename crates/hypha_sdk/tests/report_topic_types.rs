@@ -1,5 +1,5 @@
 //! A node's own `~/state` carries the report type only.
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 use hypha_sdk::BusNode;
 use hypha_sdk::message::MessageIdentity;

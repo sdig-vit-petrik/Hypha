@@ -2,7 +2,6 @@
 //! the waiter's wait, which has no limit, ends. On macOS the handler only counts the ring
 //! (no wake call is documented as async-signal-safe) and the wait ends at its poll limit.
 //! One test per file: a second stop signal ends the process.
-#![expect(clippy::expect_used, reason = "a failed setup is a test failure")]
 
 use std::sync::Arc;
 

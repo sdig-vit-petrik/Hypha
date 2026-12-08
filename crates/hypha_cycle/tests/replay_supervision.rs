@@ -1,6 +1,5 @@
 //! Replay steps and supervision: accepted counts, and samples a cut can never admit.
-
-#![expect(clippy::expect_used, reason = "a failing test stops with its message")]
+#![cfg(test)]
 
 mod common;
 use common::RunIteration;
