@@ -162,7 +162,7 @@ pub(crate) fn open_publisher(
         loaned_samples,
         schema_hash,
         publisher_id: hypha_wire::integrity::next_publisher_id(
-            u64::try_from(hypha_time::steady_now().nanos()).unwrap_or(0),
+            crate::subscriber::host_now_nanos(),
             std::process::id(),
         ),
         next_sequence: Arc::new(std::sync::atomic::AtomicU64::new(0)),

@@ -623,6 +623,10 @@ impl Drop for Shared {
     }
 }
 
+/// A held loan has its slot until it is sent, which consumes it, and its size stays within
+/// the slot; a loan without them is a broken invariant (#652), not an empty message.
+const LOAN_INVARIANT: &str = "a held loan has no slot, or a size past its slot";
+
 /// A slot lent to write a message into. The bytes are the message payload alone; its frame
 /// header is written when the loan is sent.
 #[derive(Debug)]
@@ -644,13 +648,19 @@ impl Loan {
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
         let range = self.range();
-        self.slot.as_ref().and_then(|slot| slot.as_bytes().get(range)).unwrap_or_default()
+        self.slot
+            .as_ref()
+            .and_then(|slot| slot.as_bytes().get(range))
+            .unwrap_or_else(|| hypha_sys::fail_stop(LOAN_INVARIANT))
     }
 
     /// The bytes to write the message into.
     pub fn as_mut_bytes(&mut self) -> &mut [u8] {
         let range = self.range();
-        self.slot.as_mut().and_then(|slot| slot.as_mut_bytes().get_mut(range)).unwrap_or_default()
+        self.slot
+            .as_mut()
+            .and_then(|slot| slot.as_mut_bytes().get_mut(range))
+            .unwrap_or_else(|| hypha_sys::fail_stop(LOAN_INVARIANT))
     }
 
     /// How many bytes the message holds.

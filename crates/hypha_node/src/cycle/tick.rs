@@ -6,7 +6,6 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::time::Instant;
 
 use hypha_cycle::{
     BindingCapture, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, StagedMessage,
@@ -488,22 +487,15 @@ fn note_undecodable(
     };
     let count = source.undecodable.fetch_add(newly, std::sync::atomic::Ordering::AcqRel);
     let count = count.wrapping_add(newly);
-    let mut logged = crate::locked(&source.undecodable_logged);
-    let now = std::time::Instant::now();
-    let due = logged.is_none_or(|at| now.duration_since(at) >= UNDECODABLE_LOG_INTERVAL);
-    if newly == 0 || !due {
+    let now = crate::subscriber::host_now_nanos();
+    if newly == 0 || source.undecodable_logged.due(now).is_none() {
         return;
     }
-    *logged = Some(now);
-    drop(logged);
     let port = port_names.get(index).map_or("", String::as_str);
     let subject = input_subject(cycle_name, port, &source.topic);
     let data_type = source.subscriber.as_deref().map_or("", |s| s.data_type.as_str());
     log::warn!(target: "hypha", "hypha: {subject}: a sample did not decode as {data_type}; dropped ({count} so far)");
 }
-
-/// The least time between two undecodable lines of one input.
-const UNDECODABLE_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The name of one input in a log line.
 pub(super) fn input_subject(cycle_name: &str, port: &str, topic: &str) -> String {
@@ -551,7 +543,7 @@ fn report_replay_fidelity(
     cut_nanos: u64,
     losses: Losses,
 ) -> Result<(), Error> {
-    let now = Instant::now();
+    let now = crate::subscriber::host_now_nanos();
     let mut lost_any = false;
     for (index, source) in inputs.iter().enumerate() {
         let capture = runtime.binding_capture(index);
@@ -627,7 +619,7 @@ pub(crate) fn report_time_base(cycle: &Cycle, cut_nanos: i64, bound_nanos: u64) 
         // the step is not borrowed for a change.
         return;
     };
-    let now = Instant::now();
+    let now = crate::subscriber::host_now_nanos();
     for source in &step.inputs {
         let Some(history) = source.history.as_ref() else {
             continue;

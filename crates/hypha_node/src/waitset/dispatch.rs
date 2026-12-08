@@ -2,8 +2,8 @@
 
 use super::work::RunState;
 use super::{
-    AttachmentId, CallbackWarnings, Dispatcher, Duration, EventOutcome, HyphaNode, HyphaStatus,
-    HyphaWaitSet, Instant, Progression, Registration, Target, Turn,
+    AttachmentId, CallbackWarnings, Dispatcher, EventOutcome, HyphaNode, HyphaStatus, HyphaWaitSet,
+    Instant, Progression, Registration, Target, Turn,
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::status::{CallbackAction, Error};
@@ -42,7 +42,6 @@ pub(super) struct CallbackDispatcher<'a> {
     /// A drain of `/clock` or `/clock_progress` stopped at a full batch: the rest is read
     /// on the next turn, which starts at once, since no new sample may come to wake it.
     pub(super) framework_backlog: bool,
-    pub(super) warn_interval_nanos: u64,
     pub(super) slow_callbacks: u64,
     pub(super) due: Vec<Due>,
     /// The index in `due` of the item that comes next.
@@ -229,12 +228,11 @@ pub(super) fn timed<F: FnOnce() -> CallbackAction>(
     warnings: &mut CallbackWarnings,
     subject: Subject<'_>,
     budget: CallbackBudget,
-    warn_interval_nanos: u64,
     body: F,
 ) -> (CallbackAction, bool) {
     let started = Instant::now();
     let result = body();
-    let was_slow = slow_since(warnings, started, subject, budget, warn_interval_nanos);
+    let was_slow = slow_since(warnings, started, subject, budget);
     (result, was_slow)
 }
 
@@ -245,7 +243,6 @@ pub(super) fn slow_since(
     started: Instant,
     subject: Subject<'_>,
     budget: CallbackBudget,
-    warn_interval_nanos: u64,
 ) -> bool {
     let elapsed = started.elapsed();
     if !hypha_core::dispatch::is_slow_callback(elapsed, budget.nanos) {
@@ -256,24 +253,16 @@ pub(super) fn slow_since(
         return true;
     }
 
-    let interval = Duration::from_nanos(warn_interval_nanos);
-    let is_due = hypha_core::dispatch::is_warning_due(
-        warnings.last_warning.map(|last| last.elapsed()),
-        interval,
-    );
-    if is_due {
+    let now = crate::subscriber::host_now_nanos();
+    if let Some(suppressed) = warnings.lines.due(now) {
         let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
         let line = hypha_core::dispatch::slow_callback_line(
             &subject.to_string(),
             nanos,
             budget.nanos,
-            warnings.suppressed_warnings,
+            suppressed,
         );
         log::warn!(target: "hypha", "{line}");
-        warnings.last_warning = Some(Instant::now());
-        warnings.suppressed_warnings = 0;
-    } else {
-        warnings.suppressed_warnings = warnings.suppressed_warnings.wrapping_add(1);
     }
     true
 }

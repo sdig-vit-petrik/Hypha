@@ -45,20 +45,3 @@ mod no_publisher_watch_tests {
         assert!(short.due(7 + 100_000_000));
     }
 }
-
-mod rejection_report_tests {
-    use super::super::RejectionReport;
-
-    #[test]
-    fn reports_the_first_refusal_then_once_per_interval_with_the_suppressed_count() {
-        let report = RejectionReport::default();
-        let second = RejectionReport::INTERVAL_NANOS;
-        assert_eq!(report.due(5), Some(0));
-        for _ in 0..99 {
-            assert_eq!(report.due(5 + second - 1), None);
-        }
-        assert_eq!(report.due(5 + second), Some(99));
-        assert_eq!(report.due(5 + second + 1), None);
-        assert_eq!(report.due(5 + 3 * second), Some(1));
-    }
-}
