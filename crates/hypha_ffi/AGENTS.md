@@ -10,3 +10,18 @@ This crate holds the C wrappers over `hypha_node::safe` and nothing else. The ro
 - Beside each changed declaration and wrapper, state the buffer sizes, who owns each pointer, what a null argument does and who destroys what.
 - Tests here cover the boundary contract only: null and invalid arguments, status mapping, buffer sizes, ownership and drop. The logic is tested once in the crate that owns it; node runtime behaviour goes to `crates/hypha_node/tests/runtime/` (`docs/architecture.md` §7).
 - A change to `src/` reaches every C++ test. Run `ctest --test-dir build -R '^test_hypha'` after `./build.sh --tests`, and use the installed SDK flow (`scripts/test-installed-sdk.sh`) when installed headers change.
+
+## Rules for new and changed functions
+
+Every function that the pull ABI adds or keeps (#649, #666 to #670) follows these rules, and so does any other function an ABI change touches. Older functions that break them stay until a pull ABI step replaces them; do not copy their habits.
+
+1. The caller owns every handle and frees it with that handle's own destroy. Nothing changes owner only on success. No function returns a pointer into another object.
+2. Data that lives for one work item is plain data in the item (`{ptr, len}` views) or an id the library checks, never a pointer to a Rust object.
+3. A struct the caller fills starts with `uint32_t size`. Bits or fields the library does not know are refused.
+4. One string type, `{ptr, len}`. A null pointer with a nonzero length is `InvalidArgument`. "Absent" is a separate flag, not null.
+5. One flag shape, a `uint8_t` that is 0 or 1; any other value is refused. One destroy shape: it returns `void` and takes null.
+6. `Ok` means every output is filled. A message that was dropped is a status, not `Ok` with a null output.
+7. Every status that is not `Ok` records a reason, and every call clears the last reason on entry. One status enum, `HyphaStatus`, for every function.
+8. An unknown value in any enum-like field is refused with `InvalidArgument`.
+
+Each pull ABI pull request lists the rules it applies.
