@@ -18,6 +18,7 @@ use hypha_wire::frame::{FrameMetadata, verify};
 
 use super::kill::{Peer, paths_under, read_line, say};
 use super::{SCHEMA_HASH, Schedule, spec};
+use crate::domain::stress_rounds as rounds;
 use crate::subscriber::steady_nanos;
 use crate::waitset::Trigger;
 use crate::{Publisher, Sample, Subscriber, Transport};
@@ -26,11 +27,6 @@ use crate::{Publisher, Sample, Subscriber, Transport};
 pub(super) const DEPTH: usize = 4;
 /// The payload of a frame that makes a default port grow.
 pub(super) const LARGE: usize = 6_000;
-
-/// The rounds of a storm: `default`, or `HYPHA_STRESS_ROUNDS`.
-fn rounds(default: u64) -> u64 {
-    std::env::var("HYPHA_STRESS_ROUNDS").ok().and_then(|text| text.parse().ok()).unwrap_or(default)
-}
 
 /// Send frame `sequence` of `publisher_id` with a payload of `len` bytes that starts with
 /// the sequence.
