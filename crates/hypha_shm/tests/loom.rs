@@ -1,6 +1,6 @@
 //! Loom model checks of the lock-free parts of the transport: the ring (SHM-R1..R4), the
-//! slot masks (SHM-P1..P4), the wake-up flag (SHM-W1, W2) and the lock-free read of a
-//! subscriber table entry. Loom runs each model under every interleaving of its
+//! slot masks (SHM-P1..P4), the wake-up flag (SHM-W1, W2), the lock-free reads of the
+//! table entries, the order of a reader across a growth and the replay of a latched slot. Loom runs each model under every interleaving of its
 //! threads and lets a Relaxed or Acquire load return any store the memory model allows.
 //!
 //! The modules are compiled again here, with `crate::atomic` bound to loom's atomics.
@@ -33,7 +33,7 @@ use loom::cell::UnsafeCell;
 use loom::sync::Arc;
 use loom::thread;
 use masks::{Masks, words_per_slot};
-use ring::{Ring, ring_words};
+use ring::{Ring, first_in_order, ring_words};
 
 /// The model runner. No preemption bound: each model is small enough that loom runs every
 /// interleaving it can produce, in seconds. `LOOM_MAX_PREEMPTIONS` sets a bound.
@@ -360,5 +360,176 @@ fn entry_a_read_during_a_remove_and_re_add_is_never_a_mix() {
         let new = Snapshot { generation: second, node: 2, port: 20, depth: 8, observer: true };
         assert!(seen.is_none() || seen == Some(old) || seen == Some(new), "a torn entry: {seen:?}");
         assert_eq!(read(&entry), Some(new));
+    });
+}
+
+/// Two publishers of one topic send to one subscriber and wake it through its one pending
+/// flag, with the steps of `Waker::wake_entry`, while the `WaitSet` takes its turn. The
+/// sender that finds the flag raised rings nothing and relies on the other's ring: every
+/// entry is still seen by the scan, or the word moved after the read (SHM-W1, SHM-W2).
+#[test]
+fn wake_two_senders_on_one_flag_lose_no_wake_up() {
+    model(|| {
+        let rings: Vec<_> = (0..2).map(|_| words(ring_words(2))).collect();
+        let flags = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
+        let senders: Vec<_> = rings
+            .iter()
+            .map(|ring| {
+                let (ring, flags) = (Arc::clone(ring), Arc::clone(&flags));
+                thread::spawn(move || {
+                    Ring::new(&ring).expect("ring").push(2, 0, |_| {});
+                    let (pending, word) = &*flags;
+                    if pending.swap(1, Ordering::AcqRel) == 0 {
+                        word.fetch_add(1, Ordering::AcqRel);
+                    }
+                })
+            })
+            .collect();
+        let (pending, word) = &*flags;
+        let seen = word.load(Ordering::Acquire);
+        if pending.swap(0, Ordering::AcqRel) != 0 {
+            for ring in &rings {
+                let ring = Ring::new(ring).expect("ring");
+                while ring.pop().is_some() {}
+            }
+        }
+        for sender in senders {
+            sender.join().expect("sender");
+        }
+        let left = rings.iter().any(|ring| !Ring::new(ring).expect("ring").is_empty());
+        assert!(!left || word.load(Ordering::Acquire) != seen, "an entry left and no ring");
+    });
+}
+
+/// One receive of the model below: the port `first_in_order` names, with its oldest entry
+/// taken.
+fn take(rings: &[Arc<Vec<AtomicU64>>]) -> Option<usize> {
+    let ring = |at: usize| Ring::new(rings.get(at).expect("a port")).expect("ring");
+    let at = first_in_order(0..rings.len(), |at| !ring(at).is_empty())?;
+    ring(at).pop().map(|_| at)
+}
+
+/// A growth (§6.5): a frame goes out on the old port under the port's lock unless the port
+/// is retired, and the frame that grew the pool goes out on the new port after the
+/// retirement. The reader takes with `first_in_order`, as `StreamReader::receive` does: it
+/// never reads the new port's frame before the old port's, wherever the sends fall in its
+/// scan (#743). A reader that took the first ring with an entry, with no second look,
+/// fails this model.
+#[test]
+fn order_a_frame_of_a_retired_port_is_read_before_its_successors() {
+    model(|| {
+        let rings: Arc<Vec<_>> = Arc::new((0..2).map(|_| words(ring_words(2))).collect());
+        let retired = Arc::new(loom::sync::Mutex::new(false));
+        let (early_rings, early_retired) = (Arc::clone(&rings), Arc::clone(&retired));
+        let early = thread::spawn(move || {
+            let retired = early_retired.lock().expect("the port's lock");
+            if !*retired {
+                let old = early_rings.first().expect("the old port");
+                Ring::new(old).expect("ring").push(2, 0, |_| {});
+            }
+        });
+        let reader_rings = Arc::clone(&rings);
+        let reader = thread::spawn(move || {
+            [take(&reader_rings), take(&reader_rings)].into_iter().flatten().collect::<Vec<_>>()
+        });
+        *retired.lock().expect("the port's lock") = true;
+        Ring::new(rings.get(1).expect("the new port")).expect("ring").push(2, 0, |_| {});
+        early.join().expect("the early sender");
+        let mut read = reader.join().expect("the reader");
+        read.extend(std::iter::from_fn(|| take(&rings)));
+        assert!(read.windows(2).all(|pair| pair.first() <= pair.get(1)), "read {read:?}");
+    });
+}
+
+/// A subscriber lists the publisher table while a growth adds the new port and retires
+/// the old one. Each entry it reads is whole, the old port is listed at every moment, and
+/// a listing made at the last epoch shows the table as the growth left it: the reader
+/// that sees another epoch lists again (`StreamReader::refresh`).
+#[test]
+fn table_a_listing_during_a_growth_is_whole_and_current_at_its_epoch() {
+    use layout::PortState::{Active, Retired};
+    use layout::publisher_entry::{read, set_state, take};
+    model(|| {
+        let table: Arc<Vec<_>> = Arc::new((0..2).map(|_| words(4)).collect());
+        let epoch = Arc::new(AtomicU64::new(0));
+        take(table.first().expect("entry"), 1, 10);
+        let (writer_table, writer_epoch) = (Arc::clone(&table), Arc::clone(&epoch));
+        let writer = thread::spawn(move || {
+            take(writer_table.get(1).expect("entry"), 1, 11);
+            writer_epoch.fetch_add(1, Ordering::AcqRel);
+            set_state(writer_table.first().expect("entry"), Retired);
+            writer_epoch.fetch_add(1, Ordering::AcqRel);
+        });
+        let seen = epoch.load(Ordering::Acquire);
+        let listed: Vec<_> = table.iter().filter_map(|entry| read(entry)).collect();
+        writer.join().expect("writer");
+        let last = [(Retired, 1, 10), (Active, 1, 11)];
+        assert!(listed.iter().all(|entry| *entry == (Active, 1, 10) || last.contains(entry)));
+        assert!(listed.iter().any(|entry| entry.2 == 10), "the old port is always listed");
+        if seen == epoch.load(Ordering::Acquire) {
+            assert_eq!(listed, last, "a listing at the last epoch is the last table");
+        }
+    });
+}
+
+/// A latched publisher replays its latched slot to a new subscriber (`sync_subscribers`),
+/// then sends the next frame, which evicts the replay from a queue of one unless the
+/// subscriber took it. The subscriber reads the replayed slot, the new one, or both in
+/// that order; the publisher writes the replayed slot again only after the subscriber's
+/// read of it, and only the slot latched last stays held.
+#[test]
+fn latch_a_replayed_slot_is_read_or_evicted_and_freed() {
+    const SUBSCRIBER: usize = 0;
+    model(|| {
+        let mask_words = words(2 * words_per_slot(1));
+        let ring_words_ = words(ring_words(2));
+        let bytes: Arc<Vec<_>> = Arc::new((0..2).map(|_| UnsafeCell::new(0_u64)).collect());
+        let masks = Masks::new(&mask_words, 1).expect("masks");
+        assert!(masks.claim(0));
+        masks.hand_over(0, [], true);
+        let (sub_masks, sub_ring, sub_bytes) =
+            (Arc::clone(&mask_words), Arc::clone(&ring_words_), Arc::clone(&bytes));
+        let subscriber = thread::spawn(move || {
+            let masks = Masks::new(&sub_masks, 1).expect("masks");
+            let ring = Ring::new(&sub_ring).expect("ring");
+            let mut seen = Vec::new();
+            for _ in 0..2 {
+                if ring.generation() != 1 {
+                    continue;
+                }
+                if let Some(slot) = ring.pop().and_then(|slot| usize::try_from(slot).ok()) {
+                    sub_bytes.get(slot).expect("slot").with(|_| ());
+                    assert!(masks.clear(slot, SUBSCRIBER), "the subscriber held the slot");
+                    seen.push(slot);
+                }
+            }
+            seen
+        });
+        let ring = Ring::new(&ring_words_).expect("ring");
+        let evict = |old: u64| {
+            masks.clear(usize::try_from(old).expect("slot"), SUBSCRIBER);
+        };
+        // The replay of the latched slot 0 to the subscriber's new generation.
+        masks.reclaim(SUBSCRIBER);
+        ring.reset(1);
+        masks.set(0, SUBSCRIBER);
+        ring.push(1, 0, evict);
+        // The send of slot 1, as `Port::deliver`: it takes the latch from slot 0.
+        assert!(masks.claim(1));
+        bytes.get(1).expect("slot").with_mut(|_| ());
+        masks.hand_over(1, [SUBSCRIBER], true);
+        masks.unlatch(0);
+        ring.push(1, 1, evict);
+        if masks.claim(0) {
+            bytes.first().expect("slot").with_mut(|_| ());
+            masks.unloan(0);
+        }
+        let seen = subscriber.join().expect("subscriber");
+        std::iter::from_fn(|| ring.pop()).for_each(evict);
+        assert!(seen.windows(2).all(|pair| pair.first() < pair.get(1)), "in order: {seen:?}");
+        assert!(masks.is_free(0), "the replayed slot ends free");
+        assert!(!masks.is_free(1), "the slot latched last is held");
+        masks.unlatch(1);
+        assert!(masks.is_free(1), "by the latch alone");
     });
 }

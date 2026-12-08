@@ -120,3 +120,77 @@ fn an_exhausted_pool_refuses_loans_and_a_lasting_refusal_is_reported() {
     assert!(publisher.loan(1).is_ok(), "a free slot ends the refusals");
     assert!(!shared.pool_refusing.load(std::sync::atomic::Ordering::Relaxed));
 }
+
+/// A loan sent after its port retired moves to the current port. When that port has no free
+/// slot the send is refused, and the loan's old slot is free again: the retired port drains.
+#[test]
+fn a_loan_of_a_retired_port_that_cannot_move_frees_its_slot() {
+    let transport = Transport::with_name(&unique_name("rehome")).expect("transport");
+    let topic = format!("/{}", unique_name("rehome"));
+    let spec = TopicSpec::new(&topic)
+        .with_type("hypha_test/Data")
+        .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable)
+        .with_initial_payload(64);
+    let publisher = transport.publish(&spec).expect("publisher");
+    let early = publisher.loan(8).expect("a loan of the first port");
+    let grown = publisher.loan(1000).expect("a loan that grows the pool");
+    let shared = publisher.shared();
+    let current = std::sync::Arc::clone(&locked(&shared.ports).current);
+    let masks = current.segment.masks().expect("masks");
+    let taken: Vec<usize> = (0..masks.slots()).filter(|slot| masks.claim(*slot)).collect();
+
+    let metadata = hypha_wire::frame::FrameMetadata {
+        schema_hash: 1,
+        publisher_id: 1,
+        sequence: 1,
+        transport_sent_nanos: 1,
+        framework_sent_nanos: 1,
+    };
+    assert_eq!(early.send_frame(metadata, 0).err(), Some(PortError::PoolExhausted));
+    let old = locked(&shared.ports).retired.first().cloned().expect("a retired port");
+    assert!(old.is_drained(shared), "the slot of the refused loan is free");
+
+    for slot in taken {
+        masks.unloan(slot);
+    }
+    drop(grown);
+    assert_eq!(shared.loans.load(std::sync::atomic::Ordering::Relaxed), 0, "no loan is counted");
+}
+
+/// A stream that its last port left is removed, and another endpoint may create it again at
+/// the same path while a publisher that opened the old one waits for the registry lock. The
+/// waiting publisher must not add its entry to the old table, which nobody lists: its port
+/// would be unseen, and the stream removed again with its segment inside (#743).
+#[test]
+fn a_port_is_not_placed_in_a_stream_that_was_made_again() {
+    let transport = Transport::with_name(&unique_name("remade")).expect("transport");
+    let topic = format!("/{}", unique_name("remade"));
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data");
+    let first = transport.publish(&spec).expect("publisher");
+    let directory = first.shared().control.directory().to_path_buf();
+    let stale = std::sync::Arc::new(
+        crate::control::Control::open(&directory).expect("a segment").expect("a stream"),
+    );
+    drop(first);
+    assert!(!directory.exists(), "the last port removed the stream");
+
+    let second = transport.publish(&spec).expect("a publisher of the stream made again");
+    let shared = second.shared();
+    assert!(shared.control.is_current());
+    assert!(!stale.is_current(), "the old segment is another file at the same path");
+    let context = super::PortContext {
+        session: &shared.session,
+        control: &stale,
+        topic: &shared.topic,
+        policy: &shared.policy,
+        max_loans: shared.max_loans,
+        preallocate_all: false,
+    };
+    let prepared = Port::prepare(&context, 64).expect("prepare").expect("a stream");
+    let held = Registry::lock(shared.session.directory(), Access::Write).expect("lock");
+    let entries = shared.control.publishers().count();
+    let placed = Port::place(prepared, &held, &context, false).expect("place");
+    assert!(placed.is_none(), "no port is placed in the old table");
+    assert_eq!(stale.publishers().count(), 0, "the old table gained no entry");
+    assert_eq!(shared.control.publishers().count(), entries, "the new table is as it was");
+}

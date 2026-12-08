@@ -298,7 +298,15 @@ fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Re
         }
         let control = match Control::open(&path) {
             Ok(Some(control)) => control,
-            Ok(None) => continue,
+            Ok(None) => {
+                // No control segment: the stream's creator died before it wrote one. A
+                // stream is created under the registry write lock, which the caller holds,
+                // so no live node is creating this one. A directory that still holds a
+                // file is left as it is.
+                crate::registry::step();
+                let _ = std::fs::remove_dir(&path);
+                continue;
+            }
             Err(PortError::Backend(code)) => {
                 return Err(format!(
                     "the control segment of {} cannot be read (backend code {code}{})",
@@ -312,17 +320,37 @@ fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Re
         };
         for port in control.remove_node(registry, dead.id) {
             let segment = crate::segment::segment_path(&path, port);
+            crate::registry::step();
             match std::fs::remove_file(&segment) {
                 Ok(()) => {}
                 Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
                 Err(cause) => return Err(format!("cannot remove {}: {cause}", segment.display())),
             }
         }
+        remove_unlisted_segments(&path, &control)?;
         if !control.has_ports() {
             // The directory is keyed by the stream's name. A segment that names another
             // stream was damaged: the record of the stream it names is not its own.
             let names_itself = stream_directory(directory, control.name()) == path;
             remove_stream(registry, &control, &path, names_itself)?;
+        }
+    }
+    Ok(())
+}
+
+/// Remove the publisher segments of the stream in `path` that its table does not list.
+///
+/// A segment is named and its table entry written under the registry write lock, and so
+/// are the freeing of the entry and the removal of the file. A process killed between the
+/// two steps leaves a segment no entry names, which a reclaim by entries never finds. The
+/// caller holds the lock, so no live publisher is between its two steps now.
+fn remove_unlisted_segments(path: &Path, control: &Control) -> Result<(), String> {
+    let listed: Vec<u64> = control.publishers().map(|entry| entry.port).collect();
+    for entry in entries_of(path).unwrap_or_default() {
+        let name = entry.file_name();
+        let port = name.to_str().and_then(crate::segment::port_of_name);
+        if port.is_some_and(|port| !listed.contains(&port)) {
+            remove_file_if_present(&entry.path())?;
         }
     }
     Ok(())
@@ -337,6 +365,7 @@ fn remove_stream(
     path: &Path,
     names_itself: bool,
 ) -> Result<(), String> {
+    crate::registry::step();
     match std::fs::remove_dir_all(path) {
         Ok(()) => {}
         // COVERAGE: the caller holds the registry write lock and has just opened this

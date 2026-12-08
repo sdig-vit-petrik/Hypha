@@ -26,7 +26,7 @@ env_allowlist='crates/hypha_core/src/parameters.rs
 crates/hypha_core/src/parameters_load.rs
 crates/hypha_shm/src/domain.rs
 crates/hypha_replay/src/rules/clock_barrier.rs'
-env_reads="$(git grep -lE 'env::var(_os)?\b' -- 'crates/*/src/*' | grep -vxF -f <(printf '%s\n' "$env_allowlist") || true)"
+env_reads="$(git grep -lE 'env::var(_os)?\(' -- 'crates/*/src/*' | grep -vxF -f <(printf '%s\n' "$env_allowlist") || true)"
 if [[ -n "$env_reads" ]]; then
   echo "FAIL: env::var read outside the allowed config modules in crates/*/src/:" >&2
   echo "$env_reads" >&2

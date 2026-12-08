@@ -9,7 +9,7 @@
 
 use std::fs::{DirBuilder, File};
 use std::io::Write as _;
-use std::os::unix::fs::{DirBuilderExt as _, FileExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, FileExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -59,6 +59,8 @@ pub(crate) struct SubscriberEntry {
 #[derive(Debug)]
 pub(crate) struct Control {
     map: AtomicMapping,
+    /// The device and inode of the file mapped: [`Self::is_current`] compares them.
+    identity: (u64, u64),
     shape: ControlShape,
     directory: PathBuf,
     name: String,
@@ -124,8 +126,10 @@ impl Control {
     }
 
     fn map(file: &File, path: &Path, directory: &Path) -> Result<Self, PortError> {
-        let len =
-            file.metadata().map_err(|cause| failed("cannot read a control segment", cause))?.len();
+        let metadata =
+            file.metadata().map_err(|cause| failed("cannot read a control segment", cause))?;
+        let identity = (metadata.dev(), metadata.ino());
+        let len = metadata.len();
         let len = usize::try_from(len).map_err(|_| corrupted(path, "is too large"))?;
         let map = AtomicMapping::map(file, 0, len)
             .map_err(|cause| failed("cannot map a control segment", cause))?;
@@ -171,6 +175,7 @@ impl Control {
         let (name, creator) = (name.to_owned(), creator.to_owned());
         Ok(Self {
             map,
+            identity,
             shape,
             directory: directory.to_path_buf(),
             name,
@@ -215,6 +220,15 @@ impl Control {
         self.map.atomics_u64(index.saturating_mul(WORD), 1)?.first()
     }
 
+    /// True while the stream's directory holds the segment this value maps. A stream that its
+    /// last port left is removed, and another endpoint may create it again at the same path:
+    /// a port added to the old table is listed by nobody. Call it under the registry lock,
+    /// before adding an entry to a table that was opened before the lock was taken.
+    pub(crate) fn is_current(&self) -> bool {
+        std::fs::metadata(self.directory.join("ctl"))
+            .is_ok_and(|metadata| (metadata.dev(), metadata.ino()) == self.identity)
+    }
+
     /// The publisher table's epoch.
     pub(crate) fn publisher_epoch(&self) -> u64 {
         self.header_word(control::PUBLISHER_EPOCH).map_or(0, |word| word.load(Ordering::Acquire))
@@ -250,26 +264,8 @@ impl Control {
     /// The publisher entries that are not free.
     pub(crate) fn publishers(&self) -> impl Iterator<Item = PublisherEntry> + '_ {
         (0..self.shape.max_publishers).filter_map(|index| {
-            let words = self.publisher_words(index)?;
-            let read =
-                |field: usize| words.get(field).map_or(0, |word| word.load(Ordering::Acquire));
-            // COVERAGE: the retry runs out only when the entry changes between its two reads
-            // sixteen times in a row, which needs another process that rewrites it without
-            // pause; one thread cannot stage that. The entry is then left out of the listing.
-            for _ in 0..16 {
-                let port = read(publisher_entry::PORT);
-                let state = PortState::of(read(publisher_entry::STATE));
-                if state == PortState::Free {
-                    return None;
-                }
-                let node = read(publisher_entry::NODE);
-                let state_after = PortState::of(read(publisher_entry::STATE));
-                let port_after = read(publisher_entry::PORT);
-                if state_after == state && port_after == port {
-                    return Some(PublisherEntry { index, state, node, port });
-                }
-            }
-            None
+            let (state, node, port) = publisher_entry::read(self.publisher_words(index)?)?;
+            Some(PublisherEntry { index, state, node, port })
         })
     }
 
@@ -313,6 +309,7 @@ impl Control {
                 "hypha_shm: stream '{}': the ports of node {node} are reclaimed: it is dead", self.name);
             for port in self.remove_node(registry, node) {
                 let segment = crate::segment::segment_path(&self.directory, port);
+                crate::registry::step();
                 match std::fs::remove_file(&segment) {
                     Ok(()) => {}
                     Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
@@ -336,6 +333,7 @@ impl Control {
         port: u64,
         replacing: bool,
     ) -> Result<usize, PortError> {
+        crate::registry::step();
         self.reclaim_dead(registry);
         self.place_publisher(registry, node, port, replacing)
     }
@@ -362,24 +360,16 @@ impl Control {
             })
             .ok_or(PortError::ResourceLimit)?;
         let words = self.publisher_words(index).ok_or(PortError::ResourceLimit)?;
-        let store = |field: usize, value: u64| {
-            if let Some(word) = words.get(field) {
-                word.store(value, Ordering::Release);
-            }
-        };
-        store(publisher_entry::NODE, node);
-        store(publisher_entry::PORT, port);
-        store(publisher_entry::STATE, PortState::Active as u64);
+        publisher_entry::take(words, node, port);
         self.bump(control::PUBLISHER_EPOCH);
         Ok(index)
     }
 
     /// Set publisher entry `index`'s state under the locked registry (`Free` removes it).
     pub(crate) fn set_publisher_state(&self, _registry: &Registry, index: usize, state: PortState) {
-        if let Some(word) =
-            self.publisher_words(index).and_then(|words| words.get(publisher_entry::STATE))
-        {
-            word.store(state as u64, Ordering::Release);
+        crate::registry::step();
+        if let Some(words) = self.publisher_words(index) {
+            publisher_entry::set_state(words, state);
             self.bump(control::PUBLISHER_EPOCH);
         }
     }
@@ -397,6 +387,7 @@ impl Control {
         slots: qos::SubscriberSlots,
         topic: &str,
     ) -> Result<(usize, u64), PortError> {
+        crate::registry::step();
         self.reclaim_dead(registry);
         self.place_subscriber(registry, node, port, depth, slots, topic)
     }
@@ -437,6 +428,7 @@ impl Control {
 
     /// Remove subscriber entry `index` under the locked registry.
     pub(crate) fn remove_subscriber(&self, _registry: &Registry, index: usize) {
+        crate::registry::step();
         if let Some(words) = self.subscriber_words(index) {
             subscriber_entry::free(words);
             self.bump(control::SUBSCRIBER_EPOCH);
@@ -451,6 +443,7 @@ impl Control {
     /// Remove every port of node `node` under the locked registry: the ports of a dead
     /// node (§5.3). Returns the publisher ports removed, whose segments the caller unlinks.
     pub(crate) fn remove_node(&self, registry: &Registry, node: u64) -> Vec<u64> {
+        crate::registry::step();
         let publishers: Vec<PublisherEntry> =
             self.publishers().filter(|entry| entry.node == node).collect();
         for entry in &publishers {
@@ -520,6 +513,7 @@ fn write_segment(
         .map_err(|cause| failed("cannot create a control segment", cause))?;
     file.write_all(&bytes).map_err(|cause| failed("cannot write a control segment", cause))?;
     drop(file);
+    crate::registry::step();
     std::fs::rename(&temporary, directory.join("ctl"))
         .map_err(|cause| failed("cannot place a control segment", cause))
 }

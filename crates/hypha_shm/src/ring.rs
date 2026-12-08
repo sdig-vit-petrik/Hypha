@@ -203,6 +203,24 @@ impl<'a> Ring<'a> {
     }
 }
 
+/// The first of the rings `range` of one subscriber to read: the first that `has_entries`,
+/// once no ring before it in `range` has one. The rings are in the order their ports were
+/// made, and a publisher that grows sends on a port only after it retired the port before
+/// (§6.5). An entry seen in a ring therefore says that the earlier rings of that publisher
+/// take no more, so a second look at them finds every entry sent before it. Without that
+/// look, a frame that reached an earlier ring after the scan passed it would be read
+/// after a later one (#743). Each step back names an earlier ring, so the loop ends.
+pub(crate) fn first_in_order(
+    range: core::ops::Range<usize>,
+    mut has_entries: impl FnMut(usize) -> bool,
+) -> Option<usize> {
+    let mut found = range.clone().find(|at| has_entries(*at))?;
+    while let Some(earlier) = (range.start..found).find(|at| has_entries(*at)) {
+        found = earlier;
+    }
+    Some(found)
+}
+
 #[cfg(all(test, not(loom)))]
 mod tests {
     use core::sync::atomic::{AtomicU64, Ordering};
@@ -212,6 +230,29 @@ mod tests {
 
     fn words(capacity: usize) -> Vec<AtomicU64> {
         (0..ring_words(capacity)).map(|_| AtomicU64::new(0)).collect()
+    }
+
+    /// The answers of each ring, one per look: `first_in_order` names the first ring with an
+    /// entry, and steps back to an earlier ring that got one after the scan passed it.
+    #[test]
+    fn the_first_ring_in_order_is_looked_at_again_before_a_later_one_is_read() {
+        type Case<'a> = (&'a [&'a [bool]], usize, Option<usize>);
+        let cases: [Case<'_>; 5] = [
+            (&[&[false], &[false]], 0, None),
+            (&[&[true], &[true]], 0, Some(0)),
+            (&[&[false, false], &[true]], 0, Some(1)),
+            (&[&[false, true, true], &[true]], 0, Some(0)),
+            (&[&[true], &[false, false], &[true]], 1, Some(2)),
+        ];
+        for (answers, from, expected) in cases {
+            let looks = RefCell::new(vec![0_usize; answers.len()]);
+            let found = super::first_in_order(from..answers.len(), |at| {
+                let look = looks.borrow()[at];
+                looks.borrow_mut()[at] = look.saturating_add(1);
+                answers[at][look.min(answers[at].len().saturating_sub(1))]
+            });
+            assert_eq!(found, expected, "{answers:?} from {from}");
+        }
     }
 
     /// SHM-R1, SHM-R4: a full ring evicts its oldest entry, counts it, and keeps order.
