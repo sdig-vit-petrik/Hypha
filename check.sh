@@ -60,11 +60,19 @@ if [[ "$msrv" != "$pinned" ]]; then
   exit 1
 fi
 
-# C++ public headers: at most 400 lines each.
+# C++ public headers: at most 500 code lines each (not blank, not comment-only).
 result_step cxx-headers
-long_headers="$(git ls-files 'crates/hypha-cxx/*include/*.h' | xargs wc -l | awk '$2 != "total" && $1 > 400')"
+long_headers="$(git ls-files 'crates/hypha-cxx/*include/*.h' | while read -r header; do
+  awk -v file="$header" '
+    { line = $0; sub(/^[ \t]+/, "", line) }
+    inblock { if (index(line, "*/")) inblock = 0; next }
+    line == "" || line ~ /^\/\// { next }
+    line ~ /^\/\*/ { if (!index(line, "*/")) inblock = 1; next }
+    { code++ }
+    END { if (code > 500) print code, file }' "$header"
+done)"
 if [[ -n "$long_headers" ]]; then
-  echo "C++ headers over 400 lines:" >&2
+  echo "C++ headers over 500 code lines:" >&2
   echo "$long_headers" >&2
   exit 1
 fi

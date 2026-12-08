@@ -406,7 +406,6 @@ if(HYPHA_BUILD_TESTS)
   if(NOT HYPHA_BUILD_TESTING_MCAP)
     list(REMOVE_ITEM HYPHA_PUBLIC_HEADERS
       "hypha/testing/mcap_replay.h"
-      "hypha/testing/mcap_replay_impl.h"
       "hypha/testing/mcap_file.h")
   endif()
   set(HYPHA_HEADER_UNITS)
