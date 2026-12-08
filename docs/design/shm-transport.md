@@ -82,12 +82,12 @@ A stream's control segment holds:
   observer flag, wake address, pending flag;
 - two epochs, bumped on every change of each table.
 
-The first endpoint creates the segment and stamps its policy; an opener that declares
-another policy is refused with `QosMismatch` (the rules of `hypha_core::port::qos`).
-Table entries are added and removed under the registry lock only, so a creation order is
-total: a publisher registered after a subscriber reads the subscriber in its first scan,
-and a subscriber lists the publishers registered before it exactly. This replaces the
-SeqCst fences of `PublishersBefore` (SHM-C2).
+The first endpoint creates the segment and stamps its policy; an opener that declares another policy is
+refused with `QosMismatch` (the rules of `hypha_core::port::qos`). An opener refuses a header whose
+tables or `max_depth` differ from the stamp (code 22), and a subscriber a publisher segment whose slots
+or ring capacity differ from it. Table entries are added and removed under the registry lock only, so a
+creation order is total: a publisher registered after a subscriber reads the subscriber in its first scan,
+and a subscriber lists the publishers registered before it exactly. This replaces the SeqCst fences of `PublishersBefore` (SHM-C2).
 
 ### 5.3 Discovery and reclaim
 
@@ -117,8 +117,7 @@ can raise SIGBUS (SHM-D1).
 - The control part is mapped read-write by the publisher and every subscriber.
 - The payload part is mapped read-write by the publisher alone and `PROT_READ` by every
   subscriber, so a subscriber cannot corrupt a payload (SHM-D2).
-- A slot is a frame header (56 bytes, the `hypha_wire` header) and the payload, aligned
-  to 8.
+- A slot is a frame header (56 bytes, the `hypha_wire` header) and the payload, aligned to 8.
 
 The pool holds `subscribers x (depth + 2) + 1 + loans` slots (`PoolSize`). Nothing is allocated on the heap after the
 port is open (SHM-D3); `/dev/shm` pages are, a slot at a time (SHM-D1).
@@ -167,7 +166,7 @@ push(slot):                         pop():
   subscriber via wire sequence gaps).
 - SHM-R5: a ring holding more than `depth` entries, or a push that loses its swap more
   than `depth` times, was written by a peer. A pop takes nothing from it, and the push
-  empties it and logs a warning. Every loop over a ring ends within its capacity.
+  empties it and logs a warning. A receive pops at most `depth` and logs one line.
 
 ### 6.4 Latch
 
@@ -221,9 +220,9 @@ different words, past 62 subscriber slots). The rest are kept:
   the file. A sender maps it at its first wake of the id (the only allocating wake, SHM-D3)
   and keeps it; a missing file, a closed flag or an unlocked file means the WaitSet is gone.
 - A subscriber entry holds its WaitSet's id and a pending flag. A publisher, after a push:
-  `if pending.swap(1) == 0 { word += 1; FUTEX_WAKE(word) }` (on macOS
-  `os_sync_wait_on_address` and `os_sync_wake_by_address_all`, which need macOS 14.4). A subscriber with the flag
-  raised costs no call; an idle one costs one (SHM-W1). A failed wake lowers the flag.
+  `if pending.swap(1) == 0 { word += 1; FUTEX_WAKE(word) }` (on macOS `os_sync_wait_on_address`
+  and `os_sync_wake_by_address_all`, which need macOS 14.4). A subscriber with the flag raised
+  costs no call; an idle one costs one (SHM-W1). A failed wake lowers the flag.
 - The WaitSet reads the word, then `pending.swap(0)` on each attached entry, dispatches,
   then `FUTEX_WAIT`s on the value it read: a ring after the read ends the wait (SHM-W2).
   The wait ends at the earliest of the dispatcher's deadline and the periodic registrations'
@@ -258,7 +257,7 @@ values in every shared word) and `churn` (endpoints joining and leaving while fr
 | Repetition | Wire sequence; a ring entry is taken once (SHM-R1) | loom; `corruption` (cleared masks, a repeated entry) |
 | Reordering | One ring per publisher, FIFO; retired ports drained first (6.5) | loom; `churn` |
 | Delay | Frame send time and the input supervision of `hypha_cycle` | `hypha_cycle/tests/input_supervision.rs` |
-| Masquerade, wrong topic | Wire topic code and schema hash; stream key verified on open | `corruption` (segment and control headers) |
+| Masquerade, wrong topic | Wire topic code and schema hash; stream key verified on open; headers checked against the stamp | `corruption` (segment and control headers) |
 | Stale latch | `FLAG_LATCHED` and the send time against the subscriber's creation | `hypha_core` `port::stream` (`is_unlatched_history`); `tests/latch_history.rs` |
 | Slot leak | SHM-P2, SHM-P4 | loom; `kill`, `churn` (every slot free at the end) |
 | Blocked publisher | The publisher never waits: full rings evict (6.3), a full pool returns `PoolExhausted` (FSR-06); SHM-R5 | `corruption` (ring words, all masks set); `kill` |

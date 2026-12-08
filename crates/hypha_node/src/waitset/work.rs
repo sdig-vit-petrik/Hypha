@@ -102,7 +102,6 @@ pub(super) enum WorkItem<'a> {
 pub(super) struct SampleWork {
     attachment: AttachmentId,
     sample: BackendSample,
-    received_nanos: u64,
     /// Whether the callback was slow, which `run` found.
     slow: bool,
 }
@@ -290,9 +289,8 @@ impl<'a> CallbackDispatcher<'a> {
             };
             // The one validated receive: a refused frame is counted inside it and never
             // reaches the callback.
-            let mut received_nanos = 0;
             let received = subscriber
-                .receive_validated_with(&mut received_nanos, |_| ())
+                .receive_validated_with(|_| ())
                 .map(|received| received.map(|(sample, ())| sample));
             let failed = matches!(received, Err(ReceiveFailure::Transport(_)));
             let starts = hypha_core::dispatch::transport_failure_starts(*transport_failing, failed);
@@ -305,12 +303,7 @@ impl<'a> CallbackDispatcher<'a> {
             *transport_failing = failed;
             let step = match received {
                 Ok(Some(sample)) => {
-                    return Some(WorkItem::Sample(SampleWork {
-                        attachment,
-                        sample,
-                        received_nanos,
-                        slow: false,
-                    }));
+                    return Some(WorkItem::Sample(SampleWork { attachment, sample, slow: false }));
                 }
                 // A refused frame was taken from the queue, so valid traffic behind it
                 // still reaches its callback.
@@ -343,7 +336,7 @@ impl<'a> CallbackDispatcher<'a> {
         };
         let (result, slow) =
             timed(warnings, Subject::Topic(&subscriber.topic), budget, warn_interval, || {
-                invoke_data(callback, &work.sample, work.received_nanos, set)
+                invoke_data(callback, &work.sample, set)
             });
         work.slow = slow;
         result

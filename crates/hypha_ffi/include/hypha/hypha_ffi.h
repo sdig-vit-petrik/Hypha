@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 33
+#define HYPHA_ABI_REVISION 34
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -963,8 +963,8 @@ typedef struct HyphaSubscriberOptions {
   struct HyphaQos qos;
 } HyphaSubscriberOptions;
 
-// The counters of one subscriber, as `hypha_subscriber_counters` writes them: eight
-// `uint64_t`, 64 bytes, owned by the caller, with nothing to destroy. Every counter but
+// The counters of one subscriber, as `hypha_subscriber_counters` writes them: seven
+// `uint64_t`, 56 bytes, owned by the caller, with nothing to destroy. Every counter but
 // `loan_budget` and `loan_held` only grows, and wraps.
 typedef struct HyphaSubscriberCounters {
   // `sequence_gap`: frames refused because their sequence was not newer
@@ -977,8 +977,6 @@ typedef struct HyphaSubscriberCounters {
   // `schema_mismatch`: frames whose header names another schema than the
   // stream they arrived on, a fault of their sender.
   uint64_t schema_mismatch;
-  // `invalid_timestamp`: frames sent later than the host clock reads.
-  uint64_t invalid_timestamp;
   // `loan_budget`: the owning samples the subscriber may hold at once.
   uint64_t loan_budget;
   // `loan_held`: the owning samples it holds now.
@@ -2157,7 +2155,7 @@ HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const struct HyphaSubscriberOptions *options,
                                   struct HyphaSubscriber **out);
 
-// Write the eight counters of `subscriber` to `*out`. Each is read atomically, the eight
+// Write the seven counters of `subscriber` to `*out`. Each is read atomically, the seven
 // not at one instant. Any thread may call it. `InvalidArgument`, with `*out`
 // unwritten, when `subscriber` or `out` is null.
 //

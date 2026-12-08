@@ -256,7 +256,7 @@ Two stages judge received data, and each rule exists once.
 
 | Stage | Owner | Decides |
 |---|---|---|
-| Frame acceptance | `hypha_core::frame_validation` | Layout, CRC, schema hash, future send time, publisher sequence. It keeps its own rejection counters. |
+| Frame acceptance | `hypha_core::frame_validation` | Layout, CRC, schema hash, publisher sequence. It keeps its own rejection counters. |
 | Judgement of an accepted input | `hypha_cycle::capture`, `hypha_cycle::supervision` | Age, the one verdict `Usable`, `Stale` or `NeverArrived` and the `ok` bit (the C++ ports read both as they are), the held sample, receive and delivery counts, the queued-work share and overflow discards, silence and stagnation. |
 
 The C++ SDK judges nothing. A subscriber rejects no frame by age. A cycle judges
@@ -329,6 +329,12 @@ C ABI symbol.
 The keep rule ([features.md](features.md) §1, rule 6) decides what tier 1 holds. [features.md](features.md)
 §5 lists what applications build themselves.
 
+### 2.6 The safety kernel
+
+Status: draft, awaiting the owner's approval (#646).
+
+[architecture/safety-kernel.md](architecture/safety-kernel.md) draws the line between the kernel that carries the SIL 1 claim and the code around it. It holds the kernel's line budget and a keep, change or remove verdict for every crate and every C function. Later issues cite it instead of arguing scope again.
+
 ---
 
 ## 3. Freedom from interference (FFI) and safety barriers
@@ -350,7 +356,7 @@ The keep rule ([features.md](features.md) §1, rule 6) decides what tier 1 holds
 ### 3.4 Safety communication layer (SCL) and black channel pattern
 - The shared memory transport (`hypha_shm` on Linux and macOS) and host shared memory (`/dev/shm`) are treated as an untrusted **Black Channel** in the sense of **IEC 61784-3**, inside a closed system.
 - Every publish-subscribe sample has one fixed format: a frame header (version-specific magic, flags, schema hash, publisher id, sequence, host monotonic send time, framework send time, and a CRC-32C over those fields and the payload, started from a code of the topic so that a frame of another topic fails it) stored in front of the message payload in the same slot. No topic selects an optional profile.
-- The ABI validates the header, magic, send time and per-publisher sequence before a sample reaches any callback or accessor. A corrupted, truncated, duplicate, reordered or future-dated frame is refused with an explicit status and counted. A managed cycle input judges transport age per binding at capture. A low-level subscriber does not reject by age (FSR-10). The sequence wraps to zero after its maximum value, and the receiver compares it modulo 2^64, so the wrap is accepted as the next frame in order.
+- The ABI validates the header, magic and per-publisher sequence before a sample reaches any callback or accessor. A corrupted, truncated, duplicate or reordered frame is refused with an explicit status and counted. A managed cycle input judges transport age per binding at capture, and a send time later than its clock is not usable. A low-level subscriber does not reject by age (FSR-10). The sequence wraps to zero after its maximum value, and the receiver compares it modulo 2^64, so the wrap is accepted as the next frame in order.
 - Every subscriber validates the header and payload, diagnostic tools such as the `hypha record` MCAP logger included. The publisher computes the CRC once per send; the receiver checks it once per receive.
 - A refused frame is also logged: at most one warning per subscriber per second (`refused a frame: <reason>; <n> more refused since the last report`), next to the `integrity.*` counters.
 - What the CRC proves, and the trust boundary. The CRC proves the bytes between `publishLoan` and validation. It does not prove them before or after:

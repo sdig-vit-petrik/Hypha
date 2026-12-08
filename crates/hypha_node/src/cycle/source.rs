@@ -156,10 +156,6 @@ impl CycleInputSource {
         let Some(subscriber) = self.subscriber.as_deref() else {
             return if self.history.is_none() { Ok(()) } else { Err(Error::InvalidState) };
         };
-        // Zero: the receive reads the clock only once a frame arrives, so an idle input
-        // reads no clock. Its no-publisher check runs in the housekeeping of the turn.
-        let mut now = 0;
-
         let Some(history) = self.history.as_ref() else {
             // COVERAGE: `check_input_source` builds the history together with the subscriber
             // and no later code drops either, so a source with a subscriber has a history.
@@ -186,7 +182,7 @@ impl CycleInputSource {
         let latest = self.latest_bindings.load(std::sync::atomic::Ordering::Acquire) > 0;
         let in_place = if sim { self.open_loop && !latest } else { !replayed };
         if keep_newest {
-            return self.drain_newest(subscriber, history, limit, &mut now);
+            return self.drain_newest(subscriber, history, limit);
         }
         // A step reads what was sent before the `/clock` sample of its round: a frame sent
         // at or after it is held for the next round, whichever node ran first.
@@ -197,7 +193,7 @@ impl CycleInputSource {
             if in_place {
                 self.free_a_slot(history, false);
             }
-            let received = subscriber.receive_validated_with(&mut now, |frame| {
+            let received = subscriber.receive_validated_with(|frame| {
                 let stamps = FrameStamps::of(&frame);
                 let pin = in_place && frame.payload().len() >= PIN_MIN_BYTES;
                 if bound != 0 && stamps.transport_sent_nanos >= bound {
@@ -320,13 +316,12 @@ impl CycleInputSource {
         subscriber: &HyphaSubscriber,
         history: &Mutex<hypha_cycle::CycleHistory>,
         limit: usize,
-        now: &mut u64,
     ) -> Result<(), Error> {
         let mut frames = 0_u64;
         let mut in_hand: Option<(crate::subscriber::BackendSample, FrameStamps)> = None;
         drain_at_most(limit, || {
             self.free_a_slot(history, in_hand.is_some());
-            let received = subscriber.receive_validated_with(now, |frame| FrameStamps::of(&frame));
+            let received = subscriber.receive_validated_with(|frame| FrameStamps::of(&frame));
             match received {
                 Ok(Some((sample, stamps))) => {
                     // The frame before it is replaced: its slot goes back.

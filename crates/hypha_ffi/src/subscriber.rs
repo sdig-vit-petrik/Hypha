@@ -87,7 +87,7 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
     })
 }
 
-/// Write the eight counters of `subscriber` to `*out`. Each is read atomically, the eight
+/// Write the seven counters of `subscriber` to `*out`. Each is read atomically, the seven
 /// not at one instant. Any thread may call it. `InvalidArgument`, with `*out`
 /// unwritten, when `subscriber` or `out` is null.
 ///

@@ -47,7 +47,7 @@ its input and log counters in its `~/state` record (`hypha_node_state`,
 reads a subscriber's with `RawSubscriber::counters().read()`. The node's callback counts
 reach a program only as log lines (#510).
 
-`hypha_subscriber_counters` writes the eight subscriber counters as one
+`hypha_subscriber_counters` writes the seven subscriber counters as one
 `HyphaSubscriberCounters` struct (one `uint64_t` each, owned by the caller), so the C, C++
 and Rust numbers cannot differ. Any thread may read it, also during a run that dispatches
 the subscriber. `sequence_gap` counts refused duplicate or reordered frames; a lost frame
@@ -228,7 +228,6 @@ frame for these conditions:
 | Unsupported magic | `InvalidFrame` |
 | CRC-32C mismatch: a header field or a payload byte changed, or the frame was sealed for another topic | `CorruptPayload` |
 | `payload_len` longer than the sample's slice | `CorruptPayload` |
-| Send time later than the host clock | `InvalidFrame` |
 | Sequence that is not newer than the last one from its publisher | `SequenceGap` |
 
 Every refusal is counted. The subscriber's counters (`hypha_subscriber_counters`) read the
