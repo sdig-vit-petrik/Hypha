@@ -13,6 +13,8 @@
 //! remover either sees the port and keeps the record, or ran before the port existed. A
 //! record is written without a lock: it is renamed into place whole.
 
+use std::fs::DirBuilder;
+use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration as StdDuration;
@@ -24,7 +26,7 @@ use hypha_wire::schema_record::{
 };
 
 use crate::control::{Control, stream_directory};
-use crate::registry::{Access, Registry};
+use crate::registry::{Access, Registry, create_private, entries_of, remove_file_if_present};
 
 /// The largest schema record, frame included.
 pub(crate) const SCHEMA_MAX_PAYLOAD: usize = MAX_SCHEMA_RECORD_LEN;
@@ -46,7 +48,7 @@ pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()
     let parent = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent directory")
     })?;
-    std::fs::create_dir_all(parent)?;
+    DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
     let count = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("tmp");
@@ -54,7 +56,12 @@ pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()
 
     let write_res = (|| -> std::io::Result<()> {
         use std::io::Write;
-        let mut file = std::fs::File::create(&temp_path)?;
+        // A temporary of this name is the leftover of a dead process that had this pid.
+        match std::fs::remove_file(&temp_path) {
+            Err(cause) if cause.kind() != std::io::ErrorKind::NotFound => return Err(cause),
+            _ => {}
+        }
+        let mut file = create_private(&temp_path)?;
         file.write_all(bytes)?;
         std::fs::rename(&temp_path, path)?;
         Ok(())
@@ -64,6 +71,32 @@ pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()
         let _ = std::fs::remove_file(&temp_path);
     }
     write_res
+}
+
+/// Remove the schema temporaries `.<record>.tmp.<pid>.<count>` that a process of `pid` left,
+/// unless a live node of the domain has that pid: the number was reused, and the temporary
+/// may be that node's.
+pub(crate) fn remove_temporaries_of(directory: &Path, pid: i32) -> Result<(), String> {
+    let nodes = crate::registry::nodes(directory)
+        .map_err(|cause| format!("cannot list nodes: {cause:?}"))?;
+    if nodes.iter().any(|node| node.liveness == crate::registry::Liveness::Alive && node.pid == pid)
+    {
+        return Ok(());
+    }
+    let marker = format!(".tmp.{pid}.");
+    for topic in entries_of(&directory.join("schemas"))? {
+        // A name that is no directory holds no record.
+        for record in entries_of(&topic.path()).unwrap_or_default() {
+            let leftover = record
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with('.') && name.contains(&marker));
+            if leftover {
+                remove_file_if_present(&record.path())?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn hex_encode(bytes: &[u8]) -> String {

@@ -57,8 +57,8 @@ any non-space character and be 238 bytes long, so it cannot be a file name. The 
 segment stores the full name and an opener with another name is refused (a collision).
 
 Every file is created with mode 0600 in a directory of mode 0700. Preflight refuses a
-domain directory owned by another UID or GID: two users cannot share a domain, and a
-container must run as the same numeric UID and GID and share `/dev/shm` (one mount).
+domain directory owned by another UID or GID, or open to a group or others: two users
+cannot share a domain; a container must run as the same numeric UID and GID, sharing `/dev/shm`.
 
 ## 5. Control plane
 
@@ -95,11 +95,11 @@ SeqCst fences of `PublishersBefore` (SHM-C2).
 `list_nodes` reads `nodes/` and probes each lock. `list_service_ports` reads each stream's
 control segment once, under the shared registry lock. Both cost O(nodes + streams).
 
-A node reclaims, at creation, its own name's dead runs and dead `_hyphacli_*` tools: it
-removes their table entries, their publisher segments and their node file. Other dead
-nodes stay listed as dead until `hypha clean`. A subscriber entry that is reclaimed gets a
-new generation when reused; each publisher then clears that subscriber's bit from every
-slot mask and resets its ring before it delivers to the new one (SHM-P4).
+A node reclaims at creation its own name's dead runs and dead `_hyphacli_*` tools: it removes
+their table entries, publisher segments, node file, unheld bells, orphan graph marks and
+leftover `.new` and schema `.tmp` files. Other dead nodes stay listed as dead until `hypha
+clean`. A reclaimed subscriber entry gets a new generation when reused; each publisher then
+clears its bit from every slot mask and resets its ring before it delivers (SHM-P4).
 
 ## 6. Data plane
 
