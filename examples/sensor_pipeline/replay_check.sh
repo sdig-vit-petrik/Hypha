@@ -75,19 +75,20 @@ stop_started() {
     started_pids=()
 }
 
-# Removes the shared-memory files of this run's domain, unless a process still holds one.
+# Removes the shared-memory directory of this run's domain (/dev/shm/hypha-<domain>,
+# /tmp/hypha-<domain> on macOS), unless a process still holds a file of it.
 remove_domain_files() {
     local files=()
     local file
     while IFS= read -r file; do
         files+=("${file}")
-    done < <(find /dev/shm /tmp/iceoryx2 -maxdepth 2 -name "iox2-${domain}-*" 2>/dev/null || true)
+    done < <(find /dev/shm /tmp -maxdepth 1 -type d -name "hypha-${domain}" 2>/dev/null || true)
     if [ "${#files[@]}" -eq 0 ]; then
         return 0
     fi
     if command -v lsof >/dev/null 2>&1; then
         local holders
-        holders="$(lsof -t "${files[@]}" 2>/dev/null || true)"
+        holders="$(lsof -t +D "${files[@]}" 2>/dev/null || true)"
         if [ -n "${holders}" ]; then
             echo "replay_check: domain ${domain} is still in use by: ${holders}; left in place" >&2
             return 1

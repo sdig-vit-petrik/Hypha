@@ -1,4 +1,4 @@
-//! A publisher's pool is sparse, as iceoryx2's are: a pool larger than the free `/dev/shm`
+//! A publisher's pool is sparse: a pool larger than the free `/dev/shm`
 //! is created with a warning, it costs only the slots it uses, and a slot that finds no room
 //! fails its loan (`ResourceLimit`) instead of raising SIGBUS.
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
