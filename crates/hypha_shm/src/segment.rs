@@ -26,6 +26,20 @@ pub(crate) fn segment_path(stream: &Path, port: u64) -> PathBuf {
     stream.join(format!("p{port}"))
 }
 
+/// The error of a mapping a subscriber could not make: a resource limit when the system is
+/// out of memory or address space, or refuses to lock more (`HYPHA_MLOCK=1` locks each
+/// mapping against `RLIMIT_MEMLOCK` when it is made), else a backend error.
+fn mapping_failed(what: &str, cause: &std::io::Error) -> PortError {
+    use std::io::ErrorKind::{OutOfMemory, WouldBlock};
+    if matches!(cause.kind(), OutOfMemory | WouldBlock) {
+        // The subscriber retries at each receive and names the failure once (`refresh`).
+        log::debug!(target: "hypha/transport", "hypha_shm: {what}: {cause}");
+        PortError::ResourceLimit
+    } else {
+        failed(what, cause)
+    }
+}
+
 /// The control part of a mapped segment.
 #[derive(Debug)]
 pub(crate) struct Segment {
@@ -129,7 +143,10 @@ impl Segment {
     /// control part and the read-only slots. `None` when it is gone.
     ///
     /// # Errors
-    /// [`PortError::Backend`] for a segment that cannot be mapped or is not one of this build.
+    /// [`PortError::ResourceLimit`] when the system has no memory or address space for a
+    /// mapping (`ENOMEM`, or `EAGAIN` under `RLIMIT_MEMLOCK`): the segment is sound and
+    /// may open later. [`PortError::Backend`] for a segment that cannot be opened or is not
+    /// one of this build.
     pub(crate) fn open(stream: &Path, port: u64) -> Result<Option<(Self, ReadMapping)>, PortError> {
         let path = segment_path(stream, port);
         let file = match OpenOptions::new().read(true).write(true).open(&path) {
@@ -172,10 +189,10 @@ impl Segment {
             ));
         }
         let control = AtomicMapping::map(&file, 0, shape.payload_offset())
-            .map_err(|cause| failed("cannot map a publisher segment", cause))?;
+            .map_err(|cause| mapping_failed("cannot map a publisher segment", &cause))?;
         let offset = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
         let payload = ReadMapping::map(&file, offset, shape.payload_bytes())
-            .map_err(|cause| failed("cannot map the slots of a publisher", cause))?;
+            .map_err(|cause| mapping_failed("cannot map the slots of a publisher", &cause))?;
         Ok(Some((
             Self { control, shape, max_payload: word(segment::MAX_PAYLOAD), file: None },
             payload,
@@ -300,6 +317,28 @@ mod tests {
         let line = format!("for a publisher of {}", directory.display());
         assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
         assert_eq!(std::fs::read_dir(&directory).expect("list").count(), 0);
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A pool the system has no address space for (`ENOMEM`; `EAGAIN` under `RLIMIT_MEMLOCK`
+    /// is the same case) is a resource limit, not a corrupt segment: the file is sound.
+    #[test]
+    fn a_pool_that_cannot_be_mapped_is_a_resource_limit() {
+        install();
+        let directory = stream_directory("unmappable");
+        let (segment, _pool) = Segment::create(&directory, 6, shape(), 64, false).expect("create");
+        let slots = u64::try_from(segment.shape().slots).expect("slots");
+        let payload_offset = u64::try_from(segment.shape().payload_offset()).expect("offset");
+        drop(segment);
+        // Sparse, and 2^48 bytes of payload: more than 47 bits of address space hold.
+        let slot_size = (1_u64 << 48).checked_div(slots).expect("a pool");
+        let path = segment_path(&directory, 6);
+        patch_word(&path, segment::SLOT_SIZE, slot_size);
+        let file = std::fs::OpenOptions::new().write(true).open(&path).expect("open");
+        file.set_len(payload_offset + (1_u64 << 48)).expect("a sparse file");
+        assert_eq!(Segment::open(&directory, 6).err(), Some(PortError::ResourceLimit));
+        let line = "cannot map the slots of a publisher";
+        assert!(logged(log::Level::Debug, line), "no line holds '{line}'");
         std::fs::remove_dir_all(directory).expect("remove");
     }
 

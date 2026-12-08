@@ -51,6 +51,8 @@ struct Ports {
     epoch: u64,
     /// Sorted by id. A port no longer in the table stays until its ring is empty.
     readers: Vec<(Arc<PortReader>, bool)>,
+    /// Set while a publisher's pool cannot be mapped, so that each failure is logged once.
+    unmapped_logged: bool,
 }
 
 /// One stream a subscriber reads: its table entry, held until every sample drops.
@@ -111,24 +113,34 @@ struct StreamReader {
 enum Missed {
     Empty,
     BorrowLimit,
+    /// A publisher's pool cannot be mapped: the subscriber fails, it does not skip the port.
+    Failed(PortError),
 }
 
 impl StreamReader {
     fn new(entry: StreamEntry) -> Self {
         Self {
             entry: Arc::new(entry),
-            ports: Mutex::new(Ports { epoch: u64::MAX, readers: Vec::new() }),
+            ports: Mutex::new(Ports {
+                epoch: u64::MAX,
+                readers: Vec::new(),
+                unmapped_logged: false,
+            }),
         }
     }
 
     /// Read the publisher table again when it changed.
-    fn refresh(&self, ports: &mut Ports) {
+    ///
+    /// # Errors
+    /// [`PortError::ResourceLimit`] when the system refuses the mapping of a publisher's
+    /// pool: the table is read again at the next call. A segment that is corrupted or of
+    /// another layout is logged and skipped.
+    fn refresh(&self, ports: &mut Ports) -> Result<(), PortError> {
         let control = &self.entry.control;
         let epoch = control.publisher_epoch();
         if epoch == ports.epoch {
-            return;
+            return Ok(());
         }
-        ports.epoch = epoch;
         let listed: Vec<u64> = control
             .publishers()
             .filter(|entry| matches!(entry.state, PortState::Active | PortState::Retired))
@@ -147,18 +159,31 @@ impl StreamReader {
                     ports.readers.push((Arc::new(reader), true));
                 }
                 Ok(None) => {}
+                Err(PortError::ResourceLimit) => {
+                    if !ports.unmapped_logged {
+                        ports.unmapped_logged = true;
+                        log::error!(target: "hypha/transport",
+                            "hypha_shm: topic '{}': the system refuses to map the pool of publisher port {id} \
+                             (no memory or address space, or RLIMIT_MEMLOCK under HYPHA_MLOCK=1); each receive \
+                             fails with a resource limit and tries again", self.entry.topic);
+                    }
+                    return Err(PortError::ResourceLimit);
+                }
                 Err(_) => log::warn!(target: "hypha/transport",
                     "hypha_shm: topic '{}': publisher port {id} cannot be read and is skipped", self.entry.topic),
             }
         }
         ports.readers.sort_by_key(|(reader, _)| reader.id);
+        ports.epoch = epoch;
+        ports.unmapped_logged = false;
+        Ok(())
     }
 
     /// The next sample of this stream that is not history of an unlatched publisher.
     fn receive(&self) -> Result<Sample, Missed> {
         let entry = &self.entry;
         let mut ports = locked(&self.ports);
-        self.refresh(&mut ports);
+        self.refresh(&mut ports).map_err(Missed::Failed)?;
         let mut missed = Missed::Empty;
         let mut found = None;
         'ports: for (reader, _) in &ports.readers {
@@ -366,6 +391,8 @@ impl Subscriber {
     ///
     /// # Errors
     /// [`PortError::BorrowLimit`] when samples of a port with pending data are all held.
+    /// [`PortError::ResourceLimit`] when the system refuses the mapping of a publisher's pool
+    /// (no memory, or `RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`); the next call tries again.
     pub fn try_receive(&self) -> Result<Option<Sample>, PortError> {
         let count = self.streams.len();
         if count == 0 {
@@ -383,6 +410,7 @@ impl Subscriber {
                 }
                 Err(Missed::BorrowLimit) => limited = true,
                 Err(Missed::Empty) => {}
+                Err(Missed::Failed(cause)) => return Err(cause),
             }
         }
         if limited { Err(PortError::BorrowLimit) } else { Ok(None) }
@@ -692,6 +720,47 @@ mod tests {
         assert_eq!(second.payload(), [2]);
         let line = format!("topic '{topic}': a ring named a slot outside its pool");
         assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
+    }
+
+    /// A publisher's pool that the system will not map fails the receive with a resource
+    /// limit, in place of a skipped port; the next receive maps it once it can.
+    #[test]
+    fn a_pool_that_cannot_be_mapped_fails_the_receive_until_it_can() {
+        use std::os::unix::fs::FileExt as _;
+
+        install();
+        let transport = Transport::with_name(&unique_name("no_map")).expect("transport");
+        let topic = format!("/{}", unique_name("no_map"));
+        let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
+        let subscriber = transport.subscribe(&spec).expect("subscriber");
+        let _publisher = transport.publish(&spec).expect("publisher");
+        let entry = &subscriber.streams[0].entry;
+        let port = entry.control.publishers().next().expect("the publisher's port").port;
+        let path = crate::segment::segment_path(entry.control.directory(), port);
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).expect("open");
+        let at =
+            u64::try_from(crate::layout::segment::SLOT_SIZE * crate::layout::WORD).expect("at");
+        let mut word = [0_u8; 8];
+        file.read_exact_at(&mut word, at).expect("the slot size");
+        let (slots, size) = {
+            let (segment, _pool) =
+                Segment::open(entry.control.directory(), port).expect("open").expect("present");
+            (segment.shape().slots, u64::from_le_bytes(word))
+        };
+        let length = file.metadata().expect("metadata").len();
+        // 2^48 bytes of payload do not fit the address space.
+        let huge = (1_u64 << 48) / u64::try_from(slots).expect("slots");
+        file.write_all_at(&huge.to_le_bytes(), at).expect("patch");
+        file.set_len(length + (1_u64 << 48)).expect("a sparse file");
+
+        assert_eq!(subscriber.try_receive().err(), Some(PortError::ResourceLimit));
+        assert_eq!(subscriber.try_receive().err(), Some(PortError::ResourceLimit), "again");
+        let refused = format!("topic '{topic}': the system refuses to map the pool");
+        let lines = crate::test_log::logged_count(log::Level::Error, &refused);
+        assert_eq!(lines, 1, "one line for the two failed receives");
+        file.write_all_at(&size.to_le_bytes(), at).expect("restore");
+        file.set_len(length).expect("restore the length");
+        assert!(subscriber.try_receive().expect("the pool maps now").is_none());
     }
 
     /// The streams a pattern can match are those of the streams directory: none before there

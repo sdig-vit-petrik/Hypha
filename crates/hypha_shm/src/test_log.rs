@@ -44,6 +44,11 @@ pub(crate) fn install() {
 /// True when a line of `level` that holds `needle` was logged. A test names its lines by
 /// something only it logs, such as its own directory or topic.
 pub(crate) fn logged(level: Level, needle: &str) -> bool {
+    logged_count(level, needle) > 0
+}
+
+/// How many lines of `level` hold `needle`.
+pub(crate) fn logged_count(level: Level, needle: &str) -> usize {
     let prefix = level.to_string();
-    lines().iter().any(|line| line.starts_with(&prefix) && line.contains(needle))
+    lines().iter().filter(|line| line.starts_with(&prefix) && line.contains(needle)).count()
 }

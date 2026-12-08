@@ -106,9 +106,11 @@ pub fn set_scheduling(command: &mut Command, scheduling: &Scheduling) -> std::io
     Ok(())
 }
 
-/// Lock every page of this process, now and in the future, into memory, so that none is
-/// paged out and a real-time loop meets no page fault (`mlockall(MCL_CURRENT | MCL_FUTURE)`).
-/// `execve(2)` drops the locks, so a launcher cannot set it for a child.
+/// Lock the pages of this process, now and in the future, into memory, so that none is
+/// paged out and a real-time loop meets no page fault. On Linux it is
+/// `mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)`: a page is locked when it is first
+/// touched, so a sparse mapping (a `hypha_shm` pool) stays sparse. `execve(2)` drops the
+/// locks, so a launcher cannot set it for a child.
 ///
 /// # Errors
 /// The system's error when it refuses: `EPERM` without `CAP_IPC_LOCK` and a `RLIMIT_MEMLOCK`
@@ -117,8 +119,9 @@ pub fn set_scheduling(command: &mut Command, scheduling: &Scheduling) -> std::io
 pub fn lock_memory() -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
+        let flags = libc::MCL_CURRENT | libc::MCL_FUTURE | libc::MCL_ONFAULT;
         // SAFETY: `mlockall` takes flags only and reads no memory of this process.
-        let result = unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) };
+        let result = unsafe { libc::mlockall(flags) };
         if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
     }
     #[cfg(not(target_os = "linux"))]
