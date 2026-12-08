@@ -27,11 +27,13 @@ fn the_committed_plain_fixture_is_what_the_writer_builds() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
 fn the_committed_zstd_fixture_is_what_the_writer_builds() {
     assert_same(fixture::ZSTD_FILE, &fixture::zstd().expect("the zstd fixture is built"));
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
 fn the_writer_builds_the_same_bytes_every_time() {
     assert_eq!(fixture::plain().expect("first"), fixture::plain().expect("second"));
     assert_eq!(fixture::zstd().expect("first"), fixture::zstd().expect("second"));

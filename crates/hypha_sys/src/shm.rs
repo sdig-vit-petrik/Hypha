@@ -397,6 +397,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri does not support file-backed memory mappings")]
     fn two_atomic_mappings_of_one_file_share_their_atomics() {
         let page = page_size();
         let (path, file) = file_of(page * 2, "share");
@@ -408,6 +409,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri does not support file-backed memory mappings")]
     fn a_view_outside_the_map_misaligned_or_empty_is_refused() {
         let page = page_size();
         let (path, file) = file_of(page, "refuse");
@@ -426,6 +428,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri does not support file-backed memory mappings")]
     fn a_writable_map_of_a_file_opened_read_only_is_refused_by_the_kernel() {
         let page = page_size();
         let (path, _file) = file_of(page, "read_only_file");
@@ -439,6 +442,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri does not support file-backed memory mappings")]
     fn a_mapping_reports_the_length_it_maps_and_is_never_empty() {
         let page = page_size();
         let (path, file) = file_of(page, "lengths");
@@ -452,6 +456,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri does not support file-backed memory mappings")]
     fn a_slot_is_claimed_once_until_its_view_drops() {
         let page = page_size();
         let (path, file) = file_of(page, "slots");

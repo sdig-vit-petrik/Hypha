@@ -446,7 +446,10 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
 - Miri runs the Rust that needs no transport, and no node. `scripts/miri.sh`
   runs the tests of `hypha_time`, `hypha_wire`, `hypha_msgdef`, `hypha_cycle`,
   `hypha_core`, `hypha_log`, `hypha_msgs`, the node-free tests of
-  `hypha_node` and the ring, mask and layout tests of `hypha_shm` under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
+  `hypha_node`, the ring, mask and layout tests of `hypha_shm`, and the tests of
+  `hypha_sys` and `hypha_testing_mcap` that call no foreign function (those that map
+  a file, signal, spawn a process or compress with lz4 or zstd are ignored under Miri)
+  under `cargo miri nextest` on the nightly of `docker/rust-nightly`, into
   `target-miri/`, with isolation off (the crates read the wall clock and write temp
   files). It finds undefined behaviour, data races and leaks in Rust only: no
   node, so no shared memory of a domain, no C or C++, no
@@ -469,8 +472,9 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   runs each target of `fuzz/` (its own workspace and lock file, excluded from the
   root one) with `cargo fuzz`: the wire `Reader`, frame verification and the schema
   record, the definition parser and resolution, the configuration loader, two
-  generated decoders with nested arrays, the subscriber's frame validation and the
-  tools' dynamic walker. Each asserts its property test's invariants. A crash input
+  generated decoders with nested arrays, the subscriber's frame validation, the
+  tools' dynamic walker, the fieldbus manifest and plans, and the MCAP test reader
+  (Rust and C API). Each asserts its property test's invariants. A crash input
   lands in `fuzz/artifacts/<target>/`; minimise it with `cargo fuzz tmin` and keep it
   as a named test in its crate. Seeds are `fuzz/corpus/<target>/seed-*`; the grown
   corpus is ignored. Where an `/etc/ld.so.preload` library breaks AddressSanitizer
