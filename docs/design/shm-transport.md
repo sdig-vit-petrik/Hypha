@@ -185,8 +185,8 @@ subscriber's history filter stay as they are.
 A growable publisher starts with slots of its initial payload. A loan that does not fit
 prepares a new port with slots of the next power of two that fits, registers it, and retires
 the old port: its entry stays readable until its rings are empty and every mask is zero, then
-its segment is unlinked. A subscriber drains a retired port's ring before the new port's, so
-the order of one publisher's frames holds. A retired port takes no frame: a loan that was out
+its segment is unlinked. A subscriber drains a retired port's ring before the new port's,
+and looks at it again before it reads the new one, so one publisher's frames keep order. A retired port takes no frame: a loan that was out
 at the growth moves to a slot of the current port when it is sent. The growth allocates; a
 bounded publisher never grows. A port is prepared before the registry lock: `p<pid>-<n>.new`
 is sized and reserved. The lock covers the id, the rename to `p<id>` and the entry. A loan
@@ -196,17 +196,20 @@ takes it for that, or to remove a drained port, never with the `ports` mutex hel
 
 `scripts/loom.sh` runs `crates/hypha_shm/tests/loom.rs` on the code of `ring.rs`,
 `masks.rs` and the entry words of `layout.rs`: SHM-R1..R4, SHM-P1..P4 with one and two
-subscribers, the generation reset, the lock-free read of a subscriber entry, and SHM-W1, W2
-(the flag steps of `wake_entry` and the WaitSet scan). With no preemption bound, loom runs
-every interleaving of each model (12 s). A payload is a Relaxed word (a missing edge shows
+subscribers, the generation reset, the lock-free reads of a subscriber and a publisher
+entry, a listing during a growth, the replay of a latched slot, the reader's order across
+a growth (`first_in_order`), and SHM-W1, W2 with one and two senders (the flag steps of
+`wake_entry` and the WaitSet scan). No preemption bound is set (two minutes). Loom orders
+a store against the last access of its atomic only, so a model pops on a spawned thread
+and pushes on the main one (`loom.rs`). A payload is a Relaxed word (a missing edge shows
 as a stale read) and a loom `UnsafeCell` (a write not ordered after the last read fails the
 model). Threads stand for processes: the words are one coherent `MAP_SHARED` mapping,
 ordered by the same memory model. The waker's compare-and-swap is one word, so a detach
-never undoes a newer attach. Not modelled: the publisher table and its epochs, the latch
-hand-over and the retirement of a growable port. Miri runs the ring stress test under 32
-seeds. Planted bugs fail the models (2026-12-05): the flag taken before the word is read,
-an entry read without its second generation check or with Relaxed loads, an entry's state
-stored before its fields, and a Relaxed clear.
+never undoes a newer attach. Miri runs the ring stress test under 32 seeds. Planted bugs
+fail the models (2026-12-05, 2026-12-08): the flag taken before the word is read, an entry
+read without its second generation check or with Relaxed loads, an entry's state stored
+before its fields, a Relaxed clear, a reader with no second look at the earlier ports, an
+epoch bumped before its entry, and a replayed slot written again before it is free.
 
 Each ordering of `ring.rs` and `masks.rs` was weakened to Relaxed in turn (2026-12-04).
 The models fail for the push and pop CAS, `tail`'s Release store, the pop's loads of `head`

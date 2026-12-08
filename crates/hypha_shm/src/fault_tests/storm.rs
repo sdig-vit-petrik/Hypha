@@ -193,6 +193,12 @@ impl Survivors {
         let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("a subscriber");
         let directory = crate::domain::directory().expect("the domain directory");
         let left_dead = dead_nodes(directory).iter().map(|node| node.id).collect();
+        // Any reclaim removes the bells of every dead `WaitSet`: those another test left go
+        // now, so the files counted below are the ones the storm must leave alone.
+        let held = crate::registry::Registry::lock(directory, crate::registry::Access::Write)
+            .expect("the registry lock");
+        crate::wake::remove_dead_bells(directory).expect("the dead bells are removed");
+        drop(held);
         Self {
             _transport: transport,
             publisher,

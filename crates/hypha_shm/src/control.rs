@@ -264,26 +264,8 @@ impl Control {
     /// The publisher entries that are not free.
     pub(crate) fn publishers(&self) -> impl Iterator<Item = PublisherEntry> + '_ {
         (0..self.shape.max_publishers).filter_map(|index| {
-            let words = self.publisher_words(index)?;
-            let read =
-                |field: usize| words.get(field).map_or(0, |word| word.load(Ordering::Acquire));
-            // COVERAGE: the retry runs out only when the entry changes between its two reads
-            // sixteen times in a row, which needs another process that rewrites it without
-            // pause; one thread cannot stage that. The entry is then left out of the listing.
-            for _ in 0..16 {
-                let port = read(publisher_entry::PORT);
-                let state = PortState::of(read(publisher_entry::STATE));
-                if state == PortState::Free {
-                    return None;
-                }
-                let node = read(publisher_entry::NODE);
-                let state_after = PortState::of(read(publisher_entry::STATE));
-                let port_after = read(publisher_entry::PORT);
-                if state_after == state && port_after == port {
-                    return Some(PublisherEntry { index, state, node, port });
-                }
-            }
-            None
+            let (state, node, port) = publisher_entry::read(self.publisher_words(index)?)?;
+            Some(PublisherEntry { index, state, node, port })
         })
     }
 
@@ -378,14 +360,7 @@ impl Control {
             })
             .ok_or(PortError::ResourceLimit)?;
         let words = self.publisher_words(index).ok_or(PortError::ResourceLimit)?;
-        let store = |field: usize, value: u64| {
-            if let Some(word) = words.get(field) {
-                word.store(value, Ordering::Release);
-            }
-        };
-        store(publisher_entry::NODE, node);
-        store(publisher_entry::PORT, port);
-        store(publisher_entry::STATE, PortState::Active as u64);
+        publisher_entry::take(words, node, port);
         self.bump(control::PUBLISHER_EPOCH);
         Ok(index)
     }
@@ -393,10 +368,8 @@ impl Control {
     /// Set publisher entry `index`'s state under the locked registry (`Free` removes it).
     pub(crate) fn set_publisher_state(&self, _registry: &Registry, index: usize, state: PortState) {
         crate::registry::step();
-        if let Some(word) =
-            self.publisher_words(index).and_then(|words| words.get(publisher_entry::STATE))
-        {
-            word.store(state as u64, Ordering::Release);
+        if let Some(words) = self.publisher_words(index) {
+            publisher_entry::set_state(words, state);
             self.bump(control::PUBLISHER_EPOCH);
         }
     }
