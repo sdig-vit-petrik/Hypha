@@ -9,9 +9,9 @@ Part of [Execution model](../execution-model.md).
 one periodic registration; there is no timer thread.
 
 - Clock: on host time a timer is due on the monotonic clock, so a system-clock step
-  neither delays nor advances it. On Linux a `timerfd` ends the wait at the deadline
-  (creating a `WaitSet` without `timerfd` fails with `Backend` code 42); on macOS the wait
-  is `select`, which the kernel may defer by up to half the wait, at most about 10 ms. On
+  neither delays nor advances it. The wait of the `WaitSet` ends at the earliest
+  deadline: a futex wait with a timeout on Linux, `os_sync_wait_on_address` with a timeout on macOS
+  (`docs/design/shm-transport.md` §7). On
   simulated time a timer follows `/clock`.
 - Thread: it runs on the same thread as the subscription callbacks, never at the same
   time.

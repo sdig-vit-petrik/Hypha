@@ -3,8 +3,8 @@
 //!
 //! # The frame
 //!
-//! One sample on the bus is one [`frame::FrameHeader`], carried as the iceoryx2 user
-//! header, and the message payload.
+//! One sample on the bus is one [`frame::FrameHeader`], carried in front of the
+//! message payload.
 //!
 //! ```text
 //! field                  type    encoding

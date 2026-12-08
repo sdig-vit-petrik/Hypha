@@ -289,7 +289,7 @@ class PreTool(unittest.TestCase):
         self.assert_allowed(claude("Write", file_path="/tmp/hypha-scratch.txt", content=""))
         self.assert_allowed(claude("Read", file_path="/etc/hosts"))
         self.assert_allowed(claude("Read", file_path=str(Path.home() / ".cargo/registry/x.rs")))
-        self.assert_allowed(claude("Bash", command="ls /dev/shm /tmp/iceoryx2 2>/dev/null"))
+        self.assert_allowed(claude("Bash", command="ls /dev/shm 2>/dev/null"))
         self.assert_allowed(claude("Bash", command="/usr/bin/python3 -I -c 1"))
         memory = hypha_hooks.BUILTIN_READ_WRITE[-1] / "MEMORY.md"
         self.assert_allowed(claude("Edit", file_path=str(memory), old_string="a", new_string="b"))

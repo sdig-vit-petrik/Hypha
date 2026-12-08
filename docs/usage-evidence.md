@@ -60,7 +60,7 @@ The table gives the lines that the 412 playground tests executed, through the C 
 | `hypha_time` | 66 % |
 | `hypha_cycle` | 65 % |
 | `hypha_wire` | 65 % |
-| `hypha_iceoryx2` | 60 % |
+| The transport crate of that commit (since replaced by `hypha_shm`) | 60 % |
 | `hypha_runtime` | 53 % |
 | `hypha_log` | 50 % |
 
@@ -76,7 +76,7 @@ The live systems add the whole lockstep path, which no playground test runs:
 A line with no execution is not unused code. The measurement has these limits.
 
 - A fault path has no execution by nature. A node that decodes every sample never runs the rejection path.
-- The tools link `hypha_node` through `hypha_sdk`, not through the C library. They were not measured. This affects `hypha_iceoryx2`, `hypha_runtime` and `hypha_log` most: discovery, listing, schema lookup and file logging serve the tools.
+- The tools link `hypha_node` through `hypha_sdk`, not through the C library. They were not measured. This affects the transport crate, `hypha_runtime` and `hypha_log` most: discovery, listing, schema lookup and file logging serve the tools.
 - The host was macOS. Two driver nodes and `map_server` do not build there.
 - The Autoware system was not run under coverage. Paths for samples of 64 KiB and more show zero.
 
