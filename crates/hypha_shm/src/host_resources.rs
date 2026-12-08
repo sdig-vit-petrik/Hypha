@@ -48,9 +48,6 @@ pub enum NodeLiveness {
     Dead,
     /// This user may not read whether it lives: the domain's directory cannot be read.
     Inaccessible,
-    /// Its files are inconsistent, so whether it lives is unknown. This transport reports
-    /// no such node: a file that does not parse is left out of the registry's listing.
-    Undefined,
 }
 
 /// The domain whose resource is named `name`: `Some("")` for the domain without a name,
@@ -182,22 +179,23 @@ fn nodes_in(root: &Path, domain: &str) -> Result<Vec<NodeLiveness>, String> {
         .collect())
 }
 
-/// Removes `resource`: a directory with all it holds, or a file. A resource another
-/// process removed first counts as removed.
+/// Removes `resource`: a domain directory with all it holds, or a file of that name. A
+/// resource another process removed first counts as removed.
 ///
 /// # Errors
 /// The message of a removal the operating system refuses.
 pub fn remove_resource(resource: &Resource) -> Result<(), String> {
     let refused = |cause: &dyn std::fmt::Display| format!("cannot remove {resource}: {cause}");
-    let path = match resource {
-        Resource::Path(path) => path.clone(),
+    let (path, name) = match resource {
+        Resource::Path(path) => (path.clone(), path.file_name().and_then(|name| name.to_str())),
         Resource::SharedMemory(name) => {
-            if name.is_empty() || name.contains('/') {
-                return Err(refused(&"it is not the name of a shared-memory object"));
-            }
-            Path::new(SHARED_MEMORY_ROOT).join(name)
+            (Path::new(SHARED_MEMORY_ROOT).join(name), Some(name.as_str()))
         }
     };
+    // Only a domain directory goes: `..`, `.` and a name with `/` are none.
+    if name.is_none_or(|name| domain_of_name(name).is_none()) {
+        return Err(refused(&"it is not the name of a domain directory"));
+    }
     let removed = match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_dir() => std::fs::remove_dir_all(&path),
         Ok(_) => std::fs::remove_file(&path),
@@ -247,7 +245,7 @@ mod tests {
     fn a_name_belongs_to_the_domain_its_directory_names() {
         assert_eq!(domain_of_name("hypha-t_12_3"), Some("t_12_3"));
         assert_eq!(domain_of_name("hypha"), Some(""));
-        for name in ["hyphax", "hypha-", "hypha-Bad", "iox2_x", "hypha_t", "nodes"] {
+        for name in ["hyphax", "hypha-", "hypha-Bad", "other_x", "hypha_t", "nodes"] {
             assert_eq!(domain_of_name(name), None, "{name}");
         }
     }
@@ -347,12 +345,31 @@ mod tests {
     /// already gone counts as removed.
     #[test]
     fn a_shared_memory_object_is_removed_by_name() {
-        let name = format!("hypha_shm_host_resources_object_{}", std::process::id());
+        let name = format!("hypha-t_hr_object_{}", std::process::id());
         let path = Path::new(SHARED_MEMORY_ROOT).join(&name);
         std::fs::write(&path, b"x").expect("an object in the root");
         remove_resource(&Resource::SharedMemory(name.clone())).expect("remove");
         assert!(!path.exists());
         remove_resource(&Resource::SharedMemory(name)).expect("already gone");
-        assert!(remove_resource(&Resource::SharedMemory(String::new())).is_err());
+    }
+
+    /// Only a direct child of the root with a domain directory's name is removed: `..` would
+    /// reach the parent of the root, `.` the root itself.
+    #[test]
+    fn only_a_domain_directory_of_the_root_is_removed() {
+        let root = root("refuse");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).expect("create");
+        for name in ["..", ".", "", "a/b", "hypha/..", "hyphax", "nodes", "hypha-Bad"] {
+            let refused = remove_resource(&Resource::SharedMemory(name.into()));
+            let message = refused.expect_err(name);
+            assert!(message.contains("not the name of a domain directory"), "{name}: {message}");
+        }
+        for path in [root.join(".."), root.join("."), PathBuf::from("/"), outside.clone()] {
+            let refused = remove_resource(&Resource::Path(path.clone()));
+            assert!(refused.is_err(), "{}", path.display());
+        }
+        assert!(outside.is_dir(), "a refused removal leaves the directory");
+        std::fs::remove_dir_all(root).expect("remove");
     }
 }

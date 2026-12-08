@@ -123,14 +123,16 @@ impl WaitSet {
     /// # Errors
     /// [`PortError::Backend`] (32) when its bell cannot be created.
     pub(crate) fn new(session: Arc<Session>) -> Result<Self, PortError> {
-        let id = {
+        // The bell is bound under the registry lock, so a reclaim, which removes the bells
+        // no process holds under it, never meets one that is still being bound.
+        let (id, doorbell) = {
             let registry = crate::registry::Registry::lock(
                 session.directory(),
                 crate::registry::Access::Write,
             )?;
-            registry.next_id()?
+            let id = registry.next_id()?;
+            (id, Arc::new(Doorbell::bind(session.directory(), id)?))
         };
-        let doorbell = Arc::new(Doorbell::bind(session.directory(), id)?);
         Ok(Self {
             session,
             id,

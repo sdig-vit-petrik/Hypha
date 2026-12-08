@@ -20,7 +20,7 @@ use hypha_sys::bell::Bell;
 use hypha_sys::shm::AtomicMapping;
 
 use crate::locked;
-use crate::registry::{failed, open_private};
+use crate::registry::{entries_of, failed, open_private, remove_file_if_present};
 
 /// Wake-ups that could not be sent.
 static FAILED_NOTIFICATIONS: AtomicU64 = AtomicU64::new(0);
@@ -41,6 +41,40 @@ pub(crate) fn bell_path(directory: &Path, id: u64) -> PathBuf {
 /// The directory of the graph event's watcher marks.
 fn watchers(directory: &Path) -> PathBuf {
     directory.join("graph.d")
+}
+
+/// Remove what dead `WaitSet`s left in the domain in `directory`: each bell no process holds,
+/// and each graph mark whose bell is gone. The caller holds the registry write lock, and a
+/// bell is bound under it, so a bell found unlocked has no owner and none is taking it.
+///
+/// # Errors
+/// The message of a directory that cannot be listed or a file that cannot be removed.
+pub(crate) fn remove_dead_bells(directory: &Path) -> Result<(), String> {
+    for entry in entries_of(&directory.join("waitsets"))? {
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "bell") {
+            continue;
+        }
+        let file = match open_private(&path, false) {
+            Ok(file) => file,
+            Err(cause) if cause.kind() == ErrorKind::NotFound => continue,
+            Err(cause) => return Err(format!("cannot open {}: {cause}", path.display())),
+        };
+        match file.try_lock_shared() {
+            Ok(()) => remove_file_if_present(&path)?,
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(cause)) => {
+                return Err(format!("cannot probe {}: {cause}", path.display()));
+            }
+        }
+    }
+    for entry in entries_of(&watchers(directory))? {
+        let id = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok());
+        if id.is_some_and(|id| !bell_path(directory, id).exists()) {
+            remove_file_if_present(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// What a wake-up found.

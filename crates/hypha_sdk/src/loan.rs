@@ -98,15 +98,6 @@ impl RawSubscriber {
         }
     }
 
-    /// Every metric of this subscriber, in the order the runtime emits them.
-    ///
-    /// # Errors
-    /// Never fails: a subscriber always has its metrics.
-    pub fn metrics(&self) -> Result<Vec<(String, u64)>, String> {
-        let subscriber = &self.subscriber;
-        Ok(crate::metrics::collect(|emit| ffi::subscriber_metrics(subscriber, emit)))
-    }
-
     /// Counts the frames this subscriber lost before it read them: the sequence
     /// values skipped between accepted frames of one publisher. The count only grows.
     ///
@@ -129,7 +120,7 @@ impl RawSubscriber {
     /// A handle to this subscriber's counters. It stays readable after the subscriber
     /// moved into a [`crate::WaitSet`] attachment, and while the subscriber lives
     /// it reads the same counts as [`RawSubscriber::missing_sequences`] and
-    /// [`RawSubscriber::metrics`]. It keeps the subscriber's counts alive, not the
+    /// [`SubscriberCounters::read`]. It keeps the subscriber's counts alive, not the
     /// subscription: after a detach it reads the final counts.
     #[must_use]
     pub fn counters(&self) -> SubscriberCounters {
@@ -160,11 +151,12 @@ impl SubscriberCounters {
         self.subscriber.missing_sequences()
     }
 
-    /// Every metric of the subscriber, as [`RawSubscriber::metrics`].
+    /// The frames the subscriber refused, by reason, and its loan budget, as
+    /// `hypha_subscriber_counters` reads them. Each counter is read atomically, the eight not
+    /// at one instant.
     #[must_use]
-    pub fn metrics(&self) -> Vec<(String, u64)> {
-        let subscriber = &self.subscriber;
-        crate::metrics::collect(|emit| ffi::subscriber_metrics(subscriber, emit))
+    pub fn read(&self) -> hypha_node::HyphaSubscriberCounters {
+        ffi::subscriber_counters(&self.subscriber)
     }
 }
 

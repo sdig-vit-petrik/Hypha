@@ -49,5 +49,5 @@ if(GATEWAY_EXAMPLE_TESTS AND TARGET GTest::gtest_main)
   target_compile_definitions(gateway_custom_bridge_test PRIVATE
     GATEWAY_EXAMPLE_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/custom.toml")
   hypha_add_test(gateway_custom_bridge_test)
-  set_tests_properties(gateway_custom_bridge_test PROPERTIES LABELS "needs-iceoryx2" TIMEOUT 120)
+  set_tests_properties(gateway_custom_bridge_test PROPERTIES TIMEOUT 120)
 endif()

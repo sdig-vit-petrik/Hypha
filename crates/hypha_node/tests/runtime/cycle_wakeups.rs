@@ -1,5 +1,5 @@
 //! An idle cycle wakes its `WaitSet` on its own schedule, not by polling: the turns of a run
-//! (`node.sweeps`) are counted against the steps. The schedules themselves are tested in
+//! (`waitset_turns`) are counted against the steps. The schedules themselves are tested in
 //! `hypha_cycle` (`timer_schedule`, `trigger_schedule`).
 
 use hypha_node::cycle::HyphaCycleInputMode;

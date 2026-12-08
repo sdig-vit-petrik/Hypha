@@ -348,4 +348,32 @@ class Input : public Port
 
 }  // namespace hypha
 
-#include "hypha/detail/cycle_input_impl.h"
+namespace hypha {
+
+/// The first bind opens the source of the port; a restart keeps it.
+template <typename M>
+::HyphaStatus Input<M>::ensureSource()
+{
+    detail::SourceSlot<M>& slot = this->slot_;
+    if (slot.source.valid()) {
+        return HYPHA_STATUS_OK;
+    }
+    const std::expected<std::string, Status> resolved = slot.topic.resolve();
+    if (!resolved) {
+        // A bad `topic` in the port's table: a restart cannot fix it.
+        this->tableRefused_ = true;
+        return static_cast<::HyphaStatus>(resolved.error());
+    }
+    std::expected<detail::InputSource, Status> opened = detail::openSource<M>(
+        backend::defaultWaitSet(),
+        *resolved,
+        backend::declaredSubscriberOptions(slot.policy, this->depth_)
+    );
+    if (!opened) {
+        return static_cast<::HyphaStatus>(opened.error());
+    }
+    slot.source = std::move(*opened);
+    return HYPHA_STATUS_OK;
+}
+
+}  // namespace hypha

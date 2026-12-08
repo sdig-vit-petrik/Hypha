@@ -26,7 +26,7 @@ fn level_of(level: log::Level) -> Level {
 
 /// The engine module name for a `log` target: the name itself when the engine accepts
 /// it, otherwise its leading identifier path with `::` as `/`, at most 64 bytes
-/// (`iceoryx2::service` stays `iceoryx2/service`).
+/// (`tokio::task` becomes `tokio/task`).
 fn module_name(target: &str) -> Cow<'_, str> {
     if valid_module_name(target) {
         return Cow::Borrowed(target);
@@ -50,11 +50,10 @@ fn module_name(target: &str) -> Cow<'_, str> {
     Cow::Owned(if name.is_empty() { "default".to_owned() } else { name })
 }
 
-/// Whether a record of `module` passes the facade. Hypha and iceoryx2 records always
-/// pass; any other crate's at `warn` or above, or when the `[log]` table names its module.
+/// Whether a record of `module` passes the facade. Hypha records always pass; any other
+/// crate's at `warn` or above, or when the `[log]` table names its module.
 fn admitted(module: &str, level: Level) -> bool {
     module.starts_with("hypha")
-        || module.starts_with("iceoryx2")
         || level >= Level::Warn
         || crate::engine::engine().sets_module(module)
 }
@@ -113,7 +112,6 @@ mod tests {
         let long = "a".repeat(70);
         let rows = [
             ("hypha/transport", "hypha/transport"),
-            ("iceoryx2::service", "iceoryx2/service"),
             ("::leading", "leading"),
             ("tokio::task::spawn", "tokio/task/spawn"),
             // The first character that is no name character ends the name.
@@ -138,7 +136,6 @@ mod tests {
     #[test]
     fn a_third_party_record_passes_at_warn_or_above_and_a_hypha_record_always() {
         assert!(admitted("hypha/node", Level::Trace));
-        assert!(admitted("iceoryx2/service", Level::Trace));
         assert!(admitted("tokio/task", Level::Warn));
         assert!(admitted("tokio/task", Level::Error));
         assert!(!admitted("tokio/task", Level::Info));
