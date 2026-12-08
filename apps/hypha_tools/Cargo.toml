@@ -13,8 +13,6 @@ hypha_sdk = { path = "../../crates/hypha_sdk" }
 
 clap = { workspace = true }
 mcap = { version = "0.25", features = ["lz4", "zstd"] }
-# Reads ROS 2 bags (rosbag2 SQLite) for `hypha convert`; SQLite is compiled in.
-rusqlite = { version = "=0.41.1", features = ["bundled"] }
 tungstenite = "0.24"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

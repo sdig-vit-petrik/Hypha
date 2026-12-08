@@ -5,13 +5,12 @@ use std::process::Command;
 
 const HYPHA: &str = env!("CARGO_BIN_EXE_hypha");
 
-const TOOLS: [&str; 12] = [
+const TOOLS: [&str; 11] = [
     "topic",
     "top",
     "node",
     "record",
     "play",
-    "convert",
     "intercept",
     "foxglove",
     "launch",

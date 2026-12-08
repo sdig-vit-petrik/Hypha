@@ -4,7 +4,7 @@
 //! array element the name `field0`, `field1`, and so on, and a `time` or
 //! `duration` the two columns `field.secs` and `field.nsecs`.
 use crate::msg_reflect::{MessageSchema, Value, read_tree};
-use crate::msg_scalar::{ScalarValue, byte_scalar};
+use crate::msg_scalar::ScalarValue;
 
 /// One column of a row: the flattened field name and the printed value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,12 +57,6 @@ fn flatten(columns: &mut Vec<PlotColumn>, name: &str, value: &Value) {
         Value::Array(items) => {
             for (index, item) in items.iter().enumerate() {
                 flatten(columns, &format!("{name}{index}"), item);
-            }
-        }
-        Value::Bytes(type_name, bytes) => {
-            for (index, byte) in bytes.iter().enumerate() {
-                let element = Value::Scalar(type_name, byte_scalar(type_name, *byte));
-                flatten(columns, &format!("{name}{index}"), &element);
             }
         }
         Value::Message(fields) => {

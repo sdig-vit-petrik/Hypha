@@ -370,7 +370,7 @@ TEST(ImuFilterStep, ReadsTheMagnetometerWhenItIsUsable)
   `topic` then. Only one exists at a time, so the branch for a port that is left out (`topic = ""` or no
   table) is a second fixture with its own file and `ConfigContext`.
 - Recorded regression tests (golden fixtures of a ROS bag and the ROS node's outputs): convert each
-  ROS 1 bag with `mcap convert` (a ROS 2 bag with `hypha convert`). Replay it through `StepHarness` and
+  ROS 1 bag with `mcap convert`. Replay it through `StepHarness` and
   through the bus (`hypha play --clock` with `hypha record --sync`), keep the ROS comparison rule, and
   report each fixture's agreement. The step replay is one gtest with `hypha::testing::McapReplay`
   (`hypha/testing/mcap_replay.h`; link `hypha::testing_mcap`): it feeds the recorded inputs into the

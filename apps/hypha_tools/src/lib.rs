@@ -8,13 +8,10 @@
 //! | `hypha node` | Node registry query. `list` shows every node the registry holds, alive or dead. `info` shows the state, PID, executable and topics of each node of one name. |
 //! | `hypha record` | Writes live bus traffic into an MCAP file. Each topic's schema goes into the file, so a recording decodes without the node that made it. |
 //! | `hypha play` | Replays an MCAP file onto the bus in log-time order, paced by the recording's own timeline. Keys pause, single-step, change the rate, and restart. |
-//! | `hypha convert` | Turns a ROS 2 bag (rosbag2 SQLite) into an MCAP recording that `hypha play` replays, with ROS 1 serialization from the definitions of the message paths. |
 //! | `hypha launch` | Runs a set of processes from a TOML file, each in its own window of one tmux session, with a restart policy per unit. |
 //! | `hypha load` | Drives publisher and subscriber processes from a workload file and writes one report: latency, loss, missed periods and memory, checked against pass limits. |
 //! | `hypha param` | Reads and edits a configuration file on disk. It does not touch the bus. |
 //! | `hypha foxglove` | Serves the bus to Foxglove Studio over a WebSocket. |
-pub mod cdr;
-pub mod convert;
 pub mod delay;
 pub mod echo_args;
 pub mod following;
@@ -35,7 +32,6 @@ pub mod msg_scalar;
 pub mod msg_toml;
 pub mod play_session;
 pub mod player;
-pub mod point_layout;
 pub mod proc_usage;
 pub mod record_session;
 pub mod record_sync;
@@ -43,7 +39,6 @@ pub mod recorder;
 pub mod replay_bus;
 pub mod replay_report;
 pub mod replay_sync;
-pub mod ros2_bag;
 pub mod stream;
 pub mod terminal_ui;
 pub mod theme;

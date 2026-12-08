@@ -12,7 +12,6 @@ set(HYPHA_APP_BINARIES
 # name names, and `hy` is a second name of `hypha` itself.
 set(HYPHA_TOOLS
     clean
-    convert
     foxglove
     intercept
     launch

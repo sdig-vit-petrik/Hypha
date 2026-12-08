@@ -8,7 +8,6 @@
 
 mod clean;
 mod cli;
-mod convert;
 mod foxglove;
 mod intercept;
 mod launch;
@@ -36,7 +35,7 @@ struct Tool {
 }
 
 /// Every tool, in the order `hypha --help` lists them.
-const TOOLS: [Tool; 12] = [
+const TOOLS: [Tool; 11] = [
     Tool {
         subcommand: "topic",
         main: topic::main,
@@ -54,11 +53,6 @@ const TOOLS: [Tool; 12] = [
         summary: "record bus traffic into an MCAP file",
     },
     Tool { subcommand: "play", main: play::main, summary: "replay an MCAP recording onto the bus" },
-    Tool {
-        subcommand: "convert",
-        main: convert::main,
-        summary: "turn a ROS 2 bag into an MCAP recording",
-    },
     Tool {
         subcommand: "intercept",
         main: intercept::main,

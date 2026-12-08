@@ -20,7 +20,7 @@ use crate::msg_reflect::{
     MessageSchema, ReflectedField, Value as Tree, builtin_name, is_builtin_type, is_byte_array,
     read_tree, write_tree,
 };
-use crate::msg_scalar::{ScalarValue, byte_scalar, integer_width, stamp_value, zero_scalar};
+use crate::msg_scalar::{ScalarValue, integer_width, read_scalar, stamp_value, zero_scalar};
 
 /// Parses `input`, a TOML document; empty text is an empty table.
 ///
@@ -99,9 +99,11 @@ impl Converter<'_> {
             None => Vec::new(),
             Some(Value::String(text)) if is_byte_array(field) => {
                 // A byte array written as a string: its UTF-8 bytes.
-                let tag = builtin_name(&field.type_name)
-                    .ok_or_else(|| format!("{} is not a builtin type", field.type_name))?;
-                return Ok(Tree::Bytes(tag, text.as_bytes().to_vec()));
+                let bytes = text.bytes().map(|byte| {
+                    let scalar = read_scalar(&field.type_name, &[byte]);
+                    scalar_node(&field.type_name, scalar)
+                });
+                return bytes.collect::<Result<_, _>>().map(Tree::Array);
             }
             Some(other) => {
                 return Err(format!(
@@ -239,13 +241,6 @@ fn inline(node: &Tree) -> String {
         Tree::Scalar(type_name, value) => scalar_text(type_name, value),
         Tree::Array(items) => {
             let items: Vec<String> = items.iter().map(inline).collect();
-            format!("[{}]", items.join(", "))
-        }
-        Tree::Bytes(type_name, bytes) => {
-            let items: Vec<String> = bytes
-                .iter()
-                .map(|byte| scalar_text(type_name, &byte_scalar(type_name, *byte)))
-                .collect();
             format!("[{}]", items.join(", "))
         }
         Tree::Message(fields) if fields.is_empty() => "{}".to_owned(),

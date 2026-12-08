@@ -12,7 +12,7 @@ use hypha_sdk::msgdef::definition::parse_definition;
 use hypha_sdk::msgdef::resolve::SpecSet;
 use hypha_sdk::msgdef::spec::{Field, FieldType, MAX_NESTING_DEPTH, Multiplicity, TypeName};
 
-use crate::msg_scalar::{ScalarValue, encode_scalar, fixed_width, format_significant, read_scalar};
+use crate::msg_scalar::{ScalarValue, encode_scalar, format_significant, read_scalar};
 
 /// Checks if a type string is a built-in primitive.
 #[must_use]
@@ -521,10 +521,8 @@ pub enum Value {
     /// A builtin value, with its builtin type: a `float32` and a `float64` hold the
     /// same [`ScalarValue`] but print apart.
     Scalar(&'static str, ScalarValue),
-    /// The elements of an array.
+    /// The elements of an array, a byte array included.
     Array(Vec<Value>),
-    /// The elements of an array of a one-byte builtin, held as the bytes themselves.
-    Bytes(&'static str, Vec<u8>),
     /// The fields of a message, in schema order.
     Message(Vec<(String, Value)>),
 }
@@ -552,8 +550,6 @@ struct TreeFrame {
     items: Vec<Value>,
     /// The fields of the message being read: the field's own, or the open element's.
     fields: Vec<(String, Value)>,
-    /// A byte array's bytes.
-    bytes: Option<Vec<u8>>,
     /// The finished value of a scalar field or of an array.
     value: Option<Value>,
     element_open: bool,
@@ -607,15 +603,19 @@ pub fn read_tree(schema: &mut MessageSchema, root: &str, bytes: &[u8]) -> Result
                     (None, _) => fail(undefined(type_name)),
                 }
             }
-            WalkEvent::Bytes { span, .. } => top.bytes = Some(wire(span).to_vec()),
+            WalkEvent::Bytes { span, .. } => {
+                for byte in wire(span) {
+                    match (builtin_name(&top.type_name), read_scalar(&top.type_name, &[*byte])) {
+                        (Some(tag), Ok(value)) => top.items.push(Value::Scalar(tag, value)),
+                        (_, Err(cause)) => fail(cause),
+                        (None, _) => fail(undefined(&top.type_name)),
+                    }
+                }
+            }
             WalkEvent::ArrayStart { .. } => {}
             WalkEvent::ArrayEnd => {
                 top.close_element();
-                match (top.bytes.take(), builtin_name(&top.type_name)) {
-                    (Some(bytes), Some(tag)) => top.value = Some(Value::Bytes(tag, bytes)),
-                    (Some(_), None) => fail(undefined(&top.type_name)),
-                    (None, _) => top.value = Some(Value::Array(std::mem::take(&mut top.items))),
-                }
+                top.value = Some(Value::Array(std::mem::take(&mut top.items)));
             }
             WalkEvent::Leave => {
                 if let Some(done) = frames.pop()
@@ -696,30 +696,25 @@ fn write_field(
     if !field.is_array {
         return write_element(schema, &field.type_name, value, path, out);
     }
-    let count = match value {
-        Value::Array(items) => items.len(),
-        Value::Bytes(_, bytes) if fixed_width(&field.type_name) == Some(1) => bytes.len(),
-        _ => return Err(format!("{path}: a {}[] is an array", field.type_name)),
+    let Value::Array(items) = value else {
+        return Err(format!("{path}: a {}[] is an array", field.type_name));
     };
     if field.is_fixed_length {
-        if count != field.array_length {
+        if items.len() != field.array_length {
             return Err(format!(
-                "{path}: a {}[{}] takes {} values, not {count}",
-                field.type_name, field.array_length, field.array_length
+                "{path}: a {}[{}] takes {} values, not {}",
+                field.type_name,
+                field.array_length,
+                field.array_length,
+                items.len()
             ));
         }
     } else {
-        let count = u32::try_from(count).map_err(|_| format!("{path}: too long"))?;
+        let count = u32::try_from(items.len()).map_err(|_| format!("{path}: too long"))?;
         out.extend_from_slice(&count.to_le_bytes());
     }
-    match value {
-        Value::Bytes(_, bytes) => out.extend_from_slice(bytes),
-        Value::Array(items) => {
-            for (index, item) in items.iter().enumerate() {
-                write_element(schema, &field.type_name, item, &format!("{path}[{index}]"), out)?;
-            }
-        }
-        _ => {}
+    for (index, item) in items.iter().enumerate() {
+        write_element(schema, &field.type_name, item, &format!("{path}[{index}]"), out)?;
     }
     Ok(())
 }

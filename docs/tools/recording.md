@@ -205,31 +205,3 @@ Keys while playing: pause (`<Space>`), step one chunk (`<s>`), speed up and slow
 restart (`<r>`), quit (`<q>`). Keys and the progress line need a terminal on stdin and stdout in the
 foreground process group. As a background job or a `hypha launch` unit the player takes no keys and
 prints plain lines.
-
-### `hypha convert` — a ROS 2 bag into a recording
-
-Turns a ROS 2 bag in rosbag2's SQLite storage (`.db3`) into an MCAP recording that `hypha play` replays,
-without ROS (#46). Uncompress a `.db3.zstd` bag with `zstd -d` first.
-
-```bash
-hypha convert run.db3 -o run.mcap --msg-path <dir>    # every topic it has a definition for
-hypha convert run.db3 -o run.mcap --topic /imu --topic /lidar/points --xyzirc /lidar/points
-```
-
-- Serialization: each topic's CDR messages become ROS 1 serialization through its type's ROS 1
-  definition, which the recording carries with its MD5, as `hypha record` writes them. Bags recorded
-  before rosbag2 embedded definitions hold none, so definitions come from the message paths: each
-  `--msg-path` in order, then the SDK's `share/hypha/msg`. A path holds `<package>/<Name>.msg` or
-  `<package>/msg/<Name>.msg`.
-- ROS 2 types: `std_msgs/Header` has no `seq` in ROS 2, so the converter writes the message's index
-  on its topic. `builtin_interfaces/Time` becomes `time`, and a negative second fails the conversion
-  (ROS 1 `time` is unsigned); `Duration` becomes `duration`.
-- Times: a message's log and publish time is the bag's receive time.
-- Left out: a topic with no definition for its type, or not CDR, is left out and listed with its
-  reason; one named with `--topic` fails the conversion instead. A message that does not decode fails it,
-  naming topic and message.
-- Point layouts: `--xyzirc <topic>` rewrites an XYZI `sensor_msgs/PointCloud2` (four `float32`) into
-  the XYZIRC Autoware 2.1.0 reads: `intensity` and `return_type` as `uint8`, `channel` as `uint16`, still
-  16 bytes a point. Intensities are rounded and held to 0 to 255, return type and channel are 0, and
-  `row_step` is recomputed. The tool reports the highest intensity seen; if every intensity rounds to 0,
-  it says the recording holds no intensity on that scale.
