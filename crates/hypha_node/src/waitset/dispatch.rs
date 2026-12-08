@@ -31,9 +31,9 @@ pub(super) struct CallbackDispatcher<'a> {
     pub(super) registrations: &'a mut Vec<Registration>,
     /// The cycles of the `WaitSet`, shared for the run.
     pub(super) cycles: &'a [Cycle],
-    /// The address of the `WaitSet` this run serves. It keys the `WaitSet`'s offer among
-    /// the node's progress reporters.
-    pub(super) waitset: usize,
+    /// The `WaitSet` this run serves. It keys the `WaitSet`'s offer among the node's
+    /// progress reporters.
+    pub(super) waitset: super::WaitSetId,
     /// The `WaitSet` this run serves, which a Rust subscription callback receives.
     pub(super) set: &'a HyphaWaitSet,
     /// The node this run serves. Its transport owns the latched topics.

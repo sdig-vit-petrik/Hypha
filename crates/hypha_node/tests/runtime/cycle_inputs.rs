@@ -178,6 +178,18 @@ fn an_input_source_takes_one_unclaimed_subscriber_of_named_topics() {
     let status = refused.map_err(|(error, _)| error);
     assert_eq!(status, Err(Error::InvalidArgument), "another node's subscriber");
 
+    // A node is known by its identity, not its address: a subscriber that outlives its node
+    // stays foreign to a node created after, wherever the allocator puts that node (#689).
+    let gone = Bus::peer("claims_gone");
+    let (_, _, orphan) = gone.topic(4);
+    drop(gone);
+    let next = Bus::peer("claims_next");
+    let next_lease = next.lease();
+    let next_set = next_lease.waitset().expect("the WaitSet");
+    let refused = safe::input_source_create(next_set, Some(orphan)).map(drop);
+    let status = refused.map_err(|(error, _)| error);
+    assert_eq!(status, Err(Error::InvalidArgument), "a subscriber of a dropped node");
+
     let pattern = bus.subscriber(&format!("/{}/*", hypha_testkit::unique_name("claims")), 4);
     let refused = safe::input_source_create(set, Some(pattern)).map(drop);
     assert_eq!(refused.map_err(|(error, _)| error), Err(Error::InvalidTopic), "a pattern");

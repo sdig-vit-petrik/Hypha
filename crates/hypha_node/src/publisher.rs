@@ -16,8 +16,8 @@ pub(crate) type BackendLoan = crate::backend::Loan;
 
 /// A sending endpoint. Opaque to the caller.
 pub struct HyphaPublisher {
-    /// The address of the node that made this publisher, compared and never dereferenced.
-    pub(crate) owner_node: usize,
+    /// The node that made this publisher; `None` for a framework publisher.
+    pub(crate) owner_node: Option<crate::node::NodeId>,
     pub(crate) cycle_owned: std::sync::atomic::AtomicBool,
     pub(crate) port: BackendPublisher,
     pub(crate) max_payload_bytes: usize,
@@ -98,7 +98,7 @@ fn refuse_a_foreign_report_type(
     data_type: &str,
     md5: &str,
 ) -> Result<(), Error> {
-    if hypha_core::port::is_cli_node_name(&node.name) {
+    if node.kind == hypha_core::port::NodeKind::CliTool {
         return Ok(());
     }
     for (suffix, report_type, report_md5) in REPORT_TOPICS {
@@ -120,7 +120,7 @@ fn refuse_a_foreign_report_type(
 
 /// Open a publisher of `node` on `topic`, which may name the node (`~/x`).
 ///
-/// The publisher's `owner_node` is null: a framework publisher belongs to no application.
+/// The publisher has no `owner_node`: a framework publisher belongs to no application.
 pub(crate) fn open_publisher(
     node: &HyphaNode,
     topic: &str,
@@ -155,7 +155,7 @@ pub(crate) fn open_publisher(
     let port = node.transport.publish(&spec).map_err(Error::from)?;
     let max_payload_bytes = payload_bound(port.max_payload());
     Ok(HyphaPublisher {
-        owner_node: 0,
+        owner_node: None,
         cycle_owned: std::sync::atomic::AtomicBool::new(false),
         port,
         max_payload_bytes,
@@ -185,7 +185,7 @@ pub fn publish_with_qos(
     settings: PublisherSettings,
 ) -> Result<HyphaPublisher, Error> {
     let mut publisher = open_publisher(node, topic, data_type, md5, definition, settings)?;
-    publisher.owner_node = std::ptr::from_ref(node) as usize;
+    publisher.owner_node = Some(node.id);
     publisher.node_sent = Some(Arc::clone(&node.sent_samples));
     Ok(publisher)
 }

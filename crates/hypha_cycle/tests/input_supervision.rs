@@ -2,14 +2,12 @@
 #![cfg(test)]
 
 mod common;
-use common::RunIteration;
+use common::{RunIteration, TestError};
 use hypha_cycle::{
-    BindingOptions, CaptureMode, CycleHistory, CycleRuntime, CycleTime, FAULT_STAGNANT,
+    BindingOptions, CaptureMode, CycleError, CycleHistory, CycleRuntime, CycleTime, FAULT_STAGNANT,
     FAULT_STALE, InputVerdict, JudgementEvent, QueueOverflowPolicy, Supervision, SupervisionLimits,
 };
 use std::sync::{Arc, Mutex};
-
-const STATUS_INVALID_ARGUMENT: i32 = 1;
 
 fn latest(silence_nanos: u64) -> BindingOptions {
     BindingOptions {
@@ -53,7 +51,7 @@ fn push(history: &Arc<Mutex<CycleHistory>>, payload: &[u8], sent_nanos: u64) {
 
 /// One iteration at framework time `scheduled` and host steady time `steady`. Staleness
 /// follows `steady`; stagnation follows `scheduled`.
-fn tick(runtime: &mut CycleRuntime, scheduled: i64, steady: i64) -> Result<(), i32> {
+fn tick(runtime: &mut CycleRuntime, scheduled: i64, steady: i64) -> Result<(), TestError> {
     tick_on_wall(runtime, scheduled, steady, scheduled)
 }
 
@@ -63,7 +61,7 @@ fn tick_on_wall(
     scheduled: i64,
     steady: i64,
     wall: i64,
-) -> Result<(), i32> {
+) -> Result<(), TestError> {
     let time = CycleTime {
         scheduled_nanos: scheduled,
         capture_steady_nanos: steady,
@@ -362,7 +360,7 @@ fn supervision_calls_ignore_an_unknown_index() {
 
     assert_eq!(
         runtime.set_supervision(5, silence(100)),
-        Err(STATUS_INVALID_ARGUMENT),
+        Err(CycleError::InvalidArgument),
         "an unknown index is refused"
     );
     runtime.apply_alive(5, 1);

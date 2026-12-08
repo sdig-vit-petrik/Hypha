@@ -18,7 +18,7 @@ use crate::QosPolicy;
 use crate::ffi;
 use crate::loan::{RawSubscriber, StreamSubscribeError, subscribe_on, subscribe_stream_on};
 use crate::options::{PublisherOptions, SubscriberOptions};
-use crate::status::numbered_error;
+use crate::status::named_error;
 
 /// One process registered on the bus.
 #[derive(Debug, Clone)]
@@ -76,7 +76,7 @@ impl BusNode {
         hypha_replay::install();
         ffi::node_create(name, None, None)
             .map(|node| Self { node })
-            .map_err(|error| numbered_error(format!("cannot join the bus as '{name}'"), error))
+            .map_err(|error| named_error(format!("cannot join the bus as '{name}'"), error))
     }
 
     /// The node name: the name given to [`BusNode::new`].
@@ -194,7 +194,7 @@ impl BusNode {
         };
         ffi::publish_with_qos(&self.node, topic, data_type, md5, definition, settings)
             .map(|publisher| RawPublisher { publisher })
-            .map_err(|error| numbered_error(format!("publish failed for '{topic}'"), error))
+            .map_err(|error| named_error(format!("publish failed for '{topic}'"), error))
     }
 
     /// Whether this session has not been asked to stop.

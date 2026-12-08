@@ -114,7 +114,7 @@ pub(crate) fn bind_input(
         Some(history) => registration.runtime.add_binding(Arc::clone(history), options),
         None => registration.runtime.add_disabled_binding(options),
     };
-    let index = binding.map_err(Error::from_code)?;
+    let index = binding.map_err(Error::from)?;
     registration.inputs.push(Arc::clone(&input.inner));
     crate::locked(&cycle.snapshots.last_step).bindings.push(HyphaCycleBindingView::default());
     registration.input_options.push(selected);
@@ -183,7 +183,7 @@ fn reserve_output<'cycle>(
     if max_messages_per_step == 0 {
         return Err(Error::InvalidArgument);
     }
-    if endpoint.owner_node != set.node_address() {
+    if endpoint.owner_node != Some(set.node_id()) {
         return Err(Error::InvalidArgument);
     }
     // A step may reserve up to `max_messages_per_step` loans at once.
@@ -200,7 +200,7 @@ fn reserve_output<'cycle>(
     // publisher for another cycle and returns the status.
     let index = added.map_err(|status| {
         endpoint.cycle_owned.store(false, Ordering::Release);
-        Error::from_code(status)
+        Error::from(status)
     })?;
     Ok(OutputSlot { registration, index })
 }
@@ -221,7 +221,7 @@ pub fn cycle_set_trigger(
     let cycle = set.cycle(cycle)?;
     let mut registration = cycle.configurable(set)?;
     let index = hypha_cycle::widen(binding_index);
-    registration.runtime.set_trigger(index).map_err(Error::from_code)
+    registration.runtime.set_trigger(index).map_err(Error::from)
 }
 
 /// Marks the cycle `cycle` of `set` class-based, so its `[cycle]` and input tables
@@ -254,7 +254,7 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     let node = set.node();
     // A cycle reports its replay progress under the node name, which every
     // process of a CLI tool holds.
-    if hypha_core::port::is_cli_node_name(&node.name) {
+    if node.kind == hypha_core::port::NodeKind::CliTool {
         return Err(crate::last_error::refuse(
             Error::InvalidState,
             &format!(

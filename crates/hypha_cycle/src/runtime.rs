@@ -15,11 +15,30 @@ use super::{
     TriggerStep,
 };
 
-const STATUS_INVALID_ARGUMENT: i32 = 1;
-const STATUS_POOL_EXHAUSTED: i32 = 3;
-const STATUS_TOO_LARGE: i32 = 4;
-const STATUS_BACKEND: i32 = 6;
-const STATUS_RESOURCE_LIMIT: i32 = 13;
+/// Why the cycle runtime refused a call or failed an iteration on its own account. A
+/// failure of the step or of a send is the caller's error type, which takes these through
+/// `From<CycleError>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CycleError {
+    /// An index named no binding or output, or a value did not fit the cycle.
+    InvalidArgument,
+    /// A step staged more messages on an output than its count allows.
+    ResourceLimit,
+    /// A step staged a message larger than its output's payload limit.
+    TooLarge,
+}
+
+impl fmt::Display for CycleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidArgument => "an index or value the cycle does not hold",
+            Self::ResourceLimit => "more messages than the output allows in one step",
+            Self::TooLarge => "a message larger than the output carries",
+        })
+    }
+}
+
+impl std::error::Error for CycleError {}
 const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
 /// Timing of one cycle iteration.
@@ -81,28 +100,6 @@ pub struct CycleHealth {
     /// Steps longer than the cycle period, counted on host time only.
     pub overruns: u64,
 }
-
-/// A publication result classified without depending on the C ABI status enum.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutputError {
-    /// Transport refused a loan because its pool is currently exhausted.
-    PoolExhausted,
-    /// Any other refusal, carried as the ABI status value.
-    Failure(i32),
-}
-
-impl fmt::Display for OutputError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::PoolExhausted => {
-                f.write_str("transport refused a loan because its pool is currently exhausted")
-            }
-            Self::Failure(status) => write!(f, "publication failed with status code {status}"),
-        }
-    }
-}
-
-impl std::error::Error for OutputError {}
 
 /// One message a step registered, held until the step has finished.
 ///
@@ -206,10 +203,10 @@ impl CycleRuntime {
         &mut self,
         history: Arc<Mutex<CycleHistory>>,
         options: BindingOptions,
-    ) -> Result<u32, i32> {
+    ) -> Result<u32, CycleError> {
         let held = crate::locked(&history);
         let capture = BindingCapture::new(&held, options.mode, options.max_samples_per_iteration)
-            .ok_or(STATUS_INVALID_ARGUMENT)?;
+            .ok_or(CycleError::InvalidArgument)?;
         drop(held);
         self.push_binding(Some(history), capture, options)
     }
@@ -220,9 +217,9 @@ impl CycleRuntime {
     ///
     /// Returns an error status code if the binding options are invalid or the
     /// maximum number of bindings is exceeded.
-    pub fn add_disabled_binding(&mut self, options: BindingOptions) -> Result<u32, i32> {
+    pub fn add_disabled_binding(&mut self, options: BindingOptions) -> Result<u32, CycleError> {
         let capture = BindingCapture::absent(options.mode, options.max_samples_per_iteration)
-            .ok_or(STATUS_INVALID_ARGUMENT)?;
+            .ok_or(CycleError::InvalidArgument)?;
         self.push_binding(None, capture, options)
     }
 
@@ -231,8 +228,8 @@ impl CycleRuntime {
         history: Option<Arc<Mutex<CycleHistory>>>,
         capture: BindingCapture,
         options: BindingOptions,
-    ) -> Result<u32, i32> {
-        let index = u32::try_from(self.bindings.len()).map_err(|_| STATUS_RESOURCE_LIMIT)?;
+    ) -> Result<u32, CycleError> {
+        let index = u32::try_from(self.bindings.len()).map_err(|_| CycleError::ResourceLimit)?;
         self.bindings.push(BindingSlot { history, options, forced_stale: false });
         self.captures.push(capture);
         Ok(index)
@@ -248,11 +245,11 @@ impl CycleRuntime {
         &mut self,
         max_payload_bytes: usize,
         max_messages_per_iteration: u32,
-    ) -> Result<u32, i32> {
+    ) -> Result<u32, CycleError> {
         if max_messages_per_iteration == 0 {
-            return Err(STATUS_INVALID_ARGUMENT);
+            return Err(CycleError::InvalidArgument);
         }
-        let index = u32::try_from(self.outputs.len()).map_err(|_| STATUS_RESOURCE_LIMIT)?;
+        let index = u32::try_from(self.outputs.len()).map_err(|_| CycleError::ResourceLimit)?;
         self.outputs.push(OutputBinding { max_payload_bytes, max_messages_per_iteration });
         Ok(index)
     }
@@ -269,7 +266,7 @@ impl CycleRuntime {
     ///
     /// Returns the status that failed the iteration: capture, step, emission
     /// validation, or the first output send the policy does not drop.
-    pub fn run_iteration_with_emissions<ReadClock, S, D, T>(
+    pub fn run_iteration_with_emissions<ReadClock, S, D, T, E>(
         &mut self,
         time: CycleTime,
         callback_start: ReadClock,
@@ -277,7 +274,7 @@ impl CycleRuntime {
         emissions: &mut Vec<StagedMessage<T>>,
         step: S,
         send: D,
-    ) -> Result<(), i32>
+    ) -> Result<(), E>
     where
         ReadClock: FnOnce() -> i64,
         S: FnOnce(
@@ -285,8 +282,9 @@ impl CycleRuntime {
             CycleTime,
             &mut Vec<StagedMessage<T>>,
             &mut EmissionBudget<'_>,
-        ) -> Result<(), i32>,
-        D: FnMut(u32, T) -> Result<(), OutputError>,
+        ) -> Result<(), E>,
+        D: FnMut(u32, T) -> Result<(), E>,
+        E: From<CycleError>,
     {
         let open = self.begin_iteration(time, callback_start, message_stamp, emissions)?;
         let (captures, mut budget) = self.open_parts(&open);
@@ -310,18 +308,18 @@ impl CycleRuntime {
         callback_start: ReadClock,
         message_stamp: Option<i64>,
         emissions: &mut Vec<StagedMessage<T>>,
-    ) -> Result<OpenIteration, i32>
+    ) -> Result<OpenIteration, CycleError>
     where
         ReadClock: FnOnce() -> i64,
     {
         let Ok(capture_steady_u64) = u64::try_from(time.capture_steady_nanos) else {
-            return Err(self.failed(STATUS_INVALID_ARGUMENT));
+            return Err(self.failed(CycleError::InvalidArgument));
         };
         let triggered = time.trigger_step.is_some();
         let clock = CaptureClock::of_step(time.replay_cut_nanos, triggered, capture_steady_u64);
         let sent_through = self.firing_sent_nanos(clock, time);
-        if let Err(status) = self.capture_bindings(clock, sent_through, time) {
-            return Err(self.failed(status));
+        if let Err(error) = self.capture_bindings(clock, sent_through, time) {
+            return Err(self.failed(error));
         }
         let callback_start_nanos = callback_start();
         // Host time measures the gap on the monotonic clock, so a wall step cannot make it negative.
@@ -363,37 +361,40 @@ impl CycleRuntime {
     ///
     /// Returns the status that failed the iteration: step, emission validation, or the
     /// first output send the policy does not drop.
-    pub fn end_iteration<T, D>(
+    pub fn end_iteration<T, D, E>(
         &mut self,
         open: OpenIteration,
-        result: Result<(), i32>,
+        result: Result<(), E>,
         emissions: &mut Vec<StagedMessage<T>>,
         send: D,
-    ) -> Result<(), i32>
+    ) -> Result<(), E>
     where
-        D: FnMut(u32, T) -> Result<(), OutputError>,
+        D: FnMut(u32, T) -> Result<(), E>,
+        E: From<CycleError>,
     {
         drop(open);
         // A failed step drops what it staged unsent, so no staged loan outlives it.
-        if let Err(status) = result {
+        if let Err(error) = result {
             emissions.clear();
-            return self.fail(status);
+            self.count_failure();
+            return Err(error);
         }
 
         self.dispatch_emissions(emissions, send)
     }
 
-    fn dispatch_emissions<T, D>(
+    fn dispatch_emissions<T, D, E>(
         &mut self,
         emissions: &mut Vec<StagedMessage<T>>,
         mut send: D,
-    ) -> Result<(), i32>
+    ) -> Result<(), E>
     where
-        D: FnMut(u32, T) -> Result<(), OutputError>,
+        D: FnMut(u32, T) -> Result<(), E>,
+        E: From<CycleError>,
     {
-        if let Err(status) = self.validate_emissions(emissions) {
+        if let Err(error) = self.validate_emissions(emissions) {
             emissions.clear();
-            return self.fail(status);
+            return Err(self.failed(error).into());
         }
 
         self.health.iterations = self.health.iterations.wrapping_add(1);
@@ -405,16 +406,13 @@ impl CycleRuntime {
                 continue;
             };
             self.health.output_failures = self.health.output_failures.wrapping_add(1);
-            return Self::failure(match error {
-                OutputError::PoolExhausted => STATUS_POOL_EXHAUSTED,
-                OutputError::Failure(status) => status,
-            });
+            return Err(error);
         }
         Ok(())
     }
 
     /// Check every staged message against its output's count and payload limit.
-    fn validate_emissions<T>(&mut self, emissions: &[StagedMessage<T>]) -> Result<(), i32> {
+    fn validate_emissions<T>(&mut self, emissions: &[StagedMessage<T>]) -> Result<(), CycleError> {
         let mut budget = EmissionBudget::new(&self.outputs, &mut self.output_counts);
         emissions.iter().try_for_each(|staged| budget.admit(staged.output, staged.len))
     }
@@ -446,7 +444,7 @@ impl CycleRuntime {
         clock: CaptureClock,
         sent_through: Option<u64>,
         time: CycleTime,
-    ) -> Result<(), i32> {
+    ) -> Result<(), CycleError> {
         for (first, slot) in self.bindings.iter().enumerate() {
             let Some(history) = slot.history.as_ref() else {
                 if let Some(capture) = self.captures.get_mut(first) {
@@ -467,7 +465,7 @@ impl CycleRuntime {
                     continue;
                 }
                 if let Some(port) = self.triggers.iter().position(|&trigger| trigger == index) {
-                    let step = time.trigger_step.ok_or(STATUS_INVALID_ARGUMENT)?;
+                    let step = time.trigger_step.ok_or(CycleError::InvalidArgument)?;
                     let options = other.options;
                     capture.capture_trigger(&guard, options, step.fires(port), clock);
                     // The schedule found the port silent; the capture clock may read a
@@ -493,11 +491,15 @@ impl CycleRuntime {
     ///
     /// # Errors
     ///
-    /// Returns `STATUS_INVALID_ARGUMENT` if `index` names no binding.
-    pub fn set_supervision(&mut self, index: usize, limits: SupervisionLimits) -> Result<(), i32> {
-        let slot = self.bindings.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+    /// Returns `CycleError::InvalidArgument` if `index` names no binding.
+    pub fn set_supervision(
+        &mut self,
+        index: usize,
+        limits: SupervisionLimits,
+    ) -> Result<(), CycleError> {
+        let slot = self.bindings.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         slot.options.silence_nanos = limits.silence_nanos;
-        let capture = self.captures.get_mut(index).ok_or(STATUS_INVALID_ARGUMENT)?;
+        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         capture.set_supervision(Some(Supervision::new(limits)));
         Ok(())
     }
@@ -559,23 +561,15 @@ impl CycleRuntime {
         self.captures.get_mut(index)?.supervision_mut()
     }
 
-    fn fail(&mut self, status: i32) -> Result<(), i32> {
-        Err(self.failed(status))
-    }
-
-    /// Count one failed iteration and return its status.
-    fn failed(&mut self, status: i32) -> i32 {
+    /// Count one failed iteration.
+    fn count_failure(&mut self) {
         self.health.callback_failures = self.health.callback_failures.wrapping_add(1);
-        Self::nonzero(status)
     }
 
-    fn failure(status: i32) -> Result<(), i32> {
-        Err(Self::nonzero(status))
-    }
-
-    /// A failure never reports success: status 0 becomes `STATUS_BACKEND`.
-    const fn nonzero(status: i32) -> i32 {
-        if status == 0 { STATUS_BACKEND } else { status }
+    /// Count one failed iteration and return its error.
+    fn failed(&mut self, error: CycleError) -> CycleError {
+        self.count_failure();
+        error
     }
 }
 

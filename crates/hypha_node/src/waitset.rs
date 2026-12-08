@@ -107,6 +107,27 @@ pub struct HyphaWaitSet {
     /// a callback's detach can tell a known registration from an unknown one.
     live: RefCell<Vec<AttachmentId>>,
     input_sources: RefCell<Vec<Weak<crate::cycle::CycleInputSource>>>,
+    /// The identity of this `WaitSet` in the process.
+    id: WaitSetId,
+}
+
+/// A `WaitSet`'s identity in this process. Never reused while the process lives, unlike
+/// the `WaitSet`'s address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WaitSetId(u64);
+
+impl WaitSetId {
+    /// The identity as a number, unique in the process.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// A new identity, unique in the process.
+    pub(crate) fn next() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
 }
 
 /// The cycles a `WaitSet` owns; nothing holds a cycle's address, so it may move in the list.
@@ -229,9 +250,15 @@ impl HyphaWaitSet {
         &self.node
     }
 
-    /// The address of the node, as its endpoints record it; compared, never dereferenced.
-    pub(crate) fn node_address(&self) -> usize {
-        Arc::as_ptr(&self.node) as usize
+    /// The identity of the node, as its endpoints record it.
+    pub(crate) fn node_id(&self) -> crate::node::NodeId {
+        self.node.id
+    }
+
+    /// The identity of this `WaitSet` in the process.
+    #[must_use]
+    pub fn id(&self) -> WaitSetId {
+        self.id
     }
 
     /// The cycles, shared. `InvalidState` while a configuration call holds them.
@@ -500,7 +527,7 @@ impl Registration {
 impl Drop for HyphaWaitSet {
     fn drop(&mut self) {
         let node = self.node();
-        node.timeline.leave(node, std::ptr::from_ref(self) as usize);
+        node.timeline.leave(node, self.id);
         // A run's end takes every timer attached during it; any left here goes the same way.
         let attached = self.run_attaches.get_mut().pending.iter_mut();
         for registration in self.registrations.get_mut().iter_mut().chain(attached) {

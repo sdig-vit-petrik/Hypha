@@ -2,10 +2,10 @@
 #![cfg(test)]
 
 mod common;
-use common::RunIteration;
+use common::{RunIteration, TestError};
 use hypha_cycle::{
-    BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleHistory, CycleRuntime,
-    CycleTime, InputVerdict, OutputError, QueueOverflowPolicy, SampleOrigin,
+    BindingCapture, BindingOptions, CaptureClock, CaptureMode, CycleError, CycleHistory,
+    CycleRuntime, CycleTime, InputVerdict, QueueOverflowPolicy, SampleOrigin,
 };
 use std::sync::{Arc, Mutex};
 
@@ -229,14 +229,14 @@ fn production_driver_latches_ignored_emission_error_before_any_send() {
         Some(0),
         |_, _| {
             // The FFI emitter latches an error even when its callback ignores it.
-            Err(13)
+            Err(TestError::Code(13))
         },
         |_, _| {
             send_count += 1;
             Ok(())
         },
     );
-    assert_eq!(result, Err(13));
+    assert_eq!(result, Err(TestError::Code(13)));
     assert_eq!(send_count, 0);
     assert_eq!(runtime.health().output_attempts, 0);
     assert_eq!(runtime.health().callback_failures, 1);
@@ -262,12 +262,12 @@ fn publication_failure_preserves_prior_sends_without_counting_a_callback_failure
         |index, _| {
             sends.push(index);
             if index == 1 {
-                return Err(OutputError::Failure(6));
+                return Err(TestError::Code(6));
             }
             Ok(())
         },
     );
-    assert_eq!(result, Err(6));
+    assert_eq!(result, Err(TestError::Code(6)));
     assert_eq!(sends, [0, 1]);
     assert_eq!(runtime.health().iterations, 1);
     assert_eq!(runtime.health().output_attempts, 2);
@@ -354,7 +354,7 @@ fn negative_capture_time_and_any_oversized_output_fail_before_dispatch() {
                 Ok(())
             },
         ),
-        Err(1)
+        Err(TestError::Cycle(CycleError::InvalidArgument))
     );
     assert_eq!(runtime.binding_capture(0).map(|capture| capture.samples.len()), Some(0));
 
@@ -374,7 +374,7 @@ fn negative_capture_time_and_any_oversized_output_fail_before_dispatch() {
                 Ok(())
             },
         ),
-        Err(4)
+        Err(TestError::Cycle(CycleError::TooLarge))
     );
     assert_eq!(sends, 0);
     assert_eq!(runtime.health().output_attempts, 0);

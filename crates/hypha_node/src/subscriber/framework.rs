@@ -31,7 +31,7 @@ pub(crate) fn create_framework_subscriber(
         refused: AtomicU64::new(0),
     });
     Ok(Box::new(HyphaSubscriber {
-        owner_node: 0,
+        owner_node: None,
         topic: topic.to_owned(),
         data_type: data_type.to_owned(),
         port,

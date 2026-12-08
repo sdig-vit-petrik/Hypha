@@ -321,7 +321,7 @@ fn a_steady_state_run_iteration_allocates_nothing() {
                     || 0,
                     Some(0),
                     &mut emissions,
-                    |_, _, _, _| Ok(()),
+                    |_, _, _, _| Ok::<(), hypha_cycle::CycleError>(()),
                     |_, ()| Ok(()),
                 )
                 .expect("iteration");

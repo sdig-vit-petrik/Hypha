@@ -75,8 +75,8 @@ pub trait Timeline: Send + Sync {
     /// Offer the turn's progress after its steps ran at `now`.
     fn end_turn(&self, turn: &mut Turn<'_, '_>, mark: Option<TurnMark>, now: hypha_time::Time);
 
-    /// Forget the `WaitSet` at `waitset`: it stopped or was dropped.
-    fn leave(&self, node: &HyphaNode, waitset: usize);
+    /// Forget the `WaitSet` `waitset`: it stopped or was dropped.
+    fn leave(&self, node: &HyphaNode, waitset: crate::waitset::WaitSetId);
 
     /// Prepare `node` for a cycle it commits on simulated time.
     ///
@@ -302,7 +302,7 @@ impl Timeline for HostTime {
 
     fn end_turn(&self, _turn: &mut Turn<'_, '_>, _mark: Option<TurnMark>, _now: hypha_time::Time) {}
 
-    fn leave(&self, _node: &HyphaNode, _waitset: usize) {}
+    fn leave(&self, _node: &HyphaNode, _waitset: crate::waitset::WaitSetId) {}
 
     fn commit(&self, _node: &HyphaNode) -> Result<(), Error> {
         Ok(())

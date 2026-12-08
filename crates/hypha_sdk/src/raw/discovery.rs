@@ -2,7 +2,7 @@
 
 use super::{NodeInfo, TopicInfo};
 use crate::ffi;
-use crate::status::{named_error, numbered_error};
+use crate::status::named_error;
 
 /// The domain of this process, or an empty string for the domain "none".
 ///
@@ -28,7 +28,7 @@ pub fn list_nodes() -> Result<Vec<NodeInfo>, String> {
             is_alive: node.alive,
         });
     };
-    ffi::list_nodes(&mut collect).map_err(|error| numbered_error("node listing failed", error))?;
+    ffi::list_nodes(&mut collect).map_err(|error| named_error("node listing failed", error))?;
     Ok(found)
 }
 
@@ -48,7 +48,7 @@ pub(super) fn list_topic_ports(node: &ffi::HyphaNode) -> Result<Vec<TopicInfo>, 
         });
     };
     ffi::list_service_ports(node, &mut collect)
-        .map_err(|error| numbered_error("topic listing failed", error))?;
+        .map_err(|error| named_error("topic listing failed", error))?;
     Ok(topics)
 }
 
@@ -68,7 +68,7 @@ impl GraphWatch {
     /// # Errors
     /// Returns a message when the notification service cannot be read.
     pub fn changed(&self) -> Result<bool, String> {
-        self.watch.changed().map_err(|error| numbered_error("graph event failed", error))
+        self.watch.changed().map_err(|error| named_error("graph event failed", error))
     }
 }
 
@@ -79,12 +79,12 @@ impl GraphWatch {
     /// # Errors
     /// Returns a message when the notification service cannot be read.
     pub fn wait(&self, timeout: std::time::Duration) -> Result<bool, String> {
-        self.watch.wait(timeout).map_err(|error| numbered_error("graph event failed", error))
+        self.watch.wait(timeout).map_err(|error| named_error("graph event failed", error))
     }
 }
 
 pub(super) fn open_graph_watch(node: &ffi::HyphaNode) -> Result<GraphWatch, String> {
     ffi::graph_watch(node)
         .map(|watch| GraphWatch { watch })
-        .map_err(|error| numbered_error("cannot watch the graph", error))
+        .map_err(|error| named_error("cannot watch the graph", error))
 }

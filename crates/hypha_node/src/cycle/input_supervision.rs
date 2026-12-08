@@ -93,7 +93,7 @@ pub fn cycle_bind_input_supervision(
     registration
         .runtime
         .set_supervision(index, limits)
-        .map_err(|status| (Error::from_code(status), String::new()))?;
+        .map_err(|status| (Error::from(status), String::new()))?;
     Ok(Some(HyphaInputSupervisionResult {
         attached: 1,
         limits: HyphaSupervisionLimits::from(limits),

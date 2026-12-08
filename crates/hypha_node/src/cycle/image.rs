@@ -222,7 +222,7 @@ pub fn emission_reserve<'view>(
         return Err(latch(view, Error::InvalidState));
     }
     if let Err(status) = view.budget.admit(output_index, len) {
-        return Err(latch(view, Error::from_code(status)));
+        return Err(latch(view, Error::from(status)));
     }
     if view.emissions.try_reserve(1).is_err() {
         // COVERAGE: growing the list by one fails only when the allocator is out of memory;
@@ -303,7 +303,7 @@ pub fn emission_lend<'view>(
     if let Some(error) = view.error {
         return Err(error);
     }
-    view.budget.admit(output_index, capacity).map_err(Error::from_code)?;
+    view.budget.admit(output_index, capacity).map_err(Error::from)?;
     let index = hypha_cycle::widen(output_index);
     let lent = match &view.outputs {
         CycleOutputs::Live(outputs) => {

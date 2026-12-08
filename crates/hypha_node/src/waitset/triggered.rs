@@ -70,7 +70,7 @@ impl TriggeredCycle {
     /// Read the stamps each trigger port of `cycle` holds.
     fn read_pending(&mut self, cycle: &Cycle) -> Result<(), Error> {
         let step = cycle.step_ref()?;
-        step.runtime.pending_trigger_stamps(&mut self.pending).map_err(Error::from_code)
+        step.runtime.pending_trigger_stamps(&mut self.pending).map_err(Error::from)
     }
 
     /// Admit the events of this turn on `clock` into `events`.
@@ -165,22 +165,14 @@ impl<'a> CallbackDispatcher<'a> {
                     // A newer sample of a newest-only port is due with it: consumed and
                     // counted as a work-limit drop of that port, with no step.
                     let passed = hypha_cycle::Passed::Superseded;
-                    cycle
-                        .step_mut()?
-                        .runtime
-                        .pass_trigger(port, passed)
-                        .map_err(Error::from_code)?;
+                    cycle.step_mut()?.runtime.pass_trigger(port, passed).map_err(Error::from)?;
                     continue;
                 }
                 TriggerEvent::Late { port, .. } => {
                     // Older than its port's limit, or stamped before its port's last step:
                     // consumed and counted as an age rejection of that port, with no step.
                     let passed = hypha_cycle::Passed::Late;
-                    cycle
-                        .step_mut()?
-                        .runtime
-                        .pass_trigger(port, passed)
-                        .map_err(Error::from_code)?;
+                    cycle.step_mut()?.runtime.pass_trigger(port, passed).map_err(Error::from)?;
                     continue;
                 }
             };
