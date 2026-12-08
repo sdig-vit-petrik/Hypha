@@ -77,6 +77,29 @@ fn ring_every_entry_is_taken_once() {
     });
 }
 
+/// A push into a full ring of two entries evicts one and appends one: the ring holds an
+/// entry at every moment. A pop that reads `head` before the push and `tail` after it must
+/// not take the ring for an empty or a corrupt one, and `is_empty` must say no (#743). A
+/// ring of one entry is no model of this: it is empty between the eviction and the append.
+#[test]
+fn ring_a_full_ring_is_never_seen_empty_while_a_push_evicts() {
+    model(|| {
+        let shared = words(ring_words(2));
+        let ring = Ring::new(&shared).expect("ring");
+        ring.push(2, 0, |_| {});
+        ring.push(2, 1, |_| {});
+        let consumer_words = Arc::clone(&shared);
+        let consumer = thread::spawn(move || {
+            let ring = Ring::new(&consumer_words).expect("ring");
+            (ring.is_empty(), ring.pop())
+        });
+        ring.push(2, 2, |_| {});
+        let (empty, popped) = consumer.join().expect("consumer");
+        assert!(!empty, "the ring held an entry at every moment");
+        assert!(popped.is_some(), "and the pop took one");
+    });
+}
+
 /// SHM-R3: the payload written before a push is the one the subscriber reads after
 /// the pop. Each push names a slot of its own, so only the push/pop ordering can make
 /// the read correct.

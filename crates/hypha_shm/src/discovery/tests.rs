@@ -269,6 +269,41 @@ fn a_listing_leaves_out_a_stream_whose_name_its_directory_does_not_match() {
     std::fs::remove_dir_all(directory).expect("remove");
 }
 
+/// A damaged segment that names another stream is removed with its dead node's ports, and
+/// the schema record of the stream it names, which is live, stays (#743).
+#[test]
+fn a_reclaim_of_a_stream_that_names_another_leaves_the_other_record() {
+    use std::os::unix::fs::FileExt;
+
+    install();
+    let directory = domain_directory("misnamed");
+    let registry = Registry::lock(&directory, Access::Write).expect("lock");
+    let alive = NodeFile::register(&registry, "lidar").expect("node");
+    dead_node(&directory, 90, "camera");
+    let damaged = open(&registry, &stream());
+    damaged.add_publisher(&registry, 90, 11, false).expect("publisher");
+    let other = Stream { topic: "/scan".to_owned(), schema_hash: 7 };
+    open(&registry, &other).add_publisher(&registry, alive.id(), 12, false).expect("publisher");
+    let record = crate::schema::record_path_in(&directory, &other.topic, other.schema_hash);
+    std::fs::create_dir_all(record.parent().expect("parent")).expect("create");
+    std::fs::write(&record, b"").expect("record");
+    let ctl = damaged.directory().join("ctl");
+    let bytes = std::fs::read(&ctl).expect("read");
+    let at = bytes.windows(4).position(|window| window == b"odom").expect("the name");
+    let file = std::fs::OpenOptions::new().write(true).open(&ctl).expect("open");
+    file.write_all_at(b"scan", u64::try_from(at).expect("offset")).expect("damage the name");
+    let damaged_dir = damaged.directory().to_path_buf();
+    drop(damaged);
+
+    reclaim_dead_nodes(&registry, "camera").expect("reclaim");
+
+    assert!(!damaged_dir.exists(), "the stream of the dead node is removed");
+    assert!(record.exists(), "the record of the stream it named stays");
+    let line = format!("the stream {} named another stream", damaged_dir.display());
+    assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
+    std::fs::remove_dir_all(directory).expect("remove");
+}
+
 /// A reclaim finds what it removes already gone: no streams directory, a stream with no
 /// segment, a port whose segment file is not there.
 #[test]

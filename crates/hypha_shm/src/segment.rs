@@ -15,8 +15,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_core::port::PortError;
 use hypha_sys::shm::{AtomicMapping, ReadMapping, SlotPool};
+use hypha_wire::frame::FrameHeader;
 
-use crate::layout::{FRAME_HEADER_BYTES, PUBLISHER_MAGIC, SegmentShape, WORD, segment};
+use crate::control::corrupted;
+use crate::layout::{PUBLISHER_MAGIC, SegmentShape, WORD, segment};
 use crate::masks::Masks;
 use crate::registry::{create_private, failed};
 use crate::ring::Ring;
@@ -112,7 +114,17 @@ impl Segment {
         let path = stream.join(name);
         let file = match create_private(&path) {
             Ok(file) => file,
-            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            // macOS answers `EINVAL` in place of `ENOENT` for a directory that its last
+            // port is removing at this moment: with a name and flags that are always
+            // valid, it says the same thing.
+            Err(cause)
+                if matches!(
+                    cause.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+                ) =>
+            {
+                return Ok(None);
+            }
             Err(cause) => return Err(failed("cannot create a publisher segment", cause)),
         };
         let temporary = Temporary { path, placed: false };
@@ -126,8 +138,8 @@ impl Segment {
         if let Err(cause) = sized {
             log::error!(target: "hypha/transport",
                 "hypha_shm: cannot reserve {reserve_bytes} bytes of shared memory for a \
-                 publisher of {}: {cause}; free /dev/shm",
-                stream.display());
+                 publisher of {}: {cause}; free {}",
+                stream.display(), crate::domain::SHARED_MEMORY_ROOT);
             return Err(PortError::ResourceLimit);
         }
         let header = [
@@ -185,8 +197,9 @@ impl Segment {
     /// is no more than a claim.
     ///
     /// # Errors
-    /// [`PortError::Backend`] for a segment that cannot be mapped, is not one of this build
-    /// or states another shape than its stream.
+    /// [`PortError::Backend`] with [`crate::control::BACKEND_CORRUPTED`] for a segment that
+    /// is not one of this build or states another shape than its stream, with the code of
+    /// the registry for one that cannot be opened or mapped now.
     pub(crate) fn open(
         stream: &Path,
         port: u64,
@@ -212,10 +225,7 @@ impl Segment {
             )
         };
         if u64::try_from(word(segment::MAGIC)).ok() != Some(PUBLISHER_MAGIC) {
-            return Err(failed(
-                "a publisher segment",
-                format!("{} has no publisher magic", path.display()),
-            ));
+            return Err(corrupted(&path, "has no publisher magic"));
         }
         let page = usize::try_from(hypha_sys::shm::page_size()).unwrap_or(4096);
         let shape = SegmentShape {
@@ -226,14 +236,11 @@ impl Segment {
             page,
         };
         if shape.payload_offset() != word(segment::PAYLOAD_OFFSET)
-            || shape.slot_size < FRAME_HEADER_BYTES
+            || shape.slot_size < FrameHeader::ENCODED_LEN
             || shape.subscribers != subscribers
             || shape.ring_capacity != ring_capacity
         {
-            return Err(failed(
-                "a publisher segment",
-                format!("{} has another layout", path.display()),
-            ));
+            return Err(corrupted(&path, "has another layout"));
         }
         let control = AtomicMapping::map(&file, 0, shape.payload_offset())
             .map_err(|cause| failed("cannot map a publisher segment", cause))?;
@@ -272,11 +279,6 @@ impl Segment {
         let start =
             self.shape.rings_at().checked_add(index.checked_mul(self.shape.ring_words())?)?;
         Ring::new(self.control.atomics_u64(start.checked_mul(WORD)?, self.shape.ring_words())?)
-    }
-
-    /// The word that holds the latched slot plus one, 0 for none.
-    pub(crate) fn latch(&self) -> Option<&AtomicU64> {
-        self.control.atomics_u64(segment::LATCH.saturating_mul(WORD), 1)?.first()
     }
 
     /// Every word of the control part, for the fault tests to write into.
@@ -408,7 +410,8 @@ mod tests {
         assert!(Segment::prepare(&directory, shape(), 64, false).expect("prepare").is_none());
     }
 
-    /// A segment a subscriber cannot trust is refused with code 0 and a line that names it.
+    /// A segment a subscriber cannot open now is refused with code 0, one that is not of
+    /// this build with code 22, which a subscriber does not try again; a line names each.
     #[test]
     fn a_segment_that_is_absent_unreadable_or_not_of_this_build_is_refused() {
         install();
@@ -431,10 +434,10 @@ mod tests {
             patch_word(&path, word, value);
             assert_eq!(
                 Segment::open(&directory, port, 2, 2).err(),
-                Some(PortError::Backend(0)),
+                Some(PortError::Backend(crate::control::BACKEND_CORRUPTED)),
                 "{what}"
             );
-            let line = format!("{} {what}", path.display());
+            let line = format!("{}: {what}", path.display());
             assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
         }
         std::fs::remove_dir_all(directory).expect("remove");

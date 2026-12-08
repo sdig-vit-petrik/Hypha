@@ -36,12 +36,12 @@ pub use types::{
 
 pub(crate) use source::CycleInputSource;
 pub(crate) use source::{check_input_publishers, drain_inputs};
-pub(crate) use state::InputCounts;
 pub use state::{Cycle, DriverSetup};
 pub use state::{
     CycleId, CycleSnapshots, CycleStepHandler, cycle_binding, cycle_expect_participant,
     cycle_health, cycle_set_clock_driver,
 };
+pub(crate) use state::{CycleList, InputCounts};
 pub use step_cycle::{HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create};
 pub use tick::cycle_tick;
 pub(crate) use tick::{report_time_base, step_begin, step_end, step_run};

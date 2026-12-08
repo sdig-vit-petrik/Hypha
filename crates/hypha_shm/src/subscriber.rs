@@ -17,7 +17,7 @@ use hypha_wire::frame::{FrameHeader, TopicCode, message_bytes};
 
 use crate::control::{Control, stream_directory};
 use crate::domain::MAX_BORROWED_SAMPLES;
-use crate::layout::{FRAME_HEADER_BYTES, PortState, decode_header, subscriber_entry};
+use crate::layout::{PortState, subscriber_entry};
 use crate::locked;
 use crate::registry::{Access, Registry};
 use crate::segment::Segment;
@@ -51,6 +51,32 @@ struct Ports {
     epoch: u64,
     /// Sorted by id. A port no longer in the table stays until its ring is empty.
     readers: Vec<(Arc<PortReader>, bool)>,
+    /// The listed ports whose segment could not be opened, to open again.
+    unread: Vec<Unread>,
+}
+
+/// The most receives between two tries to open a port that could not be opened.
+const MAX_OPEN_INTERVAL: u32 = 1024;
+
+/// A listed port whose segment could not be opened.
+///
+/// A failure that can pass (no descriptor, no memory) is tried again at the next receive,
+/// then after twice as many receives each time, up to [`MAX_OPEN_INTERVAL`]: it costs a few
+/// samples' delay, and one that stays costs one `open` in a thousand receives. A segment
+/// that is not of this build is not tried again.
+#[derive(Debug)]
+struct Unread {
+    id: u64,
+    /// Receives since the last try.
+    skipped: u32,
+    /// Receives to let pass before the next try; `None` for a segment not of this build.
+    interval: Option<u32>,
+}
+
+impl Unread {
+    fn is_due(&self) -> bool {
+        self.interval.is_some_and(|interval| self.skipped >= interval)
+    }
 }
 
 /// One stream a subscriber reads: its table entry, held until every sample drops.
@@ -117,46 +143,91 @@ impl StreamReader {
     fn new(entry: StreamEntry) -> Self {
         Self {
             entry: Arc::new(entry),
-            ports: Mutex::new(Ports { epoch: u64::MAX, readers: Vec::new() }),
+            ports: Mutex::new(Ports { epoch: u64::MAX, readers: Vec::new(), unread: Vec::new() }),
         }
     }
 
-    /// Read the publisher table again when it changed.
+    /// Read the publisher table again when it changed, and open again the ports that could
+    /// not be opened and are due.
     fn refresh(&self, ports: &mut Ports) {
         let control = &self.entry.control;
         let epoch = control.publisher_epoch();
-        if epoch == ports.epoch {
+        for port in &mut ports.unread {
+            port.skipped = port.skipped.saturating_add(1);
+        }
+        let due: Vec<u64> =
+            ports.unread.iter().filter(|port| port.is_due()).map(|port| port.id).collect();
+        if epoch == ports.epoch && due.is_empty() {
             return;
         }
-        ports.epoch = epoch;
-        let listed: Vec<u64> = control
-            .publishers()
-            .filter(|entry| matches!(entry.state, PortState::Active | PortState::Retired))
-            .map(|entry| entry.port)
-            .collect();
-        for (reader, listed_now) in &mut ports.readers {
-            *listed_now = listed.contains(&reader.id);
-        }
-        for id in listed {
-            if ports.readers.iter().any(|(reader, _)| reader.id == id) {
-                continue;
+        if epoch != ports.epoch {
+            ports.epoch = epoch;
+            let listed: Vec<u64> = control
+                .publishers()
+                .filter(|entry| matches!(entry.state, PortState::Active | PortState::Retired))
+                .map(|entry| entry.port)
+                .collect();
+            for (reader, listed_now) in &mut ports.readers {
+                *listed_now = listed.contains(&reader.id);
             }
-            match Segment::open(
-                control.directory(),
-                id,
-                control.subscriber_slots(),
-                control.max_depth(),
-            ) {
-                Ok(Some((segment, payload))) => {
-                    let reader = PortReader { id, segment, payload, borrowed: AtomicUsize::new(0) };
-                    ports.readers.push((Arc::new(reader), true));
+            ports.unread.retain(|port| listed.contains(&port.id));
+            for id in listed {
+                let known = ports.readers.iter().any(|(reader, _)| reader.id == id)
+                    || ports.unread.iter().any(|port| port.id == id);
+                if !known {
+                    self.open_port(ports, id);
                 }
-                Ok(None) => {}
-                Err(_) => log::warn!(target: "hypha/transport",
-                    "hypha_shm: topic '{}': publisher port {id} cannot be read and is skipped", self.entry.topic),
+            }
+        }
+        for id in due {
+            if ports.unread.iter().any(|port| port.id == id) {
+                self.open_port(ports, id);
             }
         }
         ports.readers.sort_by_key(|(reader, _)| reader.id);
+    }
+
+    /// Open the segment of the listed port `id`. A segment that cannot be opened is kept as
+    /// unread and tried again ([`Unread`]); the first failure and the recovery each log a line.
+    fn open_port(&self, ports: &mut Ports, id: u64) {
+        let unread = ports.unread.iter().position(|port| port.id == id);
+        let control = &self.entry.control;
+        let opened =
+            Segment::open(control.directory(), id, control.subscriber_slots(), control.max_depth());
+        match opened {
+            Ok(Some((segment, payload))) => {
+                let reader = PortReader { id, segment, payload, borrowed: AtomicUsize::new(0) };
+                ports.readers.push((Arc::new(reader), true));
+                if let Some(at) = unread {
+                    ports.unread.swap_remove(at);
+                    log::info!(target: "hypha/transport",
+                        "hypha_shm: topic '{}': publisher port {id} is read again", self.entry.topic);
+                }
+            }
+            Ok(None) => {
+                if let Some(at) = unread {
+                    ports.unread.swap_remove(at);
+                }
+            }
+            Err(PortError::Backend(crate::control::BACKEND_CORRUPTED)) => {
+                ports.unread.push(Unread { id, skipped: 0, interval: None });
+                log::warn!(target: "hypha/transport",
+                    "hypha_shm: topic '{}': publisher port {id} cannot be read and is skipped", self.entry.topic);
+            }
+            Err(_) => {
+                if let Some(port) = unread.and_then(|at| ports.unread.get_mut(at)) {
+                    port.skipped = 0;
+                    port.interval = port
+                        .interval
+                        .map(|interval| interval.saturating_mul(2).min(MAX_OPEN_INTERVAL));
+                } else {
+                    ports.unread.push(Unread { id, skipped: 0, interval: Some(1) });
+                    log::warn!(target: "hypha/transport",
+                        "hypha_shm: topic '{}': publisher port {id} cannot be read now; its samples \
+                         wait, and it is opened again at later receives", self.entry.topic);
+                }
+            }
+        }
     }
 
     /// The next sample of this stream that is not history of an unlatched publisher.
@@ -535,7 +606,7 @@ impl Sample {
     /// [`hypha_wire::frame::verify`] against [`Self::topic_code`] and [`Self::payload`].
     #[must_use]
     pub fn header(&self) -> FrameHeader {
-        decode_header(self.port.slot_bytes(self.slot).unwrap_or_default())
+        FrameHeader::read_from(self.port.slot_bytes(self.slot).unwrap_or_default())
     }
 
     /// The message bytes: the first `payload_len` bytes after the header. A header that
@@ -543,7 +614,10 @@ impl Sample {
     #[must_use]
     pub fn payload(&self) -> &[u8] {
         let bytes = self.port.slot_bytes(self.slot).unwrap_or_default();
-        message_bytes(&decode_header(bytes), bytes.get(FRAME_HEADER_BYTES..).unwrap_or_default())
+        message_bytes(
+            &FrameHeader::read_from(bytes),
+            bytes.get(FrameHeader::ENCODED_LEN..).unwrap_or_default(),
+        )
     }
 }
 
@@ -565,163 +639,4 @@ pub(crate) type EntryHandle = Weak<StreamEntry>;
     clippy::indexing_slicing,
     reason = "a failed setup is a test failure"
 )]
-mod tests {
-    use std::path::PathBuf;
-    use std::sync::atomic::Ordering;
-
-    use hypha_core::port::qos::SubscriberSlots;
-    use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
-    use hypha_testkit::unique_name;
-    use hypha_wire::frame::FrameMetadata;
-
-    use super::candidate_streams;
-    use crate::layout::subscriber_entry;
-    use crate::registry::{Access, Registry};
-    use crate::segment::Segment;
-    use crate::test_log::{install, logged};
-    use crate::transport::Transport;
-    use crate::waitset::Trigger;
-
-    fn declared() -> QosRequest {
-        QosRequest::Declared(QosPolicy::new("subscriber_unit", 2, 2, 2))
-    }
-
-    /// A wake-up address is written into the entry its subscriber still holds, and into no
-    /// entry another subscriber took over in the meantime.
-    #[test]
-    fn a_waitset_leaves_an_entry_that_was_taken_over_alone() {
-        let transport = Transport::with_name(&unique_name("takeover")).expect("transport");
-        let topic = format!("/{}", unique_name("takeover"));
-        let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
-        let subscriber = transport.subscribe(&spec).expect("subscriber");
-        let entry = &subscriber.streams[0].entry;
-        let waker = |entry: &super::StreamEntry| {
-            let words = entry.control.subscriber_words(entry.index).expect("words");
-            words[subscriber_entry::WAKER].load(Ordering::Acquire)
-        };
-
-        let mut waitset = transport.waitset("takeover").expect("waitset");
-        let attached =
-            waitset.attach(subscriber.open_listeners().expect("listeners"), Trigger::Event);
-        assert!(attached.is_ok());
-        assert_ne!(waker(entry), 0, "the entry holds its WaitSet's address");
-
-        let registry = Registry::lock(entry.session.directory(), Access::Write).expect("lock");
-        entry.control.remove_subscriber(&registry, entry.index);
-        let (index, generation) = entry
-            .control
-            .add_subscriber(&registry, 99, 99, 1, SubscriberSlots::Unsplit, &topic)
-            .expect("another subscriber takes the slot");
-        drop(registry);
-        assert_eq!(index, entry.index);
-        assert_ne!(generation, entry.generation);
-
-        let mut second = transport.waitset("takeover").expect("waitset");
-        second
-            .attach(subscriber.open_listeners().expect("listeners"), Trigger::Event)
-            .expect("attach");
-        assert_eq!(waker(entry), 0, "the new holder's entry was not written");
-        drop((waitset, second));
-        assert_eq!(waker(entry), 0, "nor cleared by a WaitSet that never owned it");
-    }
-
-    /// While another process holds the registry lock, the endpoints that cannot take it give
-    /// up after the lock timeout: a subscriber and a publisher leave their table entries to
-    /// `hypha clean` and say so, and a `WaitSet` is refused with the lock's error code.
-    #[test]
-    fn endpoints_give_up_on_a_registry_lock_that_stays_held() {
-        install();
-        let transport = Transport::with_name(&unique_name("lock_held")).expect("transport");
-        let topic = format!("/{}", unique_name("lock_held"));
-        let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
-        let subscriber = transport.subscribe(&spec).expect("subscriber");
-        let publisher = transport.publish(&spec).expect("publisher");
-        let directory = subscriber.streams[0].entry.session.directory().to_path_buf();
-        let entry_index = subscriber.streams[0].entry.index;
-        let control = std::sync::Arc::clone(&subscriber.streams[0].entry.control);
-
-        let registry = Registry::lock(&directory, Access::Write).expect("lock");
-        let refused = std::thread::scope(|scope| {
-            let dropped_subscriber = scope.spawn(|| drop(subscriber));
-            let dropped_publisher = scope.spawn(|| drop(publisher));
-            let refused = transport.waitset("lock_held").err();
-            dropped_subscriber.join().expect("the subscriber drops");
-            dropped_publisher.join().expect("the publisher drops");
-            refused
-        });
-        assert_eq!(refused, Some(PortError::Backend(crate::registry::BACKEND_LOCK_TIMEOUT)));
-        assert!(control.subscriber(entry_index).is_some(), "the entry stays for `hypha clean`");
-        let lines = [
-            format!("the subscriber entry of topic '{topic}' stays until `hypha clean`"),
-            format!("the ports of topic '{topic}' stay until `hypha clean`"),
-        ];
-        for line in lines {
-            assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
-        }
-        drop(registry);
-    }
-
-    /// A ring that names a slot outside the pool loses that entry with a line; the entries
-    /// after it are still read.
-    #[test]
-    fn a_ring_entry_outside_the_pool_is_skipped_and_the_next_is_read() {
-        install();
-        let transport = Transport::with_name(&unique_name("bad_slot")).expect("transport");
-        let topic = format!("/{}", unique_name("bad_slot"));
-        let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
-        let subscriber = transport.subscribe(&spec).expect("subscriber");
-        let publisher = transport.publish(&spec).expect("publisher");
-        let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
-        let metadata = FrameMetadata {
-            schema_hash: 1,
-            publisher_id: 1,
-            sequence: 0,
-            transport_sent_nanos: now,
-            framework_sent_nanos: now,
-        };
-        let send = |byte: u8| {
-            let mut loan = publisher.loan(1).expect("loan");
-            loan.as_mut_bytes()[0] = byte;
-            loan.send_frame(metadata, 0).expect("send");
-        };
-        send(1);
-        let first = subscriber.try_receive().expect("receive").expect("the first sample");
-        assert_eq!(first.payload(), [1]);
-        drop(first);
-
-        let entry = &subscriber.streams[0].entry;
-        let port = entry.control.publishers().next().expect("the publisher's port").port;
-        let (segment, _payload) = Segment::open(
-            entry.control.directory(),
-            port,
-            entry.control.subscriber_slots(),
-            entry.control.max_depth(),
-        )
-        .expect("open")
-        .expect("present");
-        let ring = segment.ring(entry.index).expect("the subscriber's ring");
-        let outside = u64::try_from(segment.shape().slots).expect("slots");
-        ring.push(2, outside, |_| {});
-        send(2);
-
-        let second = subscriber.try_receive().expect("receive").expect("the next sample");
-        assert_eq!(second.payload(), [2]);
-        let line = format!("topic '{topic}': a ring named a slot outside its pool");
-        assert!(logged(log::Level::Warn, &line), "no line holds '{line}'");
-    }
-
-    /// The streams a pattern can match are those of the streams directory: none before there
-    /// is one, an error when it cannot be listed.
-    #[test]
-    fn a_pattern_finds_no_streams_without_a_directory_and_fails_on_an_unlistable_one() {
-        let directory: PathBuf =
-            std::env::temp_dir().join(format!("hypha_shm_candidates_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("create");
-        let spec = TopicSpec::new("/camera/*").with_type("hypha_test/Data");
-        assert_eq!(candidate_streams(&directory, &spec), Ok(Vec::new()));
-        std::fs::write(directory.join("streams"), b"a file").expect("write");
-        assert_eq!(candidate_streams(&directory, &spec), Err(PortError::Backend(0)));
-        std::fs::remove_dir_all(directory).expect("remove");
-    }
-}
+mod tests;

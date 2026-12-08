@@ -71,16 +71,16 @@ On host time, hypha uses two clocks on purpose so a system clock step never move
 timer, silence limit, or fallback. Under simulated time, every schedule and stamp reads
 the simulated clock.
 
-| Concern | Host time | Simulated time | Rust type (`hypha_time`) |
-|---|---|---|---|
-| `hypha::now()`, message & log stamps | UTC wall clock | Simulated clock | `FrameworkTime` |
-| Replay cuts, simulated deadlines | — | Simulated clock | `FrameworkTime` |
-| `steadyNow()`, `runFor` limit, callback timing | `CLOCK_MONOTONIC` | `CLOCK_MONOTONIC` | `MonotonicTime` |
-| Transport send time, sample age, host timers & fallbacks | `CLOCK_MONOTONIC` | Simulated clock | `MonotonicTime` (host) / `FrameworkTime` (sim) |
+| Concern | Host time | Simulated time |
+|---|---|---|
+| `hypha::now()`, message & log stamps | UTC wall clock | Simulated clock |
+| Replay cuts, simulated deadlines | — | Simulated clock |
+| `steadyNow()`, `runFor` limit, callback timing | `CLOCK_MONOTONIC` | `CLOCK_MONOTONIC` |
+| Transport send time, sample age, host timers & fallbacks | `CLOCK_MONOTONIC` | Simulated clock |
 
-In the Rust core, `MonotonicTime` and `FrameworkTime` have no cross-domain comparison or
-subtraction. A host trigger maps a framework stamp onto the monotonic clock through one
-function: `MonotonicTime::from_framework_stamp(steady, wall, stamp)`.
+The Rust core keeps both clocks as `hypha_time::Time` nanoseconds. A host trigger maps a
+framework stamp onto the monotonic clock in one private function of the trigger schedule
+(`hypha_cycle`): `steady - max(wall - stamp, 0)`.
 
 ```cpp
 hypha::Node node("my_node");

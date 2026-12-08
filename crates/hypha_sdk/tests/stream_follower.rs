@@ -43,6 +43,28 @@ fn a_topic_created_after_the_follower_is_picked_up() {
 
 #[test]
 #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn a_wait_ends_on_a_sample_of_a_followed_stream_and_leaves_it_queued() {
+    let bus = BusNode::new(&unique_name("follow_wait_rt")).expect("bus node");
+    let topic = format!("/{}", unique_name("waited"));
+    let mut publisher = bus
+        .publish_raw(&topic, "std_msgs/Type", "d9d213e8c146065ec958333c617eb1a6", "")
+        .expect("publisher");
+    let mut follower = Following::new(&bus, vec![topic.clone()], StreamSelector::default(), 8);
+    follower.refresh(&bus).expect("refresh");
+    assert_eq!(follower.followed(), 1);
+
+    // The wake listens from the arming on: a sample sent after it ends the next wait, however
+    // long before the wait it came. The limit only guards against a hang.
+    follower.follower.arm(&bus).expect("arm");
+    assert!(publisher.publish(b"hello"));
+    follower.follower.wait(&bus, Duration::from_secs(60)).expect("wait");
+    let sample = follower.next_sample().expect("receive").expect("the wait left the sample");
+    assert_eq!(sample.identity().map(|identity| identity.topic), Some(topic.as_str()));
+    follower.follower.release_wakes(&bus).expect("release");
+}
+
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_topic_outside_the_keys_is_not_followed() {
     let bus = BusNode::new(&unique_name("follow_skip_rt")).expect("bus node");
     let wanted = format!("/{}", unique_name("wanted"));

@@ -20,8 +20,8 @@ pub use configuration::{WaitSetLease, node_default_waitset, waitset_turns};
 pub(crate) use configuration::{WaitSetSlot, attach_framework_input};
 pub mod registrations;
 pub use registrations::{
-    HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, waitset_attach_subscription,
-    waitset_detach,
+    HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, waitset_attach_data_wake,
+    waitset_attach_subscription, waitset_detach,
 };
 pub(crate) use registrations::{attach_cycle_timer, attach_driver_cycle, attach_triggered_cycle};
 pub mod run;
@@ -451,6 +451,9 @@ enum Target {
     Triggered(Box<triggered::TriggeredCycle>),
     /// The listener on a triggered cycle's trigger topic. It only wakes the `WaitSet`.
     TriggerWake,
+    /// The listeners of subscribers that the application reads itself: a sample ends the run
+    /// and is left in its queue.
+    DataWake,
 }
 
 /// The slow-callback diagnostics of one registration, apart from its target.

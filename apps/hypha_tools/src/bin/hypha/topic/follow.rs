@@ -10,6 +10,7 @@ use hypha_tools::stream::{StreamFlags, follow_error_text, follower_title, stream
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The streams of one topic name, followed for the verb `verb`.
 pub(super) struct Followed<'bus> {
@@ -89,6 +90,28 @@ impl<'bus> Followed<'bus> {
                 );
             }
         }
+    }
+
+    /// Blocks up to `timeout` for a sample on a followed stream, on the node's `WaitSet`.
+    ///
+    /// # Errors
+    /// The exit code, after its message, when the wait fails.
+    pub(super) fn wait(&mut self, timeout: Duration) -> Result<(), ExitCode> {
+        self.follower.wait(self.bus, timeout).map_err(|error| {
+            eprintln!("hypha topic {}: {error}", self.verb);
+            ExitCode::FAILURE
+        })
+    }
+
+    /// Makes the streams followed so far end the wait of another `Followed` on the same node.
+    ///
+    /// # Errors
+    /// The exit code, after its message, when the node's `WaitSet` refuses.
+    pub(super) fn arm(&mut self) -> Result<(), ExitCode> {
+        self.follower.arm(self.bus).map_err(|error| {
+            eprintln!("hypha topic {}: {error}", self.verb);
+            ExitCode::FAILURE
+        })
     }
 
     /// The next sample of any followed stream; a receive error is printed and counts as no

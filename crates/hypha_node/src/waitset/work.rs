@@ -225,6 +225,9 @@ impl<'a> CallbackDispatcher<'a> {
         };
         match registration.target {
             Target::Subscription { .. } => {}
+            // The application reads these subscribers itself: the run ends and the sample
+            // stays in the queue.
+            Target::DataWake => return Err(EventOutcome::Stop),
             Target::LatchReplay => {
                 // An endpoint came or went: replay latched topics to a new subscriber.
                 node.transport.replay_latched();
