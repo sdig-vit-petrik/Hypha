@@ -19,7 +19,10 @@ fn domain_file(domain: &str) -> PathBuf {
 fn touch(domain: &str) -> PathBuf {
     let path = domain_file(domain);
     if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory).expect("create the directory");
+        // Mode 0700, as the transport makes a domain directory: a wider one is refused.
+        std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+            .create(directory)
+            .expect("create the directory");
     }
     std::fs::write(&path, b"").expect("create the file");
     path

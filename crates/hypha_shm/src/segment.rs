@@ -9,7 +9,7 @@
 //! subscriber (SHM-D2).
 
 use std::fs::{File, OpenOptions};
-use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 
@@ -18,7 +18,7 @@ use hypha_sys::shm::{AtomicMapping, ReadMapping, SlotPool};
 
 use crate::layout::{FRAME_HEADER_BYTES, PUBLISHER_MAGIC, SegmentShape, WORD, segment};
 use crate::masks::Masks;
-use crate::registry::failed;
+use crate::registry::{create_private, failed};
 use crate::ring::Ring;
 
 /// The path of port `port`'s segment in the stream directory `stream`.
@@ -55,12 +55,7 @@ impl Segment {
     ) -> Result<(Self, SlotPool), PortError> {
         let path = segment_path(stream, port);
         let temporary = stream.join(format!("p{port}.new"));
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
+        let file = create_private(&temporary)
             .map_err(|cause| failed("cannot create a publisher segment", cause))?;
         let total = u64::try_from(shape.total_bytes()).unwrap_or(u64::MAX);
         let control_bytes = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);

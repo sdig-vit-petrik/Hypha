@@ -138,8 +138,11 @@ impl Transport {
     /// # Errors
     /// [`PortError::Backend`] when its bell cannot be created.
     pub fn graph_watch(&self) -> Result<GraphWatch, PortError> {
-        let id = Registry::lock(self.session.directory(), Access::Write)?.next_id()?;
-        let doorbell = Doorbell::bind(self.session.directory(), id)?;
+        let (id, doorbell) = {
+            let registry = Registry::lock(self.session.directory(), Access::Write)?;
+            let id = registry.next_id()?;
+            (id, Doorbell::bind(self.session.directory(), id)?)
+        };
         let mark = self.session.watch_graph(id)?;
         let seen = std::sync::atomic::AtomicU64::new(self.session.graph_epoch());
         Ok(GraphWatch { session: Arc::clone(&self.session), doorbell, _mark: mark, seen })

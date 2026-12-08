@@ -40,6 +40,30 @@ pub(crate) fn open_private(path: &Path, create: bool) -> std::io::Result<File> {
     OpenOptions::new().read(true).write(true).create(create).truncate(false).mode(0o600).open(path)
 }
 
+/// Create a new file of the domain for reading and writing with mode 0600; an existing file
+/// is an error.
+pub(crate) fn create_private(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path)
+}
+
+/// Remove `path`; a file already gone counts as removed.
+pub(crate) fn remove_file_if_present(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(cause) => Err(format!("cannot remove {}: {cause}", path.display())),
+    }
+}
+
+/// The entries of the directory `path`; a directory that is missing has none.
+pub(crate) fn entries_of(path: &Path) -> Result<Vec<std::fs::DirEntry>, String> {
+    match std::fs::read_dir(path) {
+        Ok(entries) => Ok(entries.flatten().collect()),
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(cause) => Err(format!("cannot list {}: {cause}", path.display())),
+    }
+}
+
 /// The registry lock of one domain, held while this value lives.
 #[derive(Debug)]
 pub(crate) struct Registry {
@@ -133,13 +157,8 @@ impl NodeFile {
     pub(crate) fn register(registry: &Registry, name: &str) -> Result<Self, PortError> {
         let id = registry.next_id()?;
         let path = node_path(registry.directory(), id);
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|cause| failed("cannot create the node file", cause))?;
+        let mut file =
+            create_private(&path).map_err(|cause| failed("cannot create the node file", cause))?;
         file.try_lock().map_err(|cause| failed("cannot lock the node file", cause))?;
         let executable = std::env::current_exe()
             .ok()
