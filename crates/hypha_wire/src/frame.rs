@@ -48,7 +48,7 @@ pub struct FrameMetadata {
     pub framework_sent_nanos: u64,
 }
 
-/// The header of one sample, sent as the iceoryx2 user header.
+/// The header of one sample, sent in front of its payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameHeader {
     /// Must equal [`FRAME_MAGIC`].

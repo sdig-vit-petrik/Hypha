@@ -9,7 +9,7 @@ Level ([safety-manual.md](safety-manual.md) §1).
 This specification defines the functional and non-functional requirements for `hypha`.
 
 `hypha` has these goals:
-- Carry ROS 1 messages over iceoryx2 shared memory.
+- Carry ROS 1 messages over shared memory.
 - Give node developers a simple interface in C++ and Rust.
 - Supply command-line tools and introspection of a running system.
 - Support simulated time.

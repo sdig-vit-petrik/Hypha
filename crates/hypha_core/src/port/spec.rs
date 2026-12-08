@@ -10,7 +10,7 @@ use crate::port::error::PortError;
 pub const PUBLISHER_LOANED_SAMPLES: usize = 2;
 
 /// The longest topic name, in bytes without its leading `/`: a stream's service name is
-/// the name with `@` and 16 hex digits of the schema hash, in iceoryx2's 255 bytes.
+/// the name with `@` and 16 hex digits of the schema hash, within 255 bytes.
 pub const MAX_TOPIC_NAME_BYTES: usize = 238;
 
 /// The longest topic name, in bytes without its leading `/`, of an endpoint that names an

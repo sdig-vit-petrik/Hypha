@@ -69,7 +69,7 @@ pub use hypha_core::port::{
     PUBLISHER_LOANED_SAMPLES, PayloadCapacity, QosPolicy, QosRequest, is_cli_node_name,
     topic_matches_pattern,
 };
-pub use hypha_core::{message, parameters};
+pub use hypha_core::{locked, message, parameters};
 pub use hypha_cycle::ResolvedIdentity;
 pub use hypha_msgdef as msgdef;
 pub use hypha_msgs as msgs;

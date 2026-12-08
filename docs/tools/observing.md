@@ -63,8 +63,7 @@ the `imageQos` of `sensor_msgs/Image`: 23 samples of 5039000 bytes, 115897000 by
 - `-v` adds the endpoints the listing counts for free: `/odom  [nav_msgs/Odometry]  1 publisher, 2
   subscribers`. A crashed publisher counts until its node is reclaimed.
 - An empty bus prints nothing on standard output and `no topics on the bus` on standard error.
-- The listing opens each stream for an instant, taking one node slot of it meanwhile
-  (interface-specification.md), and reads every service of the domain, so a bus of many streams
+- The listing reads the control segment of every stream of the domain, so a bus of many streams
   takes longer.
 
 `hz` and `bw` cannot measure a topic that is not publishing now.
