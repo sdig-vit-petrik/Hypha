@@ -264,16 +264,23 @@ pub(crate) fn reclaim_dead_nodes(registry: &Registry, own_name: &str) -> Result<
 /// them, and its node file.
 fn reclaim_node(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
     let directory = registry.directory();
-    reclaim_ports(registry, dead)?;
+    // A pid a live node has now was reused: the temporaries named by it may be that node's.
+    let nodes = crate::registry::nodes(directory)
+        .map_err(|cause| format!("cannot list nodes: {cause:?}"))?;
+    let reused = nodes.iter().any(|node| node.liveness == Liveness::Alive && node.pid == dead.pid);
+    let pid = (!reused).then_some(dead.pid);
+    reclaim_ports(registry, dead, pid)?;
     crate::wake::remove_dead_bells(directory)?;
-    crate::schema::remove_temporaries_of(directory, dead.pid)?;
+    if let Some(pid) = pid {
+        crate::schema::remove_temporaries_of(directory, pid)?;
+    }
     remove_node_file(directory, dead.id)
 }
 
 /// Remove the ports of the dead node `dead` from every stream, and the temporaries of the
-/// streams. A `ctl.new` or `p<port>.new` exists only inside a call that holds the registry
-/// write lock, which the caller holds now: one found is a dead process's.
-fn reclaim_ports(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
+/// streams: `ctl.new`, which exists only inside a call that holds the registry write lock (the
+/// caller holds it now), and the segments the dead `pid` was reserving before it took it.
+fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Result<(), String> {
     let directory = registry.directory();
     let streams = match std::fs::read_dir(directory.join("streams")) {
         Ok(entries) => entries,
@@ -284,9 +291,9 @@ fn reclaim_ports(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
         let path = entry.path();
         // A name that is no directory is no stream: `Control::open` below says so.
         for temporary in entries_of(&path).unwrap_or_default() {
-            let path = temporary.path();
-            if path.extension().is_some_and(|extension| extension == "new") {
-                remove_file_if_present(&path)?;
+            let name = temporary.file_name().to_string_lossy().into_owned();
+            if name == "ctl.new" || pid.is_some() && crate::segment::temporary_pid(&name) == pid {
+                remove_file_if_present(&temporary.path())?;
             }
         }
         let control = match Control::open(&path) {
@@ -704,7 +711,7 @@ mod tests {
         };
         let gone = [
             planted(stream_directory.join("ctl.new")),
-            planted(stream_directory.join("p9.new")),
+            planted(stream_directory.join("p4242-0.new")),
             planted(topic_directory.join(".0000000000000007.tmp.4242.3")),
             planted(bell_path(&directory, 70)),
             planted(directory.join("graph.d/70")),
@@ -712,10 +719,14 @@ mod tests {
         let shared_pid =
             planted(topic_directory.join(format!(".0000000000000007.tmp.{own_pid}.1")));
         let other_pid = planted(topic_directory.join(".0000000000000007.tmp.777.1"));
+        // A segment another node reserves before it takes the registry lock.
+        let reserving = planted(stream_directory.join("p777-0.new"));
+        let reserving_own = planted(stream_directory.join(format!("p{own_pid}-0.new")));
         let record = planted(topic_directory.join("0000000000000007"));
         let foreign_mark = planted(directory.join("graph.d/README"));
         let bell = Doorbell::bind(&directory, 71).expect("a live bell");
         let mark = planted(directory.join("graph.d/71"));
+        let kept = [bell_path(&directory, 71), mark, reserving, reserving_own.clone(), record];
 
         // Node 90 is the dead run of "camera": its pid 4242 is nobody's.
         let node_90 = NodeRecord {
@@ -729,9 +740,7 @@ mod tests {
         for path in &gone {
             assert!(!path.exists(), "{} is left", path.display());
         }
-        for path in
-            [&shared_pid, &other_pid, &record, &foreign_mark, &mark, &bell_path(&directory, 71)]
-        {
+        for path in kept.iter().chain([&shared_pid, &other_pid, &foreign_mark]) {
             assert!(path.exists(), "{} is gone", path.display());
         }
 
@@ -745,6 +754,7 @@ mod tests {
         };
         reclaim_node(&registry, &node_91).expect("reclaim");
         assert!(shared_pid.exists(), "the temporary of a pid a live node has stays");
+        assert!(reserving_own.exists(), "the segment a live node of that pid reserves stays");
         drop((bell, live));
         drop(registry);
         std::fs::remove_dir_all(directory).expect("remove");

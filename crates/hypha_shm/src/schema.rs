@@ -77,12 +77,6 @@ pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()
 /// unless a live node of the domain has that pid: the number was reused, and the temporary
 /// may be that node's.
 pub(crate) fn remove_temporaries_of(directory: &Path, pid: i32) -> Result<(), String> {
-    let nodes = crate::registry::nodes(directory)
-        .map_err(|cause| format!("cannot list nodes: {cause:?}"))?;
-    if nodes.iter().any(|node| node.liveness == crate::registry::Liveness::Alive && node.pid == pid)
-    {
-        return Ok(());
-    }
     let marker = format!(".tmp.{pid}.");
     for topic in entries_of(&directory.join("schemas"))? {
         // A name that is no directory holds no record.
