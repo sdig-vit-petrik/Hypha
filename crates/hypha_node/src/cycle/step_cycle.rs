@@ -114,14 +114,14 @@ fn headless_source(history: Option<Arc<Mutex<CycleHistory>>>) -> Arc<CycleInputS
         replayed: AtomicBool::new(false),
         open_loop: false,
         undecodable: AtomicU64::new(0),
-        undecodable_logged: Mutex::new(None),
+        undecodable_logged: hypha_time::Throttle::new(super::source::LOG_INTERVAL_NANOS),
         sim_drain_limit: 0,
         visible_before: Arc::new(AtomicU64::new(0)),
         held: Mutex::new(VecDeque::new()),
         latest_bindings: AtomicUsize::new(0),
         pins: Mutex::new(hypha_cycle::PinLedger::default()),
         pins_copied: AtomicU64::new(0),
-        pins_copied_logged: Mutex::new(None),
+        pins_copied_logged: hypha_time::Throttle::new(super::source::LOG_INTERVAL_NANOS),
     })
 }
 

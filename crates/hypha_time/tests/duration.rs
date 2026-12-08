@@ -1,6 +1,6 @@
 //! Behaviour and boundary tests for Duration.
 
-use hypha_time::Duration;
+use hypha_time::{Duration, Time};
 
 #[test]
 fn construction_units_agree() {
@@ -148,4 +148,18 @@ fn duration_usable_at_compile_time() {
     const _: () = assert!(ZERO.nanos() == 0);
     const _: () = assert!(ZERO.is_zero());
     const _: () = assert!(PERIOD.is_positive());
+}
+
+/// Past 2^53 ns the seconds are the double nearest the exact value, as in the C++ SDK
+/// (`secondsFromNanos`), not the double of a rounded nanosecond count divided again (#704).
+#[test]
+fn seconds_past_two_to_the_53_nanoseconds_round_once() {
+    let nanos = 3_604_358_849_273_050_034_i64;
+    let nearest = 3_604_358_849.273_05_f64.to_bits();
+    assert_eq!(Duration::from_nanos(nanos).seconds().to_bits(), nearest);
+    assert_eq!(
+        Duration::from_nanos(-nanos).seconds().to_bits(),
+        (-3_604_358_849.273_05_f64).to_bits()
+    );
+    assert_eq!(Time::from_nanos(nanos).seconds().to_bits(), nearest);
 }

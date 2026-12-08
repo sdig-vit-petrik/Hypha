@@ -135,14 +135,6 @@ pub fn transport_failure_starts(was_failing: bool, failed: bool) -> bool {
     failed && !was_failing
 }
 
-/// Whether a slow-callback warning for one attachment may be printed again.
-///
-/// `elapsed_since_last` is [`None`] when no warning has been printed yet.
-#[must_use]
-pub fn is_warning_due(elapsed_since_last: Option<Duration>, interval: Duration) -> bool {
-    elapsed_since_last.is_none_or(|elapsed| elapsed >= interval)
-}
-
 /// One step taken while draining a subscription's queue for one turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchStep {

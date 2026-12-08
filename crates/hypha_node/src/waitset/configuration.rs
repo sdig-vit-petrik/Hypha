@@ -6,9 +6,6 @@ use super::{
 };
 use std::cell::RefCell;
 
-/// The shortest interval between two warnings for one attachment, 1 s.
-const WARNING_INTERVAL_NANOS: u64 = 1_000_000_000;
-
 /// A new `WaitSet` on `node`, which co-owns the node.
 fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
     let session: &HyphaNode = &node;
@@ -22,7 +19,6 @@ fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
         cycles: RefCell::new(Vec::new()),
         next_cycle: std::cell::Cell::new(1),
         limits: DispatchLimits::default(),
-        warn_interval_nanos: WARNING_INTERVAL_NANOS,
         pending_detach: RefCell::new(Vec::new()),
         run_attaches: RefCell::new(RunAttaches::new()),
         live: RefCell::new(Vec::new()),

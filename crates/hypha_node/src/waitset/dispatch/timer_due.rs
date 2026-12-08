@@ -96,7 +96,7 @@ impl super::CallbackDispatcher<'_> {
         attachment: AttachmentId,
         missed: u64,
     ) -> (crate::status::CallbackAction, bool) {
-        let (configured, warn_interval) = (self.node.slow_callback_ms, self.warn_interval_nanos);
+        let configured = self.node.slow_callback_ms;
         let Some(registration) = self.find(attachment) else {
             // COVERAGE: the due item was built from this registration in the same turn and a
             // detach in between is caught before the call; a missing one fails the run.
@@ -110,9 +110,7 @@ impl super::CallbackDispatcher<'_> {
         };
         let period = timer.period().nanos();
         let budget = callback_budget(configured, Some(period.unsigned_abs()));
-        timed(warnings, Subject::Timer(period), budget, warn_interval, || {
-            invoke_interval(callback, missed)
-        })
+        timed(warnings, Subject::Timer(period), budget, || invoke_interval(callback, missed))
     }
 }
 

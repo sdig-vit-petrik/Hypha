@@ -55,15 +55,25 @@ impl Duration {
         self.nanoseconds
     }
 
-    /// The span in seconds.
+    /// The span in seconds: the double nearest to the exact value, as the C++ SDK computes
+    /// it. Up to 2^53 ns the count converts exactly and the division rounds once; past it the
+    /// whole seconds and the rest convert apart, so the sum rounds once.
     #[must_use]
     pub fn seconds(self) -> f64 {
+        const EXACT_NANOS: i64 = 1 << 53;
+        const NANOS_PER_SECOND: i64 = 1_000_000_000;
         #[expect(
             clippy::cast_precision_loss,
-            reason = "seconds as f64 for display and rates: a span past 2^53 ns loses nanoseconds, not seconds"
+            reason = "each part converts exactly: below 2^53, or a whole-second count and a rest under 1e9"
         )]
-        let nanos = self.nanoseconds as f64;
-        nanos / 1e9
+        let seconds = if (-EXACT_NANOS..=EXACT_NANOS).contains(&self.nanoseconds) {
+            self.nanoseconds as f64 / 1e9
+        } else {
+            let whole = self.nanoseconds / NANOS_PER_SECOND;
+            let rest = self.nanoseconds % NANOS_PER_SECOND;
+            whole as f64 + rest as f64 / 1e9
+        };
+        seconds
     }
 
     /// True when the span is exactly zero.

@@ -41,7 +41,7 @@ pub(crate) fn create_framework_subscriber(
         attached: AtomicBool::new(false),
         validator: FrameValidator::new(Some(schema_hash)),
         no_publisher_watch: NoPublisherWatch::new(Duration::ZERO, std::time::Instant::now()),
-        rejection_report: super::RejectionReport::default(),
+        rejection_report: hypha_time::Throttle::new(super::REJECTION_REPORT_NANOS),
         introspection: hypha_core::introspection::IntrospectionRow::new(
             introspection,
             hypha_core::introspection::Row::Subscriber(hypha_core::introspection::EndpointRow {
