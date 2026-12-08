@@ -36,7 +36,8 @@ fn recording_times_are_the_framework_send_stamp() {
     let bus = BusNode::new(&name).expect("recorder test node");
     let _publisher =
         bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
-    let mut session = RecorderSession::new(&bus, Recorder::new(&output), false);
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
 
     // A frame stamped on another timeline than the host's: a vehicle recording replayed.
     let stamp = 1_600_000_000_123_456_789_u64;
@@ -56,7 +57,8 @@ fn a_frame_without_a_framework_stamp_is_dropped_not_given_another_time() {
     let bus = BusNode::new(&name).expect("recorder test node");
     let _publisher =
         bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
-    let mut session = RecorderSession::new(&bus, Recorder::new(&output), true);
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), true);
 
     session.on_sample(&sample(&topic, 0), &[1], None);
 
@@ -77,7 +79,8 @@ fn a_looping_replay_is_recorded_with_its_repeated_times() {
     let _publisher =
         bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
     // Strict, as a --sync recorder, which stays a participant through every pass.
-    let mut session = RecorderSession::new(&bus, Recorder::new(&output), true);
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), true);
 
     for stamp in [100_u64, 200, 100, 200] {
         session.on_sample(&sample(&topic, stamp), &[1], None);
@@ -120,7 +123,8 @@ fn two_streams_of_one_topic_are_two_channels_each_with_its_own_schema() {
         .publish_raw(&topic, "std_msgs/UInt8", uint8_md5, "uint8 data\n")
         .expect("UInt8 publisher");
     // Strict, as a --sync recorder: the second stream is no failure.
-    let mut session = RecorderSession::new(&bus, Recorder::new(&output), true);
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), true);
 
     session.on_sample(&sample(&topic, 100), &[1], None);
     let other = SampleIdentity {
@@ -190,7 +194,8 @@ fn a_recording_of_one_type_is_the_file_the_recorder_made_before_streams() {
     let bus = BusNode::new(&name).expect("recorder test node");
     let _publisher =
         bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
-    let mut session = RecorderSession::new(&bus, Recorder::new(&output), false);
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
     let written: [(u64, &[u8]); 3] = [(100, &[1]), (200, &[0]), (300, &[1])];
     for (stamp, bytes) in written {
         session.on_sample(&sample(&topic, stamp), bytes, None);

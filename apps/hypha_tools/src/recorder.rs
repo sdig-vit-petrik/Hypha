@@ -109,10 +109,8 @@ type ChannelKey = (String, String);
 
 /// MCAP recorder managing channels, schemas, and thread-safe chunked recording.
 pub struct Recorder {
+    /// `None` once finished.
     writer: Option<Writer<BufWriter<File>>>,
-    opened: bool,
-    error: String,
-    record_error: Option<String>,
     state: RecorderState,
 }
 
@@ -123,112 +121,75 @@ struct RecorderState {
 }
 
 impl Recorder {
-    /// Creates a new `Recorder` opening the destination file with default (LZ4) compression.
-    pub fn new<P: AsRef<Path>>(path: P) -> Self {
+    /// Creates the destination file with the default (LZ4) compression.
+    ///
+    /// # Errors
+    /// Why the file or its MCAP header cannot be written.
+    pub fn create<P: AsRef<Path>>(path: P) -> Result<Self, String> {
         Self::with_compression(path, McapCompression::Lz4)
     }
 
-    /// A recorder that failed to open, with the reason.
-    fn failed(error: String) -> Self {
-        Self {
-            writer: None,
-            opened: false,
-            error,
-            record_error: None,
-            state: RecorderState::default(),
-        }
-    }
-
-    /// Creates a new `Recorder` with specified compression algorithm.
-    pub fn with_compression<P: AsRef<Path>>(path: P, compression: McapCompression) -> Self {
-        let file_res = File::create(path.as_ref());
-        match file_res {
-            Ok(file) => {
-                let buf = BufWriter::new(file);
-                let mut write_options = WriteOptions::new().profile(MCAP_PROFILE);
-                write_options = match compression {
-                    McapCompression::Zstd => write_options.compression(Some(Compression::Zstd)),
-                    McapCompression::None => write_options.compression(None),
-                    McapCompression::Lz4 => write_options.compression(Some(Compression::Lz4)),
-                };
-
-                match Writer::with_options(buf, write_options) {
-                    Ok(writer) => Self {
-                        writer: Some(writer),
-                        opened: true,
-                        error: String::new(),
-                        record_error: None,
-                        state: RecorderState::default(),
-                    },
-                    Err(e) => Self::failed(e.to_string()),
-                }
-            }
-            Err(e) => Self::failed(e.to_string()),
-        }
-    }
-
-    /// Whether the writer was successfully opened.
-    #[must_use]
-    pub fn is_open(&self) -> bool {
-        self.opened
-    }
-
-    /// Returns error message if `is_open()` is false.
-    #[must_use]
-    pub fn open_error(&self) -> &str {
-        &self.error
+    /// Creates the destination file with `compression`.
+    ///
+    /// # Errors
+    /// Why the file or its MCAP header cannot be written.
+    pub fn with_compression<P: AsRef<Path>>(
+        path: P,
+        compression: McapCompression,
+    ) -> Result<Self, String> {
+        let file = File::create(path.as_ref()).map_err(|error| error.to_string())?;
+        let options = WriteOptions::new().profile(MCAP_PROFILE).compression(match compression {
+            McapCompression::Zstd => Some(Compression::Zstd),
+            McapCompression::None => None,
+            McapCompression::Lz4 => Some(Compression::Lz4),
+        });
+        let writer = Writer::with_options(BufWriter::new(file), options)
+            .map_err(|error| error.to_string())?;
+        Ok(Self { writer: Some(writer), state: RecorderState::default() })
     }
 
     /// Records a single sample, declaring schema and channel if its stream, the topic and the
     /// MD5, is first seen. One topic with two schemas is two channels.
-    pub fn record(&mut self, sample: &RecordSample<'_>) -> bool {
-        self.record_error = None;
+    ///
+    /// # Errors
+    /// Why the sample was refused: a finished recorder, an invalid definition, a second
+    /// runtime definition for one stream, or the writer's error.
+    pub fn record(&mut self, sample: &RecordSample<'_>) -> Result<(), String> {
+        const FINISHED: &str = "the recorder has been finished";
         if self.writer.is_none() {
-            self.record_error = Some("the recorder is not open or has been finished".to_string());
-            return false;
+            return Err(FINISHED.to_string());
         }
         let (schema_definition, runtime_definition) =
             match normalize_runtime_definition(sample.data_type, sample.md5, sample.definition) {
                 Ok(definition) => definition,
                 Err(cause) => {
-                    self.record_error = Some(format!(
+                    return Err(format!(
                         "invalid {} definition for {}: {cause}",
                         ROS1_SCHEMA_ENCODING, sample.data_type
                     ));
-                    return false;
                 }
             };
         let Some(ref mut writer) = self.writer else {
-            self.record_error = Some("the recorder is not open or has been finished".to_string());
-            return false;
+            return Err(FINISHED.to_string());
         };
 
         let state = &mut self.state;
         let key = (sample.topic.to_owned(), sample.md5.to_ascii_lowercase());
         let (channel_id, sequence) = if let Some(ts) = state.channels.get_mut(&key) {
             if ts.runtime_definition != runtime_definition {
-                self.record_error = Some(format!(
+                return Err(format!(
                     "topic '{}' has conflicting runtime definition metadata for MD5 {}",
                     sample.topic, sample.md5
                 ));
-                return false;
             }
             let seq = ts.sequence;
             ts.sequence = ts.sequence.saturating_add(1);
             ts.messages = ts.messages.saturating_add(1);
             (ts.channel_id, seq)
         } else {
-            let schema_id = match writer.add_schema(
-                sample.data_type,
-                ROS1_SCHEMA_ENCODING,
-                schema_definition.as_bytes(),
-            ) {
-                Ok(schema_id) => schema_id,
-                Err(error) => {
-                    self.record_error = Some(error.to_string());
-                    return false;
-                }
-            };
+            let schema_id = writer
+                .add_schema(sample.data_type, ROS1_SCHEMA_ENCODING, schema_definition.as_bytes())
+                .map_err(|error| error.to_string())?;
 
             let mut metadata = BTreeMap::new();
             metadata.insert(MD5_METADATA_KEY.to_string(), sample.md5.to_owned());
@@ -239,15 +200,9 @@ impl Recorder {
                 write_policy(&mut metadata, policy);
             }
 
-            let channel_id =
-                match writer.add_channel(schema_id, sample.topic, ROS1_MESSAGE_ENCODING, &metadata)
-                {
-                    Ok(channel_id) => channel_id,
-                    Err(error) => {
-                        self.record_error = Some(error.to_string());
-                        return false;
-                    }
-                };
+            let channel_id = writer
+                .add_channel(schema_id, sample.topic, ROS1_MESSAGE_ENCODING, &metadata)
+                .map_err(|error| error.to_string())?;
 
             state.channel_order.push(key.clone());
             let label = type_label(sample.data_type, sample.md5);
@@ -266,19 +221,7 @@ impl Recorder {
             publish_time: sample.publish_time_nanos,
         };
 
-        match writer.write_to_known_channel(&header, sample.bytes) {
-            Ok(()) => true,
-            Err(error) => {
-                self.record_error = Some(error.to_string());
-                false
-            }
-        }
-    }
-
-    /// Why the last call to [`Recorder::record`] was refused, if it was.
-    #[must_use]
-    pub fn last_record_error(&self) -> Option<&str> {
-        self.record_error.as_deref()
+        writer.write_to_known_channel(&header, sample.bytes).map_err(|error| error.to_string())
     }
 
     /// Finalizes the MCAP file, writing the summary section and footer. Only the first

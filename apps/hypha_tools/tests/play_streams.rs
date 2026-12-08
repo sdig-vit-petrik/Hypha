@@ -38,8 +38,7 @@ fn unique_topic(label: &str) -> String {
 /// Records [`BURST`] messages of each version on `topic` with the recorder, interleaved:
 /// version 1 carries `value`, version 2 carries `100 + value` and one byte more.
 fn record_two_versions(path: &std::path::Path, topic: &str, start: u64) {
-    let mut recorder = Recorder::new(path);
-    assert!(recorder.is_open(), "{}", recorder.open_error());
+    let mut recorder = Recorder::create(path).expect("the recorder opens");
     let (md5_1, md5_2) = (md5_of(VERSION_1), md5_of(VERSION_2));
     for value in 0..BURST {
         let time = start + u64::from(value + 1) * MS;
@@ -47,16 +46,18 @@ fn record_two_versions(path: &std::path::Path, topic: &str, start: u64) {
             (&md5_1, VERSION_1, vec![value], time),
             (&md5_2, VERSION_2, vec![100 + value, 0], time + MS / 2),
         ] {
-            assert!(recorder.record(&RecordSample {
-                topic,
-                data_type: DATA_TYPE,
-                md5,
-                definition,
-                bytes: &bytes,
-                log_time_nanos: time,
-                publish_time_nanos: time,
-                policy: None,
-            }));
+            recorder
+                .record(&RecordSample {
+                    topic,
+                    data_type: DATA_TYPE,
+                    md5,
+                    definition,
+                    bytes: &bytes,
+                    log_time_nanos: time,
+                    publish_time_nanos: time,
+                    policy: None,
+                })
+                .expect("the sample is recorded");
         }
     }
     recorder.finish().expect("finish");
