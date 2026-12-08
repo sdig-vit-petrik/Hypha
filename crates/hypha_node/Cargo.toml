@@ -20,12 +20,7 @@ hypha_time = { path = "../hypha_time" }
 hypha_wire = { path = "../hypha_wire" }
 log = { workspace = true }
 
-# The native transport on Linux; iceoryx2 keeps macOS and Windows running.
-[target.'cfg(target_os = "linux")'.dependencies]
 hypha_shm = { path = "../hypha_shm" }
-
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-hypha_iceoryx2 = { path = "../hypha_iceoryx2" }
 
 [dev-dependencies]
 hypha_testkit = { path = "../hypha_testkit" }

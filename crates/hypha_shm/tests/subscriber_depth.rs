@@ -1,5 +1,4 @@
 //! Subscriber depth must fit the service buffer limit; unset, it is the limit.
-#![cfg(target_os = "linux")]
 
 use hypha_core::port::{PortError, TopicSpec};
 use hypha_shm::Transport;

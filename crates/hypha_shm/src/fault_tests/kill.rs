@@ -63,7 +63,8 @@ fn child() {
             let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("a subscriber");
             let mut waitset = transport.waitset("kill").expect("a WaitSet");
             if step == "waiting" {
-                let listeners = subscriber.open_listeners().expect("listeners");
+                let mut listeners = subscriber.open_listeners().expect("listeners");
+                listeners.push(transport.graph_listener().expect("a graph listener"));
                 waitset.attach(listeners, Trigger::Event).expect("an attached subscriber");
             }
             say("subscribed");
@@ -106,6 +107,21 @@ fn say(word: &str) {
     let mut stdout = std::io::stdout();
     writeln!(stdout, "{SAYS}{word}").expect("the child's stdout");
     stdout.flush().expect("the child's stdout");
+}
+
+/// Every file and directory under `directory`, by path.
+fn paths_under(directory: &std::path::Path) -> std::collections::BTreeSet<std::path::PathBuf> {
+    let mut found = std::collections::BTreeSet::new();
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(
+                std::fs::read_dir(&path).expect("list").map(|entry| entry.expect("entry").path()),
+            );
+        }
+        found.insert(path);
+    }
+    found
 }
 
 /// A running child and its pipes.
@@ -162,7 +178,8 @@ impl Peer {
 /// A subscriber killed with samples queued, held, released, or while its `WaitSet` waits:
 /// the publisher keeps sending without waiting, and once a node of the dead one's name
 /// reclaims it, every slot of the pool is free (SHM-P2, SHM-P4) and a new subscriber in
-/// the reclaimed table slot gets only what was sent after it joined.
+/// the reclaimed table slot gets only what was sent after it joined. The domain directory
+/// then holds no file of the dead node: its bell, its graph mark and its node file are gone.
 #[test]
 fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
     // The step, the samples it holds, and the frames sent before the kill.
@@ -174,6 +191,8 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
         let transport = Transport::with_name("kill_parent").expect("a transport");
         let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
         let failed_before = crate::failed_notifications();
+        let directory = crate::domain::directory().expect("the domain directory");
+        let before = paths_under(directory);
 
         let mut peer = Peer::start(&format!("subscriber {node} {topic} {step} {held}"));
         peer.wait_for("subscribed");
@@ -197,8 +216,12 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
         let (free, slots) = publisher.pool();
         assert!(free < slots, "{step}: the dead subscriber holds slots until it is reclaimed");
 
-        let _reclaimer = Transport::with_name(&node).expect("a node that reclaims its dead run");
+        let reclaimer = Transport::with_name(&node).expect("a node that reclaims its dead run");
         assert_eq!(publisher.pool(), (slots, slots), "{step}: every slot is free again");
+        let mut expected = before;
+        let id = reclaimer.node_id().and_then(|id| u64::try_from(id).ok());
+        expected.insert(crate::registry::node_path(directory, id.expect("a node id")));
+        assert_eq!(paths_under(directory), expected, "{step}: nothing of the dead node is left");
 
         let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
         subscriber.with_entry(|_, index| assert_eq!(index, 0, "the reclaimed table slot"));

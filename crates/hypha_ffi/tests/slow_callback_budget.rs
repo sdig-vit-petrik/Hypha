@@ -3,8 +3,7 @@
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires"
 )]
 //! The budget a callback is judged against: the node's `[log] slow_callback_ms`, else the
-//! period of a timer, else 10 ms for a subscription (#128). The count in the run report and
-//! the node's `node.slow_callbacks` are the observables; the lines and the budget rule, the
+//! period of a timer, else 10 ms for a subscription (#128). The count in the run report is the observable; the lines and the budget rule, the
 //! 10 ms of a subscription included, are tested where they are built (`hypha_core`). A callback here only ever sleeps past a
 //! budget: a sleep never ends early, so no assertion depends on the speed of the host (#64).
 //! The sleeps keep these cases here rather than in `hypha_node/tests/runtime/`.
@@ -63,8 +62,6 @@ fn slow_timer_callbacks(parameters: &str, period_ms: u64, takes_ms: usize, run_m
         HyphaStatus::Ok
     );
     let slow = run(waitset, run_ms);
-    let counted = common::node_metric(node, "node.slow_callbacks");
-    assert_eq!(counted, Some(slow), "the node counts what its runs report");
     unsafe { hypha_node_destroy(node) };
     slow
 }

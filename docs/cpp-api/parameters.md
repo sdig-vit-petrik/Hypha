@@ -12,7 +12,7 @@ there is no parameter server and no mutation API.
 
 A process has one parameter file, whatever its `Node`s and `ConfigContext`s. The first one that names a
 file loads it; each later one names no file (to share it) or the same file (to join it). A different
-file throws `std::runtime_error` naming both (`hypha: node 'beta' creation failed: InvalidState: the
+file throws `hypha::StatusError` naming both (`hypha: node 'beta' creation failed: InvalidState: the
 process already loaded '/etc/a.toml', so '/etc/b.toml' is refused: a process reads one parameter file;
 name '/etc/a.toml' or no file to share it`), and so does a file after a first `Node` that named none
 (#208). A test's client `Node` therefore needs no file of its own.

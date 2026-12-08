@@ -1,5 +1,4 @@
 //! Public endpoint behaviour of the transport: listing, refusal, delivery, latching.
-#![cfg(target_os = "linux")]
 
 mod support;
 use support::sealed_send;

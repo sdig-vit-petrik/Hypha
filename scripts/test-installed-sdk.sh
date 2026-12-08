@@ -162,12 +162,11 @@ HYPHA_DOMAIN="${SHORT_DOMAIN}" "${PREFIX}/bin/hytopic" list
 # The installed hypha clean removes a domain nobody uses, then has nothing to remove.
 echo "==> Running the installed hypha clean on a scratch test domain..."
 readonly CLEAN_DOMAIN="t_$$_sdk_clean"
-# Linux keeps a domain in one directory of /dev/shm (hypha_shm); the other systems in
-# files of /tmp/iceoryx2.
+# Linux keeps a domain in /dev/shm (hypha_shm); macOS in /tmp.
 if [ "$(uname -s)" = "Linux" ]; then
   readonly CLEAN_FILE="/dev/shm/hypha-${CLEAN_DOMAIN}/x"
 else
-  readonly CLEAN_FILE="/tmp/iceoryx2/iox2-${CLEAN_DOMAIN}-x.event"
+  readonly CLEAN_FILE="/tmp/hypha-${CLEAN_DOMAIN}/x"
 fi
 mkdir -p "$(dirname "${CLEAN_FILE}")"
 : >"${CLEAN_FILE}"

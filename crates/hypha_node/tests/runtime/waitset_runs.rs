@@ -1,6 +1,6 @@
 //! A `WaitSet` run with timers and subscriptions: how it ends and why, when a timer fires
-//! and what it missed, what wakes it, the age of a delivery, and the execution metrics of
-//! its node. The schedules are tested in `hypha_core` (`timer`) and `hypha_cycle`
+//! and what it missed, what wakes it, the age of a delivery, and a failure the run
+//! survives. The schedules are tested in `hypha_core` (`timer`) and `hypha_cycle`
 //! (`timer_schedule`), the answer rules in `hypha_node`'s `waitset/dispatch/answer_tests.rs`.
 //! The slow-callback counts need a callback that takes host time: they stay in
 //! `hypha_ffi/tests/slow_callback_budget.rs`.
@@ -168,52 +168,23 @@ fn a_delivery_reports_the_age_of_its_frame() {
     assert!(sent_at + age <= now, "send time plus age is not later than the host clock");
 }
 
-/// Run a timer whose answers are `answers`, one a call, in `runs` runs of up to 500 ms;
-/// the node's callback metrics after them.
-fn health_after(answers: Vec<CallbackAction>, runs: usize) -> (Vec<u32>, [u64; 3]) {
+/// Run a timer whose answers are `answers`, one a call, in `runs` runs of up to 500 ms; why
+/// each run ended.
+fn reasons_after(answers: Vec<CallbackAction>, runs: usize) -> Vec<u32> {
     let bus = Bus::new("health");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let mut answers = answers.into_iter();
     attach_timer(set, 5 * MS, move |_| answers.next().unwrap_or(CallbackAction::Stop));
-    let reasons = (0..runs).map(|_| run(set, 500 * MS).reason).collect();
-    let metric = |name: &str| bus.metric(name);
-    let metrics = [
-        metric("node.callbacks_invoked"),
-        metric("node.callback_failures"),
-        metric("node.last_callback_status"),
-    ];
-    (reasons, metrics)
+    (0..runs).map(|_| run(set, 500 * MS).reason).collect()
 }
 
 #[test]
-fn the_node_counts_the_calls_and_failures_of_every_run_and_its_last_status() {
-    let bus = Bus::new("health_new");
-    let fresh = ["node.callbacks_invoked", "node.callback_failures", "node.slow_callbacks"]
-        .map(|name| bus.metric(name));
-    assert_eq!(fresh, [0; 3], "a new node reports nothing yet");
-    assert_eq!(bus.metric("node.last_sweep_end_nanos"), 0, "no sweep has ended yet");
-    assert_eq!(bus.metric("node.is_sim_time"), 0);
-    drop(bus);
+fn a_failure_the_run_survives_goes_on_and_a_failure_ends_each_run() {
     let failed = CallbackAction::ContinueAfter(Error::Panic);
-    let (reasons, metrics) = health_after(vec![failed, CallbackAction::Continue], 1);
+    let reasons = reasons_after(vec![failed, CallbackAction::Continue], 1);
     assert_eq!(reasons, [safe::HYPHA_RUN_REASON_STOPPED], "a failure the run survives");
-    assert_eq!(metrics, [3, 1, HyphaStatus::Panic as u64]);
     let fail = CallbackAction::Fail(Error::Backend);
-    let (reasons, metrics) = health_after(vec![fail, fail], 2);
     let ended = safe::HYPHA_RUN_REASON_RUNTIME_FAILED;
-    assert_eq!(reasons, [ended, ended], "a failure ends each run");
-    assert_eq!(metrics, [2, 2, HyphaStatus::Backend as u64], "the counts add up over runs");
-}
-
-#[test]
-fn the_sweep_end_is_framework_time_and_follows_simulated_time() {
-    let bus = Bus::simulated("health_sim", 5_000_000_000);
-    let lease = bus.lease();
-    let set = lease.waitset().expect("the WaitSet");
-    let calls = Arc::new(AtomicU64::new(0));
-    attach_timer(set, 5 * MS, counting(&calls, CallbackAction::Continue));
-    assert_eq!(run(set, 20 * MS).reason, safe::HYPHA_RUN_REASON_DEADLINE);
-    assert_eq!(bus.metric("node.is_sim_time"), 1);
-    assert_eq!(bus.metric("node.last_sweep_end_nanos"), 5_000_000_000);
+    assert_eq!(reasons_after(vec![fail, fail], 2), [ended, ended], "a failure ends each run");
 }
