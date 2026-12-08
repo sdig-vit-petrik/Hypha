@@ -5,7 +5,7 @@
 //! (`crates/hypha_sdk/tests/topic_overloading.rs`).
 #![cfg(test)]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hypha_core::port::TopicSpec;
 use hypha_node::safe::{
@@ -72,11 +72,13 @@ fn a_frame_of_another_schema_than_its_stream_is_still_a_schema_mismatch() {
     };
     loan.send_frame(metadata, 0).expect("send");
 
-    let deadline = Instant::now().checked_add(Duration::from_secs(20)).expect("a deadline");
-    while mismatches(&v1_in) == 0 {
-        assert!(Instant::now() < deadline, "the wrong frame was not refused");
+    let refused = hypha_testkit::wait_until(Duration::from_secs(20), || {
+        if mismatches(&v1_in) > 0 {
+            return true;
+        }
         assert_returns_nothing(&v1_in);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        false
+    });
+    assert!(refused, "the wrong frame was not refused");
     assert_eq!(mismatches(&v1_in), 1);
 }

@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const START: &str = "2026-10-08T12:00:00Z";
 const DATA_TOPIC: &str = "/owner_data";
@@ -76,18 +76,16 @@ fn spawn_player(path: &Path, extra: &[&str]) -> Child {
 
 /// Waits for the child to exit, and kills it when it is still running after [`EXIT_LIMIT`].
 fn wait_for_exit(child: &mut Child) -> ExitStatus {
-    let began = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait().expect("the child status") {
-            return status;
-        }
-        if began.elapsed() >= EXIT_LIMIT {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("hypha_play did not exit within {EXIT_LIMIT:?}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let mut exit = None;
+    hypha_testkit::wait_until(EXIT_LIMIT, || {
+        exit = child.try_wait().expect("the child status");
+        exit.is_some()
+    });
+    exit.unwrap_or_else(|| {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("hypha_play did not exit within {EXIT_LIMIT:?}");
+    })
 }
 
 fn read_stderr(child: &mut Child) -> String {

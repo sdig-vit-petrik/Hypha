@@ -36,15 +36,11 @@ fn battery(status: u16, serial: &str) -> Vec<u8> {
 
 /// Waits until `topic` is open on the bus, so a subscriber that declares no policy may join it.
 fn await_topic(bus: &BusNode, topic: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
+    let opened = hypha_testkit::wait_until(Duration::from_secs(20), || {
         let listed = bus.list_topics().unwrap_or_default();
-        if listed.iter().any(|entry| entry.name == topic) {
-            return;
-        }
-        assert!(std::time::Instant::now() < deadline, "no publisher opened '{topic}' in 20 s");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+        listed.iter().any(|entry| entry.name == topic)
+    });
+    assert!(opened, "no publisher opened '{topic}' in 20 s");
 }
 
 fn producer(bus: &BusNode, topic: &str, definition: &str) -> RawPublisher {
@@ -156,7 +152,6 @@ impl Bench {
             }
         }
         let mut state = self.state_subscriber();
-        std::thread::sleep(Duration::from_millis(100));
         let state = read_state(&mut state);
         panic!("no accepted output within {LIMIT:?}; last {last:?}; backend {state:?}");
     }
@@ -167,13 +162,9 @@ impl Drop for Bench {
         if let Some(mut child) = self.backend.take() {
             let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap());
             let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM);
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while Instant::now() < deadline {
-                if let Ok(Some(_)) = child.try_wait() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            hypha_testkit::wait_until(Duration::from_secs(5), || {
+                matches!(child.try_wait(), Ok(Some(_)))
+            });
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -310,8 +301,13 @@ fn changing_the_output_moves_the_relay() {
     bench.write(2, true, &[("status", bits("0x0002"))]);
     bench.await_output(&mut publisher, &mut new_consumer, &battery(1, "AB"), |_| true);
     while old_consumer.try_receive().expect("receive").is_some() {}
+    while new_consumer.try_receive().expect("receive").is_some() {}
     assert!(publisher.publish(&battery(1, "AB")));
-    std::thread::sleep(Duration::from_millis(200));
+    // The sample that reaches the new output is the sentinel: the relay has handled it, and
+    // the old output would have been written by then.
+    let forwarded =
+        hypha_testkit::wait_until(LIMIT, || new_consumer.try_receive().expect("receive").is_some());
+    assert!(forwarded, "the new output forwards the sample");
     assert!(old_consumer.try_receive().expect("receive").is_none(), "the old output is stopped");
 }
 
@@ -345,14 +341,12 @@ fn state_topic_is_latched() {
     // loaded host can miss, is not needed: the send stamp tells the latch from a republish.
     let before = hypha_sdk::clock::steady_now_nanos();
     let mut late = bench.state_subscriber();
-    let deadline = Instant::now() + LIMIT;
-    let first = loop {
-        if let Some(sample) = late.try_receive().expect("state receive") {
-            break sample;
-        }
-        assert!(Instant::now() < deadline, "the late subscriber received no state");
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    let mut first = None;
+    hypha_testkit::wait_until(LIMIT, || {
+        first = late.try_receive().expect("state receive");
+        first.is_some()
+    });
+    let first = first.expect("the late subscriber received no state");
     let sent = first.identity().expect("identity").transport_sent_nanos;
     assert!(
         i64::try_from(sent).expect("a stamp") < before,

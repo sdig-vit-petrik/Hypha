@@ -119,22 +119,11 @@ fn spawn_recorder(output: &Path, extra: &[&str]) -> (common::Killed, BufReader<C
 
 /// Returns once another process subscribes to `topic`. Panics after [`RUN_LIMIT`].
 fn wait_until_subscribed(bus: &BusNode, topic: &str) {
-    let began = Instant::now();
-    loop {
+    let subscribed = hypha_testkit::wait_until(RUN_LIMIT, || {
         let topics = bus.list_topics().expect("the topic list");
-        let mut subscribed = false;
-        for info in &topics {
-            let topic_has_subscriber = info.name == topic && info.subscribed;
-            if topic_has_subscriber {
-                subscribed = true;
-            }
-        }
-        if subscribed {
-            return;
-        }
-        assert!(began.elapsed() < RUN_LIMIT, "nothing subscribed to {topic} within {RUN_LIMIT:?}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        topics.iter().any(|info| info.name == topic && info.subscribed)
+    });
+    assert!(subscribed, "nothing subscribed to {topic} within {RUN_LIMIT:?}");
 }
 
 fn spawn_player(input: &Path) -> Child {

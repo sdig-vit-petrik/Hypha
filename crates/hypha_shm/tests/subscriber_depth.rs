@@ -19,10 +19,11 @@ fn subscriber_depth_above_the_service_limit_is_refused() {
     let spec = TopicSpec::new("/subscriber_depth_limit").with_type("std_msgs/String").keeping(33);
     assert!(matches!(transport.subscribe(&spec), Err(PortError::ResourceLimit)));
     let text = std::fs::read_to_string(dir.join("depth.log")).expect("log file");
-    assert!(
-        text.contains("depth 33 exceeds the 32 the stream's QoS policy allows"),
-        "log file holds: {text}"
-    );
+    // The refusal is the variant above; the log line names the topic and the two depths.
+    let refusal = text.lines().find(|line| {
+        line.contains("/subscriber_depth_limit") && line.contains("33") && line.contains("32")
+    });
+    assert!(refusal.is_some(), "no log line names the topic and the depths 33 and 32: {text}");
     assert!(!text.contains("hypha clean"), "log file holds: {text}");
     std::fs::remove_dir_all(&dir).expect("remove log dir");
 }

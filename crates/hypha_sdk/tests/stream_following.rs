@@ -2,7 +2,7 @@
 //! graph event, and a subscription to one stream by its schema hash.
 #![cfg(test)]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hypha_sdk::{BusNode, SubscriberOptions, schema_hash_from_md5};
 use hypha_testkit::unique_name;
@@ -11,14 +11,7 @@ const V1: &str = "b3087778e93fcd34cc8d65bc54e850d1";
 const V2: &str = "f79835def461350458ead76f07016dd7";
 
 fn within(seconds: u64, mut done: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now().checked_add(Duration::from_secs(seconds)).expect("deadline");
-    while Instant::now() < deadline {
-        if done() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    false
+    hypha_testkit::wait_until(Duration::from_secs(seconds), &mut done)
 }
 
 #[test]
@@ -100,11 +93,12 @@ fn latched_sample_reaches_a_late_reader(by_hash: bool) -> bool {
             }
         })
     };
-    while !ready.load(Ordering::Acquire) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    std::thread::sleep(Duration::from_millis(200));
+    assert!(hypha_testkit::wait_until(Duration::from_secs(10), || ready.load(Ordering::Acquire)));
     let bus = BusNode::new(&unique_name("latched_reader")).expect("reader");
+    // The reader joins late: the stream is already listed, with its sample latched.
+    assert!(hypha_testkit::wait_until(Duration::from_secs(10), || {
+        bus.list_topics().is_ok_and(|listed| listed.iter().any(|entry| entry.name == topic))
+    }));
     let options = SubscriberOptions::default().keeping(0);
     let mut reader = if by_hash {
         bus.subscribe_raw_stream(&topic, hash, options).expect("by hash")

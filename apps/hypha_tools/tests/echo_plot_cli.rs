@@ -34,7 +34,6 @@ fn plot_mode_prints_a_header_and_a_row_with_the_colored_string() {
         .stdout(Stdio::piped())
         .spawn()
         .expect("hypha_topic");
-    std::thread::sleep(std::time::Duration::from_millis(500));
     let mut play = Command::new(env!("CARGO_BIN_EXE_hypha"))
         .arg("play")
         .arg("--input")

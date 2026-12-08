@@ -1,9 +1,5 @@
 //! Tests that build, inspect and stop real tmux sessions on a private server (tmux 3.0 or newer).
 #![cfg(test)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    reason = "test counts and durations are small known constants"
-)]
 
 use hypha_tools::launch_session::tmux_args;
 use hypha_tools::launch_tmux::{Tmux, session_attach, session_down, session_up};
@@ -12,8 +8,7 @@ use nix::sys::signal::kill;
 use nix::unistd::Pid;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const LAUNCHER: &str = env!("CARGO_BIN_EXE_hypha");
 
@@ -82,15 +77,8 @@ fn up(server: &PrivateServer, path: &Path, session: &str) -> Result<(), String> 
     session_up(&server.tmux, &parsed, session, Path::new(LAUNCHER), path)
 }
 
-fn wait_until(limit: Duration, what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + limit;
-    while Instant::now() < deadline {
-        if condition() {
-            return;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    panic!("timed out waiting for {what}");
+fn await_state(limit: Duration, what: &str, condition: impl FnMut() -> bool) {
+    assert!(hypha_testkit::wait_until(limit, condition), "timed out waiting for {what}");
 }
 
 fn process_is_alive(pid: i32) -> bool {
@@ -116,7 +104,7 @@ fn up_creates_one_window_per_unit_and_down_removes_the_session() {
     let path = write_units_file("up_down", SLEEPERS);
     up(&server, &path, "fleet").unwrap();
     assert_eq!(server.window_names("fleet"), vec!["first", "second"]);
-    wait_until(Duration::from_secs(10), "second-ready", || {
+    await_state(Duration::from_secs(10), "second-ready", || {
         server.scrollback("fleet", "second").contains("second-ready")
     });
     session_down(&server.tmux, "fleet", Duration::from_secs(15)).unwrap();
@@ -157,7 +145,7 @@ restartDelaySeconds = 0.2
 "#,
     );
     up(&server, &path, "fleet").unwrap();
-    wait_until(Duration::from_secs(10), "two runs", || {
+    await_state(Duration::from_secs(10), "two runs", || {
         server.scrollback("fleet", "crasher").matches("run-marker").count() >= 2
     });
     let scrollback = server.scrollback("fleet", "crasher");
@@ -172,7 +160,7 @@ fn unit_that_ends_keeps_its_window() {
         "[[units]]\nname = \"done\"\nexec = \"/bin/sh\"\nargs = [\"-c\", \"echo done-marker; exit 4\"]\n",
     );
     up(&server, &path, "fleet").unwrap();
-    wait_until(Duration::from_secs(10), "dead pane", || {
+    await_state(Duration::from_secs(10), "dead pane", || {
         server.pane_field("fleet", "done", "#{pane_dead}") == "1"
     });
     assert_eq!(server.window_names("fleet"), vec!["done"]);
@@ -195,7 +183,7 @@ args = ["-c", 'trap "" TERM; echo stubborn-ready; while :; do sleep 0.1; done']
 "#,
     );
     up(&server, &path, "fleet").unwrap();
-    wait_until(Duration::from_secs(10), "stubborn-ready", || {
+    await_state(Duration::from_secs(10), "stubborn-ready", || {
         server.scrollback("fleet", "stubborn").contains("stubborn-ready")
     });
     let supervisor_pid: i32 =
@@ -223,7 +211,7 @@ fn down_kills_the_process_group_after_the_wait_limit() {
     ]);
     let rogue_pid: i32 = server.pane_field("fleet", "rogue", "#{pane_pid}").parse().unwrap();
     session_down(&server.tmux, "fleet", Duration::from_secs(1)).unwrap();
-    wait_until(Duration::from_secs(5), "rogue process to end", || !process_is_alive(rogue_pid));
+    await_state(Duration::from_secs(5), "rogue process to end", || !process_is_alive(rogue_pid));
     assert!(!server.tmux.session_exists("fleet").unwrap());
 }
 
@@ -255,7 +243,7 @@ fn four_immediate_exits_keep_their_windows_without_pty_respawn() {
     up(&server, &path, "fleet").unwrap();
     assert_eq!(server.window_names("fleet"), names);
     for name in names {
-        wait_until(Duration::from_secs(10), "immediate exit", || {
+        await_state(Duration::from_secs(10), "immediate exit", || {
             server.pane_field("fleet", name, "#{pane_dead}") == "1"
         });
         assert_eq!(server.pane_field("fleet", name, "#{pane_dead_status}"), "0");
@@ -283,7 +271,7 @@ fn units_get_the_callers_environment_when_the_server_already_runs() {
         "[[units]]\nname = \"env\"\nexec = \"/bin/sh\"\nargs = [\"-c\", 'echo \"mark=$CARGO_MANIFEST_DIR=\"; sleep 30']\n",
     );
     up(&server, &path, "fleet").unwrap();
-    wait_until(Duration::from_secs(10), "the unit's mark", || {
+    await_state(Duration::from_secs(10), "the unit's mark", || {
         server.scrollback("fleet", "env").contains("mark=")
     });
     let scrollback = server.scrollback("fleet", "env");
@@ -308,11 +296,11 @@ fn a_key_typed_in_a_player_units_window_does_not_stall_the_replay() {
         ),
     );
     up(&server, &path, "fleet").unwrap();
-    wait_until(Duration::from_secs(20), "the replay's start", || {
+    await_state(Duration::from_secs(20), "the replay's start", || {
         server.scrollback("fleet", "player").contains("Playing back")
     });
     server.run(&["send-keys", "-t", "=fleet:=player", " "]);
-    wait_until(Duration::from_secs(60), "the end of the recording", || {
+    await_state(Duration::from_secs(60), "the end of the recording", || {
         server.pane_field("fleet", "player", "#{pane_dead}") == "1"
     });
     assert_eq!(server.pane_field("fleet", "player", "#{pane_dead_status}"), "0");

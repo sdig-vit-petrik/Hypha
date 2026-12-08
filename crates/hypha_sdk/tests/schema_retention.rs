@@ -22,18 +22,15 @@ fn lookup_api_keys_definitions_by_topic_type_and_md5() {
 
     let mut first = None;
     let mut second = None;
-    for _ in 0..100 {
+    hypha_testkit::wait_until(std::time::Duration::from_millis(2500), || {
         first = resolver_node
             .lookup_definition(&first_topic, &data_type, first_md5)
             .expect("first schema lookup");
         second = resolver_node
             .lookup_definition(&second_topic, &data_type, second_md5)
             .expect("second schema lookup");
-        if first.is_some() && second.is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
+        first.is_some() && second.is_some()
+    });
     assert_eq!(first.as_deref(), Some("uint32 first"));
     assert_eq!(second.as_deref(), Some("uint32 second"));
 }
@@ -57,11 +54,8 @@ fn lookup_api_resolves_one_hundred_independent_services() {
         identities.push((topic, data_type, md5, definition));
     }
 
-    let deadline = std::time::Instant::now()
-        .checked_add(std::time::Duration::from_secs(30))
-        .expect("deadline");
     let mut resolved_count = 0_usize;
-    while std::time::Instant::now() < deadline {
+    hypha_testkit::wait_until(std::time::Duration::from_secs(30), || {
         resolved_count = 0;
         for (topic, data_type, md5, definition) in &identities {
             let resolved = resolver_node
@@ -71,11 +65,8 @@ fn lookup_api_resolves_one_hundred_independent_services() {
                 resolved_count = resolved_count.saturating_add(1);
             }
         }
-        if resolved_count == identities.len() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
+        resolved_count == identities.len()
+    });
     assert_eq!(resolved_count, identities.len());
     assert_eq!(publishers.len(), identities.len());
 }
@@ -93,12 +84,9 @@ fn lookup_definition_resolves_a_published_definition() {
         publisher_node.publish_raw(&topic, &data_type, md5, definition).expect("publisher");
 
     let mut resolved = None;
-    for _ in 0..100 {
+    hypha_testkit::wait_until(std::time::Duration::from_millis(2500), || {
         resolved = resolver_node.lookup_definition(&topic, &data_type, md5).expect("schema lookup");
-        if resolved.is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
+        resolved.is_some()
+    });
     assert_eq!(resolved.as_deref(), Some(definition));
 }

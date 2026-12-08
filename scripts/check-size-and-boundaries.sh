@@ -73,7 +73,6 @@ SOFT_RATCHET = {
     "crates/hypha_msgdef/tests/resolve.rs": 670,
     "crates/hypha_cycle/tests/trigger_capture.rs": 616,
     "crates/hypha_cycle/src/trigger_schedule/tests.rs": 614,
-    "apps/hypha_tools/tests/record_sync.rs": 613,
     # docs (>600)
 }
 
@@ -143,7 +142,7 @@ if errors:
 #    as pure-core tests grow and top-layer integration monoliths shrink.
 MAX_TOP_TEST_SHARE_PCT = 51.3
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
-MAX_TEST_SLEEPS = 154
+MAX_TEST_SLEEPS = 73
 SLEEP_ALLOWLIST = frozenset({
     "crates/hypha-cxx/base/test/test_clock.cpp",
     "crates/hypha_ffi/tests/slow_callback_budget.rs",  # the sleep is the overrun under test

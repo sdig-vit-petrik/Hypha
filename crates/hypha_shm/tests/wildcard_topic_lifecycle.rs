@@ -4,7 +4,7 @@
 mod support;
 use support::sealed_send;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hypha_core::port::{PortError, QosRequest, TopicSpec};
 use hypha_shm::{Publisher, Subscriber, Transport};
@@ -22,15 +22,10 @@ fn receives_within(
     publisher: &mut Publisher,
     window: Duration,
 ) -> bool {
-    let deadline = Instant::now().checked_add(window).unwrap_or_else(Instant::now);
-    while Instant::now() < deadline {
+    hypha_testkit::wait_until(window, || {
         send(publisher, b"hello");
-        if subscriber.try_receive().expect("receive").is_some() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    false
+        subscriber.try_receive().expect("receive").is_some()
+    })
 }
 
 #[test]

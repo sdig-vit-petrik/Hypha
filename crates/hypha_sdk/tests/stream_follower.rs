@@ -1,7 +1,7 @@
 //! Verifies that a stream follower picks up streams created after it starts.
 #![cfg(test)]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hypha_sdk::{BusNode, PublisherOptions, QosPolicy, StreamKey, StreamSelector};
 use hypha_testkit::unique_name;
@@ -25,16 +25,13 @@ fn a_topic_created_after_the_follower_is_picked_up() {
         .publish_raw(&topic, "std_msgs/Type", "d9d213e8c146065ec958333c617eb1a6", "")
         .expect("publisher");
 
-    let deadline = Instant::now().checked_add(Duration::from_secs(3)).unwrap_or_else(Instant::now);
     let mut received = None;
-    while Instant::now() < deadline && received.is_none() {
+    hypha_testkit::wait_until(Duration::from_secs(3), || {
         follower.settle(&bus).expect("refresh");
         assert!(publisher.publish(b"hello"));
         received = follower.next_sample().expect("receive");
-        if received.is_none() {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
+        received.is_some()
+    });
 
     let sample = received.expect("the follower must reach a topic created after it started");
     assert_eq!(sample.identity().map(|identity| identity.topic), Some(topic.as_str()));
