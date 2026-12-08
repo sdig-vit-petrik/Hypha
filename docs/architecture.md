@@ -373,7 +373,7 @@ Status: draft, awaiting the owner's approval (#646).
 ## 4. Inter-process and inter-subsystem communication
 
 ### 4.1 Intra-host bus (shared memory)
-- Transport: `hypha_shm` on Linux and macOS (`docs/design/shm-transport.md`); Windows is not supported. `hypha_node` names the backend once, in its module `backend`.
+- Transport: `hypha_shm` on Linux and macOS ([architecture/shm-transport.md](architecture/shm-transport.md)); Windows is not supported. `hypha_node` names the backend once, in its module `backend`.
 - Zero-copy loans: a publisher loans a pre-allocated shared-memory sample, writes the payload in place and sends it; a subscriber reads it where it lies.
 - Fixed capacities: sample sizes, queue depths and loan limits are fixed when the stream is created ([cpp-api.md](cpp-api.md) §7).
 

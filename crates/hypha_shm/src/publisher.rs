@@ -1,4 +1,4 @@
-//! The publisher endpoint and its loans (`docs/design/shm-transport.md` §6).
+//! The publisher endpoint and its loans (`docs/architecture/shm-transport.md` §6).
 //!
 //! A publisher owns one port, a segment of its own. A loan claims a free slot (SHM-P1); a
 //! send hands it to every subscriber slot of the current generation and pushes it on their

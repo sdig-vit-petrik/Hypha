@@ -1,4 +1,4 @@
-//! The owner masks of a publisher's slots (`docs/design/shm-transport.md` §6.2).
+//! The owner masks of a publisher's slots (`docs/architecture/shm-transport.md` §6.2).
 //!
 //! Each slot has a mask of `words_per_slot` 64-bit words: bit `j` for subscriber slot
 //! `j`, then the loan bit, then the latch bit. A slot whose mask is zero is free.

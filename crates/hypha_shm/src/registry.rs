@@ -1,4 +1,4 @@
-//! The control plane's lock, ids and nodes (`docs/design/shm-transport.md` §5.1).
+//! The control plane's lock, ids and nodes (`docs/architecture/shm-transport.md` §5.1).
 //!
 //! Every change of a domain's tables and files is made under an exclusive `flock` of
 //! `registry.lock`; a listing reads under a shared one. The lock is never held on the

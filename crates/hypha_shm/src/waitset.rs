@@ -1,6 +1,6 @@
 //! Caller-owned execution: the application attaches work to a `WaitSet` and calls
 //! [`WaitSet::run`] on a thread it owns. This module creates no thread
-//! (`docs/design/shm-transport.md` §7).
+//! (`docs/architecture/shm-transport.md` §7).
 //!
 //! A `WaitSet` sleeps on the wait word of its bell (a futex), at most until the dispatcher's
 //! deadline or the next periodic tick; with neither it waits for a ring: a sample, a stop

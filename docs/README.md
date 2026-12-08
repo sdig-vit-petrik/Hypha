@@ -73,6 +73,7 @@ Rust crate docs: `cargo doc --workspace --no-deps --open`.
 | [requirements-specification.md](requirements-specification.md) | The requirements (FSR, NFR) and their class |
 | [traceability.md](traceability.md) | Each requirement and the tests that verify it (generated from `traceability.toml`) |
 | [architecture.md](architecture.md) | Layers and the C ABI boundary |
+| [architecture/shm-transport.md](architecture/shm-transport.md) | The shared-memory transport (`hypha_shm`): layout, invariants, wake-ups, unsafe boundary and ordering evidence |
 | [architecture/safety-kernel.md](architecture/safety-kernel.md) | The safety kernel, its line budget, and a keep, change or remove verdict for every crate and C function (draft) |
 | [interface-specification.md](interface-specification.md) | The C ABI contract: status codes, ownership, QoS, the wire frame |
 | [communication-integrity.md](communication-integrity.md) | The frame checks, the faults they cover, and the application's part |

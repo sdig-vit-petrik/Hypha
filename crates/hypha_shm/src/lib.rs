@@ -1,4 +1,4 @@
-//! The native shared-memory transport of hypha on Linux and macOS (`docs/design/shm-transport.md`).
+//! The native shared-memory transport of hypha on Linux and macOS (`docs/architecture/shm-transport.md`).
 //!
 //! [`Transport`] is one session of one node. A stream is one topic name and one schema;
 //! [`stream_service_name`] names it. Each stream has a control segment with its policy

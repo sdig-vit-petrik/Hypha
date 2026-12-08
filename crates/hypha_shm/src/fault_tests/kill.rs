@@ -1,5 +1,5 @@
 //! A peer killed with SIGKILL at each step of a loan, a send, a receive and a release
-//! (#593 item 2, `docs/design/shm-transport.md` §9).
+//! (#593 item 2, `docs/failure-analysis.md`).
 //!
 //! The peer is this test binary again, running [`child`]: it reads a script from its stdin,
 //! drives the public API to the named step, says so, and waits for the kill. The test

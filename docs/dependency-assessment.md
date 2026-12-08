@@ -52,7 +52,7 @@ for the data ([communication-integrity.md](communication-integrity.md)): corrupt
 loss, repetition, reordering and delay of a message are detected whatever the transport
 does. The requirements below are what the black-channel argument does not cover. The
 ordering of the rings and slot masks (SHM-R1 to R4, SHM-P1 to P4,
-`docs/design/shm-transport.md` §6) is checked by the loom models of `scripts/loom.sh`
+[architecture/shm-transport.md](architecture/shm-transport.md) §6) is checked by the loom models of `scripts/loom.sh`
 and by Miri over the ring and masks (`scripts/miri.sh`).
 
 | ID | hypha requires that the transport | Shown by | Not shown |
@@ -68,7 +68,7 @@ and by Miri over the ring and masks (`scripts/miri.sh`).
 | TR-09 | wakes a waiting reader on every send | `hypha_shm/waitset_wake_cadence`; a failed wake-up is counted and retried by the next send (FM-100, FM-101) | No test makes a wake-up fail |
 | TR-10 | maps a publisher's payload read-only in its readers | Inspection: a subscriber maps payloads with `hypha_sys::shm::ReadMapping` (SHM-D2) | No test |
 | TR-11 | does not corrupt the memory of the process that hosts it, whatever its shared state holds | `hypha_shm` forbids `unsafe`; `hypha_sys` hands out only checked atomic and byte views ([safety-manual.md](safety-manual.md) §2); loom and Miri as above | No fault injection; no second person has reviewed the `unsafe` code of `hypha_sys` |
-| TR-12 | returns from every call in bounded time | Inspection: no lock on the data path; each loop on it is bounded by the ring depth or the pool size; the registry lock waits at most 2 s, off the data path (`docs/design/shm-transport.md` §9) | No worst-case analysis; the kernel calls are not bounded by hypha. The argument rests on AoU-01 |
+| TR-12 | returns from every call in bounded time | Inspection: no lock on the data path; each loop on it is bounded by the ring depth or the pool size; the registry lock waits at most 2 s, off the data path ([failure-analysis.md](failure-analysis.md) FM-98, [architecture/shm-transport.md](architecture/shm-transport.md) §6.3) | No worst-case analysis; the kernel calls are not bounded by hypha. The argument rests on AoU-01 |
 
 ## 4. The other parts
 
