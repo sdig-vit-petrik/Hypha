@@ -926,9 +926,7 @@ fn wait_bounded(child: &mut Child, bound_nanos: i64) -> Option<ExitStatus> {
 fn count_recorded(path: &Path) -> Result<BTreeMap<String, u64>, String> {
     let cannot =
         |cause: &dyn std::fmt::Display| format!("cannot read '{}': {cause}", path.display());
-    let file = std::fs::File::open(path).map_err(|error| cannot(&error))?;
-    let map = hypha_sdk::sys::map_read_only(&file).map_err(|error| cannot(&error))?;
-    let summary = mcap::Summary::read(&map)
+    let summary = crate::player::read_summary(path)
         .map_err(|error| cannot(&error))?
         .ok_or_else(|| cannot(&"the recording has no summary"))?;
     let statistics = summary.stats.ok_or_else(|| cannot(&"the recording has no statistics"))?;

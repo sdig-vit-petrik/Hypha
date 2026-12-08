@@ -165,7 +165,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   (`tests/waitset_wake_cadence.rs`). On macOS the stop-signal handler only counts the ring,
   so a wait ends after 1 s at most. A sample whose wake-up is lost or fails waits for the next
   wake-up of its topic. A failed wake after a send is logged
-  and counted (`transport.failed_notifications`), and `hypha_shm` lowers the pending flag so the
+  and counted (`hypha_shm::failed_notifications`, a Rust function that no tool reads), and `hypha_shm` lowers the pending flag so the
   next send retries. Do not add a periodic read to recover a lost wake: a cycle input reports a
   silent topic as `Stale` after `silence_ms`. Application event ids and counts stay
   queued until their callbacks run, including across a stop.
@@ -181,7 +181,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   node is destroyed. A relative sink path resolves against the directory of the
   file that wrote it. Another process that holds the lock on a sink file also gives
   `InvalidState`. A second `Node` with another parameter file also throws
-  `std::runtime_error` with status `InvalidState` (cpp-api §2). The engine
+  `hypha::StatusError` with status `InvalidState` (cpp-api §2). The engine
   creates no thread: a slow disk delays the thread that logs.
 - `unsafe` is `forbid` workspace-wide. Seven crates set their own
   `[lints]` table: `hypha_node`, `hypha_sdk` and `hypha_tools` repeat the workspace levels and forbid

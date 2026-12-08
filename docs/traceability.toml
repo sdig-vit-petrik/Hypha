@@ -190,7 +190,6 @@ tests = ["hypha_tools/echo_plot_cli", "hypha_sdk/stream_follower", "hypha_node/r
 id = "FSR-23"
 tests = [
   "hypha_sdk/schema_retention",
-  "hypha_ffi/schema_hash_resolution",
   "hypha_shm/schema_retention",
 ]
 
@@ -349,7 +348,7 @@ gap = "Fuzzing is not in CI and runs by hand."
 id = "NFR-09"
 failure_modes = ["FM-30", "FM-35"]
 tests = ["hypha_node/runtime", "cxx:cycle_step_exception_is_logged"]
-evidence = "`waitset_runs`: a callback failure with the status `Panic` (7) is counted and the run goes on; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection"
+evidence = "`waitset_runs`: a callback failure with the status `Panic` (7) lets the run go on; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection"
 
 [[requirement]]
 id = "NFR-10"
