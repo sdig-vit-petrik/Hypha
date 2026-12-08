@@ -57,7 +57,7 @@ struct hypha::QosOf<my_msgs::Image>
 - Shared topics: ports that share a topic read one subscriber with the deepest `perStep` among
   them; a port with a smaller `perStep` drops a step's older samples as work-limit drops.
 - Latching: a latched sample reaches only the subscriber that joined, so a join adds no
-  `integrity.sequence_gap` rejection at a connected subscriber.
+  `sequenceGap` rejection at a connected subscriber.
 - Subscriber counters: `sub.missingSequences()` counts frames lost before they were read (a queue
   overflow adds to it; a loss before a publisher's first accepted frame counts only when the publisher
   came after the subscriber, `communication-integrity.md` §3). `sub.metrics()` returns a

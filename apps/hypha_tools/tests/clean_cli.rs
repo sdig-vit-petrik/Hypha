@@ -9,31 +9,29 @@ use std::process::{Command, Output};
 
 const HYPHA: &str = env!("CARGO_BIN_EXE_hypha");
 
-/// A file of `domain`, the one resource the clean finds of it. On Linux a domain is one
-/// directory, `/dev/shm/hypha-<domain>`.
+/// A file of `domain`, the one resource the clean finds of it. A domain is one directory,
+/// `<root>/hypha-<domain>`, the root being `/dev/shm` on Linux and `/tmp` on macOS.
 fn domain_file(domain: &str) -> PathBuf {
-    if cfg!(target_os = "linux") {
-        PathBuf::from(format!("/dev/shm/hypha-{domain}/x"))
-    } else {
-        PathBuf::from(format!("/tmp/iceoryx2/iox2-{domain}-x.event"))
-    }
+    let root = if cfg!(target_os = "macos") { "/tmp" } else { "/dev/shm" };
+    PathBuf::from(format!("{root}/hypha-{domain}/x"))
 }
 
 fn touch(domain: &str) -> PathBuf {
     let path = domain_file(domain);
     if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory).expect("create the directory");
+        // Mode 0700, as the transport makes a domain directory: a wider one is refused.
+        std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+            .create(directory)
+            .expect("create the directory");
     }
     std::fs::write(&path, b"").expect("create the file");
     path
 }
 
-/// Remove a file `touch` made, and on Linux its domain's directory.
+/// Remove a file `touch` made, and its domain's directory.
 fn remove(path: &std::path::Path) {
     let _ = std::fs::remove_file(path);
-    if cfg!(target_os = "linux") {
-        let _ = path.parent().map(std::fs::remove_dir);
-    }
+    let _ = path.parent().map(std::fs::remove_dir);
 }
 
 fn run(arguments: &[&str], domain: Option<&str>) -> (Option<i32>, String, String) {

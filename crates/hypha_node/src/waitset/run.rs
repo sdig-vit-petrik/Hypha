@@ -70,7 +70,6 @@ fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatc
         warn_interval_nanos: set.warn_interval_nanos,
         slow_callbacks: 0,
         failure: None,
-        health: &set.health,
         due,
         detached: &set.pending_detach,
     };

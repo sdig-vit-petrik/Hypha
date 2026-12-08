@@ -237,40 +237,41 @@ fn masks_a_reclaim_does_not_lose_a_concurrent_clear() {
     });
 }
 
-/// SHM-W1, SHM-W2: a publisher pushes and wakes while a `WaitSet` drains its socket and
+/// SHM-W1, SHM-W2: a publisher pushes and wakes while a `WaitSet` reads its wait word and
 /// takes the pending flag. The flag steps are those of `Waker::wake_entry` (`wake.rs`) and
-/// `Listener::take` (`waitset.rs`); the socket is a count of datagrams. Every push is
-/// either seen by the scan or leaves a datagram, so the next wait returns: no wake-up is
-/// lost.
+/// `Listener::take` (`waitset.rs`); the wait word is a counter. Every push is
+/// either seen by the scan or changes the word after the read, so the next wait on the
+/// value read returns: no wake-up is lost.
 #[test]
-fn wake_a_push_is_seen_by_the_scan_or_leaves_a_datagram() {
+fn wake_a_push_is_seen_by_the_scan_or_changes_the_word_after_the_read() {
     model(|| {
         let ring_words_ = words(ring_words(2));
         let flags = Arc::new((AtomicU64::new(0), AtomicU64::new(0)));
         let (publisher_words, publisher_flags) = (Arc::clone(&ring_words_), Arc::clone(&flags));
         let publisher = thread::spawn(move || {
             let ring = Ring::new(&publisher_words).expect("ring");
-            let (pending, socket) = &*publisher_flags;
+            let (pending, word) = &*publisher_flags;
             for slot in 0..2 {
                 ring.push(2, slot, |_| {});
                 if pending.swap(1, Ordering::AcqRel) == 0 {
-                    socket.fetch_add(1, Ordering::Release);
+                    word.fetch_add(1, Ordering::AcqRel);
                 }
             }
         });
         let ring = Ring::new(&ring_words_).expect("ring");
-        let (pending, socket) = &*flags;
+        let (pending, word) = &*flags;
         let mut popped = Vec::new();
-        // One turn of the WaitSet: the socket first, then the flag (SHM-W2).
-        socket.swap(0, Ordering::AcqRel);
+        // One turn of the WaitSet: the word first, then the flag (SHM-W2).
+        let seen = word.load(Ordering::Acquire);
         if pending.swap(0, Ordering::AcqRel) != 0 {
             popped.extend(std::iter::from_fn(|| ring.pop()));
         }
         publisher.join().expect("publisher");
-        let datagrams = socket.load(Ordering::Acquire);
+        // The wait on `seen` returns at once when the word moved on.
+        let rung = word.load(Ordering::Acquire) != seen;
         assert!(
-            ring.is_empty() || datagrams > 0,
-            "entries left with no datagram to wake the next wait (popped {popped:?})"
+            ring.is_empty() || rung,
+            "entries left with no ring to end the next wait (popped {popped:?})"
         );
     });
 }

@@ -1,5 +1,4 @@
 //! An undeclared subscriber never takes a slot a declared subscriber is entitled to.
-#![cfg(target_os = "linux")]
 
 use hypha_core::port::{PortError, QosPolicy, QosRequest, TopicSpec};
 use hypha_shm::Transport;

@@ -173,11 +173,9 @@ fn a_subscription_that_answers_with_a_failure_and_goes_on_keeps_its_run() {
     });
     send(&publisher, &[1]);
     assert!(run_until(set, || delivered.load(Ordering::SeqCst) == 1));
-    assert_eq!(bus.metric("node.callback_failures"), 1);
     // The run goes on: the next sample is delivered too.
     send(&publisher, &[2]);
     assert!(run_until(set, || delivered.load(Ordering::SeqCst) == 2));
-    assert_eq!(bus.metric("node.callback_failures"), 2);
 }
 
 /// What a self-detaching callback saw: its detach, its nested run, and the drops so far.

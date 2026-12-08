@@ -40,7 +40,7 @@ mode of class C, R or F there has at least one.
 | FSR-20 |  | `cxx:*`, `hypha_sdk/*` |  |
 | FSR-21 |  | `hypha_msggen/*`, `hypha_msgs/messages`; the installed SDK flow (`scripts/test-installed-sdk.sh`) |  |
 | FSR-22 |  | `hypha_tools/echo_plot_cli`, `hypha_sdk/stream_follower`, `hypha_node/runtime` |  |
-| FSR-23 |  | `hypha_sdk/schema_retention`, `hypha_ffi/schema_hash_resolution`, `hypha_shm/schema_retention`, `hypha_iceoryx2/schema_retention` |  |
+| FSR-23 |  | `hypha_sdk/schema_retention`, `hypha_shm/schema_retention`, `hypha_iceoryx2/schema_retention` |  |
 | FSR-24 |  | `hypha_tools/test_recorder_player_core`, `hypha_tools/record_sync`, `hypha_tools/utc_replay_bus`, `hypha_tools/play_flow_control`, `hypha_node/runtime` |  |
 | FSR-25 | FM-43 | `hypha_shm/start_order_matrix`, `hypha_iceoryx2/start_order_matrix` |  |
 | FSR-26 |  | `hypha_shm/schema_retention`, `hypha_iceoryx2/schema_retention`, `cxx:test_handle_lifetime`; `schema_retention`: a closed topic leaves no record | No test checks that a clean shutdown leaves no segment. |
@@ -71,7 +71,7 @@ mode of class C, R or F there has at least one.
 | NFR-06 |  | None | No evidence: the 168 h run has not been made (#7). |
 | NFR-07 |  | Inspection: both `hypha_shm` (Linux) and `iceoryx2` (macOS and Windows) are brokerless; no hypha daemon exists |  |
 | NFR-08 |  | `hypha_wire/*_properties`, `hypha_msgdef/*_properties`, `hypha_core/*_properties`, `hypha_msgs/*_properties`, `hypha_tools/*_properties`, `run:fuzz`; Workspace lints (panic, indexing, arithmetic); the tests are the property tests of every input parser and decoder; fuzzing, 2026-11-11; `scripts/fuzz.sh` (a `fuzz/` target per parser and decoder) | Fuzzing is not in CI and runs by hand. |
-| NFR-09 | FM-30, FM-35 | `hypha_node/runtime`, `cxx:cycle_step_exception_is_logged`; `waitset_runs`: a callback failure with the status `Panic` (7) is counted and the run goes on; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection |  |
+| NFR-09 | FM-30, FM-35 | `hypha_node/runtime`, `cxx:cycle_step_exception_is_logged`; `waitset_runs`: a callback failure with the status `Panic` (7) lets the run go on; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection |  |
 | NFR-10 |  | `run:coverage`; `scripts/coverage.sh` (`--fail-under-lines 80` per crate) | The coverage gate runs by hand; the apps, `hypha_node`, `hypha_sdk` and the C++ SDK have none (#15). |
 | NFR-11 |  | `hypha_ffi/startup_latency`; `startup_latency`: node creation, the publisher and the first send succeed on the first call, with no handshake to wait for | The 100 ms is a speed of the host, which no test asserts (#64); a target until a reference platform exists. |
 | NFR-12 |  | `hypha_shm/payload_capacity`, `hypha_iceoryx2/payload_capacity`, `hypha_ffi/publisher_payload_capacity`; `examples/large_payload` |  |

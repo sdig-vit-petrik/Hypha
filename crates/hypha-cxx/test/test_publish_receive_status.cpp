@@ -28,6 +28,35 @@ class PublishReceiveStatusFixture : public ::testing::Test
     std::optional<hypha::Node> node;
 };
 
+// A refused advertise reaches the caller as a StatusError: the status, and the reason the
+// library gave, without a call to the backend.
+TEST_F(PublishReceiveStatusFixture, ARefusedAdvertiseThrowsAStatusErrorWithTheStatus)
+{
+    try {
+        static_cast<void>(this->node->advertise<Reading>(hypha::Topic{"not a valid topic"}));
+        FAIL() << "the refused advertise returned a publisher";
+    } catch (const hypha::StatusError& error) {
+        EXPECT_FALSE(error.status().ok());
+        EXPECT_NE(
+            std::string(error.what()).find(std::string(error.status().name())), std::string::npos
+        ) << error.what();
+    }
+}
+
+TEST(PublishWithoutSession, AnAdvertiseWithoutASessionThrowsAStatusErrorWithItsReason)
+{
+    ASSERT_FALSE(hypha::ok());
+    try {
+        static_cast<void>(hypha::Node().advertise<Reading>(hypha::Topic{testTopic("no_session")}));
+        FAIL() << "an advertise without a session returned a publisher";
+    } catch (const hypha::StatusError& error) {
+        EXPECT_EQ(error.status(), hypha::Status::InvalidState);
+        EXPECT_FALSE(error.reason().empty());
+        EXPECT_NE(std::string(error.what()).find(error.reason()), std::string::npos)
+            << error.what();
+    }
+}
+
 TEST_F(PublishReceiveStatusFixture, ARefusedRawPublisherCreationReturnsTheStatus)
 {
     auto refused = hypha::rawPublisher(

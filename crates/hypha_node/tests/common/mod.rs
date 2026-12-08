@@ -132,20 +132,9 @@ impl Bus {
         safe::node_default_waitset(&self.node).expect("the default WaitSet")
     }
 
-    /// The turns the node's `WaitSet` has run (`node.sweeps`).
+    /// The turns the node's `WaitSet` has run.
     pub(crate) fn sweeps(&self) -> u64 {
-        self.metric("node.sweeps")
-    }
-
-    /// The node's metric `name`.
-    pub(crate) fn metric(&self, name: &str) -> u64 {
-        let mut found = None;
-        safe::node_metrics(Some(&self.node), &mut |metric, value| {
-            if metric == name {
-                found = Some(value);
-            }
-        });
-        found.expect("the node emits the metric")
+        safe::waitset_turns(&self.node)
     }
 
     /// A publisher of `topic` under the test policy, with a payload bound of `bound`

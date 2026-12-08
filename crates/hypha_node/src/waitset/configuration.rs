@@ -14,7 +14,6 @@ fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
     let session: &HyphaNode = &node;
     let native = session.transport.waitset(&control_service_name()).map_err(Error::from)?;
     let shared = Arc::new(WaitSetShared::new(native.stop_handle()));
-    let health = Arc::clone(&session.health);
     Ok(Box::new(HyphaWaitSet {
         node,
         native: RefCell::new(native),
@@ -28,7 +27,6 @@ fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
         run_attaches: RefCell::new(RunAttaches::new()),
         live: RefCell::new(Vec::new()),
         input_sources: RefCell::new(Vec::new()),
-        health,
     }))
 }
 
@@ -127,6 +125,13 @@ impl Drop for WaitSetLease<'_> {
         drop(slot);
         drop(set);
     }
+}
+
+/// How many turns the `WaitSets` of `node` have run to their tick. A test counts wake-ups with
+/// it: a turn is one wake of a run, whatever woke it.
+#[must_use]
+pub fn waitset_turns(node: &HyphaNode) -> u64 {
+    node.turns.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Lend the default `WaitSet` of `node`, created on first use, to the caller until the
