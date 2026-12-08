@@ -4,22 +4,16 @@ const S: i64 = 100;
 
 /// A host clock whose wall and monotonic readings are both `now`.
 fn host(now: i64) -> TriggerClock {
-    TriggerClock::Host {
-        wall: FrameworkTime::from_nanos(now),
-        steady: MonotonicTime::from_nanos(now),
-    }
+    TriggerClock::Host { wall: Time::from_nanos(now), steady: Time::from_nanos(now) }
 }
 
 /// A host clock whose wall and monotonic readings differ, as after a wall-clock step.
 fn host_at(wall: i64, steady: i64) -> TriggerClock {
-    TriggerClock::Host {
-        wall: FrameworkTime::from_nanos(wall),
-        steady: MonotonicTime::from_nanos(steady),
-    }
+    TriggerClock::Host { wall: Time::from_nanos(wall), steady: Time::from_nanos(steady) }
 }
 
 fn sim(now: i64) -> TriggerClock {
-    TriggerClock::Sim { now: FrameworkTime::from_nanos(now) }
+    TriggerClock::Sim { now: Time::from_nanos(now) }
 }
 
 /// A schedule of one port with silence limit `silence`.
@@ -558,7 +552,7 @@ mod causal_interleaving {
                     .filter_map(|(stamps, &count)| stamps.get(count).copied())
                     .min();
                 let settled = unsent.map_or(self.now, |stamp| self.now.min(stamp - 1));
-                let clock = TriggerClock::Sim { now: FrameworkTime::from_nanos(settled) };
+                let clock = TriggerClock::Sim { now: Time::from_nanos(settled) };
                 let mut out = Vec::new();
                 let admitted = self.schedule.admit(&pending, clock, &mut out);
                 assert_eq!(admitted, Ok(TriggerAdmit::Run), "a causal replay is in order");
@@ -619,6 +613,21 @@ mod causal_interleaving {
             prop_assert_eq!(node.finish(), reference);
         }
     }
+}
+
+#[test]
+fn a_past_stamp_ages_back_from_steady_and_a_future_stamp_maps_to_steady() {
+    let (steady, wall) = (5_000, 1_000_000);
+    // A past stamp: its age of 250 ns is subtracted from steady.
+    assert_eq!(monotonic_of_stamp(steady, wall, 999_750), Some(4_750));
+    // A future stamp: the age is clamped to zero.
+    assert_eq!(monotonic_of_stamp(steady, wall, 1_000_500), Some(steady));
+}
+
+#[test]
+fn a_stamp_mapping_that_overflows_is_none() {
+    assert_eq!(monotonic_of_stamp(i64::MIN, 100, 50), None);
+    assert_eq!(monotonic_of_stamp(100, i64::MAX, -1), None);
 }
 
 mod deadline;

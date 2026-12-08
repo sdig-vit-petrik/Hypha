@@ -3,7 +3,6 @@
 //! How much work one execution turn may do and which registration runs next. No
 //! transport, no pointer, no wait.
 
-use std::fmt;
 use std::time::Duration;
 
 /// The default number of samples one attachment takes in one turn. Rejected
@@ -17,37 +16,7 @@ pub const DEFAULT_DISPATCH_BUDGET: u32 = 64;
 /// including the registrations the framework adds itself.
 pub const DEFAULT_MAX_REGISTRATIONS: u32 = 128;
 
-/// Why a set of limits was refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LimitError {
-    /// A limit was zero. A zero limit would stop all work.
-    Zero,
-    /// The batch size was larger than the dispatch budget.
-    BatchAboveBudget,
-    /// The registration count was above the supported maximum.
-    TooManyRegistrations,
-}
-
-impl fmt::Display for LimitError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Zero => f.write_str("a dispatch limit was zero"),
-            Self::BatchAboveBudget => {
-                f.write_str("the batch size was larger than the dispatch budget")
-            }
-            Self::TooManyRegistrations => {
-                f.write_str("the registration count was above the supported maximum")
-            }
-        }
-    }
-}
-
-impl std::error::Error for LimitError {}
-
-/// The largest registration count this policy supports.
-pub const REGISTRATION_CEILING: u32 = 4096;
-
-/// Validated execution limits.
+/// Execution limits.
 ///
 /// Engineering defaults, not safety-derived limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,30 +37,6 @@ impl Default for DispatchLimits {
 }
 
 impl DispatchLimits {
-    /// Build limits, refusing values the dispatcher cannot honour.
-    /// A limit is never clamped.
-    ///
-    /// # Errors
-    /// Returns [`LimitError`] when a limit is zero, when the batch size is
-    /// above the dispatch budget, or when the registration count is above
-    /// [`REGISTRATION_CEILING`].
-    pub const fn new(
-        batch_size: u32,
-        dispatch_budget: u32,
-        max_registrations: u32,
-    ) -> Result<Self, LimitError> {
-        if batch_size == 0 || dispatch_budget == 0 || max_registrations == 0 {
-            return Err(LimitError::Zero);
-        }
-        if batch_size > dispatch_budget {
-            return Err(LimitError::BatchAboveBudget);
-        }
-        if max_registrations > REGISTRATION_CEILING {
-            return Err(LimitError::TooManyRegistrations);
-        }
-        Ok(Self { batch_size, dispatch_budget, max_registrations })
-    }
-
     /// Samples one attachment takes in one turn.
     #[must_use]
     pub const fn batch_size(&self) -> u32 {

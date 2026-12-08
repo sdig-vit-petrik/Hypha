@@ -93,6 +93,28 @@ pub(crate) unsafe fn borrow_bytes<'a>(
     Ok(unsafe { std::slice::from_raw_parts(bytes, len) })
 }
 
+/// `count` values of `T`. An empty slice for a `count` of zero, whatever `items` is.
+/// `InvalidArgument` for null, or for a `count` whose size in bytes no slice can have.
+///
+/// # Safety
+/// `items` must be null, or point to `count` readable, initialised, aligned `T` that nothing
+/// writes for `'a`.
+pub(crate) unsafe fn borrow_slice<'a, T>(
+    items: *const T,
+    count: usize,
+) -> Result<&'a [T], HyphaStatus> {
+    if count == 0 {
+        return Ok(&[]);
+    }
+    if items.is_null()
+        || count.checked_mul(size_of::<T>()).is_none_or(|bytes| bytes > isize::MAX as usize)
+    {
+        return Err(HyphaStatus::InvalidArgument);
+    }
+    // SAFETY: non-null and a size no slice can exceed, by the checks; valid by the caller.
+    Ok(unsafe { std::slice::from_raw_parts(items, count) })
+}
+
 /// `len` writable bytes. `InvalidArgument` for null, or a length no slice can have.
 ///
 /// # Safety
@@ -102,11 +124,31 @@ pub(crate) unsafe fn borrow_bytes_mut<'a>(
     len: usize,
 ) -> Result<&'a mut [u8], HyphaStatus> {
     if bytes.is_null() || len > isize::MAX as usize {
-        // COVERAGE: the only caller, `write_encoded`, refuses a null buffer for a length above zero and a length above its capacity first, and a node message encodes to at least its length prefix, so the pointer is never null here.
         return Err(HyphaStatus::InvalidArgument);
     }
     // SAFETY: non-null and at most `isize::MAX` by the check; exclusive by the caller.
     Ok(unsafe { std::slice::from_raw_parts_mut(bytes, len) })
+}
+
+/// `InvalidArgument` when the `a_len` bytes at `a` and the `b_len` bytes at `b` share a byte.
+/// An empty range shares none. It compares addresses only and reads nothing.
+///
+/// A caller checks this before it borrows one range as `&[u8]` and the other as `&mut [u8]`:
+/// the two slices of overlapping ranges are undefined behaviour.
+pub(crate) fn require_disjoint(
+    a: *const u8,
+    a_len: usize,
+    b: *const u8,
+    b_len: usize,
+) -> Result<(), HyphaStatus> {
+    if a_len == 0 || b_len == 0 {
+        return Ok(());
+    }
+    let (a, b) = (a.addr(), b.addr());
+    if a < b.saturating_add(b_len) && b < a.saturating_add(a_len) {
+        return Err(HyphaStatus::InvalidArgument);
+    }
+    Ok(())
 }
 
 /// Copy `bytes` into the caller's buffer of `capacity` bytes. `TooLarge` when they do
@@ -196,4 +238,56 @@ pub unsafe extern "C" fn hypha_last_error(
     // SAFETY: `out` is null or `capacity` writable bytes, and `out_len` is null or a writable
     // `usize` (`# Safety` of this function).
     try_guard(|| unsafe { write_text(&text, out, capacity, out_len) })
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::indexing_slicing,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "a test indexes buffers it sized itself, and one block makes the calls on them"
+)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrow_slice_refuses_null_and_a_size_no_slice_can_have() {
+        let values = [1_u32, 2, 3];
+        // SAFETY: each call is refused before a read, or reads the live `values`.
+        unsafe {
+            assert_eq!(borrow_slice(values.as_ptr(), 3), Ok(&values[..]));
+            assert_eq!(borrow_slice(values.as_ptr(), 2), Ok(&values[..2]));
+            assert_eq!(borrow_slice(std::ptr::null::<u32>(), 0), Ok(&[][..]));
+            assert_eq!(borrow_slice(values.as_ptr(), 0), Ok(&[][..]));
+            assert_eq!(borrow_slice(std::ptr::null::<u32>(), 1), Err(HyphaStatus::InvalidArgument));
+            // The byte size overflows `usize`, and is above `isize::MAX` without overflow.
+            assert_eq!(
+                borrow_slice(values.as_ptr(), usize::MAX),
+                Err(HyphaStatus::InvalidArgument)
+            );
+            let above = isize::MAX as usize / size_of::<u32>() + 1;
+            assert_eq!(borrow_slice(values.as_ptr(), above), Err(HyphaStatus::InvalidArgument));
+        }
+    }
+
+    #[test]
+    fn require_disjoint_refuses_a_shared_byte_and_accepts_touching_and_empty_ranges() {
+        let buffer = [0_u8; 16];
+        let at = |offset: usize| buffer[offset..].as_ptr();
+        let rows = [
+            // (a offset, a len, b offset, b len, disjoint)
+            (0, 4, 4, 4, true),
+            (4, 4, 0, 4, true),
+            (0, 4, 3, 4, false),
+            (3, 4, 0, 4, false),
+            (0, 8, 2, 2, false),
+            (2, 2, 0, 8, false),
+            (0, 4, 0, 4, false),
+            (0, 0, 0, 4, true),
+            (2, 4, 2, 0, true),
+        ];
+        for (a, a_len, b, b_len, disjoint) in rows {
+            let expected = if disjoint { Ok(()) } else { Err(HyphaStatus::InvalidArgument) };
+            assert_eq!(require_disjoint(at(a), a_len, at(b), b_len), expected);
+        }
+    }
 }

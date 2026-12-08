@@ -68,7 +68,9 @@ Under the registry lock a process reads, increments and writes a 64-bit counter 
 `registry.lock`. Node, port and WaitSet ids come from it, so no id repeats within a
 domain's life.
 
-A node creates `nodes/<id>.node` and holds an exclusive `flock` on it for its life. A
+A node creates its file as `nodes/<id>.node.new`, takes an exclusive `flock` on it, writes
+it and renames it to `nodes/<id>.node`: a listed node file is always locked. It holds the
+lock for its life. A
 prober takes a shared lock without waiting: `EWOULDBLOCK` means alive, success means dead.
 The kernel drops the lock when the process dies in any way, SIGKILL included (SHM-C1).
 
@@ -167,6 +169,8 @@ push(slot):                         pop():
 - SHM-R5: a ring holding more than `depth` entries, or a push that loses its swap more
   than `depth` times, was written by a peer. A pop takes nothing from it, and the push
   empties it and logs a warning. A receive pops at most `depth` and logs one line.
+  A pop reads `head`, `tail`, then `head` again: a push into a full ring moves both, and
+  only a `head` that stood between the two reads gives a count the ring held.
 
 ### 6.4 Latch
 

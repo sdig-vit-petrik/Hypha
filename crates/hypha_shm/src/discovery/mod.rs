@@ -319,14 +319,24 @@ fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Re
             }
         }
         if !control.has_ports() {
-            remove_stream(registry, &control, &path)?;
+            // The directory is keyed by the stream's name. A segment that names another
+            // stream was damaged: the record of the stream it names is not its own.
+            let names_itself = stream_directory(directory, control.name()) == path;
+            remove_stream(registry, &control, &path, names_itself)?;
         }
     }
     Ok(())
 }
 
-/// Remove the directory of a stream that has no port left, and its schema record.
-fn remove_stream(registry: &Registry, control: &Control, path: &Path) -> Result<(), String> {
+/// Remove the directory of a stream that has no port left, and its schema record when the
+/// segment `names_itself`: a damaged segment that names another stream leaves that
+/// stream's record alone.
+fn remove_stream(
+    registry: &Registry,
+    control: &Control,
+    path: &Path,
+    names_itself: bool,
+) -> Result<(), String> {
     match std::fs::remove_dir_all(path) {
         Ok(()) => {}
         // COVERAGE: the caller holds the registry write lock and has just opened this
@@ -335,6 +345,12 @@ fn remove_stream(registry: &Registry, control: &Control, path: &Path) -> Result<
         // either arm run. The reclaim then fails with the message of the error.
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
         Err(cause) => return Err(format!("cannot remove {}: {cause}", path.display())),
+    }
+    if !names_itself {
+        log::warn!(target: "hypha/transport",
+            "hypha_shm: the stream {} named another stream, '{}', whose schema record stays",
+            path.display(), control.name());
+        return Ok(());
     }
     if let Some(stream) = Stream::of_service(control.name())
         && let Err(cause) = crate::schema::remove_record_locked(registry, &stream)

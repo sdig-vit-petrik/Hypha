@@ -1,7 +1,5 @@
-//! Tests for `PortError` values and traits, and the texts of the other errors of the
-//! ports and the dispatch.
+//! Tests for `PortError` values and traits, and the setup-failure run report.
 
-use hypha_core::dispatch::LimitError;
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::{RunReport, StopReason};
 
@@ -44,23 +42,9 @@ fn port_error_formats_each_variant() {
     }
 }
 
-/// The refusals a port carries up as text, and the transport cause each one keeps (#193).
+/// A setup failure keeps the port error that caused it (#193).
 #[test]
-fn the_other_refusals_format_each_variant_and_keep_their_cause() {
-    let cases = [
-        (LimitError::Zero.to_string(), "a dispatch limit was zero"),
-        (
-            LimitError::BatchAboveBudget.to_string(),
-            "the batch size was larger than the dispatch budget",
-        ),
-        (
-            LimitError::TooManyRegistrations.to_string(),
-            "the registration count was above the supported maximum",
-        ),
-    ];
-    for (text, expected) in cases {
-        assert_eq!(text, expected);
-    }
+fn a_setup_failure_report_keeps_the_port_error() {
     let report = RunReport::setup_failed(PortError::InvalidTopic);
     assert_eq!(report.reason, StopReason::SetupFailed);
     assert_eq!((report.error, report.attachment), (Some(PortError::InvalidTopic), None));

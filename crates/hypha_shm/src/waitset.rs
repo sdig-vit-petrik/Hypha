@@ -164,7 +164,7 @@ impl WaitSet {
         if self.registrations.len() >= MAX_REGISTRATIONS {
             return Err(PortError::ResourceLimit);
         }
-        if trigger == Trigger::Event && listeners.is_empty() {
+        if matches!(trigger, Trigger::Event | Trigger::Wake) && listeners.is_empty() {
             return Err(PortError::InvalidTopic);
         }
         let registrations = &self.registrations;
@@ -258,6 +258,11 @@ impl WaitSet {
             })
             .collect();
         let mut state = TurnState::new(self.registrations.len());
+        for (index, registration) in self.registrations.iter().enumerate() {
+            if registration.trigger == Trigger::Wake {
+                state.start_idle(index);
+            }
+        }
         // The word as of the last scan: a ring after it ends the next wait at once.
         let mut seen = self.doorbell.current();
         // An event that came before the run attached its wake-ups is found on the first turn.

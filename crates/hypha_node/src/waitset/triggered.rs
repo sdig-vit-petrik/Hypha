@@ -122,13 +122,13 @@ impl CallbackDispatcher<'_> {
         state.read_pending(cycle)?;
         let clock = if node.open_loop() {
             // Outside the lockstep two publishers' samples arrive in any order (#412).
-            TriggerClock::OpenLoop { now: hypha_time::FrameworkTime::from_nanos(now) }
+            TriggerClock::OpenLoop { now: hypha_time::Time::from_nanos(now) }
         } else if sim {
-            TriggerClock::Sim { now: hypha_time::FrameworkTime::from_nanos(now) }
+            TriggerClock::Sim { now: hypha_time::Time::from_nanos(now) }
         } else {
             TriggerClock::Host {
-                wall: hypha_time::FrameworkTime::from_nanos(wall),
-                steady: hypha_time::MonotonicTime::from_nanos(now),
+                wall: hypha_time::Time::from_nanos(wall),
+                steady: hypha_time::Time::from_nanos(now),
             }
         };
         state.admit(cycle, clock)?;

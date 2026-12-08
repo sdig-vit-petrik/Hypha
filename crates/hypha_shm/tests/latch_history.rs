@@ -217,6 +217,51 @@ fn a_growable_latched_publisher_drains_retired_ports_across_multiple_growths() {
     assert_eq!(drain(&mut late), vec![3], "late subscriber gets the latest latched frame");
 }
 
+/// A loan taken before a growth and sent after it goes out on the retired port, which
+/// latches nothing: the port drains, and the next growth finds its table entry free (#743).
+#[test]
+#[expect(clippy::expect_used, reason = "a failing test stops with its message")]
+fn a_loan_sent_after_its_port_retired_does_not_keep_the_port() {
+    let transport = transport("latch_late_send");
+    let policy = QosPolicy {
+        name: "one_pub".to_owned(),
+        max_depth: 4,
+        max_subscribers: 4,
+        max_publishers: 1,
+    };
+    let spec = TopicSpec::new(&unique_topic("latch_late_send"))
+        .with_type("hypha_test/Data")
+        .with_qos(QosRequest::Declared(policy))
+        .with_loaned_samples(2)
+        .latched();
+    let publisher = transport.publish(&spec).expect("publish");
+    let mut subscriber = transport.subscribe(&spec).expect("subscribe");
+    let metadata = |sequence: u64| FrameMetadata {
+        schema_hash: 1,
+        publisher_id: 7,
+        sequence,
+        transport_sent_nanos: u64::try_from(hypha_time::steady_now().nanos()).expect("steady"),
+        framework_sent_nanos: u64::try_from(hypha_time::steady_now().nanos()).expect("steady"),
+    };
+    let tagged = |size: usize, tag: u8| {
+        let mut loan = publisher.loan(size).expect("loan");
+        *loan.as_mut_bytes().first_mut().expect("the payload byte") = tag;
+        loan
+    };
+
+    let early = tagged(64, 1);
+    tagged(5_000, 2).send_frame(metadata(1), 0).expect("send on the grown port");
+    early.send_frame(metadata(2), 0).expect("send on the retired port");
+    let mut received = drain(&mut subscriber);
+    received.sort_unstable();
+    assert_eq!(received, vec![1, 2]);
+
+    // The table holds two entries. A retired port that kept a latched slot would hold one
+    // for good, and this second growth would be refused.
+    tagged(12_000, 3).send_frame(metadata(3), 0).expect("a second growth");
+    assert_eq!(drain(&mut subscriber), vec![3]);
+}
+
 /// A frame the framework stamped before the subscriber existed is history of an unlatched
 /// publisher: it is dropped on arrival, and a frame stamped after it is delivered.
 #[test]

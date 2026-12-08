@@ -5,7 +5,7 @@
 use super::*;
 
 fn open(now: i64) -> TriggerClock {
-    TriggerClock::OpenLoop { now: FrameworkTime::from_nanos(now) }
+    TriggerClock::OpenLoop { now: Time::from_nanos(now) }
 }
 
 #[test]
