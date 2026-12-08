@@ -286,6 +286,7 @@ impl Drop for Doorbell {
     fn drop(&mut self) {
         // The senders that mapped the bell see the flag and stop ringing it.
         self.bell.set_closed(true);
+        crate::registry::step();
         let _ = std::fs::remove_file(&self.path);
     }
 }
@@ -346,6 +347,7 @@ impl Graph {
                 continue;
             };
             if waker.wake(id) == Woken::Gone {
+                crate::registry::step();
                 let _ = std::fs::remove_file(entry.path());
             }
         }
@@ -371,6 +373,7 @@ pub(crate) struct WatchMark {
 
 impl Drop for WatchMark {
     fn drop(&mut self) {
+        crate::registry::step();
         let _ = std::fs::remove_file(&self.path);
     }
 }

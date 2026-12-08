@@ -313,6 +313,7 @@ impl Control {
                 "hypha_shm: stream '{}': the ports of node {node} are reclaimed: it is dead", self.name);
             for port in self.remove_node(registry, node) {
                 let segment = crate::segment::segment_path(&self.directory, port);
+                crate::registry::step();
                 match std::fs::remove_file(&segment) {
                     Ok(()) => {}
                     Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
@@ -336,6 +337,7 @@ impl Control {
         port: u64,
         replacing: bool,
     ) -> Result<usize, PortError> {
+        crate::registry::step();
         self.reclaim_dead(registry);
         self.place_publisher(registry, node, port, replacing)
     }
@@ -376,6 +378,7 @@ impl Control {
 
     /// Set publisher entry `index`'s state under the locked registry (`Free` removes it).
     pub(crate) fn set_publisher_state(&self, _registry: &Registry, index: usize, state: PortState) {
+        crate::registry::step();
         if let Some(word) =
             self.publisher_words(index).and_then(|words| words.get(publisher_entry::STATE))
         {
@@ -397,6 +400,7 @@ impl Control {
         slots: qos::SubscriberSlots,
         topic: &str,
     ) -> Result<(usize, u64), PortError> {
+        crate::registry::step();
         self.reclaim_dead(registry);
         self.place_subscriber(registry, node, port, depth, slots, topic)
     }
@@ -437,6 +441,7 @@ impl Control {
 
     /// Remove subscriber entry `index` under the locked registry.
     pub(crate) fn remove_subscriber(&self, _registry: &Registry, index: usize) {
+        crate::registry::step();
         if let Some(words) = self.subscriber_words(index) {
             subscriber_entry::free(words);
             self.bump(control::SUBSCRIBER_EPOCH);
@@ -451,6 +456,7 @@ impl Control {
     /// Remove every port of node `node` under the locked registry: the ports of a dead
     /// node (§5.3). Returns the publisher ports removed, whose segments the caller unlinks.
     pub(crate) fn remove_node(&self, registry: &Registry, node: u64) -> Vec<u64> {
+        crate::registry::step();
         let publishers: Vec<PublisherEntry> =
             self.publishers().filter(|entry| entry.node == node).collect();
         for entry in &publishers {
@@ -520,6 +526,7 @@ fn write_segment(
         .map_err(|cause| failed("cannot create a control segment", cause))?;
     file.write_all(&bytes).map_err(|cause| failed("cannot write a control segment", cause))?;
     drop(file);
+    crate::registry::step();
     std::fs::rename(&temporary, directory.join("ctl"))
         .map_err(|cause| failed("cannot place a control segment", cause))
 }

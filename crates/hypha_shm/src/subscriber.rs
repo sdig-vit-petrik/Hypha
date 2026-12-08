@@ -115,6 +115,7 @@ impl Drop for StreamEntry {
                     self.control.remove_subscriber(&registry, self.index);
                 }
                 if !self.control.has_ports() {
+                    crate::registry::step();
                     let _ = std::fs::remove_dir_all(self.control.directory());
                 }
             }

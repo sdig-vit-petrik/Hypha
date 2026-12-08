@@ -39,6 +39,7 @@ impl Prepared {
         stream: &Path,
         port: u64,
     ) -> Result<Option<(Segment, SlotPool)>, PortError> {
+        crate::registry::step();
         match std::fs::rename(&self.temporary.path, segment_path(stream, port)) {
             Ok(()) => self.temporary.placed = true,
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -82,6 +83,7 @@ struct Temporary {
 impl Drop for Temporary {
     fn drop(&mut self) {
         if !self.placed {
+            crate::registry::step();
             let _ = std::fs::remove_file(&self.path);
         }
     }

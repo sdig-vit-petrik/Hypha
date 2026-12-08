@@ -327,6 +327,8 @@ fn a_reclaim_counts_what_is_already_gone_as_removed() {
     reclaim_dead_nodes(&registry, "camera").expect("reclaim");
     assert!(!node_path(&directory, 90).exists());
     assert_eq!(control.publishers().map(|entry| entry.port).collect::<Vec<_>>(), [12]);
+    let empty = directory.join("streams/empty");
+    assert!(!empty.exists(), "a stream whose creator died before its control segment");
 
     std::fs::remove_dir_all(directory.join("streams")).expect("remove");
     dead_node(&directory, 92, "camera");

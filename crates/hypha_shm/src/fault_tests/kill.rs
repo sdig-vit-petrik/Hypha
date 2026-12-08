@@ -174,6 +174,11 @@ impl Peer {
         }
     }
 
+    /// Wait for the child to end by itself: how it ended.
+    pub(super) fn ended(mut self) -> std::process::ExitStatus {
+        self.process.wait().expect("a reaped child")
+    }
+
     /// Kill the child with SIGKILL and reap it.
     pub(super) fn kill(mut self) {
         self.process.kill().expect("a kill");

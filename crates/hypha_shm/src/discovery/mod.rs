@@ -298,7 +298,15 @@ fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Re
         }
         let control = match Control::open(&path) {
             Ok(Some(control)) => control,
-            Ok(None) => continue,
+            Ok(None) => {
+                // No control segment: the stream's creator died before it wrote one. A
+                // stream is created under the registry write lock, which the caller holds,
+                // so no live node is creating this one. A directory that still holds a
+                // file is left as it is.
+                crate::registry::step();
+                let _ = std::fs::remove_dir(&path);
+                continue;
+            }
             Err(PortError::Backend(code)) => {
                 return Err(format!(
                     "the control segment of {} cannot be read (backend code {code}{})",
@@ -312,6 +320,7 @@ fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Re
         };
         for port in control.remove_node(registry, dead.id) {
             let segment = crate::segment::segment_path(&path, port);
+            crate::registry::step();
             match std::fs::remove_file(&segment) {
                 Ok(()) => {}
                 Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
@@ -356,6 +365,7 @@ fn remove_stream(
     path: &Path,
     names_itself: bool,
 ) -> Result<(), String> {
+    crate::registry::step();
     match std::fs::remove_dir_all(path) {
         Ok(()) => {}
         // COVERAGE: the caller holds the registry write lock and has just opened this

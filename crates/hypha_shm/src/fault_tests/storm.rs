@@ -23,9 +23,9 @@ use crate::waitset::Trigger;
 use crate::{Publisher, Sample, Subscriber, Transport};
 
 /// The depth of every queue: small, so queues overflow and evict.
-const DEPTH: usize = 4;
+pub(super) const DEPTH: usize = 4;
 /// The payload of a frame that makes a default port grow.
-const LARGE: usize = 6_000;
+pub(super) const LARGE: usize = 6_000;
 /// Added to a publisher's id for its frames sent on a retired port.
 const LATE: u64 = 1 << 32;
 
@@ -36,7 +36,7 @@ fn rounds(default: u64) -> u64 {
 
 /// Send frame `sequence` of `publisher_id` with a payload of `len` bytes that starts with
 /// the sequence.
-fn send_sized(
+pub(super) fn send_sized(
     publisher: &Publisher,
     publisher_id: u64,
     sequence: u64,
@@ -57,7 +57,7 @@ fn send_sized(
 
 /// The frames a subscriber got, by publisher: each whole, each later than the one before.
 #[derive(Default)]
-struct Order(HashMap<u64, u64>);
+pub(super) struct Order(HashMap<u64, u64>);
 
 impl Order {
     /// Check `sample`: its frame verifies, its payload starts with its sequence, and the
@@ -79,7 +79,7 @@ impl Order {
 
     /// Take up to `most` pending samples of `subscriber`, check each and keep it: a held
     /// sample is what a kill finds. A receive at its borrow limit ends the taking.
-    fn receive(&mut self, subscriber: &Subscriber, most: u64) -> Vec<Sample> {
+    pub(super) fn receive(&mut self, subscriber: &Subscriber, most: u64) -> Vec<Sample> {
         let mut held = Vec::new();
         for _ in 0..most {
             match subscriber.try_receive() {
@@ -172,32 +172,86 @@ fn child() {
     }
 }
 
+/// The endpoints of the test that outlive every peer: a publisher and a subscriber of the
+/// peers' topic, and what the domain held before the first peer.
+pub(super) struct Survivors {
+    _transport: Transport,
+    publisher: Publisher,
+    subscriber: Subscriber,
+    order: Order,
+    sequence: u64,
+    directory: &'static std::path::Path,
+    before: std::collections::BTreeSet<std::path::PathBuf>,
+}
+
+impl Survivors {
+    pub(super) fn of(topic: &str, node: &str) -> Self {
+        let transport = Transport::with_name(node).expect("a transport");
+        let publisher = transport.publish(&spec(topic, DEPTH)).expect("a publisher");
+        let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("a subscriber");
+        let directory = crate::domain::directory().expect("the domain directory");
+        Self {
+            _transport: transport,
+            publisher,
+            subscriber,
+            order: Order::default(),
+            sequence: 0,
+            directory,
+            before: paths_under(directory),
+        }
+    }
+
+    /// Send a frame and receive what is pending, `steps` times: no send waits for a peer,
+    /// and every frame received is whole and in order.
+    pub(super) fn work(&mut self, steps: u64) {
+        for _ in 0..steps {
+            self.sequence = self.sequence.wrapping_add(1);
+            send_sized(&self.publisher, 1, self.sequence, 8).expect("a send never waits");
+            drop(self.order.receive(&self.subscriber, 3));
+        }
+    }
+
+    /// The peers named `names` are dead. Once a node of each name has started, nothing of
+    /// them is left: no dead node is listed, no slot of the pool is held, a frame sent now
+    /// arrives, and the domain holds the files it held before the first peer.
+    pub(super) fn settled(&mut self, round: &str, names: &[String]) {
+        let reclaimers: Vec<Transport> = names
+            .iter()
+            .map(|name| Transport::with_name(name).expect("a node that reclaims its dead run"))
+            .collect();
+        let dead: Vec<_> = crate::registry::nodes(self.directory)
+            .expect("the nodes")
+            .into_iter()
+            .filter(|node| node.liveness == crate::registry::Liveness::Dead)
+            .collect();
+        assert!(dead.is_empty(), "{round}: dead nodes stay listed: {dead:?}");
+        while !self.order.receive(&self.subscriber, 64).is_empty() {}
+        let (free, slots) = self.publisher.pool();
+        assert_eq!(free, slots, "{round}: a slot is held for a dead peer");
+        self.work(1);
+        assert_eq!(self.order.0.get(&1), Some(&self.sequence), "{round}: the survivors talk");
+        drop(reclaimers);
+        let now = paths_under(self.directory);
+        let left: Vec<_> = now.difference(&self.before).collect();
+        let taken: Vec<_> = self.before.difference(&now).collect();
+        assert!(
+            left.is_empty() && taken.is_empty(),
+            "{round}: the dead peers left {left:?} and took {taken:?}"
+        );
+    }
+}
+
 /// Peers churn on one topic and are killed wherever they are, round after round, while a
 /// publisher and a subscriber of the test stay. After each round, once a node of each dead
 /// name has started: the survivor's sends all succeeded, every frame it received was whole
 /// and in order, its pool is free again, no dead node is listed, and a frame sent then
-/// arrives alone. At the end the domain holds the files it held before the first peer.
+/// arrives. The domain then holds the files it held before the first peer.
 #[test]
 fn peers_killed_at_any_moment_cost_the_survivors_nothing() {
     const PEERS: u64 = 3;
     let topic = "/storm/kill";
-    let transport = Transport::with_name("storm_parent").expect("a transport");
-    let publisher = transport.publish(&spec(topic, DEPTH)).expect("a publisher");
-    let subscriber = transport.subscribe(&spec(topic, DEPTH)).expect("a subscriber");
-    let directory = crate::domain::directory().expect("the domain directory");
-    let before = paths_under(directory);
+    let mut survivors = Survivors::of(topic, "storm_parent");
     let mut schedule = Schedule(0x5707_11E5);
-    let mut order = Order::default();
-    let mut sequence = 0;
-    let mut work = |publisher: &Publisher, order: &mut Order, steps: u64| {
-        for _ in 0..steps {
-            sequence += 1;
-            send_sized(publisher, 1, sequence, 8).expect("a send never waits for a peer");
-            drop(order.receive(&subscriber, 3));
-        }
-        sequence
-    };
-
     for round in 0..rounds(6) {
         let names: Vec<String> = (0..PEERS).map(|peer| format!("storm_peer_{peer}")).collect();
         let mut peers: Vec<Peer> = names
@@ -215,33 +269,10 @@ fn peers_killed_at_any_moment_cost_the_survivors_nothing() {
             peer.wait_for("running");
         }
         for peer in peers {
-            work(&publisher, &mut order, schedule.below(4_000));
+            survivors.work(schedule.below(4_000));
             peer.kill();
         }
-
-        let reclaimers: Vec<Transport> = names
-            .iter()
-            .map(|name| Transport::with_name(name).expect("a node that reclaims its dead run"))
-            .collect();
-        let dead: Vec<_> = crate::registry::nodes(directory)
-            .expect("the nodes")
-            .into_iter()
-            .filter(|node| node.liveness == crate::registry::Liveness::Dead)
-            .collect();
-        assert!(dead.is_empty(), "round {round}: dead nodes stay listed: {dead:?}");
-        while !order.receive(&subscriber, 64).is_empty() {}
-        let (free, slots) = publisher.pool();
-        assert_eq!(free, slots, "round {round}: a slot is held for a dead peer");
-        let last = work(&publisher, &mut order, 1);
-        assert_eq!(order.0.get(&1), Some(&last), "round {round}: the survivors still talk");
-        drop(reclaimers);
-        let now = paths_under(directory);
-        let left: Vec<_> = now.difference(&before).collect();
-        let taken: Vec<_> = before.difference(&now).collect();
-        assert!(
-            left.is_empty() && taken.is_empty(),
-            "round {round}: the dead peers left {left:?} and took {taken:?}"
-        );
+        survivors.settled(&format!("round {round}"), &names);
     }
 }
 

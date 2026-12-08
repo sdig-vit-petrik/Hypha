@@ -88,6 +88,7 @@ impl Port {
             Ok(entry) => entry,
             // `add_publisher` refuses only with `ResourceLimit`: the table is full.
             Err(cause) => {
+                crate::registry::step();
                 let _ = std::fs::remove_file(segment_path(control.directory(), id));
                 log::error!(target: "hypha/transport",
                     "hypha_shm: topic '{}' holds the {} publishers its policy {} admits; this publisher \
@@ -578,9 +579,11 @@ fn remove_ports(shared: &Shared, ports: &[Arc<Port>]) {
     };
     for port in ports {
         shared.control.set_publisher_state(&registry, port.entry, PortState::Free);
+        crate::registry::step();
         let _ = std::fs::remove_file(segment_path(shared.control.directory(), port.id));
     }
     if !shared.control.has_ports() {
+        crate::registry::step();
         let _ = std::fs::remove_dir_all(shared.control.directory());
     }
 }
