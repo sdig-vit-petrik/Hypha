@@ -87,10 +87,9 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
     })
 }
 
-/// Write the seven counters of `subscriber` to `*out`, the values of the subscriber
-/// metrics of the same names. Each is read atomically, the seven not at one instant. Any
-/// thread may call it. `InvalidArgument`, with `*out` unwritten, when `subscriber` or
-/// `out` is null.
+/// Write the seven counters of `subscriber` to `*out`. Each is read atomically, the seven
+/// not at one instant. Any thread may call it. `InvalidArgument`, with `*out`
+/// unwritten, when `subscriber` or `out` is null.
 ///
 /// # Safety
 /// `subscriber` is null or live for the call. `out` is null or one writable

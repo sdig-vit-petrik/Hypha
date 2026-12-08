@@ -14,16 +14,15 @@ the node itself: no stray write, no unbounded wait, no heap growth after open.
 
 ## 2. Baseline (measured 2026-12-04, `origin/develop` 0f8af00d)
 
-`libhypha_ffi` on aarch64 Linux depended on 51 third-party crates (1,071,236 lines of
-`src/`), 22 of them iceoryx2 (112,344 lines), and on a patched `vendor/iceoryx2-cal`.
+`libhypha_ffi` on aarch64 Linux depended on 51 third-party crates, 22 of them iceoryx2.
 
 ## 3. Decisions
 
 | Question | Decision |
 |---|---|
-| Platforms | `hypha_shm` is Linux only. macOS and Windows keep `hypha_iceoryx2` as a compatibility backend (owner, 2026-12-04). `hypha_node` picks the backend at compile time by `target_os`. Linux builds no iceoryx2 crate. |
+| Platforms | `hypha_shm` runs on Linux and on macOS 14.4 or later (owner, 2026-12-07; section 4). `hypha_node` uses it on both. Windows is not supported. `hypha_iceoryx2` stays in the workspace, unused, until it is removed (#654). |
 | New crate | `crates/hypha_shm`, depended on by `hypha_node` alone. It forbids `unsafe`. |
-| Unsafe boundary | Every `unsafe` block is in `crates/hypha_sys`, module `shm` (mapping, atomic views, slot views, pre-allocation) and `poll` (the timed wait). |
+| Unsafe boundary | Every `unsafe` block is in `crates/hypha_sys`, module `shm` (mapping, atomic views, slot views, pre-allocation) and `bell` (the wait word and its wait and wake calls). |
 | Shared policy | The backend-neutral rules (QoS policies, pool sizes, subscriber slots, stream names, the dispatch loop's types) move to `hypha_core::port`, so the two backends cannot drift. |
 | Registry | A directory per domain, serialized by `flock` on one lock file. No `registry.shm` table: a directory of small files is enough for O(streams) discovery and is readable with `ls`. |
 | Growable pools | Kept in v1: undeclared variable-size topics (`PointCloud2`, images) exist in every application. A growable publisher replaces its port with one of twice the slot size when a loan does not fit (section 6.5). `HYPHA_BOUNDED_MEMORY=1` refuses them, as today. |
@@ -36,14 +35,20 @@ the node itself: no stray write, no unbounded wait, no heap growth after open.
 The domain `d` lives in `/dev/shm/hypha-d/`; the domain without a name in `/dev/shm/hypha/`.
 A directory name never begins another one's, so `hypha clean` removes one domain alone.
 
+On macOS the root is `/tmp`: plain files on the disk's file system, mapped shared, in the same
+layout. `com.apple.tmp_cleaner` deletes, daily at midnight, files of `/tmp` whose access,
+modification and change times are all over 3 days old, so a domain idle that long loses files.
+A new directory takes the group of `/tmp` (wheel), so only the UID of a domain directory is
+checked. `preallocate` uses `fcntl(F_PREALLOCATE)`: it reserves bytes for the file, not a range.
+
 ```
 /dev/shm/hypha-d/
   registry.lock            flock'ed exclusively for every change below; holds the id counter
   nodes/<id>.node          a node: name, pid, executable; flock'ed by its process while it lives
   streams/<key>/ctl        a stream's control segment: policy stamp, port tables, flags
   streams/<key>/p<id>      a publisher's segment: slot masks, rings, payload slots
-  graph                    the domain graph event: an epoch and the wake addresses of watchers
-  waitsets/<id>.sock       a WaitSet's datagram socket
+  graph, graph.d/<id>      the domain graph event: an epoch, and a mark for each watcher
+  waitsets/<id>.bell       a WaitSet's bell: one page with its wait word
   schemas/<topic hex>/<hash>  schema records, as today
 ```
 
@@ -52,8 +57,8 @@ any non-space character and be 238 bytes long, so it cannot be a file name. The 
 segment stores the full name and an opener with another name is refused (a collision).
 
 Every file is created with mode 0600 in a directory of mode 0700. Preflight refuses a
-domain directory owned by another UID or GID: two users cannot share a domain, and a
-container must run as the same numeric UID and GID and share `/dev/shm` (one mount).
+domain directory owned by another UID or GID, or open to a group or others: two users
+cannot share a domain; a container must run as the same numeric UID and GID, sharing `/dev/shm`.
 
 ## 5. Control plane
 
@@ -71,30 +76,28 @@ The kernel drops the lock when the process dies in any way, SIGKILL included (SH
 
 A stream's control segment holds:
 
-- the stamp: policy name and limits, creator node, topic, schema hash, full service name;
-- a publisher table of `max_publishers` entries: state, node id, port id, slot size, slot
-  count;
-- a subscriber table of `subscriber_capacity` entries: state, generation, node id, port id,
-  depth, observer flag, wake address, pending flag;
+- the stamp: policy, limits, creator node, topic, schema hash, full service name;
+- a publisher table of `max_publishers` entries: state, node id, port id, slot size, slot count;
+- a subscriber table of `subscriber_capacity` entries: state, generation, node id, port id, depth,
+  observer flag, wake address, pending flag;
 - two epochs, bumped on every change of each table.
 
-The first endpoint creates the segment and stamps its policy; an opener that declares
-another policy is refused with `QosMismatch` (unchanged rules, `hypha_core::port::qos`).
-Table entries are added and removed under the registry lock only, so a creation order is
-total: a publisher registered after a subscriber reads the subscriber in its first scan,
-and a subscriber lists the publishers registered before it exactly. This replaces the
-SeqCst fences of `PublishersBefore` (SHM-C2).
+The first endpoint creates the segment and stamps its policy; an opener that declares another policy
+is refused with `QosMismatch` (unchanged rules, `hypha_core::port::qos`). Table entries are added
+and removed under the registry lock only, so a creation order is total: a publisher registered after
+a subscriber reads the subscriber in its first scan, and a subscriber lists the publishers
+registered before it exactly. This replaces the SeqCst fences of `PublishersBefore` (SHM-C2).
 
 ### 5.3 Discovery and reclaim
 
 `list_nodes` reads `nodes/` and probes each lock. `list_service_ports` reads each stream's
 control segment once, under the shared registry lock. Both cost O(nodes + streams).
 
-A node reclaims, at creation, its own name's dead runs and dead `_hyphacli_*` tools: it
-removes their table entries, their publisher segments and their node file. Other dead
-nodes stay listed as dead until `hypha clean`. A subscriber entry that is reclaimed gets a
-new generation when reused; each publisher then clears that subscriber's bit from every
-slot mask and resets its ring before it delivers to the new one (SHM-P4).
+A node reclaims at creation its own name's dead runs and dead `_hyphacli_*` tools: it removes
+their table entries, publisher segments, node file, unheld bells, orphan graph marks and
+`ctl.new`, and the dead pid's `p<pid>-<n>.new` and schema `.tmp` files. Other dead nodes stay listed as dead until `hypha
+clean`. A reclaimed subscriber entry gets a new generation when reused; each publisher then
+clears its bit from every slot mask and resets its ring before it delivers (SHM-P4).
 
 ## 6. Data plane
 
@@ -179,11 +182,13 @@ subscriber's history filter stay as they are.
 ### 6.5 Growable publishers
 
 A growable publisher starts with slots of its initial payload. A loan that does not fit
-opens a new port with slots of the next power of two that fits, registers it, and retires
-the old port: the old port's entry stays readable until its rings are empty and every mask
-is zero, then the old segment is unlinked. A subscriber drains a retired port's ring before
-the new port's, so the order of one publisher's frames holds. The growth allocates; a
-bounded publisher never grows.
+prepares a new port with slots of the next power of two that fits, registers it, and retires
+the old port: its entry stays readable until its rings are empty and every mask is zero, then
+its segment is unlinked. A subscriber drains a retired port's ring before the new port's, so
+the order of one publisher's frames holds. The growth allocates; a bounded publisher never
+grows. A port is prepared before the registry lock: `p<pid>-<n>.new` is sized and reserved.
+The lock covers the id, the rename to `p<id>` and the entry. A loan takes it for that, or to
+remove a drained port, never with the `ports` mutex held.
 
 ### 6.6 Ordering evidence
 
@@ -197,7 +202,7 @@ model). Threads stand for processes: the words are one coherent `MAP_SHARED` map
 ordered by the same memory model. The waker's compare-and-swap is one word, so a detach
 never undoes a newer attach. Not modelled: the publisher table and its epochs, the latch
 hand-over and the retirement of a growable port. Miri runs the ring stress test under 32
-seeds. Planted bugs fail the models (2026-12-05): the flag taken before the socket drain,
+seeds. Planted bugs fail the models (2026-12-05): the flag taken before the word is read,
 an entry read without its second generation check or with Relaxed loads, an entry's state
 stored before its fields, and a Relaxed clear.
 
@@ -214,20 +219,23 @@ different words, past 62 subscriber slots). The rest are kept:
 
 ## 7. Wake-up and WaitSet
 
-- One non-blocking `AF_UNIX` datagram socket per WaitSet, bound to `waitsets/<id>.sock`.
-- An event-driven subscriber entry holds its WaitSet's id and a pending flag.
-- A publisher, after a push: `if pending.swap(1) == 0 { sendto(socket) }`. `EAGAIN` means
-  the socket already holds a datagram, so the WaitSet wakes anyway (SHM-W1).
-- The WaitSet: drain the socket, then `pending.swap(0)` on each attached entry and mark the
-  ready ones, then dispatch. The drain comes first, so a send after the scan leaves a
-  datagram and the next wait returns at once (SHM-W2).
-- The wait is `ppoll` with a nanosecond timeout: the earliest of the dispatcher's deadline,
-  the periodic registrations' next ticks, and the 1 s backstop. No timerfd, no epoll: one
-  file descriptor per WaitSet.
-- `StopHandle` sets the stop flag and sends one datagram to the socket.
-- The graph event: `graph` holds an epoch and a table of watcher sockets. Creating or
-  dropping an endpoint bumps the epoch and wakes every watcher. `GraphWatch::changed`
-  compares the epoch; `GraphWatch::wait` waits on a socket of its own.
+- One bell per WaitSet: the page of `waitsets/<id>.bell`, a 32-bit wait word and a closed
+  flag. The owner `flock`s it for its life (SHM-C1) and on drop sets the flag and removes
+  the file. A sender maps it at its first wake of the id (the only allocating wake, SHM-D3)
+  and keeps it; a missing file, a closed flag or an unlocked file means the WaitSet is gone.
+- A subscriber entry holds its WaitSet's id and a pending flag. A publisher, after a push:
+  `if pending.swap(1) == 0 { word += 1; FUTEX_WAKE(word) }` (on macOS
+  `os_sync_wait_on_address` and `os_sync_wake_by_address_all`, which need macOS 14.4). A subscriber with the flag
+  raised costs no call; an idle one costs one (SHM-W1). A failed wake lowers the flag.
+- The WaitSet reads the word, then `pending.swap(0)` on each attached entry, dispatches,
+  then `FUTEX_WAIT`s on the value it read: a ring after the read ends the wait (SHM-W2).
+  The wait ends at the earliest of the dispatcher's deadline and the periodic registrations'
+  next ticks, or at a ring; with none due it has no limit. A stop signal's handler and a
+  node's shutdown ring every bell of the process (`bell::ring_all`, a fixed table of words).
+  Apple documents no `os_sync_*` call as async-signal-safe, so on macOS the handler only
+  counts the ring and a wait ends after 1 s at most (`bell::os::STOP_POLL`).
+- `StopHandle` sets the stop flag and rings the bell. A graph change bumps the epoch in
+  `graph` and rings each bell marked in `graph.d/`; `GraphWatch::wait` has a bell of its own.
 
 ## 8. Unsafe boundary (hypha_sys)
 
@@ -237,7 +245,7 @@ different words, past 62 subscriber slots). The rest are kept:
 | `shm::ReadMapping::map(file, offset, len)` | `PROT_READ` `mmap` viewed only as initialized `&[u8]`; bytes change under the reader only if a writer breaks SHM-P1..P3. |
 | `shm::SlotPool::map(file, offset, len, slot_size)` | writable payload `mmap` cut into slots; `slot_mut(index)` hands out one `&mut` per slot in the process via an in-process claim flag. |
 | `shm::preallocate(file, offset, len)` | `posix_fallocate`. |
-| `poll::wait_readable(fd, timeout)` | `ppoll` of one descriptor. |
+| `bell::Bell::map(file)`, `wait(seen, timeout)`, `ring()` | one shared page viewed only as two aligned `AtomicU32` words (ring counter, closed flag); `FUTEX_WAIT` while the counter holds `seen`; increment plus `FUTEX_WAKE`. |
 
 ## 9. Transport fault table (freedom from interference)
 
@@ -282,19 +290,11 @@ values in every shared word) and `churn` (endpoints joining and leaving while fr
 
 ## 11. Go/no-go (measured 2026-12-04)
 
-`cargo bench -p hypha_sdk` on aarch64 Linux (OrbStack VM, 4 GiB `/dev/shm`), this branch
-against `4d42d584`, the same tree with `hypha_node` still on iceoryx2. Medians, iceoryx2 →
-hypha_shm: `dispatch/publish_to_callback` (4 B) 11.1 → 2.7 µs; `…_beside_32_idle` 96.8 →
-4.5 µs; `dispatch/empty_run_1_subscription` 9.6 → 0.58 µs; `…_33_subscriptions` 79.6 → 2.4
-µs; `large_frame/5MiB/publish` 228 → 248 µs (second run; the first, 305 µs, was noisy);
-`…/receive` 90 → 88 µs; `large_frame/15MiB/*` 833 / 276 µs → refused (649 slots of 15 MiB
-need 10.2 GB).
+`cargo bench -p hypha_sdk` on aarch64 Linux (OrbStack VM), this branch against `4d42d584`, the
+same tree with `hypha_node` on iceoryx2. Medians, iceoryx2 → hypha_shm:
+`dispatch/publish_to_callback` (4 B) 11.1 → 2.7 µs; `…_beside_32_idle` 96.8 → 4.5 µs;
+`large_frame/5MiB/publish` 228 → 248 µs; `…/receive` 90 → 88 µs.
 
-Go: small messages are 4 to 30 times faster, and a large frame is within 10 %; its cost is
-the copy and the CRC, the same in both. `libhypha_ffi` on Linux depends on 13 third-party
-crates instead of 73, and `vendor/iceoryx2-cal` is removed (upstream `iceoryx2-cal` is
-used on macOS and Windows).
-
-Pool reservation: normal deployments use sparse segments (slots reserved on first use,
-lowest free slot first, so `nav2d` holds ~9 MB of `/dev/shm`), while bounded deployments
-(`HYPHA_BOUNDED_MEMORY=1`) reserve the entire segment up front at creation.
+Go: small messages are 4 to 30 times faster and a large frame is within 10 %; its cost is the
+copy and the CRC, the same in both. `libhypha_ffi` on Linux depends on 13 third-party crates
+instead of 73, and `vendor/iceoryx2-cal` is removed.

@@ -1,7 +1,5 @@
 #include "hypha_gateway/endpoint_manager.h"
 
-#include "hypha/backend/text_readers.h"
-
 #include <string>
 #include <utility>
 
@@ -22,15 +20,22 @@ struct KeepNewest
     }
 };
 
-fieldbus::Error busRefusal(Status status, const fieldbus::Route& route, const char* what)
+/// The endpoint of @p result, or the refusal as the route's error: its status and the reason
+/// the library gave, read from the exception that require() throws.
+template <typename Endpoint>
+std::expected<Endpoint, fieldbus::Error>
+required(std::expected<Endpoint, Status>&& result, const fieldbus::Route& route, const char* what)
 {
-    std::string       reason = "route `" + route.name + "`: " + what + " " + route.shmTopic + ": "
-                             + std::string(status.name());
-    const std::string detail = backend::lastError();
-    if (!detail.empty()) {
-        reason += ": " + detail;
+    try {
+        return require(std::move(result), what);
+    } catch (const StatusError& refused) {
+        std::string reason = "route `" + route.name + "`: " + what + " " + route.shmTopic + ": "
+                           + std::string(refused.status().name());
+        if (!refused.reason().empty()) {
+            reason += ": " + refused.reason();
+        }
+        return std::unexpected(fieldbus::Error{refused.status(), std::move(reason)});
     }
-    return fieldbus::Error{status, std::move(reason)};
 }
 
 }  // namespace
@@ -55,10 +60,11 @@ std::expected<RouteId, fieldbus::Error> EndpointManager::add(const fieldbus::Rou
     });
     if (route.direction == fieldbus::Direction::In) {
         endpoint->scratch.resize(endpoint->plan.messageLen());
-        std::expected<RawPublisher, Status> publisher =
-            rawPublisher(route.shmTopic, endpoint->plan.rawType());
+        std::expected<RawPublisher, fieldbus::Error> publisher = required(
+            rawPublisher(route.shmTopic, endpoint->plan.rawType()), route, "cannot publish"
+        );
         if (!publisher.has_value()) {
-            return std::unexpected(busRefusal(publisher.error(), route, "cannot publish"));
+            return std::unexpected(std::move(publisher.error()));
         }
         endpoint->publisher = std::move(*publisher);
     } else {
@@ -74,10 +80,12 @@ std::expected<RouteId, fieldbus::Error> EndpointManager::add(const fieldbus::Rou
                 route.shmTopic, endpoint->plan.rawType(), KeepNewest{endpoint->inbox}, 0U
             );
         }
-        if (!subscriber.has_value()) {
-            return std::unexpected(busRefusal(subscriber.error(), route, "cannot subscribe"));
+        std::expected<RawSubscriber, fieldbus::Error> checked =
+            required(std::move(subscriber), route, "cannot subscribe");
+        if (!checked.has_value()) {
+            return std::unexpected(std::move(checked.error()));
         }
-        endpoint->subscriber = std::move(*subscriber);
+        endpoint->subscriber = std::move(*checked);
     }
     const RouteId id = this->endpoints.size();
     this->endpoints.push_back(std::move(endpoint));

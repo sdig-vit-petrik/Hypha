@@ -1580,7 +1580,6 @@ dependencies = [
  "hypha_core",
  "hypha_cycle",
  "hypha_fieldbus",
- "hypha_iceoryx2",
  "hypha_log",
  "hypha_msgdef",
  "hypha_msggen",

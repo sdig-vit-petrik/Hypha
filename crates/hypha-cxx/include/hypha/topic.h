@@ -64,7 +64,7 @@ struct TopicSource
     /// @brief What a failure names: `ports.outputs.<name>` or the literal topic.
     std::string describe() const;
 
-    /// @throws ConfigError for a port table, std::runtime_error for a literal topic, when no
+    /// @throws ConfigError for a port table, StatusError for a literal topic, when no
     ///         session exists: a handle that joins none (`hypha::Node()`) opens no endpoint
     ///         before a named Node has been created.
     void requireSession() const;
@@ -74,7 +74,7 @@ struct TopicSource
 
     /// @return The topic; empty for a disabled port.
     /// @throws ConfigError when a port table is missing or refused: a restart cannot fix it.
-    ///         std::runtime_error for a literal topic that is refused. Both when no session
+    ///         StatusError for a literal topic that is refused. Both when no session
     ///         exists (requireSession()).
     std::string resolveOrThrow() const;
 };

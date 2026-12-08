@@ -138,10 +138,10 @@ against the batch, so corrupt traffic is bounded like valid traffic.
 
 The slow-callback budget is the one limit a node sets in its file: `slow_callback_ms` in
 `[log]` (0 to 3600000). It replaces the default of every callback of the node; 0 writes no
-line and keeps the counter against the default. The line names the callback:
+line and keeps the count in the run report against the default. The line names the callback:
 `hypha: callback of topic '/sensing/lidar/points' took 46 ms, budget 10 ms, 9 warnings
 suppressed` (or `of timer 100 ms`, `of cycle 'ekf'`). The count is
-`node.slow_callbacks`, and `slow_callbacks` of one run's report. Only timers, host-time
+`slow_callbacks` of one run's report. Only timers, host-time
 cycles and subscriptions are timed; a replay cycle on simulated time and a triggered cycle
 are not, so simulated time never makes a callback slow. A 10 Hz timer or cycle is judged
 against its 100 ms period, so a 45 ms step logs nothing.

@@ -417,6 +417,9 @@ fn header_word(subscriber: &Subscriber, index: usize, change: fn(u64) -> u64) {
 /// SHM-D2: a subscriber maps a publisher's slots read-only, so a faulty subscriber cannot
 /// write a payload. The publisher maps them writable in this same process; the subscriber's
 /// first receive adds one mapping of the slots, and it is read-only.
+// Linux only: it reads the protections of the mappings from `/proc/self/maps`, which macOS has
+// not. The read-only mapping is one `mmap` call in `hypha_sys` on both systems.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_subscriber_maps_the_slots_read_only() {
     let run = unique_name("corruption_maps");

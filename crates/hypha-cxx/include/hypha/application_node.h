@@ -97,7 +97,7 @@ class NodeReport
 {
   public:
     /// @brief Open the publisher and the timer, and publish.
-    /// @throws std::runtime_error when an endpoint is refused.
+    /// @throws StatusError when an endpoint is refused.
     explicit NodeReport(Node& node);
 
     NodeReport(const NodeReport&) = delete;

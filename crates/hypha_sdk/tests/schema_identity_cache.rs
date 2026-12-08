@@ -88,48 +88,48 @@ fn a_resolved_identity_is_served_from_the_cache() {
 
 #[test]
 fn an_unresolvable_hash_is_not_retried_on_every_sample() {
+    // A hash is known from a frame of one topic, and asked for on another topic that has no
+    // record of it yet.
+    let publisher_node = BusNode::new(&unique_name("retry_pub")).expect("publisher node");
     let node = BusNode::new(&unique_name("retry_node")).expect("node");
+    let known_topic = format!("/{}", unique_name("retry_known"));
     let topic = format!("/{}", unique_name("retry_topic"));
+    let data_type = format!("{}/Type", unique_name("retry_type"));
+    let md5 = "d9d213e8c146065ec958333c617eb1a6";
+    let mut known =
+        publisher_node.publish_raw(&known_topic, &data_type, md5, "uint32 value").expect("known");
+    let mut subscriber = node.subscribe_raw(&known_topic, 1).expect("subscriber");
+    let schema_hash = first_schema_hash(&mut known, &mut subscriber);
+
     let cache = SchemaIdentityCache::new();
     let now = Instant::now();
+    let first = cache.resolve(&node, &topic, schema_hash, now).expect("first lookup");
+    assert!(first.is_none(), "the topic has no record of the hash yet");
 
-    let first = cache.resolve(&node, &topic, 0x1234_5678_9abc_def0, now).expect("first lookup");
-    assert!(first.is_none(), "an unknown hash has no identity");
-    let after_first = transport_lookups(&node);
-    assert!(after_first >= 1, "the first resolve asks the transport");
-
-    // The same instant is inside the retry interval: no sample may query again.
+    // The record appears; the same instant is inside the retry interval, so no sample may
+    // ask the bus again, however often it comes.
+    let _publisher =
+        publisher_node.publish_raw(&topic, &data_type, md5, "uint32 value").expect("publisher");
     for _ in 0..20 {
-        let repeat = cache.resolve(&node, &topic, 0x1234_5678_9abc_def0, now).expect("repeat");
-        assert!(repeat.is_none());
+        let repeat = cache.resolve(&node, &topic, schema_hash, now).expect("repeat");
+        assert!(repeat.is_none(), "a paced retry asked the bus");
     }
-    assert_eq!(transport_lookups(&node), after_first, "a paced retry queried the transport");
 
-    // Past the interval it asks once more.
+    // Past the interval it asks once more, and the record is there.
     let later = now + RETRY_INTERVAL;
-    assert!(cache.resolve(&node, &topic, 0x1234_5678_9abc_def0, later).expect("retry").is_none());
-    assert!(transport_lookups(&node) > after_first, "the retry after the interval asks again");
-}
-
-/// The schema lookups this node made that found no record.
-fn transport_lookups(node: &BusNode) -> u64 {
-    let metrics = node.metrics().expect("metrics");
-    metrics
-        .iter()
-        .find(|(name, _)| name == "schema.unavailable_lookups")
-        .map(|(_, value)| *value)
-        .expect("schema.unavailable_lookups")
+    let found = cache.resolve(&node, &topic, schema_hash, later).expect("retry");
+    assert_eq!(found.map(|identity| identity.md5.clone()), Some(md5.to_owned()));
 }
 
 #[test]
-fn a_zero_hash_never_reaches_the_transport() {
+fn a_zero_hash_resolves_to_nothing() {
     let node = BusNode::new(&unique_name("zero_node")).expect("node");
     let cache = SchemaIdentityCache::new();
 
     let resolved = cache.resolve(&node, "/anything", 0, Instant::now()).expect("zero hash");
 
     assert!(resolved.is_none());
-    assert_eq!(transport_lookups(&node), 0, "a zero hash must short-circuit");
+    assert!(cache.cached("/anything", 0).is_none());
 }
 
 #[test]

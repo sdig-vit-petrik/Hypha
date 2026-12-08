@@ -11,7 +11,7 @@ container of a system mounts it:
 
 | Path in the container | Holds | Shared as |
 |---|---|---|
-| `/dev/shm` | one directory per domain, `hypha-<domain>/`: the message payloads, the stream and node registry, and the Unix sockets that wake subscribers | Docker tmpfs volume `hypha-shm` |
+| `/dev/shm` | one directory per domain, `hypha-<domain>/`: the message payloads, the stream and node registry, and the bell files that wake subscribers | Docker tmpfs volume `hypha-shm` |
 
 Nothing else is shared. The containers need no common network, no `ports:`,
 and no shared PID or IPC namespace. The volume is a Docker-managed tmpfs

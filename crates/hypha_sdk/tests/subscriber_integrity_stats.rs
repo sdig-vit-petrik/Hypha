@@ -4,7 +4,7 @@
 use hypha_sdk::{BusNode, RawPublisher, RawSubscriber, SubscriberOptions};
 use hypha_testkit::unique_name;
 
-/// The `integrity.*` metrics of one subscriber: the frames it refused, by reason.
+/// The rejection counters of one subscriber: the frames it refused, by reason.
 struct Integrity {
     invalid_frame: u64,
     corrupt_payload: u64,
@@ -43,16 +43,12 @@ impl Fixture {
     }
 
     fn stats(&self) -> Integrity {
-        let list = self.subscriber.metrics().expect("metrics");
-        let value = |name: &str| {
-            let found = list.iter().find(|(metric, _)| metric == name);
-            found.map(|(_, value)| *value).expect("an integrity metric")
-        };
+        let counters = self.subscriber.counters().read();
         Integrity {
-            invalid_frame: value("integrity.invalid_frame"),
-            corrupt_payload: value("integrity.corrupt_payload"),
-            schema_mismatch: value("integrity.schema_mismatch"),
-            sequence_gap: value("integrity.sequence_gap"),
+            invalid_frame: counters.invalid_frame,
+            corrupt_payload: counters.corrupt_payload,
+            schema_mismatch: counters.schema_mismatch,
+            sequence_gap: counters.sequence_gap,
         }
     }
 }

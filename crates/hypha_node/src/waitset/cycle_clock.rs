@@ -68,15 +68,14 @@ impl<'a> StepRunner<'_, 'a> {
     fn step(&mut self, call: StepCall) -> Progression {
         let dispatcher = &mut *self.dispatcher;
         let step = crate::cycle::cycle_timer_tick(self.cycle, dispatcher.set, call);
-        let result = dispatcher.health.recorded(step);
-        dispatcher.act(self.attachment, result)
+        dispatcher.act(self.attachment, step)
     }
 
     /// Run one step as [`step`](Self::step) does, timed as a subscription callback is,
     /// against the budget of a cycle with `period_nanos`.
     fn timed_step(&mut self, call: StepCall, period_nanos: i64) -> Progression {
         let dispatcher = &mut *self.dispatcher;
-        let (cycle, set, health) = (self.cycle, dispatcher.set, dispatcher.health);
+        let (cycle, set) = (self.cycle, dispatcher.set);
         let budget =
             callback_budget(dispatcher.node.slow_callback_ms, Some(period_nanos.unsigned_abs()));
         let (result, was_slow) = timed(
@@ -84,7 +83,7 @@ impl<'a> StepRunner<'_, 'a> {
             Subject::Cycle(cycle.name()),
             budget,
             dispatcher.warn_interval_nanos,
-            || health.recorded(crate::cycle::cycle_timer_tick(cycle, set, call)),
+            || crate::cycle::cycle_timer_tick(cycle, set, call),
         );
         dispatcher.count_slow(u64::from(was_slow));
         dispatcher.act(self.attachment, result)

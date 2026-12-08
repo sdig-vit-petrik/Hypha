@@ -103,11 +103,6 @@ fn drain_until(subscriber: &mut RawSubscriber, wanted: usize) -> Drained {
     total
 }
 
-fn metric(subscriber: &RawSubscriber, name: &str) -> u64 {
-    let list = subscriber.metrics().expect("metrics");
-    list.iter().find(|(metric, _)| metric == name).map(|(_, value)| *value).expect("a metric")
-}
-
 #[test]
 fn two_publishers_of_two_types_on_one_name_are_both_created() {
     let bus = BusNode::new(&unique_name("overload_create")).expect("node");
@@ -164,14 +159,14 @@ fn the_frames_of_the_other_type_never_reach_a_typed_subscriber_and_nothing_is_co
     // The other type is another stream: its frames are no refusal, no schema mismatch.
     assert_eq!(seen.payloads.len(), 3);
     assert_eq!((seen.refusals, after.refusals, after.payloads.len()), (0, 0, 0));
-    for counter in [
-        "integrity.schema_mismatch",
-        "integrity.sequence_gap",
-        "integrity.invalid_frame",
-        "integrity.corrupt_payload",
-    ] {
-        assert_eq!(metric(&first_in, counter), 0, "{counter}");
-    }
+    let counters = first_in.counters().read();
+    let refused = [
+        counters.schema_mismatch,
+        counters.sequence_gap,
+        counters.invalid_frame,
+        counters.corrupt_payload,
+    ];
+    assert_eq!(refused, [0; 4], "schema_mismatch, sequence_gap, invalid_frame, corrupt_payload");
     assert_eq!(first_in.missing_sequences().expect("count"), 0);
 }
 
@@ -395,7 +390,7 @@ fn two_versions_of_one_type_share_a_topic_through_a_migration() {
     assert_in_order(&v2_seen, &VERSION_2);
     for (subscriber, seen) in [(&v1_in, &v1_seen), (&v2_in, &v2_seen)] {
         assert_eq!(seen.refusals, 0);
-        assert_eq!(metric(subscriber, "integrity.schema_mismatch"), 0);
+        assert_eq!(subscriber.counters().read().schema_mismatch, 0);
     }
 }
 

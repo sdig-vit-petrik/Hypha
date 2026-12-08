@@ -204,7 +204,7 @@ fn production_driver_injects_time_and_dispatches_outputs_in_send_order() {
             assert_eq!(time.scheduled_nanos, 90);
             assert_eq!(time.callback_start_nanos, 110);
             assert_eq!(time.capture_steady_nanos, 120);
-            assert!(!time.has_elapsed);
+            assert_eq!(time.elapsed_nanos, None);
             assert_eq!(bindings[0].samples[0].payload.to_vec(), &[42]);
             Ok(vec![(0, vec![1]), (1, vec![2])])
         },
@@ -470,9 +470,8 @@ fn a_host_step_measures_elapsed_time_on_the_monotonic_clock_when_the_wall_clock_
         |_, _: &[u8]| Ok(()),
     );
     assert_eq!(result, Ok(()));
-    assert!(!seen[0].has_elapsed, "the first step has no gap");
-    assert!(seen[1].has_elapsed);
-    assert_eq!(seen[1].elapsed_nanos, 10);
+    assert_eq!(seen[0].elapsed_nanos, None, "the first step has no gap");
+    assert_eq!(seen[1].elapsed_nanos, Some(10));
 }
 
 #[test]

@@ -40,12 +40,6 @@ fn drain(subscriber: &mut RawSubscriber) -> Drain {
     }
 }
 
-fn integrity(subscriber: &RawSubscriber, name: &str) -> u64 {
-    let list = subscriber.metrics().expect("metrics");
-    let found = list.into_iter().find(|(metric, _)| metric == name);
-    found.map(|(_, value)| value).expect("an integrity metric")
-}
-
 #[test]
 fn a_late_subscriber_of_a_latched_topic_gets_the_last_latched_frame_once() {
     let bus = BusNode::new(&unique_name("latch_join")).expect("node");
@@ -79,12 +73,9 @@ fn a_late_subscriber_of_a_latched_topic_gets_the_last_latched_frame_once() {
 
     assert_eq!(total.refused, 0, "a repeated latched frame was refused");
     assert_eq!(total.accepted, 1, "the latch keeps one sample, and it arrives once");
-    assert_eq!(
-        integrity(&subscriber, "integrity.sequence_gap"),
-        0,
-        "a repeated latched frame is a rejection"
-    );
-    assert_eq!(integrity(&subscriber, "integrity.invalid_frame"), 0);
-    assert_eq!(integrity(&subscriber, "integrity.corrupt_payload"), 0);
-    assert_eq!(integrity(&subscriber, "integrity.schema_mismatch"), 0);
+    let counters = subscriber.counters().read();
+    assert_eq!(counters.sequence_gap, 0, "a repeated latched frame is a rejection");
+    assert_eq!(counters.invalid_frame, 0);
+    assert_eq!(counters.corrupt_payload, 0);
+    assert_eq!(counters.schema_mismatch, 0);
 }

@@ -59,9 +59,9 @@ a `memcpy` of the payload. x86_64 is not measured.
 ## 3. Faults and the check that covers each
 
 The fault list is the communication errors of IEC 61784-3. "Refused" means the frame never reaches the
-application and a counter of the subscriber grows. The counters are the
-`integrity.*` metrics; C++ reads them with `Subscriber::metrics()` and
-`Subscriber::missingSequences()`.
+application and a counter of the subscriber grows. The counters are
+`hypha_subscriber_counters`; C++ reads them with `Subscriber::metrics()` and
+`Subscriber::missingSequences()`, Rust with `RawSubscriber::counters().read()`.
 
 | Fault | Check | Receiver | Seen as |
 |---|---|---|---|
@@ -154,7 +154,7 @@ The library detects; the application decides what a detected fault means.
 4. Size the queue for the traffic (`maxDepth` of the topic's policy). A queue that
    overflows loses frames; the loss is counted, not prevented.
 5. Watch the counters in operation: `~/state` of each node, and the subscriber
-   metrics. A counter that grows is a finding even while the outputs look right.
+   counters. A counter that grows is a finding even while the outputs look right.
 6. Do not carry a second age limit or sequence check in the node. One limit for one
    fact: two limits drift apart.
 

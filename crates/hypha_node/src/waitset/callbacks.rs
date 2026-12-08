@@ -3,32 +3,29 @@
 use crate::status::CallbackAction;
 
 use super::{
-    DataCallback, ExecutionHealth, FrameIdentity, HyphaDelivery, HyphaSampleIdentity, HyphaWaitSet,
-    IntervalHandler, SampleDelivery, host_now_nanos,
+    DataCallback, FrameIdentity, HyphaDelivery, HyphaSampleIdentity, HyphaWaitSet, IntervalHandler,
+    SampleDelivery, host_now_nanos,
 };
 
 /// Deliver one validated sample. The sample is released on return.
 pub(super) fn invoke_data(
-    health: &ExecutionHealth,
     callback: &mut DataCallback,
     sample: &crate::backend::Sample,
     set: &HyphaWaitSet,
 ) -> CallbackAction {
-    let answer = match callback {
+    match callback {
         DataCallback::Foreign(Some(foreign)) => {
             foreign.deliver(&HyphaDelivery::from_view(&sample_delivery(sample)))
         }
         DataCallback::Native(handler) => handler.deliver(&sample_delivery(sample), set),
         // COVERAGE: a registration's context is released only as it leaves the registry, and a
         // registration that left is never dispatched; a released one would answer Continue.
-        DataCallback::Foreign(None) => return CallbackAction::Continue,
-    };
-    health.recorded(answer)
+        DataCallback::Foreign(None) => CallbackAction::Continue,
+    }
 }
 
 /// Call a C timer callback for one due period; nothing for a released one.
 pub(super) fn invoke_interval(
-    health: &ExecutionHealth,
     callback: &mut Option<Box<dyn IntervalHandler>>,
     missed: u64,
 ) -> CallbackAction {
@@ -37,7 +34,7 @@ pub(super) fn invoke_interval(
         // registration that left is never dispatched; a released one would answer Continue.
         return CallbackAction::Continue;
     };
-    health.recorded(callback.tick(missed))
+    callback.tick(missed)
 }
 
 /// The delivery of one sample, which the dispatcher has validated.
