@@ -217,8 +217,9 @@ fn a_growable_latched_publisher_drains_retired_ports_across_multiple_growths() {
     assert_eq!(drain(&mut late), vec![3], "late subscriber gets the latest latched frame");
 }
 
-/// A loan taken before a growth and sent after it goes out on the retired port, which
-/// latches nothing: the port drains, and the next growth finds its table entry free (#743).
+/// A loan taken before a growth and sent after it follows the frame that caused the growth,
+/// as it was sent, and keeps no port: the retired port drains, and the next growth finds its
+/// table entry free (#743).
 #[test]
 #[expect(clippy::expect_used, reason = "a failing test stops with its message")]
 fn a_loan_sent_after_its_port_retired_does_not_keep_the_port() {
@@ -252,9 +253,7 @@ fn a_loan_sent_after_its_port_retired_does_not_keep_the_port() {
     let early = tagged(64, 1);
     tagged(5_000, 2).send_frame(metadata(1), 0).expect("send on the grown port");
     early.send_frame(metadata(2), 0).expect("send on the retired port");
-    let mut received = drain(&mut subscriber);
-    received.sort_unstable();
-    assert_eq!(received, vec![1, 2]);
+    assert_eq!(drain(&mut subscriber), vec![2, 1], "the frames arrive in the order they were sent");
 
     // The table holds two entries. A retired port that kept a latched slot would hold one
     // for good, and this second growth would be refused.

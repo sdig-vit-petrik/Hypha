@@ -72,7 +72,7 @@ impl Port {
 
     /// Take an id for the `prepared` segment, move it into the stream and add its table
     /// entry, under `registry`: the only steps of a port's creation that need the lock.
-    /// `None` when the stream is gone.
+    /// `None` when the stream is gone or was made again.
     fn place(
         prepared: Prepared,
         registry: &Registry,
@@ -80,6 +80,11 @@ impl Port {
         replacing: bool,
     ) -> Result<Option<Self>, PortError> {
         let control = shared.control;
+        // The stream may have been removed and made again since it was opened (#743): its
+        // table is then another file, and an entry added here would be listed by nobody.
+        if !control.is_current() {
+            return Ok(None);
+        }
         let id = registry.next_id()?;
         let Some((segment, pool)) = prepared.place(control.directory(), id)? else {
             return Ok(None);
@@ -88,6 +93,7 @@ impl Port {
             Ok(entry) => entry,
             // `add_publisher` refuses only with `ResourceLimit`: the table is full.
             Err(cause) => {
+                crate::registry::step();
                 let _ = std::fs::remove_file(segment_path(control.directory(), id));
                 log::error!(target: "hypha/transport",
                     "hypha_shm: topic '{}' holds the {} publishers its policy {} admits; this publisher \
@@ -191,21 +197,30 @@ impl Port {
         Ok(None)
     }
 
-    /// Hand the loaned `slot` to every current subscriber and wake them.
-    fn deliver(&self, shared: &Shared, slot: usize) {
-        let Some(masks) = self.segment.masks() else { return };
+    /// Hand the loaned `slot` to every current subscriber and wake them. A retired port takes
+    /// nothing: a subscriber reads it before its successor, so a frame sent now would pass
+    /// the frames already sent on the successor. The view is given back for the caller to
+    /// move to the current port. Retiring and this check hold the same lock, so each frame
+    /// either went out before the retirement or goes out on a later port (§6.5).
+    fn deliver(&self, shared: &Shared, slot: SlotMut) -> Result<(), SlotMut> {
+        let Some(masks) = self.segment.masks() else { return Ok(()) };
         let mut sync = locked(&self.sync);
+        if sync.retired {
+            return Err(slot);
+        }
+        // The view goes first, so a loan of another thread can take the slot once it is free.
+        let index = slot.index();
+        drop(slot);
         self.sync_subscribers(shared, &mut sync);
         let holders =
             sync.depths.iter().enumerate().filter(|(_, depth)| **depth > 0).map(|(index, _)| index);
-        // A retired port latches nothing: a loan taken from it before the growth and sent
-        // after it would keep a slot of the port for good, and the port would never drain.
-        let latched = shared.latched && !sync.retired;
-        masks.hand_over(slot, holders, latched);
-        if latched && let Some(previous) = sync.latched.replace(slot) {
+        masks.hand_over(index, holders, shared.latched);
+        if shared.latched
+            && let Some(previous) = sync.latched.replace(index)
+        {
             masks.unlatch(previous);
         }
-        let entry = u64::try_from(slot).unwrap_or(u64::MAX);
+        let entry = u64::try_from(index).unwrap_or(u64::MAX);
         for (index, depth) in sync.depths.iter().enumerate().filter(|(_, depth)| **depth > 0) {
             let Some(ring) = self.segment.ring(index) else { continue };
             let intact = ring.push(u64::try_from(*depth).unwrap_or(1), entry, |old| {
@@ -214,10 +229,18 @@ impl Port {
             shared.report_queue(intact, index);
             shared.wake(index);
         }
+        Ok(())
+    }
+
+    /// Give back the loaned slot `index`, whose view is dropped.
+    fn release(&self, index: usize) {
+        if let Some(masks) = self.segment.masks() {
+            masks.unloan(index);
+        }
     }
 
     /// Retire the port: drop the latch bit it holds, so its slot can free once all
-    /// subscribers have drained it, and latch no later send of a loan it still has out.
+    /// subscribers have drained it, and take no later send ([`Self::deliver`]).
     fn retire(&self) {
         let mut sync = locked(&self.sync);
         sync.retired = true;
@@ -578,9 +601,11 @@ fn remove_ports(shared: &Shared, ports: &[Arc<Port>]) {
     };
     for port in ports {
         shared.control.set_publisher_state(&registry, port.entry, PortState::Free);
+        crate::registry::step();
         let _ = std::fs::remove_file(segment_path(shared.control.directory(), port.id));
     }
     if !shared.control.has_ports() {
+        crate::registry::step();
         let _ = std::fs::remove_dir_all(shared.control.directory());
     }
 }
@@ -656,17 +681,51 @@ impl Loan {
     /// Dropping the loan without sending returns the slot to the publisher.
     ///
     /// # Errors
-    /// [`PortError::Disconnected`] for a loan already sent.
+    /// [`PortError::Disconnected`] for a loan already sent. [`PortError::PoolExhausted`] (or the
+    /// error of reserving a slot) for a loan taken before a growth of the pool when the
+    /// larger port has no slot to move it to; the frame is not sent.
     pub fn send_frame(mut self, metadata: FrameMetadata, flags: u32) -> Result<(), PortError> {
         let flags = if self.shared.latched { flags | FLAG_LATCHED } else { flags };
         let header = seal(self.shared.topic_code, metadata, flags, self.as_bytes());
         let mut slot = self.slot.take().ok_or(PortError::Disconnected)?;
         header.write_to(slot.as_mut_bytes());
-        let index = slot.index();
-        // The view goes first, so a loan of another thread can take the slot once it is free.
-        drop(slot);
-        self.port.deliver(&self.shared, index);
-        Ok(())
+        let mut port = Arc::clone(&self.port);
+        loop {
+            let Err(refused) = port.deliver(&self.shared, slot) else { return Ok(()) };
+            (port, slot) = self.rehome(&port, refused)?;
+        }
+    }
+
+    /// Move the sealed frame in `slot` of the retired `port` to a slot of the current port,
+    /// and free the old slot. A growth can retire the port of a loan that is out; the frame
+    /// goes out behind those sent on the current port, as it was sent. The pool of a port
+    /// holds every loan the publisher may have out, so a slot is free unless subscribers
+    /// hold more than they may borrow.
+    fn rehome(&self, port: &Port, old: SlotMut) -> Result<(Arc<Port>, SlotMut), PortError> {
+        let current = Arc::clone(&locked(&self.shared.ports).current);
+        let claimed = current.claim(&self.shared);
+        let sealed = FrameHeader::ENCODED_LEN.saturating_add(self.used);
+        let moved = match claimed {
+            Ok(Some(mut new)) => {
+                let copied = old.as_bytes().get(..sealed).zip(new.as_mut_bytes().get_mut(..sealed));
+                if let Some((from, to)) = copied {
+                    to.copy_from_slice(from);
+                    Ok(new)
+                } else {
+                    // A growth only enlarges the slots, so this is a slot that lost its size.
+                    let (limit, index) = (new.as_bytes().len(), new.index());
+                    drop(new);
+                    current.release(index);
+                    Err(PortError::TooLarge { requested: sealed, limit })
+                }
+            }
+            Ok(None) => Err(PortError::PoolExhausted),
+            Err(cause) => Err(cause),
+        };
+        let index = old.index();
+        drop(old);
+        port.release(index);
+        moved.map(|new| (current, new))
     }
 }
 
