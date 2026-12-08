@@ -193,7 +193,7 @@ a segment made by another hypha build or with other limits fails the next open
 (`docs/engineering-traps.md`). `hypha clean` removes every resource of a domain nobody uses. A domain
 is one directory, `/dev/shm/hypha` for the domain "none" and `/dev/shm/hypha-<domain>` for
 another (under `/tmp` on macOS), and `hypha clean` removes it whole. `./clean-shm.sh` removes
-any older iceoryx2 leftovers too. It kills nothing.
+the domains of the whole host. It kills nothing.
 
 - What keeps a domain. A live node: the lock a live process holds on its node file, which the kernel
   releases when the process ends. A node of another user, or one with inconsistent files, also keeps

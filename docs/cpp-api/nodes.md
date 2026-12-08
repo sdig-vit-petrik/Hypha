@@ -79,10 +79,8 @@ A timer with `node.run()` serves it too (`examples/sensor_pipeline/src/sensor_so
 schema needs no executor: the publisher writes its schema record when it is created.
 
 Each `runFor()` builds the node's wait set and attaches every subscription, timer and service to
-it, then takes them down when it returns (#201). A run that finds nothing to do measured, on
-2026-11-28 with `cargo bench -p hypha_sdk --bench dispatch`: on Linux (arm64) about 30 µs plus
-6.5 µs per registration, 240 µs with 33 subscriptions; on macOS about 115 µs plus 40 µs per
-registration, almost all of it iceoryx2's select reactor formatting each attachment. A long
+it, then takes them down when it returns (#201). A run that finds nothing to do pays a fixed setup plus a cost per
+registration (`cargo bench -p hypha_sdk --bench dispatch` measures both). A long
 `run()` pays this once. A loop of short runs pays it on every call: keep each slice at 10 ms or
 more, or use `run()` with a timer. A run dispatches each sample as it arrives, so a longer slice
 delays no sample; it only delays the caller's own loop.

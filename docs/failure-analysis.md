@@ -57,7 +57,7 @@ Classes:
 | ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
 |---|---|---|---|---|---|---|
 | FM-01 | No free sample for a publish | Readers hold samples; the publisher outruns its pool | The call returns `PoolExhausted` at once and never blocks. In a cycle the run fails. | FSR-06; `hypha_ffi/publisher_payload_capacity`, `hypha_ffi/cycle_emission` | R | AoU-05 |
-| FM-02 | Message larger than the topic's limit | Wrong sizing | The publish is refused. In a cycle the iteration fails and sends nothing. | FSR-06, NFR-12; `hypha_iceoryx2/payload_capacity` | R | AoU-05 |
+| FM-02 | Message larger than the topic's limit | Wrong sizing | The publish is refused. In a cycle the iteration fails and sends nothing. | FSR-06, NFR-12; `hypha_shm/payload_capacity` | R | AoU-05 |
 | FM-03 | Memory of a topic grows | A publisher of a variable-size message without a payload limit | The segment grows in powers of two. Nothing compares it with the volume. Ends as FM-50. | NFR-05 holds for bounded topics only | U | AoU-06 |
 | FM-04 | Wrong content is sent with a valid checksum | The application filled the loan wrongly, or a second thread of the publisher changed it before the send | The checksum is computed at the send over what the loan holds. | `architecture.md` §3.4 | U | AoU-10 |
 | FM-05 | Part of the outputs of one step is sent | The transport fails between two sends of a cycle step | The run fails. The outputs already sent are not withdrawn. | `execution-model.md` §6.3 | R | AoU-11 |
@@ -81,8 +81,8 @@ Classes:
 | FM-20 | Insertion, masquerade | Another process of the domain publishes the same message type on the topic; a tool; a misconfigured topic name | Accepted. Nothing binds a frame to its sender. | `communication-integrity.md` §5 | U | AoU-12, AoU-13 |
 | FM-21 | Change after the check | A write into the publisher's segment while the reader uses the sample (delivery is zero-copy) | Not detected. A cycle input copies the payload right after the check. | `architecture.md` §3.4 | U | AoU-12, AoU-10 |
 | FM-22 | Loss or error before the first frame of a publisher | Start-up, restart of a publisher | The first frame of a publisher is accepted as it is. A restarted publisher is a new publisher with a new sequence. | `communication-integrity.md` §3 | U | AoU-14 |
-| FM-23 | Damage to the transport's own shared state | A stray write into a connection segment, which every participant can write | *Not analysed.* The frame checks cover the data, not the queue and discovery structures of iceoryx2. | — | U | Open item O-1 |
-| FM-24 | A sample's wake notification is lost or fails | `notify()` fails after the send; a transport fault | The sample is in the reader's queue, but nothing polls the queue: it is read at the next notification of its topic. A failed `notify()` is logged and counted (`hypha_shm::failed_notifications`); a notification lost silently is not. A cycle input reports the silent topic as `Stale` after its `silence_ms`. | FSR-13; `hypha_iceoryx2/waitset_wake_cadence`, `hypha_iceoryx2` (`notification` unit test) | R (cycle input, failed `notify()`), U (callback subscription, silent loss) | AoU-21 |
+| FM-23 | Damage to the transport's own shared state | A stray write into the control part of a segment, which every participant can write | *Not analysed.* The frame checks cover the data, not the rings, masks and tables of `hypha_shm` (FM-96, O-1). | — | U | Open item O-1 |
+| FM-24 | A sample's wake notification is lost or fails | `notify()` fails after the send; a transport fault | The sample is in the reader's queue, but nothing polls the queue: it is read at the next notification of its topic. A failed `notify()` is logged and counted (`hypha_shm::failed_notifications`); a notification lost silently is not. A cycle input reports the silent topic as `Stale` after its `silence_ms`. | FSR-13; `hypha_shm/waitset_wake_cadence` | R (cycle input, failed `notify()`), U (callback subscription, silent loss) | AoU-21 |
 
 ### 3.3 Receiving and execution
 
@@ -101,13 +101,13 @@ Classes:
 
 | ID | Failure mode | Cause | Effect and measure | Evidence | Class | Covered by |
 |---|---|---|---|---|---|---|
-| FM-40 | A process dies | Crash, kill, abort (FM-35), SIGBUS (FM-50) | No surviving node fails, loses data or has a publish refused. The dead node keeps its ports until a node of the same name starts. A frame it had on loan and not sent never arrives and is not counted as lost. Killed between two sends of one step, it has sent the first output of that step and not the second; both inputs of a consumer then go `Stale` after their silence limit. | FSR-27; `hypha_node/peer_kill_isolation`, `hypha_iceoryx2/stale_resource_reclaim` | F | AoU-01, AoU-16 |
+| FM-40 | A process dies | Crash, kill, abort (FM-35), SIGBUS (FM-50) | No surviving node fails, loses data or has a publish refused. The dead node keeps its ports until a node of the same name starts. A frame it had on loan and not sent never arrives and is not counted as lost. Killed between two sends of one step, it has sent the first output of that step and not the second; both inputs of a consumer then go `Stale` after their silence limit. | FSR-27; `hypha_node/peer_kill_isolation` | F | AoU-01, AoU-16 |
 | FM-41 | A process restarts for ever | A fault that returns at every start | Outside the item. hypha's own launcher gives up after repeated restarts, and it is a tool. | — | U | AoU-16 |
 | FM-42 | Two nodes take one name | Deployment error | The second node is refused while the first is alive. | `hypha_sdk/node_identity` | C | |
-| FM-43 | Nodes start in another order | Deployment, restart | No effect on what connects. | FSR-25; `hypha_iceoryx2/start_order_matrix` | C | |
+| FM-43 | Nodes start in another order | Deployment, restart | No effect on what connects. | FSR-25; `hypha_shm/start_order_matrix` | C | |
 | FM-50 | The shared-memory volume is full | Volume too small; FM-03 | The writer is killed by SIGBUS, with a line that names the cause. It can be any node of the domain, the safety-related one included. | `hypha_sys/bus_error_line`; `containerized-deployment.md` §3 | F | AoU-06 |
-| FM-51 | Too many publishers or subscribers on a topic | Deployment error; tools attached | The open is refused at start (`ResourceLimit`). Three subscriber slots of each topic are reserved for tools. | `hypha_iceoryx2/resource_qos` | C at start | AoU-13 |
-| FM-52 | Two nodes declare different limits for one topic | Build or configuration mismatch | The second is refused (`QosMismatch`), whatever the start order. | `hypha_iceoryx2/resource_qos` | C at start | |
+| FM-51 | Too many publishers or subscribers on a topic | Deployment error; tools attached | The open is refused at start (`ResourceLimit`). Three subscriber slots of each topic are reserved for tools. | `hypha_shm/resource_qos` | C at start | AoU-13 |
+| FM-52 | Two nodes declare different limits for one topic | Build or configuration mismatch | The second is refused (`QosMismatch`), whatever the start order. | `hypha_shm/resource_qos` | C at start | |
 | FM-53 | The process runs out of heap | Leak, growth | *Not analysed.* | — | U | Open item O-2 |
 
 ### 3.5 Time
@@ -132,8 +132,7 @@ Classes:
 ### 3.7 Kernel services (Linux)
 
 The services below are those the item calls on Linux, through `hypha_sys`, `hypha_shm`,
-`hypha_time` and `hypha_log`. The calls `getrlimit`, `setrlimit` and `timerfd` serve
-only the iceoryx2 backend, which the item does not use on Linux. Process scheduling
+`hypha_time` and `hypha_log`. Process scheduling
 (`setpriority`, `sched_setscheduler`, `sched_setaffinity`), the parent-death signal and
 the read-only map of a recording serve the tools, which are outside the item.
 
@@ -156,7 +155,7 @@ the read-only map of a recording serve the tools, which are outside the item.
 | FM-90 | A file operation fails | `/dev/shm` missing, full or not writable; too many open files | The node, port or `WaitSet` is not created, and the cause is logged. | — | C at start | |
 | FM-91 | The domain directory belongs to another user | Two users or a container with another UID share `/dev/shm` | Refused at open; the log names the directory's owner and the process's UID. | — | C at start | AoU-12 |
 | FM-92 | A file of a running domain is removed or truncated | An operator or another process of the UID | A removed file stays mapped by its users, but a new port cannot find it: its inputs stay `NeverArrived` (FM-73). A reader of a truncated segment ends with SIGBUS. | — | U | AoU-12, AoU-13 |
-| FM-93 | No space for a reservation | `/dev/shm` full; FM-03 | The creation, or the first loan of the slot, returns `ResourceLimit` and the log names the topic and the size. No write can raise SIGBUS (SHM-D1). With `HYPHA_BOUNDED_MEMORY=1` each slot is reserved at creation. FM-50 describes the iceoryx2 backend. | `hypha_shm/shm_capacity`, `hypha_shm/bounded_memory` | R (C at start when bounded) | AoU-05, AoU-06 |
+| FM-93 | No space for a reservation | `/dev/shm` full; FM-03 | The creation, or the first loan of the slot, returns `ResourceLimit` and the log names the topic and the size. No write can raise SIGBUS (SHM-D1). With `HYPHA_BOUNDED_MEMORY=1` each slot is reserved at creation. | `hypha_shm/shm_capacity`, `hypha_shm/bounded_memory` | R (C at start when bounded) | AoU-05, AoU-06 |
 | FM-94 | A reservation succeeds without its pages | `/dev/shm` is not a tmpfs; kernel defect | A later write raises SIGBUS. The handler writes one line and the writer ends. | `hypha_sys/bus_error_line` | F | AoU-23 |
 | FM-95 | An access to a mapping waits for a page | A swapped-out page; the first touch of a slot | The thread waits for the kernel. The delay shows as FM-16, FM-32 or FM-33. | — | R (cycle input, period), U (plain subscriber) | AoU-24 |
 | FM-96 | A mapping shows wrong bytes | Memory fault; kernel defect; a stray write | In a frame, the CRC refuses it (FM-10). In the slot masks, rings and tables, nothing detects it (FM-23). | `hypha_core/frame_validation` | C (frame), U (control part) | AoU-09, O-1 |
@@ -205,7 +204,7 @@ The assumptions of use (AoU-01 to AoU-27) are in [safety-manual.md](safety-manua
 
 | ID | Item | From |
 |---|---|---|
-| O-1 | The effect of damage to the transport's shared control state on a surviving node: can it block, crash or deliver wrong data past the frame checks? On Linux this is the control part of `hypha_shm` (slot masks, rings, tables; FM-96). It is argued, not tested ([safety-manual.md](safety-manual.md) §2): no test injects the damage, and none is planned, since #12 was closed as not planned on 2026-11-29. The connection and discovery segments of iceoryx2 (FM-23) are not on the Linux target. The item stays open for a system that must keep running through a transport fault. | FM-23, FM-96 |
+| O-1 | The effect of damage to the transport's shared control state on a surviving node: can it block, crash or deliver wrong data past the frame checks? This is the control part of `hypha_shm` (slot masks, rings, tables; FM-23, FM-96). It is argued, not tested ([safety-manual.md](safety-manual.md) §2): no test injects the damage, and none is planned, since #12 was closed as not planned on 2026-11-29. The item stays open for a system that must keep running through a transport fault. | FM-23, FM-96 |
 | O-2 | Behaviour when allocation fails, in the library and in the C++ SDK. | FM-53 |
 | O-3 | Behaviour of two hypha versions in one domain beyond the frame format: service creation, discovery, limits. | FM-72 |
 | O-4 | Closed 2026-11-25. The two kill cases, a publisher with an unsent loan and a kill between two sends of one step, are tested (`hypha_node/peer_kill_isolation`). The second is a peer that reproduces a cycle's emission on the bus: a cycle itself offers no point to kill it between two sends. | FM-40 |

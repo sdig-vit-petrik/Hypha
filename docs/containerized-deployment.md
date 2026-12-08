@@ -164,7 +164,7 @@ depth 32) give 1091 slots. The table is for the 1091 slots:
 | 64 KiB | 72 MB |
 | 1 MiB | 1.1 GB |
 
-A segment is sparse, as iceoryx2's are. A publisher reserves a slot (`posix_fallocate`)
+A segment is sparse. A publisher reserves a slot (`posix_fallocate`)
 the first time it uses it, and uses the lowest free slot first. So a topic costs the slots
 its subscribers hold at once, not the table's size. The nav2d system of the playground
 (12 nodes, 73 streams) uses 9 MB of /dev/shm; with each pool reserved whole it used 925 MiB.
