@@ -1,5 +1,4 @@
 //! A wildcard subscription resolves its topics once, at creation.
-#![cfg(target_os = "linux")]
 
 mod support;
 use support::sealed_send;

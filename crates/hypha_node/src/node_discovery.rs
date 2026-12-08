@@ -137,38 +137,3 @@ pub fn list_service_ports(
     }
     Ok(())
 }
-
-/// Node information reported by `hypha_list_nodes`.
-#[repr(C)]
-pub struct HyphaNodeInfo {
-    /// The node's registered name.
-    pub name: *const std::os::raw::c_char,
-    /// The node's executable name/path.
-    pub executable: *const std::os::raw::c_char,
-    /// Process ID.
-    pub pid: i32,
-    /// Whether the process is alive (1) or dead (0).
-    pub alive: i32,
-}
-
-/// Called once per node registered on the bus, by `hypha_list_nodes`.
-pub type HyphaNodeCallback =
-    Option<extern "C" fn(info: *const HyphaNodeInfo, user_data: *mut std::os::raw::c_void)>;
-
-/// One stream reported by `hypha_list_topics`: a topic and a schema.
-#[repr(C)]
-pub struct HyphaTopicInfo {
-    /// The topic name, NUL-terminated; valid during the callback only.
-    pub name: *const std::os::raw::c_char,
-    /// The schema hash of the stream's frames: the first eight bytes of the MD5, 0 for the
-    /// stream of no schema.
-    pub schema_hash: u64,
-    /// The publishers of the stream outside the calling node.
-    pub publishers: usize,
-    /// The subscribers of the stream outside the calling node.
-    pub subscribers: usize,
-}
-
-/// Called once per stream of the domain, by `hypha_list_topics`.
-pub type HyphaTopicCallback =
-    Option<extern "C" fn(info: *const HyphaTopicInfo, user_data: *mut std::os::raw::c_void)>;

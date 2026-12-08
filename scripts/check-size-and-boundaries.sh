@@ -24,7 +24,6 @@ fi
 # 2. Environment-variable reads in crates/*/src/ stay in their single owning modules.
 env_allowlist='crates/hypha_core/src/parameters.rs
 crates/hypha_core/src/parameters_load.rs
-crates/hypha_iceoryx2/src/domain.rs
 crates/hypha_shm/src/domain.rs
 crates/hypha_replay/src/rules/clock_barrier.rs'
 env_reads="$(git grep -lE 'env::var(_os)?\b' -- 'crates/*/src/*' | grep -vxF -f <(printf '%s\n' "$env_allowlist") || true)"
@@ -155,7 +154,7 @@ MAX_PROD_ALLOWS = 3
 # 7. Boundary-test ratchet (#527): the tests of the C wrappers stay below this many times
 #    their source. A behaviour test of the node runtime goes to
 #    `crates/hypha_node/tests/runtime/` over the safe functions, not to `hypha_ffi/tests`.
-MAX_FFI_TEST_RATIO = 2.3
+MAX_FFI_TEST_RATIO = 1.83
 
 import re
 sleep_re = re.compile(r"\b(sleep|sleep_for|usleep|sleep_ms)\s*\(")
@@ -262,7 +261,7 @@ if test_sleeps > MAX_TEST_SLEEPS:
 ffi_ratio = ffi_test_lines / ffi_src_lines if ffi_src_lines else 0.0
 if ffi_ratio > MAX_FFI_TEST_RATIO:
     ratchet_errors.append(
-        f"  hypha_ffi tests grew to {ffi_ratio:.2f} times its source (max {MAX_FFI_TEST_RATIO:.1f}); "
+        f"  hypha_ffi tests grew to {ffi_ratio:.2f} times its source (max {MAX_FFI_TEST_RATIO:.2f}); "
         f"test node behaviour in crates/hypha_node/tests/runtime/ over the safe functions"
     )
 if prod_allows > MAX_PROD_ALLOWS:
@@ -280,7 +279,7 @@ print(
     f"OK: sizes, boundaries, and antipattern ratchets pass "
     f"({len(PROD_RATCHET)} prod ratcheted, {len(SOFT_RATCHET)} test/doc grandfathered, "
     f"top-test {top_share:.1f}%<={MAX_TOP_TEST_SHARE_PCT:.1f}%, "
-    f"test-sleeps {test_sleeps}<={MAX_TEST_SLEEPS}, ffi-tests {ffi_ratio:.2f}x<={MAX_FFI_TEST_RATIO:.1f}x, "
+    f"test-sleeps {test_sleeps}<={MAX_TEST_SLEEPS}, ffi-tests {ffi_ratio:.2f}x<={MAX_FFI_TEST_RATIO:.2f}x, "
     f"prod-allows {prod_allows}<={MAX_PROD_ALLOWS})."
 )
 PY

@@ -38,7 +38,7 @@ fn a_log_record_reaches_a_sink_only_at_the_module_level_body() -> TestResult {
 
     log::warn!(target: "hypha/test_facade", "facade warning");
     log::trace!(target: "hypha/test_facade", "facade trace below the module level");
-    log::warn!(target: "iceoryx2::service", "origin with a module path");
+    log::warn!(target: "other_crate::service", "origin with a module path");
 
     let content = std::fs::read_to_string(dir.join("out.log"))?;
     assert!(
@@ -47,7 +47,7 @@ fn a_log_record_reaches_a_sink_only_at_the_module_level_body() -> TestResult {
     );
     assert!(!content.contains("facade trace"), "trace passed the module level: {content}");
     assert!(
-        content.contains("[WARN] [iceoryx2/service] origin with a module path\n"),
+        content.contains("[WARN] [other_crate/service] origin with a module path\n"),
         "module path was not mapped to an engine name: {content}"
     );
     // A caller that asks first gets the same answer the record gets (#193).

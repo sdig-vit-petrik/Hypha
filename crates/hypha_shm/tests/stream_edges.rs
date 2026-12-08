@@ -1,7 +1,6 @@
 //! The stream key of topic name overloading (#209) at its edges: the name limit, two type
 //! names of one definition, a reader of every schema, a stream without a definition,
 //! latching, and what one check of the other streams costs.
-#![cfg(target_os = "linux")]
 #![expect(
     clippy::expect_used,
     clippy::print_stdout,
@@ -55,7 +54,7 @@ fn received(subscriber: &hypha_shm::Subscriber) -> Vec<u8> {
 }
 
 /// The name limits hold what a stream needs: 238 bytes after the `/` for its service name
-/// (the 17 bytes of `@<16 hex>` come out of iceoryx2's 255), and 126 for an endpoint with
+/// (the 17 bytes of `@<16 hex>` come out of 255), and 126 for an endpoint with
 /// an MD5, which writes its record in a directory named by the topic in hex.
 #[test]
 fn the_name_limits_are_those_of_the_service_and_of_the_record() {

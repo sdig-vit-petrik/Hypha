@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 32
+#define HYPHA_ABI_REVISION 33
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -362,6 +362,10 @@ typedef struct HyphaFieldbusManifest HyphaFieldbusManifest;
 
 // A route's compiled plan, with the supervision state of its bus input.
 typedef struct HyphaFieldbusPlan HyphaFieldbusPlan;
+
+// One listing of the bus, taken at once by `hypha_graph_snapshot` or
+// `hypha_graph_snapshot_nodes`: its entries do not change while it lives. Opaque to C.
+typedef struct HyphaGraph HyphaGraph;
 
 // An owned managed input source. Opaque to callers.
 typedef struct HyphaInputSource HyphaInputSource;
@@ -805,38 +809,37 @@ typedef struct HyphaNodeCheck {
   size_t message_len;
 } HyphaNodeCheck;
 
-// Node information reported by `hypha_list_nodes`.
+// One node of a [`HyphaGraph`], as `hypha_graph_node` reads it. The strings are UTF-8,
+// not NUL-terminated, and stay valid until `hypha_graph_destroy`.
 typedef struct HyphaNodeInfo {
   // The node's registered name.
   const char *name;
-  // The node's executable name/path.
+  // The byte count of `name`.
+  size_t name_len;
+  // The node's executable name or path; empty when unknown.
   const char *executable;
+  // The byte count of `executable`.
+  size_t executable_len;
   // Process ID.
   int32_t pid;
   // Whether the process is alive (1) or dead (0).
   int32_t alive;
 } HyphaNodeInfo;
 
-// Called once per node registered on the bus, by `hypha_list_nodes`.
-typedef void (*HyphaNodeCallback)(const struct HyphaNodeInfo *info,
-                                  void *user_data);
-
-// One stream reported by `hypha_list_topics`: a topic and a schema.
+// One stream of a [`HyphaGraph`], a topic and a schema, as `hypha_graph_topic` reads it.
 typedef struct HyphaTopicInfo {
-  // The topic name, NUL-terminated; valid during the callback only.
+  // The topic name: UTF-8, not NUL-terminated, valid until `hypha_graph_destroy`.
   const char *name;
+  // The byte count of `name`.
+  size_t name_len;
   // The schema hash of the stream's frames: the first eight bytes of the MD5, 0 for the
   // stream of no schema.
   uint64_t schema_hash;
-  // The publishers of the stream outside the calling node.
+  // The publishers of the stream outside the node that took the listing.
   size_t publishers;
-  // The subscribers of the stream outside the calling node.
+  // The subscribers of the stream outside the node that took the listing.
   size_t subscribers;
 } HyphaTopicInfo;
-
-// Called once per stream of the domain, by `hypha_list_topics`.
-typedef void (*HyphaTopicCallback)(const struct HyphaTopicInfo *info,
-                                   void *user_data);
 
 // The service policy an endpoint declares, and the payload bound of a publisher.
 // The struct holds no allocation and needs no destruction. The name is UTF-8, not
@@ -964,23 +967,23 @@ typedef struct HyphaSubscriberOptions {
 // `uint64_t`, 64 bytes, owned by the caller, with nothing to destroy. Every counter but
 // `loan_budget` and `loan_held` only grows, and wraps.
 typedef struct HyphaSubscriberCounters {
-  // `integrity.sequence_gap`: frames refused because their sequence was not newer
+  // `sequence_gap`: frames refused because their sequence was not newer
   // than the last accepted one of their publisher. A lost frame is not one.
   uint64_t sequence_gap;
-  // `integrity.invalid_frame`: frames whose layout is not an hypha frame.
+  // `invalid_frame`: frames whose layout is not an hypha frame.
   uint64_t invalid_frame;
-  // `integrity.corrupt_payload`: frames whose CRC-32C does not match.
+  // `corrupt_payload`: frames whose CRC-32C does not match.
   uint64_t corrupt_payload;
-  // `integrity.schema_mismatch`: frames whose header names another schema than the
+  // `schema_mismatch`: frames whose header names another schema than the
   // stream they arrived on, a fault of their sender.
   uint64_t schema_mismatch;
-  // `integrity.invalid_timestamp`: frames sent later than the host clock reads.
+  // `invalid_timestamp`: frames sent later than the host clock reads.
   uint64_t invalid_timestamp;
-  // `loan.budget`: the owning samples the subscriber may hold at once.
+  // `loan_budget`: the owning samples the subscriber may hold at once.
   uint64_t loan_budget;
-  // `loan.held`: the owning samples it holds now.
+  // `loan_held`: the owning samples it holds now.
   uint64_t loan_held;
-  // `loan.refused`: owning receives refused because the budget was full.
+  // `loan_refused`: owning receives refused because the budget was full.
   uint64_t loan_refused;
 } HyphaSubscriberCounters;
 
@@ -1081,7 +1084,8 @@ uint32_t hypha_abi_revision(void);
 // Copy the reason of the last refusal on this thread to `out`, UTF-8 without a
 // terminator; empty when none was recorded since the last `hypha_cycle_create` or
 // `hypha_cycle_commit` on this thread. `hypha_cycle_set_clock_driver` records the reason
-// of a start value it refuses. `*out_len` receives the length; `TooLarge`, with
+// of a start value it refuses, and `hypha_log_module_register` that of a full module
+// table. `*out_len` receives the length; `TooLarge`, with
 // `out` untouched, when `capacity` is too small. `InvalidArgument` for a null `out_len`.
 //
 // # Safety
@@ -1791,9 +1795,9 @@ HyphaStatus hypha_loan_send(struct HyphaLoan *loan,
 void hypha_loan_drop(struct HyphaLoan *loan);
 
 // Register a module by name; the same name gives the same identifier. Once 256 modules
-// (`default` included) exist, a new name gives `HYPHA_STATUS_OK` and the identifier of
-// `default` (0). A name has 1 to 64 bytes from `A-Z`, `a-z`, `0-9`, `_` and `/`.
-// `InvalidArgument` for a null `out` or an invalid name.
+// (`default` included) exist, a new name gives `HYPHA_STATUS_RESOURCE_LIMIT`, `out`
+// untouched and the reason for `hypha_last_error`. A name has 1 to 64 bytes from `A-Z`,
+// `a-z`, `0-9`, `_` and `/`. `InvalidArgument` for a null `out` or an invalid name.
 //
 // # Safety
 // `name` holds `name_len` bytes. `out` points to writable storage for one identifier.
@@ -1906,26 +1910,60 @@ HyphaStatus hypha_node_state(const struct HyphaNode *node,
                              size_t capacity,
                              size_t *out_len);
 
-// List every node registered on the bus: `callback` runs once for each, before the
-// call returns. `InvalidArgument`: a null `callback`. `Backend`: the node registry
-// cannot be inspected.
+// Take one listing of the bus: every node the registry knows, and every stream of the
+// domain with its publishers and subscribers outside `node`. A topic of two schemas is
+// listed twice. The counts go to `node_count` and `topic_count`; read the entries with
+// `hypha_graph_node` and `hypha_graph_topic`. The caller owns `*out` and releases it with
+// `hypha_graph_destroy`. `*out` is set to null first, so it is null after any error.
+// `InvalidArgument`: a null argument. `Backend`: the registry or the services cannot be
+// read. `InvalidFrame`: a topic name could not be listed.
 //
 // # Safety
-// `user_data` is passed through to `callback` unexamined.
-HyphaStatus hypha_list_nodes(HyphaNodeCallback callback,
-                             void *user_data);
+// `node` is live or null. `out`, `node_count` and `topic_count` are null or writable.
+HyphaStatus hypha_graph_snapshot(const struct HyphaNode *node,
+                                 struct HyphaGraph **out,
+                                 size_t *node_count,
+                                 size_t *topic_count);
 
-// List every stream of the domain, a topic and a schema, with its publishers and
-// subscribers outside `node`: `callback` runs once for each, before the call returns. A
-// topic of two schemas is listed twice. `name` is valid during the callback only.
-// `InvalidArgument`: a null `node` or `callback`. `Backend`: the services cannot be read.
-// `InvalidFrame`: after the listing, when a topic name could not be reported.
+// Take one listing of the nodes the registry knows, without a node of this process: it
+// holds no stream. The count goes to `node_count`; read the entries with
+// `hypha_graph_node`. The caller owns `*out` and releases it with `hypha_graph_destroy`.
+// `*out` is set to null first, so it is null after any error. `InvalidArgument`: a null
+// argument. `Backend`: the registry cannot be read.
 //
 // # Safety
-// `node` is live or null. `user_data` is passed through to `callback` unexamined.
-HyphaStatus hypha_list_topics(const struct HyphaNode *node,
-                              HyphaTopicCallback callback,
-                              void *user_data);
+// `out` and `node_count` are null or writable.
+HyphaStatus hypha_graph_snapshot_nodes(struct HyphaGraph **out,
+                                       size_t *node_count);
+
+// Read node `index` of `graph` into `info`. Its strings stay valid until
+// `hypha_graph_destroy`. `InvalidArgument`: a null argument, or `index` not below the
+// count `hypha_graph_snapshot` gave.
+//
+// # Safety
+// `graph` is null or comes from `hypha_graph_snapshot` and is not destroyed. `info` is
+// null or writable.
+HyphaStatus hypha_graph_node(const struct HyphaGraph *graph,
+                             size_t index,
+                             struct HyphaNodeInfo *info);
+
+// Read stream `index` of `graph` into `info`. Its name stays valid until
+// `hypha_graph_destroy`. `InvalidArgument`: a null argument, or `index` not below the
+// count `hypha_graph_snapshot` gave.
+//
+// # Safety
+// `graph` is null or comes from `hypha_graph_snapshot` and is not destroyed. `info` is
+// null or writable.
+HyphaStatus hypha_graph_topic(const struct HyphaGraph *graph,
+                              size_t index,
+                              struct HyphaTopicInfo *info);
+
+// Release a listing and every string read from it. Passing null is allowed and does
+// nothing.
+//
+// # Safety
+// `graph` is null or comes from `hypha_graph_snapshot`, and is not used afterwards.
+void hypha_graph_destroy(struct HyphaGraph *graph);
 
 // Checks that `topic` is a canonical public topic name. `InvalidTopic`: a name the
 // transport would refuse. `InvalidArgument`: a null or non-UTF-8 input.
@@ -2119,10 +2157,9 @@ HyphaStatus hypha_subscribe_typed(struct HyphaNode *node,
                                   const struct HyphaSubscriberOptions *options,
                                   struct HyphaSubscriber **out);
 
-// Write the eight counters of `subscriber` to `*out`, the values of the subscriber
-// metrics of the same names. Each is read atomically, the eight not at one instant. Any
-// thread may call it. `InvalidArgument`, with `*out` unwritten, when `subscriber` or
-// `out` is null.
+// Write the eight counters of `subscriber` to `*out`. Each is read atomically, the eight
+// not at one instant. Any thread may call it. `InvalidArgument`, with `*out`
+// unwritten, when `subscriber` or `out` is null.
 //
 // # Safety
 // `subscriber` is null or live for the call. `out` is null or one writable

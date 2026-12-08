@@ -87,9 +87,6 @@ pub use hypha_node::loan::HyphaLoan;
 pub use hypha_node::log::{HyphaLogLevel, HyphaLogModule};
 pub use hypha_node::node::HyphaNode;
 pub use hypha_node::node_checks::HyphaNodeCheck;
-pub use hypha_node::node_discovery::{
-    HyphaNodeCallback, HyphaNodeInfo, HyphaTopicCallback, HyphaTopicInfo,
-};
 pub use hypha_node::safe::HyphaStepCycle;
 pub use loan::{
     hypha_loan_drop, hypha_loan_send, hypha_loan_shrink, hypha_publisher_loan_frame,
@@ -97,9 +94,10 @@ pub use loan::{
 };
 pub use log::{hypha_log_enabled, hypha_log_module_register, hypha_log_write};
 pub use node::{
-    hypha_list_nodes, hypha_list_topics, hypha_node_create, hypha_node_destroy, hypha_node_name,
-    hypha_node_ok, hypha_node_set_checks, hypha_node_shutdown, hypha_node_state,
-    hypha_topic_validate_public_name,
+    HyphaGraph, HyphaNodeInfo, HyphaTopicInfo, hypha_graph_destroy, hypha_graph_node,
+    hypha_graph_snapshot, hypha_graph_snapshot_nodes, hypha_graph_topic, hypha_node_create,
+    hypha_node_destroy, hypha_node_name, hypha_node_ok, hypha_node_set_checks, hypha_node_shutdown,
+    hypha_node_state, hypha_topic_validate_public_name,
 };
 
 pub use hypha_node::parameter_parse::{HyphaConfigValue, HyphaNumberConstraint, HyphaParamResult};

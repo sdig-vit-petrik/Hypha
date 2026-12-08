@@ -214,12 +214,12 @@ void TopicSource::requireSession() const
     if (backend::nodeHandle() != nullptr) {
         return;
     }
-    const std::string text = failureText(this->describe(), Status::InvalidState)
-                           + ": no session exists; create a named hypha::Node first";
+    const std::string reason = "no session exists; create a named hypha::Node first";
+    const std::string text = failureText(this->describe(), Status::InvalidState, reason);
     if (this->fromParam()) {
-        throw ConfigError(text);
+        throw ConfigError(text, Status::InvalidState, reason);
     }
-    throw std::runtime_error(text);
+    throw StatusError(Status::InvalidState, text, reason);
 }
 
 std::expected<std::string, Status> TopicSource::resolve() const
@@ -244,11 +244,12 @@ std::string TopicSource::resolveOrThrow() const
     if (topic) {
         return *topic;
     }
-    const std::string text = failureText(this->describe(), topic.error());
+    std::string       reason = backend::lastError();
+    const std::string text = failureText(this->describe(), topic.error(), reason);
     if (this->fromParam()) {
-        throw ConfigError(text);
+        throw ConfigError(text, topic.error(), std::move(reason));
     }
-    throw std::runtime_error(text);
+    throw StatusError(topic.error(), text, std::move(reason));
 }
 
 }  // namespace detail
@@ -268,7 +269,7 @@ ConfigContext::ConfigContext(const std::string& parameterFile)
     this->ownsConfig_ = created;
     if (status != Status::Ok) {
         const std::string context = "configuration '" + parameterFile + "' loading";
-        throw std::runtime_error(detail::failureText(context, status, refusal));
+        throw StatusError(status, detail::failureText(context, status, refusal), refusal);
     }
 }
 

@@ -2,7 +2,7 @@
 //!
 //! Each iteration publishes one 4-byte sample through the Rust SDK, runs the
 //! `WaitSet` until the subscription callback has taken it, and returns: publish,
-//! the iceoryx2 notification, one `WaitSet` turn and the callback. The
+//! the wake-up, one `WaitSet` turn and the callback. The
 //! subscription is a waking one, so the run ends as soon as the sample is
 //! delivered and no deadline is measured. The callback counts the deliveries and
 //! the iteration checks that each run delivered exactly one. A second measurement
@@ -12,7 +12,7 @@
 //! The cycle tick with one input and one output is measured through the C ABI, as
 //! the cycle tests do: `cargo bench -p hypha_ffi --bench cycle`.
 //!
-//! Needs writable `/dev/shm` and `/tmp/iceoryx2`. Run with
+//! Needs writable shared-memory paths (`/dev/shm` on Linux, `/tmp` on macOS). Run with
 //! `cargo bench -p hypha_sdk --bench dispatch`. Not a CI gate: see
 //! `docs/engineering-traps.md`, "Benchmarks".
 #![expect(clippy::expect_used, reason = "a refused setup or a lost sample stops the run")]

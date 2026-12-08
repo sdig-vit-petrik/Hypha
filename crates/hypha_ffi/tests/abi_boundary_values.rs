@@ -9,7 +9,6 @@ mod common;
 use crate::common::c_text_opt as c_text;
 use crate::common::{config_value, create_node, stored_text, unique};
 
-use std::os::raw::c_void;
 use std::ptr;
 
 use hypha_ffi::*;
@@ -65,15 +64,6 @@ fn a_negative_simulated_reading_or_span_is_refused() {
     assert_eq!(hypha_clock_disable_sim_time(), HyphaStatus::Ok as i32);
 }
 
-extern "C" fn count_node(_info: *const HyphaNodeInfo, user_data: *mut c_void) {
-    if !user_data.is_null() {
-        unsafe {
-            let count = &mut *user_data.cast::<u32>();
-            *count = count.saturating_add(1);
-        }
-    }
-}
-
 #[test]
 fn node_and_parameter_apis_report_invalid_arguments() {
     assert_eq!(unsafe { hypha_node_ok(ptr::null()) }, 0);
@@ -84,22 +74,12 @@ fn node_and_parameter_apis_report_invalid_arguments() {
     let (result, text) = config_value(unsafe { hypha_node_config(node) }, "name");
     assert_eq!((result, text.kind), (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_TEXT));
     assert_eq!(stored_text(&text), b"value");
-    let mut callbacks = 0;
-    assert_eq!(
-        unsafe { hypha_list_nodes(Some(count_node), (&raw mut callbacks).cast()) },
-        HyphaStatus::Ok
-    );
-    assert!(callbacks > 0);
+    let (mut graph, mut nodes) = (ptr::null_mut(), 0);
+    let status = unsafe { hypha_graph_snapshot_nodes(&raw mut graph, &raw mut nodes) };
+    assert_eq!(status, HyphaStatus::Ok);
+    assert!(nodes > 0, "this node is listed");
+    unsafe { hypha_graph_destroy(graph) };
     unsafe { hypha_node_destroy(node) };
-}
-
-/// `(name, schema_hash, publishers, subscribers)` of each listed stream.
-type Listed = Vec<(String, u64, usize, usize)>;
-
-extern "C" fn collect_topic(info: *const HyphaTopicInfo, user_data: *mut c_void) {
-    let (listed, info) = unsafe { (&mut *user_data.cast::<Listed>(), &*info) };
-    let name = unsafe { std::ffi::CStr::from_ptr(info.name) }.to_string_lossy().into_owned();
-    listed.push((name, info.schema_hash, info.publishers, info.subscribers));
 }
 
 #[test]
@@ -109,15 +89,25 @@ fn a_topic_listing_counts_the_ports_of_other_nodes_only() {
         (create_node(&unique("lists_owner")), create_node(&unique("lists_reader")));
     let (publisher, subscriber) = unsafe { common::replay::create_pubsub(owner, &topic, 1) };
     let listing = |node: *mut HyphaNode| {
-        let mut listed = Listed::new();
+        let (mut graph, mut nodes, mut topics) = (ptr::null_mut(), 0, 0);
         let status =
-            unsafe { hypha_list_topics(node, Some(collect_topic), (&raw mut listed).cast()) };
+            unsafe { hypha_graph_snapshot(node, &raw mut graph, &raw mut nodes, &raw mut topics) };
         assert_eq!(status, HyphaStatus::Ok);
+        let listed = (0..topics)
+            .filter_map(|index| {
+                let mut info = std::mem::MaybeUninit::<HyphaTopicInfo>::uninit();
+                assert_eq!(
+                    unsafe { hypha_graph_topic(graph, index, info.as_mut_ptr()) },
+                    HyphaStatus::Ok
+                );
+                let info = unsafe { info.assume_init() };
+                let name =
+                    unsafe { std::slice::from_raw_parts(info.name.cast::<u8>(), info.name_len) };
+                (name == topic.as_bytes()).then_some((info.publishers, info.subscribers))
+            })
+            .collect::<Vec<_>>();
+        unsafe { hypha_graph_destroy(graph) };
         listed
-            .into_iter()
-            .filter(|row| row.0 == topic)
-            .map(|row| (row.2, row.3))
-            .collect::<Vec<_>>()
     };
     assert_eq!(listing(reader), [(1, 1)], "the other node's publisher and subscriber");
     assert_eq!(listing(owner), [(0, 0)], "a node's own ports are left out");

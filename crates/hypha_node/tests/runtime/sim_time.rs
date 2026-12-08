@@ -101,15 +101,7 @@ fn the_clock_outlives_a_node_and_a_new_node_keeps_its_reading() {
     set_clock(5_000_000_000);
     let second = create(Some("1"), None).expect("a second node");
     assert_eq!(safe::clock_now_nanos(), 5_000_000_000, "the second node kept the clock");
-    let name = safe::node_name(&second).to_owned();
     safe::node_destroy(&second);
     assert!(safe::clock_is_sim_time(), "the surviving node is still on simulated time");
     drop(first);
-    // A destroyed node leaves no iceoryx2 node directory behind.
-    let entries = std::fs::read_dir("/tmp/iceoryx2/nodes").into_iter().flatten().flatten();
-    for entry in entries {
-        let details = std::fs::read_to_string(entry.path().join("node.details"));
-        let left = details.is_ok_and(|text| text.contains(&name));
-        assert!(!left, "node directory {} was left behind", entry.path().display());
-    }
 }

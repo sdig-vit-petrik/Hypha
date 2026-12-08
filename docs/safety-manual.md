@@ -32,7 +32,6 @@ No such assessment exists.
 | | |
 |---|---|
 | In scope | Every crate of hypha linked into `libhypha_ffi` on Linux. The checks are in `hypha_wire` (the frame and its CRC-32C, computed in-tree), `hypha_time`, `hypha_core` and `hypha_cycle` (capture, verdict, supervision). The rest carries them: `hypha_node`, `hypha_shm`, `hypha_sys`, `hypha_ffi`, `hypha_log`, `hypha_msgdef`, `hypha_msgs`, and `hypha_replay` outside the vehicle build. The parameter-file parser (`toml` and the crates it pulls in) while it is linked. The C++ SDK of §1 |
-| Not linked on Linux | iceoryx2 and the crates it pulls in: `hypha_node` uses it on macOS and Windows only ([dependency-assessment.md](dependency-assessment.md) §2) |
 | Pre-existing, not assessed by this project | The Linux kernel ([failure-analysis.md](failure-analysis.md) §3.7, AoU-23); the Rust `std` and the compiler; the `libc` crate; the C++ runtime ([dependency-assessment.md](dependency-assessment.md) §4) |
 
 The argument is fail-stop:
@@ -104,7 +103,7 @@ when a function has no mark or two, or when a marked function no longer exists.
 | Cycle health | subset | `hypha_cycle_health` `hypha_cycle_binding` |
 | Simulated clock and replay | not needed | `hypha_clock_enable_sim_time` `hypha_clock_disable_sim_time` `hypha_clock_set_sim_time` `hypha_clock_advance_sim_time` `hypha_cycle_set_clock_driver` `hypha_cycle_expect_participant` |
 | Parameter file | not needed | `hypha_config_create` `hypha_config_destroy` `hypha_node_config` `hypha_config_unread_keys` `hypha_config_key_hint` `hypha_config_ignore` `hypha_config_resolve_key` `hypha_config_value` `hypha_config_list_len` `hypha_config_list_value` `hypha_param_topic` `hypha_param_validate_number` `hypha_param_validate_nonempty` `hypha_cycle_set_class_based` |
-| Discovery and reported checks | not needed | `hypha_list_nodes` `hypha_list_topics` `hypha_node_set_checks` |
+| Discovery and reported checks | not needed | `hypha_graph_snapshot` `hypha_graph_snapshot_nodes` `hypha_graph_node` `hypha_graph_topic` `hypha_graph_destroy` `hypha_node_set_checks` |
 | Log engine | not needed | `hypha_log_module_register` `hypha_log_enabled` `hypha_log_write` |
 | Headless step cycle (test harness) | not needed | `hypha_step_cycle_create` `hypha_step_cycle_destroy` `hypha_step_cycle_bind_input` `hypha_step_cycle_bind_output` `hypha_step_cycle_step` `hypha_step_cycle_sent_outputs` `hypha_step_cycle_deadline` `hypha_step_cycle_input_silence` `hypha_step_cycle_deliver_input` `hypha_step_cycle_set_input` |
 | Fieldbus gateway | not needed | `hypha_fieldbus_manifest_load` `hypha_fieldbus_manifest_destroy` `hypha_fieldbus_manifest_info` `hypha_fieldbus_route_info` `hypha_fieldbus_endpoint_param_info` `hypha_fieldbus_field_info` `hypha_fieldbus_plan_compile` `hypha_fieldbus_plan_destroy` `hypha_fieldbus_plan_info` `hypha_fieldbus_execute_rx` `hypha_fieldbus_execute_tx` `hypha_fieldbus_plan_health` |
@@ -156,12 +155,13 @@ effect and the measure of each fault are in [failure-analysis.md](failure-analys
 | A frame is lost | FM-15, FM-34 | The next frame; `hypha_subscriber_missing_sequences` and the cycle's discard counts grow | Size queues and budgets so that a loss is a fault (AoU-07) |
 | An input is late or silent | FM-16, FM-17, FM-19, FM-73, FM-95, FM-101, FM-104, FM-106 | The verdict `Stale` or `NeverArrived`, or a stagnant input; a read reports the value unavailable | Read the verdict before the value (AoU-02, AoU-03) |
 | A period is missed | FM-33, FM-104, FM-111 | The missed count of the timer or cycle | Watch the counts (AoU-04); a watchdog outside covers lateness (AoU-01) |
-| A callback fails | FM-30 | `node.callback_failures` grows; the run goes on | Watch the count (AoU-04) |
-| A wake-up fails, or one topic is busy | FM-24, FM-32, FM-100 | `transport.failed_notifications` grows; a slow callback is logged | A supervised input or a watchdog for data a safety function needs (AoU-21) |
+| A callback fails | FM-30 | The C++ SDK logs a throwing callback and fails the run with `Panic`; a cycle step counts its failure in `Cycle::health()` | Watch the run's status, the log and the cycle's count (AoU-04) |
+| A wake-up fails, or one topic is busy | FM-24, FM-32, FM-100 | A failed wake-up is logged; a slow callback is logged | A supervised input or a watchdog for data a safety function needs (AoU-21) |
 | The wait fails | FM-103 | The run returns a failure | Treat it as a fault of the node |
 | A `WaitSet` is used by two threads | FM-37 | `InvalidState`, and nothing changes | Treat it as a fault of the application's threading (AoU-22) |
 | Creation is refused | FM-42, FM-51, FM-52, FM-70, FM-71, FM-90, FM-91, FM-98, FM-102 | Node, endpoint or `WaitSet` creation fails with an explicit status and a log line, for example `QosMismatch` or `ResourceLimit` | Treat it as a deployment fault, not a case to retry (§5) |
 | The node's process ends | FM-35, FM-40, FM-50, FM-94, FM-97, FM-112 | Other nodes see silence: their inputs turn `Stale` | Reach the safe state by the watchdog (AoU-01) and restart under a supervisor (AoU-16) |
+| hypha finds its own state broken | — | The process aborts after the line `hypha: fail-stop: <reason>` on standard error (`hypha_sys::fail_stop`) | As when the process ends: the watchdog (AoU-01) and a supervisor (AoU-16) |
 | Standard error is not read | FM-110 | Log lines are dropped and counted; the next line says how many | Keep the hot path silent (AoU-20) |
 | The wall clock steps; nodes start in another order | FM-43, FM-60, FM-62 | Nothing: timers, ages and connections are not affected | — |
 

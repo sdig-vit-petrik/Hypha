@@ -8,13 +8,10 @@
 use std::time::{Duration, Instant};
 
 use hypha_core::port::TopicSpec;
-#[cfg(not(target_os = "linux"))]
-use hypha_iceoryx2::Iox2Transport as BackendTransport;
 use hypha_node::safe::{
     HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, QosRequest, SubscriberIdentity,
-    SubscriberSettings, node_create, subscribe_typed, subscriber_metrics, subscriber_receive,
+    SubscriberSettings, node_create, subscribe_typed, subscriber_counters, subscriber_receive,
 };
-#[cfg(target_os = "linux")]
 use hypha_shm::Transport as BackendTransport;
 use hypha_testkit::unique_name;
 
@@ -25,14 +22,8 @@ const VERSION_1_DEFINITION: &str = "int32 value\n";
 /// Version 2: two fields more, so another MD5.
 const VERSION_2_MD5: &str = "f79835def461350458ead76f07016dd7";
 
-fn metric(subscriber: &HyphaSubscriber, name: &str) -> u64 {
-    let mut found = None;
-    subscriber_metrics(subscriber, &mut |metric, value| {
-        if metric == name {
-            found = Some(value);
-        }
-    });
-    found.expect("a metric")
+fn mismatches(subscriber: &HyphaSubscriber) -> u64 {
+    subscriber_counters(subscriber).schema_mismatch
 }
 
 /// Reads `subscriber` until it is empty, failing on any frame it returns.
@@ -82,10 +73,10 @@ fn a_frame_of_another_schema_than_its_stream_is_still_a_schema_mismatch() {
     loan.send_frame(metadata, 0).expect("send");
 
     let deadline = Instant::now().checked_add(Duration::from_secs(20)).expect("a deadline");
-    while metric(&v1_in, "integrity.schema_mismatch") == 0 {
+    while mismatches(&v1_in) == 0 {
         assert!(Instant::now() < deadline, "the wrong frame was not refused");
         assert_returns_nothing(&v1_in);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(metric(&v1_in, "integrity.schema_mismatch"), 1);
+    assert_eq!(mismatches(&v1_in), 1);
 }

@@ -1,5 +1,4 @@
 //! A crashed publisher is not counted as connected.
-#![cfg(target_os = "linux")]
 
 use std::io::{BufRead as _, BufReader};
 use std::process::{Command, Stdio};

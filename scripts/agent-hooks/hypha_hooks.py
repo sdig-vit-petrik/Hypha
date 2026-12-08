@@ -815,7 +815,6 @@ EXTERN_C_FN = re.compile(r'\bextern\s+"C"\s+fn\b')
 ENV_VAR_ALLOWLIST = frozenset(
     {
         "crates/hypha_core/src/parameters_load.rs",
-        "crates/hypha_iceoryx2/src/domain.rs",
         "crates/hypha_shm/src/domain.rs",
         "crates/hypha_node/src/node.rs",
         "crates/hypha_node/src/replay_restart.rs",

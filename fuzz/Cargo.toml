@@ -18,6 +18,8 @@ crc32c = "0.6.8"
 hypha_wire = { path = "../crates/hypha_wire" }
 hypha_msgdef = { path = "../crates/hypha_msgdef" }
 hypha_core = { path = "../crates/hypha_core" }
+hypha_fieldbus = { path = "../crates/hypha_fieldbus" }
+hypha_testing_mcap = { path = "../crates/hypha_testing_mcap" }
 hypha_msgs = { path = "../crates/hypha_msgs" }
 # The dynamic message walker is reachable only through the tools crate.
 hypha_tools = { path = "../apps/hypha_tools" }
@@ -75,6 +77,20 @@ bench = false
 [[bin]]
 name = "msg_reflect"
 path = "fuzz_targets/msg_reflect.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fieldbus_plan"
+path = "fuzz_targets/fieldbus_plan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcap_reader"
+path = "fuzz_targets/mcap_reader.rs"
 test = false
 doc = false
 bench = false

@@ -1,7 +1,5 @@
-//! A process that takes SIGBUS because `/dev/shm` is full says why, then ends on SIGBUS.
+//! A process that takes SIGBUS because the shared-memory directory is full says why, then ends on SIGBUS.
 //! The test raises SIGBUS in a child process: this test binary, run again.
-//! Linux only: elsewhere hypha installs no SIGBUS handler (`hypha_sys::signal`).
-#![cfg(target_os = "linux")]
 #![expect(clippy::expect_used, reason = "a failing test stops with its message")]
 
 use std::os::unix::process::ExitStatusExt as _;
@@ -26,7 +24,7 @@ const IGNORED_TEST_NAME: &str = "a_bus_error_ignored_before_the_node_stays_ignor
 /// What the ignoring child prints once it is past the raised SIGBUS.
 const IGNORED_CHILD_PASSED: &str = "hypha bus-error child: still running after an ignored SIGBUS";
 
-const HYPHA_LINE: &str = "ending on SIGBUS, most likely because shared memory (/dev/shm) is full";
+const HYPHA_LINE: &str = "ending on SIGBUS, most likely because shared memory (/dev/shm on Linux, /tmp on macOS) is full";
 
 /// The body of the child: the handlers a node installs, then SIGBUS. Without the handler it
 /// returns and the parent's status check fails.
@@ -92,6 +90,7 @@ fn run_child(test: &str, mode: &str) -> Output {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call posix_spawnattr_init")]
 fn a_bus_error_names_the_full_shared_memory_and_ends_on_sigbus() {
     if std::env::var_os(CHILD_VARIABLE).is_some() {
         child();
@@ -109,6 +108,7 @@ fn a_bus_error_names_the_full_shared_memory_and_ends_on_sigbus() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call posix_spawnattr_init")]
 fn a_bus_error_calls_the_handler_installed_before_the_node() {
     if std::env::var_os(CHILD_VARIABLE).is_some_and(|mode| mode == WITH_EARLIER_HANDLER) {
         let handler = earlier_handler as *const () as libc::sighandler_t;
@@ -133,6 +133,7 @@ fn a_bus_error_calls_the_handler_installed_before_the_node() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call posix_spawnattr_init")]
 fn a_bus_error_calls_the_siginfo_handler_installed_before_the_node_with_its_three_arguments() {
     if std::env::var_os(CHILD_VARIABLE).is_some_and(|mode| mode == WITH_EARLIER_INFO_HANDLER) {
         install_earlier_info_handler();
@@ -156,6 +157,7 @@ fn a_bus_error_calls_the_siginfo_handler_installed_before_the_node_with_its_thre
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot call posix_spawnattr_init")]
 fn a_bus_error_ignored_before_the_node_stays_ignored() {
     if std::env::var_os(CHILD_VARIABLE).is_some_and(|mode| mode == IGNORING) {
         // SAFETY: `signal` takes no pointer.

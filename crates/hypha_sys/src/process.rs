@@ -125,6 +125,21 @@ pub fn lock_memory() -> std::io::Result<()> {
     Err(std::io::Error::from_raw_os_error(libc::EINVAL))
 }
 
+/// Stop this process on a broken internal invariant: write `hypha: fail-stop: <reason>` to
+/// standard error and abort (`SIGABRT`), with no unwinding and no destructors.
+///
+/// This is the defined safe reaction of hypha when its own state contradicts itself
+/// (`docs/rust-style.md`, fail-stop rule): the integrator's supervisor sees the death
+/// and brings the system to its safe state. Bad input is an error, never a `fail_stop`.
+pub fn fail_stop(reason: &str) -> ! {
+    use std::io::Write as _;
+    let mut stderr = std::io::stderr().lock();
+    // The process aborts next: a failed write has no one left to report to.
+    let _ = writeln!(stderr, "hypha: fail-stop: {reason}");
+    let _ = stderr.flush();
+    std::process::abort()
+}
+
 /// Set the nice value of this process; the raw errno on a refusal.
 fn set_nice(nice: c_int) -> std::io::Result<()> {
     // SAFETY: `setpriority` of this process (`who` 0) takes the value and has no other
@@ -139,6 +154,7 @@ mod nice_tests {
     use super::set_nice;
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call getpriority")]
     fn the_nice_value_it_holds_is_kept_and_a_raise_needs_a_privilege() {
         // SAFETY: `getpriority` of this thread (`who` 0) has no other precondition.
         let current = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
@@ -209,6 +225,7 @@ mod tests {
     use super::{Scheduling, set_scheduling};
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri supports only stream socket pairs")]
     fn a_child_runs_at_the_nice_value_and_a_refused_one_does_not_run() {
         let lowered = Scheduling { nice: Some(7), ..Scheduling::default() };
         let mut command = std::process::Command::new("/bin/sh");
@@ -230,6 +247,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    #[cfg_attr(miri, ignore = "Miri supports only stream socket pairs")]
     fn a_child_runs_on_its_cpu_set_and_a_missing_cpu_is_refused() {
         let pinned = Scheduling { cpus: vec![0], ..Scheduling::default() };
         let mut command = std::process::Command::new("/bin/sh");
@@ -269,6 +287,7 @@ mod death_signal_tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call getppid")]
     fn the_pre_exec_step_sets_the_signal_then_checks_the_parent() {
         // SAFETY: `getppid` has no precondition and cannot fail.
         let parent = unsafe { libc::getppid() };
@@ -282,6 +301,7 @@ mod death_signal_tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call getppid")]
     fn a_signal_number_the_kernel_refuses_fails_the_pre_exec_step() {
         // SAFETY: `getppid` has no precondition and cannot fail.
         let parent = unsafe { libc::getppid() };
@@ -339,6 +359,7 @@ mod scheduling_tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call sched_setscheduler")]
     fn the_default_policy_applies_and_a_real_time_policy_without_a_priority_is_refused() {
         apply(Some(Policy::Other), None).expect("SCHED_OTHER at priority 0");
         // A real-time policy needs a priority of 1 to 99: the kernel checks that before any
@@ -390,6 +411,7 @@ mod lock_memory_tests {
     /// `CAP_IPC_LOCK` is not bound by the limit and locks. The test process locks its own
     /// memory and ends with it: nextest runs each test in a process of its own.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call setrlimit")]
     #[cfg(target_os = "linux")]
     fn locking_memory_without_an_allowance_is_refused_with_the_systems_error() {
         let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };

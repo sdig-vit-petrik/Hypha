@@ -43,6 +43,7 @@ fn names(pairs: &[(&str, u64)]) -> Vec<(String, u64)> {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
 fn uncompressed_lz4_and_zstd_files_read_back_in_log_time_order() {
     for compression in [None, Some(Compression::Lz4), Some(Compression::Zstd)] {
         let file = TempFile::with_bytes("interleaved", &interleaved(compression));
@@ -68,6 +69,7 @@ fn uncompressed_lz4_and_zstd_files_read_back_in_log_time_order() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
 fn channels_list_topic_type_md5_encodings_and_message_count() {
     let file = TempFile::with_bytes("channels", &interleaved(Some(Compression::Lz4)));
     let reader = open(&file);
@@ -102,6 +104,7 @@ fn equal_log_times_keep_file_order() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
 fn log_time_order_holds_whatever_the_chunk_order() {
     // One message per chunk, written out of log-time order.
     let messages = [message(0, 30), message(1, 10), message(0, 20)];
@@ -141,6 +144,7 @@ fn next_after_end_stays_end() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
 fn rewind_restarts_from_the_first_message() {
     let file = TempFile::with_bytes("rewind", &interleaved(Some(Compression::Lz4)));
     let mut reader = open(&file);
@@ -198,6 +202,7 @@ fn a_bad_magic_is_refused_naming_the_fault_and_the_path() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
 fn a_truncated_file_is_refused() {
     let bytes = interleaved(Some(Compression::Lz4));
     let half = bytes.get(..bytes.len() / 2).expect("half");
@@ -227,6 +232,7 @@ fn a_chunk_crc_failure_is_refused() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "the lz4 and zstd libraries are C code, which Miri cannot run")]
 fn an_unsupported_compression_is_refused_by_name() {
     let mut bytes = interleaved(Some(Compression::Lz4));
     let at = find(&bytes, b"lz4");
