@@ -7,7 +7,9 @@
 //! A check the application reports (`node_checks`) at `ERROR` or `STALE` counts as a
 //! counted binding that is not ok: the node is `DEGRADED`, or `WAITING` when an input never
 //! arrived. A `WARN` check shows in the state and changes nothing else. Reading the state
-//! has no side effect.
+//! has no side effect, and needs neither the `WaitSet` slot (it may be lent to a Rust owner)
+//! nor a step: the node lists the snapshots of its cycles. An input whose cycle the node
+//! cannot read is an error (`InvalidState`), never a verdict.
 
 use hypha_core::introspection::{EndpointRow, InputBindingRow, InputRole};
 use hypha_msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
@@ -18,6 +20,7 @@ use crate::cycle::{
     HyphaCycleBindingView,
 };
 use crate::node::HyphaNode;
+use crate::status::Error;
 
 /// The `RequiredInput` verdict of one capture verdict.
 fn verdict_code(capture_verdict: u32) -> u8 {
@@ -139,19 +142,19 @@ fn judged_from(
     }
 }
 
-/// The judgement of every required, wired binding at its cycle's last capture. A binding
-/// whose cycle cannot be read counts as never arrived.
+/// The judgement of every required, wired binding at its cycle's last capture. A cycle
+/// that has not stepped yet reports its bindings as never arrived. A binding whose cycle the
+/// node does not list cannot be read, which no verdict may stand for: `InvalidState`, with
+/// the binding as its reason.
 fn judge(
     node: &HyphaNode,
     bindings: &[InputBindingRow],
     subscribers: &[EndpointRow],
-) -> Vec<Judged> {
-    let waitset = crate::locked(&node.default_waitset);
-    let cycles = waitset.held().and_then(|set| set.cycles().ok());
+) -> Result<Vec<Judged>, Error> {
     let view_of = |row: &InputBindingRow, subscriber: &EndpointRow| -> Option<Judged> {
-        let cycle = cycles.as_ref()?.iter().find(|cycle| cycle.name() == row.cycle)?;
+        let cycle = node.cycle_list.find(&row.cycle)?;
+        let last_step = crate::locked(&cycle.last_step);
         let index = hypha_cycle::widen(row.index);
-        let last_step = crate::locked(&cycle.snapshots.last_step);
         let view = last_step.bindings.get(index)?;
         let source = last_step.input_counts.get(index).copied().unwrap_or_default();
         Some(judged_from(row, subscriber, view, source))
@@ -164,30 +167,34 @@ fn judge(
         let Some(id) = row.subscriber else { continue };
         let unknown = EndpointRow::new(row.topic.clone(), "");
         let subscriber = subscribers.iter().find(|endpoint| endpoint.id == id).unwrap_or(&unknown);
-        let binding = view_of(row, subscriber).unwrap_or_else(|| Judged {
-            topic: row.topic.clone(),
-            data_type: subscriber.data_type.clone(),
-            md5: subscriber.md5.clone(),
-            verdict: RequiredInput::NEVER_ARRIVED,
-            ..Judged::default()
-        });
+        let binding = view_of(row, subscriber).ok_or_else(|| {
+            let reason = format!(
+                "the state of input {} of cycle '{}' (topic {}) cannot be read",
+                row.index, row.cycle, row.topic
+            );
+            crate::last_error::refuse(Error::InvalidState, &reason)
+        })?;
         judged.push(binding);
     }
-    judged
+    Ok(judged)
 }
 
 /// The `~/state` message of `node` now: the input verdicts of its cycles, the checks of its
 /// application and the log engine's losses.
-#[must_use]
-pub fn node_state(node: &HyphaNode) -> NodeState {
+///
+/// # Errors
+/// `InvalidState` when the state of a required input cannot be read: the node does not
+/// list the cycle of a binding it reports, or the cycle has no view of it. The reason is
+/// the last error. No verdict is made up for such an input.
+pub fn node_state(node: &HyphaNode) -> Result<NodeState, Error> {
     let snapshot = node.introspection.snapshot();
-    let judged = judge(node, &snapshot.input_bindings, &snapshot.subscribers);
+    let judged = judge(node, &snapshot.input_bindings, &snapshot.subscribers)?;
     let checks = crate::locked(&node.checks).all();
     let mut state = state_of(&node.name, &judged, checks);
     let log = hypha_log::health();
     state.log_lines_dropped = log.console_lines_dropped;
     state.log_write_failures = log.write_failures;
-    state
+    Ok(state)
 }
 
 #[cfg(test)]
@@ -352,5 +359,32 @@ mod tests {
         let waiting = judged(&[("/a", RequiredInput::NEVER_ARRIVED, false)]);
         let state = state_of("n", &waiting, vec![check("Device", NodeCheck::ERROR)]);
         assert_eq!(state.state, NodeState::WAITING);
+    }
+
+    #[test]
+    fn an_input_whose_cycle_the_node_does_not_list_is_unreadable_not_never_arrived() {
+        use hypha_core::introspection::{InputBindingRow, Row};
+        let name = hypha_testkit::unique_name("unreadable");
+        let created = crate::node::node_create(&name, None, None);
+        assert!(created.is_ok(), "a node");
+        let Ok(node) = created else { return };
+        let binding = InputBindingRow {
+            cycle: "ghost".to_owned(),
+            index: 0,
+            topic: "/t".to_owned(),
+            subscriber: Some(1),
+            role: InputRole::Required,
+        };
+        let row = hypha_core::introspection::IntrospectionRow::new(
+            &node.introspection,
+            Row::InputBinding(binding),
+        );
+        assert_eq!(node_state(&node), Err(Error::InvalidState));
+        let reason = crate::last_error::last_error();
+        assert!(reason.contains("cycle 'ghost'"), "the reason names the binding: '{reason}'");
+        drop(row);
+        let usable = node_state(&node).map(|state| state.state);
+        assert_eq!(usable, Ok(NodeState::INPUTS_USABLE), "no binding, no verdict");
+        crate::node::node_destroy(&node);
     }
 }
