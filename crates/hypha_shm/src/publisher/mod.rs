@@ -214,17 +214,24 @@ impl Port {
         Ok(None)
     }
 
-    /// Hand the loaned `slot` to every current subscriber and wake them. A retired port takes
-    /// nothing: a subscriber reads it before its successor, so a frame sent now would pass
-    /// the frames already sent on the successor. The view is given back for the caller to
-    /// move to the current port. Retiring and this check hold the same lock, so each frame
-    /// either went out before the retirement or goes out on a later port (§6.5).
-    fn deliver(&self, shared: &Shared, slot: SlotMut) -> Result<(), SlotMut> {
+    /// Seal `slot`'s header under `self.sync` (invoking `seal_header` only if this port is
+    /// still active) and hand `slot` to every current subscriber. A retired port takes nothing
+    /// and does not invoke `seal_header`: a subscriber reads it before its successor, so a
+    /// frame sent now would pass the frames already sent on the successor. Because sequence
+    /// assignment inside `seal_header` and ring insertion share `self.sync`, concurrent
+    /// senders on one publisher always push frames in strict sequence order (§6.5, #743).
+    fn deliver(
+        &self,
+        shared: &Shared,
+        mut slot: SlotMut,
+        seal_header: impl FnOnce() -> hypha_wire::frame::FrameHeader,
+    ) -> Result<(), SlotMut> {
         let Some(masks) = self.segment.masks() else { return Ok(()) };
         let mut sync = locked(&self.sync);
         if sync.retired {
             return Err(slot);
         }
+        seal_header().write_to(slot.as_mut_bytes());
         // The view goes first, so a loan of another thread can take the slot once it is free.
         let index = slot.index();
         drop(slot);

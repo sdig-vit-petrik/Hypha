@@ -178,3 +178,20 @@ fn a_stored_header_reads_back_and_a_short_one_does_not_verify() {
         assert!(back.iter().all(|byte| *byte == 0), "a write never passes {len} bytes");
     }
 }
+
+#[test]
+fn seal_with_payload_crc_matches_seal_for_all_lengths_and_flags() {
+    use hypha_wire::frame::seal_with_payload_crc;
+    let payload: Vec<u8> =
+        (0_usize..4097).map(|i| u8::try_from((i * 19 + 3) & 0xFF).unwrap_or(0)).collect();
+    for flags in [0_u32, FLAG_LATCHED] {
+        for len in [0_usize, 1, 7, 52, 64, 513, 4097] {
+            let slice = &payload[..len];
+            let expected = seal(topic(), METADATA, flags, slice);
+            let actual =
+                seal_with_payload_crc(topic(), METADATA, flags, len, crc32c::crc32c(slice));
+            assert_eq!(actual, expected, "flags={flags} len={len}");
+            assert!(verify(topic(), &actual, slice).is_ok());
+        }
+    }
+}

@@ -221,11 +221,11 @@ entry. A loan takes it for that, or to remove a drained port, never with the `po
 
 ### 6.6 Ordering evidence
 
-`scripts/loom.sh` runs `crates/hypha_shm/tests/loom.rs` on the code of `ring.rs`, `masks.rs` and
+`scripts/loom.sh` runs `crates/hypha_shm/tests/loom.rs` (with `tests/loom/order.rs`) on the code of `ring.rs`, `masks.rs` and
 the entry words of `layout.rs`: `SHM-R1`..`R4`, `SHM-P1`..`P4` with one and two subscribers, the
 generation reset, the lock-free reads of a subscriber and a publisher entry, a listing during a
 growth or across two adds, the replay of a latched slot, the reader's order across a growth and
-past a skipped frame (`take_in_order`), and `SHM-W1`, `W2` with one and two senders (the flag
+past a skipped frame (`take_in_order`), commit-time sequencing across concurrent senders, and `SHM-W1`, `W2` with one and two senders (the flag
 steps of `wake_entry` and the `WaitSet` scan). No preemption bound is set (two minutes). Loom
 orders a store against the last access of its atomic only, so a model pops on a spawned thread
 and pushes on the main one (`loom.rs`). A payload is a `Relaxed` word (a missing edge shows as a
