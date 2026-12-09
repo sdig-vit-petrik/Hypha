@@ -71,12 +71,6 @@ fn step_cycle() -> *mut HyphaStepCycle {
     out
 }
 
-extern "C" fn step_ok(_step: HyphaStep, _at_deadline: u8, _context: *mut std::ffi::c_void) -> u8 {
-    1
-}
-
-extern "C" fn bytes_cb(_bytes: *const u8, _len: usize, _context: *mut std::ffi::c_void) {}
-
 /// A listing of the bus seen from `node`, with its node and topic counts.
 fn snapshot(node: *const HyphaNode) -> (*mut HyphaGraph, usize, usize) {
     let (mut graph, mut nodes, mut topics) = (null_mut(), 0, 0);
@@ -621,18 +615,27 @@ static ROWS: &[Row] = rows! {
         assert_eq!(unsafe { hypha_step_cycle_bind_output(cycle, null(), &raw mut index, &raw mut enabled) }, INVALID);
         unsafe { hypha_step_cycle_destroy(cycle) };
     }
-    hypha_step_cycle_step => |_live| {
-        assert_eq!(unsafe { hypha_step_cycle_step(null_mut(), 0, Some(step_ok), null_mut()) }, INVALID);
+    hypha_step_cycle_begin => |_live| {
+        let (mut step, mut at_deadline) = (7_u64, 7_u8);
+        assert_eq!(unsafe { hypha_step_cycle_begin(null_mut(), 0, &raw mut step, &raw mut at_deadline) }, INVALID);
+        assert_eq!((step, at_deadline), (0, 0));
         let cycle = step_cycle();
-        assert_eq!(unsafe { hypha_step_cycle_step(cycle, 0, None, null_mut()) }, INVALID);
+        assert_eq!(unsafe { hypha_step_cycle_begin(cycle, 0, null_mut(), &raw mut at_deadline) }, INVALID);
         unsafe { hypha_step_cycle_destroy(cycle) };
     }
-    hypha_step_cycle_sent_outputs => |_live| {
-        assert_eq!(unsafe { hypha_step_cycle_sent_outputs(null(), 0, Some(bytes_cb), null_mut()) }, INVALID);
+    hypha_step_cycle_end => |_live| {
+        assert_eq!(unsafe { hypha_step_cycle_end(null_mut(), 1, 0) }, INVALID);
+    }
+    hypha_step_cycle_sent_count => |_live| {
+        assert_eq!(unsafe { hypha_step_cycle_sent_count(null(), 0, &mut 0) }, INVALID);
         let cycle = step_cycle();
-        assert_eq!(unsafe { hypha_step_cycle_sent_outputs(cycle, 0, None, null_mut()) }, INVALID);
-        assert_eq!(unsafe { hypha_step_cycle_sent_outputs(cycle, 0, Some(bytes_cb), null_mut()) }, INVALID);
+        assert_eq!(unsafe { hypha_step_cycle_sent_count(cycle, 0, null_mut()) }, INVALID);
         unsafe { hypha_step_cycle_destroy(cycle) };
+    }
+    hypha_step_cycle_sent_message => |_live| {
+        let mut message = HyphaStepPayload { data: null(), len: 7 };
+        assert_eq!(unsafe { hypha_step_cycle_sent_message(null(), 0, 0, &raw mut message) }, INVALID);
+        assert_eq!(message.len, 0);
     }
     hypha_step_cycle_deadline => |_live| {
         let (mut armed, mut nanos) = (9_u8, 9_i64);

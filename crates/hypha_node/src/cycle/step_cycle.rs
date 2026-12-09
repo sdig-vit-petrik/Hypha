@@ -13,15 +13,17 @@ use std::sync::{Arc, Mutex, Weak};
 
 use hypha_cycle::port_limits::{MISSING_SILENCE, Port, PortError, read_silence};
 use hypha_cycle::{
-    CaptureMode, CycleHistory, CycleRuntime, CycleTime, ReplayFidelity, StagedMessage,
+    CaptureMode, CycleHistory, CycleRuntime, CycleTime, OpenIteration, ReplayFidelity,
+    StagedMessage,
 };
 
 use super::image::{
     CycleOutputs, EmissionView, ImageView, LentMessage, OutputBuffer, SupervisionCopy,
+    begin_supervision,
 };
 use super::registration::capture_options;
 use super::source::CycleInputSource;
-use super::tick::{StepFrame, apply_supervision, binding_view, call_step};
+use super::tick::{StepFrame, StepLatch, apply_supervision, binding_view};
 use super::types::{DeadlineRequest, HyphaCycleBindingOptions, HyphaCycleBindingView};
 use crate::config::HyphaConfig;
 use crate::param_topic::{HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, optional_enabled};
@@ -80,6 +82,8 @@ pub struct HyphaStepCycle {
     lent: Vec<Option<LentMessage>>,
     sent_outputs: Vec<Vec<Vec<u8>>>,
     deadline: Option<i64>,
+    /// The step that has begun and not ended.
+    open: Option<OpenStep>,
 }
 
 /// Create a headless cycle for a step test, with no node and no bus.
@@ -98,6 +102,7 @@ pub fn step_cycle_create(config: Option<&HyphaConfig>, triggered: bool) -> Hypha
         lent: Vec::new(),
         sent_outputs: Vec::new(),
         deadline: None,
+        open: None,
     }
 }
 
@@ -402,36 +407,52 @@ impl HyphaStepCycle {
         self.deadline
     }
 
-    /// Run one step at framework time `now_nanos`: captures inputs through `CycleRuntime`,
-    /// invokes `body` with the real `ImageView`, `EmissionView` and `at_deadline` flag,
-    /// records admitted outputs and applies supervision/deadline updates.
+    /// Begin one step at framework time `now_nanos`: capture the inputs through
+    /// `CycleRuntime` and open the step. Returns whether the step runs at the deadline it
+    /// asked for. Reach the views with [`HyphaStepCycle::access`] and end the step with
+    /// [`HyphaStepCycle::end`].
     ///
     /// # Errors
-    /// Returns any latched emission error (such as `ResourceLimit` past `perStep`) even if
-    /// `body` caught the exception and returned `true`. `InvalidArgument` for a `now_nanos`
-    /// before the epoch: no capture is taken and `body` does not run.
-    pub fn step(
-        &mut self,
-        now_nanos: i64,
-        body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>, bool) -> bool,
-    ) -> Result<(), Error> {
-        let at_deadline = if self.deadline.is_some_and(|at| now_nanos >= at) {
+    /// `InvalidState` while a step is open. `InvalidArgument` for a `now_nanos` before the
+    /// epoch: no capture is taken and nothing is open.
+    pub fn begin(&mut self, now_nanos: i64) -> Result<bool, Error> {
+        if self.open.is_some() {
+            return Err(Error::InvalidState);
+        }
+        let at_deadline = self.deadline.is_some_and(|at| now_nanos >= at);
+        if at_deadline {
             self.deadline = None;
-            true
-        } else {
-            false
-        };
+        }
         for bucket in &mut self.sent_outputs {
             bucket.clear();
         }
-
         let timing = CycleTime {
             scheduled_nanos: now_nanos,
             capture_steady_nanos: now_nanos,
             replay_cut_nanos: None,
             ..CycleTime::default()
         };
-        let outputs = CycleOutputs::Fed { count: self.output_enabled.len() };
+        let iteration = self
+            .runtime
+            .begin_iteration(timing, || now_nanos, Some(now_nanos), &mut self.emissions)
+            .map_err(Error::from)?;
+        let (captures, _) = self.runtime.open_parts(&iteration);
+        begin_supervision(&mut self.supervision, captures);
+        self.open = Some(OpenStep { iteration, latch: StepLatch::default() });
+        Ok(at_deadline)
+    }
+
+    /// Call `body` with the image and the emission view of the open step; what the views
+    /// latched stays in the step.
+    ///
+    /// # Errors
+    /// `InvalidState` when no step is open.
+    pub fn access<R>(
+        &mut self,
+        body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
+    ) -> Result<R, Error> {
+        let open = self.open.as_mut().ok_or(Error::InvalidState)?;
+        let (captures, mut budget) = self.runtime.open_parts(&open.iteration);
         let mut frame = StepFrame {
             inputs: &self.inputs,
             input_options: &self.input_options,
@@ -440,50 +461,45 @@ impl HyphaStepCycle {
             is_replay: false,
             triggered: self.triggered,
         };
-        let output_enabled = &self.output_enabled;
-        let sent_outputs = &mut self.sent_outputs;
-        let mut end = None;
-
-        let ran = self.runtime.run_iteration_with_emissions(
-            timing,
-            || now_nanos,
-            Some(now_nanos),
+        let outputs = CycleOutputs::Fed { count: self.output_enabled.len() };
+        let views = open.latch.access(
+            &mut frame,
+            captures,
             &mut self.emissions,
-            |captures, _time, emissions, budget| {
-                // A headless step keeps what it sent whether it succeeded or not.
-                let step = call_step(
-                    &mut frame,
-                    captures,
-                    emissions,
-                    outputs,
-                    budget,
-                    |image, emission| {
-                        let _ = body(image, emission, at_deadline);
-                    },
-                );
-                // Keep admitted messages sent before a throw or perStep refusal, as StepHarness documents.
-                for staged in emissions.drain(..) {
-                    let out_idx = hypha_cycle::widen(staged.output);
-                    let keep = output_enabled.get(out_idx).copied().unwrap_or(false);
-                    if keep
-                        && let Some(bytes) = staged.value.and_then(OutputBuffer::into_bytes)
-                        && let Some(bucket) = sent_outputs.get_mut(out_idx)
-                    {
-                        bucket.push(bytes);
-                    }
-                }
-                end = Some(step);
-                Ok(())
-            },
-            // COVERAGE: the step closure above drains every staged message before the runtime
-            // sends, so this sink never receives one.
+            outputs,
+            &mut budget,
+            body,
+        );
+        Ok(views)
+    }
+
+    /// End the open step: keep what it staged on the outputs that are enabled, whether the
+    /// caller's work succeeded or not, and apply its supervision and deadline updates.
+    ///
+    /// # Errors
+    /// `InvalidState` when no step is open. Any latched emission error (such as
+    /// `ResourceLimit` past `perStep`), even if the caller caught it.
+    pub fn end(&mut self) -> Result<(), Error> {
+        let OpenStep { iteration, latch } = self.open.take().ok_or(Error::InvalidState)?;
+        let end = latch.close((), &mut self.lent);
+        // A headless step keeps what it sent, as `StepHarness` documents.
+        for staged in self.emissions.drain(..) {
+            let out_idx = hypha_cycle::widen(staged.output);
+            let keep = self.output_enabled.get(out_idx).copied().unwrap_or(false);
+            if keep
+                && let Some(bytes) = staged.value.and_then(OutputBuffer::into_bytes)
+                && let Some(bucket) = self.sent_outputs.get_mut(out_idx)
+            {
+                bucket.push(bytes);
+            }
+        }
+        // COVERAGE: the drain above leaves nothing staged, so the sink receives no message.
+        let ended = self.runtime.end_iteration(
+            iteration,
+            Ok(()),
+            &mut self.emissions,
             |_index, _value: Option<OutputBuffer>| Ok::<(), Error>(()),
         );
-
-        let Some(end) = end else {
-            // A capture that failed ran no step.
-            return ran;
-        };
         if end.supervised {
             apply_supervision(&mut self.runtime, &mut self.supervision, |_, _| {});
         }
@@ -493,9 +509,12 @@ impl HyphaStepCycle {
             DeadlineRequest::Clear => self.deadline = None,
         }
         // The step latches its own failure.
-        match end.error {
-            Some(error) => Err(error),
-            None => ran,
-        }
+        end.error.map_or(ended, Err)
     }
+}
+
+/// The step a headless cycle has begun and not ended.
+struct OpenStep {
+    iteration: OpenIteration,
+    latch: StepLatch,
 }

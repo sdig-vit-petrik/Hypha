@@ -5,6 +5,10 @@
 //! the live cycle's emissions in `tests/runtime/cycle_steps.rs`.
 #![cfg(test)]
 
+#[path = "common/harness.rs"]
+mod harness;
+
+use harness::StepOnce;
 use hypha_node::safe::{
     self, Error, HyphaConfig, HyphaStepCycle, StepInputSpec, StepOutputSpec, config_create,
     emission_commit, emission_lend, emission_reserve, emission_send, emission_set_deadline,

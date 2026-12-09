@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 36
+#define HYPHA_ABI_REVISION 37
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -864,18 +864,6 @@ typedef struct HyphaStepOutputSpec {
   uint8_t optional_topic;
 } HyphaStepOutputSpec;
 
-// One step of a headless test: run it with `step`, `at_deadline` and `context`; return 1
-// when it succeeded, 0 when it threw or failed. `step` names the step for the image and
-// emission calls, until the callback returns.
-typedef uint8_t (*HyphaStepCycleStep)(HyphaStep step,
-                                      uint8_t at_deadline,
-                                      void *context);
-
-// Receives one encoded output payload from the last headless step, borrowed for the callback.
-typedef void (*HyphaStepBytesCallback)(const uint8_t *bytes,
-                                       size_t len,
-                                       void *context);
-
 // One encoded payload slice passed into a headless step input.
 typedef struct HyphaStepPayload {
   // Serialized ROS 1 payload bytes; may be null only when `len` is 0.
@@ -1412,6 +1400,39 @@ HyphaStatus hypha_cycle_image_reject_sample(HyphaStep step,
                                             uint32_t binding_index,
                                             uint64_t sequence,
                                             struct HyphaCycleBindingView *out);
+
+// Begin one headless step at framework time `now_nanos`: capture the inputs and open the
+// step. `*out_step` receives the token that names the step in the image and emission calls
+// until `hypha_step_cycle_end`, and `*out_at_deadline` is 1 when the step runs at the
+// deadline it asked for, else 0. Both are zero first, and stay zero on a refusal.
+//
+// `InvalidArgument`: a null `cycle`, `out_step` or `out_at_deadline`, or a `now_nanos` before
+// the epoch (nothing is open). `InvalidState`: a step is open already.
+//
+// # Safety
+// `cycle` is a live handle that no other thread uses. `out_step` and `out_at_deadline` are
+// null or writable.
+HyphaStatus hypha_step_cycle_begin(struct HyphaStepCycle *cycle,
+                                   int64_t now_nanos,
+                                   HyphaStep *out_step,
+                                   uint8_t *out_at_deadline);
+
+// End the step `step` that `hypha_step_cycle_begin` opened, which the caller worked on.
+//
+// `status` is a `HyphaStatus` value, what the caller's step came to. Any status keeps what
+// the step sent on the outputs that are enabled, as a throw or a `perStep` refusal does not
+// drop it. Returns any latched emission error (such as `ResourceLimit` past `perStep`), even
+// if the caller caught it. A `status` that is no status value ends the step too, and the
+// call returns `InvalidArgument`.
+//
+// `InvalidArgument`: a null `cycle`, a `step` that never was handed out or began on another
+// cycle. `InvalidState`: a `step` that is already ended or began on another thread.
+//
+// # Safety
+// `cycle` is a live handle that no other thread uses.
+HyphaStatus hypha_step_cycle_end(struct HyphaStepCycle *cycle,
+                                 HyphaStep step,
+                                 int32_t status);
 
 // Create an uncommitted cycle registration in `waitset`, and write its handle to `out` and
 // its id to `out_id`, both zero first so that a refusal leaves zero. The caller owns the
@@ -2005,31 +2026,27 @@ HyphaStatus hypha_step_cycle_bind_output(struct HyphaStepCycle *cycle,
                                          uint32_t *out_index,
                                          uint8_t *out_enabled);
 
-// Run one headless step at framework time `now_nanos`. `step` receives the token of the
-// step, the `at_deadline` flag and `context`, and returns 1 on success or 0 on failure. The
-// token is valid in the image and emission calls until `step` returns.
-//
-// Returns any latched emission error (such as `ResourceLimit` past `perStep`), even if `step`
-// caught it and returned 1. `InvalidArgument` for null `cycle` or null `step`.
+// How many encoded payloads output `output` sent in the last step, to `*out` (zero first).
+// `InvalidArgument`: a null `cycle` or `out`, or an unknown `output`.
 //
 // # Safety
-// `cycle` is live; `step` is callable with `context`.
-HyphaStatus hypha_step_cycle_step(struct HyphaStepCycle *cycle,
-                                  int64_t now_nanos,
-                                  HyphaStepCycleStep step,
-                                  void *context);
+// `cycle` is a live handle. `out` is null or writable.
+HyphaStatus hypha_step_cycle_sent_count(const struct HyphaStepCycle *cycle,
+                                        uint32_t output,
+                                        size_t *out);
 
-// Call `on_message` for each encoded payload that output `output` sent in the last step, in
-// send order. Bytes are borrowed for the callback only.
-//
-// `InvalidArgument`: null `cycle`, null `on_message`, or unknown `output`.
+// The encoded payload number `index` that output `output` sent in the last step, in send
+// order, as a `HyphaStepPayload` in `*out` (cleared first). The bytes belong to the harness
+// and stay valid until the next `hypha_step_cycle_begin` or `hypha_step_cycle_destroy`; an
+// empty payload has a null `data` and a zero `len`. `InvalidArgument`: a null `cycle` or
+// `out`, an unknown `output`, or an `index` past the count.
 //
 // # Safety
-// `cycle` is live; `on_message` is callable with `context`.
-HyphaStatus hypha_step_cycle_sent_outputs(const struct HyphaStepCycle *cycle,
+// `cycle` is a live handle. `out` is null or writable.
+HyphaStatus hypha_step_cycle_sent_message(const struct HyphaStepCycle *cycle,
                                           uint32_t output,
-                                          HyphaStepBytesCallback on_message,
-                                          void *context);
+                                          size_t index,
+                                          struct HyphaStepPayload *out);
 
 // Read the armed wake-up deadline of `cycle`: `*out_armed` is 1 and `*out_nanos` holds the
 // instant when armed, else `*out_armed` is 0 and `*out_nanos` is 0.

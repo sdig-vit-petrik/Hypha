@@ -17,13 +17,16 @@ use hypha_node::{HyphaClockDriverOptions, HyphaCycleBindingView, HyphaCycleHealt
 mod image;
 mod registration;
 
-pub(crate) use image::{OpenStep, close_step, close_steps_of, close_steps_of_cycle, open_step};
+pub(crate) use image::{
+    OpenStep, close_step, close_steps_of, close_steps_of_cycle, close_steps_of_harness, open_step,
+};
 
 pub use image::{
     hypha_cycle_emission_commit, hypha_cycle_emission_lend, hypha_cycle_emission_reserve,
     hypha_cycle_emission_return, hypha_cycle_emission_send, hypha_cycle_emission_set_deadline,
     hypha_cycle_image_alive, hypha_cycle_image_binding, hypha_cycle_image_held,
-    hypha_cycle_image_reject_sample, hypha_cycle_image_sample,
+    hypha_cycle_image_reject_sample, hypha_cycle_image_sample, hypha_step_cycle_begin,
+    hypha_step_cycle_end,
 };
 pub use registration::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,

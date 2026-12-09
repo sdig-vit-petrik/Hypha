@@ -178,7 +178,8 @@ class StepHarness final
         std::exception_ptr error;
         ::HyphaStatus      captureError{HYPHA_STATUS_OK};
 
-        static uint8_t run(HyphaStep step, uint8_t atDeadline, void* raw);
+        /// The work of the step named by @p token: what it comes to for the harness.
+        ::HyphaStatus run(HyphaStep token, uint8_t atDeadline);
     };
 
     template <typename M>
@@ -399,33 +400,31 @@ void StepHarness::setStagnant(Input<M>& port, bool stagnant)
 }
 
 template <typename Step>
-uint8_t StepHarness::RunContext<Step>::run(HyphaStep step, uint8_t atDeadline, void* raw)
+::HyphaStatus StepHarness::RunContext<Step>::run(HyphaStep token, uint8_t atDeadline)
 {
-    auto*                   ctx = static_cast<RunContext*>(raw);
-    const detail::StepLeave leave{ctx->cycle->ports_};
-    for (Port* port : ctx->cycle->ports_) {
+    const detail::StepLeave leave{this->cycle->ports_};
+    for (Port* port : this->cycle->ports_) {
         port->endStep();
         static_cast<void>(port->takeStepFailure());
     }
-    for (Port* port : ctx->cycle->ports_) {
-        const ::HyphaStatus status = port->capture(step);
+    for (Port* port : this->cycle->ports_) {
+        const ::HyphaStatus status = port->capture(token);
         if (status != HYPHA_STATUS_OK) {
-            ctx->captureError = status;
-            return 0;
+            this->captureError = status;
+            return status;
         }
     }
     if (atDeadline != 0) {
-        ctx->time.atDeadline = true;
+        this->time.atDeadline = true;
     }
-    uint8_t succeeded = 1;
     try {
-        const detail::StepEmission emissionScope{*ctx->cycle->link_, step};
-        (*ctx->step)(ctx->time);
+        const detail::StepEmission emissionScope{*this->cycle->link_, token};
+        (*this->step)(this->time);
     } catch (...) {
-        ctx->error = std::current_exception();
-        succeeded = 0;
+        this->error = std::current_exception();
+        return HYPHA_STATUS_PANIC;
     }
-    return succeeded;
+    return HYPHA_STATUS_OK;
 }
 
 template <typename Step>
@@ -434,9 +433,15 @@ void StepHarness::step(Step&& step, CycleTime time)
 {
     this->clearDecodedCache();
     using Fn = std::remove_reference_t<Step>;
-    RunContext<Fn>      ctx{&this->cycle_, &step, time, nullptr, HYPHA_STATUS_OK};
-    const ::HyphaStatus status =
-        hypha_step_cycle_step(this->stepCycle(), time.now.nanos(), &RunContext<Fn>::run, &ctx);
+    RunContext<Fn> ctx{&this->cycle_, &step, time, nullptr, HYPHA_STATUS_OK};
+    // A step that cannot begin ran no work: its status is the step's.
+    HyphaStep     token = 0;
+    uint8_t       atDeadline = 0;
+    ::HyphaStatus status =
+        hypha_step_cycle_begin(this->stepCycle(), time.now.nanos(), &token, &atDeadline);
+    if (status == HYPHA_STATUS_OK) {
+        status = hypha_step_cycle_end(this->stepCycle(), token, ctx.run(token, atDeadline));
+    }
     this->collectOutputs(time.now);
     if (ctx.captureError != HYPHA_STATUS_OK) {
         hypha::require(Status(ctx.captureError), "StepHarness capture");

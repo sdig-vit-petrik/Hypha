@@ -103,3 +103,79 @@ fn a_direct_input_action_writes_its_view_only_when_asked_and_refuses_an_unknown_
     assert_eq!(unknown, HyphaStatus::InvalidArgument);
     unsafe { hypha_step_cycle_destroy(cycle) };
 }
+
+/// A step cycle with one output of two messages a step.
+fn cycle_with_output() -> *mut HyphaStepCycle {
+    let mut cycle = null_mut();
+    assert_eq!(unsafe { hypha_step_cycle_create(null(), 0, &raw mut cycle) }, HyphaStatus::Ok);
+    let spec = HyphaStepOutputSpec {
+        max_messages_per_step: 2,
+        port_name: c"".as_ptr(),
+        port_name_len: 0,
+        from_param: 0,
+        optional_topic: 0,
+    };
+    let (mut index, mut enabled) = (u32::MAX, 0_u8);
+    let bound = unsafe {
+        hypha_step_cycle_bind_output(cycle, &raw const spec, &raw mut index, &raw mut enabled)
+    };
+    assert_eq!((bound, index, enabled), (HyphaStatus::Ok, 0, 1));
+    cycle
+}
+
+/// Stage `bytes` on output 0 of the open step `step`.
+fn emit(step: HyphaStep, bytes: &[u8]) {
+    let mut payload = null_mut();
+    let reserved = unsafe { hypha_cycle_emission_reserve(step, 0, bytes.len(), &raw mut payload) };
+    assert_eq!(reserved, HyphaStatus::Ok);
+    if !bytes.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), payload, bytes.len()) };
+    }
+    assert_eq!(unsafe { hypha_cycle_emission_commit(step) }, HyphaStatus::Ok);
+}
+
+#[test]
+fn a_step_is_named_by_its_token_from_begin_to_end_and_its_sent_messages_are_views() {
+    let cycle = cycle_with_output();
+    let (mut step, mut at_deadline) = (0_u64, 9_u8);
+    let began =
+        unsafe { hypha_step_cycle_begin(cycle, 1_000_000, &raw mut step, &raw mut at_deadline) };
+    assert_eq!((began, at_deadline), (HyphaStatus::Ok, 0));
+    assert_ne!(step, 0, "a token is never zero");
+    let (mut second, mut flag) = (0_u64, 0_u8);
+    let again = unsafe { hypha_step_cycle_begin(cycle, 2_000_000, &raw mut second, &raw mut flag) };
+    assert_eq!((again, second), (HyphaStatus::InvalidState, 0), "one step at a time");
+
+    emit(step, &[1, 2, 3]);
+    emit(step, &[]);
+    assert_eq!(unsafe { hypha_step_cycle_end(cycle, step + 1, 0) }, HyphaStatus::InvalidArgument);
+    assert_eq!(unsafe { hypha_step_cycle_end(cycle, step, 0) }, HyphaStatus::Ok);
+    assert_eq!(unsafe { hypha_step_cycle_end(cycle, step, 0) }, HyphaStatus::InvalidState);
+    let mut view = HyphaCycleBindingView::default();
+    let stale = unsafe { hypha_cycle_image_binding(step, 0, &raw mut view) };
+    assert_eq!(stale, HyphaStatus::InvalidState, "an ended step has no views");
+
+    let mut count = 9_usize;
+    assert_eq!(unsafe { hypha_step_cycle_sent_count(cycle, 0, &raw mut count) }, HyphaStatus::Ok);
+    assert_eq!(count, 2);
+    let mut message = HyphaStepPayload { data: null(), len: 9 };
+    let read = unsafe { hypha_step_cycle_sent_message(cycle, 0, 0, &raw mut message) };
+    assert_eq!(read, HyphaStatus::Ok);
+    assert_eq!(unsafe { std::slice::from_raw_parts(message.data, message.len) }, [1, 2, 3]);
+    let read = unsafe { hypha_step_cycle_sent_message(cycle, 0, 1, &raw mut message) };
+    assert_eq!((read, message.data.is_null(), message.len), (HyphaStatus::Ok, true, 0));
+    let past = unsafe { hypha_step_cycle_sent_message(cycle, 0, 2, &raw mut message) };
+    assert_eq!((past, message.len), (HyphaStatus::InvalidArgument, 0));
+
+    // A status that is no status ends the step too; what it staged is kept.
+    let mut next = 0_u64;
+    assert_eq!(
+        unsafe { hypha_step_cycle_begin(cycle, 3_000_000, &raw mut next, &raw mut flag) },
+        HyphaStatus::Ok
+    );
+    emit(next, &[7]);
+    assert_eq!(unsafe { hypha_step_cycle_end(cycle, next, 12_345) }, HyphaStatus::InvalidArgument);
+    assert_eq!(unsafe { hypha_step_cycle_sent_count(cycle, 0, &raw mut count) }, HyphaStatus::Ok);
+    assert_eq!(count, 1);
+    unsafe { hypha_step_cycle_destroy(cycle) };
+}

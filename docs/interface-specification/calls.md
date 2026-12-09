@@ -193,8 +193,8 @@ The `hypha_step_cycle_*` functions drive a cycle that was not started
 (`testing::StepHarness`). `hypha_ffi`'s default-on `testing` feature holds them. A
 library built without it (`--no-default-features`) still exports each, so an application
 that uses ports links, and each returns `NotAvailable` before it reads an argument. A headless cycle runs `hypha_cycle::CycleRuntime` on fed inputs and in-memory
-outputs, with no node and no bus. `hypha_step_cycle_step` hands the step callback a step token, which the
-same image and emission calls take as a live cycle's.
+outputs, with no node and no bus. `hypha_step_cycle_begin` opens a step and returns its token, which the
+same image and emission calls take as a live cycle's, until `hypha_step_cycle_end`.
 
 | Function | What it does |
 |---|---|
@@ -205,8 +205,10 @@ same image and emission calls take as a live cycle's.
 | `hypha_step_cycle_input_silence(cycle, binding, out_silence_nanos)` | Resolves `silence_ms` from `config` in nanoseconds (0 for untimed) |
 | `hypha_step_cycle_deliver_input(cycle, binding, payloads, count, sent_nanos, out_silence_nanos)` | Pushes encoded payloads sent at `sent_nanos`, judged on the next step by `silence_ms` |
 | `hypha_step_cycle_set_input(cycle, binding, action, payloads, count, out_view)` | Applies `HYPHA_STEP_SET_USABLE`, `_STALE`, `_NEVER_ARRIVED`, `_STAGNANT` or `_NOT_STAGNANT` and returns the binding view |
-| `hypha_step_cycle_step(cycle, now_nanos, step, context)` | Runs one headless step at `now_nanos`: `step` receives a step token and the `at_deadline` flag |
-| `hypha_step_cycle_sent_outputs(cycle, output, on_message, context)` | Calls `on_message` with each encoded payload sent on `output` in the last step |
+| `hypha_step_cycle_begin(cycle, now_nanos, out_step, out_at_deadline)` | Opens one headless step at `now_nanos` and writes its token and the `at_deadline` flag; one step is open at a time |
+| `hypha_step_cycle_end(cycle, step, status)` | Ends the step. Any valid `status` keeps what the step sent on the enabled outputs; returns a latched emission error, and `InvalidArgument` for a `status` that is no status value |
+| `hypha_step_cycle_sent_count(cycle, output, out)` | Writes how many payloads `output` sent in the last step |
+| `hypha_step_cycle_sent_message(cycle, output, index, out)` | Writes payload `index` of `output`, in send order, as a `HyphaStepPayload` that stays valid until the next `begin` or the destroy |
 | `hypha_step_cycle_deadline(cycle, out_armed, out_nanos)` | Reads the armed triggered-cycle deadline set via `hypha_cycle_emission_set_deadline` |
 
 hypha has no request/response call. An application sends the two halves of a `.srv`
