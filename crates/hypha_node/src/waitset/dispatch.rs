@@ -44,6 +44,19 @@ pub(super) struct DispatchCore {
     pub(super) timers: Option<(Option<crate::timeline::TurnMark>, hypha_time::Time)>,
 }
 
+impl DispatchCore {
+    /// Start a new run, keeping the buffers of the last.
+    pub(super) fn reset(&mut self, batch_size: u32) {
+        self.batch_size = batch_size;
+        self.framework_backlog = false;
+        self.slow_callbacks = 0;
+        self.due.clear();
+        self.due_index = 0;
+        self.state = RunState::default();
+        self.timers = None;
+    }
+}
+
 /// Connects native readiness to the C callbacks: the run's [`DispatchCore`] and what one
 /// call of it borrows.
 pub(super) struct CallbackDispatcher<'a> {

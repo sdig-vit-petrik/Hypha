@@ -176,6 +176,15 @@ impl TurnState {
         Self { ready: vec![true; count], due: vec![0; count], cursor: 0 }
     }
 
+    /// Start again as [`Self::new`] would, for `count` registrations, keeping the buffers.
+    pub fn reset(&mut self, count: usize) {
+        self.ready.clear();
+        self.ready.resize(count, true);
+        self.due.clear();
+        self.due.resize(count, 0);
+        self.cursor = 0;
+    }
+
     /// True when a registration has work waiting.
     #[must_use]
     pub fn has_pending_work(&self) -> bool {

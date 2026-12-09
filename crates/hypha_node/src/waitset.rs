@@ -306,7 +306,9 @@ impl HyphaWaitSet {
 
     /// Whether a run is open, between its calls or inside one.
     fn run_is_open(&self) -> bool {
-        self.open_run.try_borrow().map_or(true, |run| run.is_some())
+        self.open_run
+            .try_borrow()
+            .map_or(true, |run| run.as_ref().is_some_and(run::OpenRun::is_active))
     }
 
     /// `InvalidState` while a run is open.

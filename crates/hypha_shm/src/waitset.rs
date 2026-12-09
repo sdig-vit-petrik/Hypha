@@ -251,43 +251,50 @@ impl WaitSet {
     /// [`Self::end_run`].
     #[must_use]
     pub fn start_run(&self, budget: u32, deadline: Option<Instant>) -> RunLoop {
-        let started = Instant::now();
-        let ticks = self
-            .registrations
-            .iter()
-            .map(|registration| match registration.trigger {
-                Trigger::Periodic(period) if !period.is_zero() => {
-                    started.checked_add(period).map(|next| (period, next))
-                }
-                _ => None,
-            })
-            .collect();
-        let mut state = TurnState::new(self.registrations.len());
-        for (index, registration) in self.registrations.iter().enumerate() {
-            if registration.trigger == Trigger::Wake {
-                state.start_idle(index);
-            }
-        }
-        // An event that came before the run attached its wake-ups is found on the first turn.
-        for (index, registration) in self.registrations.iter().enumerate() {
-            if registration.trigger == Trigger::Event
-                && let Some(ready) = state.ready.get_mut(index)
-            {
-                *ready = true;
-            }
-        }
-        RunLoop {
+        let mut run = RunLoop {
             budget,
             deadline,
-            ids: self.registrations.iter().map(|registration| registration.id).collect(),
-            ticks,
-            state,
-            // The word as of the last scan: a ring after it ends the next wait at once.
-            seen: self.doorbell.current(),
+            ids: Vec::new(),
+            ticks: Vec::new(),
+            state: TurnState::new(0),
+            seen: 0,
             first_turn: true,
             at: At::Wait,
             walk: TurnWalk::default(),
+        };
+        self.restart_run(&mut run, budget, deadline);
+        run
+    }
+
+    /// [`Self::start_run`] into `run`, whose buffers the new run keeps: a run started
+    /// this way allocates nothing.
+    pub fn restart_run(&self, run: &mut RunLoop, budget: u32, deadline: Option<Instant>) {
+        let started = Instant::now();
+        let registrations = &self.registrations;
+        run.ids.clear();
+        run.ids.extend(registrations.iter().map(|registration| registration.id));
+        run.ticks.clear();
+        run.ticks.extend(registrations.iter().map(|registration| match registration.trigger {
+            Trigger::Periodic(period) if !period.is_zero() => {
+                started.checked_add(period).map(|next| (period, next))
+            }
+            _ => None,
+        }));
+        run.state.reset(registrations.len());
+        // Every registration starts ready, so an event that came before the run attached
+        // its wake-ups is found on the first turn; a wake registration waits for one.
+        for (index, registration) in registrations.iter().enumerate() {
+            if registration.trigger == Trigger::Wake {
+                run.state.start_idle(index);
+            }
         }
+        run.budget = budget;
+        run.deadline = deadline;
+        // The word as of the last scan: a ring after it ends the next wait at once.
+        run.seen = self.doorbell.current();
+        run.first_turn = true;
+        run.at = At::Wait;
+        run.walk = TurnWalk::default();
     }
 
     /// The report of a run that `report` ended. A stop that came while the run ended
