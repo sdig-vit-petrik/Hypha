@@ -28,6 +28,26 @@ pub(crate) fn stream_directory(directory: &Path, name: &str) -> PathBuf {
     directory.join("streams").join(hypha_msgdef::md5::md5_hex(name.as_bytes()))
 }
 
+/// The directory of every stream of the domain `directory`, sorted; none when the domain
+/// has no `streams` directory. The one scan of `streams/`.
+///
+/// # Errors
+/// The error of a `streams` directory that exists and cannot be listed.
+pub(crate) fn stream_directories(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(directory.join("streams")) {
+        Ok(entries) => entries,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(cause) => return Err(cause),
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
+
 pub(crate) fn corrupted(path: &Path, what: &str) -> PortError {
     log::error!(target: "hypha/transport",
         "hypha_shm: {}: {what}; another hypha build or a stale domain made it (run `hypha clean` with \
