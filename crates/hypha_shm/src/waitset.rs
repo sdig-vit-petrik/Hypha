@@ -15,8 +15,8 @@ use std::time::Instant;
 
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::{
-    AttachmentId, RunReport, StopReason, TurnState, next_free_identifier, next_wait_slice,
-    terminal, time_until,
+    AttachmentId, RunReport, StopReason, TurnCall, TurnState, TurnWalk, next_free_identifier,
+    next_wait_slice, terminal, time_until,
 };
 
 pub use hypha_core::port::dispatch::{
@@ -221,33 +221,38 @@ impl WaitSet {
     }
 
     fn run_bounded(
-        &mut self,
-        budget: u32,
-        deadline: Option<Instant>,
-        dispatcher: &mut impl Dispatcher,
-    ) -> RunReport {
-        // Cleared when this run returns, never at entry: clearing here would lose a stop
-        // that arrived while the run was starting.
-        let mut report = self.run_inner(budget, deadline, dispatcher);
-        if self.stop.swap(false, Ordering::SeqCst) && report.reason == StopReason::Deadline {
-            // COVERAGE: a stop request must land between the loop's stop check and its
-            // deadline check, a few instructions apart, from another thread; a test cannot
-            // place it, and the run then reports the stop, not the deadline.
-            report = RunReport::requested();
-        }
-        report
-    }
-
-    fn run_inner(
         &self,
         budget: u32,
         deadline: Option<Instant>,
         dispatcher: &mut impl Dispatcher,
     ) -> RunReport {
-        let ids: Vec<AttachmentId> =
-            self.registrations.iter().map(|registration| registration.id).collect();
+        let mut run = self.start_run(budget, deadline);
+        loop {
+            let call = match run.next(self, |now| dispatcher.next_deadline(now)) {
+                Next::Call(call) => call,
+                Next::End(report) => return self.end_run(report),
+            };
+            let answer = match call {
+                Call::Timers => Answer::Progress(dispatcher.on_timers()),
+                Call::Interval { attachment, missed } => {
+                    Answer::Progress(dispatcher.on_interval(attachment, missed))
+                }
+                Call::Event(attachment) => Answer::Event(dispatcher.on_event(attachment)),
+                Call::Tick => Answer::Progress(dispatcher.on_tick()),
+            };
+            if let Some(report) = run.answer(answer) {
+                return self.end_run(report);
+            }
+        }
+    }
+
+    /// Start a run of this `WaitSet` that `RunLoop::next` drives, one call at a time, until
+    /// `deadline` if it has one. `budget` bounds the calls of one turn. End it with
+    /// [`Self::end_run`].
+    #[must_use]
+    pub fn start_run(&self, budget: u32, deadline: Option<Instant>) -> RunLoop {
         let started = Instant::now();
-        let mut ticks: Vec<Option<(Duration, Instant)>> = self
+        let ticks = self
             .registrations
             .iter()
             .map(|registration| match registration.trigger {
@@ -263,8 +268,6 @@ impl WaitSet {
                 state.start_idle(index);
             }
         }
-        // The word as of the last scan: a ring after it ends the next wait at once.
-        let mut seen = self.doorbell.current();
         // An event that came before the run attached its wake-ups is found on the first turn.
         for (index, registration) in self.registrations.iter().enumerate() {
             if registration.trigger == Trigger::Event
@@ -273,68 +276,222 @@ impl WaitSet {
                 *ready = true;
             }
         }
-        let mut first_turn = true;
-        loop {
-            if self.stop.load(Ordering::SeqCst) {
-                return RunReport::requested();
+        RunLoop {
+            budget,
+            deadline,
+            ids: self.registrations.iter().map(|registration| registration.id).collect(),
+            ticks,
+            state,
+            // The word as of the last scan: a ring after it ends the next wait at once.
+            seen: self.doorbell.current(),
+            first_turn: true,
+            at: At::Wait,
+            walk: TurnWalk::default(),
+        }
+    }
+
+    /// The report of a run that `report` ended. A stop that came while the run ended
+    /// is consumed here, never at the start: clearing it there would lose a stop that
+    /// arrived while the run was starting.
+    #[must_use]
+    pub fn end_run(&self, report: RunReport) -> RunReport {
+        if self.stop.swap(false, Ordering::SeqCst) && report.reason == StopReason::Deadline {
+            // COVERAGE: a stop request must land between the loop's stop check and its
+            // deadline check, a few instructions apart, from another thread; a test cannot
+            // place it, and the run then reports the stop, not the deadline.
+            return RunReport::requested();
+        }
+        report
+    }
+}
+
+/// What a run asks of its dispatcher: each is one call of [`Dispatcher`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Call {
+    /// [`Dispatcher::on_timers`], before each bounded turn.
+    Timers,
+    /// [`Dispatcher::on_interval`].
+    Interval {
+        /// The periodic registration.
+        attachment: AttachmentId,
+        /// The periods it skipped.
+        missed: u64,
+    },
+    /// [`Dispatcher::on_event`].
+    Event(AttachmentId),
+    /// [`Dispatcher::on_tick`], after each bounded turn.
+    Tick,
+}
+
+/// The dispatcher's answer to a [`Call`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// The answer to [`Call::Timers`], [`Call::Interval`] or [`Call::Tick`].
+    Progress(Progression),
+    /// The answer to [`Call::Event`].
+    Event(EventOutcome),
+}
+
+/// What [`RunLoop::next`] hands out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// A call for the dispatcher; its answer goes to [`RunLoop::answer`].
+    Call(Call),
+    /// The run is over; [`WaitSet::end_run`] gives its final report.
+    End(RunReport),
+}
+
+/// Where a run stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// The wait for readiness comes next.
+    Wait,
+    /// The timers call is out.
+    Timers,
+    /// The calls of the bounded turn.
+    Turn,
+    /// The tick call is out.
+    Tick,
+}
+
+/// One run of a [`WaitSet`], held by its caller between calls. It borrows nothing: the
+/// caller may run each call's work, and come back, as it likes.
+#[derive(Debug)]
+pub struct RunLoop {
+    budget: u32,
+    deadline: Option<Instant>,
+    ids: Vec<AttachmentId>,
+    ticks: Vec<Option<(Duration, Instant)>>,
+    state: TurnState,
+    seen: u32,
+    first_turn: bool,
+    at: At,
+    walk: TurnWalk,
+}
+
+impl RunLoop {
+    /// Wait as the run needs and hand out the next call, or the end of the run.
+    /// `next_deadline` answers as [`Dispatcher::next_deadline`] does, for the wait.
+    pub fn next(
+        &mut self,
+        set: &WaitSet,
+        next_deadline: impl FnOnce(hypha_time::Time) -> Option<hypha_time::Time>,
+    ) -> Next {
+        if self.at == At::Turn {
+            return Next::Call(
+                match self.state.next_call(&mut self.walk, &self.ids, self.budget) {
+                    Some(TurnCall::Interval { attachment, missed }) => {
+                        Call::Interval { attachment, missed }
+                    }
+                    Some(TurnCall::Event(attachment)) => Call::Event(attachment),
+                    None => {
+                        self.at = At::Tick;
+                        Call::Tick
+                    }
+                },
+            );
+        }
+        if set.registrations.len() != self.ids.len() {
+            // COVERAGE: attaching or detaching needs the `WaitSet` mutably, which no caller
+            // holds during a run; a changed set would end the run with InvalidState.
+            return Next::End(RunReport::runtime_failed(PortError::InvalidState, None));
+        }
+        if let Some(report) = self.wait(set, next_deadline) {
+            return Next::End(report);
+        }
+        self.at = At::Timers;
+        Next::Call(Call::Timers)
+    }
+
+    /// Take the dispatcher's answer to the call [`Self::next`] handed out last. `Some`
+    /// ends the run with that report.
+    pub fn answer(&mut self, answer: Answer) -> Option<RunReport> {
+        match (self.at, answer) {
+            (At::Timers, Answer::Progress(progression)) => {
+                // Timers first, so a sample one publishes goes out this turn.
+                self.at = At::Turn;
+                self.walk = TurnWalk::default();
+                terminal(progression, 0)
             }
-            let first = core::mem::take(&mut first_turn);
-            let Some(mut slice) = next_wait_slice(deadline, state.has_pending_work(), first) else {
-                return RunReport::deadline();
-            };
-            let now = hypha_time::steady_now();
-            if let Some(due) = dispatcher.next_deadline(now) {
-                slice = Some(shorter(slice, time_until(due, now)));
+            (At::Turn, Answer::Progress(progression)) => {
+                let attachment = self.walk_interval();
+                terminal(progression, attachment)
             }
-            let instant = Instant::now();
-            for (_, next) in ticks.iter().flatten() {
-                slice = Some(shorter(slice, next.saturating_duration_since(instant)));
+            (At::Turn, Answer::Event(outcome)) => {
+                self.state.event_answered(&mut self.walk, outcome)
             }
-            if slice != Some(Duration::ZERO)
-                && let Err(cause) = self.doorbell.wait(seen, slice)
+            (At::Tick, Answer::Progress(progression)) => {
+                self.at = At::Wait;
+                terminal(progression, 0)
+            }
+            // COVERAGE: each answer follows the call of its kind that `next` handed out; a
+            // caller that answers out of turn ends the run with InvalidState.
+            _ => Some(RunReport::runtime_failed(PortError::InvalidState, None)),
+        }
+    }
+
+    /// The registration of the interval call just answered.
+    fn walk_interval(&self) -> AttachmentId {
+        self.walk.interval().unwrap_or(0)
+    }
+
+    /// Wait for readiness, then mark what is ready and what ticked. `Some` ends the run.
+    fn wait(
+        &mut self,
+        set: &WaitSet,
+        next_deadline: impl FnOnce(hypha_time::Time) -> Option<hypha_time::Time>,
+    ) -> Option<RunReport> {
+        if set.stop.load(Ordering::SeqCst) {
+            return Some(RunReport::requested());
+        }
+        let first = core::mem::take(&mut self.first_turn);
+        let Some(mut slice) = next_wait_slice(self.deadline, self.state.has_pending_work(), first)
+        else {
+            return Some(RunReport::deadline());
+        };
+        let now = hypha_time::steady_now();
+        if let Some(due) = next_deadline(now) {
+            slice = Some(shorter(slice, time_until(due, now)));
+        }
+        let instant = Instant::now();
+        for (_, next) in self.ticks.iter().flatten() {
+            slice = Some(shorter(slice, next.saturating_duration_since(instant)));
+        }
+        if slice != Some(Duration::ZERO)
+            && let Err(cause) = set.doorbell.wait(self.seen, slice)
+        {
+            // COVERAGE: `FUTEX_WAIT` on the mapped word of this `WaitSet` fails only with
+            // EFAULT or EINVAL, which no test can make the kernel return; the run ends
+            // with a runtime failure that carries the error (Backend 34).
+            return Some(RunReport::runtime_failed(cause, None));
+        }
+        // SHM-W2: the word first, then the flags, so a send after the scan ends the next
+        // wait at once.
+        self.seen = set.doorbell.current();
+        if set.stop.load(Ordering::SeqCst) {
+            return Some(RunReport::requested());
+        }
+        for (index, registration) in set.registrations.iter().enumerate() {
+            if registration.listeners.iter().fold(false, |any, listener| listener.take() || any)
+                && let Some(ready) = self.state.ready.get_mut(index)
             {
-                // COVERAGE: `FUTEX_WAIT` on the mapped word of this `WaitSet` fails only with
-                // EFAULT or EINVAL, which no test can make the kernel return; the run ends
-                // with a runtime failure that carries the error (Backend 34).
-                return RunReport::runtime_failed(cause, None);
-            }
-            // SHM-W2: the word first, then the flags, so a send after the scan ends the next
-            // wait at once.
-            seen = self.doorbell.current();
-            if self.stop.load(Ordering::SeqCst) {
-                return RunReport::requested();
-            }
-            for (index, registration) in self.registrations.iter().enumerate() {
-                if registration.listeners.iter().fold(false, |any, listener| listener.take() || any)
-                    && let Some(ready) = state.ready.get_mut(index)
-                {
-                    *ready = true;
-                }
-            }
-            let instant = Instant::now();
-            for (index, tick) in ticks.iter_mut().enumerate() {
-                let Some((period, next)) = tick else { continue };
-                if instant < *next {
-                    continue;
-                }
-                let late = instant.saturating_duration_since(*next).as_nanos();
-                let missed = late.checked_div(period.as_nanos()).unwrap_or(0);
-                let count = u64::try_from(missed).unwrap_or(u64::MAX).saturating_add(1);
-                let step = period.saturating_mul(u32::try_from(count).unwrap_or(u32::MAX));
-                *next = next.checked_add(step).unwrap_or(instant);
-                state.add_ticks(index, count);
-            }
-            // Timers first, so a sample one publishes goes out this turn.
-            if let Some(report) = terminal(dispatcher.on_timers(), 0) {
-                return report;
-            }
-            if let Some(report) = state.dispatch_turn(&ids, budget, dispatcher) {
-                return report;
-            }
-            if let Some(report) = terminal(dispatcher.on_tick(), 0) {
-                return report;
+                *ready = true;
             }
         }
+        let instant = Instant::now();
+        for (index, tick) in self.ticks.iter_mut().enumerate() {
+            let Some((period, next)) = tick else { continue };
+            if instant < *next {
+                continue;
+            }
+            let late = instant.saturating_duration_since(*next).as_nanos();
+            let missed = late.checked_div(period.as_nanos()).unwrap_or(0);
+            let count = u64::try_from(missed).unwrap_or(u64::MAX).saturating_add(1);
+            let step = period.saturating_mul(u32::try_from(count).unwrap_or(u32::MAX));
+            *next = next.checked_add(step).unwrap_or(instant);
+            self.state.add_ticks(index, count);
+        }
+        None
     }
 }
 

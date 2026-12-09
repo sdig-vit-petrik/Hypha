@@ -11,7 +11,7 @@ pub use dispatch::observe_with_delta;
 pub mod triggered;
 mod turn;
 mod work;
-use dispatch::CallbackDispatcher;
+use dispatch::{CallbackDispatcher, DispatchCore};
 pub use turn::Turn;
 pub mod callbacks;
 use callbacks::{invoke_data, invoke_interval};
@@ -34,7 +34,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) use crate::backend::waitset::Progression;
-use crate::backend::waitset::{Dispatcher, EventOutcome, Trigger, WaitSet};
+use crate::backend::waitset::{Answer, Call, EventOutcome, Trigger, WaitSet};
 use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
 use hypha_core::port::dispatch::{AttachmentId, FIRST_DISPATCHER_IDENTIFIER, StopReason};
 
@@ -82,14 +82,14 @@ pub struct HyphaDelivery {
 pub struct HyphaWaitSet {
     /// The node this `WaitSet` serves and co-owns: its destruction drops the `WaitSet` first.
     node: Arc<HyphaNode>,
-    /// The native listeners. Borrowed mutably for the length of a run.
+    /// The native listeners. Changed only while no run is open.
     native: RefCell<WaitSet>,
     /// The state another thread may touch during a run, reached by a place projection
     /// of the raw handle (`&(*waitset).shared`) so no call forms a reference to this
     /// `!Sync` `WaitSet` on a thread other than the run's. Not part of the Rust API.
     #[doc(hidden)]
     pub shared: Arc<WaitSetShared>,
-    /// Borrowed mutably for the length of a run.
+    /// Borrowed mutably by each call of a run.
     registrations: RefCell<Vec<Registration>>,
     /// The cycles of this `WaitSet`, which owns them. Registrations and C handles name a
     /// cycle by its id and look it up in this list.
@@ -106,6 +106,8 @@ pub struct HyphaWaitSet {
     /// a callback's detach can tell a known registration from an unknown one.
     live: RefCell<Vec<AttachmentId>>,
     input_sources: RefCell<Vec<Weak<crate::cycle::CycleInputSource>>>,
+    /// The run in progress, between two of its calls (`run::run_next`, `run::run_done`).
+    open_run: RefCell<Option<run::OpenRun>>,
     /// The identity of this `WaitSet` in the process.
     id: WaitSetId,
 }
@@ -302,12 +304,20 @@ impl HyphaWaitSet {
         self.input_sources.try_borrow_mut().map_err(|_| Error::InvalidState)
     }
 
-    /// `InvalidState` during a run, which holds the native set.
+    /// Whether a run is open, between its calls or inside one.
+    fn run_is_open(&self) -> bool {
+        self.open_run.try_borrow().map_or(true, |run| run.is_some())
+    }
+
+    /// `InvalidState` while a run is open.
     fn native_attach(
         &self,
         listeners: Vec<crate::backend::Listener>,
         trigger: Trigger,
     ) -> Result<AttachmentId, Error> {
+        if self.run_is_open() {
+            return Err(Error::InvalidState);
+        }
         let mut native = self.native.try_borrow_mut().map_err(|_| Error::InvalidState)?;
         native.attach(listeners, trigger).map_err(Error::from)
     }

@@ -211,17 +211,43 @@ impl TurnState {
         budget: u32,
         dispatcher: &mut impl Dispatcher,
     ) -> Option<RunReport> {
-        let count = ids.len();
-        if count == 0 {
-            return None;
+        let mut walk = TurnWalk::default();
+        while let Some(call) = self.next_call(&mut walk, ids, budget) {
+            let report = match call {
+                TurnCall::Interval { attachment, missed } => {
+                    terminal(dispatcher.on_interval(attachment, missed), attachment)
+                }
+                TurnCall::Event(attachment) => {
+                    self.event_answered(&mut walk, dispatcher.on_event(attachment))
+                }
+            };
+            if report.is_some() {
+                return report;
+            }
         }
-        let mut spent = 0_u32;
-        let mut examined = 0_usize;
-        while spent < budget && examined < count {
+        None
+    }
+
+    /// The next call of the bounded turn that `walk` follows, or `None` when the turn is
+    /// over. A due registration gets its [`TurnCall::Interval`] before its
+    /// [`TurnCall::Event`]; the answer to an event goes to [`Self::event_answered`], the
+    /// answer to an interval to [`terminal`].
+    pub fn next_call(
+        &mut self,
+        walk: &mut TurnWalk,
+        ids: &[AttachmentId],
+        budget: u32,
+    ) -> Option<TurnCall> {
+        if let Some((index, attachment)) = walk.after_interval.take() {
+            walk.answering = Some((index, attachment));
+            return Some(TurnCall::Event(attachment));
+        }
+        let count = ids.len();
+        while walk.spent < budget && walk.examined < count {
             let index = self.cursor.checked_rem(count)?;
             self.cursor = index.wrapping_add(1).checked_rem(count)?;
-            examined = examined.saturating_add(1);
-            let Some(&id) = ids.get(index) else {
+            walk.examined = walk.examined.saturating_add(1);
+            let Some(&attachment) = ids.get(index) else {
                 // COVERAGE: `index` is a remainder of `ids.len()`, so `get` always finds an
                 // id; the lint rules forbid indexing, and a miss would skip that slot.
                 continue;
@@ -229,35 +255,70 @@ impl TurnState {
             if !self.ready.get(index).copied().unwrap_or(false) {
                 continue;
             }
-            examined = 0;
-            spent = spent.saturating_add(1);
-
-            let missed = self.due.get(index).copied().unwrap_or(0);
+            walk.examined = 0;
+            walk.spent = walk.spent.saturating_add(1);
+            let missed = self.due.get_mut(index).map_or(0, core::mem::take);
             if missed > 0 {
-                if let Some(slot) = self.due.get_mut(index) {
-                    *slot = 0;
-                }
-                if let Some(report) =
-                    terminal(dispatcher.on_interval(id, missed.saturating_sub(1)), id)
-                {
-                    return Some(report);
-                }
+                walk.after_interval = Some((index, attachment));
+                return Some(TurnCall::Interval { attachment, missed: missed.saturating_sub(1) });
             }
-
-            match dispatcher.on_event(id) {
-                EventOutcome::Drained => {
-                    if let Some(slot) = self.ready.get_mut(index) {
-                        *slot = false;
-                    }
-                }
-                EventOutcome::MoreWork => {}
-                EventOutcome::Stop => return Some(RunReport::requested()),
-                EventOutcome::Fail(cause) => {
-                    return Some(RunReport::runtime_failed(cause, Some(id)));
-                }
-            }
+            walk.answering = Some((index, attachment));
+            return Some(TurnCall::Event(attachment));
         }
         None
+    }
+
+    /// Record the answer to the last [`TurnCall::Event`] of `walk`. `Some` ends the run.
+    pub fn event_answered(
+        &mut self,
+        walk: &mut TurnWalk,
+        outcome: EventOutcome,
+    ) -> Option<RunReport> {
+        let (index, attachment) = walk.answering.take()?;
+        match outcome {
+            EventOutcome::Drained => {
+                if let Some(slot) = self.ready.get_mut(index) {
+                    *slot = false;
+                }
+                None
+            }
+            EventOutcome::MoreWork => None,
+            EventOutcome::Stop => Some(RunReport::requested()),
+            EventOutcome::Fail(cause) => Some(RunReport::runtime_failed(cause, Some(attachment))),
+        }
+    }
+}
+
+/// One call of a bounded turn, which [`TurnState::next_call`] hands out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnCall {
+    /// A periodic registration is due: see [`Dispatcher::on_interval`].
+    Interval {
+        /// The registration.
+        attachment: AttachmentId,
+        /// The periods it skipped.
+        missed: u64,
+    },
+    /// A registration is ready: see [`Dispatcher::on_event`].
+    Event(AttachmentId),
+}
+
+/// Where one bounded turn stands between its calls.
+#[derive(Debug, Default)]
+pub struct TurnWalk {
+    spent: u32,
+    examined: usize,
+    /// The registration whose event follows the interval just handed out.
+    after_interval: Option<(usize, AttachmentId)>,
+    /// The registration whose event answer comes next.
+    answering: Option<(usize, AttachmentId)>,
+}
+
+impl TurnWalk {
+    /// The registration of the [`TurnCall::Interval`] handed out last, whose event comes next.
+    #[must_use]
+    pub fn interval(&self) -> Option<AttachmentId> {
+        self.after_interval.map(|(_, attachment)| attachment)
     }
 }
 

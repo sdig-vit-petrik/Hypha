@@ -41,7 +41,7 @@ impl<'t, 'a> Turn<'t, 'a> {
         input: &FrameworkInput,
         mut apply: impl FnMut(FrameworkSample<'_>) -> Result<(), Error>,
     ) -> Result<(), Progression> {
-        self.dispatcher.framework_backlog = false;
+        self.dispatcher.core.framework_backlog = false;
         let apply = |sample: &BackendSample| apply(FrameworkSample::new(sample));
         self.dispatcher.drain_topic(input.subscriber(), apply).map(drop)
     }
@@ -74,7 +74,7 @@ impl CallbackDispatcher<'_> {
             // while it drains; a held lock would drain nothing this turn.
             return Ok(None);
         };
-        let mut turn = BatchTurn::new(self.batch_size);
+        let mut turn = BatchTurn::new(self.core.batch_size);
         let mut last = None;
         loop {
             let step = match subscriber.receive_validated() {
@@ -95,7 +95,7 @@ impl CallbackDispatcher<'_> {
             }
         }
         if turn.is_full() {
-            self.framework_backlog = true;
+            self.core.framework_backlog = true;
         }
         Ok(last)
     }

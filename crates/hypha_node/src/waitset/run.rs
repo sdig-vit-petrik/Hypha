@@ -11,15 +11,20 @@
 //! none of its staged messages.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::RunReport;
 
+use super::dispatch::OpenCall;
+use super::work::WorkItem;
 use super::{
-    CallbackDispatcher, Duration, Error, HYPHA_RUN_REASON_DEADLINE,
+    CallbackDispatcher, DispatchCore, Duration, Error, HYPHA_RUN_REASON_DEADLINE,
     HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED,
-    HyphaStatus, HyphaWaitSet, HyphaWaitSetRunReport, IN_DISPATCH, StopReason, in_dispatch,
+    HyphaStatus, HyphaWaitSet, HyphaWaitSetRunReport, IN_DISPATCH, Progression, StopReason,
+    in_dispatch,
 };
+use crate::backend::waitset::{Next, RunLoop, WaitSet};
 
 /// What one dispatch of the native wait set reports: the transport's report, the slow
 /// callbacks and the first callback failure.
@@ -37,55 +42,210 @@ impl Drop for RunningGuard<'_> {
     }
 }
 
-/// Run the native wait set of `set` with `budget` callbacks a wake, for at most `limit`.
-fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatched {
-    // The run claimed `running`: a live borrow here is a caller that runs and
-    // configures one `WaitSet` at once.
-    let (Ok(mut registrations), Ok(cycles), Ok(mut native)) =
-        (set.registrations.try_borrow_mut(), set.cycles.try_borrow(), set.native.try_borrow_mut())
-    else {
-        // COVERAGE: `running` is claimed above, so no caller holds these cells; a held borrow
-        // would end the run with SetupFailed and InvalidState.
-        let report = RunReport {
-            reason: StopReason::SetupFailed,
-            error: Some(hypha_core::port::PortError::InvalidState),
-            attachment: None,
-        };
-        return Dispatched { report, slow_callbacks: 0 };
-    };
-    IN_DISPATCH.with(|active| active.set(true));
-    if let Ok(mut attaches) = set.run_attaches.try_borrow_mut() {
-        attaches.held = registrations.len();
+/// A run of a `WaitSet` between two of its calls. It borrows nothing: each call builds
+/// the dispatcher over it, and the registrations and cycles stay free between calls.
+pub(crate) struct OpenRun {
+    /// What the dispatcher keeps between calls.
+    core: DispatchCore,
+    cursor: Cursor,
+}
+
+/// Where the run stands: the native run loop, the call whose items are open, and the
+/// end that a finished item brought.
+struct Cursor {
+    native: RunLoop,
+    call: Option<OpenCall>,
+    ended: Option<RunReport>,
+}
+
+impl Cursor {
+    /// End the open call `open`, whose items came to `decision`, and give the native
+    /// run loop its answer.
+    fn close(
+        &mut self,
+        dispatcher: &mut CallbackDispatcher<'_>,
+        open: OpenCall,
+        decision: Progression,
+    ) {
+        self.call = None;
+        let answer = dispatcher.end_call(open, decision);
+        self.ended = self.native.answer(answer);
     }
-    let due = Vec::with_capacity(registrations.len());
+}
+
+/// What [`run_next`] hands out.
+pub(super) enum RunStep {
+    /// The next work item: run it, then give it to [`run_done`].
+    Item(WorkItem),
+    /// The run is over, with the native report.
+    End(RunReport),
+}
+
+/// Clears the open run of a `WaitSet` when its run ends, also by a panic.
+struct OpenRunGuard<'a>(&'a HyphaWaitSet);
+
+impl Drop for OpenRunGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut open) = self.0.open_run.try_borrow_mut() {
+            *open = None;
+        }
+    }
+}
+
+/// Run `call` with the dispatcher of `set` built over its open run, for this call only.
+///
+/// # Errors
+/// `InvalidState` when no run is open or a cell is borrowed: a call inside a call.
+fn with_run<R>(
+    set: &HyphaWaitSet,
+    call: impl FnOnce(&mut CallbackDispatcher<'_>, &mut Cursor, &WaitSet) -> R,
+) -> Result<R, Error> {
+    let (Ok(mut open), Ok(mut registrations), Ok(cycles), Ok(native)) = (
+        set.open_run.try_borrow_mut(),
+        set.registrations.try_borrow_mut(),
+        set.cycles.try_borrow(),
+        set.native.try_borrow(),
+    ) else {
+        return Err(Error::InvalidState);
+    };
+    let OpenRun { core, cursor } = open.as_mut().ok_or(Error::InvalidState)?;
     let mut dispatcher = CallbackDispatcher {
-        due_index: 0,
-        state: super::work::RunState::default(),
+        core,
         registrations: &mut registrations,
         cycles: &cycles,
         waitset: set.id(),
         set,
         node: set.node(),
-        batch_size: set.limits.batch_size(),
-        framework_backlog: false,
-        slow_callbacks: 0,
-        due,
         detached: &set.pending_detach,
     };
-    let report = match limit {
-        Some(limit) => native.run_for(budget, limit, &mut dispatcher),
-        None => native.run(budget, &mut dispatcher),
+    Ok(call(&mut dispatcher, cursor, &native))
+}
+
+/// The next work item of the open run of `set`, or its end. Waits as the run needs.
+///
+/// # Errors
+/// `InvalidState` when no run is open, or inside another call of it.
+pub(super) fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
+    with_run(set, |dispatcher, cursor, native| {
+        loop {
+            if let Some(report) = cursor.ended.take() {
+                return RunStep::End(report);
+            }
+            if let Some(open) = cursor.call {
+                let decision = match dispatcher.advance() {
+                    Ok(Some(item)) => return RunStep::Item(item),
+                    Ok(None) => Progression::Continue,
+                    Err(decision) => decision,
+                };
+                cursor.close(dispatcher, open, decision);
+                continue;
+            }
+            match cursor.native.next(native, |now| dispatcher.next_deadline(now)) {
+                Next::End(report) => return RunStep::End(report),
+                Next::Call(call) => match dispatcher.begin_call(call) {
+                    Ok(open) => cursor.call = Some(open),
+                    Err(answer) => cursor.ended = cursor.native.answer(answer),
+                },
+            }
+        }
+    })
+}
+
+/// Finish `item` of the open run of `set`, whose handler answered `answer`. An answer
+/// that stops or fails the run ends the call the item belongs to.
+///
+/// # Errors
+/// As [`run_next`].
+pub(super) fn run_done(
+    set: &HyphaWaitSet,
+    item: WorkItem,
+    answer: crate::status::CallbackAction,
+) -> Result<(), Error> {
+    with_run(set, |dispatcher, cursor, _| {
+        let decision = dispatcher.finish(item, answer);
+        if decision != Progression::Continue
+            && let Some(open) = cursor.call
+        {
+            cursor.close(dispatcher, open, decision);
+        }
+    })
+}
+
+/// Run `item` of the open run of `set` on this thread, then finish it with [`run_done`].
+///
+/// # Errors
+/// As [`run_next`].
+fn run_item(set: &HyphaWaitSet, mut item: WorkItem) -> Result<(), Error> {
+    let answer = with_run(set, |dispatcher, _, _| dispatcher.run(&mut item))?;
+    run_done(set, item, answer)
+}
+
+/// Open a run of `set` with `budget` calls a turn, for at most `limit`.
+///
+/// # Errors
+/// `InvalidState` when a cell is borrowed.
+fn open_run(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Result<(), Error> {
+    let deadline = limit.and_then(|limit| Instant::now().checked_add(limit));
+    let (Ok(native), Ok(registrations), Ok(mut open)) =
+        (set.native.try_borrow(), set.registrations.try_borrow(), set.open_run.try_borrow_mut())
+    else {
+        return Err(Error::InvalidState);
     };
-    let slow_callbacks = dispatcher.slow_callbacks;
-    drop(dispatcher);
+    if let Ok(mut attaches) = set.run_attaches.try_borrow_mut() {
+        attaches.held = registrations.len();
+    }
+    let core = DispatchCore {
+        batch_size: set.limits.batch_size(),
+        due: Vec::with_capacity(registrations.len()),
+        ..DispatchCore::default()
+    };
+    let cursor = Cursor { native: native.start_run(budget, deadline), call: None, ended: None };
+    *open = Some(OpenRun { core, cursor });
+    Ok(())
+}
+
+/// Run the native wait set of `set` with `budget` callbacks a wake, for at most `limit`:
+/// a loop over [`run_next`] and the items it hands out.
+fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatched {
+    let _clear = OpenRunGuard(set);
+    if open_run(set, budget, limit).is_err() {
+        // COVERAGE: `running` is claimed by the caller, so no caller holds these cells; a held
+        // borrow would end the run with SetupFailed and InvalidState.
+        let report = RunReport {
+            reason: StopReason::SetupFailed,
+            error: Some(PortError::InvalidState),
+            attachment: None,
+        };
+        return Dispatched { report, slow_callbacks: 0 };
+    }
+    IN_DISPATCH.with(|active| active.set(true));
+    let report = loop {
+        let step = run_next(set).and_then(|step| match step {
+            RunStep::Item(item) => run_item(set, item).map(|()| None),
+            RunStep::End(report) => Ok(Some(report)),
+        });
+        match step {
+            Ok(None) => {}
+            Ok(Some(report)) => break report,
+            // COVERAGE: the run's own calls hold the cells one at a time, and a callback's
+            // nested run is refused before it reaches them; a held cell ends the run.
+            Err(_) => break RunReport::runtime_failed(PortError::InvalidState, None),
+        }
+    };
+    let slow_callbacks = set
+        .open_run
+        .try_borrow_mut()
+        .ok()
+        .and_then(|mut open| open.take())
+        .map_or(0, |open| open.core.slow_callbacks);
+    let report = set.native.try_borrow().map_or(report, |native| native.end_run(report));
     // A timer a callback attached after the last wait joins for the next run, before
     // the deferred detaches, which may name it.
-    if let Ok(mut attaches) = set.run_attaches.try_borrow_mut() {
+    if let (Ok(mut attaches), Ok(mut registrations)) =
+        (set.run_attaches.try_borrow_mut(), set.registrations.try_borrow_mut())
+    {
         registrations.append(&mut attaches.pending);
     }
-    drop(registrations);
-    drop(cycles);
-    drop(native);
     // Still inside the run, so a release that tries to run it again is refused as a
     // nested run.
     super::registrations::finish_deferred_detaches(set);

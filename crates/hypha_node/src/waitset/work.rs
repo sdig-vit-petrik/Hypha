@@ -2,9 +2,8 @@
 //!
 //! The dispatcher keeps where its turn stands in a [`RunState`]. [`CallbackDispatcher::advance`]
 //! hands out the next [`WorkItem`] and [`CallbackDispatcher::finish`] takes its answer back,
-//! so a driver may run an item and come back to the turn later. The `Dispatcher` methods the
-//! transports call are loops over the two ([`CallbackDispatcher::drive`]), which run each item
-//! with [`CallbackDispatcher::run`], inline.
+//! so a driver may run an item and come back to the turn later. `run::run_next` and
+//! `run::run_done` drive them, and [`CallbackDispatcher::run`] runs an item inline.
 //!
 //! An item is one delivered sample, one call of a plain timer, or one step of a cycle, which
 //! `begin_step` opens when the item is made, `run` calls the SDK step of, and `finish` ends.
@@ -19,7 +18,7 @@ use super::{
     AttachmentId, CallbackDispatcher, EventOutcome, Progression, ReceiveFailure, Registration,
     Target, invoke_data,
 };
-use crate::cycle::{Cycle, StepCall};
+use crate::cycle::{Cycle, CycleId, StepCall};
 use crate::status::{CallbackAction, Error};
 use crate::subscriber::BackendSample;
 use crate::timeline::{ClockTurn, StepRequest};
@@ -90,13 +89,13 @@ impl RunState {
 }
 
 /// One piece of work the dispatcher hands out.
-pub(super) enum WorkItem<'a> {
+pub(super) enum WorkItem {
     /// One validated sample of a subscription, for its callback.
     Sample(SampleWork),
     /// One call of a plain timer.
     Timer(TimerWork),
     /// One step of a cycle.
-    Step(StepWork<'a>),
+    Step(StepWork),
 }
 
 pub(super) struct SampleWork {
@@ -113,9 +112,10 @@ pub(super) struct TimerWork {
     slow: bool,
 }
 
-pub(super) struct StepWork<'a> {
+pub(super) struct StepWork {
     attachment: AttachmentId,
-    cycle: &'a Cycle,
+    /// The cycle whose step is open; the cycle holds the step's state.
+    cycle: CycleId,
     /// Where the step comes from, and so what its end does.
     from: StepFrom,
     /// The answer of a step that did not begin: it has no handler to run.
@@ -141,31 +141,13 @@ fn triggered_state(target: &mut Target) -> Option<&mut TriggeredCycle> {
     }
 }
 
-impl<'a> CallbackDispatcher<'a> {
-    /// Run the items of the turn in progress, each as soon as it is handed out, until the
-    /// turn is over or an item does not continue.
-    pub(super) fn drive(&mut self) -> Progression {
-        loop {
-            match self.advance() {
-                Ok(Some(mut item)) => {
-                    let answer = self.run(&mut item);
-                    let decision = self.finish(item, answer);
-                    if decision != Progression::Continue {
-                        return decision;
-                    }
-                }
-                Ok(None) => return Progression::Continue,
-                Err(decision) => return decision,
-            }
-        }
-    }
-
+impl CallbackDispatcher<'_> {
     /// The next item of the turn in progress. `Ok(None)` when it has none left.
     ///
     /// # Errors
     /// The decision that ends the run, recorded as a failure when it is one.
-    pub(super) fn advance(&mut self) -> Result<Option<WorkItem<'a>>, Progression> {
-        match self.state.phase {
+    pub(super) fn advance(&mut self) -> Result<Option<WorkItem>, Progression> {
+        match self.core.state.phase {
             Phase::Idle => Ok(None),
             Phase::Drain(_) => Ok(self.advance_drain()),
             Phase::Due(_) => self.advance_due(),
@@ -174,7 +156,7 @@ impl<'a> CallbackDispatcher<'a> {
 
     /// Run `item`: call its handler, inline, and return the answer to give [`Self::finish`].
     /// A step answers when it ends, so its handler's answer is read there.
-    pub(super) fn run(&mut self, item: &mut WorkItem<'a>) -> CallbackAction {
+    pub(super) fn run(&mut self, item: &mut WorkItem) -> CallbackAction {
         match item {
             WorkItem::Sample(work) => self.run_sample(work),
             WorkItem::Timer(work) => {
@@ -183,8 +165,10 @@ impl<'a> CallbackDispatcher<'a> {
                 answer
             }
             WorkItem::Step(work) => {
-                if work.refused.is_none() {
-                    crate::cycle::step_run(work.cycle);
+                if work.refused.is_none()
+                    && let Ok(cycle) = self.cycle(work.cycle)
+                {
+                    crate::cycle::step_run(cycle);
                 }
                 CallbackAction::Continue
             }
@@ -193,7 +177,7 @@ impl<'a> CallbackDispatcher<'a> {
 
     /// End `item`, whose handler answered `answer`, and return what it asks of the run.
     /// Anything but `Continue` ends the turn.
-    pub(super) fn finish(&mut self, item: WorkItem<'a>, answer: CallbackAction) -> Progression {
+    pub(super) fn finish(&mut self, item: WorkItem, answer: CallbackAction) -> Progression {
         match item {
             WorkItem::Sample(work) => {
                 self.finish_sample(work, answer);
@@ -240,15 +224,15 @@ impl<'a> CallbackDispatcher<'a> {
             | Target::Triggered(_)
             | Target::TriggerWake => return Err(EventOutcome::Drained),
         }
-        let turn = BatchTurn::new(self.batch_size);
-        self.state.phase =
+        let turn = BatchTurn::new(self.core.batch_size);
+        self.core.state.phase =
             Phase::Drain(Drain { attachment, turn, slow: 0, answer: None, over: false });
         Ok(())
     }
 
     /// End the drain: count its slow callbacks and act on the answer that stopped it.
     pub(super) fn end_drain(&mut self) -> EventOutcome {
-        let Phase::Drain(drain) = std::mem::take(&mut self.state.phase) else {
+        let Phase::Drain(drain) = std::mem::take(&mut self.core.state.phase) else {
             // COVERAGE: `on_event` ends the drain it began.
             return EventOutcome::Drained;
         };
@@ -268,9 +252,9 @@ impl<'a> CallbackDispatcher<'a> {
     }
 
     /// The next valid sample of the drain, which refused and failed receives do not hand out.
-    fn advance_drain(&mut self) -> Option<WorkItem<'a>> {
+    fn advance_drain(&mut self) -> Option<WorkItem> {
         loop {
-            let Phase::Drain(drain) = &mut self.state.phase else {
+            let Phase::Drain(drain) = &mut self.core.state.phase else {
                 return None;
             };
             if drain.over {
@@ -349,7 +333,7 @@ impl<'a> CallbackDispatcher<'a> {
         let SampleWork { attachment, sample, slow, .. } = work;
         // The sample goes back to its queue before the batch counts it.
         drop(sample);
-        let Phase::Drain(drain) = &mut self.state.phase else {
+        let Phase::Drain(drain) = &mut self.core.state.phase else {
             // COVERAGE: a sample item is made by a drain, which stays until it ends.
             return;
         };
@@ -369,9 +353,9 @@ impl<'a> CallbackDispatcher<'a> {
 
     // The due timers and cycles of a timer turn.
 
-    fn advance_due(&mut self) -> Result<Option<WorkItem<'a>>, Progression> {
+    fn advance_due(&mut self) -> Result<Option<WorkItem>, Progression> {
         loop {
-            let Phase::Due(turn) = &self.state.phase else {
+            let Phase::Due(turn) = &self.core.state.phase else {
                 return Ok(None);
             };
             let (now, active) = (turn.now, turn.active);
@@ -379,21 +363,21 @@ impl<'a> CallbackDispatcher<'a> {
                 Active::Idle => {}
                 Active::Clock(attachment) => match self.clock_next(attachment)? {
                     Some(item) => return Ok(Some(item)),
-                    None => self.state.set_active(Active::Idle),
+                    None => self.core.state.set_active(Active::Idle),
                 },
                 Active::Triggered { attachment, sim } => {
                     match self.triggered_next(attachment, sim)? {
                         Some(item) => return Ok(Some(item)),
-                        None => self.state.set_active(Active::Idle),
+                        None => self.core.state.set_active(Active::Idle),
                     }
                 }
             }
-            let Some(&entry) = self.due.get(self.due_index) else {
+            let Some(&entry) = self.core.due.get(self.core.due_index) else {
                 // COVERAGE: no callback changes `due` during the walk; an index past the end
                 // ends the turn's loop.
                 return Ok(None);
             };
-            self.due_index = self.due_index.saturating_add(1);
+            self.core.due_index = self.core.due_index.saturating_add(1);
             // A callback earlier in this turn may have detached the registration.
             if self.is_detached(entry.attachment()) {
                 // COVERAGE: only a C callback can detach a timer that is due in the same turn,
@@ -408,7 +392,7 @@ impl<'a> CallbackDispatcher<'a> {
                         slow: false,
                     })));
                 }
-                Due::Cycle(attachment) => self.state.set_active(Active::Clock(attachment)),
+                Due::Cycle(attachment) => self.core.state.set_active(Active::Clock(attachment)),
                 Due::Triggered(attachment) => {
                     let opened =
                         self.with_target(attachment, triggered_state, |dispatcher, state| {
@@ -419,7 +403,7 @@ impl<'a> CallbackDispatcher<'a> {
                             return Err(fail_with(attachment, status));
                         }
                         Ok(Some(sim)) => {
-                            self.state.set_active(Active::Triggered { attachment, sim });
+                            self.core.state.set_active(Active::Triggered { attachment, sim });
                         }
                         Ok(None) => {}
                     }
@@ -429,10 +413,7 @@ impl<'a> CallbackDispatcher<'a> {
     }
 
     /// The next step the clock of the timer cycle `attachment` asks for.
-    fn clock_next(
-        &mut self,
-        attachment: AttachmentId,
-    ) -> Result<Option<WorkItem<'a>>, Progression> {
+    fn clock_next(&mut self, attachment: AttachmentId) -> Result<Option<WorkItem>, Progression> {
         let (cycle, turn) = self.with_clock(attachment, |clock, runner| clock.next_step(runner))?;
         match turn {
             ClockTurn::End(Progression::Continue) => Ok(None),
@@ -456,7 +437,7 @@ impl<'a> CallbackDispatcher<'a> {
         &mut self,
         attachment: AttachmentId,
         sim: bool,
-    ) -> Result<Option<WorkItem<'a>>, Progression> {
+    ) -> Result<Option<WorkItem>, Progression> {
         let event = self.with_target(attachment, triggered_state, |dispatcher, state| {
             dispatcher.triggered_event(state, attachment, sim)
         })?;
@@ -486,19 +467,25 @@ impl<'a> CallbackDispatcher<'a> {
     /// Begin one step of `cycle` and hand it out, timed from here when `period` is set.
     fn open_step(
         attachment: AttachmentId,
-        cycle: &'a Cycle,
+        cycle: &Cycle,
         call: StepCall,
         from: StepFrom,
         period: Option<i64>,
-    ) -> WorkItem<'a> {
+    ) -> WorkItem {
         let timing = period.map(|period| (Instant::now(), period));
         let refused = crate::cycle::step_begin(cycle, call).err();
-        WorkItem::Step(StepWork { attachment, cycle, from, refused, timing })
+        WorkItem::Step(StepWork { attachment, cycle: cycle.id, from, refused, timing })
     }
 
     /// End the step of `work` and turn its answer into the run's decision.
-    fn finish_step(&mut self, work: StepWork<'a>) -> Progression {
+    fn finish_step(&mut self, work: StepWork) -> Progression {
         let StepWork { attachment, cycle, from, refused, timing } = work;
+        let cycle = match self.cycle(cycle) {
+            Ok(cycle) => cycle,
+            // COVERAGE: a run's cycles do not change while it runs, so the cycle that began
+            // the step is found; a missing one fails the run with InvalidState.
+            Err(error) => return fail_with(attachment, error),
+        };
         let result = refused.unwrap_or_else(|| crate::cycle::step_end(cycle, self.set));
         if let Some((started, period)) = timing {
             let budget = callback_budget(self.node.slow_callback_ms, Some(period.unsigned_abs()));

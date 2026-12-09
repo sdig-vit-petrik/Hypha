@@ -2,8 +2,8 @@
 
 use super::work::RunState;
 use super::{
-    AttachmentId, CallbackWarnings, Dispatcher, EventOutcome, HyphaNode, HyphaStatus, HyphaWaitSet,
-    Instant, Progression, Registration, Target, Turn,
+    Answer, AttachmentId, Call, CallbackWarnings, EventOutcome, HyphaNode, HyphaStatus,
+    HyphaWaitSet, Instant, Progression, Registration, Target, Turn,
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::status::{CallbackAction, Error};
@@ -25,7 +25,27 @@ pub(super) enum Due {
     Triggered(AttachmentId),
 }
 
-/// Connects native readiness to the C callbacks.
+/// What a run keeps between two calls of its dispatcher. It borrows nothing, so a run can
+/// stop between two work items and go on later; a [`CallbackDispatcher`] is built over it
+/// for each call.
+#[derive(Default)]
+pub(super) struct DispatchCore {
+    pub(super) batch_size: u32,
+    /// A drain of `/clock` or `/clock_progress` stopped at a full batch: the rest is read
+    /// on the next turn, which starts at once, since no new sample may come to wake it.
+    pub(super) framework_backlog: bool,
+    pub(super) slow_callbacks: u64,
+    pub(super) due: Vec<Due>,
+    /// The index in `due` of the item that comes next.
+    pub(super) due_index: usize,
+    /// Where the turn in progress stands: what its next work item is.
+    pub(super) state: RunState,
+    /// The open timers call: the `/clock` mark its turn began from and its clock reading.
+    pub(super) timers: Option<(Option<crate::timeline::TurnMark>, hypha_time::Time)>,
+}
+
+/// Connects native readiness to the C callbacks: the run's [`DispatchCore`] and what one
+/// call of it borrows.
 pub(super) struct CallbackDispatcher<'a> {
     /// A `Vec`, so the timers a callback attached during the run join before the next wait.
     pub(super) registrations: &'a mut Vec<Registration>,
@@ -38,16 +58,8 @@ pub(super) struct CallbackDispatcher<'a> {
     pub(super) set: &'a HyphaWaitSet,
     /// The node this run serves. Its transport owns the latched topics.
     pub(super) node: &'a HyphaNode,
-    pub(super) batch_size: u32,
-    /// A drain of `/clock` or `/clock_progress` stopped at a full batch: the rest is read
-    /// on the next turn, which starts at once, since no new sample may come to wake it.
-    pub(super) framework_backlog: bool,
-    pub(super) slow_callbacks: u64,
-    pub(super) due: Vec<Due>,
-    /// The index in `due` of the item that comes next.
-    pub(super) due_index: usize,
-    /// Where the turn in progress stands: what its next work item is.
-    pub(super) state: RunState,
+    /// What the run keeps between its calls.
+    pub(super) core: &'a mut DispatchCore,
     /// Registrations a callback detached during this run: never dispatched again.
     pub(super) detached: &'a std::cell::RefCell<Vec<AttachmentId>>,
 }
@@ -82,7 +94,7 @@ fn find_cycle(cycles: &[Cycle], id: CycleId) -> Result<&Cycle, Error> {
 impl CallbackDispatcher<'_> {
     /// Add slow callbacks to this run's report.
     pub(super) fn count_slow(&mut self, slow: u64) {
-        self.slow_callbacks = self.slow_callbacks.wrapping_add(slow);
+        self.core.slow_callbacks = self.core.slow_callbacks.wrapping_add(slow);
     }
 
     /// Run `run` on the state of `attachment`, which `state_of` finds in its target (#282).
@@ -130,12 +142,56 @@ impl CallbackDispatcher<'_> {
         attaches.held = self.registrations.len();
     }
 
-    /// Fire every clock-driven timer that is due.
+    /// Begin the timers call of a turn: open the timeline's turn and list the due timers
+    /// and cycles, whose items come next. [`Self::end_timers`] ends it.
+    ///
+    /// # Errors
+    /// The decision that ends the run before any item.
+    pub(super) fn begin_timers(&mut self) -> Result<(), Progression> {
+        if !self.node.is_running() {
+            return Err(Progression::Stop);
+        }
+        let timeline = &*self.node.timeline;
+        let mark = timeline.begin_turn(&mut Turn::new(self))?;
+        let now = hypha_time::scheduling_now();
+        self.list_due(now)?;
+        self.core.due_index = 0;
+        self.core.state.begin_due(now.nanos());
+        self.core.timers = Some((mark, now));
+        Ok(())
+    }
+
+    /// End the timers call, whose items came to `decision`: drain the replay inputs and
+    /// close the timeline's turn, unless the decision ends the run.
+    pub(super) fn end_timers(&mut self, decision: Progression) -> Progression {
+        self.core.state.end();
+        let Some((mark, now)) = self.core.timers.take() else {
+            // COVERAGE: `end_timers` follows the `begin_timers` that opened the call.
+            return decision;
+        };
+        if decision != Progression::Continue {
+            return decision;
+        }
+        // A replay cycle runs on the node's own `/clock` or on simulated time set through
+        // the C ABI, which `on_sim_time` adds. Only then can one be attached.
+        if self.node.on_sim_time() {
+            let decision = self.drain_replay_inputs();
+            if decision != Progression::Continue {
+                // COVERAGE: the drain fails only when a source's receive fails on a corrupt
+                // segment; the run then ends with that decision.
+                return decision;
+            }
+        }
+        self.node.timeline.end_turn(&mut Turn::new(self), mark, now);
+        Progression::Continue
+    }
+
+    /// List every clock-driven timer and cycle that is due, in registration order.
     ///
     /// The due time is measured against the node's clock, so a timer follows
     /// simulation pause and jump. The native interval only supplies wake-ups.
-    fn fire_due_timers(&mut self, now: hypha_time::Time) -> Progression {
-        self.due.clear();
+    fn list_due(&mut self, now: hypha_time::Time) -> Result<(), Progression> {
+        self.core.due.clear();
         let (cycles, node) = (self.cycles, self.node);
         // A registration a callback detached is not observed: it neither fires nor fails.
         let live = self.registrations.iter_mut().filter(|r| !is_detached_in(self.detached, r.id));
@@ -145,21 +201,12 @@ impl CallbackDispatcher<'_> {
                 None => timer_due(cycles, node, registration.id, &mut registration.target, now),
             };
             match due {
-                Ok(Some(item)) => self.due.push(item),
+                Ok(Some(item)) => self.core.due.push(item),
                 Ok(None) => {}
-                Err(status) => return fail_with(registration.id, status),
+                Err(status) => return Err(fail_with(registration.id, status)),
             }
         }
-        self.run_due(now)
-    }
-
-    /// Run the due items of this turn in order, until one does not continue.
-    fn run_due(&mut self, now: hypha_time::Time) -> Progression {
-        self.due_index = 0;
-        self.state.begin_due(now.nanos());
-        let decision = self.drive();
-        self.state.end();
-        decision
+        Ok(())
     }
 
     pub(super) fn act(&mut self, attachment: AttachmentId, answer: CallbackAction) -> Progression {
@@ -267,45 +314,57 @@ pub(super) fn slow_since(
     true
 }
 
-impl Dispatcher for CallbackDispatcher<'_> {
-    fn on_event(&mut self, attachment: AttachmentId) -> EventOutcome {
-        if let Err(outcome) = self.begin_drain(attachment) {
-            return outcome;
-        }
-        // A drain's items continue the run: its answer is acted on once it ends.
-        let _decision = self.drive();
-        self.end_drain()
-    }
+/// A call of the native run whose work items are open: what ends it.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum OpenCall {
+    /// The timers call of a turn.
+    Timers,
+    /// The drain of a subscription, for an event.
+    Event,
+    /// The drain of a polled subscription, for its periodic wake.
+    Interval,
+}
 
-    fn on_timers(&mut self) -> Progression {
-        if !self.node.is_running() {
-            return Progression::Stop;
-        }
-        let timeline = &*self.node.timeline;
-        let mark = match timeline.begin_turn(&mut Turn::new(self)) {
-            Ok(mark) => mark,
-            Err(decision) => return decision,
-        };
-        let now = hypha_time::scheduling_now();
-        let decision = self.fire_due_timers(now);
-        if decision != Progression::Continue {
-            return decision;
-        }
-        // A replay cycle runs on the node's own `/clock` or on simulated time set through
-        // the C ABI, which `on_sim_time` adds. Only then can one be attached.
-        if self.node.on_sim_time() {
-            let decision = self.drain_replay_inputs();
-            if decision != Progression::Continue {
-                // COVERAGE: the drain fails only when a source's receive fails on a corrupt
-                // segment; the run then ends with that decision.
-                return decision;
+impl CallbackDispatcher<'_> {
+    /// Begin `call` of the native run. `Ok` names the open call, whose items
+    /// [`Self::advance`] hands out and [`Self::end_call`] ends; `Err` is the answer of a
+    /// call that has no items.
+    pub(super) fn begin_call(&mut self, call: Call) -> Result<OpenCall, Answer> {
+        match call {
+            Call::Timers => {
+                self.begin_timers().map(|()| OpenCall::Timers).map_err(Answer::Progress)
             }
+            Call::Event(attachment) => {
+                self.begin_drain(attachment).map(|()| OpenCall::Event).map_err(Answer::Event)
+            }
+            // A polled subscription reads its queue here; a timer's wake only ends the wait.
+            Call::Interval { attachment, .. } => {
+                let is_polled_subscription = self.find(attachment).is_some_and(|registration| {
+                    matches!(registration.target, Target::Subscription { .. })
+                });
+                if !is_polled_subscription {
+                    return Err(Answer::Progress(Progression::Continue));
+                }
+                self.begin_drain(attachment)
+                    .map(|()| OpenCall::Interval)
+                    .map_err(|outcome| Answer::Progress(polled(outcome)))
+            }
+            Call::Tick => Err(Answer::Progress(self.tick())),
         }
-        timeline.end_turn(&mut Turn::new(self), mark, now);
-        Progression::Continue
     }
 
-    fn on_tick(&mut self) -> Progression {
+    /// End the open call `open`, whose items came to `decision`, and give its answer.
+    pub(super) fn end_call(&mut self, open: OpenCall, decision: Progression) -> Answer {
+        match open {
+            OpenCall::Timers => Answer::Progress(self.end_timers(decision)),
+            // A drain's items continue the run: its answer is acted on once it ends.
+            OpenCall::Event => Answer::Event(self.end_drain()),
+            OpenCall::Interval => Answer::Progress(polled(self.end_drain())),
+        }
+    }
+
+    /// The tick after every bounded turn.
+    fn tick(&mut self) -> Progression {
         let now_nanos = crate::subscriber::host_now_nanos();
         for registration in &*self.registrations {
             if is_detached_in(self.detached, registration.id) {
@@ -323,28 +382,9 @@ impl Dispatcher for CallbackDispatcher<'_> {
         Progression::Continue
     }
 
-    /// A periodic wake of the native set. A polled subscription reads its queue here; a
-    /// timer's wake only ends the wait.
-    fn on_interval(&mut self, attachment: AttachmentId, _missed: u64) -> Progression {
-        let is_polled_subscription = self
-            .find(attachment)
-            .is_some_and(|registration| matches!(registration.target, Target::Subscription { .. }));
-        if is_polled_subscription {
-            return match self.on_event(attachment) {
-                EventOutcome::Drained | EventOutcome::MoreWork => Progression::Continue,
-                // COVERAGE: the generic drain after each wake reads a polled queue first in
-                // all but a race: a sample must land between this poll and that drain, which a
-                // test cannot stage; the poll would then stop or fail the run itself.
-                EventOutcome::Stop => Progression::Stop,
-                EventOutcome::Fail(cause) => Progression::Fail(cause),
-            };
-        }
-        Progression::Continue
-    }
-
     /// The wait may last until the earliest host deadline, from `now`, the host monotonic
     /// reading before the wait. Under simulated time the timers hold no host deadline.
-    fn next_deadline(&mut self, now: hypha_time::Time) -> Option<hypha_time::Time> {
+    pub(super) fn next_deadline(&mut self, now: hypha_time::Time) -> Option<hypha_time::Time> {
         // What a callback attached takes effect before this wait.
         self.admit_attached();
         // A replay cycle with deadlines its last slice did not reach goes on at once.
@@ -353,7 +393,7 @@ impl Dispatcher for CallbackDispatcher<'_> {
             Target::Triggered(ref state) => state.schedule.capped(),
             _ => false,
         });
-        if sliced || self.framework_backlog {
+        if sliced || self.core.framework_backlog {
             return Some(now);
         }
         let host_timers = !self.node.on_sim_time();
@@ -361,6 +401,18 @@ impl Dispatcher for CallbackDispatcher<'_> {
         live.filter_map(|r| host_deadline(&r.target, host_timers))
             .min()
             .map(hypha_time::Time::from_nanos)
+    }
+}
+
+/// The answer of a polled subscription's drain, as its periodic wake gives it.
+fn polled(outcome: EventOutcome) -> Progression {
+    match outcome {
+        EventOutcome::Drained | EventOutcome::MoreWork => Progression::Continue,
+        // COVERAGE: the generic drain after each wake reads a polled queue first in
+        // all but a race: a sample must land between this poll and that drain, which a
+        // test cannot stage; the poll would then stop or fail the run itself.
+        EventOutcome::Stop => Progression::Stop,
+        EventOutcome::Fail(cause) => Progression::Fail(cause),
     }
 }
 

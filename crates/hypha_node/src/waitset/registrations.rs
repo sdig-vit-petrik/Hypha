@@ -534,8 +534,8 @@ fn remove_registration(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Res
     // The registration leaves the registry, and the borrows end, before its context
     // is released: a release that reaches this `WaitSet` again finds it consistent.
     let mut registration = {
-        let (Ok(mut registrations), Ok(mut native)) =
-            (set.registrations.try_borrow_mut(), set.native.try_borrow_mut())
+        let (false, Ok(mut registrations), Ok(mut native)) =
+            (set.run_is_open(), set.registrations.try_borrow_mut(), set.native.try_borrow_mut())
         else {
             // COVERAGE: no one holds the registry while a detach runs outside a run; a held
             // borrow would refuse the detach with InvalidState.
