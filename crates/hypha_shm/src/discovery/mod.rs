@@ -92,7 +92,11 @@ fn controls_in(directory: &Path) -> Result<Vec<Control>, PortError> {
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(cause) => return Err(registry::failed("cannot list the streams", cause)),
     };
-    let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+    let mut paths: Vec<_> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect();
     paths.sort();
     let mut controls = Vec::with_capacity(paths.len());
     for path in paths {
@@ -229,6 +233,10 @@ fn live_publishers_in(
 /// [`PortError::Backend`] with [`BACKEND_RECLAIM_FAILED`] when the node's own dead run
 /// cannot be reclaimed, or with the code of the registry when the nodes cannot be listed.
 pub(crate) fn reclaim_dead_nodes(registry: &Registry, own_name: &str) -> Result<(), PortError> {
+    if let Err(cause) = remove_unplaced_node_files(registry.directory()) {
+        log::warn!(target: "hypha/transport",
+            "hypha_shm: cannot remove unplaced node files: {cause}");
+    }
     for dead in registry::nodes(registry.directory())? {
         let own_run = dead.name == own_name;
         if dead.liveness != Liveness::Dead
@@ -274,7 +282,19 @@ fn reclaim_node(registry: &Registry, dead: &NodeRecord) -> Result<(), String> {
     if let Some(pid) = pid {
         crate::schema::remove_temporaries_of(directory, pid)?;
     }
+    remove_unplaced_node_files(directory)?;
     remove_node_file(directory, dead.id)
+}
+
+/// Remove unplaced `nodes/<id>.node.new` files left by a crash inside `NodeFile::register`
+/// (#772). The caller holds the registry write lock, so no live registration is in flight.
+fn remove_unplaced_node_files(directory: &Path) -> Result<(), String> {
+    for entry in entries_of(&directory.join("nodes"))? {
+        if entry.file_name().to_str().is_some_and(|name| name.ends_with(".node.new")) {
+            remove_file_if_present(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// Remove the ports of the dead node `dead` from every stream, and the temporaries of the
@@ -288,8 +308,10 @@ fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Re
         Err(cause) => return Err(format!("cannot list the streams: {cause}")),
     };
     for entry in streams.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
         let path = entry.path();
-        // A name that is no directory is no stream: `Control::open` below says so.
         for temporary in entries_of(&path).unwrap_or_default() {
             let name = temporary.file_name().to_string_lossy().into_owned();
             if name == "ctl.new" || pid.is_some() && crate::segment::temporary_pid(&name) == pid {

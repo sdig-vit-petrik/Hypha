@@ -281,3 +281,47 @@ fn a_reader_at_its_borrow_limit_on_a_retired_port_does_not_read_its_successor() 
         .collect();
     assert_eq!(read, [3, 4]);
 }
+
+/// A port that first fails transiently (`Backend(0)`) and then becomes `BACKEND_CORRUPTED`
+/// updates its existing unread record in place instead of pushing duplicates on every
+/// receive or permanently holding back later ports of the same node (#765).
+#[test]
+fn a_transient_unread_port_that_turns_corrupt_stops_blocking_and_does_not_grow_unread() {
+    use std::os::unix::fs::FileExt as _;
+
+    let transport = Transport::with_name(&unique_name("unread_corrupt")).expect("transport");
+    let topic = format!("/{}", unique_name("unread_corrupt"));
+    let policy = QosPolicy::new("unread_corrupt", 4, 4, 4);
+    let spec = TopicSpec::new(&topic)
+        .with_type("hypha_test/Data")
+        .with_qos(QosRequest::Declared(policy))
+        .keeping(4);
+    let subscriber = transport.subscribe(&spec).expect("subscriber");
+    let pub1 = transport.publish(&spec).expect("pub1");
+    let pub2 = transport.publish(&spec).expect("pub2");
+    let ctl_dir = subscriber.streams[0].entry.control.directory().to_path_buf();
+    let p1 = crate::segment::segment_path(&ctl_dir, pub1.port_id());
+    let aside = p1.with_extension("aside");
+
+    std::fs::rename(&p1, &aside).expect("move aside");
+    std::fs::create_dir(&p1).expect("dir in place");
+    crate::fault_tests::send(&pub2, 2, 1).expect("send pub2");
+    assert!(subscriber.try_receive().expect("recv 1").is_none(), "pub1 holds back pub2");
+
+    std::fs::remove_dir(&p1).expect("rm dir");
+    std::fs::rename(&aside, &p1).expect("restore");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&p1)
+        .expect("open")
+        .write_all_at(&0_u64.to_le_bytes(), 0)
+        .expect("corrupt magic");
+
+    let sample = subscriber.try_receive().expect("recv 2").expect("pub2 unblocked");
+    assert_eq!(sample.header().metadata.publisher_id, 2);
+    for _ in 0..10 {
+        assert!(subscriber.try_receive().expect("idle recv").is_none());
+    }
+    let unread_len = crate::locked(&subscriber.streams[0].ports).unread.len();
+    assert_eq!(unread_len, 1, "no duplicate unread entries pushed on repeated receives");
+}

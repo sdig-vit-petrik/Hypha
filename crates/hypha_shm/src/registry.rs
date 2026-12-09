@@ -244,6 +244,7 @@ impl NodeFile {
                     .map_err(|cause| failed("cannot write the node file", cause))
             })
             .and_then(|()| {
+                step();
                 std::fs::rename(&unlisted, &path)
                     .map_err(|cause| failed("cannot place the node file", cause))
             });

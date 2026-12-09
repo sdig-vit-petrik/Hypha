@@ -394,8 +394,8 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     std::fs::write(node_path(&directory, 90), "camera\n4242\nexe\n").expect("write");
     std::fs::write(node_path(&directory, 91), format!("camera\n{own_pid}\nexe\n")).expect("write");
     let stream_directory = stream_directory(&directory, "odom@0000000000000007");
-    let topic_directory = directory.join("schemas/746f70696320");
-    for path in [&stream_directory, &topic_directory] {
+    let schemas_dir = directory.join("schemas");
+    for path in [&stream_directory, &schemas_dir] {
         std::fs::create_dir_all(path).expect("create");
     }
     let planted = |path: PathBuf| {
@@ -405,16 +405,18 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     let gone = [
         planted(stream_directory.join("ctl.new")),
         planted(stream_directory.join("p4242-0.new")),
-        planted(topic_directory.join(".0000000000000007.tmp.4242.3")),
+        planted(schemas_dir.join(".deadbeef_0000000000000007.tmp.4242.3")),
         planted(bell_path(&directory, 70)),
         planted(directory.join("graph.d/70")),
+        planted(directory.join("nodes/95.node.new")),
     ];
-    let shared_pid = planted(topic_directory.join(format!(".0000000000000007.tmp.{own_pid}.1")));
-    let other_pid = planted(topic_directory.join(".0000000000000007.tmp.777.1"));
+    let shared_pid =
+        planted(schemas_dir.join(format!(".deadbeef_0000000000000007.tmp.{own_pid}.1")));
+    let other_pid = planted(schemas_dir.join(".deadbeef_0000000000000007.tmp.777.1"));
     // A segment another node reserves before it takes the registry lock.
     let reserving = planted(stream_directory.join("p777-0.new"));
     let reserving_own = planted(stream_directory.join(format!("p{own_pid}-0.new")));
-    let record = planted(topic_directory.join("0000000000000007"));
+    let record = planted(schemas_dir.join("deadbeef_0000000000000007"));
     let foreign_mark = planted(directory.join("graph.d/README"));
     let bell = Doorbell::bind(&directory, 71).expect("a live bell");
     let mark = planted(directory.join("graph.d/71"));
@@ -463,8 +465,7 @@ fn a_schema_record_that_cannot_be_removed_stays_with_a_line() {
     let solo = stream();
     open(&registry, &solo).add_publisher(&registry, 90, 11, false).expect("publisher");
     let record = crate::schema::record_path_in(&directory, &solo.topic, solo.schema_hash);
-    let topic_directory = record.parent().expect("parent");
-    std::fs::write(topic_directory, b"a file in place of the topic's directory").expect("write");
+    std::fs::create_dir_all(&record).expect("a directory in place of the record");
     reclaim_dead_nodes(&registry, "camera").expect("reclaim");
     assert!(logged(log::Level::Warn, "the record of the stream 'odom@0000000000000007' stays"));
     assert!(!node_path(&directory, 90).exists());
@@ -480,9 +481,22 @@ fn a_probe_that_cannot_remove_an_orphan_record_says_so() {
     let directory = domain_directory("orphan");
     let orphan = stream();
     let record = crate::schema::record_path_in(&directory, &orphan.topic, orphan.schema_hash);
-    let topic_directory = record.parent().expect("parent");
-    std::fs::write(topic_directory, b"a file in place of the topic's directory").expect("write");
+    std::fs::create_dir_all(&record).expect("a directory in place of the record");
     assert_eq!(live_publishers_in(&directory, "/odom", 7), Ok(None));
     assert!(logged(log::Level::Warn, "the record of a gone stream of topic '/odom' stays"));
+    std::fs::remove_dir_all(directory).expect("remove");
+}
+
+/// A stray regular file inside `streams/` is skipped during reclaim rather than failing
+/// startup with ENOTDIR (#774).
+#[test]
+fn a_stray_file_in_streams_does_not_block_reclaim() {
+    let directory = domain_directory("stray_streams");
+    dead_node(&directory, 90, "camera");
+    std::fs::write(directory.join("streams/stray_file"), b"junk").expect("stray file");
+    let registry = Registry::lock(&directory, Access::Write).expect("lock");
+    reclaim_dead_nodes(&registry, "camera").expect("reclaim skips non-directory entries");
+    assert!(!node_path(&directory, 90).exists());
+    drop(registry);
     std::fs::remove_dir_all(directory).expect("remove");
 }

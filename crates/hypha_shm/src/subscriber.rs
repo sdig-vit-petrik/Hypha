@@ -285,7 +285,12 @@ impl StreamReader {
                 Err(PortError::ResourceLimit)
             }
             Err(PortError::Backend(crate::control::BACKEND_CORRUPTED)) => {
-                ports.unread.push(Unread { id, node, skipped: 0, interval: None });
+                if let Some(port) = unread.and_then(|at| ports.unread.get_mut(at)) {
+                    port.skipped = 0;
+                    port.interval = None;
+                } else {
+                    ports.unread.push(Unread { id, node, skipped: 0, interval: None });
+                }
                 log::warn!(target: "hypha/transport",
                     "hypha_shm: topic '{}': publisher port {id} cannot be read and is skipped", self.entry.topic);
                 Ok(())
@@ -295,7 +300,7 @@ impl StreamReader {
                     port.skipped = 0;
                     port.interval = port
                         .interval
-                        .map(|interval| interval.saturating_mul(2).min(MAX_OPEN_INTERVAL));
+                        .map(|interval| interval.max(1).saturating_mul(2).min(MAX_OPEN_INTERVAL));
                 } else {
                     ports.unread.push(Unread { id, node, skipped: 0, interval: Some(1) });
                     log::warn!(target: "hypha/transport",
@@ -417,6 +422,15 @@ pub(crate) struct EntrySettings<'a> {
 fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamEntry, PortError> {
     let session = settings.session;
     let topic = settings.stream.topic.clone();
+    // Reject declared depth above declared policy before creating the stream (#764).
+    if let QosRequest::Declared(policy) = settings.qos
+        && let Some(depth) = settings.buffer_size.filter(|depth| *depth > policy.max_depth)
+    {
+        log::error!(target: "hypha/transport", "hypha_shm: topic '{topic}': depth {depth} exceeds the {} the \
+                 stream's QoS policy allows; ask for depth 0 to get that depth, or declare in every process that \
+                 may create the topic a policy with a deeper max_depth", policy.max_depth);
+        return Err(PortError::ResourceLimit);
+    }
     let control = Control::open_or_create(
         registry,
         &settings.stream,
@@ -426,6 +440,7 @@ fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamE
     )?;
     let max_depth = control.max_depth();
     if let Some(depth) = settings.buffer_size.filter(|depth| *depth > max_depth) {
+        control.remove_if_empty(registry);
         log::error!(target: "hypha/transport", "hypha_shm: topic '{topic}': depth {depth} exceeds the {max_depth} the \
                  stream's QoS policy allows; ask for depth 0 to get that depth, or declare in every process that \
                  may create the topic a policy with a deeper max_depth");
@@ -442,9 +457,21 @@ fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamE
             &hypha_core::port::qos::default_policy(),
         ),
     };
-    let port = registry.next_id()?;
+    let port = match registry.next_id() {
+        Ok(port) => port,
+        Err(cause) => {
+            control.remove_if_empty(registry);
+            return Err(cause);
+        }
+    };
     let (index, generation) =
-        control.add_subscriber(registry, session.node_id(), port, depth, slots, &topic)?;
+        match control.add_subscriber(registry, session.node_id(), port, depth, slots, &topic) {
+            Ok(added) => added,
+            Err(cause) => {
+                control.remove_if_empty(registry);
+                return Err(cause);
+            }
+        };
     let before = control.publishers().map(|entry| entry.port).collect();
     Ok(StreamEntry {
         session: Arc::clone(session),
@@ -665,6 +692,9 @@ fn candidate_streams(
     };
     let mut streams = Vec::new();
     for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
         let path: PathBuf = entry.path();
         let Ok(Some(control)) = Control::open(&path) else { continue };
         if let Some(stream) = Stream::of_service(control.name())

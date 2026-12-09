@@ -355,10 +355,22 @@ impl Publisher {
         };
         let prepared = match Port::prepare(&context, settings.initial_payload) {
             Ok(Some(prepared)) => prepared,
-            refused => {
-                // Unlocked here, by name: `schema_release` takes the lock when it drops.
+            Ok(None) => {
                 drop(held);
-                return refused.map(|_| None);
+                return Ok(None);
+            }
+            Err(cause) => {
+                // Roll back an empty stream created for this failed publish (#764); unlock
+                // before `schema_release` drops (it takes the registry lock).
+                if let Some(registry) = held {
+                    settings.control.remove_if_empty(&registry);
+                    drop(registry);
+                } else if let Ok(registry) =
+                    Registry::lock(settings.session.directory(), Access::Write)
+                {
+                    settings.control.remove_if_empty(&registry);
+                }
+                return Err(cause);
             }
         };
         let registry = match held {
@@ -366,6 +378,9 @@ impl Publisher {
             None => Registry::lock(settings.session.directory(), Access::Write)?,
         };
         let created = Port::place(prepared, &registry, &context, false);
+        if created.is_err() {
+            settings.control.remove_if_empty(&registry);
+        }
         drop(registry);
         let Some(current) = created? else { return Ok(None) };
         let current = Arc::new(current);
@@ -528,16 +543,36 @@ impl Publisher {
         }
     }
 
-    /// The number of subscriber ports on this topic on this machine.
+    /// The number of live subscriber ports on this topic on this machine. A subscriber whose
+    /// node is dead is not counted (#775).
     #[must_use]
     pub fn subscriber_count(&self) -> Option<usize> {
-        Some(self.shared.control.subscribers().count())
+        let directory = self.shared.session.directory();
+        Some(
+            self.shared
+                .control
+                .subscribers()
+                .filter(|entry| {
+                    crate::registry::probe(directory, entry.node)
+                        == crate::registry::Liveness::Alive
+                })
+                .count(),
+        )
     }
 
-    /// The smallest queue among the subscribers of this topic, or `None` when it has none.
+    /// The smallest queue among the live subscribers of this topic, or `None` when it has
+    /// none (#775).
     #[must_use]
     pub fn min_subscriber_buffer(&self) -> Option<usize> {
-        self.shared.control.subscribers().map(|entry| entry.depth).min()
+        let directory = self.shared.session.directory();
+        self.shared
+            .control
+            .subscribers()
+            .filter(|entry| {
+                crate::registry::probe(directory, entry.node) == crate::registry::Liveness::Alive
+            })
+            .map(|entry| entry.depth)
+            .min()
     }
 
     /// The topic this publisher sends on.

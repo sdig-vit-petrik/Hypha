@@ -51,9 +51,20 @@ fn others(transport: &Transport, topic: &str) -> Vec<u64> {
 }
 
 fn record_files(topic: &str) -> usize {
-    let dir = hypha_shm::schema_file_path(topic, 0).expect("path");
-    let dir = dir.parent().expect("topic directory");
-    std::fs::read_dir(dir).map_or(0, Iterator::count)
+    let sample = hypha_shm::schema_file_path(topic, 0).expect("path");
+    let dir = sample.parent().expect("schemas directory");
+    let prefix = sample
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.split_once('_'))
+        .map(|(head, _)| format!("{head}_"))
+        .expect("topic prefix");
+    std::fs::read_dir(dir).map_or(0, |entries| {
+        entries
+            .flatten()
+            .filter(|entry| entry.file_name().to_str().is_some_and(|n| n.starts_with(&prefix)))
+            .count()
+    })
 }
 
 fn open_fds() -> usize {

@@ -229,7 +229,11 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
         }
         peer.tell("go");
         peer.wait_for("ready");
+        assert_eq!(publisher.subscriber_count(), Some(1), "{step}: live subscriber counted");
+        assert_eq!(publisher.min_subscriber_buffer(), Some(DEPTH), "{step}: live depth reported");
         peer.kill();
+        assert_eq!(publisher.subscriber_count(), Some(0), "{step}: dead subscriber not counted");
+        assert_eq!(publisher.min_subscriber_buffer(), None, "{step}: dead depth not reported");
 
         for sequence in 101..=110 {
             send(&publisher, PARENT, sequence).expect("a send never waits for a dead subscriber");

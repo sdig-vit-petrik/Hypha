@@ -1,17 +1,20 @@
 //! Content-addressed file store and synchronous resolution for schemas, at
-//! `<domain directory>/schemas/<hex(topic)>/<schema_hash:016x>`.
+//! `<domain directory>/schemas/<md5(topic)>_<schema_hash:016x>`.
 //!
 //! Every endpoint that names an MD5 writes the record of its stream, an empty file when it
 //! has no definition, so the records of a topic are the list of its streams
 //! ([`topic_records`]). A record lives while its stream has a port: the endpoint whose
-//! drop leaves the stream without publisher and subscriber removes it, and the topic's
-//! directory once it is empty ([`SchemaRelease`]).
+//! drop leaves the stream without publisher and subscriber removes it ([`SchemaRelease`]).
 //!
-//! The registry lock orders that removal against the creation of a port. The remover holds
-//! it shared while it checks the stream and removes the record, and every port is added
-//! under it exclusively. A writer creates its port first and writes its record after, so a
-//! remover either sees the port and keeps the record, or ran before the port existed. A
-//! record is written without a lock: it is renamed into place whole.
+//! The flat layout avoids per-topic subdirectories and directory-removal races (#767).
+//! Empty placeholder records use `create_new(true)` so they can never overwrite an
+//! existing full definition (#768); records with a definition are written atomically via
+//! temp file + rename.
+//!
+//! The registry lock orders record removal against port creation. The remover holds it
+//! shared while it checks the stream and removes the record, and every port is added under
+//! it exclusively. A writer creates its port first and writes its record after, so a
+//! remover either sees the port and keeps the record, or ran before the port existed.
 
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt as _;
@@ -81,28 +84,16 @@ pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()
 /// may be that node's.
 pub(crate) fn remove_temporaries_of(directory: &Path, pid: i32) -> Result<(), String> {
     let marker = format!(".tmp.{pid}.");
-    for topic in entries_of(&directory.join("schemas"))? {
-        // A name that is no directory holds no record.
-        for record in entries_of(&topic.path()).unwrap_or_default() {
-            let leftover = record
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.starts_with('.') && name.contains(&marker));
-            if leftover {
-                remove_file_if_present(&record.path())?;
-            }
+    for record in entries_of(&schema_dir_in(directory))? {
+        let leftover = record
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with('.') && name.contains(&marker));
+        if leftover {
+            remove_file_if_present(&record.path())?;
         }
     }
     Ok(())
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
-    for &b in bytes {
-        use std::fmt::Write;
-        let _ = write!(out, "{b:02x}");
-    }
-    out
 }
 
 /// The schema directory of the domain in `directory`.
@@ -110,14 +101,14 @@ fn schema_dir_in(directory: &Path) -> PathBuf {
     directory.join("schemas")
 }
 
-/// The directory that holds every schema of `topic` in the domain in `directory`.
-fn topic_dir_in(directory: &Path, topic: &str) -> PathBuf {
-    schema_dir_in(directory).join(hex_encode(topic.as_bytes()))
+/// The filename prefix of every schema record of `topic`: `<md5(topic)>_`.
+fn topic_prefix(topic: &str) -> String {
+    format!("{}_", hypha_msgdef::md5::md5_hex(topic.as_bytes()))
 }
 
 /// The record path of a topic and schema hash in the domain in `directory`.
 pub(crate) fn record_path_in(directory: &Path, topic: &str, schema_hash: u64) -> PathBuf {
-    topic_dir_in(directory, topic).join(format!("{schema_hash:016x}"))
+    schema_dir_in(directory).join(format!("{}{schema_hash:016x}", topic_prefix(topic)))
 }
 
 /// Computes the content-addressed file path for a topic and schema hash.
@@ -128,40 +119,17 @@ pub fn schema_file_path(topic: &str, schema_hash: u64) -> Result<PathBuf, PortEr
     Ok(record_path_in(crate::domain::directory()?, topic, schema_hash))
 }
 
-/// Removes the record of `stream` in the domain in `directory`, then the topic's directory
-/// when it is empty. The caller holds the registry lock.
+/// Removes the record of `stream` in the domain in `directory`. The caller holds the
+/// registry lock.
 fn remove_record_in(directory: &Path, stream: &Stream) -> Result<(), String> {
     let record = record_path_in(directory, &stream.topic, stream.schema_hash);
-    crate::registry::step();
-    match std::fs::remove_file(&record) {
-        Ok(()) => {}
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
-        Err(cause) => return Err(format!("cannot remove {}: {cause}", record.display())),
-    }
-    remove_empty_dir(&topic_dir_in(directory, &stream.topic))
+    remove_file_if_present(&record)
 }
 
 /// Removes the record of `stream` in the domain of the locked `registry`: a reclaim of a
 /// dead node's ports does it with the stream it removes.
 pub(crate) fn remove_record_locked(registry: &Registry, stream: &Stream) -> Result<(), String> {
     remove_record_in(registry.directory(), stream)
-}
-
-/// Removes `dir` if it is empty; a missing or non-empty directory is left as it is.
-fn remove_empty_dir(dir: &Path) -> Result<(), String> {
-    crate::registry::step();
-    match std::fs::remove_dir(dir) {
-        Ok(()) => Ok(()),
-        Err(cause)
-            if matches!(
-                cause.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
-            ) =>
-        {
-            Ok(())
-        }
-        Err(cause) => Err(format!("cannot remove {}: {cause}", dir.display())),
-    }
 }
 
 /// True while `stream` has a publisher or a subscriber, in any process of the domain in
@@ -250,13 +218,19 @@ pub fn topic_records(topic: &str) -> Result<Vec<RecordedStream>, PortError> {
 
 /// [`topic_records`] in the domain in `directory`.
 fn topic_records_in(directory: &Path, topic: &str) -> Vec<RecordedStream> {
-    let Ok(entries) = std::fs::read_dir(topic_dir_in(directory, topic)) else {
+    let Ok(entries) = std::fs::read_dir(schema_dir_in(directory)) else {
         return Vec::new();
     };
+    let prefix = topic_prefix(topic);
     let mut streams = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(schema_hash) = name.to_str().and_then(|text| u64::from_str_radix(text, 16).ok())
+        let Some(digits) = name.to_str().and_then(|text| text.strip_prefix(&prefix)) else {
+            continue;
+        };
+        let is_hash = digits.len() == 16
+            && digits.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        let Some(schema_hash) = is_hash.then(|| u64::from_str_radix(digits, 16).ok()).flatten()
         else {
             continue;
         };
@@ -273,6 +247,10 @@ fn topic_records_in(directory: &Path, topic: &str) -> Vec<RecordedStream> {
             INVALID_RECORDS.fetch_add(1, Ordering::Relaxed);
             continue;
         };
+        if hypha_wire::schema_hash_from_md5(record.md5()) != Some(schema_hash) {
+            INVALID_RECORDS.fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
         streams.push(RecordedStream {
             schema_hash,
             data_type: record.data_type().to_owned(),
@@ -312,38 +290,65 @@ fn build_schema_frame(spec: &TopicSpec) -> Result<Vec<u8>, PortError> {
     Ok(frame)
 }
 
-/// Writes the record of the stream of `spec`, an empty file when it has no definition;
-/// nothing for an endpoint that names no MD5.
-///
-/// The caller has created its port first, so a [`SchemaRelease`] that runs meanwhile
-/// either sees the port and keeps the file or removed it before this write. An existing
-/// record is not rewritten, except an empty one by a record with a definition. The caller
-/// may hold the registry lock: this takes none.
-pub(crate) fn write_schema_file(spec: &TopicSpec) -> Result<(), PortError> {
-    write_schema_file_in(crate::domain::directory()?, spec)
-}
-
-/// [`write_schema_file`] in the domain in `directory`.
-fn write_schema_file_in(directory: &Path, spec: &TopicSpec) -> Result<(), PortError> {
+/// Validate and build the schema record bytes for `spec` before creating a stream or port
+/// (#778). Returns `Ok(None)` when `spec` names no MD5.
+pub(crate) fn prepare_schema_record(spec: &TopicSpec) -> Result<Option<(u64, Vec<u8>)>, PortError> {
     if !spec.has_valid_schema_identity() {
-        return Ok(());
+        return Ok(None);
     }
     let frame = if spec.definition.is_empty() { Vec::new() } else { build_schema_frame(spec)? };
     let schema_hash = hypha_wire::schema_hash_from_md5(&spec.md5).ok_or(PortError::InvalidTopic)?;
-    let path = record_path_in(directory, &spec.name, schema_hash);
-    // A record with a definition replaces one without; nothing else is rewritten.
-    let recorded = std::fs::metadata(&path).map(|metadata| metadata.len());
-    if recorded.is_ok_and(|length| length > 0 || frame.is_empty()) {
+    Ok(Some((schema_hash, frame)))
+}
+
+/// Write a previously prepared schema record for `topic` and `schema_hash`.
+pub(crate) fn write_prepared_schema(
+    topic: &str,
+    schema_hash: u64,
+    frame: &[u8],
+) -> Result<(), PortError> {
+    write_prepared_in(crate::domain::directory()?, topic, schema_hash, frame)
+}
+
+/// [`write_schema_file`] in the domain in `directory`.
+#[cfg(test)]
+fn write_schema_file_in(directory: &Path, spec: &TopicSpec) -> Result<(), PortError> {
+    let Some((schema_hash, frame)) = prepare_schema_record(spec)? else {
         return Ok(());
-    }
-    atomic_write_file(&path, &frame).map_err(|err| {
+    };
+    write_prepared_in(directory, &spec.name, schema_hash, &frame)
+}
+
+fn write_prepared_in(
+    directory: &Path,
+    topic: &str,
+    schema_hash: u64,
+    frame: &[u8],
+) -> Result<(), PortError> {
+    let path = record_path_in(directory, topic, schema_hash);
+    let write_failed = |err: std::io::Error| {
         log::error!(
             target: "hypha/schema",
             "failed to write schema file at {}: {err:?}",
             path.display()
         );
         PortError::Backend(BACKEND_WRITE_FAILED)
-    })
+    };
+    if frame.is_empty() {
+        // Create an empty placeholder only if no record exists yet, so a concurrent empty
+        // writer can never clobber a full definition (#768).
+        let dir = schema_dir_in(directory);
+        DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(write_failed)?;
+        return match create_private(&path) {
+            Ok(_) => Ok(()),
+            Err(cause) if cause.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            Err(cause) => Err(write_failed(cause)),
+        };
+    }
+    if std::fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 0) {
+        return Ok(());
+    }
+    atomic_write_file(&path, frame).map_err(write_failed)
 }
 
 /// Synchronously look up a schema record for `topic` and `wanted`.
@@ -446,7 +451,7 @@ mod tests {
 
     use super::{
         RecordedStream, atomic_write_file, lookup_schema_in, record_path_in, release_schema_in,
-        remove_empty_dir, remove_orphan_record_in, topic_records_in, write_schema_file_in,
+        remove_orphan_record_in, topic_records_in, write_schema_file_in,
     };
     use crate::control::Control;
     use crate::registry::{Access, Registry};
@@ -566,7 +571,7 @@ mod tests {
         drop(registry);
         release_schema_in(&directory, &stream).expect("release");
         assert_eq!(lookup(&directory, &spec), None);
-        assert!(!directory.join("schemas").join(super::hex_encode(b"/chatter")).exists());
+        assert!(!record_path_in(&directory, &stream.topic, stream.schema_hash).exists());
         assert!(directory.join("schemas").exists());
         std::fs::remove_dir_all(directory).expect("remove");
     }
@@ -616,33 +621,24 @@ mod tests {
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
-    /// A topic's directory goes with its last record: one that is missing or still holds
-    /// another stream's record is left, and one that is no directory is an error.
+    /// Removing one stream's record leaves other streams' records intact, and removing a
+    /// record already gone is a no-op (flat layout, #767).
     #[test]
-    fn a_topic_directory_is_removed_only_when_it_is_empty() {
-        let directory = domain_directory("topic_dir");
+    fn removing_one_record_leaves_other_records_intact() {
+        let directory = domain_directory("flat_remove");
         let first = spec(DEFINITION);
         let stream = stream_of(&first);
         write_schema_file_in(&directory, &first).expect("write");
         let other = Stream { topic: stream.topic.clone(), schema_hash: stream.schema_hash + 1 };
         let other_record = record_path_in(&directory, &other.topic, other.schema_hash);
         std::fs::write(&other_record, b"").expect("another stream's record");
-        let topic_dir = other_record.parent().expect("parent");
 
         super::remove_record_in(&directory, &stream).expect("remove");
-        assert!(
-            topic_dir.exists() && other_record.exists(),
-            "the other record keeps the directory"
-        );
+        assert!(other_record.exists(), "the other record stays");
         super::remove_record_in(&directory, &stream).expect("a record already gone");
         super::remove_record_in(&directory, &other).expect("remove");
-        assert!(!topic_dir.exists(), "the last record takes the directory");
-        super::remove_record_in(&directory, &other).expect("a directory already gone");
-
-        let file = directory.join("schemas").join("file");
-        std::fs::write(&file, b"x").expect("write");
-        let refused = remove_empty_dir(&file).expect_err("a file is no directory");
-        assert!(refused.starts_with(&format!("cannot remove {}", file.display())), "{refused}");
+        assert!(!other_record.exists());
+        super::remove_record_in(&directory, &other).expect("already gone");
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
@@ -693,8 +689,8 @@ mod tests {
 
         let spec = spec(DEFINITION);
         let record = record_path_in(&directory, &spec.name, stream_of(&spec).schema_hash);
-        let topic_dir = record.parent().expect("parent");
-        std::fs::write(topic_dir, b"a file in place of the topic's directory").expect("write");
+        std::fs::remove_dir_all(directory.join("schemas")).expect("remove schemas dir");
+        std::fs::write(directory.join("schemas"), b"a file in place of schemas").expect("write");
         assert_eq!(write_schema_file_in(&directory, &spec), Err(PortError::Backend(3)));
         let line = format!("failed to write schema file at {}", record.display());
         assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
@@ -717,6 +713,10 @@ mod tests {
         let wanted = SchemaSelector::Hash(stream.schema_hash + 1);
         let found = lookup_schema_in(&directory, &spec.name, &wanted, Duration::ZERO);
         assert_eq!(found, Ok(None));
+        // `topic_records` also rejects misnamed records whose MD5 disagrees with filename (#769).
+        let listed = topic_records_in(&directory, &spec.name);
+        assert_eq!(listed.len(), 1, "only the matching record is listed");
+        assert_eq!(listed[0].schema_hash, stream.schema_hash);
         let line = format!("schema file at {} failed identity verification", misnamed.display());
         assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
 
@@ -726,7 +726,7 @@ mod tests {
         assert_eq!(found, Ok(None));
         let line = format!("failed to read schema file at {}", misnamed.display());
         assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
-        assert!(super::invalid_record_count() >= before + 2);
+        assert!(super::invalid_record_count() >= before + 3);
         std::fs::remove_dir_all(directory).expect("remove");
     }
 }
