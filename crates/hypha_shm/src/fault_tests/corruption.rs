@@ -245,6 +245,7 @@ fn rogue_segment(directory: &std::path::Path, port: u64, shape: SegmentShape, ma
         (segment::SUBSCRIBERS, word(shape.subscribers)),
         (segment::RING_CAPACITY, word(shape.ring_capacity)),
         (segment::PAYLOAD_OFFSET, word(shape.payload_offset())),
+        (segment::SUB_REGION_BYTES, word(shape.sub_region_bytes())),
         (segment::MAX_PAYLOAD, word(max_payload)),
     ];
     for (index, value) in header {
@@ -318,7 +319,7 @@ fn a_ring_of_bad_entries_costs_a_receive_its_depth_in_pops_and_one_line() {
         let index = subscriber.with_entry(|_, index| index).expect("an entry");
         publisher.with_segment(|segment| {
             let shape = segment.shape();
-            let at = shape.rings_at().saturating_add(index.saturating_mul(shape.ring_words()));
+            let at = shape.sub_ring_word(index).expect("ring offset");
             segment.control_words()[at + 1].load(Ordering::Acquire)
         })
     };
@@ -466,7 +467,7 @@ fn ring_word(publisher: &Publisher, subscriber: &Subscriber, field: usize, chang
     let index = subscriber.with_entry(|_, index| index).expect("an entry");
     publisher.with_segment(|segment| {
         let shape = segment.shape();
-        let at = shape.rings_at().saturating_add(index.saturating_mul(shape.ring_words()));
+        let at = shape.sub_ring_word(index).expect("ring offset");
         let word = &segment.control_words()[at.saturating_add(field)];
         word.store(change(word.load(Ordering::Acquire)), Ordering::Release);
     });
@@ -477,7 +478,7 @@ fn ring_entries(publisher: &Publisher, subscriber: &Subscriber, change: impl Fn(
     let index = subscriber.with_entry(|_, index| index).expect("an entry");
     publisher.with_segment(|segment| {
         let shape = segment.shape();
-        let at = shape.rings_at().saturating_add(index.saturating_mul(shape.ring_words()));
+        let at = shape.sub_ring_word(index).expect("ring offset");
         let entries = at.saturating_add(RING_HEADER_WORDS)..at.saturating_add(shape.ring_words());
         for word in &segment.control_words()[entries] {
             word.store(change(word.load(Ordering::Acquire)), Ordering::Release);
@@ -485,13 +486,21 @@ fn ring_entries(publisher: &Publisher, subscriber: &Subscriber, change: impl Fn(
     });
 }
 
-/// Set every mask word of the publisher's pool to `value`.
+/// Set every publisher flag word and every subscriber hold-bitset word to `value`.
 fn masks(publisher: &Publisher, value: u64) {
     publisher.with_segment(|segment| {
         let shape = segment.shape();
-        let masks = shape.masks_at()..shape.masks_at().saturating_add(shape.mask_words());
-        for word in &segment.control_words()[masks] {
+        let words = segment.control_words();
+        let pub_flags =
+            shape.pub_flags_at()..shape.pub_flags_at().saturating_add(shape.pub_flag_words());
+        for word in &words[pub_flags] {
             word.store(value, Ordering::Release);
+        }
+        for sub in 0..shape.subscribers {
+            let start = shape.sub_holds_word(sub).expect("holds offset");
+            for word in &words[start..start.saturating_add(shape.hold_words())] {
+                word.store(value, Ordering::Release);
+            }
         }
     });
 }
@@ -519,40 +528,63 @@ fn header_word(subscriber: &Subscriber, index: usize, change: fn(u64) -> u64) {
     });
 }
 
-/// SHM-D2: a subscriber maps a publisher's slots read-only, so a faulty subscriber cannot
-/// write a payload. The publisher maps them writable in this same process; the subscriber's
-/// first receive adds one mapping of the slots, and it is read-only.
-// Linux only: it reads the protections of the mappings from `/proc/self/maps`, which macOS has
-// not. The read-only mapping is one `mmap` call in `hypha_sys` on both systems.
+/// SHM-D2: a subscriber maps only its own page-aligned control region writable (`rw-s`) and
+/// the publisher's payload slots read-only (`r--s`). It maps neither page 0 (segment header +
+/// publisher loan/latch flags) nor any other subscriber's control page.
+// Linux only: reads mapping offsets and permissions from `/proc/self/maps`.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_subscriber_maps_the_slots_read_only() {
+fn a_subscriber_maps_only_its_own_control_page_writable_and_slots_read_only() {
     let run = unique_name("corruption_maps");
     let topic = format!("/{run}");
     let transport = Transport::with_name(&run).expect("a transport");
     let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
     let subscriber = transport.subscribe(&spec(&topic, DEPTH)).expect("a subscriber");
+    let sub_index = subscriber.with_entry(|_, index| index).expect("an entry");
     let file = format!("/p{}", publisher.port_id());
-    let offset = publisher.with_segment(|segment| segment.shape().payload_offset());
-    let slot_maps = || -> Vec<String> {
+    let (sub_offset, sub_bytes, payload_offset) = publisher.with_segment(|segment| {
+        let shape = segment.shape();
+        (
+            shape.sub_offset(sub_index).expect("sub offset"),
+            shape.sub_region_bytes(),
+            shape.payload_offset(),
+        )
+    });
+    let file_maps = || -> Vec<(usize, usize, String)> {
         let maps = std::fs::read_to_string("/proc/self/maps").expect("the mappings");
         maps.lines()
             .filter(|line| line.ends_with(&file))
             .filter_map(|line| {
                 let fields: Vec<&str> = line.split_whitespace().collect();
+                let (start, end) = fields.first()?.split_once('-')?;
+                let len = usize::from_str_radix(end, 16)
+                    .ok()?
+                    .saturating_sub(usize::from_str_radix(start, 16).ok()?);
                 let at = usize::from_str_radix(fields.get(2)?, 16).ok()?;
-                (at == offset).then(|| fields.get(1).map(|perms| (*perms).to_owned())).flatten()
+                let perms = (*fields.get(1)?).to_owned();
+                Some((at, len, perms))
             })
             .collect()
     };
-    let before = slot_maps();
+    let before = file_maps();
     send(&publisher, 1, 1).expect("a send");
     let sample = subscriber.try_receive().expect("a receive").expect("a sample");
-    let mut added = slot_maps();
-    for perms in &before {
-        let index = added.iter().position(|seen| seen == perms).expect("the publisher's map");
+    let mut added = file_maps();
+    for entry in &before {
+        let index = added.iter().position(|seen| seen == entry).expect("the publisher's map");
         added.remove(index);
     }
-    assert_eq!(added, ["r--s"], "the subscriber's map of the slots (before: {before:?})");
+    added.sort_by_key(|(at, _, _)| *at);
+    assert_eq!(added.len(), 2, "exactly two mappings added for subscriber: {added:?}");
+    assert_eq!(
+        (added[0].0, added[0].1, added[0].2.as_str()),
+        (sub_offset, sub_bytes, "rw-s"),
+        "subscriber maps only its own control page(s) writable (not page 0 or peers)"
+    );
+    assert_eq!(
+        (added[1].0, added[1].2.as_str()),
+        (payload_offset, "r--s"),
+        "subscriber maps payload slots read-only"
+    );
     drop(sample);
 }

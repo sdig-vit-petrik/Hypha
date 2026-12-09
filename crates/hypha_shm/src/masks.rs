@@ -1,84 +1,162 @@
-//! The owner masks of a publisher's slots (`docs/architecture/shm-transport.md` §6.2).
+//! Slot ownership masks of a publisher's segment (`docs/architecture/shm-transport.md` §6.2).
 //!
-//! Each slot has a mask of `words_per_slot` 64-bit words: bit `j` for subscriber slot
-//! `j`, then the loan bit, then the latch bit. A slot whose mask is zero is free.
+//! Ownership is split across hardware-isolated regions so a subscriber maps only its own
+//! page(s) writable:
+//! - Publisher-private flags (`pub_flag_words(slots)` words on page 0): 2 bits per slot
+//!   (`loan` and `latch`), mapped writable by the publisher alone.
+//! - Per-subscriber hold bitsets (`hold_words(slots)` words inside each subscriber slot's
+//!   own page-aligned control region): 1 bit per slot (`slot / 64`, bit `slot % 64`).
 //!
+//! Rules:
 //! - SHM-P1: only the publisher sets bits, and only on a slot it claimed from zero.
-//! - SHM-P2: a holder clears only its own bit, with a Release `fetch_and`.
-//! - SHM-P3: the publisher reuses a slot only after an Acquire read of a zero mask, so
-//!   every reader's last read of it happens before the publisher writes it again.
-//! - SHM-P4: a dead or replaced subscriber `j` is reclaimed by clearing bit `j` in every
-//!   mask.
+//! - SHM-P2: a subscriber clears only its own hold bit in its own page, with `Release`.
+//! - SHM-P3: the publisher reuses a slot only after an `Acquire` read of zero across its own
+//!   loan/latch bits and every subscriber's hold bit for that slot.
+//! - SHM-P4: a dead or replaced subscriber `j` is reclaimed by clearing its entire hold bitset.
 
 use crate::atomic::{AtomicU64, Ordering};
 
-/// The mask words of one slot of a stream that admits `subscribers` subscriber slots.
-pub(crate) const fn words_per_slot(subscribers: usize) -> usize {
-    subscribers.saturating_add(2).div_ceil(64)
+/// Words of publisher-private loan/latch flags for `slots` slots (2 bits per slot).
+pub(crate) const fn pub_flag_words(slots: usize) -> usize {
+    slots.div_ceil(32)
 }
 
-/// The masks of every slot of one pool, viewed in place.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Masks<'a> {
-    words: &'a [AtomicU64],
-    per_slot: usize,
-    /// The loan bit: the slot is lent to the publisher's caller.
-    loan_bit: usize,
-    /// The latch bit: the publisher keeps the slot for a late subscriber.
-    latch_bit: usize,
+/// Words of one subscriber's private hold bitset for `slots` slots (1 bit per slot).
+pub(crate) const fn hold_words(slots: usize) -> usize {
+    slots.div_ceil(64)
 }
 
-/// Where bit `bit` of a mask lies: the word and the bit in it.
-fn locate(bit: usize) -> (usize, u64) {
-    let word = bit.checked_div(64).unwrap_or(0);
-    let shift = u32::try_from(bit.checked_rem(64).unwrap_or(0)).unwrap_or(0);
+/// Word index and bit mask of `slot` inside a 1-bit-per-slot hold bitset.
+fn locate_hold(slot: usize) -> (usize, u64) {
+    let word = slot.checked_div(64).unwrap_or(0);
+    let shift = u32::try_from(slot.checked_rem(64).unwrap_or(0)).unwrap_or(0);
     (word, 1_u64.checked_shl(shift).unwrap_or(0))
 }
 
+/// Word index and `(loan_mask, latch_mask)` of `slot` inside the 2-bit-per-slot `pub_flags`.
+fn locate_pub_flags(slot: usize) -> (usize, u64, u64) {
+    let word = slot.checked_div(32).unwrap_or(0);
+    let shift = u32::try_from(slot.checked_rem(32).unwrap_or(0).saturating_mul(2)).unwrap_or(0);
+    let loan = 1_u64.checked_shl(shift).unwrap_or(0);
+    let latch = 1_u64.checked_shl(shift.saturating_add(1)).unwrap_or(0);
+    (word, loan, latch)
+}
+
+/// Subscriber: clear its own hold bit for `slot` inside its isolated hold bitset (SHM-P2).
+/// Returns true when the bit was set.
+pub(crate) fn clear_hold(words: &[AtomicU64], slot: usize) -> bool {
+    let (word, flag) = locate_hold(slot);
+    words.get(word).is_some_and(|w| w.fetch_and(!flag, Ordering::Release) & flag != 0)
+}
+
+/// Publisher-side view over `pub_flags` and every subscriber's isolated hold bitset.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Masks<'a> {
+    pub_flags: &'a [AtomicU64],
+    sub_regions: &'a [AtomicU64],
+    sub_stride_words: usize,
+    holds_offset_words: usize,
+    slots: usize,
+    subscribers: usize,
+}
+
 impl<'a> Masks<'a> {
-    /// The masks of a pool in `words`, of a stream of `subscribers` subscriber slots.
-    pub(crate) fn new(words: &'a [AtomicU64], subscribers: usize) -> Option<Self> {
-        let per_slot = words_per_slot(subscribers);
-        if per_slot == 0 || words.len().checked_rem(per_slot) != Some(0) {
+    /// View the masks inside a publisher's full control mapping.
+    pub(crate) fn new(
+        pub_flags: &'a [AtomicU64],
+        sub_regions: &'a [AtomicU64],
+        sub_stride_words: usize,
+        holds_offset_words: usize,
+        slots: usize,
+        subscribers: usize,
+    ) -> Option<Self> {
+        let needed_pub = pub_flag_words(slots);
+        let needed_hold = hold_words(slots);
+        if pub_flags.len() < needed_pub {
             return None;
         }
+        if subscribers > 0 {
+            let per_sub_end = holds_offset_words.checked_add(needed_hold)?;
+            if per_sub_end > sub_stride_words {
+                return None;
+            }
+            let total_sub = subscribers.checked_mul(sub_stride_words)?;
+            if sub_regions.len() < total_sub {
+                return None;
+            }
+        }
         Some(Self {
-            words,
-            per_slot,
-            loan_bit: subscribers,
-            latch_bit: subscribers.saturating_add(1),
+            pub_flags,
+            sub_regions,
+            sub_stride_words,
+            holds_offset_words,
+            slots,
+            subscribers,
         })
     }
 
+    /// Compact constructor for tests and loom models (`holds_offset_words = 0`, tightly packed).
+    #[cfg(test)]
+    pub(crate) fn compact(
+        pub_flags: &'a [AtomicU64],
+        sub_holds: &'a [AtomicU64],
+        slots: usize,
+        subscribers: usize,
+    ) -> Option<Self> {
+        Self::new(pub_flags, sub_holds, hold_words(slots), 0, slots, subscribers)
+    }
+
     /// How many slots the masks cover.
-    pub(crate) fn slots(&self) -> usize {
-        self.words.len().checked_div(self.per_slot).unwrap_or(0)
+    pub(crate) const fn slots(&self) -> usize {
+        self.slots
     }
 
-    fn mask(&self, slot: usize) -> Option<&'a [AtomicU64]> {
-        let start = slot.checked_mul(self.per_slot)?;
-        self.words.get(start..start.checked_add(self.per_slot)?)
+    fn sub_holds(&self, holder: usize) -> Option<&'a [AtomicU64]> {
+        if holder >= self.subscribers {
+            return None;
+        }
+        let start =
+            holder.checked_mul(self.sub_stride_words)?.checked_add(self.holds_offset_words)?;
+        let end = start.checked_add(hold_words(self.slots))?;
+        self.sub_regions.get(start..end)
     }
 
-    fn word(&self, slot: usize, bit: usize) -> Option<(&'a AtomicU64, u64)> {
-        let (word, flag) = locate(bit);
-        self.mask(slot)?.get(word).map(|word| (word, flag))
-    }
-
-    /// True when no one holds `slot` (SHM-P3: an Acquire read).
+    /// True when neither the publisher (`loan`/`latch`) nor any subscriber holds `slot`
+    /// (SHM-P3: `Acquire` reads).
     pub(crate) fn is_free(&self, slot: usize) -> bool {
-        self.mask(slot)
-            .is_some_and(|mask| mask.iter().all(|word| word.load(Ordering::Acquire) == 0))
+        if slot >= self.slots {
+            return false;
+        }
+        let (pword, loan, latch) = locate_pub_flags(slot);
+        let Some(flags) = self.pub_flags.get(pword) else { return false };
+        if flags.load(Ordering::Acquire) & (loan | latch) != 0 {
+            return false;
+        }
+        let (hword, hbit) = locate_hold(slot);
+        for holder in 0..self.subscribers {
+            let Some(word) = self.sub_holds(holder).and_then(|holds| holds.get(hword)) else {
+                return false;
+            };
+            if word.load(Ordering::Acquire) & hbit != 0 {
+                return false;
+            }
+        }
+        true
     }
 
     /// Publisher: claim a free `slot` for a loan. False when someone holds it.
     pub(crate) fn claim(&self, slot: usize) -> bool {
-        self.is_free(slot) && self.set(slot, self.loan_bit)
+        if !self.is_free(slot) {
+            return false;
+        }
+        let (pword, loan, _) = locate_pub_flags(slot);
+        let Some(flags) = self.pub_flags.get(pword) else { return false };
+        flags.fetch_or(loan, Ordering::AcqRel);
+        true
     }
 
-    /// Publisher: hand a loaned `slot` to its holders: subscriber bit `holder` for each
-    /// given, and the latch bit when `latched`; then drop the loan bit. The loan bit is
-    /// dropped last, so the mask is never zero in between.
+    /// Publisher: hand a loaned `slot` to `holders` and optionally latch it, then drop the
+    /// loan bit last so the slot is never free in between (SHM-P1).
     pub(crate) fn hand_over(
         &self,
         slot: usize,
@@ -89,44 +167,71 @@ impl<'a> Masks<'a> {
             self.set(slot, holder);
         }
         if latched {
-            self.set(slot, self.latch_bit);
+            let (pword, _, latch) = locate_pub_flags(slot);
+            if let Some(flags) = self.pub_flags.get(pword) {
+                flags.fetch_or(latch, Ordering::AcqRel);
+            }
         }
-        self.clear(slot, self.loan_bit);
+        self.unloan(slot);
     }
 
-    /// Publisher: set `bit` of `slot` (SHM-P1). False for a bit outside the mask.
-    pub(crate) fn set(&self, slot: usize, bit: usize) -> bool {
-        let Some((word, flag)) = self.word(slot, bit) else { return false };
-        word.fetch_or(flag, Ordering::AcqRel);
+    /// Publisher: set subscriber `holder`'s hold bit for `slot` (SHM-P1).
+    pub(crate) fn set(&self, slot: usize, holder: usize) -> bool {
+        if slot >= self.slots {
+            return false;
+        }
+        let (hword, hbit) = locate_hold(slot);
+        let Some(word) = self.sub_holds(holder).and_then(|holds| holds.get(hword)) else {
+            return false;
+        };
+        word.fetch_or(hbit, Ordering::AcqRel);
         true
     }
 
-    /// A holder: clear its `bit` of `slot` (SHM-P2). True when the bit was set.
-    pub(crate) fn clear(&self, slot: usize, bit: usize) -> bool {
-        let Some((word, flag)) = self.word(slot, bit) else { return false };
-        word.fetch_and(!flag, Ordering::Release) & flag != 0
+    /// Clear subscriber `holder`'s hold bit for `slot` (SHM-P2 / eviction). True when set.
+    pub(crate) fn clear(&self, slot: usize, holder: usize) -> bool {
+        if slot >= self.slots {
+            return false;
+        }
+        self.sub_holds(holder).is_some_and(|holds| clear_hold(holds, slot))
     }
 
     /// Publisher: drop the loan of `slot` without sending it.
     pub(crate) fn unloan(&self, slot: usize) {
-        self.clear(slot, self.loan_bit);
+        if slot >= self.slots {
+            return;
+        }
+        let (pword, loan, _) = locate_pub_flags(slot);
+        if let Some(flags) = self.pub_flags.get(pword) {
+            flags.fetch_and(!loan, Ordering::Release);
+        }
     }
 
     /// Publisher: stop latching `slot`.
     pub(crate) fn unlatch(&self, slot: usize) {
-        self.clear(slot, self.latch_bit);
+        if slot >= self.slots {
+            return;
+        }
+        let (pword, _, latch) = locate_pub_flags(slot);
+        if let Some(flags) = self.pub_flags.get(pword) {
+            flags.fetch_and(!latch, Ordering::Release);
+        }
     }
 
-    /// Publisher: reclaim subscriber slot `holder` in every mask (SHM-P4). Returns how many
+    /// Publisher: reclaim subscriber slot `holder` across all slots (SHM-P4). Returns how many
     /// slots it held.
     pub(crate) fn reclaim(&self, holder: usize) -> usize {
-        (0..self.slots()).filter(|slot| self.clear(*slot, holder)).count()
+        let Some(holds) = self.sub_holds(holder) else { return 0 };
+        holds.iter().fold(0_usize, |total, word| {
+            let prev = word.swap(0, Ordering::Release);
+            total.saturating_add(usize::try_from(prev.count_ones()).unwrap_or(0))
+        })
     }
 
     /// How many slots are free now.
     #[cfg(test)]
     pub(crate) fn free_slots(&self) -> usize {
-        (0..self.slots()).filter(|slot| self.is_free(*slot)).count()
+        (0..self.slots).filter(|slot| self.is_free(*slot)).count()
     }
 }
 
@@ -134,44 +239,50 @@ impl<'a> Masks<'a> {
 mod tests {
     use core::sync::atomic::AtomicU64;
 
-    use super::{Masks, words_per_slot};
+    use super::{Masks, clear_hold, hold_words, pub_flag_words};
 
-    fn words(slots: usize, subscribers: usize) -> Vec<AtomicU64> {
-        (0..slots.saturating_mul(words_per_slot(subscribers))).map(|_| AtomicU64::new(0)).collect()
+    fn make(slots: usize, subscribers: usize) -> (Vec<AtomicU64>, Vec<AtomicU64>) {
+        let pf = (0..pub_flag_words(slots)).map(|_| AtomicU64::new(0)).collect();
+        let sh =
+            (0..subscribers.saturating_mul(hold_words(slots))).map(|_| AtomicU64::new(0)).collect();
+        (pf, sh)
     }
 
     #[test]
-    fn a_mask_has_one_bit_per_subscriber_slot_and_two_more() {
-        assert_eq!(words_per_slot(19), 1);
-        assert_eq!(words_per_slot(62), 1);
-        assert_eq!(words_per_slot(63), 2);
-        assert_eq!(words_per_slot(259), 5);
+    fn word_counts_cover_all_slots() {
+        assert_eq!(pub_flag_words(1), 1);
+        assert_eq!(pub_flag_words(32), 1);
+        assert_eq!(pub_flag_words(33), 2);
+        assert_eq!(hold_words(1), 1);
+        assert_eq!(hold_words(64), 1);
+        assert_eq!(hold_words(65), 2);
     }
 
     /// SHM-P1..P3: a claimed slot is held until its last holder lets go.
     #[test]
     fn a_slot_is_free_again_only_when_every_holder_let_go() {
-        let words = words(2, 70);
-        let masks = Masks::new(&words, 70).expect("masks");
-        assert_eq!(masks.slots(), 2);
-        assert!(masks.claim(1));
-        assert!(!masks.claim(1), "a loaned slot is not claimed twice");
-        masks.hand_over(1, [0, 65], true);
-        assert!(!masks.is_free(1));
-        assert!(masks.clear(1, 0));
-        assert!(!masks.clear(1, 0), "a holder clears its bit once");
-        assert!(masks.clear(1, 65));
-        assert!(!masks.is_free(1), "the latch still holds it");
-        masks.unlatch(1);
-        assert!(masks.is_free(1));
-        assert_eq!(masks.free_slots(), 2);
+        let (pf, sh) = make(70, 70);
+        let masks = Masks::compact(&pf, &sh, 70, 70).expect("masks");
+        assert_eq!(masks.slots(), 70);
+        assert!(masks.claim(65));
+        assert!(!masks.claim(65), "a loaned slot is not claimed twice");
+        masks.hand_over(65, [0, 65], true);
+        assert!(!masks.is_free(65));
+        assert!(masks.clear(65, 0));
+        assert!(!masks.clear(65, 0), "a holder clears its bit once");
+        let sub65_offset = 65 * hold_words(70);
+        assert!(clear_hold(&sh[sub65_offset..sub65_offset + hold_words(70)], 65));
+        assert!(!masks.is_free(65), "the latch still holds it");
+        masks.unlatch(65);
+        assert!(masks.is_free(65));
+        assert_eq!(masks.free_slots(), 70);
     }
 
-    /// SHM-P4: a dead subscriber's bits are cleared everywhere, the others' stay.
+    /// SHM-P4: a dead subscriber's hold bitset is cleared everywhere, others' stay.
     #[test]
     fn a_dead_subscriber_is_reclaimed_in_every_mask() {
-        let words = words(4, 3);
-        let masks = Masks::new(&words, 3).expect("masks");
+        let (pf, sh) = make(4, 3);
+        let masks = Masks::compact(&pf, &sh, 4, 3).expect("masks");
         for slot in 0..4 {
             assert!(masks.claim(slot));
             let holders: &[usize] = if slot == 0 { &[2, 1] } else { &[2] };
@@ -185,20 +296,11 @@ mod tests {
 
     #[test]
     fn a_bit_or_slot_outside_the_masks_is_refused() {
-        let words = words(1, 3);
-        let masks = Masks::new(&words, 3).expect("masks");
+        let (pf, sh) = make(1, 3);
+        let masks = Masks::compact(&pf, &sh, 1, 3).expect("masks");
         assert!(!masks.set(1, 0), "no slot 1");
-        assert!(!masks.set(0, 64), "no bit 64");
-        assert!(Masks::new(&words[..0], 3).is_some_and(|masks| masks.slots() == 0));
-    }
-
-    /// A pool whose words are not a whole number of masks is no pool.
-    #[test]
-    fn a_pool_that_is_not_whole_masks_is_refused() {
-        let words = words(2, 70);
-        assert_eq!(words.len(), 4, "two words a slot");
-        assert!(Masks::new(&words[..3], 70).is_none());
-        assert!(Masks::new(&words[..1], 70).is_none());
-        assert!(Masks::new(&words[..2], 70).is_some_and(|masks| masks.slots() == 1));
+        assert!(!masks.set(0, 3), "no subscriber 3");
+        assert!(Masks::compact(&pf[..0], &sh, 1, 3).is_none());
+        assert!(Masks::compact(&pf, &sh[..2], 1, 3).is_none());
     }
 }

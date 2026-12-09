@@ -137,9 +137,9 @@ impl<'a> Ring<'a> {
     ) -> bool {
         let depth = depth.clamp(1, self.capacity());
         let tail = self.tail.load(Ordering::Relaxed);
-        // A lost swap means a pop took the oldest entry, so the ring holds one fewer: a
-        // ring of intact words lets at most `capacity` swaps fail.
-        let mut lost_swaps = 0_u64;
+        // A lost swap means a pop took the oldest entry; a won swap evicts one. Neither can
+        // happen more than `capacity` times on an intact ring (SHM-R5, #759).
+        let mut steps = 0_u64;
         let mut intact = true;
         loop {
             let head = self.head.load(Ordering::Acquire);
@@ -147,7 +147,7 @@ impl<'a> Ring<'a> {
             if queued < depth {
                 break;
             }
-            if queued > self.capacity() || lost_swaps > self.capacity() {
+            if queued > self.capacity() || steps > self.capacity() {
                 // SHM-R5: no push or pop leaves these words; a peer wrote them.
                 self.head.store(tail, Ordering::Release);
                 intact = false;
@@ -160,12 +160,11 @@ impl<'a> Ring<'a> {
                 .head
                 .compare_exchange(head, head.wrapping_add(1), Ordering::AcqRel, Ordering::Acquire)
                 .is_ok();
+            steps = steps.saturating_add(1);
             if taken {
                 self.drops.fetch_add(1, Ordering::Relaxed);
                 evicted(oldest);
-                break;
             }
-            lost_swaps = lost_swaps.saturating_add(1);
         }
         if let Some(entry) = self.entry(tail) {
             entry.store(slot, Ordering::Relaxed);
@@ -188,6 +187,9 @@ impl<'a> Ring<'a> {
         mut between_reads: impl FnMut(),
         mut between: impl FnMut(),
     ) -> Option<u64> {
+        // SHM-R5 (#758): a ring of intact words lets at most `capacity` swaps fail; a peer
+        // that keeps mutating `head` must not spin the subscriber indefinitely.
+        let mut lost_swaps = 0_u64;
         loop {
             let (head, _) = self.counters(&mut between_reads)?;
             let entry = self.entry(head)?.load(Ordering::Relaxed);
@@ -199,6 +201,10 @@ impl<'a> Ring<'a> {
             if taken {
                 return Some(entry);
             }
+            if lost_swaps >= self.capacity() {
+                return None;
+            }
+            lost_swaps = lost_swaps.saturating_add(1);
         }
     }
 }
@@ -650,5 +656,45 @@ mod tests {
         all.sort_unstable();
         assert_eq!(all, (0..pushes).collect::<Vec<_>>(), "each entry taken exactly once");
         assert_eq!(ring.drops(), u64::try_from(evicted.len()).expect("count"));
+    }
+
+    /// SHM-R5 (#758): a peer that keeps moving `head` makes every pop CAS fail; after
+    /// `capacity + 1` attempts the pop gives up and returns `None` instead of spinning forever.
+    #[test]
+    fn a_pop_that_keeps_losing_its_swap_returns_none_within_capacity_retries() {
+        let words = words(3);
+        let ring = Ring::new(&words).expect("ring");
+        assert!(ring.push(3, 10, |_| {}));
+        assert!(ring.push(3, 11, |_| {}));
+        let mut attempts = 0_u64;
+        let got = ring.pop_interleaved(
+            || {},
+            || {
+                attempts = attempts.wrapping_add(1);
+                // Keep advancing both head and tail by 1 so the ring stays non-empty and
+                // every CAS on `head` fails.
+                let h = words[HEAD].load(Ordering::Relaxed);
+                let t = words[TAIL].load(Ordering::Relaxed);
+                words[HEAD].store(h.wrapping_add(1), Ordering::Relaxed);
+                words[TAIL].store(t.wrapping_add(1), Ordering::Relaxed);
+            },
+        );
+        assert_eq!(got, None, "bounded pop returns None under continuous head tampering");
+        assert_eq!(attempts, 4, "capacity + 1 CAS attempts at most");
+    }
+
+    /// SHM-R5 (#759): when a ring holds more entries than `depth` (still within `capacity`),
+    /// `push` evicts every excess entry so at most `depth` entries remain after the push.
+    #[test]
+    fn a_push_evicts_all_excess_entries_when_queued_exceeds_depth() {
+        let words = words(4);
+        let ring = Ring::new(&words).expect("ring");
+        for slot in [10, 11, 12] {
+            assert!(ring.push(4, slot, |_| {}));
+        }
+        let mut evicted = Vec::new();
+        assert!(ring.push(1, 99, |old| evicted.push(old)));
+        assert_eq!(evicted, [10, 11, 12], "all excess entries evicted before appending");
+        assert_eq!((ring.pop(), ring.pop()), (Some(99), None), "depth 1 holds only the new entry");
     }
 }

@@ -127,6 +127,7 @@ fn a_ring_entry_outside_the_pool_is_skipped_and_the_next_is_read() {
         port,
         entry.control.subscriber_slots(),
         entry.control.max_depth(),
+        entry.index,
     )
     .expect("open")
     .expect("present");
@@ -206,7 +207,13 @@ fn a_pool_that_cannot_be_mapped_fails_the_receive_until_it_can() {
     let mut word = [0_u8; 8];
     file.read_exact_at(&mut word, at).expect("the slot size");
     let (slots, size) = {
-        let open = Segment::open(ctl.directory(), port, ctl.subscriber_slots(), ctl.max_depth());
+        let open = Segment::open(
+            ctl.directory(),
+            port,
+            ctl.subscriber_slots(),
+            ctl.max_depth(),
+            subscriber.streams[0].entry.index,
+        );
         (open.expect("open").expect("present").0.shape().slots, u64::from_le_bytes(word))
     };
     let length = file.metadata().expect("metadata").len();

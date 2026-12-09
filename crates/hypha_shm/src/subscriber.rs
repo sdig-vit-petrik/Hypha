@@ -254,8 +254,13 @@ impl StreamReader {
     fn open_port(&self, ports: &mut Ports, id: u64, publisher: u64) -> Result<(), PortError> {
         let unread = ports.unread.iter().position(|port| port.id == id);
         let control = &self.entry.control;
-        let opened =
-            Segment::open(control.directory(), id, control.subscriber_slots(), control.max_depth());
+        let opened = Segment::open(
+            control.directory(),
+            id,
+            control.subscriber_slots(),
+            control.max_depth(),
+            self.entry.index,
+        );
         match opened {
             Ok(Some((segment, payload))) => {
                 let reader =
@@ -762,9 +767,7 @@ impl Sample {
 
 impl Drop for Sample {
     fn drop(&mut self) {
-        if let Some(masks) = self.port.segment.masks() {
-            masks.clear(self.slot, self.entry.index);
-        }
+        self.port.segment.release_hold(self.slot, self.entry.index);
         self.port.borrowed.fetch_sub(1, Ordering::AcqRel);
     }
 }
