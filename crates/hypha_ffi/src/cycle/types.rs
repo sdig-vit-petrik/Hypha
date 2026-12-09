@@ -8,6 +8,7 @@ use hypha_node as node;
 use hypha_node::HyphaNode;
 
 use crate::HyphaStatus;
+use crate::boundary::flag;
 
 /// Silence and stagnation limits of one supervised input, in nanoseconds.
 /// Zero turns that check off.
@@ -70,7 +71,8 @@ pub struct HyphaCycleBindingOptions {
     /// newest mode, nonzero too: the samples the binding keeps pending between steps; a
     /// step examines one.
     pub max_samples_per_iteration: usize,
-    /// Nonzero excludes the binding from node health. A disabled input is never judged.
+    /// 1 excludes the binding from node health, 0 keeps it in. A disabled input is never
+    /// judged. Any other value is `HYPHA_STATUS_INVALID_ARGUMENT`.
     pub optional: u8,
 }
 
@@ -249,11 +251,11 @@ pub struct HyphaInputSupervisionRequest {
     pub name: *const c_char,
     /// The byte length of `name`.
     pub name_len: usize,
-    /// Nonzero when the port is tagged `unsupervised`: it runs without `silence_ms`.
+    /// 1 when the port is tagged `unsupervised`: it runs without `silence_ms`. Else 0.
     pub unsupervised: u8,
-    /// Nonzero when the port reads `stagnation_ms` (it has an alive counter).
+    /// 1 when the port reads `stagnation_ms` (it has an alive counter). Else 0.
     pub check_stagnation: u8,
-    /// Nonzero when the port reads its topic from the table, so a `topic` key is allowed.
+    /// 1 when the port reads its topic from the table, so a `topic` key is allowed. Else 0.
     pub takes_topic: u8,
 }
 
@@ -293,12 +295,13 @@ impl From<HyphaCycleInputMode> for node::HyphaCycleInputMode {
 impl TryFrom<HyphaCycleBindingOptions> for node::HyphaCycleBindingOptions {
     type Error = HyphaStatus;
 
-    /// `InvalidArgument` for a mode that is none of `HyphaCycleInputMode`.
+    /// `InvalidArgument` for a mode that is none of `HyphaCycleInputMode`, or an `optional` that
+    /// is not 0 or 1.
     fn try_from(options: HyphaCycleBindingOptions) -> Result<Self, HyphaStatus> {
         Ok(Self {
             mode: HyphaCycleInputMode::try_from(options.mode)?.into(),
             max_samples_per_iteration: options.max_samples_per_iteration,
-            optional: options.optional != 0,
+            optional: flag(options.optional, "options.optional")?,
         })
     }
 }
@@ -313,13 +316,16 @@ impl From<HyphaClockDriverOptions> for node::HyphaClockDriverOptions {
     }
 }
 
-impl From<HyphaInputSupervisionRequest> for node::HyphaInputSupervisionRequest {
-    fn from(request: HyphaInputSupervisionRequest) -> Self {
-        Self {
-            unsupervised: request.unsupervised != 0,
-            check_stagnation: request.check_stagnation != 0,
-            takes_topic: request.takes_topic != 0,
-        }
+impl TryFrom<HyphaInputSupervisionRequest> for node::HyphaInputSupervisionRequest {
+    type Error = HyphaStatus;
+
+    /// `InvalidArgument` for a flag that is not 0 or 1.
+    fn try_from(request: HyphaInputSupervisionRequest) -> Result<Self, HyphaStatus> {
+        Ok(Self {
+            unsupervised: flag(request.unsupervised, "request.unsupervised")?,
+            check_stagnation: flag(request.check_stagnation, "request.check_stagnation")?,
+            takes_topic: flag(request.takes_topic, "request.takes_topic")?,
+        })
     }
 }
 

@@ -199,20 +199,52 @@ pub(crate) unsafe fn write_text(
 
 pub(crate) use crate::status::status_of;
 
-/// Run `body`, and report its `Err` as the status of the call.
-pub(crate) fn try_guard<F: FnOnce() -> Result<(), HyphaStatus>>(body: F) -> HyphaStatus {
-    match body() {
+/// The entry of every exported call that returns a `HyphaStatus`. It clears the last reason
+/// of this thread, runs `body`, and for a status other than `Ok` leaves a reason in the
+/// record: the one `body` recorded, else a generic one that names `function` and the status.
+/// Only `hypha_last_error` and `hypha_abi_revision` do not go through it.
+pub(crate) fn guard<F: FnOnce() -> HyphaStatus>(function: &'static str, body: F) -> HyphaStatus {
+    hypha_node::last_error::clear();
+    let status = body();
+    if status != HyphaStatus::Ok {
+        hypha_node::last_error::record_if_empty(|| {
+            format!("{function} refused the call with {status:?}")
+        });
+    }
+    status
+}
+
+/// [`guard`] for a `body` that reports its `Err` as the status of the call.
+pub(crate) fn try_guard<F: FnOnce() -> Result<(), HyphaStatus>>(
+    function: &'static str,
+    body: F,
+) -> HyphaStatus {
+    guard(function, || match body() {
         Ok(()) => HyphaStatus::Ok,
         Err(status) => status,
+    })
+}
+
+/// A flag the caller passes: 0 is `false` and 1 is `true`. Any other value is
+/// `InvalidArgument`, with a reason that names `what`.
+pub(crate) fn flag(value: impl Into<i32>, what: &str) -> Result<bool, HyphaStatus> {
+    match value.into() {
+        0 => Ok(false),
+        1 => Ok(true),
+        other => Err(hypha_node::last_error::refuse(
+            HyphaStatus::InvalidArgument,
+            &format!("{what} is {other}: a flag is 0 or 1"),
+        )),
     }
 }
 
 /// Copy the reason of the last refusal on this thread to `out`, UTF-8 without a
-/// terminator; empty when none was recorded since the last `hypha_cycle_create` or
-/// `hypha_cycle_commit` on this thread. `hypha_cycle_set_clock_driver` records the reason
-/// of a start value it refuses, and `hypha_log_module_register` that of a full module
-/// table. `*out_len` receives the length; `TooLarge`, with
-/// `out` untouched, when `capacity` is too small. `InvalidArgument` for a null `out_len`.
+/// terminator. Every other call clears the reason on entry and leaves one when it returns a
+/// status other than `Ok`: its own, or a generic one that names the call and the status. The
+/// text is empty after a call that succeeded, and after a call that returns no status and
+/// fails. This call neither clears nor records, so a `TooLarge` retry reads the same reason.
+/// `*out_len` receives the length; `TooLarge`, with `out` untouched, when `capacity` is too
+/// small. `InvalidArgument` for a null `out_len`.
 ///
 /// # Safety
 /// `out` is null or `capacity` writable bytes. `out_len` points to a writable `size_t`.
@@ -225,7 +257,11 @@ pub unsafe extern "C" fn hypha_last_error(
     let text = hypha_node::last_error::last_error();
     // SAFETY: `out` is null or `capacity` writable bytes, and `out_len` is null or a writable
     // `usize` (`# Safety` of this function).
-    try_guard(|| unsafe { write_text(&text, out, capacity, out_len) })
+    // It does not go through `guard`: it must not clear the reason it reads.
+    match unsafe { write_text(&text, out, capacity, out_len) } {
+        Ok(()) => HyphaStatus::Ok,
+        Err(status) => status,
+    }
 }
 
 #[cfg(test)]

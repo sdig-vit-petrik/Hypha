@@ -9,11 +9,11 @@ use std::cell::RefCell;
 
 use crate::HyphaStatus;
 use crate::boundary::handle_mut;
-use crate::boundary::{require_non_null, try_guard, write_out};
+use crate::boundary::{flag, require_non_null, try_guard, write_out};
 use crate::step_cycle::harness;
 use crate::waitset::waitset_here;
 use hypha_node::HyphaStep;
-use hypha_node::last_error::{clear, refuse};
+use hypha_node::last_error::refuse;
 use hypha_node::safe::{
     CycleId, EmissionView, HyphaStepCycle, HyphaWaitSet, ImageView, WaitSetId, cycle_step_access,
     emission_commit, emission_lend, emission_reserve, emission_return, emission_send,
@@ -115,7 +115,6 @@ fn with_step<R>(
     token: HyphaStep,
     body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
 ) -> Result<R, HyphaStatus> {
-    clear();
     let found = OPEN_STEPS
         .with_borrow(|open| open.iter().find(|(held, _)| *held == token).map(|(_, step)| *step));
     let Some(step) = found else {
@@ -159,7 +158,7 @@ pub unsafe extern "C" fn hypha_cycle_image_sample(
     sample_index: usize,
     out: *mut HyphaCycleSampleView,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_image_sample", || {
         require_non_null(out)?;
         let sample = with_step(step, |image, _| {
             image_sample(image, binding_index, sample_index).map(HyphaCycleSampleView::from)
@@ -186,7 +185,7 @@ pub unsafe extern "C" fn hypha_cycle_emission_reserve(
     len: usize,
     out: *mut *mut u8,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_emission_reserve", || {
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         let payload = with_step(step, |_, emission| {
@@ -210,12 +209,15 @@ pub unsafe extern "C" fn hypha_cycle_emission_reserve(
 /// Always safe to call; the token is checked.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_emission_commit(step: HyphaStep) -> HyphaStatus {
-    try_guard(|| Ok(with_step(step, |_, emission| emission_commit(emission))??))
+    try_guard("hypha_cycle_emission_commit", || {
+        Ok(with_step(step, |_, emission| emission_commit(emission))??)
+    })
 }
 
 /// Ask that the triggered cycle runs a step with no sample at framework time `at_nanos`, in
 /// nanoseconds on the clock of the step's `HyphaCycleTime` (simulated time, else wall time), or with
-/// `armed` zero drop the request and ignore `at_nanos`. A request replaces the earlier one;
+/// `armed` 0 drop the request and ignore `at_nanos`. `armed` is 0 or 1; any other value is
+/// `InvalidArgument`. A request replaces the earlier one;
 /// the step at it clears it, a sample before it leaves it, and an instant not after the
 /// current step runs on the next turn. `InvalidState` in the step of a rate cycle, nothing
 /// else is latched; `InvalidArgument` for a token that names no step.
@@ -228,8 +230,8 @@ pub unsafe extern "C" fn hypha_cycle_emission_set_deadline(
     at_nanos: i64,
     armed: u8,
 ) -> HyphaStatus {
-    try_guard(|| {
-        let armed = (armed != 0).then_some(at_nanos);
+    try_guard("hypha_cycle_emission_set_deadline", || {
+        let armed = flag(armed, "armed")?.then_some(at_nanos);
         Ok(with_step(step, |_, emission| emission_set_deadline(emission, armed))??)
     })
 }
@@ -255,7 +257,7 @@ pub unsafe extern "C" fn hypha_cycle_emission_lend(
     out: *mut *mut u8,
     token: *mut u64,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_emission_lend", || {
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         // SAFETY: `token` is null or writable storage for one value (`# Safety` of this function).
@@ -284,7 +286,9 @@ pub unsafe extern "C" fn hypha_cycle_emission_send(
     token: u64,
     len: usize,
 ) -> HyphaStatus {
-    try_guard(|| Ok(with_step(step, |_, emission| emission_send(emission, token, len))??))
+    try_guard("hypha_cycle_emission_send", || {
+        Ok(with_step(step, |_, emission| emission_send(emission, token, len))??)
+    })
 }
 
 /// Return the loan `token` unsent: its slot goes back to the pool and it no longer counts
@@ -294,7 +298,9 @@ pub unsafe extern "C" fn hypha_cycle_emission_send(
 /// Always safe to call; the step is checked.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_emission_return(step: HyphaStep, token: u64) -> HyphaStatus {
-    try_guard(|| Ok(with_step(step, |_, emission| emission_return(emission, token))??))
+    try_guard("hypha_cycle_emission_return", || {
+        Ok(with_step(step, |_, emission| emission_return(emission, token))??)
+    })
 }
 
 /// Read the held sample of one image binding: the newest usable sample it captured. The
@@ -309,7 +315,7 @@ pub unsafe extern "C" fn hypha_cycle_image_held(
     binding_index: u32,
     view: *mut HyphaCycleSampleView,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_image_held", || {
         require_non_null(view)?;
         let sample = with_step(step, |image, _| {
             image_held(image, binding_index).map(|held| HyphaCycleSampleView::from(&*held))
@@ -331,7 +337,9 @@ pub unsafe extern "C" fn hypha_cycle_image_alive(
     binding_index: u32,
     value: u64,
 ) -> HyphaStatus {
-    try_guard(|| Ok(with_step(step, |image, _| image_alive(image, binding_index, value))??))
+    try_guard("hypha_cycle_image_alive", || {
+        Ok(with_step(step, |image, _| image_alive(image, binding_index, value))??)
+    })
 }
 
 /// Fill `out` with the health, held sample and supervision of binding `binding_index`
@@ -346,7 +354,7 @@ pub unsafe extern "C" fn hypha_cycle_image_binding(
     binding_index: u32,
     out: *mut HyphaCycleBindingView,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_image_binding", || {
         require_non_null(out)?;
         let binding = with_step(step, |image, _| image_binding(image, binding_index))??;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
@@ -370,7 +378,7 @@ pub unsafe extern "C" fn hypha_cycle_image_reject_sample(
     sequence: u64,
     out: *mut HyphaCycleBindingView,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_image_reject_sample", || {
         require_non_null(out)?;
         let binding =
             with_step(step, |image, _| image_reject_sample(image, binding_index, sequence))??;
@@ -397,8 +405,7 @@ pub unsafe extern "C" fn hypha_step_cycle_begin(
     out_step: *mut HyphaStep,
     out_at_deadline: *mut u8,
 ) -> HyphaStatus {
-    try_guard(|| {
-        clear();
+    try_guard("hypha_step_cycle_begin", || {
         // SAFETY: the outputs are null or writable storage for one value (`# Safety` above).
         unsafe { write_out(out_step, 0) }.map_err(|s| refuse(s, "the step output is null"))?;
         // SAFETY: as above.
@@ -439,8 +446,7 @@ pub unsafe extern "C" fn hypha_step_cycle_end(
     step: HyphaStep,
     status: i32,
 ) -> HyphaStatus {
-    try_guard(|| {
-        clear();
+    try_guard("hypha_step_cycle_end", || {
         harness()?;
         // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
         // Safety` of this function).

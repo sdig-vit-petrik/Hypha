@@ -27,7 +27,7 @@ pub unsafe extern "C" fn hypha_publisher_loan_frame(
     out: *mut *mut HyphaLoan,
     out_payload: *mut *mut u8,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_publisher_loan_frame", || {
         // SAFETY: `publisher` is null or a live handle that nothing writes during the call (`#
         // Safety` of this function).
         let endpoint = unsafe { handle_ref(publisher) }?;
@@ -63,7 +63,7 @@ pub unsafe extern "C" fn hypha_publisher_reserve_frame(
     out: *mut *mut HyphaLoan,
     out_payload: *mut *mut u8,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_publisher_reserve_frame", || {
         // SAFETY: `publisher` is null or a live handle that nothing writes during the call
         // (`# Safety` of this function).
         let endpoint = unsafe { handle_ref(publisher) }?;
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn hypha_loan_shrink(
     loan: *mut HyphaLoan,
     payload_size: usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_loan_shrink", || {
         // SAFETY: `loan` is null or a live handle that nothing else touches during the call (`#
         // Safety` of this function).
         let held = unsafe { handle_mut(loan) }?;
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn hypha_loan_send(
     loan: *mut HyphaLoan,
     framework_sent_nanos: i64,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_loan_send", || {
         // SAFETY: `loan` is null or a handle this library made with `Box::into_raw`, and the caller
         // gives it up here (`# Safety` of this function).
         let held = unsafe { take_box(loan) }.ok_or(HyphaStatus::InvalidArgument)?;

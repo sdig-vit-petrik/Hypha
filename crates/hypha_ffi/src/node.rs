@@ -29,7 +29,7 @@ pub unsafe extern "C" fn hypha_node_name(
     capacity: usize,
     out_len: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_node_name", || {
         // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let session = unsafe { handle_ref(node) }?;
@@ -64,7 +64,7 @@ pub unsafe extern "C" fn hypha_node_create(
     hypha_log::install();
     // The library follows /clock and drives it: its nodes take their time from the replay.
     crate::replay::install();
-    try_guard(|| {
+    try_guard("hypha_node_create", || {
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
@@ -109,6 +109,7 @@ pub unsafe extern "C" fn hypha_node_destroy(node: *mut HyphaNode) {
 /// `node` must come from `hypha_node_create`, or be null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_node_ok(node: *const HyphaNode) -> i32 {
+    hypha_node::last_error::clear();
     // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety` of
     // this function).
     unsafe { handle_ref(node) }.map_or(0, |session| i32::from(node_ok(session)))
@@ -152,7 +153,7 @@ pub unsafe extern "C" fn hypha_node_set_checks(
     checks: *const HyphaNodeCheck,
     count: usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_node_set_checks", || {
         // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let session = unsafe { handle_ref(node) }?;
@@ -191,7 +192,7 @@ pub unsafe extern "C" fn hypha_node_state(
     capacity: usize,
     out_len: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_node_state", || {
         // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let session = unsafe { handle_ref(node) }?;
@@ -277,7 +278,7 @@ pub unsafe extern "C" fn hypha_graph_snapshot(
     node_count: *mut usize,
     topic_count: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_graph_snapshot", || {
         // SAFETY: `out` is null or writable (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         if node_count.is_null() || topic_count.is_null() {
@@ -319,7 +320,7 @@ pub unsafe extern "C" fn hypha_graph_snapshot_nodes(
     out: *mut *mut HyphaGraph,
     node_count: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_graph_snapshot_nodes", || {
         // SAFETY: `out` is null or writable (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         if node_count.is_null() {
@@ -347,7 +348,7 @@ pub unsafe extern "C" fn hypha_graph_node(
     index: usize,
     info: *mut HyphaNodeInfo,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_graph_node", || {
         // SAFETY: `graph` is null or a live listing (`# Safety` of this function).
         let graph = unsafe { handle_ref(graph) }?;
         let (name, executable, pid, alive) =
@@ -378,7 +379,7 @@ pub unsafe extern "C" fn hypha_graph_topic(
     index: usize,
     info: *mut HyphaTopicInfo,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_graph_topic", || {
         // SAFETY: `graph` is null or a live listing (`# Safety` of this function).
         let graph = unsafe { handle_ref(graph) }?;
         let (name, schema_hash, publishers, subscribers) =
@@ -417,7 +418,7 @@ pub unsafe extern "C" fn hypha_topic_validate_public_name(
     topic: *const c_char,
     topic_len: usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_topic_validate_public_name", || {
         // SAFETY: `topic` is null or points to `topic_len` readable bytes (`# Safety` of this
         // function).
         let topic_str = unsafe { borrow_str(topic, topic_len) }?;

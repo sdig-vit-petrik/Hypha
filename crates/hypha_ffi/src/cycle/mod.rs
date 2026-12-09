@@ -145,7 +145,7 @@ pub unsafe extern "C" fn hypha_cycle_set_clock_driver(
     cycle: *mut HyphaCycle,
     options: *const HyphaClockDriverOptions,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_set_clock_driver", || {
         // SAFETY: `options` is null or points to an initialised value (`# Safety` of this
         // function).
         let options = unsafe { read_in(options) }?.into();
@@ -171,7 +171,7 @@ pub unsafe extern "C" fn hypha_cycle_expect_participant(
     name: *const c_char,
     name_len: usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_expect_participant", || {
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
         // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
@@ -193,7 +193,7 @@ pub unsafe extern "C" fn hypha_cycle_health(
     cycle: *const HyphaCycle,
     out: *mut HyphaCycleHealth,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_health", || {
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let snapshots = unsafe { snapshots_of(cycle) }?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
@@ -213,7 +213,7 @@ pub unsafe extern "C" fn hypha_cycle_binding(
     binding_index: u32,
     out: *mut HyphaCycleBindingView,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_binding", || {
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let snapshots = unsafe { snapshots_of(cycle) }?;
         let snapshot = cycle_binding(snapshots, binding_index)?;

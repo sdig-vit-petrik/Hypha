@@ -569,7 +569,8 @@ typedef struct HyphaCycleBindingOptions {
   // newest mode, nonzero too: the samples the binding keeps pending between steps; a
   // step examines one.
   size_t max_samples_per_iteration;
-  // Nonzero excludes the binding from node health. A disabled input is never judged.
+  // 1 excludes the binding from node health, 0 keeps it in. A disabled input is never
+  // judged. Any other value is `HYPHA_STATUS_INVALID_ARGUMENT`.
   uint8_t optional;
 } HyphaCycleBindingOptions;
 
@@ -589,11 +590,11 @@ typedef struct HyphaInputSupervisionRequest {
   const char *name;
   // The byte length of `name`.
   size_t name_len;
-  // Nonzero when the port is tagged `unsupervised`: it runs without `silence_ms`.
+  // 1 when the port is tagged `unsupervised`: it runs without `silence_ms`. Else 0.
   uint8_t unsupervised;
-  // Nonzero when the port reads `stagnation_ms` (it has an alive counter).
+  // 1 when the port reads `stagnation_ms` (it has an alive counter). Else 0.
   uint8_t check_stagnation;
-  // Nonzero when the port reads its topic from the table, so a `topic` key is allowed.
+  // 1 when the port reads its topic from the table, so a `topic` key is allowed. Else 0.
   uint8_t takes_topic;
 } HyphaInputSupervisionRequest;
 
@@ -823,7 +824,8 @@ typedef struct HyphaQos {
 // `HYPHA_STATUS_TOO_LARGE` and sends nothing. A growable publisher's first slot size is
 // `qos.initial_payload`, 4096 bytes when zero.
 typedef struct HyphaPublisherOptions {
-  // Non-zero enables late-joiner replay.
+  // 1 enables late-joiner replay, 0 does not. Any other value is
+  // `HYPHA_STATUS_INVALID_ARGUMENT`.
   int32_t latch;
   // Samples this publisher may hold on loan at once. Zero selects the framework
   // default, `PUBLISHER_LOANED_SAMPLES` (2). A value that does not fit is
@@ -841,11 +843,11 @@ typedef struct HyphaStepInputSpec {
   const char *port_name;
   // Byte length of `port_name`.
   size_t port_name_len;
-  // Nonzero when the port reads its topic from `[ports.inputs.<name>]`.
+  // 1 when the port reads its topic from `[ports.inputs.<name>]`, else 0.
   uint8_t from_param;
-  // Nonzero when the port is tagged `optionalTopic`.
+  // 1 when the port is tagged `optionalTopic`, else 0.
   uint8_t optional_topic;
-  // Nonzero when the port is tagged `unsupervised`.
+  // 1 when the port is tagged `unsupervised`, else 0.
   uint8_t unsupervised;
 } HyphaStepInputSpec;
 
@@ -857,9 +859,9 @@ typedef struct HyphaStepOutputSpec {
   const char *port_name;
   // Byte length of `port_name`.
   size_t port_name_len;
-  // Nonzero when the output reads its topic from `[ports.outputs.<name>]`.
+  // 1 when the output reads its topic from `[ports.outputs.<name>]`, else 0.
   uint8_t from_param;
-  // Nonzero when the output is tagged `optionalTopic`.
+  // 1 when the output is tagged `optionalTopic`, else 0.
   uint8_t optional_topic;
 } HyphaStepOutputSpec;
 
@@ -1015,11 +1017,12 @@ extern "C" {
 uint32_t hypha_abi_revision(void);
 
 // Copy the reason of the last refusal on this thread to `out`, UTF-8 without a
-// terminator; empty when none was recorded since the last `hypha_cycle_create` or
-// `hypha_cycle_commit` on this thread. `hypha_cycle_set_clock_driver` records the reason
-// of a start value it refuses, and `hypha_log_module_register` that of a full module
-// table. `*out_len` receives the length; `TooLarge`, with
-// `out` untouched, when `capacity` is too small. `InvalidArgument` for a null `out_len`.
+// terminator. Every other call clears the reason on entry and leaves one when it returns a
+// status other than `Ok`: its own, or a generic one that names the call and the status. The
+// text is empty after a call that succeeded, and after a call that returns no status and
+// fails. This call neither clears nor records, so a `TooLarge` retry reads the same reason.
+// `*out_len` receives the length; `TooLarge`, with `out` untouched, when `capacity` is too
+// small. `InvalidArgument` for a null `out_len`.
 //
 // # Safety
 // `out` is null or `capacity` writable bytes. `out_len` points to a writable `size_t`.
@@ -1307,7 +1310,8 @@ HyphaStatus hypha_cycle_emission_commit(HyphaStep step);
 
 // Ask that the triggered cycle runs a step with no sample at framework time `at_nanos`, in
 // nanoseconds on the clock of the step's `HyphaCycleTime` (simulated time, else wall time), or with
-// `armed` zero drop the request and ignore `at_nanos`. A request replaces the earlier one;
+// `armed` 0 drop the request and ignore `at_nanos`. `armed` is 0 or 1; any other value is
+// `InvalidArgument`. A request replaces the earlier one;
 // the step at it clears it, a sample before it leaves it, and an instant not after the
 // current step runs on the next turn. `InvalidState` in the step of a rate cycle, nothing
 // else is latched; `InvalidArgument` for a token that names no step.
@@ -1457,8 +1461,8 @@ HyphaStatus hypha_cycle_create(struct HyphaWaitSet *waitset,
 // Bind one source to an uncommitted cycle with `options`, read for the call, and write
 // its input index to `out_index` (from zero in declaration order, apart from outputs).
 // The cycle keeps the source's subscriber and history until it is destroyed; the caller
-// keeps and destroys the handle. `InvalidArgument`: a source of another `WaitSet` or an
-// unknown mode. `InvalidState`: a committed cycle.
+// keeps and destroys the handle. `InvalidArgument`: a source of another `WaitSet`, an
+// unknown mode, or an `optional` that is not 0 or 1. `InvalidState`: a committed cycle.
 //
 // # Safety
 // `cycle`, `source`, `options`, and `out_index` must be live pointers.
@@ -1472,7 +1476,7 @@ HyphaStatus hypha_cycle_bind_input(struct HyphaCycle *cycle,
 // A disabled input reads its keys and attaches nothing. `out` receives what attached,
 // and a refusal writes its cause to `detail` (`detail_capacity` bytes; `detail_len`
 // receives the length; a short buffer returns `TooLarge`). `InvalidState`: the cycle is
-// committed or its `WaitSet` runs.
+// committed or its `WaitSet` runs. `InvalidArgument` for a request flag that is not 0 or 1.
 // # Safety
 // `cycle` is live; `request`, `out` and `detail_len` are non-null; the request's `node`
 // is live and `name` holds `name_len` bytes. `detail` is null or `detail_capacity`
@@ -1516,7 +1520,8 @@ HyphaStatus hypha_cycle_set_trigger(struct HyphaCycle *cycle,
 
 // Mark a class-based cycle so its `[cycle]` and input tables may override code
 // defaults. The commit reads the `[cycle]` key `rate_hz`; any other key refuses the
-// commit. `InvalidState`: a committed cycle.
+// commit. `InvalidArgument`: a `class_based` that is not 0 or 1. `InvalidState`: a committed
+// cycle.
 //
 // # Safety
 // `cycle` must be a live handle.
@@ -1776,13 +1781,15 @@ HyphaStatus hypha_log_module_register(const char *name,
                                       HyphaLogModule *out);
 
 // One when a line at `level` (a [`HyphaLogLevel`] value) reaches at least one target,
-// otherwise zero, as for an unknown module or an invalid level. Lock-free.
+// otherwise zero, as for an unknown module or an invalid level. Lock-free. It leaves
+// `hypha_last_error` as it is, so a caller may log a failure before it reads the reason.
 int32_t hypha_log_enabled(HyphaLogModule module,
                           uint32_t level);
 
 // Write one line at `level`, a [`HyphaLogLevel`] value. No status: a rejected line (an
 // unknown module, an invalid level, the level off, or a null `text` with a length above
-// zero) is counted. The text need not be UTF-8; a message above 16 KiB is cut.
+// zero) is counted. The text need not be UTF-8; a message above 16 KiB is cut. It leaves
+// `hypha_last_error` as it is, so a caller may log a failure before it reads the reason.
 //
 // # Safety
 // `text` must be null, or point to `text_len` readable bytes.
@@ -1946,8 +1953,8 @@ HyphaStatus hypha_topic_validate_public_name(const char *topic,
 
 // Publish `topic` with the endpoint `options`.
 //
-// With a non-zero `options.latch`, a late subscriber still receives the most recent
-// samples. `InvalidTopic`: a `definition` that does not match `md5`, or a `~/` topic on
+// With `options.latch` 1, a late subscriber still receives the most recent samples; 0
+// switches that off, and any other value is `InvalidArgument`. `InvalidTopic`: a `definition` that does not match `md5`, or a `~/` topic on
 // a CLI tool node. `InvalidArgument`: a null `node`, `options` or `out`.
 // # Safety
 // `topic`, `data_type`, `md5` and `definition` point to their lengths of bytes.
@@ -1983,11 +1990,11 @@ int32_t hypha_publisher_subscriber_count(const struct HyphaPublisher *publisher,
                                          size_t *count);
 
 // Create a headless cycle for a step test, with no node and no bus. `config` is null or a
-// live configuration handle. `triggered` is nonzero for a triggered cycle (which allows
-// `setDeadline()`).
+// live configuration handle. `triggered` is 1 for a triggered cycle (which allows
+// `setDeadline()`) and 0 for a rate cycle; any other value is `InvalidArgument`.
 //
 // `*out` (null on refusal) is owned by the caller and freed with `hypha_step_cycle_destroy`.
-// `InvalidArgument`: null `out`.
+// `InvalidArgument`: null `out`, or a `triggered` that is not 0 or 1.
 //
 // # Safety
 // `config` is null or live for the call. `out` is null or writable.
@@ -2005,7 +2012,8 @@ HyphaStatus hypha_step_cycle_destroy(struct HyphaStepCycle *cycle);
 // `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
 //
 // `InvalidArgument`, `InvalidTopic`, or `InvalidSchema` for a malformed optional port table
-// (with reason recorded in `hypha_last_error`).
+// (with reason recorded in `hypha_last_error`). `InvalidArgument` also for a flag of `spec`,
+// or its `options.optional`, that is not 0 or 1.
 //
 // # Safety
 // `cycle` is live; `spec` is readable with its name bytes; `out_index` and `out_enabled` are
@@ -2017,6 +2025,7 @@ HyphaStatus hypha_step_cycle_bind_input(struct HyphaStepCycle *cycle,
 
 // Bind an output port described by `spec` to `cycle`. `*out_index` receives its output index;
 // `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
+// `InvalidArgument` for a flag of `spec` that is not 0 or 1.
 //
 // # Safety
 // `cycle` is live; `spec` is readable with its name bytes; `out_index` and `out_enabled` are
