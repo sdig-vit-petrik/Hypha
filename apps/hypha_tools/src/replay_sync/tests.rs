@@ -58,7 +58,8 @@ fn the_progress_definition_hashes_to_the_generated_type() {
     let md5 = hypha_sdk::md5::md5_from_definition(PROGRESS_DATA_TYPE, PROGRESS_DEFINITION);
     assert_eq!(md5.as_deref(), Some(Progress::SCHEMA_HASH));
     let clock = hypha_sdk::msgs::rosgraph_msgs::Clock::TYPE_NAME;
-    let md5 = hypha_sdk::md5::md5_from_definition(clock, CLOCK_DEFINITION);
+    let md5 =
+        hypha_sdk::md5::md5_from_definition(clock, hypha_sdk::clock_barrier::CLOCK_DEFINITION);
     assert_eq!(md5.as_deref(), Some(hypha_sdk::msgs::rosgraph_msgs::Clock::SCHEMA_HASH));
 }
 
@@ -94,21 +95,6 @@ fn seconds_and_chunks_read_their_units() {
     assert_eq!(parse_chunk_nanos("100"), Ok(DEFAULT_CHUNK_NANOS));
     assert!(parse_chunk_nanos("0").expect_err("zero").contains("--chunk"));
     assert!(parse_chunk_nanos("1.5").is_err());
-}
-
-#[test]
-fn the_clock_payload_splits_seconds_and_nanoseconds() {
-    let payload = clock_payload(1_500_000_000).expect("in range");
-    let mut expected = Vec::new();
-    expected.extend_from_slice(&1_u32.to_le_bytes());
-    expected.extend_from_slice(&500_000_000_u32.to_le_bytes());
-    assert_eq!(payload.to_vec(), expected);
-    for nanos in [0_u64, 1, 1_500_000_000, 1_700_000_000_123_456_789] {
-        let payload = clock_payload(nanos).expect("in range");
-        let decoded = hypha_sdk::RosTime::decode_clock(&payload).map(hypha_sdk::RosTime::as_nanos);
-        assert_eq!(decoded, Some(nanos));
-    }
-    assert!(clock_payload(u64::MAX).is_err(), "seconds beyond u32 are refused");
 }
 
 /// Every boundary that `log_time` closes, in order, as the player takes them.

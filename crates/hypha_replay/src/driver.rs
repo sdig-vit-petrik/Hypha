@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use crate::rules::clock_barrier::{
-    Activity, DriverAction, DriverOptions, DriverSchedule, clock_payload,
+    Activity, CLOCK_DEFINITION, DriverAction, DriverOptions, DriverSchedule, clock_payload,
 };
 use hypha_core::message::DecodeOwned as _;
 use hypha_msgs::hypha_msgs::ReplayProgress;
@@ -94,7 +94,7 @@ impl DriverClock {
             return Err(Error::InvalidState);
         }
         let capacity = hypha_core::port::PayloadCapacity::Growable;
-        let clock = FrameworkOutput::open(node, CLOCK, "time clock", capacity)?;
+        let clock = FrameworkOutput::open(node, CLOCK, CLOCK_DEFINITION, capacity)?;
         // Each publisher has its own queue, so one node's reports never evict another's.
         let depth = crate::rules::clock_barrier::PROGRESS_DEPTH;
         let progress = FrameworkInput::open(node, crate::progress::PROGRESS, depth)?;

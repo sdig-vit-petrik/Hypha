@@ -210,17 +210,21 @@ fn run_tui_loop(
             let (Some(identity), Some(bytes)) = (received.identity(), received.bytes()) else {
                 continue;
             };
-            state.on_sample(identity.topic, identity.schema_hash, bytes);
+            state.on_sample(
+                identity.topic,
+                identity.schema_hash,
+                identity.transport_sent_nanos,
+                bytes,
+            );
         }
 
         resolve_one_schema(bus, state, &mut retry_schemas);
 
         if last_rate_calc.elapsed() >= RATE_TICK {
-            let dt_sec = last_rate_calc.elapsed().as_secs_f64();
-            if !state.paused {
-                state.calculate_rates(dt_sec);
-            }
             last_rate_calc = Instant::now();
+            if !state.paused {
+                state.calculate_rates(last_rate_calc);
+            }
         }
 
         if last_usage.elapsed() >= USAGE_PERIOD {
@@ -465,7 +469,7 @@ mod schema_resolution_tests {
             .expect("a publisher that writes its schema record");
         let schema_hash = hypha_sdk::schema_hash_from_md5(BOOL_MD5).expect("a valid md5");
         let mut state = AppState::new();
-        state.on_sample(&topic, schema_hash, &[1]);
+        state.on_sample(&topic, schema_hash, 0, &[1]);
         let mut retry = BTreeMap::new();
 
         resolve_one_schema(&bus, &mut state, &mut retry);
@@ -483,7 +487,7 @@ mod schema_resolution_tests {
         let bus = BusNode::new(&name).expect("the monitor's bus");
         let schema_hash = hypha_sdk::schema_hash_from_md5(BOOL_MD5).expect("a valid md5");
         let mut state = AppState::new();
-        state.on_sample(&topic, schema_hash, &[1]);
+        state.on_sample(&topic, schema_hash, 0, &[1]);
         let mut retry = BTreeMap::new();
 
         let started = Instant::now();

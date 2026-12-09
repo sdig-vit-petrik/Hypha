@@ -7,8 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hypha_sdk::{
-    BusNode, FollowError, PublisherOptions, RawPublisher, ReceivedSample, ResolvedSchema,
-    StreamFollower, StreamKey, StreamListings, StreamSelector, TopicInfo,
+    BusNode, FollowError, Listing, ListingFeed, PublisherOptions, RawPublisher, ReceivedSample,
+    ResolvedSchema, StreamFollower, StreamKey, StreamListings, StreamSelector,
 };
 use roslibrust::ros1::{NodeHandle, PublisherAny};
 use tokio::sync::watch;
@@ -40,8 +40,6 @@ const SUBSCRIPTION_DEPTH: usize = 0;
 const DRAIN_BUDGET_PER_PASS: usize = 512;
 const RECENT_SAMPLE_LIMIT: usize = 256;
 const EVENT_QUEUE_DEPTH: usize = 64;
-/// How long the listing thread waits for the graph before it looks at its stop flag.
-const LISTING_STOP_CHECK: Duration = Duration::from_millis(200);
 
 enum AutoEvent {
     Topics(BTreeMap<String, HyphaTopicState>),
@@ -154,12 +152,7 @@ impl AutoBusRuntime {
 
     /// Follows the streams that joined the bus since the last pass. A refusal that lasts is
     /// logged once.
-    fn follow(
-        &mut self,
-        bus: &BusNode,
-        follower: &mut StreamFollower,
-        listings: Vec<Result<Vec<TopicInfo>, String>>,
-    ) {
+    fn follow(&mut self, bus: &BusNode, follower: &mut StreamFollower, listings: Vec<Listing>) {
         for listing in listings {
             let outcome = match listing {
                 Ok(listing) => follower.apply(bus, &listing),
@@ -327,43 +320,25 @@ impl AutoBusRuntime {
 /// A thread of the bridge that lists the streams when the graph changes and hands the listings
 /// to the bus loop.
 struct ListingThread {
-    listings: mpsc::Receiver<Result<Vec<TopicInfo>, String>>,
-    stop: Arc<AtomicBool>,
+    feed: ListingFeed,
     handle: Option<thread::JoinHandle<()>>,
 }
 
 impl ListingThread {
-    fn spawn(bus: &Arc<BusNode>, mut listings: StreamListings) -> Self {
-        let (sender, receiver) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let handle = {
-            let (bus, stop) = (Arc::clone(bus), Arc::clone(&stop));
-            thread::spawn(move || {
-                while !stop.load(Ordering::Acquire) {
-                    let outcome = listings.wait_for_listing(&bus, LISTING_STOP_CHECK);
-                    let failed = outcome.is_err();
-                    let Some(outcome) = outcome.transpose() else { continue };
-                    if sender.send(outcome).is_err() {
-                        return;
-                    }
-                    if failed {
-                        thread::sleep(Duration::from_secs(1));
-                    }
-                }
-            })
-        };
-        Self { listings: receiver, stop, handle: Some(handle) }
+    fn spawn(bus: &Arc<BusNode>, listings: StreamListings) -> Self {
+        let (feed, work) = ListingFeed::new(bus, listings);
+        Self { feed, handle: Some(thread::spawn(move || work.run())) }
     }
 
     /// The listings made since the last call.
-    fn take(&self) -> Vec<Result<Vec<TopicInfo>, String>> {
-        self.listings.try_iter().collect()
+    fn take(&self) -> Vec<Listing> {
+        self.feed.take().collect()
     }
 }
 
 impl Drop for ListingThread {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
+        self.feed.stop();
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }

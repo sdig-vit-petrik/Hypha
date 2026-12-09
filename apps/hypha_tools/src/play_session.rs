@@ -256,7 +256,7 @@ fn create_clock_publisher(bus: &BusNode) -> Option<RawPublisher> {
         CLOCK_TOPIC,
         Clock::TYPE_NAME,
         Clock::SCHEMA_HASH,
-        crate::replay_sync::CLOCK_DEFINITION,
+        hypha_sdk::clock_barrier::CLOCK_DEFINITION,
         options,
     ) {
         Ok(pub_handle) => Some(pub_handle),

@@ -4,7 +4,7 @@ use super::waiting::AckWait;
 use super::{CLOCK_RESEND_INTERVAL, CLOCK_TOPIC, CONTROL_POLL_INTERVAL, Flow, Session, reports};
 use crate::replay_sync;
 use crate::replay_sync::PROGRESS_TOPIC;
-use hypha_sdk::clock_barrier::Activity;
+use hypha_sdk::clock_barrier::{self, Activity};
 use hypha_sdk::clock_barrier::{
     MAX_FRUITLESS_ROUNDS, Participants, Round, next_value, round_state, unacknowledged,
 };
@@ -54,7 +54,10 @@ impl Session<'_> {
 
     /// Publishes the `/clock` sample for `log_time`, stamped with the same value.
     pub(super) fn publish_clock_frame(&mut self, log_time: u64) -> Result<(), String> {
-        let payload = replay_sync::clock_payload(log_time)?;
+        let payload = i64::try_from(log_time)
+            .ok()
+            .and_then(clock_barrier::clock_payload)
+            .ok_or_else(|| "UTC timestamp exceeds the ROS clock range".to_string())?;
         let Some(clock) = self.clock.as_mut() else {
             return Err("cannot publish UTC replay clock: no clock publisher".to_string());
         };

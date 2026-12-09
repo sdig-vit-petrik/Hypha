@@ -5,6 +5,7 @@
 mod common;
 
 use hypha_sdk::BusNode;
+use hypha_sdk::clock_barrier::CLOCK_DEFINITION;
 use mcap::records::MessageHeader;
 use mcap::{WriteOptions, Writer};
 use std::collections::BTreeMap;
@@ -18,7 +19,6 @@ const START: &str = "2026-10-08T12:00:00Z";
 const DATA_TOPIC: &str = "/owner_data";
 const CLOCK_TOPIC: &str = "/clock";
 const CLOCK_TYPE: &str = "rosgraph_msgs/Clock";
-const CLOCK_DEFINITION: &str = "time clock\n";
 /// The longest a refused or a short replay may take to exit.
 const EXIT_LIMIT: Duration = Duration::from_secs(10);
 
