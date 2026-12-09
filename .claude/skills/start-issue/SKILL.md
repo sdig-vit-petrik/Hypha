@@ -17,6 +17,6 @@ GitHub holds the context of the work: the issue says why, its comments say what 
 4. Cut the branch from develop, untracked:
    `git fetch origin develop && git switch -c <type>/N-<slug> --no-track origin/develop`
    `<type>` is feat, fix, refactor, docs, test or chore.
-5. Before code: answer the four placement questions of `AGENTS.md`. A new module, a new public C symbol or more than 200 net production lines needs the owner's yes first.
+5. Before code: answer the four placement questions of `AGENTS.md`. A new module, a new public C symbol or a change over the CI size gate (400 net production lines or 800 in all) needs the owner's yes first.
 6. While working, `python3 -I scripts/affected.py` names the checks for the change; read the `RESULT` line of each script.
 7. Finish with a draft PR whose body follows `.github/PULL_REQUEST_TEMPLATE.md` and holds `Fixes #N` (or `Refs #N` for part of it), passed with `--body-file`.

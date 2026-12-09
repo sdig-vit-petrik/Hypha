@@ -27,7 +27,7 @@ Put cards in one branch and one PR only when they touch the same code and one re
 
 1. Move the card to In progress.
 2. Follow the `start-issue` skill in the dev worktree: read the issue and its handoffs, find earlier work, cut the branch with `--no-track origin/develop`.
-3. Answer the four placement questions of `AGENTS.md` yourself. If the card needs a new module, a new public C ABI symbol, more than 200 net production lines or a new dependency, it needs the owner's yes. Post the question on the issue, follow `pause-issue`, move the card back to Ready and take the next card.
+3. Answer the four placement questions of `AGENTS.md` yourself. If the card needs a new module, a new public C ABI symbol, a change over the CI size gate (400 net production lines or 800 in all) or a new dependency, it needs the owner's yes. Post the question on the issue, follow `pause-issue`, move the card back to Ready and take the next card.
 4. Delegate by the table below. Give each subagent the issue number, the worktree path, the files it owns, the placement you chose and the checks to run.
 5. Review the staged diff. Run `python3 -I /Users/vitpe/git/Hypha/scripts/affected.py --run` and read each `RESULT` line.
 6. Commit (`<scope>: <what>`, ending `Fixes #N` or `Refs #N`), push the branch, open a draft PR with the template in a `--body-file`. Mark it ready once its local checks pass. Move the card to In review.
