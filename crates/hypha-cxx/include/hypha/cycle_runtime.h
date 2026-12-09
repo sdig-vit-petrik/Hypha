@@ -165,8 +165,8 @@ std::expected<void, std::string> Cycle::startBound(Node& node, HyphaWaitSet* wai
         return std::unexpected(detail::cycleFailure(this->name_, "", created.error()));
     }
     // The runner serves the steps of the cycle until the cycle is released.
-    backend::registerCycle(id, [runner](HyphaStep step, const HyphaCycleTime& time) {
-        return runner->run(step, time);
+    backend::registerCycle(id, [runner](HyphaStep token, const HyphaCycleTime& time) {
+        return runner->run(token, time);
     });
     HyphaCycle*             raw = *created;
     detail::CycleSetupGuard guard{raw, id};
