@@ -10,7 +10,7 @@ use crate::rules::replay_progress::PROGRESS_TOPIC;
 use crate::rules::replay_progress::{self as runtime, ClockRead, REPLAY_PROGRESS_DEFINITION};
 use hypha_node::WaitSetId;
 use hypha_node::node::HyphaNode;
-use hypha_node::status::HyphaStatus;
+use hypha_node::status::Error;
 use hypha_node::timeline::{FrameworkOutput, FrameworkTopic};
 
 use crate::timeline::SimTimeline;
@@ -115,7 +115,7 @@ impl SimTimeline {
     /// Open the progress publisher unless it is open already, so that an upstream is
     /// visible to its downstream before its first report. A node in an open-loop playback
     /// (`HYPHA_OPEN_LOOP=1`) opens none: it reports nothing.
-    pub(crate) fn ensure_publisher(&self, node: &HyphaNode) -> Result<(), HyphaStatus> {
+    pub(crate) fn ensure_publisher(&self, node: &HyphaNode) -> Result<(), Error> {
         if self.open_loop() {
             return Ok(());
         }
@@ -148,13 +148,12 @@ fn send_due(node: &HyphaNode, reporter: &mut NodeProgress) {
     }
 }
 /// Open the progress publisher. The caller stores it, and holds no progress lock.
-fn open_progress_publisher(node: &HyphaNode) -> Result<FrameworkOutput, HyphaStatus> {
+fn open_progress_publisher(node: &HyphaNode) -> Result<FrameworkOutput, Error> {
     // The report of the longest node name; the node name makes the type variable.
     let capacity = hypha_core::port::PayloadCapacity::Bounded(
         crate::rules::clock_barrier::PROGRESS_MAX_PAYLOAD_BYTES,
     );
     FrameworkOutput::open(node, PROGRESS, REPLAY_PROGRESS_DEFINITION, capacity)
-        .map_err(HyphaStatus::from)
 }
 
 /// Encodes the borrowed fields straight into the progress publisher's transport loan. A
@@ -163,7 +162,7 @@ fn send_progress(
     node: &HyphaNode,
     reporter: &mut NodeProgress,
     read: ClockRead,
-) -> Result<(), HyphaStatus> {
+) -> Result<(), Error> {
     // Read before the report goes out: a sample sent after this is in the next report.
     let sent_total = hypha_node::timeline::sent_samples(node);
     let sent = sent_total.saturating_sub(reporter.sent_reported);
@@ -171,12 +170,11 @@ fn send_progress(
         next_nanos: reporter.rules.next_nanos(),
         sent: u32::try_from(sent).unwrap_or(u32::MAX),
     };
-    let publisher = reporter.publisher.as_ref().ok_or(HyphaStatus::Backend)?;
+    let publisher = reporter.publisher.as_ref().ok_or(Error::Backend)?;
     let name = hypha_node::node::node_name(node);
-    let payload_len = runtime::progress_payload_len(name).ok_or(HyphaStatus::TooLarge)?;
+    let payload_len = runtime::progress_payload_len(name).ok_or(Error::TooLarge)?;
     publisher.send_with(payload_len, |payload| {
-        runtime::encode_progress(payload, name, read, activity)
-            .map_err(|_| HyphaStatus::InvalidFrame)
+        runtime::encode_progress(payload, name, read, activity).map_err(|_| Error::InvalidFrame)
     })?;
     reporter.sent_reported = sent_total;
     Ok(())

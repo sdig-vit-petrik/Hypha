@@ -11,8 +11,6 @@
 //! reading the state stays bounded: at most [`MAX_CHECKS`] checks in all, a name of at most
 //! [`MAX_NAME_BYTES`] bytes, a message cut at [`MAX_MESSAGE_BYTES`] bytes.
 
-use std::os::raw::c_char;
-
 use hypha_msgs::hypha_msgs::NodeCheck;
 
 use crate::node::HyphaNode;
@@ -26,24 +24,6 @@ pub const MAX_NAME_BYTES: usize = 128;
 pub const MAX_MESSAGE_BYTES: usize = 256;
 
 const CUT_MARK: &str = "...";
-
-/// One check as the C ABI passes it: borrowed for the call that receives it and copied
-/// before that call returns. A null pointer is allowed only for a length of zero.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct HyphaNodeCheck {
-    /// The name bytes: UTF-8, not NUL-terminated, 1 to `MAX_NAME_BYTES` (128) bytes.
-    pub name: *const c_char,
-    /// The byte count of `name`.
-    pub name_len: usize,
-    /// 0 `OK`, 1 `WARN`, 2 `ERROR`, 3 `STALE`, the levels of `diagnostic_msgs`.
-    pub level: u8,
-    /// The message bytes: UTF-8, not NUL-terminated; empty allowed. At most 256 bytes: a
-    /// longer message is cut, at a character boundary, and ends in `...`.
-    pub message: *const c_char,
-    /// The byte count of `message`.
-    pub message_len: usize,
-}
 
 /// The sets of checks the owners of a node reported last.
 #[derive(Debug, Default)]

@@ -3,6 +3,7 @@
 use std::os::raw::c_char;
 use std::ptr;
 
+use crate::HyphaStatus;
 use crate::boundary::{
     borrow_str, handle_ref, require_non_null, take_box, try_guard, write_out, write_text,
 };
@@ -13,11 +14,12 @@ use hypha_node::safe::{
     config_list_len, config_list_value, config_resolve_key, config_unread_keys, config_value,
     node_config, param_topic,
 };
-use hypha_node::status::HyphaStatus;
-use hypha_node::{
+
+use crate::abi::{
     HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT,
-    HYPHA_CONFIG_VALUE_TEXT, HyphaConfigValue, HyphaNumberConstraint, HyphaParamResult,
+    HYPHA_CONFIG_VALUE_TEXT,
 };
+use crate::value_types::{HyphaConfigValue, HyphaNumberConstraint, HyphaParamResult};
 
 /// Load a parameter file without joining the bus; a zero `parameter_file_len` creates
 /// an empty configuration. On success the caller owns `*out` and releases it with

@@ -345,7 +345,7 @@ fn a_participant_that_stops_fails_the_driver() {
     while status == 0 && began.elapsed() < HANG_LIMIT {
         status = run.driver.run(50 * MS);
     }
-    assert_eq!(status, hypha_node::HyphaStatus::Timeout as i32);
+    assert_eq!(status, hypha_node::status::Error::Timeout as i32);
 }
 
 #[test]

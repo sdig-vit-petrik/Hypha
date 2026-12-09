@@ -175,5 +175,5 @@ fn a_rewind_of_simulated_time_ends_the_run() {
     set_clock(500_000_000);
     let report = run(set, 150 * MS);
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_RUNTIME_FAILED);
-    assert_eq!(report.status, hypha_node::HyphaStatus::ClockRewound as i32);
+    assert_eq!(report.status, hypha_node::status::Error::ClockRewound as i32);
 }

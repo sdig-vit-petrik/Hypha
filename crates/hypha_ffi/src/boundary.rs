@@ -5,7 +5,7 @@
 
 use std::os::raw::c_char;
 
-use hypha_node::status::HyphaStatus;
+use crate::HyphaStatus;
 
 /// `InvalidArgument` for a null `pointer`, for an argument checked before it is used.
 #[inline]
@@ -197,19 +197,7 @@ pub(crate) unsafe fn write_text(
     unsafe { write_bytes(text.as_bytes(), out, capacity) }
 }
 
-/// The policy name of `qos`: empty when `qos.name_len` is zero, without a read.
-///
-/// # Safety
-/// `qos.name` must point to `qos.name_len` readable bytes when that is not zero.
-pub(crate) unsafe fn qos_name(qos: &hypha_node::qos::HyphaQos) -> Result<&str, HyphaStatus> {
-    if qos.name_len == 0 {
-        return Ok("");
-    }
-    // SAFETY: the caller guarantees `name_len` readable bytes at `name`.
-    unsafe { borrow_str(qos.name, qos.name_len) }
-}
-
-pub(crate) use hypha_node::status::status_of;
+pub(crate) use crate::status::status_of;
 
 /// Run `body`, and report its `Err` as the status of the call.
 pub(crate) fn try_guard<F: FnOnce() -> Result<(), HyphaStatus>>(body: F) -> HyphaStatus {

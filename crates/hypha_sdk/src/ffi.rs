@@ -3,7 +3,6 @@
 //! The integer constants the SDK compares against are defined from the status variant
 //! with the same number.
 
-pub(crate) use hypha_node::HyphaStatus;
 pub(crate) use hypha_node::safe::{
     Declaration, Error, FrameIdentity, GraphWatch, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS,
     HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,
@@ -19,16 +18,16 @@ pub(crate) use hypha_node::safe::{
     waitset_next, waitset_request_stop,
 };
 
-pub(crate) const HYPHA_STATUS_OK: i32 = HyphaStatus::Ok as i32;
-pub(crate) const HYPHA_STATUS_INVALID_ARGUMENT: i32 = HyphaStatus::InvalidArgument as i32;
-pub(crate) const HYPHA_STATUS_INVALID_TOPIC: i32 = HyphaStatus::InvalidTopic as i32;
-pub(crate) const HYPHA_STATUS_TOO_LARGE: i32 = HyphaStatus::TooLarge as i32;
-pub(crate) const HYPHA_STATUS_DISCONNECTED: i32 = HyphaStatus::Disconnected as i32;
-pub(crate) const HYPHA_STATUS_BACKEND: i32 = HyphaStatus::Backend as i32;
-pub(crate) const HYPHA_STATUS_INVALID_SCHEMA: i32 = HyphaStatus::InvalidSchema as i32;
-pub(crate) const HYPHA_STATUS_RESOURCE_LIMIT: i32 = HyphaStatus::ResourceLimit as i32;
+pub(crate) const HYPHA_STATUS_OK: i32 = 0;
+pub(crate) const HYPHA_STATUS_INVALID_ARGUMENT: i32 = Error::InvalidArgument as i32;
+pub(crate) const HYPHA_STATUS_INVALID_TOPIC: i32 = Error::InvalidTopic as i32;
+pub(crate) const HYPHA_STATUS_TOO_LARGE: i32 = Error::TooLarge as i32;
+pub(crate) const HYPHA_STATUS_DISCONNECTED: i32 = Error::Disconnected as i32;
+pub(crate) const HYPHA_STATUS_BACKEND: i32 = Error::Backend as i32;
+pub(crate) const HYPHA_STATUS_INVALID_SCHEMA: i32 = Error::InvalidSchema as i32;
+pub(crate) const HYPHA_STATUS_RESOURCE_LIMIT: i32 = Error::ResourceLimit as i32;
 
 /// The C ABI status number of `error`, as the SDK's messages and errors name it.
 pub(crate) fn status_code(error: Error) -> i32 {
-    HyphaStatus::from(error) as i32
+    error as i32
 }

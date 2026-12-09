@@ -22,7 +22,7 @@ pub use hypha_core::port::dispatch::Progression;
 
 use crate::cycle::{Cycle, DriverSetup};
 use crate::node::HyphaNode;
-use crate::status::{Error, HyphaStatus};
+use crate::status::Error;
 use crate::waitset::HyphaWaitSet;
 pub use crate::waitset::{StepRunner, Turn, observe_with_delta};
 
@@ -131,7 +131,7 @@ pub trait CycleClock: Send {
         now: hypha_time::Time,
         node: &HyphaNode,
         cycle: &Cycle,
-    ) -> Result<bool, HyphaStatus>;
+    ) -> Result<bool, Error>;
 
     /// The next step of the turn, after the last `observe` found steps due, or the end of
     /// the turn. A clock keeps its place between calls, in itself. The dispatcher runs the

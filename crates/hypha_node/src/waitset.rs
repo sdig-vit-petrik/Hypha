@@ -38,7 +38,7 @@ use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
 use hypha_core::port::dispatch::{AttachmentId, StopReason};
 
 use crate::node::HyphaNode;
-use crate::status::{Error, HyphaStatus};
+use crate::status::Error;
 use crate::subscriber::{FrameIdentity, HyphaSubscriber, ReceiveFailure, host_now_nanos};
 
 /// Identifies one registration. Never zero, and never the identifier of
@@ -120,7 +120,7 @@ pub struct WaitSetShared {
     /// The only native state another thread accesses during a run.
     stop: crate::backend::waitset::StopHandle,
     /// Set by [`WaitSetShared::request_failure`] from any thread: the current or next run
-    /// ends as failed with [`HyphaStatus::ApplicationFailed`]. The run that reports it clears it.
+    /// ends as failed with `ApplicationFailed`. The run that reports it clears it.
     failure: std::sync::atomic::AtomicBool,
     /// The claim token of the thread inside a call or a run on this `WaitSet`, 0 when
     /// none is ([`WaitSetShared::claim`]).
@@ -278,12 +278,11 @@ pub const HYPHA_RUN_REASON_RUNTIME_FAILED: u32 = 2;
 pub const HYPHA_RUN_REASON_DEADLINE: u32 = 3;
 
 /// The outcome of one run.
-#[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct HyphaWaitSetRunReport {
     /// One of the `HYPHA_RUN_REASON_*` values.
     pub reason: u32,
-    /// An [`HyphaStatus`] value. Zero when the run stopped as requested.
+    /// A status code. Zero when the run stopped as requested.
     pub status: i32,
     /// The registration the failure belongs to. Zero when it belongs to none.
     pub attachment: HyphaAttachmentId,

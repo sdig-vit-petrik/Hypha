@@ -14,7 +14,7 @@ use crate::rules::process_restart::RewindMarker;
 use crate::rules::replay_progress::ClockRead;
 
 use hypha_node::node::{HyphaNode, node_name};
-use hypha_node::status::{Error, HyphaStatus};
+use hypha_node::status::Error;
 use hypha_node::timeline::Received;
 
 use crate::timeline::SimTimeline;
@@ -27,10 +27,10 @@ static REWOUND: RewindMarker = RewindMarker::new();
 
 /// Refuse the `/clock` sample `to`, which `node` read after it applied `from_nanos`, and
 /// mark the process: the node it creates next starts on the new timeline.
-pub(crate) fn refuse_clock_rewind(node: &str, from_nanos: u64, to: ClockRead) -> HyphaStatus {
+pub(crate) fn refuse_clock_rewind(node: &str, from_nanos: u64, to: ClockRead) -> Error {
     REWOUND.note(to.sent_nanos);
     log::warn!(target: "hypha", "hypha: '{node}' saw /clock go back from {from_nanos} ns to {} ns: nothing rewinds in place; the run ends, and the process builds its node again for a backward seek", to.nanos);
-    HyphaStatus::ClockRewound
+    Error::ClockRewound
 }
 
 /// The send time of the `/clock` sample that rewound this process, once: for the node it

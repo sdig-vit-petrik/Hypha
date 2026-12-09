@@ -3,17 +3,17 @@
 use std::os::raw::c_char;
 use std::sync::Arc;
 
+use crate::HyphaStatus;
 use crate::boundary::{
     borrow_bytes_mut, borrow_slice, borrow_str, handle_ref, take_box, try_guard, write_out,
     write_text,
 };
+use crate::value_types::HyphaNodeCheck;
 use hypha_core::message::EncodeInto;
 use hypha_node::safe::{
-    HyphaNode, HyphaNodeCheck, ListedNode, ListedServicePort, check_row, list_nodes,
-    list_service_ports, node_create, node_destroy, node_name, node_ok, node_set_checks,
-    node_shutdown, node_state,
+    HyphaNode, ListedNode, ListedServicePort, check_row, list_nodes, list_service_ports,
+    node_create, node_destroy, node_name, node_ok, node_set_checks, node_shutdown, node_state,
 };
-use hypha_node::status::HyphaStatus;
 
 /// Write the name of `node` (`node.name` when the parameter file sets it) to `out`.
 /// `TooLarge` when `capacity` is too small; `out_len` then holds the length, and no

@@ -5,9 +5,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hypha_node::HyphaStatus;
 use hypha_node::cycle::HyphaCycleInputMode::Queued;
 use hypha_node::safe::{CallbackAction, HyphaInputSource, HyphaPublisher};
+use hypha_node::status::Error;
 
 use crate::common::{Bus, Cycle, MS, run, run_until, send, send_at, set_clock, source, stepping};
 
@@ -91,5 +91,5 @@ fn a_clock_that_goes_back_ends_the_run_of_a_triggered_cycle() {
     let set = lease.waitset().expect("the WaitSet");
     assert_eq!(run(set, MS).status, 0);
     set_clock(500 * SECOND);
-    assert_eq!(run(set, 20 * MS).status, HyphaStatus::ClockRewound as i32);
+    assert_eq!(run(set, 20 * MS).status, Error::ClockRewound as i32);
 }

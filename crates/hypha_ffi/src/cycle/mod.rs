@@ -3,6 +3,7 @@
 use std::os::raw::c_char;
 use std::sync::{Arc, Weak};
 
+use crate::HyphaStatus;
 use crate::boundary::{borrow_str, read_in, try_guard, write_out};
 use crate::replay::{cycle_expect_participant, cycle_set_clock_driver};
 use crate::waitset::{ClaimedWaitSet, waitset_here};
@@ -12,7 +13,6 @@ use hypha_node::safe::{
     CallbackAction, CycleId, CycleSnapshots, Error, HyphaWaitSet, StepStart, WaitSetShared,
     cycle_binding, cycle_health, cycle_step_close, cycle_step_open, mint_token,
 };
-use hypha_node::status::HyphaStatus;
 
 mod image;
 mod registration;
@@ -280,7 +280,7 @@ pub unsafe fn cycle_tick_close(
     };
     let answer = match result {
         HyphaStatus::Ok => CallbackAction::Continue,
-        status => CallbackAction::Fail(Error::from_status(status)),
+        status => CallbackAction::Fail(Error::from(status)),
     };
     match cycle_step_close(&set, id, answer) {
         CallbackAction::Fail(error) => HyphaStatus::from(error),

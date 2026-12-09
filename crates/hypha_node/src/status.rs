@@ -2,74 +2,59 @@
 
 use hypha_core::port::PortError;
 
-/// What a call reports back.
+/// Why a safe call of this crate failed: one variant per status code but 0 (`Ok`).
 ///
-/// Only [`HyphaStatus::Ok`] means an output parameter was filled.
-#[repr(i32)]
+/// Each variant has the number of its status, so `error as i32` is the status code too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HyphaStatus {
-    /// The call succeeded.
-    Ok = 0,
-    /// A pointer was null, or a length made no sense.
+pub enum Error {
+    /// Status code 1.
     InvalidArgument = 1,
-    /// The topic name was empty or refused.
+    /// Status code 2.
     InvalidTopic = 2,
-    /// No buffer was free. The caller drops this message.
+    /// Status code 3.
     PoolExhausted = 3,
-    /// The subscriber holds its maximum number of received samples.
+    /// Status code 8.
     BorrowLimit = 8,
-    /// The requested buffer is larger than the transport carries.
+    /// Status code 4.
     TooLarge = 4,
-    /// The endpoint is closed.
+    /// Status code 5.
     Disconnected = 5,
-    /// The transport failed for a reason of its own.
+    /// Status code 6.
     Backend = 6,
-    /// A foreign callback threw, or returned this status. The call did nothing.
+    /// Status code 7.
     Panic = 7,
-    /// The received-sample frame is not an hypha frame.
+    /// Status code 9.
     InvalidFrame = 9,
-    /// Owning receive and `WaitSet` dispatch were mixed on one subscriber.
+    /// Status code 10.
     InvalidOperation = 10,
-    /// A required service, schema record, or capability was not available.
+    /// Status code 11.
     NotAvailable = 11,
-    /// A schema record failed parsing, validation, or hash checking.
+    /// Status code 12.
     InvalidSchema = 12,
-    /// An operation was rejected because a fixed resource limit was reached.
+    /// Status code 13.
     ResourceLimit = 13,
-    /// The frame CRC-32C does not match the sample header, payload and topic.
+    /// Status code 15.
     CorruptPayload = 15,
-    /// The frame sequence was not newer than the last one from its publisher.
+    /// Status code 16.
     SequenceGap = 16,
-    /// Static endpoint `QoS` does not match the topic service.
+    /// Status code 17.
     QosMismatch = 17,
-    /// Monotonic or simulation timeout elapsed.
+    /// Status code 18.
     Timeout = 18,
-    /// Operation invoked in invalid state.
+    /// Status code 20.
     InvalidState = 20,
-    /// A `/clock` sample went below the node's last one: a run of a `WaitSet` on simulated
-    /// time ends with it, whatever it dispatches (cycles, plain timers, plain
-    /// subscriptions); a command-line tool's node is exempt. The process restarts.
+    /// Status code 22.
     ClockRewound = 22,
-    /// The application asked for its run to fail (`hypha_waitset_request_failure`).
+    /// Status code 23.
     ApplicationFailed = 23,
-    /// The publisher's callers already hold all its loans (its loan count). Nothing was
-    /// taken from the pool: send or drop a held loan, then ask again.
+    /// Status code 24.
     LoanLimit = 24,
 }
 
-impl HyphaStatus {
-    /// Whether `code` is the value of a status, `Ok` included.
-    #[must_use]
-    pub const fn is_status(code: i32) -> bool {
-        // `from_i32` reads a code that names no status as `Backend`, whose own code is 6.
-        Self::from_i32(code) as i32 == code
-    }
-
-    /// Convert an integer error code back into an [`HyphaStatus`].
-    #[must_use]
-    pub const fn from_i32(val: i32) -> Self {
-        match val {
-            0 => Self::Ok,
+impl Error {
+    /// The error a status code stands for: `Backend` for a code that names no error.
+    pub(crate) const fn from_code(code: i32) -> Self {
+        match code {
             1 => Self::InvalidArgument,
             2 => Self::InvalidTopic,
             3 => Self::PoolExhausted,
@@ -91,92 +76,6 @@ impl HyphaStatus {
             23 => Self::ApplicationFailed,
             24 => Self::LoanLimit,
             _ => Self::Backend,
-        }
-    }
-}
-
-/// Why a safe call of this crate failed: one variant per status but [`HyphaStatus::Ok`].
-///
-/// Each variant has the number of its status, so `error as i32` is the status code too.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(i32)]
-pub enum Error {
-    /// See [`HyphaStatus::InvalidArgument`].
-    InvalidArgument = 1,
-    /// See [`HyphaStatus::InvalidTopic`].
-    InvalidTopic = 2,
-    /// See [`HyphaStatus::PoolExhausted`].
-    PoolExhausted = 3,
-    /// See [`HyphaStatus::BorrowLimit`].
-    BorrowLimit = 8,
-    /// See [`HyphaStatus::TooLarge`].
-    TooLarge = 4,
-    /// See [`HyphaStatus::Disconnected`].
-    Disconnected = 5,
-    /// See [`HyphaStatus::Backend`].
-    Backend = 6,
-    /// See [`HyphaStatus::Panic`].
-    Panic = 7,
-    /// See [`HyphaStatus::InvalidFrame`].
-    InvalidFrame = 9,
-    /// See [`HyphaStatus::InvalidOperation`].
-    InvalidOperation = 10,
-    /// See [`HyphaStatus::NotAvailable`].
-    NotAvailable = 11,
-    /// See [`HyphaStatus::InvalidSchema`].
-    InvalidSchema = 12,
-    /// See [`HyphaStatus::ResourceLimit`].
-    ResourceLimit = 13,
-    /// See [`HyphaStatus::CorruptPayload`].
-    CorruptPayload = 15,
-    /// See [`HyphaStatus::SequenceGap`].
-    SequenceGap = 16,
-    /// See [`HyphaStatus::QosMismatch`].
-    QosMismatch = 17,
-    /// See [`HyphaStatus::Timeout`].
-    Timeout = 18,
-    /// See [`HyphaStatus::InvalidState`].
-    InvalidState = 20,
-    /// See [`HyphaStatus::ClockRewound`].
-    ClockRewound = 22,
-    /// See [`HyphaStatus::ApplicationFailed`].
-    ApplicationFailed = 23,
-    /// See [`HyphaStatus::LoanLimit`].
-    LoanLimit = 24,
-}
-
-impl Error {
-    /// The error a status of a lower layer stands for. A status that is not an
-    /// error is `Backend`: the lower layer broke its contract.
-    #[must_use]
-    pub const fn from_status(status: HyphaStatus) -> Self {
-        Self::from_code(status as i32)
-    }
-
-    /// See [`Error::from_status`]; `code` is a `HyphaStatus` value.
-    pub(crate) const fn from_code(code: i32) -> Self {
-        match HyphaStatus::from_i32(code) {
-            HyphaStatus::Ok | HyphaStatus::Backend => Self::Backend,
-            HyphaStatus::InvalidArgument => Self::InvalidArgument,
-            HyphaStatus::InvalidTopic => Self::InvalidTopic,
-            HyphaStatus::PoolExhausted => Self::PoolExhausted,
-            HyphaStatus::BorrowLimit => Self::BorrowLimit,
-            HyphaStatus::TooLarge => Self::TooLarge,
-            HyphaStatus::Disconnected => Self::Disconnected,
-            HyphaStatus::Panic => Self::Panic,
-            HyphaStatus::InvalidFrame => Self::InvalidFrame,
-            HyphaStatus::InvalidOperation => Self::InvalidOperation,
-            HyphaStatus::NotAvailable => Self::NotAvailable,
-            HyphaStatus::InvalidSchema => Self::InvalidSchema,
-            HyphaStatus::ResourceLimit => Self::ResourceLimit,
-            HyphaStatus::CorruptPayload => Self::CorruptPayload,
-            HyphaStatus::SequenceGap => Self::SequenceGap,
-            HyphaStatus::QosMismatch => Self::QosMismatch,
-            HyphaStatus::Timeout => Self::Timeout,
-            HyphaStatus::InvalidState => Self::InvalidState,
-            HyphaStatus::ClockRewound => Self::ClockRewound,
-            HyphaStatus::ApplicationFailed => Self::ApplicationFailed,
-            HyphaStatus::LoanLimit => Self::LoanLimit,
         }
     }
 }
@@ -230,34 +129,6 @@ impl From<hypha_core::frame_validation::FrameRejection> for Error {
             FrameRejection::CorruptPayload => Self::CorruptPayload,
             FrameRejection::SchemaMismatch => Self::InvalidSchema,
             FrameRejection::Sequence => Self::SequenceGap,
-        }
-    }
-}
-
-impl From<Error> for HyphaStatus {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::InvalidArgument => Self::InvalidArgument,
-            Error::InvalidTopic => Self::InvalidTopic,
-            Error::PoolExhausted => Self::PoolExhausted,
-            Error::BorrowLimit => Self::BorrowLimit,
-            Error::TooLarge => Self::TooLarge,
-            Error::Disconnected => Self::Disconnected,
-            Error::Backend => Self::Backend,
-            Error::Panic => Self::Panic,
-            Error::InvalidFrame => Self::InvalidFrame,
-            Error::InvalidOperation => Self::InvalidOperation,
-            Error::NotAvailable => Self::NotAvailable,
-            Error::InvalidSchema => Self::InvalidSchema,
-            Error::ResourceLimit => Self::ResourceLimit,
-            Error::CorruptPayload => Self::CorruptPayload,
-            Error::SequenceGap => Self::SequenceGap,
-            Error::QosMismatch => Self::QosMismatch,
-            Error::Timeout => Self::Timeout,
-            Error::InvalidState => Self::InvalidState,
-            Error::ClockRewound => Self::ClockRewound,
-            Error::ApplicationFailed => Self::ApplicationFailed,
-            Error::LoanLimit => Self::LoanLimit,
         }
     }
 }
@@ -339,26 +210,11 @@ impl From<hypha_cycle::CycleError> for Error {
     }
 }
 
-impl From<PortError> for HyphaStatus {
-    fn from(cause: PortError) -> Self {
-        Self::from(Error::from(cause))
-    }
-}
-
-/// The status of a safe call's result: `Ok`, or the status of its error.
-#[must_use]
-pub fn status_of(result: Result<(), Error>) -> HyphaStatus {
-    match result {
-        Ok(()) => HyphaStatus::Ok,
-        Err(error) => HyphaStatus::from(error),
-    }
-}
-
 #[cfg(test)]
 mod error_code_tests {
     use hypha_core::port::PortError;
 
-    use super::{Error, HyphaStatus};
+    use super::Error;
 
     const EVERY_ERROR: [Error; 21] = [
         Error::InvalidArgument,
@@ -385,22 +241,13 @@ mod error_code_tests {
     ];
 
     #[test]
-    fn an_error_cast_to_a_number_is_its_status_code() {
+    fn an_error_cast_to_a_number_reads_back_as_itself() {
         for error in EVERY_ERROR {
-            assert_eq!(error as i32, HyphaStatus::from(error) as i32, "{error:?}");
             assert_eq!(Error::from_code(error as i32), error, "{error:?}");
+            assert_eq!(Error::from_status_code(error as i32), Some(error), "{error:?}");
         }
-    }
-
-    #[test]
-    fn a_code_is_a_status_only_when_it_reads_back_as_itself() {
-        for error in EVERY_ERROR {
-            assert!(HyphaStatus::is_status(error as i32), "{error:?}");
-        }
-        assert!(HyphaStatus::is_status(0));
-        for code in [-1, 14, 19, 21, 25, 999, i32::MIN, i32::MAX] {
-            assert!(!HyphaStatus::is_status(code), "{code}");
-        }
+        assert_eq!(Error::from_status_code(0), None);
+        assert_eq!(Error::from_status_code(14), Some(Error::Backend));
     }
 
     #[test]

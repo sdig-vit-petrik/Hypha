@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 
+use crate::HyphaStatus;
 use crate::boundary::handle_mut;
 use crate::boundary::{require_non_null, try_guard, write_out};
 use crate::step_cycle::harness;
@@ -19,7 +20,6 @@ use hypha_node::safe::{
     emission_set_deadline, image_alive, image_binding, image_held, image_reject_sample,
     image_sample, mint_token, token_was_minted,
 };
-use hypha_node::status::HyphaStatus;
 
 use super::types::{HyphaCycleBindingView, HyphaCycleSampleView};
 

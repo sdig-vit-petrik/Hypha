@@ -8,8 +8,8 @@ use hypha_msgs::hypha_msgs::NodeState;
 use hypha_wire::frame::MAX_PAYLOAD_LEN;
 
 use crate::node::HyphaNode;
-use crate::qos::{Declaration, HyphaQos, read_declaration};
-use crate::status::{Error, HyphaStatus};
+use crate::qos::Declaration;
+use crate::status::Error;
 
 pub(crate) type BackendPublisher = crate::backend::Publisher;
 pub(crate) type BackendLoan = crate::backend::Loan;
@@ -42,26 +42,6 @@ fn payload_bound(port_bound: Option<usize>) -> usize {
     port_bound.map_or(MAX_PAYLOAD_LEN, |bound| bound.min(MAX_PAYLOAD_LEN))
 }
 
-/// Endpoint options of a publisher, passed to `hypha_publish_with_qos`.
-///
-/// The payload bound is `qos.max_payload_dynamic`: zero is growable, and a fixed-size
-/// type is bounded to its exact encoded size. A bound that does not fit `size_t` is
-/// `HYPHA_STATUS_INVALID_ARGUMENT`; a larger loan or publish fails with
-/// `HYPHA_STATUS_TOO_LARGE` and sends nothing. A growable publisher's first slot size is
-/// `qos.initial_payload`, 4096 bytes when zero.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct HyphaPublisherOptions {
-    /// Non-zero enables late-joiner replay.
-    pub latch: i32,
-    /// Samples this publisher may hold on loan at once. Zero selects the framework
-    /// default, `PUBLISHER_LOANED_SAMPLES` (2). A value that does not fit is
-    /// `HYPHA_STATUS_RESOURCE_LIMIT`.
-    pub loaned_samples: u32,
-    /// The service policy this publisher declares, and its payload bound.
-    pub qos: HyphaQos,
-}
-
 /// What `open_publisher` opens a publisher with, once the options are read.
 pub struct PublisherSettings {
     /// True when the publisher latches its samples.
@@ -70,17 +50,6 @@ pub struct PublisherSettings {
     pub loaned_samples: u32,
     /// The service policy and payload bound of the publisher.
     pub declaration: Declaration,
-}
-
-impl PublisherSettings {
-    /// The settings `options` gives; `qos_name` is the text of `options.qos.name`.
-    ///
-    /// # Errors
-    /// `InvalidArgument` for a declaration in `options.qos` that `read_declaration` refuses.
-    pub fn from_options(options: &HyphaPublisherOptions, qos_name: &str) -> Result<Self, Error> {
-        let declaration = read_declaration(&options.qos, qos_name)?;
-        Ok(Self { latch: options.latch != 0, loaned_samples: options.loaned_samples, declaration })
-    }
 }
 
 /// The node's own report topics and the one type each carries.
@@ -202,16 +171,16 @@ pub fn publisher_min_subscriber_buffer(publisher: &HyphaPublisher) -> usize {
 pub(crate) fn send_frame_with(
     publisher: &HyphaPublisher,
     payload_len: usize,
-    write: impl FnOnce(&mut [u8]) -> Result<(), HyphaStatus>,
-) -> Result<(), HyphaStatus> {
+    write: impl FnOnce(&mut [u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
     let mut loan =
         crate::loan::lend_frame_or_gap(publisher, payload_len, crate::loan::Fill::Unwritten)?;
-    let payload = loan.payload_mut().ok_or(HyphaStatus::Backend)?;
+    let payload = loan.payload_mut().ok_or(Error::Backend)?;
     if payload.len() != payload_len {
         // COVERAGE: the transport lends a slot that holds at least the bytes asked for, so the
         // payload is exactly `payload_len` long; a transport that lent less would give
         // `Backend` here and the loan would be dropped unsent.
-        return Err(HyphaStatus::Backend);
+        return Err(Error::Backend);
     }
     write(payload)?;
     loan.send_frame()?;

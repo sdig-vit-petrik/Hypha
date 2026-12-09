@@ -59,9 +59,9 @@ pub fn clock_advance_sim_time(delta_nanos: i64) -> Result<(), Error> {
 
 /// Refuse a rewind of simulated time to `now_nanos` seen by `subject` (a cycle or a timer).
 #[must_use]
-pub fn refuse_rewind(subject: &str, now_nanos: i64) -> crate::status::HyphaStatus {
+pub fn refuse_rewind(subject: &str, now_nanos: i64) -> crate::status::Error {
     log::error!(target: "hypha", "hypha: {subject} saw simulated time go back to {now_nanos} ns: a running cycle never rewinds; the run ends, and the process builds its node again for a backward seek");
-    crate::status::HyphaStatus::ClockRewound
+    crate::status::Error::ClockRewound
 }
 
 /// Map a clock change that the registry refused to an error.

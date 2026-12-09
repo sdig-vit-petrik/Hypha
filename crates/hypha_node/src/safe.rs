@@ -34,7 +34,7 @@ pub use crate::loan::{
     HyphaLoan, loan_send, loan_shrink, publisher_loan_frame, publisher_reserve_frame,
 };
 pub use crate::node::{HyphaNode, node_create, node_destroy, node_name, node_ok, node_shutdown};
-pub use crate::node_checks::{HyphaNodeCheck, check_row, node_set_checks};
+pub use crate::node_checks::{check_row, node_set_checks};
 pub use crate::node_discovery::{
     GraphWatch, ListedNode, ListedServicePort, graph_watch, list_nodes, list_service_ports,
 };
@@ -45,7 +45,7 @@ pub use crate::publisher::{
     HyphaPublisher, PublisherSettings, publish_with_qos, publisher_min_subscriber_buffer,
     publisher_subscriber_count,
 };
-pub use crate::qos::Declaration;
+pub use crate::qos::{Declaration, QosSettings, read_declaration};
 pub use crate::sample::{HyphaReceivedSample, sample_identity, sample_payload};
 pub use crate::schema::{schema_lookup, schema_resolve_hash, schema_resolve_hash_now};
 pub use crate::status::{CallbackAction, Error};

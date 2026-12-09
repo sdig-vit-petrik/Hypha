@@ -187,7 +187,7 @@ impl Timeline for SimTimeline {
                 && read.nanos < newest.nanos
             {
                 let rewound = restart::refuse_clock_rewind(name, newest.nanos, read);
-                return Err(Error::from_status(rewound));
+                return Err(rewound);
             }
             apply_clock_read(read)?;
             self.record_read(read);
@@ -223,7 +223,7 @@ impl Timeline for SimTimeline {
     /// Open the progress publisher, so that an upstream is visible to its downstream
     /// before its first report.
     fn commit(&self, node: &HyphaNode) -> Result<(), Error> {
-        self.ensure_publisher(node).map_err(Error::from_status)
+        self.ensure_publisher(node)
     }
 }
 

@@ -5,11 +5,11 @@
 
 use std::os::raw::c_char;
 
+use crate::HyphaStatus;
 use crate::cycle::{HyphaCycleBindingOptions, HyphaCycleBindingView};
 use hypha_node::safe::{
     HyphaConfig, HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create,
 };
-use hypha_node::status::HyphaStatus;
 
 use crate::boundary::{
     borrow_bytes, borrow_slice, borrow_str, handle_mut, handle_ref, read_in, take_box, try_guard,

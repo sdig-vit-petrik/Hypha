@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use hypha_node::HyphaStatus;
 use hypha_node::safe::{
     self, CallbackAction, Error, HyphaWaitSet, HyphaWaitSetRunReport, Next, WorkKind,
 };
@@ -92,7 +91,7 @@ fn a_timer_follows_a_forward_jump_on_the_next_turn_and_a_rewind_ends_the_run() {
     assert_eq!(calls.swap(0, Ordering::SeqCst), 1, "the timer follows a forward jump");
     set_clock(5_000_000_000);
     let report = run(set, 150 * MS);
-    assert_eq!(report.status, HyphaStatus::ClockRewound as i32, "nothing rewinds in place");
+    assert_eq!(report.status, Error::ClockRewound as i32, "nothing rewinds in place");
     assert_eq!(report.attachment, timer, "the timer that saw it is named");
     assert_eq!(calls.load(Ordering::SeqCst), 0, "the rewind fires nothing");
 }

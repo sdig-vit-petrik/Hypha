@@ -4,7 +4,7 @@
 use hypha_cycle::timer_schedule::callback_deadline;
 
 use super::dispatch::{CallbackDispatcher, fail_with};
-use super::{AttachmentId, HyphaStatus, Progression, Registration, Target};
+use super::{AttachmentId, Progression, Registration, Target};
 use crate::cycle::{Cycle, DrainClock};
 use crate::node::HyphaNode;
 use crate::status::Error;
@@ -31,7 +31,7 @@ impl<'a> StepRunner<'_, 'a> {
     }
 
     /// End the run with `status`.
-    pub fn fail(&mut self, status: impl Into<HyphaStatus>) -> Progression {
+    pub fn fail(&mut self, status: impl Into<Error>) -> Progression {
         fail_with(self.attachment, status)
     }
 
@@ -79,7 +79,7 @@ impl<'a> CallbackDispatcher<'a> {
             }
             // COVERAGE: `Due::Cycle` is built from a cycle registration in the same turn;
             // another kind fails the run with InvalidState.
-            _ => Err(fail_with(attachment, HyphaStatus::InvalidState)),
+            _ => Err(fail_with(attachment, Error::InvalidState)),
         };
         *self.registrations = registrations;
         outcome
@@ -108,7 +108,7 @@ impl CycleClock for HostRate {
         now: hypha_time::Time,
         node: &HyphaNode,
         cycle: &Cycle,
-    ) -> Result<bool, HyphaStatus> {
+    ) -> Result<bool, Error> {
         self.due = None;
         if super::dispatch::before_first_clock(node, self.run_anchored) {
             // COVERAGE: a host rate clock is attached only when the process is on host time,
@@ -132,7 +132,7 @@ impl CycleClock for HostRate {
         }
         // The step learns the deadline it runs for, as the argument of its call (#281).
         let deadline = callback_deadline(scheduled, missed, self.timer.period().nanos())
-            .ok_or(HyphaStatus::InvalidState)?;
+            .ok_or(Error::InvalidState)?;
         self.due = Some((deadline, missed));
         Ok(true)
     }
