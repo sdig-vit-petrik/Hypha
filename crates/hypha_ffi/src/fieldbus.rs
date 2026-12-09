@@ -6,13 +6,13 @@
 
 use std::os::raw::c_char;
 
+use crate::HyphaStatus;
 use hypha_node::safe::{
     HyphaFieldbusManifest, HyphaFieldbusPlan, HyphaNode, fieldbus_endpoint_param_info,
     fieldbus_execute_rx, fieldbus_execute_tx, fieldbus_field_info, fieldbus_manifest_info,
     fieldbus_manifest_load, fieldbus_plan_compile, fieldbus_plan_health, fieldbus_plan_info,
     fieldbus_route_info,
 };
-use hypha_node::status::HyphaStatus;
 
 use crate::fieldbus_types::{
     HyphaFieldbusEndpointParamInfo, HyphaFieldbusFieldInfo, HyphaFieldbusHealth,

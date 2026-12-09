@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use hypha_node::HyphaStatus;
+use hypha_node::status::Error;
 use hypha_sdk::{BusNode, PublisherOptions, RawSubscriber, SubscriberOptions, WaitSet};
 use hypha_testkit::unique_name;
 
@@ -26,7 +26,7 @@ fn drain(subscriber: &mut RawSubscriber) -> Drain {
     loop {
         let received = subscriber.try_receive();
         let status = received.as_ref().err().map(|error| error.status());
-        if status == Some(HyphaStatus::SequenceGap as i32) {
+        if status == Some(Error::SequenceGap as i32) {
             result.refused = result.refused.saturating_add(1);
             continue;
         }

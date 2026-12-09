@@ -7,7 +7,7 @@
 //!
 //! `hypha_waitset_request_stop` is idempotent and always records the stop, even before
 //! the run starts; the run consumes it, so a stop never carries into a later run. It
-//! returns [`HyphaStatus::InvalidState`] when no run was in progress, which is not a refusal.
+//! returns `InvalidState` when no run was in progress, which is not a refusal.
 //!
 //! `hypha_waitset_request_failure` records the failure, then requests the stop. The run that
 //! ends while it is recorded reports `HYPHA_RUN_REASON_RUNTIME_FAILED` with status
@@ -25,7 +25,7 @@ use super::work::WorkItem;
 use super::{
     CallbackDispatcher, DispatchCore, Duration, Error, HYPHA_RUN_REASON_DEADLINE,
     HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED,
-    HyphaAttachmentId, HyphaStatus, HyphaWaitSet, HyphaWaitSetRunReport, IN_DISPATCH, Progression,
+    HyphaAttachmentId, HyphaWaitSet, HyphaWaitSetRunReport, IN_DISPATCH, Progression,
     SampleDelivery, StopReason, in_dispatch,
 };
 use crate::backend::waitset::{Next as NativeNext, RunLoop, WaitSet};
@@ -364,19 +364,21 @@ fn end_run(set: &HyphaWaitSet, report: RunReport) -> HyphaWaitSetRunReport {
     let failure_requested = set.shared.take_failure();
     let (reason, status, attachment) = match report.reason {
         _ if failure_requested => {
-            (HYPHA_RUN_REASON_RUNTIME_FAILED, HyphaStatus::ApplicationFailed, 0)
+            (HYPHA_RUN_REASON_RUNTIME_FAILED, Error::ApplicationFailed as i32, 0)
         }
-        StopReason::Requested => (HYPHA_RUN_REASON_STOPPED, HyphaStatus::Ok, 0),
-        StopReason::Deadline => (HYPHA_RUN_REASON_DEADLINE, HyphaStatus::Ok, 0),
+        StopReason::Requested => (HYPHA_RUN_REASON_STOPPED, 0, 0),
+        StopReason::Deadline => (HYPHA_RUN_REASON_DEADLINE, 0, 0),
         StopReason::RuntimeFailed => match report.error {
-            Some(PortError::Callback { attachment, status }) => {
-                (HYPHA_RUN_REASON_RUNTIME_FAILED, HyphaStatus::from_i32(status), attachment)
-            }
+            Some(PortError::Callback { attachment, status }) => (
+                HYPHA_RUN_REASON_RUNTIME_FAILED,
+                Error::from_status_code(status).map_or(0, |error| error as i32),
+                attachment,
+            ),
             // COVERAGE: a run fails without a callback failure only when the native wait itself
             // fails, which only a faulty transport does; the report then names its status.
             _ => (
                 HYPHA_RUN_REASON_RUNTIME_FAILED,
-                report.error.map_or(HyphaStatus::Backend, HyphaStatus::from),
+                report.error.map_or(Error::Backend, Error::from) as i32,
                 report.attachment.unwrap_or(0),
             ),
         },
@@ -384,7 +386,7 @@ fn end_run(set: &HyphaWaitSet, report: RunReport) -> HyphaWaitSetRunReport {
         // that fails to start, which only a faulty transport does; the report then names the status.
         StopReason::SetupFailed => (
             HYPHA_RUN_REASON_SETUP_FAILED,
-            report.error.map_or(HyphaStatus::Backend, HyphaStatus::from),
+            report.error.map_or(Error::Backend, Error::from) as i32,
             report.attachment.unwrap_or(0),
         ),
     };
@@ -395,7 +397,7 @@ fn end_run(set: &HyphaWaitSet, report: RunReport) -> HyphaWaitSetRunReport {
         node.timeline.leave(node, set.id());
     }
     set.shared.release_claim();
-    HyphaWaitSetRunReport { reason, status: status as i32, attachment, slow_callbacks }
+    HyphaWaitSetRunReport { reason, status, attachment, slow_callbacks }
 }
 
 /// The next item of the run of `set`, or its end. The first call of a run opens it, with

@@ -98,7 +98,7 @@ fn a_wildcard_subscription_ends_the_run_with_the_answer_of_its_callback() {
     assert_eq!(stopped.reason, safe::HYPHA_RUN_REASON_STOPPED);
     let failed = wildcard_run("wildcard_fail", CallbackAction::Fail(Error::Backend));
     assert_eq!(failed.reason, safe::HYPHA_RUN_REASON_RUNTIME_FAILED);
-    assert_eq!(failed.status, hypha_node::HyphaStatus::Backend as i32);
+    assert_eq!(failed.status, hypha_node::status::Error::Backend as i32);
 }
 
 #[test]

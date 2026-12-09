@@ -7,7 +7,6 @@
 //! `definition` is then not read. A definition needs `data_type` and a valid
 //! `expected_md5`, or the call returns `InvalidSchema`.
 
-use std::os::raw::c_char;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -24,7 +23,6 @@ use hypha_core::frame_validation::FrameValidator;
 use hypha_core::port::{QosRequest, TopicSpec};
 use loan_budget::LoanBudget;
 
-use crate::qos::HyphaQos;
 use crate::status::Error;
 
 type BackendSubscriber = crate::backend::Subscriber;
@@ -43,23 +41,6 @@ pub(crate) const MODE_FRAMEWORK: u8 = 4;
 /// The refused-frame warning: one line per subscriber per second.
 pub(crate) const REJECTION_REPORT_NANOS: u64 = 1_000_000_000;
 
-/// Identity joined from the subscription topic and the frame header.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct HyphaSampleIdentity {
-    /// Subscription topic bytes.
-    pub topic: *const c_char,
-    /// Topic byte count.
-    pub topic_len: usize,
-    /// Host monotonic time, in nanoseconds, at which the publisher sent the frame.
-    pub transport_sent_nanos: u64,
-    /// Framework time, in nanoseconds, at which the publisher sent the frame: simulated
-    /// time on a sim-time node, and wall time otherwise.
-    pub framework_sent_nanos: u64,
-    /// 64-bit schema hash prefix from MD5.
-    pub schema_hash: u64,
-}
-
 /// The identity of one received frame, borrowed from the sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameIdentity<'a> {
@@ -71,21 +52,6 @@ pub struct FrameIdentity<'a> {
     pub framework_sent_nanos: u64,
     /// 64-bit schema hash prefix from MD5.
     pub schema_hash: u64,
-}
-
-impl HyphaSampleIdentity {
-    /// The C view of `identity`, which borrows its topic.
-    #[must_use]
-    pub fn from_view(identity: &FrameIdentity<'_>) -> Self {
-        let topic = identity.topic.as_bytes();
-        Self {
-            topic: topic.as_ptr().cast::<c_char>(),
-            topic_len: topic.len(),
-            transport_sent_nanos: identity.transport_sent_nanos,
-            framework_sent_nanos: identity.framework_sent_nanos,
-            schema_hash: identity.schema_hash,
-        }
-    }
 }
 
 /// A receiving endpoint. Opaque to the caller.
@@ -247,27 +213,9 @@ impl ReceiveFailure {
     }
 }
 
-/// The SDK default of `HyphaSubscriberOptions::no_publisher_warning_after_nanos`: 5 s.
+/// The SDK default of `SubscriberSettings::no_publisher_warning_after_nanos`: 5 s.
 /// The ABI value zero disables the warning.
 pub const HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS: u64 = 5_000_000_000;
-
-/// Endpoint and resource options of a subscriber, passed to `hypha_subscribe_typed`.
-///
-/// `qos` declares the service policy the topic must carry, or none. Its payload bound
-/// does not apply to a subscriber.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct HyphaSubscriberOptions {
-    /// Number of pending samples retained for this subscriber. Zero selects the
-    /// service's maximum depth. A depth above the service's `max_depth` is refused
-    /// with `HYPHA_STATUS_RESOURCE_LIMIT`.
-    pub depth: usize,
-    /// Warn once after this many nanoseconds without a connected publisher. Zero disables it.
-    /// A wildcard pattern never warns.
-    pub no_publisher_warning_after_nanos: u64,
-    /// The service policy this subscriber declares, or none.
-    pub qos: HyphaQos,
-}
 
 /// The message identity a subscriber names: type, accepted MD5 and definition.
 #[derive(Debug, Clone, Copy)]
@@ -280,7 +228,7 @@ pub struct SubscriberIdentity<'a> {
     pub definition: &'a str,
 }
 
-/// The endpoint and resource options of a subscriber, as `HyphaSubscriberOptions` reads.
+/// The endpoint and resource options of a subscriber.
 #[derive(Debug, Clone)]
 pub struct SubscriberSettings {
     /// Pending samples retained. Zero selects the service's maximum depth.
@@ -510,7 +458,6 @@ pub fn subscriber_receive(
 /// The counters of one subscriber, as `hypha_subscriber_counters` writes them: seven
 /// `uint64_t`, 56 bytes, owned by the caller, with nothing to destroy. Every counter but
 /// `loan_budget` and `loan_held` only grows, and wraps.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaSubscriberCounters {
     /// `sequence_gap`: frames refused because their sequence was not newer

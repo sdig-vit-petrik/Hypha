@@ -18,6 +18,7 @@ mod boundary;
 mod clock;
 mod config;
 mod cycle;
+mod endpoint_types;
 mod fieldbus;
 mod fieldbus_types;
 mod loan;
@@ -25,8 +26,10 @@ mod log;
 mod node;
 mod publisher;
 mod replay;
+mod status;
 mod step_cycle;
 mod subscriber;
+mod value_types;
 pub mod waitset;
 
 pub use abi::{
@@ -85,9 +88,7 @@ pub use hypha_node::cycle::{HyphaInputSource, HyphaStep};
 pub use hypha_node::fieldbus::{HyphaFieldbusManifest, HyphaFieldbusPlan};
 
 pub use hypha_node::loan::HyphaLoan;
-pub use hypha_node::log::{HyphaLogLevel, HyphaLogModule};
 pub use hypha_node::node::HyphaNode;
-pub use hypha_node::node_checks::HyphaNodeCheck;
 pub use hypha_node::safe::HyphaStepCycle;
 pub use loan::{
     hypha_loan_drop, hypha_loan_send, hypha_loan_shrink, hypha_publisher_loan_frame,
@@ -101,16 +102,16 @@ pub use node::{
     hypha_node_state, hypha_topic_validate_public_name,
 };
 
-pub use hypha_node::parameter_parse::{HyphaConfigValue, HyphaNumberConstraint, HyphaParamResult};
-pub use hypha_node::publisher::{HyphaPublisher, HyphaPublisherOptions};
-pub use hypha_node::qos::HyphaQos;
-pub use hypha_node::status::HyphaStatus;
-pub use hypha_node::subscriber::{
-    HyphaSampleIdentity, HyphaSubscriber, HyphaSubscriberCounters, HyphaSubscriberOptions,
+pub use endpoint_types::{
+    HyphaPublisherOptions, HyphaQos, HyphaSampleIdentity, HyphaSubscriberCounters,
+    HyphaSubscriberOptions,
 };
+pub use hypha_node::publisher::HyphaPublisher;
+pub use hypha_node::subscriber::HyphaSubscriber;
 pub use publisher::{
     hypha_publish_with_qos, hypha_publisher_destroy, hypha_publisher_subscriber_count,
 };
+pub use status::HyphaStatus;
 pub use step_cycle::{
     HYPHA_STEP_SET_NEVER_ARRIVED, HYPHA_STEP_SET_NOT_STAGNANT, HYPHA_STEP_SET_STAGNANT,
     HYPHA_STEP_SET_STALE, HYPHA_STEP_SET_USABLE, HyphaStepInputSpec, HyphaStepOutputSpec,
@@ -123,9 +124,13 @@ pub use subscriber::{
     hypha_subscribe_typed, hypha_subscriber_counters, hypha_subscriber_destroy,
     hypha_subscriber_missing_sequences, hypha_subscriber_topic,
 };
+pub use value_types::{
+    HyphaConfigValue, HyphaLogLevel, HyphaLogModule, HyphaNodeCheck, HyphaNumberConstraint,
+    HyphaParamResult, HyphaWaitSetRunReport,
+};
 pub use waitset::{
-    HyphaAttachmentId, HyphaDelivery, HyphaWaitSet, HyphaWaitSetRunReport, HyphaWork,
-    hypha_node_default_waitset, hypha_waitset_attach_subscription, hypha_waitset_attach_timer,
-    hypha_waitset_detach, hypha_waitset_done, hypha_waitset_next, hypha_waitset_request_failure,
+    HyphaAttachmentId, HyphaDelivery, HyphaWaitSet, HyphaWork, hypha_node_default_waitset,
+    hypha_waitset_attach_subscription, hypha_waitset_attach_timer, hypha_waitset_detach,
+    hypha_waitset_done, hypha_waitset_next, hypha_waitset_request_failure,
     hypha_waitset_request_stop,
 };

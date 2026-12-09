@@ -1,9 +1,10 @@
 //! When a timer registration is due: a plain timer on the framework clock, a timer
 //! cycle as its clock says, and the rewind that ends the run (FSR-37).
 
-use super::super::{AttachmentId, HyphaNode, HyphaStatus, Instant, Registration, Target};
+use super::super::{AttachmentId, HyphaNode, Instant, Registration, Target};
 use super::{Due, Subject, find_cycle, slow_since};
 use crate::cycle::Cycle;
+use crate::status::Error;
 use hypha_core::dispatch::callback_budget;
 
 /// Start a host timer's periods at the first run turn, not at the attach, and return
@@ -44,7 +45,7 @@ pub(super) fn timer_due(
     id: AttachmentId,
     target: &mut Target,
     now: hypha_time::Time,
-) -> Result<Option<Due>, HyphaStatus> {
+) -> Result<Option<Due>, Error> {
     match *target {
         Target::Timer { ref mut timer, ref mut run_anchored, .. } => {
             plain_due(node, id, timer, run_anchored, now)
@@ -70,7 +71,7 @@ fn plain_due(
     timer: &mut hypha_core::timer::Timer,
     run_anchored: &mut bool,
     now: hypha_time::Time,
-) -> Result<Option<Due>, HyphaStatus> {
+) -> Result<Option<Due>, Error> {
     if before_first_clock(node, *run_anchored) {
         return Ok(None);
     }
@@ -127,7 +128,7 @@ fn refuse_timer_rewind(
     id: AttachmentId,
     timer: &hypha_core::timer::Timer,
     now: hypha_time::Time,
-) -> HyphaStatus {
+) -> Error {
     crate::clock::refuse_rewind(&timer_subject(id, timer.period().nanos()), now.nanos())
 }
 

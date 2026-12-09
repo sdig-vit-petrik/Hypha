@@ -3,18 +3,17 @@
 use std::os::raw::c_char;
 use std::sync::Arc;
 
+use crate::HyphaStatus;
 use crate::boundary::{
-    borrow_str, handle_ref, qos_name, read_in, require_non_null, try_guard, write_out, write_text,
+    borrow_str, handle_ref, read_in, require_non_null, try_guard, write_out, write_text,
 };
-use hypha_node::qos::read_declaration;
+use crate::endpoint_types::{HyphaSampleIdentity, HyphaSubscriberCounters, HyphaSubscriberOptions};
 use hypha_node::safe::SampleDelivery;
+use hypha_node::safe::read_declaration;
 use hypha_node::safe::{
     HyphaNode, HyphaSubscriber, SubscriberIdentity, SubscriberSettings, subscribe_typed,
     subscriber_counters, subscriber_topic,
 };
-use hypha_node::status::HyphaStatus;
-use hypha_node::subscriber::HyphaSampleIdentity;
-use hypha_node::{HyphaSubscriberCounters, HyphaSubscriberOptions};
 
 /// One taken sample of a work item. Its payload and topic are valid until the item is done.
 #[repr(C)]
@@ -43,7 +42,7 @@ impl HyphaDelivery {
         Self {
             payload: delivery.payload.as_ptr(),
             payload_len: delivery.payload.len(),
-            identity: HyphaSampleIdentity::from_view(&delivery.identity),
+            identity: HyphaSampleIdentity::from(&delivery.identity),
             transport_age_nanos: delivery.transport_age_nanos,
         }
     }
@@ -108,8 +107,8 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
         let identity = SubscriberIdentity { data_type, expected_md5, definition };
         // SAFETY: `options.qos.name` points to `name_len` readable bytes (`# Safety` of this
         // function).
-        let qos_name = unsafe { qos_name(&options.qos) }?;
-        let declaration = read_declaration(&options.qos, qos_name)?;
+        let qos = unsafe { options.qos.settings() }?;
+        let declaration = read_declaration(&qos)?;
         let settings = SubscriberSettings {
             depth: options.depth,
             no_publisher_warning_after_nanos: options.no_publisher_warning_after_nanos,
@@ -140,7 +139,7 @@ pub unsafe extern "C" fn hypha_subscriber_counters(
         let endpoint = unsafe { handle_ref(subscriber) }?;
         let counters = subscriber_counters(endpoint);
         // SAFETY: `out` is non-null (checked above) and writable by the caller's contract.
-        unsafe { write_out(out, counters) }
+        unsafe { write_out(out, counters.into()) }
     })
 }
 

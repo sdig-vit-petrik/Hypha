@@ -27,7 +27,7 @@ args = "vertical"
 must_use = ""
 
 [parse]
-# The C types live in hypha_node, with the logic; this crate holds the wrappers.
+# The C types live in this crate; hypha_node holds plain Rust types and the logic.
 parse_deps = true
 include = ["hypha_node"]
 

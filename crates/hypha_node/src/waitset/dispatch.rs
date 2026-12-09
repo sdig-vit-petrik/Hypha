@@ -2,8 +2,8 @@
 
 use super::work::RunState;
 use super::{
-    Answer, AttachmentId, Call, CallbackWarnings, EventOutcome, HyphaNode, HyphaStatus,
-    HyphaWaitSet, Instant, Progression, Registration, Target, Turn,
+    Answer, AttachmentId, Call, CallbackWarnings, EventOutcome, HyphaNode, HyphaWaitSet, Instant,
+    Progression, Registration, Target, Turn,
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::status::{CallbackAction, Error};
@@ -121,7 +121,7 @@ impl CallbackDispatcher<'_> {
             Some(state) => Ok(run(self, state)),
             // COVERAGE: the registration is found by the turn's own lookup just before, and
             // nothing detaches it in between; if it were gone the run would fail with InvalidState.
-            None => Err(fail_with(attachment, HyphaStatus::InvalidState)),
+            None => Err(fail_with(attachment, Error::InvalidState)),
         };
         *self.registrations = registrations;
         outcome
@@ -225,8 +225,8 @@ pub(super) fn record_action(
 }
 
 /// The decision that fails the run with `status`, for the callback of `attachment`.
-pub(super) fn fail_with(attachment: AttachmentId, status: impl Into<HyphaStatus>) -> Progression {
-    let status: HyphaStatus = status.into();
+pub(super) fn fail_with(attachment: AttachmentId, status: impl Into<Error>) -> Progression {
+    let status: Error = status.into();
     Progression::Fail(hypha_core::port::PortError::Callback { attachment, status: status as i32 })
 }
 

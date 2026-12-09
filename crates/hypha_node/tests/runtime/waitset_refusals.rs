@@ -234,7 +234,7 @@ fn a_next_with_an_item_open_ends_the_run_as_failed_and_a_stale_done_is_refused()
     // The caller asks for more before it gave the sample back: the run fails.
     let report = ended(safe::waitset_next(set, None));
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_RUNTIME_FAILED);
-    assert_eq!(report.status, hypha_node::HyphaStatus::InvalidState as i32);
+    assert_eq!(report.status, hypha_node::status::Error::InvalidState as i32);
     // The item of the ended run is no item of any run: no run is open to take it.
     assert_eq!(safe::waitset_done(set, first, Ok(())), Err(Error::InvalidState));
     assert!(set.shared.claim().is_ok(), "the run released its claim");
@@ -266,7 +266,7 @@ fn a_run_of_one_waitset_refuses_the_run_of_another_on_its_thread() {
     assert!(matches!(safe::waitset_next(other, None), Err(Error::InvalidState)));
     assert_eq!(safe::waitset_done(set, item, Err(Error::Backend)), Ok(()));
     let report = ended(safe::waitset_next(set, None));
-    assert_eq!(report.status, hypha_node::HyphaStatus::Backend as i32);
+    assert_eq!(report.status, hypha_node::status::Error::Backend as i32);
 }
 
 /// What a claim of `shared` made on another thread gave, and the reason it left there.
@@ -342,7 +342,7 @@ fn another_thread_fails_a_running_waitset_with_application_failed() {
         assert_eq!(shared.request_failure(), Ok(true), "a run was in progress");
     });
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_RUNTIME_FAILED);
-    assert_eq!(report.status, hypha_node::HyphaStatus::ApplicationFailed as i32);
+    assert_eq!(report.status, hypha_node::status::Error::ApplicationFailed as i32);
     assert_eq!(report.attachment, 0, "the failure belongs to no registration");
 }
 

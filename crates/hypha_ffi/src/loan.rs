@@ -1,12 +1,12 @@
 //! The C ABI wrappers of `hypha_node::loan`.
 
+use crate::HyphaStatus;
 use crate::boundary::try_guard;
 use crate::boundary::{handle_mut, handle_ref, take_box, write_out};
 use hypha_node::safe::{
     HyphaLoan, HyphaPublisher, loan_send, loan_shrink, publisher_loan_frame,
     publisher_reserve_frame,
 };
-use hypha_node::status::HyphaStatus;
 
 /// Borrow a payload buffer of `payload_size` bytes for one sample.
 ///

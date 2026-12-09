@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use hypha_node::status::HyphaStatus;
+use hypha_node::status::Error;
 use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, StopReason, WaitSet};
 use hypha_testkit::unique_name;
 
@@ -76,7 +76,7 @@ impl Rig {
 
 fn assert_rewound(result: &hypha_sdk::RunResult) {
     assert_eq!(result.reason, StopReason::RuntimeFailed, "{:?}", result.err());
-    assert_eq!(result.status, HyphaStatus::ClockRewound as i32, "{:?}", result.err());
+    assert_eq!(result.status, Error::ClockRewound as i32, "{:?}", result.err());
 }
 
 #[test]

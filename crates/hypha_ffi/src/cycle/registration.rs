@@ -4,6 +4,7 @@ use std::os::raw::c_char;
 use std::sync::Arc;
 
 use super::{CycleTarget, HyphaCycle, close_steps_of_cycle};
+use crate::HyphaStatus;
 use crate::boundary::{
     borrow_str, handle_ref, read_in, require_non_null, take_box, try_guard, write_out, write_text,
 };
@@ -15,7 +16,6 @@ use hypha_node::safe::{
     cycle_set_class_based, cycle_set_trigger, cycle_snapshots, input_source_create,
     input_source_destroy,
 };
-use hypha_node::status::HyphaStatus;
 
 use super::types::{
     HyphaCycleBindingOptions, HyphaInputSupervisionRequest, HyphaInputSupervisionResult,

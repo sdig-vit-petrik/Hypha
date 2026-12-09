@@ -1,6 +1,6 @@
 //! The rules by which the run loop reads the answer of a work item (#283): what it decides.
 
-use super::super::{HyphaStatus, Progression};
+use super::super::Progression;
 use super::{Subject, record_action};
 use crate::status::{CallbackAction, Error};
 use hypha_core::port::PortError;
@@ -10,7 +10,7 @@ use hypha_core::port::PortError;
 enum Read {
     Continue,
     Stop,
-    Fail(HyphaStatus),
+    Fail(Option<Error>),
 }
 
 /// The decision for `answer` while the node runs or not.
@@ -19,9 +19,9 @@ fn read(answer: CallbackAction, running: bool) -> Read {
         Progression::Continue => Read::Continue,
         Progression::Stop => Read::Stop,
         Progression::Fail(PortError::Callback { status, .. }) => {
-            Read::Fail(HyphaStatus::from_i32(status))
+            Read::Fail(Error::from_status_code(status))
         }
-        Progression::Fail(_) => Read::Fail(HyphaStatus::Ok),
+        Progression::Fail(_) => Read::Fail(None),
     }
 }
 
@@ -33,11 +33,11 @@ fn an_answer_decides_the_run() {
         (CallbackAction::ContinueAfter(timeout), true, Read::Continue),
         (CallbackAction::Stop, true, Read::Stop),
         (CallbackAction::StopAfter(timeout), true, Read::Stop),
-        (CallbackAction::Fail(timeout), true, Read::Fail(HyphaStatus::Timeout)),
+        (CallbackAction::Fail(timeout), true, Read::Fail(Some(Error::Timeout))),
         // A node asked to stop ends the run on any answer that would continue it.
         (CallbackAction::Continue, false, Read::Stop),
         (CallbackAction::ContinueAfter(timeout), false, Read::Stop),
-        (CallbackAction::Fail(timeout), false, Read::Fail(HyphaStatus::Timeout)),
+        (CallbackAction::Fail(timeout), false, Read::Fail(Some(Error::Timeout))),
     ];
     for (answer, running, decision) in cases {
         assert_eq!(read(answer, running), decision, "{answer:?}, running {running}");

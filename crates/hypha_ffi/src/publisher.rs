@@ -1,12 +1,13 @@
 //! The C ABI wrappers of `hypha_node::publisher`.
 
+use crate::HyphaStatus;
 use crate::boundary::try_guard;
 use crate::boundary::{borrow_str, handle_ref, read_in, require_non_null, take_box, write_out};
-use hypha_node::HyphaPublisherOptions;
+use crate::endpoint_types::HyphaPublisherOptions;
 use hypha_node::safe::{
     HyphaNode, HyphaPublisher, PublisherSettings, publish_with_qos, publisher_subscriber_count,
+    read_declaration,
 };
-use hypha_node::status::HyphaStatus;
 use std::os::raw::c_char;
 
 /// Publish `topic` with the endpoint `options`.
@@ -55,8 +56,12 @@ pub unsafe extern "C" fn hypha_publish_with_qos(
         let options = unsafe { read_in(options) }?;
         // SAFETY: `options.qos.name` points to `name_len` readable bytes (`# Safety` of this
         // function).
-        let qos_name = unsafe { crate::boundary::qos_name(&options.qos) }?;
-        let settings = PublisherSettings::from_options(&options, qos_name)?;
+        let qos = unsafe { options.qos.settings() }?;
+        let settings = PublisherSettings {
+            latch: options.latch != 0,
+            loaned_samples: options.loaned_samples,
+            declaration: read_declaration(&qos)?,
+        };
         let publisher = publish_with_qos(session, topic, data_type, md5, definition, settings)?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, Box::into_raw(Box::new(publisher))) }

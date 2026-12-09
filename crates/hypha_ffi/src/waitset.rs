@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::HyphaStatus;
 pub use crate::abi::{
     HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,
     HYPHA_RUN_REASON_STOPPED, HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_STEP, HYPHA_WORK_TIMER,
@@ -20,15 +21,15 @@ use crate::boundary::{handle_ref, try_guard, write_out};
 use crate::cycle::HyphaCycleTime;
 use crate::cycle::{OpenStep, close_step, close_steps_of, open_step};
 pub use crate::subscriber::HyphaDelivery;
+pub use crate::value_types::HyphaWaitSetRunReport;
 use hypha_node::last_error::{clear, refuse};
 use hypha_node::safe::{
     Error, HyphaNode, Next, WaitSetClaim, WaitSetId, WaitSetShared, Work, WorkKind,
     waitset_attach_subscription, waitset_attach_timer, waitset_detach, waitset_done, waitset_next,
 };
-use hypha_node::status::HyphaStatus;
 use hypha_node::subscriber::HyphaSubscriber;
 use hypha_node::waitset::configuration::with_default_waitset;
-pub use hypha_node::waitset::{HyphaAttachmentId, HyphaWaitSet, HyphaWaitSetRunReport};
+pub use hypha_node::waitset::{HyphaAttachmentId, HyphaWaitSet};
 
 /// One item `hypha_waitset_next` hands out. Only the parts of its `kind` are filled; the
 /// others are zero.
@@ -350,7 +351,9 @@ pub unsafe extern "C" fn hypha_waitset_next(
     drop(stale);
     close_steps_of(set.id());
     let view = match next {
-        Next::End(report) => HyphaWork { kind: HYPHA_WORK_END, report, ..HyphaWork::none() },
+        Next::End(report) => {
+            HyphaWork { kind: HYPHA_WORK_END, report: report.into(), ..HyphaWork::none() }
+        }
         Next::Work(work) => OPEN_WORK.with_borrow_mut(|open| {
             open.push((set.id(), work));
             open.last().map_or_else(HyphaWork::none, |(_, work)| HyphaWork::of(work))
@@ -418,7 +421,7 @@ pub unsafe extern "C" fn hypha_waitset_done(
     let known = HyphaStatus::is_status(result);
     let answer = match result {
         0 => Ok(()),
-        code if known => Err(Error::from_status(HyphaStatus::from_i32(code))),
+        code if known => Err(Error::from(HyphaStatus::from_i32(code))),
         _ => Err(Error::InvalidArgument),
     };
     match waitset_done(&set, work, answer) {

@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use hypha_node::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 use hypha_node::safe;
-use hypha_node::status::HyphaStatus;
+use hypha_node::status::Error;
 use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, WaitSet};
 use hypha_testkit::unique_name;
 use pulled_run::run_pulled;
@@ -289,7 +289,7 @@ fn an_open_loop_replay_cycle_warns_of_a_lost_sample_and_keeps_running() {
 #[test]
 fn a_lockstep_replay_cycle_fails_its_run_on_a_lost_sample() {
     let lossy = after_a_replay_loss(None);
-    assert_eq!(lossy.status, HyphaStatus::SequenceGap as i32, "a lossy lockstep step fails");
+    assert_eq!(lossy.status, Error::SequenceGap as i32, "a lossy lockstep step fails");
     assert!(lossy.lost > 0, "the loss is counted");
 }
 
@@ -383,6 +383,6 @@ fn an_open_loop_cycle_steps_on_a_trigger_of_another_publisher_stamped_before_its
 #[test]
 fn a_lockstep_cycle_refuses_a_trigger_stamped_before_its_last_step() {
     let (status, steps) = two_triggers_out_of_order(None);
-    assert_eq!(status, HyphaStatus::SequenceGap as i32, "the lockstep's order is kept");
+    assert_eq!(status, Error::SequenceGap as i32, "the lockstep's order is kept");
     assert_eq!(steps, 1);
 }

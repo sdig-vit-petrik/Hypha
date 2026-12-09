@@ -1,6 +1,6 @@
 //! Owning receive loan budget: exhaustion, refusal, and release-then-retry.
 
-use hypha_node::HyphaStatus;
+use hypha_node::status::Error;
 use hypha_sdk::{BusNode, ReceiveError, SubscriberOptions};
 use hypha_testkit::unique_name;
 
@@ -28,7 +28,7 @@ fn exhausting_the_loan_budget_refuses_until_a_sample_is_released() {
 
     let third = subscriber.try_receive();
     let refused = third.err().map(ReceiveError::status);
-    assert_eq!(refused, Some(HyphaStatus::BorrowLimit as i32));
+    assert_eq!(refused, Some(Error::BorrowLimit as i32));
 
     let counters = subscriber.counters().read();
     assert_eq!((counters.loan_budget, counters.loan_held), (2, 2));

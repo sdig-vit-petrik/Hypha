@@ -15,7 +15,7 @@ use hypha_cycle::timer_schedule::replay_periods;
 use hypha_cycle::TIME_BASE_BOUND_PERIODS;
 use hypha_node::cycle::Cycle;
 use hypha_node::node::HyphaNode;
-use hypha_node::status::HyphaStatus;
+use hypha_node::status::Error;
 use hypha_node::timeline::{
     ClockTurn, CycleClock, Progression, StepRequest, StepRunner, observe_with_delta,
 };
@@ -87,7 +87,7 @@ impl GridClock {
         let window = match join_windows(self.deferred.take(), fresh, period_nanos) {
             Ok(Some(window)) => window,
             Ok(None) => return Ok(None),
-            Err(_) => return Err(steps.fail(HyphaStatus::InvalidState)),
+            Err(_) => return Err(steps.fail(Error::InvalidState)),
         };
         let steps = window_steps(window, period_nanos);
         Ok(Some(Walk { window, steps, ran: 0, started: Instant::now() }))
@@ -100,7 +100,7 @@ impl CycleClock for GridClock {
         now: hypha_time::Time,
         _node: &HyphaNode,
         cycle: &Cycle,
-    ) -> Result<bool, HyphaStatus> {
+    ) -> Result<bool, Error> {
         self.due = None;
         self.walk = None;
         if self.timer.awaiting_anchor() {
@@ -148,7 +148,7 @@ impl CycleClock for GridClock {
         };
         let Ok(Step { deadline }) = step else {
             self.walk = None;
-            return ClockTurn::End(steps.fail(HyphaStatus::InvalidState));
+            return ClockTurn::End(steps.fail(Error::InvalidState));
         };
         let slice_is_over =
             walk.ran >= MAX_STEPS_PER_TURN || walk.started.elapsed() >= STEP_SLICE_BUDGET;
@@ -158,7 +158,7 @@ impl CycleClock for GridClock {
             let periods = walk.window.periods.saturating_sub(walk.ran);
             self.walk = None;
             let Some(first_nanos) = first else {
-                return ClockTurn::End(steps.fail(HyphaStatus::InvalidState));
+                return ClockTurn::End(steps.fail(Error::InvalidState));
             };
             self.deferred = Some(Window { first_nanos, periods });
             return ClockTurn::End(Progression::Continue);

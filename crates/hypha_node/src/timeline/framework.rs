@@ -8,7 +8,7 @@ use hypha_core::port::PayloadCapacity;
 use crate::node::HyphaNode;
 use crate::publisher::{HyphaPublisher, PublisherSettings, open_publisher, send_frame_with};
 use crate::qos::Declaration;
-use crate::status::{Error, HyphaStatus};
+use crate::status::Error;
 use crate::subscriber::{BackendSample, HyphaSubscriber, ReceiveFailure};
 use crate::waitset::HyphaWaitSet;
 
@@ -153,8 +153,8 @@ impl FrameworkOutput {
     pub fn send_with(
         &self,
         payload_len: usize,
-        write: impl FnOnce(&mut [u8]) -> Result<(), HyphaStatus>,
-    ) -> Result<(), HyphaStatus> {
+        write: impl FnOnce(&mut [u8]) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         send_frame_with(&self.publisher, payload_len, write)
     }
 }

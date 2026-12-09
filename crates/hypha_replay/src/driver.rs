@@ -13,7 +13,7 @@ use hypha_msgs::hypha_msgs::ReplayProgress;
 
 use hypha_node::cycle::{Cycle, DriverSetup};
 use hypha_node::node::HyphaNode;
-use hypha_node::status::{Error, HyphaStatus};
+use hypha_node::status::Error;
 use hypha_node::timeline::{
     ClockTurn, CycleClock, FrameworkInput, FrameworkOutput, FrameworkTopic, Progression, Received,
     StepRequest, StepRunner, topic_has_live_publisher,
@@ -111,7 +111,7 @@ impl CycleClock for DriverClock {
         _now: hypha_time::Time,
         _node: &HyphaNode,
         _cycle: &Cycle,
-    ) -> Result<bool, HyphaStatus> {
+    ) -> Result<bool, Error> {
         Ok(true)
     }
 
@@ -204,13 +204,10 @@ impl DriverClock {
 fn publish_clock(state: &mut DriverClock, nanos: i64) -> Result<(), Error> {
     let payload = clock_payload(nanos).ok_or(Error::InvalidState)?;
     let floor = u64::try_from(hypha_time::steady_now().nanos()).map_err(|_| Error::InvalidState)?;
-    state
-        .clock
-        .send_with(payload.len(), |buffer| {
-            buffer.copy_from_slice(&payload);
-            Ok(())
-        })
-        .map_err(Error::from_status)?;
+    state.clock.send_with(payload.len(), |buffer| {
+        buffer.copy_from_slice(&payload);
+        Ok(())
+    })?;
     state.schedule.sent(nanos, floor, Instant::now());
     Ok(())
 }

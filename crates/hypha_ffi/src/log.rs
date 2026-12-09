@@ -1,10 +1,10 @@
 //! The C ABI wrappers of `hypha_node::log`.
 
+use crate::HyphaStatus;
 use crate::boundary::try_guard;
 use crate::boundary::{borrow_bytes, borrow_str, require_non_null, write_out};
+use crate::value_types::HyphaLogModule;
 use hypha_log::{Level, ModuleId};
-use hypha_node::HyphaLogModule;
-use hypha_node::status::HyphaStatus;
 use std::os::raw::c_char;
 
 /// Register a module by name; the same name gives the same identifier. Once 256 modules
