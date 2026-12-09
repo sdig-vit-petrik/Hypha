@@ -8,7 +8,7 @@
 //!   primitive or a `#[repr(C)]` struct.
 //! * One create, one destroy. A borrowed buffer is released by sending it or by
 //!   dropping it, never by forgetting it.
-//! * Callback samples live only for the callback.
+//! * A work item's sample lives until its `hypha_waitset_done`.
 //!
 //! C and C++ consumers include the installed `hypha_ffi.h`. This crate exports the
 //! shared library and is not a safe Rust client API.
@@ -30,14 +30,14 @@ mod subscriber;
 pub mod waitset;
 
 pub use abi::{
-    HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP, HYPHA_ATTACH_SUBSCRIPTION,
-    HYPHA_ATTACH_TIMER, HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT,
-    HYPHA_CONFIG_VALUE_TEXT, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
-    HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP,
-    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
-    HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
-    HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,
-    HYPHA_RUN_REASON_STOPPED, hypha_abi_revision,
+    HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP, HYPHA_CONFIG_VALUE_BOOL,
+    HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT, HYPHA_CONFIG_VALUE_TEXT,
+    HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE,
+    HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS,
+    HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE, HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT,
+    HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED, HYPHA_RUN_REASON_DEADLINE,
+    HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED,
+    HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_TIMER, hypha_abi_revision,
 };
 pub use boundary::hypha_last_error;
 pub use clock::{
@@ -123,8 +123,9 @@ pub use subscriber::{
     hypha_subscriber_missing_sequences, hypha_subscriber_topic,
 };
 pub use waitset::{
-    HyphaAttachment, HyphaAttachmentId, HyphaCallbackResult, HyphaContextRelease, HyphaDelivery,
-    HyphaIntervalCallback, HyphaSubscriptionCallback, HyphaWaitSet, HyphaWaitSetRunReport,
-    hypha_node_default_waitset, hypha_waitset_attach, hypha_waitset_detach,
-    hypha_waitset_request_failure, hypha_waitset_request_stop, hypha_waitset_run,
+    HyphaAttachmentId, HyphaCallbackResult, HyphaContextRelease, HyphaDelivery, HyphaWaitSet,
+    HyphaWaitSetRunReport, HyphaWork, hypha_node_default_waitset,
+    hypha_waitset_attach_subscription, hypha_waitset_attach_timer, hypha_waitset_detach,
+    hypha_waitset_done, hypha_waitset_next, hypha_waitset_request_failure,
+    hypha_waitset_request_stop,
 };

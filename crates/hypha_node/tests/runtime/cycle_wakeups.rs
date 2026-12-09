@@ -7,7 +7,7 @@ use hypha_node::safe::{self, CallbackAction, HyphaPublisher, HyphaWaitSet};
 
 use crate::common::{
     Bus, Cycle, HANG_LIMIT, MS, clock_publisher, cycle, cycle_answering, publish_clock, run,
-    run_until, send, set_clock, source, trigger_tables,
+    run_pulled, run_until, send, set_clock, source, trigger_tables,
 };
 
 use HyphaCycleInputMode::{Latest, Queued};
@@ -37,7 +37,7 @@ fn stop_at_last(step: u64) -> CallbackAction {
 
 /// Run `set` until a step stops it; only a hang reaches the limit.
 fn until_stopped(set: &HyphaWaitSet) {
-    let report = safe::waitset_run(set, Some(HANG_LIMIT)).expect("a run");
+    let report = run_pulled(set, Some(HANG_LIMIT));
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "only a hang ends it otherwise");
 }
 

@@ -2,8 +2,8 @@
 // Each test binary uses only some helpers.
 #![allow(dead_code, reason = "a module shared by several test binaries: each uses only some of it")]
 
-pub(crate) mod attach;
 pub(crate) mod cycle;
+pub(crate) mod pull;
 pub(crate) mod receive;
 pub(crate) mod replay;
 pub(crate) mod supervision;

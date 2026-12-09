@@ -1,8 +1,8 @@
 //! Caller-owned execution at the C ABI.
 //!
 //! The application takes its node's `WaitSet` (`hypha_node_default_waitset`),
-//! attaches work to it, and calls [`hypha_waitset_run`] on a thread it owns.
-//! This module starts no thread.
+//! attaches work to it, and pulls the work with [`waitset_next`] and [`waitset_done`] on a
+//! thread it owns. This module starts no thread.
 
 mod cycle_clock;
 pub use cycle_clock::StepRunner;
@@ -13,23 +13,20 @@ mod turn;
 mod work;
 use dispatch::{CallbackDispatcher, DispatchCore};
 pub use turn::Turn;
-pub mod callbacks;
-use callbacks::{invoke_data, invoke_interval};
 pub mod configuration;
 pub use configuration::{WaitSetLease, node_default_waitset, waitset_turns};
 pub(crate) use configuration::{WaitSetSlot, attach_framework_input};
 pub mod registrations;
-pub use registrations::{
-    HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, waitset_attach_data_wake,
-    waitset_attach_subscription, waitset_detach,
-};
 pub(crate) use registrations::{attach_cycle_timer, attach_driver_cycle, attach_triggered_cycle};
+pub use registrations::{
+    waitset_attach_data_wake, waitset_attach_subscription, waitset_attach_timer, waitset_detach,
+};
 pub mod run;
-pub use run::{waitset_request_stop, waitset_run};
+pub use run::{Next, Work, WorkKind, waitset_done, waitset_next, waitset_request_stop};
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::os::raw::c_void;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -39,46 +36,27 @@ use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
 use hypha_core::port::dispatch::{AttachmentId, FIRST_DISPATCHER_IDENTIFIER, StopReason};
 
 use crate::node::HyphaNode;
-use crate::status::{CallbackAction, Error, HyphaStatus};
-use crate::subscriber::{
-    FrameIdentity, HyphaSampleIdentity, HyphaSubscriber, ReceiveFailure, host_now_nanos,
-};
+use crate::status::{Error, HyphaStatus};
+use crate::subscriber::{FrameIdentity, HyphaSubscriber, ReceiveFailure, host_now_nanos};
 
 /// Identifies one registration. Never zero, and never the identifier of
 /// another live registration.
 pub type HyphaAttachmentId = u64;
 
-/// One taken sample, handed to a subscription callback.
-///
-/// A frame that did not parse is still delivered, with `payload` null and
-/// `payload_len` zero; `identity.topic` is filled in regardless.
-#[repr(C)]
-pub struct HyphaDelivery {
-    /// The message payload, or null when the frame did not parse.
-    pub payload: *const u8,
-    /// Payload byte count. Zero when `payload` is null.
-    pub payload_len: usize,
-    /// Topic, and, when the frame parsed, schema hash and send time.
-    pub identity: HyphaSampleIdentity,
-    /// Nanoseconds between the send and this delivery, on the host monotonic
-    /// clock. Zero when `payload` is null.
-    pub transport_age_nanos: u64,
-}
-
 /// The `WaitSet` of one node, which owns it. Opaque to the caller.
 ///
 /// One thread at a time uses it: between runs any thread, during a run the thread that
-/// called `hypha_waitset_run`. During a run another thread may call
+/// opened it with its first `hypha_waitset_next`. During a run another thread may call
 /// `hypha_waitset_request_stop`, `hypha_waitset_request_failure`, `hypha_cycle_health` and
 /// `hypha_cycle_binding`; any other call that names this `WaitSet`, one of its cycles or
 /// input sources returns `InvalidState` on that thread and changes nothing. On the run's
-/// own thread a callback may also detach a registration, applied when the run returns;
-/// attach a timer whose wake needs no native attachment, which joins the dispatch before
-/// the next wait; and cancel, reset or read a timer. Any other attach, a second run, and
-/// a call that creates, configures or destroys a cycle or an input source return
-/// `InvalidState`. Each call and each run claims the `WaitSet` for the calling thread,
-/// so a run or a call that another thread starts while one is inside a call returns
-/// `InvalidState` too (#83).
+/// own thread, between a work item and its `hypha_waitset_done`, the caller may also detach
+/// a registration, applied when the run ends; attach a timer whose wake needs no native
+/// attachment, which joins the dispatch before the next wait; and cancel, reset or read a
+/// timer. Any other attach, a second run, and a call that creates, configures or destroys a
+/// cycle or an input source return `InvalidState`. Each call claims the `WaitSet` for the
+/// calling thread, and a run holds the claim from its first `hypha_waitset_next` to its end,
+/// so a call or a run that another thread starts meanwhile returns `InvalidState` (#83).
 pub struct HyphaWaitSet {
     /// The node this `WaitSet` serves and co-owns: its destruction drops the `WaitSet` first.
     node: Arc<HyphaNode>,
@@ -170,7 +148,7 @@ const _: () = {
 /// The part of a `WaitSet` that another thread may touch while it runs: whether it runs,
 /// the native stop, and the failure the application requested.
 pub struct WaitSetShared {
-    /// Set while a run owns this `WaitSet` ([`run::waitset_run`]).
+    /// Set while a run owns this `WaitSet`, from its first [`run::waitset_next`] to its end.
     running: std::sync::atomic::AtomicBool,
     /// The only native state another thread accesses during a run.
     stop: crate::backend::waitset::StopHandle,
@@ -180,6 +158,9 @@ pub struct WaitSetShared {
     /// The claim token of the thread inside a call or a run on this `WaitSet`, 0 when
     /// none is ([`WaitSetShared::claim`]).
     owner: AtomicU64,
+    /// How many claims the owner thread holds: one for each call it is inside, and one for
+    /// the run. Only the owner thread changes it.
+    depth: AtomicU32,
 }
 
 // `hypha_waitset_request_stop` and `hypha_waitset_request_failure` reach this from
@@ -197,6 +178,7 @@ impl WaitSetShared {
             stop,
             failure: std::sync::atomic::AtomicBool::new(false),
             owner: AtomicU64::new(0),
+            depth: AtomicU32::new(0),
         }
     }
 
@@ -394,30 +376,14 @@ pub struct HyphaWaitSetRunReport {
     pub slow_callbacks: u64,
 }
 
-/// Releases a callback context. A successful attach transfers ownership of the
-/// context to the registration when this function is supplied.
+/// Releases the context of a cycle's step callback. A successful create transfers ownership
+/// of the context to the cycle when this function is supplied.
 ///
 /// # Safety
 /// Must not unwind. Runs exactly once, after no callback can run again.
 pub type HyphaContextRelease = Option<extern "C" fn(context: *mut c_void)>;
 
-/// Called for each sample a subscription registration accepts.
-///
-/// # Safety
-/// Must not unwind. `delivery` is valid only for the call.
-pub type HyphaSubscriptionCallback = Option<
-    extern "C" fn(delivery: *const HyphaDelivery, context: *mut c_void) -> HyphaCallbackResult,
->;
-
-/// Called once for each period a timer registration is due.
-///
-/// # Safety
-/// Must not unwind.
-pub type HyphaIntervalCallback =
-    Option<extern "C" fn(missed_periods: u64, context: *mut c_void) -> HyphaCallbackResult>;
-
-/// One sample a Rust subscription callback receives. It borrows the sample and is
-/// valid only for the call.
+/// One sample of a subscription: valid until its work item is done.
 #[derive(Debug, Clone, Copy)]
 pub struct SampleDelivery<'a> {
     /// The message payload.
@@ -428,48 +394,10 @@ pub struct SampleDelivery<'a> {
     pub transport_age_nanos: u64,
 }
 
-/// A Rust subscription callback, owned by the registration until the detach or the
-/// destruction of the `WaitSet`. It runs on the thread that runs the `WaitSet`.
-pub trait SubscriptionHandler: Send {
-    /// Handle one sample.
-    fn deliver(&mut self, delivery: &SampleDelivery<'_>, waitset: &HyphaWaitSet) -> CallbackAction;
-}
-
-/// A C subscription callback and its context, owned by its registration until the
-/// detach or the destruction of the `WaitSet`. Its drop releases the context, once.
-pub trait DeliveryHandler: Send {
-    /// Handle one sample, borrowed for the call.
-    fn deliver(&mut self, delivery: &HyphaDelivery) -> CallbackAction;
-}
-
-/// A C timer callback and its context, owned by its registration as a
-/// [`DeliveryHandler`] is.
-pub trait IntervalHandler: Send {
-    /// Handle one due period, `missed_periods` after the previous call.
-    fn tick(&mut self, missed_periods: u64) -> CallbackAction;
-}
-
-/// How `hypha_ffi` takes over the callback and context of a C registration. The
-/// attach calls one of these once nothing can refuse it, so a refused attach leaves
-/// the context to the caller.
-pub trait ForeignCallbacks {
-    /// The owner of the subscription callback and context of `attachment`.
-    fn subscription(attachment: &HyphaAttachment) -> Box<dyn DeliveryHandler>;
-    /// The owner of the timer callback and context of `attachment`.
-    fn timer(attachment: &HyphaAttachment) -> Box<dyn IntervalHandler>;
-}
-
-pub(crate) enum DataCallback {
-    /// A C callback with its context. `None` once the registration released it.
-    Foreign(Option<Box<dyn DeliveryHandler>>),
-    /// A Rust callback. The registration is its owner.
-    Native(Box<dyn SubscriptionHandler>),
-}
-
 enum Target {
     /// The registration shares the subscriber until the detach or the destruction of the
     /// `WaitSet`.
-    Subscription { subscriber: Arc<HyphaSubscriber>, callback: DataCallback },
+    Subscription { subscriber: Arc<HyphaSubscriber> },
     /// Replays latched topics to subscribers that joined late.
     LatchReplay,
     /// The listener of a framework input of the node's timeline (`/clock`): it only wakes
@@ -478,11 +406,7 @@ enum Target {
     /// A timer of the application, due against framework time. On host time `run_anchored`
     /// is false until the first run turn re-anchors the timer, so the time before the first
     /// run is not counted as missed.
-    Timer {
-        timer: hypha_core::timer::Timer,
-        callback: Option<Box<dyn IntervalHandler>>,
-        run_anchored: bool,
-    },
+    Timer { timer: hypha_core::timer::Timer, run_anchored: bool },
     /// A timer cycle, which its clock steps: at its host deadline, on the epoch grid when it
     /// was attached on simulated time (#282), or as it drives `/clock`.
     Cycle { cycle: crate::cycle::CycleId, clock: Box<dyn crate::timeline::CycleClock> },
@@ -525,21 +449,10 @@ impl Registration {
     }
 
     /// Tell a dispatched subscriber that this registration no longer drains it. Runs
-    /// before the context release, which can free the last owner of the subscriber.
+    /// before the registration drops, which can free the last owner of the subscriber.
     fn end_dispatch(&self) {
-        if let Target::Subscription { ref subscriber, .. } = self.target {
+        if let Target::Subscription { ref subscriber } = self.target {
             subscriber.end_dispatch();
-        }
-    }
-
-    /// Release the C context of this registration, once: its owner drops here.
-    fn release_context(&mut self) {
-        match self.target {
-            Target::Subscription { callback: DataCallback::Foreign(ref mut owner), .. } => {
-                drop(owner.take());
-            }
-            Target::Timer { callback: ref mut owner, .. } => drop(owner.take()),
-            _ => {}
         }
     }
 }
@@ -552,7 +465,6 @@ impl Drop for HyphaWaitSet {
         let attached = self.run_attaches.get_mut().pending.iter_mut();
         for registration in self.registrations.get_mut().iter_mut().chain(attached) {
             registration.end_dispatch();
-            registration.release_context();
         }
     }
 }
@@ -569,21 +481,17 @@ fn claim_token() -> u64 {
     CLAIM_TOKEN.with(|token| *token)
 }
 
-/// The claim of a `WaitSet` by the calling thread for one call or one run, released when
-/// it drops. A claim inside a claim of the same thread, such as a callback's call during
-/// the run, holds nothing more and releases nothing.
+/// The claim of a `WaitSet` by the calling thread for one call, released when it drops. A
+/// claim inside a claim of the same thread, such as a call between two calls of a run,
+/// nests: the `WaitSet` is free when the outermost one is released.
 #[must_use = "the claim holds the WaitSet until it drops"]
 pub struct WaitSetClaim<'a> {
     shared: &'a WaitSetShared,
-    /// Whether this claim took the `WaitSet`, so its drop gives it back.
-    took: bool,
 }
 
 impl Drop for WaitSetClaim<'_> {
     fn drop(&mut self) {
-        if self.took {
-            self.shared.owner.store(0, Ordering::Release);
-        }
+        self.shared.release_claim();
     }
 }
 
@@ -591,26 +499,44 @@ impl WaitSetShared {
     /// Claim the `WaitSet` for the calling thread until the claim drops: one
     /// compare-and-swap of the owner, so of two threads that start a call or a run at once
     /// exactly one gets it. A C call claims before it forms a reference to the `WaitSet`,
-    /// and a run claims for its whole length. Any thread may call it.
+    /// and a run claims from its first call to its end. Any thread may call it.
     ///
     /// # Errors
     /// `InvalidState` while another thread is inside a call or a run on this `WaitSet`;
     /// nothing is claimed then.
     pub fn claim(&self) -> Result<WaitSetClaim<'_>, Error> {
+        self.take_claim()?;
+        Ok(WaitSetClaim { shared: self })
+    }
+
+    /// One more claim of the calling thread, released by [`Self::release_claim`].
+    fn take_claim(&self) -> Result<(), Error> {
         let token = claim_token();
         match self.owner.compare_exchange(0, token, Ordering::AcqRel, Ordering::Acquire) {
-            Ok(_) => Ok(WaitSetClaim { shared: self, took: true }),
-            Err(held) if held == token => Ok(WaitSetClaim { shared: self, took: false }),
+            Ok(_) => self.depth.store(1, Ordering::Release),
+            Err(held) if held == token => {
+                self.depth.fetch_add(1, Ordering::AcqRel);
+            }
             // The refusal names itself, so `hypha_last_error` never shows an older reason.
-            Err(_) => Err(crate::last_error::refuse(
-                Error::InvalidState,
-                "the WaitSet is in use on another thread: one thread at a time calls or runs it",
-            )),
+            Err(_) => {
+                return Err(crate::last_error::refuse(
+                    Error::InvalidState,
+                    "the WaitSet is in use on another thread: one thread at a time calls or runs it",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Give back one claim of the calling thread; the last one frees the `WaitSet`.
+    fn release_claim(&self) {
+        if self.depth.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.owner.store(0, Ordering::Release);
         }
     }
 
-    /// Whether a run is in progress on the calling thread: the run holds the claim for its
-    /// whole length, so a call from one of its callbacks is the only one that sees it.
+    /// Whether a run is in progress on the calling thread: the run holds a claim for its
+    /// whole length, so a call between its calls is the only one that sees it.
     pub(crate) fn runs_on_this_thread(&self) -> bool {
         self.is_running() && self.owner.load(Ordering::Acquire) == claim_token()
     }

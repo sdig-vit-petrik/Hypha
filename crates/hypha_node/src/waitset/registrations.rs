@@ -1,20 +1,13 @@
-//! `WaitSet` registrations: the one C ABI entry that attaches work, its
-//! per-kind checks, and the shared admission check.
-//!
-//! `hypha_waitset_attach`: a field that `kind` does not use must hold its cleared value,
-//! otherwise the attach is refused with `InvalidArgument`. A successful attach transfers
-//! `context` to the registration, which calls `release` once when it is detached or the
-//! `WaitSet` is destroyed; a failed attach transfers nothing.
+//! `WaitSet` registrations: the typed attaches, and the shared admission check.
 //!
 //! During a run the native set is the run's, so only a timer that needs no native
-//! attachment is accepted, from a callback: the dispatcher alone holds it, under an id
-//! above every native one
+//! attachment is accepted, between a work item and its `done`: the dispatcher alone holds
+//! it, under an id above every native one
 //! ([`FIRST_DISPATCHER_IDENTIFIER`](hypha_core::port::dispatch::FIRST_DISPATCHER_IDENTIFIER)).
 
 use super::{
-    Arc, DataCallback, DeliveryHandler, Duration, Error, ForeignCallbacks, HyphaAttachmentId,
-    HyphaContextRelease, HyphaIntervalCallback, HyphaSubscriber, HyphaSubscriptionCallback,
-    HyphaWaitSet, IntervalHandler, Registration, SubscriptionHandler, Target, Trigger, c_void,
+    Arc, Duration, Error, HyphaAttachmentId, HyphaSubscriber, HyphaWaitSet, Registration, Target,
+    Trigger,
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::timeline::CycleClock;
@@ -23,71 +16,15 @@ use hypha_core::port::dispatch::LAST_NATIVE_IDENTIFIER;
 /// How often a wildcard subscription, which has no event service, is read.
 const WILDCARD_POLL_PERIOD: Duration = Duration::from_millis(1);
 
-/// A subscription that runs when its subscriber receives a sample.
-pub const HYPHA_ATTACH_SUBSCRIPTION: u32 = 0;
-/// A periodic registration on framework time, owned by the `WaitSet`. Its callback gets
-/// the periods missed since its previous call (0 on time; not a running total). Simulated
-/// time earlier than the timer has seen fires nothing and ends the run with `ClockRewound`,
-/// canceled or not. A callback of the running `WaitSet` may attach one when
-/// the node runs on host time or on its own simulated clock; its first call comes one
-/// period after the attach.
-pub const HYPHA_ATTACH_TIMER: u32 = 2;
-
-/// Describes one registration. `kind` is one of the `HYPHA_ATTACH_*` values.
-/// Each kind reads only the fields its documentation names; every other field must
-/// hold its cleared value. A subscription shares its subscriber until the detach; the
-/// caller's `hypha_subscriber_destroy` releases only its own handle.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct HyphaAttachment {
-    /// One of the `HYPHA_ATTACH_*` values.
-    pub kind: u32,
-    /// Caller context for the callback. Transferred on a successful attach.
-    pub context: *mut c_void,
-    /// Releases `context`. May be null when `context` needs no release.
-    pub release: HyphaContextRelease,
-    /// Subscription: the subscriber. The registration shares it until the detach.
-    pub subscriber: *mut HyphaSubscriber,
-    /// Subscription: called for each sample the subscription accepts.
-    pub subscription_callback: HyphaSubscriptionCallback,
-    /// Timer: the period in nanoseconds. Must be positive and at most the largest
-    /// framework duration (`InvalidArgument` otherwise).
-    pub period_nanos: u64,
-    /// Timer: called once for each due period.
-    pub periodic_callback: HyphaIntervalCallback,
-}
-
-/// The callback and context of a C registration, not yet owned: `adopt` turns them into
-/// their owner once the attach can no longer fail.
-pub(crate) struct Adoption<T: ?Sized> {
-    attachment: HyphaAttachment,
-    adopt: fn(&HyphaAttachment) -> Box<T>,
-}
-
-impl<T: ?Sized> Adoption<T> {
-    fn adopt(self) -> Box<T> {
-        (self.adopt)(&self.attachment)
-    }
-}
-
-pub(crate) enum SubscriptionCallback {
-    /// A Rust handler.
-    Native(Box<dyn SubscriptionHandler>),
-    /// A C callback with its context.
-    Foreign(Adoption<dyn DeliveryHandler>),
-}
-
 /// A registration, decoded and checked.
 pub(crate) enum Request {
     Subscription {
         subscriber: Arc<HyphaSubscriber>,
-        callback: SubscriptionCallback,
     },
-    /// A timer that calls a C callback, or, for a cycle timer, steps `cycle`.
+    /// A timer whose periods the caller works on, or, for a cycle timer, steps `cycle`.
     Timer {
         period: Duration,
         framework_period: hypha_time::Duration,
-        callback: Option<Adoption<dyn IntervalHandler>>,
         cycle: Option<CycleId>,
     },
     /// The periodic wake of a triggered cycle, whose trigger ports fall silent after
@@ -117,49 +54,12 @@ pub(crate) enum Request {
 }
 
 impl Request {
-    /// Check the fields that `attachment.kind` selects, and refuse any field it
-    /// does not use. `share` runs only once every field passed.
-    pub(crate) fn decode<C: ForeignCallbacks>(
-        attachment: &HyphaAttachment,
-        share: impl FnOnce(*mut HyphaSubscriber) -> Arc<HyphaSubscriber>,
-    ) -> Result<Self, Error> {
-        match attachment.kind {
-            HYPHA_ATTACH_SUBSCRIPTION => {
-                let stray: bool = !periodic_fields_clear(attachment);
-                let refused: bool = attachment.subscriber.is_null()
-                    || attachment.subscription_callback.is_none()
-                    || stray;
-                if refused {
-                    return Err(Error::InvalidArgument);
-                }
-                let callback = Adoption { attachment: *attachment, adopt: C::subscription };
-                Ok(Self::Subscription {
-                    subscriber: share(attachment.subscriber),
-                    callback: SubscriptionCallback::Foreign(callback),
-                })
-            }
-            HYPHA_ATTACH_TIMER => {
-                let stray: bool = !subscription_fields_clear(attachment);
-                let refused: bool = attachment.periodic_callback.is_none() || stray;
-                if refused {
-                    return Err(Error::InvalidArgument);
-                }
-                let callback = Adoption { attachment: *attachment, adopt: C::timer };
-                Self::timer(attachment.period_nanos, Some(callback), None)
-            }
-            _ => Err(Error::InvalidArgument),
-        }
-    }
-
-    fn timer(
-        period_nanos: u64,
-        callback: Option<Adoption<dyn IntervalHandler>>,
-        cycle: Option<CycleId>,
-    ) -> Result<Self, Error> {
+    /// A timer of `period_nanos`, `InvalidArgument` unless it is positive and fits the
+    /// framework clock.
+    fn timer(period_nanos: u64, cycle: Option<CycleId>) -> Result<Self, Error> {
         Ok(Self::Timer {
             period: Duration::from_nanos(period_nanos),
             framework_period: framework_period(period_nanos)?,
-            callback,
             cycle,
         })
     }
@@ -172,14 +72,6 @@ fn framework_period(period_nanos: u64) -> Result<hypha_time::Duration, Error> {
         .filter(|nanos| *nanos > 0)
         .ok_or(Error::InvalidArgument)?;
     Ok(hypha_time::Duration::from_nanos(framework_nanos))
-}
-
-fn subscription_fields_clear(attachment: &HyphaAttachment) -> bool {
-    attachment.subscriber.is_null() && attachment.subscription_callback.is_none()
-}
-
-fn periodic_fields_clear(attachment: &HyphaAttachment) -> bool {
-    attachment.period_nanos == 0 && attachment.periodic_callback.is_none()
 }
 
 /// Attach a decoded request to `set` and record it.
@@ -222,10 +114,7 @@ fn defer_attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentI
         // during a run; only the C ABI can, and the attach is then refused with InvalidState.
         return Err(Error::InvalidState);
     }
-    // A refused request drops here and leaves its C context to the caller.
-    let Request::Timer { period, framework_period, callback: Some(callback), cycle: None } =
-        request
-    else {
+    let Request::Timer { period, framework_period, cycle: None } = request else {
         return Err(Error::InvalidState);
     };
     let node = set.node();
@@ -246,16 +135,15 @@ fn defer_attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentI
     }
     let id = attaches.take_id()?;
     let timer = hypha_core::timer::Timer::new(framework_period, clock_now(sim_time));
-    // Nothing refuses the attach from here: the C context changes owner.
-    let callback = Some(callback.adopt());
-    let target = Target::Timer { timer, callback, run_anchored: true };
+    let target = Target::Timer { timer, run_anchored: true };
     live.push(id);
     attaches.pending.push(Registration::new(id, target));
     Ok(id)
 }
 
-/// Attach `handler` for each sample `subscriber` takes, inside a run. The registration
-/// owns both until the detach or the destruction of the `WaitSet`.
+/// Attach `subscriber` to the `WaitSet`: each sample it takes comes out of the run as a work
+/// item. The registration shares the subscriber until the detach or the destruction of the
+/// `WaitSet`.
 ///
 /// # Errors
 /// `InvalidState` during a run or for a subscriber another registration dispatches,
@@ -264,10 +152,27 @@ fn defer_attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentI
 pub fn waitset_attach_subscription(
     set: &HyphaWaitSet,
     subscriber: Arc<HyphaSubscriber>,
-    handler: Box<dyn SubscriptionHandler>,
 ) -> Result<HyphaAttachmentId, Error> {
-    let callback = SubscriptionCallback::Native(handler);
-    attach(set, Request::Subscription { subscriber, callback })
+    attach(set, Request::Subscription { subscriber })
+}
+
+/// Attach a timer on framework time: each due period comes out of the run as a work item
+/// with the periods missed since the previous one (0 on time; not a running total). Simulated
+/// time earlier than the timer has seen fires nothing and ends the run with `ClockRewound`,
+/// canceled or not. The timer may be attached during a run, between a work item and its
+/// `done`, when the node runs on host time or on its own simulated clock; its first period
+/// comes one period after the attach.
+///
+/// # Errors
+/// `InvalidArgument` for a period that is zero or longer than the largest framework duration,
+/// `InvalidState` during a run, other than as above, `ResourceLimit` at the registration
+/// limit, and the transport's error otherwise.
+pub fn waitset_attach_timer(
+    set: &HyphaWaitSet,
+    period: Duration,
+) -> Result<HyphaAttachmentId, Error> {
+    let period_nanos = u64::try_from(period.as_nanos()).map_err(|_| Error::InvalidArgument)?;
+    attach(set, Request::timer(period_nanos, None)?)
 }
 
 /// Attach the listeners of `subscribers` as one registration that ends a run when a sample
@@ -299,7 +204,7 @@ pub fn waitset_attach_data_wake(
 
 fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, Target), Error> {
     match request {
-        Request::Subscription { subscriber, callback } => {
+        Request::Subscription { subscriber } => {
             let previous = subscriber.attach_for_dispatch()?;
             // A wildcard pattern has no event service, so it is read on the poll period; a
             // topic has one per stream, and a sample on any of them wakes the run.
@@ -313,16 +218,7 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                     set.native_attach(listeners, trigger)
                 });
             match attached {
-                Ok(id) => {
-                    // Nothing refuses the attach from here: the C context changes owner.
-                    let callback = match callback {
-                        SubscriptionCallback::Native(handler) => DataCallback::Native(handler),
-                        SubscriptionCallback::Foreign(foreign) => {
-                            DataCallback::Foreign(Some(foreign.adopt()))
-                        }
-                    };
-                    Ok((id, Target::Subscription { subscriber, callback }))
-                }
+                Ok(id) => Ok((id, Target::Subscription { subscriber })),
                 // COVERAGE: the native attach fails only at the backend's registration limit,
                 // which the check before it keeps, or on a faulty transport; the subscriber
                 // is then released and the status returned.
@@ -332,7 +228,7 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                 }
             }
         }
-        Request::Timer { period, framework_period, callback, cycle } => {
+        Request::Timer { period, framework_period, cycle } => {
             let node_clock = set.node().uses_sim_time();
             let sim_time = set.node().on_sim_time();
             let wake = timer_wake(period, node_clock, sim_time);
@@ -361,12 +257,7 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                 }
             };
             let id = set.native_attach(Vec::new(), wake)?;
-            // Nothing refuses the attach from here: the C context changes owner.
-            let target = target.unwrap_or_else(|timer| Target::Timer {
-                timer,
-                callback: callback.map(Adoption::adopt),
-                run_anchored,
-            });
+            let target = target.unwrap_or_else(|timer| Target::Timer { timer, run_anchored });
             Ok((id, target))
         }
         Request::Triggered { cycle, silences_nanos, newest } => {
@@ -468,12 +359,12 @@ pub(crate) fn attach_cycle_timer(
     cycle: &Cycle,
 ) -> Result<HyphaAttachmentId, Error> {
     let period_nanos = u64::try_from(cycle.period_nanos()).unwrap_or(0);
-    let request = Request::timer(period_nanos, None, Some(cycle.id))?;
+    let request = Request::timer(period_nanos, Some(cycle.id))?;
     attach(set, request)
 }
 
-/// Remove the registration `attachment` of `set` and release what it owns; from a
-/// callback of the running `WaitSet`, defer it.
+/// Remove the registration `attachment` of `set` and release what it owns; from the thread
+/// of the running `WaitSet`, defer it to the run's end.
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown registration; `InvalidState` from another thread
@@ -485,7 +376,7 @@ pub fn waitset_detach(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Resu
     remove_registration(set, attachment)
 }
 
-/// A detach during a run: accepted only from the run's own thread, a callback.
+/// A detach during a run: accepted only from the run's own thread.
 fn defer_detach(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Result<(), Error> {
     if !set.shared.runs_on_this_thread() {
         // COVERAGE: `WaitSet` is not Sync, so a Rust caller cannot reach it from another thread
@@ -531,9 +422,9 @@ pub(crate) fn finish_deferred_detaches(set: &HyphaWaitSet) {
 
 /// `InvalidArgument` for an unknown registration.
 fn remove_registration(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Result<(), Error> {
-    // The registration leaves the registry, and the borrows end, before its context
-    // is released: a release that reaches this `WaitSet` again finds it consistent.
-    let mut registration = {
+    // The registration leaves the registry, and the borrows end, before it drops: a drop
+    // that reaches this `WaitSet` again finds it consistent.
+    let registration = {
         let (false, Ok(mut registrations), Ok(mut native)) =
             (set.run_is_open(), set.registrations.try_borrow_mut(), set.native.try_borrow_mut())
         else {
@@ -559,23 +450,5 @@ fn remove_registration(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Res
         live.retain(|id| *id != attachment);
     } // COVERAGE: no one holds `live` here, so a failed borrow leaves its list as it is.
     registration.end_dispatch();
-    registration.release_context();
     Ok(())
-}
-
-/// Attaches the registration a C caller described in `attachment` to the `WaitSet` that
-/// `reach` returns. Every field is checked before `share` runs; a refused attach leaves
-/// the context to the caller.
-///
-/// # Errors
-/// `InvalidArgument` for an unknown kind, a missing callback or subscriber, or a field
-/// the kind does not use; the error of `reach`; an attach error.
-pub fn waitset_attach_foreign<C: ForeignCallbacks, S: std::ops::Deref<Target = HyphaWaitSet>>(
-    reach: impl FnOnce() -> Result<S, Error>,
-    attachment: &HyphaAttachment,
-    share: impl FnOnce(*mut HyphaSubscriber) -> Arc<HyphaSubscriber>,
-) -> Result<HyphaAttachmentId, Error> {
-    let request = Request::decode::<C>(attachment, share)?;
-    let set = reach()?;
-    attach(&set, request)
 }

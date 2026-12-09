@@ -12,9 +12,7 @@ use crate::common::c_text;
 pub(crate) static SERIAL: Mutex<()> = Mutex::new(());
 
 pub(crate) fn run_for(waitset: *mut HyphaWaitSet, nanos: u64) {
-    let mut report =
-        HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
-    assert_eq!(unsafe { hypha_waitset_run(waitset, nanos, &raw mut report) }, HyphaStatus::Ok);
+    let report = unsafe { crate::common::pull::run_idle(waitset, nanos) };
     assert_eq!(report.status, HyphaStatus::Ok as i32, "the run failed");
 }
 

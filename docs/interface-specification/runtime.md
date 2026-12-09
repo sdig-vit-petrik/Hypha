@@ -8,8 +8,8 @@ Two clocks drive the framework, and the split is deliberate:
 
 | Framework time (`/clock` under simulated time) | Host monotonic time |
 |---|---|
-| `hypha_waitset_attach` (timer kind) under simulated time | `hypha_waitset_attach` (timer kind) on host time |
-| | `hypha_waitset_run` limits |
+| `hypha_waitset_attach_timer` under simulated time | `hypha_waitset_attach_timer` on host time |
+| | `hypha_waitset_next` limits |
 | | schema-lookup timeouts |
 | | transport age and slow-callback measurement |
 
@@ -20,7 +20,7 @@ host time.
 
 Every frame carries two send times (see [Wire frame](#wire-frame)), which
 `HyphaSampleIdentity` reports. The **transport send time** is the host monotonic
-time of the send; a `WaitSet` delivery also reports the age it measured
+time of the send; a `WaitSet` sample item also reports the age it measured
 (`HyphaDelivery.transport_age_nanos`).
 The **framework send time** is simulated time on a sim-time node, wall time
 otherwise, or the value a replayer passed to `hypha_loan_send`. Every frame a cycle
@@ -329,6 +329,15 @@ thread runs a `WaitSet`, and so are the cycle snapshots `hypha_cycle_health` and
 application's checks are read under a lock held for the copy only. Call `hypha_node_state`
 on the thread that runs the node, or while no thread does. No mutex stays held across user processing.
 
+The caller pulls the work of a run. `hypha_waitset_next` returns one item as plain data in a
+`HyphaWork`: a sample (`HYPHA_WORK_SAMPLE`), one due period of a timer (`HYPHA_WORK_TIMER`),
+or the end of the run with its report (`HYPHA_WORK_END`). The first call of a run opens it and
+reads its `limit_nanos`. The cycle steps of the run run inside the call. A sample's payload and
+topic stay valid until the caller gives the item back with `hypha_waitset_done` and its token,
+on the same thread and before the next `hypha_waitset_next`. `HYPHA_STATUS_OK` goes on with the
+run; any other status ends it as failed with that status, against the item's registration. A
+`next` with an item still open ends the run with `InvalidState`.
+
 One thread runs one `WaitSet`. `hypha_waitset_request_stop` and
 `hypha_waitset_request_failure` are the calls another thread may make on a
 running `WaitSet`, and a stop that arrives before
@@ -336,8 +345,9 @@ the run starts is recorded, so the next run returns at once.
 
 Every other call that names a `WaitSet`, one of its cycles or input sources, and every
 run, claims the `WaitSet` for the calling thread first, with one compare-and-swap of
-its owner, and releases it when it returns; a run holds the claim for its whole length,
-and a call from one of its callbacks is inside that claim (#83). A run or a call that
+its owner, and releases it when it returns; a run holds the claim from its first
+`hypha_waitset_next` to its end, and a call between a work item and its
+`hypha_waitset_done` is inside that claim (#83). A run or a call that
 another thread starts while one holds the claim returns `InvalidState` and changes
 nothing, so two threads never use one `WaitSet` at once undetected: a run started while
 another thread is inside a call is a refused run, not undefined behaviour. Any thread may also call
@@ -346,8 +356,9 @@ another thread is inside a call is a refused run, not undefined behaviour. Any t
 Attachments freeze for the duration of a run, with one exception. Create and attach
 every subscription and cycle before the run starts; attaching one during a run is
 refused with `InvalidState`, and so is any attach, detach or timer call from another
-thread. A callback's own detach is deferred to the end of the run (see
-`hypha_waitset_detach`). A callback may attach a timer (`HYPHA_ATTACH_TIMER`) when the
+thread. The detach of the run's own thread is deferred to the end of the run (see
+`hypha_waitset_detach`). Between a work item and its `hypha_waitset_done`, that thread may
+attach a timer (`hypha_waitset_attach_timer`) when the
 node runs on host time or on its own simulated clock: the timer needs no native
 attachment, joins the dispatch before the run's next wait, and takes an id above every
 id the native set hands out. On a simulated clock driven from outside the node a timer

@@ -6,9 +6,7 @@ use hypha_node::cycle::{
     HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_USABLE, HyphaCycleBindingView,
     HyphaCycleInputMode,
 };
-use hypha_node::safe::{
-    self, CallbackAction, Error, HyphaWaitSet, SampleDelivery, SubscriptionHandler,
-};
+use hypha_node::safe::{self, CallbackAction, Error};
 
 use crate::common::{Bus, MS, cycle, run_until, send, source};
 
@@ -142,31 +140,20 @@ fn a_queued_input_drops_the_oldest_excess_at_the_drain() {
     assert_eq!(capture.work_limit_drops, 2, "the two oldest went");
 }
 
-/// A delivery that does nothing.
-struct Ignore;
-
-impl SubscriptionHandler for Ignore {
-    fn deliver(&mut self, _: &SampleDelivery<'_>, _: &HyphaWaitSet) -> CallbackAction {
-        CallbackAction::Continue
-    }
-}
-
 #[test]
 fn an_input_source_takes_one_unclaimed_subscriber_of_named_topics() {
     let bus = Bus::new("claims");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, _, attached) = bus.topic(4);
-    safe::waitset_attach_subscription(set, std::sync::Arc::clone(&attached), Box::new(Ignore))
-        .expect("an attach");
+    safe::waitset_attach_subscription(set, std::sync::Arc::clone(&attached)).expect("an attach");
     let refused =
         safe::input_source_create(set, Some(attached)).map(drop).map_err(|(error, _)| error);
     assert_eq!(refused, Err(Error::InvalidOperation), "an attached subscriber");
 
     let (_, _, sourced) = bus.topic(4);
     let _input = source(set, Some(std::sync::Arc::clone(&sourced)));
-    let attach =
-        safe::waitset_attach_subscription(set, std::sync::Arc::clone(&sourced), Box::new(Ignore));
+    let attach = safe::waitset_attach_subscription(set, std::sync::Arc::clone(&sourced));
     assert_eq!(attach.map(drop), Err(Error::InvalidOperation), "a source's subscriber");
     let second =
         safe::input_source_create(set, Some(sourced)).map(drop).map_err(|(error, _)| error);

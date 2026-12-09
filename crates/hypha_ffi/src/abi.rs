@@ -112,10 +112,11 @@ same_as_node!(HYPHA_RUN_REASON_RUNTIME_FAILED, waitset);
 pub const HYPHA_RUN_REASON_DEADLINE: u32 = 3;
 same_as_node!(HYPHA_RUN_REASON_DEADLINE, waitset);
 
-/// A subscription that runs when its subscriber receives a sample.
-pub const HYPHA_ATTACH_SUBSCRIPTION: u32 = 0;
-same_as_node!(HYPHA_ATTACH_SUBSCRIPTION, waitset::registrations);
+/// A work item of a run: one sample of a subscription.
+pub const HYPHA_WORK_SAMPLE: u32 = 1;
 
-/// A periodic registration on framework time, owned by the `WaitSet`.
-pub const HYPHA_ATTACH_TIMER: u32 = 2;
-same_as_node!(HYPHA_ATTACH_TIMER, waitset::registrations);
+/// A work item of a run: one due period of a timer.
+pub const HYPHA_WORK_TIMER: u32 = 2;
+
+/// The run is over: `HyphaWork::report` tells how.
+pub const HYPHA_WORK_END: u32 = 3;

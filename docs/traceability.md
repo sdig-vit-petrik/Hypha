@@ -71,7 +71,7 @@ mode of class C, R or F there has at least one.
 | NFR-06 |  | None | No evidence: the 168 h run has not been made (#7). |
 | NFR-07 |  | Inspection: `hypha_shm` is brokerless; no hypha daemon exists |  |
 | NFR-08 |  | `hypha_wire/*_properties`, `hypha_msgdef/*_properties`, `hypha_core/*_properties`, `hypha_msgs/*_properties`, `hypha_tools/*_properties`, `run:fuzz`; Workspace lints (panic, indexing, arithmetic); the tests are the property tests of every input parser and decoder; fuzzing, 2026-11-11; `scripts/fuzz.sh` (a `fuzz/` target per parser and decoder) | Fuzzing is not in CI and runs by hand. |
-| NFR-09 | FM-30, FM-35 | `hypha_node/runtime`, `cxx:cycle_step_exception_is_logged`; `waitset_runs`: a callback failure with the status `Panic` (7) lets the run go on; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection |  |
+| NFR-09 | FM-30, FM-35 | `hypha_node/runtime`, `cxx:cycle_step_exception_is_logged`; `waitset_runs`: a failure the caller reports for a work item ends the run with its status, `Panic` (7) among them; abort: the release library links no unwinder entry (`_Unwind_RaiseException`), checked by inspection |  |
 | NFR-10 |  | `run:coverage`; `scripts/coverage.sh` (`--fail-under-lines 80` per crate) | The coverage gate runs by hand; the apps, `hypha_node`, `hypha_sdk` and the C++ SDK have none (#15). |
 | NFR-11 |  | `hypha_ffi/startup_latency`; `startup_latency`: node creation, the publisher and the first send succeed on the first call, with no handshake to wait for | The 100 ms is a speed of the host, which no test asserts (#64); a target until a reference platform exists. |
 | NFR-12 |  | `hypha_shm/payload_capacity`, `hypha_ffi/publisher_payload_capacity`; `examples/large_payload` |  |

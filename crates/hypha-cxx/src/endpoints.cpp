@@ -314,6 +314,11 @@ void SubscriberHandle::release()
                 );
             }
         }
+        {
+            ffi::Handlers&                    registry = ffi::handlers();
+            const std::lock_guard<std::mutex> lock(registry.mutex);
+            registry.subscriptions.erase(this->subscription->executorId);
+        }
         this->subscription->executorId = 0;
     }
     this->subscription.reset();
@@ -417,16 +422,15 @@ std::expected<SubscriberHandle, Status> attachSubscription(
         return std::unexpected(Status::InvalidState);
     }
     held->generation = sessionGeneration();
-    auto*           retained = new ffi::SubscriptionPtr(held);
-    HyphaAttachment record{};
-    record.kind = HYPHA_ATTACH_SUBSCRIPTION;
-    record.subscriber = held->subscriber.get();
-    record.subscription_callback = &ffi::deliver;
-    record.context = retained;
-    record.release = &ffi::releaseSubscription;
-    const Status registerStatus = hypha_waitset_attach(waitset, &record, &held->executorId);
+    // Held across the attach, so no run hands out a sample before its handler is registered.
+    ffi::Handlers&                    registry = ffi::handlers();
+    const std::lock_guard<std::mutex> lock(registry.mutex);
+    const Status                      registerStatus =
+        hypha_waitset_attach_subscription(waitset, held->subscriber.get(), &held->executorId);
+    if (registerStatus == HYPHA_STATUS_OK) {
+        registry.subscriptions.emplace(held->executorId, held);
+    }
     if (registerStatus != HYPHA_STATUS_OK) {
-        delete retained;
         held->subscriber.reset();
         hypha::detail::error(
             "subscription '" + pattern + "' was refused by the WaitSet: status "
@@ -506,6 +510,11 @@ void TimerHandle::release()
                 );
             }
         }
+        {
+            ffi::Handlers&                    registry = ffi::handlers();
+            const std::lock_guard<std::mutex> lock(registry.mutex);
+            registry.timers.erase(this->timer->executorId);
+        }
         this->timer->executorId = 0;
     }
     this->timer.reset();
@@ -521,20 +530,16 @@ std::expected<TimerHandle, Status> createTimer(Duration period, std::function<vo
         return std::unexpected(Status::InvalidState);
     }
     const uint64_t periodNanos = period.nanos() > 0 ? static_cast<uint64_t>(period.nanos()) : 0U;
-    held->attachmentRef = held;
     held->generation = sessionGeneration();
-    HyphaAttachment record{};
-    record.kind = HYPHA_ATTACH_TIMER;
-    record.period_nanos = periodNanos;
-    record.periodic_callback = &ffi::fireTimer;
-    record.context = held.get();
-    record.release = &ffi::releaseTimerAttachment;
-    const Status status = hypha_waitset_attach(waitset, &record, &held->executorId);
+    // Held across the attach, so no run hands out a period before its handler is registered.
+    ffi::Handlers&                    registry = ffi::handlers();
+    const std::lock_guard<std::mutex> lock(registry.mutex);
+    const Status status = hypha_waitset_attach_timer(waitset, periodNanos, &held->executorId);
     if (status != HYPHA_STATUS_OK) {
-        held->attachmentRef.reset();
         held->active.store(false, std::memory_order_release);
         return std::unexpected(status);
     }
+    registry.timers.emplace(held->executorId, held);
     return TimerHandle(held);
 }
 

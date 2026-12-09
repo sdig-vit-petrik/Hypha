@@ -10,8 +10,9 @@
 //! `hypha_node/tests/runtime/waitset_refusals.rs`; this is the boundary row of each function.
 
 mod common;
+use common::pull::{UNFILLED, attach_timer, run_idle};
 use common::replay::{create_pubsub, create_waitset};
-use common::{attach, create_node, last_error, unique};
+use common::{create_node, last_error, unique};
 
 use std::ffi::c_void;
 use std::ptr;
@@ -25,10 +26,6 @@ static RELEASES: AtomicU32 = AtomicU32::new(0);
 
 extern "C" fn count_release(_context: *mut c_void) {
     RELEASES.fetch_add(1, Ordering::SeqCst);
-}
-
-extern "C" fn no_tick(_missed: u64, _context: *mut c_void) -> HyphaCallbackResult {
-    HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
 }
 
 extern "C" fn no_step(
@@ -60,10 +57,6 @@ unsafe fn create_cycle(waitset: *mut HyphaWaitSet, out: *mut *mut HyphaCycle) ->
     }
 }
 
-/// A run report that no refused run may fill.
-const UNFILLED: HyphaWaitSetRunReport =
-    HyphaWaitSetRunReport { reason: 7, status: 7, attachment: 7, slow_callbacks: 7 };
-
 /// The handles of the test, all of node `node`.
 #[derive(Clone, Copy)]
 struct Handles {
@@ -83,16 +76,10 @@ fn handles() -> Handles {
     // SAFETY: as above.
     let (publisher, subscriber) =
         unsafe { create_pubsub(node, &format!("/{}", unique("claim")), 4) };
-    let timer = attach::timer(1_000_000_000, Some(no_tick), ptr::null_mut(), Some(count_release));
-    let mut timer_id = 0;
     let mut cycle = ptr::null_mut();
     let mut unwired = ptr::null_mut();
     // SAFETY: the handles are live; the records and out values are locals.
     unsafe {
-        assert_eq!(
-            hypha_waitset_attach(waitset, &raw const timer, &raw mut timer_id),
-            HyphaStatus::Ok
-        );
         assert_eq!(create_cycle(waitset, &raw mut cycle), HyphaStatus::Ok);
         assert_eq!(
             hypha_input_source_create(waitset, ptr::null_mut(), &raw mut unwired),
@@ -100,6 +87,9 @@ fn handles() -> Handles {
         );
     }
     RELEASES.store(0, Ordering::SeqCst);
+    // SAFETY: `waitset` is live.
+    let (status, timer_id) = unsafe { attach_timer(waitset, 1_000_000_000) };
+    assert_eq!(status, HyphaStatus::Ok);
 
     Handles { node, waitset, publisher, subscriber, timer_id, cycle, unwired }
 }
@@ -125,12 +115,14 @@ fn hold_claim(waitset: *mut HyphaWaitSet) -> (std::thread::JoinHandle<()>, mpsc:
 /// # Safety
 /// Every handle must be live.
 unsafe fn calls_during_the_claim(handles: &Handles) {
-    let Handles { node, waitset, publisher, timer_id, cycle, unwired, .. } = *handles;
-    let mut report = UNFILLED;
+    let Handles { node, waitset, publisher, subscriber, timer_id, cycle, unwired } = *handles;
+    // Not cleared: a refused `next` clears it before the claim, so it never holds garbage.
+    let mut work = HyphaWork::none();
+    work.kind = 77;
+    work.report = UNFILLED;
     let (mut late, mut index, mut detail_len) = (9, 9, 9);
     let (mut created, mut source) =
         (ptr::dangling_mut::<HyphaCycle>(), ptr::dangling_mut::<HyphaInputSource>());
-    let record = attach::timer(1_000_000, Some(no_tick), ptr::null_mut(), Some(count_release));
     let input = HyphaCycleBindingOptions {
         mode: HyphaCycleInputMode::Latest as u32,
         max_samples_per_iteration: 0,
@@ -154,9 +146,14 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
     // SAFETY: every handle is live; the thread that holds the claim is the only other user.
     let refused = unsafe {
         [
-            ("run", hypha_waitset_run(waitset, 0, &raw mut report)),
+            ("next", hypha_waitset_next(waitset, 0, &raw mut work)),
+            ("done", hypha_waitset_done(waitset, 1, 0)),
             ("detach", hypha_waitset_detach(waitset, timer_id)),
-            ("attach", hypha_waitset_attach(waitset, &raw const record, &raw mut late)),
+            ("attach a timer", hypha_waitset_attach_timer(waitset, 1_000_000, &raw mut late)),
+            (
+                "attach a subscription",
+                hypha_waitset_attach_subscription(waitset, subscriber, &raw mut late),
+            ),
             ("create a cycle", create_cycle(waitset, &raw mut created)),
             (
                 "create a source",
@@ -196,7 +193,7 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
     }
     let reason = last_error();
     assert!(reason.contains("in use on another thread"), "the refusal names itself: '{reason}'");
-    assert_eq!((report.reason, report.status, report.attachment), (7, 7, 7), "no report");
+    assert_eq!((work.kind, work.report.reason), (0, 0), "a refused next hands out nothing");
     assert_eq!((late, index, detail_len), (0, 0, 0), "no id, index or detail length");
     assert!(created.is_null() && source.is_null(), "no handle");
     assert_eq!(RELEASES.load(Ordering::SeqCst), 0, "a refused call releases no context");
@@ -223,15 +220,14 @@ fn every_call_that_claims_a_waitset_another_thread_holds_is_refused_and_changes_
 
     // A stop or a failure asked for while no run is in progress is refused as such, and
     // recorded: the next run ends at once with it.
-    let mut report = UNFILLED;
-    // SAFETY: as above; `report` is a local.
-    unsafe {
+    // SAFETY: as above.
+    let (stopped, report) = unsafe {
         assert_eq!(hypha_waitset_request_stop(waitset), HyphaStatus::InvalidState);
-        assert_eq!(hypha_waitset_run(waitset, 0, &raw mut report), HyphaStatus::Ok);
-        assert_eq!(report.reason, HYPHA_RUN_REASON_STOPPED);
+        let stopped = run_idle(waitset, 0);
         assert_eq!(hypha_waitset_request_failure(waitset), HyphaStatus::InvalidState);
-        assert_eq!(hypha_waitset_run(waitset, 0, &raw mut report), HyphaStatus::Ok);
-    }
+        (stopped, run_idle(waitset, 0))
+    };
+    assert_eq!(stopped.reason, HYPHA_RUN_REASON_STOPPED);
     assert_eq!(report.reason, HYPHA_RUN_REASON_RUNTIME_FAILED);
     assert_eq!(report.status, HyphaStatus::ApplicationFailed as i32);
     assert_eq!(report.attachment, 0, "the failure belongs to no registration");
@@ -246,5 +242,5 @@ fn every_call_that_claims_a_waitset_another_thread_holds_is_refused_and_changes_
         hypha_publisher_destroy(publisher);
         hypha_node_destroy(node);
     }
-    assert_eq!(RELEASES.load(Ordering::SeqCst), 2, "each context was released once");
+    assert_eq!(RELEASES.load(Ordering::SeqCst), 1, "the cycle's context was released once");
 }

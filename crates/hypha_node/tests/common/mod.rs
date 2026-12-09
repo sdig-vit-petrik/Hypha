@@ -20,7 +20,7 @@ use hypha_node::safe::{
     SubscriberIdentity, SubscriberSettings, WaitSetLease,
 };
 
-pub(crate) use step::{Log, Seen, Step, log, recording};
+pub(crate) use step::{Log, Seen, Step, log, recording, run_pulled};
 
 pub(crate) const MS: u64 = 1_000_000;
 pub(crate) const TYPE: &str = "std_msgs/Counter";
@@ -435,7 +435,7 @@ pub(crate) fn try_stepping(
 
 /// Run `set` for `nanos` of host time.
 pub(crate) fn run(set: &HyphaWaitSet, nanos: u64) -> HyphaWaitSetRunReport {
-    safe::waitset_run(set, Some(Duration::from_nanos(nanos))).expect("a run")
+    step::run_pulled(set, Some(Duration::from_nanos(nanos)))
 }
 
 /// Run `set` for `nanos` and return the status of the run, zero when it went well.

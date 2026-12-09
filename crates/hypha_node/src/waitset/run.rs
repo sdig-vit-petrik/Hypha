@@ -1,5 +1,9 @@
-//! `WaitSet` run ownership and C ABI implementation.
-
+//! `WaitSet` run ownership: the caller pulls the work of a run with [`waitset_next`] and
+//! gives each item back with [`waitset_done`].
+//!
+//! The first `waitset_next` opens a run and claims the `WaitSet` for the calling thread until
+//! the run ends. A step of a cycle runs inside `waitset_next`; a sample or a timer period is
+//! handed out as a [`Work`] item, which the caller works on and gives to `waitset_done`.
 //!
 //! `hypha_waitset_request_stop` is idempotent and always records the stop, even before
 //! the run starts; the run consumes it, so a stop never carries into a later run. It
@@ -10,7 +14,7 @@
 //! `ApplicationFailed`, and clears it. A cycle step that returns while it is recorded sends
 //! none of its staged messages.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use hypha_core::port::PortError;
@@ -21,25 +25,64 @@ use super::work::WorkItem;
 use super::{
     CallbackDispatcher, DispatchCore, Duration, Error, HYPHA_RUN_REASON_DEADLINE,
     HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED,
-    HyphaStatus, HyphaWaitSet, HyphaWaitSetRunReport, IN_DISPATCH, Progression, StopReason,
-    in_dispatch,
+    HyphaAttachmentId, HyphaStatus, HyphaWaitSet, HyphaWaitSetRunReport, IN_DISPATCH, Progression,
+    SampleDelivery, StopReason, in_dispatch,
 };
-use crate::backend::waitset::{Next, RunLoop, WaitSet};
+use crate::backend::waitset::{Next as NativeNext, RunLoop, WaitSet};
+use crate::status::CallbackAction;
 
-/// What one dispatch of the native wait set reports: the transport's report, the slow
-/// callbacks and the first callback failure.
-struct Dispatched {
-    report: RunReport,
-    slow_callbacks: u64,
+/// The source of work tokens: a token names one item of one run of one `WaitSet`, never 0.
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+/// One item of work a run hands out: a sample to take or a timer period to serve. It owns
+/// what it holds, so a sample stays valid until the item is given to [`waitset_done`].
+pub struct Work {
+    token: u64,
+    /// A sample or a timer item; a step never leaves the run.
+    item: WorkItem,
 }
 
-/// Clears the running flag of a `WaitSet` when the run ends, also by a panic.
-struct RunningGuard<'a>(&'a AtomicBool);
+/// What a [`Work`] item is, borrowed from it.
+#[derive(Debug, Clone, Copy)]
+pub enum WorkKind<'a> {
+    /// One validated sample of a subscription.
+    Sample(SampleDelivery<'a>),
+    /// One call of a timer, with the periods missed since its previous call (0 on time).
+    Timer {
+        /// The periods missed since the previous call; not a running total.
+        missed_periods: u64,
+    },
+}
 
-impl Drop for RunningGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+impl Work {
+    /// The token of this item, which names it for the run.
+    #[must_use]
+    pub const fn token(&self) -> u64 {
+        self.token
     }
+
+    /// The registration the item belongs to.
+    #[must_use]
+    pub fn attachment(&self) -> HyphaAttachmentId {
+        self.item.attachment()
+    }
+
+    /// What the item is.
+    #[must_use]
+    pub fn kind(&self) -> WorkKind<'_> {
+        self.item.sample().map_or_else(
+            || WorkKind::Timer { missed_periods: self.item.missed() },
+            |sample| WorkKind::Sample(super::work::sample_delivery(sample)),
+        )
+    }
+}
+
+/// What [`waitset_next`] returns.
+pub enum Next {
+    /// An item to work on, then give to [`waitset_done`].
+    Work(Work),
+    /// The run is over, with its report.
+    End(HyphaWaitSetRunReport),
 }
 
 /// A run of a `WaitSet` between two of its calls. It borrows nothing: each call builds
@@ -60,12 +103,13 @@ impl OpenRun {
     }
 }
 
-/// Where the run stands: the native run loop, the call whose items are open, and the
-/// end that a finished item brought.
+/// Where the run stands: the native run loop, the call whose items are open, the end that a
+/// finished item brought, and the token of the item the caller works on.
 struct Cursor {
     native: RunLoop,
     call: Option<OpenCall>,
     ended: Option<RunReport>,
+    item: Option<u64>,
 }
 
 impl Cursor {
@@ -84,20 +128,13 @@ impl Cursor {
 }
 
 /// What [`run_next`] hands out.
-pub(super) enum RunStep {
-    /// The next work item: run it, then give it to [`run_done`].
-    Item(WorkItem),
+enum RunStep {
+    /// A step of a cycle: run it here, then give it to [`run_done`].
+    Step(WorkItem),
+    /// A sample or a timer period, for the caller.
+    Work(Work),
     /// The run is over, with the native report.
     End(RunReport),
-}
-
-/// Ends the open run of a `WaitSet` when its run ends, also by a panic.
-struct OpenRunGuard<'a>(&'a HyphaWaitSet);
-
-impl Drop for OpenRunGuard<'_> {
-    fn drop(&mut self) {
-        end_open_run(self.0);
-    }
 }
 
 /// End the open run of `set`, if one is open: what its callbacks counted as slow.
@@ -142,19 +179,28 @@ fn with_run<R>(
     Ok(call(&mut dispatcher, cursor, &native))
 }
 
-/// The next work item of the open run of `set`, or its end. Waits as the run needs.
+/// The next work item of the open run of `set`, or its end. Waits as the run needs. An item
+/// still open ends the run as failed with `InvalidState`.
 ///
 /// # Errors
 /// `InvalidState` when no run is open, or inside another call of it.
-pub(super) fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
+fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
     with_run(set, |dispatcher, cursor, native| {
+        if cursor.item.is_some() {
+            return RunStep::End(RunReport::runtime_failed(PortError::InvalidState, None));
+        }
         loop {
             if let Some(report) = cursor.ended.take() {
                 return RunStep::End(report);
             }
             if let Some(open) = cursor.call {
                 let decision = match dispatcher.advance() {
-                    Ok(Some(item)) => return RunStep::Item(item),
+                    Ok(Some(item @ WorkItem::Step(_))) => return RunStep::Step(item),
+                    Ok(Some(item)) => {
+                        let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+                        cursor.item = Some(token);
+                        return RunStep::Work(Work { token, item });
+                    }
                     Ok(None) => Progression::Continue,
                     Err(decision) => decision,
                 };
@@ -162,8 +208,8 @@ pub(super) fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
                 continue;
             }
             match cursor.native.next(native, |now| dispatcher.next_deadline(now)) {
-                Next::End(report) => return RunStep::End(report),
-                Next::Call(call) => match dispatcher.begin_call(call) {
+                NativeNext::End(report) => return RunStep::End(report),
+                NativeNext::Call(call) => match dispatcher.begin_call(call) {
                     Ok(open) => cursor.call = Some(open),
                     Err(answer) => cursor.ended = cursor.native.answer(answer),
                 },
@@ -177,28 +223,32 @@ pub(super) fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
 ///
 /// # Errors
 /// As [`run_next`].
-pub(super) fn run_done(
-    set: &HyphaWaitSet,
-    item: WorkItem,
-    answer: crate::status::CallbackAction,
-) -> Result<(), Error> {
-    with_run(set, |dispatcher, cursor, _| {
-        let decision = dispatcher.finish(item, answer);
-        if decision != Progression::Continue
-            && let Some(open) = cursor.call
-        {
-            cursor.close(dispatcher, open, decision);
-        }
-    })
+fn run_done(set: &HyphaWaitSet, item: WorkItem, answer: CallbackAction) -> Result<(), Error> {
+    with_run(set, |dispatcher, cursor, _| finish_item(dispatcher, cursor, item, answer))
 }
 
-/// Run `item` of the open run of `set` on this thread, then finish it with [`run_done`].
+/// See [`run_done`], inside a call of the run.
+fn finish_item(
+    dispatcher: &mut CallbackDispatcher<'_>,
+    cursor: &mut Cursor,
+    item: WorkItem,
+    answer: CallbackAction,
+) {
+    let decision = dispatcher.finish(item, answer);
+    if decision != Progression::Continue
+        && let Some(open) = cursor.call
+    {
+        cursor.close(dispatcher, open, decision);
+    }
+}
+
+/// Run the step `item` of the open run of `set` on this thread, then finish it.
 ///
 /// # Errors
 /// As [`run_next`].
-fn run_item(set: &HyphaWaitSet, mut item: WorkItem) -> Result<(), Error> {
-    let answer = with_run(set, |dispatcher, _, _| dispatcher.run(&mut item))?;
-    run_done(set, item, answer)
+fn run_step(set: &HyphaWaitSet, item: WorkItem) -> Result<(), Error> {
+    with_run(set, |dispatcher, _, _| dispatcher.run(&item))?;
+    run_done(set, item, CallbackAction::Continue)
 }
 
 /// Open a run of `set` with `budget` calls a turn, for at most `limit`.
@@ -221,6 +271,7 @@ fn open_run(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Result<
         native.restart_run(&mut open.cursor.native, budget, deadline);
         open.cursor.call = None;
         open.cursor.ended = None;
+        open.cursor.item = None;
         open.active = true;
         return Ok(());
     }
@@ -229,43 +280,53 @@ fn open_run(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Result<
         due: Vec::with_capacity(registrations.len()),
         ..DispatchCore::default()
     };
-    let cursor = Cursor { native: native.start_run(budget, deadline), call: None, ended: None };
+    let cursor =
+        Cursor { native: native.start_run(budget, deadline), call: None, ended: None, item: None };
     *open = Some(OpenRun { active: true, core, cursor });
     Ok(())
 }
 
-/// Run the native wait set of `set` with `budget` callbacks a wake, for at most `limit`:
-/// a loop over [`run_next`] and the items it hands out.
-fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatched {
-    let _clear = OpenRunGuard(set);
-    if open_run(set, budget, limit).is_err() {
-        // COVERAGE: `running` is claimed by the caller, so no caller holds these cells; a held
+/// Open a run of `set` for at most `limit`, claiming the `WaitSet` for the calling thread
+/// until the run ends. `Some` is the report of a run that could not start and is over.
+///
+/// # Errors
+/// `InvalidState` for a run inside a run, or while another thread is inside a call or a run
+/// on `set`.
+fn start(
+    set: &HyphaWaitSet,
+    limit: Option<Duration>,
+) -> Result<Option<HyphaWaitSetRunReport>, Error> {
+    if in_dispatch() {
+        return Err(Error::InvalidState);
+    }
+    // Held to the run's end: a call or a run another thread starts meanwhile is refused.
+    set.shared.take_claim()?;
+    let running = &set.shared.running;
+    if running.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        set.shared.release_claim();
+        return Err(Error::InvalidState);
+    }
+    if open_run(set, set.limits.dispatch_budget(), limit).is_err() {
+        // COVERAGE: `running` is claimed above, so no caller holds these cells; a held
         // borrow would end the run with SetupFailed and InvalidState.
         let report = RunReport {
             reason: StopReason::SetupFailed,
             error: Some(PortError::InvalidState),
             attachment: None,
         };
-        return Dispatched { report, slow_callbacks: 0 };
+        return Ok(Some(end_run(set, report)));
     }
     IN_DISPATCH.with(|active| active.set(true));
-    let report = loop {
-        let step = run_next(set).and_then(|step| match step {
-            RunStep::Item(item) => run_item(set, item).map(|()| None),
-            RunStep::End(report) => Ok(Some(report)),
-        });
-        match step {
-            Ok(None) => {}
-            Ok(Some(report)) => break report,
-            // COVERAGE: the run's own calls hold the cells one at a time, and a callback's
-            // nested run is refused before it reaches them; a held cell ends the run.
-            Err(_) => break RunReport::runtime_failed(PortError::InvalidState, None),
-        }
-    };
+    Ok(None)
+}
+
+/// End the run of `set` with the native `report`: the work after its last item, and the
+/// report as the caller reads it.
+fn end_run(set: &HyphaWaitSet, report: RunReport) -> HyphaWaitSetRunReport {
     let slow_callbacks = end_open_run(set);
     let report = set.native.try_borrow().map_or(report, |native| native.end_run(report));
-    // A timer a callback attached after the last wait joins for the next run, before
-    // the deferred detaches, which may name it.
+    // A timer attached after the last wait joins for the next run, before the deferred
+    // detaches, which may name it.
     if let (Ok(mut attaches), Ok(mut registrations)) =
         (set.run_attaches.try_borrow_mut(), set.registrations.try_borrow_mut())
     {
@@ -275,33 +336,7 @@ fn dispatch(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Dispatc
     // nested run.
     super::registrations::finish_deferred_detaches(set);
     IN_DISPATCH.with(|active| active.set(false));
-    Dispatched { report, slow_callbacks }
-}
-
-/// Run `set` on the calling thread until a stop or a failure, or for at most `limit` of
-/// host time. A completed run returns its report, even when the run itself failed.
-///
-/// # Errors
-/// `InvalidState` for a run inside a run, or while another thread is inside a call or a
-/// run on `set`.
-pub fn waitset_run(
-    set: &HyphaWaitSet,
-    limit: Option<Duration>,
-) -> Result<HyphaWaitSetRunReport, Error> {
-    if in_dispatch() {
-        return Err(Error::InvalidState);
-    }
-    // Held for the whole run: a call or a run another thread starts meanwhile is refused.
-    let _claim = set.shared.claim()?;
-    let running = &set.shared.running;
-    running
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .map_err(|_| Error::InvalidState)?;
-    let dispatched = {
-        let _running = RunningGuard(running);
-        dispatch(set, set.limits.dispatch_budget(), limit)
-    };
-    let Dispatched { report, slow_callbacks } = dispatched;
+    set.shared.running.store(false, Ordering::SeqCst);
 
     // The application's failure request wins over whatever ended the loop.
     let failure_requested = set.shared.take_failure();
@@ -337,8 +372,64 @@ pub fn waitset_run(
         let node = set.node();
         node.timeline.leave(node, set.id());
     }
+    set.shared.release_claim();
+    HyphaWaitSetRunReport { reason, status: status as i32, attachment, slow_callbacks }
+}
 
-    Ok(HyphaWaitSetRunReport { reason, status: status as i32, attachment, slow_callbacks })
+/// The next item of the run of `set`, or its end. The first call of a run opens it, with
+/// `limit` of host time at most (`None`: until a stop or a failure); a later call reads no
+/// `limit`. A step of a cycle runs inside this call. A sample or a timer period comes as a
+/// [`Work`], which the caller works on on this thread and gives to [`waitset_done`] before
+/// it calls again; a call with an item still open ends the run as failed with
+/// `InvalidState`. A run that ends, also by failure, returns its report as [`Next::End`];
+/// the next call opens a new run.
+///
+/// # Errors
+/// `InvalidState` for a run inside a run, while another thread is inside a call or a run on
+/// `set`, and inside a step of this run; the run goes on in the last case.
+pub fn waitset_next(set: &HyphaWaitSet, limit: Option<Duration>) -> Result<Next, Error> {
+    if !set.shared.runs_on_this_thread()
+        && let Some(report) = start(set, limit)?
+    {
+        return Ok(Next::End(report));
+    }
+    loop {
+        match run_next(set)? {
+            RunStep::Work(work) => return Ok(Next::Work(work)),
+            RunStep::Step(item) => {
+                if run_step(set, item).is_err() {
+                    // COVERAGE: the run's own calls hold the cells one at a time; a held cell
+                    // ends the run.
+                    let report = RunReport::runtime_failed(PortError::InvalidState, None);
+                    return Ok(Next::End(end_run(set, report)));
+                }
+            }
+            RunStep::End(report) => return Ok(Next::End(end_run(set, report))),
+        }
+    }
+}
+
+/// Give back `work`, which the caller worked on: `Ok` goes on with the run, and `Err` ends
+/// it as failed with that error, reported against the item's registration. The sample of
+/// `work` is released.
+///
+/// # Errors
+/// `InvalidState` when no run is open or inside a step of it, and `InvalidArgument` when
+/// `work` is not the item the run has open.
+pub fn waitset_done(
+    set: &HyphaWaitSet,
+    work: Work,
+    result: Result<(), Error>,
+) -> Result<(), Error> {
+    let answer = result.map_or_else(CallbackAction::Fail, |()| CallbackAction::Continue);
+    with_run(set, |dispatcher, cursor, _| {
+        if cursor.item != Some(work.token) {
+            return Err(Error::InvalidArgument);
+        }
+        cursor.item = None;
+        finish_item(dispatcher, cursor, work.item, answer);
+        Ok(())
+    })?
 }
 
 /// Ask `set` to stop; see [`WaitSetShared::request_stop`].

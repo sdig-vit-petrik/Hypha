@@ -53,13 +53,12 @@ pub use crate::subscriber::{
     SubscriberSettings, subscribe_stream, subscribe_typed, subscriber_counters,
     subscriber_publisher_count, subscriber_receive, subscriber_topic,
 };
-pub use crate::waitset::registrations::waitset_attach_foreign;
 pub use crate::waitset::{
-    DeliveryHandler, ForeignCallbacks, HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED,
-    HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED, HyphaWaitSet, HyphaWaitSetRunReport,
-    IntervalHandler, SampleDelivery, SubscriptionHandler, WaitSetClaim, WaitSetLease,
-    WaitSetShared, node_default_waitset, waitset_attach_data_wake, waitset_attach_subscription,
-    waitset_detach, waitset_request_stop, waitset_run, waitset_turns,
+    HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,
+    HYPHA_RUN_REASON_STOPPED, HyphaWaitSet, HyphaWaitSetRunReport, Next, SampleDelivery,
+    WaitSetClaim, WaitSetId, WaitSetLease, WaitSetShared, Work, WorkKind, node_default_waitset,
+    waitset_attach_data_wake, waitset_attach_subscription, waitset_attach_timer, waitset_detach,
+    waitset_done, waitset_next, waitset_request_stop, waitset_turns,
 };
 
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or

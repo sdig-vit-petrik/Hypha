@@ -43,9 +43,8 @@ pub mod subscriber;
 pub mod timeline;
 pub mod waitset;
 pub use waitset::{
-    HYPHA_ATTACH_SUBSCRIPTION, HYPHA_ATTACH_TIMER, HyphaAttachment, HyphaAttachmentId,
-    HyphaCallbackResult, HyphaContextRelease, HyphaDelivery, HyphaIntervalCallback,
-    HyphaSubscriptionCallback, HyphaWaitSet, HyphaWaitSetRunReport, WaitSetId,
+    HyphaAttachmentId, HyphaCallbackResult, HyphaContextRelease, HyphaWaitSet,
+    HyphaWaitSetRunReport, WaitSetId,
 };
 
 pub use config::HyphaConfig;

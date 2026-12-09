@@ -13,11 +13,11 @@ use hypha_node::HyphaStatus;
 use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet, HyphaWaitSetRunReport};
 
 use crate::common::step::{Log, attach_subscription, attach_timer, push};
-use crate::common::{Bus, HANG_LIMIT, MS, log, run, send, set_clock};
+use crate::common::{Bus, HANG_LIMIT, MS, log, run, run_pulled, send, set_clock};
 
 /// Run `set` until a callback stops it; only a hang reaches the limit.
 fn until_stopped(set: &HyphaWaitSet) -> HyphaWaitSetRunReport {
-    safe::waitset_run(set, Some(HANG_LIMIT)).expect("a run")
+    run_pulled(set, Some(HANG_LIMIT))
 }
 
 /// A callback that counts its calls in `calls` and answers `answer`.
@@ -180,10 +180,7 @@ fn reasons_after(answers: Vec<CallbackAction>, runs: usize) -> Vec<u32> {
 }
 
 #[test]
-fn a_failure_the_run_survives_goes_on_and_a_failure_ends_each_run() {
-    let failed = CallbackAction::ContinueAfter(Error::Panic);
-    let reasons = reasons_after(vec![failed, CallbackAction::Continue], 1);
-    assert_eq!(reasons, [safe::HYPHA_RUN_REASON_STOPPED], "a failure the run survives");
+fn a_failure_ends_each_run() {
     let fail = CallbackAction::Fail(Error::Backend);
     let ended = safe::HYPHA_RUN_REASON_RUNTIME_FAILED;
     assert_eq!(reasons_after(vec![fail, fail], 2), [ended, ended], "a failure ends each run");
@@ -204,7 +201,7 @@ fn another_thread_shuts_the_node_down_under_an_idle_run() {
             assert!(hypha_testkit::wait_until(HANG_LIMIT, || bus.sweeps() > waiting));
             safe::node_shutdown(&bus.node);
         });
-        safe::waitset_run(set, None).expect("a run")
+        run_pulled(set, None)
     });
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
 }

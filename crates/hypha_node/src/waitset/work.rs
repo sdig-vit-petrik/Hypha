@@ -2,24 +2,25 @@
 //!
 //! The dispatcher keeps where its turn stands in a [`RunState`]. [`CallbackDispatcher::advance`]
 //! hands out the next [`WorkItem`] and [`CallbackDispatcher::finish`] takes its answer back,
-//! so a driver may run an item and come back to the turn later. `run::run_next` and
-//! `run::run_done` drive them, and [`CallbackDispatcher::run`] runs an item inline.
+//! so a driver may take an item and come back to the turn later. `run::run_next` and
+//! `run::run_done` drive them. A sample or a timer period goes to the caller of
+//! `waitset_next`; [`CallbackDispatcher::run`] runs the step of a cycle inline.
 //!
 //! An item is one delivered sample, one call of a plain timer, or one step of a cycle, which
-//! `begin_step` opens when the item is made, `run` calls the SDK step of, and `finish` ends.
+//! `open_step` opens when the item is made, `run` calls the SDK step of, and `finish` ends.
 
 use std::time::Instant;
 
 use hypha_core::dispatch::{BatchStep, BatchTurn, callback_budget};
 
-use super::dispatch::{Due, Subject, fail_with, is_detached_in, slow_since, timed};
+use super::dispatch::{Due, Subject, fail_with, is_detached_in, slow_since};
 use super::triggered::TriggeredCycle;
 use super::{
-    AttachmentId, CallbackDispatcher, EventOutcome, Progression, ReceiveFailure, Registration,
-    Target, invoke_data,
+    AttachmentId, CallbackDispatcher, EventOutcome, FrameIdentity, Progression, ReceiveFailure,
+    Registration, SampleDelivery, Target, host_now_nanos,
 };
 use crate::cycle::{Cycle, CycleId, StepCall};
-use crate::status::{CallbackAction, Error};
+use crate::status::CallbackAction;
 use crate::subscriber::BackendSample;
 use crate::timeline::{ClockTurn, StepRequest};
 
@@ -98,18 +99,61 @@ pub(super) enum WorkItem {
     Step(StepWork),
 }
 
+impl WorkItem {
+    /// The registration the item belongs to.
+    pub(super) fn attachment(&self) -> AttachmentId {
+        match self {
+            Self::Sample(work) => work.attachment,
+            Self::Timer(work) => work.attachment,
+            Self::Step(work) => work.attachment,
+        }
+    }
+
+    /// The sample of a sample item.
+    pub(super) fn sample(&self) -> Option<&BackendSample> {
+        match self {
+            Self::Sample(work) => Some(&work.sample),
+            Self::Timer(_) | Self::Step(_) => None,
+        }
+    }
+
+    /// The periods a timer item missed; zero for any other.
+    pub(super) fn missed(&self) -> u64 {
+        match self {
+            Self::Timer(work) => work.missed,
+            Self::Sample(_) | Self::Step(_) => 0,
+        }
+    }
+}
+
+/// The delivery of one sample, which the dispatcher has validated.
+pub(super) fn sample_delivery(sample: &BackendSample) -> SampleDelivery<'_> {
+    let header = sample.header().metadata;
+    let age = host_now_nanos().saturating_sub(header.transport_sent_nanos);
+    SampleDelivery {
+        payload: sample.payload(),
+        identity: FrameIdentity {
+            topic: sample.topic(),
+            transport_sent_nanos: header.transport_sent_nanos,
+            framework_sent_nanos: header.framework_sent_nanos,
+            schema_hash: header.schema_hash,
+        },
+        transport_age_nanos: age,
+    }
+}
+
 pub(super) struct SampleWork {
     attachment: AttachmentId,
     sample: BackendSample,
-    /// Whether the callback was slow, which `run` found.
-    slow: bool,
+    /// When the item was handed out; the item is slow when it is done late.
+    started: Instant,
 }
 
 pub(super) struct TimerWork {
     attachment: AttachmentId,
     missed: u64,
-    /// Whether the callback was slow, which `run` found.
-    slow: bool,
+    /// When the item was handed out.
+    started: Instant,
 }
 
 pub(super) struct StepWork {
@@ -154,24 +198,14 @@ impl CallbackDispatcher<'_> {
         }
     }
 
-    /// Run `item`: call its handler, inline, and return the answer to give [`Self::finish`].
-    /// A step answers when it ends, so its handler's answer is read there.
-    pub(super) fn run(&mut self, item: &mut WorkItem) -> CallbackAction {
-        match item {
-            WorkItem::Sample(work) => self.run_sample(work),
-            WorkItem::Timer(work) => {
-                let (answer, slow) = self.invoke_timer(work.attachment, work.missed);
-                work.slow = slow;
-                answer
-            }
-            WorkItem::Step(work) => {
-                if work.refused.is_none()
-                    && let Ok(cycle) = self.cycle(work.cycle)
-                {
-                    crate::cycle::step_run(cycle);
-                }
-                CallbackAction::Continue
-            }
+    /// Run the step `item` inline. A step answers when it ends, so its handler's answer is
+    /// read in [`Self::finish`]; a sample or a timer period is the caller's work.
+    pub(super) fn run(&mut self, item: &WorkItem) {
+        if let WorkItem::Step(work) = item
+            && work.refused.is_none()
+            && let Ok(cycle) = self.cycle(work.cycle)
+        {
+            crate::cycle::step_run(cycle);
         }
     }
 
@@ -184,7 +218,8 @@ impl CallbackDispatcher<'_> {
                 Progression::Continue
             }
             WorkItem::Timer(work) => {
-                self.count_slow(u64::from(work.slow));
+                let slow = self.timer_is_slow(work.attachment, work.started);
+                self.count_slow(u64::from(slow));
                 self.act(work.attachment, answer)
             }
             WorkItem::Step(work) => self.finish_step(work),
@@ -269,7 +304,7 @@ impl CallbackDispatcher<'_> {
                 return None;
             };
             let Registration { id, ref target, ref mut transport_failing, .. } = *registration;
-            let Target::Subscription { ref subscriber, .. } = *target else {
+            let Target::Subscription { ref subscriber } = *target else {
                 // COVERAGE: `begin_drain` found a subscription, and a registration keeps its kind.
                 drain.over = true;
                 return None;
@@ -290,7 +325,8 @@ impl CallbackDispatcher<'_> {
             *transport_failing = failed;
             let step = match received {
                 Ok(Some(sample)) => {
-                    return Some(WorkItem::Sample(SampleWork { attachment, sample, slow: false }));
+                    let started = Instant::now();
+                    return Some(WorkItem::Sample(SampleWork { attachment, sample, started }));
                 }
                 // A refused frame was taken from the queue, so valid traffic behind it
                 // still reaches its callback.
@@ -307,30 +343,18 @@ impl CallbackDispatcher<'_> {
         }
     }
 
-    /// Call the callback of the subscription of `work`, timed as a callback is.
-    fn run_sample(&mut self, work: &mut SampleWork) -> CallbackAction {
-        let budget = callback_budget(self.node.slow_callback_ms, None);
-        let set = self.set;
-        let Some(registration) = self.find(work.attachment) else {
-            // COVERAGE: the sample was received from this registration just before, and a
-            // detach only marks it until the run ends; a missing one fails the run.
-            return CallbackAction::Fail(Error::InvalidState);
-        };
-        let Registration { ref mut target, ref mut warnings, .. } = *registration;
-        let Target::Subscription { ref subscriber, ref mut callback, .. } = *target else {
-            // COVERAGE: the sample came from a subscription, and a registration keeps its kind.
-            return CallbackAction::Fail(Error::InvalidState);
-        };
-        let (result, slow) = timed(warnings, Subject::Topic(&subscriber.topic), budget, || {
-            invoke_data(callback, &work.sample, set)
-        });
-        work.slow = slow;
-        result
-    }
-
-    /// End the sample of `work`, whose callback answered `result`: the batch counts it.
+    /// End the sample of `work`, which the caller answered with `result`: the batch counts it.
     fn finish_sample(&mut self, work: SampleWork, result: CallbackAction) {
-        let SampleWork { attachment, sample, slow, .. } = work;
+        let SampleWork { attachment, sample, started } = work;
+        let budget = callback_budget(self.node.slow_callback_ms, None);
+        let slow = self.find(attachment).is_some_and(|registration| {
+            let Registration { ref target, ref mut warnings, .. } = *registration;
+            let Target::Subscription { ref subscriber } = *target else {
+                // COVERAGE: the sample came from a subscription, and a registration keeps its kind.
+                return false;
+            };
+            slow_since(warnings, started, Subject::Topic(&subscriber.topic), budget)
+        });
         // The sample goes back to its queue before the batch counts it.
         drop(sample);
         let Phase::Drain(drain) = &mut self.core.state.phase else {
@@ -345,7 +369,7 @@ impl CallbackDispatcher<'_> {
             drain.answer = Some(result);
         }
         let should_continue = drain.turn.record(BatchStep::Accepted);
-        // The callback may have detached its own registration: no further sample.
+        // The caller may have detached the registration: no further sample.
         if stop_early || !should_continue || is_detached_in(self.detached, attachment) {
             drain.over = true;
         }
@@ -386,11 +410,8 @@ impl CallbackDispatcher<'_> {
             }
             match entry {
                 Due::Timer { attachment, missed } => {
-                    return Ok(Some(WorkItem::Timer(TimerWork {
-                        attachment,
-                        missed,
-                        slow: false,
-                    })));
+                    let started = Instant::now();
+                    return Ok(Some(WorkItem::Timer(TimerWork { attachment, missed, started })));
                 }
                 Due::Cycle(attachment) => self.core.state.set_active(Active::Clock(attachment)),
                 Due::Triggered(attachment) => {

@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 34
+#define HYPHA_ABI_REVISION 35
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -78,11 +78,14 @@
 // A bounded run reached its time limit. The application asked for no stop.
 #define HYPHA_RUN_REASON_DEADLINE 3
 
-// A subscription that runs when its subscriber receives a sample.
-#define HYPHA_ATTACH_SUBSCRIPTION 0
+// A work item of a run: one sample of a subscription.
+#define HYPHA_WORK_SAMPLE 1
 
-// A periodic registration on framework time, owned by the `WaitSet`.
-#define HYPHA_ATTACH_TIMER 2
+// A work item of a run: one due period of a timer.
+#define HYPHA_WORK_TIMER 2
+
+// The run is over: `HyphaWork::report` tells how.
+#define HYPHA_WORK_END 3
 
 // Set an input usable with the given payloads (`StepHarness::set`).
 #define HYPHA_STEP_SET_USABLE 0
@@ -406,17 +409,17 @@ typedef struct HyphaSubscriber HyphaSubscriber;
 // The `WaitSet` of one node, which owns it. Opaque to the caller.
 //
 // One thread at a time uses it: between runs any thread, during a run the thread that
-// called `hypha_waitset_run`. During a run another thread may call
+// opened it with its first `hypha_waitset_next`. During a run another thread may call
 // `hypha_waitset_request_stop`, `hypha_waitset_request_failure`, `hypha_cycle_health` and
 // `hypha_cycle_binding`; any other call that names this `WaitSet`, one of its cycles or
 // input sources returns `InvalidState` on that thread and changes nothing. On the run's
-// own thread a callback may also detach a registration, applied when the run returns;
-// attach a timer whose wake needs no native attachment, which joins the dispatch before
-// the next wait; and cancel, reset or read a timer. Any other attach, a second run, and
-// a call that creates, configures or destroys a cycle or an input source return
-// `InvalidState`. Each call and each run claims the `WaitSet` for the calling thread,
-// so a run or a call that another thread starts while one is inside a call returns
-// `InvalidState` too (#83).
+// own thread, between a work item and its `hypha_waitset_done`, the caller may also detach
+// a registration, applied when the run ends; attach a timer whose wake needs no native
+// attachment, which joins the dispatch before the next wait; and cancel, reset or read a
+// timer. Any other attach, a second run, and a call that creates, configures or destroys a
+// cycle or an input source return `InvalidState`. Each call claims the `WaitSet` for the
+// calling thread, and a run holds the claim from its first `hypha_waitset_next` to its end,
+// so a call or a run that another thread starts meanwhile returns `InvalidState` (#83).
 typedef struct HyphaWaitSet HyphaWaitSet;
 
 // A configured value as it is stored. Only the field named by `kind` is
@@ -617,8 +620,8 @@ typedef struct HyphaCallbackResult (*HyphaCycleStep)(const struct HyphaCycleImag
                                                      struct HyphaCycleEmission *emission,
                                                      void *context);
 
-// Releases a callback context. A successful attach transfers ownership of the
-// context to the registration when this function is supplied.
+// Releases the context of a cycle's step callback. A successful create transfers ownership
+// of the context to the cycle when this function is supplied.
 //
 // # Safety
 // Must not unwind. Runs exactly once, after no callback can run again.
@@ -986,6 +989,10 @@ typedef struct HyphaSubscriberCounters {
   uint64_t loan_refused;
 } HyphaSubscriberCounters;
 
+// Identifies one registration. Never zero, and never the identifier of
+// another live registration.
+typedef uint64_t HyphaAttachmentId;
+
 // Identity joined from the subscription topic and the frame header.
 typedef struct HyphaSampleIdentity {
   // Subscription topic bytes.
@@ -1001,61 +1008,17 @@ typedef struct HyphaSampleIdentity {
   uint64_t schema_hash;
 } HyphaSampleIdentity;
 
-// One taken sample, handed to a subscription callback.
-//
-// A frame that did not parse is still delivered, with `payload` null and
-// `payload_len` zero; `identity.topic` is filled in regardless.
+// One taken sample of a work item. Its payload and topic are valid until the item is done.
 typedef struct HyphaDelivery {
-  // The message payload, or null when the frame did not parse.
+  // The message payload.
   const uint8_t *payload;
-  // Payload byte count. Zero when `payload` is null.
+  // Payload byte count.
   size_t payload_len;
-  // Topic, and, when the frame parsed, schema hash and send time.
+  // Topic, schema hash and send times.
   struct HyphaSampleIdentity identity;
-  // Nanoseconds between the send and this delivery, on the host monotonic
-  // clock. Zero when `payload` is null.
+  // Nanoseconds between the send and this delivery, on the host monotonic clock.
   uint64_t transport_age_nanos;
 } HyphaDelivery;
-
-// Called for each sample a subscription registration accepts.
-//
-// # Safety
-// Must not unwind. `delivery` is valid only for the call.
-typedef struct HyphaCallbackResult (*HyphaSubscriptionCallback)(const struct HyphaDelivery *delivery,
-                                                                void *context);
-
-// Called once for each period a timer registration is due.
-//
-// # Safety
-// Must not unwind.
-typedef struct HyphaCallbackResult (*HyphaIntervalCallback)(uint64_t missed_periods,
-                                                            void *context);
-
-// Describes one registration. `kind` is one of the `HYPHA_ATTACH_*` values.
-// Each kind reads only the fields its documentation names; every other field must
-// hold its cleared value. A subscription shares its subscriber until the detach; the
-// caller's `hypha_subscriber_destroy` releases only its own handle.
-typedef struct HyphaAttachment {
-  // One of the `HYPHA_ATTACH_*` values.
-  uint32_t kind;
-  // Caller context for the callback. Transferred on a successful attach.
-  void *context;
-  // Releases `context`. May be null when `context` needs no release.
-  HyphaContextRelease release;
-  // Subscription: the subscriber. The registration shares it until the detach.
-  struct HyphaSubscriber *subscriber;
-  // Subscription: called for each sample the subscription accepts.
-  HyphaSubscriptionCallback subscription_callback;
-  // Timer: the period in nanoseconds. Must be positive and at most the largest
-  // framework duration (`InvalidArgument` otherwise).
-  uint64_t period_nanos;
-  // Timer: called once for each due period.
-  HyphaIntervalCallback periodic_callback;
-} HyphaAttachment;
-
-// Identifies one registration. Never zero, and never the identifier of
-// another live registration.
-typedef uint64_t HyphaAttachmentId;
 
 // The outcome of one run.
 typedef struct HyphaWaitSetRunReport {
@@ -1069,6 +1032,23 @@ typedef struct HyphaWaitSetRunReport {
   // most once per 1 s warning interval.
   uint64_t slow_callbacks;
 } HyphaWaitSetRunReport;
+
+// One item `hypha_waitset_next` hands out. Only the parts of its `kind` are filled; the
+// others are zero.
+typedef struct HyphaWork {
+  // One of the `HYPHA_WORK_*` values. Never zero after a call that returned `Ok`.
+  uint32_t kind;
+  // The registration the item belongs to. Zero for `HYPHA_WORK_END`.
+  HyphaAttachmentId attachment;
+  // Names the item for `hypha_waitset_done`. Zero for `HYPHA_WORK_END`.
+  uint64_t token;
+  // `HYPHA_WORK_SAMPLE`: the sample, valid until `hypha_waitset_done` for `token`.
+  struct HyphaDelivery sample;
+  // `HYPHA_WORK_TIMER`: the periods missed since the previous call, 0 on time.
+  uint64_t missed_periods;
+  // `HYPHA_WORK_END`: how the run ended.
+  struct HyphaWaitSetRunReport report;
+} HyphaWork;
 
 #ifdef __cplusplus
 extern "C" {
@@ -2199,56 +2179,100 @@ void hypha_subscriber_destroy(struct HyphaSubscriber *subscriber);
 // Return this node's `WaitSet`, creating it on first use.
 //
 // The node owns it and it stays valid as long as the node; `hypha_node_destroy`
-// releases it with its cycles and every registration context.
+// releases it with its cycles and registrations.
 //
 // # Safety
 // `node` must be a live node handle. `out` must be writable.
 HyphaStatus hypha_node_default_waitset(struct HyphaNode *node,
                                        struct HyphaWaitSet **out);
 
-// Attach a registration of any kind (see `HyphaAttachment`) and write its id to `out`.
+// Attach a subscription: each sample `subscriber` takes comes out of `hypha_waitset_next`
+// as a `HYPHA_WORK_SAMPLE` item. The registration shares the subscriber until the detach or
+// the node's destruction; the caller's `hypha_subscriber_destroy` frees only its own handle,
+// and the caller keeps the handle whatever the result. Writes the registration's id to
+// `out`, zero first so that a refusal leaves zero.
 //
-// `InvalidArgument`: a `kind` other than `HYPHA_ATTACH_SUBSCRIPTION` or
-// `HYPHA_ATTACH_TIMER`, a missing callback, or an uncleared field the kind does not
-// read. Success transfers `context` and `release`, released once at the detach or the
-// node's destruction; a refused attach transfers nothing. `InvalidState`: during a run,
-// or a subscriber another registration dispatches.
+// `InvalidArgument`: a null `waitset`, `subscriber` or `out`. `InvalidState`: during a run,
+// or for a subscriber another registration dispatches. `InvalidOperation`: a subscriber an
+// owning receive claimed. `ResourceLimit`: the registration limit.
 //
-// During a run a callback, on the run's thread, may attach a `HYPHA_ATTACH_TIMER` when
-// the node runs on host time or on its own simulated clock (`use_sim_time`): it joins
-// the dispatch before the run's next wait, and its first call comes one period after
-// the attach. Its id lies above every id a registration attached between runs takes.
-// The attach is `InvalidState` from any other thread, for any other kind, and for a
-// timer on a simulated clock driven from outside the node, which needs a native poll.
 // # Safety
-// `waitset` and `attachment` are live; `out` is writable. The subscriber of
-// `attachment` is null or a live handle from `hypha_subscribe_typed`.
-HyphaStatus hypha_waitset_attach(struct HyphaWaitSet *waitset,
-                                 const struct HyphaAttachment *attachment,
-                                 HyphaAttachmentId *out);
+// `waitset` is live. `subscriber` is a live handle from `hypha_subscribe_typed`. `out` is
+// writable.
+HyphaStatus hypha_waitset_attach_subscription(struct HyphaWaitSet *waitset,
+                                              struct HyphaSubscriber *subscriber,
+                                              HyphaAttachmentId *out);
 
-// Remove a registration and release its context.
+// Attach a timer on framework time: each due period comes out of `hypha_waitset_next` as a
+// `HYPHA_WORK_TIMER` item with the periods missed since the previous one (0 on time). Writes
+// the registration's id to `out`, zero first so that a refusal leaves zero.
 //
-// From a callback of this `WaitSet` the registration is never dispatched again, and its
-// context is released when the run returns. From another thread during a run:
-// `InvalidState`. An unknown registration: `InvalidArgument`.
+// Simulated time earlier than the timer has seen fires nothing and ends the run with
+// `ClockRewound`. From the thread of the run, between a work item and its
+// `hypha_waitset_done`, a timer may be attached when the node runs on host time or on its
+// own simulated clock (`use_sim_time`): it joins the dispatch before the run's next wait,
+// and its first period comes one period after the attach. Its id lies above every id a
+// registration attached between runs takes.
+//
+// `InvalidArgument`: a null `waitset` or `out`, a `period_nanos` of zero or above the largest
+// framework duration. `InvalidState`: during a run from any other thread, or for a timer on a
+// simulated clock driven from outside the node. `ResourceLimit`: the registration limit.
+//
+// # Safety
+// `waitset` is live. `out` is writable.
+HyphaStatus hypha_waitset_attach_timer(struct HyphaWaitSet *waitset,
+                                       uint64_t period_nanos,
+                                       HyphaAttachmentId *out);
+
+// Remove a registration and release what it owns.
+//
+// During a run, from the thread that pulls it, the registration is never handed out again,
+// and it is removed when the run ends. From another thread during a run: `InvalidState`. An
+// unknown registration: `InvalidArgument`.
 //
 // # Safety
 // `waitset` must be a live handle.
 HyphaStatus hypha_waitset_detach(struct HyphaWaitSet *waitset,
                                  HyphaAttachmentId attachment);
 
-// Run on the calling thread until a stop or a failure, or for at most `limit_nanos` of
-// host time when it is nonzero (reason `HYPHA_RUN_REASON_DEADLINE`, status `Ok`). A
-// second run of the `WaitSet` returns `InvalidState` and fills no report. A completed
-// invocation returns [`HyphaStatus::Ok`] and fills the report, even when the run itself
-// failed; a nonzero report status is a run failure.
+// Hand out the next work item of a run, or its end, as plain data in `out`.
+//
+// The first call opens a run and claims the `WaitSet` for the calling thread until the run
+// ends; `limit_nanos` is read only then, and a nonzero value ends the run after that much
+// host time (`HYPHA_RUN_REASON_DEADLINE`, status `Ok`). Zero means no limit. `out` is zeroed
+// first. On `Ok`, `out->kind` is `HYPHA_WORK_SAMPLE` or `HYPHA_WORK_TIMER`, an item to work
+// on and then give to `hypha_waitset_done` on this thread before the next call, or
+// `HYPHA_WORK_END`, with `out->report` filling in how the run ended, also when it failed. The
+// next call after an end opens a new run. A call with an item still open ends the run with
+// `InvalidState` in its report.
+//
+// `InvalidArgument`: a null `waitset` or `out`. `InvalidState`: a run inside a run, another
+// thread inside a call or a run on the `WaitSet`, or a call from inside a cycle step of this
+// run (the run goes on).
 //
 // # Safety
-// `waitset` is live. `out_report` points to one writable [`HyphaWaitSetRunReport`].
-HyphaStatus hypha_waitset_run(struct HyphaWaitSet *waitset,
-                              uint64_t limit_nanos,
-                              struct HyphaWaitSetRunReport *out_report);
+// `waitset` is live. `out` points to one writable `HyphaWork`.
+HyphaStatus hypha_waitset_next(struct HyphaWaitSet *waitset,
+                               uint64_t limit_nanos,
+                               struct HyphaWork *out);
+
+// Give back the work item `token` named, which the caller worked on, and release its
+// sample.
+//
+// `result` is a `HyphaStatus` value: `HYPHA_STATUS_OK` goes on with the run, and any other
+// status ends it as failed with that status, reported against the item's registration. A
+// value that is no status ends the run with `InvalidArgument`, and the call returns
+// `InvalidArgument`. To stop the run without failing it, call `hypha_waitset_request_stop`.
+//
+// `InvalidArgument`: a null `waitset`, a `token` that is not the open item's (the item
+// stays open), or a `result` that is no status. `InvalidState`: no item is open on this
+// thread for this `WaitSet`, or another thread is inside a call or a run on it.
+//
+// # Safety
+// `waitset` is live.
+HyphaStatus hypha_waitset_done(struct HyphaWaitSet *waitset,
+                               uint64_t token,
+                               int32_t result);
 
 // Ask a `WaitSet` to stop. Idempotent. With no run in progress it returns
 // `InvalidState` and still records the stop, so the next run returns at once. Null:
