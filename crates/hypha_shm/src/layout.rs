@@ -5,14 +5,14 @@
 
 use hypha_wire::frame::FrameHeader;
 
-use crate::masks::words_per_slot;
+use crate::masks::{hold_words, pub_flag_words};
 use crate::ring::ring_words;
 
 /// The magic word of a control segment: `HYCTL002`.
 pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL002");
 
-/// The magic word of a publisher segment: `HYPUB001`.
-pub(crate) const PUBLISHER_MAGIC: u64 = u64::from_le_bytes(*b"HYPUB001");
+/// The magic word of a publisher segment: `HYPUB002`.
+pub(crate) const PUBLISHER_MAGIC: u64 = u64::from_le_bytes(*b"HYPUB002");
 
 /// The bytes of a word.
 pub(crate) const WORD: usize = 8;
@@ -277,7 +277,8 @@ pub(crate) mod segment {
     pub(crate) const RING_CAPACITY: usize = 4;
     /// The byte offset of the payload: the size of the control part.
     pub(crate) const PAYLOAD_OFFSET: usize = 5;
-    // Word 6 is not used: no reader ever read the latched slot it held.
+    /// Byte stride of each page-aligned per-subscriber control region (`HYPUB002`).
+    pub(crate) const SUB_REGION_BYTES: usize = 6;
     /// The largest payload a slot holds.
     pub(crate) const MAX_PAYLOAD: usize = 7;
     /// Header words.
@@ -290,48 +291,87 @@ pub(crate) fn slot_size(payload: usize) -> usize {
     FrameHeader::ENCODED_LEN.saturating_add(payload).div_ceil(WORD).saturating_mul(WORD)
 }
 
-/// The shape of a publisher segment.
+/// The shape of a publisher segment (`HYPUB002`: page-aligned publisher control + one
+/// page-aligned control region per subscriber + page-aligned payload).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SegmentShape {
     pub(crate) slots: usize,
     pub(crate) slot_size: usize,
     pub(crate) subscribers: usize,
     pub(crate) ring_capacity: usize,
-    /// The page size of the host: the payload starts on a page.
+    /// The page size of the host: every region starts on a page boundary.
     pub(crate) page: usize,
 }
 
 impl SegmentShape {
-    /// The first word of the masks.
+    /// First word of publisher-private loan/latch flags (inside page 0).
     #[expect(clippy::unused_self, reason = "read like the other offsets")]
-    pub(crate) const fn masks_at(&self) -> usize {
+    pub(crate) const fn pub_flags_at(&self) -> usize {
         segment::HEADER_WORDS
     }
 
-    /// The words of the masks.
-    pub(crate) const fn mask_words(&self) -> usize {
-        self.slots.saturating_mul(words_per_slot(self.subscribers))
+    /// Words of publisher-private loan/latch flags (2 bits per slot).
+    pub(crate) const fn pub_flag_words(&self) -> usize {
+        pub_flag_words(self.slots)
     }
 
-    /// The first word of the rings.
-    pub(crate) const fn rings_at(&self) -> usize {
-        self.masks_at().saturating_add(self.mask_words())
+    /// Bytes of the publisher-private control region (header + `pub_flags`, rounded up to a
+    /// host page). Subscribers never map this region writable.
+    pub(crate) fn pub_region_bytes(&self) -> usize {
+        let words = self.pub_flags_at().saturating_add(self.pub_flag_words());
+        let bytes = words.saturating_mul(WORD);
+        let page = self.page.max(WORD);
+        bytes.div_ceil(page).saturating_mul(page)
     }
 
-    /// The words of one ring.
+    /// Words of one subscriber's ring.
     pub(crate) const fn ring_words(&self) -> usize {
         ring_words(self.ring_capacity)
     }
 
-    /// The words of the control part.
-    pub(crate) const fn control_words(&self) -> usize {
-        self.rings_at().saturating_add(self.subscribers.saturating_mul(self.ring_words()))
+    /// Words of one subscriber's private hold bitset (1 bit per slot).
+    pub(crate) const fn hold_words(&self) -> usize {
+        hold_words(self.slots)
     }
 
-    /// The byte offset of the payload: the control part rounded up to a page.
+    /// Bytes of one subscriber's page-aligned control region (its ring + hold bitset).
+    pub(crate) fn sub_region_bytes(&self) -> usize {
+        let words = self.ring_words().saturating_add(self.hold_words());
+        let bytes = words.saturating_mul(WORD);
+        let page = self.page.max(WORD);
+        bytes.div_ceil(page).saturating_mul(page)
+    }
+
+    /// Words of one subscriber's page-aligned control region.
+    pub(crate) fn sub_region_words(&self) -> usize {
+        self.sub_region_bytes().checked_div(WORD).unwrap_or(0)
+    }
+
+    /// Byte offset of subscriber `index`'s isolated control region.
+    pub(crate) fn sub_offset(&self, index: usize) -> Option<usize> {
+        (index < self.subscribers)
+            .then(|| {
+                self.pub_region_bytes().checked_add(index.checked_mul(self.sub_region_bytes())?)
+            })
+            .flatten()
+    }
+
+    /// Word index of subscriber `index`'s ring inside the publisher's full control mapping.
+    #[cfg(test)]
+    pub(crate) fn sub_ring_word(&self, index: usize) -> Option<usize> {
+        self.sub_offset(index)?.checked_div(WORD)
+    }
+
+    /// Word index of subscriber `index`'s hold bitset inside the publisher's full control mapping.
+    #[cfg(test)]
+    pub(crate) fn sub_holds_word(&self, index: usize) -> Option<usize> {
+        self.sub_ring_word(index)?.checked_add(self.ring_words())
+    }
+
+    /// The byte offset of the payload: right after the last subscriber control region.
     pub(crate) fn payload_offset(&self) -> usize {
-        let bytes = self.control_words().saturating_mul(WORD);
-        bytes.div_ceil(self.page.max(1)).saturating_mul(self.page.max(1))
+        self.pub_region_bytes()
+            .saturating_add(self.subscribers.saturating_mul(self.sub_region_bytes()))
     }
 
     /// The bytes of the payload part.
@@ -358,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tables_and_rings_follow_one_another() {
+    fn the_tables_and_per_subscriber_regions_are_page_aligned() {
         let shape = ControlShape { max_publishers: 8, subscribers: 19 };
         assert_eq!(shape.publishers_at(), control::HEADER_WORDS + control::TEXT_WORDS);
         assert_eq!(shape.subscribers_at(), shape.publishers_at() + 8 * 4);
@@ -370,9 +410,14 @@ mod tests {
             ring_capacity: 32,
             page: 4096,
         };
-        assert_eq!(segment.rings_at(), 16 + 649);
-        assert_eq!(segment.control_words(), 16 + 649 + 19 * 36);
-        assert_eq!(segment.payload_offset(), 12_288, "10 584 bytes rounded up to a page");
-        assert_eq!(segment.total_bytes(), 12_288 + 649 * 64);
+        // Header (16) + pub_flags (ceil(649/32) = 21) = 37 words = 296 bytes -> 1 page (4096).
+        assert_eq!(segment.pub_region_bytes(), 4096);
+        // Per subscriber: ring (36) + holds (ceil(649/64) = 11) = 47 words = 376 bytes -> 1 page.
+        assert_eq!(segment.sub_region_bytes(), 4096);
+        assert_eq!(segment.sub_offset(0), Some(4096));
+        assert_eq!(segment.sub_offset(18), Some(4096 + 18 * 4096));
+        assert_eq!(segment.sub_offset(19), None);
+        assert_eq!(segment.payload_offset(), 20 * 4096);
+        assert_eq!(segment.total_bytes(), 20 * 4096 + 649 * 64);
     }
 }

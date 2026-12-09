@@ -1,12 +1,12 @@
-//! A publisher port's segment: its slot masks, its rings and its payload slots
-//! (`docs/architecture/shm-transport.md` §6.1).
+//! A publisher port's segment: its publisher-private control page, per-subscriber
+//! MMU-isolated control pages, and payload slots (`docs/architecture/shm-transport.md` §6.1).
 //!
-//! The file `streams/<key>/p<port>` is sized whole but sparse: its
-//! control part is reserved before it is mapped, and each payload slot the first time the
-//! publisher claims it, so a write into it never raises SIGBUS (SHM-D1) and a pool costs
-//! only the slots it used. The control part is mapped read-write by the publisher and every
-//! subscriber; the payload part read-write by the publisher alone and read-only by every
-//! subscriber (SHM-D2).
+//! The file `streams/<key>/p<port>` is sized whole but sparse: its control pages are
+//! reserved before they are mapped, and each payload slot the first time the publisher
+//! claims it, so a write into it never raises SIGBUS (SHM-D1) and a pool costs only the
+//! slots it used. The publisher maps `[0..payload_offset)` writable; each subscriber `j`
+//! maps only its own page-aligned control region `[sub_offset(j)..+sub_region_bytes)`
+//! writable and the payload region read-only (SHM-D2).
 
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::FileExt as _;
@@ -19,7 +19,7 @@ use hypha_wire::frame::FrameHeader;
 
 use crate::control::corrupted;
 use crate::layout::{PUBLISHER_MAGIC, SegmentShape, WORD, segment};
-use crate::masks::Masks;
+use crate::masks::{Masks, clear_hold};
 use crate::registry::{create_private, failed};
 use crate::ring::Ring;
 
@@ -64,11 +64,17 @@ impl Prepared {
 }
 
 /// The control part of a mapped segment.
+///
+/// For the publisher (`subscriber_slot == None`), `control` maps `[0..payload_offset)`.
+/// For subscriber `j` (`subscriber_slot == Some(j)`), `control` maps only subscriber `j`'s
+/// page-aligned control region `[sub_offset(j)..sub_offset(j) + sub_region_bytes)`.
 #[derive(Debug)]
 pub(crate) struct Segment {
     control: AtomicMapping,
     shape: SegmentShape,
     max_payload: usize,
+    /// `None` for the publisher; `Some(j)` for subscriber `j`'s isolated control mapping.
+    subscriber_slot: Option<usize>,
     /// The publisher's handle of the file, to reserve slots with; `None` for a subscriber.
     file: Option<File>,
 }
@@ -171,6 +177,7 @@ impl Segment {
             (segment::SUBSCRIBERS, shape.subscribers),
             (segment::RING_CAPACITY, shape.ring_capacity),
             (segment::PAYLOAD_OFFSET, shape.payload_offset()),
+            (segment::SUB_REGION_BYTES, shape.sub_region_bytes()),
             (segment::MAX_PAYLOAD, max_payload),
         ];
         for (index, value) in header {
@@ -189,7 +196,7 @@ impl Segment {
         let offset = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
         let pool = SlotPool::map(&file, offset, shape.payload_bytes(), shape.slot_size)
             .map_err(|cause| failed("cannot map the slots of a publisher", cause))?;
-        let segment = Self { control, shape, max_payload, file: Some(file) };
+        let segment = Self { control, shape, max_payload, subscriber_slot: None, file: Some(file) };
         Ok(Some(Prepared { segment, pool, temporary }))
     }
 
@@ -213,10 +220,9 @@ impl Segment {
         hypha_sys::shm::preallocate(file, at, len)
     }
 
-    /// Open port `port`'s segment in the stream directory `stream` as a subscriber: the
-    /// control part and the read-only slots. `None` when it is gone. The segment must state
-    /// the `subscribers` and `ring_capacity` of the stream's control segment: its own header
-    /// is no more than a claim.
+    /// Open port `port`'s segment in the stream directory `stream` for subscriber slot
+    /// `subscriber_slot`: maps only that subscriber's page-aligned control region writable and
+    /// the payload slots read-only (`SHM-D2`). `None` when the segment is gone.
     ///
     /// # Errors
     /// [`PortError::ResourceLimit`] when the system has no memory or address space for a
@@ -229,8 +235,12 @@ impl Segment {
         port: u64,
         subscribers: usize,
         ring_capacity: usize,
+        subscriber_slot: usize,
     ) -> Result<Option<(Self, ReadMapping)>, PortError> {
         let path = segment_path(stream, port);
+        if subscriber_slot >= subscribers {
+            return Err(corrupted(&path, "subscriber slot outside stream"));
+        }
         let file = match OpenOptions::new().read(true).write(true).open(&path) {
             Ok(file) => file,
             Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -271,6 +281,7 @@ impl Segment {
         };
         if shape.slots == 0
             || shape.payload_offset() != word(segment::PAYLOAD_OFFSET)
+            || shape.sub_region_bytes() != word(segment::SUB_REGION_BYTES)
             || shape.slot_size < FrameHeader::ENCODED_LEN
             || shape.subscribers != subscribers
             || shape.ring_capacity != ring_capacity
@@ -284,13 +295,23 @@ impl Segment {
         if file_len < u64::try_from(total_bytes).unwrap_or(u64::MAX) {
             return Err(corrupted(&path, "is shorter than its slots"));
         }
-        let control = AtomicMapping::map(&file, 0, shape.payload_offset())
+        let sub_offset = shape
+            .sub_offset(subscriber_slot)
+            .and_then(|at| u64::try_from(at).ok())
+            .ok_or_else(|| corrupted(&path, "has another layout"))?;
+        let control = AtomicMapping::map(&file, sub_offset, shape.sub_region_bytes())
             .map_err(|cause| mapping_failed("cannot map a publisher segment", &cause))?;
         let offset = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
         let payload = ReadMapping::map(&file, offset, payload_bytes)
             .map_err(|cause| mapping_failed("cannot map the slots of a publisher", &cause))?;
         Ok(Some((
-            Self { control, shape, max_payload: word(segment::MAX_PAYLOAD), file: None },
+            Self {
+                control,
+                shape,
+                max_payload: word(segment::MAX_PAYLOAD),
+                subscriber_slot: Some(subscriber_slot),
+                file: None,
+            },
             payload,
         )))
     }
@@ -305,28 +326,65 @@ impl Segment {
         self.max_payload
     }
 
-    /// The masks of every slot.
+    /// Publisher-side view of slot ownership masks (`None` on a subscriber mapping).
     pub(crate) fn masks(&self) -> Option<Masks<'_>> {
-        let words = self
-            .control
-            .atomics_u64(self.shape.masks_at().saturating_mul(WORD), self.shape.mask_words())?;
-        Masks::new(words, self.shape.subscribers)
-    }
-
-    /// The ring of subscriber slot `index`.
-    pub(crate) fn ring(&self, index: usize) -> Option<Ring<'_>> {
-        if index >= self.shape.subscribers {
+        if self.subscriber_slot.is_some() {
             return None;
         }
-        let start =
-            self.shape.rings_at().checked_add(index.checked_mul(self.shape.ring_words())?)?;
-        Ring::new(self.control.atomics_u64(start.checked_mul(WORD)?, self.shape.ring_words())?)
+        let pub_flags = self.control.atomics_u64(
+            self.shape.pub_flags_at().saturating_mul(WORD),
+            self.shape.pub_flag_words(),
+        )?;
+        let sub_words_total = self.shape.subscribers.checked_mul(self.shape.sub_region_words())?;
+        let sub_regions =
+            self.control.atomics_u64(self.shape.pub_region_bytes(), sub_words_total)?;
+        Masks::new(
+            pub_flags,
+            sub_regions,
+            self.shape.sub_region_words(),
+            self.shape.ring_words(),
+            self.shape.slots,
+            self.shape.subscribers,
+        )
     }
 
-    /// Every word of the control part, for the fault tests to write into.
+    /// The ring of subscriber slot `index`. On a subscriber mapping, only that subscriber's
+    /// own slot is mapped and returned.
+    pub(crate) fn ring(&self, index: usize) -> Option<Ring<'_>> {
+        if let Some(own) = self.subscriber_slot {
+            if index != own {
+                return None;
+            }
+            return Ring::new(self.control.atomics_u64(0, self.shape.ring_words())?);
+        }
+        let byte_offset = self.shape.sub_offset(index)?;
+        Ring::new(self.control.atomics_u64(byte_offset, self.shape.ring_words())?)
+    }
+
+    /// Subscriber: clear this subscriber's own hold bit for `slot` in its isolated control page
+    /// (SHM-P2).
+    pub(crate) fn release_hold(&self, slot: usize, index: usize) -> bool {
+        if let Some(own) = self.subscriber_slot {
+            if index != own {
+                return false;
+            }
+            let holds_offset = self.shape.ring_words().saturating_mul(WORD);
+            return self
+                .control
+                .atomics_u64(holds_offset, self.shape.hold_words())
+                .is_some_and(|words| clear_hold(words, slot));
+        }
+        self.masks().is_some_and(|masks| masks.clear(slot, index))
+    }
+
+    /// Every word of the control part, for the fault tests to write into (publisher view only).
     #[cfg(test)]
     pub(crate) fn control_words(&self) -> &[AtomicU64] {
-        let words = self.shape.payload_offset().checked_div(WORD).unwrap_or(0);
+        let words = if self.subscriber_slot.is_some() {
+            self.shape.sub_region_words()
+        } else {
+            self.shape.payload_offset().checked_div(WORD).unwrap_or(0)
+        };
         self.control.atomics_u64(0, words).unwrap_or_default()
     }
 
@@ -417,9 +475,12 @@ mod tests {
         assert_eq!(publisher.slot_offset(4), None);
 
         let (reader, _payload) =
-            Segment::open(&directory, 3, 2, 2).expect("open").expect("present");
+            Segment::open(&directory, 3, 2, 2, 0).expect("open").expect("present");
         assert_eq!(reader.shape(), publisher.shape());
         assert_eq!(reader.max_payload(), 64);
+        assert!(reader.ring(0).is_some(), "subscriber 0 accesses its own ring");
+        assert!(reader.ring(1).is_none(), "subscriber 0 cannot access subscriber 1's ring");
+        assert!(reader.masks().is_none(), "subscriber has no publisher-wide mask view");
         let refused = reader.reserve_slot(0).expect_err("a subscriber reserves nothing");
         assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
         std::fs::remove_dir_all(directory).expect("remove");
@@ -456,7 +517,7 @@ mod tests {
         patch_word(&path, segment::SLOT_SIZE, slot_size);
         let file = std::fs::OpenOptions::new().write(true).open(&path).expect("open");
         file.set_len(payload_offset + (1_u64 << 48)).expect("a sparse file");
-        assert_eq!(Segment::open(&directory, 6, 2, 2).err(), Some(PortError::ResourceLimit));
+        assert_eq!(Segment::open(&directory, 6, 2, 2, 0).err(), Some(PortError::ResourceLimit));
         let line = "cannot map the slots of a publisher";
         assert!(logged(log::Level::Debug, line), "no line holds '{line}'");
         std::fs::remove_dir_all(directory).expect("remove");
@@ -498,16 +559,17 @@ mod tests {
     fn a_segment_that_is_absent_unreadable_or_not_of_this_build_is_refused() {
         install();
         let directory = stream_directory("open");
-        assert!(Segment::open(&directory, 1, 2, 2).expect("absent").is_none());
+        assert!(Segment::open(&directory, 1, 2, 2, 0).expect("absent").is_none());
 
         std::fs::create_dir_all(segment_path(&directory, 2)).expect("a directory in place of it");
-        assert_eq!(Segment::open(&directory, 2, 2, 2).err(), Some(PortError::Backend(0)));
+        assert_eq!(Segment::open(&directory, 2, 2, 2, 0).err(), Some(PortError::Backend(0)));
         assert!(logged(log::Level::Error, "cannot open a publisher segment: Is a directory"));
 
-        let rows: [(u64, usize, u64, &str); 3] = [
+        let rows: [(u64, usize, u64, &str); 4] = [
             (3, segment::MAGIC, 0, "has no publisher magic"),
             (4, segment::PAYLOAD_OFFSET, 1, "has another layout"),
             (5, segment::SLOT_SIZE, 8, "has another layout"),
+            (6, segment::SUB_REGION_BYTES, 1, "has another layout"),
         ];
         for (port, word, value, what) in rows {
             let (segment, _pool) = create(&directory, port, shape(), false).expect("create");
@@ -515,7 +577,7 @@ mod tests {
             let path = segment_path(&directory, port);
             patch_word(&path, word, value);
             assert_eq!(
-                Segment::open(&directory, port, 2, 2).err(),
+                Segment::open(&directory, port, 2, 2, 0).err(),
                 Some(PortError::Backend(crate::control::BACKEND_CORRUPTED)),
                 "{what}"
             );
@@ -526,12 +588,12 @@ mod tests {
         // Truncated, 0-byte, 0-slot, and truncated-payload segments all return BACKEND_CORRUPTED (#766).
         std::fs::write(segment_path(&directory, 10), b"").expect("0-byte");
         assert_eq!(
-            Segment::open(&directory, 10, 2, 2).err(),
+            Segment::open(&directory, 10, 2, 2, 0).err(),
             Some(PortError::Backend(crate::control::BACKEND_CORRUPTED))
         );
         std::fs::write(segment_path(&directory, 11), [0_u8; 32]).expect("short header");
         assert_eq!(
-            Segment::open(&directory, 11, 2, 2).err(),
+            Segment::open(&directory, 11, 2, 2, 0).err(),
             Some(PortError::Backend(crate::control::BACKEND_CORRUPTED))
         );
         let (seg, _pool) = create(&directory, 12, shape(), false).expect("create");
@@ -545,14 +607,14 @@ mod tests {
             .set_len(payload_offset)
             .expect("truncate payload");
         assert_eq!(
-            Segment::open(&directory, 12, 2, 2).err(),
+            Segment::open(&directory, 12, 2, 2, 0).err(),
             Some(PortError::Backend(crate::control::BACKEND_CORRUPTED))
         );
         let (seg, _pool) = create(&directory, 13, shape(), false).expect("create");
         drop(seg);
         patch_word(&segment_path(&directory, 13), segment::SLOTS, 0);
         assert_eq!(
-            Segment::open(&directory, 13, 2, 2).err(),
+            Segment::open(&directory, 13, 2, 2, 0).err(),
             Some(PortError::Backend(crate::control::BACKEND_CORRUPTED))
         );
         std::fs::remove_dir_all(directory).expect("remove");

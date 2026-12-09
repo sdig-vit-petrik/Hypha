@@ -121,10 +121,17 @@ or fails with `ENOSPC`. A full `/dev/shm` fails the create or the loan with `Res
 write can raise SIGBUS (`SHM-D1`).
 
 ```text
-[header][masks: slots x words AtomicU64][rings: subscriber_capacity x ring] | page | [slots]
+[header + pub_flags] | page | [sub 0: ring + holds] | page | ... | [sub N-1: ring + holds] | page | [slots]
 ```
 
-- The control part is mapped read-write by the publisher and every subscriber.
+- Page 0 (header and publisher-private loan/latch flags, magic `HYPUB002`) is mapped read-write
+  by the publisher alone; subscribers read the header once with `read_exact_at` and never map
+  page 0 writable.
+- Each subscriber slot `j` has its own page-aligned control region holding subscriber `j`'s ring
+  and slot-hold bitset (`ceil(slots / 64)` `AtomicU64` words). The publisher maps all regions
+  read-write; subscriber `j` maps only its own region `[sub_offset(j)..+sub_region_bytes)`
+  read-write, so a stray write in subscriber A cannot corrupt the header, publisher loan/latch
+  bits, or subscriber B's ring or hold bits (`SHM-D2`).
 - The payload part is mapped read-write by the publisher alone and `PROT_READ` by every
   subscriber, so a subscriber cannot corrupt a payload (`SHM-D2`).
 - A slot is a frame header (56 bytes, the `hypha_wire` header) and the payload, aligned to 8.
@@ -134,14 +141,18 @@ the heap after the port is open (`SHM-D3`); `/dev/shm` pages are, a slot at a ti
 
 ### 6.2 Slot ownership
 
-Each slot has an owner mask of `ceil((subscriber_capacity + 2) / 64)` words: bit `j` for
-subscriber slot `j`, plus a loan bit and a latch bit. Rules:
+Ownership is split across hardware-isolated regions: publisher-private loan and latch bits
+(`ceil(slots / 32)` `AtomicU64` words on page 0, 2 bits per slot) and one private hold bitset
+(`ceil(slots / 64)` `AtomicU64` words) inside each subscriber slot's own page-aligned region.
+Rules:
 
-- `SHM-P1`: only the publisher sets bits, and only on a slot whose mask is zero.
-- `SHM-P2`: a holder clears only its own bit, with `fetch_and` (`Release`).
-- `SHM-P3`: the publisher reuses a slot only after reading its mask as zero (`Acquire`), so
-  every reader's last read happens before the write.
-- `SHM-P4`: a dead or replaced subscriber `j` is reclaimed by clearing bit `j` in every mask.
+- `SHM-P1`: only the publisher sets bits, and only on a slot it claimed from zero.
+- `SHM-P2`: a subscriber clears only its own hold bit in its own page, with `fetch_and` (`Release`).
+- `SHM-P3`: the publisher reuses a slot only after reading zero (`Acquire`) in its own loan/latch
+  bits and in every subscriber's hold bit for that slot, so every reader's last read happens
+  before the write.
+- `SHM-P4`: a dead or replaced subscriber `j` is reclaimed by zeroing subscriber `j`'s hold
+  bitset.
 
 A subscriber killed at any instruction leaves at most its own bit set on the slots it held
 or had queued; `SHM-P4` frees them (`fault_tests::kill`). The publisher never waits for a subscriber.
@@ -174,9 +185,10 @@ push(slot):                         pop():
   bit, cleared after the winning CAS.
 - `SHM-R4`: an eviction is counted in the ring's drop counter (and reported to the
   subscriber via wire sequence gaps).
-- `SHM-R5`: a ring holding more than `depth` entries, or a push that loses its swap more
-  than `depth` times, was written by a peer. A pop takes nothing from it, and the push
-  empties it and logs a warning. A receive pops at most `depth` and logs one line.
+- `SHM-R5`: a ring holding more than its capacity, or a push or pop that loses its swap more
+  than its capacity times, was written by a peer. A pop takes nothing from it (`None`), and a
+  push evicts excess entries until `queued < depth` (or empties it and logs a warning when
+  corrupt). A receive pops at most `depth` and logs one line.
   A pop reads `head`, `tail`, then `head` again: a push into a full ring moves both, and
   only a `head` that stood between the two reads gives a count the ring held.
 

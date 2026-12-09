@@ -32,7 +32,7 @@ use atomic::{AtomicU64, Ordering};
 use loom::cell::UnsafeCell;
 use loom::sync::Arc;
 use loom::thread;
-use masks::{Masks, words_per_slot};
+use masks::{Masks, clear_hold, hold_words, pub_flag_words};
 use ring::{Ring, Taken, ring_words, take_in_order};
 
 /// The model runner. No preemption bound: each model is small enough that loom runs every
@@ -186,19 +186,16 @@ fn masks_a_slot_is_reused_only_after_its_holder_let_go_across_words() {
 fn slot_reuse(subscribers: usize) {
     const SUBSCRIBER: usize = 0;
     model(move || {
-        let mask_words = words(words_per_slot(subscribers));
+        let pf = words(pub_flag_words(1));
+        let sh = words(subscribers * hold_words(1));
         let ring_words_ = words(ring_words(2));
         let payload = words(1);
         let bytes = Arc::new(UnsafeCell::new(0_u64));
-        let (sub_masks, sub_ring, sub_payload, sub_bytes) = (
-            Arc::clone(&mask_words),
-            Arc::clone(&ring_words_),
-            Arc::clone(&payload),
-            Arc::clone(&bytes),
-        );
+        let (sub_holds, sub_ring, sub_payload, sub_bytes) =
+            (Arc::clone(&sh), Arc::clone(&ring_words_), Arc::clone(&payload), Arc::clone(&bytes));
         let subscriber = thread::spawn(move || {
-            let masks = Masks::new(&sub_masks, subscribers).expect("masks");
             let ring = Ring::new(&sub_ring).expect("ring");
+            let my_holds = &sub_holds[SUBSCRIBER..SUBSCRIBER + hold_words(1)];
             let mut seen = Vec::new();
             for _ in 0..2 {
                 if let Some(slot) = ring.pop() {
@@ -206,12 +203,12 @@ fn slot_reuse(subscribers: usize) {
                     let word = sub_payload.get(slot).expect("payload word");
                     seen.push(word.load(Ordering::Relaxed));
                     sub_bytes.with(|_| ());
-                    assert!(masks.clear(slot, SUBSCRIBER), "SHM-P2: the holder's bit was set");
+                    assert!(clear_hold(my_holds, slot), "SHM-P2: the holder's bit was set");
                 }
             }
             seen
         });
-        let masks = Masks::new(&mask_words, subscribers).expect("masks");
+        let masks = Masks::compact(&pf, &sh, 1, subscribers).expect("masks");
         let ring = Ring::new(&ring_words_).expect("ring");
         let word = payload.first().expect("payload word");
         let mut sent = 0_u64;
@@ -238,20 +235,20 @@ fn slot_reuse(subscribers: usize) {
     });
 }
 
-/// SHM-P4: the publisher reclaims a dead subscriber's bit while a live subscriber
-/// clears its own bit in the same word. Neither clear is lost, and only the dead
+/// SHM-P4: the publisher reclaims a dead subscriber's hold bitset while a live subscriber
+/// clears its own bit in its isolated region. Neither clear is lost, and only the dead
 /// subscriber's slot is counted.
 #[test]
 fn masks_a_reclaim_does_not_lose_a_concurrent_clear() {
     model(|| {
-        let mask_words = words(words_per_slot(2));
-        let masks = Masks::new(&mask_words, 2).expect("masks");
+        let pf = words(pub_flag_words(1));
+        let sh = words(2 * hold_words(1));
+        let masks = Masks::compact(&pf, &sh, 1, 2).expect("masks");
         assert!(masks.claim(0));
         masks.hand_over(0, [0, 1], false);
-        let live_words = Arc::clone(&mask_words);
+        let live_holds = Arc::clone(&sh);
         let live = thread::spawn(move || {
-            let masks = Masks::new(&live_words, 2).expect("masks");
-            assert!(masks.clear(0, 0), "the live subscriber held the slot");
+            assert!(clear_hold(&live_holds[0..1], 0), "the live subscriber held the slot");
         });
         assert_eq!(masks.reclaim(1), 1, "the dead subscriber held one slot");
         live.join().expect("live subscriber");
@@ -304,10 +301,11 @@ fn wake_a_push_is_seen_by_the_scan_or_changes_the_word_after_the_read() {
 #[test]
 fn masks_a_slot_of_two_subscribers_is_reused_only_after_both_let_go() {
     model(|| {
-        let mask_words = words(words_per_slot(2));
+        let pf = words(pub_flag_words(1));
+        let sh = words(2 * hold_words(1));
         let rings: Vec<_> = (0..2).map(|_| words(ring_words(2))).collect();
         let bytes = Arc::new(UnsafeCell::new(0_u64));
-        let masks = Masks::new(&mask_words, 2).expect("masks");
+        let masks = Masks::compact(&pf, &sh, 1, 2).expect("masks");
         assert!(masks.claim(0));
         bytes.with_mut(|_| ());
         masks.hand_over(0, [0, 1], false);
@@ -318,13 +316,13 @@ fn masks_a_slot_of_two_subscribers_is_reused_only_after_both_let_go() {
             .iter()
             .enumerate()
             .map(|(holder, ring)| {
-                let (ring, mask_words, bytes) =
-                    (Arc::clone(ring), Arc::clone(&mask_words), Arc::clone(&bytes));
+                let (ring, sub_holds, bytes) =
+                    (Arc::clone(ring), Arc::clone(&sh), Arc::clone(&bytes));
                 thread::spawn(move || {
-                    let masks = Masks::new(&mask_words, 2).expect("masks");
                     let slot = Ring::new(&ring).expect("ring").pop().expect("the slot");
                     bytes.with(|_| ());
-                    assert!(masks.clear(usize::try_from(slot).expect("slot"), holder));
+                    let slot = usize::try_from(slot).expect("slot");
+                    assert!(clear_hold(&sub_holds[holder..holder + 1], slot));
                 })
             })
             .collect();
@@ -546,16 +544,16 @@ fn table_a_listing_at_one_epoch_shows_no_port_without_the_ports_before_it() {
 fn latch_a_replayed_slot_is_read_or_evicted_and_freed() {
     const SUBSCRIBER: usize = 0;
     model(|| {
-        let mask_words = words(2 * words_per_slot(1));
+        let pf = words(pub_flag_words(2));
+        let sh = words(hold_words(2));
         let ring_words_ = words(ring_words(2));
         let bytes: Arc<Vec<_>> = Arc::new((0..2).map(|_| UnsafeCell::new(0_u64)).collect());
-        let masks = Masks::new(&mask_words, 1).expect("masks");
+        let masks = Masks::compact(&pf, &sh, 2, 1).expect("masks");
         assert!(masks.claim(0));
         masks.hand_over(0, [], true);
-        let (sub_masks, sub_ring, sub_bytes) =
-            (Arc::clone(&mask_words), Arc::clone(&ring_words_), Arc::clone(&bytes));
+        let (sub_holds, sub_ring, sub_bytes) =
+            (Arc::clone(&sh), Arc::clone(&ring_words_), Arc::clone(&bytes));
         let subscriber = thread::spawn(move || {
-            let masks = Masks::new(&sub_masks, 1).expect("masks");
             let ring = Ring::new(&sub_ring).expect("ring");
             let mut seen = Vec::new();
             for _ in 0..2 {
@@ -564,7 +562,7 @@ fn latch_a_replayed_slot_is_read_or_evicted_and_freed() {
                 }
                 if let Some(slot) = ring.pop().and_then(|slot| usize::try_from(slot).ok()) {
                     sub_bytes.get(slot).expect("slot").with(|_| ());
-                    assert!(masks.clear(slot, SUBSCRIBER), "the subscriber held the slot");
+                    assert!(clear_hold(&sub_holds, slot), "the subscriber held the slot");
                     seen.push(slot);
                 }
             }

@@ -84,7 +84,7 @@ impl Ledger {
                 return (0, 0);
             };
             let shape = segment.shape();
-            let at = shape.rings_at().saturating_add(index.saturating_mul(shape.ring_words()));
+            let at = shape.sub_ring_word(index).expect("ring offset");
             let words = segment.control_words();
             let word = |field: usize| words[at.saturating_add(field)].load(Ordering::Acquire);
             (ring.drops(), word(2).wrapping_sub(word(1)))
