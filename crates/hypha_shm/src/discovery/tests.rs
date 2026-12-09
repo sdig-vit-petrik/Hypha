@@ -65,9 +65,9 @@ fn the_service_counts_exclude_the_own_node_and_retired_publishers() {
     let third = NodeFile::register(&registry, "alpha").expect("node");
     let stream = stream();
     let control = open(&registry, &stream);
-    control.add_publisher(&registry, own.id(), 10, false).expect("publisher");
-    control.add_publisher(&registry, other.id(), 11, false).expect("publisher");
-    let retired = control.add_publisher(&registry, third.id(), 12, false).expect("publisher");
+    control.add_publisher(&registry, own.id(), 10, 10, false).expect("publisher");
+    control.add_publisher(&registry, other.id(), 11, 11, false).expect("publisher");
+    let retired = control.add_publisher(&registry, third.id(), 12, 12, false).expect("publisher");
     control.set_publisher_state(&registry, retired, PortState::Retired);
     let slots = SubscriberSlots::Unsplit;
     for node in [own.id(), other.id(), third.id(), third.id()] {
@@ -94,7 +94,7 @@ fn the_service_counts_exclude_the_own_node_and_retired_publishers() {
 fn a_node_the_registry_lost_is_named_empty() {
     let directory = domain_directory("lost");
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
-    open(&registry, &stream()).add_publisher(&registry, 55, 1, false).expect("publisher");
+    open(&registry, &stream()).add_publisher(&registry, 55, 1, 1, false).expect("publisher");
     drop(registry);
     let services = list_service_ports_in(&directory, None).expect("list");
     assert_eq!(services[0].publisher_nodes, [String::new()]);
@@ -110,10 +110,10 @@ fn live_publishers_count_active_ports_of_alive_nodes() {
     let alive = NodeFile::register(&registry, "alive").expect("node");
     dead_node(&directory, 90, "ghost");
     let control = open(&registry, &stream());
-    let old = control.add_publisher(&registry, alive.id(), 10, false).expect("publisher");
-    control.add_publisher(&registry, alive.id(), 11, true).expect("replacement");
+    let old = control.add_publisher(&registry, alive.id(), 10, 10, false).expect("publisher");
+    control.add_publisher(&registry, alive.id(), 11, 10, true).expect("replacement");
     control.set_publisher_state(&registry, old, PortState::Retired);
-    control.add_publisher(&registry, 90, 12, false).expect("publisher");
+    control.add_publisher(&registry, 90, 12, 12, false).expect("publisher");
     drop(registry);
     assert_eq!(live_publishers_in(&directory, "/odom", 7), Ok(Some(1)));
     assert_eq!(live_publishers_in(&directory, "/odom", 8), Ok(None));
@@ -133,13 +133,13 @@ fn a_reclaim_removes_the_own_dead_run_and_dead_tools_only() {
     dead_node(&directory, 92, "other");
     let shared = stream();
     let control = open(&registry, &shared);
-    control.add_publisher(&registry, alive.id(), 10, false).expect("publisher");
-    control.place_publisher(&registry, 90, 11, false).expect("publisher");
+    control.add_publisher(&registry, alive.id(), 10, 10, false).expect("publisher");
+    control.place_publisher(&registry, 90, 11, 11, false).expect("publisher");
     control
         .place_subscriber(&registry, 91, 21, 1, SubscriberSlots::Unsplit, "/odom")
         .expect("subscriber");
     let solo = Stream { topic: "/solo".to_owned(), schema_hash: 1 };
-    open(&registry, &solo).place_publisher(&registry, 90, 12, false).expect("publisher");
+    open(&registry, &solo).place_publisher(&registry, 90, 12, 12, false).expect("publisher");
     let shared_dir = stream_directory(&directory, &shared.service_name());
     let solo_dir = stream_directory(&directory, &solo.service_name());
     for (path, port) in [(&shared_dir, 11), (&solo_dir, 12)] {
@@ -183,8 +183,8 @@ fn an_added_entry_frees_the_ports_of_any_dead_node() {
     dead_node(&directory, 90, "other");
     let shared = stream();
     let control = open(&registry, &shared);
-    control.place_publisher(&registry, alive.id(), 10, false).expect("publisher");
-    control.place_publisher(&registry, 90, 11, false).expect("publisher");
+    control.place_publisher(&registry, alive.id(), 10, 10, false).expect("publisher");
+    control.place_publisher(&registry, 90, 11, 11, false).expect("publisher");
     control
         .place_subscriber(&registry, 90, 21, 1, SubscriberSlots::Unsplit, "/odom")
         .expect("subscriber");
@@ -290,9 +290,9 @@ fn a_reclaim_of_a_stream_that_names_another_leaves_the_other_record() {
     let alive = NodeFile::register(&registry, "lidar").expect("node");
     dead_node(&directory, 90, "camera");
     let damaged = open(&registry, &stream());
-    damaged.add_publisher(&registry, 90, 11, false).expect("publisher");
+    damaged.add_publisher(&registry, 90, 11, 11, false).expect("publisher");
     let other = Stream { topic: "/scan".to_owned(), schema_hash: 7 };
-    open(&registry, &other).add_publisher(&registry, alive.id(), 12, false).expect("publisher");
+    open(&registry, &other).add_publisher(&registry, alive.id(), 12, 12, false).expect("publisher");
     let record = crate::schema::record_path_in(&directory, &other.topic, other.schema_hash);
     std::fs::create_dir_all(record.parent().expect("parent")).expect("create");
     std::fs::write(&record, b"").expect("record");
@@ -322,8 +322,8 @@ fn a_reclaim_counts_what_is_already_gone_as_removed() {
     dead_node(&directory, 90, "camera");
     std::fs::create_dir_all(directory.join("streams/empty")).expect("create");
     let control = open(&registry, &stream());
-    control.place_publisher(&registry, 90, 11, false).expect("publisher");
-    control.add_publisher(&registry, 91, 12, false).expect("publisher");
+    control.place_publisher(&registry, 90, 11, 11, false).expect("publisher");
+    control.add_publisher(&registry, 91, 12, 12, false).expect("publisher");
     reclaim_dead_nodes(&registry, "camera").expect("reclaim");
     assert!(!node_path(&directory, 90).exists());
     assert_eq!(control.publishers().map(|entry| entry.port).collect::<Vec<_>>(), [12]);
@@ -347,7 +347,7 @@ fn a_reclaim_that_cannot_remove_something_fails_the_own_run_and_skips_a_tool() {
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
     let shared = stream();
     let control = open(&registry, &shared);
-    control.place_publisher(&registry, 90, 11, false).expect("publisher");
+    control.place_publisher(&registry, 90, 11, 11, false).expect("publisher");
     let shared_dir = stream_directory(&directory, &shared.service_name());
     let segment = crate::segment::segment_path(&shared_dir, 11);
     std::fs::create_dir_all(&segment).expect("a directory in place of the segment");
@@ -463,7 +463,7 @@ fn a_schema_record_that_cannot_be_removed_stays_with_a_line() {
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
     dead_node(&directory, 90, "camera");
     let solo = stream();
-    open(&registry, &solo).add_publisher(&registry, 90, 11, false).expect("publisher");
+    open(&registry, &solo).add_publisher(&registry, 90, 11, 11, false).expect("publisher");
     let record = crate::schema::record_path_in(&directory, &solo.topic, solo.schema_hash);
     std::fs::create_dir_all(&record).expect("a directory in place of the record");
     reclaim_dead_nodes(&registry, "camera").expect("reclaim");

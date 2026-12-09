@@ -127,3 +127,78 @@ fn a_zero_capacity_is_refused_at_creation() {
         .with_payload_capacity(PayloadCapacity::Bounded(0));
     assert_eq!(transport.publish(&spec).err(), Some(PortError::InvalidArgument));
 }
+
+/// A publisher that existed before a subscriber joined stays recognized as pre-existing after
+/// growing to a larger segment (#761).
+#[test]
+fn a_preexisting_publisher_that_grows_is_not_reported_as_came_after() {
+    let transport = Transport::with_name(&unique_name("cap_identity")).expect("transport");
+    let topic = format!("/{}", unique_name("cap_identity_topic"));
+    let spec = TopicSpec::new(&topic)
+        .with_type("hypha_test/Data")
+        .with_payload_capacity(PayloadCapacity::Growable)
+        .with_initial_payload(64);
+    let publisher = transport.publish(&spec).expect("publish");
+    let subscriber = transport.subscribe(&spec).expect("subscribe");
+
+    let mut small = publisher.loan(16).expect("small loan");
+    small.as_mut_bytes().fill(1);
+    small.send_frame(sealed_send::metadata(), 0).expect("send small");
+    let first = subscriber.try_receive().expect("receive").expect("first");
+    assert!(!subscriber.publisher_came_after(&first), "pre-existing publisher before growth");
+
+    let mut large = publisher.loan(256).expect("grow loan");
+    large.as_mut_bytes().fill(2);
+    large.send_frame(sealed_send::metadata(), 0).expect("send large");
+    let second = subscriber.try_receive().expect("receive").expect("second");
+    assert!(!subscriber.publisher_came_after(&second), "same publisher after growth (#761)");
+
+    let late_pub = transport.publish(&spec).expect("late publish");
+    let mut from_late = late_pub.loan(16).expect("late loan");
+    from_late.as_mut_bytes().fill(3);
+    from_late.send_frame(sealed_send::metadata(), 0).expect("send late");
+    let third = subscriber.try_receive().expect("receive").expect("third");
+    assert!(subscriber.publisher_came_after(&third), "publisher added after subscribe");
+}
+
+/// Under `max_publishers = 1`, a growable publisher can grow multiple times even while a
+/// subscriber still holds a borrowed sample from an earlier retired port, or while multiple
+/// retired rings wait to drain (#762).
+#[test]
+fn a_growable_publisher_grows_multiple_times_while_retired_sample_is_held() {
+    use hypha_core::port::{QosPolicy, QosRequest};
+
+    let transport = Transport::with_name(&unique_name("cap_multi_grow")).expect("transport");
+    let topic = format!("/{}", unique_name("cap_multi_grow_topic"));
+    let policy = QosPolicy::new("one_pub", 1, 2, 4);
+    let spec = TopicSpec::new(&topic)
+        .with_type("hypha_test/Data")
+        .with_qos(QosRequest::Declared(policy))
+        .with_payload_capacity(PayloadCapacity::Growable)
+        .with_initial_payload(64);
+    let publisher = transport.publish(&spec).expect("publish");
+    let subscriber = transport.subscribe(&spec).expect("subscribe");
+
+    // Hold a borrowed sample from port 1 (its ring is empty, mask bit still held).
+    let mut l1 = publisher.loan(32).expect("loan 1");
+    l1.as_mut_bytes().fill(11);
+    l1.send_frame(sealed_send::metadata(), 0).expect("send 1");
+    let held_sample = subscriber.try_receive().expect("recv 1").expect("sample 1");
+    assert_eq!(held_sample.payload(), [11_u8; 32]);
+
+    // Grow across 4 generations while `held_sample` stays borrowed AND without draining
+    // intermediate rings immediately.
+    for (size, tag) in [(256, 22_u8), (1024, 33), (4096, 44), (16384, 55)] {
+        let mut loan = publisher.loan(size).expect("multi-step growth succeeds (#762)");
+        loan.as_mut_bytes().fill(tag);
+        loan.send_frame(sealed_send::metadata(), 0).expect("send");
+    }
+
+    // Held sample from port 1 is still readable and valid.
+    assert_eq!(held_sample.payload(), [11_u8; 32]);
+    let got: Vec<(usize, u8)> = std::iter::from_fn(|| subscriber.try_receive().expect("recv"))
+        .map(|s| (s.payload().len(), s.payload()[0]))
+        .collect();
+    assert_eq!(got, [(256, 22), (1024, 33), (4096, 44), (16384, 55)]);
+    drop(held_sample);
+}

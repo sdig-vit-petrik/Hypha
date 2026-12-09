@@ -8,8 +8,8 @@ use hypha_wire::frame::FrameHeader;
 use crate::masks::words_per_slot;
 use crate::ring::ring_words;
 
-/// The magic word of a control segment: `HYCTL001`.
-pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL001");
+/// The magic word of a control segment: `HYCTL002`.
+pub(crate) const CONTROL_MAGIC: u64 = u64::from_le_bytes(*b"HYCTL002");
 
 /// The magic word of a publisher segment: `HYPUB001`.
 pub(crate) const PUBLISHER_MAGIC: u64 = u64::from_le_bytes(*b"HYPUB001");
@@ -53,16 +53,18 @@ pub(crate) mod publisher_entry {
     pub(crate) const NODE: usize = 1;
     /// The port's id: its segment is `p<id>`.
     pub(crate) const PORT: usize = 2;
+    /// Stable logical publisher identity across pool growth (#761).
+    pub(crate) const PUBLISHER: usize = 3;
 
     use super::PortState;
     use crate::atomic::{AtomicU64, Ordering};
 
-    /// Read the entry in `words`, when not free: its state, node and port. Writers change
-    /// an entry under the registry lock alone; this reader takes no lock. It reads `PORT`
-    /// and `STATE` before and after `NODE`, and reads again when either changed, so an
-    /// entry freed and taken for another port during the read never gives a mix of the
-    /// two. `None` after 16 changed reads.
-    pub(crate) fn read(words: &[AtomicU64]) -> Option<(PortState, u64, u64)> {
+    /// Read the entry in `words`, when not free: its state, node, port, and publisher id.
+    /// Writers change an entry under the registry lock alone; this reader takes no lock. It
+    /// reads `PORT` and `STATE` before and after `NODE` and `PUBLISHER`, and reads again when
+    /// either changed, so an entry freed and taken for another port during the read never
+    /// gives a mix of the two. `None` after 16 changed reads.
+    pub(crate) fn read(words: &[AtomicU64]) -> Option<(PortState, u64, u64, u64)> {
         let read = |field: usize| words.get(field).map_or(0, |word| word.load(Ordering::Acquire));
         // COVERAGE: the retry runs out only when the entry changes between its two reads
         // sixteen times in a row, which needs another process that rewrites it without
@@ -74,17 +76,20 @@ pub(crate) mod publisher_entry {
                 return None;
             }
             let node = read(NODE);
+            let publisher = read(PUBLISHER);
             if PortState::of(read(STATE)) == state && read(PORT) == port {
-                return Some((state, node, port));
+                return Some((state, node, port, publisher));
             }
         }
         None
     }
 
-    /// Writer: take the free entry in `words` for the port `port` of `node`. `STATE` is
-    /// stored last, so a reader that sees the entry active sees its fields.
-    pub(crate) fn take(words: &[AtomicU64], node: u64, port: u64) {
-        for (field, value) in [(NODE, node), (PORT, port), (STATE, PortState::Active.word())] {
+    /// Writer: take the free entry in `words` for `port` of logical `publisher` on `node`.
+    /// `STATE` is stored last, so a reader that sees the entry active sees all its fields.
+    pub(crate) fn take(words: &[AtomicU64], node: u64, port: u64, publisher: u64) {
+        for (field, value) in
+            [(NODE, node), (PORT, port), (PUBLISHER, publisher), (STATE, PortState::Active.word())]
+        {
             if let Some(word) = words.get(field) {
                 word.store(value, Ordering::Release);
             }

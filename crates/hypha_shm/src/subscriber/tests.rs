@@ -284,7 +284,7 @@ fn a_reader_at_its_borrow_limit_on_a_retired_port_does_not_read_its_successor() 
 
 /// A port that first fails transiently (`Backend(0)`) and then becomes `BACKEND_CORRUPTED`
 /// updates its existing unread record in place instead of pushing duplicates on every
-/// receive or permanently holding back later ports of the same node (#765).
+/// receive or permanently holding back a later grown port of the same publisher (#765).
 #[test]
 fn a_transient_unread_port_that_turns_corrupt_stops_blocking_and_does_not_grow_unread() {
     use std::os::unix::fs::FileExt as _;
@@ -295,18 +295,35 @@ fn a_transient_unread_port_that_turns_corrupt_stops_blocking_and_does_not_grow_u
     let spec = TopicSpec::new(&topic)
         .with_type("hypha_test/Data")
         .with_qos(QosRequest::Declared(policy))
+        .with_payload_capacity(hypha_core::port::PayloadCapacity::Growable)
+        .with_initial_payload(64)
         .keeping(4);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
-    let pub1 = transport.publish(&spec).expect("pub1");
-    let pub2 = transport.publish(&spec).expect("pub2");
+    let publisher = transport.publish(&spec).expect("publisher");
     let ctl_dir = subscriber.streams[0].entry.control.directory().to_path_buf();
-    let p1 = crate::segment::segment_path(&ctl_dir, pub1.port_id());
+    let p1_id = publisher.port_id();
+    let p1 = crate::segment::segment_path(&ctl_dir, p1_id);
+    // Queue one sample on port 1 so it stays in the table after growth, then grow to port 2.
+    crate::fault_tests::send(&publisher, 1, 1).expect("send p1");
+    let mut big = publisher.loan(256).expect("grow to p2");
+    big.as_mut_bytes().fill(2);
+    let now = u64::try_from(hypha_time::steady_now().nanos()).expect("steady");
+    big.send_frame(
+        hypha_wire::frame::FrameMetadata {
+            schema_hash: 1,
+            publisher_id: 2,
+            sequence: 2,
+            transport_sent_nanos: now,
+            framework_sent_nanos: now,
+        },
+        0,
+    )
+    .expect("send p2");
     let aside = p1.with_extension("aside");
 
     std::fs::rename(&p1, &aside).expect("move aside");
     std::fs::create_dir(&p1).expect("dir in place");
-    crate::fault_tests::send(&pub2, 2, 1).expect("send pub2");
-    assert!(subscriber.try_receive().expect("recv 1").is_none(), "pub1 holds back pub2");
+    assert!(subscriber.try_receive().expect("recv 1").is_none(), "retired p1 holds back grown p2");
 
     std::fs::remove_dir(&p1).expect("rm dir");
     std::fs::rename(&aside, &p1).expect("restore");
@@ -317,7 +334,7 @@ fn a_transient_unread_port_that_turns_corrupt_stops_blocking_and_does_not_grow_u
         .write_all_at(&0_u64.to_le_bytes(), 0)
         .expect("corrupt magic");
 
-    let sample = subscriber.try_receive().expect("recv 2").expect("pub2 unblocked");
+    let sample = subscriber.try_receive().expect("recv 2").expect("p2 unblocked");
     assert_eq!(sample.header().metadata.publisher_id, 2);
     for _ in 0..10 {
         assert!(subscriber.try_receive().expect("idle recv").is_none());

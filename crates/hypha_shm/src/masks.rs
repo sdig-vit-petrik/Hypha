@@ -124,6 +124,7 @@ impl<'a> Masks<'a> {
     }
 
     /// How many slots are free now.
+    #[cfg(test)]
     pub(crate) fn free_slots(&self) -> usize {
         (0..self.slots()).filter(|slot| self.is_free(*slot)).count()
     }

@@ -334,6 +334,25 @@ impl Segment {
     pub(crate) fn slot_offset(&self, slot: usize) -> Option<usize> {
         (slot < self.shape.slots).then(|| slot.checked_mul(self.shape.slot_size)).flatten()
     }
+
+    /// Copy the sealed frame stored in `slot` into `dest`, returning its total byte length.
+    /// Used when a growable latched publisher transfers its latched sample to a larger port (#760).
+    pub(crate) fn copy_slot_frame(&self, slot: usize, dest: &mut [u8]) -> Option<usize> {
+        let file = self.file.as_ref()?;
+        let base = self.shape.payload_offset().checked_add(self.slot_offset(slot)?)?;
+        let offset = u64::try_from(base).ok()?;
+        let mut header_bytes = [0_u8; FrameHeader::ENCODED_LEN];
+        file.read_exact_at(&mut header_bytes, offset).ok()?;
+        let header = FrameHeader::read_from(&header_bytes);
+        let total =
+            FrameHeader::ENCODED_LEN.checked_add(usize::try_from(header.payload_len).ok()?)?;
+        if total > self.shape.slot_size || total > dest.len() {
+            return None;
+        }
+        let target = dest.get_mut(..total)?;
+        file.read_exact_at(target, offset).ok()?;
+        Some(total)
+    }
 }
 
 #[cfg(test)]

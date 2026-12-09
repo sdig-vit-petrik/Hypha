@@ -81,9 +81,10 @@ dies in any way, SIGKILL included (`SHM-C1`).
 A stream's control segment holds:
 
 - the stamp: policy, limits, creator node, topic, schema hash, full service name;
-- a publisher table of `max_publishers` entries: state, node id, port id, slot size, slot count;
+- a publisher table of `max_publishers + max(max_publishers, 16)` entries: state, node id,
+  port id, logical publisher id (control magic `HYCTL002`);
 - a subscriber table of `subscriber_capacity` entries: state, generation, node id, port id, depth,
-  observer flag, wake address, pending flag;
+  observer flag, wake handle, pending flag;
 - two epochs, bumped on every change of each table.
 
 The first endpoint creates the segment and stamps its policy; an opener that declares another policy is
@@ -189,20 +190,22 @@ subscriber's history filter stay as they are.
 ### 6.5 Growable publishers
 
 A growable publisher starts with slots of its initial payload. A loan that does not fit prepares
-a new port with slots of the next power of two that fits, registers it, and retires the old
-port: its entry stays readable until its rings are empty and every mask is zero, then its
-segment is unlinked. A subscriber drains a retired port's ring before the new port's, and looks
-at it again before it reads the new one, so one publisher's frames keep order. Each look of a
-receive starts at the first port (`take_in_order` in `ring.rs`). A port with frames the receive
-cannot take now holds back the later ports of its node until the receive ends: its reader holds
-the most samples it may (`BorrowLimit`), its queue's depth of pops gave nothing to take, or its
-segment is not open yet. Two publishers of one node on one topic therefore wait for each other
-there. A listing of the publisher table counts only when the epoch is the same after it as
-before; otherwise it is made again. A retired port takes no frame: a loan that was out at the
-growth moves to a slot of the current port when it is sent. The growth allocates; a bounded
-publisher never grows. A port is prepared before the registry lock: `p<pid>-<n>.new` is sized
-and reserved. The lock covers the id, the rename to `p<id>` and the entry. A loan takes it for
-that, or to remove a drained port, never with the `ports` mutex held.
+a new port with slots of the next power of two that fits, registers it under the same logical
+publisher id, transfers any latched sample to the new port without duplicating it to existing
+subscribers, and retires the old port. Once every active subscriber ring of a retired port is
+empty, its table entry is freed and its segment is unlinked even while borrowed `Sample`s keep
+their own mappings alive (`SHM-D1`). A subscriber drains a retired port's ring before the new
+port's, and looks at it again before it reads the new one, so one publisher's frames keep order.
+Each look of a receive starts at the first port (`take_in_order` in `ring.rs`), grouped by logical
+publisher id so independent publishers on one node do not hold each other back. A port with frames
+the receive cannot take now holds back the later ports of its logical publisher until the receive
+ends: its reader holds the most samples it may (`BorrowLimit`), its queue's depth of pops gave
+nothing to take, or its segment is not open yet. A listing of the publisher table counts only when
+the epoch is the same after it as before; otherwise it is made again. A retired port takes no
+frame: a loan that was out at the growth moves to a slot of the current port when it is sent. The
+growth allocates; a bounded publisher never grows. A port is prepared before the registry lock:
+`p<pid>-<n>.new` is sized and reserved. The lock covers the id, the rename to `p<id>` and the
+entry. A loan takes it for that, or to remove a drained port, never with the `ports` mutex held.
 
 ### 6.6 Ordering evidence
 

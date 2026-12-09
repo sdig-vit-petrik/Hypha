@@ -298,25 +298,36 @@ fn a_subscriber_holding_its_samples_is_told_of_the_borrow_limit() {
     assert!(subscriber.try_receive().expect("empty").is_none());
 }
 
-/// A growable publisher whose old port still holds a sample has no entry left for another
-/// port when it needs a third: the loan is refused, keeps nothing, and works once the old
-/// port drains.
+/// A growable publisher whose retired ports fill every retired-port table entry with unread
+/// rings has no entry left for another growth: the loan is refused, keeps nothing of the loan
+/// limit, and succeeds once a retired port's ring drains (#762).
 #[test]
-fn a_second_growth_before_the_first_port_drains_is_refused() {
+fn growth_past_undrained_retired_headroom_is_refused_and_recovers() {
     let transport = Transport::with_name(&unique_name("growth_full")).expect("transport");
     let topic = format!("/{}", unique_name("growth_full"));
     let policy = QosRequest::Declared(QosPolicy::new("one_publisher", 1, 2, 2));
-    let spec = TopicSpec::new(&topic).with_type("std_msgs/String").with_qos(policy).keeping(2);
+    let spec = TopicSpec::new(&topic)
+        .with_type("std_msgs/String")
+        .with_qos(policy)
+        .with_initial_payload(32)
+        .keeping(2);
     let mut publisher = transport.publish(&spec).expect("publisher");
     let subscriber = transport.subscribe(&spec).expect("subscriber");
-    send(&mut publisher, b"first");
-    let held = subscriber.try_receive().expect("receive").expect("sample");
 
-    drop(publisher.loan(8 * 1024).expect("the first port is replaced by a larger one"));
-    let refused = publisher.loan(64 * 1024).err();
+    // Fill all 16 retired-port headroom entries with unread rings (never calling receive).
+    let mut size = 32_usize;
+    for _ in 0..16 {
+        send(&mut publisher, &vec![1_u8; size]);
+        size *= 2;
+    }
+    // One more growth replaces the 16th port; all 17 entries (1 active + 16 retired) are now
+    // occupied by ports with unread rings.
+    drop(publisher.loan(size).expect("16th growth fills last retired entry"));
+    let refused = publisher.loan(size * 2).err();
     assert!(matches!(refused, Some(PortError::ResourceLimit)), "{refused:?}");
     assert!(publisher.loan(8).is_ok(), "the refused loan kept none of the loan limit");
 
-    drop(held);
-    assert!(publisher.loan(64 * 1024).is_ok(), "the drained port makes room");
+    // Draining a single retired port's ring frees its table entry even while the sample stays held.
+    let _held = subscriber.try_receive().expect("receive").expect("sample");
+    assert!(publisher.loan(size * 2).is_ok(), "the drained retired port makes room");
 }

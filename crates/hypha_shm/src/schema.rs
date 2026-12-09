@@ -562,7 +562,7 @@ mod tests {
         let control =
             Control::open_or_create(&registry, &stream, &QosRequest::Undeclared, true, "t")
                 .expect("control");
-        let index = control.add_publisher(&registry, 1, 2, false).expect("publisher");
+        let index = control.add_publisher(&registry, 1, 2, 2, false).expect("publisher");
         drop(registry);
         release_schema_in(&directory, &stream).expect("release");
         assert!(lookup(&directory, &spec).is_some(), "a port keeps the record");
