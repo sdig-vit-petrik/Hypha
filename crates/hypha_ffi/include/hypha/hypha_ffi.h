@@ -396,13 +396,12 @@ typedef struct HyphaSubscriber HyphaSubscriber;
 // `hypha_waitset_request_stop`, `hypha_waitset_request_failure`, `hypha_cycle_health` and
 // `hypha_cycle_binding`; any other call that names this `WaitSet`, one of its cycles or
 // input sources returns `InvalidState` on that thread and changes nothing. On the run's
-// own thread, between a work item and its `hypha_waitset_done`, the caller may also detach
-// a registration, applied when the run ends; attach a timer whose wake needs no native
-// attachment, which joins the dispatch before the next wait; and cancel, reset or read a
-// timer. Any other attach, a second run, and a call that creates, configures or destroys a
-// cycle or an input source return `InvalidState`. Each call claims the `WaitSet` for the
-// calling thread, and a run holds the claim from its first `hypha_waitset_next` to its end,
-// so a call or a run that another thread starts meanwhile returns `InvalidState` (#83).
+// own thread the caller may attach, detach, and create, configure or destroy a cycle or an
+// input source, between two calls of `hypha_waitset_next` and while it holds an item; the
+// change takes effect at the next `hypha_waitset_next`. A second run on the thread returns
+// `InvalidState`. Each call claims the `WaitSet` for the calling thread, and a run holds the
+// claim from its first `hypha_waitset_next` to its end, so a call or a run that another
+// thread starts meanwhile returns `InvalidState` (#83).
 typedef struct HyphaWaitSet HyphaWaitSet;
 
 // A configured value as it is stored. Only the field named by `kind` is
@@ -1236,7 +1235,7 @@ HyphaStatus hypha_param_validate_nonempty(const char *value,
 // start below zero or of 2^32 seconds or more (`/clock` carries seconds in 32 bits; the
 // reason is then `hypha_last_error`), a zero timeout, a factor that is negative or not finite, a cycle
 // without a rate, or a triggered cycle.
-// `InvalidState`: committed cycle, or its `WaitSet` runs.
+// `InvalidState`: committed cycle.
 //
 // # Safety
 // `cycle` is null or a live handle; `options` is null or readable.
@@ -1246,7 +1245,7 @@ HyphaStatus hypha_cycle_set_clock_driver(struct HyphaCycle *cycle,
 // Add the node `name` to the participants that must acknowledge a driver cycle's start
 // value before its first step. `name` points to `name_len` UTF-8 bytes, read for the call only.
 // `InvalidArgument`: null cycle, empty or non-UTF-8 name, a cycle without
-// `hypha_cycle_set_clock_driver`. `InvalidState`: committed cycle, or its `WaitSet` runs.
+// `hypha_cycle_set_clock_driver`. `InvalidState`: committed cycle.
 //
 // # Safety
 // `cycle` is null or a live handle; `name` is null or points to `name_len` bytes.
@@ -1443,7 +1442,7 @@ HyphaStatus hypha_step_cycle_end(struct HyphaStepCycle *cycle,
 // `period_nanos` is at most `i64::MAX`; zero makes a triggered cycle, which needs
 // `hypha_cycle_set_trigger` before `hypha_cycle_commit`. `InvalidArgument`: a null
 // `waitset`, `name`, `out` or `out_id`, an empty name or one another cycle of the `WaitSet`
-// holds. `InvalidState`: a running `WaitSet`.
+// holds. `InvalidState`: another thread inside a call or a run on the `WaitSet`.
 //
 // # Safety
 // `waitset` is null or a live `WaitSet` handle. `name` is null or points to `name_len`
@@ -1459,7 +1458,7 @@ HyphaStatus hypha_cycle_create(struct HyphaWaitSet *waitset,
 // its input index to `out_index` (from zero in declaration order, apart from outputs).
 // The cycle keeps the source's subscriber and history until it is destroyed; the caller
 // keeps and destroys the handle. `InvalidArgument`: a source of another `WaitSet` or an
-// unknown mode. `InvalidState`: a committed cycle or a running `WaitSet`.
+// unknown mode. `InvalidState`: a committed cycle.
 //
 // # Safety
 // `cycle`, `source`, `options`, and `out_index` must be live pointers.
@@ -1508,7 +1507,7 @@ HyphaStatus hypha_cycle_bind_output(struct HyphaCycle *cycle,
 // Commit requires each trigger's silence limit to be positive; after the shortest limit
 // without a step a fallback step runs. `InvalidArgument`: null cycle, unknown, latest or
 // unwired binding, or a binding whose source another trigger reads. `ResourceLimit`:
-// more than 64 triggers. `InvalidState`: committed cycle or running `WaitSet`.
+// more than 64 triggers. `InvalidState`: committed cycle.
 //
 // # Safety
 // `cycle` is null or a live handle.
@@ -1517,7 +1516,7 @@ HyphaStatus hypha_cycle_set_trigger(struct HyphaCycle *cycle,
 
 // Mark a class-based cycle so its `[cycle]` and input tables may override code
 // defaults. The commit reads the `[cycle]` key `rate_hz`; any other key refuses the
-// commit. `InvalidState`: a committed cycle or a running `WaitSet`.
+// commit. `InvalidState`: a committed cycle.
 //
 // # Safety
 // `cycle` must be a live handle.
@@ -1528,7 +1527,7 @@ HyphaStatus hypha_cycle_set_class_based(struct HyphaCycle *cycle,
 // uncommitted cycle never runs. `InvalidArgument`: neither a period nor a trigger, both,
 // or a refused `[cycle]` key. A trigger binding without a silence limit is untimed: it
 // runs no fallback of its own, and a cycle of untimed triggers runs no fallback.
-// `InvalidState`: a committed cycle, a running `WaitSet`, any cycle on a CLI tool node
+// `InvalidState`: a committed cycle, any cycle on a CLI tool node
 // or on a node with a clock driver, and a driver in a process already on simulated
 // time, on a node with another cycle, or while another process publishes `/clock`. A
 // driver commit enables simulated time. A refusal reason goes to `hypha_last_error`.
@@ -1537,8 +1536,9 @@ HyphaStatus hypha_cycle_set_class_based(struct HyphaCycle *cycle,
 HyphaStatus hypha_cycle_commit(struct HyphaCycle *cycle);
 
 // Destroy a cycle: release its publishers and source references, free the handle, and
-// drop its open step, if any. A running `WaitSet` refuses with `InvalidState` and changes
-// nothing: the caller still owns the handle and destroys it again after the run. After the
+// drop its open step, if any. During a run, from the thread that pulls it, the cycle stops at the
+// next `hypha_waitset_next`; a cycle whose step is open refuses with `InvalidState` and changes
+// nothing: the caller still owns the handle and destroys it again. After the
 // node's destruction the cycle is gone already, and this frees the handle alone. Destroying
 // a clock driver turns process simulated time off. Null: `InvalidArgument`.
 //
@@ -1553,7 +1553,7 @@ HyphaStatus hypha_cycle_destroy(struct HyphaCycle *cycle);
 // `InvalidArgument`: null `waitset` or `out`, or a subscriber of another node.
 // `InvalidTopic`: a subscriber of a pattern (`/*/state`).
 // `InvalidOperation`: the subscriber is attached to a `WaitSet`, was read by an owning
-// receive, or belongs to another input source. `InvalidState`: the `WaitSet` runs.
+// receive, or belongs to another input source. `InvalidState`: another thread inside a call or a run on the `WaitSet`.
 // `ResourceLimit`: no room for another source. The caller destroys the handle with
 // `hypha_input_source_destroy`.
 //
@@ -1565,8 +1565,8 @@ HyphaStatus hypha_input_source_create(struct HyphaWaitSet *waitset,
 
 // Release the source handle. A cycle that binds the source keeps its subscriber and
 // history alive until that cycle is destroyed, so the handle of a bound source is
-// released at any time. For a source no cycle binds, a running `WaitSet` refuses with
-// `InvalidState` and keeps the handle valid.
+// released at any time. For a source no cycle binds, a `WaitSet` that another thread is inside
+// refuses with `InvalidState` and keeps the handle valid.
 //
 // # Safety
 // `source` must be a live source handle.
@@ -2175,10 +2175,11 @@ HyphaStatus hypha_node_default_waitset(struct HyphaNode *node,
 // as a `HYPHA_WORK_SAMPLE` item. The registration shares the subscriber until the detach or
 // the node's destruction; the caller's `hypha_subscriber_destroy` frees only its own handle,
 // and the caller keeps the handle whatever the result. Writes the registration's id to
-// `out`, zero first so that a refusal leaves zero.
+// `out`, zero first so that a refusal leaves zero. During a run, from the thread that pulls
+// it, the registration joins at the next `hypha_waitset_next`.
 //
-// `InvalidArgument`: a null `waitset`, `subscriber` or `out`. `InvalidState`: during a run,
-// or for a subscriber another registration dispatches. `InvalidOperation`: a subscriber an
+// `InvalidArgument`: a null `waitset`, `subscriber` or `out`. `InvalidState`: another thread
+// inside a call or a run on the `WaitSet`, or a subscriber another registration dispatches. `InvalidOperation`: a subscriber an
 // owning receive claimed. `ResourceLimit`: the registration limit.
 //
 // # Safety
@@ -2193,15 +2194,12 @@ HyphaStatus hypha_waitset_attach_subscription(struct HyphaWaitSet *waitset,
 // the registration's id to `out`, zero first so that a refusal leaves zero.
 //
 // Simulated time earlier than the timer has seen fires nothing and ends the run with
-// `ClockRewound`. From the thread of the run, between a work item and its
-// `hypha_waitset_done`, a timer may be attached when the node runs on host time or on its
-// own simulated clock (`use_sim_time`): it joins the dispatch before the run's next wait,
-// and its first period comes one period after the attach. Its id lies above every id a
-// registration attached between runs takes.
+// `ClockRewound`. During a run, from the thread that pulls it, the timer joins at the next
+// `hypha_waitset_next`, and its first period comes one period after the attach.
 //
 // `InvalidArgument`: a null `waitset` or `out`, a `period_nanos` of zero or above the largest
-// framework duration. `InvalidState`: during a run from any other thread, or for a timer on a
-// simulated clock driven from outside the node. `ResourceLimit`: the registration limit.
+// framework duration. `InvalidState`: another thread inside a call or a run on the
+// `WaitSet`. `ResourceLimit`: the registration limit.
 //
 // # Safety
 // `waitset` is live. `out` is writable.
@@ -2211,9 +2209,9 @@ HyphaStatus hypha_waitset_attach_timer(struct HyphaWaitSet *waitset,
 
 // Remove a registration and release what it owns.
 //
-// During a run, from the thread that pulls it, the registration is never handed out again,
-// and it is removed when the run ends. From another thread during a run: `InvalidState`. An
-// unknown registration: `InvalidArgument`.
+// During a run, from the thread that pulls it, the registration is never handed out again;
+// an item already handed out stays valid until its `hypha_waitset_done`. From another thread
+// during a run: `InvalidState`. An unknown registration: `InvalidArgument`.
 //
 // # Safety
 // `waitset` must be a live handle.

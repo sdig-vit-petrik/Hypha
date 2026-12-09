@@ -181,7 +181,7 @@ impl<'node> WaitSet<'node> {
     ///
     /// The attachment owns the subscriber and the callback until
     /// [`WaitSet::detach`] or the end of the node. An `Err` from the callback stops
-    /// the run as a failure. Refused while the `WaitSet` runs.
+    /// the run as a failure.
     ///
     /// # Errors
     /// Returns a message when the library refuses the attachment.
@@ -228,7 +228,7 @@ impl<'node> WaitSet<'node> {
     /// attachment covers all of `subscribers`. A sample that came since the notification was
     /// last taken ends the next run at once, and one that comes during a run ends it. A wake
     /// may be spurious (a sample the reader already took): read until the subscribers are
-    /// empty, then run again. Refused while the `WaitSet` runs.
+    /// empty, then run again.
     ///
     /// # Errors
     /// Returns a message when the library refuses the attachment, as for a subscriber of a
@@ -242,8 +242,7 @@ impl<'node> WaitSet<'node> {
         attached.map(AttachmentId).map_err(|status| status_error("cannot attach the wake", status))
     }
 
-    /// Remove an attachment and release what it owns. Refused while the `WaitSet`
-    /// runs, and for an id it does not hold.
+    /// Remove an attachment and release what it owns. Refused for an id it does not hold.
     ///
     /// # Errors
     /// Returns a message when the library refuses the detach.

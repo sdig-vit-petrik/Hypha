@@ -286,8 +286,8 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   entry (an input source's destroy) claims it
   itself. The cycle snapshots are read
   through the C handle's `Arc<CycleSnapshots>` alone. A configuration call on the
-  run's own thread checks `running` first, then `try_borrow_mut`, and reports
-  `InvalidState` instead of panicking when a borrow is live. Do not add a field a
+  run's own thread uses `try_borrow_mut` and reports `InvalidState` instead of panicking when
+  a borrow is live. Do not add a field a
   run mutates outside a `RefCell`, and do not form `&mut HyphaWaitSet` anywhere
   but `Drop`.
 - `backend/session.h` includes no adapter, and must not. Seven adapters include

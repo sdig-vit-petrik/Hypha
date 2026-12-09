@@ -204,10 +204,11 @@ pub unsafe extern "C" fn hypha_node_default_waitset(
 /// as a `HYPHA_WORK_SAMPLE` item. The registration shares the subscriber until the detach or
 /// the node's destruction; the caller's `hypha_subscriber_destroy` frees only its own handle,
 /// and the caller keeps the handle whatever the result. Writes the registration's id to
-/// `out`, zero first so that a refusal leaves zero.
+/// `out`, zero first so that a refusal leaves zero. During a run, from the thread that pulls
+/// it, the registration joins at the next `hypha_waitset_next`.
 ///
-/// `InvalidArgument`: a null `waitset`, `subscriber` or `out`. `InvalidState`: during a run,
-/// or for a subscriber another registration dispatches. `InvalidOperation`: a subscriber an
+/// `InvalidArgument`: a null `waitset`, `subscriber` or `out`. `InvalidState`: another thread
+/// inside a call or a run on the `WaitSet`, or a subscriber another registration dispatches. `InvalidOperation`: a subscriber an
 /// owning receive claimed. `ResourceLimit`: the registration limit.
 ///
 /// # Safety
@@ -241,15 +242,12 @@ pub unsafe extern "C" fn hypha_waitset_attach_subscription(
 /// the registration's id to `out`, zero first so that a refusal leaves zero.
 ///
 /// Simulated time earlier than the timer has seen fires nothing and ends the run with
-/// `ClockRewound`. From the thread of the run, between a work item and its
-/// `hypha_waitset_done`, a timer may be attached when the node runs on host time or on its
-/// own simulated clock (`use_sim_time`): it joins the dispatch before the run's next wait,
-/// and its first period comes one period after the attach. Its id lies above every id a
-/// registration attached between runs takes.
+/// `ClockRewound`. During a run, from the thread that pulls it, the timer joins at the next
+/// `hypha_waitset_next`, and its first period comes one period after the attach.
 ///
 /// `InvalidArgument`: a null `waitset` or `out`, a `period_nanos` of zero or above the largest
-/// framework duration. `InvalidState`: during a run from any other thread, or for a timer on a
-/// simulated clock driven from outside the node. `ResourceLimit`: the registration limit.
+/// framework duration. `InvalidState`: another thread inside a call or a run on the
+/// `WaitSet`. `ResourceLimit`: the registration limit.
 ///
 /// # Safety
 /// `waitset` is live. `out` is writable.
@@ -283,9 +281,9 @@ fn attached(result: Result<HyphaAttachmentId, Error>, out: *mut HyphaAttachmentI
 
 /// Remove a registration and release what it owns.
 ///
-/// During a run, from the thread that pulls it, the registration is never handed out again,
-/// and it is removed when the run ends. From another thread during a run: `InvalidState`. An
-/// unknown registration: `InvalidArgument`.
+/// During a run, from the thread that pulls it, the registration is never handed out again;
+/// an item already handed out stays valid until its `hypha_waitset_done`. From another thread
+/// during a run: `InvalidState`. An unknown registration: `InvalidArgument`.
 ///
 /// # Safety
 /// `waitset` must be a live handle.

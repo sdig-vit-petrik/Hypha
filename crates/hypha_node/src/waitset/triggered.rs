@@ -137,22 +137,14 @@ impl<'a> CallbackDispatcher<'a> {
 
     /// The next step of the open turn of the triggered cycle `attachment`: its cycle and
     /// call. A newer or older sample that no step takes is passed on the way. `None` when no
-    /// event is left, or a step detached the registration.
+    /// event is left.
     pub(super) fn triggered_event(
         &mut self,
         state: &mut TriggeredCycle,
-        attachment: AttachmentId,
         sim: bool,
     ) -> Result<Option<(&'a Cycle, crate::cycle::StepCall)>, Error> {
         let cycle: &'a Cycle = self.cycle(state.cycle)?;
         loop {
-            // A step may detach its own cycle's registration: no further step then.
-            let gone = self.detached.try_borrow().is_ok_and(|ids| ids.contains(&attachment));
-            if gone {
-                // COVERAGE: only a C step can detach its own cycle's registration, through the
-                // C ABI; a Rust step has no WaitSet. No further step of this turn then runs.
-                return Ok(None);
-            }
             let Some(&event) = state.events.get(state.event_index) else {
                 return Ok(None);
             };

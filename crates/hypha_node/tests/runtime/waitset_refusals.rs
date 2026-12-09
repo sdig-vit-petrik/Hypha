@@ -1,11 +1,9 @@
-//! What a `WaitSet` accepts and refuses, as one table: each call (row) in each state of its
-//! `WaitSet` (column). The C boundary keeps its own contract in `hypha_ffi/tests/waitset_claim.rs`:
-//! a call that names a `WaitSet` another thread is inside is refused there.
-//!
-//! The states a Rust caller reaches: idle, inside a work item of its run (the same thread,
-//! between a `next` and its `done`), and idle again after that run. A `HyphaWaitSet` is not `Sync`, so no safe call reaches a
-//! running one from another thread; the claim that keeps such a call out, and the three calls
-//! another thread may make during a run, are the tests below the table.
+//! What a `WaitSet` accepts and refuses, as one table: each call (row) gives the same result
+//! idle and inside a work item of its run (the same thread, between a `next` and its `done`).
+//! The C boundary keeps its own contract in `hypha_ffi/tests/waitset_claim.rs`: a call that
+//! names a `WaitSet` another thread is inside is refused there. A `HyphaWaitSet` is not `Sync`,
+//! so no safe call reaches a running one from another thread; the claim that keeps such a call
+//! out, and the three calls another thread may make during a run, are the tests below the table.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -32,21 +30,17 @@ type Outcome = Result<(), Error>;
 /// leaves what it takes with its caller, so the second call is made with the same things.
 type Call = Box<dyn FnMut(&HyphaWaitSet) -> Outcome + Send>;
 
-/// A row: the call, how it is prepared, and what it gives idle, inside a callback of the
-/// running `WaitSet`, and idle again after that run.
+/// A row: the call, how it is prepared, and what it gives idle and inside a work item of the
+/// `WaitSet`'s run.
 struct Row {
     call: &'static str,
     prepare: fn(&Bus, &HyphaWaitSet) -> Call,
     idle: Outcome,
-    in_callback: Outcome,
-    after_run: Outcome,
 }
 
 const OK: Outcome = Ok(());
 const STATE: Outcome = Err(Error::InvalidState);
 const UNKNOWN: Outcome = Err(Error::InvalidArgument);
-/// What a call that takes its handle gives when the first call took it.
-const GONE: Outcome = Err(Error::InvalidArgument);
 
 fn call(call: impl FnMut(&HyphaWaitSet) -> Outcome + Send + 'static) -> Call {
     Box::new(call)
@@ -91,37 +85,37 @@ const DRIVER: HyphaClockDriverOptions =
 #[rustfmt::skip]
 const ROWS: [Row; 19] = [
     Row { call: "attach a timer", prepare: |_, _| call(|set| try_attach_timer(set, 10 * MS, continues).map(drop)),
-        idle: OK, in_callback: OK, after_run: OK },
+        idle: OK },
     Row { call: "attach a subscription", prepare: |bus, _| {
             let subscriber = subscriber(bus);
             call(move |set| {
                 let shared = Arc::clone(&subscriber);
                 safe::waitset_attach_subscription(set, shared).map(drop)
             })
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "detach a registration", prepare: |_, set| {
             let id = attach_timer(set, 10 * MS, continues);
             call(move |set| safe::waitset_detach(set, id))
-        }, idle: OK, in_callback: OK, after_run: UNKNOWN },
+        }, idle: OK },
     Row { call: "detach an unknown registration", prepare: |_, _| call(|set| safe::waitset_detach(set, 9_999)),
-        idle: UNKNOWN, in_callback: UNKNOWN, after_run: UNKNOWN },
+        idle: UNKNOWN },
     Row { call: "create a cycle", prepare: |_, _| {
             let name = hypha_testkit::unique_name("late");
             call(move |set| try_cycle(set, &name, 10 * MS, continues).map(drop))
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "create an unwired input source", prepare: |_, _| {
             call(|set| safe::input_source_create(set, None).map(drop).map_err(|(error, _)| error))
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "create an input source of a subscriber", prepare: |bus, _| {
             let subscriber = subscriber(bus);
             call(move |set| {
                 let created = safe::input_source_create(set, Some(Arc::clone(&subscriber)));
                 created.map(drop).map_err(|(error, _)| error)
             })
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "destroy the last handle of an input source", prepare: |_, set| {
             destroy_handle(safe::input_source_create(set, None).ok())
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     // The cycle is another owner: the handle only gives up its share, and it may go in a run.
     Row { call: "destroy the handle of an input source a cycle binds", prepare: |_, set| {
             let (id, input) = (rate_cycle(set), safe::input_source_create(set, None).ok());
@@ -129,11 +123,11 @@ const ROWS: [Row; 19] = [
                 safe::cycle_bind_input(set, id, input, &options(Latest, 1)).expect("an input");
             });
             destroy_handle(input)
-        }, idle: OK, in_callback: OK, after_run: GONE },
+        }, idle: OK },
     Row { call: "bind an input", prepare: |_, set| {
             let (id, input) = (rate_cycle(set), source(set, None));
             call(move |set| safe::cycle_bind_input(set, id, &input, &options(Latest, 1)).map(drop))
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "bind an output", prepare: |bus, set| {
             let (id, mut held) = (rate_cycle(set), Some(Box::new(bus.topic(4).1)));
             call(move |set| {
@@ -143,7 +137,7 @@ const ROWS: [Row; 19] = [
                     error
                 })
             })
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "bind the supervision of an input", prepare: |bus, set| {
             let (id, index) = with_supervised_input(bus, set);
             let node = Arc::clone(&bus.node);
@@ -151,35 +145,35 @@ const ROWS: [Row; 19] = [
                 let bound = supervise_port(&node, set, id, index, "trigger_100", (true, false));
                 bound.map(drop).map_err(|(error, _)| error)
             })
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "set a trigger", prepare: |bus, set| {
             let (id, index) = with_supervised_input(bus, set);
             supervise_port(&bus.node, set, id, index, "trigger_100", (true, false)).expect("a limit");
             call(move |set| safe::cycle_set_trigger(set, id, index))
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "set a cycle class-based", prepare: |_, set| {
             let id = rate_cycle(set);
             call(move |set| safe::cycle_set_class_based(set, id, true))
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "set a clock driver", prepare: |_, set| {
             let id = rate_cycle(set);
             call(move |set| safe::cycle_set_clock_driver(set, id, DRIVER))
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "expect a participant", prepare: |_, set| {
             let id = rate_cycle(set);
             safe::cycle_set_clock_driver(set, id, DRIVER).expect("a driver");
             call(move |set| safe::cycle_expect_participant(set, id, "participant"))
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "commit a cycle", prepare: |_, set| {
             let id = rate_cycle(set);
             call(move |set| safe::cycle_commit(set, id))
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "destroy a cycle", prepare: |_, set| {
             let id = rate_cycle(set);
             call(move |set| safe::cycle_destroy(set, id))
-        }, idle: OK, in_callback: STATE, after_run: OK },
+        }, idle: OK },
     Row { call: "destroy a cycle the set does not hold", prepare: |_, _| call(|set| safe::cycle_destroy(set, 9_999)),
-        idle: UNKNOWN, in_callback: STATE, after_run: UNKNOWN },
+        idle: UNKNOWN },
 ];
 
 fn expected(column: fn(&Row) -> Outcome) -> Vec<(&'static str, Outcome)> {
@@ -187,7 +181,7 @@ fn expected(column: fn(&Row) -> Outcome) -> Vec<(&'static str, Outcome)> {
 }
 
 #[test]
-fn each_call_gives_its_result_idle_inside_a_work_item_of_its_run_and_after_it() {
+fn each_call_gives_the_same_result_idle_and_inside_a_work_item_of_its_run() {
     let bus = Bus::with_parameters("refusals", &trigger_tables(&[100]));
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
@@ -213,13 +207,8 @@ fn each_call_gives_its_result_idle_inside_a_work_item_of_its_run_and_after_it() 
     let report = run_pulled(set, Some(HANG_LIMIT));
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "the delivery ran");
     let names = ROWS.iter().map(|row| row.call);
-    let in_callback: Vec<_> = names.clone().zip(log(&results)).collect();
-    assert_eq!(in_callback, expected(|row| row.in_callback), "inside a work item");
-
-    // A refused call changed nothing and left its things to the caller: it is made again.
-    let mut calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
-    let after_run: Vec<_> = names.zip(calls.iter_mut().map(|call| call(set))).collect();
-    assert_eq!(after_run, expected(|row| row.after_run), "after the run");
+    let in_item: Vec<_> = names.zip(log(&results)).collect();
+    assert_eq!(in_item, expected(|row| row.idle), "inside a work item");
 }
 
 /// The report of the run `next` ends, which the caller of the test knows ends at once.

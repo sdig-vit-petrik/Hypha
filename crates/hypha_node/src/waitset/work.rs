@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use hypha_core::dispatch::{BatchStep, BatchTurn, callback_budget};
 
-use super::dispatch::{Due, Subject, fail_with, is_detached_in, slow_since};
+use super::dispatch::{Due, Subject, fail_with, slow_since};
 use super::triggered::TriggeredCycle;
 use super::{
     AttachmentId, CallbackDispatcher, EventOutcome, FrameIdentity, Progression, ReceiveFailure,
@@ -236,13 +236,10 @@ impl CallbackDispatcher<'_> {
     /// # Errors
     /// What the event came to with no sample to take.
     pub(super) fn begin_drain(&mut self, attachment: AttachmentId) -> Result<(), EventOutcome> {
-        if self.is_detached(attachment) {
-            return Err(EventOutcome::Drained);
-        }
         let node = self.node;
         let Some(registration) = self.find(attachment) else {
-            // COVERAGE: the wait reports only ids of attached registrations, and a detach
-            // during the run is caught above; an unknown id drains nothing.
+            // COVERAGE: the wait reports only ids of attached registrations, and the run
+            // follows each detach before it waits; an unknown id drains nothing.
             return Err(EventOutcome::Drained);
         };
         match registration.target {
@@ -302,7 +299,7 @@ impl CallbackDispatcher<'_> {
             let Some(registration) =
                 self.registrations.iter_mut().find(|registration| registration.id == attachment)
             else {
-                // COVERAGE: `begin_drain` found it, and a detach only marks it until the run ends.
+                // The registration was detached between two items: no further sample.
                 drain.over = true;
                 return None;
             };
@@ -337,9 +334,7 @@ impl CallbackDispatcher<'_> {
                 // A transport failure took no sample, so repeating it makes no progress.
                 Ok(None) | Err(ReceiveFailure::Transport(_)) => BatchStep::Exhausted,
             };
-            let should_continue = drain.turn.record(step);
-            // The callback may have detached its own registration: no further sample.
-            if !should_continue || is_detached_in(self.detached, attachment) {
+            if !drain.turn.record(step) {
                 drain.over = true;
                 return None;
             }
@@ -350,7 +345,9 @@ impl CallbackDispatcher<'_> {
     fn finish_sample(&mut self, work: SampleWork, result: CallbackAction) {
         let SampleWork { attachment, sample, started } = work;
         let budget = callback_budget(self.node.slow_callback_ms, None);
-        let slow = self.find(attachment).is_some_and(|registration| {
+        let registration = self.find(attachment);
+        let gone = registration.is_none();
+        let slow = registration.is_some_and(|registration| {
             let Registration { ref target, ref mut warnings, .. } = *registration;
             let Target::Subscription { ref subscriber } = *target else {
                 // COVERAGE: the sample came from a subscription, and a registration keeps its kind.
@@ -372,8 +369,8 @@ impl CallbackDispatcher<'_> {
             drain.answer = Some(result);
         }
         let should_continue = drain.turn.record(BatchStep::Accepted);
-        // The caller may have detached the registration: no further sample.
-        if stop_early || !should_continue || is_detached_in(self.detached, attachment) {
+        // A registration the caller detached drains no further.
+        if stop_early || !should_continue || gone {
             drain.over = true;
         }
     }
@@ -386,6 +383,17 @@ impl CallbackDispatcher<'_> {
                 return Ok(None);
             };
             let (now, active) = (turn.now, turn.active);
+            // A registration detached between two items ends its walk.
+            let walked = match active {
+                Active::Idle => None,
+                Active::Clock(attachment) | Active::Triggered { attachment, .. } => {
+                    Some(attachment)
+                }
+            };
+            if walked.is_some_and(|attachment| self.is_gone(attachment)) {
+                self.core.state.set_active(Active::Idle);
+                continue;
+            }
             match active {
                 Active::Idle => {}
                 Active::Clock(attachment) => match self.clock_next(attachment)? {
@@ -405,10 +413,8 @@ impl CallbackDispatcher<'_> {
                 return Ok(None);
             };
             self.core.due_index = self.core.due_index.saturating_add(1);
-            // A callback earlier in this turn may have detached the registration.
-            if self.is_detached(entry.attachment()) {
-                // COVERAGE: only a C callback can detach a timer that is due in the same turn,
-                // through the C ABI; no Rust timer handler holds the WaitSet. The entry is skipped.
+            // An item earlier in this turn may have detached the registration.
+            if self.is_gone(entry.attachment()) {
                 continue;
             }
             match entry {
@@ -463,7 +469,7 @@ impl CallbackDispatcher<'_> {
         sim: bool,
     ) -> Result<Option<WorkItem>, Progression> {
         let event = self.with_target(attachment, triggered_state, |dispatcher, state| {
-            dispatcher.triggered_event(state, attachment, sim)
+            dispatcher.triggered_event(state, sim)
         })?;
         match event {
             Err(status) => Err(fail_with(attachment, status)),
@@ -507,6 +513,7 @@ impl CallbackDispatcher<'_> {
     /// End the step of `work` and turn its answer into the run's decision.
     fn finish_step(&mut self, work: StepWork, answer: CallbackAction) -> Progression {
         let StepWork { attachment, cycle, from, refused, start, timing } = work;
+        let gone = self.is_gone(attachment);
         let cycle = match self.cycle(cycle) {
             Ok(cycle) => cycle,
             // COVERAGE: a run's cycles do not change while it runs, so the cycle that began
@@ -525,6 +532,8 @@ impl CallbackDispatcher<'_> {
             self.count_slow(u64::from(slow));
         }
         match from {
+            // The registration was detached while the step ran: its answer still counts.
+            _ if gone => self.act(attachment, result),
             StepFrom::Clock => {
                 let decision = self.act(attachment, result);
                 self.with_clock(attachment, |clock, runner| clock.after_step(runner, decision))

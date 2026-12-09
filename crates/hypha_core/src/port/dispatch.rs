@@ -6,19 +6,13 @@ use crate::port::error::PortError;
 /// Identifies one registration. Never zero, and never that of another live registration.
 pub type AttachmentId = u64;
 
-/// The highest identifier [`next_free_identifier`] hands out. The identifiers above it,
-/// from [`FIRST_DISPATCHER_IDENTIFIER`], are never a native registration's: they name
-/// the registrations a dispatcher holds alone, such as a timer attached during a run.
+/// The highest identifier [`next_free_identifier`] hands out.
 pub const LAST_NATIVE_IDENTIFIER: AttachmentId = 0x7FFF_FFFF_FFFF_FFFF;
-
-/// The first identifier above [`LAST_NATIVE_IDENTIFIER`].
-pub const FIRST_DISPATCHER_IDENTIFIER: AttachmentId = 0x8000_0000_0000_0000;
 
 /// The identifier after `previous` that is neither zero nor in use.
 ///
-/// Identifiers wrap from [`LAST_NATIVE_IDENTIFIER`] to one, so none reaches the
-/// dispatcher range, and a live identifier is never handed out twice. Zero means "no
-/// identifier" at the C ABI. `None` means `in_use` reported more identifiers than
+/// Identifiers wrap from [`LAST_NATIVE_IDENTIFIER`] to one, and a live identifier is never
+/// handed out twice. Zero means "no identifier" at the C ABI. `None` means `in_use` reported more identifiers than
 /// `in_use_count`.
 #[must_use]
 pub fn next_free_identifier(
@@ -210,6 +204,29 @@ impl TurnState {
         if let Some(ready) = self.ready.get_mut(index) {
             *ready = true;
         }
+    }
+
+    /// Follow the registrations from `old` to `new` after attaches and detaches, which keep
+    /// the order of the survivors and append the new ones. A survivor keeps its state; a new
+    /// one is ready, as at the start of a run. `walk` moves with its registrations; one that
+    /// is gone leaves the walk.
+    pub fn realign(&mut self, old: &[AttachmentId], new: &[AttachmentId], walk: &mut TurnWalk) {
+        let place = |id: &AttachmentId| old.iter().position(|held| held == id);
+        let ready = new
+            .iter()
+            .map(|id| place(id).and_then(|at| self.ready.get(at)).copied().unwrap_or(true));
+        let due =
+            new.iter().map(|id| place(id).and_then(|at| self.due.get(at)).copied().unwrap_or(0));
+        let (ready, due) = (ready.collect(), due.collect());
+        let after = old.get(self.cursor..).unwrap_or_default();
+        self.cursor =
+            after.iter().find_map(|id| new.iter().position(|held| held == id)).unwrap_or(0);
+        (self.ready, self.due) = (ready, due);
+        let follow = |walked: Option<(usize, AttachmentId)>| {
+            walked.and_then(|(_, id)| new.iter().position(|held| *held == id).map(|at| (at, id)))
+        };
+        walk.after_interval = follow(walk.after_interval);
+        walk.answering = follow(walk.answering);
     }
 
     /// Deliver one bounded turn of work to the registrations `ids`, rotating over the

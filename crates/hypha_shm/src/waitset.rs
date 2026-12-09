@@ -117,6 +117,8 @@ pub struct WaitSet {
     stop: Arc<AtomicBool>,
     /// The identifier handed out last.
     last_id: AttachmentId,
+    /// Counts the attaches and detaches, so an open run finds that its registrations changed.
+    changes: u64,
 }
 
 impl WaitSet {
@@ -141,6 +143,7 @@ impl WaitSet {
             graph_watchers: 0,
             stop: Arc::new(AtomicBool::new(false)),
             last_id: 0,
+            changes: 0,
         })
     }
 
@@ -151,7 +154,7 @@ impl WaitSet {
     }
 
     /// Attach `listeners` under `trigger`: an event on any of them makes the registration
-    /// ready.
+    /// ready. An open [`RunLoop`] takes the registration at its next [`RunLoop::next`].
     ///
     /// # Errors
     /// [`PortError::ResourceLimit`] when the registration limit is reached,
@@ -190,11 +193,13 @@ impl WaitSet {
             }
         }
         self.last_id = id;
+        self.changes = self.changes.wrapping_add(1);
         self.registrations.push(Registration { id, trigger, listeners, watches_graph });
         Ok(id)
     }
 
-    /// Remove a registration. Only permitted while the `WaitSet` is stopped.
+    /// Remove a registration. An open [`RunLoop`] takes the change at its next
+    /// [`RunLoop::next`].
     ///
     /// # Errors
     /// [`PortError::InvalidTopic`] when no registration has this id.
@@ -205,6 +210,7 @@ impl WaitSet {
             .position(|registration| registration.id == attachment)
             .ok_or(PortError::InvalidTopic)?;
         let registration = self.registrations.remove(index);
+        self.changes = self.changes.wrapping_add(1);
         if registration.watches_graph {
             self.graph_watchers = self.graph_watchers.saturating_sub(1);
             if self.graph_watchers == 0 {
@@ -272,6 +278,7 @@ impl WaitSet {
             ids: Vec::new(),
             ticks: Vec::new(),
             state: TurnState::new(0),
+            changes: 0,
             seen: 0,
             first_turn: true,
             at: At::Wait,
@@ -289,12 +296,8 @@ impl WaitSet {
         run.ids.clear();
         run.ids.extend(registrations.iter().map(|registration| registration.id));
         run.ticks.clear();
-        run.ticks.extend(registrations.iter().map(|registration| match registration.trigger {
-            Trigger::Periodic(period) if !period.is_zero() => {
-                started.checked_add(period).map(|next| (period, next))
-            }
-            _ => None,
-        }));
+        run.ticks
+            .extend(registrations.iter().map(|registration| first_tick(registration, started)));
         run.state.reset(registrations.len());
         // Every registration starts ready, so an event that came before the run attached
         // its wake-ups is found on the first turn; a wake registration waits for one.
@@ -305,6 +308,7 @@ impl WaitSet {
         }
         run.budget = budget;
         run.deadline = deadline;
+        run.changes = self.changes;
         // The word as of the last scan: a ring after it ends the next wait at once.
         run.seen = self.doorbell.current();
         run.first_turn = true;
@@ -385,13 +389,46 @@ pub struct RunLoop {
     ids: Vec<AttachmentId>,
     ticks: Vec<Option<(Duration, Instant)>>,
     state: TurnState,
+    /// The `changes` of the `WaitSet` as of the registrations above.
+    changes: u64,
     seen: u32,
     first_turn: bool,
     at: At,
     walk: TurnWalk,
 }
 
+/// The first tick of a periodic registration that a run began at `started`.
+fn first_tick(registration: &Registration, started: Instant) -> Option<(Duration, Instant)> {
+    match registration.trigger {
+        Trigger::Periodic(period) if !period.is_zero() => {
+            started.checked_add(period).map(|next| (period, next))
+        }
+        _ => None,
+    }
+}
+
 impl RunLoop {
+    /// Follow the attaches and detaches since the last call: a registration that stayed keeps
+    /// its state, and a new one starts as at the start of a run.
+    fn sync(&mut self, set: &WaitSet) {
+        let (started, old) = (Instant::now(), core::mem::take(&mut self.ids));
+        let old_ticks = core::mem::take(&mut self.ticks);
+        self.ids.extend(set.registrations.iter().map(|registration| registration.id));
+        self.state.realign(&old, &self.ids, &mut self.walk);
+        for (index, registration) in set.registrations.iter().enumerate() {
+            let was = old.iter().position(|id| *id == registration.id);
+            if was.is_none() && registration.trigger == Trigger::Wake {
+                self.state.start_idle(index);
+            }
+            let tick = match was {
+                Some(was) => old_ticks.get(was).copied().flatten(),
+                None => first_tick(registration, started),
+            };
+            self.ticks.push(tick);
+        }
+        self.changes = set.changes;
+    }
+
     /// Wait as the run needs and hand out the next call, or the end of the run.
     /// `next_deadline` answers as [`Dispatcher::next_deadline`] does, for the wait.
     pub fn next(
@@ -399,6 +436,9 @@ impl RunLoop {
         set: &WaitSet,
         next_deadline: impl FnOnce(hypha_time::Time) -> Option<hypha_time::Time>,
     ) -> Next {
+        if self.changes != set.changes {
+            self.sync(set);
+        }
         if self.at == At::Turn {
             return Next::Call(
                 match self.state.next_call(&mut self.walk, &self.ids, self.budget) {
@@ -412,11 +452,6 @@ impl RunLoop {
                     }
                 },
             );
-        }
-        if set.registrations.len() != self.ids.len() {
-            // COVERAGE: attaching or detaching needs the `WaitSet` mutably, which no caller
-            // holds during a run; a changed set would end the run with InvalidState.
-            return Next::End(RunReport::runtime_failed(PortError::InvalidState, None));
         }
         if let Some(report) = self.wait(set, next_deadline) {
             return Next::End(report);

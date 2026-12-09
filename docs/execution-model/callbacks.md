@@ -47,13 +47,14 @@ Two `WaitSet`s on two threads do, so state they share needs your own locking.
 
 ### 10.2 What a callback may do
 
-It may publish, read a subscriber that no `WaitSet` drives, read the schema caches, and ask
-for a stop. It may **not**:
+It may publish, read a subscriber that no `WaitSet` drives, read the schema caches, attach
+and detach, and ask for a stop. It may **not**:
 
-- Attach: attachments are frozen for the run (`InvalidState`). It may detach a
-  registration of its own `WaitSet`; that registration is never dispatched again, and is
-  removed and its context released when the run returns. A detach from another thread
-  during a run is refused.
+- Attach or detach from another thread: a call that names the `WaitSet` from another thread
+  during a run is refused with `InvalidState`. A registration attached by a callback joins
+  at the next work item. A registration it detaches is never dispatched again, and its
+  context is released at once; an item of it that is already out stays valid until it is
+  done.
 - Block on a reply. A service call is `call(request, onResult)`, answered at a later
   turn; a blocking call is refused (section 5.1).
 

@@ -96,8 +96,7 @@ impl super::CallbackDispatcher<'_> {
     ) -> bool {
         let configured = self.node.slow_callback_ms;
         let Some(registration) = self.find(attachment) else {
-            // COVERAGE: the due item was built from this registration in the same turn, and a
-            // detach only marks it until the run ends; a missing one is not slow.
+            // The registration was detached while its item was out: not slow.
             return false;
         };
         let Registration { ref target, ref mut warnings, .. } = *registration;

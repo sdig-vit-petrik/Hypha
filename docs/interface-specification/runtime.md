@@ -353,13 +353,10 @@ nothing, so two threads never use one `WaitSet` at once undetected: a run starte
 another thread is inside a call is a refused run, not undefined behaviour. Any thread may also call
 `hypha_subscriber_counters` while a run goes on.
 
-Attachments freeze for the duration of a run, with one exception. Create and attach
-every subscription and cycle before the run starts; attaching one during a run is
-refused with `InvalidState`, and so is any attach, detach or timer call from another
-thread. The detach of the run's own thread is deferred to the end of the run (see
-`hypha_waitset_detach`). Between a work item and its `hypha_waitset_done`, that thread may
-attach a timer (`hypha_waitset_attach_timer`) when the
-node runs on host time or on its own simulated clock: the timer needs no native
-attachment, joins the dispatch before the run's next wait, and takes an id above every
-id the native set hands out. On a simulated clock driven from outside the node a timer
-is polled natively, so the attach is refused.
+During a run, the thread that runs it may attach and detach registrations, and create,
+configure and destroy cycles and input sources, between two calls of `hypha_waitset_next`
+or while it holds an item. Each change takes effect at the next `hypha_waitset_next`: a new
+registration is served from then on, and a detached one is never handed out again. An item
+already handed out stays valid until its `hypha_waitset_done`. A cycle whose step is open
+cannot be destroyed (`InvalidState`). Any such call from another thread during a run is
+refused with `InvalidState`.

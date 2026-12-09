@@ -20,7 +20,7 @@ use hypha_core::introspection::{IntrospectionRow, Row};
 ///
 /// # Errors
 /// `InvalidArgument` for an empty name, a name another cycle of `set` holds or a period
-/// above `i64::MAX`; `InvalidState` while `set` runs.
+/// above `i64::MAX`.
 pub fn cycle_create(set: &HyphaWaitSet, name: &str, period_nanos: u64) -> Result<CycleId, Error> {
     crate::last_error::clear();
     let period_nanos = i64::try_from(period_nanos).map_err(|_| Error::InvalidArgument)?;
@@ -82,7 +82,7 @@ pub(super) fn capture_options(
 ///
 /// # Errors
 /// `InvalidArgument` for a cycle `set` does not hold, a source of another `WaitSet` or
-/// an unknown mode; `InvalidState` for a committed cycle or a running `WaitSet`; a
+/// an unknown mode; `InvalidState` for a committed cycle; a
 /// refusal of the cycle runtime.
 pub fn cycle_bind_input(
     set: &HyphaWaitSet,
@@ -101,7 +101,7 @@ pub(crate) fn bind_input(
     selected: &HyphaCycleBindingOptions,
 ) -> Result<u32, Error> {
     let selected = *selected;
-    let mut registration = cycle.configurable(set)?;
+    let mut registration = cycle.configurable()?;
     if !Cycle::owns_source(set, &input.inner) {
         return Err(Error::InvalidArgument);
     }
@@ -147,8 +147,8 @@ pub(crate) fn bind_input(
 /// # Errors
 /// `InvalidArgument` for a cycle `set` does not hold, a zero message count or a publisher
 /// of another node; `ResourceLimit` for a publisher with fewer loans than the count;
-/// `InvalidState` for a publisher another cycle owns, a committed cycle or a running
-/// `WaitSet`; a refusal of the cycle runtime.
+/// `InvalidState` for a publisher another cycle owns or a committed cycle; a refusal of the
+/// cycle runtime.
 pub fn cycle_bind_output(
     set: &HyphaWaitSet,
     cycle: CycleId,
@@ -180,7 +180,7 @@ fn reserve_output<'cycle>(
     endpoint: &HyphaPublisher,
     max_messages_per_step: u32,
 ) -> Result<OutputSlot<'cycle>, Error> {
-    let mut registration = cycle.configurable(set)?;
+    let mut registration = cycle.configurable()?;
 
     if max_messages_per_step == 0 {
         return Err(Error::InvalidArgument);
@@ -214,14 +214,14 @@ fn reserve_output<'cycle>(
 /// # Errors
 /// `InvalidArgument` for a cycle `set` does not hold, an unknown, latest or unwired
 /// binding, or one whose history another trigger reads; `ResourceLimit` past the most
-/// triggers a cycle has; `InvalidState` for a committed cycle or a running `WaitSet`.
+/// triggers a cycle has; `InvalidState` for a committed cycle.
 pub fn cycle_set_trigger(
     set: &HyphaWaitSet,
     cycle: CycleId,
     binding_index: u32,
 ) -> Result<(), Error> {
     let cycle = set.cycle(cycle)?;
-    let mut registration = cycle.configurable(set)?;
+    let mut registration = cycle.configurable()?;
     let index = hypha_cycle::widen(binding_index);
     registration.runtime.set_trigger(index).map_err(Error::from)
 }
@@ -237,7 +237,7 @@ pub fn cycle_set_class_based(
     cycle: CycleId,
     class_based: bool,
 ) -> Result<(), Error> {
-    set.cycle(cycle)?.configurable(set)?.class_based = class_based;
+    set.cycle(cycle)?.configurable()?.class_based = class_based;
     Ok(())
 }
 
@@ -252,7 +252,7 @@ pub fn cycle_commit(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     crate::last_error::clear();
     let cycle = set.cycle(cycle)?;
     let cycle: &Cycle = &cycle;
-    let mut registration = cycle.configurable(set)?;
+    let mut registration = cycle.configurable()?;
     let node = set.node();
     // A cycle reports its replay progress under the node name, which every
     // process of a CLI tool holds.
@@ -455,10 +455,11 @@ fn refuse_cycle_key(key: &str, value: &hypha_core::parameters::ParamValue, reaso
 /// Destroys the cycle `cycle` of `set`. The id names no cycle afterwards.
 ///
 /// # Errors
-/// `InvalidState` while the `WaitSet` runs; `InvalidArgument` for a cycle the
-/// `WaitSet` does not hold; a detach error.
+/// `InvalidState` while the caller works on a step of the cycle; `InvalidArgument` for a cycle the `WaitSet`
+/// does not hold; a detach error. During a run the cycle's work stops at the next `next`.
 pub fn cycle_destroy(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
-    if set.is_running() {
+    // The caller may hold the step's loans, which the cycle owns.
+    if crate::waitset::run::step_is_out(set, cycle) {
         return Err(Error::InvalidState);
     }
     // Every refusal comes before the first change, so no cycle is left without its timer.
@@ -474,8 +475,7 @@ pub fn cycle_destroy(set: &HyphaWaitSet, cycle: CycleId) -> Result<(), Error> {
     for attachment in attachments.into_iter().filter(|id| *id != 0) {
         crate::waitset::waitset_detach(set, attachment)?;
         let held = set.cycle(cycle)?;
-        // COVERAGE: the step of an idle cycle is never borrowed here: `cycle_destroy` refuses
-        // a running `WaitSet`, and the borrow of a tick ends with it.
+        // COVERAGE: the step is not borrowed here: the `step_ref` above refused an open step.
         if let Ok(mut step) = held.step_mut() {
             if step.attachment == attachment {
                 step.attachment = 0;

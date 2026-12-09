@@ -164,17 +164,15 @@ class Node
 
     /// @brief Run `callback` every `period` of framework time; the first call comes one
     ///        period after the timer starts. Create timers before run(), or from a callback
-    ///        of the run on host time or on the node's own simulated clock: such a timer
-    ///        joins before the run next waits.
+    ///        of the run: such a timer joins at the next work item.
     /// @throws StatusError when the timer is refused: a period that is not
-    ///         positive (InvalidArgument), no session, another thread during a run, or a
-    ///         run on a simulated clock the node does not own (InvalidState).
+    ///         positive (InvalidArgument), no session, or another thread during a run
+    ///         (InvalidState).
     [[nodiscard]] Timer timer(Duration period, std::function<void()> callback);
 
     /// @brief Run this node's callbacks on the calling thread until it stops.
     ///
-    /// Attach every subscription and timer before this call: a subscription created
-    /// during a run is refused.
+    /// A subscription or timer created from a callback joins at the next work item.
     ///
     /// @return The outcome of both the call and the run; check ok().
     [[nodiscard]] RunResult run();

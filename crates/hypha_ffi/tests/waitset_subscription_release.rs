@@ -5,7 +5,7 @@
     reason = "each block calls the C ABI with handles and buffers this test made and keeps live, as the called function's `# Safety` section requires; a block may make several such calls on the same handles"
 )]
 //! A subscriber is dispatched by one registration at a time: after the detach of that
-//! registration, also one a work item's thread asked for during a run, it attaches again.
+//! registration, also one detached while a run holds a work item of it, it attaches again.
 
 mod common;
 use common::pull::{attach_subscription, next};
@@ -52,7 +52,7 @@ const SAMPLE_TYPE: &str = "std_msgs/UInt8";
 const SAMPLE_MD5: &str = "7c8164229e7d2c17eb95e9231617fdee";
 
 #[test]
-fn a_subscription_detached_from_a_work_item_is_removed_when_the_run_ends() {
+fn a_subscription_detached_from_a_work_item_is_removed_at_once_and_its_sample_stays_valid() {
     let node = create_node(&unique("detach_deferred"));
     let other_node = create_node(&unique("detach_deferred_other"));
     // SAFETY: both nodes are live nodes just created.
@@ -73,6 +73,7 @@ fn a_subscription_detached_from_a_work_item_is_removed_when_the_run_ends() {
     // SAFETY: `waitset` is live and runs on this thread.
     unsafe {
         assert_eq!(hypha_waitset_detach(waitset, id), HyphaStatus::Ok);
+        assert!(!work.sample.payload.is_null(), "the item it holds stays valid");
         assert_eq!(hypha_waitset_done(waitset, work.token, 0), HyphaStatus::Ok);
         assert_eq!(hypha_waitset_request_stop(waitset), HyphaStatus::Ok);
     }
@@ -80,7 +81,7 @@ fn a_subscription_detached_from_a_work_item_is_removed_when_the_run_ends() {
     assert_eq!((end.kind, end.report.reason), (HYPHA_WORK_END, HYPHA_RUN_REASON_STOPPED));
     assert_eq!(end.report.status, HyphaStatus::Ok as i32, "{:?}", end.report);
 
-    // The registration is gone with the run: its subscriber attaches elsewhere.
+    // The registration is gone: its subscriber attaches elsewhere.
     let (status, elsewhere) = unsafe { attach_subscription(other, subscriber) };
     assert_eq!(status, HyphaStatus::Ok, "the detached registration no longer dispatches it");
     assert_eq!(unsafe { hypha_waitset_detach(other, elsewhere) }, HyphaStatus::Ok);

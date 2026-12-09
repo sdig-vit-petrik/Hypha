@@ -150,11 +150,6 @@ impl CycleClock for GridClock {
             self.walk = None;
             return ClockTurn::End(steps.fail(HyphaStatus::InvalidState));
         };
-        // A step may detach its own cycle's registration: no further step then.
-        if steps.is_detached() {
-            self.walk = None;
-            return ClockTurn::End(Progression::Continue);
-        }
         let slice_is_over =
             walk.ran >= MAX_STEPS_PER_TURN || walk.started.elapsed() >= STEP_SLICE_BUDGET;
         if walk.ran > 0 && slice_is_over {
