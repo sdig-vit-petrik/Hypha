@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use hypha_node::HyphaStatus;
-use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet, HyphaWaitSetRunReport};
+use hypha_node::safe::{
+    self, CallbackAction, Error, HyphaWaitSet, HyphaWaitSetRunReport, Next, WorkKind,
+};
 
 use crate::common::step::{Log, attach_subscription, attach_timer, push};
 use crate::common::{Bus, HANG_LIMIT, MS, log, run, run_pulled, send, set_clock};
@@ -204,4 +206,85 @@ fn another_thread_shuts_the_node_down_under_an_idle_run() {
         run_pulled(set, None)
     });
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
+}
+
+/// The sample payload of the next item of the run of `set`, and its registration.
+fn next_sample(set: &HyphaWaitSet) -> (safe::Work, u8) {
+    let Next::Work(work) = safe::waitset_next(set, Some(HANG_LIMIT)).expect("an item") else {
+        panic!("a run that ends, where a sample is queued");
+    };
+    let WorkKind::Sample(delivery) = work.kind() else { panic!("an item that is no sample") };
+    let value = delivery.payload.first().copied().expect("a one-byte payload");
+    (work, value)
+}
+
+/// The report of the run of `set`, which a stop request ends.
+fn stopped(set: &HyphaWaitSet) -> HyphaWaitSetRunReport {
+    safe::waitset_request_stop(set).expect("a stop");
+    match safe::waitset_next(set, Some(HANG_LIMIT)).expect("the end") {
+        Next::End(report) => report,
+        Next::Work(_) => panic!("an item, where the run ends"),
+    }
+}
+
+#[test]
+fn a_subscription_attached_between_two_items_delivers_in_the_same_run() {
+    let bus = Bus::new("attach_between_items");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let ((_, first_out, first), (_, second_out, second)) = (bus.topic(4), bus.topic(4));
+    safe::waitset_attach_subscription(set, first).expect("a subscription");
+    send(&first_out, &[1]);
+    let (item, value) = next_sample(set);
+    assert_eq!(value, 1);
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    // Between the two items of one run: the next `next` takes the new registration in.
+    let attached = safe::waitset_attach_subscription(set, second).expect("a late subscription");
+    send(&second_out, &[2]);
+    let (item, value) = next_sample(set);
+    assert_eq!((item.attachment(), value), (attached, 2));
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    assert_eq!(stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
+}
+
+#[test]
+fn a_timer_attached_between_two_items_fires_in_the_same_run() {
+    let bus = Bus::new("attach_timer_between_items");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, out, subscriber) = bus.topic(4);
+    safe::waitset_attach_subscription(set, subscriber).expect("a subscription");
+    send(&out, &[1]);
+    let (item, _) = next_sample(set);
+    let timer = safe::waitset_attach_timer(set, Duration::from_millis(5)).expect("a timer");
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    let Next::Work(item) = safe::waitset_next(set, Some(HANG_LIMIT)).expect("an item") else {
+        panic!("a run that ends, where a timer is due");
+    };
+    assert_eq!(item.attachment(), timer);
+    assert!(matches!(item.kind(), WorkKind::Timer { .. }));
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    assert_eq!(stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
+}
+
+#[test]
+fn a_registration_detached_while_an_item_is_out_is_handed_out_no_more_and_the_item_stays_valid() {
+    let bus = Bus::new("detach_with_item");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let ((_, first_out, first), (_, second_out, second)) = (bus.topic(4), bus.topic(4));
+    let ids = [first, second].map(|subscriber| {
+        safe::waitset_attach_subscription(set, subscriber).expect("a subscription")
+    });
+    send(&first_out, &[1]);
+    send(&second_out, &[2]);
+    let (item, _) = next_sample(set);
+    // Both registrations are detached while the item is out, its own one too.
+    for id in ids {
+        safe::waitset_detach(set, id).expect("detached");
+    }
+    assert!(matches!(item.kind(), WorkKind::Sample(_)), "the item is still a sample");
+    safe::waitset_done(set, item, Ok(())).expect("done");
+    // Nothing is attached, so nothing is handed out: the run waits for the stop.
+    assert_eq!(stopped(set).reason, safe::HYPHA_RUN_REASON_STOPPED);
 }

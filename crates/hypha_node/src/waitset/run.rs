@@ -124,20 +124,14 @@ pub(crate) struct OpenRun {
     cursor: Cursor,
 }
 
-impl OpenRun {
-    /// Whether a run is in progress.
-    pub(super) const fn is_active(&self) -> bool {
-        self.active
-    }
-}
-
 /// Where the run stands: the native run loop, the call whose items are open, the end that a
-/// finished item brought, and the token of the item the caller works on.
+/// finished item brought, and the item the caller works on: its token, and the cycle when it
+/// is a step.
 struct Cursor {
     native: RunLoop,
     call: Option<OpenCall>,
     ended: Option<RunReport>,
-    item: Option<u64>,
+    item: Option<(u64, Option<crate::cycle::CycleId>)>,
 }
 
 impl Cursor {
@@ -202,7 +196,6 @@ fn with_run<R>(
         waitset: set.id(),
         set,
         node: set.node(),
-        detached: &set.pending_detach,
     };
     Ok(call(&mut dispatcher, cursor, &native))
 }
@@ -228,9 +221,9 @@ fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
                     }
                     Ok(Some(item)) => {
                         let token = mint_token();
-                        cursor.item = Some(token);
-                        let step_time = item
-                            .step()
+                        let step = item.step();
+                        cursor.item = Some((token, step.map(|(cycle, ..)| cycle)));
+                        let step_time = step
                             .map(|(_, _, step_nanos)| hypha_time::StepTimeGuard::hold(step_nanos));
                         return RunStep::Work(Work { token, item, step_time });
                     }
@@ -248,6 +241,16 @@ fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
                 },
             }
         }
+    })
+}
+
+/// Whether the caller works on an open step of `cycle` in a run of `set`, or a call of the
+/// run is in progress, which a cycle's destruction must not meet.
+pub(crate) fn step_is_out(set: &HyphaWaitSet, cycle: crate::cycle::CycleId) -> bool {
+    set.open_run.try_borrow().map_or(true, |run| {
+        run.as_ref().is_some_and(|run| {
+            run.active && run.cursor.item.is_some_and(|(_, step)| step == Some(cycle))
+        })
     })
 }
 
@@ -294,9 +297,6 @@ fn open_run(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Result<
     else {
         return Err(Error::InvalidState);
     };
-    if let Ok(mut attaches) = set.run_attaches.try_borrow_mut() {
-        attaches.held = registrations.len();
-    }
     let batch_size = set.limits.batch_size();
     if let Some(open) = open.as_mut() {
         open.core.reset(batch_size);
@@ -357,16 +357,6 @@ fn start(
 fn end_run(set: &HyphaWaitSet, report: RunReport) -> HyphaWaitSetRunReport {
     let slow_callbacks = end_open_run(set);
     let report = set.native.try_borrow().map_or(report, |native| native.end_run(report));
-    // A timer attached after the last wait joins for the next run, before the deferred
-    // detaches, which may name it.
-    if let (Ok(mut attaches), Ok(mut registrations)) =
-        (set.run_attaches.try_borrow_mut(), set.registrations.try_borrow_mut())
-    {
-        registrations.append(&mut attaches.pending);
-    }
-    // Still inside the run, so a release that tries to run it again is refused as a
-    // nested run.
-    super::registrations::finish_deferred_detaches(set);
     IN_DISPATCH.with(|active| active.set(false));
     set.shared.running.store(false, Ordering::SeqCst);
 
@@ -455,7 +445,7 @@ pub fn waitset_done(
 ) -> Result<(), Error> {
     let answer = result.map_or_else(CallbackAction::Fail, |()| CallbackAction::Continue);
     with_run(set, |dispatcher, cursor, _| {
-        if cursor.item != Some(work.token) {
+        if cursor.item.map(|(token, _)| token) != Some(work.token) {
             return Err(Error::InvalidArgument);
         }
         cursor.item = None;

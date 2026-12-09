@@ -58,27 +58,6 @@ fn a_callback_may_attach_timers_up_to_the_limit_and_is_refused_the_rest() {
 }
 
 #[test]
-fn a_callback_cannot_attach_a_timer_while_another_party_drives_the_process_clock() {
-    let bus = Bus::new("callback_attaches_sim");
-    let lease = bus.lease();
-    let set = lease.waitset().expect("the WaitSet");
-    let (_, publisher, subscriber) = bus.topic(8);
-    let refused: Log<Result<HyphaAttachmentId, Error>> = Log::default();
-    let kept = Arc::clone(&refused);
-    attach_with_set(set, subscriber, move |set| {
-        push(&kept, try_attach_timer(set, 10 * MS, |_| CallbackAction::Continue));
-        CallbackAction::Stop
-    });
-    // The node reads no `/clock`: the application put the process on simulated time.
-    safe::clock_enable_sim_time(1_000_000_000).expect("simulated time");
-    send(&publisher, &[1]);
-    let report = until_stopped(set);
-    safe::clock_disable_sim_time();
-    assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED);
-    assert_eq!(log(&refused), [Err(Error::InvalidState)]);
-}
-
-#[test]
 fn a_queue_deeper_than_one_batch_is_drained_over_several_turns_in_order() {
     const QUEUED: u8 = 20;
     let bus = Bus::new("deep_queue");

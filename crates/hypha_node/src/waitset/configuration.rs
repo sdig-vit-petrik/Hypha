@@ -1,8 +1,8 @@
 //! `WaitSet` construction and the C ABI call that hands out a node's `WaitSet`.
 
 use super::{
-    Arc, DispatchLimits, Error, HyphaNode, HyphaWaitSet, Registration, RunAttaches, Target,
-    Trigger, WaitSetShared,
+    Arc, DispatchLimits, Error, HyphaNode, HyphaWaitSet, Registration, Target, Trigger,
+    WaitSetShared,
 };
 use std::cell::RefCell;
 
@@ -19,9 +19,6 @@ fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
         cycles: RefCell::new(Vec::new()),
         next_cycle: std::cell::Cell::new(1),
         limits: DispatchLimits::default(),
-        pending_detach: RefCell::new(Vec::new()),
-        run_attaches: RefCell::new(RunAttaches::new()),
-        live: RefCell::new(Vec::new()),
         open_run: RefCell::new(None),
         input_sources: RefCell::new(Vec::new()),
         id: super::WaitSetId::next(),

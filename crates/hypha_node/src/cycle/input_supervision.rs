@@ -63,7 +63,7 @@ pub fn cycle_bind_input_supervision(
     binding_index: u32,
 ) -> Result<Option<HyphaInputSupervisionResult>, (Error, String)> {
     let cycle = set.cycle(cycle).map_err(|status| (status, String::new()))?;
-    let mut registration = cycle.configurable(set).map_err(|status| (status, String::new()))?;
+    let mut registration = cycle.configurable().map_err(|status| (status, String::new()))?;
     let registration: &mut CycleStep = &mut registration;
     let input = registration
         .inputs

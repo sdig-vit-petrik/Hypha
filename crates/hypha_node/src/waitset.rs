@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 pub(crate) use crate::backend::waitset::Progression;
 use crate::backend::waitset::{Answer, Call, EventOutcome, Trigger, WaitSet};
 use hypha_core::dispatch::{BatchStep, BatchTurn, DispatchLimits};
-use hypha_core::port::dispatch::{AttachmentId, FIRST_DISPATCHER_IDENTIFIER, StopReason};
+use hypha_core::port::dispatch::{AttachmentId, StopReason};
 
 use crate::node::HyphaNode;
 use crate::status::{Error, HyphaStatus};
@@ -52,17 +52,16 @@ pub type HyphaAttachmentId = u64;
 /// `hypha_waitset_request_stop`, `hypha_waitset_request_failure`, `hypha_cycle_health` and
 /// `hypha_cycle_binding`; any other call that names this `WaitSet`, one of its cycles or
 /// input sources returns `InvalidState` on that thread and changes nothing. On the run's
-/// own thread, between a work item and its `hypha_waitset_done`, the caller may also detach
-/// a registration, applied when the run ends; attach a timer whose wake needs no native
-/// attachment, which joins the dispatch before the next wait; and cancel, reset or read a
-/// timer. Any other attach, a second run, and a call that creates, configures or destroys a
-/// cycle or an input source return `InvalidState`. Each call claims the `WaitSet` for the
-/// calling thread, and a run holds the claim from its first `hypha_waitset_next` to its end,
-/// so a call or a run that another thread starts meanwhile returns `InvalidState` (#83).
+/// own thread the caller may attach, detach, and create, configure or destroy a cycle or an
+/// input source, between two calls of `hypha_waitset_next` and while it holds an item; the
+/// change takes effect at the next `hypha_waitset_next`. A second run on the thread returns
+/// `InvalidState`. Each call claims the `WaitSet` for the calling thread, and a run holds the
+/// claim from its first `hypha_waitset_next` to its end, so a call or a run that another
+/// thread starts meanwhile returns `InvalidState` (#83).
 pub struct HyphaWaitSet {
     /// The node this `WaitSet` serves and co-owns: its destruction drops the `WaitSet` first.
     node: Arc<HyphaNode>,
-    /// The native listeners. Changed only while no run is open.
+    /// The native listeners. An open run follows each change at its next `next`.
     native: RefCell<WaitSet>,
     /// The state another thread may touch during a run, reached by a place projection
     /// of the raw handle (`&(*waitset).shared`) so no call forms a reference to this
@@ -77,14 +76,6 @@ pub struct HyphaWaitSet {
     /// The id the next cycle takes. Starts at one and only grows.
     next_cycle: std::cell::Cell<crate::cycle::CycleId>,
     limits: DispatchLimits,
-    /// Registrations detached by a callback during the current run, removed and released
-    /// once the run returns.
-    pending_detach: RefCell<Vec<AttachmentId>>,
-    /// The timers a callback attached during the current run, not borrowed by the run.
-    run_attaches: RefCell<RunAttaches>,
-    /// The ids of the live registrations that `attach` recorded. Not borrowed by a run, so
-    /// a callback's detach can tell a known registration from an unknown one.
-    live: RefCell<Vec<AttachmentId>>,
     input_sources: RefCell<Vec<Weak<crate::cycle::CycleInputSource>>>,
     /// The run in progress, between two of its calls (`run::run_next`, `run::run_done`).
     open_run: RefCell<Option<run::OpenRun>>,
@@ -113,32 +104,6 @@ impl WaitSetId {
 
 /// The cycles a `WaitSet` owns; nothing holds a cycle's address, so it may move in the list.
 pub(crate) type Cycles = Vec<crate::cycle::Cycle>;
-
-/// The timers a callback attached during a run, which the dispatcher alone holds.
-struct RunAttaches {
-    /// Attached since the dispatcher last looked. It takes them before its next wait,
-    /// and the run's end takes those it did not.
-    pending: Vec<Registration>,
-    /// How many registrations the running dispatcher holds, for the registration limit.
-    held: usize,
-    /// The id the next one takes. Starts at [`FIRST_DISPATCHER_IDENTIFIER`], above every
-    /// id of the native set, and only grows.
-    next_id: AttachmentId,
-}
-
-impl RunAttaches {
-    fn new() -> Self {
-        Self { pending: Vec::new(), held: 0, next_id: FIRST_DISPATCHER_IDENTIFIER }
-    }
-
-    /// A new id, which the native set never hands out. `ResourceLimit` once the ids ran
-    /// out, which no process reaches.
-    fn take_id(&mut self) -> Result<AttachmentId, Error> {
-        let id = self.next_id;
-        self.next_id = id.checked_add(1).ok_or(Error::ResourceLimit)?;
-        Ok(id)
-    }
-}
 
 // `Send` by its fields: the C ABI lets its caller run it, and destroy its node, on any
 // thread, one thread at a time. It stays `!Sync`: its configuration lives in `RefCell`s.
@@ -269,49 +234,32 @@ impl HyphaWaitSet {
         Ok(id)
     }
 
-    /// The cycles, for a configuration call. `InvalidState` during a run.
+    /// The cycles, for a configuration call. `InvalidState` inside a call of the run.
     pub(crate) fn cycles_mut(&self) -> Result<RefMut<'_, Cycles>, Error> {
-        if self.is_running() {
-            return Err(Error::InvalidState);
-        }
         self.cycles.try_borrow_mut().map_err(|_| Error::InvalidState)
     }
 
     /// The input sources created on this `WaitSet`, for a configuration call.
-    /// `InvalidState` during a run.
     pub(crate) fn input_sources_mut(
         &self,
     ) -> Result<RefMut<'_, Vec<Weak<crate::cycle::CycleInputSource>>>, Error> {
-        if self.is_running() {
-            return Err(Error::InvalidState);
-        }
         self.input_sources.try_borrow_mut().map_err(|_| Error::InvalidState)
     }
 
-    /// Whether a run is open, between its calls or inside one.
-    fn run_is_open(&self) -> bool {
-        self.open_run
-            .try_borrow()
-            .map_or(true, |run| run.as_ref().is_some_and(run::OpenRun::is_active))
-    }
-
-    /// `InvalidState` while a run is open.
+    /// Attach `listeners` to the native set. `InvalidState` inside a call of the run.
     fn native_attach(
         &self,
         listeners: Vec<crate::backend::Listener>,
         trigger: Trigger,
     ) -> Result<AttachmentId, Error> {
-        if self.run_is_open() {
-            return Err(Error::InvalidState);
-        }
         let mut native = self.native.try_borrow_mut().map_err(|_| Error::InvalidState)?;
         native.attach(listeners, trigger).map_err(Error::from)
     }
 }
 
-/// True while this thread is inside a `WaitSet` run.
-/// A call that would wait for a round trip is refused here: the dispatcher
-/// thread is the one that has to deliver that round trip's answer.
+/// True while this thread has a `WaitSet` run open.
+/// A call that would wait for a round trip is refused here: the run's thread is the one
+/// that has to deliver that round trip's answer.
 pub(crate) fn in_dispatch() -> bool {
     IN_DISPATCH.with(std::cell::Cell::get)
 }
@@ -422,9 +370,7 @@ impl Drop for HyphaWaitSet {
     fn drop(&mut self) {
         let node = self.node();
         node.timeline.leave(node, self.id);
-        // A run's end takes every timer attached during it; any left here goes the same way.
-        let attached = self.run_attaches.get_mut().pending.iter_mut();
-        for registration in self.registrations.get_mut().iter_mut().chain(attached) {
+        for registration in self.registrations.get_mut().iter_mut() {
             registration.end_dispatch();
         }
     }

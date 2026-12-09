@@ -5,7 +5,7 @@ use core::time::Duration;
 use hypha_core::port::PortError;
 use hypha_core::port::dispatch::{
     AttachmentId, Dispatcher, EventOutcome, Progression, RunReport, StopReason, TurnState,
-    next_wait_slice, time_until,
+    TurnWalk, next_wait_slice, time_until,
 };
 use hypha_time::Time;
 
@@ -67,6 +67,39 @@ fn due_ticks_are_reported_once_as_the_periods_skipped_before_the_event() {
     assert_eq!(recorder.intervals, [(10, 2)]);
     assert_eq!(recorder.events, [10, 20, 10]);
     assert_eq!(state.due, [0, 0]);
+}
+
+#[test]
+fn a_realigned_state_keeps_the_survivors_drops_the_detached_and_starts_the_new_ready() {
+    let mut state = TurnState::new(3);
+    let mut recorder = Recorder::default();
+    assert_eq!(state.dispatch_turn(&[10, 20, 30], 8, &mut recorder), None);
+    state.add_ticks(2, 4);
+    // 20 left, 40 joined: 10 stays drained, 30 keeps its ticks, 40 is ready.
+    state.realign(&[10, 20, 30], &[10, 30, 40], &mut TurnWalk::default());
+    assert_eq!((state.ready.clone(), state.due.clone()), (vec![false, true, true], vec![0, 4, 0]));
+    assert_eq!(state.dispatch_turn(&[10, 30, 40], 8, &mut recorder), None);
+    assert_eq!(recorder.intervals, [(30, 3)]);
+    assert_eq!(recorder.events, [10, 20, 30, 30, 40]);
+}
+
+#[test]
+fn a_realigned_turn_goes_on_where_it_was_and_loses_the_walk_of_a_detached_registration() {
+    let mut state = TurnState::new(3);
+    let mut walk = TurnWalk::default();
+    let ids = [10, 20, 30];
+    // The turn handed out 10's event and was answered; 20's event is out next.
+    for _ in 0..2 {
+        let call = state.next_call(&mut walk, &ids, 8).expect("a call");
+        assert_eq!(state.event_answered(&mut walk, EventOutcome::MoreWork), None, "{call:?}");
+    }
+    // 10 is detached between the items: the turn goes on with 30, after 20.
+    state.realign(&ids, &[20, 30], &mut walk);
+    let next = state.next_call(&mut walk, &[20, 30], 8).expect("a call");
+    assert_eq!(next, hypha_core::port::dispatch::TurnCall::Event(30));
+    // A walk that named a detached registration answers nothing.
+    state.realign(&[20, 30], &[20], &mut walk);
+    assert_eq!(state.event_answered(&mut walk, EventOutcome::Stop), None);
 }
 
 #[test]

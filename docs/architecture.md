@@ -202,7 +202,7 @@ that runs it, the native stop, the requested failure) is `WaitSetShared`, an `Ar
 the raw handle and form no reference to the `!Sync` `WaitSet`, every other call that
 names a `WaitSet` or a cycle asks it first and is refused with `InvalidState` there
 while the `WaitSet` runs on another thread, and an input source names its `WaitSet` by
-a `Weak` of it. The C cycle handle is an `hypha_ffi` struct `{ waitset, id, snapshots }`:
+a `Weak` of it. The run's thread may attach, detach and configure between two calls of a run, or inside an item: no call of the run holds a cell then, the native run loop notices the change when `next` begins, and the registrations that stayed keep their state. The C cycle handle is an `hypha_ffi` struct `{ waitset, id, snapshots }`:
 `hypha_cycle_health` and `hypha_cycle_binding` read its `Arc<CycleSnapshots>` alone,
 from any thread. A C callback and its context are owned by
 an `hypha_ffi` struct whose drop releases the context once. Below the entry points the ownership

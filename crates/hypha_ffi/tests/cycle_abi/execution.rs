@@ -112,10 +112,9 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
         assert_eq!(seen.refused_samples, refused);
         assert_eq!(seen.held, [10, 20, 30, 40], "the held sample is the one the step took");
         assert_eq!(seen.emitted, Some(HyphaStatus::Ok));
-        assert_eq!(seen.output_bind, Some(HyphaStatus::InvalidState), "inside a run");
+        // A cycle is configured inside a step as it is outside a run; the publisher is its own.
+        assert_eq!(seen.output_bind, Some(HyphaStatus::Ok), "inside a run");
         drop(seen);
-        // The refused publisher stayed with the caller.
-        assert_eq!(bind_output(pending, spare, 1), 0);
         assert!(health(cycle).iterations >= 1);
         assert_eq!(binding(cycle, 0).health.capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
         assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);

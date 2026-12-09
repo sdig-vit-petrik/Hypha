@@ -29,7 +29,7 @@ use hypha_node::{
 /// `period_nanos` is at most `i64::MAX`; zero makes a triggered cycle, which needs
 /// `hypha_cycle_set_trigger` before `hypha_cycle_commit`. `InvalidArgument`: a null
 /// `waitset`, `name`, `out` or `out_id`, an empty name or one another cycle of the `WaitSet`
-/// holds. `InvalidState`: a running `WaitSet`.
+/// holds. `InvalidState`: another thread inside a call or a run on the `WaitSet`.
 ///
 /// # Safety
 /// `waitset` is null or a live `WaitSet` handle. `name` is null or points to `name_len`
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn hypha_cycle_create(
 /// its input index to `out_index` (from zero in declaration order, apart from outputs).
 /// The cycle keeps the source's subscriber and history until it is destroyed; the caller
 /// keeps and destroys the handle. `InvalidArgument`: a source of another `WaitSet` or an
-/// unknown mode. `InvalidState`: a committed cycle or a running `WaitSet`.
+/// unknown mode. `InvalidState`: a committed cycle.
 ///
 /// # Safety
 /// `cycle`, `source`, `options`, and `out_index` must be live pointers.
@@ -218,7 +218,7 @@ pub unsafe extern "C" fn hypha_cycle_bind_output(
 /// Commit requires each trigger's silence limit to be positive; after the shortest limit
 /// without a step a fallback step runs. `InvalidArgument`: null cycle, unknown, latest or
 /// unwired binding, or a binding whose source another trigger reads. `ResourceLimit`:
-/// more than 64 triggers. `InvalidState`: committed cycle or running `WaitSet`.
+/// more than 64 triggers. `InvalidState`: committed cycle.
 ///
 /// # Safety
 /// `cycle` is null or a live handle.
@@ -239,7 +239,7 @@ pub unsafe extern "C" fn hypha_cycle_set_trigger(
 
 /// Mark a class-based cycle so its `[cycle]` and input tables may override code
 /// defaults. The commit reads the `[cycle]` key `rate_hz`; any other key refuses the
-/// commit. `InvalidState`: a committed cycle or a running `WaitSet`.
+/// commit. `InvalidState`: a committed cycle.
 ///
 /// # Safety
 /// `cycle` must be a live handle.
@@ -267,7 +267,7 @@ pub unsafe extern "C" fn hypha_cycle_set_class_based(
 /// uncommitted cycle never runs. `InvalidArgument`: neither a period nor a trigger, both,
 /// or a refused `[cycle]` key. A trigger binding without a silence limit is untimed: it
 /// runs no fallback of its own, and a cycle of untimed triggers runs no fallback.
-/// `InvalidState`: a committed cycle, a running `WaitSet`, any cycle on a CLI tool node
+/// `InvalidState`: a committed cycle, any cycle on a CLI tool node
 /// or on a node with a clock driver, and a driver in a process already on simulated
 /// time, on a node with another cycle, or while another process publishes `/clock`. A
 /// driver commit enables simulated time. A refusal reason goes to `hypha_last_error`.
@@ -286,8 +286,9 @@ pub unsafe extern "C" fn hypha_cycle_commit(cycle: *mut HyphaCycle) -> HyphaStat
 }
 
 /// Destroy a cycle: release its publishers and source references, free the handle, and
-/// drop its open step, if any. A running `WaitSet` refuses with `InvalidState` and changes
-/// nothing: the caller still owns the handle and destroys it again after the run. After the
+/// drop its open step, if any. During a run, from the thread that pulls it, the cycle stops at the
+/// next `hypha_waitset_next`; a cycle whose step is open refuses with `InvalidState` and changes
+/// nothing: the caller still owns the handle and destroys it again. After the
 /// node's destruction the cycle is gone already, and this frees the handle alone. Destroying
 /// a clock driver turns process simulated time off. Null: `InvalidArgument`.
 ///
@@ -321,7 +322,7 @@ pub unsafe extern "C" fn hypha_cycle_destroy(cycle: *mut HyphaCycle) -> HyphaSta
 /// `InvalidArgument`: null `waitset` or `out`, or a subscriber of another node.
 /// `InvalidTopic`: a subscriber of a pattern (`/*/state`).
 /// `InvalidOperation`: the subscriber is attached to a `WaitSet`, was read by an owning
-/// receive, or belongs to another input source. `InvalidState`: the `WaitSet` runs.
+/// receive, or belongs to another input source. `InvalidState`: another thread inside a call or a run on the `WaitSet`.
 /// `ResourceLimit`: no room for another source. The caller destroys the handle with
 /// `hypha_input_source_destroy`.
 ///
@@ -358,8 +359,8 @@ pub unsafe extern "C" fn hypha_input_source_create(
 
 /// Release the source handle. A cycle that binds the source keeps its subscriber and
 /// history alive until that cycle is destroyed, so the handle of a bound source is
-/// released at any time. For a source no cycle binds, a running `WaitSet` refuses with
-/// `InvalidState` and keeps the handle valid.
+/// released at any time. For a source no cycle binds, a `WaitSet` that another thread is inside
+/// refuses with `InvalidState` and keeps the handle valid.
 ///
 /// # Safety
 /// `source` must be a live source handle.

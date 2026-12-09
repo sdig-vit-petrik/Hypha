@@ -54,11 +54,10 @@ What follows from this:
   the last sample when the publisher's `WaitSet` hears the graph event that a subscriber
   creation fires (`hypha/hk/graph/v1`), or when the publisher sends again. Schema records
   need no run: an endpoint writes its record when it opens.
-- Attachments freeze during a run. Create subscriptions and cycles before `run()`; one
-  created during a run is refused with `InvalidState`. Timers are the exception: a
-  callback may create a timer on host time or on the node's own simulated clock (not on a
-  clock the node does not own), and may `cancel()` and `reset()` one
-  ([cpp-api.md](cpp-api.md) §3).
+- Attachments may change during a run, on the run's thread, between two work items or
+  inside one: a callback may create or detach a subscription, a timer or a cycle. The
+  change takes effect at the next work item the run asks for. A cycle whose step is open
+  cannot be destroyed (`InvalidState`).
 - One thread per node. A slow callback delays every other callback of the node. Work
   that must not wait goes to a thread you create, with your own locking, or to another
   process.

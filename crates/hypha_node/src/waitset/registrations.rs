@@ -1,9 +1,7 @@
 //! `WaitSet` registrations: the typed attaches, and the shared admission check.
 //!
-//! During a run the native set is the run's, so only a timer that needs no native
-//! attachment is accepted, between a work item and its `done`: the dispatcher alone holds
-//! it, under an id above every native one
-//! ([`FIRST_DISPATCHER_IDENTIFIER`](hypha_core::port::dispatch::FIRST_DISPATCHER_IDENTIFIER)).
+//! A registration may join or leave between two calls of a run, also while the caller holds
+//! an item; the run follows it at its next `next`.
 
 use super::{
     Arc, Duration, Error, HyphaAttachmentId, HyphaSubscriber, HyphaWaitSet, Registration, Target,
@@ -11,7 +9,6 @@ use super::{
 };
 use crate::cycle::{Cycle, CycleId};
 use crate::timeline::CycleClock;
-use hypha_core::port::dispatch::LAST_NATIVE_IDENTIFIER;
 
 /// How often a wildcard subscription, which has no event service, is read.
 const WILDCARD_POLL_PERIOD: Duration = Duration::from_millis(1);
@@ -79,18 +76,12 @@ fn framework_period(period_nanos: u64) -> Result<hypha_time::Duration, Error> {
 /// The one attach path, so every registration passes the same admission check
 /// before any native attach.
 pub(crate) fn attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentId, Error> {
-    if set.is_running() {
-        return defer_attach(set, request);
-    }
     // Held across the native attach, so an accepted registration is always recorded.
     let mut registrations = set.registrations.try_borrow_mut().map_err(|_| Error::InvalidState)?;
     if registrations.len() >= registration_limit(set) {
         return Err(Error::ResourceLimit);
     }
-    // Borrowed before the native attach, so nothing fails after the registration exists.
-    let mut live = set.live.try_borrow_mut().map_err(|_| Error::InvalidState)?;
     let (id, target) = register(set, request)?;
-    live.push(id);
     registrations.push(Registration::new(id, target));
     Ok(id)
 }
@@ -105,48 +96,12 @@ fn registration_limit(set: &HyphaWaitSet) -> usize {
     usize::try_from(set.limits.max_registrations()).unwrap_or(usize::MAX)
 }
 
-/// An attach during a run: only a plain timer whose wake needs no native attachment, from
-/// the run's own thread. The dispatcher takes it before its next wait; its first call
-/// comes one period after now. `InvalidState` for anything else.
-fn defer_attach(set: &HyphaWaitSet, request: Request) -> Result<HyphaAttachmentId, Error> {
-    if !set.shared.runs_on_this_thread() {
-        // COVERAGE: `WaitSet` is not Sync, so a Rust caller cannot reach it from another thread
-        // during a run; only the C ABI can, and the attach is then refused with InvalidState.
-        return Err(Error::InvalidState);
-    }
-    let Request::Timer { period, framework_period, cycle: None } = request else {
-        return Err(Error::InvalidState);
-    };
-    let node = set.node();
-    let sim_time = node.on_sim_time();
-    // A clock driven from outside the node needs a native poll, and the run holds the set.
-    if timer_wake(period, node.uses_sim_time(), sim_time) != Trigger::Timed {
-        return Err(Error::InvalidState);
-    }
-    let (Ok(mut attaches), Ok(mut live)) =
-        (set.run_attaches.try_borrow_mut(), set.live.try_borrow_mut())
-    else {
-        // COVERAGE: the dispatcher holds neither cell while it calls a callback; a held borrow
-        // would refuse the attach with InvalidState.
-        return Err(Error::InvalidState);
-    };
-    if attaches.held.saturating_add(attaches.pending.len()) >= registration_limit(set) {
-        return Err(Error::ResourceLimit);
-    }
-    let id = attaches.take_id()?;
-    let timer = hypha_core::timer::Timer::new(framework_period, clock_now(sim_time));
-    let target = Target::Timer { timer, run_anchored: true };
-    live.push(id);
-    attaches.pending.push(Registration::new(id, target));
-    Ok(id)
-}
-
 /// Attach `subscriber` to the `WaitSet`: each sample it takes comes out of the run as a work
 /// item. The registration shares the subscriber until the detach or the destruction of the
 /// `WaitSet`.
 ///
 /// # Errors
-/// `InvalidState` during a run or for a subscriber another registration dispatches,
+/// `InvalidState` for a subscriber another registration dispatches,
 /// `InvalidOperation` for one an owning receive claimed, `ResourceLimit` at the
 /// registration limit, and the transport's error otherwise.
 pub fn waitset_attach_subscription(
@@ -159,14 +114,11 @@ pub fn waitset_attach_subscription(
 /// Attach a timer on framework time: each due period comes out of the run as a work item
 /// with the periods missed since the previous one (0 on time; not a running total). Simulated
 /// time earlier than the timer has seen fires nothing and ends the run with `ClockRewound`,
-/// canceled or not. The timer may be attached during a run, between a work item and its
-/// `done`, when the node runs on host time or on its own simulated clock; its first period
-/// comes one period after the attach.
+/// canceled or not. Its first period comes one period after the attach.
 ///
 /// # Errors
 /// `InvalidArgument` for a period that is zero or longer than the largest framework duration,
-/// `InvalidState` during a run, other than as above, `ResourceLimit` at the registration
-/// limit, and the transport's error otherwise.
+/// `ResourceLimit` at the registration limit, and the transport's error otherwise.
 pub fn waitset_attach_timer(
     set: &HyphaWaitSet,
     period: Duration,
@@ -183,9 +135,8 @@ pub fn waitset_attach_timer(
 /// run ends it.
 ///
 /// # Errors
-/// `InvalidState` during a run, `InvalidArgument` for a subscriber of a wildcard pattern
-/// (it has no listener), `ResourceLimit` at the registration limit, and the transport's
-/// error otherwise.
+/// `InvalidArgument` for a subscriber of a wildcard pattern (it has no listener),
+/// `ResourceLimit` at the registration limit, and the transport's error otherwise.
 pub fn waitset_attach_data_wake(
     set: &HyphaWaitSet,
     subscribers: &[&HyphaSubscriber],
@@ -241,8 +192,13 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                 (false, _) => hypha_core::timer::Timer::new(framework_period, clock_now(sim_time)),
             };
             // A plain timer made before the first clock value starts on that value, not on
-            // the placeholder zero.
-            let run_anchored = sim_time && (cycle.is_some() || hypha_time::sim_time_has_value());
+            // the placeholder zero. One made during a run is anchored now, not at the
+            // run's next turn, which would delay its first period.
+            let run_anchored = if sim_time {
+                cycle.is_some() || hypha_time::sim_time_has_value()
+            } else {
+                set.is_running()
+            };
             // The kind is fixed here (#282): a cycle runs at its rate, on the epoch grid when
             // it is attached on simulated time, which the process's timeline source steps.
             let target = match cycle {
@@ -363,73 +319,20 @@ pub(crate) fn attach_cycle_timer(
     attach(set, request)
 }
 
-/// Remove the registration `attachment` of `set` and release what it owns; from the thread
-/// of the running `WaitSet`, defer it to the run's end.
+/// Remove the registration `attachment` of `set` and release what it owns. An open run no
+/// longer hands out its items; an item it has out stays valid until it is done.
 ///
 /// # Errors
-/// `InvalidArgument` for an unknown registration; `InvalidState` from another thread
-/// during a run.
+/// `InvalidArgument` for an unknown registration; `InvalidState` inside a call of the run.
 pub fn waitset_detach(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Result<(), Error> {
-    if set.is_running() {
-        return defer_detach(set, attachment);
-    }
-    remove_registration(set, attachment)
-}
-
-/// A detach during a run: accepted only from the run's own thread.
-fn defer_detach(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Result<(), Error> {
-    if !set.shared.runs_on_this_thread() {
-        // COVERAGE: `WaitSet` is not Sync, so a Rust caller cannot reach it from another thread
-        // during a run; only the C ABI can, and the detach is then refused with InvalidState.
-        return Err(Error::InvalidState);
-    }
-    // The dispatcher holds the registrations for the run, so the id is checked against
-    // the registry of live registrations.
-    let Ok(mut pending) = set.pending_detach.try_borrow_mut() else {
-        // COVERAGE: a callback runs one detach at a time and keeps no borrow of this list; a
-        // held borrow would refuse the detach with InvalidState.
-        return Err(Error::InvalidState);
-    };
-    let known = set.live.try_borrow().is_ok_and(|live| live.contains(&attachment));
-    if !known {
-        return Err(Error::InvalidArgument);
-    }
-    if !pending.contains(&attachment) {
-        pending.push(attachment);
-    }
-    Ok(())
-}
-
-pub(crate) fn finish_deferred_detaches(set: &HyphaWaitSet) {
-    let pending = match set.pending_detach.try_borrow_mut() {
-        Ok(mut pending) => std::mem::take(&mut *pending),
-        // COVERAGE: the run's end calls this with no detach in progress, so the list is not
-        // borrowed; a held borrow would leave the detaches for the next run.
-        Err(_) => return,
-    };
-    for attachment in pending {
-        let removed = remove_registration(set, attachment);
-        // A release that ran earlier in this loop may have removed it already.
-        let unexpected = !matches!(removed, Ok(()) | Err(Error::InvalidArgument));
-        if unexpected {
-            // COVERAGE: `remove_registration` fails otherwise only on a borrowed cell, which
-            // nothing holds after the run; the failure is then logged and the detach dropped.
-            let status = crate::status::status_of(removed);
-            log::error!(target: "hypha", "hypha: attachment {attachment} detached by a callback could not be removed: {status:?}");
-        }
-    }
-}
-
-/// `InvalidArgument` for an unknown registration.
-fn remove_registration(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Result<(), Error> {
     // The registration leaves the registry, and the borrows end, before it drops: a drop
     // that reaches this `WaitSet` again finds it consistent.
     let registration = {
-        let (false, Ok(mut registrations), Ok(mut native)) =
-            (set.run_is_open(), set.registrations.try_borrow_mut(), set.native.try_borrow_mut())
+        let (Ok(mut registrations), Ok(mut native)) =
+            (set.registrations.try_borrow_mut(), set.native.try_borrow_mut())
         else {
-            // COVERAGE: no one holds the registry while a detach runs outside a run; a held
-            // borrow would refuse the detach with InvalidState.
+            // COVERAGE: no one holds the registry between two calls; a held borrow would
+            // refuse the detach with InvalidState.
             return Err(Error::InvalidState);
         };
         let Some(index) =
@@ -437,18 +340,13 @@ fn remove_registration(set: &HyphaWaitSet, attachment: HyphaAttachmentId) -> Res
         else {
             return Err(Error::InvalidArgument);
         };
-        // A timer attached during a run has no native attachment.
-        let native_registration = attachment <= LAST_NATIVE_IDENTIFIER;
-        if native_registration && native.detach(attachment).is_err() {
-            // COVERAGE: every registration below the native limit was attached to the native
-            // wait, so its detach finds it; a miss would refuse the detach with InvalidArgument.
+        if native.detach(attachment).is_err() {
+            // COVERAGE: every registration was attached to the native wait, so its detach
+            // finds it; a miss would refuse the detach with InvalidArgument.
             return Err(Error::InvalidArgument);
         }
         registrations.remove(index)
     };
-    if let Ok(mut live) = set.live.try_borrow_mut() {
-        live.retain(|id| *id != attachment);
-    } // COVERAGE: no one holds `live` here, so a failed borrow leaves its list as it is.
     registration.end_dispatch();
     Ok(())
 }

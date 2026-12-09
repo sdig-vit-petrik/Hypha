@@ -57,30 +57,27 @@ fn an_early_destroy_frees_one_cycle_its_registration_and_its_name() {
 }
 
 #[test]
-fn a_cycle_create_refused_inside_a_run_writes_no_handle_and_a_destroy_there_keeps_it() {
-    let node = create_node(&unique("cycle_refused_running"));
+fn a_cycle_is_created_and_destroyed_inside_a_run_between_two_items() {
+    let node = create_node(&unique("cycle_in_run"));
     // SAFETY: `node` is live until destroyed below.
     unsafe {
         let waitset = create_waitset(node);
         let (status, kept) = try_create(waitset, "kept", 10_000_000);
         assert_eq!(status, HyphaStatus::Ok);
         assert_eq!(attach_timer(waitset, 1_000_000).0, HyphaStatus::Ok);
-        // Inside the run, between a timer item and its `done`, the create is refused.
+        // Inside the run, between a timer item and its `done`, the create and the destroy are
+        // accepted: the cycle takes effect at the next `next`.
         let (status, work) = next(waitset, 60_000_000_000);
         assert_eq!((status, work.kind), (HyphaStatus::Ok, HYPHA_WORK_TIMER));
         let (status, cycle) = try_create(waitset, "inside_run", 10_000_000);
-        assert_eq!(status, HyphaStatus::InvalidState);
-        assert!(cycle.is_null(), "a refused create writes no handle");
-        assert_eq!(hypha_cycle_destroy(kept), HyphaStatus::InvalidState, "the run keeps it");
+        assert_eq!((status, cycle.is_null()), (HyphaStatus::Ok, false));
+        commit(cycle);
+        assert_eq!(hypha_cycle_destroy(kept), HyphaStatus::Ok);
         assert_eq!(hypha_waitset_done(waitset, work.token, 0), HyphaStatus::Ok);
         assert_eq!(hypha_waitset_request_stop(waitset), HyphaStatus::Ok);
         let (_, end) = next(waitset, 0);
         assert_eq!((end.kind, end.report.reason), (HYPHA_WORK_END, HYPHA_RUN_REASON_STOPPED));
-        // The refusals changed nothing: the same calls are accepted after the run.
-        let (status, cycle) = try_create(waitset, "inside_run", 10_000_000);
-        assert_eq!((status, cycle.is_null()), (HyphaStatus::Ok, false));
         assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
-        assert_eq!(hypha_cycle_destroy(kept), HyphaStatus::Ok);
         hypha_node_destroy(node);
     }
 }

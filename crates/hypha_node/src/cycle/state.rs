@@ -157,10 +157,10 @@ impl Cycle {
         source.created_on(set)
     }
 
-    /// The step state, for a call that may change it: `InvalidState` once committed,
-    /// while `set` runs, or inside a step.
-    pub(crate) fn configurable(&self, set: &HyphaWaitSet) -> Result<RefMut<'_, CycleStep>, Error> {
-        if set.is_running() || self.is_committed() {
+    /// The step state, for a call that may change it: `InvalidState` once committed or
+    /// inside a step.
+    pub(crate) fn configurable(&self) -> Result<RefMut<'_, CycleStep>, Error> {
+        if self.is_committed() {
             return Err(Error::InvalidState);
         }
         self.step_mut()
@@ -204,7 +204,7 @@ pub fn cycle_set_clock_driver(
     options: HyphaClockDriverOptions,
 ) -> Result<(), Error> {
     let cycle = set.cycle(cycle)?;
-    let mut registration = cycle.configurable(set)?;
+    let mut registration = cycle.configurable()?;
     let factor = options.real_time_factor;
     if let Err(reason) = check_clock_value(options.start_nanos) {
         return Err(crate::last_error::refuse(Error::InvalidArgument, &reason.to_string()));
@@ -234,7 +234,7 @@ pub fn cycle_expect_participant(
     name: &str,
 ) -> Result<(), Error> {
     let cycle = set.cycle(cycle)?;
-    let mut registration = cycle.configurable(set)?;
+    let mut registration = cycle.configurable()?;
     if name.is_empty() {
         return Err(Error::InvalidArgument);
     }

@@ -3,7 +3,7 @@
 
 use hypha_cycle::timer_schedule::callback_deadline;
 
-use super::dispatch::{CallbackDispatcher, fail_with, is_detached_in};
+use super::dispatch::{CallbackDispatcher, fail_with};
 use super::{AttachmentId, HyphaStatus, Progression, Registration, Target};
 use crate::cycle::{Cycle, DrainClock};
 use crate::node::HyphaNode;
@@ -30,12 +30,6 @@ impl<'a> StepRunner<'_, 'a> {
         self.dispatcher.node
     }
 
-    /// Whether a callback of this run detached the cycle's registration: no further step.
-    #[must_use]
-    pub fn is_detached(&self) -> bool {
-        is_detached_in(self.dispatcher.detached, self.attachment)
-    }
-
     /// End the run with `status`.
     pub fn fail(&mut self, status: impl Into<HyphaStatus>) -> Progression {
         fail_with(self.attachment, status)
@@ -60,8 +54,7 @@ impl<'a> CallbackDispatcher<'a> {
     /// Call `run` on the clock of the timer cycle `attachment`, with the view the clock gets
     /// of the dispatcher, and return the cycle with its result. The registrations are taken
     /// out of the dispatcher for the call, so the clock holds its own state and the
-    /// dispatcher at once; nothing reaches them through the dispatcher meanwhile (an attach
-    /// during a run waits in `run_attaches`).
+    /// dispatcher at once; nothing reaches them through the dispatcher meanwhile.
     ///
     /// # Errors
     /// The decision that ends the run: a registration that is gone or of another kind.
@@ -88,9 +81,7 @@ impl<'a> CallbackDispatcher<'a> {
             // another kind fails the run with InvalidState.
             _ => Err(fail_with(attachment, HyphaStatus::InvalidState)),
         };
-        // Any registration that joined meanwhile stays, after the others.
-        let joined = std::mem::replace(self.registrations, registrations);
-        self.registrations.extend(joined);
+        *self.registrations = registrations;
         outcome
     }
 }

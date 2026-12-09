@@ -376,8 +376,7 @@ pub fn input_source_in_place(source: &HyphaInputSource) -> (usize, u64) {
 /// `InvalidTopic` for a subscriber of a pattern (`/*/state`): a cycle input reads named
 /// topics. `InvalidArgument` for a subscriber of another node or a queue too deep for a
 /// history; `InvalidOperation` for a subscriber that is already a source;
-/// `ResourceLimit` when the source list cannot grow; `InvalidState` while `set` runs;
-/// an error of the subscriber's claim.
+/// `ResourceLimit` when the source list cannot grow; an error of the subscriber's claim.
 pub fn input_source_create(
     set: &HyphaWaitSet,
     subscriber: Option<Arc<HyphaSubscriber>>,
@@ -478,14 +477,13 @@ fn add_input_source(
 /// Drops the caller's handle of an input source; a cycle that binds it keeps it.
 ///
 /// # Errors
-/// `InvalidState` while its `WaitSet` runs and no cycle binds the source; the handle
-/// comes back with the error.
+/// `InvalidState` while another thread uses its `WaitSet` and no cycle binds the source;
+/// the handle comes back with the error.
 pub fn input_source_destroy(
     source: Box<HyphaInputSource>,
 ) -> Result<(), (Error, Box<HyphaInputSource>)> {
-    // A handle that is the last owner frees the receiver and the history, which a run
-    // may be using. A bound cycle is another owner, and no cycle is destroyed during a
-    // run, so the handle of a bound source only gives up its share.
+    // A handle that is the last owner frees the receiver and the history. A bound cycle is
+    // another owner, so the handle of a bound source only gives up its share.
     let last_owner = Arc::strong_count(&source.inner) == 1;
     if !last_owner {
         drop(source);
@@ -495,12 +493,11 @@ pub fn input_source_destroy(
         drop(source);
         return Ok(());
     };
-    // Claimed, so no run starts while the receiver and the history are freed.
-    let claimed = shared.claim();
-    if claimed.is_err() || shared.is_running() {
-        drop(claimed);
+    // Claimed, so no other thread uses the `WaitSet` while the receiver and the history are
+    // freed.
+    let Ok(claimed) = shared.claim() else {
         return Err((Error::InvalidState, source));
-    }
+    };
     drop(source);
     drop(claimed);
     Ok(())

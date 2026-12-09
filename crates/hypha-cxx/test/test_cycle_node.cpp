@@ -899,7 +899,7 @@ struct ResetSlot
     }
 };
 
-TEST_F(CycleNodeFixture, DestroyingAStartedCycleNodeInsideTheRunFailsTheRunWithoutTouchingPorts)
+TEST_F(CycleNodeFixture, DestroyingAStartedCycleNodeInsideTheRunStopsItsStepsWithoutTouchingPorts)
 {
     hypha::Node& nodeRef = *this->node;
     Observed     observed;
@@ -908,8 +908,8 @@ TEST_F(CycleNodeFixture, DestroyingAStartedCycleNodeInsideTheRunFailsTheRunWitho
     ASSERT_TRUE(held->start(nodeRef).has_value());
     hypha::Timer reset = nodeRef.timer(hypha::Duration::fromMillis(50), ResetSlot{&held});
 
-    // The timer destroys the node while the WaitSet runs. The cycle must not
-    // step over the freed port afterwards. Each pass gives the runtime one tick.
+    // The timer destroys the node while the WaitSet runs. The run goes on, and the cycle
+    // takes no step over the freed port afterwards. Each pass gives the runtime one tick.
     bool destroyed = false;
     for (int pass = 0; pass < 50 && !destroyed; ++pass) {
         hypha_test::advance(10_ms);
@@ -917,13 +917,13 @@ TEST_F(CycleNodeFixture, DestroyingAStartedCycleNodeInsideTheRunFailsTheRunWitho
         destroyed = held == nullptr;
     }
     ASSERT_TRUE(destroyed);
-    hypha::RunResult run = nodeRef.runFor(1_ms);
-    for (int pass = 0; pass < 50 && run.ok(); ++pass) {
+    int stepsAtDestroy = observed.steps;
+    for (int pass = 0; pass < 20; ++pass) {
         hypha_test::advance(10_ms);
-        run = nodeRef.runFor(1_ms);
+        hypha::RunResult run = nodeRef.runFor(1_ms);
+        EXPECT_TRUE(run.ok());
     }
-    EXPECT_FALSE(run.ok());
-    EXPECT_EQ(run.status(), hypha::Status::InvalidState);
+    EXPECT_EQ(observed.steps, stepsAtDestroy);
 }
 
 TEST_F(CycleNodeFixture, NeverStartedCycleNodeIsDestroyedQuietly)

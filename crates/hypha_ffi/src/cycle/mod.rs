@@ -129,7 +129,7 @@ impl CycleTarget {
 /// start below zero or of 2^32 seconds or more (`/clock` carries seconds in 32 bits; the
 /// reason is then `hypha_last_error`), a zero timeout, a factor that is negative or not finite, a cycle
 /// without a rate, or a triggered cycle.
-/// `InvalidState`: committed cycle, or its `WaitSet` runs.
+/// `InvalidState`: committed cycle.
 ///
 /// # Safety
 /// `cycle` is null or a live handle; `options` is null or readable.
@@ -154,7 +154,7 @@ pub unsafe extern "C" fn hypha_cycle_set_clock_driver(
 /// Add the node `name` to the participants that must acknowledge a driver cycle's start
 /// value before its first step. `name` points to `name_len` UTF-8 bytes, read for the call only.
 /// `InvalidArgument`: null cycle, empty or non-UTF-8 name, a cycle without
-/// `hypha_cycle_set_clock_driver`. `InvalidState`: committed cycle, or its `WaitSet` runs.
+/// `hypha_cycle_set_clock_driver`. `InvalidState`: committed cycle.
 ///
 /// # Safety
 /// `cycle` is null or a live handle; `name` is null or points to `name_len` bytes.
