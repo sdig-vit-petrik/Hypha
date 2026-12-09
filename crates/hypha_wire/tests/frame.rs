@@ -29,7 +29,7 @@ fn a_sealed_header_verifies_against_its_payload() {
 #[test]
 fn an_empty_payload_seals_and_verifies() {
     let header = seal(topic(), METADATA, 0, &[]);
-    assert_eq!(verify(topic(), &header, &[]).expect("verifies").payload(), [] as [u8; 0]);
+    assert_eq!(verify(topic(), &header, &[]).expect("verifies").payload(), [0_u8; 0]);
 }
 
 #[test]

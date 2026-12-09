@@ -84,7 +84,7 @@ pub(crate) mod publisher_entry {
     /// Writer: take the free entry in `words` for the port `port` of `node`. `STATE` is
     /// stored last, so a reader that sees the entry active sees its fields.
     pub(crate) fn take(words: &[AtomicU64], node: u64, port: u64) {
-        for (field, value) in [(NODE, node), (PORT, port), (STATE, PortState::Active as u64)] {
+        for (field, value) in [(NODE, node), (PORT, port), (STATE, PortState::Active.word())] {
             if let Some(word) = words.get(field) {
                 word.store(value, Ordering::Release);
             }
@@ -94,7 +94,7 @@ pub(crate) mod publisher_entry {
     /// Writer: set the state of the entry in `words`; `Free` removes it.
     pub(crate) fn set_state(words: &[AtomicU64], state: PortState) {
         if let Some(word) = words.get(STATE) {
-            word.store(state as u64, Ordering::Release);
+            word.store(state.word(), Ordering::Release);
         }
     }
 }
@@ -179,7 +179,7 @@ pub(crate) mod subscriber_entry {
             (OBSERVER, u64::from(observer)),
             (WAKER, 0),
             (PENDING, 0),
-            (STATE, PortState::Active as u64),
+            (STATE, PortState::Active.word()),
         ] {
             if let Some(word) = words.get(field) {
                 word.store(value, Ordering::Release);
@@ -212,6 +212,15 @@ pub(crate) enum PortState {
 }
 
 impl PortState {
+    /// The encoded word for this port state.
+    pub(crate) const fn word(self) -> u64 {
+        match self {
+            Self::Free => 0,
+            Self::Active => 1,
+            Self::Retired => 2,
+        }
+    }
+
     /// The state a word names; `Free` for any other value.
     pub(crate) const fn of(word: u64) -> Self {
         match word {

@@ -41,8 +41,10 @@ fn stub(package: &str, name: &str) -> MessageSpec {
 }
 
 #[test]
-// This test compares a complete generated header to its golden text.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "compares a complete generated header to its golden text"
+)]
 fn std_msgs_header_exact_output() {
     let type_name = TypeName::new("std_msgs", "Header");
     let fields = vec![

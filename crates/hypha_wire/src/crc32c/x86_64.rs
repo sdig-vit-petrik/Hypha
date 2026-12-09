@@ -226,10 +226,18 @@ unsafe fn shift_hw(crc: u32, k_minus_33: u32) -> u32 {
 #[target_feature(enable = "sse2,sse4.2,pclmulqdq")]
 #[inline]
 unsafe fn lane_shift_const(iters: usize) -> u32 {
+    #[expect(
+        clippy::as_conversions,
+        reason = "trailing_zeros() on usize is at most 64 and fits in usize"
+    )]
     let first = iters.trailing_zeros() as usize;
     let mut k = SHIFT_POW2.get(first).copied().unwrap_or(0);
     let mut remaining = iters & iters.wrapping_sub(1);
     while remaining != 0 {
+        #[expect(
+            clippy::as_conversions,
+            reason = "trailing_zeros() on usize is at most 64 and fits in usize"
+        )]
         let bit = remaining.trailing_zeros() as usize;
         if let Some(&pow) = SHIFT_POW2.get(bit) {
             // SAFETY: `sse2`, `sse4.2`, `pclmulqdq` are enabled by this function's `target_feature`.

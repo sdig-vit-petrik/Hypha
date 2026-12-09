@@ -82,8 +82,9 @@ fn child() {
     read_line();
 
     // Still short: a send and a receive open the files of their peers.
-    let peer =
-        PEER.saturating_add(free as u64).saturating_add(if mode == "running" { 1_000 } else { 0 });
+    let peer = PEER
+        .saturating_add(u64::try_from(free).expect("a count fits in a u64"))
+        .saturating_add(if mode == "running" { 1_000 } else { 0 });
     if let Some(publisher) = &publisher {
         attempt(&mut refused, "send", send_sized(publisher, peer, 1, 8));
     }

@@ -69,6 +69,7 @@ pub(crate) mod gf2 {
     /// For a 16-byte little-endian vector `[lo, hi]`, `clmul(lo, k_lo) ^ clmul(hi, k_hi)`
     /// is congruent to the 16 bytes shifted forward by `dist_bytes` bytes modulo $P(x)$.
     #[must_use]
+    #[expect(clippy::as_conversions, reason = "const fn widening u32 to u64")]
     pub(crate) const fn fold_constants(dist_bytes: u64) -> (u64, u64) {
         let bits = dist_bytes.wrapping_mul(8);
         let k_lo = xnmodp(bits.wrapping_add(31)) as u64;
@@ -105,7 +106,8 @@ pub(crate) mod constants {
 
     #[expect(
         clippy::indexing_slicing,
-        reason = "compile-time generation of fixed 32-entry shift table"
+        clippy::as_conversions,
+        reason = "compile-time generation of fixed 32-entry shift table; i is 0..32 and stride is 16"
     )]
     const fn make_shift_pow2() -> [u32; 32] {
         let mut table = [0_u32; 32];

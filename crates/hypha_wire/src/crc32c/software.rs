@@ -8,7 +8,11 @@ use super::POLY;
 /// Compile-time slice-by-8 tables for reflected CRC-32C.
 const TABLES: [[u32; 256]; 8] = make_tables();
 
-#[expect(clippy::indexing_slicing, reason = "compile-time generation of fixed 8x256 lookup tables")]
+#[expect(
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    reason = "compile-time generation of fixed 8x256 lookup tables; indices are 0..256"
+)]
 const fn make_tables() -> [[u32; 256]; 8] {
     let mut tables = [[0_u32; 256]; 8];
     let mut i = 0_u32;

@@ -63,8 +63,10 @@ These are not visible from the lint configuration alone.
 - **Every lint suppression is `#[expect(lint, reason = "...")]`.** The reason
   states the fact that makes the code correct, not "needed" or "clippy". An
   `expect` goes stale loudly when the lint stops firing. An `allow` stays only
-  where the lint fires on some `cfg` and not others, and then it carries a
-  `reason` too.
+  where the lint fires on some `cfg` or test binary and not others, and then it
+  carries a `reason` too. Clippy refuses a suppression without a reason
+  (`allow_attributes_without_reason`). `scripts/check-size-and-boundaries.sh` caps
+  `#[allow]` in shipped code at three.
 - **Every `unsafe` block has a `// SAFETY:` comment** naming the invariant it
   relies on: the clause of the function's `# Safety` section, a null checked
   above, a length checked on a named line. Generic text ("pointer is valid") is
@@ -117,10 +119,10 @@ id. "planned (RSn)" is a phase 7 card that will turn the rule on; it becomes
 | `clippy::arithmetic_side_effects` = deny | gui_kMbiWbn8Z6g5 Do not divide by 0 | enforced |
 | Division by a nonzero constant or through `checked_div` / `checked_rem` | gui_7y0GAMmtMhch Do not use an integer type as a divisor during integer division | partial: integer division is used; the divisor is a nonzero constant or the division is `checked_*`, so a zero divisor is an error, not a panic |
 | `clippy::arithmetic_side_effects` = deny (covers `<<`, `>>`) | gui_RHvQj8BHlz9b Do not shift an expression by a negative number of bits or by greater than or equal to the bitwidth of the operand; gui_LvmzGKdsAgI5 Avoid out-or-range shifts | enforced |
-| `clippy::as_conversions` = deny | gui_ADHABsmK9FXz The 'as' operator should not be used with numeric operands | planned (RS4) |
+| `clippy::as_conversions` = deny | gui_ADHABsmK9FXz The 'as' operator should not be used with numeric operands | enforced in `hypha_wire` and `hypha_shm`; planned elsewhere (RS4) |
 | `clippy::as_underscore`, `clippy::ptr_as_ptr` = deny | gui_HDnAZ7EZ4z6G Avoid as underscore pointer casts | planned (RS4) |
-| `clippy::as_conversions`, `clippy::fn_to_numeric_cast_any` = deny | gui_PM8Vpf7lZ51U An integer shall not be converted to a pointer; gui_iv9yCMHRgpE0 An integer shall not be converted to an invalid pointer | planned (RS4) |
-| Fallible conversions use `TryFrom` (house rule) | gui_ADHABsmK9FXz (as above) | partial: rule written, `as` still allowed until RS4 |
+| `clippy::as_conversions`, `clippy::fn_to_numeric_cast_any` = deny | gui_PM8Vpf7lZ51U An integer shall not be converted to a pointer; gui_iv9yCMHRgpE0 An integer shall not be converted to an invalid pointer | partial: `as_conversions` in `hypha_wire` and `hypha_shm`; the rest planned (RS4) |
+| Fallible conversions use `TryFrom` (house rule) | gui_ADHABsmK9FXz (as above) | partial: `as` denied in `hypha_wire` and `hypha_shm`, allowed elsewhere until RS4 |
 | Typed error enums; newtypes for times (`Time`, `Duration`) | gui_xztNdXA2oFNC Use strong types to differentiate between logically distinct values | partial: applied to public types, not to every internal integer |
 | No `union` in the code | gui_0cuTYG8RVYjg Ensure reads of union fields produce valid values for the field's type | enforced by absence; no lint guards it |
 | Recursion allowed with a depth limit | gui_ot2Zt3dd6of1 Recursive function are not allowed | not adopted: the message-definition resolver recurses over nested types and is bounded by its depth and size limits |
@@ -136,7 +138,8 @@ id. "planned (RSn)" is a phase 7 card that will turn the rule on; it becomes
 | `clippy::non_send_fields_in_send_ty` = deny | none (Concurrency chapter empty) | enforced |
 | `clippy::unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`, `exit` = deny | none (Exceptions And Errors chapter empty) | enforced in shipped code; `unwrap_used`, `expect_used` and `panic` allowed in tests (`clippy.toml`) |
 | `clippy::indexing_slicing` = deny | none found | enforced in shipped code; allowed in tests (`clippy.toml`) |
-| `clippy::allow_attributes`, `allow_attributes_without_reason` = deny | none found (Compliance: Deviation Process is the nearest topic) | planned (RS2) |
+| `clippy::allow_attributes_without_reason` = deny | none found (Compliance: Deviation Process is the nearest topic) | enforced |
+| `clippy::allow_attributes` = deny | none found | not adopted: a module shared by several test binaries needs `allow(dead_code)`, which no `expect` can state; shipped code is capped at three `#[allow]` by `scripts/check-size-and-boundaries.sh` |
 | Nursery: `use_self`, `derive_partial_eq_without_eq`, `or_fun_call`, `redundant_clone`, `needless_pass_by_ref_mut`, `useless_let_if_seq`, `equatable_if_let`, `trailing_empty_array`, `significant_drop_in_scrutinee`, `significant_drop_tightening` = deny | none found | planned (RS5) |
 | `clippy::rc_buffer`, `rc_mutex` = deny | none found | enforced |
 | `missing_docs`, `unreachable_pub` = deny | none found | enforced |
@@ -149,7 +152,7 @@ id. "planned (RSn)" is a phase 7 card that will turn the rule on; it becomes
 Review checks these, and nothing else does:
 
 - Errors are typed enums, not strings.
-- A conversion from outside uses `TryFrom` until `as_conversions` is denied (RS4).
+- A conversion from outside uses `TryFrom` in the crates that do not deny `as_conversions` yet (RS4).
 - A `SAFETY` comment names a real reason, and a `# Safety` section names each pointer
   argument. Clippy checks only that they exist.
 - A lint suppression states the fact that makes the code correct. Clippy checks only

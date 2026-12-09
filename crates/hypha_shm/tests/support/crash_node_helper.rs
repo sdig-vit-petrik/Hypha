@@ -1,9 +1,9 @@
 //! Test helper: registers a node named argv[1] (publishing on argv[2], if given),
 //! prints "ready", then blocks until it is killed.
 
-#![allow(
+#![expect(
     clippy::expect_used,
-    reason = "a module shared by several test binaries: each uses only some of it"
+    reason = "test helper exits via expect on invalid arguments or setup failure"
 )]
 
 fn main() {
