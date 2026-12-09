@@ -3,7 +3,6 @@
 /// @file
 /// Port, the base of every cycle port, and the runner that drives the ports and the step.
 
-#include "hypha/backend/callbacks.h"
 #include "hypha/backend/text_readers.h"
 #include "hypha/cycle.h"
 #include "hypha/detail/owner_ref.h"
@@ -72,7 +71,7 @@ class Port
     explicit Port(Cycle& owner);
 
     virtual ::HyphaStatus bind(HyphaCycle* cycle) = 0;
-    virtual ::HyphaStatus capture(const HyphaCycleImage* image) = 0;
+    virtual ::HyphaStatus capture(HyphaStep image) = 0;
     virtual void          endStep() = 0;
 
     /// @brief Called once after each step, also when the step throws. Default: nothing.
@@ -132,8 +131,8 @@ class Port
     /// @brief The cycle handle while the owner is live, else nullptr.
     HyphaCycle* liveCycle() const;
 
-    /// @brief The current callback emission handle, or nullptr outside the user step.
-    HyphaCycleEmission* liveEmission() const
+    /// @brief The current step, or zero outside the user step.
+    HyphaStep liveEmission() const
     {
         return this->emission_;
     }
@@ -156,7 +155,7 @@ class Port
     friend struct detail::StepEmission;
     friend class testing::StepHarness;
 
-    void setEmission(HyphaCycleEmission* emission)
+    void setEmission(HyphaStep emission)
     {
         this->emission_ = emission;
     }
@@ -168,7 +167,7 @@ class Port
 
     /// Null once the cycle is destroyed (~Cycle clears it).
     Cycle*                       owner_;
-    HyphaCycleEmission*          emission_{nullptr};
+    HyphaStep                    emission_{0};
     std::optional<::HyphaStatus> stepFailure_;
 };
 
@@ -186,8 +185,8 @@ struct CycleLink
     std::string        name;
     std::vector<Port*> ports;
     bool               released{false};
-    /// The emission of the step that runs now; null between steps (Cycle::setDeadline).
-    HyphaCycleEmission* emission{nullptr};
+    /// The step that runs now; zero between steps (Cycle::setDeadline).
+    HyphaStep emission{0};
 };
 
 /// @brief Calls leaveStep() on every port when it goes out of scope.
@@ -210,7 +209,7 @@ struct StepEmission
 {
     CycleLink& link;
 
-    StepEmission(CycleLink& owner, HyphaCycleEmission* emission);
+    StepEmission(CycleLink& owner, HyphaStep emission);
 
     StepEmission(const StepEmission&) = delete;
     StepEmission& operator=(const StepEmission&) = delete;
@@ -218,7 +217,7 @@ struct StepEmission
     ~StepEmission();
 };
 
-/// @brief Runs the ports and the step for one registered cycle on every tick.
+/// @brief Runs the ports and the step for one registered cycle on every step item.
 template <typename Step>
 class CycleRunner
 {
@@ -228,45 +227,31 @@ class CycleRunner
     {
     }
 
-    static HyphaCallbackResult
-    run(const HyphaCycleImage* image,
-        const HyphaCycleTime*  time,
-        HyphaCycleEmission*    emission,
-        void*                  userData) noexcept
+    /// @brief Run the step named by @p step, at @p time. The status is what the item is given
+    ///        back with: ok goes on, any other fails the run.
+    ::HyphaStatus run(HyphaStep step, const HyphaCycleTime& time) noexcept
     {
-        const bool missingContext = userData == nullptr;
-        const bool missingImage = image == nullptr;
-        const bool missingTime = time == nullptr;
-        const bool missingEmission = emission == nullptr;
-        const bool invalidArguments =
-            missingContext || missingImage || missingTime || missingEmission;
-        if (invalidArguments) {
-            return backend::ffi::failRun(HYPHA_STATUS_INVALID_ARGUMENT);
-        }
-        auto* runner = static_cast<CycleRunner*>(userData);
         try {
-            return runner->invoke(image, *time, emission);
+            return this->invoke(step, time);
         } catch (const StepFailure& failure) {
-            runner->logThrow(failure.what());
-            return backend::ffi::failRun(failure.status);
+            this->logThrow(failure.what());
+            return failure.status;
         } catch (const std::bad_alloc& error) {
-            runner->logThrow(error.what());
-            return backend::ffi::failRun(HYPHA_STATUS_RESOURCE_LIMIT);
+            this->logThrow(error.what());
+            return HYPHA_STATUS_RESOURCE_LIMIT;
         } catch (const std::exception& error) {
-            runner->logThrow(error.what());
-            return backend::ffi::failRun(HYPHA_STATUS_PANIC);
+            this->logThrow(error.what());
+            return HYPHA_STATUS_PANIC;
         } catch (...) {
-            runner->logThrow(nullptr);
-            return backend::ffi::failRun(HYPHA_STATUS_PANIC);
+            this->logThrow(nullptr);
+            return HYPHA_STATUS_PANIC;
         }
     }
 
-    HyphaCallbackResult invoke(
-        const HyphaCycleImage* image, const HyphaCycleTime& rawTime, HyphaCycleEmission* emission
-    )
+    ::HyphaStatus invoke(HyphaStep step, const HyphaCycleTime& rawTime)
     {
         if (this->link_->released) {
-            return backend::ffi::failRun(HYPHA_STATUS_INVALID_STATE);
+            return HYPHA_STATUS_INVALID_STATE;
         }
         const StepLeave leave{this->link_->ports};
         for (Port* port : this->link_->ports) {
@@ -274,25 +259,25 @@ class CycleRunner
         }
         const std::expected<CycleTime, ::HyphaStatus> time = cycleTimeFrom(rawTime);
         if (!time) {
-            return backend::ffi::failRun(time.error());
+            return time.error();
         }
         for (Port* port : this->link_->ports) {
-            const ::HyphaStatus status = port->capture(image);
+            const ::HyphaStatus status = port->capture(step);
             if (status != HYPHA_STATUS_OK) {
-                return backend::ffi::failRun(status);
+                return status;
             }
         }
         {
-            const StepEmission emissionScope{*this->link_, emission};
+            const StepEmission emissionScope{*this->link_, step};
             this->step_(*time);
         }
         // A send the step refused and caught still fails the step.
         for (Port* port : this->link_->ports) {
             if (const std::optional<::HyphaStatus> failure = port->takeStepFailure()) {
-                return backend::ffi::failRun(*failure);
+                return *failure;
             }
         }
-        return backend::ffi::continueRun();
+        return HYPHA_STATUS_OK;
     }
 
   private:

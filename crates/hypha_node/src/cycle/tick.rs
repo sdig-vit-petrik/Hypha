@@ -112,11 +112,8 @@ impl StepLatch {
     }
 }
 
-/// A step between its begin and its end, held in the step state of its cycle.
-///
-/// It owns what its phases share: the iteration of `hypha_cycle`, the latch of the views,
-/// the step's time, and what the handler left. The time of the step is held on the thread
-/// by each phase for its own length, so nothing else that runs between two phases sees it.
+/// A step between its begin and its end, held in the step state of its cycle. The caller
+/// reaches its views through [`cycle_step_access`] meanwhile; the run holds the step's time.
 pub(super) struct OpenStep {
     /// The iteration `begin_iteration` opened, or the status that failed its capture, in
     /// which case no step runs.
@@ -130,70 +127,101 @@ pub(super) struct OpenStep {
     /// Whether the step is a triggered cycle's.
     triggered: bool,
     latch: StepLatch,
-    /// What the handler returned and the host monotonic duration of its call; `None` when
-    /// it did not run.
-    answer: Option<(CallbackAction, u64)>,
-    /// The host monotonic reading when the handler returned: the transport stamp of the
-    /// step's outputs.
-    returned_at: Option<i64>,
+    /// The host monotonic reading when the step was handed out: its duration runs from here.
+    called_at: i64,
 }
 
-/// One step of a committed cycle, as `call` asks. `set` is the `WaitSet` that owns `cycle`.
-pub(crate) fn cycle_timer_tick(
-    cycle: &Cycle,
-    set: &crate::waitset::HyphaWaitSet,
-    call: StepCall,
-) -> CallbackAction {
-    if let Err(action) = step_begin(cycle, call) {
-        return action;
-    }
-    step_run(cycle);
-    step_end(cycle, set)
+/// What a begun step tells its caller.
+#[derive(Debug, Clone, Copy)]
+pub struct StepStart {
+    /// The time of the step; `None` when its capture failed: no step runs, and its end fails.
+    pub time: Option<HyphaCycleTime>,
+    /// The framework time of the step, which the caller holds on its thread while it works.
+    pub step_nanos: i64,
 }
 
 /// The first phase of a step of `cycle`, which is open from here until [`step_end`].
 ///
 /// # Errors
 /// The action that fails the run, when the step does not begin: nothing is open then.
-pub(crate) fn step_begin(cycle: &Cycle, call: StepCall) -> Result<(), CallbackAction> {
+pub(crate) fn step_begin(cycle: &Cycle, call: StepCall) -> Result<StepStart, CallbackAction> {
     // A tick inside a tick, or inside a configuration call, is an invalid state.
     let Ok(mut state) = cycle.step_mut() else {
-        // COVERAGE: the step is borrowed only while a tick runs, and a second tick of the
-        // same cycle can come only from inside its step callback, which is given neither the
-        // `WaitSet` nor the cycle id it would tick through.
+        // COVERAGE: the step state is borrowed only for the length of one call, and a second
+        // begin of the same cycle can come only from inside such a call.
         return Err(CallbackAction::Fail(Error::InvalidState));
     };
     begin_step(&mut state, call)
 }
 
-/// The middle phase of the step open on `cycle`: call the SDK step.
-pub(crate) fn step_run(cycle: &Cycle) {
-    if let Ok(mut state) = cycle.step_mut() {
-        run_handler(&mut state);
-    }
-    // COVERAGE: the step is borrowed only while a tick runs, so the borrow succeeds; a step
-    // that did not run answers `InvalidState` at its end.
-}
-
-/// The last phase of the step open on `cycle` of `set`: what the step answers.
-pub(crate) fn step_end(cycle: &Cycle, set: &crate::waitset::HyphaWaitSet) -> CallbackAction {
+/// The last phase of the step open on `cycle` of `set`: what the step answers. `answer` is
+/// what the caller answered; `None` for a step that did not run, whose capture failed.
+pub(crate) fn step_end(
+    cycle: &Cycle,
+    set: &crate::waitset::HyphaWaitSet,
+    answer: Option<CallbackAction>,
+) -> CallbackAction {
     let Ok(mut state) = cycle.step_mut() else {
         // COVERAGE: see `step_begin`; nothing holds the step between its phases.
         return CallbackAction::Fail(Error::InvalidState);
     };
-    end_step(cycle, set, &mut state)
+    end_step(cycle, set, &mut state, answer)
+}
+
+/// Begin one host step of the committed cycle `cycle` of `set`, without a `WaitSet` run, as
+/// its timer does; for tests and benches. Reach its views with [`cycle_step_access`] and end it
+/// with [`cycle_step_close`].
+///
+/// # Errors
+/// `InvalidState` for a cycle `set` does not hold; the action of a step that does not begin.
+#[doc(hidden)]
+pub fn cycle_step_open(
+    set: &crate::waitset::HyphaWaitSet,
+    cycle: super::CycleId,
+    missed_periods: u64,
+) -> Result<StepStart, CallbackAction> {
+    // A cycle the set does not hold is an invalid state of the tick.
+    let held = set.cycle(cycle).map_err(|_| CallbackAction::Fail(Error::InvalidState))?;
+    // Outside a run there is no deadline: the step sees 0, as before its first run-loop step.
+    step_begin(&held, StepCall::Host { scheduled_nanos: 0, missed_periods })
+}
+
+/// Call `body` with the image and the emission view of the step open on `cycle` of `set`.
+/// Each call builds the views again from the owned state, and keeps what they latched.
+///
+/// # Errors
+/// `InvalidArgument` for a cycle `set` does not hold; `InvalidState` when no step is open on
+/// it, its capture failed, or a call of the step is inside this one.
+pub fn cycle_step_access<R>(
+    set: &crate::waitset::HyphaWaitSet,
+    cycle: super::CycleId,
+    body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
+) -> Result<R, Error> {
+    let held = set.cycle(cycle)?;
+    let mut state = held.step_mut()?;
+    step_access(&mut state, body).ok_or(Error::InvalidState)
+}
+
+/// End the step open on `cycle` of `set`, which the caller answered with `answer`: a
+/// success sends what the step staged, a failure returns its loans unsent (§6.3 of
+/// `docs/execution-model/cycles.md`). Returns what the step asks of the run.
+#[doc(hidden)]
+pub fn cycle_step_close(
+    set: &crate::waitset::HyphaWaitSet,
+    cycle: super::CycleId,
+    answer: CallbackAction,
+) -> CallbackAction {
+    let Ok(held) = set.cycle(cycle) else {
+        return CallbackAction::Fail(Error::InvalidState);
+    };
+    step_end(&held, set, Some(answer))
 }
 
 /// The first half of a step: drain the inputs, capture, and open the step in `state`.
 ///
 /// # Errors
 /// The action that fails the run, when the step does not begin: nothing is open then.
-fn begin_step(state: &mut CycleStep, call: StepCall) -> Result<(), CallbackAction> {
-    if state.callback.is_none() {
-        // COVERAGE: the callback is `None` only while its cycle drops (`Drop for Cycle`), and
-        // nothing ticks a cycle that is dropping.
-        return Err(CallbackAction::Fail(Error::InvalidState));
-    }
+fn begin_step(state: &mut CycleStep, call: StepCall) -> Result<StepStart, CallbackAction> {
     let replay_cut = call.replay_cut();
     // A replay or triggered step finds its inputs drained by the dispatcher.
     let trigger_step = call.trigger_step();
@@ -247,17 +275,23 @@ fn begin_step(state: &mut CycleStep, call: StepCall) -> Result<(), CallbackActio
         is_replay,
         triggered: trigger_step.is_some(),
         latch: StepLatch::default(),
-        answer: None,
-        returned_at: None,
+        called_at: hypha_time::steady_now().nanos(),
     });
-    Ok(())
+    let time = state
+        .open
+        .as_ref()
+        .and_then(|open| open.iteration.as_ref().ok())
+        .map(|iteration| abi_time(iteration.time()));
+    Ok(StepStart { time, step_nanos })
 }
 
-/// The middle of a step: call the SDK step on the views of the open step, if its capture
-/// succeeded. What it latched stays in the open step for [`end_step`].
-fn run_handler(state: &mut CycleStep) {
+/// The middle of a step: call `body` on the views of the open step, if its capture
+/// succeeded; `None` otherwise. What it latched stays in the open step for [`end_step`].
+fn step_access<R>(
+    state: &mut CycleStep,
+    body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
+) -> Option<R> {
     let CycleStep {
-        callback,
         runtime,
         inputs,
         input_options,
@@ -268,19 +302,10 @@ fn run_handler(state: &mut CycleStep) {
         open,
         ..
     } = state;
-    let Some(open) = open.as_mut() else {
-        // COVERAGE: `begin_step` opened the step just before and nothing took it.
-        return;
-    };
+    let open = open.as_mut()?;
     let Ok(iteration) = &open.iteration else {
-        return;
+        return None;
     };
-    let _step_time = hypha_time::StepTimeGuard::hold(open.step_nanos);
-    let Some(step) = callback.as_deref_mut() else {
-        // COVERAGE: `begin_step` found the callback; nothing takes it in between.
-        return;
-    };
-    let abi_time = abi_time(iteration.time());
     let (captures, mut budget) = runtime.open_parts(iteration);
     let mut frame = StepFrame {
         inputs,
@@ -290,23 +315,14 @@ fn run_handler(state: &mut CycleStep) {
         is_replay: open.is_replay,
         triggered: open.triggered,
     };
-    let returned_at = &mut open.returned_at;
-    let answer = open.latch.access(
+    Some(open.latch.access(
         &mut frame,
         captures,
         emissions,
         CycleOutputs::Live(outputs),
         &mut budget,
-        |image, emission| {
-            let called_at = hypha_time::steady_now().nanos();
-            let answer = step.step(image, &abi_time, emission);
-            let returned = hypha_time::steady_now().nanos();
-            *returned_at = Some(returned);
-            // The monotonic clock never runs back, so the difference is never negative.
-            (answer, u64::try_from(returned.saturating_sub(called_at)).unwrap_or(0))
-        },
-    );
-    open.answer = Some(answer);
+        body,
+    ))
 }
 
 /// The last half of a step: close the step, send what it staged, apply what it changed in
@@ -315,6 +331,7 @@ fn end_step(
     cycle: &Cycle,
     set: &crate::waitset::HyphaWaitSet,
     state: &mut CycleStep,
+    answer: Option<CallbackAction>,
 ) -> CallbackAction {
     let CycleStep {
         runtime,
@@ -329,16 +346,21 @@ fn end_step(
         deadline_request,
         ..
     } = state;
-    let Some(OpenStep {
-        iteration, timing, step_nanos, is_replay, latch, answer, returned_at, ..
-    }) = open.take()
+    let Some(OpenStep { iteration, timing, step_nanos, is_replay, latch, called_at, .. }) =
+        open.take()
     else {
         // COVERAGE: `begin_step` opens the step before every `end_step`.
         return CallbackAction::Fail(Error::InvalidState);
     };
     let _step_time = hypha_time::StepTimeGuard::hold(step_nanos);
     let replay_cut_nanos = timing.replay_cut_nanos;
-    let step_outcome = answer.map(|answer| latch.close(answer, lent));
+    // A step whose capture failed ran no work: whatever the caller answers is moot.
+    let answer = answer.filter(|_| iteration.is_ok());
+    let returned_at = answer.is_some().then(|| hypha_time::steady_now().nanos());
+    // The monotonic clock never runs back, so the difference is never negative.
+    let duration_nanos = returned_at
+        .map_or(0, |returned| u64::try_from(returned.saturating_sub(called_at)).unwrap_or(0));
+    let step_outcome = answer.map(|answer| latch.close((answer, duration_nanos), lent));
     let result = match iteration {
         Err(status) => Err(status),
         Ok(iteration) => {
@@ -404,7 +426,6 @@ fn step_result(
     if let Some(error) = end.error {
         return Err(error);
     }
-    // An unknown action of a C step is refused where it returns ([`CallbackAction::of_step`]).
     match end.answer.0 {
         CallbackAction::Continue => Ok(()),
         CallbackAction::ContinueAfter(_) | CallbackAction::Stop | CallbackAction::StopAfter(_) => {
@@ -415,19 +436,27 @@ fn step_result(
     }
 }
 
-/// One tick of the committed cycle `cycle` of `set`, without a `WaitSet` run. Not part
-/// of the C ABI: `hypha_ffi` wraps it for its tests and its cycle benchmark.
+/// One step of the committed cycle `cycle` of `set`, without a `WaitSet` run, with `body` as
+/// the caller's work on its views and time. Not part of the C ABI: node tests use it.
 #[doc(hidden)]
 pub fn cycle_tick(
     set: &crate::waitset::HyphaWaitSet,
     cycle: super::CycleId,
     missed_periods: u64,
+    body: impl FnOnce(&ImageView<'_>, &HyphaCycleTime, &mut EmissionView<'_, '_>) -> CallbackAction,
 ) -> CallbackAction {
+    let start = match cycle_step_open(set, cycle, missed_periods) {
+        Ok(start) => start,
+        Err(action) => return action,
+    };
+    let _step_time = hypha_time::StepTimeGuard::hold(start.step_nanos);
+    let answer = start.time.and_then(|time| {
+        cycle_step_access(set, cycle, |image, emission| body(image, &time, emission)).ok()
+    });
     let Ok(held) = set.cycle(cycle) else {
         return CallbackAction::Fail(Error::InvalidState);
     };
-    // Outside a run there is no deadline: the step sees 0, as before its first run-loop step.
-    cycle_timer_tick(&held, set, StepCall::Host { scheduled_nanos: 0, missed_periods })
+    step_end(&held, set, answer)
 }
 
 /// Call `body` with the image of `captures` and an emission view onto `outputs`, then

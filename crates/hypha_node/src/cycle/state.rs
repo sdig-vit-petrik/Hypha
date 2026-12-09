@@ -7,11 +7,10 @@ use std::sync::{Arc, Mutex, Weak};
 use hypha_cycle::StagedMessage;
 use hypha_wire::ros_time::check_clock_value;
 
-use super::image::{EmissionView, ImageView, OutputBuffer};
+use super::image::OutputBuffer;
 use super::source::CycleInputSource;
 use super::types::{
     HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth,
-    HyphaCycleTime,
 };
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
@@ -21,18 +20,6 @@ use hypha_core::introspection::IntrospectionRow;
 /// Names one cycle of a `WaitSet`: never zero, and never the id of another cycle of
 /// that `WaitSet`, live or destroyed.
 pub type CycleId = u64;
-
-/// The step of a cycle and its context, owned by the cycle until its destruction. Its
-/// drop releases the context, once, after no step can run again.
-pub trait CycleStepHandler: Send {
-    /// Run one step on the frozen `image`, at `time`, staging its messages in `emission`.
-    fn step(
-        &mut self,
-        image: &ImageView<'_>,
-        time: &HyphaCycleTime,
-        emission: &mut EmissionView<'_, '_>,
-    ) -> crate::status::CallbackAction;
-}
 
 /// What any thread may read of one cycle, while a step runs too. `hypha_cycle_health`
 /// and `hypha_cycle_binding` read it without the `WaitSet`.
@@ -125,8 +112,6 @@ pub(crate) struct CycleStep {
     /// The listener registrations that wake a triggered cycle, one per trigger stream.
     /// Empty for a rate cycle.
     pub(crate) trigger_attachments: Vec<HyphaAttachmentId>,
-    /// The step callback with its context. `None` only while the cycle drops.
-    pub(crate) callback: Option<Box<dyn CycleStepHandler>>,
     pub(crate) runtime: hypha_cycle::CycleRuntime,
     pub(crate) inputs: Vec<Arc<CycleInputSource>>,
     pub(crate) input_options: Vec<HyphaCycleBindingOptions>,
@@ -195,13 +180,6 @@ impl Cycle {
 /// A publisher exclusively owned by one cycle output binding.
 pub(crate) struct CycleOutput {
     pub(crate) publisher: Box<HyphaPublisher>,
-}
-
-impl Drop for Cycle {
-    /// Releases the callback context once, before the rest of the cycle goes.
-    fn drop(&mut self) {
-        drop(self.step.get_mut().callback.take());
-    }
 }
 
 /// The driver settings of an uncommitted cycle.

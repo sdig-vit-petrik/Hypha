@@ -31,15 +31,32 @@ use super::{
 use crate::backend::waitset::{Next as NativeNext, RunLoop, WaitSet};
 use crate::status::CallbackAction;
 
-/// The source of work tokens: a token names one item of one run of one `WaitSet`, never 0.
+/// The source of work tokens: a token names one item of one run of one `WaitSet`, or one
+/// step of the step harness, never 0.
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
-/// One item of work a run hands out: a sample to take or a timer period to serve. It owns
-/// what it holds, so a sample stays valid until the item is given to [`waitset_done`].
+/// A new token, which no other item or step has had in this process.
+#[must_use]
+pub fn mint_token() -> u64 {
+    NEXT_TOKEN.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Whether `token` was ever minted: false for zero and for a number no item or step has had.
+#[must_use]
+pub fn token_was_minted(token: u64) -> bool {
+    token != 0 && token < NEXT_TOKEN.load(Ordering::Relaxed)
+}
+
+/// One item of work a run hands out: a sample to take, a timer period to serve or a cycle step
+/// to run. It owns what it holds, so a sample stays valid until the item is given to
+/// [`waitset_done`].
 pub struct Work {
     token: u64,
-    /// A sample or a timer item; a step never leaves the run.
+    /// A sample, a timer or a step the caller works on; a step with no work stays in the run.
     item: WorkItem,
+    /// Holds the framework time of a step on the thread until the step is done.
+    #[expect(dead_code, reason = "held for its drop, which restores the thread's time")]
+    step_time: Option<hypha_time::StepTimeGuard>,
 }
 
 /// What a [`Work`] item is, borrowed from it.
@@ -51,6 +68,14 @@ pub enum WorkKind<'a> {
     Timer {
         /// The periods missed since the previous call; not a running total.
         missed_periods: u64,
+    },
+    /// One step of a cycle. The caller reads its image and stages its messages with
+    /// [`cycle_step_access`](crate::cycle::cycle_step_access), then gives the item back.
+    Step {
+        /// The cycle the step belongs to.
+        cycle: crate::cycle::CycleId,
+        /// The time of the step.
+        time: crate::cycle::HyphaCycleTime,
     },
 }
 
@@ -70,6 +95,9 @@ impl Work {
     /// What the item is.
     #[must_use]
     pub fn kind(&self) -> WorkKind<'_> {
+        if let Some((cycle, time, _)) = self.item.step() {
+            return WorkKind::Step { cycle, time };
+        }
         self.item.sample().map_or_else(
             || WorkKind::Timer { missed_periods: self.item.missed() },
             |sample| WorkKind::Sample(super::work::sample_delivery(sample)),
@@ -129,9 +157,9 @@ impl Cursor {
 
 /// What [`run_next`] hands out.
 enum RunStep {
-    /// A step of a cycle: run it here, then give it to [`run_done`].
+    /// A step with no work for the caller (its capture failed): finish it here.
     Step(WorkItem),
-    /// A sample or a timer period, for the caller.
+    /// A sample, a timer period or a step, for the caller.
     Work(Work),
     /// The run is over, with the native report.
     End(RunReport),
@@ -195,11 +223,16 @@ fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
             }
             if let Some(open) = cursor.call {
                 let decision = match dispatcher.advance() {
-                    Ok(Some(item @ WorkItem::Step(_))) => return RunStep::Step(item),
+                    Ok(Some(item @ WorkItem::Step(_))) if item.step().is_none() => {
+                        return RunStep::Step(item);
+                    }
                     Ok(Some(item)) => {
-                        let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+                        let token = mint_token();
                         cursor.item = Some(token);
-                        return RunStep::Work(Work { token, item });
+                        let step_time = item
+                            .step()
+                            .map(|(_, _, step_nanos)| hypha_time::StepTimeGuard::hold(step_nanos));
+                        return RunStep::Work(Work { token, item, step_time });
                     }
                     Ok(None) => Progression::Continue,
                     Err(decision) => decision,
@@ -242,12 +275,11 @@ fn finish_item(
     }
 }
 
-/// Run the step `item` of the open run of `set` on this thread, then finish it.
+/// Finish the step `item` of the open run of `set`, which has no work for the caller.
 ///
 /// # Errors
 /// As [`run_next`].
 fn run_step(set: &HyphaWaitSet, item: WorkItem) -> Result<(), Error> {
-    with_run(set, |dispatcher, _, _| dispatcher.run(&item))?;
     run_done(set, item, CallbackAction::Continue)
 }
 

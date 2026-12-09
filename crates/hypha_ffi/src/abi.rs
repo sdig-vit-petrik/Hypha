@@ -84,18 +84,6 @@ same_as_node!(HYPHA_CONFIG_VALUE_TEXT, parameter_parse);
 pub const HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS: u64 = 5_000_000_000;
 same_as_node!(HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, subscriber);
 
-/// What the callback asks the run loop to do next.
-pub const HYPHA_ACTION_CONTINUE: u32 = 0;
-same_as_node!(HYPHA_ACTION_CONTINUE, waitset);
-
-/// Stop the run and report a requested stop.
-pub const HYPHA_ACTION_STOP: u32 = 1;
-same_as_node!(HYPHA_ACTION_STOP, waitset);
-
-/// Stop the run and report a failure.
-pub const HYPHA_ACTION_FAIL: u32 = 2;
-same_as_node!(HYPHA_ACTION_FAIL, waitset);
-
 /// Why a run returned.
 pub const HYPHA_RUN_REASON_STOPPED: u32 = 0;
 same_as_node!(HYPHA_RUN_REASON_STOPPED, waitset);
@@ -120,3 +108,6 @@ pub const HYPHA_WORK_TIMER: u32 = 2;
 
 /// The run is over: `HyphaWork::report` tells how.
 pub const HYPHA_WORK_END: u32 = 3;
+
+/// A work item of a run: one step of a cycle.
+pub const HYPHA_WORK_STEP: u32 = 4;

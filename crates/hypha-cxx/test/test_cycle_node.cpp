@@ -862,9 +862,7 @@ TEST(CycleStamp, AnInvalidStampFailsTheIterationBeforeTheStep)
     raw.message_stamp_valid = 0;
     raw.message_stamp_nanos = -1;
 
-    const HyphaCallbackResult result = runner.invoke(nullptr, raw, nullptr);
-    EXPECT_EQ(result.action, HYPHA_ACTION_FAIL);
-    EXPECT_EQ(result.status, static_cast<int32_t>(HYPHA_STATUS_INVALID_STATE));
+    EXPECT_EQ(runner.invoke(0, raw), HYPHA_STATUS_INVALID_STATE);
     EXPECT_EQ(calls, 0);
 }
 
@@ -887,9 +885,7 @@ TEST(CycleStamp, AValidStampReachesTheStepAsRosTime)
     raw.message_stamp_valid = 1;
     raw.message_stamp_nanos = 7'000'000'000LL;
 
-    const HyphaCallbackResult result = runner.invoke(nullptr, raw, nullptr);
-    EXPECT_EQ(result.action, HYPHA_ACTION_CONTINUE);
-    EXPECT_EQ(result.status, static_cast<int32_t>(HYPHA_STATUS_OK));
+    EXPECT_EQ(runner.invoke(0, raw), HYPHA_STATUS_OK);
     EXPECT_EQ(secs, 7U);
 }
 

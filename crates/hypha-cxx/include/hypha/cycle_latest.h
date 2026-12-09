@@ -209,7 +209,7 @@ class Latest final : public Input<M>
         this->bindInputHeadless(cycle, false);
     }
 
-    ::HyphaStatus capture(const HyphaCycleImage* image) override
+    ::HyphaStatus capture(HyphaStep image) override
     {
         HyphaCycleBindingView view{};
         const ::HyphaStatus   status = hypha_cycle_image_binding(image, this->index_, &view);
@@ -254,7 +254,7 @@ class Latest final : public Input<M>
         return this->captureSupervised(image, alive, view);
     }
 
-    ::HyphaStatus captureHeld(const HyphaCycleImage* image, const HyphaCycleHeldReport& report)
+    ::HyphaStatus captureHeld(HyphaStep image, const HyphaCycleHeldReport& report)
     {
         this->heldReport_ = report;
         this->fresh_ = false;

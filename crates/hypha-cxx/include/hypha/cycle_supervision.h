@@ -30,8 +30,8 @@ class InputSupervision
     /// has no topic key.
     InputSupervision(std::string name, bool readsSource);
 
-    /// @brief The image of the current step, or nullptr outside the step.
-    const HyphaCycleImage* image() const
+    /// @brief The current step, or zero outside it.
+    HyphaStep image() const
     {
         return this->image_;
     }
@@ -81,8 +81,7 @@ class InputSupervision
 
     /// @brief Keep @p image and @p captured, the view of input @p index after its capture,
     ///        for this step: view() reads it.
-    void
-    capture(const HyphaCycleImage* image, uint32_t index, const HyphaCycleBindingView& captured);
+    void capture(HyphaStep image, uint32_t index, const HyphaCycleBindingView& captured);
 
     /// @brief The image is valid only inside the step. Called after the step.
     void endStep();
@@ -102,18 +101,18 @@ class InputSupervision
   private:
     friend class testing::StepHarness;
 
-    std::string            name_;
-    bool                   readsSource_{false};
-    bool                   bound_{false};
-    uint32_t               index_{0};
-    const HyphaCycleImage* image_{nullptr};
-    HyphaCycleBindingView  view_{};
-    ::HyphaStatus          viewStatus_{HYPHA_STATUS_OK};
-    std::string            detail_;
-    int64_t                silenceNanos_{0};
-    bool                   decided_{false};
-    bool                   untimed_{false};
-    HyphaStepCycle*        stepCycle_{nullptr};
+    std::string           name_;
+    bool                  readsSource_{false};
+    bool                  bound_{false};
+    uint32_t              index_{0};
+    HyphaStep             image_{0};
+    HyphaCycleBindingView view_{};
+    ::HyphaStatus         viewStatus_{HYPHA_STATUS_OK};
+    std::string           detail_;
+    int64_t               silenceNanos_{0};
+    bool                  decided_{false};
+    bool                  untimed_{false};
+    HyphaStepCycle*       stepCycle_{nullptr};
 };
 
 }  // namespace detail

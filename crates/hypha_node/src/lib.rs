@@ -42,20 +42,17 @@ pub mod status;
 pub mod subscriber;
 pub mod timeline;
 pub mod waitset;
-pub use waitset::{
-    HyphaAttachmentId, HyphaCallbackResult, HyphaContextRelease, HyphaWaitSet,
-    HyphaWaitSetRunReport, WaitSetId,
-};
+pub use waitset::{HyphaAttachmentId, HyphaWaitSet, HyphaWaitSetRunReport, WaitSetId};
 
 pub use config::HyphaConfig;
 pub use cycle::{
     HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE,
     HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
     HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
-    HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleEmission, HyphaCycleHealth,
-    HyphaCycleHeldReport, HyphaCycleImage, HyphaCycleInputMode, HyphaCycleSampleView,
-    HyphaCycleStep, HyphaCycleTime, HyphaInputSource, HyphaInputSupervisionRequest,
-    HyphaInputSupervisionResult, HyphaSupervisionLimits, HyphaSupervisionReport,
+    HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
+    HyphaCycleInputMode, HyphaCycleSampleView, HyphaCycleTime, HyphaInputSource,
+    HyphaInputSupervisionRequest, HyphaInputSupervisionResult, HyphaStep, HyphaSupervisionLimits,
+    HyphaSupervisionReport,
 };
 
 pub use fieldbus::{

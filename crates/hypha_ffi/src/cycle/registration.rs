@@ -1,68 +1,73 @@
 //! The C ABI wrappers of `hypha_node::cycle` registration, input sources and supervision.
 
-use std::os::raw::{c_char, c_void};
+use std::os::raw::c_char;
 use std::sync::Arc;
 
-use super::{CycleTarget, HyphaCycle};
+use super::{CycleTarget, HyphaCycle, close_steps_of_cycle};
 use crate::boundary::{
     borrow_str, handle_ref, read_in, require_non_null, take_box, try_guard, write_out, write_text,
 };
-use crate::callbacks::CStep;
 use crate::waitset::waitset_here;
+use hypha_node::last_error::{clear, refuse};
 use hypha_node::safe::{
     HyphaInputSource, HyphaPublisher, HyphaSubscriber, HyphaWaitSet, cycle_bind_input,
     cycle_bind_input_supervision, cycle_bind_output, cycle_commit, cycle_create, cycle_destroy,
-    cycle_set_class_based, cycle_set_trigger, input_source_create, input_source_destroy,
+    cycle_set_class_based, cycle_set_trigger, cycle_snapshots, input_source_create,
+    input_source_destroy,
 };
 use hypha_node::status::HyphaStatus;
 use hypha_node::{
-    HyphaContextRelease, HyphaCycleBindingOptions, HyphaCycleStep, HyphaInputSupervisionRequest,
-    HyphaInputSupervisionResult,
+    HyphaCycleBindingOptions, HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
 };
 
-/// Create an uncommitted cycle registration, owned by `waitset`.
+/// Create an uncommitted cycle registration in `waitset`, and write its handle to `out` and
+/// its id to `out_id`, both zero first so that a refusal leaves zero. The caller owns the
+/// handle and frees it with `hypha_cycle_destroy`, also after the node's destruction. The id
+/// is the `cycle` of the `HYPHA_WORK_STEP` items of the cycle. The steps of a committed cycle
+/// come out of `hypha_waitset_next`.
 ///
-/// `*out` is borrowed: the `WaitSet` destroys the cycle, its callback context and handle
-/// when it is destroyed; `hypha_cycle_destroy` releases it earlier. A refused create
-/// leaves `context` to the caller. `period_nanos` is at most `i64::MAX`; zero makes a
-/// triggered cycle, which needs `hypha_cycle_set_trigger` before `hypha_cycle_commit`.
-/// `InvalidArgument`: a name another cycle of the `WaitSet` holds. `InvalidState`: a
-/// running `WaitSet`.
+/// `period_nanos` is at most `i64::MAX`; zero makes a triggered cycle, which needs
+/// `hypha_cycle_set_trigger` before `hypha_cycle_commit`. `InvalidArgument`: a null
+/// `waitset`, `name`, `out` or `out_id`, an empty name or one another cycle of the `WaitSet`
+/// holds. `InvalidState`: a running `WaitSet`.
 ///
 /// # Safety
 /// `waitset` is null or a live `WaitSet` handle. `name` is null or points to `name_len`
-/// readable bytes. `out` is null or writable. `context` is what `callback` and `release`
-/// expect.
+/// readable bytes. `out` and `out_id` are null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_create(
     waitset: *mut HyphaWaitSet,
     name: *const c_char,
     name_len: usize,
     period_nanos: u64,
-    callback: HyphaCycleStep,
-    context: *mut c_void,
-    release: HyphaContextRelease,
     out: *mut *mut HyphaCycle,
+    out_id: *mut u64,
 ) -> HyphaStatus {
     try_guard(|| {
-        if callback.is_none() {
-            return Err(HyphaStatus::InvalidArgument);
-        }
+        clear();
+        // SAFETY: `out` and `out_id` are null or writable storage for one value (`# Safety` of
+        // this function).
+        unsafe { write_out(out, std::ptr::null_mut()) }
+            .map_err(|status| refuse(status, "the handle output is null"))?;
+        // SAFETY: as above.
+        unsafe { write_out(out_id, 0) }
+            .map_err(|status| refuse(status, "the id output is null"))?;
         // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
         // function).
-        let name = unsafe { borrow_str(name, name_len) }?;
-        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, std::ptr::null_mut()) }?;
-        // `cycle_create` clears the last error and refuses the name and the period; a claim
-        // refused for another thread records its own reason.
+        let name = unsafe { borrow_str(name, name_len) }
+            .map_err(|status| refuse(status, "the name is null or not UTF-8"))?;
         // SAFETY: `waitset` is null or a live `WaitSet` handle, live for the call (`# Safety`
         // of this function).
-        let set = unsafe { waitset_here(waitset) }?;
-        let mut handle = std::ptr::null_mut();
-        let adopt = CStep::adopter(callback, context, release, waitset, &mut handle);
-        cycle_create(&set, name, period_nanos, adopt)?;
-        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, handle) }
+        let set = unsafe { waitset_here(waitset) }
+            .map_err(|status| refuse(status, "the WaitSet is null or in use on another thread"))?;
+        let created = cycle_create(&set, name, period_nanos)
+            .and_then(|id| cycle_snapshots(&set, id).map(|snapshots| (id, snapshots)))
+            .map_err(|error| refuse(HyphaStatus::from(error), "the WaitSet refused the cycle"))?;
+        let handle = Box::into_raw(Box::new(HyphaCycle::new(&set, created.0, created.1)));
+        // SAFETY: as above.
+        unsafe { write_out(out, handle) }?;
+        // SAFETY: as above.
+        unsafe { write_out(out_id, created.0) }
     })
 }
 
@@ -280,22 +285,32 @@ pub unsafe extern "C" fn hypha_cycle_commit(cycle: *mut HyphaCycle) -> HyphaStat
     })
 }
 
-/// Destroy a cycle before its `WaitSet`: release its callback context, publishers and
-/// source references and free the handle. A running `WaitSet` refuses with
-/// `InvalidState` and changes nothing. A destroyed `WaitSet` destroys its cycles.
-/// Destroying a clock driver, or its `WaitSet`, turns process simulated time off.
+/// Destroy a cycle: release its publishers and source references, free the handle, and
+/// drop its open step, if any. A running `WaitSet` refuses with `InvalidState` and changes
+/// nothing: the caller still owns the handle and destroys it again after the run. After the
+/// node's destruction the cycle is gone already, and this frees the handle alone. Destroying
+/// a clock driver turns process simulated time off. Null: `InvalidArgument`.
 ///
 /// # Safety
-/// `cycle` must be a live handle.
+/// `cycle` must be a handle from `hypha_cycle_create` that is not destroyed yet.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_destroy(cycle: *mut HyphaCycle) -> HyphaStatus {
     try_guard(|| {
+        clear();
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
-        let target = unsafe { CycleTarget::of(cycle) }?;
-        // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
-        // function).
-        let (set, cycle) = unsafe { target.waitset() }?;
-        Ok(cycle_destroy(&set, cycle)?)
+        let target = unsafe { CycleTarget::of(cycle) }
+            .map_err(|status| refuse(status, "the cycle handle is null"))?;
+        if target.is_alive() {
+            // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of
+            // this function).
+            let (set, id) = unsafe { target.waitset() }?;
+            cycle_destroy(&set, id)
+                .map_err(|error| refuse(HyphaStatus::from(error), "the cycle was not destroyed"))?;
+            close_steps_of_cycle(set.id(), id);
+        }
+        // SAFETY: from `Box::into_raw` in `hypha_cycle_create`, and the caller uses it no more.
+        drop(unsafe { take_box(cycle) });
+        Ok(())
     })
 }
 

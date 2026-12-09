@@ -93,7 +93,8 @@ fn a_clock_sample_wakes_a_waiting_cycle_on_simulated_time() {
         run_pulled(set, Some(HANG_LIMIT))
     });
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "the clock did not wake the run");
-    assert_eq!(cycle.steps(), 1);
+    // The stop lands after the first step; the catch-up steps of its turn may still run.
+    assert!(cycle.steps() >= 1);
 }
 
 #[test]

@@ -11,11 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hypha_core::port::TopicSpec;
-use hypha_node::cycle::HyphaCycleTime;
 use hypha_node::safe::{
-    self, CallbackAction, CycleSnapshots, CycleStepHandler, EmissionView,
-    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, ImageView, QosRequest,
-    SubscriberIdentity, SubscriberSettings, node_create, subscribe_typed, subscriber_counters,
+    self, CallbackAction, CycleId, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber,
+    HyphaWaitSet, QosRequest, SubscriberIdentity, SubscriberSettings, node_create, subscribe_typed,
+    subscriber_counters,
 };
 use hypha_node::{
     HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HyphaCycleBindingOptions, HyphaCycleInputMode,
@@ -31,24 +30,19 @@ const OTHER_MD5: &str = "f79835def461350458ead76f07016dd7";
 /// How long the test waits for a frame to cross the transport before it calls it lost.
 const HANG_LIMIT: Duration = Duration::from_secs(60);
 
-/// A step that records what its input holds.
-struct Observer {
-    verdicts: Arc<Mutex<Vec<u32>>>,
-    steps: Arc<AtomicU64>,
-}
-
-impl CycleStepHandler for Observer {
-    fn step(
-        &mut self,
-        image: &ImageView<'_>,
-        _time: &HyphaCycleTime,
-        _emission: &mut EmissionView<'_, '_>,
-    ) -> CallbackAction {
+/// One tick whose step records what its input holds.
+fn observe(
+    set: &HyphaWaitSet,
+    cycle: CycleId,
+    verdicts: &Mutex<Vec<u32>>,
+    steps: &AtomicU64,
+) -> CallbackAction {
+    safe::cycle_tick(set, cycle, 0, |image, _time, _emission| {
         let view = safe::image_binding(image, 0).expect("the input");
-        self.verdicts.lock().expect("verdicts").push(view.health.capture.verdict);
-        self.steps.fetch_add(1, Ordering::SeqCst);
+        verdicts.lock().expect("verdicts").push(view.health.capture.verdict);
+        steps.fetch_add(1, Ordering::SeqCst);
         CallbackAction::Continue
-    }
+    })
 }
 
 fn mismatches(subscriber: &HyphaSubscriber) -> u64 {
@@ -84,10 +78,7 @@ fn a_refused_frame_is_counted_and_never_reaches_the_step_of_either_drain() {
             .map_err(|(error, _)| error)
             .expect("a source");
         let (verdicts, steps) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicU64::new(0)));
-        let observer = Observer { verdicts: Arc::clone(&verdicts), steps: Arc::clone(&steps) };
-        let adopt =
-            move |_, _: &Arc<CycleSnapshots>| -> Box<dyn CycleStepHandler> { Box::new(observer) };
-        let cycle = safe::cycle_create(set, "refused", 10_000_000, Some(adopt)).expect("a cycle");
+        let cycle = safe::cycle_create(set, "refused", 10_000_000).expect("a cycle");
         let options = HyphaCycleBindingOptions {
             mode: mode as u32,
             max_samples_per_iteration: 1,
@@ -111,12 +102,16 @@ fn a_refused_frame_is_counted_and_never_reaches_the_step_of_either_drain() {
         // Each tick drains the input before its step. The frame crosses the transport on its
         // own time; the test waits for the count, not for a time.
         let refused = wait_until(HANG_LIMIT, || {
-            assert_eq!(safe::cycle_tick(set, cycle, 0), CallbackAction::Continue, "{mode:?}");
+            assert_eq!(
+                observe(set, cycle, &verdicts, &steps),
+                CallbackAction::Continue,
+                "{mode:?}"
+            );
             mismatches(&reader) > 0
         });
         assert!(refused, "{mode:?}: the wrong frame was not refused");
         assert_eq!(mismatches(&reader), 1, "{mode:?}");
-        assert_eq!(safe::cycle_tick(set, cycle, 0), CallbackAction::Continue, "{mode:?}");
+        assert_eq!(observe(set, cycle, &verdicts, &steps), CallbackAction::Continue, "{mode:?}");
         let ran = usize::try_from(steps.load(Ordering::SeqCst)).expect("a few steps");
         let seen = verdicts.lock().expect("verdicts").clone();
         assert_eq!(seen, vec![HYPHA_CYCLE_VERDICT_NEVER_ARRIVED; ran], "{mode:?}");

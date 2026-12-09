@@ -86,3 +86,24 @@ pub(crate) unsafe fn run_idle(
     // SAFETY: as the caller guarantees.
     unsafe { run_with(waitset, limit_nanos, |_| HyphaStatus::Ok) }
 }
+
+/// Run `waitset` in 10 ms slices, serving each item with `serve`, until `done` holds; false
+/// when only a hang would end it.
+///
+/// # Safety
+/// `waitset` is live.
+pub(crate) unsafe fn run_until_serving(
+    waitset: *mut HyphaWaitSet,
+    mut done: impl FnMut() -> bool,
+    mut serve: impl FnMut(&HyphaWork) -> HyphaStatus,
+) -> bool {
+    let began = std::time::Instant::now();
+    while !done() {
+        if began.elapsed() >= super::HANG_LIMIT {
+            return false;
+        }
+        // SAFETY: as the caller guarantees.
+        unsafe { run_with(waitset, 10_000_000, &mut serve) };
+    }
+    true
+}

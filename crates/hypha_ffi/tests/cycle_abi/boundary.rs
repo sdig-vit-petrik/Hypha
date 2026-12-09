@@ -12,57 +12,35 @@ fn a_cycle_call_refuses_each_null_or_invalid_argument() {
     // null, and each call is refused before it reads a null one.
     unsafe {
         let input = source(rig.waitset, rig.subscriber);
-        let cycle = super::common::cycle::create(
-            rig.waitset,
-            "args",
-            10_000_000,
-            Some(empty_step),
-            ptr::null_mut(),
-        );
+        let cycle = super::common::cycle::create(rig.waitset, "args", 10_000_000);
         let options =
             HyphaCycleBindingOptions { mode: 0, max_samples_per_iteration: 1, optional: 0 };
         let name = c"args_other";
-        let (mut out, mut index) = (ptr::null_mut(), 0_u32);
+        let (mut out, mut index, mut id) = (ptr::null_mut(), 0_u32, 0_u64);
         let mut health = HyphaCycleHealth::default();
         let refused = [
             (
                 "create, a null name",
-                hypha_cycle_create(
-                    rig.waitset,
-                    ptr::null(),
-                    4,
-                    1,
-                    Some(empty_step),
-                    ptr::null_mut(),
-                    None,
-                    &raw mut out,
-                ),
-            ),
-            (
-                "create, no step",
-                hypha_cycle_create(
-                    rig.waitset,
-                    name.as_ptr(),
-                    10,
-                    1,
-                    None,
-                    ptr::null_mut(),
-                    None,
-                    &raw mut out,
-                ),
+                hypha_cycle_create(rig.waitset, ptr::null(), 4, 1, &raw mut out, &raw mut id),
             ),
             (
                 "create, a null out",
+                hypha_cycle_create(rig.waitset, name.as_ptr(), 10, 1, ptr::null_mut(), &raw mut id),
+            ),
+            (
+                "create, a null id",
                 hypha_cycle_create(
                     rig.waitset,
                     name.as_ptr(),
                     10,
                     1,
-                    Some(empty_step),
-                    ptr::null_mut(),
-                    None,
+                    &raw mut out,
                     ptr::null_mut(),
                 ),
+            ),
+            (
+                "create, an empty name",
+                hypha_cycle_create(rig.waitset, name.as_ptr(), 0, 1, &raw mut out, &raw mut id),
             ),
             ("class flag past one", hypha_cycle_set_class_based(cycle, 2)),
             (
@@ -95,7 +73,8 @@ fn a_cycle_call_refuses_each_null_or_invalid_argument() {
         for (call, status) in refused {
             assert_eq!(status, HyphaStatus::InvalidArgument, "{call}");
         }
-        assert!(out.is_null(), "a refused create writes no handle");
+        assert!((out.is_null(), id) == (true, 0), "a refused create writes no handle or id");
+        assert!(!crate::common::last_error().is_empty(), "a refusal records its reason");
         assert_eq!(hypha_cycle_health(cycle, &raw mut health), HyphaStatus::Ok);
         assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
         assert_eq!(hypha_input_source_destroy(input), HyphaStatus::Ok);
@@ -109,13 +88,7 @@ fn a_refused_bind_leaves_the_handle_with_the_caller_and_writes_the_cleared_index
     // SAFETY: the rig's handles are live; the publisher changes owner only on the accepted bind.
     unsafe {
         let input = source(rig.waitset, rig.subscriber);
-        let cycle = super::common::cycle::create(
-            rig.waitset,
-            "owner",
-            10_000_000,
-            Some(empty_step),
-            ptr::null_mut(),
-        );
+        let cycle = super::common::cycle::create(rig.waitset, "owner", 10_000_000);
         let unknown =
             HyphaCycleBindingOptions { mode: u32::MAX, max_samples_per_iteration: 1, optional: 0 };
         let mut index = 999_u32;
@@ -152,14 +125,31 @@ fn a_source_is_destroyed_before_or_after_its_waitset() {
     }
 }
 
-/// The test tick of a cycle reports a handle it cannot reach as a failure of the run, not as
-/// a continued one.
+/// The test begin of a step reports a handle it cannot reach as a refusal.
 #[test]
-fn a_tick_of_a_null_cycle_fails_with_invalid_state() {
+fn a_tick_of_a_null_cycle_is_refused() {
     // SAFETY: null is the argument under test; the call reads nothing through it.
-    let result = unsafe { cycle_timer_tick(0, ptr::null_mut()) };
-    assert_eq!(result.action, HYPHA_ACTION_FAIL);
-    assert_eq!(result.status, HyphaStatus::InvalidState as i32);
+    let opened = unsafe { cycle_tick_open(ptr::null_mut(), 0) };
+    assert_eq!(opened.map(|_| ()), Err(HyphaStatus::InvalidArgument));
+}
+
+/// A handle outlives its node: the cycle goes with its `WaitSet`, every call but the destroy
+/// refuses, and the destroy frees the handle.
+#[test]
+fn a_cycle_handle_outlives_its_node_and_its_destroy_only_frees_it() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let node = create_node(&unique("cyc_handle_life"));
+    // SAFETY: `node` is live until destroyed below; the handle is destroyed once.
+    unsafe {
+        let waitset = create_waitset(node);
+        let cycle = super::common::cycle::create(waitset, "outlived", 10_000_000);
+        hypha_node_destroy(node);
+        assert_eq!(hypha_cycle_commit(cycle), HyphaStatus::InvalidState, "the WaitSet is gone");
+        assert!(crate::common::last_error().contains("gone"), "{}", crate::common::last_error());
+        let mut health = HyphaCycleHealth::default();
+        assert_eq!(hypha_cycle_health(cycle, &raw mut health), HyphaStatus::Ok);
+        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
+    }
 }
 
 /// A cycle input reads a named topic: a source over a pattern subscriber is refused with

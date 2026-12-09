@@ -3,9 +3,10 @@
 
 use super::*;
 use crate::common::cycle::{
-    bind_input, bind_output, binding, commit, health, image_binding, run_until, source,
+    bind_input, bind_output, binding, commit, health, image_binding, source,
 };
 use crate::common::emit_message;
+use crate::common::pull::run_until_serving;
 
 /// What the step saw, read by the test after the run.
 #[derive(Default)]
@@ -41,45 +42,38 @@ fn sample_view() -> HyphaCycleSampleView {
     }
 }
 
-extern "C" fn read_and_emit(
-    image: *const HyphaCycleImage,
-    _time: *const HyphaCycleTime,
-    emission: *mut HyphaCycleEmission,
-    context: *mut c_void,
-) -> HyphaCallbackResult {
-    // SAFETY: the context is the test's `Context`, alive until the cycle goes; the image and
-    // the emission are the ones of this step.
+/// The work of the step: read the image, stage a message, and try to bind an output.
+fn read_and_emit(context: &Context, step: HyphaStep) {
+    // SAFETY: the step is this one's; the handles of the context outlive the run.
     unsafe {
-        let context = &*context.cast::<Context>();
         let mut seen = context.seen.lock().expect("seen");
         if seen.binding.is_some() {
-            return CONTINUE;
+            return;
         }
-        seen.binding = Some(image_binding(image, 0));
+        seen.binding = Some(image_binding(step, 0));
         let mut view = HyphaCycleBindingView::default();
         seen.refused_bindings = vec![
-            hypha_cycle_image_binding(image, 99, &raw mut view),
-            hypha_cycle_image_binding(image, 0, ptr::null_mut()),
+            hypha_cycle_image_binding(step, 99, &raw mut view),
+            hypha_cycle_image_binding(step, 0, ptr::null_mut()),
         ];
         let mut sample = sample_view();
-        if hypha_cycle_image_sample(image, 0, 0, &raw mut sample) == HyphaStatus::Ok {
+        if hypha_cycle_image_sample(step, 0, 0, &raw mut sample) == HyphaStatus::Ok {
             seen.payload = std::slice::from_raw_parts(sample.payload, sample.payload_len).to_vec();
         }
         seen.refused_samples = vec![
-            hypha_cycle_image_sample(image, 0, 99, &raw mut sample),
-            hypha_cycle_image_sample(image, 99, 0, &raw mut sample),
-            hypha_cycle_image_held(image, 0, ptr::null_mut()),
-            hypha_cycle_image_held(image, 99, &raw mut sample),
+            hypha_cycle_image_sample(step, 0, 99, &raw mut sample),
+            hypha_cycle_image_sample(step, 99, 0, &raw mut sample),
+            hypha_cycle_image_held(step, 0, ptr::null_mut()),
+            hypha_cycle_image_held(step, 99, &raw mut sample),
         ];
-        if hypha_cycle_image_held(image, 0, &raw mut sample) == HyphaStatus::Ok {
+        if hypha_cycle_image_held(step, 0, &raw mut sample) == HyphaStatus::Ok {
             seen.held = std::slice::from_raw_parts(sample.payload, sample.payload_len).to_vec();
         }
-        seen.emitted = Some(emit_message(emission, 0, &[100, 101]));
+        seen.emitted = Some(emit_message(step, 0, &[100, 101]));
         let mut index = 99;
         seen.output_bind =
             Some(hypha_cycle_bind_output(context.pending, context.publisher, 1, &raw mut index));
     }
-    CONTINUE
 }
 
 #[test]
@@ -89,29 +83,22 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
     unsafe {
         let (output, _sub_out) = create_pubsub(rig.node, &format!("/{}", unique("exec_out")), 4);
         let (spare, _sub_spare) = create_pubsub(rig.node, &format!("/{}", unique("exec_spare")), 4);
-        let pending = super::common::cycle::create(
-            rig.waitset,
-            "pending",
-            10_000_000,
-            Some(empty_step),
-            ptr::null_mut(),
-        );
+        let pending = super::common::cycle::create(rig.waitset, "pending", 10_000_000);
         let context = Context { seen: Mutex::new(Seen::default()), pending, publisher: spare };
-        let context_pointer = (&raw const context).cast_mut().cast();
-        let cycle = super::common::cycle::create(
-            rig.waitset,
-            "exec",
-            10_000_000,
-            Some(read_and_emit),
-            context_pointer,
-        );
+        let cycle = super::common::cycle::create(rig.waitset, "exec", 10_000_000);
         let input = source(rig.waitset, rig.subscriber);
         bind_input(cycle, input, HyphaCycleInputMode::Latest, 1);
         bind_output(cycle, output, 1);
         commit(cycle);
         send_payload(rig.publisher, &[10, 20, 30, 40]);
         let stepped = || context.seen.lock().is_ok_and(|seen| seen.binding.is_some());
-        assert!(run_until(rig.waitset, stepped), "the cycle never stepped");
+        let serve = |work: &HyphaWork| {
+            if work.kind == HYPHA_WORK_STEP {
+                read_and_emit(&context, work.token);
+            }
+            HyphaStatus::Ok
+        };
+        assert!(run_until_serving(rig.waitset, stepped, serve), "the cycle never stepped");
 
         let seen = context.seen.lock().expect("seen");
         let view = seen.binding.expect("the step read").expect("binding 0");

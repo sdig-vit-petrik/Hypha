@@ -114,6 +114,7 @@ class Cycle
     bool                               startRefusedByConfiguration_{false};
     bool                               harnessLive_{false};
     HyphaCycle*                        cycle_{nullptr};
+    uint64_t                           id_{0};
     uint64_t                           generation_{0};
     std::shared_ptr<detail::CycleLink> link_;
 };
@@ -155,21 +156,20 @@ std::expected<void, std::string> Cycle::startBound(Node& node, HyphaWaitSet* wai
     std::shared_ptr<detail::CycleLink> link = std::make_shared<detail::CycleLink>();
     link->name = this->name_;
     link->ports = this->ports_;
-    std::unique_ptr<Runner> runner = std::make_unique<Runner>(std::move(step), link);
+    std::shared_ptr<Runner> runner = std::make_shared<Runner>(std::move(step), link);
+    uint64_t                id = 0;
     std::expected<HyphaCycle*, ::HyphaStatus> created = backend::createCycle(
-        waitset,
-        this->name_,
-        static_cast<uint64_t>(this->period_.nanos()),
-        &Runner::run,
-        runner.get(),
-        &detail::destroyCycleContext<Runner>
+        waitset, this->name_, static_cast<uint64_t>(this->period_.nanos()), id
     );
     if (!created) {
         return std::unexpected(detail::cycleFailure(this->name_, "", created.error()));
     }
-    static_cast<void>(runner.release());
+    // The runner serves the steps of the cycle until the cycle is released.
+    backend::registerCycle(id, [runner](HyphaStep step, const HyphaCycleTime& time) {
+        return runner->run(step, time);
+    });
     HyphaCycle*             raw = *created;
-    detail::CycleSetupGuard guard{raw};
+    detail::CycleSetupGuard guard{raw, id};
 
     const ::HyphaStatus classBased = hypha_cycle_set_class_based(raw, this->classBased_ ? 1 : 0);
     if (classBased != HYPHA_STATUS_OK) {
@@ -213,6 +213,7 @@ std::expected<void, std::string> Cycle::startBound(Node& node, HyphaWaitSet* wai
     }
     guard.release();
     this->cycle_ = raw;
+    this->id_ = id;
     this->generation_ = backend::sessionGeneration();
     this->link_ = link;
     this->started_ = true;

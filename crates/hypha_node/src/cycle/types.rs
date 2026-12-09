@@ -1,9 +1,5 @@
 //! C ABI value types of the cycle surface.
 
-use std::os::raw::c_void;
-
-use super::image::{HyphaCycleEmission, HyphaCycleImage};
-
 /// Freshness verdict: the capture clock has admitted no sample since the binding was
 /// created.
 pub const HYPHA_CYCLE_VERDICT_NEVER_ARRIVED: u32 = 0;
@@ -275,18 +271,10 @@ pub struct HyphaCycleBindingView {
     pub age_nanos: u64,
 }
 
-/// The SDK's one call for a cycle iteration.
-///
-/// # Safety
-/// Must not unwind. Image and emission views are valid only for this call.
-pub type HyphaCycleStep = Option<
-    extern "C" fn(
-        image: *const HyphaCycleImage,
-        time: *const HyphaCycleTime,
-        emission: *mut HyphaCycleEmission,
-        context: *mut c_void,
-    ) -> crate::waitset::HyphaCallbackResult,
->;
+/// Names the step a caller works on, from `hypha_waitset_next` (or the step harness) to its
+/// `hypha_waitset_done`: the `token` of a `HYPHA_WORK_STEP` item. The library checks it; zero
+/// names no step. The image and emission calls take it.
+pub type HyphaStep = u64;
 
 /// The C view of a cycle's health.
 impl From<hypha_cycle::CycleHealth> for HyphaCycleHealth {

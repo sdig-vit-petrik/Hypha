@@ -12,12 +12,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use hypha_node::cycle::{
-    CycleSnapshots, CycleStepHandler, EmissionView, HyphaCycleBindingOptions, HyphaCycleInputMode,
-    HyphaCycleTime, ImageView,
-};
+use hypha_node::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 use hypha_node::safe;
-use hypha_node::safe::CallbackAction;
 use hypha_node::status::HyphaStatus;
 use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, WaitSet};
 use hypha_testkit::unique_name;
@@ -155,21 +151,6 @@ fn a_lockstep_callback_runs_as_its_sample_arrives_too() {
     assert_eq!(callbacks_run_for_a_sample_ahead_of_the_clock(None), 1);
 }
 
-/// Counts the steps of a cycle.
-struct CountSteps(Arc<AtomicUsize>);
-
-impl CycleStepHandler for CountSteps {
-    fn step(
-        &mut self,
-        _image: &ImageView<'_>,
-        _time: &HyphaCycleTime,
-        _emission: &mut EmissionView<'_, '_>,
-    ) -> CallbackAction {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        CallbackAction::Continue
-    }
-}
-
 /// What one replay cycle's runs showed.
 struct Cycled {
     /// The status the last run ended with.
@@ -221,15 +202,8 @@ fn run_replay_cycle(
     let source = safe::input_source_create(set, Some(subscriber)).map_err(|(error, _)| error);
     let source = source.expect("input source");
     let steps = Arc::new(AtomicUsize::new(0));
-    let handler = CountSteps(Arc::clone(&steps));
-    let snapshots = Arc::new(std::sync::OnceLock::new());
-    let kept = Arc::clone(&snapshots);
-    let adopt = move |_, held: &Arc<CycleSnapshots>| -> Box<dyn CycleStepHandler> {
-        kept.get_or_init(|| Arc::clone(held));
-        Box::new(handler)
-    };
-    let cycle =
-        safe::cycle_create(set, "cycled", 20 * MILLISECOND, Some(adopt)).expect("cycle created");
+    let cycle = safe::cycle_create(set, "cycled", 20 * MILLISECOND).expect("cycle created");
+    let snapshots = safe::cycle_snapshots(set, cycle).expect("the snapshots of the cycle");
     let bind = HyphaCycleBindingOptions {
         mode: HyphaCycleInputMode::Queued as u32,
         max_samples_per_iteration: 64,
@@ -239,8 +213,7 @@ fn run_replay_cycle(
     safe::cycle_commit(set, cycle).expect("cycle committed");
 
     let report = drive(&mut feeder, set, &steps);
-    let binding = snapshots.get().map(|held| safe::cycle_binding(held, 0));
-    let lost = binding.expect("the cycle's snapshots").expect("binding 0").health.overrun_total;
+    let lost = safe::cycle_binding(&snapshots, 0).expect("binding 0").health.overrun_total;
     safe::cycle_destroy(set, cycle).expect("cycle destroyed");
     assert!(safe::input_source_destroy(source).is_ok(), "source destroyed");
     drop(lease);
@@ -250,13 +223,13 @@ fn run_replay_cycle(
 
 /// The first clock value anchors the grid; one sample, which the step at 20 ms takes,
 /// gives the transport a sequence to compare a burst with.
-fn anchor(feeder: &mut Feeder, set: &safe::HyphaWaitSet) {
+fn anchor(feeder: &mut Feeder, set: &safe::HyphaWaitSet, steps: &AtomicUsize) {
     feeder.clock(BASE);
-    let anchored = run_pulled(set, Some(TURN));
+    let anchored = run_pulled(set, Some(TURN), steps);
     assert_eq!(anchored.status, 0, "the anchoring run fails nothing");
     feeder.send(0, BASE + MILLISECOND);
     feeder.clock(BASE + 25 * MILLISECOND);
-    let first = run_pulled(set, Some(TURN));
+    let first = run_pulled(set, Some(TURN), steps);
     assert_eq!(first.status, 0, "the first run fails nothing");
 }
 
@@ -264,26 +237,26 @@ fn anchor(feeder: &mut Feeder, set: &safe::HyphaWaitSet) {
 /// 200 ms.
 fn after_a_replay_loss(open_loop: Option<&str>) -> Cycled {
     run_replay_cycle(open_loop, Upstream::None, |feeder, set, steps| {
-        anchor(feeder, set);
+        anchor(feeder, set, steps);
         assert_eq!(steps.load(Ordering::Relaxed), 1, "the step at 20 ms ran");
         // Stamped after the deadlines that have run: the queue keeps the last four.
         for value in 1..=16_u8 {
             feeder.send(value, BASE + 30 * MILLISECOND + 10 * MILLISECOND * u64::from(value));
         }
         feeder.clock(BASE + 200 * MILLISECOND);
-        run_pulled(set, Some(TURN))
+        run_pulled(set, Some(TURN), steps)
     })
 }
 
 /// The input's publisher is on `/clock_progress` and never reports.
 fn with_a_silent_upstream(open_loop: Option<&str>) -> Cycled {
-    run_replay_cycle(open_loop, Upstream::Silent, |feeder, set, _| {
+    run_replay_cycle(open_loop, Upstream::Silent, |feeder, set, steps| {
         feeder.clock(BASE);
-        let anchored = run_pulled(set, Some(TURN));
+        let anchored = run_pulled(set, Some(TURN), steps);
         assert_eq!(anchored.status, 0, "the anchoring run fails nothing");
         feeder.send(0, BASE + MILLISECOND);
         feeder.clock(BASE + 100 * MILLISECOND);
-        run_pulled(set, Some(TURN))
+        run_pulled(set, Some(TURN), steps)
     })
 }
 
@@ -363,10 +336,7 @@ fn two_triggers_out_of_order(open_loop: Option<&str>) -> (i32, usize) {
     let lease = safe::node_default_waitset(&node).expect("waitset");
     let set = lease.waitset().expect("the lent waitset");
     let steps = Arc::new(AtomicUsize::new(0));
-    let handler = CountSteps(Arc::clone(&steps));
-    let adopt =
-        move |_, _: &Arc<CycleSnapshots>| -> Box<dyn CycleStepHandler> { Box::new(handler) };
-    let cycle = safe::cycle_create(set, "two_triggers", 0, Some(adopt)).expect("cycle created");
+    let cycle = safe::cycle_create(set, "two_triggers", 0).expect("cycle created");
     let bind = HyphaCycleBindingOptions {
         mode: HyphaCycleInputMode::Queued as u32,
         max_samples_per_iteration: 4,
@@ -387,12 +357,12 @@ fn two_triggers_out_of_order(open_loop: Option<&str>) -> (i32, usize) {
     first.clock(BASE);
     first.send(1, BASE + 87 * MILLISECOND);
     first.clock(BASE + 100 * MILLISECOND);
-    let stepped = run_pulled(set, Some(TURN));
+    let stepped = run_pulled(set, Some(TURN), &steps);
     assert_eq!(stepped.status, 0, "the first run fails nothing");
     assert_eq!(steps.load(Ordering::Relaxed), 1, "the step at 87 ms ran");
     second.send(2, BASE + 2 * MILLISECOND);
     first.clock(BASE + 110 * MILLISECOND);
-    let report = run_pulled(set, Some(TURN));
+    let report = run_pulled(set, Some(TURN), &steps);
 
     safe::cycle_destroy(set, cycle).expect("cycle destroyed");
     for source in sources {

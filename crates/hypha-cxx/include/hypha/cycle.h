@@ -122,12 +122,6 @@ struct CycleTime
 
 namespace detail {
 
-template <typename T>
-void destroyCycleContext(void* context) noexcept
-{
-    delete static_cast<T*>(context);
-}
-
 template <typename M>
 ::HyphaStatus decodeView(const HyphaCycleSampleView& view, M& output)
 {
@@ -247,11 +241,7 @@ inline SampleStamp stampOf(const HyphaCycleSampleView& view)
 /// view also when it does not decode (HYPHA_STATUS_INVALID_FRAME).
 template <typename M>
 ::HyphaStatus readSample(
-    const HyphaCycleImage* image,
-    uint32_t               binding,
-    size_t                 sampleIndex,
-    M&                     output,
-    HyphaCycleSampleView&  view
+    HyphaStep image, uint32_t binding, size_t sampleIndex, M& output, HyphaCycleSampleView& view
 )
 {
     const ::HyphaStatus status = hypha_cycle_image_sample(image, binding, sampleIndex, &view);
@@ -311,13 +301,15 @@ inline Duration periodFromHz(Hz rate)
     return Duration::fromNanos(static_cast<int64_t>(periodNanos));
 }
 
-/// @brief Destroys a cycle that setup did not finish; a refusal is logged.
+/// @brief Destroys a cycle that setup did not finish, and forgets its runner; a refusal is
+///        logged.
 struct CycleSetupGuard
 {
     HyphaCycle* cycle{nullptr};
+    uint64_t    id{0};
     bool        armed{true};
 
-    explicit CycleSetupGuard(HyphaCycle* created) : cycle(created)
+    CycleSetupGuard(HyphaCycle* created, uint64_t cycleId) : cycle(created), id(cycleId)
     {
     }
 
@@ -329,6 +321,7 @@ struct CycleSetupGuard
         if (!this->armed) {
             return;
         }
+        backend::unregisterCycle(this->id);
         const ::HyphaStatus status = hypha_cycle_destroy(this->cycle);
         if (status != HYPHA_STATUS_OK) {
             detail::warn(

@@ -142,7 +142,7 @@ class Arrivals final : public Input<M>
         this->bindInputHeadless(cycle, true);
     }
 
-    ::HyphaStatus capture(const HyphaCycleImage* image) override
+    ::HyphaStatus capture(HyphaStep image) override
     {
         HyphaCycleBindingView view{};
         const ::HyphaStatus   status = hypha_cycle_image_binding(image, this->index_, &view);
@@ -158,7 +158,7 @@ class Arrivals final : public Input<M>
     }
 
     /// A sample that does not decode is reported to the library and left out.
-    ::HyphaStatus captureSamples(const HyphaCycleImage* image, HyphaCycleBindingView& view)
+    ::HyphaStatus captureSamples(HyphaStep image, HyphaCycleBindingView& view)
     {
         const size_t sampleCount = view.health.capture.sample_count;
         // Decode into the second buffer: a failed capture keeps the previous batch whole.
@@ -195,7 +195,7 @@ class Arrivals final : public Input<M>
     }
 
     /// Pushes the alive value of the newest sample, or the last one when this step has none.
-    ::HyphaStatus captureSupervision(const HyphaCycleImage* image, HyphaCycleBindingView& view)
+    ::HyphaStatus captureSupervision(HyphaStep image, HyphaCycleBindingView& view)
     {
         const std::span<const Sample> batch = this->samples();
         const bool                    sawSample = !batch.empty();

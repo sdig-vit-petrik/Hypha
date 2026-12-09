@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 35
+#define HYPHA_ABI_REVISION 36
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -57,15 +57,6 @@
 // ABI value zero disables the warning.
 #define HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS 5000000000
 
-// What the callback asks the run loop to do next.
-#define HYPHA_ACTION_CONTINUE 0
-
-// Stop the run and report a requested stop.
-#define HYPHA_ACTION_STOP 1
-
-// Stop the run and report a failure.
-#define HYPHA_ACTION_FAIL 2
-
 // Why a run returned.
 #define HYPHA_RUN_REASON_STOPPED 0
 
@@ -86,6 +77,9 @@
 
 // The run is over: `HyphaWork::report` tells how.
 #define HYPHA_WORK_END 3
+
+// A work item of a run: one step of a cycle.
+#define HYPHA_WORK_STEP 4
 
 // Set an input usable with the given payloads (`StepHarness::set`).
 #define HYPHA_STEP_SET_USABLE 0
@@ -344,21 +338,10 @@ typedef struct HyphaConfig HyphaConfig;
 
 // One cycle registration. Opaque to callers.
 //
-// The cycle owns its handle and frees it with itself, at `hypha_cycle_destroy` or the
-// destruction of the `WaitSet`.
+// The caller owns the handle and frees it with `hypha_cycle_destroy`, also after the
+// destruction of the node: the cycle is gone with its `WaitSet` then, and the destroy only
+// frees the handle.
 typedef struct HyphaCycle HyphaCycle;
-
-// One callback-scoped output emission collection. Opaque to callers.
-//
-// Each message is one reservation (`hypha_cycle_emission_reserve`), written once
-// straight into shared memory, and one commit; the library sends or releases the bytes
-// after the step, and the caller never frees them. The first error of a step latches:
-// the step sends nothing and the run fails. A later send failure cannot undo an earlier
-// send. A `STOP` result, or `CONTINUE` with a status, sends nothing.
-typedef struct HyphaCycleEmission HyphaCycleEmission;
-
-// One callback-scoped frozen input image. Opaque to callers.
-typedef struct HyphaCycleImage HyphaCycleImage;
 
 // A loaded route manifest.
 typedef struct HyphaFieldbusManifest HyphaFieldbusManifest;
@@ -556,6 +539,11 @@ typedef struct HyphaCycleBindingView {
   uint64_t age_nanos;
 } HyphaCycleBindingView;
 
+// Names the step a caller works on, from `hypha_waitset_next` (or the step harness) to its
+// `hypha_waitset_done`: the `token` of a `HYPHA_WORK_STEP` item. The library checks it; zero
+// names no step. The image and emission calls take it.
+typedef uint64_t HyphaStep;
+
 // Borrowed payload selected for one binding during the cycle callback.
 typedef struct HyphaCycleSampleView {
   // ROS wire payload bytes.
@@ -571,61 +559,6 @@ typedef struct HyphaCycleSampleView {
   // The send sequence of that publisher, from the frame header. Wraps.
   uint64_t publisher_sequence;
 } HyphaCycleSampleView;
-
-// What a callback asks the run loop to do next.
-typedef struct HyphaCallbackResult {
-  // One of the `HYPHA_ACTION_*` values.
-  uint32_t action;
-  // An [`HyphaStatus`] value. Zero reports success. A nonzero status with
-  // the continue action reports a failure that does not stop the run. A value that is no
-  // status fails the run with `InvalidArgument`.
-  int32_t status;
-} HyphaCallbackResult;
-
-// Time observed for one cycle iteration.
-typedef struct HyphaCycleTime {
-  // The time the timer was scheduled to fire: simulated time under simulated time, else
-  // the monotonic host clock. Not a wall-clock stamp.
-  int64_t scheduled_nanos;
-  // Framework time at entry to the SDK callback, which every frame the step sends
-  // carries. A replay step under simulated time takes its deadline.
-  int64_t callback_start_nanos;
-  // Host monotonic time used to evaluate binding ages.
-  int64_t capture_steady_nanos;
-  // Time between the previous step and this one: the monotonic clock's difference on host
-  // time, the simulated clock's under simulated time.
-  int64_t elapsed_nanos;
-  // Periods that passed since the previous step without a step: 0 when the step is on
-  // time, in a replay step and in a triggered step.
-  uint64_t missed_periods;
-  // Nonzero when elapsed time is present.
-  uint8_t has_elapsed;
-  // Nonzero when a triggered step runs at the deadline the cycle asked for: no sample, and
-  // no trigger reads stale because of it.
-  uint8_t at_deadline;
-  // Header stamp of this iteration, in nanoseconds since the Unix epoch.
-  // Framework time under simulated time, otherwise wall time.
-  int64_t message_stamp_nanos;
-  // Nonzero when a `RosTime` can hold the stamp. Zero also when the wall clock reads
-  // before the Unix epoch; the step still runs, so the caller checks the flag.
-  uint8_t message_stamp_valid;
-} HyphaCycleTime;
-
-// The SDK's one call for a cycle iteration.
-//
-// # Safety
-// Must not unwind. Image and emission views are valid only for this call.
-typedef struct HyphaCallbackResult (*HyphaCycleStep)(const struct HyphaCycleImage *image,
-                                                     const struct HyphaCycleTime *time,
-                                                     struct HyphaCycleEmission *emission,
-                                                     void *context);
-
-// Releases the context of a cycle's step callback. A successful create transfers ownership
-// of the context to the cycle when this function is supplied.
-//
-// # Safety
-// Must not unwind. Runs exactly once, after no callback can run again.
-typedef void (*HyphaContextRelease)(void *context);
 
 // Capture policy for one cycle input binding.
 typedef struct HyphaCycleBindingOptions {
@@ -931,10 +864,10 @@ typedef struct HyphaStepOutputSpec {
   uint8_t optional_topic;
 } HyphaStepOutputSpec;
 
-// One step of a headless test: run it with `image`, `emission`, `at_deadline` and `context`;
-// return 1 when it succeeded, 0 when it threw or failed.
-typedef uint8_t (*HyphaStepCycleStep)(const struct HyphaCycleImage *image,
-                                      struct HyphaCycleEmission *emission,
+// One step of a headless test: run it with `step`, `at_deadline` and `context`; return 1
+// when it succeeded, 0 when it threw or failed. `step` names the step for the image and
+// emission calls, until the callback returns.
+typedef uint8_t (*HyphaStepCycleStep)(HyphaStep step,
                                       uint8_t at_deadline,
                                       void *context);
 
@@ -1020,6 +953,35 @@ typedef struct HyphaDelivery {
   uint64_t transport_age_nanos;
 } HyphaDelivery;
 
+// Time observed for one cycle iteration.
+typedef struct HyphaCycleTime {
+  // The time the timer was scheduled to fire: simulated time under simulated time, else
+  // the monotonic host clock. Not a wall-clock stamp.
+  int64_t scheduled_nanos;
+  // Framework time at entry to the SDK callback, which every frame the step sends
+  // carries. A replay step under simulated time takes its deadline.
+  int64_t callback_start_nanos;
+  // Host monotonic time used to evaluate binding ages.
+  int64_t capture_steady_nanos;
+  // Time between the previous step and this one: the monotonic clock's difference on host
+  // time, the simulated clock's under simulated time.
+  int64_t elapsed_nanos;
+  // Periods that passed since the previous step without a step: 0 when the step is on
+  // time, in a replay step and in a triggered step.
+  uint64_t missed_periods;
+  // Nonzero when elapsed time is present.
+  uint8_t has_elapsed;
+  // Nonzero when a triggered step runs at the deadline the cycle asked for: no sample, and
+  // no trigger reads stale because of it.
+  uint8_t at_deadline;
+  // Header stamp of this iteration, in nanoseconds since the Unix epoch.
+  // Framework time under simulated time, otherwise wall time.
+  int64_t message_stamp_nanos;
+  // Nonzero when a `RosTime` can hold the stamp. Zero also when the wall clock reads
+  // before the Unix epoch; the step still runs, so the caller checks the flag.
+  uint8_t message_stamp_valid;
+} HyphaCycleTime;
+
 // The outcome of one run.
 typedef struct HyphaWaitSetRunReport {
   // One of the `HYPHA_RUN_REASON_*` values.
@@ -1046,6 +1008,11 @@ typedef struct HyphaWork {
   struct HyphaDelivery sample;
   // `HYPHA_WORK_TIMER`: the periods missed since the previous call, 0 on time.
   uint64_t missed_periods;
+  // `HYPHA_WORK_STEP`: the cycle the step belongs to, the id `hypha_cycle_create` wrote.
+  uint64_t cycle;
+  // `HYPHA_WORK_STEP`: the time of the step. `token` names the step in the image and
+  // emission calls until `hypha_waitset_done`.
+  struct HyphaCycleTime step_time;
   // `HYPHA_WORK_END`: how the run ended.
   struct HyphaWaitSetRunReport report;
 } HyphaWork;
@@ -1316,13 +1283,14 @@ HyphaStatus hypha_cycle_binding(const struct HyphaCycle *cycle,
                                 uint32_t binding_index,
                                 struct HyphaCycleBindingView *out);
 
-// Read sample `sample_index` of binding `binding_index` from the current image: a
-// borrowed view, valid only during the callback. `InvalidArgument` for a null pointer or
-// an unknown binding; `NotAvailable` for an index past the samples of the step.
+// Read sample `sample_index` of binding `binding_index` from the image of `step`: a
+// borrowed view, valid until the step is done. `InvalidArgument` for an unknown binding or
+// token; `InvalidState` for a token that is not open on this thread; `NotAvailable` for an
+// index past the samples of the step.
 //
 // # Safety
-// `image` and `out` must be callback-live pointers.
-HyphaStatus hypha_cycle_image_sample(const struct HyphaCycleImage *image,
+// `out` must be writable.
+HyphaStatus hypha_cycle_image_sample(HyphaStep step,
                                      uint32_t binding_index,
                                      size_t sample_index,
                                      struct HyphaCycleSampleView *out);
@@ -1334,32 +1302,32 @@ HyphaStatus hypha_cycle_image_sample(const struct HyphaCycleImage *image,
 // `HYPHA_STATUS_OK` means the message was dropped: write nothing and do not commit. An
 // unknown index, a `len` above the payload limit, a message past the per-step count, an
 // allocation failure or a reserve while one is open is latched and returned. A null
-// `emission` or `out` is `InvalidArgument` and latches nothing.
+// `out` is `InvalidArgument` and latches nothing; so is a token that names no open step.
 // # Safety
-// `emission` must be valid for the current callback. `out` must be writable.
-HyphaStatus hypha_cycle_emission_reserve(struct HyphaCycleEmission *emission,
+// `out` must be writable.
+HyphaStatus hypha_cycle_emission_reserve(HyphaStep step,
                                          uint32_t output_index,
                                          size_t len,
                                          uint8_t **out);
 
 // Seal the reservation of the last `hypha_cycle_emission_reserve` for dispatch after
 // the step. `HYPHA_STATUS_INVALID_STATE`, latched, when no reservation is open. A
-// reservation still open when the step returns fails the step.
+// reservation still open when the step is done fails the step.
 //
 // # Safety
-// `emission` must be valid for the current callback.
-HyphaStatus hypha_cycle_emission_commit(struct HyphaCycleEmission *emission);
+// Always safe to call; the token is checked.
+HyphaStatus hypha_cycle_emission_commit(HyphaStep step);
 
 // Ask that the triggered cycle runs a step with no sample at framework time `at_nanos`, in
 // nanoseconds on the clock of the step's `HyphaCycleTime` (simulated time, else wall time), or with
 // `armed` zero drop the request and ignore `at_nanos`. A request replaces the earlier one;
 // the step at it clears it, a sample before it leaves it, and an instant not after the
 // current step runs on the next turn. `InvalidState` in the step of a rate cycle, nothing
-// else is latched; `InvalidArgument` for a null `emission`.
+// else is latched; `InvalidArgument` for a token that names no step.
 //
 // # Safety
-// `emission` must be valid for the current callback.
-HyphaStatus hypha_cycle_emission_set_deadline(struct HyphaCycleEmission *emission,
+// Always safe to call; the token is checked.
+HyphaStatus hypha_cycle_emission_set_deadline(HyphaStep step,
                                               int64_t at_nanos,
                                               uint8_t armed);
 
@@ -1375,8 +1343,8 @@ HyphaStatus hypha_cycle_emission_set_deadline(struct HyphaCycleEmission *emissio
 // pointer; `*out` is null and `*token` zero on any of them. The latched error of the step
 // is returned as such.
 // # Safety
-// `emission` must be valid for the current callback. `out` and `token` must be writable.
-HyphaStatus hypha_cycle_emission_lend(struct HyphaCycleEmission *emission,
+// `out` and `token` must be writable.
+HyphaStatus hypha_cycle_emission_lend(HyphaStep step,
                                       uint32_t output_index,
                                       size_t capacity,
                                       uint8_t **out,
@@ -1388,8 +1356,8 @@ HyphaStatus hypha_cycle_emission_lend(struct HyphaCycleEmission *emission,
 // a token the step does not hold (sent, returned, or of another step) or a `len` past the
 // loan; the latched error of the step as such.
 // # Safety
-// `emission` must be valid for the current callback.
-HyphaStatus hypha_cycle_emission_send(struct HyphaCycleEmission *emission,
+// Always safe to call; the step is checked.
+HyphaStatus hypha_cycle_emission_send(HyphaStep step,
                                       uint64_t token,
                                       size_t len);
 
@@ -1397,75 +1365,74 @@ HyphaStatus hypha_cycle_emission_send(struct HyphaCycleEmission *emission,
 // against the output's per-step count. `InvalidArgument` for a token the step does not
 // hold.
 // # Safety
-// `emission` must be valid for the current callback.
-HyphaStatus hypha_cycle_emission_return(struct HyphaCycleEmission *emission,
+// Always safe to call; the step is checked.
+HyphaStatus hypha_cycle_emission_return(HyphaStep step,
                                         uint64_t token);
 
 // Read the held sample of one image binding: the newest usable sample it captured. The
-// payload is valid only during the callback. `NotAvailable` while `has_held` is zero;
-// `InvalidArgument` for a null pointer or an unknown binding.
+// payload is valid until the step is done. `NotAvailable` while `has_held` is zero;
+// `InvalidArgument` for a null pointer, an unknown binding or a token that names no step.
 //
 // # Safety
-// `image` and `view` must be callback-live pointers.
-HyphaStatus hypha_cycle_image_held(const struct HyphaCycleImage *image,
+// `view` must be writable.
+HyphaStatus hypha_cycle_image_held(HyphaStep step,
                                    uint32_t binding_index,
                                    struct HyphaCycleSampleView *view);
 
-// Report the alive counter of the newest sample this callback read, applied after the
-// step. Valid only during the step callback; the last value per binding counts.
-// `InvalidArgument` for a null `image` or an unknown binding.
+// Report the alive counter of the newest sample this step read, applied after the step; the
+// last value per binding counts. `InvalidArgument` for an unknown binding or a token that
+// names no step.
 //
 // # Safety
-// `image` must be a callback-live pointer.
-HyphaStatus hypha_cycle_image_alive(const struct HyphaCycleImage *image,
+// Always safe to call; the step is checked.
+HyphaStatus hypha_cycle_image_alive(HyphaStep step,
                                     uint32_t binding_index,
                                     uint64_t value);
 
 // Fill `out` with the health, held sample and supervision of binding `binding_index`
-// at this step. `InvalidArgument` for a null pointer or an index past the last binding;
-// `out` is unchanged on an error.
+// at this step. `InvalidArgument` for a null pointer, an index past the last binding or a
+// token that names no step; `out` is unchanged on an error.
 //
 // # Safety
-// `image` and `out` must be callback-live pointers.
-HyphaStatus hypha_cycle_image_binding(const struct HyphaCycleImage *image,
+// `out` must be writable.
+HyphaStatus hypha_cycle_image_binding(HyphaStep step,
                                       uint32_t binding_index,
                                       struct HyphaCycleBindingView *out);
 
 // Report that the sample `sequence` of binding `binding_index` did not decode.
 //
-// Valid only in the step callback, for a sample this capture selected. No binding
-// selects it again; the binding is judged again without it and `out` receives that
-// view. `InvalidArgument`: null `image` or `out`, an index past the last binding.
-// `NotAvailable`: a sequence the capture did not select. Calling it twice is harmless.
+// For a sample this capture selected. No binding selects it again; the binding is judged
+// again without it and `out` receives that view. `InvalidArgument`: null `out`, an index
+// past the last binding, a token that names no step. `NotAvailable`: a sequence the capture
+// did not select. Calling it twice is harmless.
 //
 // # Safety
-// `image` and `out` must be callback-live pointers.
-HyphaStatus hypha_cycle_image_reject_sample(const struct HyphaCycleImage *image,
+// `out` must be writable.
+HyphaStatus hypha_cycle_image_reject_sample(HyphaStep step,
                                             uint32_t binding_index,
                                             uint64_t sequence,
                                             struct HyphaCycleBindingView *out);
 
-// Create an uncommitted cycle registration, owned by `waitset`.
+// Create an uncommitted cycle registration in `waitset`, and write its handle to `out` and
+// its id to `out_id`, both zero first so that a refusal leaves zero. The caller owns the
+// handle and frees it with `hypha_cycle_destroy`, also after the node's destruction. The id
+// is the `cycle` of the `HYPHA_WORK_STEP` items of the cycle. The steps of a committed cycle
+// come out of `hypha_waitset_next`.
 //
-// `*out` is borrowed: the `WaitSet` destroys the cycle, its callback context and handle
-// when it is destroyed; `hypha_cycle_destroy` releases it earlier. A refused create
-// leaves `context` to the caller. `period_nanos` is at most `i64::MAX`; zero makes a
-// triggered cycle, which needs `hypha_cycle_set_trigger` before `hypha_cycle_commit`.
-// `InvalidArgument`: a name another cycle of the `WaitSet` holds. `InvalidState`: a
-// running `WaitSet`.
+// `period_nanos` is at most `i64::MAX`; zero makes a triggered cycle, which needs
+// `hypha_cycle_set_trigger` before `hypha_cycle_commit`. `InvalidArgument`: a null
+// `waitset`, `name`, `out` or `out_id`, an empty name or one another cycle of the `WaitSet`
+// holds. `InvalidState`: a running `WaitSet`.
 //
 // # Safety
 // `waitset` is null or a live `WaitSet` handle. `name` is null or points to `name_len`
-// readable bytes. `out` is null or writable. `context` is what `callback` and `release`
-// expect.
+// readable bytes. `out` and `out_id` are null or writable.
 HyphaStatus hypha_cycle_create(struct HyphaWaitSet *waitset,
                                const char *name,
                                size_t name_len,
                                uint64_t period_nanos,
-                               HyphaCycleStep callback,
-                               void *context,
-                               HyphaContextRelease release,
-                               struct HyphaCycle **out);
+                               struct HyphaCycle **out,
+                               uint64_t *out_id);
 
 // Bind one source to an uncommitted cycle with `options`, read for the call, and write
 // its input index to `out_index` (from zero in declaration order, apart from outputs).
@@ -1548,13 +1515,14 @@ HyphaStatus hypha_cycle_set_class_based(struct HyphaCycle *cycle,
 // `cycle` must be a live handle.
 HyphaStatus hypha_cycle_commit(struct HyphaCycle *cycle);
 
-// Destroy a cycle before its `WaitSet`: release its callback context, publishers and
-// source references and free the handle. A running `WaitSet` refuses with
-// `InvalidState` and changes nothing. A destroyed `WaitSet` destroys its cycles.
-// Destroying a clock driver, or its `WaitSet`, turns process simulated time off.
+// Destroy a cycle: release its publishers and source references, free the handle, and
+// drop its open step, if any. A running `WaitSet` refuses with `InvalidState` and changes
+// nothing: the caller still owns the handle and destroys it again after the run. After the
+// node's destruction the cycle is gone already, and this frees the handle alone. Destroying
+// a clock driver turns process simulated time off. Null: `InvalidArgument`.
 //
 // # Safety
-// `cycle` must be a live handle.
+// `cycle` must be a handle from `hypha_cycle_create` that is not destroyed yet.
 HyphaStatus hypha_cycle_destroy(struct HyphaCycle *cycle);
 
 // Open a managed receiver that stores accepted message bytes in bounded shared
@@ -2037,9 +2005,9 @@ HyphaStatus hypha_step_cycle_bind_output(struct HyphaStepCycle *cycle,
                                          uint32_t *out_index,
                                          uint8_t *out_enabled);
 
-// Run one headless step at framework time `now_nanos`. `step` receives the frozen
-// `HyphaCycleImage`, mutable `HyphaCycleEmission`, `at_deadline` flag and `context`, and
-// returns 1 on success or 0 on failure.
+// Run one headless step at framework time `now_nanos`. `step` receives the token of the
+// step, the `at_deadline` flag and `context`, and returns 1 on success or 0 on failure. The
+// token is valid in the image and emission calls until `step` returns.
 //
 // Returns any latched emission error (such as `ResourceLimit` past `perStep`), even if `step`
 // caught it and returned 1. `InvalidArgument` for null `cycle` or null `step`.
@@ -2240,8 +2208,9 @@ HyphaStatus hypha_waitset_detach(struct HyphaWaitSet *waitset,
 // The first call opens a run and claims the `WaitSet` for the calling thread until the run
 // ends; `limit_nanos` is read only then, and a nonzero value ends the run after that much
 // host time (`HYPHA_RUN_REASON_DEADLINE`, status `Ok`). Zero means no limit. `out` is zeroed
-// first. On `Ok`, `out->kind` is `HYPHA_WORK_SAMPLE` or `HYPHA_WORK_TIMER`, an item to work
-// on and then give to `hypha_waitset_done` on this thread before the next call, or
+// first. On `Ok`, `out->kind` is `HYPHA_WORK_SAMPLE`, `HYPHA_WORK_TIMER` or `HYPHA_WORK_STEP`,
+// an item to work on and then give to `hypha_waitset_done` on this thread before the next
+// call (for a step, its `token` names it in the image and emission calls), or
 // `HYPHA_WORK_END`, with `out->report` filling in how the run ended, also when it failed. The
 // next call after an end opens a new run. A call with an item still open ends the run with
 // `InvalidState` in its report.
@@ -2260,7 +2229,9 @@ HyphaStatus hypha_waitset_next(struct HyphaWaitSet *waitset,
 // sample.
 //
 // `result` is a `HyphaStatus` value: `HYPHA_STATUS_OK` goes on with the run, and any other
-// status ends it as failed with that status, reported against the item's registration. A
+// status ends it as failed with that status, reported against the item's registration. For a
+// step, `OK` also sends the messages it staged, and any other status returns their loans
+// unsent. A
 // value that is no status ends the run with `InvalidArgument`, and the call returns
 // `InvalidArgument`. To stop the run without failing it, call `hypha_waitset_request_stop`.
 //

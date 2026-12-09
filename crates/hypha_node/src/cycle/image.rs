@@ -14,23 +14,7 @@ use super::types::{
 use crate::loan::HyphaLoan;
 use crate::status::Error;
 
-/// One callback-scoped frozen input image. Opaque to callers.
-pub struct HyphaCycleImage {
-    _private: [u8; 0],
-}
-
-/// One callback-scoped output emission collection. Opaque to callers.
-///
-/// Each message is one reservation (`hypha_cycle_emission_reserve`), written once
-/// straight into shared memory, and one commit; the library sends or releases the bytes
-/// after the step, and the caller never frees them. The first error of a step latches:
-/// the step sends nothing and the run fails. A later send failure cannot undo an earlier
-/// send. A `STOP` result, or `CONTINUE` with a status, sends nothing.
-pub struct HyphaCycleEmission {
-    _private: [u8; 0],
-}
-
-/// What one step reads. `HyphaCycleImage` is this view behind an opaque pointer.
+/// What one step reads, behind the token of the step.
 pub struct ImageView<'a> {
     pub(super) captures: &'a [hypha_cycle::BindingCapture],
     /// The cycle's inputs, in binding order, for the binding health.

@@ -14,13 +14,12 @@ use hypha_node::cycle::{
     HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
 };
 use hypha_node::safe::{
-    self, CallbackAction, CycleId, CycleSnapshots, CycleStepHandler, Declaration, Error,
-    HyphaInputSource, HyphaNode, HyphaPublisher, HyphaSubscriber, HyphaWaitSet,
-    HyphaWaitSetRunReport, PayloadCapacity, PublisherSettings, QosPolicy, QosRequest,
-    SubscriberIdentity, SubscriberSettings, WaitSetLease,
+    self, CallbackAction, CycleId, CycleSnapshots, Declaration, Error, HyphaInputSource, HyphaNode,
+    HyphaPublisher, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport, PayloadCapacity,
+    PublisherSettings, QosPolicy, QosRequest, SubscriberIdentity, SubscriberSettings, WaitSetLease,
 };
 
-pub(crate) use step::{Log, Seen, Step, log, recording, run_pulled};
+pub(crate) use step::{Log, Seen, Step, log, recording, run_pulled, tick};
 
 pub(crate) const MS: u64 = 1_000_000;
 pub(crate) const TYPE: &str = "std_msgs/Counter";
@@ -362,25 +361,6 @@ impl Cycle {
     }
 }
 
-/// The step of a test cycle: it counts itself and runs `step` on its image, time and
-/// emission.
-struct Stepped<F> {
-    steps: Arc<AtomicU64>,
-    step: F,
-}
-
-impl<F: FnMut(&mut Step<'_, '_, '_, '_>) -> CallbackAction + Send> CycleStepHandler for Stepped<F> {
-    fn step(
-        &mut self,
-        image: &hypha_node::safe::ImageView<'_>,
-        time: &hypha_node::cycle::HyphaCycleTime,
-        emission: &mut hypha_node::safe::EmissionView<'_, '_>,
-    ) -> CallbackAction {
-        let number = self.steps.fetch_add(1, Ordering::SeqCst).saturating_add(1);
-        (self.step)(&mut Step { number, image, time, emission })
-    }
-}
-
 /// A cycle of `period_nanos` (zero: triggered) whose step continues.
 pub(crate) fn cycle(set: &HyphaWaitSet, period_nanos: u64) -> Cycle {
     cycle_answering(set, period_nanos, |_| CallbackAction::Continue)
@@ -423,13 +403,10 @@ pub(crate) fn try_stepping(
     step: impl FnMut(&mut Step<'_, '_, '_, '_>) -> CallbackAction + Send + 'static,
 ) -> Result<Cycle, Error> {
     let steps = Arc::new(AtomicU64::new(0));
+    let id = safe::cycle_create(set, name, period_nanos)?;
     let snapshots = Arc::new(OnceLock::new());
-    let (counter, kept) = (Arc::clone(&steps), Arc::clone(&snapshots));
-    let adopt = move |_, held: &Arc<CycleSnapshots>| -> Box<dyn CycleStepHandler> {
-        kept.get_or_init(|| Arc::clone(held));
-        Box::new(Stepped { steps: counter, step })
-    };
-    let id = safe::cycle_create(set, name, period_nanos, Some(adopt))?;
+    snapshots.get_or_init(|| safe::cycle_snapshots(set, id).expect("the snapshots of a cycle"));
+    step::register_step(set, id, Arc::clone(&steps), step);
     Ok(Cycle { id, snapshots, steps })
 }
 

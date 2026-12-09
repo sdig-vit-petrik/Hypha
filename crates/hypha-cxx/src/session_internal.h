@@ -3,6 +3,7 @@
 /// @file
 /// Private process session state and the WaitSet run loop compiled into libhypha_cxx.
 
+#include "hypha/backend/cycle.h"
 #include "hypha/backend/handles.h"
 #include "hypha/detail/report.h"
 #include "hypha/hypha_ffi.h"
@@ -51,6 +52,14 @@ struct TimerState
 
 using TimerPtr = std::shared_ptr<TimerState>;
 
+/// What serves the step items of one cycle, and the handle of a cycle whose destroy a running
+/// WaitSet refused: the session frees it when it ends.
+struct CycleEntry
+{
+    hypha::backend::CycleStepRunner run;
+    HyphaCycle*                     undestroyed{nullptr};
+};
+
 /// The handler of each attachment, by its id: the run looks one up for each work item. Ids
 /// restart with each WaitSet, so the end of a session clears them. The lock is held across an
 /// attach and its insert, so a run never hands out an item whose handler is not there yet.
@@ -59,6 +68,8 @@ struct Handlers
     std::mutex                                    mutex;
     std::unordered_map<uint64_t, SubscriptionPtr> subscriptions;
     std::unordered_map<uint64_t, TimerPtr>        timers;
+    /// The runner of each cycle, by its id; a handle whose destroy was refused waits with it.
+    std::unordered_map<uint64_t, CycleEntry> cycles;
 };
 
 /// Everything one process holds. The node's WaitSet owns the cycles.

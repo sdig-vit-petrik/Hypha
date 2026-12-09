@@ -47,8 +47,8 @@ class Output final : public Port
     ///         std::runtime_error and fails the step, also when the step catches it.
     void send(const M& message)
     {
-        HyphaCycleEmission* emission = this->liveEmission();
-        if (emission == nullptr) {
+        HyphaStep emission = this->liveEmission();
+        if (emission == 0) {
             throw std::logic_error(
                 "hypha: output '" + this->topic_.paramName + "': send() outside a step"
             );
@@ -167,7 +167,7 @@ class Output final : public Port
 
     /// A loan of @p head with a slot of the step's emission; without an @p emission, in
     /// memory of its own.
-    std::expected<Loan<M>, Status> cut(M head, size_t capacityBytes, HyphaCycleEmission* emission)
+    std::expected<Loan<M>, Status> cut(M head, size_t capacityBytes, HyphaStep emission)
         requires LoanableMessage<M>;
 
     void bindHeadless(HyphaStepCycle* cycle) override
@@ -248,7 +248,7 @@ class Output final : public Port
         return &this->topic_;
     }
 
-    ::HyphaStatus capture(const HyphaCycleImage*) override
+    ::HyphaStatus capture(HyphaStep) override
     {
         return HYPHA_STATUS_OK;
     }
@@ -261,7 +261,7 @@ class Output final : public Port
     /// The step's loans are over: one kept past it finds another generation.
     void leaveStep() override
     {
-        this->link_->emission = nullptr;
+        this->link_->emission = 0;
         this->link_->generation += 1;
     }
 
@@ -271,7 +271,7 @@ class Output final : public Port
     }
 
     /// @brief Serialize the message into the step's buffer, reserved at its exact length.
-    void stage(HyphaCycleEmission* emission, const M& message)
+    void stage(HyphaStep emission, const M& message)
     {
         try {
             const size_t        length = codec::encodedLength(message);
@@ -347,8 +347,8 @@ template <typename M>
 std::expected<Loan<M>, Status> Output<M>::loan(M head, size_t capacityBytes)
     requires LoanableMessage<M>
 {
-    HyphaCycleEmission* emission = this->liveEmission();
-    if (emission == nullptr) {
+    HyphaStep emission = this->liveEmission();
+    if (emission == 0) {
         throw std::logic_error(
             "hypha: output '" + this->topic_.paramName + "': loan() outside a step"
         );
@@ -360,8 +360,7 @@ std::expected<Loan<M>, Status> Output<M>::loan(M head, size_t capacityBytes)
 }
 
 template <typename M>
-std::expected<Loan<M>, Status>
-Output<M>::cut(M head, size_t capacityBytes, HyphaCycleEmission* emission)
+std::expected<Loan<M>, Status> Output<M>::cut(M head, size_t capacityBytes, HyphaStep emission)
     requires LoanableMessage<M>
 {
     using Element = typename Loan<M>::Element;
@@ -382,7 +381,7 @@ Output<M>::cut(M head, size_t capacityBytes, HyphaCycleEmission* emission)
     uint8_t*                          bytes = nullptr;
     uint64_t                          token = 0;
     std::shared_ptr<detail::LentLink> link;
-    if (emission != nullptr) {
+    if (emission != 0) {
         const ::HyphaStatus lent =
             hypha_cycle_emission_lend(emission, this->index_, length, &bytes, &token);
         if (lent != HYPHA_STATUS_OK) {
@@ -429,7 +428,7 @@ bool Output<M>::sendInPlace(const M& head, size_t capacityBytes, Fill&& fill)
         );
     }
     // Memory of the loan's own, then the message send(const M&) takes.
-    std::expected<Loan<M>, Status> local = this->cut(head, capacityBytes, nullptr);
+    std::expected<Loan<M>, Status> local = this->cut(head, capacityBytes, 0);
     if (!local.has_value()) {
         this->failStep(
             static_cast<::HyphaStatus>(local.error()),

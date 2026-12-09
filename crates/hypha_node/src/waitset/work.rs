@@ -19,7 +19,7 @@ use super::{
     AttachmentId, CallbackDispatcher, EventOutcome, FrameIdentity, Progression, ReceiveFailure,
     Registration, SampleDelivery, Target, host_now_nanos,
 };
-use crate::cycle::{Cycle, CycleId, StepCall};
+use crate::cycle::{Cycle, CycleId, StepCall, StepStart};
 use crate::status::CallbackAction;
 use crate::subscriber::BackendSample;
 use crate::timeline::{ClockTurn, StepRequest};
@@ -117,6 +117,17 @@ impl WorkItem {
         }
     }
 
+    /// The cycle and time of a step the caller works on, and the framework time of the step.
+    /// `None` for any other item, and for a step with no work: its capture failed or it did
+    /// not begin.
+    pub(super) fn step(&self) -> Option<(CycleId, crate::cycle::HyphaCycleTime, i64)> {
+        let Self::Step(work) = self else {
+            return None;
+        };
+        let start = work.start.filter(|_| work.refused.is_none())?;
+        Some((work.cycle, start.time?, start.step_nanos))
+    }
+
     /// The periods a timer item missed; zero for any other.
     pub(super) fn missed(&self) -> u64 {
         match self {
@@ -162,8 +173,11 @@ pub(super) struct StepWork {
     cycle: CycleId,
     /// Where the step comes from, and so what its end does.
     from: StepFrom,
-    /// The answer of a step that did not begin: it has no handler to run.
+    /// The answer of a step that did not begin: nothing is open, and the caller has no work.
     refused: Option<CallbackAction>,
+    /// What the begun step tells: its time, `None` when its capture failed. `None` when
+    /// the step did not begin too.
+    start: Option<StepStart>,
     /// When a timed step began, and the period of its cycle, which sets its budget.
     timing: Option<(Instant, i64)>,
 }
@@ -198,17 +212,6 @@ impl CallbackDispatcher<'_> {
         }
     }
 
-    /// Run the step `item` inline. A step answers when it ends, so its handler's answer is
-    /// read in [`Self::finish`]; a sample or a timer period is the caller's work.
-    pub(super) fn run(&mut self, item: &WorkItem) {
-        if let WorkItem::Step(work) = item
-            && work.refused.is_none()
-            && let Ok(cycle) = self.cycle(work.cycle)
-        {
-            crate::cycle::step_run(cycle);
-        }
-    }
-
     /// End `item`, whose handler answered `answer`, and return what it asks of the run.
     /// Anything but `Continue` ends the turn.
     pub(super) fn finish(&mut self, item: WorkItem, answer: CallbackAction) -> Progression {
@@ -222,7 +225,7 @@ impl CallbackDispatcher<'_> {
                 self.count_slow(u64::from(slow));
                 self.act(work.attachment, answer)
             }
-            WorkItem::Step(work) => self.finish_step(work),
+            WorkItem::Step(work) => self.finish_step(work, answer),
         }
     }
 
@@ -494,20 +497,25 @@ impl CallbackDispatcher<'_> {
         period: Option<i64>,
     ) -> WorkItem {
         let timing = period.map(|period| (Instant::now(), period));
-        let refused = crate::cycle::step_begin(cycle, call).err();
-        WorkItem::Step(StepWork { attachment, cycle: cycle.id, from, refused, timing })
+        let (refused, start) = match crate::cycle::step_begin(cycle, call) {
+            Ok(start) => (None, Some(start)),
+            Err(action) => (Some(action), None),
+        };
+        WorkItem::Step(StepWork { attachment, cycle: cycle.id, from, refused, start, timing })
     }
 
     /// End the step of `work` and turn its answer into the run's decision.
-    fn finish_step(&mut self, work: StepWork) -> Progression {
-        let StepWork { attachment, cycle, from, refused, timing } = work;
+    fn finish_step(&mut self, work: StepWork, answer: CallbackAction) -> Progression {
+        let StepWork { attachment, cycle, from, refused, start, timing } = work;
         let cycle = match self.cycle(cycle) {
             Ok(cycle) => cycle,
             // COVERAGE: a run's cycles do not change while it runs, so the cycle that began
             // the step is found; a missing one fails the run with InvalidState.
             Err(error) => return fail_with(attachment, error),
         };
-        let result = refused.unwrap_or_else(|| crate::cycle::step_end(cycle, self.set));
+        // A step whose capture failed ran no work, and its answer is its refusal.
+        let ran = start.and_then(|start| start.time).map(|_| answer);
+        let result = refused.unwrap_or_else(|| crate::cycle::step_end(cycle, self.set, ran));
         if let Some((started, period)) = timing {
             let budget = callback_budget(self.node.slow_callback_ms, Some(period.unsigned_abs()));
             let subject = Subject::Cycle(cycle.name());

@@ -167,7 +167,7 @@ StepLeave::~StepLeave()
     }
 }
 
-StepEmission::StepEmission(CycleLink& owner, HyphaCycleEmission* emission) : link(owner)
+StepEmission::StepEmission(CycleLink& owner, HyphaStep emission) : link(owner)
 {
     this->link.emission = emission;
     for (Port* port : this->link.ports) {
@@ -177,9 +177,9 @@ StepEmission::StepEmission(CycleLink& owner, HyphaCycleEmission* emission) : lin
 
 StepEmission::~StepEmission()
 {
-    this->link.emission = nullptr;
+    this->link.emission = 0;
     for (Port* port : this->link.ports) {
-        port->setEmission(nullptr);
+        port->setEmission(0);
     }
 }
 
@@ -224,7 +224,7 @@ InputSupervision::InputSupervision(std::string name, bool readsSource)
 
 ::HyphaStatus InputSupervision::view(const HyphaCycle* cycle, HyphaCycleBindingView& out) const
 {
-    if (this->image_ != nullptr) {
+    if (this->image_ != 0) {
         out = this->view_;
         return this->viewStatus_;
     }
@@ -263,7 +263,7 @@ InputSupervision::bind(HyphaCycle* cycle, uint32_t index, const InputSettings& s
 }
 
 void InputSupervision::capture(
-    const HyphaCycleImage* image, uint32_t index, const HyphaCycleBindingView& captured
+    HyphaStep image, uint32_t index, const HyphaCycleBindingView& captured
 )
 {
     this->image_ = image;
@@ -274,7 +274,7 @@ void InputSupervision::capture(
 
 void InputSupervision::endStep()
 {
-    this->image_ = nullptr;
+    this->image_ = 0;
 }
 
 void InputSupervision::bindHeadless(HyphaStepCycle* stepCycle, uint32_t index) noexcept
@@ -286,7 +286,7 @@ void InputSupervision::bindHeadless(HyphaStepCycle* stepCycle, uint32_t index) n
 void InputSupervision::unbindHeadless() noexcept
 {
     this->stepCycle_ = nullptr;
-    this->image_ = nullptr;
+    this->image_ = 0;
     this->silenceNanos_ = 0;
 }
 
@@ -530,13 +530,17 @@ void Cycle::release() noexcept
     this->link_->released = true;
     this->link_->ports.clear();
     this->cycle_ = nullptr;
-    if (!this->nodeOwnsCycle()) {
-        return;
-    }
+    // After the end of its session only the handle is left, and the destroy frees it.
+    const bool          inSession = this->nodeOwnsCycle();
     const ::HyphaStatus status = hypha_cycle_destroy(cycle);
     if (status == HYPHA_STATUS_OK) {
+        if (inSession) {
+            backend::unregisterCycle(this->id_);
+        }
         return;
     }
+    // The cycle stays with its runner, which fails its steps; the session frees the handle.
+    backend::unregisterCycle(this->id_, cycle);
     detail::warn("a cycle was released while its WaitSet runs; it fails at its next tick");
 }
 
@@ -568,8 +572,8 @@ void Cycle::removePort(Port* port) noexcept
 
 void Cycle::requestDeadline(const char* call, Time at, bool armed)
 {
-    HyphaCycleEmission* const emission = this->link_ ? this->link_->emission : nullptr;
-    if (emission == nullptr) {
+    HyphaStep const emission = this->link_ ? this->link_->emission : 0;
+    if (emission == 0) {
         throw std::logic_error("hypha: cycle '" + this->name_ + "': " + call + " outside a step");
     }
     const ::HyphaStatus status =

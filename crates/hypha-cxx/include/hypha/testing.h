@@ -178,11 +178,7 @@ class StepHarness final
         std::exception_ptr error;
         ::HyphaStatus      captureError{HYPHA_STATUS_OK};
 
-        static uint8_t
-        run(const HyphaCycleImage* image,
-            HyphaCycleEmission*    emission,
-            uint8_t                atDeadline,
-            void*                  raw);
+        static uint8_t run(HyphaStep step, uint8_t atDeadline, void* raw);
     };
 
     template <typename M>
@@ -403,9 +399,7 @@ void StepHarness::setStagnant(Input<M>& port, bool stagnant)
 }
 
 template <typename Step>
-uint8_t StepHarness::RunContext<Step>::run(
-    const HyphaCycleImage* image, HyphaCycleEmission* emission, uint8_t atDeadline, void* raw
-)
+uint8_t StepHarness::RunContext<Step>::run(HyphaStep step, uint8_t atDeadline, void* raw)
 {
     auto*                   ctx = static_cast<RunContext*>(raw);
     const detail::StepLeave leave{ctx->cycle->ports_};
@@ -414,7 +408,7 @@ uint8_t StepHarness::RunContext<Step>::run(
         static_cast<void>(port->takeStepFailure());
     }
     for (Port* port : ctx->cycle->ports_) {
-        const ::HyphaStatus status = port->capture(image);
+        const ::HyphaStatus status = port->capture(step);
         if (status != HYPHA_STATUS_OK) {
             ctx->captureError = status;
             return 0;
@@ -425,7 +419,7 @@ uint8_t StepHarness::RunContext<Step>::run(
     }
     uint8_t succeeded = 1;
     try {
-        const detail::StepEmission emissionScope{*ctx->cycle->link_, emission};
+        const detail::StepEmission emissionScope{*ctx->cycle->link_, step};
         (*ctx->step)(ctx->time);
     } catch (...) {
         ctx->error = std::current_exception();

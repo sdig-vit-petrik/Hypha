@@ -271,9 +271,8 @@ class Input : public Port
     /// @brief Push the @p alive value of a supervised port, then keep @p view, the binding's
     ///        view of this capture, for the step. The alive value can change the view, so
     ///        after a push the library is asked again.
-    ::HyphaStatus captureSupervised(
-        const HyphaCycleImage* image, std::optional<uint64_t> alive, HyphaCycleBindingView& view
-    )
+    ::HyphaStatus
+    captureSupervised(HyphaStep image, std::optional<uint64_t> alive, HyphaCycleBindingView& view)
     {
         const bool pushAlive = this->supervision_.bound() && alive.has_value();
         if (pushAlive) {
