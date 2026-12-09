@@ -1,8 +1,9 @@
 //! Discovery and introspection for nodes and streams, and the reclaim of dead nodes.
 //!
-//! A listing reads the node files and the control segment of each stream under the
-//! shared registry lock (`docs/architecture/shm-transport.md` §5.3). A reclaim runs under the
-//! exclusive one, when a node starts.
+//! A listing reads the node files and the control segment of each stream without the
+//! registry lock, again when the registry's epoch says a change overlapped it
+//! (`docs/architecture/shm-transport.md` §5.3). A reclaim runs under the exclusive lock, when
+//! a node starts.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -12,9 +13,7 @@ use hypha_core::port::{PortError, QosPolicy};
 
 use crate::control::{BACKEND_CORRUPTED, Control, stream_directory};
 use crate::layout::PortState;
-use crate::registry::{
-    self, Access, Liveness, NodeRecord, Registry, entries_of, remove_file_if_present,
-};
+use crate::registry::{self, Liveness, NodeRecord, Registry, entries_of, remove_file_if_present};
 
 /// Backend code of a node whose own dead run cannot be reclaimed, so it does not start.
 pub(crate) const BACKEND_RECLAIM_FAILED: u32 = 41;
@@ -135,7 +134,18 @@ fn list_service_ports_in(
     directory: &Path,
     own_node: Option<u64>,
 ) -> Result<Vec<DiscoveredService>, PortError> {
-    let _registry = Registry::lock(directory, Access::Read)?;
+    let (services, foreign) =
+        registry::read_unlocked(directory, || read_service_ports(directory, own_node))?;
+    warn_of_another_build(foreign);
+    Ok(services)
+}
+
+/// The services of the domain in `directory`, and how many streams of another build it
+/// holds: one read, which [`registry::read_unlocked`] repeats when the domain changed.
+fn read_service_ports(
+    directory: &Path,
+    own_node: Option<u64>,
+) -> Result<(Vec<DiscoveredService>, usize), PortError> {
     let names: BTreeMap<u64, String> =
         registry::nodes(directory)?.into_iter().map(|record| (record.id, record.name)).collect();
     let name_of = |node: u64| names.get(&node).cloned().unwrap_or_default();
@@ -169,8 +179,7 @@ fn list_service_ports_in(
             policy: Some(control.policy().clone()),
         });
     }
-    warn_of_another_build(foreign);
-    Ok(services)
+    Ok((services, foreign))
 }
 
 /// Warns once per process that `foreign` streams of another hypha build are in the domain.
@@ -185,7 +194,7 @@ fn warn_of_another_build(foreign: usize) {
 }
 
 /// The publishers of the stream of `schema_hash` on `topic` whose node is alive: a read of
-/// the stream's control segment under the shared registry lock and one probe per node of a
+/// the stream's control segment without the registry lock and one probe per node of a
 /// publisher port. Nothing stays open. Only active ports count: a retired one is the
 /// same publisher, replaced by a larger port. `Ok(None)` when the stream does not exist.
 /// The record of a stream that does not exist is removed: its endpoints died and a node
@@ -204,16 +213,15 @@ fn live_publishers_in(
     schema_hash: u64,
 ) -> Result<Option<usize>, PortError> {
     let stream = Stream { topic: topic.to_owned(), schema_hash };
-    let found = {
-        let _registry = Registry::lock(directory, Access::Read)?;
-        Control::open(&stream_directory(directory, &stream.service_name()))?.map(|control| {
+    let found = registry::read_unlocked(directory, || {
+        Ok(Control::open(&stream_directory(directory, &stream.service_name()))?.map(|control| {
             control
                 .publishers()
                 .filter(|entry| entry.state == PortState::Active)
                 .filter(|entry| registry::probe(directory, entry.node) == Liveness::Alive)
                 .count()
-        })
-    };
+        }))
+    })?;
     if found.is_none()
         && let Err(cause) = crate::schema::remove_orphan_record_in(directory, &stream)
     {
