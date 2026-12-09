@@ -335,3 +335,58 @@ fn a_stop_handle_of_a_dropped_waitset_is_disconnected() {
     drop(waitset);
     assert_eq!(handle.request_stop(), Err(PortError::Disconnected));
 }
+
+struct GraphWakeDisp {
+    woke: Arc<AtomicUsize>,
+    started: Option<Arc<std::sync::Barrier>>,
+}
+
+impl Dispatcher for GraphWakeDisp {
+    fn on_event(&mut self, _: AttachmentId) -> EventOutcome {
+        self.woke.fetch_add(1, Ordering::SeqCst);
+        EventOutcome::Stop
+    }
+
+    fn on_interval(&mut self, _: AttachmentId, _: u64) -> Progression {
+        Progression::Continue
+    }
+
+    fn next_deadline(&mut self, _: hypha_time::Time) -> Option<hypha_time::Time> {
+        if let Some(barrier) = self.started.take() {
+            barrier.wait();
+        }
+        None
+    }
+}
+
+/// Detaching one of two graph listeners on a `WaitSet` keeps the remaining graph listener
+/// waking on graph changes (#770).
+#[test]
+fn detaching_one_of_two_graph_listeners_keeps_waitset_waking() {
+    let run = unique_name("graph_detach_two");
+    let transport = Transport::with_name(&run).expect("transport");
+    let mut waitset = transport.waitset("ctl").expect("waitset");
+
+    let g1 = transport.graph_listener().expect("g1");
+    let g2 = transport.graph_listener().expect("g2");
+    let id1 = waitset.attach(vec![g1], Trigger::Wake).expect("attach 1");
+    let _id2 = waitset.attach(vec![g2], Trigger::Wake).expect("attach 2");
+    waitset.detach(id1).expect("detach 1");
+
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let b_pub = Arc::clone(&barrier);
+    let woke = Arc::new(AtomicUsize::new(0));
+    let topic = format!("/{run}/trigger");
+    let notifier_name = format!("{run}_notifier");
+    let notifier = std::thread::spawn(move || {
+        let other = Transport::with_name(&notifier_name).expect("other");
+        b_pub.wait();
+        let _pub = other.publish(&TopicSpec::new(&topic).with_type("hypha_test/Data")).expect("p");
+    });
+
+    let mut disp = GraphWakeDisp { woke: Arc::clone(&woke), started: Some(barrier) };
+    let report = waitset.run_for(BUDGET, Duration::from_secs(5), &mut disp);
+    notifier.join().expect("join");
+    assert_eq!(report.reason, StopReason::Requested);
+    assert_eq!(woke.load(Ordering::SeqCst), 1, "remaining graph listener woke the WaitSet");
+}

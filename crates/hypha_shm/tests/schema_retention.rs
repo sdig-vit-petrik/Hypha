@@ -263,15 +263,19 @@ fn every_file_and_directory_of_a_node_is_private() {
             );
         }
     }
-    for (name, expected) in
-        [("waitsets", "bell"), ("graph.d", "mark"), ("schemas", "record"), ("streams", "ctl")]
-    {
+    for (name, expected) in [("schemas", "record"), ("streams", "ctl")] {
         assert!(
             listed.iter().any(|(path, ..)| path.components().any(|part| part.as_os_str() == name)
                 && path.is_file()),
             "the test reaches a {expected} file under {name}"
         );
     }
+    assert!(
+        listed
+            .iter()
+            .any(|(path, ..)| path.file_name().is_some_and(|n| n == "bells") && path.is_file()),
+        "the test reaches the domain bell table file"
+    );
     let wrong: Vec<String> = listed
         .iter()
         .filter(|(_, is_dir, mode)| *mode != if *is_dir { 0o700 } else { 0o600 })

@@ -1,79 +1,141 @@
-//! Wake-ups (`docs/architecture/shm-transport.md` §7).
+//! Wake-ups and the domain graph event (`docs/architecture/shm-transport.md` §7).
 //!
-//! A `WaitSet` owns one bell, the file `waitsets/<id>.bell`: a page that holds a 32-bit wait
-//! word (`hypha_sys::bell`). A sender maps the bell once, keeps the mapping by id and rings
-//! it: one atomic increment and one `FUTEX_WAKE`. The `WaitSet` reads the word before it
-//! looks for work and waits on the value it read, so a ring that comes after the read ends
-//! the wait at once (SHM-W1, SHM-W2). The graph event is an epoch in the file `graph` and
-//! the watcher marks in `graph.d/`: a change bumps the epoch and rings each watcher.
+//! Every `WaitSet` and `GraphWatch` of a domain shares one fixed-size shared-memory bell
+//! table at `<domain>/bells` (`hypha_sys::bell::BellTable`). Each slot occupies one 64-byte
+//! cache line with its 32-bit futex/`os_sync` counter, flags (open, graph-watching),
+//! monotonic generation, and owner node id. The header holds the table magic and the domain
+//! graph epoch.
+//!
+//! Because every node maps the table once at `Transport::with_name`, waking a peer takes no
+//! lock, no heap allocation, no `open`, and no `mmap` (`SHM-W1`, `SHM-D3`), and a peer
+//! killed with `SIGKILL` leaves no file and leaks no mapping (#771, #772).
 
-use std::collections::HashMap;
-use std::fs::{DirBuilder, File, TryLockError};
-use std::io::ErrorKind;
-use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use hypha_core::port::PortError;
-use hypha_sys::bell::Bell;
-use hypha_sys::shm::AtomicMapping;
+use hypha_sys::bell::{BellTable, StopEnrollment, bell_table_bytes};
 
-use crate::locked;
-use crate::registry::{entries_of, failed, open_private, remove_file_if_present};
+use crate::control::corrupted;
+use crate::registry::{Liveness, Registry, failed, open_private};
+
+/// Slots in a domain's bell table: one per live `WaitSet` or `GraphWatch`.
+pub(crate) const BELL_SLOTS: usize = 512;
+
+/// Magic word of a bell table: `HYBEL001`.
+const BELL_TABLE_MAGIC: u64 = u64::from_le_bytes(*b"HYBEL001");
+
+/// Header word indices in [`BellTable::header_u64`].
+const HEADER_MAGIC: usize = 0;
+const HEADER_GRAPH_EPOCH: usize = 1;
+
+/// Slot metadata indices in [`BellTable::slot_u64`].
+const FIELD_GENERATION: usize = 0;
+const FIELD_OWNER: usize = 1;
+
+/// Slot flags in [`BellTable::slot_flags`].
+const FLAG_OPEN: u32 = 1 << 0;
+const FLAG_GRAPH: u32 = 1 << 1;
+
+/// Mask of the 48-bit generation packed into a bell handle.
+const GENERATION_MASK: u64 = (1_u64 << 48) - 1;
 
 /// Wake-ups that could not be sent.
 static FAILED_NOTIFICATIONS: AtomicU64 = AtomicU64::new(0);
 
-/// How many wake-ups this process could not send: a bell that cannot be opened, mapped or
-/// rung for another reason than that its `WaitSet` is gone. The data was sent; its reader
-/// learns of it at its next wake-up.
+/// How many wake-ups this process could not send: a bell that is gone or whose wake call
+/// failed. The data was sent; its reader learns of it at its next wake-up.
 #[must_use]
 pub fn failed_notifications() -> u64 {
     FAILED_NOTIFICATIONS.load(Ordering::Relaxed)
 }
 
-/// The bell path of `WaitSet` `id` in the domain `directory`.
-pub(crate) fn bell_path(directory: &Path, id: u64) -> PathBuf {
-    directory.join("waitsets").join(format!("{id}.bell"))
+/// The path of the domain's bell table file.
+pub(crate) fn bells_path(directory: &Path) -> PathBuf {
+    directory.join("bells")
 }
 
-/// The directory of the graph event's watcher marks.
-fn watchers(directory: &Path) -> PathBuf {
-    directory.join("graph.d")
+/// Pack `(slot, generation)` into a non-zero 64-bit waker handle (`0` means no waker).
+fn encode_handle(slot: usize, generation: u64) -> u64 {
+    let slot_word = u64::try_from(slot).unwrap_or(u64::MAX);
+    ((generation & GENERATION_MASK) << 16) | (slot_word.wrapping_add(1) & 0xFFFF)
 }
 
-/// Remove what dead `WaitSet`s left in the domain in `directory`: each bell no process holds,
-/// and each graph mark whose bell is gone. The caller holds the registry write lock, and a
-/// bell is bound under it, so a bell found unlocked has no owner and none is taking it.
+/// Decode a waker handle back into `(slot, generation)`, or `None` for `0` or an out-of-range
+/// slot.
+fn decode_handle(handle: u64) -> Option<(usize, u64)> {
+    if handle == 0 {
+        return None;
+    }
+    let slot = usize::try_from((handle & 0xFFFF).checked_sub(1)?).ok()?;
+    (slot < BELL_SLOTS).then_some((slot, handle >> 16))
+}
+
+/// Open (creating and sizing if needed) the domain's shared bell table under the registry
+/// write lock.
 ///
 /// # Errors
-/// The message of a directory that cannot be listed or a file that cannot be removed.
-pub(crate) fn remove_dead_bells(directory: &Path) -> Result<(), String> {
-    for entry in entries_of(&directory.join("waitsets"))? {
-        let path = entry.path();
-        if path.extension().is_none_or(|extension| extension != "bell") {
+/// [`PortError::Backend`] when the file cannot be opened, sized, or mapped, or has bad magic.
+pub(crate) fn open_bell_table(directory: &Path) -> Result<Arc<BellTable>, PortError> {
+    let path = bells_path(directory);
+    let file =
+        open_private(&path, true).map_err(|cause| failed("cannot open the bell table", cause))?;
+    let needed = u64::try_from(bell_table_bytes(BELL_SLOTS).unwrap_or(0)).unwrap_or(u64::MAX);
+    let page = hypha_sys::shm::page_size();
+    let target_len = needed.max(page);
+    let len = file.metadata().map_err(|cause| failed("cannot read the bell table", cause))?.len();
+    if len < target_len {
+        hypha_sys::shm::preallocate(&file, 0, target_len)
+            .map_err(|cause| failed("cannot size the bell table", cause))?;
+    }
+    let table = BellTable::map(&file, BELL_SLOTS)
+        .map_err(|cause| failed("cannot map the bell table", cause))?;
+    let magic = table
+        .header_u64(HEADER_MAGIC)
+        .ok_or_else(|| corrupted(&path, "has no bell table header"))?;
+    let current = magic.load(Ordering::Acquire);
+    if current == 0 {
+        magic.store(BELL_TABLE_MAGIC, Ordering::Release);
+    } else if current != BELL_TABLE_MAGIC {
+        return Err(corrupted(&path, "has no bell table magic"));
+    }
+    Ok(Arc::new(table))
+}
+
+/// Free every open slot of `table` whose owning node is no longer alive.
+fn reclaim_dead_slots(directory: &Path, table: &BellTable) {
+    for slot in 0..table.slots() {
+        let Some(flags) = table.slot_flags(slot) else { continue };
+        if flags.load(Ordering::Acquire) & FLAG_OPEN == 0 {
             continue;
         }
-        let file = match open_private(&path, false) {
-            Ok(file) => file,
-            Err(cause) if cause.kind() == ErrorKind::NotFound => continue,
-            Err(cause) => return Err(format!("cannot open {}: {cause}", path.display())),
-        };
-        match file.try_lock_shared() {
-            Ok(()) => remove_file_if_present(&path)?,
-            Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(cause)) => {
-                return Err(format!("cannot probe {}: {cause}", path.display()));
+        let owner =
+            table.slot_u64(slot, FIELD_OWNER).map_or(0, |word| word.load(Ordering::Acquire));
+        if owner == 0 || crate::registry::probe(directory, owner) != Liveness::Alive {
+            flags.store(0, Ordering::Release);
+            if let Some(word) = table.slot_u64(slot, FIELD_OWNER) {
+                word.store(0, Ordering::Release);
             }
         }
     }
-    for entry in entries_of(&watchers(directory))? {
-        let id = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok());
-        if id.is_some_and(|id| !bell_path(directory, id).exists()) {
-            remove_file_if_present(&entry.path())?;
-        }
-    }
+}
+
+/// Reclaim bell slots owned by dead nodes in `directory`. The caller holds the registry write
+/// lock.
+///
+/// # Errors
+/// The message of a bell table that exists but cannot be opened or mapped.
+pub(crate) fn remove_dead_bells(directory: &Path) -> Result<(), String> {
+    let path = bells_path(directory);
+    let file = match open_private(&path, false) {
+        Ok(file) => file,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(cause) => return Err(format!("cannot open {}: {cause}", path.display())),
+    };
+    let table = BellTable::map(&file, BELL_SLOTS)
+        .map_err(|cause| format!("cannot map {}: {cause}", path.display()))?;
+    reclaim_dead_slots(directory, &table);
     Ok(())
 }
 
@@ -82,31 +144,26 @@ pub(crate) fn remove_dead_bells(directory: &Path) -> Result<(), String> {
 pub(crate) enum Woken {
     /// The bell was rung.
     Sent,
-    /// The bell is closed, its file is gone or its owner is dead: its `WaitSet` is gone.
+    /// The bell slot is closed, reused for another generation, or out of range.
     Gone,
-    /// The bell could not be opened, mapped or rung; counted.
+    /// The OS wake call failed; counted.
     Failed,
 }
 
-/// The sending side of wake-ups: the bells of this process's peers, mapped once each.
+/// The sending side of wake-ups: reads and rings slots directly in the mapped [`BellTable`].
 #[derive(Debug)]
 pub(crate) struct Waker {
-    directory: PathBuf,
-    /// The mapped bells by `WaitSet` id. A wake takes the lock for a lookup and an `Arc`
-    /// clone, never for the system call. A bell is mapped and inserted on the first wake of
-    /// its id (a change of the graph); a wake that finds the bell closed removes it.
-    bells: Mutex<HashMap<u64, Arc<Bell>>>,
-    /// The bells rung, for the tests that count them: one `FUTEX_WAKE` each.
+    table: Arc<BellTable>,
+    /// The bells rung, for tests that count them: one wake call each.
     #[cfg(test)]
     wake_calls: AtomicU64,
 }
 
 impl Waker {
-    /// A waker for the domain in `directory`.
-    pub(crate) fn new(directory: &Path) -> Self {
+    /// A waker backed by the domain's mapped `table`.
+    pub(crate) fn new(table: Arc<BellTable>) -> Self {
         Self {
-            directory: directory.to_path_buf(),
-            bells: Mutex::new(HashMap::new()),
+            table,
             #[cfg(test)]
             wake_calls: AtomicU64::new(0),
         }
@@ -118,80 +175,48 @@ impl Waker {
         self.wake_calls.load(Ordering::Relaxed)
     }
 
-    /// Wake `WaitSet` `id` (SHM-W1). Allocates only for the first wake of an id, which maps
-    /// its bell (SHM-D3).
-    pub(crate) fn wake(&self, id: u64) -> Woken {
-        let cached = locked(&self.bells).get(&id).cloned();
-        let woken = match cached {
-            Some(bell) => ring(id, &bell),
-            None => self.wake_new(id),
+    /// Wake the `WaitSet` or `GraphWatch` identified by `handle` (SHM-W1). Takes no lock,
+    /// allocates nothing, and opens no file (SHM-D3).
+    pub(crate) fn wake(&self, handle: u64) -> Woken {
+        let Some((slot, expected_gen)) = decode_handle(handle) else {
+            return Woken::Gone;
         };
-        #[cfg(test)]
-        if woken == Woken::Sent {
-            self.wake_calls.fetch_add(1, Ordering::Relaxed);
+        let Some(flags) = self.table.slot_flags(slot) else {
+            return Woken::Gone;
+        };
+        let Some(gen_word) = self.table.slot_u64(slot, FIELD_GENERATION) else {
+            return Woken::Gone;
+        };
+        if flags.load(Ordering::Acquire) & FLAG_OPEN == 0
+            || gen_word.load(Ordering::Acquire) != expected_gen
+        {
+            return Woken::Gone;
         }
-        if woken == Woken::Gone {
-            locked(&self.bells).remove(&id);
-        }
-        woken
-    }
-
-    /// The first wake of `id`: map its bell, ring it, and keep the mapping.
-    fn wake_new(&self, id: u64) -> Woken {
-        let bell = match self.map(id) {
-            Ok(bell) => Arc::new(bell),
-            Err(woken) => return woken,
-        };
-        let woken = ring(id, &bell);
-        if woken != Woken::Gone {
-            let mut bells = locked(&self.bells);
-            // A closed bell is dropped here, so a process that outlives many `WaitSet`s of
-            // others keeps no mapping of each.
-            bells.retain(|_, held| !held.is_closed());
-            bells.insert(id, bell);
-        }
-        woken
-    }
-
-    /// Map the bell of `id`. `Gone` for a file that is missing or that no process holds.
-    fn map(&self, id: u64) -> Result<Bell, Woken> {
-        let path = bell_path(&self.directory, id);
-        let unusable = |what: &str, cause: &dyn core::fmt::Display| {
-            FAILED_NOTIFICATIONS.fetch_add(1, Ordering::Relaxed);
-            log::debug!(target: "hypha/transport", "hypha_shm: a wake-up of WaitSet {id} failed: {what}: {cause}");
-            Woken::Failed
-        };
-        let file = match open_private(&path, false) {
-            Ok(file) => file,
-            Err(cause) if cause.kind() == ErrorKind::NotFound => return Err(Woken::Gone),
-            Err(cause) => return Err(unusable("cannot open its bell", &cause)),
-        };
-        // The owner holds an exclusive lock for its life; the kernel drops it when the owner
-        // dies in any way. A lock that can be taken means nobody owns the bell any more.
-        match file.try_lock_shared() {
-            Err(TryLockError::WouldBlock) => {}
-            Ok(()) => return Err(Woken::Gone),
-            // COVERAGE: `flock` of a regular file that was just opened fails only with ENOMEM
-            // or ENOLCK, which no test can make the kernel return.
-            Err(TryLockError::Error(cause)) => {
-                return Err(unusable("cannot probe its bell", &cause));
+        match self.table.ring(slot) {
+            Ok(()) => {
+                #[cfg(test)]
+                self.wake_calls.fetch_add(1, Ordering::Relaxed);
+                Woken::Sent
+            }
+            // COVERAGE: `FUTEX_WAKE` of a mapped word fails only with EFAULT or ENOSYS, which
+            // no test can make the kernel return; the wake is counted as failed.
+            Err(cause) => {
+                FAILED_NOTIFICATIONS.fetch_add(1, Ordering::Relaxed);
+                log::debug!(target: "hypha/transport",
+                    "hypha_shm: a wake-up of bell slot {slot} failed: {cause}");
+                Woken::Failed
             }
         }
-        Bell::map(&file).map_err(|cause| unusable("cannot map its bell", &cause))
     }
 
     /// Wake a subscriber whose entry holds `waker` and `pending`: once, until its `WaitSet`
     /// takes the pending flag (SHM-W1). A subscriber with the flag raised costs no system call.
-    ///
-    /// A wake that failed (the bell cannot be opened, mapped or rung) lowers the flag again,
-    /// so the next send tries once more. A `WaitSet` that is gone keeps the flag raised: no
-    /// try can reach it, and its subscriber's next `WaitSet` takes the flag at its first scan.
     pub(crate) fn wake_entry(&self, waker: &AtomicU64, pending: &AtomicU64) {
-        let id = waker.load(Ordering::Acquire);
-        if id == 0 || pending.swap(1, Ordering::AcqRel) != 0 {
+        let handle = waker.load(Ordering::Acquire);
+        if handle == 0 || pending.swap(1, Ordering::AcqRel) != 0 {
             return;
         }
-        match self.wake(id) {
+        match self.wake(handle) {
             Woken::Sent => {}
             Woken::Gone => {
                 FAILED_NOTIFICATIONS.fetch_add(1, Ordering::Relaxed);
@@ -201,62 +226,81 @@ impl Waker {
     }
 }
 
-/// Ring `bell` of `WaitSet` `id`.
-fn ring(id: u64, bell: &Bell) -> Woken {
-    if bell.is_closed() {
-        return Woken::Gone;
-    }
-    match bell.ring() {
-        Ok(()) => Woken::Sent,
-        // COVERAGE: `FUTEX_WAKE` of a mapped word fails only with EFAULT or ENOSYS, which
-        // no test can make the kernel return; the wake is counted as failed.
-        Err(cause) => {
-            FAILED_NOTIFICATIONS.fetch_add(1, Ordering::Relaxed);
-            log::debug!(target: "hypha/transport", "hypha_shm: a wake-up of WaitSet {id} failed: {cause}");
-            Woken::Failed
-        }
-    }
-}
-
-/// The receiving side: the bell of one `WaitSet`, locked by its owner and removed on drop.
+/// The receiving side: one allocated slot of the domain's [`BellTable`], released on drop.
 #[derive(Debug)]
 pub(crate) struct Doorbell {
-    bell: Bell,
-    path: PathBuf,
-    /// Holds the exclusive lock that says the owner lives.
-    _owner: File,
+    table: Arc<BellTable>,
+    slot: usize,
+    handle: u64,
+    _stop: StopEnrollment,
 }
 
 impl Doorbell {
-    /// Create and lock the bell of `WaitSet` `id`.
+    /// Allocate a bell slot for `owner_node` under the locked `registry`.
     ///
     /// # Errors
-    /// [`PortError::Backend`] (32) when the bell cannot be created, locked, sized or mapped.
-    pub(crate) fn bind(directory: &Path, id: u64) -> Result<Self, PortError> {
-        let path = bell_path(directory, id);
+    /// [`PortError::Backend`] (32) when the table has no free slot or this process has
+    /// enrolled too many bells for stop wake-ups.
+    pub(crate) fn bind(
+        registry: &Registry,
+        table: &Arc<BellTable>,
+        owner_node: u64,
+    ) -> Result<Self, PortError> {
         let refused = |what: &str, cause: &dyn core::fmt::Display| {
-            log::error!(target: "hypha/transport", "hypha_shm: cannot bind {}: {what}: {cause}", path.display());
+            log::error!(target: "hypha/transport", "hypha_shm: cannot bind bell: {what}: {cause}");
             PortError::Backend(32)
         };
-        let file = open_private(&path, true).map_err(|cause| refused("cannot open", &cause))?;
-        file.try_lock().map_err(|cause| refused("already bound", &cause))?;
-        let page = hypha_sys::shm::page_size();
-        let len = file.metadata().map_err(|cause| refused("cannot read", &cause))?.len();
-        // Sizing a file that already holds the page again changes nothing.
-        if len < page {
-            hypha_sys::shm::preallocate(&file, 0, page)
-                .map_err(|cause| refused("cannot size", &cause))?;
-        }
-        let mut bell = Bell::map(&file).map_err(|cause| refused("cannot map", &cause))?;
-        bell.enroll_for_stop()
+        let find_free = || {
+            (0..table.slots()).find(|slot| {
+                table
+                    .slot_flags(*slot)
+                    .is_some_and(|flags| flags.load(Ordering::Acquire) & FLAG_OPEN == 0)
+            })
+        };
+        let slot = if let Some(slot) = find_free() {
+            slot
+        } else {
+            reclaim_dead_slots(registry.directory(), table);
+            find_free().ok_or_else(|| refused("bell table is full", &BELL_SLOTS))?
+        };
+        // Enroll before marking the slot open: if enrollment fails (e.g. >256 bells in one
+        // process), the slot stays untouched and nothing leaks (#772).
+        let stop = table
+            .enroll_for_stop(slot)
             .map_err(|cause| refused("too many bells in this process", &cause))?;
-        bell.set_closed(false);
-        Ok(Self { bell, path, _owner: file })
+        let gen_word =
+            table.slot_u64(slot, FIELD_GENERATION).ok_or_else(|| refused("invalid slot", &slot))?;
+        let next_gen = (gen_word.load(Ordering::Acquire).wrapping_add(1) & GENERATION_MASK).max(1);
+        gen_word.store(next_gen, Ordering::Release);
+        if let Some(owner_word) = table.slot_u64(slot, FIELD_OWNER) {
+            owner_word.store(owner_node, Ordering::Release);
+        }
+        if let Some(flags) = table.slot_flags(slot) {
+            flags.store(FLAG_OPEN, Ordering::Release);
+        }
+        let handle = encode_handle(slot, next_gen);
+        Ok(Self { table: Arc::clone(table), slot, handle, _stop: stop })
+    }
+
+    /// The packed `(slot, generation)` handle stored in subscriber `WAKER` fields.
+    pub(crate) const fn handle(&self) -> u64 {
+        self.handle
+    }
+
+    /// Enable or disable graph-event notifications on this bell (#770).
+    pub(crate) fn set_graph_watching(&self, watching: bool) {
+        if let Some(flags) = self.table.slot_flags(self.slot) {
+            if watching {
+                flags.fetch_or(FLAG_GRAPH, Ordering::AcqRel);
+            } else {
+                flags.fetch_and(!FLAG_GRAPH, Ordering::AcqRel);
+            }
+        }
     }
 
     /// The ring counter: read it before looking for work, and wait on it.
     pub(crate) fn current(&self) -> u32 {
-        self.bell.current()
+        self.table.current(self.slot).unwrap_or(0)
     }
 
     /// Wait until the counter differs from `seen`, a ring wakes the wait, or `timeout`
@@ -269,11 +313,10 @@ impl Doorbell {
         seen: u32,
         timeout: Option<core::time::Duration>,
     ) -> Result<(), PortError> {
-        match self.bell.wait(seen, timeout) {
+        match self.table.wait(self.slot, seen, timeout) {
             Ok(_) => Ok(()),
-            // COVERAGE: `FUTEX_WAIT` of a mapped word fails only with EFAULT, EINVAL or ENOSYS
-            // (it reports an interrupting signal as a wake, not an error), which no test can
-            // make the kernel return. The caller gets Backend(34) and its run ends.
+            // COVERAGE: `FUTEX_WAIT` of a mapped word fails only with EFAULT or EINVAL, which
+            // no test can make the kernel return.
             Err(cause) => {
                 log::error!(target: "hypha/transport", "hypha_shm: a wait failed: {cause}");
                 Err(PortError::Backend(34))
@@ -284,110 +327,79 @@ impl Doorbell {
 
 impl Drop for Doorbell {
     fn drop(&mut self) {
-        // The senders that mapped the bell see the flag and stop ringing it.
-        self.bell.set_closed(true);
-        crate::registry::step();
-        let _ = std::fs::remove_file(&self.path);
+        if let Some(flags) = self.table.slot_flags(self.slot) {
+            flags.store(0, Ordering::Release);
+        }
+        if let Some(owner) = self.table.slot_u64(self.slot, FIELD_OWNER) {
+            owner.store(0, Ordering::Release);
+        }
     }
 }
 
-/// The graph event of one domain.
+/// The graph event of one domain, backed by the header and `FLAG_GRAPH` bits of [`BellTable`].
 #[derive(Debug)]
 pub(crate) struct Graph {
-    epoch: AtomicMapping,
+    table: Arc<BellTable>,
     directory: PathBuf,
 }
 
 impl Graph {
-    /// Open the graph event of the domain in `directory`, creating it.
-    ///
-    /// # Errors
-    /// [`PortError::Backend`] when its file cannot be created or mapped.
-    pub(crate) fn open(directory: &Path) -> Result<Self, PortError> {
-        let file: File = open_private(&directory.join("graph"), true)
-            .map_err(|cause| failed("cannot open the graph event", cause))?;
-        let page = hypha_sys::shm::page_size();
-        let len =
-            file.metadata().map_err(|cause| failed("cannot read the graph event", cause))?.len();
-        // Sizing a file that already holds the page again changes nothing.
-        if len < page {
-            hypha_sys::shm::preallocate(&file, 0, page)
-                .map_err(|cause| failed("cannot size the graph event", cause))?;
-        }
-        let page = usize::try_from(page).unwrap_or(4096);
-        let epoch = AtomicMapping::map(&file, 0, page)
-            .map_err(|cause| failed("cannot map the graph event", cause))?;
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(watchers(directory))
-            .map_err(|cause| failed("cannot create graph.d", cause))?;
-        Ok(Self { epoch, directory: directory.to_path_buf() })
-    }
-
-    fn word(&self) -> Option<&AtomicU64> {
-        self.epoch.atomics_u64(0, 1)?.first()
+    /// View the graph event in `table` for the domain in `directory`.
+    pub(crate) fn new(directory: &Path, table: Arc<BellTable>) -> Self {
+        Self { table, directory: directory.to_path_buf() }
     }
 
     /// The epoch: it changes whenever an endpoint comes or goes.
     pub(crate) fn epoch(&self) -> u64 {
-        self.word().map_or(0, |word| word.load(Ordering::Acquire))
+        self.table.header_u64(HEADER_GRAPH_EPOCH).map_or(0, |word| word.load(Ordering::Acquire))
     }
 
-    /// An endpoint came or went: bump the epoch and ring every watcher. A watcher whose
-    /// bell is gone loses its mark.
-    pub(crate) fn notify(&self, waker: &Waker) {
-        if let Some(word) = self.word() {
+    /// An endpoint came or went: bump the epoch and ring every live graph watcher. A watcher
+    /// whose owning node died (`SIGKILL`) is cleared immediately (#771).
+    pub(crate) fn notify(&self) {
+        if let Some(word) = self.table.header_u64(HEADER_GRAPH_EPOCH) {
             word.fetch_add(1, Ordering::AcqRel);
         }
-        let Ok(entries) = std::fs::read_dir(watchers(&self.directory)) else { return };
-        for entry in entries.flatten() {
-            let Some(id) = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok())
-            else {
+        for slot in 0..self.table.slots() {
+            let Some(flags) = self.table.slot_flags(slot) else { continue };
+            if flags.load(Ordering::Acquire) & (FLAG_OPEN | FLAG_GRAPH) != (FLAG_OPEN | FLAG_GRAPH)
+            {
                 continue;
-            };
-            if waker.wake(id) == Woken::Gone {
-                crate::registry::step();
-                let _ = std::fs::remove_file(entry.path());
             }
+            let owner = self
+                .table
+                .slot_u64(slot, FIELD_OWNER)
+                .map_or(0, |word| word.load(Ordering::Acquire));
+            if owner != 0 && crate::registry::probe(&self.directory, owner) != Liveness::Alive {
+                flags.store(0, Ordering::Release);
+                if let Some(word) = self.table.slot_u64(slot, FIELD_OWNER) {
+                    word.store(0, Ordering::Release);
+                }
+                continue;
+            }
+            let _ = self.table.ring(slot);
         }
     }
-
-    /// Watch the event with `WaitSet` `id`'s bell, until the mark drops.
-    ///
-    /// # Errors
-    /// [`PortError::Backend`] when the mark cannot be written.
-    pub(crate) fn watch(&self, id: u64) -> Result<WatchMark, PortError> {
-        let path = watchers(&self.directory).join(id.to_string());
-        let _file = open_private(&path, true)
-            .map_err(|cause| failed("cannot watch the graph event", cause))?;
-        Ok(WatchMark { path })
-    }
 }
 
-/// A watcher's mark in `graph.d/`, removed on drop.
-#[derive(Debug)]
-pub(crate) struct WatchMark {
-    path: PathBuf,
-}
-
-impl Drop for WatchMark {
-    fn drop(&mut self) {
-        crate::registry::step();
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
+/// Backend error code of a corrupted bell table (re-exported for tests).
+#[cfg(test)]
+const BELL_CORRUPTED: u32 = crate::control::BACKEND_CORRUPTED;
 
 #[cfg(test)]
 mod tests {
     use core::time::Duration;
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    use hypha_core::port::PortError;
     use hypha_core::port::dispatch::AttachmentId;
 
-    use super::{Doorbell, Graph, Waker, Woken, bell_path, failed_notifications};
+    use super::{
+        BELL_CORRUPTED, Doorbell, Graph, Waker, Woken, bells_path, failed_notifications,
+        open_bell_table, remove_dead_bells,
+    };
     use crate::fault_tests::{send, spec};
-    use crate::test_log::{install, logged};
+    use crate::registry::{Access, NodeFile, Registry};
     use crate::waitset::{Dispatcher, EventOutcome, Progression, Trigger};
     use crate::{Subscriber, Transport};
 
@@ -395,42 +407,47 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("hypha_shm_wake_{label}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(directory.join("waitsets")).expect("create");
+        std::fs::create_dir_all(directory.join("nodes")).expect("create");
         directory
     }
 
-    /// Whether a wait on `seen` ends at once: the bell was rung since `seen` was read.
     fn rung_since(doorbell: &Doorbell, seen: u32) -> bool {
         doorbell.wait(seen, Some(Duration::ZERO)).expect("wait");
         doorbell.current() != seen
     }
 
     /// SHM-W1: a subscriber with the pending flag raised costs no system call; one that took
-    /// the flag costs one. A `WaitSet` that is gone says so.
+    /// the flag costs one. A `WaitSet` that closed or whose handle is invalid says `Gone`.
     #[test]
     fn a_wake_is_sent_once_until_the_flag_is_taken() {
         let directory = directory("once");
-        let doorbell = Doorbell::bind(&directory, 7).expect("bind");
-        let waker = Waker::new(&directory);
-        let (id, pending) = (AtomicU64::new(7), AtomicU64::new(0));
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let table = open_bell_table(&directory).expect("table");
+        let node = NodeFile::register(&registry, "waker_once").expect("node");
+        let doorbell = Doorbell::bind(&registry, &table, node.id()).expect("bind");
+        drop(registry);
+        let waker = Waker::new(table);
+        let handle = doorbell.handle();
+        let (id, pending) = (AtomicU64::new(handle), AtomicU64::new(0));
         let seen = doorbell.current();
         waker.wake_entry(&id, &pending);
         assert_eq!(waker.wake_calls(), 1, "an idle subscriber costs one wake call");
         waker.wake_entry(&id, &pending);
         waker.wake_entry(&id, &pending);
         assert_eq!(waker.wake_calls(), 1, "a pending subscriber costs none");
-        assert_eq!(doorbell.current(), seen.wrapping_add(1), "the word counted one ring");
+        assert_eq!(doorbell.current(), seen.wrapping_add(1));
         assert!(rung_since(&doorbell, seen));
         assert_eq!(pending.swap(0, Ordering::AcqRel), 1);
         waker.wake_entry(&id, &pending);
         assert_eq!(waker.wake_calls(), 2, "a subscriber that took its flag costs one again");
-        assert_eq!(waker.wake(8), Woken::Gone, "no bell, no WaitSet");
+        assert_eq!(waker.wake(0), Woken::Gone, "0 is no handle");
+        assert_eq!(waker.wake(0xDEAD_BEEF), Woken::Gone, "out of range handle");
         drop(doorbell);
-        assert_eq!(waker.wake(7), Woken::Gone, "the bell goes with its WaitSet");
+        assert_eq!(waker.wake(handle), Woken::Gone, "a closed bell is gone");
+        drop(node);
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
-    /// Takes every sample of one subscriber.
     struct Drain(Subscriber);
 
     impl Dispatcher for Drain {
@@ -441,7 +458,6 @@ mod tests {
                 Err(cause) => EventOutcome::Fail(cause),
             }
         }
-
         fn on_interval(&mut self, _attachment: AttachmentId, _missed: u64) -> Progression {
             Progression::Continue
         }
@@ -459,7 +475,6 @@ mod tests {
         let listeners = subscriber.open_listeners().expect("listeners");
         waitset.attach(listeners, Trigger::Event).expect("attach");
         let mut drain = Drain(subscriber);
-        // The first turn takes the flag of anything sent before the run.
         let _ = waitset.run_for(8, Duration::ZERO, &mut drain);
 
         let before = transport.wake_calls();
@@ -472,116 +487,51 @@ mod tests {
         assert_eq!(transport.wake_calls() - before, 2, "the WaitSet took the flag");
     }
 
-    /// A `WaitSet` that is closed is found by a sender that mapped its bell before: the
-    /// sender stops ringing and forgets the mapping.
+    /// The graph event bumps its epoch, rings live watchers, and clears a dead (`SIGKILL`ed)
+    /// watcher immediately (#771).
     #[test]
-    fn a_bell_that_closed_after_it_was_mapped_is_gone_and_forgotten() {
-        let directory = directory("closed");
-        let doorbell = Doorbell::bind(&directory, 6).expect("bind");
-        let waker = Waker::new(&directory);
-        assert_eq!(waker.wake(6), Woken::Sent, "the first wake maps the bell");
-        assert_eq!(super::locked(&waker.bells).len(), 1);
-        doorbell.bell.set_closed(true);
-        assert_eq!(waker.wake(6), Woken::Gone);
-        assert!(super::locked(&waker.bells).is_empty(), "the mapping of a closed bell is dropped");
-        assert_eq!(waker.wake_calls(), 1, "a closed bell is not rung");
-        std::fs::remove_dir_all(directory).expect("remove");
-    }
-
-    /// A bell whose owner died without closing it: its file stays, its lock is gone.
-    #[test]
-    fn a_bell_nobody_holds_is_gone() {
-        let directory = directory("dead");
-        let path = bell_path(&directory, 4);
-        let file = super::open_private(&path, true).expect("a bell file");
-        file.set_len(hypha_sys::shm::page_size()).expect("size");
-        drop(file);
-        let waker = Waker::new(&directory);
-        assert_eq!(waker.wake(4), Woken::Gone);
-        assert_eq!(waker.wake_calls(), 0);
-        std::fs::remove_dir_all(directory).expect("remove");
-    }
-
-    /// A wake that fails for another reason than a gone bell is counted, and the `WaitSet`
-    /// is not taken for gone: here the bell directory is a file.
-    #[test]
-    fn a_wake_up_that_cannot_be_sent_is_counted_as_failed() {
-        install();
-        let directory = directory("failed");
-        std::fs::remove_dir(directory.join("waitsets")).expect("remove");
-        std::fs::write(directory.join("waitsets"), b"").expect("a file in its place");
-        let waker = Waker::new(&directory);
-        let before = failed_notifications();
-        assert_eq!(waker.wake(9), Woken::Failed);
-        assert!(failed_notifications() > before, "the failure is counted");
-        assert!(logged(log::Level::Debug, "a wake-up of WaitSet 9 failed"));
-        std::fs::remove_dir_all(directory).expect("remove");
-    }
-
-    /// A wake that fails lowers the pending flag again, so the next send tries once more and
-    /// reaches the bell once it can be mapped. A bell that is gone keeps the flag raised.
-    #[test]
-    fn a_failed_wake_lowers_the_flag_and_the_next_send_tries_again() {
-        let directory = directory("retry");
-        std::fs::remove_dir(directory.join("waitsets")).expect("remove");
-        std::fs::write(directory.join("waitsets"), b"").expect("a file in its place");
-        let waker = Waker::new(&directory);
-        let (id, pending) = (AtomicU64::new(8), AtomicU64::new(0));
-        let before = failed_notifications();
-        waker.wake_entry(&id, &pending);
-        assert_eq!(pending.load(Ordering::Acquire), 0, "a failed wake leaves no flag");
-        waker.wake_entry(&id, &pending);
-        assert!(failed_notifications() >= before + 2, "each send tried and failed");
-        assert_eq!(pending.load(Ordering::Acquire), 0);
-
-        std::fs::remove_file(directory.join("waitsets")).expect("remove");
-        std::fs::create_dir(directory.join("waitsets")).expect("the directory again");
-        let doorbell = Doorbell::bind(&directory, 8).expect("bind");
-        let seen = doorbell.current();
-        waker.wake_entry(&id, &pending);
-        assert_eq!(pending.load(Ordering::Acquire), 1, "the retry reached the bell");
-        assert!(rung_since(&doorbell, seen));
-        std::fs::remove_dir_all(directory).expect("remove");
-    }
-
-    /// A bell file shorter than a page cannot be mapped: the wake fails and is counted.
-    #[test]
-    fn a_bell_file_too_short_to_map_fails_the_wake() {
-        let directory = directory("short");
-        let doorbell = Doorbell::bind(&directory, 2).expect("bind");
-        let path = bell_path(&directory, 2);
-        std::fs::OpenOptions::new().write(true).open(&path).expect("open").set_len(8).expect("cut");
-        let waker = Waker::new(&directory);
-        let before = failed_notifications();
-        assert_eq!(waker.wake(2), Woken::Failed);
-        assert!(failed_notifications() > before);
-        drop(doorbell);
-        std::fs::remove_dir_all(directory).expect("remove");
-    }
-
-    #[test]
-    fn the_graph_event_bumps_its_epoch_and_rings_its_watchers() {
+    fn the_graph_event_rings_live_watchers_and_clears_dead_ones() {
         let directory = directory("graph");
-        let graph = Graph::open(&directory).expect("graph");
-        let doorbell = Doorbell::bind(&directory, 3).expect("bind");
-        let mark = graph.watch(3).expect("watch");
-        let stale = graph.watch(4).expect("watch");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let table = open_bell_table(&directory).expect("table");
+        let live = NodeFile::register(&registry, "live_watcher").expect("live");
+        let live_bell = Doorbell::bind(&registry, &table, live.id()).expect("live bell");
+        live_bell.set_graph_watching(true);
+        // Dead node 99 (no live lock) owns a graph-watching bell slot (simulates SIGKILL).
+        let dead_bell = Doorbell::bind(&registry, &table, 99).expect("dead bell");
+        dead_bell.set_graph_watching(true);
+        let dead_handle = dead_bell.handle();
+        drop(registry);
+
+        let graph = Graph::new(&directory, std::sync::Arc::clone(&table));
+        let waker = Waker::new(std::sync::Arc::clone(&table));
         let before = graph.epoch();
-        let seen = doorbell.current();
-        graph.notify(&Waker::new(&directory));
+        let seen = live_bell.current();
+        graph.notify();
         assert_eq!(graph.epoch(), before + 1);
-        assert!(rung_since(&doorbell, seen), "the watcher's bell was rung");
-        assert!(!directory.join("graph.d/4").exists(), "a gone watcher loses its mark");
-        drop((mark, stale));
+        assert!(rung_since(&live_bell, seen), "live watcher was rung");
+        assert_eq!(waker.wake(dead_handle), Woken::Gone, "dead watcher was cleared");
+
+        // Reclaiming dead bells frees any remaining dead non-graph bell slots too.
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let dead_only = Doorbell::bind(&registry, &table, 100).expect("dead non-graph bell");
+        let dead_only_handle = dead_only.handle();
+        std::mem::forget(dead_only); // simulate SIGKILL (no Drop)
+        drop(registry);
+        remove_dead_bells(&directory).expect("reclaim");
+        assert_eq!(waker.wake(dead_only_handle), Woken::Gone, "reclaim freed dead bell slot");
+
+        drop((dead_bell, live_bell, live));
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
-    /// A wake-up to a bell that is gone is counted as one that could not be sent, once.
+    /// A wake-up to a gone handle is counted once and keeps the pending flag raised.
     #[test]
     fn a_wake_that_finds_no_bell_is_counted_as_failed() {
         let directory = directory("gone");
-        let waker = Waker::new(&directory);
-        let (id, pending) = (AtomicU64::new(9), AtomicU64::new(0));
+        let table = open_bell_table(&directory).expect("table");
+        let waker = Waker::new(table);
+        let (id, pending) = (AtomicU64::new(0xDEAD_BEEF), AtomicU64::new(0));
         let before = failed_notifications();
         waker.wake_entry(&id, &pending);
         assert_eq!(pending.load(Ordering::Acquire), 1, "the flag is raised either way");
@@ -589,31 +539,52 @@ mod tests {
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
-    /// Two `WaitSet`s of one id cannot both own its bell: the second says so and gets code 32.
+    /// A bell table file with corrupt magic is refused with `BACKEND_CORRUPTED`.
     #[test]
-    fn a_bell_that_is_owned_cannot_be_bound_again() {
-        install();
-        let directory = directory("rebind");
-        let first = Doorbell::bind(&directory, 5).expect("bind");
-        let second = Doorbell::bind(&directory, 5);
-        assert_eq!(second.err(), Some(hypha_core::port::PortError::Backend(32)));
-        let line = format!("cannot bind {}", bell_path(&directory, 5).display());
-        assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
-        drop(first);
-        assert!(Doorbell::bind(&directory, 5).is_ok(), "the bell goes with its owner");
+    fn a_corrupt_bell_table_magic_is_refused() {
+        use std::os::unix::fs::FileExt as _;
+        let directory = directory("corrupt_magic");
+        let table = open_bell_table(&directory).expect("table");
+        drop(table);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(bells_path(&directory))
+            .expect("open")
+            .write_all_at(&12345_u64.to_le_bytes(), 0)
+            .expect("corrupt");
+        assert_eq!(open_bell_table(&directory).err(), Some(PortError::Backend(BELL_CORRUPTED)));
         std::fs::remove_dir_all(directory).expect("remove");
     }
 
-    /// A file in the watchers' directory that is no id is no watcher.
+    /// Binding past the 256-bell per-process enrollment cap fails cleanly without leaking any
+    /// bell table slot (#772).
     #[test]
-    fn a_file_that_is_no_watcher_id_is_left_alone() {
-        let directory = directory("foreign_mark");
-        let graph = Graph::open(&directory).expect("graph");
-        std::fs::write(directory.join("graph.d/README"), b"x").expect("write");
-        let before = graph.epoch();
-        graph.notify(&Waker::new(&directory));
-        assert_eq!(graph.epoch(), before + 1);
-        assert!(directory.join("graph.d/README").exists());
+    fn failed_bind_past_enrollment_cap_leaks_no_slot() {
+        let directory = directory("enroll_cap");
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let table = open_bell_table(&directory).expect("table");
+        let node = NodeFile::register(&registry, "enroll_cap").expect("node");
+        let mut bells = Vec::new();
+        for _ in 0..256 {
+            bells.push(Doorbell::bind(&registry, &table, node.id()).expect("bind"));
+        }
+        assert_eq!(
+            Doorbell::bind(&registry, &table, node.id()).err(),
+            Some(PortError::Backend(32)),
+            "257th bell hits process enrollment cap"
+        );
+        // Slot 256 must NOT be marked open after the failed bind.
+        let open_count = (0..table.slots())
+            .filter(|&slot| {
+                table
+                    .slot_flags(slot)
+                    .is_some_and(|flags| flags.load(Ordering::Acquire) & super::FLAG_OPEN != 0)
+            })
+            .count();
+        assert_eq!(open_count, 256, "failed bind left no open slot in the bell table");
+        bells.pop();
+        let rebound = Doorbell::bind(&registry, &table, node.id()).expect("rebind after drop");
+        drop((rebound, bells, node, registry));
         std::fs::remove_dir_all(directory).expect("remove");
     }
 }

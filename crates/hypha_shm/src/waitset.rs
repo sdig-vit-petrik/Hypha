@@ -26,7 +26,7 @@ pub use hypha_core::port::dispatch::{
 use crate::layout::subscriber_entry;
 use crate::subscriber::EntryHandle;
 use crate::transport::Session;
-use crate::wake::{Doorbell, WatchMark};
+use crate::wake::Doorbell;
 
 /// The shorter of a wait limit (`None`: no limit) and `limit`.
 fn shorter(wait: Option<Duration>, limit: Duration) -> Duration {
@@ -101,8 +101,8 @@ struct Registration {
     id: AttachmentId,
     trigger: Trigger,
     listeners: Vec<Listener>,
-    /// The graph event's mark of this `WaitSet`, for a registration that watches it.
-    _graph_mark: Option<WatchMark>,
+    /// True when this registration watches the domain graph event (#770).
+    watches_graph: bool,
 }
 
 /// A caller-owned `WaitSet`. It owns its registrations and creates no thread.
@@ -112,32 +112,33 @@ pub struct WaitSet {
     id: u64,
     doorbell: Arc<Doorbell>,
     registrations: Vec<Registration>,
+    /// Active event-driven graph registrations; `FLAG_GRAPH` is kept while `> 0` (#770).
+    graph_watchers: usize,
     stop: Arc<AtomicBool>,
     /// The identifier handed out last.
     last_id: AttachmentId,
 }
 
 impl WaitSet {
-    /// Create a `WaitSet` of `session`, with a bell of its own.
+    /// Create a `WaitSet` of `session`, with a bell slot of its own.
     ///
     /// # Errors
-    /// [`PortError::Backend`] (32) when its bell cannot be created.
+    /// [`PortError::Backend`] (32) when its bell cannot be bound.
     pub(crate) fn new(session: Arc<Session>) -> Result<Self, PortError> {
-        // The bell is bound under the registry lock, so a reclaim, which removes the bells
-        // no process holds under it, never meets one that is still being bound.
-        let (id, doorbell) = {
+        let doorbell = {
             let registry = crate::registry::Registry::lock(
                 session.directory(),
                 crate::registry::Access::Write,
             )?;
-            let id = registry.next_id()?;
-            (id, Arc::new(Doorbell::bind(session.directory(), id)?))
+            Arc::new(Doorbell::bind(&registry, session.bell_table(), session.node_id())?)
         };
+        let id = doorbell.handle();
         Ok(Self {
             session,
             id,
             doorbell,
             registrations: Vec::with_capacity(MAX_REGISTRATIONS),
+            graph_watchers: 0,
             stop: Arc::new(AtomicBool::new(false)),
             last_id: 0,
         })
@@ -176,18 +177,20 @@ impl WaitSet {
         let id = next_free_identifier(self.last_id, registrations.len(), in_use)
             .ok_or(PortError::ResourceLimit)?;
         let event_driven = matches!(trigger, Trigger::Event | Trigger::Wake);
-        let graph_mark = if event_driven && listeners.iter().any(Listener::is_graph) {
-            Some(self.session.watch_graph(self.id)?)
-        } else {
-            None
-        };
+        let watches_graph = event_driven && listeners.iter().any(Listener::is_graph);
+        if watches_graph {
+            self.graph_watchers = self.graph_watchers.saturating_add(1);
+            if self.graph_watchers == 1 {
+                self.doorbell.set_graph_watching(true);
+            }
+        }
         if event_driven {
             for listener in &listeners {
                 listener.direct(self.id, None);
             }
         }
         self.last_id = id;
-        self.registrations.push(Registration { id, trigger, listeners, _graph_mark: graph_mark });
+        self.registrations.push(Registration { id, trigger, listeners, watches_graph });
         Ok(id)
     }
 
@@ -202,6 +205,12 @@ impl WaitSet {
             .position(|registration| registration.id == attachment)
             .ok_or(PortError::InvalidTopic)?;
         let registration = self.registrations.remove(index);
+        if registration.watches_graph {
+            self.graph_watchers = self.graph_watchers.saturating_sub(1);
+            if self.graph_watchers == 0 {
+                self.doorbell.set_graph_watching(false);
+            }
+        }
         for listener in &registration.listeners {
             listener.direct(0, Some(self.id));
         }

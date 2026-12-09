@@ -378,17 +378,15 @@ fn a_reclaim_that_cannot_remove_something_fails_the_own_run_and_skips_a_tool() {
 }
 
 /// Reclaiming a dead node also removes what its crash leaves beside the tables: the
-/// temporaries of a stream, the temporary of a schema record of its pid, the bells no
-/// process holds and the graph marks of `WaitSet`s with no bell. A live bell, a live
-/// node's temporary and the files of other pids stay.
+/// temporaries of a stream, the temporary of a schema record of its pid, unplaced
+/// `.node.new` files, and bell slots owned by dead nodes. Live bells and other pids'
+/// temporaries stay.
 #[test]
 fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
-    use crate::wake::{Doorbell, bell_path};
+    use crate::wake::{Doorbell, Waker, Woken, open_bell_table};
     let directory = domain_directory("leftovers");
-    for sub in ["waitsets", "graph.d"] {
-        std::fs::create_dir_all(directory.join(sub)).expect("create");
-    }
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
+    let table = open_bell_table(&directory).expect("bell table");
     let own_pid = std::process::id();
     let live = NodeFile::register(&registry, "live").expect("node");
     std::fs::write(node_path(&directory, 90), "camera\n4242\nexe\n").expect("write");
@@ -406,8 +404,6 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
         planted(stream_directory.join("ctl.new")),
         planted(stream_directory.join("p4242-0.new")),
         planted(schemas_dir.join(".deadbeef_0000000000000007.tmp.4242.3")),
-        planted(bell_path(&directory, 70)),
-        planted(directory.join("graph.d/70")),
         planted(directory.join("nodes/95.node.new")),
     ];
     let shared_pid =
@@ -417,10 +413,11 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     let reserving = planted(stream_directory.join("p777-0.new"));
     let reserving_own = planted(stream_directory.join(format!("p{own_pid}-0.new")));
     let record = planted(schemas_dir.join("deadbeef_0000000000000007"));
-    let foreign_mark = planted(directory.join("graph.d/README"));
-    let bell = Doorbell::bind(&directory, 71).expect("a live bell");
-    let mark = planted(directory.join("graph.d/71"));
-    let kept = [bell_path(&directory, 71), mark, reserving, reserving_own.clone(), record];
+    let live_bell = Doorbell::bind(&registry, &table, live.id()).expect("a live bell");
+    let live_handle = live_bell.handle();
+    let dead_bell = Doorbell::bind(&registry, &table, 90).expect("a dead node's bell");
+    let dead_handle = dead_bell.handle();
+    let kept = [reserving, reserving_own.clone(), record];
 
     // Node 90 is the dead run of "camera": its pid 4242 is nobody's.
     let node_90 = NodeRecord {
@@ -431,10 +428,13 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
         liveness: Liveness::Dead,
     };
     reclaim_node(&registry, &node_90).expect("reclaim");
+    let waker = Waker::new(std::sync::Arc::clone(&table));
+    assert_eq!(waker.wake(dead_handle), Woken::Gone, "dead node's bell slot is reclaimed");
+    assert_eq!(waker.wake(live_handle), Woken::Sent, "live node's bell slot stays");
     for path in &gone {
         assert!(!path.exists(), "{} is left", path.display());
     }
-    for path in kept.iter().chain([&shared_pid, &other_pid, &foreign_mark]) {
+    for path in kept.iter().chain([&shared_pid, &other_pid]) {
         assert!(path.exists(), "{} is gone", path.display());
     }
 
@@ -449,7 +449,7 @@ fn a_reclaimed_node_leaves_no_temporary_bell_or_mark() {
     reclaim_node(&registry, &node_91).expect("reclaim");
     assert!(shared_pid.exists(), "the temporary of a pid a live node has stays");
     assert!(reserving_own.exists(), "the segment a live node of that pid reserves stays");
-    drop((bell, live));
+    drop((dead_bell, live_bell, live));
     drop(registry);
     std::fs::remove_dir_all(directory).expect("remove");
 }
