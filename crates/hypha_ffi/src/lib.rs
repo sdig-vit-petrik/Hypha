@@ -19,6 +19,7 @@ mod clock;
 mod config;
 mod cycle;
 mod fieldbus;
+mod fieldbus_types;
 mod loan;
 mod log;
 mod node;
@@ -74,14 +75,14 @@ pub use fieldbus::{
     hypha_fieldbus_manifest_load, hypha_fieldbus_plan_compile, hypha_fieldbus_plan_destroy,
     hypha_fieldbus_plan_health, hypha_fieldbus_plan_info, hypha_fieldbus_route_info,
 };
+pub use fieldbus_types::{
+    HyphaFieldbusDirection, HyphaFieldbusEndianness, HyphaFieldbusEndpointParamInfo,
+    HyphaFieldbusFieldInfo, HyphaFieldbusHealth, HyphaFieldbusManifestInfo, HyphaFieldbusParamKind,
+    HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo, HyphaFieldbusScalar,
+};
 pub use hypha_node::config::HyphaConfig;
 pub use hypha_node::cycle::{HyphaInputSource, HyphaStep};
-pub use hypha_node::fieldbus::{
-    HyphaFieldbusDirection, HyphaFieldbusEndianness, HyphaFieldbusEndpointParamInfo,
-    HyphaFieldbusFieldInfo, HyphaFieldbusHealth, HyphaFieldbusManifest, HyphaFieldbusManifestInfo,
-    HyphaFieldbusParamKind, HyphaFieldbusPlan, HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo,
-    HyphaFieldbusScalar,
-};
+pub use hypha_node::fieldbus::{HyphaFieldbusManifest, HyphaFieldbusPlan};
 
 pub use hypha_node::loan::HyphaLoan;
 pub use hypha_node::log::{HyphaLogLevel, HyphaLogModule};

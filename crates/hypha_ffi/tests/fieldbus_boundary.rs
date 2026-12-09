@@ -309,3 +309,42 @@ fn each_refused_translation_has_its_status() {
         hypha_node_destroy(node);
     }
 }
+
+#[test]
+fn each_fieldbus_value_maps_to_its_c_code_and_each_parameter_kind_fills_its_field() {
+    use hypha_node::fieldbus::{Direction, Endianness, EndpointParam, Health, ScalarType};
+    assert_eq!(HyphaFieldbusDirection::from(Direction::Out) as u32, 1);
+    assert_eq!(HyphaFieldbusEndianness::from(Endianness::Little) as u32, 1);
+    let scalars = [
+        ScalarType::Bool,
+        ScalarType::U8,
+        ScalarType::U16,
+        ScalarType::U32,
+        ScalarType::U64,
+        ScalarType::I8,
+        ScalarType::I16,
+        ScalarType::I32,
+        ScalarType::I64,
+        ScalarType::F32,
+        ScalarType::F64,
+    ];
+    for (code, scalar) in scalars.into_iter().enumerate() {
+        assert_eq!(HyphaFieldbusScalar::from(scalar) as usize, code, "{scalar:?}");
+    }
+    let healths = [Health::Fresh, Health::Waiting, Health::Silent, Health::Stagnant];
+    for (code, health) in healths.into_iter().enumerate() {
+        assert_eq!(HyphaFieldbusHealth::from(health) as usize, code, "{health:?}");
+    }
+    let param = |value| HyphaFieldbusEndpointParamInfo::from(&("key".to_owned(), value));
+    let integer = param(EndpointParam::Integer(-5));
+    assert_eq!((integer.kind, integer.int_value), (HyphaFieldbusParamKind::Integer, -5));
+    let float = param(EndpointParam::Float(2.5));
+    assert_eq!(
+        (float.kind, float.float_value.to_bits()),
+        (HyphaFieldbusParamKind::Float, 2.5_f64.to_bits())
+    );
+    let flag = param(EndpointParam::Bool(true));
+    assert_eq!((flag.kind, flag.bool_value), (HyphaFieldbusParamKind::Bool, 1));
+    let string = param(EndpointParam::String("v".to_owned()));
+    assert_eq!((string.kind, string.string_value_len), (HyphaFieldbusParamKind::String, 1));
+}
