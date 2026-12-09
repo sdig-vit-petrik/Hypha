@@ -17,12 +17,12 @@ pub use crate::abi::{
     HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,
     HYPHA_RUN_REASON_STOPPED, HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_STEP, HYPHA_WORK_TIMER,
 };
-use crate::boundary::{handle_ref, try_guard, write_out};
+use crate::boundary::{guard, handle_ref, try_guard, write_out};
 use crate::cycle::HyphaCycleTime;
 use crate::cycle::{OpenStep, close_step, close_steps_of, open_step};
 pub use crate::subscriber::HyphaDelivery;
 pub use crate::value_types::HyphaWaitSetRunReport;
-use hypha_node::last_error::{clear, refuse};
+use hypha_node::last_error::refuse;
 use hypha_node::safe::{
     Error, HyphaNode, Next, WaitSetClaim, WaitSetId, WaitSetShared, Work, WorkKind,
     waitset_attach_subscription, waitset_attach_timer, waitset_detach, waitset_done, waitset_next,
@@ -147,7 +147,7 @@ unsafe fn reach<'a>(waitset: *const HyphaWaitSet) -> Result<ClaimedWaitSet<'a>, 
     unsafe { waitset_here(waitset) }
 }
 
-/// What an attach starts with: clear the last reason, zero the id `out` (so a refusal leaves
+/// What an attach starts with: zero the id `out` (so a refusal leaves
 /// zero) and reach the `WaitSet`.
 ///
 /// # Safety
@@ -156,7 +156,6 @@ unsafe fn start_attach<'a>(
     waitset: *const HyphaWaitSet,
     out: *mut HyphaAttachmentId,
 ) -> Result<ClaimedWaitSet<'a>, HyphaStatus> {
-    clear();
     // SAFETY: as the caller guarantees.
     unsafe { write_out(out, 0) }.map_err(|status| refuse(status, "the id output is null"))?;
     // SAFETY: as above.
@@ -187,7 +186,7 @@ pub unsafe extern "C" fn hypha_node_default_waitset(
     node: *mut HyphaNode,
     out: *mut *mut HyphaWaitSet,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_node_default_waitset", || {
         if node.is_null() {
             return Err(HyphaStatus::InvalidArgument);
         }
@@ -221,21 +220,23 @@ pub unsafe extern "C" fn hypha_waitset_attach_subscription(
     subscriber: *mut HyphaSubscriber,
     out: *mut HyphaAttachmentId,
 ) -> HyphaStatus {
-    // SAFETY: the `WaitSet` is null or live and `out` is null or writable (`# Safety` above).
-    let set = match unsafe { start_attach(waitset, out) } {
-        Ok(set) => set,
-        Err(status) => return status,
-    };
-    if subscriber.is_null() {
-        return refuse(HyphaStatus::InvalidArgument, "the subscriber is null");
-    }
-    // SAFETY: `subscriber` is a live handle from `hypha_subscribe_typed`, an `Arc::into_raw`
-    // (`# Safety` of this function); the registration takes one more owner, which a refused
-    // attach drops.
-    unsafe { Arc::increment_strong_count(subscriber) };
-    // SAFETY: the increment above gives the returned `Arc` its own strong count.
-    let shared = unsafe { Arc::from_raw(subscriber.cast_const()) };
-    attached(waitset_attach_subscription(&set, shared), out)
+    guard("hypha_waitset_attach_subscription", || {
+        // SAFETY: the `WaitSet` is null or live and `out` is null or writable (`# Safety` above).
+        let set = match unsafe { start_attach(waitset, out) } {
+            Ok(set) => set,
+            Err(status) => return status,
+        };
+        if subscriber.is_null() {
+            return refuse(HyphaStatus::InvalidArgument, "the subscriber is null");
+        }
+        // SAFETY: `subscriber` is a live handle from `hypha_subscribe_typed`, an `Arc::into_raw`
+        // (`# Safety` of this function); the registration takes one more owner, which a refused
+        // attach drops.
+        unsafe { Arc::increment_strong_count(subscriber) };
+        // SAFETY: the increment above gives the returned `Arc` its own strong count.
+        let shared = unsafe { Arc::from_raw(subscriber.cast_const()) };
+        attached(waitset_attach_subscription(&set, shared), out)
+    })
 }
 
 /// Attach a timer on framework time: each due period comes out of `hypha_waitset_next` as a
@@ -258,12 +259,14 @@ pub unsafe extern "C" fn hypha_waitset_attach_timer(
     period_nanos: u64,
     out: *mut HyphaAttachmentId,
 ) -> HyphaStatus {
-    // SAFETY: the `WaitSet` is null or live and `out` is null or writable (`# Safety` above).
-    let set = match unsafe { start_attach(waitset, out) } {
-        Ok(set) => set,
-        Err(status) => return status,
-    };
-    attached(waitset_attach_timer(&set, Duration::from_nanos(period_nanos)), out)
+    guard("hypha_waitset_attach_timer", || {
+        // SAFETY: the `WaitSet` is null or live and `out` is null or writable (`# Safety` above).
+        let set = match unsafe { start_attach(waitset, out) } {
+            Ok(set) => set,
+            Err(status) => return status,
+        };
+        attached(waitset_attach_timer(&set, Duration::from_nanos(period_nanos)), out)
+    })
 }
 
 /// Write the id of an attach to `out`, or turn its error into a status with a reason.
@@ -293,16 +296,17 @@ pub unsafe extern "C" fn hypha_waitset_detach(
     waitset: *mut HyphaWaitSet,
     attachment: HyphaAttachmentId,
 ) -> HyphaStatus {
-    clear();
-    // SAFETY: the `WaitSet` is null or live by the caller's contract.
-    let set = match unsafe { reach(waitset) } {
-        Ok(set) => set,
-        Err(status) => return status,
-    };
-    match waitset_detach(&set, attachment) {
-        Ok(()) => HyphaStatus::Ok,
-        Err(error) => refuse(HyphaStatus::from(error), "the WaitSet refused the detach"),
-    }
+    guard("hypha_waitset_detach", || {
+        // SAFETY: the `WaitSet` is null or live by the caller's contract.
+        let set = match unsafe { reach(waitset) } {
+            Ok(set) => set,
+            Err(status) => return status,
+        };
+        match waitset_detach(&set, attachment) {
+            Ok(()) => HyphaStatus::Ok,
+            Err(error) => refuse(HyphaStatus::from(error), "the WaitSet refused the detach"),
+        }
+    })
 }
 
 /// Hand out the next work item of a run, or its end, as plain data in `out`.
@@ -329,47 +333,48 @@ pub unsafe extern "C" fn hypha_waitset_next(
     limit_nanos: u64,
     out: *mut HyphaWork,
 ) -> HyphaStatus {
-    clear();
-    // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-    if let Err(status) = unsafe { write_out(out, HyphaWork::none()) } {
-        return refuse(status, "the work output is null");
-    }
-    // SAFETY: the `WaitSet` is null or live by the caller's contract.
-    let set = match unsafe { reach(waitset) } {
-        Ok(set) => set,
-        Err(status) => return status,
-    };
-    let limit = (limit_nanos != 0).then(|| Duration::from_nanos(limit_nanos));
-    let next = match waitset_next(&set, limit) {
-        Ok(next) => next,
-        Err(error) => return refuse(HyphaStatus::from(error), "the WaitSet refused the run"),
-    };
-    // An item the caller never gave back is stale: the run it belonged to is over.
-    let stale = OPEN_WORK.with_borrow_mut(|open| {
-        open.iter().position(|(id, _)| *id == set.id()).map(|index| open.swap_remove(index))
-    });
-    drop(stale);
-    close_steps_of(set.id());
-    let view = match next {
-        Next::End(report) => {
-            HyphaWork { kind: HYPHA_WORK_END, report: report.into(), ..HyphaWork::none() }
+    guard("hypha_waitset_next", || {
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        if let Err(status) = unsafe { write_out(out, HyphaWork::none()) } {
+            return refuse(status, "the work output is null");
         }
-        Next::Work(work) => OPEN_WORK.with_borrow_mut(|open| {
-            open.push((set.id(), work));
-            open.last().map_or_else(HyphaWork::none, |(_, work)| HyphaWork::of(work))
-        }),
-    };
-    if view.kind == HYPHA_WORK_STEP {
-        let held = OpenStep::WaitSet {
-            set: std::ptr::from_ref::<HyphaWaitSet>(&set),
-            id: set.id(),
-            cycle: view.cycle,
+        // SAFETY: the `WaitSet` is null or live by the caller's contract.
+        let set = match unsafe { reach(waitset) } {
+            Ok(set) => set,
+            Err(status) => return status,
         };
-        open_step(view.token, held);
-    }
-    // SAFETY: `out` was checked as writable above.
-    unsafe { out.write(view) };
-    HyphaStatus::Ok
+        let limit = (limit_nanos != 0).then(|| Duration::from_nanos(limit_nanos));
+        let next = match waitset_next(&set, limit) {
+            Ok(next) => next,
+            Err(error) => return refuse(HyphaStatus::from(error), "the WaitSet refused the run"),
+        };
+        // An item the caller never gave back is stale: the run it belonged to is over.
+        let stale = OPEN_WORK.with_borrow_mut(|open| {
+            open.iter().position(|(id, _)| *id == set.id()).map(|index| open.swap_remove(index))
+        });
+        drop(stale);
+        close_steps_of(set.id());
+        let view = match next {
+            Next::End(report) => {
+                HyphaWork { kind: HYPHA_WORK_END, report: report.into(), ..HyphaWork::none() }
+            }
+            Next::Work(work) => OPEN_WORK.with_borrow_mut(|open| {
+                open.push((set.id(), work));
+                open.last().map_or_else(HyphaWork::none, |(_, work)| HyphaWork::of(work))
+            }),
+        };
+        if view.kind == HYPHA_WORK_STEP {
+            let held = OpenStep::WaitSet {
+                set: std::ptr::from_ref::<HyphaWaitSet>(&set),
+                id: set.id(),
+                cycle: view.cycle,
+            };
+            open_step(view.token, held);
+        }
+        // SAFETY: `out` was checked as writable above.
+        unsafe { out.write(view) };
+        HyphaStatus::Ok
+    })
 }
 
 /// Give back the work item `token` named, which the caller worked on, and release its
@@ -394,41 +399,42 @@ pub unsafe extern "C" fn hypha_waitset_done(
     token: u64,
     result: i32,
 ) -> HyphaStatus {
-    clear();
-    // SAFETY: the `WaitSet` is null or live by the caller's contract.
-    let set = match unsafe { reach(waitset) } {
-        Ok(set) => set,
-        Err(status) => return status,
-    };
-    let held = OPEN_WORK.with_borrow_mut(|open| {
-        let index = open.iter().position(|(id, _)| *id == set.id())?;
-        let named = open.get(index).is_some_and(|(_, work)| work.token() == token);
-        Some(if named { Ok(open.swap_remove(index).1) } else { Err(()) })
-    });
-    let work = match held {
-        None => {
-            return refuse(
-                HyphaStatus::InvalidState,
-                "no work item is open on this thread for this WaitSet",
-            );
+    guard("hypha_waitset_done", || {
+        // SAFETY: the `WaitSet` is null or live by the caller's contract.
+        let set = match unsafe { reach(waitset) } {
+            Ok(set) => set,
+            Err(status) => return status,
+        };
+        let held = OPEN_WORK.with_borrow_mut(|open| {
+            let index = open.iter().position(|(id, _)| *id == set.id())?;
+            let named = open.get(index).is_some_and(|(_, work)| work.token() == token);
+            Some(if named { Ok(open.swap_remove(index).1) } else { Err(()) })
+        });
+        let work = match held {
+            None => {
+                return refuse(
+                    HyphaStatus::InvalidState,
+                    "no work item is open on this thread for this WaitSet",
+                );
+            }
+            Some(Err(())) => {
+                return refuse(HyphaStatus::InvalidArgument, "the token is not the open item's");
+            }
+            Some(Ok(work)) => work,
+        };
+        close_step(token);
+        let known = HyphaStatus::is_status(result);
+        let answer = match result {
+            0 => Ok(()),
+            code if known => Err(Error::from(HyphaStatus::from_i32(code))),
+            _ => Err(Error::InvalidArgument),
+        };
+        match waitset_done(&set, work, answer) {
+            Err(error) => refuse(HyphaStatus::from(error), "the WaitSet refused the item"),
+            Ok(()) if !known => refuse(HyphaStatus::InvalidArgument, "the result is no status"),
+            Ok(()) => HyphaStatus::Ok,
         }
-        Some(Err(())) => {
-            return refuse(HyphaStatus::InvalidArgument, "the token is not the open item's");
-        }
-        Some(Ok(work)) => work,
-    };
-    close_step(token);
-    let known = HyphaStatus::is_status(result);
-    let answer = match result {
-        0 => Ok(()),
-        code if known => Err(Error::from(HyphaStatus::from_i32(code))),
-        _ => Err(Error::InvalidArgument),
-    };
-    match waitset_done(&set, work, answer) {
-        Err(error) => refuse(HyphaStatus::from(error), "the WaitSet refused the item"),
-        Ok(()) if !known => refuse(HyphaStatus::InvalidArgument, "the result is no status"),
-        Ok(()) => HyphaStatus::Ok,
-    }
+    })
 }
 
 /// Ask a `WaitSet` to stop. Idempotent. With no run in progress it returns
@@ -439,11 +445,13 @@ pub unsafe extern "C" fn hypha_waitset_done(
 /// `waitset` must be a live handle. Any thread may call it on a running `WaitSet`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_waitset_request_stop(waitset: *mut HyphaWaitSet) -> HyphaStatus {
-    // SAFETY: the `WaitSet` is live by the caller's contract.
-    let Some(shared) = (unsafe { shared_of(waitset) }) else {
-        return HyphaStatus::InvalidArgument;
-    };
-    stop_status(shared.request_stop())
+    guard("hypha_waitset_request_stop", || {
+        // SAFETY: the `WaitSet` is live by the caller's contract.
+        let Some(shared) = (unsafe { shared_of(waitset) }) else {
+            return HyphaStatus::InvalidArgument;
+        };
+        stop_status(shared.request_stop())
+    })
 }
 
 /// Ask the run of a `WaitSet` to end as failed with [`HyphaStatus::ApplicationFailed`].
@@ -458,11 +466,13 @@ pub unsafe extern "C" fn hypha_waitset_request_stop(waitset: *mut HyphaWaitSet) 
 /// `WaitSet`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_waitset_request_failure(waitset: *mut HyphaWaitSet) -> HyphaStatus {
-    // SAFETY: the `WaitSet` is live by the caller's contract.
-    let Some(shared) = (unsafe { shared_of(waitset) }) else {
-        return HyphaStatus::InvalidArgument;
-    };
-    stop_status(shared.request_failure())
+    guard("hypha_waitset_request_failure", || {
+        // SAFETY: the `WaitSet` is live by the caller's contract.
+        let Some(shared) = (unsafe { shared_of(waitset) }) else {
+            return HyphaStatus::InvalidArgument;
+        };
+        stop_status(shared.request_failure())
+    })
 }
 
 fn stop_status(requested: Result<bool, Error>) -> HyphaStatus {

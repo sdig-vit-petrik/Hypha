@@ -21,7 +21,7 @@ Every function that the pull ABI adds or keeps (#649, #666 to #670) follows thes
 4. One string type, `{ptr, len}`. A null pointer with a nonzero length is `InvalidArgument`. "Absent" is a separate flag, not null.
 5. One flag shape, a `uint8_t` that is 0 or 1; any other value is refused. One destroy shape: it returns `void` and takes null.
 6. `Ok` means every output is filled. A message that was dropped is a status, not `Ok` with a null output.
-7. Every status that is not `Ok` records a reason, and every call clears the last reason on entry. One status enum, `HyphaStatus`, for every function.
+7. Every status that is not `Ok` records a reason, and every call clears the last reason on entry. Three calls leave the reason as it is: `hypha_last_error`, which reads it, and `hypha_log_write` and `hypha_log_enabled`, so a caller may log a failure before it reads the reason. One status enum, `HyphaStatus`, for every function.
 8. An unknown value in any enum-like field is refused with `InvalidArgument`.
 
 Each pull ABI pull request lists the rules it applies.

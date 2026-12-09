@@ -38,7 +38,7 @@ pub unsafe extern "C" fn hypha_fieldbus_manifest_load(
     path_len: usize,
     out: *mut *mut HyphaFieldbusManifest,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_fieldbus_manifest_load", || {
         require_non_null(out)?;
         // SAFETY: `path` is null or `path_len` readable bytes (`# Safety` of this function).
         let path = unsafe { borrow_str(path, path_len) }?;
@@ -68,7 +68,7 @@ pub unsafe extern "C" fn hypha_fieldbus_manifest_info(
     manifest: *const HyphaFieldbusManifest,
     out: *mut HyphaFieldbusManifestInfo,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_fieldbus_manifest_info", || {
         // SAFETY: null or a live manifest that nothing writes during the call (`# Safety`).
         let manifest = unsafe { handle_ref(manifest) }?;
         // SAFETY: `out` is null or writable (`# Safety` of this function).
@@ -87,7 +87,7 @@ pub unsafe extern "C" fn hypha_fieldbus_route_info(
     route: usize,
     out: *mut HyphaFieldbusRouteInfo,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_fieldbus_route_info", || {
         // SAFETY: null or a live manifest that nothing writes during the call (`# Safety`).
         let manifest = unsafe { handle_ref(manifest) }?;
         let info = fieldbus_route_info(manifest, route)?.into();
@@ -108,7 +108,7 @@ pub unsafe extern "C" fn hypha_fieldbus_endpoint_param_info(
     param: usize,
     out: *mut HyphaFieldbusEndpointParamInfo,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_fieldbus_endpoint_param_info", || {
         // SAFETY: null or a live manifest that nothing writes during the call (`# Safety`).
         let manifest = unsafe { handle_ref(manifest) }?;
         let info = fieldbus_endpoint_param_info(manifest, route, param)?.into();
@@ -129,7 +129,7 @@ pub unsafe extern "C" fn hypha_fieldbus_field_info(
     field: usize,
     out: *mut HyphaFieldbusFieldInfo,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_fieldbus_field_info", || {
         // SAFETY: null or a live manifest that nothing writes during the call (`# Safety`).
         let manifest = unsafe { handle_ref(manifest) }?;
         let info = fieldbus_field_info(manifest, route, field)?.into();
@@ -154,7 +154,7 @@ pub unsafe extern "C" fn hypha_fieldbus_plan_compile(
     route: usize,
     out: *mut *mut HyphaFieldbusPlan,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_fieldbus_plan_compile", || {
         // SAFETY: null or a live node that nothing writes during the call (`# Safety`).
         let node = unsafe { handle_ref(node) }?;
         // SAFETY: null or a live manifest that nothing writes during the call (`# Safety`).
@@ -185,7 +185,7 @@ pub unsafe extern "C" fn hypha_fieldbus_plan_info(
     plan: *const HyphaFieldbusPlan,
     out: *mut HyphaFieldbusPlanInfo,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_fieldbus_plan_info", || {
         // SAFETY: null or a live plan that nothing writes during the call (`# Safety`).
         let plan = unsafe { handle_ref(plan) }?;
         // SAFETY: `out` is null or writable (`# Safety` of this function).
@@ -213,7 +213,7 @@ pub unsafe extern "C" fn hypha_fieldbus_execute_rx(
     out_capacity: usize,
     written: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_fieldbus_execute_rx", || {
         // SAFETY: null or a live plan that nothing writes during the call (`# Safety`).
         let plan = unsafe { handle_ref(plan) }?;
         require_non_null(written)?;
@@ -250,7 +250,7 @@ pub unsafe extern "C" fn hypha_fieldbus_execute_tx(
     out_capacity: usize,
     written: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_fieldbus_execute_tx", || {
         // SAFETY: null or a live plan that nothing else touches during the call (`# Safety`).
         let plan = unsafe { handle_mut(plan) }?;
         require_non_null(written)?;
@@ -277,7 +277,7 @@ pub unsafe extern "C" fn hypha_fieldbus_plan_health(
     plan: *const HyphaFieldbusPlan,
     out: *mut HyphaFieldbusHealth,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_fieldbus_plan_health", || {
         // SAFETY: null or a live plan that nothing writes during the call (`# Safety`).
         let plan = unsafe { handle_ref(plan) }?;
         // SAFETY: `out` is null or writable (`# Safety` of this function).

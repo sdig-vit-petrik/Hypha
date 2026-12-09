@@ -5,7 +5,7 @@ use std::ptr;
 
 use crate::HyphaStatus;
 use crate::boundary::{
-    borrow_str, handle_ref, require_non_null, take_box, try_guard, write_out, write_text,
+    borrow_str, guard, handle_ref, require_non_null, take_box, try_guard, write_out, write_text,
 };
 use hypha_core::parameter_constraints::{NumberConstraint, nonempty};
 use hypha_core::parameters::ParamValue;
@@ -34,7 +34,7 @@ pub unsafe extern "C" fn hypha_config_create(
     parameter_file_len: usize,
     out: *mut *mut HyphaConfig,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_config_create", || {
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, ptr::null_mut()) }?;
         let parameter_file = if parameter_file_len == 0 {
@@ -68,6 +68,7 @@ pub unsafe extern "C" fn hypha_config_destroy(config: *mut HyphaConfig) {
 /// `node` must come from `hypha_node_create`, or be null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_node_config(node: *const HyphaNode) -> *const HyphaConfig {
+    hypha_node::last_error::clear();
     // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety` of
     // this function).
     unsafe { handle_ref(node) }
@@ -91,7 +92,7 @@ pub unsafe extern "C" fn hypha_config_unread_keys(
     out_capacity: usize,
     out_len: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_config_unread_keys", || {
         // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let handle = unsafe { handle_ref(config) }?;
@@ -126,7 +127,7 @@ pub unsafe extern "C" fn hypha_config_key_hint(
     out_capacity: usize,
     out_len: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_config_key_hint", || {
         // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let handle = unsafe { handle_ref(config) }?;
@@ -160,7 +161,7 @@ pub unsafe extern "C" fn hypha_config_ignore(
     reason: *const c_char,
     reason_len: usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_config_ignore", || {
         // SAFETY: the caller passes a live configuration or null, which is refused.
         let handle = unsafe { handle_ref(config) }?;
         // SAFETY: the caller passes `key_len` readable bytes at `key`.
@@ -192,7 +193,7 @@ pub unsafe extern "C" fn hypha_config_resolve_key(
     out_capacity: usize,
     out_len: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_config_resolve_key", || {
         // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let handle = unsafe { handle_ref(config) }?;
@@ -229,7 +230,7 @@ pub unsafe extern "C" fn hypha_param_topic(
     out_capacity: usize,
     out_len: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_param_topic", || {
         // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let session = unsafe { handle_ref(node) }?;
@@ -370,18 +371,20 @@ pub extern "C" fn hypha_param_validate_number(
     minimum: f64,
     maximum: f64,
 ) -> HyphaStatus {
-    let check = match constraint {
-        c if c == HyphaNumberConstraint::Finite as u32 => NumberConstraint::Finite,
-        c if c == HyphaNumberConstraint::Positive as u32 => NumberConstraint::Positive,
-        c if c == HyphaNumberConstraint::NonNegative as u32 => NumberConstraint::NonNegative,
-        c if c == HyphaNumberConstraint::Negative as u32 => NumberConstraint::Negative,
-        c if c == HyphaNumberConstraint::NonPositive as u32 => NumberConstraint::NonPositive,
-        c if c == HyphaNumberConstraint::Range as u32 => {
-            NumberConstraint::Range { minimum, maximum }
-        }
-        _ => return HyphaStatus::InvalidArgument,
-    };
-    if check.accepts(value) { HyphaStatus::Ok } else { HyphaStatus::InvalidArgument }
+    guard("hypha_param_validate_number", || {
+        let check = match constraint {
+            c if c == HyphaNumberConstraint::Finite as u32 => NumberConstraint::Finite,
+            c if c == HyphaNumberConstraint::Positive as u32 => NumberConstraint::Positive,
+            c if c == HyphaNumberConstraint::NonNegative as u32 => NumberConstraint::NonNegative,
+            c if c == HyphaNumberConstraint::Negative as u32 => NumberConstraint::Negative,
+            c if c == HyphaNumberConstraint::NonPositive as u32 => NumberConstraint::NonPositive,
+            c if c == HyphaNumberConstraint::Range as u32 => {
+                NumberConstraint::Range { minimum, maximum }
+            }
+            _ => return HyphaStatus::InvalidArgument,
+        };
+        if check.accepts(value) { HyphaStatus::Ok } else { HyphaStatus::InvalidArgument }
+    })
 }
 
 /// Require at least one byte of UTF-8 text: `InvalidArgument` for a null pointer, a
@@ -394,7 +397,7 @@ pub unsafe extern "C" fn hypha_param_validate_nonempty(
     value: *const c_char,
     value_len: usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_param_validate_nonempty", || {
         // SAFETY: `value` is null or points to `value_len` readable bytes (`# Safety` of this
         // function).
         let value = unsafe { borrow_str(value, value_len) }?;
@@ -427,5 +430,6 @@ fn config_value_of(value: &ParamValue) -> HyphaConfigValue {
 fn read_parameter<F: FnOnce() -> Result<HyphaParamResult, HyphaStatus>>(
     body: F,
 ) -> HyphaParamResult {
+    hypha_node::last_error::clear();
     body().unwrap_or(HyphaParamResult::InvalidArgument)
 }

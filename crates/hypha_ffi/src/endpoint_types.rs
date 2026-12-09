@@ -74,7 +74,8 @@ impl Default for HyphaQos {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HyphaPublisherOptions {
-    /// Non-zero enables late-joiner replay.
+    /// 1 enables late-joiner replay, 0 does not. Any other value is
+    /// `HYPHA_STATUS_INVALID_ARGUMENT`.
     pub latch: i32,
     /// Samples this publisher may hold on loan at once. Zero selects the framework
     /// default, `PUBLISHER_LOANED_SAMPLES` (2). A value that does not fit is

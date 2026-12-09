@@ -12,11 +12,11 @@ use hypha_node::safe::{
 };
 
 use crate::boundary::{
-    borrow_bytes, borrow_slice, borrow_str, handle_mut, handle_ref, read_in, take_box, try_guard,
-    write_out,
+    borrow_bytes, borrow_slice, borrow_str, flag, handle_mut, handle_ref, read_in, take_box,
+    try_guard, write_out,
 };
 use crate::cycle::close_steps_of_harness;
-use hypha_node::last_error::{clear, refuse};
+use hypha_node::last_error::refuse;
 
 /// Refuse every call of a library built without the step harness (the `testing` feature),
 /// and say why.
@@ -68,11 +68,11 @@ pub struct HyphaStepInputSpec {
     pub port_name: *const c_char,
     /// Byte length of `port_name`.
     pub port_name_len: usize,
-    /// Nonzero when the port reads its topic from `[ports.inputs.<name>]`.
+    /// 1 when the port reads its topic from `[ports.inputs.<name>]`, else 0.
     pub from_param: u8,
-    /// Nonzero when the port is tagged `optionalTopic`.
+    /// 1 when the port is tagged `optionalTopic`, else 0.
     pub optional_topic: u8,
-    /// Nonzero when the port is tagged `unsupervised`.
+    /// 1 when the port is tagged `unsupervised`, else 0.
     pub unsupervised: u8,
 }
 
@@ -86,18 +86,18 @@ pub struct HyphaStepOutputSpec {
     pub port_name: *const c_char,
     /// Byte length of `port_name`.
     pub port_name_len: usize,
-    /// Nonzero when the output reads its topic from `[ports.outputs.<name>]`.
+    /// 1 when the output reads its topic from `[ports.outputs.<name>]`, else 0.
     pub from_param: u8,
-    /// Nonzero when the output is tagged `optionalTopic`.
+    /// 1 when the output is tagged `optionalTopic`, else 0.
     pub optional_topic: u8,
 }
 
 /// Create a headless cycle for a step test, with no node and no bus. `config` is null or a
-/// live configuration handle. `triggered` is nonzero for a triggered cycle (which allows
-/// `setDeadline()`).
+/// live configuration handle. `triggered` is 1 for a triggered cycle (which allows
+/// `setDeadline()`) and 0 for a rate cycle; any other value is `InvalidArgument`.
 ///
 /// `*out` (null on refusal) is owned by the caller and freed with `hypha_step_cycle_destroy`.
-/// `InvalidArgument`: null `out`.
+/// `InvalidArgument`: null `out`, or a `triggered` that is not 0 or 1.
 ///
 /// # Safety
 /// `config` is null or live for the call. `out` is null or writable.
@@ -107,14 +107,14 @@ pub unsafe extern "C" fn hypha_step_cycle_create(
     triggered: u8,
     out: *mut *mut HyphaStepCycle,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_create", || {
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         harness()?;
         // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let config = if config.is_null() { None } else { Some(unsafe { handle_ref(config) }?) };
-        let created = Box::new(step_cycle_create(config, triggered != 0));
+        let created = Box::new(step_cycle_create(config, flag(triggered, "triggered")?));
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, Box::into_raw(created)) }
     })
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn hypha_step_cycle_create(
 /// `cycle` is null or a live handle that no thread uses during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_step_cycle_destroy(cycle: *mut HyphaStepCycle) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_destroy", || {
         harness()?;
         close_steps_of_harness(cycle);
         // SAFETY: `cycle` is null or a handle this library made with `Box::into_raw`, and the
@@ -140,7 +140,8 @@ pub unsafe extern "C" fn hypha_step_cycle_destroy(cycle: *mut HyphaStepCycle) ->
 /// `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
 ///
 /// `InvalidArgument`, `InvalidTopic`, or `InvalidSchema` for a malformed optional port table
-/// (with reason recorded in `hypha_last_error`).
+/// (with reason recorded in `hypha_last_error`). `InvalidArgument` also for a flag of `spec`,
+/// or its `options.optional`, that is not 0 or 1.
 ///
 /// # Safety
 /// `cycle` is live; `spec` is readable with its name bytes; `out_index` and `out_enabled` are
@@ -152,7 +153,7 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_input(
     out_index: *mut u32,
     out_enabled: *mut u8,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_bind_input", || {
         harness()?;
         // SAFETY: both outputs are null or writable (`# Safety` of this function).
         unsafe { write_pair(out_index, out_enabled, 0, 0) }?;
@@ -167,9 +168,9 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_input(
         let (index, enabled) = cycle.bind_input(StepInputSpec {
             options: raw.options.try_into()?,
             port_name,
-            from_param: raw.from_param != 0,
-            optional_topic: raw.optional_topic != 0,
-            unsupervised: raw.unsupervised != 0,
+            from_param: flag(raw.from_param, "spec.from_param")?,
+            optional_topic: flag(raw.optional_topic, "spec.optional_topic")?,
+            unsupervised: flag(raw.unsupervised, "spec.unsupervised")?,
         })?;
         // SAFETY: as above.
         unsafe { write_pair(out_index, out_enabled, index, u8::from(enabled)) }
@@ -178,6 +179,7 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_input(
 
 /// Bind an output port described by `spec` to `cycle`. `*out_index` receives its output index;
 /// `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
+/// `InvalidArgument` for a flag of `spec` that is not 0 or 1.
 ///
 /// # Safety
 /// `cycle` is live; `spec` is readable with its name bytes; `out_index` and `out_enabled` are
@@ -189,7 +191,7 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_output(
     out_index: *mut u32,
     out_enabled: *mut u8,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_bind_output", || {
         harness()?;
         // SAFETY: both outputs are null or writable (`# Safety` of this function).
         unsafe { write_pair(out_index, out_enabled, 0, 0) }?;
@@ -204,8 +206,8 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_output(
         let (index, enabled) = cycle.bind_output(StepOutputSpec {
             max_messages_per_step: raw.max_messages_per_step,
             port_name,
-            from_param: raw.from_param != 0,
-            optional_topic: raw.optional_topic != 0,
+            from_param: flag(raw.from_param, "spec.from_param")?,
+            optional_topic: flag(raw.optional_topic, "spec.optional_topic")?,
         })?;
         // SAFETY: as above.
         unsafe { write_pair(out_index, out_enabled, index, u8::from(enabled)) }
@@ -221,7 +223,6 @@ unsafe fn sent_of<'a>(
     cycle: *const HyphaStepCycle,
     output: u32,
 ) -> Result<&'a [Vec<u8>], HyphaStatus> {
-    clear();
     harness()?;
     // SAFETY: as the caller guarantees.
     let handle = unsafe { handle_ref(cycle) }?;
@@ -241,7 +242,7 @@ pub unsafe extern "C" fn hypha_step_cycle_sent_count(
     output: u32,
     out: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_sent_count", || {
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, 0) }?;
         // SAFETY: `cycle` is a live handle (`# Safety` of this function).
@@ -266,7 +267,7 @@ pub unsafe extern "C" fn hypha_step_cycle_sent_message(
     index: usize,
     out: *mut HyphaStepPayload,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_sent_message", || {
         let none = HyphaStepPayload { data: std::ptr::null(), len: 0 };
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, none) }?;
@@ -292,7 +293,7 @@ pub unsafe extern "C" fn hypha_step_cycle_deadline(
     out_armed: *mut u8,
     out_nanos: *mut i64,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_deadline", || {
         harness()?;
         // SAFETY: `cycle` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
@@ -358,7 +359,7 @@ pub unsafe extern "C" fn hypha_step_cycle_input_silence(
     binding: u32,
     out_silence_nanos: *mut i64,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_input_silence", || {
         harness()?;
         // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of this
         // function).
@@ -392,7 +393,7 @@ pub unsafe extern "C" fn hypha_step_cycle_deliver_input(
     sent_nanos: i64,
     out_silence_nanos: *mut i64,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_deliver_input", || {
         harness()?;
         if !out_silence_nanos.is_null() {
             // SAFETY: `out_silence_nanos` is null or writable storage for one value (`# Safety` of
@@ -430,7 +431,7 @@ pub unsafe extern "C" fn hypha_step_cycle_set_input(
     count: usize,
     out_view: *mut HyphaCycleBindingView,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_step_cycle_set_input", || {
         harness()?;
         // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
         // Safety` of this function).

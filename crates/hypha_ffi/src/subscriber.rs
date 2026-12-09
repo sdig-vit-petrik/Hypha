@@ -75,7 +75,7 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
     options: *const HyphaSubscriberOptions,
     out: *mut *mut HyphaSubscriber,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_subscribe_typed", || {
         let data_type =
             // SAFETY: `data_type` is null or points to `data_type_len` readable bytes (`# Safety`
             // of this function).
@@ -133,7 +133,7 @@ pub unsafe extern "C" fn hypha_subscriber_counters(
     subscriber: *const HyphaSubscriber,
     out: *mut HyphaSubscriberCounters,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_subscriber_counters", || {
         require_non_null(out)?;
         // SAFETY: `subscriber` is null or live by the caller's contract.
         let endpoint = unsafe { handle_ref(subscriber) }?;
@@ -154,7 +154,7 @@ pub unsafe extern "C" fn hypha_subscriber_missing_sequences(
     subscriber: *const HyphaSubscriber,
     out: *mut u64,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_subscriber_missing_sequences", || {
         // SAFETY: `subscriber` is null or a live handle that nothing writes during the call (`#
         // Safety` of this function).
         let missing = unsafe { handle_ref(subscriber) }?.missing_sequences();
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn hypha_subscriber_topic(
     capacity: usize,
     out_len: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_subscriber_topic", || {
         // SAFETY: `subscriber` is null or a live handle that nothing writes during the call (`#
         // Safety` of this function).
         let endpoint = unsafe { handle_ref(subscriber) }?;

@@ -6,10 +6,11 @@ use std::sync::Arc;
 use super::{CycleTarget, HyphaCycle, close_steps_of_cycle};
 use crate::HyphaStatus;
 use crate::boundary::{
-    borrow_str, handle_ref, read_in, require_non_null, take_box, try_guard, write_out, write_text,
+    borrow_str, flag, handle_ref, read_in, require_non_null, take_box, try_guard, write_out,
+    write_text,
 };
 use crate::waitset::waitset_here;
-use hypha_node::last_error::{clear, refuse};
+use hypha_node::last_error::refuse;
 use hypha_node::safe::{
     HyphaInputSource, HyphaPublisher, HyphaSubscriber, HyphaWaitSet, cycle_bind_input,
     cycle_bind_input_supervision, cycle_bind_output, cycle_commit, cycle_create, cycle_destroy,
@@ -44,8 +45,7 @@ pub unsafe extern "C" fn hypha_cycle_create(
     out: *mut *mut HyphaCycle,
     out_id: *mut u64,
 ) -> HyphaStatus {
-    try_guard(|| {
-        clear();
+    try_guard("hypha_cycle_create", || {
         // SAFETY: `out` and `out_id` are null or writable storage for one value (`# Safety` of
         // this function).
         unsafe { write_out(out, std::ptr::null_mut()) }
@@ -75,8 +75,8 @@ pub unsafe extern "C" fn hypha_cycle_create(
 /// Bind one source to an uncommitted cycle with `options`, read for the call, and write
 /// its input index to `out_index` (from zero in declaration order, apart from outputs).
 /// The cycle keeps the source's subscriber and history until it is destroyed; the caller
-/// keeps and destroys the handle. `InvalidArgument`: a source of another `WaitSet` or an
-/// unknown mode. `InvalidState`: a committed cycle.
+/// keeps and destroys the handle. `InvalidArgument`: a source of another `WaitSet`, an
+/// unknown mode, or an `optional` that is not 0 or 1. `InvalidState`: a committed cycle.
 ///
 /// # Safety
 /// `cycle`, `source`, `options`, and `out_index` must be live pointers.
@@ -87,7 +87,7 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
     options: *const HyphaCycleBindingOptions,
     out_index: *mut u32,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_bind_input", || {
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
         // SAFETY: `source` is null or a live handle that nothing writes during the call (`# Safety`
@@ -115,7 +115,7 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
 /// A disabled input reads its keys and attaches nothing. `out` receives what attached,
 /// and a refusal writes its cause to `detail` (`detail_capacity` bytes; `detail_len`
 /// receives the length; a short buffer returns `TooLarge`). `InvalidState`: the cycle is
-/// committed or its `WaitSet` runs.
+/// committed or its `WaitSet` runs. `InvalidArgument` for a request flag that is not 0 or 1.
 /// # Safety
 /// `cycle` is live; `request`, `out` and `detail_len` are non-null; the request's `node`
 /// is live and `name` holds `name_len` bytes. `detail` is null or `detail_capacity`
@@ -130,12 +130,13 @@ pub unsafe extern "C" fn hypha_cycle_bind_input_supervision(
     detail_capacity: usize,
     detail_len: *mut usize,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_bind_input_supervision", || {
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
         // SAFETY: `request` is null or points to an initialised value (`# Safety` of this
         // function).
         let request = unsafe { read_in(request) }?;
+        let checks = request.try_into()?;
         // SAFETY: `request.node` is null or a live handle that nothing writes during the call (`#
         // Safety` of this function).
         let session = unsafe { handle_ref(request.node) }?;
@@ -150,14 +151,8 @@ pub unsafe extern "C" fn hypha_cycle_bind_input_supervision(
         // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
         // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
-        let bound = cycle_bind_input_supervision(
-            &set,
-            cycle,
-            session,
-            &request.into(),
-            port_name,
-            binding_index,
-        );
+        let bound =
+            cycle_bind_input_supervision(&set, cycle, session, &checks, port_name, binding_index);
         let (status, detail_text, result) = match bound {
             Ok(Some(result)) => (Ok(()), String::new(), Some(Some(result).into())),
             Ok(None) => (Ok(()), String::new(), None),
@@ -192,7 +187,7 @@ pub unsafe extern "C" fn hypha_cycle_bind_output(
     max_messages_per_step: u32,
     out_index: *mut u32,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_bind_output", || {
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
         // SAFETY: `publisher` is null or a live handle that nothing writes during the call (`#
@@ -235,7 +230,7 @@ pub unsafe extern "C" fn hypha_cycle_set_trigger(
     cycle: *mut HyphaCycle,
     binding_index: u32,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_set_trigger", || {
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let target = unsafe { CycleTarget::of(cycle) }?;
         // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
@@ -247,7 +242,8 @@ pub unsafe extern "C" fn hypha_cycle_set_trigger(
 
 /// Mark a class-based cycle so its `[cycle]` and input tables may override code
 /// defaults. The commit reads the `[cycle]` key `rate_hz`; any other key refuses the
-/// commit. `InvalidState`: a committed cycle.
+/// commit. `InvalidArgument`: a `class_based` that is not 0 or 1. `InvalidState`: a committed
+/// cycle.
 ///
 /// # Safety
 /// `cycle` must be a live handle.
@@ -256,14 +252,10 @@ pub unsafe extern "C" fn hypha_cycle_set_class_based(
     cycle: *mut HyphaCycle,
     class_based: u8,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_set_class_based", || {
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
-        let class_based = match class_based {
-            0 => false,
-            1 => true,
-            _ => return Err(HyphaStatus::InvalidArgument),
-        };
+        let class_based = flag(class_based, "class_based")?;
         // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
         // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
@@ -283,7 +275,7 @@ pub unsafe extern "C" fn hypha_cycle_set_class_based(
 /// `cycle` must be a live handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_commit(cycle: *mut HyphaCycle) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_cycle_commit", || {
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let cycle = unsafe { CycleTarget::of(cycle) }?;
         // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
@@ -304,8 +296,7 @@ pub unsafe extern "C" fn hypha_cycle_commit(cycle: *mut HyphaCycle) -> HyphaStat
 /// `cycle` must be a handle from `hypha_cycle_create` that is not destroyed yet.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_destroy(cycle: *mut HyphaCycle) -> HyphaStatus {
-    try_guard(|| {
-        clear();
+    try_guard("hypha_cycle_destroy", || {
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let target = unsafe { CycleTarget::of(cycle) }
             .map_err(|status| refuse(status, "the cycle handle is null"))?;
@@ -342,7 +333,7 @@ pub unsafe extern "C" fn hypha_input_source_create(
     subscriber: *mut HyphaSubscriber,
     out: *mut *mut HyphaInputSource,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_input_source_create", || {
         require_non_null(waitset)?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
@@ -374,7 +365,7 @@ pub unsafe extern "C" fn hypha_input_source_create(
 /// `source` must be a live source handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_input_source_destroy(source: *mut HyphaInputSource) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_input_source_destroy", || {
         // SAFETY: `source` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         unsafe { handle_ref(source) }?;

@@ -2,7 +2,9 @@
 
 use crate::HyphaStatus;
 use crate::boundary::try_guard;
-use crate::boundary::{borrow_str, handle_ref, read_in, require_non_null, take_box, write_out};
+use crate::boundary::{
+    borrow_str, flag, handle_ref, read_in, require_non_null, take_box, write_out,
+};
 use crate::endpoint_types::HyphaPublisherOptions;
 use hypha_node::safe::{
     HyphaNode, HyphaPublisher, PublisherSettings, publish_with_qos, publisher_subscriber_count,
@@ -12,8 +14,8 @@ use std::os::raw::c_char;
 
 /// Publish `topic` with the endpoint `options`.
 ///
-/// With a non-zero `options.latch`, a late subscriber still receives the most recent
-/// samples. `InvalidTopic`: a `definition` that does not match `md5`, or a `~/` topic on
+/// With `options.latch` 1, a late subscriber still receives the most recent samples; 0
+/// switches that off, and any other value is `InvalidArgument`. `InvalidTopic`: a `definition` that does not match `md5`, or a `~/` topic on
 /// a CLI tool node. `InvalidArgument`: a null `node`, `options` or `out`.
 /// # Safety
 /// `topic`, `data_type`, `md5` and `definition` point to their lengths of bytes.
@@ -34,7 +36,7 @@ pub unsafe extern "C" fn hypha_publish_with_qos(
     options: *const HyphaPublisherOptions,
     out: *mut *mut HyphaPublisher,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_publish_with_qos", || {
         // SAFETY: `node` is null or a live handle that nothing writes during the call
         // (`# Safety` of this function).
         let session = unsafe { handle_ref(node) }?;
@@ -58,7 +60,7 @@ pub unsafe extern "C" fn hypha_publish_with_qos(
         // function).
         let qos = unsafe { options.qos.settings() }?;
         let settings = PublisherSettings {
-            latch: options.latch != 0,
+            latch: flag(options.latch, "options.latch")?,
             loaned_samples: options.loaned_samples,
             declaration: read_declaration(&qos)?,
         };
@@ -91,6 +93,7 @@ pub unsafe extern "C" fn hypha_publisher_subscriber_count(
     publisher: *const HyphaPublisher,
     count: *mut usize,
 ) -> i32 {
+    hypha_node::last_error::clear();
     // SAFETY: `publisher` is null or a live handle that nothing writes during the call (`# Safety`
     // of this function).
     let Ok(endpoint) = (unsafe { handle_ref(publisher) }) else {

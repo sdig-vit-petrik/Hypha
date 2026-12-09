@@ -20,7 +20,7 @@ pub unsafe extern "C" fn hypha_log_module_register(
     name_len: usize,
     out: *mut HyphaLogModule,
 ) -> HyphaStatus {
-    try_guard(|| {
+    try_guard("hypha_log_module_register", || {
         require_non_null(out)?;
         // SAFETY: `name` is null or points to `name_len` readable bytes (`# Safety` of this
         // function).
@@ -41,7 +41,8 @@ pub unsafe extern "C" fn hypha_log_module_register(
 }
 
 /// One when a line at `level` (a [`HyphaLogLevel`] value) reaches at least one target,
-/// otherwise zero, as for an unknown module or an invalid level. Lock-free.
+/// otherwise zero, as for an unknown module or an invalid level. Lock-free. It leaves
+/// `hypha_last_error` as it is, so a caller may log a failure before it reads the reason.
 #[unsafe(no_mangle)]
 pub extern "C" fn hypha_log_enabled(module: HyphaLogModule, level: u32) -> i32 {
     let Some(level) = Level::from_raw(level) else {
@@ -52,7 +53,8 @@ pub extern "C" fn hypha_log_enabled(module: HyphaLogModule, level: u32) -> i32 {
 
 /// Write one line at `level`, a [`HyphaLogLevel`] value. No status: a rejected line (an
 /// unknown module, an invalid level, the level off, or a null `text` with a length above
-/// zero) is counted. The text need not be UTF-8; a message above 16 KiB is cut.
+/// zero) is counted. The text need not be UTF-8; a message above 16 KiB is cut. It leaves
+/// `hypha_last_error` as it is, so a caller may log a failure before it reads the reason.
 ///
 /// # Safety
 /// `text` must be null, or point to `text_len` readable bytes.

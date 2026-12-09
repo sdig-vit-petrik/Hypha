@@ -109,12 +109,12 @@ fn a_refused_bind_leaves_the_handle_with_the_caller_and_writes_the_cleared_index
 }
 
 #[test]
-fn the_c_binding_options_map_to_the_plain_ones_and_a_mode_that_is_none_is_refused() {
+fn the_c_binding_options_map_to_the_plain_ones_and_a_mode_or_flag_that_is_none_is_refused() {
     use hypha_node::HyphaCycleInputMode as Plain;
     let options =
         |mode, optional| HyphaCycleBindingOptions { mode, max_samples_per_iteration: 3, optional };
     for (mode, plain) in [(0, Plain::Latest), (1, Plain::Queued), (2, Plain::Newest)] {
-        let mapped = hypha_node::HyphaCycleBindingOptions::try_from(options(mode, 7));
+        let mapped = hypha_node::HyphaCycleBindingOptions::try_from(options(mode, 1));
         let mapped = mapped.expect("a mode of the C enum");
         assert_eq!(
             (mapped.mode, mapped.max_samples_per_iteration, mapped.optional),
@@ -125,6 +125,8 @@ fn the_c_binding_options_map_to_the_plain_ones_and_a_mode_that_is_none_is_refuse
     assert!(!mapped.expect("a latest binding").optional);
     let unknown = hypha_node::HyphaCycleBindingOptions::try_from(options(3, 0));
     assert_eq!(unknown, Err(HyphaStatus::InvalidArgument));
+    let flag = hypha_node::HyphaCycleBindingOptions::try_from(options(0, 7));
+    assert_eq!(flag, Err(HyphaStatus::InvalidArgument), "a flag is 0 or 1");
 }
 
 #[test]
