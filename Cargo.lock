@@ -1411,6 +1411,7 @@ dependencies = [
 name = "hypha_fieldbus"
 version = "0.3.0"
 dependencies = [
+ "hypha_cycle",
  "hypha_msgdef",
  "hypha_wire",
  "proptest",

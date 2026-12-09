@@ -167,9 +167,17 @@ fn read_millis(port: Port<'_>, key: &str) -> Result<i64, PortError> {
 /// `millis` of key `key` as nanoseconds from 1 ms to one hour, refused, never clamped,
 /// outside.
 fn within(key: &str, millis: i64) -> Result<u64, PortError> {
-    let nanos = millis
+    limit_nanos(millis)
+        .filter(|nanos| *nanos != 0)
+        .ok_or_else(|| PortError::Invalid(format!("key '{key}' is outside its range")))
+}
+
+/// The one range of a silence or stagnation limit, for a cycle port and a gateway route:
+/// `millis` as nanoseconds when it is 0 (no check) or 1 ms to one hour; `None` outside.
+#[must_use]
+pub fn limit_nanos(millis: i64) -> Option<u64> {
+    millis
         .checked_mul(NANOS_PER_MILLI)
-        .filter(|nanos| (LIMIT_MIN_NANOS..=LIMIT_MAX_NANOS).contains(nanos))
-        .and_then(|nanos| u64::try_from(nanos).ok());
-    nanos.ok_or_else(|| PortError::Invalid(format!("key '{key}' is outside its range")))
+        .filter(|nanos| *nanos == 0 || (LIMIT_MIN_NANOS..=LIMIT_MAX_NANOS).contains(nanos))
+        .and_then(|nanos| u64::try_from(nanos).ok())
 }

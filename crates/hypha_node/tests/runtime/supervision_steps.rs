@@ -156,7 +156,7 @@ fn the_image_report_follows_silence_and_stagnation() {
     assert!(rig.slices_until(Rig::send, last_has(HYPHA_FAULT_STAGNANT)), "never stagnant");
     let last = *log(&rig.ticks).last().expect("a stagnant tick");
     assert_eq!(last.report.faults & HYPHA_FAULT_STALE, 0, "samples keep the input from silence");
-    assert!(last.start - alive_from >= STAGNATION_NANOS);
+    assert!(last.start - alive_from > STAGNATION_NANOS);
     assert_eq!(rig.binding(), last.report.faults);
 }
 
@@ -170,9 +170,9 @@ fn stagnation_waits_for_its_limit_and_restarts_on_a_changed_alive_value() {
     let ticks = log(&rig.ticks);
     let stagnant = ticks.iter().position(|tick| tick.report.faults & HYPHA_FAULT_STAGNANT != 0);
     let stagnant = stagnant.expect("a stagnant tick");
-    assert!(ticks[stagnant].start - ticks[0].start >= STAGNATION_NANOS);
+    assert!(ticks[stagnant].start - ticks[0].start > STAGNATION_NANOS);
     assert_eq!(ticks[stagnant - 1].report.faults & HYPHA_FAULT_STAGNANT, 0, "one tick before");
-    assert!(ticks[stagnant - 1].start - ticks[0].start < STAGNATION_NANOS);
+    assert!(ticks[stagnant - 1].start - ticks[0].start <= STAGNATION_NANOS);
     // A changed alive value clears stagnation at once and restarts its limit.
     let changed_at = ticks.len();
     *rig.flags.alive.lock().expect("alive") = Some(8);
@@ -181,7 +181,7 @@ fn stagnation_waits_for_its_limit_and_restarts_on_a_changed_alive_value() {
     assert_eq!(changed.report.faults & HYPHA_FAULT_STAGNANT, 0, "a changed value clears it");
     assert!(rig.slices_until(Rig::send, last_has(HYPHA_FAULT_STAGNANT)), "never stagnant again");
     let last = *log(&rig.ticks).last().expect("a stagnant tick");
-    assert!(last.start - changed.start >= STAGNATION_NANOS);
+    assert!(last.start - changed.start > STAGNATION_NANOS);
 }
 
 /// One supervised input through every fault transition: the log holds one line each. A

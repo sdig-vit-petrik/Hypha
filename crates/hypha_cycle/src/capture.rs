@@ -295,7 +295,7 @@ impl BindingCapture {
         let first = *self.first_nanos.get_or_insert(now);
         if self.received_total == 0 {
             self.age_nanos = now.saturating_sub(first);
-            self.stale = silence_nanos != 0 && self.age_nanos > silence_nanos;
+            self.stale = crate::supervision::beyond_limit(self.age_nanos, silence_nanos);
             self.verdict = InputVerdict::NeverArrived;
             return;
         }

@@ -198,8 +198,10 @@ kind = "none"
 #[test]
 fn each_wrong_manifest_is_refused_with_its_reason() {
     assert!(parse_manifest(BASE).is_ok(), "the base case is valid");
-    let cases: [(&str, &str, &str); 28] = [
+    let cases: [(&str, &str, &str); 30] = [
         ("rate_hz = 100", "rate_hz = 0", "`rate_hz` must be an integer of at least 1"),
+        ("silence_ms = 50", "silence_ms = 3600001", "`silence_ms` = 3600001: a supervision limit"),
+        ("silence_ms = 50", "silence_ms = 50\nstagnation_ms = 3600001", "1 ms to one hour"),
         ("rate_hz = 100", "rate_hz = 1000000001", "is above 1000000000"),
         ("rate_hz = 100", "rate_hz = 100\nextra = 1", "unknown key `extra`"),
         ("[cycle]", "msg_paths = [\"msg\"]\n[cycle]", "unknown key `msg_paths`"),
