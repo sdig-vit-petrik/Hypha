@@ -317,7 +317,12 @@ no user-space buffer; each line is written on the thread that logs.
 ## Threading
 
 The library does not serialise calls for the caller. A single endpoint handle
-is used from one thread at a time. The node observation calls (`hypha_node_ok`,
+is used from one thread at a time. A publisher's loans count as the publisher: one
+thread at a time sends them. A send that starts while another thread sends on the same
+publisher returns `InvalidState`, takes no sequence number and sends nothing, so the
+subscribers never see two frames out of the order of their numbers. Data from a thread
+the node does not own reaches the publishing thread through a queue (`docs/features.md`,
+"Hand-over to the publishing thread"). The node observation calls (`hypha_node_ok`,
 `hypha_node_shutdown`) are safe to use while another
 thread runs a `WaitSet`, and so are the cycle snapshots `hypha_cycle_health` and
 `hypha_cycle_binding`. `hypha_node_set_checks` may be called from any thread, as the

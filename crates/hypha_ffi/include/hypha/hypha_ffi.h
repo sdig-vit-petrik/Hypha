@@ -1782,7 +1782,8 @@ HyphaStatus hypha_loan_shrink(struct HyphaLoan *loan,
 // The framework send time is `framework_sent_nanos` when it is zero or more, else
 // framework time on the calling thread: the time of the cycle step or the replayed
 // callback that sends, else the framework clock. A null `loan` returns `InvalidArgument`.
-// `InvalidState`, and nothing sent, once the publisher's node was destroyed.
+// `InvalidState`, and nothing sent, once the publisher's node was destroyed, or while
+// another thread sends on the same publisher: that send takes no sequence number.
 //
 // # Safety
 // `loan` must come from `hypha_publisher_loan_frame` and must not be used afterwards.

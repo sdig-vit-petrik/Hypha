@@ -22,7 +22,6 @@ use super::types::{
     DeadlineRequest, HyphaCycleBindingHealth, HyphaCycleBindingView, HyphaCycleHealth,
     HyphaCycleHeldReport, HyphaCycleTime, HyphaSupervisionReport, StepCall,
 };
-use crate::loan::take_sequence;
 use crate::status::CallbackAction;
 use crate::status::Error;
 
@@ -652,7 +651,7 @@ fn send_output(
     let (returned_at, step_nanos) = times;
     let output = outputs.get(hypha_cycle::widen(index)).ok_or(Error::InvalidArgument)?;
     let Some(mut loan) = loan.and_then(OutputBuffer::into_loan) else {
-        take_sequence(&output.publisher.next_sequence);
+        output.publisher.sequence.skip()?;
         return Err(Error::PoolExhausted);
     };
     let (steady_stamp, framework_stamp) = if let Some(cached) = *stamps {

@@ -1,7 +1,7 @@
 //! Sending: borrow a buffer, fill it, hand it back.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hypha_wire::frame::FrameMetadata;
 
@@ -16,8 +16,8 @@ pub struct HyphaLoan {
     inner: Option<BackendLoan>,
     schema_hash: u64,
     publisher_id: u64,
-    /// The publisher's sequence counter. A loan that is dropped unsent takes no number.
-    sequence_counter: Arc<AtomicU64>,
+    /// The publisher's sequence numbering. A loan that is dropped unsent takes no number.
+    sequence: Arc<Sequence>,
     /// Set by `stamp_transport_sent`. `None` stamps the host monotonic clock.
     transport_sent_nanos: Option<u64>,
     /// Set by `hypha_loan_send`. `None` stamps the framework clock.
@@ -77,8 +77,9 @@ pub fn publisher_reserve_frame(
 /// loan is released whatever the result.
 ///
 /// # Errors
-/// The transport's error; `InvalidState` for a clock that cannot be stamped, or once the
-/// publisher's node has left the bus, which sends nothing.
+/// The transport's error; `InvalidState` for a clock that cannot be stamped, once the
+/// publisher's node has left the bus, or while another thread sends on the same
+/// publisher. None of these sends anything.
 pub fn loan_send(mut loan: HyphaLoan, framework_sent_nanos: i64) -> Result<(), Error> {
     if let Ok(nanos) = u64::try_from(framework_sent_nanos) {
         loan.stamp_framework_sent(nanos);
@@ -135,7 +136,7 @@ pub(crate) fn lend_with(
         inner: Some(loan),
         schema_hash: endpoint.schema_hash,
         publisher_id: endpoint.publisher_id,
-        sequence_counter: Arc::clone(&endpoint.next_sequence),
+        sequence: Arc::clone(&endpoint.sequence),
         transport_sent_nanos: None,
         framework_sent_nanos: None,
         node_left: Arc::clone(&endpoint.node_left),
@@ -151,28 +152,67 @@ pub(crate) fn lend_frame_or_gap(
     payload_size: usize,
     fill: Fill,
 ) -> Result<HyphaLoan, Error> {
-    lend_with(endpoint, payload_size, fill).inspect_err(|error| {
+    lend_with(endpoint, payload_size, fill).or_else(|error| {
         if matches!(error, Error::PoolExhausted | Error::LoanLimit) {
-            take_sequence(&endpoint.next_sequence);
+            endpoint.sequence.skip()?;
         }
+        Err(error)
     })
 }
 
-/// Advance `counter` and return the number of the frame that takes it.
+/// The sequence numbering of one publisher, which its loans share.
 ///
-/// A compare-exchange loop, not `fetch_update`: newer Rust deprecates that name, and its
-/// successor `try_update` is newer than the minimum supported Rust.
-pub(crate) fn take_sequence(counter: &AtomicU64) -> u64 {
-    let mut current = counter.load(Ordering::Relaxed);
-    loop {
-        let next = hypha_wire::integrity::next_sequence(current);
-        match counter.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return next,
-            // COVERAGE: this runs only when another thread advances the counter between the load
-            // and the exchange, or the weak exchange fails on its own; a single test thread cannot
-            // interleave there, and the loop then retries with the value it saw.
-            Err(actual) => current = actual,
+/// A publisher sends from one thread at a time (Threading in
+/// `docs/interface-specification/runtime.md`). A send holds a [`SendClaim`] from the number
+/// it takes to the push, so two frames never reach a ring out of the order of their
+/// numbers. A send that starts while another thread's send holds the claim is refused,
+/// where it would otherwise be dropped unseen by the subscriber's order check (#743).
+#[derive(Debug, Default)]
+pub(crate) struct Sequence {
+    /// The number the last frame took.
+    last: AtomicU64,
+    /// Set while a send holds the claim.
+    sending: AtomicBool,
+}
+
+impl Sequence {
+    /// Claim the numbering for one send.
+    ///
+    /// # Errors
+    /// `InvalidState` while another thread's send holds the claim.
+    pub(crate) fn claim(&self) -> Result<SendClaim<'_>, Error> {
+        // Acquire pairs with the Release of the claim before, so `last` reads its number.
+        if self.sending.swap(true, Ordering::Acquire) {
+            return Err(Error::InvalidState);
         }
+        Ok(SendClaim(self))
+    }
+
+    /// Take a number for a frame that is never sent, which the subscribers count as lost.
+    ///
+    /// # Errors
+    /// As [`Sequence::claim`].
+    pub(crate) fn skip(&self) -> Result<(), Error> {
+        self.claim()?.take();
+        Ok(())
+    }
+}
+
+/// One send's hold on its publisher's [`Sequence`], released when dropped.
+pub(crate) struct SendClaim<'a>(&'a Sequence);
+
+impl SendClaim<'_> {
+    /// Advance the numbering and return the number of the frame that takes it.
+    pub(crate) fn take(&self) -> u64 {
+        let next = hypha_wire::integrity::next_sequence(self.0.last.load(Ordering::Relaxed));
+        self.0.last.store(next, Ordering::Relaxed);
+        next
+    }
+}
+
+impl Drop for SendClaim<'_> {
+    fn drop(&mut self) {
+        self.0.sending.store(false, Ordering::Release);
     }
 }
 
@@ -199,7 +239,9 @@ impl HyphaLoan {
             return Err(Error::InvalidState);
         }
         let inner = self.inner.take().ok_or(Error::InvalidArgument)?;
-        let sequence = take_sequence(&self.sequence_counter);
+        // Held to the end of the push; a refused send drops the loan with no number.
+        let claim = self.sequence.claim()?;
+        let sequence = claim.take();
         let stamp = match self.transport_sent_nanos {
             Some(nanos) => nanos,
             None => {
@@ -226,5 +268,69 @@ impl HyphaLoan {
             sent.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::safe::{
+        self, Declaration, PayloadCapacity, PublisherSettings, QosPolicy, QosRequest,
+        SubscriberIdentity, SubscriberSettings,
+    };
+    use crate::status::Error;
+
+    use super::Sequence;
+
+    #[test]
+    fn a_claim_numbers_its_send_and_refuses_another_until_it_is_released() {
+        let sequence = Sequence::default();
+        let claim = sequence.claim().expect("the first claim");
+        assert_eq!(claim.take(), 1);
+        assert_eq!(sequence.claim().err(), Some(Error::InvalidState), "a second send");
+        assert_eq!(sequence.skip(), Err(Error::InvalidState), "a gap meanwhile");
+        drop(claim);
+        sequence.skip().expect("a gap after the release");
+        assert_eq!(sequence.claim().expect("the next claim").take(), 3);
+    }
+
+    /// A send that meets another thread's send in progress (#743) is refused, takes no
+    /// number and sends nothing; the next send arrives with no gap.
+    #[test]
+    fn a_send_that_overlaps_another_is_refused_and_leaves_no_gap() {
+        const TYPE: &str = "std_msgs/Counter";
+        const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
+        let name = hypha_testkit::unique_name("overlap");
+        let node = safe::node_create(&name, None, None).expect("a node");
+        let topic = format!("/{name}");
+        let declaration = Declaration {
+            request: QosRequest::Declared(QosPolicy::new("test_deep", 32, 32, 32)),
+            payload: PayloadCapacity::Bounded(8),
+            initial_payload: 0,
+        };
+        let settings = PublisherSettings { latch: false, loaned_samples: 0, declaration };
+        let publisher =
+            safe::publish_with_qos(&node, &topic, TYPE, MD5, "", settings).expect("a publisher");
+        let identity =
+            SubscriberIdentity { data_type: TYPE, expected_md5: Some(MD5), definition: "" };
+        let settings = SubscriberSettings {
+            depth: 4,
+            no_publisher_warning_after_nanos: 0,
+            request: QosRequest::Undeclared,
+        };
+        let subscriber =
+            safe::subscribe_typed(&node, &topic, &identity, settings).expect("a subscriber");
+        let send = || {
+            let loan = safe::publisher_loan_frame(&publisher, 4).expect("a loan");
+            safe::loan_send(loan, -1)
+        };
+
+        let other_thread = publisher.sequence.claim().expect("a send in progress");
+        assert_eq!(send(), Err(Error::InvalidState));
+        drop(other_thread);
+        send().expect("a send after the other");
+        assert!(safe::subscriber_receive(&subscriber).expect("a receive").is_some());
+        assert!(safe::subscriber_receive(&subscriber).expect("a receive").is_none());
+        assert_eq!(subscriber.missing_sequences(), 0, "the refused send took no number");
+        safe::node_destroy(&node);
     }
 }
