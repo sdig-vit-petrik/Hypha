@@ -17,9 +17,9 @@ pub use crate::abi::{
     HYPHA_RUN_REASON_STOPPED, HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_STEP, HYPHA_WORK_TIMER,
 };
 use crate::boundary::{handle_ref, try_guard, write_out};
+use crate::cycle::HyphaCycleTime;
 use crate::cycle::{OpenStep, close_step, close_steps_of, open_step};
 pub use crate::subscriber::HyphaDelivery;
-use hypha_node::HyphaCycleTime;
 use hypha_node::last_error::{clear, refuse};
 use hypha_node::safe::{
     Error, HyphaNode, Next, WaitSetClaim, WaitSetId, WaitSetShared, Work, WorkKind,
@@ -74,7 +74,7 @@ impl HyphaWork {
                 Self { kind: HYPHA_WORK_TIMER, missed_periods, ..item }
             }
             WorkKind::Step { cycle, time } => {
-                Self { kind: HYPHA_WORK_STEP, cycle, step_time: time, ..item }
+                Self { kind: HYPHA_WORK_STEP, cycle, step_time: time.into(), ..item }
             }
         }
     }

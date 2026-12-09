@@ -117,11 +117,11 @@ fn the_held_sample_and_report_follow_the_newest_usable_sample() {
     let ticks = log(&ticks);
     let first = ticks.first().expect("the first step");
     assert_eq!(first.0, Err(Error::NotAvailable));
-    assert_eq!(first.1.map(|report| (report.has_held, report.received_total)), Some((0, 0)));
+    assert_eq!(first.1.map(|report| (report.has_held, report.received_total)), Some((false, 0)));
     let last = ticks.last().expect("the last step");
     let report =
         last.1.map(|report| (report.has_held, report.held_sequence, report.received_total));
-    assert_eq!(report, Some((1, 1, 2)));
+    assert_eq!(report, Some((true, 1, 2)));
     // The view names the frame's publisher and its send sequence: the second sample of one
     // publisher follows the first by one.
     let earlier = ticks.iter().find_map(|tick| tick.0.ok().filter(|held| held.0 == 10));
@@ -141,7 +141,7 @@ fn stamps(set: &HyphaWaitSet, prepare: impl FnOnce()) -> Vec<(i64, bool)> {
     let seen: Log<(i64, bool)> = Log::default();
     let kept = Arc::clone(&seen);
     let cycle = stepping(set, 10 * MS, move |step| {
-        push(&kept, (step.time.message_stamp_nanos, step.time.message_stamp_valid != 0));
+        push(&kept, (step.time.message_stamp_nanos, step.time.message_stamp_valid));
         CallbackAction::Continue
     });
     cycle.commit(set);
@@ -329,16 +329,19 @@ fn rate_cycle_deadlines_follow_the_timer_from_the_commit() {
     let second = *observe(2_110_000_000).last().expect("the second step");
     assert_eq!(
         (second.scheduled_nanos, second.has_elapsed, second.missed_periods),
-        (2_100_000_000, 1, 0)
+        (2_100_000_000, true, 0)
     );
     // 2.15, 2.20 and 2.25 have expired at 2.27: three steps, none of them missed.
     let steps = observe(2_270_000_000);
-    let last: Vec<(i64, u8, u64)> = steps
+    let last: Vec<(i64, bool, u64)> = steps
         .iter()
         .skip(2)
         .map(|time| (time.scheduled_nanos, time.has_elapsed, time.missed_periods))
         .collect();
-    assert_eq!(last, [(2_150_000_000, 1, 0), (2_200_000_000, 1, 0), (2_250_000_000, 1, 0)]);
+    assert_eq!(
+        last,
+        [(2_150_000_000, true, 0), (2_200_000_000, true, 0), (2_250_000_000, true, 0)]
+    );
 }
 
 /// What a step does after its node left.

@@ -46,10 +46,10 @@ fn a_latest_input_holds_the_newest_sample_and_counts_every_one() {
     let view = view_after_burst(Latest, 4, 0);
     assert_eq!(view.health.capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
     assert_eq!(view.held.received_total, 4, "every sample counts as accepted");
-    assert_ne!(view.held.has_held, 0);
+    assert!(view.held.has_held);
     assert_eq!(view.held.held_sequence, 3, "the held sample is the fourth");
     assert_eq!(view.health.overrun_total, 0);
-    assert_eq!(view.ok, 1, "a usable required input without supervision is ok");
+    assert!(view.ok, "a usable required input without supervision is ok");
     assert!(view.age_nanos > 0, "the newest sample has aged");
 }
 
@@ -79,7 +79,7 @@ fn an_input_that_never_arrived_is_not_ok() {
     assert!(run_until(set, || cycle.steps() > 0));
     let never = cycle.binding(0);
     assert_eq!(never.health.capture.verdict, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED);
-    assert_eq!(never.ok, 0, "a required input that never arrived is not ok");
+    assert!(!never.ok, "a required input that never arrived is not ok");
 }
 
 /// Sixteen samples through a transport four deep, after one that sets the sequence, on a

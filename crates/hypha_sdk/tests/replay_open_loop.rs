@@ -205,9 +205,9 @@ fn run_replay_cycle(
     let cycle = safe::cycle_create(set, "cycled", 20 * MILLISECOND).expect("cycle created");
     let snapshots = safe::cycle_snapshots(set, cycle).expect("the snapshots of the cycle");
     let bind = HyphaCycleBindingOptions {
-        mode: HyphaCycleInputMode::Queued as u32,
+        mode: HyphaCycleInputMode::Queued,
         max_samples_per_iteration: 64,
-        optional: 0,
+        optional: false,
     };
     safe::cycle_bind_input(set, cycle, &source, &bind).expect("input bound");
     safe::cycle_commit(set, cycle).expect("cycle committed");
@@ -338,9 +338,9 @@ fn two_triggers_out_of_order(open_loop: Option<&str>) -> (i32, usize) {
     let steps = Arc::new(AtomicUsize::new(0));
     let cycle = safe::cycle_create(set, "two_triggers", 0).expect("cycle created");
     let bind = HyphaCycleBindingOptions {
-        mode: HyphaCycleInputMode::Queued as u32,
+        mode: HyphaCycleInputMode::Queued,
         max_samples_per_iteration: 4,
-        optional: 0,
+        optional: false,
     };
     let mut sources = Vec::new();
     for topic in [first.topic.clone(), second.topic.clone()] {

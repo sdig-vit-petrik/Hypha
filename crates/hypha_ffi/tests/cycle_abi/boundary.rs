@@ -109,6 +109,25 @@ fn a_refused_bind_leaves_the_handle_with_the_caller_and_writes_the_cleared_index
 }
 
 #[test]
+fn the_c_binding_options_map_to_the_plain_ones_and_a_mode_that_is_none_is_refused() {
+    use hypha_node::HyphaCycleInputMode as Plain;
+    let options =
+        |mode, optional| HyphaCycleBindingOptions { mode, max_samples_per_iteration: 3, optional };
+    for (mode, plain) in [(0, Plain::Latest), (1, Plain::Queued), (2, Plain::Newest)] {
+        let mapped = hypha_node::HyphaCycleBindingOptions::try_from(options(mode, 7));
+        let mapped = mapped.expect("a mode of the C enum");
+        assert_eq!(
+            (mapped.mode, mapped.max_samples_per_iteration, mapped.optional),
+            (plain, 3, true)
+        );
+    }
+    let mapped = hypha_node::HyphaCycleBindingOptions::try_from(options(0, 0));
+    assert!(!mapped.expect("a latest binding").optional);
+    let unknown = hypha_node::HyphaCycleBindingOptions::try_from(options(3, 0));
+    assert_eq!(unknown, Err(HyphaStatus::InvalidArgument));
+}
+
+#[test]
 fn a_source_is_destroyed_before_or_after_its_waitset() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     let node = create_node(&unique("cyc_source_life"));

@@ -5,11 +5,11 @@
 
 use std::os::raw::c_char;
 
+use crate::cycle::{HyphaCycleBindingOptions, HyphaCycleBindingView};
 use hypha_node::safe::{
     HyphaConfig, HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create,
 };
 use hypha_node::status::HyphaStatus;
-use hypha_node::{HyphaCycleBindingOptions, HyphaCycleBindingView};
 
 use crate::boundary::{
     borrow_bytes, borrow_slice, borrow_str, handle_mut, handle_ref, read_in, take_box, try_guard,
@@ -165,7 +165,7 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_input(
         // `port_name_len` bytes (`# Safety` of this function).
         let port_name = unsafe { borrow_str(raw.port_name, raw.port_name_len) }?;
         let (index, enabled) = cycle.bind_input(StepInputSpec {
-            options: raw.options,
+            options: raw.options.try_into()?,
             port_name,
             from_param: raw.from_param != 0,
             optional_topic: raw.optional_topic != 0,
@@ -451,7 +451,7 @@ pub unsafe extern "C" fn hypha_step_cycle_set_input(
         if !out_view.is_null() {
             // SAFETY: `out_view` is null or writable storage for one value (`# Safety` of this
             // function).
-            unsafe { write_out(out_view, view) }?;
+            unsafe { write_out(out_view, view.into()) }?;
         }
         Ok(())
     })

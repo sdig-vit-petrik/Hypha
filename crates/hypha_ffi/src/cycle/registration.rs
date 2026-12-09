@@ -16,7 +16,8 @@ use hypha_node::safe::{
     input_source_destroy,
 };
 use hypha_node::status::HyphaStatus;
-use hypha_node::{
+
+use super::types::{
     HyphaCycleBindingOptions, HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
 };
 
@@ -98,6 +99,7 @@ pub unsafe extern "C" fn hypha_cycle_bind_input(
         // SAFETY: `out_index` is null or writable storage for one value (`# Safety` of this
         // function).
         unsafe { write_out(out_index, 0) }?;
+        let selected = selected.try_into()?;
         // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
         // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
@@ -148,10 +150,16 @@ pub unsafe extern "C" fn hypha_cycle_bind_input_supervision(
         // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
         // function).
         let (set, cycle) = unsafe { cycle.waitset() }?;
-        let bound =
-            cycle_bind_input_supervision(&set, cycle, session, &request, port_name, binding_index);
+        let bound = cycle_bind_input_supervision(
+            &set,
+            cycle,
+            session,
+            &request.into(),
+            port_name,
+            binding_index,
+        );
         let (status, detail_text, result) = match bound {
-            Ok(Some(result)) => (Ok(()), String::new(), Some(result)),
+            Ok(Some(result)) => (Ok(()), String::new(), Some(Some(result).into())),
             Ok(None) => (Ok(()), String::new(), None),
             Err((error, text)) => (Err(HyphaStatus::from(error)), text, None),
         };

@@ -23,11 +23,7 @@ const FAULT_STAGNANT: u32 = 2;
 fn cycle(mode: HyphaCycleInputMode) -> HyphaStepCycle {
     let mut cycle = step_cycle_create(None, false);
     let spec = StepInputSpec {
-        options: HyphaCycleBindingOptions {
-            mode: mode as u32,
-            max_samples_per_iteration: 4,
-            optional: 0,
-        },
+        options: HyphaCycleBindingOptions { mode, max_samples_per_iteration: 4, optional: false },
         port_name: "",
         from_param: false,
         optional_topic: false,
@@ -67,7 +63,7 @@ fn an_input_never_arrived_until_a_delivery_and_is_then_usable() {
     assert_eq!(cycle.deliver_input(0, &[b"a"], MS).expect("deliver"), 0);
     let (view, _) = step(&mut cycle, 2 * MS);
     assert_eq!(verdict(&view), HYPHA_CYCLE_VERDICT_USABLE);
-    assert_eq!((view.held.received_total, view.held.has_held, view.ok), (1, 1, 1));
+    assert_eq!((view.held.received_total, view.held.has_held, view.ok), (1, true, true));
 }
 
 #[test]
@@ -87,9 +83,12 @@ fn a_forced_stale_keeps_the_held_value_until_the_next_delivery() {
     step(&mut cycle, 2 * MS);
 
     let set = cycle.set_input_stale(0).expect("stale");
-    assert_eq!((verdict(&set), set.held.has_held), (HYPHA_CYCLE_VERDICT_STALE, 1));
+    assert_eq!((verdict(&set), set.held.has_held), (HYPHA_CYCLE_VERDICT_STALE, true));
     let (view, _) = step(&mut cycle, 3 * MS);
-    assert_eq!((verdict(&view), view.held.has_held, view.ok), (HYPHA_CYCLE_VERDICT_STALE, 1, 0));
+    assert_eq!(
+        (verdict(&view), view.held.has_held, view.ok),
+        (HYPHA_CYCLE_VERDICT_STALE, true, false)
+    );
 
     cycle.deliver_input(0, &[b"b"], 3 * MS).expect("deliver");
     assert_eq!(verdict(&step(&mut cycle, 4 * MS).0), HYPHA_CYCLE_VERDICT_USABLE);
@@ -105,7 +104,7 @@ fn a_reset_to_never_arrived_zeroes_the_counters() {
     assert_eq!(verdict(&set), HYPHA_CYCLE_VERDICT_NEVER_ARRIVED);
     let (view, _) = step(&mut cycle, 2 * MS);
     assert_eq!(verdict(&view), HYPHA_CYCLE_VERDICT_NEVER_ARRIVED);
-    assert_eq!((view.held.received_total, view.held.has_held), (0, 0));
+    assert_eq!((view.held.received_total, view.held.has_held), (0, false));
 }
 
 #[test]
@@ -114,11 +113,11 @@ fn a_forced_stagnant_fault_stands_until_it_is_cleared() {
     cycle.set_input_usable(0, &[b"a"]).expect("usable");
     cycle.set_input_stagnant(0, true).expect("stagnant");
     let (view, _) = step(&mut cycle, MS);
-    assert_eq!((view.supervision.faults & FAULT_STAGNANT, view.ok), (FAULT_STAGNANT, 0));
+    assert_eq!((view.supervision.faults & FAULT_STAGNANT, view.ok), (FAULT_STAGNANT, false));
 
     cycle.set_input_stagnant(0, false).expect("clear");
     let (view, _) = step(&mut cycle, 2 * MS);
-    assert_eq!((view.supervision.faults & FAULT_STAGNANT, view.ok), (0, 1));
+    assert_eq!((view.supervision.faults & FAULT_STAGNANT, view.ok), (0, true));
 }
 
 #[test]
@@ -159,9 +158,9 @@ fn a_disabled_input_refuses_every_delivery_and_state_control_but_a_reset() {
     let mut cycle = step_cycle_create(None, false);
     let spec = StepInputSpec {
         options: HyphaCycleBindingOptions {
-            mode: HyphaCycleInputMode::Latest as u32,
+            mode: HyphaCycleInputMode::Latest,
             max_samples_per_iteration: 4,
-            optional: 0,
+            optional: false,
         },
         port_name: "speed",
         from_param: true,

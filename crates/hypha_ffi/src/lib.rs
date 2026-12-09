@@ -50,6 +50,12 @@ pub use config::{
     hypha_config_unread_keys, hypha_config_value, hypha_node_config, hypha_param_topic,
     hypha_param_validate_nonempty, hypha_param_validate_number,
 };
+pub use cycle::{
+    HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
+    HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
+    HyphaCycleInputMode, HyphaCycleSampleView, HyphaCycleTime, HyphaInputSupervisionRequest,
+    HyphaInputSupervisionResult, HyphaSupervisionLimits, HyphaSupervisionReport,
+};
 pub use cycle::{HyphaCycle, cycle_tick_close, cycle_tick_open};
 pub use cycle::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
@@ -69,13 +75,7 @@ pub use fieldbus::{
     hypha_fieldbus_plan_health, hypha_fieldbus_plan_info, hypha_fieldbus_route_info,
 };
 pub use hypha_node::config::HyphaConfig;
-pub use hypha_node::cycle::{
-    HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
-    HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
-    HyphaCycleInputMode, HyphaCycleSampleView, HyphaCycleTime, HyphaInputSource,
-    HyphaInputSupervisionRequest, HyphaInputSupervisionResult, HyphaStep, HyphaSupervisionLimits,
-    HyphaSupervisionReport,
-};
+pub use hypha_node::cycle::{HyphaInputSource, HyphaStep};
 pub use hypha_node::fieldbus::{
     HyphaFieldbusDirection, HyphaFieldbusEndianness, HyphaFieldbusEndpointParamInfo,
     HyphaFieldbusFieldInfo, HyphaFieldbusHealth, HyphaFieldbusManifest, HyphaFieldbusManifestInfo,

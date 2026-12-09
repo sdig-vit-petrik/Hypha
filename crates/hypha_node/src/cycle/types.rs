@@ -1,4 +1,4 @@
-//! C ABI value types of the cycle surface.
+//! The values of the cycle surface, as plain Rust types. `hypha_ffi` holds the C-layout copies.
 
 /// Freshness verdict: the capture clock has admitted no sample since the binding was
 /// created.
@@ -17,9 +17,7 @@ pub const HYPHA_FAULT_STAGNANT: u32 = 2;
 const _: () = assert!(HYPHA_FAULT_STALE == hypha_cycle::FAULT_STALE);
 const _: () = assert!(HYPHA_FAULT_STAGNANT == hypha_cycle::FAULT_STAGNANT);
 
-/// Silence and stagnation limits of one supervised input, in nanoseconds.
-/// Zero turns that check off.
-#[repr(C)]
+/// Silence and stagnation limits of one supervised input, in nanoseconds; zero turns a check off.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaSupervisionLimits {
     /// Time without an accepted sample before the input is silent.
@@ -29,20 +27,17 @@ pub struct HyphaSupervisionLimits {
 }
 
 /// The settings of a cycle that drives `/clock` for a simulator.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HyphaClockDriverOptions {
-    /// The first `/clock` value, in nanoseconds, sent with no step. Zero or more, and below 2^32 seconds: `/clock` carries seconds in 32 bits.
+    /// The first `/clock` value, in nanoseconds: zero or more, below 2^32 seconds.
     pub start_nanos: i64,
     /// A required participant silent this long fails the run. Positive.
     pub timeout_nanos: u64,
-    /// Simulated seconds per host second. Zero steps as fast as the participants allow;
-    /// otherwise positive and finite.
+    /// Simulated seconds per host second: zero (as fast as possible), or positive and finite.
     pub real_time_factor: f64,
 }
 
 /// The supervision state of one input binding.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaSupervisionReport {
     /// Bit mask of `HYPHA_FAULT_*`. Zero when unsupervised.
@@ -50,33 +45,14 @@ pub struct HyphaSupervisionReport {
 }
 
 /// How one cycle input binding consumes retained samples.
-#[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HyphaCycleInputMode {
     /// Select the newest accepted sample.
-    Latest = 0,
+    Latest,
     /// Consume retained samples with an independent cursor.
-    Queued = 1,
-    /// Queued, newest only: a step examines the newest pending sample and drops the older
-    /// ones as work-limit drops. A trigger in this mode steps on the newest of the samples
-    /// due together and passes the older ones, counted the same way: on host time every
-    /// sample pending in a turn, under simulated time the samples of one stamp
-    /// (execution-model.md §6.6). `max_samples_per_iteration` is the queue the binding
-    /// keeps between steps.
-    Newest = 2,
-}
-
-impl TryFrom<u32> for HyphaCycleInputMode {
-    type Error = ();
-
-    fn try_from(value: u32) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Latest),
-            1 => Ok(Self::Queued),
-            2 => Ok(Self::Newest),
-            _ => Err(()),
-        }
-    }
+    Queued,
+    /// Queued, newest only: a step examines the newest pending sample and drops the older ones.
+    Newest,
 }
 
 /// The SDK default of `HyphaCycleBindingOptions::max_samples_per_iteration` for a
@@ -84,110 +60,60 @@ impl TryFrom<u32> for HyphaCycleInputMode {
 pub const HYPHA_DEFAULT_ARRIVALS_PER_STEP: usize = 8;
 
 /// Capture policy for one cycle input binding.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HyphaCycleBindingOptions {
-    /// Latest or queued capture, a `HyphaCycleInputMode`. Another value is
-    /// `HYPHA_STATUS_INVALID_ARGUMENT`.
-    pub mode: u32,
-    /// Queued samples examined per iteration. Must be nonzero for queued mode. A queued
-    /// binding with more pending samples than its share drops the oldest of them. In
-    /// newest mode, nonzero too: the samples the binding keeps pending between steps; a
-    /// step examines one.
+    /// Latest, queued or newest capture.
+    pub mode: HyphaCycleInputMode,
+    /// Samples examined per step: nonzero for a queued or newest binding.
     pub max_samples_per_iteration: usize,
-    /// Nonzero excludes the binding from node health. A disabled input is never judged.
-    pub optional: u8,
+    /// An optional binding is left out of node health.
+    pub optional: bool,
 }
 
 /// Time observed for one cycle iteration.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaCycleTime {
-    /// The time the timer was scheduled to fire: simulated time under simulated time, else
-    /// the monotonic host clock. Not a wall-clock stamp.
+    /// The time the timer was scheduled to fire: simulated time, else the monotonic host clock.
     pub scheduled_nanos: i64,
-    /// Framework time at entry to the SDK callback, which every frame the step sends
-    /// carries. A replay step under simulated time takes its deadline.
+    /// Framework time at entry to the step, which every frame the step sends carries.
     pub callback_start_nanos: i64,
     /// Host monotonic time used to evaluate binding ages.
     pub capture_steady_nanos: i64,
-    /// Time between the previous step and this one: the monotonic clock's difference on host
-    /// time, the simulated clock's under simulated time.
+    /// Time between the previous step and this one on the clock the step runs on.
     pub elapsed_nanos: i64,
-    /// Periods that passed since the previous step without a step: 0 when the step is on
-    /// time, in a replay step and in a triggered step.
+    /// Periods that passed since the previous step without a step; 0 for a replay or triggered step.
     pub missed_periods: u64,
-    /// Nonzero when elapsed time is present.
-    pub has_elapsed: u8,
-    /// Nonzero when a triggered step runs at the deadline the cycle asked for: no sample, and
-    /// no trigger reads stale because of it.
-    pub at_deadline: u8,
+    /// Whether elapsed time is present.
+    pub has_elapsed: bool,
+    /// A triggered step that runs at the deadline the cycle asked for: no sample.
+    pub at_deadline: bool,
     /// Header stamp of this iteration, in nanoseconds since the Unix epoch.
-    /// Framework time under simulated time, otherwise wall time.
     pub message_stamp_nanos: i64,
-    /// Nonzero when a `RosTime` can hold the stamp. Zero also when the wall clock reads
-    /// before the Unix epoch; the step still runs, so the caller checks the flag.
-    pub message_stamp_valid: u8,
-}
-
-/// Borrowed payload selected for one binding during the cycle callback.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct HyphaCycleSampleView {
-    /// ROS wire payload bytes.
-    pub payload: *const u8,
-    /// Payload byte count.
-    pub payload_len: usize,
-    /// Host monotonic transport send time.
-    pub transport_sent_nanos: u64,
-    /// The sample's sequence in its source, for `hypha_cycle_image_reject_sample`.
-    pub sequence: u64,
-    /// The publisher instance that sent the frame.
-    pub publisher_id: u64,
-    /// The send sequence of that publisher, from the frame header. Wraps.
-    pub publisher_sequence: u64,
-}
-
-impl From<&hypha_cycle::HistorySample> for HyphaCycleSampleView {
-    fn from(sample: &hypha_cycle::HistorySample) -> Self {
-        // Valid for the step: bytes read in place move only between steps.
-        let (payload, payload_len) = sample.payload.raw_parts();
-        Self {
-            payload,
-            payload_len,
-            transport_sent_nanos: sample.transport_sent_nanos,
-            sequence: sample.sequence,
-            publisher_id: sample.origin.publisher_id,
-            publisher_sequence: sample.origin.sequence,
-        }
-    }
+    /// Whether a `RosTime` can hold the stamp; false also when the wall clock reads before the epoch.
+    pub message_stamp_valid: bool,
 }
 
 /// The held sample facts of one input binding: the newest usable sample it captured.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaCycleHeldReport {
     /// Samples the source had accepted at capture. Wraps.
     pub received_total: u64,
-    /// Nonzero when a held sample exists.
-    pub has_held: u8,
-    /// Sequence of the held sample. Zero when `has_held` is zero.
+    /// Whether a held sample exists.
+    pub has_held: bool,
+    /// Zero when there is none.
     pub held_sequence: u64,
 }
 
 /// Capture result for one input binding.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaCycleBindingReport {
     /// One of the `HYPHA_CYCLE_VERDICT_*` values.
     pub verdict: u32,
     /// Usable samples selected for this iteration.
     pub sample_count: usize,
-    /// Queued retained samples still pending through the high-water mark. Zero for a
-    /// latest binding.
+    /// Queued retained samples still pending; zero for a latest binding.
     pub backlog_samples: usize,
-    /// The oldest excess pending samples discarded in this step, and the samples a
-    /// newest-only trigger passed for a newer one since its last step.
+    /// Oldest excess pending samples discarded in this step, and samples a newest-only trigger passed.
     pub work_limit_drops: u64,
     /// Samples overwritten before this binding examined them since last capture.
     pub lost_since_capture: u64,
@@ -200,7 +126,6 @@ pub struct HyphaCycleBindingReport {
 }
 
 /// Cumulative cycle outcomes.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaCycleHealth {
     /// Completed step callbacks.
@@ -223,25 +148,20 @@ pub struct HyphaCycleHealth {
     pub steps: u64,
     /// Host monotonic duration of the last step callback; zero before the first.
     pub last_step_nanos: u64,
-    /// The longest step callback since the commit, in host monotonic time; zero before
-    /// the first.
+    /// The longest step callback since the commit, in host monotonic time.
     pub max_step_nanos: u64,
-    /// Steps longer than the period, on host time only; zero for a triggered cycle and
-    /// under simulated time.
+    /// Steps longer than the period, on host time only.
     pub overruns: u64,
 }
 
 /// Cumulative outcomes for one input binding. Every count wraps.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaCycleBindingHealth {
     /// Most recent image report.
     pub capture: HyphaCycleBindingReport,
-    /// Cumulative history losses and, for a queued binding, transport sequence gaps; a
-    /// latest binding counts neither.
+    /// Cumulative history losses and, for a queued binding, transport sequence gaps.
     pub overrun_total: u64,
-    /// Cumulative samples intentionally discarded by queued work policies, newest-only
-    /// passes included.
+    /// Cumulative samples discarded by queued work policies, newest-only passes included.
     pub work_limit_drops_total: u64,
     /// Cumulative age rejections.
     pub age_rejections_total: u64,
@@ -251,10 +171,7 @@ pub struct HyphaCycleBindingHealth {
     pub usable_to_stale_transitions: u64,
 }
 
-/// Everything one input binding reports: in a step from the image
-/// (`hypha_cycle_image_binding`), or from the snapshot of the last finished step
-/// (`hypha_cycle_binding`, from any thread).
-#[repr(C)]
+/// Everything one input binding reports.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaCycleBindingView {
     /// The cumulative counts, with the capture of the step the view describes.
@@ -263,11 +180,9 @@ pub struct HyphaCycleBindingView {
     pub held: HyphaCycleHeldReport,
     /// The supervision faults at that capture. Zero for an unsupervised binding.
     pub supervision: HyphaSupervisionReport,
-    /// 1 when the binding is ok for its node: unwired, advisory (`optional`), or usable
-    /// and not stagnant.
-    pub ok: u8,
-    /// The age the verdict compared with the silence limit, on the capture clock: of
-    /// the newest admitted sample, or, before any sample, the time since the first capture.
+    /// Whether the binding is ok for its node: unwired, advisory, or usable and not stagnant.
+    pub ok: bool,
+    /// The age the verdict compared with the silence limit, on the capture clock.
     pub age_nanos: u64,
 }
 
