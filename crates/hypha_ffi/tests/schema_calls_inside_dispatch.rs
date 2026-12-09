@@ -7,15 +7,13 @@
 //! with `InvalidState`; a lookup of a definition the node holds is not.
 
 mod common;
-use crate::common::attach;
 use crate::common::create_node;
+use crate::common::pull::{attach_timer, run_with};
 use crate::common::unique;
 
-use std::ffi::c_void;
 use std::ptr;
 use std::sync::Mutex;
 
-use hypha_ffi::waitset::*;
 use hypha_ffi::*;
 
 const DATA_TYPE: &str = "std_msgs/String";
@@ -34,13 +32,6 @@ struct Observed {
     unheld: HyphaStatus,
 }
 
-/// The node, the topic and the slot the timer callback writes to.
-struct Probe {
-    node: *mut HyphaNode,
-    topic: String,
-    observed: Mutex<Option<Observed>>,
-}
-
 unsafe fn advertise(node: *mut HyphaNode, topic: &str) -> *mut HyphaPublisher {
     // SAFETY: the caller passes a live node.
     unsafe { crate::common::replay::open_publisher(node, topic, DATA_TYPE, MD5, DEFINITION) }
@@ -56,50 +47,31 @@ fn lookup(node: *mut HyphaNode, topic: &str, md5: &str) -> (HyphaStatus, usize) 
     }
 }
 
-impl Probe {
-    fn observe(&self) -> Observed {
-        let (held, held_len) = lookup(self.node, &self.topic, MD5);
-        let (unheld, _) = lookup(self.node, &self.topic, MISSING_MD5);
-        Observed { held, held_len, unheld }
-    }
-}
-
-extern "C" fn probe_calls(_missed: u64, context: *mut c_void) -> HyphaCallbackResult {
-    let probe = unsafe { &*context.cast::<Probe>() };
-    let observed = probe.observe();
-    *probe.observed.lock().expect("the probe slot") = Some(observed);
-    HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
+/// What the callback of a timer item saw: the lookups of a held and of an unheld definition.
+fn observe(node: *mut HyphaNode, topic: &str) -> Observed {
+    let (held, held_len) = lookup(node, topic, MD5);
+    let (unheld, _) = lookup(node, topic, MISSING_MD5);
+    Observed { held, held_len, unheld }
 }
 
 fn observe_inside_a_run(node: *mut HyphaNode, topic: &str) -> Observed {
-    let probe = Probe { node, topic: topic.to_owned(), observed: Mutex::new(None) };
+    let observed = Mutex::new(None);
     let mut waitset = ptr::null_mut();
     let created = unsafe { hypha_node_default_waitset(node, &raw mut waitset) };
     assert_eq!(created, HyphaStatus::Ok);
-    let mut timer = 0;
-    let attached = unsafe {
-        hypha_waitset_attach(
-            waitset,
-            &attach::timer(
-                MILLISECOND,
-                Some(probe_calls),
-                ptr::from_ref(&probe).cast_mut().cast(),
-                None,
-            ),
-            &raw mut timer,
-        )
+    assert_eq!(unsafe { attach_timer(waitset, MILLISECOND) }.0, HyphaStatus::Ok);
+    unsafe {
+        run_with(waitset, 50 * MILLISECOND, |_| {
+            *observed.lock().expect("the probe slot") = Some(observe(node, topic));
+            HyphaStatus::Ok
+        })
     };
-    assert_eq!(attached, HyphaStatus::Ok);
-    let mut report =
-        HyphaWaitSetRunReport { reason: 9, status: 9, attachment: 9, slow_callbacks: 9 };
-    let ran = unsafe { hypha_waitset_run(waitset, 50 * MILLISECOND, &raw mut report) };
-    assert_eq!(ran, HyphaStatus::Ok);
-    let observed = probe.observed.lock().expect("the probe slot").take();
-    observed.expect("the timer callback ran inside the run")
+    let observed = observed.lock().expect("the probe slot").take();
+    observed.expect("the timer item was served inside the run")
 }
 
 #[test]
-fn a_callback_reads_a_definition_the_node_already_holds() {
+fn a_run_reads_a_definition_the_node_already_holds() {
     let node = create_node(&unique("held_schema"));
     let topic = format!("/{}", unique("topic"));
     let publisher = unsafe { advertise(node, &topic) };
@@ -116,7 +88,7 @@ fn a_callback_reads_a_definition_the_node_already_holds() {
 }
 
 #[test]
-fn a_callback_refuses_a_definition_that_needs_a_round_trip() {
+fn a_run_refuses_a_definition_that_needs_a_round_trip() {
     let node = create_node(&unique("unheld_schema"));
     let topic = format!("/{}", unique("topic"));
     let publisher = unsafe { advertise(node, &topic) };

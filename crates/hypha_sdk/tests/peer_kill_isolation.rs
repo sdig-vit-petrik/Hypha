@@ -12,6 +12,9 @@
 //! shared-memory paths (`/dev/shm` on Linux, `/tmp` on macOS), outside a sandbox.
 #![cfg(test)]
 
+#[path = "support/pulled_run.rs"]
+mod pulled_run;
+
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -25,6 +28,7 @@ use hypha_node::safe;
 use hypha_node::safe::CallbackAction;
 use hypha_sdk::{BusNode, RawPublisher, RawSubscriber};
 use hypha_testkit::unique_name;
+use pulled_run::run_pulled;
 
 const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
 const SURVIVOR_TAG: u8 = b's';
@@ -409,7 +413,7 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
         |view: &HyphaCycleBindingView| view.health.capture.verdict == HYPHA_CYCLE_VERDICT_STALE;
     let started = Instant::now();
     loop {
-        let report = safe::waitset_run(set, Some(CONSUMER_PERIOD)).expect("run");
+        let report = run_pulled(set, Some(CONSUMER_PERIOD));
         assert_eq!(report.status, 0, "a dead producer fails no step of its consumer");
         let (first, second) = (binding(0), binding(1));
         let all_arrived = first.held.received_total == COMPLETE_STEPS.saturating_add(1)

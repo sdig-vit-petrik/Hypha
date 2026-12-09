@@ -7,7 +7,8 @@ use std::sync::Arc;
 use hypha_node::safe::{self, CallbackAction, Error, HyphaNode};
 
 use crate::common::{
-    Bus, HANG_LIMIT, MS, clock_publisher, cycle_answering, publish_clock, run, set_clock,
+    Bus, HANG_LIMIT, MS, clock_publisher, cycle_answering, publish_clock, run, run_pulled,
+    set_clock,
 };
 
 const VARIABLE: &str = "HYPHA_USE_SIM_TIME";
@@ -89,7 +90,7 @@ fn a_clock_sample_wakes_a_waiting_cycle_on_simulated_time() {
             assert!(hypha_testkit::wait_until(HANG_LIMIT, || bus.sweeps() > waiting));
             publish_clock(&clock, 1_050_000_000);
         });
-        safe::waitset_run(set, Some(HANG_LIMIT)).expect("a run")
+        run_pulled(set, Some(HANG_LIMIT))
     });
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "the clock did not wake the run");
     assert_eq!(cycle.steps(), 1);

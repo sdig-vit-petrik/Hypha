@@ -10,13 +10,12 @@
 
 mod common;
 use crate::common::HANG_LIMIT;
-use crate::common::attach;
 use crate::common::c_text;
 use crate::common::create_node_with_file;
+use crate::common::pull::attach_subscription;
 use crate::common::replay::{open_publisher, run_for};
 use crate::common::unique;
 
-use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr;
 
@@ -30,13 +29,6 @@ const WARNING_MARKER: &str = "no publisher connected to topic";
 /// Version 2 of `DATA_TYPE`: the same type name, another definition and MD5.
 const VERSION_2: (&str, &str) =
     ("f79835def461350458ead76f07016dd7", "int32 value\nstring label\nfloat64 weight\n");
-
-extern "C" fn ignore_delivery(
-    _delivery: *const HyphaDelivery,
-    _context: *mut c_void,
-) -> HyphaCallbackResult {
-    HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
-}
 
 struct Fixture {
     log_file: PathBuf,
@@ -91,12 +83,7 @@ fn fixture_on(label: &str, topic: &str, warn_after_nanos: u64) -> Fixture {
         },
         HyphaStatus::Ok
     );
-    let record = attach::subscription(subscriber, Some(ignore_delivery), ptr::null_mut(), None);
-    let mut attachment: HyphaAttachmentId = 0;
-    assert_eq!(
-        unsafe { hypha_waitset_attach(waitset, &raw const record, &raw mut attachment) },
-        HyphaStatus::Ok
-    );
+    assert_eq!(unsafe { attach_subscription(waitset, subscriber) }.0, HyphaStatus::Ok);
     Fixture { log_file: dir.join("warning.log"), topic: topic.to_owned(), node, waitset }
 }
 

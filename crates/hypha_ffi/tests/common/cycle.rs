@@ -4,9 +4,7 @@
 use std::ffi::c_void;
 use std::ptr;
 
-use hypha_ffi::waitset::{
-    HYPHA_ACTION_CONTINUE, HyphaCallbackResult, HyphaWaitSetRunReport, hypha_waitset_run,
-};
+use hypha_ffi::waitset::{HYPHA_ACTION_CONTINUE, HyphaCallbackResult, HyphaWaitSetRunReport};
 use hypha_ffi::*;
 
 use super::c_text;
@@ -178,11 +176,8 @@ pub(crate) unsafe fn image_binding(
 /// # Safety
 /// `waitset` is live.
 pub(crate) unsafe fn run(waitset: *mut HyphaWaitSet, nanos: u64) -> HyphaWaitSetRunReport {
-    let mut report =
-        HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
     // SAFETY: the handles are live, as the caller promises.
-    assert_eq!(unsafe { hypha_waitset_run(waitset, nanos, &raw mut report) }, HyphaStatus::Ok);
-    report
+    unsafe { super::pull::run_idle(waitset, nanos) }
 }
 
 /// Run `waitset` in 10 ms slices until `done` holds; false when only a hang would end it.
@@ -201,24 +196,16 @@ pub(crate) unsafe fn run_until(waitset: *mut HyphaWaitSet, mut done: impl FnMut(
     true
 }
 
-extern "C" fn no_interval(_missed: u64, _context: *mut c_void) -> HyphaCallbackResult {
-    CONTINUE
-}
-
 /// How many more registrations `waitset` takes: timers are attached up to the limit, then
 /// detached again.
 ///
 /// # Safety
 /// `waitset` is live and not running.
 pub(crate) unsafe fn spare_registrations(waitset: *mut HyphaWaitSet) -> usize {
-    let record = super::attach::timer(1_000_000_000, Some(no_interval), ptr::null_mut(), None);
     let mut accepted = Vec::new();
     loop {
-        let mut id = 0;
-        // SAFETY: `waitset` is live by the caller; `record` and `id` are locals.
-        let status = unsafe {
-            hypha_ffi::waitset::hypha_waitset_attach(waitset, &raw const record, &raw mut id)
-        };
+        // SAFETY: `waitset` is live by the caller.
+        let (status, id) = unsafe { super::pull::attach_timer(waitset, 1_000_000_000) };
         if status == HyphaStatus::ResourceLimit {
             break;
         }

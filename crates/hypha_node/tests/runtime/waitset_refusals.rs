@@ -2,8 +2,8 @@
 //! `WaitSet` (column). The C boundary keeps its own contract in `hypha_ffi/tests/waitset_claim.rs`:
 //! a call that names a `WaitSet` another thread is inside is refused there.
 //!
-//! The states a Rust caller reaches: idle, inside a callback of its run (the same thread),
-//! and idle again after that run. A `HyphaWaitSet` is not `Sync`, so no safe call reaches a
+//! The states a Rust caller reaches: idle, inside a work item of its run (the same thread,
+//! between a `next` and its `done`), and idle again after that run. A `HyphaWaitSet` is not `Sync`, so no safe call reaches a
 //! running one from another thread; the claim that keeps such a call out, and the three calls
 //! another thread may make during a run, are the tests below the table.
 
@@ -15,13 +15,15 @@ use hypha_node::cycle::HyphaClockDriverOptions;
 use hypha_node::cycle::HyphaCycleInputMode::{Latest, Queued};
 use hypha_node::safe::{
     self, CallbackAction, CycleId, Error, HyphaInputSource, HyphaSubscriber, HyphaWaitSet,
-    HyphaWaitSetRunReport, SampleDelivery, SubscriptionHandler, WaitSetShared,
+    HyphaWaitSetRunReport, Next, WaitSetShared,
 };
 
-use crate::common::step::{Log, attach_timer, handler, log, push, try_attach_timer};
+use crate::common::step::{
+    Log, attach_subscription_with_set, attach_timer, log, push, try_attach_timer,
+};
 use crate::common::{
-    Bus, HANG_LIMIT, MS, cycle, options, run, send, source, supervise_port, trigger_tables,
-    try_cycle,
+    Bus, HANG_LIMIT, MS, cycle, options, run, run_pulled, send, source, supervise_port,
+    trigger_tables, try_cycle,
 };
 
 type Outcome = Result<(), Error>;
@@ -87,16 +89,14 @@ const DRIVER: HyphaClockDriverOptions =
     HyphaClockDriverOptions { start_nanos: 0, timeout_nanos: 1_000_000_000, real_time_factor: 0.0 };
 
 #[rustfmt::skip]
-const ROWS: [Row; 20] = [
-    Row { call: "run", prepare: |_, _| call(|set| safe::waitset_run(set, Some(Duration::ZERO)).map(drop)),
-        idle: OK, in_callback: STATE, after_run: OK },
+const ROWS: [Row; 19] = [
     Row { call: "attach a timer", prepare: |_, _| call(|set| try_attach_timer(set, 10 * MS, continues).map(drop)),
         idle: OK, in_callback: OK, after_run: OK },
     Row { call: "attach a subscription", prepare: |bus, _| {
             let subscriber = subscriber(bus);
             call(move |set| {
                 let shared = Arc::clone(&subscriber);
-                safe::waitset_attach_subscription(set, shared, handler(|_| CallbackAction::Continue)).map(drop)
+                safe::waitset_attach_subscription(set, shared).map(drop)
             })
         }, idle: OK, in_callback: STATE, after_run: OK },
     Row { call: "detach a registration", prepare: |_, set| {
@@ -182,28 +182,12 @@ const ROWS: [Row; 20] = [
         idle: UNKNOWN, in_callback: STATE, after_run: UNKNOWN },
 ];
 
-/// Makes every prepared call inside its one delivery, in the order of the table.
-struct CallEach {
-    calls: Arc<Mutex<Vec<Call>>>,
-    results: Log<Outcome>,
-}
-
-impl SubscriptionHandler for CallEach {
-    fn deliver(&mut self, _: &SampleDelivery<'_>, set: &HyphaWaitSet) -> CallbackAction {
-        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-        for call in calls.iter_mut() {
-            push(&self.results, call(set));
-        }
-        CallbackAction::Stop
-    }
-}
-
 fn expected(column: fn(&Row) -> Outcome) -> Vec<(&'static str, Outcome)> {
     ROWS.iter().map(|row| (row.call, column(row))).collect()
 }
 
 #[test]
-fn each_call_gives_its_result_idle_inside_a_callback_of_its_run_and_after_it() {
+fn each_call_gives_its_result_idle_inside_a_work_item_of_its_run_and_after_it() {
     let bus = Bus::with_parameters("refusals", &trigger_tables(&[100]));
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
@@ -216,19 +200,84 @@ fn each_call_gives_its_result_idle_inside_a_callback_of_its_run_and_after_it() {
     let calls = Arc::new(Mutex::new(calls));
     let results = Log::default();
     let (_, publisher, delivered) = bus.topic(4);
-    let each = CallEach { calls: Arc::clone(&calls), results: Arc::clone(&results) };
-    safe::waitset_attach_subscription(set, delivered, Box::new(each)).expect("a subscription");
+    // Makes every prepared call inside its one delivery, in the order of the table.
+    let (each, kept) = (Arc::clone(&calls), Arc::clone(&results));
+    attach_subscription_with_set(set, delivered, move |_, set| {
+        let mut calls = each.lock().unwrap_or_else(PoisonError::into_inner);
+        for call in calls.iter_mut() {
+            push(&kept, call(set));
+        }
+        CallbackAction::Stop
+    });
     send(&publisher, &[1]);
-    let report = safe::waitset_run(set, Some(HANG_LIMIT)).expect("a run");
+    let report = run_pulled(set, Some(HANG_LIMIT));
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "the delivery ran");
     let names = ROWS.iter().map(|row| row.call);
     let in_callback: Vec<_> = names.clone().zip(log(&results)).collect();
-    assert_eq!(in_callback, expected(|row| row.in_callback), "inside a callback");
+    assert_eq!(in_callback, expected(|row| row.in_callback), "inside a work item");
 
     // A refused call changed nothing and left its things to the caller: it is made again.
     let mut calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
     let after_run: Vec<_> = names.zip(calls.iter_mut().map(|call| call(set))).collect();
     assert_eq!(after_run, expected(|row| row.after_run), "after the run");
+}
+
+/// The report of the run `next` ends, which the caller of the test knows ends at once.
+fn ended(next: Result<Next, Error>) -> HyphaWaitSetRunReport {
+    match next.expect("a call of the run") {
+        Next::End(report) => report,
+        Next::Work(_) => panic!("an item, where the run ends"),
+    }
+}
+
+#[test]
+fn a_next_with_an_item_open_ends_the_run_as_failed_and_a_stale_done_is_refused() {
+    let bus = Bus::new("next_open");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let (_, publisher, subscriber) = bus.topic(4);
+    safe::waitset_attach_subscription(set, subscriber).expect("a subscription");
+    send(&publisher, &[1]);
+    let Next::Work(first) = safe::waitset_next(set, Some(HANG_LIMIT)).expect("an item") else {
+        panic!("a run that ends, where a sample is queued");
+    };
+    let token = first.token();
+    // The caller asks for more before it gave the sample back: the run fails.
+    let report = ended(safe::waitset_next(set, None));
+    assert_eq!(report.reason, safe::HYPHA_RUN_REASON_RUNTIME_FAILED);
+    assert_eq!(report.status, hypha_node::HyphaStatus::InvalidState as i32);
+    // The item of the ended run is no item of any run: no run is open to take it.
+    assert_eq!(safe::waitset_done(set, first, Ok(())), Err(Error::InvalidState));
+    assert!(set.shared.claim().is_ok(), "the run released its claim");
+    // A new run hands out the next item under another token.
+    send(&publisher, &[2]);
+    let Next::Work(second) = safe::waitset_next(set, Some(HANG_LIMIT)).expect("an item") else {
+        panic!("a run that ends, where a sample is queued");
+    };
+    assert_ne!(second.token(), token);
+    assert_eq!(safe::waitset_done(set, second, Ok(())), Ok(()));
+}
+
+#[test]
+fn a_run_of_one_waitset_refuses_the_run_of_another_on_its_thread() {
+    let bus = Bus::new("next_nested");
+    let lease = bus.lease();
+    let set = lease.waitset().expect("the WaitSet");
+    let peer = Bus::peer("next_nested_peer");
+    let peer_lease = peer.lease();
+    let other = peer_lease.waitset().expect("the other WaitSet");
+    // The first call of a run that ends at once leaves nothing open.
+    assert_eq!(ended(safe::waitset_next(other, Some(Duration::ZERO))).status, 0);
+    let (_, publisher, subscriber) = bus.topic(4);
+    safe::waitset_attach_subscription(set, subscriber).expect("a subscription");
+    send(&publisher, &[1]);
+    let Next::Work(item) = safe::waitset_next(set, Some(HANG_LIMIT)).expect("an item") else {
+        panic!("a run that ends, where a sample is queued");
+    };
+    assert!(matches!(safe::waitset_next(other, None), Err(Error::InvalidState)));
+    assert_eq!(safe::waitset_done(set, item, Err(Error::Backend)), Ok(()));
+    let report = ended(safe::waitset_next(set, None));
+    assert_eq!(report.status, hypha_node::HyphaStatus::Backend as i32);
 }
 
 /// What a claim of `shared` made on another thread gave, and the reason it left there.
@@ -272,7 +321,7 @@ fn run_beside(
             wait_for_run.recv().expect("the timer was called");
             beside(&shared);
         });
-        safe::waitset_run(set, Some(HANG_LIMIT)).expect("a run")
+        run_pulled(set, Some(HANG_LIMIT))
     })
 }
 
@@ -320,7 +369,7 @@ fn a_stop_requested_before_a_run_ends_that_run_at_once_and_no_other() {
         CallbackAction::Continue
     });
     assert_eq!(set.shared.request_stop(), Ok(false), "no run was in progress");
-    let report = safe::waitset_run(set, Some(HANG_LIMIT)).expect("a run");
+    let report = run_pulled(set, Some(HANG_LIMIT));
     assert_eq!(report.reason, safe::HYPHA_RUN_REASON_STOPPED, "the request is not lost");
     // The run consumed the request.
     assert_eq!(run(set, 30 * MS).reason, safe::HYPHA_RUN_REASON_DEADLINE);

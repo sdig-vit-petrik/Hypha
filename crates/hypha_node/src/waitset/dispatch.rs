@@ -282,21 +282,7 @@ impl std::fmt::Display for Subject<'_> {
     }
 }
 
-/// Time one callback of `subject` and count it in `warnings` when it takes longer than its
-/// `budget`, which a line names when the budget says so.
-pub(super) fn timed<F: FnOnce() -> CallbackAction>(
-    warnings: &mut CallbackWarnings,
-    subject: Subject<'_>,
-    budget: CallbackBudget,
-    body: F,
-) -> (CallbackAction, bool) {
-    let started = Instant::now();
-    let result = body();
-    let was_slow = slow_since(warnings, started, subject, budget);
-    (result, was_slow)
-}
-
-/// Whether a callback of `subject` that began at `started` was slow for its `budget`: it
+/// Whether a work item of `subject` that began at `started` was slow for its `budget`: it
 /// counts in `warnings`, and a line names it when the budget says so and one is due.
 pub(super) fn slow_since(
     warnings: &mut CallbackWarnings,

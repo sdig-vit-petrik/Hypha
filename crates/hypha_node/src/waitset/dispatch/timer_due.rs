@@ -1,10 +1,9 @@
 //! When a timer registration is due: a plain timer on the framework clock, a timer
 //! cycle as its clock says, and the rewind that ends the run (FSR-37).
 
-use super::super::{AttachmentId, HyphaNode, HyphaStatus, Registration, Target, invoke_interval};
-use super::{Due, Subject, find_cycle, timed};
+use super::super::{AttachmentId, HyphaNode, HyphaStatus, Instant, Registration, Target};
+use super::{Due, Subject, find_cycle, slow_since};
 use crate::cycle::Cycle;
-use crate::status::{CallbackAction, Error};
 use hypha_core::dispatch::callback_budget;
 
 /// Start a host timer's periods at the first run turn, not at the attach, and return
@@ -89,28 +88,26 @@ fn plain_due(
 }
 
 impl super::CallbackDispatcher<'_> {
-    /// Run one call of the plain timer `attachment`, timed as a subscription callback is:
-    /// its answer, and whether it was slow.
-    pub(in crate::waitset) fn invoke_timer(
+    /// Whether the call of the plain timer `attachment`, handed out at `started`, was slow.
+    pub(in crate::waitset) fn timer_is_slow(
         &mut self,
         attachment: AttachmentId,
-        missed: u64,
-    ) -> (crate::status::CallbackAction, bool) {
+        started: Instant,
+    ) -> bool {
         let configured = self.node.slow_callback_ms;
         let Some(registration) = self.find(attachment) else {
-            // COVERAGE: the due item was built from this registration in the same turn and a
-            // detach in between is caught before the call; a missing one fails the run.
-            return (CallbackAction::Fail(Error::InvalidState), false);
+            // COVERAGE: the due item was built from this registration in the same turn, and a
+            // detach only marks it until the run ends; a missing one is not slow.
+            return false;
         };
-        let Registration { ref mut target, ref mut warnings, .. } = *registration;
-        let Target::Timer { ref timer, ref mut callback, .. } = *target else {
-            // COVERAGE: a `Due::Timer` item is built from a timer target only; another kind
-            // fails the run with InvalidState.
-            return (CallbackAction::Fail(Error::InvalidState), false);
+        let Registration { ref target, ref mut warnings, .. } = *registration;
+        let Target::Timer { ref timer, .. } = *target else {
+            // COVERAGE: a `Due::Timer` item is built from a timer target only.
+            return false;
         };
         let period = timer.period().nanos();
         let budget = callback_budget(configured, Some(period.unsigned_abs()));
-        timed(warnings, Subject::Timer(period), budget, || invoke_interval(callback, missed))
+        slow_since(warnings, started, Subject::Timer(period), budget)
     }
 }
 

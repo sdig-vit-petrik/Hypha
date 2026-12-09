@@ -5,6 +5,9 @@
 #![cfg(test)]
 #![expect(clippy::arithmetic_side_effects, reason = "test times are small constants")]
 
+#[path = "support/pulled_run.rs"]
+mod pulled_run;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -18,6 +21,7 @@ use hypha_node::safe::CallbackAction;
 use hypha_node::status::HyphaStatus;
 use hypha_sdk::{BusNode, PublisherOptions, RawPublisher, WaitSet};
 use hypha_testkit::unique_name;
+use pulled_run::run_pulled;
 
 const CLOCK_MD5: &str = "a9c97c1d230cfc112e270351a944ee47";
 const DATA_TYPE: &str = "std_msgs/UInt8";
@@ -248,11 +252,11 @@ fn run_replay_cycle(
 /// gives the transport a sequence to compare a burst with.
 fn anchor(feeder: &mut Feeder, set: &safe::HyphaWaitSet) {
     feeder.clock(BASE);
-    let anchored = safe::waitset_run(set, Some(TURN)).expect("the anchoring run");
+    let anchored = run_pulled(set, Some(TURN));
     assert_eq!(anchored.status, 0, "the anchoring run fails nothing");
     feeder.send(0, BASE + MILLISECOND);
     feeder.clock(BASE + 25 * MILLISECOND);
-    let first = safe::waitset_run(set, Some(TURN)).expect("the first run");
+    let first = run_pulled(set, Some(TURN));
     assert_eq!(first.status, 0, "the first run fails nothing");
 }
 
@@ -267,7 +271,7 @@ fn after_a_replay_loss(open_loop: Option<&str>) -> Cycled {
             feeder.send(value, BASE + 30 * MILLISECOND + 10 * MILLISECOND * u64::from(value));
         }
         feeder.clock(BASE + 200 * MILLISECOND);
-        safe::waitset_run(set, Some(TURN)).expect("the lossy run")
+        run_pulled(set, Some(TURN))
     })
 }
 
@@ -275,11 +279,11 @@ fn after_a_replay_loss(open_loop: Option<&str>) -> Cycled {
 fn with_a_silent_upstream(open_loop: Option<&str>) -> Cycled {
     run_replay_cycle(open_loop, Upstream::Silent, |feeder, set, _| {
         feeder.clock(BASE);
-        let anchored = safe::waitset_run(set, Some(TURN)).expect("the anchoring run");
+        let anchored = run_pulled(set, Some(TURN));
         assert_eq!(anchored.status, 0, "the anchoring run fails nothing");
         feeder.send(0, BASE + MILLISECOND);
         feeder.clock(BASE + 100 * MILLISECOND);
-        safe::waitset_run(set, Some(TURN)).expect("the run")
+        run_pulled(set, Some(TURN))
     })
 }
 
@@ -383,12 +387,12 @@ fn two_triggers_out_of_order(open_loop: Option<&str>) -> (i32, usize) {
     first.clock(BASE);
     first.send(1, BASE + 87 * MILLISECOND);
     first.clock(BASE + 100 * MILLISECOND);
-    let stepped = safe::waitset_run(set, Some(TURN)).expect("the first run");
+    let stepped = run_pulled(set, Some(TURN));
     assert_eq!(stepped.status, 0, "the first run fails nothing");
     assert_eq!(steps.load(Ordering::Relaxed), 1, "the step at 87 ms ran");
     second.send(2, BASE + 2 * MILLISECOND);
     first.clock(BASE + 110 * MILLISECOND);
-    let report = safe::waitset_run(set, Some(TURN)).expect("the second run");
+    let report = run_pulled(set, Some(TURN));
 
     safe::cycle_destroy(set, cycle).expect("cycle destroyed");
     for source in sources {

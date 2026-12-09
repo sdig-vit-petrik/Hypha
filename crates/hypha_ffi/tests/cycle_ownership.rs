@@ -9,16 +9,15 @@
 
 mod common;
 use crate::common::cycle::{commit, empty_step, spare_registrations, try_create};
+use crate::common::pull::{attach_timer, next};
 use crate::common::replay::create_waitset;
-use crate::common::{attach, create_node, unique};
+use crate::common::{create_node, unique};
 
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use hypha_ffi::waitset::{
-    HYPHA_ACTION_STOP, HYPHA_RUN_REASON_STOPPED, HyphaCallbackResult, hypha_waitset_attach,
-};
+use hypha_ffi::waitset::{HYPHA_RUN_REASON_STOPPED, HYPHA_WORK_END, HYPHA_WORK_TIMER};
 use hypha_ffi::*;
 
 extern "C" fn count_release(context: *mut c_void) {
@@ -119,51 +118,30 @@ fn a_cycle_release_callback_sees_the_waitset_unlocked_and_the_cycle_gone() {
     }
 }
 
-/// What a timer callback tries inside the run, and what it got.
-struct CreateInsideRun {
-    waitset: *mut HyphaWaitSet,
-    releases: AtomicU32,
-    status: AtomicI32,
-    handle_written: AtomicBool,
-}
-
-/// Inside the run: create a counted cycle, record the status, and stop the run.
-extern "C" fn create_inside_the_run(_missed: u64, context: *mut c_void) -> HyphaCallbackResult {
-    // SAFETY: the context is the test's `CreateInsideRun`, alive until the node goes.
-    let state = unsafe { &*context.cast::<CreateInsideRun>() };
-    // SAFETY: the `WaitSet` is live; the counter outlives the node.
-    let (status, cycle) = unsafe { counted(state.waitset, "inside_run", &state.releases) };
-    state.status.store(status as i32, Ordering::SeqCst);
-    state.handle_written.store(!cycle.is_null(), Ordering::SeqCst);
-    HyphaCallbackResult { action: HYPHA_ACTION_STOP, status: 0 }
-}
-
 #[test]
 fn a_cycle_create_refused_inside_a_run_leaves_the_context_to_the_caller() {
     let node = create_node(&unique("cycle_refused_running"));
-    // SAFETY: `node` is live until destroyed below; `state` outlives it.
+    // SAFETY: `node` is live until destroyed below; the counter outlives it.
     unsafe {
         let waitset = create_waitset(node);
-        let state = CreateInsideRun {
-            waitset,
-            releases: AtomicU32::new(0),
-            status: AtomicI32::new(i32::MIN),
-            handle_written: AtomicBool::new(true),
-        };
-        let context = ptr::from_ref(&state).cast_mut().cast::<c_void>();
-        let record = attach::timer(1_000_000, Some(create_inside_the_run), context, None);
-        let mut id = 0;
-        assert_eq!(hypha_waitset_attach(waitset, &raw const record, &raw mut id), HyphaStatus::Ok);
-        let report = common::cycle::run(waitset, 60_000_000_000);
-        assert_eq!(report.reason, HYPHA_RUN_REASON_STOPPED, "the callback ran");
-        assert_eq!(state.status.load(Ordering::SeqCst), HyphaStatus::InvalidState as i32);
-        assert!(!state.handle_written.load(Ordering::SeqCst), "a refused create writes no handle");
-        assert_eq!(state.releases.load(Ordering::SeqCst), 0, "a refused create must not release");
+        let releases = AtomicU32::new(0);
+        assert_eq!(attach_timer(waitset, 1_000_000).0, HyphaStatus::Ok);
+        // Inside the run, between a timer item and its `done`, the create is refused.
+        let (status, work) = next(waitset, 60_000_000_000);
+        assert_eq!((status, work.kind), (HyphaStatus::Ok, HYPHA_WORK_TIMER));
+        let (status, cycle) = counted(waitset, "inside_run", &releases);
+        assert_eq!(status, HyphaStatus::InvalidState);
+        assert!(cycle.is_null(), "a refused create writes no handle");
+        assert_eq!(releases.load(Ordering::SeqCst), 0, "a refused create must not release");
+        assert_eq!(hypha_waitset_done(waitset, work.token, 0), HyphaStatus::Ok);
+        assert_eq!(hypha_waitset_request_stop(waitset), HyphaStatus::Ok);
+        let (_, end) = next(waitset, 0);
+        assert_eq!((end.kind, end.report.reason), (HYPHA_WORK_END, HYPHA_RUN_REASON_STOPPED));
         // The caller still owns the context: the same create is accepted after the run, and
         // the context is released once, with the `WaitSet`.
-        let (status, cycle) = counted(waitset, "inside_run", &state.releases);
+        let (status, cycle) = counted(waitset, "inside_run", &releases);
         assert_eq!((status, cycle.is_null()), (HyphaStatus::Ok, false));
         hypha_node_destroy(node);
-        assert_eq!(state.releases.load(Ordering::SeqCst), 1);
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
     }
 }

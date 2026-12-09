@@ -97,8 +97,10 @@ T hypha_subscriber_destroy
 T hypha_subscriber_missing_sequences
 T hypha_subscriber_topic
 T hypha_topic_validate_public_name
-T hypha_waitset_attach
+T hypha_waitset_attach_subscription
+T hypha_waitset_attach_timer
 T hypha_waitset_detach
+T hypha_waitset_done
+T hypha_waitset_next
 T hypha_waitset_request_failure
 T hypha_waitset_request_stop
-T hypha_waitset_run

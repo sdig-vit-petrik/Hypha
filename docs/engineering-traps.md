@@ -260,29 +260,28 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   header directly.
 - **The attachment registry lives in `crates/hypha_node/src/waitset.rs`, not in
   `crates/hypha-cxx/include/hypha/backend/`.** A subscriber handle is one owner of
-  an `Arc<HyphaSubscriber>`: `hypha_waitset_attach` with kind
-  `HYPHA_ATTACH_SUBSCRIPTION` takes a second owner for the registration, so the
-  subscriber lives until `hypha_waitset_detach` or the destruction of the
-  `WaitSet`, whatever the caller does with its handle. The callback context is not
-  shared that way: it is borrowed until the registration releases it, so
-  `hypha_waitset_detach` still runs before the C++ object that owns the context
-  goes. A timer is owned by its attachment: kind `HYPHA_ATTACH_TIMER` takes a
-  period, not a timer. `SubscriberHandle`/`TimerHandle` in
+  an `Arc<HyphaSubscriber>`: `hypha_waitset_attach_subscription` takes a second owner for
+  the registration, so the subscriber lives until `hypha_waitset_detach` or the destruction
+  of the `WaitSet`, whatever the caller does with its handle. A registration holds no
+  callback: the C++ session keeps each handler in its own map by attachment id, and an item
+  of an id it no longer holds is given back as done. A timer is owned by its attachment:
+  `hypha_waitset_attach_timer` takes a period, not a timer. `SubscriberHandle`/`TimerHandle` in
   `backend/subscriber_handle.h` and `backend/timer.h` detach before they give up
   their state; keep new handle types doing the same.
 - **While a `WaitSet` runs, only its run thread forms `&HyphaWaitSet`; only `Drop`
   forms `&mut`.**
-  `hypha_waitset_request_stop` runs on another thread while `hypha_waitset_run`
+  `hypha_waitset_request_stop` runs on another thread while a run (`hypha_waitset_next`)
   holds the same handle: the stop touches only the `WaitSetShared` (`running`, the
   native stop, the failure flag), which the C entry reaches through the raw handle
   without a reference to the `!Sync` `WaitSet`, and the run borrows the `RefCell` fields
-  (`native`, `registrations`, `cycles`, `input_sources`) for its length. Every other
+  (`native`, `registrations`, `cycles`, `input_sources`) for each of its calls, and none between a work item and its `done`. Every other
   C entry that names a `WaitSet` or a cycle claims it first (`WaitSetShared::claim`,
   through `hypha_ffi` `waitset_here`, whose result holds the claim until the call
-  returns) and returns `InvalidState` when another thread holds it; a run claims it for
-  its whole length (`waitset_run`). The claim is one compare-and-swap of an owner token,
-  so of a call and a run that start at once exactly one gets the `WaitSet` (#83); a
-  call from a callback of the run is inside the run's claim. A thread other than the
+  returns) and returns `InvalidState` when another thread holds it; a run claims it from its first
+  `waitset_next` to its end, and the claim counts the calls inside it. The claim is one
+  compare-and-swap of an owner token, so of a call and a run that start at once exactly
+  one gets the `WaitSet` (#83); a call between a work item and its `waitset_done` is inside
+  the run's claim. A thread other than the
   holder never forms `&HyphaWaitSet`. A Rust path that reaches a `WaitSet` without a C
   entry (an input source's destroy) claims it
   itself. The cycle snapshots are read

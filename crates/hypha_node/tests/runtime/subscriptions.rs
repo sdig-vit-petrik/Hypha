@@ -1,13 +1,13 @@
 //! One subscriber has one delivery style: a `WaitSet` attachment or owning receives. The
-//! second claim is refused and changes nothing. That a refused C attach fills no id and keeps
-//! its context is tested once for every refusal in `hypha_ffi/tests/waitset_attach_entry.rs`.
+//! second claim is refused and changes nothing. That a refused C attach fills no id is tested
+//! once for every refusal in `hypha_ffi/tests/waitset_attach_entry.rs`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hypha_node::safe::{self, CallbackAction, Error, QosRequest, SubscriberSettings};
 
-use crate::common::step::{attach_subscription, handler};
+use crate::common::step::attach_subscription;
 use crate::common::{Bus, MS, receive, run, send};
 
 #[test]
@@ -19,8 +19,7 @@ fn a_subscriber_keeps_the_delivery_style_it_was_first_used_with() {
     let (_, publisher, by_hand) = bus.topic(4);
     send(&publisher, &[7]);
     assert_eq!(receive(&by_hand).map(|frame| frame.0), Some(vec![7]));
-    let continues = || handler(|_| CallbackAction::Continue);
-    let refused = safe::waitset_attach_subscription(set, Arc::clone(&by_hand), continues());
+    let refused = safe::waitset_attach_subscription(set, Arc::clone(&by_hand));
     assert_eq!(refused, Err(Error::InvalidOperation), "a read subscriber refuses an attach");
     // Attached: it refuses an owning receive, which consumes nothing.
     let (_, publisher, attached) = bus.topic(4);
@@ -36,7 +35,7 @@ fn a_subscriber_keeps_the_delivery_style_it_was_first_used_with() {
     run(set, 100 * MS);
     assert_eq!(deliveries.load(Ordering::SeqCst), 1, "the refused receive consumed nothing");
     // One WaitSet attaches it once; after a detach it attaches again.
-    let twice = safe::waitset_attach_subscription(set, Arc::clone(&attached), continues());
+    let twice = safe::waitset_attach_subscription(set, Arc::clone(&attached));
     assert_eq!(twice, Err(Error::InvalidState), "a second attach to one WaitSet");
     safe::waitset_detach(set, attachment).expect("a detach");
     attach_subscription(set, attached, |_| CallbackAction::Continue);

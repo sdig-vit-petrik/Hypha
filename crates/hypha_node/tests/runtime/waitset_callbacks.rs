@@ -9,33 +9,25 @@ use std::time::{Duration, Instant};
 
 use hypha_node::safe::{
     self, CallbackAction, Error, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport,
-    SampleDelivery, SubscriptionHandler,
 };
 use hypha_node::waitset::HyphaAttachmentId;
 
-use crate::common::step::{Log, attach_subscription, push, try_attach_timer};
-use crate::common::{Bus, HANG_LIMIT, MS, log, run, run_until, send};
+use crate::common::step::{
+    Log, attach_subscription, attach_subscription_with_set, push, try_attach_timer,
+};
+use crate::common::{Bus, HANG_LIMIT, MS, log, run, run_pulled, run_until, send};
 
-/// A subscription callback that is a closure over the `WaitSet` that runs it.
-struct WithSet<F>(F);
-
-impl<F: FnMut(&HyphaWaitSet) -> CallbackAction + Send> SubscriptionHandler for WithSet<F> {
-    fn deliver(&mut self, _: &SampleDelivery<'_>, set: &HyphaWaitSet) -> CallbackAction {
-        (self.0)(set)
-    }
-}
-
+/// A subscription whose callback is a closure over the `WaitSet` that runs it.
 fn attach_with_set(
     set: &HyphaWaitSet,
     subscriber: Arc<HyphaSubscriber>,
-    callback: impl FnMut(&HyphaWaitSet) -> CallbackAction + Send + 'static,
+    mut callback: impl FnMut(&HyphaWaitSet) -> CallbackAction + Send + 'static,
 ) -> HyphaAttachmentId {
-    safe::waitset_attach_subscription(set, subscriber, Box::new(WithSet(callback)))
-        .expect("a subscription")
+    attach_subscription_with_set(set, subscriber, move |_, set| callback(set))
 }
 
 fn until_stopped(set: &HyphaWaitSet) -> HyphaWaitSetRunReport {
-    safe::waitset_run(set, Some(HANG_LIMIT)).expect("a run")
+    run_pulled(set, Some(HANG_LIMIT))
 }
 
 #[test]
@@ -160,52 +152,16 @@ fn the_default_waitset_is_lent_to_one_owner_and_a_lease_outliving_its_node_frees
 }
 
 #[test]
-fn a_subscription_that_answers_with_a_failure_and_goes_on_keeps_its_run() {
-    let bus = Bus::new("continue_after");
-    let lease = bus.lease();
-    let set = lease.waitset().expect("the WaitSet");
-    let (_, publisher, subscriber) = bus.topic(8);
-    let delivered = Arc::new(AtomicU64::new(0));
-    let counted = Arc::clone(&delivered);
-    attach_subscription(set, subscriber, move |_| {
-        counted.fetch_add(1, Ordering::SeqCst);
-        CallbackAction::ContinueAfter(Error::Panic)
-    });
-    send(&publisher, &[1]);
-    assert!(run_until(set, || delivered.load(Ordering::SeqCst) == 1));
-    // The run goes on: the next sample is delivered too.
-    send(&publisher, &[2]);
-    assert!(run_until(set, || delivered.load(Ordering::SeqCst) == 2));
-}
-
-/// What a self-detaching callback saw: its detach, its nested run, and the drops so far.
-type Seen = (Result<(), Error>, Result<(), Error>, u64);
-
-/// Counts its drops: a registration releases its context by dropping its callback.
-struct Released(Arc<AtomicU64>);
-
-impl Drop for Released {
-    fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-#[test]
-fn a_subscription_that_detaches_itself_is_not_called_again_and_is_released_once_after_the_run() {
+fn a_subscription_that_detaches_itself_is_not_handed_out_again() {
     let bus = Bus::new("detach_self");
     let lease = bus.lease();
     let set = lease.waitset().expect("the WaitSet");
     let (_, publisher, subscriber) = bus.topic(8);
-    let dropped = Arc::new(AtomicU64::new(0));
-    let guard = Released(Arc::clone(&dropped));
     let own = Arc::new(AtomicU64::new(0));
-    let seen: Log<Seen> = Log::default();
-    let (id, kept, so_far) = (Arc::clone(&own), Arc::clone(&seen), Arc::clone(&dropped));
+    let seen: Log<Result<(), Error>> = Log::default();
+    let (id, kept) = (Arc::clone(&own), Arc::clone(&seen));
     let attached = attach_with_set(set, subscriber, move |set| {
-        let _context = &guard;
-        let detached = safe::waitset_detach(set, id.load(Ordering::SeqCst));
-        let nested = safe::waitset_run(set, Some(Duration::ZERO)).map(drop);
-        push(&kept, (detached, nested, so_far.load(Ordering::SeqCst)));
+        push(&kept, safe::waitset_detach(set, id.load(Ordering::SeqCst)));
         CallbackAction::Continue
     });
     own.store(attached, Ordering::SeqCst);
@@ -213,10 +169,9 @@ fn a_subscription_that_detaches_itself_is_not_called_again_and_is_released_once_
         send(&publisher, &[value]);
     }
     assert!(run_until(set, || !log(&seen).is_empty()));
-    // The two samples still queued are not delivered to it, and nothing releases it again.
+    // The two samples still queued are not handed out to it.
     run(set, 20 * MS);
-    assert_eq!(log(&seen), [(Ok(()), Err(Error::InvalidState), 0)]);
-    assert_eq!(dropped.load(Ordering::SeqCst), 1, "released once, when the run returned");
+    assert_eq!(log(&seen), [Ok(())]);
     assert_eq!(safe::waitset_detach(set, attached), Err(Error::InvalidArgument));
 }
 

@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file
-/// Private process session state and WaitSet callback trampolines compiled into libhypha_cxx.
+/// Private process session state and the WaitSet run loop compiled into libhypha_cxx.
 
 #include "hypha/backend/handles.h"
 #include "hypha/detail/report.h"
@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 
 namespace hypha::backend::ffi {
 
@@ -46,11 +47,19 @@ struct TimerState
     uint64_t                      executorId{0};
     /// The session this registration belongs to; ids restart with each WaitSet.
     uint64_t generation{0};
-    /// The registration's own reference, so a refused detach keeps the state alive.
-    std::shared_ptr<TimerState> attachmentRef;
 };
 
 using TimerPtr = std::shared_ptr<TimerState>;
+
+/// The handler of each attachment, by its id: the run looks one up for each work item. Ids
+/// restart with each WaitSet, so the end of a session clears them. The lock is held across an
+/// attach and its insert, so a run never hands out an item whose handler is not there yet.
+struct Handlers
+{
+    std::mutex                                    mutex;
+    std::unordered_map<uint64_t, SubscriptionPtr> subscriptions;
+    std::unordered_map<uint64_t, TimerPtr>        timers;
+};
 
 /// Everything one process holds. The node's WaitSet owns the cycles.
 struct Session
@@ -67,10 +76,10 @@ struct Session
     bool     shuttingDown{false};
 };
 
-Session&            session();
-void                releaseSubscription(void* context) noexcept;
-HyphaCallbackResult deliver(const HyphaDelivery* delivery, void* userData) noexcept;
-void                releaseTimerAttachment(void* userData) noexcept;
-HyphaCallbackResult fireTimer(uint64_t missedPeriods, void* userData) noexcept;
+Session&  session();
+Handlers& handlers();
+/// Pull the work of a run of `waitset` and serve it, until the run ends; `limitNanos` is zero
+/// for no limit.
+hypha::RunResult pullRun(HyphaWaitSet* waitset, uint64_t limitNanos);
 
 }  // namespace hypha::backend::ffi

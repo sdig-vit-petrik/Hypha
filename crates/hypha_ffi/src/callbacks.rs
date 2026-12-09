@@ -1,8 +1,8 @@
-//! The C callbacks of a registration or a cycle, each with the caller's context and the
-//! function that releases it, owned by `hypha_node` through its handler traits.
+//! The C step callback of a cycle, with the caller's context and the function that releases
+//! it, owned by `hypha_node` through its handler trait.
 //!
-//! Each drop calls `release` once, after no callback can run again. A refused attach or
-//! create builds none, so the caller keeps its context.
+//! Its drop calls `release` once, after no callback can run again. A refused create builds
+//! none, so the caller keeps its context.
 
 use std::os::raw::c_void;
 use std::sync::Arc;
@@ -10,13 +10,9 @@ use std::sync::Arc;
 use crate::cycle::{HyphaCycle, OwnedHandle};
 use hypha_node::safe::CallbackAction;
 use hypha_node::safe::{
-    CycleId, CycleSnapshots, CycleStepHandler, DeliveryHandler, EmissionView, ForeignCallbacks,
-    HyphaWaitSet, ImageView, IntervalHandler,
+    CycleId, CycleSnapshots, CycleStepHandler, EmissionView, HyphaWaitSet, ImageView,
 };
-use hypha_node::waitset::{
-    HyphaAttachment, HyphaCallbackResult, HyphaContextRelease, HyphaDelivery,
-    HyphaIntervalCallback, HyphaSubscriptionCallback,
-};
+use hypha_node::waitset::{HyphaCallbackResult, HyphaContextRelease};
 use hypha_node::{HyphaCycleEmission, HyphaCycleImage, HyphaCycleStep, HyphaCycleTime};
 
 /// A caller's context and the function that releases it, once, on drop.
@@ -34,53 +30,6 @@ impl Drop for CallerContext {
         if let Some(release) = self.release {
             release(self.pointer);
         }
-    }
-}
-
-/// The subscription callback of a C registration.
-struct CSubscription {
-    function: HyphaSubscriptionCallback,
-    context: CallerContext,
-}
-
-impl DeliveryHandler for CSubscription {
-    fn deliver(&mut self, delivery: &HyphaDelivery) -> CallbackAction {
-        let Some(function) = self.function else {
-            // COVERAGE: `Request::decode` in hypha_node refuses a subscription attachment with no callback (`InvalidArgument`), so a registration never holds a missing function.
-            return CallbackAction::Continue;
-        };
-        CallbackAction::from(function(delivery, self.context.pointer))
-    }
-}
-
-/// The timer callback of a C registration.
-struct CTimer {
-    function: HyphaIntervalCallback,
-    context: CallerContext,
-}
-
-impl IntervalHandler for CTimer {
-    fn tick(&mut self, missed_periods: u64) -> CallbackAction {
-        let Some(function) = self.function else {
-            // COVERAGE: `Request::decode` in hypha_node refuses a timer attachment with no callback (`InvalidArgument`), so a registration never holds a missing function.
-            return CallbackAction::Continue;
-        };
-        CallbackAction::from(function(missed_periods, self.context.pointer))
-    }
-}
-
-/// Takes over the callbacks of `hypha_waitset_attach`.
-pub(crate) struct CCallbacks;
-
-impl ForeignCallbacks for CCallbacks {
-    fn subscription(attachment: &HyphaAttachment) -> Box<dyn DeliveryHandler> {
-        let context = CallerContext { pointer: attachment.context, release: attachment.release };
-        Box::new(CSubscription { function: attachment.subscription_callback, context })
-    }
-
-    fn timer(attachment: &HyphaAttachment) -> Box<dyn IntervalHandler> {
-        let context = CallerContext { pointer: attachment.context, release: attachment.release };
-        Box::new(CTimer { function: attachment.periodic_callback, context })
     }
 }
 

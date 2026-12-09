@@ -67,14 +67,7 @@ fn a_node_created_after_a_stop_signal_stops_at_once() {
     let mut waitset = std::ptr::null_mut();
     let status = unsafe { hypha_ffi::hypha_node_default_waitset(next.0, &raw mut waitset) };
     assert_eq!(status, hypha_ffi::HyphaStatus::Ok);
-    let mut report = hypha_ffi::waitset::HyphaWaitSetRunReport {
-        reason: 99,
-        status: 0,
-        attachment: 0,
-        slow_callbacks: 0,
-    };
     // A 60 s limit: a run that ends as stopped, not at its deadline, stopped at once.
-    let run = unsafe { hypha_ffi::hypha_waitset_run(waitset, 60_000_000_000, &raw mut report) };
-    assert_eq!(run, hypha_ffi::HyphaStatus::Ok);
+    let report = unsafe { common::pull::run_idle(waitset, 60_000_000_000) };
     assert_eq!(report.reason, hypha_ffi::waitset::HYPHA_RUN_REASON_STOPPED);
 }

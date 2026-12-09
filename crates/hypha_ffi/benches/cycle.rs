@@ -9,21 +9,19 @@ use std::ffi::{CString, c_void};
 use std::ptr;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use hypha_ffi::waitset::{
-    HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HyphaCallbackResult, HyphaWaitSetRunReport,
-    hypha_waitset_run,
-};
+use hypha_ffi::waitset::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HyphaCallbackResult};
 use hypha_ffi::{
-    HyphaCycle, HyphaCycleBindingOptions, HyphaCycleEmission, HyphaCycleImage, HyphaCycleInputMode,
-    HyphaCycleSampleView, HyphaCycleTime, HyphaNode, HyphaPublisher, HyphaPublisherOptions,
-    HyphaQos, HyphaStatus, HyphaSubscriber, HyphaSubscriberOptions, HyphaWaitSet, cycle_timer_tick,
-    hypha_clock_disable_sim_time, hypha_clock_enable_sim_time, hypha_cycle_bind_input,
-    hypha_cycle_bind_output, hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy,
-    hypha_cycle_emission_commit, hypha_cycle_emission_reserve, hypha_cycle_image_sample,
-    hypha_input_source_create, hypha_input_source_destroy, hypha_loan_send, hypha_node_create,
-    hypha_node_default_waitset, hypha_node_destroy, hypha_publish_with_qos,
-    hypha_publisher_destroy, hypha_publisher_loan_frame, hypha_subscribe_typed,
-    hypha_subscriber_destroy,
+    HYPHA_WORK_END, HyphaCycle, HyphaCycleBindingOptions, HyphaCycleEmission, HyphaCycleImage,
+    HyphaCycleInputMode, HyphaCycleSampleView, HyphaCycleTime, HyphaNode, HyphaPublisher,
+    HyphaPublisherOptions, HyphaQos, HyphaStatus, HyphaSubscriber, HyphaSubscriberOptions,
+    HyphaWaitSet, HyphaWork, cycle_timer_tick, hypha_clock_disable_sim_time,
+    hypha_clock_enable_sim_time, hypha_cycle_bind_input, hypha_cycle_bind_output,
+    hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_emission_commit,
+    hypha_cycle_emission_reserve, hypha_cycle_image_sample, hypha_input_source_create,
+    hypha_input_source_destroy, hypha_loan_send, hypha_node_create, hypha_node_default_waitset,
+    hypha_node_destroy, hypha_publish_with_qos, hypha_publisher_destroy,
+    hypha_publisher_loan_frame, hypha_subscribe_typed, hypha_subscriber_destroy,
+    hypha_waitset_next,
 };
 use hypha_node::safe::subscriber_receive;
 use hypha_testkit::unique_name;
@@ -333,13 +331,13 @@ fn sim_turn_idle_inputs(c: &mut Criterion) {
     }
     // SAFETY: `cycle` is live.
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok, "commit");
-    let mut report =
-        HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
+    let mut work = HyphaWork::none();
     c.bench_function("cycle/sim_turn_idle_inputs", |b| {
         b.iter(|| {
-            // SAFETY: `waitset` is live and `report` is a local; a 1 ns run is one turn.
-            let ran = unsafe { hypha_waitset_run(waitset, 1, &raw mut report) };
-            assert_eq!((ran, report.status), (HyphaStatus::Ok, 0), "the turn runs");
+            // SAFETY: `waitset` is live and `work` is a local; a 1 ns run is one turn, which
+            // ends in its first call: the steps of its cycles run inside it.
+            let ran = unsafe { hypha_waitset_next(waitset, 1, &raw mut work) };
+            assert_eq!((ran, work.kind, work.report.status), (HyphaStatus::Ok, HYPHA_WORK_END, 0));
         });
     });
     // SAFETY: each handle is live and destroyed once, the cycle before its sources.

@@ -671,24 +671,24 @@ static ROWS: &[Row] = rows! {
         assert_eq!(unsafe { hypha_node_default_waitset(null_mut(), &mut null_mut()) }, INVALID);
         assert_eq!(unsafe { hypha_node_default_waitset(live.node, null_mut()) }, INVALID);
     }
-    hypha_waitset_attach => |live| {
-        // SAFETY: every field of an attachment accepts all-zero bits.
-        let record: HyphaAttachment = unsafe { std::mem::zeroed() };
+    hypha_waitset_attach_subscription => |live| {
         let mut out: HyphaAttachmentId = 0;
-        assert_eq!(unsafe { hypha_waitset_attach(null_mut(), &raw const record, &raw mut out) }, INVALID);
-        assert_eq!(unsafe { hypha_waitset_attach(live.waitset, null(), &raw mut out) }, INVALID);
-        assert_eq!(
-            unsafe { hypha_waitset_attach(live.waitset, &raw const record, null_mut()) },
-            INVALID
-        );
+        let attach = |w, s, out| unsafe { hypha_waitset_attach_subscription(w, s, out) };
+        assert_eq!(attach(null_mut(), live.subscriber, &raw mut out), INVALID);
+        assert_eq!(attach(live.waitset, null_mut(), &raw mut out), INVALID);
+        assert_eq!(attach(live.waitset, live.subscriber, null_mut()), INVALID);
+    }
+    hypha_waitset_attach_timer => |live| {
+        let mut out: HyphaAttachmentId = 0;
+        assert_eq!(unsafe { hypha_waitset_attach_timer(null_mut(), 1_000_000, &raw mut out) }, INVALID);
+        assert_eq!(unsafe { hypha_waitset_attach_timer(live.waitset, 1_000_000, null_mut()) }, INVALID);
     }
     hypha_waitset_detach => |_live| { assert_eq!(unsafe { hypha_waitset_detach(null_mut(), 0) }, INVALID) }
-    hypha_waitset_run => |live| {
-        let mut report =
-            HyphaWaitSetRunReport { reason: 0, status: 0, attachment: 0, slow_callbacks: 0 };
-        assert_eq!(unsafe { hypha_waitset_run(null_mut(), 0, &raw mut report) }, INVALID);
-        assert_eq!(unsafe { hypha_waitset_run(live.waitset, 0, null_mut()) }, INVALID);
+    hypha_waitset_next => |live| {
+        assert_eq!(unsafe { hypha_waitset_next(null_mut(), 0, &mut HyphaWork::none()) }, INVALID);
+        assert_eq!(unsafe { hypha_waitset_next(live.waitset, 0, null_mut()) }, INVALID);
     }
+    hypha_waitset_done => |_live| { assert_eq!(unsafe { hypha_waitset_done(null_mut(), 1, 0) }, INVALID) }
     hypha_waitset_request_stop => |_live| {
         assert_eq!(unsafe { hypha_waitset_request_stop(null_mut()) }, INVALID);
     }

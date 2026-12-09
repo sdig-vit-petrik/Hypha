@@ -1,7 +1,6 @@
 #include "hypha/backend/session.h"
 
 #include "hypha/backend/abi.h"
-#include "hypha/backend/callbacks.h"
 #include "hypha/backend/introspection.h"
 #include "hypha/backend/text_readers.h"
 #include "hypha/detail/report.h"
@@ -36,83 +35,119 @@ Session& session()
     return state;
 }
 
-void releaseSubscription(void* context) noexcept
+Handlers& handlers()
 {
-    delete static_cast<SubscriptionPtr*>(context);
+    static Handlers state;
+    return state;
 }
 
-HyphaCallbackResult deliver(const HyphaDelivery* delivery, void* userData) noexcept
+namespace {
+
+/// One sample of the attachment `work.attachment`, served by its subscription's callback.
+/// The status is what the item answers: `HYPHA_STATUS_OK` goes on, a throw fails the run.
+::HyphaStatus serveSample(const HyphaWork& work) noexcept
 {
-    SubscriptionPtr* retained = static_cast<SubscriptionPtr*>(userData);
-    const bool       released = retained == nullptr || !*retained;
-    if (released) {
-        return continueRun();
+    SubscriptionPtr subscription;
+    {
+        Handlers&                         registry = handlers();
+        const std::lock_guard<std::mutex> lock(registry.mutex);
+        const auto                        found = registry.subscriptions.find(work.attachment);
+        if (found != registry.subscriptions.end()) {
+            subscription = found->second;
+        }
     }
-    Subscription* subscription = retained->get();
-    const bool    isActive = subscription->active.load(std::memory_order_acquire);
-    const bool    cannotDeliver = !isActive || !subscription->callback;
+    if (!subscription) {
+        return HYPHA_STATUS_OK;
+    }
+    const bool isActive = subscription->active.load(std::memory_order_acquire);
+    const bool cannotDeliver = !isActive || !subscription->callback;
     if (cannotDeliver) {
-        return continueRun();
+        return HYPHA_STATUS_OK;
     }
-    if (delivery == nullptr) {
-        return continueRun();
-    }
-    if (delivery->payload == nullptr) {
+    const HyphaDelivery& delivery = work.sample;
+    if (delivery.payload == nullptr) {
         subscription->notAFrame.note(
             "dropping a sample on '" + subscription->pattern + "': payload is not an hypha frame"
         );
-        return continueRun();
+        return HYPHA_STATUS_OK;
     }
     try {
         hypha::RawSample sample;
-        sample.topic = std::string_view(delivery->identity.topic, delivery->identity.topic_len);
-        sample.schemaHash = delivery->identity.schema_hash;
-        sample.bytes = std::span<const uint8_t>(delivery->payload, delivery->payload_len);
+        sample.topic = std::string_view(delivery.identity.topic, delivery.identity.topic_len);
+        sample.schemaHash = delivery.identity.schema_hash;
+        sample.bytes = std::span<const uint8_t>(delivery.payload, delivery.payload_len);
         sample.transportSent =
-            hypha::Time::fromNanos(static_cast<int64_t>(delivery->identity.transport_sent_nanos));
+            hypha::Time::fromNanos(static_cast<int64_t>(delivery.identity.transport_sent_nanos));
         sample.frameworkSent =
-            hypha::Time::fromNanos(static_cast<int64_t>(delivery->identity.framework_sent_nanos));
+            hypha::Time::fromNanos(static_cast<int64_t>(delivery.identity.framework_sent_nanos));
         sample.transportAge =
-            hypha::Duration::fromNanos(static_cast<int64_t>(delivery->transport_age_nanos));
+            hypha::Duration::fromNanos(static_cast<int64_t>(delivery.transport_age_nanos));
         subscription->callback(sample);
     } catch (...) {
         subscription->callbackFailures.note(
             "a subscription callback on '" + subscription->pattern + "' threw; the run failed"
         );
-        return failRun(HYPHA_STATUS_PANIC);
+        return HYPHA_STATUS_PANIC;
     }
-    return continueRun();
+    return HYPHA_STATUS_OK;
 }
 
-void releaseTimerAttachment(void* userData) noexcept
+/// One due period of the attachment `work.attachment`, served by its timer's callback.
+::HyphaStatus serveTimer(const HyphaWork& work) noexcept
 {
-    TimerState* timer = static_cast<TimerState*>(userData);
-    if (timer == nullptr) {
-        return;
+    TimerPtr timer;
+    {
+        Handlers&                         registry = handlers();
+        const std::lock_guard<std::mutex> lock(registry.mutex);
+        const auto                        found = registry.timers.find(work.attachment);
+        if (found != registry.timers.end()) {
+            timer = found->second;
+        }
     }
-    timer->attachmentRef.reset();
-}
-
-HyphaCallbackResult fireTimer(uint64_t missedPeriods, void* userData) noexcept
-{
-    TimerState* timer = static_cast<TimerState*>(userData);
-    if (timer == nullptr) {
-        return continueRun();
+    if (!timer || !timer->active.load(std::memory_order_acquire)) {
+        return HYPHA_STATUS_OK;
     }
-    if (!timer->active.load(std::memory_order_acquire)) {
-        return continueRun();
-    }
-    timer->missed.fetch_add(missedPeriods, std::memory_order_relaxed);
+    timer->missed.fetch_add(work.missed_periods, std::memory_order_relaxed);
     if (!timer->callback) {
-        return continueRun();
+        return HYPHA_STATUS_OK;
     }
     try {
         timer->callback();
     } catch (...) {
         timer->callbackFailures.note("a timer callback threw; the run failed");
-        return failRun(HYPHA_STATUS_PANIC);
+        return HYPHA_STATUS_PANIC;
     }
-    return continueRun();
+    return HYPHA_STATUS_OK;
+}
+
+}  // namespace
+
+hypha::RunResult pullRun(HyphaWaitSet* waitset, uint64_t limitNanos)
+{
+    for (;;) {
+        HyphaWork    work{};
+        const Status status = hypha_waitset_next(waitset, limitNanos, &work);
+        if (status != HYPHA_STATUS_OK) {
+            return hypha::RunResult::apiFailure(status);
+        }
+        ::HyphaStatus answer = HYPHA_STATUS_BACKEND;
+        switch (work.kind) {
+            case HYPHA_WORK_END:
+                return hypha::RunResult::fromReport(work.report);
+            case HYPHA_WORK_SAMPLE:
+                answer = serveSample(work);
+                break;
+            case HYPHA_WORK_TIMER:
+                answer = serveTimer(work);
+                break;
+            default:
+                break;
+        }
+        const Status done = hypha_waitset_done(waitset, work.token, answer);
+        if (done != HYPHA_STATUS_OK) {
+            return hypha::RunResult::apiFailure(done);
+        }
+    }
 }
 
 }  // namespace ffi
@@ -294,6 +329,14 @@ void shutdown()
         hypha_node_destroy(node);
     }
     {
+        // The ids of the destroyed WaitSet mean nothing to the next one.
+        ffi::Handlers&                    registry = ffi::handlers();
+        ffi::Handlers                     gone;
+        const std::lock_guard<std::mutex> lock(registry.mutex);
+        gone.subscriptions.swap(registry.subscriptions);
+        gone.timers.swap(registry.timers);
+    }
+    {
         const std::lock_guard<std::mutex> lock(state.mutex);
         state.name.clear();
         if (state.config == nullptr) {
@@ -377,12 +420,7 @@ RunResult run()
     if (waitset == nullptr) {
         return RunResult::apiFailure(HYPHA_STATUS_INVALID_STATE);
     }
-    HyphaWaitSetRunReport report{};
-    const Status          status = hypha_waitset_run(waitset, 0, &report);
-    if (status != HYPHA_STATUS_OK) {
-        return RunResult::apiFailure(status);
-    }
-    return RunResult::fromReport(report);
+    return ffi::pullRun(waitset, 0);
 }
 
 RunResult runWaitSetFor(HyphaWaitSet* waitset, Duration limit)
@@ -393,12 +431,7 @@ RunResult runWaitSetFor(HyphaWaitSet* waitset, Duration limit)
     if (limit.nanos() <= 0) {
         return RunResult::apiFailure(HYPHA_STATUS_INVALID_ARGUMENT);
     }
-    HyphaWaitSetRunReport report{};
-    const Status status = hypha_waitset_run(waitset, static_cast<uint64_t>(limit.nanos()), &report);
-    if (status != HYPHA_STATUS_OK) {
-        return RunResult::apiFailure(status);
-    }
-    return RunResult::fromReport(report);
+    return ffi::pullRun(waitset, static_cast<uint64_t>(limit.nanos()));
 }
 
 RunResult runFor(Duration limit)
