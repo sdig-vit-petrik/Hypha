@@ -27,6 +27,8 @@ pub use crate::rules::replay_progress::{
 
 /// Bytes of a `rosgraph_msgs/Clock` payload: a ROS time, two `u32`.
 pub const CLOCK_PAYLOAD_BYTES: usize = 8;
+/// The resolved definition of `rosgraph_msgs/Clock`, which every `/clock` publisher retains.
+pub const CLOCK_DEFINITION: &str = "time clock\n";
 /// The largest `hypha_msgs/ReplayProgress` payload: name length prefix, the longest
 /// node name, three `u64` and one `u32`.
 pub const PROGRESS_MAX_PAYLOAD_BYTES: usize = 4 + hypha_core::port::MAX_NODE_NAME_LENGTH + 28;

@@ -112,7 +112,10 @@ pub mod sys {
     pub use hypha_node::safe::{Policy, Scheduling, set_scheduling};
 }
 
-pub use follow::{FollowError, Refusal, StreamFollower, StreamKey, StreamListings, StreamSelector};
+pub use follow::{
+    FollowError, Listing, ListingFeed, ListingWork, Refusal, StreamFollower, StreamKey,
+    StreamListings, StreamSelector,
+};
 pub use loan::{
     RawSample, RawSubscriber, ReceiveError, ReceivedSample, SampleIdentity, StreamSubscribeError,
     SubscriberCounters,

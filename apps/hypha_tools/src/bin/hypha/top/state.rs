@@ -1,9 +1,9 @@
 //! App state: topic/bus stats, sort/tab/filter state, and value formatting.
 
 use hypha_sdk::StreamKey;
-use hypha_tools::approx_f64;
+use hypha_tools::figures::StampWindow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Whether a frame with `schema_hash` carries a message of type `M`: the frame's hash is
 /// the compact hash of `M`'s MD5. A zero hash names no schema, so it matches no type.
@@ -21,7 +21,14 @@ pub(crate) struct NodePorts {
 }
 
 /// Interval between rate/bandwidth recalculation ticks.
-pub(crate) const RATE_TICK: std::time::Duration = std::time::Duration::from_millis(500);
+pub(crate) const RATE_TICK: Duration = Duration::from_millis(500);
+
+/// The span of send stamps a stream's rate is measured over. A stream that sent nothing for
+/// that long shows no rate.
+pub(crate) const RATE_SPAN: Duration = Duration::from_secs(1);
+
+/// The messages a stream's window holds at most, so a fast stream costs bounded memory.
+const RATE_MESSAGES: usize = 10_000;
 
 /// Per-stream traffic counters and last-seen payload for the message inspector.
 pub(crate) struct TopicStats {
@@ -30,10 +37,12 @@ pub(crate) struct TopicStats {
     pub schema_hash: u64,
     pub total_messages: u64,
     pub total_bytes: u64,
-    pub window_messages: u64,
-    pub window_bytes: u64,
+    /// The newest messages by send stamp, the window `hypha topic hz` reads too.
+    window: StampWindow,
+    /// Messages a second at the last rate tick.
     pub rate_hz: f64,
-    pub bandwidth_kbs: f64,
+    /// Bytes a second at the last rate tick.
+    pub bandwidth_bps: f64,
     pub last_arrival: Instant,
     pub last_payload: Vec<u8>,
 }
@@ -46,21 +55,19 @@ impl TopicStats {
             schema_hash,
             total_messages: 0,
             total_bytes: 0,
-            window_messages: 0,
-            window_bytes: 0,
+            window: StampWindow::new(RATE_MESSAGES, RATE_SPAN),
             rate_hz: 0.0,
-            bandwidth_kbs: 0.0,
+            bandwidth_bps: 0.0,
             last_arrival: Instant::now(),
             last_payload: Vec::new(),
         }
     }
 
-    fn record_sample(&mut self, payload: &[u8]) {
+    fn record_sample(&mut self, sent_nanos: u64, payload: &[u8]) {
         let byte_len = payload.len() as u64;
         self.total_messages = self.total_messages.saturating_add(1);
         self.total_bytes = self.total_bytes.saturating_add(byte_len);
-        self.window_messages = self.window_messages.saturating_add(1);
-        self.window_bytes = self.window_bytes.saturating_add(byte_len);
+        self.window.record(sent_nanos, payload.len());
         self.last_arrival = Instant::now();
         self.last_payload.clear();
         self.last_payload.extend_from_slice(payload);
@@ -199,11 +206,10 @@ pub(crate) struct AppState {
 
     pub total_bus_messages: u64,
     pub total_bus_bytes: u64,
-    window_bus_messages: u64,
-    window_bus_bytes: u64,
+    /// The sum of the streams' rates and bandwidths at the last rate tick.
     pub bus_rate_hz: f64,
-    pub bus_bandwidth_kbs: f64,
-    pub peak_bandwidth_kbs: f64,
+    pub bus_bandwidth_bps: f64,
+    pub peak_bandwidth_bps: f64,
     pub peak_rate_hz: f64,
 
     /// The newest `/clock` value in seconds, once one arrived.
@@ -242,11 +248,9 @@ impl AppState {
             filter_query: String::new(),
             total_bus_messages: 0,
             total_bus_bytes: 0,
-            window_bus_messages: 0,
-            window_bus_bytes: 0,
             bus_rate_hz: 0.0,
-            bus_bandwidth_kbs: 0.0,
-            peak_bandwidth_kbs: 0.0,
+            bus_bandwidth_bps: 0.0,
+            peak_bandwidth_bps: 0.0,
             peak_rate_hz: 0.0,
             sim_clock_sec: None,
             node_states: BTreeMap::new(),
@@ -335,14 +339,18 @@ impl AppState {
         shown
     }
 
-    /// Records one bus sample: per-topic and bus-wide counters, `/clock` sim-time decode,
-    /// and `/<node>/state` health telemetry.
-    pub(crate) fn on_sample(&mut self, topic: &str, schema_hash: u64, payload: &[u8]) {
+    /// Records one bus sample, sent at `sent_nanos`: per-topic and bus-wide counters, `/clock`
+    /// sim-time decode, and `/<node>/state` health telemetry.
+    pub(crate) fn on_sample(
+        &mut self,
+        topic: &str,
+        schema_hash: u64,
+        sent_nanos: u64,
+        payload: &[u8],
+    ) {
         let bytes = payload.len() as u64;
         self.total_bus_bytes = self.total_bus_bytes.saturating_add(bytes);
         self.total_bus_messages = self.total_bus_messages.saturating_add(1);
-        self.window_bus_bytes = self.window_bus_bytes.saturating_add(bytes);
-        self.window_bus_messages = self.window_bus_messages.saturating_add(1);
 
         if topic == "/clock"
             && let Some(time) = hypha_sdk::RosTime::decode_clock(payload)
@@ -372,7 +380,7 @@ impl AppState {
 
         let stream = StreamKey { topic: topic.to_owned(), schema_hash };
         let stats = self.topics.0.entry(stream).or_insert_with(|| TopicStats::new(schema_hash));
-        stats.record_sample(payload);
+        stats.record_sample(sent_nanos, payload);
     }
 
     /// Returns one topic whose retained schema identity is still unresolved.
@@ -406,32 +414,22 @@ impl AppState {
         md5.clone_into(&mut stats.md5);
     }
 
-    /// Recomputes bus-wide and per-topic rate/bandwidth over the elapsed window, pushes
-    /// history samples, and updates peaks. A no-op for `dt_sec <= 0.0`. The caller skips
-    /// calling this entirely while paused, so the displayed rate freezes.
-    pub(crate) fn calculate_rates(&mut self, dt_sec: f64) {
-        if dt_sec <= 0.0 {
-            return;
-        }
-
-        self.bus_rate_hz = approx_f64(self.window_bus_messages) / dt_sec;
-        self.bus_bandwidth_kbs = approx_f64(self.window_bus_bytes) / (dt_sec * 1024.0);
-        self.window_bus_messages = 0;
-        self.window_bus_bytes = 0;
-
-        if self.bus_bandwidth_kbs > self.peak_bandwidth_kbs {
-            self.peak_bandwidth_kbs = self.bus_bandwidth_kbs;
-        }
-        if self.bus_rate_hz > self.peak_rate_hz {
-            self.peak_rate_hz = self.bus_rate_hz;
-        }
-
+    /// Takes each stream's rate and bandwidth from its window, as of `now`, sums them for the
+    /// bus, and updates the peaks. A stream with no message for [`RATE_SPAN`] shows none. The
+    /// caller skips this while paused, so the displayed rates freeze.
+    pub(crate) fn calculate_rates(&mut self, now: Instant) {
+        self.bus_rate_hz = 0.0;
+        self.bus_bandwidth_bps = 0.0;
         for stats in self.topics.values_mut() {
-            stats.rate_hz = approx_f64(stats.window_messages) / dt_sec;
-            stats.bandwidth_kbs = approx_f64(stats.window_bytes) / (dt_sec * 1024.0);
-            stats.window_messages = 0;
-            stats.window_bytes = 0;
+            let silent = now.saturating_duration_since(stats.last_arrival) > RATE_SPAN;
+            let figures = stats.window.figures().filter(|_| !silent);
+            stats.rate_hz = figures.map_or(0.0, |figures| figures.rate_hz);
+            stats.bandwidth_bps = figures.map_or(0.0, |figures| figures.bytes_per_sec);
+            self.bus_rate_hz += stats.rate_hz;
+            self.bus_bandwidth_bps += stats.bandwidth_bps;
         }
+        self.peak_bandwidth_bps = self.peak_bandwidth_bps.max(self.bus_bandwidth_bps);
+        self.peak_rate_hz = self.peak_rate_hz.max(self.bus_rate_hz);
     }
 
     /// Streams visible under the current filter, sorted by the active `sort_by` column.
@@ -447,7 +445,7 @@ impl AppState {
 
         match self.sort_by {
             SortColumn::Bandwidth => list.sort_by(|(_, a), (_, b)| {
-                b.bandwidth_kbs.partial_cmp(&a.bandwidth_kbs).unwrap_or(std::cmp::Ordering::Equal)
+                b.bandwidth_bps.partial_cmp(&a.bandwidth_bps).unwrap_or(std::cmp::Ordering::Equal)
             }),
             SortColumn::Rate => list.sort_by(|(_, a), (_, b)| {
                 b.rate_hz.partial_cmp(&a.rate_hz).unwrap_or(std::cmp::Ordering::Equal)
@@ -481,35 +479,6 @@ impl AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// Formats a bandwidth value in KB/s, scaling to MB/s or GB/s.
-pub(crate) fn format_bandwidth(kb_sec: f64) -> String {
-    if kb_sec >= 1024.0 * 1024.0 {
-        format!("{:.2} GB/s", kb_sec / (1024.0 * 1024.0))
-    } else if kb_sec >= 1024.0 {
-        format!("{:.2} MB/s", kb_sec / 1024.0)
-    } else {
-        format!("{kb_sec:.1} KB/s")
-    }
-}
-
-/// Formats a rate in Hz, scaling to kHz.
-pub(crate) fn format_rate(hz: f64) -> String {
-    if hz >= 1000.0 { format!("{:.2} kHz", hz / 1000.0) } else { format!("{hz:.1} Hz") }
-}
-
-/// Formats a byte count, scaling to KB/MB/GB.
-pub(crate) fn format_bytes(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 * 1024 {
-        format!("{:.2} GB", approx_f64(bytes) / (1024.0 * 1024.0 * 1024.0))
-    } else if bytes >= 1024 * 1024 {
-        format!("{:.2} MB", approx_f64(bytes) / (1024.0 * 1024.0))
-    } else if bytes >= 1024 {
-        format!("{:.1} KB", approx_f64(bytes) / 1024.0)
-    } else {
-        format!("{bytes} B")
     }
 }
 
@@ -565,7 +534,7 @@ mod tests {
     fn topics_are_sorted_by_name_by_default() {
         let mut state = AppState::new();
         for topic in ["/zeta", "/alpha", "/mid"] {
-            state.on_sample(topic, 1, &[0]);
+            state.on_sample(topic, 1, 0, &[0]);
         }
         let names: Vec<&str> =
             state.visible_topics().iter().map(|(t, _)| t.topic.as_str()).collect();
@@ -576,9 +545,9 @@ mod tests {
     #[test]
     fn on_sample_tracks_scoped_topics() {
         let mut state = AppState::new();
-        state.on_sample("/gnss_node/fix", 5678, &[1, 2, 3]);
-        state.on_sample("/gnss_node/velocity", 5679, &[4, 5, 6]);
-        state.on_sample("/other_node/data", 9999, &[7, 8, 9]);
+        state.on_sample("/gnss_node/fix", 5678, 0, &[1, 2, 3]);
+        state.on_sample("/gnss_node/velocity", 5679, 0, &[4, 5, 6]);
+        state.on_sample("/other_node/data", 9999, 0, &[7, 8, 9]);
 
         let scoped = state.node_scoped_topics("gnss_node");
         assert_eq!(scoped.len(), 2);
@@ -595,7 +564,7 @@ mod tests {
         let len = node_st.encode_into(&mut buffer).expect("encode should succeed");
         buffer.truncate(len);
         // A recording made before the layout changed carries another schema hash.
-        state.on_sample("/old_layout/state", identity_hash::<RequiredInput>(), &buffer);
+        state.on_sample("/old_layout/state", identity_hash::<RequiredInput>(), 0, &buffer);
         assert!(state.node_states.is_empty());
     }
 
@@ -620,7 +589,7 @@ mod tests {
         let mut buffer = vec![0_u8; node_st.encoded_len()];
         let len = node_st.encode_into(&mut buffer).expect("encode should succeed");
         buffer.truncate(len);
-        state.on_sample("/controller_node/state", identity_hash::<NodeState>(), &buffer);
+        state.on_sample("/controller_node/state", identity_hash::<NodeState>(), 0, &buffer);
 
         assert!(state.node_state("controller_node").is_some());
         let (snapshot, _) = state.node_state("controller_node").expect("node state exists");
@@ -692,19 +661,37 @@ mod tab_tests {
     }
 
     #[test]
-    fn a_rate_tick_computes_the_bus_numbers_without_history() {
+    fn top_shows_the_rate_that_topic_hz_shows_and_none_for_a_silent_stream() {
+        const MS: u64 = 1_000_000;
         let mut state = AppState::new();
-        state.window_bus_messages = 10;
-        state.window_bus_bytes = 2048;
-        state.calculate_rates(1.0);
-        assert!((state.bus_rate_hz - 10.0).abs() < f64::EPSILON);
-        assert!((state.bus_bandwidth_kbs - 2.0).abs() < f64::EPSILON);
+        let mut hz = crate::topic::hz_window(100);
+        // `/a` sends every 10 ms, `/b` every 40 ms; `/b` sends its last before `/a` does.
+        for index in 0..20_u64 {
+            let stamp = index * 10 * MS;
+            state.on_sample("/a", 1, stamp, &[0; 64]);
+            hz.record(stamp, 64);
+            if index % 4 == 0 {
+                state.on_sample("/b", 2, stamp, &[0; 8]);
+            }
+        }
+        let arrival = |state: &AppState, topic: &str| {
+            state.topics.get(topic).map(|stats| stats.last_arrival).expect("the stream is shown")
+        };
+        state.calculate_rates(arrival(&state, "/b"));
+        let rate = |state: &AppState, topic: &str| state.topics.get(topic).map(|s| s.rate_hz);
+        let measured = hz.figures().map(|figures| figures.rate_hz).expect("twenty messages");
+        assert!((measured - 100.0).abs() < 1e-9, "{measured}");
+        assert_eq!(rate(&state, "/a"), Some(measured), "top and hz read one window");
+        assert_eq!(rate(&state, "/b"), Some(25.0), "4 gaps over 160 ms");
+        assert!((state.bus_rate_hz - 125.0).abs() < 1e-9, "the bus is the sum of its streams");
+        assert!((state.bus_bandwidth_bps - (20.0 * 64.0 / 0.19 + 5.0 * 8.0 / 0.16)).abs() < 1e-6);
 
-        state.window_bus_messages = 4;
-        state.window_bus_bytes = 1024;
-        state.calculate_rates(1.0);
-        assert!((state.bus_rate_hz - 4.0).abs() < f64::EPSILON);
-        assert!((state.bus_bandwidth_kbs - 1.0).abs() < f64::EPSILON);
+        let later = arrival(&state, "/a") + RATE_SPAN + Duration::from_millis(1);
+        state.calculate_rates(later);
+        assert_eq!(rate(&state, "/a"), Some(0.0), "a silent stream shows no rate");
+        assert_eq!(rate(&state, "/b"), Some(0.0));
+        assert!(state.bus_rate_hz.abs() < f64::EPSILON);
+        assert!((state.peak_rate_hz - 125.0).abs() < 1e-9, "the peak stays");
     }
 }
 
@@ -734,7 +721,7 @@ mod identity_tests {
     fn a_state_topic_of_another_type_creates_no_node() {
         let mut state = AppState::new();
         let frame = node_state_frame("door");
-        state.on_sample("/door/state", identity_hash::<StdString>(), &frame);
+        state.on_sample("/door/state", identity_hash::<StdString>(), 0, &frame);
         assert!(state.node_states.is_empty(), "a std_msgs/String topic is no node");
     }
 
@@ -742,7 +729,7 @@ mod identity_tests {
     fn a_node_state_with_the_right_hash_creates_the_node() {
         let mut state = AppState::new();
         let frame = node_state_frame("planner");
-        state.on_sample("/planner/state", identity_hash::<NodeState>(), &frame);
+        state.on_sample("/planner/state", identity_hash::<NodeState>(), 0, &frame);
         assert_eq!(state.node_states.len(), 1);
         assert!(state.node_state("planner").is_some());
     }
@@ -751,7 +738,7 @@ mod identity_tests {
     fn a_zero_hash_is_not_decoded() {
         let mut state = AppState::new();
         let state_frame = node_state_frame("planner");
-        state.on_sample("/planner/state", 0, &state_frame);
+        state.on_sample("/planner/state", 0, 0, &state_frame);
         assert!(state.node_states.is_empty(), "a zero hash names no type");
     }
 
@@ -761,12 +748,12 @@ mod identity_tests {
         let document = crate::top::intercept::tests::state_doc(config_path, 1);
 
         let mut wrong = AppState::new();
-        wrong.on_sample("/hypha/intercept/bench/state", identity_hash::<NodeState>(), &document);
+        wrong.on_sample("/hypha/intercept/bench/state", identity_hash::<NodeState>(), 0, &document);
         assert!(wrong.intercept.backend().is_none(), "another type is no backend");
         assert_eq!(wrong.intercept.bad_state_docs, 0, "and is not decoded at all");
 
         let mut right = AppState::new();
-        right.on_sample("/hypha/intercept/bench/state", identity_hash::<StdString>(), &document);
+        right.on_sample("/hypha/intercept/bench/state", identity_hash::<StdString>(), 0, &document);
         assert!(right.intercept.backend().is_some(), "a std_msgs/String state is a backend");
     }
 
@@ -774,7 +761,7 @@ mod identity_tests {
     fn topic_counts_still_include_non_node_state_samples() {
         let mut state = AppState::new();
         let frame = node_state_frame("door");
-        state.on_sample("/door/state", identity_hash::<StdString>(), &frame);
+        state.on_sample("/door/state", identity_hash::<StdString>(), 0, &frame);
         let counted = state.topics.get("/door/state").expect("the topic is counted");
         assert_eq!(counted.total_messages, 1);
         assert_eq!(counted.total_bytes, u64::try_from(frame.len()).expect("a small frame"));

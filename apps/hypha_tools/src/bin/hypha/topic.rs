@@ -6,12 +6,12 @@ use hypha_sdk::SchemaIdentityCache;
 use hypha_sdk::{BusNode, ResolvedSchema, StreamKey, TopicInfo};
 use hypha_tools::delay::Delays;
 use hypha_tools::echo_args::EchoArgs;
+use hypha_tools::figures::{StampWindow, format_bandwidth};
 use hypha_tools::following::IDLE_WAIT;
 use hypha_tools::msg_plot::{plot_header, plot_row, plot_values};
 use hypha_tools::msg_reflect::{MAX_ARRAY_PRINT_ELEMENTS, SchemaCache, decode_message_limited};
 use hypha_tools::stream::{StreamFlags, stream_label, type_label};
-use hypha_tools::{approx_f64, approx_f64_usize};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -266,69 +266,27 @@ fn report_unprinted(plot: bool, note: &str) {
     }
 }
 
-struct RateWindow {
-    window_size: usize,
-    gaps: VecDeque<f64>,
-    last_arrival_nanos: Option<u64>,
+/// The window of `hz`: the last `window` gaps, so `window` + 1 messages, however far apart.
+pub(crate) fn hz_window(window: usize) -> StampWindow {
+    StampWindow::new(window.saturating_add(1), Duration::MAX)
 }
 
-impl RateWindow {
-    fn new(window_size: usize) -> Self {
-        Self { window_size, gaps: VecDeque::new(), last_arrival_nanos: None }
-    }
+/// The window of `bw`: the messages of the last five seconds.
+fn bw_window() -> StampWindow {
+    StampWindow::new(usize::MAX, Duration::from_secs(5))
+}
 
-    /// Records one arrival at the sender's own wire timestamp, not the local
-    /// receive time.
-    fn on_arrival(&mut self, stamp_nanos: u64) {
-        if let Some(last_nanos) = self.last_arrival_nanos {
-            let magnitude = approx_f64(stamp_nanos.abs_diff(last_nanos)) / 1_000_000_000.0;
-            let gap_sec = if stamp_nanos >= last_nanos { magnitude } else { -magnitude };
-            self.gaps.push_back(gap_sec);
-            while self.gaps.len() > self.window_size {
-                self.gaps.pop_front();
-            }
-        }
-        self.last_arrival_nanos = Some(stamp_nanos);
-    }
-
-    fn has_data(&self) -> bool {
-        !self.gaps.is_empty()
-    }
-
-    fn print_report(&self) {
-        let count = self.gaps.len();
-        if count == 0 {
-            return;
-        }
-
-        let sum: f64 = self.gaps.iter().copied().sum();
-        let mut min_gap = self.gaps.front().copied().unwrap_or(0.0);
-        let mut max_gap = min_gap;
-        for &gap in &self.gaps {
-            min_gap = min_gap.min(gap);
-            max_gap = max_gap.max(gap);
-        }
-
-        let mean_gap = sum / approx_f64_usize(count);
-        let variance: f64 = self
-            .gaps
-            .iter()
-            .map(|&gap| {
-                let d = gap - mean_gap;
-                d * d
-            })
-            .sum::<f64>()
-            / approx_f64_usize(count);
-
-        let std_dev = variance.sqrt();
-        let hz = if mean_gap > 0.0 { 1.0 / mean_gap } else { 0.0 };
-
-        println!(
-            "average rate: {hz:.3} Hz
-	min: {min_gap:.4}s max: {max_gap:.4}s std dev: {std_dev:.5}s window: {}",
-            count.saturating_add(1)
-        );
-    }
+/// The `hz` report of a window, like `rostopic hz`.
+fn print_rate(window: &StampWindow) {
+    let Some(figures) = window.figures() else { return };
+    println!(
+        "average rate: {:.3} Hz\n\tmin: {:.4}s max: {:.4}s std dev: {:.5}s window: {}",
+        figures.rate_hz,
+        figures.min_gap_sec,
+        figures.max_gap_sec,
+        figures.std_dev_sec,
+        figures.messages,
+    );
 }
 
 fn run_hz(bus: &Arc<BusNode>, topic: &str, window: usize, streams: &StreamFlags) -> ExitCode {
@@ -337,7 +295,7 @@ fn run_hz(bus: &Arc<BusNode>, topic: &str, window: usize, streams: &StreamFlags)
         Err(code) => return code,
     };
 
-    let mut rates: BTreeMap<StreamKey, RateWindow> = BTreeMap::new();
+    let mut rates: BTreeMap<StreamKey, StampWindow> = BTreeMap::new();
     let mut last_report = Instant::now();
 
     while bus.ok() {
@@ -347,14 +305,14 @@ fn run_hz(bus: &Arc<BusNode>, topic: &str, window: usize, streams: &StreamFlags)
             let stream = StreamKey { topic: sample.topic, schema_hash: sample.schema_hash };
             rates
                 .entry(stream)
-                .or_insert_with(|| RateWindow::new(window))
-                .on_arrival(sample.transport_sent_nanos);
+                .or_insert_with(|| hz_window(window))
+                .record(sample.transport_sent_nanos, sample.bytes.len());
         }
 
         if last_report.elapsed() >= REPORT_PERIOD {
             last_report = Instant::now();
-            report_streams(&followed, &rates, RateWindow::has_data, RateWindow::print_report);
-            if !rates.values().any(RateWindow::has_data) {
+            report_streams(&followed, &rates, has_figures, print_rate);
+            if !rates.values().any(has_figures) {
                 println!("no messages received yet on '{topic}'");
             }
         }
@@ -432,54 +390,24 @@ fn run_delay(bus: &Arc<BusNode>, input: &str, output: &str, window: usize) -> Ex
 /// What `bw` says before it has two messages of a stream, or before there is a stream.
 const NOT_ENOUGH_DATA: &str = "not enough data yet";
 
-struct BandwidthWindow {
-    /// The send stamp and the size of each message in the window.
-    samples: VecDeque<(u64, usize)>,
-    window_nanos: u64,
+/// Whether `window` holds the two messages a figure needs.
+fn has_figures(window: &StampWindow) -> bool {
+    window.figures().is_some()
 }
 
-impl BandwidthWindow {
-    fn new(window_sec: u64) -> Self {
-        Self { samples: VecDeque::new(), window_nanos: window_sec.saturating_mul(1_000_000_000) }
-    }
-
-    /// Records one message of `size` bytes at the sender's own wire timestamp, as
-    /// [`RateWindow::on_arrival`] does: the figure does not depend on when this tool looks.
-    fn on_sample(&mut self, stamp_nanos: u64, size: usize) {
-        self.samples.push_back((stamp_nanos, size));
-        let cutoff = stamp_nanos.saturating_sub(self.window_nanos);
-        while self.samples.front().is_some_and(|&(stamp, _)| stamp < cutoff) {
-            self.samples.pop_front();
-        }
-    }
-
-    /// The figures of the window: bytes a second between its first and last stamp, the mean
-    /// size, the messages in it and the seconds it spans; `None` before it has two messages.
-    fn figures(&self) -> Option<(f64, f64, usize, f64)> {
-        if self.samples.len() < 2 {
-            return None;
-        }
-        let total_bytes: usize = self.samples.iter().map(|&(_, s)| s).sum();
-        let first_nanos = self.samples.front().map_or(0, |&(stamp, _)| stamp);
-        let last_nanos = self.samples.back().map_or(0, |&(stamp, _)| stamp);
-        let elapsed_sec = approx_f64(last_nanos.saturating_sub(first_nanos)) / 1_000_000_000.0;
-        let total = approx_f64_usize(total_bytes);
-        let bytes_per_sec = if elapsed_sec > 0.0 { total / elapsed_sec } else { 0.0 };
-        let mean_size = total / approx_f64_usize(self.samples.len());
-        Some((bytes_per_sec, mean_size, self.samples.len(), elapsed_sec))
-    }
-
-    fn print_report(&self) {
-        let Some((bytes_per_sec, mean_size, messages, elapsed_sec)) = self.figures() else {
-            println!("{NOT_ENOUGH_DATA}");
-            return;
-        };
-        println!(
-            "average: {:.2} KB/s
-	mean size: {mean_size:.0} bytes  window: {messages} messages, {elapsed_sec:.1}s",
-            bytes_per_sec / 1024.0,
-        );
-    }
+/// The `bw` report of a window.
+fn print_bandwidth(window: &StampWindow) {
+    let Some(figures) = window.figures() else {
+        println!("{NOT_ENOUGH_DATA}");
+        return;
+    };
+    println!(
+        "average: {}\n\tmean size: {:.0} bytes  window: {} messages, {:.1}s",
+        format_bandwidth(figures.bytes_per_sec),
+        figures.mean_size,
+        figures.messages,
+        figures.span_sec,
+    );
 }
 
 fn run_bw(bus: &Arc<BusNode>, topic: &str, streams: &StreamFlags) -> ExitCode {
@@ -488,7 +416,7 @@ fn run_bw(bus: &Arc<BusNode>, topic: &str, streams: &StreamFlags) -> ExitCode {
         Err(code) => return code,
     };
 
-    let mut windows: BTreeMap<StreamKey, BandwidthWindow> = BTreeMap::new();
+    let mut windows: BTreeMap<StreamKey, StampWindow> = BTreeMap::new();
     let mut last_report = Instant::now();
 
     while bus.ok() {
@@ -498,8 +426,8 @@ fn run_bw(bus: &Arc<BusNode>, topic: &str, streams: &StreamFlags) -> ExitCode {
             let stream = StreamKey { topic: sample.topic, schema_hash: sample.schema_hash };
             windows
                 .entry(stream)
-                .or_insert_with(|| BandwidthWindow::new(5))
-                .on_sample(sample.transport_sent_nanos, sample.bytes.len());
+                .or_insert_with(bw_window)
+                .record(sample.transport_sent_nanos, sample.bytes.len());
         }
 
         if last_report.elapsed() >= REPORT_PERIOD {
@@ -507,7 +435,7 @@ fn run_bw(bus: &Arc<BusNode>, topic: &str, streams: &StreamFlags) -> ExitCode {
             if windows.is_empty() {
                 println!("{NOT_ENOUGH_DATA}");
             }
-            report_streams(&followed, &windows, |_| true, BandwidthWindow::print_report);
+            report_streams(&followed, &windows, |_| true, print_bandwidth);
         }
         if let Err(code) = followed.wait(wait_span(last_report)) {
             return code;
@@ -559,43 +487,5 @@ fn resolve_identity(
             eprintln!("hypha topic: schema lookup failed for '{topic}': {cause}");
             None
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::BandwidthWindow;
-
-    const SEC: u64 = 1_000_000_000;
-
-    #[test]
-    fn the_figures_follow_the_send_stamps_and_nothing_else() {
-        let mut window = BandwidthWindow::new(5);
-        assert_eq!(window.figures(), None, "no message");
-        window.on_sample(10 * SEC, 1000);
-        assert_eq!(window.figures(), None, "one message");
-        window.on_sample(12 * SEC, 3000);
-        // 4000 bytes over the 2 s between the stamps.
-        assert_eq!(window.figures(), Some((2000.0, 2000.0, 2, 2.0)));
-    }
-
-    #[test]
-    fn a_message_older_than_the_window_falls_out_by_the_newest_stamp() {
-        let mut window = BandwidthWindow::new(5);
-        for (stamp, size) in [(SEC, 100), (3 * SEC, 100), (6 * SEC, 100), (7 * SEC, 100)] {
-            window.on_sample(stamp, size);
-        }
-        // The cutoff is 7 s - 5 s: the message at 1 s is out, the one at 3 s is in.
-        assert_eq!(window.figures(), Some((75.0, 100.0, 3, 4.0)));
-        window.on_sample(20 * SEC, 100);
-        assert_eq!(window.figures(), None, "only the newest message is left");
-    }
-
-    #[test]
-    fn stamps_that_run_backwards_do_not_underflow() {
-        let mut window = BandwidthWindow::new(5);
-        window.on_sample(3 * SEC, 10);
-        window.on_sample(2 * SEC, 10);
-        assert_eq!(window.figures(), Some((0.0, 10.0, 2, 0.0)));
     }
 }

@@ -17,6 +17,7 @@ pub mod cdr;
 pub mod convert;
 pub mod delay;
 pub mod echo_args;
+pub mod figures;
 pub mod following;
 pub mod foxglove;
 pub mod intercept_doc;
