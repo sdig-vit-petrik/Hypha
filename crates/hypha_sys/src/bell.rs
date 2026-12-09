@@ -23,7 +23,8 @@
 //! the stop at its next turn.
 
 use std::fs::File;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::shm::{RawMapping, page_size};
@@ -162,6 +163,188 @@ impl Drop for Bell {
         // A `ring_all` that read the address may still be using it; the mapping goes after.
         while RINGING.load(Ordering::SeqCst) != 0 {
             std::hint::spin_loop();
+        }
+    }
+}
+
+/// Bytes of the header and of each slot in a [`BellTable`]: one 64-byte cache line each.
+pub const BELL_SLOT_BYTES: usize = 64;
+
+/// Bytes a [`BellTable`] of `slots` slots takes: one 64-byte header plus `slots` slots.
+#[must_use]
+pub const fn bell_table_bytes(slots: usize) -> Option<usize> {
+    match slots.checked_add(1) {
+        Some(total) => total.checked_mul(BELL_SLOT_BYTES),
+        None => None,
+    }
+}
+
+/// Fixed shared-memory table of `WaitSet` bells (`docs/architecture/shm-transport.md` §7).
+///
+/// The first 64 bytes hold 8 `AtomicU64` header words (magic, graph epoch). Each slot
+/// `0..slots` occupies its own 64-byte cache line with strictly disjoint atomic widths:
+/// - bytes `0..4`: `AtomicU32` ring counter (`sequence`, the futex / `os_sync` wait word)
+/// - bytes `4..8`: `AtomicU32` flags (open, graph-watching)
+/// - bytes `8..16`: `AtomicU64` slot field 0 (generation)
+/// - bytes `16..24`: `AtomicU64` slot field 1 (owner node id)
+///
+/// One mapping per domain serves every `WaitSet` and `GraphWatch` without per-WaitSet
+/// files, dynamic mappings, or `SIGKILL` VMA leaks (#771).
+#[derive(Debug)]
+pub struct BellTable {
+    raw: RawMapping,
+    slots: usize,
+}
+
+impl BellTable {
+    /// Map a bell table of `slots` slots from the start of `file`.
+    ///
+    /// # Errors
+    /// `InvalidInput` when `slots` is zero or the file is shorter than [`bell_table_bytes`],
+    /// or the `mmap` failure.
+    pub fn map(file: &File, slots: usize) -> std::io::Result<Self> {
+        let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+        if slots == 0 {
+            return Err(invalid());
+        }
+        let len = bell_table_bytes(slots).ok_or_else(invalid)?;
+        Ok(Self { raw: RawMapping::map(file, 0, len, true)?, slots })
+    }
+
+    /// Number of bell slots in the table.
+    #[must_use]
+    pub const fn slots(&self) -> usize {
+        self.slots
+    }
+
+    fn slot_offset(&self, slot: usize) -> Option<usize> {
+        (slot < self.slots).then(|| slot.checked_add(1)?.checked_mul(BELL_SLOT_BYTES)).flatten()
+    }
+
+    fn word_u32(&self, byte_offset: usize) -> Option<&AtomicU32> {
+        if byte_offset.checked_add(size_of::<AtomicU32>())? > self.raw.len {
+            return None;
+        }
+        #[expect(
+            clippy::cast_ptr_alignment,
+            reason = "page-aligned mapping and offsets are multiples of 4"
+        )]
+        let address = self.raw.start.as_ptr().wrapping_add(byte_offset).cast::<AtomicU32>();
+        // SAFETY: range is inside the live mapping, 4-byte aligned, and only ever accessed as
+        // `AtomicU32` (bytes 0..8 of each slot); borrow ends before the mapping drops.
+        Some(unsafe { &*address })
+    }
+
+    fn word_u64(&self, byte_offset: usize) -> Option<&AtomicU64> {
+        if byte_offset.checked_add(size_of::<AtomicU64>())? > self.raw.len {
+            return None;
+        }
+        #[expect(
+            clippy::cast_ptr_alignment,
+            reason = "page-aligned mapping and offsets are multiples of 8"
+        )]
+        let address = self.raw.start.as_ptr().wrapping_add(byte_offset).cast::<AtomicU64>();
+        // SAFETY: range is inside the live mapping, 8-byte aligned, and only ever accessed as
+        // `AtomicU64` (header bytes 0..64, or slot bytes 8..24); borrow ends before drop.
+        Some(unsafe { &*address })
+    }
+
+    /// Header word `index` (`0..8`) of the table.
+    #[must_use]
+    pub fn header_u64(&self, index: usize) -> Option<&AtomicU64> {
+        (index < 8).then(|| self.word_u64(index.checked_mul(size_of::<AtomicU64>())?)).flatten()
+    }
+
+    /// Flags word of `slot`.
+    #[must_use]
+    pub fn slot_flags(&self, slot: usize) -> Option<&AtomicU32> {
+        self.word_u32(self.slot_offset(slot)?.checked_add(CLOSED)?)
+    }
+
+    /// Metadata `AtomicU64` word `field` (`0` = generation, `1` = owner node) of `slot`.
+    #[must_use]
+    pub fn slot_u64(&self, slot: usize, field: usize) -> Option<&AtomicU64> {
+        if field >= 2 {
+            return None;
+        }
+        let base = self.slot_offset(slot)?.checked_add(USED)?;
+        self.word_u64(base.checked_add(field.checked_mul(size_of::<AtomicU64>())?)?)
+    }
+
+    fn sequence(&self, slot: usize) -> Option<&AtomicU32> {
+        self.word_u32(self.slot_offset(slot)?.checked_add(SEQUENCE)?)
+    }
+
+    /// Current ring counter of `slot`.
+    #[must_use]
+    pub fn current(&self, slot: usize) -> Option<u32> {
+        Some(self.sequence(slot)?.load(Ordering::Acquire))
+    }
+
+    /// Increment the ring counter of `slot` and wake waiters.
+    ///
+    /// # Errors
+    /// `InvalidInput` if `slot` is out of range, or the OS wake failure.
+    pub fn ring(&self, slot: usize) -> std::io::Result<()> {
+        let sequence = self
+            .sequence(slot)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        sequence.fetch_add(1, Ordering::AcqRel);
+        os::wake(sequence)
+    }
+
+    /// Wait on `slot`'s ring counter while it holds `seen`, up to `timeout`.
+    ///
+    /// # Errors
+    /// `InvalidInput` if `slot` is out of range, or the OS wait failure.
+    pub fn wait(
+        &self,
+        slot: usize,
+        seen: u32,
+        timeout: Option<Duration>,
+    ) -> std::io::Result<Waited> {
+        let sequence = self
+            .sequence(slot)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        os::wait(sequence, seen, timeout)
+    }
+
+    /// Enroll `slot` for process-stop wake-ups via [`ring_all`] until the returned guard
+    /// drops.
+    ///
+    /// # Errors
+    /// `InvalidInput` if `slot` is out of range; `QuotaExceeded` when [`ENROLLED`] bells of
+    /// this process are already enrolled.
+    pub fn enroll_for_stop(self: &Arc<Self>, slot: usize) -> std::io::Result<StopEnrollment> {
+        let sequence = self
+            .sequence(slot)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        let address = std::ptr::from_ref(sequence).expose_provenance();
+        let free = WAITERS.iter().position(|entry| {
+            entry.compare_exchange(0, address, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+        });
+        let enrolled =
+            free.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::QuotaExceeded))?;
+        Ok(StopEnrollment { _table: Arc::clone(self), enrolled })
+    }
+}
+
+/// Keeps one [`BellTable`] slot enrolled in [`WAITERS`] for [`ring_all`] until drop.
+///
+/// The enrollment is cleared and in-flight [`ring_all`] calls finish before `_table` drops.
+#[derive(Debug)]
+pub struct StopEnrollment {
+    enrolled: usize,
+    _table: Arc<BellTable>,
+}
+
+impl Drop for StopEnrollment {
+    fn drop(&mut self) {
+        if let Some(slot) = WAITERS.get(self.enrolled) {
+            slot.store(0, Ordering::SeqCst);
+            while RINGING.load(Ordering::SeqCst) != 0 {
+                std::hint::spin_loop();
+            }
         }
     }
 }
@@ -444,6 +627,54 @@ mod tests {
         let (path, file) = bell_file("short");
         file.set_len(16).expect("shrink");
         assert!(Bell::map(&file).is_err());
+        std::fs::remove_file(path).expect("remove");
+    }
+
+    #[test]
+    fn bell_table_rings_waits_and_enrolls_for_stop() {
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering;
+
+        let path =
+            std::env::temp_dir().join(format!("hypha_sys_bell_table_{}", std::process::id()));
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .expect("create");
+        let len = super::bell_table_bytes(4).expect("size");
+        file.set_len(u64::try_from(len).expect("len")).expect("resize");
+
+        assert!(super::BellTable::map(&file, 0).is_err(), "zero slots refused");
+        let table = Arc::new(super::BellTable::map(&file, 4).expect("map"));
+        assert_eq!(table.slots(), 4);
+        assert!(table.header_u64(8).is_none());
+        assert!(table.slot_flags(4).is_none());
+        assert!(table.slot_u64(0, 2).is_none());
+
+        let header = table.header_u64(0).expect("header");
+        header.store(42, Ordering::Release);
+        assert_eq!(header.load(Ordering::Acquire), 42);
+        table.slot_flags(2).expect("flags").store(3, Ordering::Release);
+        table.slot_u64(2, 0).expect("gen").store(7, Ordering::Release);
+        table.slot_u64(2, 1).expect("owner").store(9, Ordering::Release);
+        assert_eq!(table.slot_flags(2).expect("flags").load(Ordering::Acquire), 3);
+        assert_eq!(table.slot_u64(2, 0).expect("gen").load(Ordering::Acquire), 7);
+        assert_eq!(table.slot_u64(2, 1).expect("owner").load(Ordering::Acquire), 9);
+
+        let seen = table.current(2).expect("current");
+        assert_eq!(table.wait(2, seen, Some(Duration::ZERO)).expect("wait"), Waited::TimedOut);
+        table.ring(2).expect("ring");
+        assert_eq!(table.current(2), Some(seen.wrapping_add(1)));
+        assert_eq!(table.wait(2, seen, None).expect("wait"), Waited::Rung);
+
+        let enrolled = table.enroll_for_stop(2).expect("enroll");
+        let before = table.current(2).expect("before");
+        super::ring_all(false);
+        assert_eq!(table.current(2), Some(before.wrapping_add(1)));
+        drop(enrolled);
         std::fs::remove_file(path).expect("remove");
     }
 }

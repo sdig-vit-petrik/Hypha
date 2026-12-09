@@ -143,7 +143,7 @@ pub(crate) fn prepare_directory(directory: &Path) -> Result<(), String> {
             directory.display()
         ));
     }
-    for sub in ["nodes", "streams", "waitsets", "schemas"] {
+    for sub in ["nodes", "streams", "schemas"] {
         let path = directory.join(sub);
         match std::fs::DirBuilder::new().mode(0o700).create(&path) {
             Ok(()) => {}
@@ -254,7 +254,7 @@ mod tests {
         let good = root.join("good");
         assert_eq!(prepare_directory(&good), Ok(()));
         assert_eq!(prepare_directory(&good), Ok(()), "a second start finds it ready");
-        for sub in ["nodes", "streams", "waitsets", "schemas"] {
+        for sub in ["nodes", "streams", "schemas"] {
             assert!(good.join(sub).is_dir(), "{sub}");
         }
 

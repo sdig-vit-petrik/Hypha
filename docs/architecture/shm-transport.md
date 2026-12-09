@@ -46,11 +46,10 @@ checked. `preallocate` uses `fcntl(F_PREALLOCATE)`: it reserves bytes for the fi
 ```text
 /dev/shm/hypha-d/
   registry.lock            flock'ed exclusively for every change below; holds the id counter
+  bells                    shared bell table: domain graph epoch and 512 cache-line bell slots
   nodes/<id>.node          a node: name, pid, executable; flock'ed by its process while it lives
   streams/<key>/ctl        a stream's control segment: policy stamp, port tables, flags
   streams/<key>/p<id>      a publisher's segment: slot masks, rings, payload slots
-  graph, graph.d/<id>      the domain graph event: an epoch, and a mark for each watcher
-  waitsets/<id>.bell       a WaitSet's bell: one page with its wait word
   schemas/<topic md5>_<hash>  schema records
 ```
 
@@ -238,11 +237,14 @@ different words, past 62 subscriber slots). The rest are kept:
 
 ## 7. Wake-up and WaitSet
 
-- One bell per `WaitSet`: the page of `waitsets/<id>.bell`, a 32-bit wait word and a closed
-  flag. The owner `flock`s it for its life (`SHM-C1`) and on drop sets the flag and removes
-  the file. A sender maps it at its first wake of the id (the only allocating wake, `SHM-D3`)
-  and keeps it; a missing file, a closed flag or an unlocked file means the `WaitSet` is gone.
-- A subscriber entry holds its `WaitSet`'s id and a pending flag. A publisher, after a push:
+- One fixed shared-memory bell table per domain (`bells`, 512 cache-line slots): header holds
+  the table magic (`HYBEL001`) and the domain graph epoch; each slot holds a 32-bit wait word,
+  flags (open, graph-watching), a 48-bit monotonic generation, and the owning node id. Every
+  node maps `bells` once at session start, so waking a peer allocates nothing and opens no
+  file (`SHM-D3`, #771). A `WaitSet` frees its slot on drop; a dead node's slots are cleared
+  by reclaim (and dead graph watchers immediately on `Graph::notify`).
+- A subscriber entry holds the packed `(slot, generation)` handle of its `WaitSet` and a
+  pending flag. A publisher, after a push:
   `if pending.swap(1) == 0 { word += 1; FUTEX_WAKE(word) }` (on macOS `os_sync_wait_on_address`
   and `os_sync_wake_by_address_all`, which need macOS 14.4). A subscriber with the flag raised
   costs no call; an idle one costs one (`SHM-W1`). A failed wake lowers the flag.
@@ -253,8 +255,10 @@ different words, past 62 subscriber slots). The rest are kept:
   node's shutdown ring every bell of the process (`bell::ring_all`, a fixed table of words).
   Apple documents no `os_sync_*` call as async-signal-safe, so on macOS the handler only
   counts the ring and a wait ends after 1 s at most (`bell::os::STOP_POLL`).
-- `StopHandle` sets the stop flag and rings the bell. A graph change bumps the epoch in
-  `graph` and rings each bell marked in `graph.d/`; `GraphWatch::wait` has a bell of its own.
+- `StopHandle` sets the stop flag and rings the bell slot. A graph change bumps the graph
+  epoch in `bells` and rings each live slot with the graph-watching flag set; `WaitSet` tracks
+  its graph-watching registrations with a reference count (#770), and `GraphWatch` holds a
+  bell slot of its own.
 
 ## 8. Unsafe boundary (`hypha_sys`)
 

@@ -218,7 +218,6 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
         let node = format!("kill_subscriber_{step}");
         let transport = Transport::with_name("kill_parent").expect("a transport");
         let publisher = transport.publish(&spec(&topic, DEPTH)).expect("a publisher");
-        let failed_before = crate::failed_notifications();
         let directory = crate::domain::directory().expect("the domain directory");
         let before = paths_under(directory);
 
@@ -237,13 +236,6 @@ fn a_subscriber_killed_at_any_step_leaves_no_slot_held() {
 
         for sequence in 101..=110 {
             send(&publisher, PARENT, sequence).expect("a send never waits for a dead subscriber");
-        }
-        if step == "waiting" {
-            assert_eq!(
-                crate::failed_notifications(),
-                failed_before + 1,
-                "the wake-up of the dead WaitSet is counted once, then pending"
-            );
         }
         let (free, slots) = publisher.pool();
         assert!(free < slots, "{step}: the dead subscriber holds slots until it is reclaimed");

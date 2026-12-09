@@ -15,7 +15,7 @@ use crate::publisher::{Publisher, PublisherSettings, Shared};
 use crate::registry::{Access, NodeFile, Registry};
 use crate::subscriber::Subscriber;
 use crate::waitset::{Listener, WaitSet};
-use crate::wake::{Doorbell, Graph, Waker, WatchMark};
+use crate::wake::{Doorbell, Graph, Waker, open_bell_table};
 
 /// The longest node name accepted by [`Transport::with_name`] (#776): leaves room in a
 /// control segment's 1 KiB text area for a maximum-length stream name and policy stamp.
@@ -32,12 +32,13 @@ const UNLOCKED_ATTEMPTS: usize = 3;
 /// The size of a pool from which its line is an info message at start, not a debug one.
 const NOTEWORTHY_POOL_BYTES: u64 = 1 << 20;
 
-/// What every endpoint of one session shares: its node, its wake-up bells and the graph event.
+/// What every endpoint of one session shares: its node, its shared bell table, and the graph event.
 #[derive(Debug)]
 pub(crate) struct Session {
     directory: PathBuf,
     name: String,
     node: NodeFile,
+    bell_table: Arc<hypha_sys::bell::BellTable>,
     waker: Waker,
     graph: Graph,
 }
@@ -55,6 +56,10 @@ impl Session {
         self.node.id()
     }
 
+    pub(crate) const fn bell_table(&self) -> &Arc<hypha_sys::bell::BellTable> {
+        &self.bell_table
+    }
+
     pub(crate) const fn waker(&self) -> &Waker {
         &self.waker
     }
@@ -63,13 +68,9 @@ impl Session {
         self.graph.epoch()
     }
 
-    pub(crate) fn watch_graph(&self, id: u64) -> Result<WatchMark, PortError> {
-        self.graph.watch(id)
-    }
-
     /// An endpoint came or went.
     pub(crate) fn notify_graph(&self) {
-        self.graph.notify(&self.waker);
+        self.graph.notify();
     }
 }
 
@@ -111,13 +112,15 @@ impl Transport {
         let registry = Registry::lock(directory, Access::Write)?;
         crate::discovery::reclaim_dead_nodes(&registry, name)?;
         let node = NodeFile::register(&registry, name)?;
-        let graph = Graph::open(directory)?;
+        let bell_table = open_bell_table(directory)?;
         drop(registry);
-        let waker = Waker::new(directory);
+        let graph = Graph::new(directory, Arc::clone(&bell_table));
+        let waker = Waker::new(Arc::clone(&bell_table));
         let session = Session {
             directory: directory.to_path_buf(),
             name: name.to_owned(),
             node,
+            bell_table,
             waker,
             graph,
         };
@@ -150,14 +153,13 @@ impl Transport {
     /// # Errors
     /// [`PortError::Backend`] when its bell cannot be created.
     pub fn graph_watch(&self) -> Result<GraphWatch, PortError> {
-        let (id, doorbell) = {
+        let doorbell = {
             let registry = Registry::lock(self.session.directory(), Access::Write)?;
-            let id = registry.next_id()?;
-            (id, Doorbell::bind(self.session.directory(), id)?)
+            Doorbell::bind(&registry, self.session.bell_table(), self.session.node_id())?
         };
-        let mark = self.session.watch_graph(id)?;
+        doorbell.set_graph_watching(true);
         let seen = std::sync::atomic::AtomicU64::new(self.session.graph_epoch());
-        Ok(GraphWatch { session: Arc::clone(&self.session), doorbell, _mark: mark, seen })
+        Ok(GraphWatch { session: Arc::clone(&self.session), doorbell, seen })
     }
 
     /// Hand the last sample of each latched topic to the subscribers that joined since the
@@ -412,7 +414,6 @@ fn announce_pool(
 pub struct GraphWatch {
     session: Arc<Session>,
     doorbell: Doorbell,
-    _mark: WatchMark,
     seen: std::sync::atomic::AtomicU64,
 }
 
