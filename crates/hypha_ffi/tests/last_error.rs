@@ -98,7 +98,6 @@ fn refusals() -> Vec<Refusal> {
             hypha_cycle_create(null_mut(), null(), 0, 0, &mut null_mut(), &mut 0)
         }),
         ("cycle commit", || unsafe { hypha_cycle_commit(null_mut()) }),
-        ("cycle destroy", || unsafe { hypha_cycle_destroy(null_mut()) }),
         ("cycle source", || unsafe {
             hypha_input_source_create(null_mut(), null_mut(), &mut null_mut())
         }),
@@ -113,7 +112,7 @@ fn refusals() -> Vec<Refusal> {
         ("log", || unsafe { hypha_log_module_register(null(), 3, &mut 0) }),
         ("param", || unsafe { hypha_param_validate_nonempty(null(), 3) }),
         ("number", || hypha_param_validate_number(1.0, 99, 0.0, 0.0)),
-        ("clock", || HyphaStatus::from_i32(hypha_clock_set_sim_time(-1))),
+        ("clock", || hypha_clock_set_sim_time(-1)),
     ]
 }
 
@@ -170,7 +169,7 @@ fn step_cycle(triggered: u8) -> *mut HyphaStepCycle {
 }
 
 fn destroy_step_cycle(cycle: *mut HyphaStepCycle) {
-    assert_eq!(unsafe { hypha_step_cycle_destroy(cycle) }, HyphaStatus::Ok);
+    unsafe { hypha_step_cycle_destroy(cycle) };
 }
 
 fn step_input_spec() -> HyphaStepInputSpec {

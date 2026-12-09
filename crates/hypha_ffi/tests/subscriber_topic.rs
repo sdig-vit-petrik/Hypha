@@ -76,3 +76,39 @@ fn a_small_buffer_reports_the_length_it_needs() {
     assert_eq!(status, HyphaStatus::TooLarge);
     assert_eq!(length, expected.len());
 }
+
+#[test]
+fn a_null_data_type_with_a_length_is_refused_and_with_no_length_is_empty() {
+    let node = create_node(&unique("subscribe_type"));
+    let topic = format!("/{}", unique("subscribe_type"));
+    let options = HyphaSubscriberOptions {
+        depth: 1,
+        no_publisher_warning_after_nanos: 0,
+        qos: common::qos_for_topic(&topic),
+    };
+    let subscribe = |data_type_len: usize| {
+        let mut subscriber = std::ptr::null_mut();
+        let status = unsafe {
+            hypha_subscribe_typed(
+                node,
+                topic.as_ptr().cast(),
+                topic.len(),
+                std::ptr::null(),
+                data_type_len,
+                MD5.as_ptr().cast(),
+                MD5.len(),
+                std::ptr::null(),
+                0,
+                &raw const options,
+                &raw mut subscriber,
+            )
+        };
+        (status, subscriber)
+    };
+    let (status, subscriber) = subscribe(5);
+    assert_eq!((status, subscriber.is_null()), (HyphaStatus::InvalidArgument, true));
+    let (status, subscriber) = subscribe(0);
+    assert_eq!(status, HyphaStatus::Ok, "a null type with no length is empty");
+    unsafe { hypha_subscriber_destroy(subscriber) };
+    unsafe { hypha_node_destroy(node) };
+}

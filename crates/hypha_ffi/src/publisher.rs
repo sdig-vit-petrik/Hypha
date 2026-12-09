@@ -82,27 +82,26 @@ pub unsafe extern "C" fn hypha_publisher_destroy(publisher: *mut HyphaPublisher)
     drop(unsafe { take_box(publisher) });
 }
 
-/// Writes the number of subscribers connected to the publisher's topic and returns 1.
-/// Returns 0, with `count` unmodified, when an argument is null.
+/// Write the number of subscribers connected to the publisher's topic to `out`.
+/// `InvalidArgument`: a null `publisher` or `out`, and `out` is left unchanged.
+/// `NotAvailable`: the transport cannot count them.
 ///
 /// # Safety
-/// `publisher` must come from `hypha_publish_with_qos`, or be null. `count` is null or
+/// `publisher` must come from `hypha_publish_with_qos`, or be null. `out` is null or
 /// writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_publisher_subscriber_count(
     publisher: *const HyphaPublisher,
-    count: *mut usize,
-) -> i32 {
-    hypha_node::last_error::clear();
-    // SAFETY: `publisher` is null or a live handle that nothing writes during the call (`# Safety`
-    // of this function).
-    let Ok(endpoint) = (unsafe { handle_ref(publisher) }) else {
-        return 0;
-    };
-    let Some(subscriber_count) = publisher_subscriber_count(endpoint) else {
-        // COVERAGE: `hypha_shm` always knows its subscriber count; `None` would be a backend that cannot count, and then the call reports 0.
-        return 0;
-    };
-    // SAFETY: `count` is null or writable storage for one value (`# Safety` of this function).
-    i32::from(unsafe { write_out(count, subscriber_count) }.is_ok())
+    out: *mut usize,
+) -> HyphaStatus {
+    try_guard("hypha_publisher_subscriber_count", || {
+        // SAFETY: `publisher` is null or a live handle that nothing writes during the call
+        // (`# Safety` of this function).
+        let endpoint = unsafe { handle_ref(publisher) }?;
+        require_non_null(out)?;
+        // COVERAGE: `hypha_shm` always knows its subscriber count; `None` would be a backend that cannot count.
+        let count = publisher_subscriber_count(endpoint).ok_or(HyphaStatus::NotAvailable)?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(out, count) }
+    })
 }

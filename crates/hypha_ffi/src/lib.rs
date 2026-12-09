@@ -126,7 +126,7 @@ pub use subscriber::{
 };
 pub use value_types::{
     HyphaConfigValue, HyphaLogLevel, HyphaLogModule, HyphaNodeCheck, HyphaNumberConstraint,
-    HyphaParamResult, HyphaWaitSetRunReport,
+    HyphaWaitSetRunReport,
 };
 pub use waitset::{
     HyphaAttachmentId, HyphaDelivery, HyphaWaitSet, HyphaWork, hypha_node_default_waitset,

@@ -3,7 +3,7 @@
 use std::os::raw::c_char;
 use std::sync::Arc;
 
-use super::{CycleTarget, HyphaCycle, close_steps_of_cycle};
+use super::{CycleTarget, HyphaCycle};
 use crate::HyphaStatus;
 use crate::boundary::{
     borrow_str, flag, handle_ref, read_in, require_non_null, take_box, try_guard, write_out,
@@ -13,9 +13,9 @@ use crate::waitset::waitset_here;
 use hypha_node::last_error::refuse;
 use hypha_node::safe::{
     HyphaInputSource, HyphaPublisher, HyphaSubscriber, HyphaWaitSet, cycle_bind_input,
-    cycle_bind_input_supervision, cycle_bind_output, cycle_commit, cycle_create, cycle_destroy,
+    cycle_bind_input_supervision, cycle_bind_output, cycle_commit, cycle_create,
     cycle_set_class_based, cycle_set_trigger, cycle_snapshots, input_source_create,
-    input_source_destroy,
+    input_source_release,
 };
 
 use super::types::{
@@ -285,33 +285,29 @@ pub unsafe extern "C" fn hypha_cycle_commit(cycle: *mut HyphaCycle) -> HyphaStat
     })
 }
 
-/// Destroy a cycle: release its publishers and source references, free the handle, and
-/// drop its open step, if any. During a run, from the thread that pulls it, the cycle stops at the
-/// next `hypha_waitset_next`; a cycle whose step is open refuses with `InvalidState` and changes
-/// nothing: the caller still owns the handle and destroys it again. After the
-/// node's destruction the cycle is gone already, and this frees the handle alone. Destroying
-/// a clock driver turns process simulated time off. Null: `InvalidArgument`.
+/// Destroy a cycle: free the handle now, and release its publishers and source references,
+/// and drop its open step, if any. Null does nothing. A destroy never fails and the handle is
+/// never valid afterwards. When the `WaitSet` is free the cycle leaves it at once. When
+/// another thread is inside a call or a run on the `WaitSet`, or the caller works on a step of
+/// the cycle (an open item, between `hypha_waitset_next` and `hypha_waitset_done`), the cycle
+/// leaves it at the next safe point of the thread that holds the `WaitSet`: the start of its
+/// next `hypha_waitset_next`, the end of its `hypha_waitset_done`, or the end of its run. Until
+/// then a step the caller works on stays valid, and that thread's `hypha_waitset_next` hands out
+/// no further step of the cycle. After the node's destruction the cycle is gone already, and
+/// this frees the handle alone. Destroying a clock driver turns process simulated time off.
 ///
 /// # Safety
-/// `cycle` must be a handle from `hypha_cycle_create` that is not destroyed yet.
+/// `cycle` is null or a handle from `hypha_cycle_create` that is not destroyed yet.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_cycle_destroy(cycle: *mut HyphaCycle) -> HyphaStatus {
-    try_guard("hypha_cycle_destroy", || {
-        // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
-        let target = unsafe { CycleTarget::of(cycle) }
-            .map_err(|status| refuse(status, "the cycle handle is null"))?;
-        if target.is_alive() {
-            // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of
-            // this function).
-            let (set, id) = unsafe { target.waitset() }?;
-            cycle_destroy(&set, id)
-                .map_err(|error| refuse(HyphaStatus::from(error), "the cycle was not destroyed"))?;
-            close_steps_of_cycle(set.id(), id);
-        }
-        // SAFETY: from `Box::into_raw` in `hypha_cycle_create`, and the caller uses it no more.
-        drop(unsafe { take_box(cycle) });
-        Ok(())
-    })
+pub unsafe extern "C" fn hypha_cycle_destroy(cycle: *mut HyphaCycle) {
+    // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
+    if let Ok(target) = unsafe { CycleTarget::of(cycle) } {
+        // SAFETY: the handle stays live until the free below (`# Safety` of this function).
+        unsafe { target.release() };
+    }
+    // SAFETY: null, or from `Box::into_raw` in `hypha_cycle_create`, and the caller uses it no
+    // more.
+    drop(unsafe { take_box(cycle) });
 }
 
 /// Open a managed receiver that stores accepted message bytes in bounded shared
@@ -356,28 +352,20 @@ pub unsafe extern "C" fn hypha_input_source_create(
     })
 }
 
-/// Release the source handle. A cycle that binds the source keeps its subscriber and
-/// history alive until that cycle is destroyed, so the handle of a bound source is
-/// released at any time. For a source no cycle binds, a `WaitSet` that another thread is inside
-/// refuses with `InvalidState` and keeps the handle valid.
+/// Release the source handle. Null does nothing. A destroy never fails and the handle is never
+/// valid afterwards. A cycle that binds the source keeps its subscriber and history alive until
+/// that cycle is destroyed, so the handle of a bound source is released at any time. For a source
+/// no cycle binds, a `WaitSet` that another thread is inside frees the receiver and the history
+/// at the next safe point of the thread that holds the `WaitSet`: the start of its next
+/// `hypha_waitset_next`, the end of its `hypha_waitset_done`, or the end of its run.
 ///
 /// # Safety
-/// `source` must be a live source handle.
+/// `source` is null or a live source handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_input_source_destroy(source: *mut HyphaInputSource) -> HyphaStatus {
-    try_guard("hypha_input_source_destroy", || {
-        // SAFETY: `source` is null or a live handle that nothing writes during the call (`# Safety`
-        // of this function).
-        unsafe { handle_ref(source) }?;
-        // SAFETY: `source` is null or a handle this library made with `Box::into_raw`, and the
-        // caller gives it up here (`# Safety` of this function).
-        let owned = unsafe { take_box(source) }.ok_or(HyphaStatus::InvalidArgument)?;
-        match input_source_destroy(owned) {
-            Ok(()) => Ok(()),
-            Err((error, refused)) => {
-                let _caller_keeps = Box::into_raw(refused);
-                Err(HyphaStatus::from(error))
-            }
-        }
-    })
+pub unsafe extern "C" fn hypha_input_source_destroy(source: *mut HyphaInputSource) {
+    // SAFETY: `source` is null or a handle this library made with `Box::into_raw`, and the
+    // caller gives it up here (`# Safety` of this function).
+    if let Some(owned) = unsafe { take_box(source) } {
+        input_source_release(owned);
+    }
 }

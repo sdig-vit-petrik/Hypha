@@ -58,8 +58,8 @@ const NO_PREAMBLE: &[(&str, &str)] = &[
     ("hypha_clock_enable_sim_time", "a negative start is refused; abi_boundary_values"),
     ("hypha_clock_set_sim_time", "a negative time is refused; abi_boundary_values"),
     ("hypha_clock_advance_sim_time", "a negative span is refused; abi_boundary_values"),
-    ("hypha_log_enabled", "an unknown module or level reads as disabled; log_boundary"),
-    ("hypha_log_write", "a null text with a length is counted as rejected; log_boundary"),
+    ("hypha_log_enabled", "an unknown level or a null output is refused; log_boundary"),
+    ("hypha_log_write", "an unknown level or a null text with a length is refused; log_boundary"),
 ];
 
 /// Headless step cycle with no configuration and no port, for the rows that need a live one.
@@ -251,16 +251,14 @@ static ROWS: &[Row] = rows! {
         assert_eq!(unsafe { hypha_cycle_set_class_based(null_mut(), 1) }, INVALID);
     }
     hypha_cycle_commit => |_live| { assert_eq!(unsafe { hypha_cycle_commit(null_mut()) }, INVALID) }
-    hypha_cycle_destroy => |_live| { assert_eq!(unsafe { hypha_cycle_destroy(null_mut()) }, INVALID) }
+    hypha_cycle_destroy => |_live| { unsafe { hypha_cycle_destroy(null_mut()) } }
     hypha_input_source_create => |_live| {
         assert_eq!(
             unsafe { hypha_input_source_create(null_mut(), null_mut(), &mut null_mut()) },
             INVALID
         );
     }
-    hypha_input_source_destroy => |_live| {
-        assert_eq!(unsafe { hypha_input_source_destroy(null_mut()) }, INVALID);
-    }
+    hypha_input_source_destroy => |_live| { unsafe { hypha_input_source_destroy(null_mut()) } }
     hypha_fieldbus_manifest_load => |_live| {
         assert_eq!(unsafe { hypha_fieldbus_manifest_load(null(), 1, &mut null_mut()) }, INVALID);
         assert_eq!(unsafe { hypha_fieldbus_manifest_load(c"m.toml".as_ptr(), 6, null_mut()) }, INVALID);
@@ -422,7 +420,10 @@ static ROWS: &[Row] = rows! {
         assert!(node.is_null());
     }
     hypha_node_destroy => |_live| { unsafe { hypha_node_destroy(null_mut()) } }
-    hypha_node_ok => |_live| { assert_eq!(unsafe { hypha_node_ok(null()) }, 0) }
+    hypha_node_ok => |live| {
+        assert_eq!(unsafe { hypha_node_ok(null(), &mut 0) }, INVALID);
+        assert_eq!(unsafe { hypha_node_ok(live.node, null_mut()) }, INVALID);
+    }
     hypha_node_shutdown => |_live| { unsafe { hypha_node_shutdown(null_mut()) } }
     hypha_graph_snapshot => |live| {
         let (mut nodes, mut topics) = (0, 0);
@@ -482,15 +483,15 @@ static ROWS: &[Row] = rows! {
         let mut out = empty_config_value();
         let result =
             unsafe { hypha_config_value(null(), name.as_ptr().cast(), name.len(), &raw mut out) };
-        assert_eq!((result, out.kind), (HyphaParamResult::InvalidArgument, u32::MAX));
+        assert_eq!((result, out.kind), (HyphaStatus::InvalidArgument, u32::MAX));
         assert_eq!(
             unsafe { hypha_config_value(live.config, null(), 0, &raw mut out) },
-            HyphaParamResult::InvalidArgument,
+            HyphaStatus::InvalidArgument,
             "a null name"
         );
         assert_eq!(
             unsafe { hypha_config_value(live.config, name.as_ptr().cast(), name.len(), null_mut()) },
-            HyphaParamResult::InvalidArgument,
+            HyphaStatus::InvalidArgument,
             "a null output"
         );
     }
@@ -500,15 +501,15 @@ static ROWS: &[Row] = rows! {
         let result = unsafe {
             hypha_config_list_len(null(), list.as_ptr().cast(), list.len(), &raw mut out_len)
         };
-        assert_eq!((result, out_len), (HyphaParamResult::InvalidArgument, 77));
+        assert_eq!((result, out_len), (HyphaStatus::InvalidArgument, 77));
         assert_eq!(
             unsafe { hypha_config_list_len(live.config, null(), 0, &raw mut out_len) },
-            HyphaParamResult::InvalidArgument,
+            HyphaStatus::InvalidArgument,
             "a null name"
         );
         assert_eq!(
             unsafe { hypha_config_list_len(live.config, list.as_ptr().cast(), list.len(), null_mut()) },
-            HyphaParamResult::InvalidArgument,
+            HyphaStatus::InvalidArgument,
             "a null output"
         );
     }
@@ -521,14 +522,14 @@ static ROWS: &[Row] = rows! {
                 null(), list.as_ptr().cast(), list.len(), 0, field.as_ptr().cast(), 0, &raw mut out,
             )
         };
-        assert_eq!((result, out.kind), (HyphaParamResult::InvalidArgument, u32::MAX));
+        assert_eq!((result, out.kind), (HyphaStatus::InvalidArgument, u32::MAX));
         assert_eq!(
             unsafe {
                 hypha_config_list_value(
                     live.config, list.as_ptr().cast(), list.len(), 0, null(), 0, &raw mut out,
                 )
             },
-            HyphaParamResult::InvalidArgument,
+            HyphaStatus::InvalidArgument,
             "a null field is refused; an empty field is the element itself"
         );
         assert_eq!(
@@ -538,7 +539,7 @@ static ROWS: &[Row] = rows! {
                     null_mut(),
                 )
             },
-            HyphaParamResult::InvalidArgument,
+            HyphaStatus::InvalidArgument,
             "a null output"
         );
     }
@@ -553,10 +554,12 @@ static ROWS: &[Row] = rows! {
         );
     }
     hypha_publisher_destroy => |_live| { unsafe { hypha_publisher_destroy(null_mut()) } }
-    hypha_publisher_subscriber_count => |_live| {
+    hypha_publisher_subscriber_count => |live| {
         let mut count = 77_usize;
-        assert_eq!(unsafe { hypha_publisher_subscriber_count(null(), &raw mut count) }, 0);
+        assert_eq!(unsafe { hypha_publisher_subscriber_count(null(), &raw mut count) }, INVALID);
         assert_eq!(count, 77, "an unanswered count writes nothing");
+        let status = unsafe { hypha_publisher_subscriber_count(live.publisher, null_mut()) };
+        assert_eq!(status, INVALID);
     }
     hypha_subscribe_typed => |_live| {
         assert_eq!(
@@ -594,9 +597,7 @@ static ROWS: &[Row] = rows! {
     hypha_step_cycle_create => |live| {
         assert_eq!(unsafe { hypha_step_cycle_create(live.config, 0, null_mut()) }, INVALID);
     }
-    hypha_step_cycle_destroy => |_live| {
-        assert_eq!(unsafe { hypha_step_cycle_destroy(null_mut()) }, HyphaStatus::Ok);
-    }
+    hypha_step_cycle_destroy => |_live| { unsafe { hypha_step_cycle_destroy(null_mut()) } }
     hypha_step_cycle_bind_input => |_live| {
         let spec: HyphaStepInputSpec = unsafe { std::mem::zeroed() };
         let (mut index, mut enabled) = (7_u32, 9_u8);

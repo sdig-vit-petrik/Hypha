@@ -27,9 +27,8 @@ using CycleStepRunner = std::function<::HyphaStatus(HyphaStep, const HyphaCycleT
 /// @brief Hand the step items of cycle @p id to @p run, until unregisterCycle().
 void registerCycle(uint64_t id, CycleStepRunner run);
 
-/// @brief Stop serving cycle @p id. @p refused is its handle when its destroy was refused: the
-///        session frees it when it ends.
-void unregisterCycle(uint64_t id, HyphaCycle* refused = nullptr);
+/// @brief Stop serving cycle @p id.
+void unregisterCycle(uint64_t id);
 
 /// @brief A managed source over @p subscriber, which the source takes; a refused
 ///        create destroys it. A null @p subscriber makes a disabled source.

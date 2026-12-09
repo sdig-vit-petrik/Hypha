@@ -31,7 +31,7 @@ fn a_refused_create_writes_no_handle_and_a_live_cycle_keeps_its_name() {
             assert_eq!(status, HyphaStatus::InvalidArgument, "'{name}'");
             assert!(cycle.is_null(), "a refused create writes no handle");
         }
-        assert_eq!(hypha_cycle_destroy(committed), HyphaStatus::Ok);
+        hypha_cycle_destroy(committed);
         hypha_node_destroy(node);
     }
 }
@@ -47,11 +47,11 @@ fn an_early_destroy_frees_one_cycle_its_registration_and_its_name() {
         assert_eq!(status, HyphaStatus::Ok);
         commit(cycle);
         assert_eq!(spare_registrations(waitset) + 1, spare, "the timer is registered");
-        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
+        hypha_cycle_destroy(cycle);
         assert_eq!(spare_registrations(waitset), spare, "the timer is gone");
         let (status, again) = try_create(waitset, "early", 10_000_000);
         assert_eq!((status, again.is_null()), (HyphaStatus::Ok, false), "the name is free");
-        assert_eq!(hypha_cycle_destroy(again), HyphaStatus::Ok);
+        hypha_cycle_destroy(again);
         hypha_node_destroy(node);
     }
 }
@@ -72,12 +72,12 @@ fn a_cycle_is_created_and_destroyed_inside_a_run_between_two_items() {
         let (status, cycle) = try_create(waitset, "inside_run", 10_000_000);
         assert_eq!((status, cycle.is_null()), (HyphaStatus::Ok, false));
         commit(cycle);
-        assert_eq!(hypha_cycle_destroy(kept), HyphaStatus::Ok);
+        hypha_cycle_destroy(kept);
         assert_eq!(hypha_waitset_done(waitset, work.token, 0), HyphaStatus::Ok);
         assert_eq!(hypha_waitset_request_stop(waitset), HyphaStatus::Ok);
         let (_, end) = next(waitset, 0);
         assert_eq!((end.kind, end.report.reason), (HYPHA_WORK_END, HYPHA_RUN_REASON_STOPPED));
-        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
+        hypha_cycle_destroy(cycle);
         hypha_node_destroy(node);
     }
 }

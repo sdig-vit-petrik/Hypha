@@ -128,6 +128,19 @@ pub struct WaitSetShared {
     /// How many claims the owner thread holds: one for each call it is inside, and one for
     /// the run. Only the owner thread changes it.
     depth: AtomicU32,
+    /// The destroys a thread could not carry out when it asked, left for the next safe point
+    /// of the thread that holds this `WaitSet` ([`HyphaWaitSet::run_deferred`]).
+    deferred: std::sync::Mutex<Vec<Deferred>>,
+}
+
+/// A destroy that waits for the holder of the `WaitSet`: its caller has given the handle up.
+pub(crate) enum Deferred {
+    /// A cycle that was destroyed while another thread used the `WaitSet`, or while the
+    /// caller worked on one of its steps.
+    Cycle(crate::cycle::CycleId),
+    /// An input source whose last handle was destroyed while another thread used the
+    /// `WaitSet`.
+    Source(Box<crate::cycle::HyphaInputSource>),
 }
 
 // `hypha_waitset_request_stop` and `hypha_waitset_request_failure` reach this from
@@ -146,7 +159,25 @@ impl WaitSetShared {
             failure: std::sync::atomic::AtomicBool::new(false),
             owner: AtomicU64::new(0),
             depth: AtomicU32::new(0),
+            deferred: std::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    /// Leave `item` for the next safe point of the thread that holds this `WaitSet`: the
+    /// start of a call of `waitset_next`, the end of `waitset_done`, and the end of a run.
+    /// Any thread may call it. A `WaitSet` that is dropped first drops the item.
+    pub(crate) fn defer(&self, item: Deferred) {
+        crate::locked(&self.deferred).push(item);
+    }
+
+    /// Leave the destruction of `cycle` for the holder of this `WaitSet`. Any thread may
+    /// call it.
+    pub fn defer_cycle_destroy(&self, cycle: crate::cycle::CycleId) {
+        self.defer(Deferred::Cycle(cycle));
+    }
+
+    fn take_deferred(&self) -> Vec<Deferred> {
+        std::mem::take(&mut *crate::locked(&self.deferred))
     }
 
     /// Whether a run owns this `WaitSet`. Any thread may read it.
@@ -186,6 +217,25 @@ impl WaitSetShared {
 }
 
 impl HyphaWaitSet {
+    /// Carry out the destroys that another thread, or a step of this thread, left: a cycle
+    /// leaves the list, and a source frees its receiver. One that still meets an open step
+    /// waits for the next safe point. The caller holds the claim.
+    pub(crate) fn run_deferred(&self) {
+        for item in self.shared.take_deferred() {
+            match item {
+                Deferred::Source(source) => drop(source),
+                Deferred::Cycle(cycle) => match crate::cycle::cycle_destroy(self, cycle) {
+                    Ok(()) | Err(Error::InvalidArgument) => {}
+                    Err(Error::InvalidState) => self.shared.defer_cycle_destroy(cycle),
+                    Err(error) => log::error!(
+                        target: "hypha",
+                        "hypha: a destroyed cycle stays in its WaitSet: {error:?}"
+                    ),
+                },
+            }
+        }
+    }
+
     pub(crate) fn failure_requested(&self) -> bool {
         self.shared.failure_requested()
     }
@@ -415,23 +465,35 @@ impl WaitSetShared {
         Ok(WaitSetClaim { shared: self })
     }
 
+    /// As [`WaitSetShared::claim`], with no reason and no log line for a `WaitSet` that
+    /// another thread holds: the caller has a way to go on without it.
+    pub fn try_claim(&self) -> Option<WaitSetClaim<'_>> {
+        self.take_claim_quietly().then(|| WaitSetClaim { shared: self })
+    }
+
     /// One more claim of the calling thread, released by [`Self::release_claim`].
     fn take_claim(&self) -> Result<(), Error> {
+        if self.take_claim_quietly() {
+            return Ok(());
+        }
+        // The refusal names itself, so `hypha_last_error` never shows an older reason.
+        Err(crate::last_error::refuse(
+            Error::InvalidState,
+            "the WaitSet is in use on another thread: one thread at a time calls or runs it",
+        ))
+    }
+
+    /// Whether the calling thread now holds one more claim.
+    fn take_claim_quietly(&self) -> bool {
         let token = claim_token();
         match self.owner.compare_exchange(0, token, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => self.depth.store(1, Ordering::Release),
             Err(held) if held == token => {
                 self.depth.fetch_add(1, Ordering::AcqRel);
             }
-            // The refusal names itself, so `hypha_last_error` never shows an older reason.
-            Err(_) => {
-                return Err(crate::last_error::refuse(
-                    Error::InvalidState,
-                    "the WaitSet is in use on another thread: one thread at a time calls or runs it",
-                ));
-            }
+            Err(_) => return false,
         }
-        Ok(())
+        true
     }
 
     /// Give back one claim of the calling thread; the last one frees the `WaitSet`.

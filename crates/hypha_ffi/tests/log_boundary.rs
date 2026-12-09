@@ -33,15 +33,44 @@ fn register_refuses_invalid_names() {
     }
 }
 
+/// `hypha_log_enabled` of `level` on `module`: its status and the flag it wrote (9 if none).
+fn enabled(module: HyphaLogModule, level: u32) -> (HyphaStatus, u8) {
+    let mut out = 9_u8;
+    let status = unsafe { hypha_log_enabled(module, level, &raw mut out) };
+    (status, out)
+}
+
 #[test]
-fn enabled_follows_the_default_level() {
+fn enabled_follows_the_default_level_and_refuses_an_unknown_level() {
     let module = register("log_boundary/level");
-    assert_eq!(hypha_log_enabled(module, INFO), 1);
-    assert_eq!(hypha_log_enabled(module, HyphaLogLevel::Debug as u32), 1);
-    assert_eq!(hypha_log_enabled(module, HyphaLogLevel::Trace as u32), 0);
-    assert_eq!(hypha_log_enabled(module, HyphaLogLevel::Off as u32), 0);
-    assert_eq!(hypha_log_enabled(module, 99), 0);
-    assert_eq!(hypha_log_enabled(u32::MAX, INFO), 0);
+    let ok = HyphaStatus::Ok;
+    assert_eq!(enabled(module, INFO), (ok, 1));
+    assert_eq!(enabled(module, HyphaLogLevel::Debug as u32), (ok, 1));
+    assert_eq!(enabled(module, HyphaLogLevel::Trace as u32), (ok, 0));
+    assert_eq!(enabled(module, HyphaLogLevel::Off as u32), (ok, 0));
+    assert_eq!(enabled(u32::MAX, INFO), (ok, 0), "an unknown module reads as disabled");
+    assert_eq!(enabled(module, 99), (HyphaStatus::InvalidArgument, 9), "an unknown level");
+    let null = unsafe { hypha_log_enabled(module, INFO, ptr::null_mut()) };
+    assert_eq!(null, HyphaStatus::InvalidArgument);
+}
+
+#[test]
+fn a_successful_log_call_leaves_the_last_error_and_a_refused_one_records() {
+    let module = register("log_boundary/reason");
+    assert_eq!(
+        unsafe { hypha_param_validate_nonempty(ptr::null(), 3) },
+        HyphaStatus::InvalidArgument
+    );
+    let reason = common::last_error();
+    assert!(!reason.is_empty());
+    assert_eq!(enabled(module, INFO).0, HyphaStatus::Ok);
+    assert_eq!(unsafe { hypha_log_write(module, INFO, c"x".as_ptr(), 1) }, HyphaStatus::Ok);
+    assert_eq!(common::last_error(), reason, "a success leaves the reason");
+    assert_eq!(
+        unsafe { hypha_log_write(module, 99, c"x".as_ptr(), 1) },
+        HyphaStatus::InvalidArgument
+    );
+    assert!(common::last_error().contains("hypha_log_write"), "a refusal records its reason");
 }
 
 #[test]
@@ -54,17 +83,18 @@ fn write_counts_lines_written() {
 }
 
 #[test]
-fn write_counts_rejected_lines() {
+fn write_counts_rejected_lines_and_refuses_what_it_cannot_read() {
     let module = register("log_boundary/reject");
     let text = b"x".as_ptr().cast();
     let before = health().rejected_lines;
-    unsafe { hypha_log_write(u32::MAX, INFO, text, 1) };
+    let (ok, invalid) = (HyphaStatus::Ok, HyphaStatus::InvalidArgument);
+    assert_eq!(unsafe { hypha_log_write(u32::MAX, INFO, text, 1) }, ok);
     assert_eq!(health().rejected_lines, before + 1, "unknown module");
-    unsafe { hypha_log_write(module, 99, text, 1) };
+    assert_eq!(unsafe { hypha_log_write(module, 99, text, 1) }, invalid);
     assert_eq!(health().rejected_lines, before + 2, "invalid level");
-    unsafe { hypha_log_write(module, HyphaLogLevel::Off as u32, text, 1) };
+    assert_eq!(unsafe { hypha_log_write(module, HyphaLogLevel::Off as u32, text, 1) }, ok);
     assert_eq!(health().rejected_lines, before + 3, "level off");
-    unsafe { hypha_log_write(module, INFO, ptr::null(), 4) };
+    assert_eq!(unsafe { hypha_log_write(module, INFO, ptr::null(), 4) }, invalid);
     assert_eq!(health().rejected_lines, before + 4, "null text with length");
 }
 
@@ -72,7 +102,7 @@ fn write_counts_rejected_lines() {
 fn write_accepts_null_text_with_zero_length() {
     let module = register("log_boundary/empty");
     let before = health().rejected_lines;
-    unsafe { hypha_log_write(module, INFO, ptr::null(), 0) };
+    assert_eq!(unsafe { hypha_log_write(module, INFO, ptr::null(), 0) }, HyphaStatus::Ok);
     assert_eq!(health().rejected_lines, before);
 }
 

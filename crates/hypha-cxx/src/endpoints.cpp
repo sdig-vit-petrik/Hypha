@@ -30,7 +30,7 @@ namespace hypha::backend {
 std::optional<size_t> publisherSubscriberCount(const HyphaPublisher* publisher)
 {
     size_t count = 0;
-    if (hypha_publisher_subscriber_count(publisher, &count) == 0) {
+    if (hypha_publisher_subscriber_count(publisher, &count) != HYPHA_STATUS_OK) {
         return std::nullopt;
     }
     return count;

@@ -24,21 +24,6 @@ pub enum HyphaNumberConstraint {
     NonPositive = 5,
 }
 
-/// Result of reading a parameter.
-#[repr(i32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HyphaParamResult {
-    /// The parameter was present and was written to the output.
-    Ok = 0,
-    /// The parameter was not available.
-    Absent = 1,
-    /// The parameter was present but is not a value the read can return: a list
-    /// read as a scalar, or a table element read as a scalar.
-    Malformed = 2,
-    /// An input pointer was null, or a key was not UTF-8.
-    InvalidArgument = 3,
-}
-
 /// A configured value as it is stored. Only the field named by `kind` is
 /// meaningful; the others are zero or null. `text` is not NUL-terminated and
 /// borrows the configuration until it is destroyed (`hypha_config_destroy`, or

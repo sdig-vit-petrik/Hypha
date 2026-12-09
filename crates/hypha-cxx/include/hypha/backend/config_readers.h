@@ -16,19 +16,20 @@ namespace hypha::backend {
 const HyphaConfig* configOr(const HyphaConfig* own);
 
 /// @brief The stored value of scalar parameter @p name in @p own (null: active configuration).
-std::pair<HyphaParamResult, HyphaConfigValue>
+std::pair<::HyphaStatus, HyphaConfigValue>
 readConfigValue(const std::string& name, const HyphaConfig* own = nullptr);
 
 /// @brief The stored value of element @p index of list @p name, or of its @p field.
-std::pair<HyphaParamResult, HyphaConfigValue> readListConfigValue(
+std::pair<::HyphaStatus, HyphaConfigValue> readListConfigValue(
     const std::string& name,
     size_t             index,
     const std::string& field,
     const HyphaConfig* own = nullptr
 );
 
-/// @brief The length of the TOML array @p name. A missing name is ABSENT.
-HyphaParamResult
+/// @brief The length of the TOML array @p name. A missing name is NOT_AVAILABLE, a scalar
+///        INVALID_ARGUMENT.
+::HyphaStatus
 paramListLength(const std::string& name, size_t* outLen, const HyphaConfig* own = nullptr);
 
 /// The lines of @p text, which is empty for no line.

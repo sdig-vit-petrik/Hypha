@@ -19,7 +19,7 @@ use crate::abi::{
     HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT,
     HYPHA_CONFIG_VALUE_TEXT,
 };
-use crate::value_types::{HyphaConfigValue, HyphaNumberConstraint, HyphaParamResult};
+use crate::value_types::{HyphaConfigValue, HyphaNumberConstraint};
 
 /// Load a parameter file without joining the bus; a zero `parameter_file_len` creates
 /// an empty configuration. On success the caller owns `*out` and releases it with
@@ -255,9 +255,9 @@ pub unsafe extern "C" fn hypha_param_topic(
 
 /// Read the scalar parameter `name` of `config` into `out`, unconverted.
 ///
-/// `Absent`: no scalar has that name. `Malformed`: `name` is a list. `InvalidArgument`:
-/// a null pointer or non-UTF-8 `name`. `out` is written only on `Ok`; a text value
-/// borrows `config`.
+/// `NotAvailable`: no scalar has that name. `InvalidArgument`: `name` is a list, a null
+/// pointer, or not UTF-8; the reason in `hypha_last_error` tells which. `out` is written
+/// only on `Ok`; a text value borrows `config`.
 ///
 /// # Safety
 /// `config` is live. `name` holds `name_len` bytes. `out` points to one writable
@@ -268,8 +268,8 @@ pub unsafe extern "C" fn hypha_config_value(
     name: *const c_char,
     name_len: usize,
     out: *mut HyphaConfigValue,
-) -> HyphaParamResult {
-    read_parameter(|| {
+) -> HyphaStatus {
+    try_guard("hypha_config_value", || {
         // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let handle = unsafe { handle_ref(config) }?;
@@ -279,18 +279,19 @@ pub unsafe extern "C" fn hypha_config_value(
         require_non_null(out)?;
         let value = match config_value(handle, name) {
             ParamRead::Found(value) => value,
-            ParamRead::Absent => return Ok(HyphaParamResult::Absent),
-            ParamRead::Malformed => return Ok(HyphaParamResult::Malformed),
+            ParamRead::Absent => return Err(absent(name)),
+            ParamRead::Malformed => return Err(malformed(name)),
         };
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, config_value_of(value)) }?;
-        Ok(HyphaParamResult::Ok)
+        Ok(())
     })
 }
 
 /// Write the number of elements of the list `name` in `config` to `out_len`.
-/// `Absent`: no list has that name. `Malformed`: a scalar. `InvalidArgument`: a null
-/// pointer or non-UTF-8 `name`. `out_len` is written only on `Ok`.
+/// `NotAvailable`: no list has that name. `InvalidArgument`: a scalar, a null pointer, or a
+/// non-UTF-8 `name`; the reason in `hypha_last_error` tells which. `out_len` is written only
+/// on `Ok`.
 ///
 /// # Safety
 /// `config` is live. `name` holds `name_len` bytes. `out_len` points to a writable `usize`.
@@ -300,8 +301,8 @@ pub unsafe extern "C" fn hypha_config_list_len(
     name: *const c_char,
     name_len: usize,
     out_len: *mut usize,
-) -> HyphaParamResult {
-    read_parameter(|| {
+) -> HyphaStatus {
+    try_guard("hypha_config_list_len", || {
         // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let handle = unsafe { handle_ref(config) }?;
@@ -311,20 +312,21 @@ pub unsafe extern "C" fn hypha_config_list_len(
         require_non_null(out_len)?;
         let len = match config_list_len(handle, list) {
             ParamRead::Found(len) => len,
-            ParamRead::Absent => return Ok(HyphaParamResult::Absent),
-            ParamRead::Malformed => return Ok(HyphaParamResult::Malformed),
+            ParamRead::Absent => return Err(absent(list)),
+            ParamRead::Malformed => return Err(malformed(list)),
         };
         // SAFETY: `out_len` is null or writable storage for one value (`# Safety` of this
         // function).
         unsafe { write_out(out_len, len) }?;
-        Ok(HyphaParamResult::Ok)
+        Ok(())
     })
 }
 
 /// Read element `index` of the list `name` in `config`, or its `field` when the element
-/// is a table (empty `field`: the element itself), into `out`. `Absent`: no such list,
-/// index or field. `Malformed`: a table with an empty `field`. `InvalidArgument`: a null
-/// pointer or a non-UTF-8 name. `out` is written only on `Ok`; a text value borrows `config`.
+/// is a table (empty `field`: the element itself), into `out`. `NotAvailable`: no such list,
+/// index or field. `InvalidArgument`: a table with an empty `field`, a null pointer or a
+/// non-UTF-8 name; the reason in `hypha_last_error` tells which. `out` is written only on
+/// `Ok`; a text value borrows `config`.
 ///
 /// # Safety
 /// `config` is live. `name` and `field` hold `name_len` and `field_len` bytes. `out`
@@ -338,8 +340,8 @@ pub unsafe extern "C" fn hypha_config_list_value(
     field: *const c_char,
     field_len: usize,
     out: *mut HyphaConfigValue,
-) -> HyphaParamResult {
-    read_parameter(|| {
+) -> HyphaStatus {
+    try_guard("hypha_config_list_value", || {
         // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let handle = unsafe { handle_ref(config) }?;
@@ -352,12 +354,12 @@ pub unsafe extern "C" fn hypha_config_list_value(
         require_non_null(out)?;
         let value = match config_list_value(handle, list, index, field) {
             ParamRead::Found(value) => value,
-            ParamRead::Absent => return Ok(HyphaParamResult::Absent),
-            ParamRead::Malformed => return Ok(HyphaParamResult::Malformed),
+            ParamRead::Absent => return Err(absent(list)),
+            ParamRead::Malformed => return Err(malformed(list)),
         };
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, config_value_of(value)) }?;
-        Ok(HyphaParamResult::Ok)
+        Ok(())
     })
 }
 
@@ -427,9 +429,21 @@ fn config_value_of(value: &ParamValue) -> HyphaConfigValue {
     }
 }
 
-fn read_parameter<F: FnOnce() -> Result<HyphaParamResult, HyphaStatus>>(
-    body: F,
-) -> HyphaParamResult {
-    hypha_node::last_error::clear();
-    body().unwrap_or(HyphaParamResult::InvalidArgument)
+/// The reason of a read of a name that nothing sets. Not logged: an optional key is read as a
+/// matter of course.
+fn absent(name: &str) -> HyphaStatus {
+    hypha_node::last_error::record(
+        HyphaStatus::NotAvailable,
+        &format!("parameter '{name}' is not set"),
+    )
+}
+
+/// The reason of a read of a value that has another shape than the read asked for.
+fn malformed(name: &str) -> HyphaStatus {
+    hypha_node::last_error::record(
+        HyphaStatus::InvalidArgument,
+        &format!(
+            "parameter '{name}' is not a value this read returns: a list read as a scalar, a scalar as a list, or a table as a value"
+        ),
+    )
 }

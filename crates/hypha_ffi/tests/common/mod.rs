@@ -10,7 +10,7 @@ pub(crate) mod supervision;
 
 use std::sync::atomic::AtomicU64;
 
-use hypha_ffi::{HyphaConfig, HyphaConfigValue, HyphaParamResult};
+use hypha_ffi::{HyphaConfig, HyphaConfigValue, HyphaStatus};
 pub(crate) use hypha_testkit::unique_name as unique;
 
 static NEXT_NAME: AtomicU64 = AtomicU64::new(0);
@@ -43,8 +43,9 @@ pub(crate) fn qos_for_topic(topic: &str) -> hypha_ffi::HyphaQos {
     if framework_topics.contains(&topic) { hypha_ffi::HyphaQos::default() } else { test_qos() }
 }
 
-/// Stage one message of a cycle step: reserve, copy and commit. A null reservation is a
-/// dropped message. Returns the first status that is not `Ok`.
+/// Stage one message of a cycle step: reserve, copy and commit. A reserve that answers
+/// `PoolExhausted` is a dropped message: nothing is written or committed, and the call returns
+/// `Ok`. Returns the first other status that is not `Ok`.
 /// # Safety
 /// `step` names an open step.
 pub(crate) unsafe fn emit_message(
@@ -56,11 +57,12 @@ pub(crate) unsafe fn emit_message(
     let reserved = unsafe {
         hypha_ffi::hypha_cycle_emission_reserve(step, output, bytes.len(), &raw mut payload)
     };
+    if reserved == hypha_ffi::HyphaStatus::PoolExhausted {
+        assert!(payload.is_null(), "a dropped message has no buffer");
+        return hypha_ffi::HyphaStatus::Ok;
+    }
     if reserved != hypha_ffi::HyphaStatus::Ok {
         return reserved;
-    }
-    if payload.is_null() {
-        return hypha_ffi::HyphaStatus::Ok;
     }
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), payload, bytes.len()) };
     unsafe { hypha_ffi::hypha_cycle_emission_commit(step) }
@@ -122,7 +124,7 @@ pub(crate) fn empty_config_value() -> HyphaConfigValue {
 pub(crate) fn config_value(
     config: *const HyphaConfig,
     name: &str,
-) -> (HyphaParamResult, HyphaConfigValue) {
+) -> (HyphaStatus, HyphaConfigValue) {
     let mut value = empty_config_value();
     let result = unsafe {
         hypha_ffi::hypha_config_value(config, name.as_ptr().cast(), name.len(), &raw mut value)
@@ -135,7 +137,7 @@ pub(crate) fn config_list_value(
     name: &str,
     index: usize,
     field: &str,
-) -> (HyphaParamResult, HyphaConfigValue) {
+) -> (HyphaStatus, HyphaConfigValue) {
     let mut value = empty_config_value();
     let result = unsafe {
         hypha_ffi::hypha_config_list_value(

@@ -48,7 +48,7 @@ fn a_null_out_pointer_is_refused_without_latching() {
             (health.output_attempts, health.output_successes),
             (health.iterations, health.iterations)
         );
-        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
+        hypha_cycle_destroy(cycle);
         hypha_subscriber_destroy(rig.subscriber);
     }
 }

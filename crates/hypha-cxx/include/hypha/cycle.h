@@ -301,8 +301,7 @@ inline Duration periodFromHz(Hz rate)
     return Duration::fromNanos(static_cast<int64_t>(periodNanos));
 }
 
-/// @brief Destroys a cycle that setup did not finish, and forgets its runner; a refusal is
-///        logged.
+/// @brief Destroys a cycle that setup did not finish, and forgets its runner.
 struct CycleSetupGuard
 {
     HyphaCycle* cycle{nullptr};
@@ -322,13 +321,7 @@ struct CycleSetupGuard
             return;
         }
         backend::unregisterCycle(this->id);
-        const ::HyphaStatus status = hypha_cycle_destroy(this->cycle);
-        if (status != HYPHA_STATUS_OK) {
-            detail::warn(
-                "cycle setup rollback failed with status "
-                + std::to_string(static_cast<int>(status))
-            );
-        }
+        hypha_cycle_destroy(this->cycle);
     }
 
     void release() noexcept

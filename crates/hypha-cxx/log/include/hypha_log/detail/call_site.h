@@ -28,7 +28,7 @@ struct TransitionState
 /// Count one rejected line. A line at level OFF is an invalid line level.
 inline void countRejectedLine(HyphaLogModule module)
 {
-    hypha_log_write(module, HYPHA_LOG_LEVEL_OFF, nullptr, 0);
+    static_cast<void>(hypha_log_write(module, HYPHA_LOG_LEVEL_OFF, nullptr, 0));
 }
 
 inline bool isValidPeriod(double periodSeconds)

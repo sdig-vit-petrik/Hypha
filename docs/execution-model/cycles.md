@@ -106,7 +106,7 @@ diagnostics; reading them does not move the capture.
 | The step throws | The step fails with `Panic` (`ResourceLimit` for `std::bad_alloc`). Nothing is sent. |
 | A payload passes CRC and schema checks but does not decode | Counted (`RequiredInput.undecodable`), logged at most once per 10 s per input, judged without it. The run goes on. |
 | A send is refused, or a payload exceeds its publisher's bound | Checked at reserve and before the first send. The step fails and nothing is sent. |
-| No free loan (`PoolExhausted`) | The message is dropped and the step goes on. The run fails at dispatch. The dropped message takes its sequence number, so subscribers count the loss. |
+| No free loan (`PoolExhausted`) | `hypha_cycle_emission_reserve` returns `PoolExhausted` with a null output; the message is dropped and the step goes on. The run fails at dispatch. The dropped message takes its sequence number, so subscribers count the loss. |
 | `Disconnected`, `Backend`, or a send's `InvalidArgument` or `InvalidState` | The run fails. |
 
 - A step ends with `hypha_waitset_done`: `OK` sends what the step staged, and any other

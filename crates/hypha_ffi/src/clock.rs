@@ -31,17 +31,17 @@ pub extern "C" fn hypha_clock_is_sim_time() -> i32 {
 /// simulation; not beside a sim-time node or a clock-driver cycle.
 ///
 /// Returns `HyphaStatus::InvalidArgument` when `initial_nanos` is negative.
-pub extern "C" fn hypha_clock_enable_sim_time(initial_nanos: i64) -> i32 {
-    guard("hypha_clock_enable_sim_time", || status_of(clock_enable_sim_time(initial_nanos))) as i32
+pub extern "C" fn hypha_clock_enable_sim_time(initial_nanos: i64) -> HyphaStatus {
+    guard("hypha_clock_enable_sim_time", || status_of(clock_enable_sim_time(initial_nanos)))
 }
 
 #[unsafe(no_mangle)]
 /// Disable simulated time and restore the UTC wall clock. Returns `HyphaStatus::Ok`.
-pub extern "C" fn hypha_clock_disable_sim_time() -> i32 {
+pub extern "C" fn hypha_clock_disable_sim_time() -> HyphaStatus {
     guard("hypha_clock_disable_sim_time", || {
         clock_disable_sim_time();
         HyphaStatus::Ok
-    }) as i32
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -49,8 +49,8 @@ pub extern "C" fn hypha_clock_disable_sim_time() -> i32 {
 ///
 /// Returns `HyphaStatus::InvalidArgument` when simulated time is disabled or
 /// `nanos` is negative.
-pub extern "C" fn hypha_clock_set_sim_time(nanos: i64) -> i32 {
-    guard("hypha_clock_set_sim_time", || status_of(clock_set_sim_time(nanos))) as i32
+pub extern "C" fn hypha_clock_set_sim_time(nanos: i64) -> HyphaStatus {
+    guard("hypha_clock_set_sim_time", || status_of(clock_set_sim_time(nanos)))
 }
 
 #[unsafe(no_mangle)]
@@ -58,6 +58,6 @@ pub extern "C" fn hypha_clock_set_sim_time(nanos: i64) -> i32 {
 ///
 /// Returns `HyphaStatus::InvalidArgument` when simulated time is disabled or
 /// `delta_nanos` is negative.
-pub extern "C" fn hypha_clock_advance_sim_time(delta_nanos: i64) -> i32 {
-    guard("hypha_clock_advance_sim_time", || status_of(clock_advance_sim_time(delta_nanos))) as i32
+pub extern "C" fn hypha_clock_advance_sim_time(delta_nanos: i64) -> HyphaStatus {
+    guard("hypha_clock_advance_sim_time", || status_of(clock_advance_sim_time(delta_nanos)))
 }
