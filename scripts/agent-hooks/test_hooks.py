@@ -469,27 +469,10 @@ class PostEdit(unittest.TestCase):
         finally:
             path.unlink()
 
-    def test_added_rust_lines_are_checked(self) -> None:
+    def test_lines_clippy_checks_are_left_to_clippy(self) -> None:
         found = self.findings(
             "#[allow(dead_code)]\nfn f(x: Option<u8>) -> u8 {\n    let p = 0 as *const u8;\n"
             "    let _ = unsafe { *p };\n    x.unwrap()\n}\n"
-        )
-        self.assertEqual(len(found), 3, found)
-        self.assertIn("reason", found[0])
-        self.assertIn("SAFETY", found[1])
-        self.assertIn("unwrap", found[2])
-
-    def test_correct_rust_lines_pass(self) -> None:
-        found = self.findings(
-            '#[expect(dead_code, reason = "probe")]\nfn f(p: *const u8) -> u8 {\n'
-            "    // SAFETY: the caller passes a live pointer.\n    unsafe { *p }\n}\n"
-            "#[cfg(test)]\nmod tests {\n    fn g() { Some(1).unwrap(); }\n}\n"
-        )
-        self.assertEqual(found, [])
-
-    def test_unwrap_in_a_test_tree_passes(self) -> None:
-        found = self.findings(
-            "fn g() { Some(1).unwrap(); }\n", "target/hooks-probe/tests/hooks_probe.rs"
         )
         self.assertEqual(found, [])
 
@@ -508,15 +491,15 @@ class PostEdit(unittest.TestCase):
         self.assertIn("owner approval", ffi[0])
 
     def test_a_finding_reaches_claude_with_exit_2(self) -> None:
-        path = REPO / "target/hooks-probe/src/hooks_probe.rs"
+        path = REPO / "crates/hypha_core/src/hooks_probe.rs"
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            path.write_text("#[allow(dead_code)]\nfn f() {}\n")
+            path.write_text("fn f() {\n    std::thread::spawn(|| {});\n}\n")
             payload = claude("Write", file_path=str(path), content="")
             payload["hook_event_name"] = "PostToolUse"
             result = hook("claude", "post-edit", payload)
             self.assertEqual(result.returncode, 2, result.stderr)
-            self.assertIn("hooks_probe.rs:1", result.stderr)
+            self.assertIn("hooks_probe.rs:2", result.stderr)
         finally:
             path.unlink()
 

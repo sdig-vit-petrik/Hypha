@@ -806,9 +806,6 @@ def pre_tool(call: Call) -> None:
 
 # --- after an edit -----------------------------------------------------
 
-ALLOW_WITHOUT_REASON = re.compile(r"#!?\[allow\((?!.*\breason\s*=)")
-UNSAFE_BLOCK = re.compile(r"\bunsafe\s*\{")
-UNWRAP = re.compile(r"\.unwrap\(\)|\.expect\(")
 THREAD_SPAWN = re.compile(r"\bthread::(spawn|Builder)\b")
 ENV_VAR = re.compile(r"\benv::var(_os)?\b")
 EXTERN_C_FN = re.compile(r'\bextern\s+"C"\s+fn\b')
@@ -864,17 +861,8 @@ def rust_findings(path: Path, inserted: str | None) -> list[str]:
         if inserted is not None and text.strip() and text.strip() not in inserted:
             continue
         code = text.split("//", 1)[0]
-        if ALLOW_WITHOUT_REASON.search(code):
-            findings.append(
-                f'{number}: #[allow] without `reason = "..."`; use #[expect(.., reason)]'
-            )
-        if UNSAFE_BLOCK.search(code):
-            window = "\n".join(lines[max(0, number - 7) : number])
-            if "SAFETY:" not in window:
-                findings.append(f"{number}: `unsafe` block without a `// SAFETY:` comment above it")
+        # Reasonless allows, undocumented unsafe and unwrap are clippy lints (Cargo.toml).
         shipped = not in_test_tree and number < first_test_line
-        if shipped and UNWRAP.search(code):
-            findings.append(f"{number}: unwrap()/expect() in shipped code; return the error")
         if shipped and in_crate_src and THREAD_SPAWN.search(code):
             findings.append(
                 f"{number}: crates/*/src/ must not spawn OS threads (use WaitSet / apps/)"
