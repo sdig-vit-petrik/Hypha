@@ -6,10 +6,6 @@
 
 use std::os::raw::c_char;
 
-use hypha_node::fieldbus::{
-    HyphaFieldbusEndpointParamInfo, HyphaFieldbusFieldInfo, HyphaFieldbusHealth,
-    HyphaFieldbusManifestInfo, HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo,
-};
 use hypha_node::safe::{
     HyphaFieldbusManifest, HyphaFieldbusPlan, HyphaNode, fieldbus_endpoint_param_info,
     fieldbus_execute_rx, fieldbus_execute_tx, fieldbus_field_info, fieldbus_manifest_info,
@@ -17,6 +13,11 @@ use hypha_node::safe::{
     fieldbus_route_info,
 };
 use hypha_node::status::HyphaStatus;
+
+use crate::fieldbus_types::{
+    HyphaFieldbusEndpointParamInfo, HyphaFieldbusFieldInfo, HyphaFieldbusHealth,
+    HyphaFieldbusManifestInfo, HyphaFieldbusPlanInfo, HyphaFieldbusRouteInfo,
+};
 
 use crate::boundary::{
     borrow_bytes, borrow_bytes_mut, borrow_str, handle_mut, handle_ref, require_disjoint,
@@ -71,7 +72,7 @@ pub unsafe extern "C" fn hypha_fieldbus_manifest_info(
         // SAFETY: null or a live manifest that nothing writes during the call (`# Safety`).
         let manifest = unsafe { handle_ref(manifest) }?;
         // SAFETY: `out` is null or writable (`# Safety` of this function).
-        unsafe { write_out(out, fieldbus_manifest_info(manifest)) }
+        unsafe { write_out(out, fieldbus_manifest_info(manifest).into()) }
     })
 }
 
@@ -89,7 +90,7 @@ pub unsafe extern "C" fn hypha_fieldbus_route_info(
     try_guard(|| {
         // SAFETY: null or a live manifest that nothing writes during the call (`# Safety`).
         let manifest = unsafe { handle_ref(manifest) }?;
-        let info = fieldbus_route_info(manifest, route)?;
+        let info = fieldbus_route_info(manifest, route)?.into();
         // SAFETY: `out` is null or writable (`# Safety` of this function).
         unsafe { write_out(out, info) }
     })
@@ -110,7 +111,7 @@ pub unsafe extern "C" fn hypha_fieldbus_endpoint_param_info(
     try_guard(|| {
         // SAFETY: null or a live manifest that nothing writes during the call (`# Safety`).
         let manifest = unsafe { handle_ref(manifest) }?;
-        let info = fieldbus_endpoint_param_info(manifest, route, param)?;
+        let info = fieldbus_endpoint_param_info(manifest, route, param)?.into();
         // SAFETY: `out` is null or writable (`# Safety` of this function).
         unsafe { write_out(out, info) }
     })
@@ -131,7 +132,7 @@ pub unsafe extern "C" fn hypha_fieldbus_field_info(
     try_guard(|| {
         // SAFETY: null or a live manifest that nothing writes during the call (`# Safety`).
         let manifest = unsafe { handle_ref(manifest) }?;
-        let info = fieldbus_field_info(manifest, route, field)?;
+        let info = fieldbus_field_info(manifest, route, field)?.into();
         // SAFETY: `out` is null or writable (`# Safety` of this function).
         unsafe { write_out(out, info) }
     })
@@ -188,7 +189,7 @@ pub unsafe extern "C" fn hypha_fieldbus_plan_info(
         // SAFETY: null or a live plan that nothing writes during the call (`# Safety`).
         let plan = unsafe { handle_ref(plan) }?;
         // SAFETY: `out` is null or writable (`# Safety` of this function).
-        unsafe { write_out(out, fieldbus_plan_info(plan)) }
+        unsafe { write_out(out, fieldbus_plan_info(plan).into()) }
     })
 }
 
@@ -280,6 +281,6 @@ pub unsafe extern "C" fn hypha_fieldbus_plan_health(
         // SAFETY: null or a live plan that nothing writes during the call (`# Safety`).
         let plan = unsafe { handle_ref(plan) }?;
         // SAFETY: `out` is null or writable (`# Safety` of this function).
-        unsafe { write_out(out, fieldbus_plan_health(plan)) }
+        unsafe { write_out(out, fieldbus_plan_health(plan).into()) }
     })
 }
