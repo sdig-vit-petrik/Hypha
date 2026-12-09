@@ -48,7 +48,7 @@ fn a_port_is_prepared_while_the_registry_is_held_and_placed_after() {
     // A second lock of this process would wait 2 s and fail: the preparing takes none.
     let prepared = Port::prepare(&context, 1 << 20).expect("prepare").expect("a stream");
     let entries = shared.control.publishers().count();
-    let port = Port::place(prepared, &held, &context, true).expect("place").expect("placed");
+    let port = Port::place(prepared, &held, &context, Some(1)).expect("place").expect("placed");
     assert_eq!(shared.control.publishers().count(), entries + 1, "placing adds the entry");
     assert!(segment_path(shared.control.directory(), port.id).exists());
     assert_eq!(port.segment.shape().slots, port.segment.masks().expect("masks").slots());
@@ -189,7 +189,7 @@ fn a_port_is_not_placed_in_a_stream_that_was_made_again() {
     let prepared = Port::prepare(&context, 64).expect("prepare").expect("a stream");
     let held = Registry::lock(shared.session.directory(), Access::Write).expect("lock");
     let entries = shared.control.publishers().count();
-    let placed = Port::place(prepared, &held, &context, false).expect("place");
+    let placed = Port::place(prepared, &held, &context, None).expect("place");
     assert!(placed.is_none(), "no port is placed in the old table");
     assert_eq!(stale.publishers().count(), 0, "the old table gained no entry");
     assert_eq!(shared.control.publishers().count(), entries, "the new table is as it was");

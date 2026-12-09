@@ -207,6 +207,48 @@ fn a_growable_latched_publisher_drains_retired_ports_across_multiple_growths() {
     assert_eq!(drain(&mut late), vec![3], "late subscriber gets the latest latched frame");
 }
 
+/// Growing a latched publisher without sending a replacement frame carries the latched
+/// sample onto the grown port: existing subscribers receive no duplicate, while a late
+/// subscriber still receives the latched sample after one or more growths (#760).
+#[test]
+fn a_growable_latched_publisher_preserves_latched_sample_across_growth() {
+    let transport = transport("latch_carry");
+    let spec = TopicSpec::new(&unique_topic("latch_carry"))
+        .with_type("hypha_test/Data")
+        .with_initial_payload(64)
+        .latched();
+    let publisher = transport.publish(&spec).expect("publish");
+    let mut existing = transport.subscribe(&spec).expect("existing");
+
+    let now = u64::try_from(hypha_time::steady_now().nanos()).expect("steady time");
+    let mut loan = publisher.loan(16).expect("loan");
+    loan.as_mut_bytes().fill(42);
+    loan.send_frame(
+        FrameMetadata {
+            schema_hash: 1,
+            publisher_id: 7,
+            sequence: 1,
+            transport_sent_nanos: now,
+            framework_sent_nanos: now,
+        },
+        0,
+    )
+    .expect("send");
+    assert_eq!(drain(&mut existing), vec![42], "existing subscriber gets initial sample");
+
+    // Grow twice without sending on the new ports (loan then drop).
+    drop(publisher.loan(512).expect("grow 1"));
+    drop(publisher.loan(4_096).expect("grow 2"));
+
+    transport.replay_latched();
+    assert!(drain(&mut existing).is_empty(), "existing subscriber gets no duplicate on growth");
+
+    let late = transport.subscribe(&spec).expect("late");
+    transport.replay_latched();
+    let sample = late.try_receive().expect("receive").expect("late gets carried latched sample");
+    assert_eq!(sample.payload(), [42_u8; 16]);
+}
+
 /// A loan taken before a growth and sent after it follows the frame that caused the growth,
 /// as it was sent, and keeps no port: the retired port drains, and the next growth finds its
 /// table entry free (#743).

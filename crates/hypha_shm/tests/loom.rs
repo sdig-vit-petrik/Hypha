@@ -489,10 +489,10 @@ fn table_a_listing_during_a_growth_is_whole_and_current_at_its_epoch() {
     model(|| {
         let table: Arc<Vec<_>> = Arc::new((0..2).map(|_| words(4)).collect());
         let epoch = Arc::new(AtomicU64::new(0));
-        take(table.first().expect("entry"), 1, 10);
+        take(table.first().expect("entry"), 1, 10, 10);
         let (writer_table, writer_epoch) = (Arc::clone(&table), Arc::clone(&epoch));
         let writer = thread::spawn(move || {
-            take(writer_table.get(1).expect("entry"), 1, 11);
+            take(writer_table.get(1).expect("entry"), 1, 11, 10);
             writer_epoch.fetch_add(1, Ordering::AcqRel);
             set_state(writer_table.first().expect("entry"), Retired);
             writer_epoch.fetch_add(1, Ordering::AcqRel);
@@ -500,8 +500,8 @@ fn table_a_listing_during_a_growth_is_whole_and_current_at_its_epoch() {
         let seen = epoch.load(Ordering::Acquire);
         let listed: Vec<_> = table.iter().filter_map(|entry| read(entry)).collect();
         writer.join().expect("writer");
-        let last = [(Retired, 1, 10), (Active, 1, 11)];
-        assert!(listed.iter().all(|entry| *entry == (Active, 1, 10) || last.contains(entry)));
+        let last = [(Retired, 1, 10, 10), (Active, 1, 11, 10)];
+        assert!(listed.iter().all(|entry| *entry == (Active, 1, 10, 10) || last.contains(entry)));
         assert!(listed.iter().any(|entry| entry.2 == 10), "the old port is always listed");
         if seen == epoch.load(Ordering::Acquire) {
             assert_eq!(listed, last, "a listing at the last epoch is the last table");
@@ -522,9 +522,9 @@ fn table_a_listing_at_one_epoch_shows_no_port_without_the_ports_before_it() {
         let epoch = Arc::new(AtomicU64::new(0));
         let (writer_table, writer_epoch) = (Arc::clone(&table), Arc::clone(&epoch));
         let writer = thread::spawn(move || {
-            take(writer_table.first().expect("entry"), 1, 10);
+            take(writer_table.first().expect("entry"), 1, 10, 10);
             writer_epoch.fetch_add(1, Ordering::AcqRel);
-            take(writer_table.get(1).expect("entry"), 1, 11);
+            take(writer_table.get(1).expect("entry"), 1, 11, 10);
             writer_epoch.fetch_add(1, Ordering::AcqRel);
         });
         let seen = epoch.load(Ordering::Acquire);

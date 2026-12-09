@@ -34,8 +34,9 @@ pub(crate) fn steady_nanos() -> Result<u64, PortError> {
 #[derive(Debug)]
 struct PortReader {
     id: u64,
-    /// The node that owns the port: its ports are read in the order of their ids.
-    node: u64,
+    /// Stable logical publisher identity across pool growth (#761): ports of one publisher are
+    /// read in order of their segment `id`s.
+    publisher: u64,
     segment: Segment,
     payload: ReadMapping,
     /// Samples of this port the subscriber holds.
@@ -73,7 +74,7 @@ const MAX_OPEN_INTERVAL: u32 = 1024;
 #[derive(Debug)]
 struct Unread {
     id: u64,
-    node: u64,
+    publisher: u64,
     /// Receives since the last try.
     skipped: u32,
     /// Receives to let pass before the next try; `None` for a segment not of this build.
@@ -85,10 +86,11 @@ impl Unread {
         self.interval.is_some_and(|interval| self.skipped >= interval)
     }
 
-    /// True when the port's frames wait for a later open: the later ports of its node wait
-    /// with them. A segment not of this build is never read and holds nothing back.
+    /// True when the port's frames wait for a later open: later ports of the same logical
+    /// publisher wait with them (#761). A segment not of this build is never read and holds
+    /// nothing back.
     fn holds_back(&self, reader: &PortReader) -> bool {
-        self.interval.is_some() && self.node == reader.node && self.id < reader.id
+        self.interval.is_some() && self.publisher == reader.publisher && self.id < reader.id
     }
 }
 
@@ -188,7 +190,7 @@ impl StreamReader {
             .unread
             .iter()
             .filter(|port| port.is_due())
-            .map(|port| (port.id, port.node))
+            .map(|port| (port.id, port.publisher))
             .collect();
         if epoch == ports.epoch && due.is_empty() {
             return Ok(());
@@ -203,17 +205,17 @@ impl StreamReader {
                 *listed_now = is_listed(reader.id);
             }
             ports.unread.retain(|port| is_listed(port.id));
-            for (id, node) in listed {
+            for (id, publisher) in listed {
                 let known = ports.readers.iter().any(|(reader, _)| reader.id == id)
                     || ports.unread.iter().any(|port| port.id == id);
-                if !known && self.open_port(ports, id, node).is_err() {
+                if !known && self.open_port(ports, id, publisher).is_err() {
                     resource_limit = true;
                 }
             }
         }
-        for (id, node) in due {
+        for (id, publisher) in due {
             if ports.unread.iter().any(|port| port.id == id)
-                && self.open_port(ports, id, node).is_err()
+                && self.open_port(ports, id, publisher).is_err()
             {
                 resource_limit = true;
             }
@@ -226,7 +228,8 @@ impl StreamReader {
         Ok(())
     }
 
-    /// The ports of the publisher table, with their nodes, and the epoch they were read at.
+    /// The ports of the publisher table, with their logical publisher ids, and the epoch they
+    /// were read at.
     ///
     /// The table is read with no lock, one entry after another, while writers add and free
     /// entries. A listing during which the epoch moved can show a port without one added
@@ -239,16 +242,16 @@ impl StreamReader {
             let listed = control
                 .publishers()
                 .filter(|entry| matches!(entry.state, PortState::Active | PortState::Retired))
-                .map(|entry| (entry.port, entry.node))
+                .map(|entry| (entry.port, entry.publisher))
                 .collect();
             (control.publisher_epoch() == epoch).then_some((epoch, listed))
         })
     }
 
-    /// Open the segment of the listed port `id` of `node`. A segment that cannot be opened is
-    /// kept as unread and tried again ([`Unread`]); the first failure and the recovery each
-    /// log a line.
-    fn open_port(&self, ports: &mut Ports, id: u64, node: u64) -> Result<(), PortError> {
+    /// Open the segment of the listed port `id` of logical `publisher`. A segment that cannot
+    /// be opened is kept as unread and tried again ([`Unread`]); the first failure and the
+    /// recovery each log a line.
+    fn open_port(&self, ports: &mut Ports, id: u64, publisher: u64) -> Result<(), PortError> {
         let unread = ports.unread.iter().position(|port| port.id == id);
         let control = &self.entry.control;
         let opened =
@@ -256,7 +259,7 @@ impl StreamReader {
         match opened {
             Ok(Some((segment, payload))) => {
                 let reader =
-                    PortReader { id, node, segment, payload, borrowed: AtomicUsize::new(0) };
+                    PortReader { id, publisher, segment, payload, borrowed: AtomicUsize::new(0) };
                 ports.readers.push((Arc::new(reader), true));
                 if let Some(at) = unread {
                     ports.unread.swap_remove(at);
@@ -273,7 +276,7 @@ impl StreamReader {
             }
             Err(PortError::ResourceLimit) => {
                 if unread.is_none() {
-                    ports.unread.push(Unread { id, node, skipped: 0, interval: Some(0) });
+                    ports.unread.push(Unread { id, publisher, skipped: 0, interval: Some(0) });
                 }
                 if !ports.unmapped_logged {
                     ports.unmapped_logged = true;
@@ -289,7 +292,7 @@ impl StreamReader {
                     port.skipped = 0;
                     port.interval = None;
                 } else {
-                    ports.unread.push(Unread { id, node, skipped: 0, interval: None });
+                    ports.unread.push(Unread { id, publisher, skipped: 0, interval: None });
                 }
                 log::warn!(target: "hypha/transport",
                     "hypha_shm: topic '{}': publisher port {id} cannot be read and is skipped", self.entry.topic);
@@ -302,7 +305,7 @@ impl StreamReader {
                         .interval
                         .map(|interval| interval.max(1).saturating_mul(2).min(MAX_OPEN_INTERVAL));
                 } else {
-                    ports.unread.push(Unread { id, node, skipped: 0, interval: Some(1) });
+                    ports.unread.push(Unread { id, publisher, skipped: 0, interval: Some(1) });
                     log::warn!(target: "hypha/transport",
                         "hypha_shm: topic '{}': publisher port {id} cannot be read now; its samples \
                          wait, and it is opened again at later receives", self.entry.topic);
@@ -323,7 +326,7 @@ impl StreamReader {
             let ring = reader.segment.ring(entry.index)?;
             (ring.generation() == entry.generation).then_some((reader, ring))
         };
-        let nodes: Vec<u64> = readers.iter().map(|(reader, _)| reader.node).collect();
+        let publishers: Vec<u64> = readers.iter().map(|(reader, _)| reader.publisher).collect();
         let held: Vec<bool> = readers
             .iter()
             .map(|(reader, _)| ports.unread.iter().any(|port| port.holds_back(reader)))
@@ -332,7 +335,7 @@ impl StreamReader {
         // At most one pop per entry of this subscriber's queue in each port (SHM-R5): a ring
         // that keeps refilling or names no slot of the pool is read again next time.
         let taken = take_in_order(
-            &nodes,
+            &publishers,
             &held,
             entry.depth,
             |at| ring(at).is_some_and(|(_, ring)| !ring.is_empty()),
@@ -472,7 +475,7 @@ fn add_entry(registry: &Registry, settings: EntrySettings<'_>) -> Result<StreamE
                 return Err(cause);
             }
         };
-    let before = control.publishers().map(|entry| entry.port).collect();
+    let before = control.publishers().map(|entry| entry.publisher).collect();
     Ok(StreamEntry {
         session: Arc::clone(session),
         control: Arc::new(control),
@@ -592,12 +595,14 @@ impl Subscriber {
         if limited { Err(PortError::BorrowLimit) } else { Ok(None) }
     }
 
-    /// True when the port that sent `sample` was not yet in the stream's table when this
-    /// subscriber joined it: every frame it sent was owed to the subscriber, from its first.
-    /// The table is changed under the registry lock alone, so the order is exact (SHM-C2).
+    /// True when the logical publisher that sent `sample` was not yet in the stream's table
+    /// when this subscriber joined it: every frame it sent was owed to the subscriber, from its
+    /// first. Growth keeps the same logical publisher id, so a pre-existing publisher that
+    /// grows does not turn into a new one (#761). The table is changed under the registry lock
+    /// alone, so the order is exact (SHM-C2).
     #[must_use]
     pub fn publisher_came_after(&self, sample: &Sample) -> bool {
-        !sample.entry.before.contains(&sample.port.id)
+        !sample.entry.before.contains(&sample.port.publisher)
     }
 
     /// Number of live publishers of every stream this subscriber reads. A publisher whose
