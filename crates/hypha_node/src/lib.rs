@@ -50,9 +50,8 @@ pub use cycle::{
     HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
     HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
     HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
-    HyphaCycleInputMode, HyphaCycleSampleView, HyphaCycleTime, HyphaInputSource,
-    HyphaInputSupervisionRequest, HyphaInputSupervisionResult, HyphaStep, HyphaSupervisionLimits,
-    HyphaSupervisionReport,
+    HyphaCycleInputMode, HyphaCycleTime, HyphaInputSource, HyphaInputSupervisionRequest, HyphaStep,
+    HyphaSupervisionLimits, HyphaSupervisionReport,
 };
 
 pub use fieldbus::{

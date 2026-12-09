@@ -35,9 +35,9 @@ fn with_output(triggered: bool, per_step: u32) -> HyphaStepCycle {
 fn latest_input(port_name: &str) -> StepInputSpec<'_> {
     StepInputSpec {
         options: HyphaCycleBindingOptions {
-            mode: HyphaCycleInputMode::Latest as u32,
+            mode: HyphaCycleInputMode::Latest,
             max_samples_per_iteration: 4,
-            optional: 0,
+            optional: false,
         },
         port_name,
         from_param: false,
@@ -184,7 +184,7 @@ fn a_sample_a_step_rejects_stays_rejected_in_the_steps_after_it() {
     // The runtime applied the rejection when the step ended: before any next capture, its
     // view of the input holds the older sample too.
     let between = cycle.set_input_stale(0).expect("the view between steps");
-    assert_eq!((between.held.has_held, between.held.held_sequence), (1, 0));
+    assert_eq!((between.held.has_held, between.held.held_sequence), (true, 0));
 
     // No delivery since: the next step still holds the older sample, not the rejected one.
     let mut next = None;
@@ -195,7 +195,7 @@ fn a_sample_a_step_rejects_stays_rejected_in_the_steps_after_it() {
             true
         })
         .expect("the next step");
-    assert_eq!(next, Some((1, 0)));
+    assert_eq!(next, Some((true, 0)));
 }
 
 #[test]

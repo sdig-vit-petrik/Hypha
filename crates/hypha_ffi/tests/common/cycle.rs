@@ -64,7 +64,7 @@ pub(crate) unsafe fn tick(
         Ok(opened) => opened,
         Err(status) => return status,
     };
-    let answer = start.time.map_or(HyphaStatus::Ok, |time| work(step, &time));
+    let answer = start.time.map_or(HyphaStatus::Ok, |time| work(step, &time.into()));
     // SAFETY: as the caller promises.
     unsafe { cycle_tick_close(cycle, step, answer) }
 }

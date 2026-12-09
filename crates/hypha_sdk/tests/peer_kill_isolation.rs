@@ -326,19 +326,15 @@ fn bind_supervised_input(
     let source = safe::input_source_create(set, Some(subscriber)).map_err(|(error, _)| error);
     let source = source.expect("input source");
     let latest = HyphaCycleBindingOptions {
-        mode: HyphaCycleInputMode::Latest as u32,
+        mode: HyphaCycleInputMode::Latest,
         max_samples_per_iteration: 0,
-        optional: 0,
+        optional: false,
     };
     let binding = safe::cycle_bind_input(set, cycle, &source, &latest).expect("input bound");
-    // The function reads the node and the port name from its own arguments.
     let request = HyphaInputSupervisionRequest {
-        node: std::ptr::null(),
-        name: std::ptr::null(),
-        name_len: 0,
-        unsupervised: 0,
-        check_stagnation: 0,
-        takes_topic: 0,
+        unsupervised: false,
+        check_stagnation: false,
+        takes_topic: false,
     };
     let attached = safe::cycle_bind_input_supervision(set, cycle, node, &request, port, binding);
     assert!(attached.expect("supervision bound").is_some(), "the silence limit of '{port}'");

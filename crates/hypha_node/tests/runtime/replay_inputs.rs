@@ -23,7 +23,7 @@ const NANOS: i64 = 1_000_000;
 const OK: i32 = 0;
 const GAP: i32 = Error::SequenceGap as i32;
 const LATEST: HyphaCycleBindingOptions =
-    HyphaCycleBindingOptions { mode: Latest as u32, max_samples_per_iteration: 1, optional: 0 };
+    HyphaCycleBindingOptions { mode: Latest, max_samples_per_iteration: 1, optional: false };
 
 /// A queued (`Arrivals`) binding that takes up to `per_step` samples a step.
 fn queued(per_step: usize) -> HyphaCycleBindingOptions {
@@ -426,7 +426,7 @@ fn a_replay_loss_fails_the_run_unless_the_input_is_advisory_and_is_always_counte
     // A four-deep queue: sixteen sends stamped after the deadlines that ran overflow it.
     // (case, binding, the run's status)
     let required = |mode, per_step| options(mode, per_step);
-    let advisory = HyphaCycleBindingOptions { optional: 1, ..queued(64) };
+    let advisory = HyphaCycleBindingOptions { optional: true, ..queued(64) };
     for (case, bind, expected) in [
         ("a required queued input", required(Queued, 64), GAP),
         ("a required latest input", required(Latest, 1), GAP),

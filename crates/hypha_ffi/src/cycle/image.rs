@@ -11,6 +11,7 @@ use crate::boundary::handle_mut;
 use crate::boundary::{require_non_null, try_guard, write_out};
 use crate::step_cycle::harness;
 use crate::waitset::waitset_here;
+use hypha_node::HyphaStep;
 use hypha_node::last_error::{clear, refuse};
 use hypha_node::safe::{
     CycleId, EmissionView, HyphaStepCycle, HyphaWaitSet, ImageView, WaitSetId, cycle_step_access,
@@ -19,7 +20,8 @@ use hypha_node::safe::{
     image_sample, mint_token, token_was_minted,
 };
 use hypha_node::status::HyphaStatus;
-use hypha_node::{HyphaCycleBindingView, HyphaCycleSampleView, HyphaStep};
+
+use super::types::{HyphaCycleBindingView, HyphaCycleSampleView};
 
 /// Where the views of an open step come from.
 #[derive(Clone, Copy)]
@@ -348,7 +350,7 @@ pub unsafe extern "C" fn hypha_cycle_image_binding(
         require_non_null(out)?;
         let binding = with_step(step, |image, _| image_binding(image, binding_index))??;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, binding) }
+        unsafe { write_out(out, binding.into()) }
     })
 }
 
@@ -373,7 +375,7 @@ pub unsafe extern "C" fn hypha_cycle_image_reject_sample(
         let binding =
             with_step(step, |image, _| image_reject_sample(image, binding_index, sequence))??;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, binding) }
+        unsafe { write_out(out, binding.into()) }
     })
 }
 

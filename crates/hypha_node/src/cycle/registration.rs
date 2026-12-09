@@ -53,20 +53,15 @@ pub fn cycle_snapshots(set: &HyphaWaitSet, cycle: CycleId) -> Result<Arc<CycleSn
 pub(super) fn capture_options(
     selected: &HyphaCycleBindingOptions,
 ) -> Result<hypha_cycle::BindingOptions, Error> {
-    let (mode, share) = match HyphaCycleInputMode::try_from(selected.mode) {
-        Ok(HyphaCycleInputMode::Latest) => {
-            (hypha_cycle::CaptureMode::Latest, selected.max_samples_per_iteration)
-        }
-        Ok(HyphaCycleInputMode::Queued) => {
-            (hypha_cycle::CaptureMode::Queued, selected.max_samples_per_iteration)
-        }
+    let share = selected.max_samples_per_iteration;
+    let (mode, share) = match selected.mode {
+        HyphaCycleInputMode::Latest => (hypha_cycle::CaptureMode::Latest, share),
+        HyphaCycleInputMode::Queued => (hypha_cycle::CaptureMode::Queued, share),
         // Newest only: a share of one; the older pending samples are work-limit drops. A
         // trigger takes one sample per step whatever its share; the schedule passes the
         // older ones.
-        Ok(HyphaCycleInputMode::Newest) if selected.max_samples_per_iteration > 0 => {
-            (hypha_cycle::CaptureMode::Queued, 1)
-        }
-        Ok(HyphaCycleInputMode::Newest) | Err(()) => return Err(Error::InvalidArgument),
+        HyphaCycleInputMode::Newest if share > 0 => (hypha_cycle::CaptureMode::Queued, 1),
+        HyphaCycleInputMode::Newest => return Err(Error::InvalidArgument),
     };
     Ok(hypha_cycle::BindingOptions {
         mode,
@@ -121,10 +116,10 @@ pub(crate) fn bind_input(
     crate::locked(&cycle.snapshots.last_step).bindings.push(HyphaCycleBindingView::default());
     registration.input_options.push(selected);
     registration.port_names.push(String::new());
-    let role = if selected.optional == 0 {
-        hypha_core::introspection::InputRole::Required
-    } else {
+    let role = if selected.optional {
         hypha_core::introspection::InputRole::Optional
+    } else {
+        hypha_core::introspection::InputRole::Required
     };
     let subscriber_row = input.inner.subscriber.as_deref().map(|s| s.introspection.id());
     registration.input_rows.push(IntrospectionRow::new(
@@ -408,7 +403,7 @@ fn newest_triggers(registration: &CycleStep) -> Result<hypha_cycle::TriggerPorts
         registration
             .input_options
             .get(*index)
-            .is_some_and(|options| options.mode == HyphaCycleInputMode::Newest as u32)
+            .is_some_and(|options| options.mode == HyphaCycleInputMode::Newest)
     };
     let triggers = registration.runtime.triggers().iter().enumerate();
     let ports = triggers.filter(|(_, index)| newest(index)).map(|(port, _)| port);

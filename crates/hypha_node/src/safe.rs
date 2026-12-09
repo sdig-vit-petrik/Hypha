@@ -71,7 +71,7 @@ pub use hypha_core::port::{
     topic_matches_pattern,
 };
 pub use hypha_core::{locked, message, parameters};
-pub use hypha_cycle::ResolvedIdentity;
+pub use hypha_cycle::{HistorySample, ResolvedIdentity};
 pub use hypha_msgdef as msgdef;
 pub use hypha_msgs as msgs;
 #[cfg(target_os = "linux")]

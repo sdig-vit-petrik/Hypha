@@ -87,7 +87,7 @@ impl Rig {
                     now: time.callback_start_nanos,
                     stamp: time.message_stamp_nanos,
                     samples: report.sample_count,
-                    at_deadline: time.at_deadline != 0,
+                    at_deadline: time.at_deadline,
                     stale: report.verdict == HYPHA_CYCLE_VERDICT_STALE,
                 },
             );

@@ -79,11 +79,8 @@ fn a_refused_frame_is_counted_and_never_reaches_the_step_of_either_drain() {
             .expect("a source");
         let (verdicts, steps) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicU64::new(0)));
         let cycle = safe::cycle_create(set, "refused", 10_000_000).expect("a cycle");
-        let options = HyphaCycleBindingOptions {
-            mode: mode as u32,
-            max_samples_per_iteration: 1,
-            optional: 0,
-        };
+        let options =
+            HyphaCycleBindingOptions { mode, max_samples_per_iteration: 1, optional: false };
         safe::cycle_bind_input(set, cycle, &input, &options).expect("an input");
         safe::cycle_commit(set, cycle).expect("a commit");
 

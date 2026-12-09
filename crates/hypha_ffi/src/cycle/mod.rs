@@ -6,16 +6,17 @@ use std::sync::{Arc, Weak};
 use crate::boundary::{borrow_str, read_in, try_guard, write_out};
 use crate::replay::{cycle_expect_participant, cycle_set_clock_driver};
 use crate::waitset::{ClaimedWaitSet, waitset_here};
+use hypha_node::HyphaStep;
 use hypha_node::last_error::refuse;
 use hypha_node::safe::{
     CallbackAction, CycleId, CycleSnapshots, Error, HyphaWaitSet, StepStart, WaitSetShared,
     cycle_binding, cycle_health, cycle_step_close, cycle_step_open, mint_token,
 };
 use hypha_node::status::HyphaStatus;
-use hypha_node::{HyphaClockDriverOptions, HyphaCycleBindingView, HyphaCycleHealth, HyphaStep};
 
 mod image;
 mod registration;
+mod types;
 
 pub(crate) use image::{
     OpenStep, close_step, close_steps_of, close_steps_of_cycle, close_steps_of_harness, open_step,
@@ -32,6 +33,12 @@ pub use registration::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
     hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_set_class_based,
     hypha_cycle_set_trigger, hypha_input_source_create, hypha_input_source_destroy,
+};
+pub use types::{
+    HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
+    HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
+    HyphaCycleInputMode, HyphaCycleSampleView, HyphaCycleTime, HyphaInputSupervisionRequest,
+    HyphaInputSupervisionResult, HyphaSupervisionLimits, HyphaSupervisionReport,
 };
 
 /// One cycle registration. Opaque to callers.
@@ -141,7 +148,7 @@ pub unsafe extern "C" fn hypha_cycle_set_clock_driver(
     try_guard(|| {
         // SAFETY: `options` is null or points to an initialised value (`# Safety` of this
         // function).
-        let options = unsafe { read_in(options) }?;
+        let options = unsafe { read_in(options) }?.into();
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let target = unsafe { CycleTarget::of(cycle) }?;
         // SAFETY: the handle `cycle` was read from stays live for the call (`# Safety` of this
@@ -190,7 +197,7 @@ pub unsafe extern "C" fn hypha_cycle_health(
         // SAFETY: `cycle` is null or a live cycle handle (`# Safety` of this function).
         let snapshots = unsafe { snapshots_of(cycle) }?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, cycle_health(snapshots)) }
+        unsafe { write_out(out, cycle_health(snapshots).into()) }
     })
 }
 
@@ -211,7 +218,7 @@ pub unsafe extern "C" fn hypha_cycle_binding(
         let snapshots = unsafe { snapshots_of(cycle) }?;
         let snapshot = cycle_binding(snapshots, binding_index)?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, snapshot) }
+        unsafe { write_out(out, snapshot.into()) }
     })
 }
 

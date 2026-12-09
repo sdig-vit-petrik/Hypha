@@ -171,7 +171,7 @@ fn latch(view: &mut EmissionView<'_, '_>, error: Error) -> Error {
 }
 
 /// Sample `sample_index` of input `binding_index` in the step's image, borrowed for the
-/// step: its payload reads with `with_bytes`; `HyphaCycleSampleView::from` makes its C view.
+/// step: its payload reads with `with_bytes`; `hypha_ffi` makes its C view.
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown binding; `NotAvailable` for an index past the

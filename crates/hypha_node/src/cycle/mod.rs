@@ -15,9 +15,7 @@ pub use image::{
     emission_send, emission_set_deadline, image_alive, image_binding, image_held,
     image_reject_sample, image_sample,
 };
-pub use input_supervision::{
-    HyphaInputSupervisionRequest, HyphaInputSupervisionResult, cycle_bind_input_supervision,
-};
+pub use input_supervision::{HyphaInputSupervisionRequest, cycle_bind_input_supervision};
 pub use registration::{
     cycle_bind_input, cycle_bind_output, cycle_commit, cycle_create, cycle_destroy,
     cycle_set_class_based, cycle_set_trigger, cycle_snapshots,
@@ -30,8 +28,7 @@ pub use types::{
     HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
     HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
     HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
-    HyphaCycleInputMode, HyphaCycleSampleView, HyphaCycleTime, HyphaStep, HyphaSupervisionLimits,
-    HyphaSupervisionReport,
+    HyphaCycleInputMode, HyphaCycleTime, HyphaStep, HyphaSupervisionLimits, HyphaSupervisionReport,
 };
 
 pub(crate) use source::CycleInputSource;

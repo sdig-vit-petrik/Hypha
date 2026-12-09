@@ -2,7 +2,7 @@
 //! refuses while its `WaitSet` runs is in `waitset_refusals.rs`. The trigger rules of one
 //! capture are tested in `hypha_cycle` (`tests/trigger_capture.rs`) and the port tables in `hypha_cycle` (`tests/port_limits.rs`).
 
-use hypha_node::cycle::{HyphaCycleBindingOptions, HyphaCycleInputMode};
+use hypha_node::cycle::HyphaCycleInputMode;
 use hypha_node::safe::{self, CallbackAction, Error, HyphaWaitSet};
 
 use crate::common::{Bus, Cycle, MS, cycle, source, try_cycle};
@@ -118,21 +118,7 @@ fn a_cycle_is_created_with_a_unique_name_and_a_period_in_range() {
 #[test]
 fn an_input_or_output_binding_refuses_what_the_cycle_cannot_run() {
     use Error::{InvalidArgument, InvalidState, ResourceLimit};
-    let cases: [Case; 7] = [
-        (
-            "an unknown input mode",
-            "",
-            |_, set| {
-                let cycle = cycle(set, 10 * MS);
-                let mode = HyphaCycleBindingOptions {
-                    mode: u32::MAX,
-                    max_samples_per_iteration: 1,
-                    optional: 0,
-                };
-                safe::cycle_bind_input(set, cycle.id, &source(set, None), &mode).map(drop)
-            },
-            Err(InvalidArgument),
-        ),
+    let cases: [Case; 6] = [
         (
             "a newest input that keeps no sample",
             "",
@@ -442,7 +428,7 @@ fn a_supervision_bind_attaches_the_limits_its_port_table_gives() {
         let index = cycle.bind(set, &input, Latest, 1).expect("an input");
         let bound = bus.supervise(set, &cycle, index, port, checks);
         let part = expected.as_ref().err().map_or("", |(_, part)| *part);
-        let bound = bound.map(|result| result.map(|attached| attached.attached));
+        let bound = bound.map(|result| result.map(|_| 1));
         let named = |reason: String| if reason.contains(part) { part } else { "another reason" };
         assert_eq!(bound.map_err(|(error, reason)| (error, named(reason))), expected, "{case}");
     }

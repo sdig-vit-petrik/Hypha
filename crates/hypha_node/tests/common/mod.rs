@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use hypha_node::cycle::{
     HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleInputMode,
-    HyphaInputSupervisionRequest, HyphaInputSupervisionResult,
+    HyphaInputSupervisionRequest, HyphaSupervisionLimits,
 };
 use hypha_node::safe::{
     self, CallbackAction, CycleId, CycleSnapshots, Declaration, Error, HyphaInputSource, HyphaNode,
@@ -194,7 +194,7 @@ impl Bus {
         index: u32,
         port: &str,
         checks: (bool, bool),
-    ) -> Result<Option<HyphaInputSupervisionResult>, (Error, String)> {
+    ) -> Result<Option<HyphaSupervisionLimits>, (Error, String)> {
         supervise_port(&self.node, set, cycle.id, index, port, checks)
     }
 
@@ -223,14 +223,11 @@ pub(crate) fn supervise_port(
     index: u32,
     port: &str,
     checks: (bool, bool),
-) -> Result<Option<HyphaInputSupervisionResult>, (Error, String)> {
+) -> Result<Option<HyphaSupervisionLimits>, (Error, String)> {
     let request = HyphaInputSupervisionRequest {
-        node: std::ptr::null(),
-        name: std::ptr::null(),
-        name_len: 0,
-        unsupervised: u8::from(!checks.0),
-        check_stagnation: u8::from(checks.1),
-        takes_topic: 1,
+        unsupervised: !checks.0,
+        check_stagnation: checks.1,
+        takes_topic: true,
     };
     safe::cycle_bind_input_supervision(set, cycle, node, &request, port, index)
 }
@@ -293,7 +290,7 @@ pub(crate) fn source(
 
 /// The binding options of a required input in `mode` that takes `per_step` samples a step.
 pub(crate) fn options(mode: HyphaCycleInputMode, per_step: usize) -> HyphaCycleBindingOptions {
-    HyphaCycleBindingOptions { mode: mode as u32, max_samples_per_iteration: per_step, optional: 0 }
+    HyphaCycleBindingOptions { mode, max_samples_per_iteration: per_step, optional: false }
 }
 
 /// A cycle of a test: its id, the snapshots its binding views come from, and its steps.

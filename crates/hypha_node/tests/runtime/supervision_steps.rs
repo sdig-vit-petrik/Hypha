@@ -239,14 +239,14 @@ fn a_rejection_reaches_the_cycle_report_and_steps_that_call_nothing_keep_it() {
     let mut rig = Rig::new("sup_reject", "silence_ms = 1000\n");
     rig.send();
     assert!(rig.slices_until(|_| {}, |ticks| ticks.iter().any(|tick| tick.received > 0)));
-    assert_eq!(rig.cycle.binding(0).held.has_held, 1, "the step holds the sample");
+    assert!(rig.cycle.binding(0).held.has_held, "the step holds the sample");
     let flags = Arc::clone(&rig.flags);
     flags.reject.store(true, Ordering::SeqCst);
     let rejected = |_: &[Tick]| !flags.reject.load(Ordering::SeqCst);
     assert!(rig.slices_until(|_| {}, rejected), "the step never ran");
-    assert_eq!(rig.cycle.binding(0).held.has_held, 0, "the runtime applies the rejection");
+    assert!(!rig.cycle.binding(0).held.has_held, "the runtime applies the rejection");
     for _ in 0..3 {
         rig.slice();
     }
-    assert_eq!(rig.cycle.binding(0).held.has_held, 0, "a step that calls nothing keeps it");
+    assert!(!rig.cycle.binding(0).held.has_held, "a step that calls nothing keeps it");
 }

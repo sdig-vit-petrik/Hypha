@@ -537,7 +537,7 @@ fn log_judgement_events(
         }
         let port = port_names.get(index).map_or("", String::as_str);
         let subject = input_subject(cycle_name, port, &source.topic);
-        let advisory = input_options.get(index).is_some_and(|options| options.optional != 0);
+        let advisory = input_options.get(index).is_some_and(|options| options.optional);
         let (level, text) = hypha_cycle::judgement_line(&subject, event, advisory);
         log::log!(target: "hypha", level, "hypha: {text}");
     }
@@ -565,9 +565,9 @@ fn report_replay_fidelity(
         let (new_losses, line) = fidelity.record(&source.topic, lost, missing_total, now);
         // A queued input with nothing new before the cut is a sparse input: only a
         // latest binding is warned of.
-        let latest = input_options.get(index).is_some_and(|options| {
-            options.mode == super::types::HyphaCycleInputMode::Latest as u32
-        });
+        let latest = input_options
+            .get(index)
+            .is_some_and(|options| options.mode == super::types::HyphaCycleInputMode::Latest);
         let history = source.history.as_ref().filter(|_| latest);
         let short_warning = history.and_then(|history| {
             let history = crate::locked(history);
@@ -582,7 +582,7 @@ fn report_replay_fidelity(
         drop(fidelity);
         // An advisory input does not count for the node (#402): its losses are warned of,
         // as a TF input's are, whose buffer keeps the newest transforms anyway.
-        let advisory = input_options.get(index).is_some_and(|options| options.optional != 0);
+        let advisory = input_options.get(index).is_some_and(|options| options.optional);
         lost_any |= new_losses > 0 && !advisory;
         match (line, losses) {
             (Some(text), Losses::Fail) if advisory => {
@@ -702,10 +702,10 @@ fn abi_time(time: CycleTime) -> HyphaCycleTime {
         capture_steady_nanos: time.capture_steady_nanos,
         elapsed_nanos: time.elapsed_nanos.unwrap_or(0),
         missed_periods: time.missed_periods,
-        has_elapsed: u8::from(time.elapsed_nanos.is_some()),
-        at_deadline: u8::from(time.trigger_step.is_some_and(hypha_cycle::TriggerStep::is_deadline)),
+        has_elapsed: time.elapsed_nanos.is_some(),
+        at_deadline: time.trigger_step.is_some_and(hypha_cycle::TriggerStep::is_deadline),
         message_stamp_nanos: time.message_stamp_nanos.unwrap_or(0),
-        message_stamp_valid: u8::from(time.message_stamp_valid),
+        message_stamp_valid: time.message_stamp_valid,
     }
 }
 
@@ -749,7 +749,7 @@ pub(super) fn binding_view(
     supervision: Option<&hypha_cycle::Supervision>,
 ) -> HyphaCycleBindingView {
     let wired = input.is_some_and(|source| source.history.is_some());
-    let advisory = options.is_some_and(|options| options.optional != 0);
+    let advisory = options.is_some_and(|options| options.optional);
     let counts = wired && !advisory;
     // A transport gap is a lost sample only for a binding that needs every one,
     // or any binding in replay.
@@ -770,13 +770,13 @@ pub(super) fn binding_view(
         },
         held: HyphaCycleHeldReport {
             received_total: held.received_total,
-            has_held: u8::from(held.held_sequence.is_some()),
+            has_held: held.held_sequence.is_some(),
             held_sequence: held.held_sequence.unwrap_or(0),
         },
         supervision: supervision.map_or_else(HyphaSupervisionReport::default, |state| {
             HyphaSupervisionReport { faults: state.faults() }
         }),
-        ok: u8::from(capture.ok(counts, supervision)),
+        ok: capture.ok(counts, supervision),
         age_nanos: capture.age_nanos,
     }
 }

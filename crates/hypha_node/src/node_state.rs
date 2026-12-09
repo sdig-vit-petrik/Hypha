@@ -133,7 +133,7 @@ fn judged_from(
         data_type: subscriber.data_type.clone(),
         md5: subscriber.md5.clone(),
         verdict: verdict_code(health.capture.verdict),
-        ok: view.ok != 0,
+        ok: view.ok,
         age_nanos: view.age_nanos,
         stagnant: faults & HYPHA_FAULT_STAGNANT != 0,
         dropped: health.overrun_total.wrapping_add(health.work_limit_drops_total),
