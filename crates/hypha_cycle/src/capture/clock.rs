@@ -111,8 +111,7 @@ pub(super) fn value_usable_within(
         return false;
     }
     let age = now_nanos.saturating_sub(transport_sent_nanos);
-    let has_limit = silence_nanos != 0;
-    !has_limit || age <= silence_nanos
+    !crate::supervision::beyond_limit(age, silence_nanos)
 }
 
 /// The accepted count that `clock` admits, less the samples a reader rejected. A replay

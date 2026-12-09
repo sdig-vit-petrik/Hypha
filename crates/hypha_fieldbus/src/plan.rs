@@ -23,7 +23,8 @@ use crate::field::{Endianness, FieldCodec, Num, ScalarType, copy_swapped};
 use crate::manifest::{Integrity, Route, RouteField, check_alive, check_layout, crc_ranges};
 use crate::ros::{RosProgram, Slots, packed_fields};
 use crate::schema::RosSchema;
-use crate::supervision::{Health, Supervisor};
+use hypha_cycle::port_limits::limit_nanos;
+use hypha_cycle::{Supervision, SupervisionLimits, beyond_limit, elapsed_since};
 
 /// How one mapped field of a received dataset reaches the ROS 1 message.
 #[derive(Debug, Clone, Copy)]
@@ -78,6 +79,75 @@ struct MessageCrcPlan {
     covered: Range<usize>,
 }
 
+/// What the supervision says about a bus input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Health {
+    /// Every check holds.
+    Fresh = 0,
+    /// No message was accepted yet.
+    Waiting = 1,
+    /// The last accepted message is older than `silence_ms`.
+    Silent = 2,
+    /// The alive field kept one value for longer than `stagnation_ms`.
+    Stagnant = 3,
+}
+
+/// The range of a supervision limit, as a refusal says it.
+pub const LIMIT_RANGE: &str = "a supervision limit is 0 (no check) or 1 ms to one hour";
+
+/// The supervision of a route's bus input: the cycle's one supervisor
+/// ([`hypha_cycle::Supervision`]), told of each accepted message. Silence counts from the
+/// last arrival.
+#[derive(Debug, Clone)]
+struct InputSupervision {
+    supervision: Supervision,
+    last_arrival: Option<i64>,
+    /// The messages accepted, which tell the supervisor that one arrived.
+    accepted: u64,
+}
+
+impl InputSupervision {
+    const fn new(limits: SupervisionLimits) -> Self {
+        Self { supervision: Supervision::new(limits), last_arrival: None, accepted: 0 }
+    }
+
+    /// One message accepted at `now`, with the alive field's value.
+    fn observe(&mut self, now: i64, alive: Option<Num>) {
+        self.accepted = self.accepted.wrapping_add(1);
+        self.last_arrival = Some(now);
+        self.supervision.on_capture(now, self.accepted, false);
+        if let Some(value) = alive {
+            self.supervision.on_alive(alive_bits(value));
+        }
+    }
+
+    /// The health at `now`.
+    fn health(&self, now: i64) -> Health {
+        let Some(arrival) = self.last_arrival else {
+            return Health::Waiting;
+        };
+        let silence = self.supervision.limits().silence_nanos;
+        if elapsed_since(arrival, now).is_some_and(|elapsed| beyond_limit(elapsed, silence)) {
+            Health::Silent
+        } else if self.supervision.stagnant_at(now) {
+            Health::Stagnant
+        } else {
+            Health::Fresh
+        }
+    }
+}
+
+/// The alive field's value as the bits the supervisor compares: one route's field has one
+/// type, so equal bits are an unchanged value.
+const fn alive_bits(value: Num) -> u64 {
+    match value {
+        Num::Unsigned(value) => value,
+        Num::Signed(value) => value.cast_unsigned(),
+        Num::Float(value) => value.to_bits(),
+    }
+}
+
 /// The compiled plan of one route, with the supervision state of its bus input.
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -92,7 +162,7 @@ pub struct Plan {
     crc: Option<CrcPlan>,
     message_crc: Option<MessageCrcPlan>,
     alive_field: Option<usize>,
-    supervisor: Supervisor,
+    supervisor: InputSupervision,
 }
 
 impl Plan {
@@ -100,8 +170,8 @@ impl Plan {
     /// `stagnation_ms` supervise the input of [`Plan::execute_tx`]; zero turns one off.
     ///
     /// # Errors
-    /// [`ConfigError`] when the schema's type is not the route's, or a field's
-    /// path is not a number field of the message.
+    /// [`ConfigError`] when the schema's type is not the route's, a field's path is not a
+    /// number field of the message, or a limit is neither 0 nor 1 ms to one hour.
     pub fn compile(
         route: &Route,
         schema: RosSchema,
@@ -109,6 +179,14 @@ impl Plan {
         stagnation_ms: u32,
     ) -> Result<Self, ConfigError> {
         let context = format!("route `{}`", route.name);
+        let limit = |millis: u32| {
+            limit_nanos(i64::from(millis))
+                .ok_or_else(|| invalid(format!("{context}: {LIMIT_RANGE}, not {millis} ms")))
+        };
+        let limits = SupervisionLimits {
+            silence_nanos: limit(silence_ms)?,
+            stagnation_nanos: limit(stagnation_ms)?,
+        };
         if !route.msg_type.is_empty() && schema.data_type != route.msg_type {
             return Err(invalid(format!(
                 "{context}: the topic carries {}, the route names {}",
@@ -159,7 +237,7 @@ impl Plan {
             crc,
             message_crc,
             alive_field,
-            supervisor: Supervisor::new(silence_ms, stagnation_ms, alive_field.is_some()),
+            supervisor: InputSupervision::new(limits),
         })
     }
 

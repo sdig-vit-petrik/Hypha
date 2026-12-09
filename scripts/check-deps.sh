@@ -20,7 +20,7 @@ RULES=(
     "hypha_ffi      -"
     "hypha_node     hypha_replay hypha_ffi hypha_sdk hypha_tools"
     "hypha_sdk      hypha_tools hypha_ros_bridge"
-    "hypha_cycle    hypha_node hypha_replay hypha_ffi"
+    "hypha_cycle    hypha_node hypha_replay hypha_ffi hypha_fieldbus"
     "hypha_fieldbus hypha_node"
     "hypha_testing_mcap -"
     "hypha_replay   hypha_ffi hypha_sdk hypha_node"
@@ -38,7 +38,7 @@ LEAF_CRATES=(
 # package        the workspace crates it may depend on (a dev-dependency: after "dev:")
 ONLY_RULES=(
     "hypha_cycle    hypha_core hypha_time hypha_wire"
-    "hypha_fieldbus hypha_msgdef hypha_wire"
+    "hypha_fieldbus hypha_cycle hypha_msgdef hypha_wire"
     "hypha_sdk      hypha_node hypha_replay dev:hypha_testkit"
     "hypha_replay   hypha_core hypha_cycle hypha_msgs hypha_node hypha_time hypha_wire dev:hypha_msgdef"
     "hypha_shm      hypha_core hypha_msgdef hypha_sys hypha_time hypha_wire dev:hypha_testkit dev:hypha_log"

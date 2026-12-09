@@ -403,7 +403,8 @@ The parameter file cannot switch supervision off, and code sets no limit value:
   `hypha: cycle '<cycle>': input '<port>': missing key 'silence_ms': an input needs a limit, 0 for none, or the tag hypha::unsupervised: NotAvailable`.
 - A limit is 0 (none) or 1 ms to 3600 s. A value outside
   fails `start()`; nothing is clamped. The limit is inclusive: a value exactly `silence_ms` old is
-  usable.
+  usable, and an alive value unchanged for exactly `stagnation_ms` is not stagnant. A gateway route
+  uses the same range and edge ([gateway.md](../gateway.md)).
 - An unknown key fails `start()`, naming port and key. Known keys: `topic`, `silence_ms`,
   `stagnation_ms` with `setAlive()`, and any key the application read before `start()` (section 9,
   port tables).
