@@ -51,7 +51,7 @@ checked. `preallocate` uses `fcntl(F_PREALLOCATE)`: it reserves bytes for the fi
   streams/<key>/p<id>      a publisher's segment: slot masks, rings, payload slots
   graph, graph.d/<id>      the domain graph event: an epoch, and a mark for each watcher
   waitsets/<id>.bell       a WaitSet's bell: one page with its wait word
-  schemas/<topic hex>/<hash>  schema records
+  schemas/<topic md5>_<hash>  schema records
 ```
 
 `<key>` is the hex MD5 of the stream's service name (`odom@<hash>`): a topic name may hold

@@ -181,14 +181,15 @@ fn schema_stays_resolvable_while_a_subscriber_holds_the_topic() {
     assert!(lookup(&transport, &topic, &spec.md5).expect("schema call after drop").is_some());
 
     // The last endpoint of the stream takes its record with it.
-    let topic_dir = hypha_shm::schema_file_path(&topic, 0)
-        .expect("schema path")
-        .parent()
-        .expect("topic directory")
-        .to_path_buf();
-    assert!(topic_dir.exists(), "the record is on disk while the topic is open");
+    let schema_hash = hypha_wire::schema_hash_from_md5(&spec.md5).expect("valid MD5");
+    let record_path = hypha_shm::schema_file_path(&topic, schema_hash).expect("schema path");
+    assert!(record_path.exists(), "the record is on disk while the topic is open");
     drop(subscriber);
-    assert!(!topic_dir.exists(), "{} is left after the last endpoint closed", topic_dir.display());
+    assert!(
+        !record_path.exists(),
+        "{} is left after the last endpoint closed",
+        record_path.display()
+    );
     assert_eq!(lookup(&transport, &topic, &spec.md5).expect("schema call"), None);
 }
 
@@ -200,13 +201,13 @@ fn a_closed_topic_leaves_no_schema_record() {
         .with_type("std_msgs/String")
         .with_md5("d9d213e8c146065ec958333c617eb1a6")
         .with_definition("uint32 value");
-    let path = hypha_shm::schema_file_path(&topic, 0).expect("schema path");
-    let topic_dir = path.parent().expect("topic directory").to_path_buf();
+    let schema_hash = hypha_wire::schema_hash_from_md5(&spec.md5).expect("valid MD5");
+    let record_path = hypha_shm::schema_file_path(&topic, schema_hash).expect("schema path");
 
     let publisher = transport.publish(&spec).expect("publisher");
-    assert!(topic_dir.exists(), "the publisher wrote its record");
+    assert!(record_path.exists(), "the publisher wrote its record");
     drop(publisher);
-    assert!(!topic_dir.exists(), "{} is left after the publisher closed", topic_dir.display());
+    assert!(!record_path.exists(), "{} is left after the publisher closed", record_path.display());
 }
 
 #[test]

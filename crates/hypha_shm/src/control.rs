@@ -95,7 +95,7 @@ impl Control {
             let policy = qos::creation_policy(&stream.topic, request);
             write_segment(&directory, &name, stream, &policy, creator)?;
         }
-        let control = Self::open(&directory)?.ok_or(PortError::NotAvailable)?;
+        let mut control = Self::open(&directory)?.ok_or(PortError::NotAvailable)?;
         if control.name != name {
             return Err(corrupted(
                 &path,
@@ -105,6 +105,18 @@ impl Control {
         if let Some(reason) =
             qos::stamp_mismatch(&stream.topic, request, &control.policy, Some(&control.creator))
         {
+            // A dead node's sole stream must not block a live node with a new policy (#773).
+            if may_create {
+                control.reclaim_dead(registry);
+                if !control.has_ports() {
+                    let _ = std::fs::remove_dir_all(&directory);
+                    let _ = crate::schema::remove_record_locked(registry, stream);
+                    let policy = qos::creation_policy(&stream.topic, request);
+                    write_segment(&directory, &name, stream, &policy, creator)?;
+                    control = Self::open(&directory)?.ok_or(PortError::NotAvailable)?;
+                    return Ok(control);
+                }
+            }
             log::error!(target: "hypha/transport", "hypha_shm: {reason}");
             return Err(PortError::QosMismatch);
         }
@@ -131,6 +143,9 @@ impl Control {
         let identity = (metadata.dev(), metadata.ino());
         let len = metadata.len();
         let len = usize::try_from(len).map_err(|_| corrupted(path, "is too large"))?;
+        if len < control::HEADER_WORDS.saturating_mul(WORD) {
+            return Err(corrupted(path, "is too short"));
+        }
         let map = AtomicMapping::map(file, 0, len)
             .map_err(|cause| failed("cannot map a control segment", cause))?;
         let header = map
@@ -440,6 +455,15 @@ impl Control {
         self.publishers().next().is_some() || self.subscribers().next().is_some()
     }
 
+    /// Remove this stream's directory under the registry write lock when it holds no port
+    /// (#764): rolls back a stream created by an endpoint whose setup then failed.
+    pub(crate) fn remove_if_empty(&self, _registry: &Registry) {
+        if self.is_current() && !self.has_ports() {
+            crate::registry::step();
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
     /// Remove every port of node `node` under the locked registry: the ports of a dead
     /// node (§5.3). Returns the publisher ports removed, whose segments the caller unlinks.
     pub(crate) fn remove_node(&self, registry: &Registry, node: u64) -> Vec<u64> {
@@ -509,7 +533,8 @@ fn write_segment(
         .create(directory)
         .map_err(|cause| failed("cannot create a stream directory", cause))?;
     let temporary = directory.join("ctl.new");
-    let mut file = open_private(&temporary, true)
+    let _ = std::fs::remove_file(&temporary);
+    let mut file = crate::registry::create_private(&temporary)
         .map_err(|cause| failed("cannot create a control segment", cause))?;
     file.write_all(&bytes).map_err(|cause| failed("cannot write a control segment", cause))?;
     drop(file);
@@ -575,8 +600,20 @@ mod tests {
         install();
         let stamp = qos::stamp_text(&qos::creation_policy("/odom", &QosRequest::Undeclared));
         let text_bytes = control::TEXT_WORDS * WORD;
-        let cases: [Damage<'_>; 11] = [
+        let cases: [Damage<'_>; 12] = [
             ("magic", &|ctl| patch_word(ctl, control::MAGIC, 0), "has no control magic"),
+            (
+                "empty",
+                &|ctl| {
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(ctl)
+                        .expect("open")
+                        .set_len(0)
+                        .expect("truncate to 0");
+                },
+                "is too short",
+            ),
             (
                 "short",
                 &|ctl| {
@@ -721,6 +758,35 @@ mod tests {
         control.remove_subscriber(&registry, index);
         assert_eq!(control.subscriber_epoch(), epoch + 1);
         assert!(!control.has_ports());
+        std::fs::remove_dir_all(directory).expect("remove");
+    }
+
+    /// A stale longer `ctl.new` left by a crash is replaced, not truncated-false overwritten
+    /// (#772), and a dead node's sole stream does not block a live node with a new policy (#773).
+    #[test]
+    fn stale_ctl_new_is_not_bloated_and_dead_stream_yields_to_new_policy() {
+        let directory = domain("dead_qos_and_ctl_new");
+        std::fs::create_dir_all(directory.join("nodes")).expect("nodes");
+        std::fs::write(directory.join("nodes/90.node"), "old\n4242\nexe\n").expect("dead");
+        let s = stream("/sensor");
+        let sdir = stream_directory(&directory, &s.service_name());
+        std::fs::create_dir_all(&sdir).expect("sdir");
+        std::fs::write(sdir.join("ctl.new"), vec![0xFF_u8; 65_536]).expect("stale ctl.new");
+
+        let pol_a = hypha_core::port::QosPolicy::new("pol_a", 1, 2, 4);
+        let pol_b = hypha_core::port::QosPolicy::new("pol_b", 1, 2, 16);
+        let registry = Registry::lock(&directory, Access::Write).expect("lock");
+        let ctl = Control::open_or_create(&registry, &s, &QosRequest::Declared(pol_a), true, "old")
+            .expect("create");
+        assert!(std::fs::metadata(sdir.join("ctl")).expect("meta").len() < 65_536);
+        ctl.place_publisher(&registry, 90, 10, false).expect("dead pub");
+        drop(ctl);
+
+        let replaced =
+            Control::open_or_create(&registry, &s, &QosRequest::Declared(pol_b.clone()), true, "n")
+                .expect("dead stream replaced by new policy");
+        assert_eq!(replaced.policy(), &pol_b);
+        drop(registry);
         std::fs::remove_dir_all(directory).expect("remove");
     }
 }

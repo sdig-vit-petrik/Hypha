@@ -167,18 +167,24 @@ impl WaitSet {
         if matches!(trigger, Trigger::Event | Trigger::Wake) && listeners.is_empty() {
             return Err(PortError::InvalidTopic);
         }
+        if matches!(trigger, Trigger::Periodic(period) if period.is_zero()) {
+            return Err(PortError::InvalidArgument);
+        }
         let registrations = &self.registrations;
         let in_use =
             |candidate: AttachmentId| registrations.iter().any(|held| held.id == candidate);
         let id = next_free_identifier(self.last_id, registrations.len(), in_use)
             .ok_or(PortError::ResourceLimit)?;
-        let graph_mark = if listeners.iter().any(Listener::is_graph) {
+        let event_driven = matches!(trigger, Trigger::Event | Trigger::Wake);
+        let graph_mark = if event_driven && listeners.iter().any(Listener::is_graph) {
             Some(self.session.watch_graph(self.id)?)
         } else {
             None
         };
-        for listener in &listeners {
-            listener.direct(self.id, None);
+        if event_driven {
+            for listener in &listeners {
+                listener.direct(self.id, None);
+            }
         }
         self.last_id = id;
         self.registrations.push(Registration { id, trigger, listeners, _graph_mark: graph_mark });
@@ -479,7 +485,8 @@ impl RunLoop {
             return Some(RunReport::requested());
         }
         for (index, registration) in set.registrations.iter().enumerate() {
-            if registration.listeners.iter().fold(false, |any, listener| listener.take() || any)
+            if matches!(registration.trigger, Trigger::Event | Trigger::Wake)
+                && registration.listeners.iter().fold(false, |any, listener| listener.take() || any)
                 && let Some(ready) = self.state.ready.get_mut(index)
             {
                 *ready = true;

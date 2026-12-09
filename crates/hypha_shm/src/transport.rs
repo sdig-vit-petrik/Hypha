@@ -17,6 +17,10 @@ use crate::subscriber::Subscriber;
 use crate::waitset::{Listener, WaitSet};
 use crate::wake::{Doorbell, Graph, Waker, WatchMark};
 
+/// The longest node name accepted by [`Transport::with_name`] (#776): leaves room in a
+/// control segment's 1 KiB text area for a maximum-length stream name and policy stamp.
+const MAX_NODE_NAME_BYTES: usize = 256;
+
 /// The first buffer size of a growable publisher that names none.
 const GROWABLE_INITIAL_PAYLOAD: usize = 4096;
 
@@ -97,7 +101,10 @@ impl Transport {
     /// may not use, [`PortError::Backend`] when its files cannot be written (41: a dead run
     /// could not be reclaimed).
     pub fn with_name(name: &str) -> Result<Self, PortError> {
-        if name.is_empty() || name.contains(['\n', '/']) {
+        if name.is_empty()
+            || name.len() > MAX_NODE_NAME_BYTES
+            || name.bytes().any(|byte| matches!(byte, b'\0' | b'\r' | b'\n' | b'/'))
+        {
             return Err(PortError::InvalidTopic);
         }
         let directory = crate::domain::directory()?;
@@ -227,6 +234,8 @@ impl Transport {
         crate::qos::check_request(&spec.name, &spec.qos)?;
         // Resolved before the stream exists, so a refused publisher creates none.
         let capacity = crate::qos::resolve_payload(spec)?;
+        // Validate and build the schema record before creating any stream or port (#778).
+        let schema_record = crate::schema::prepare_schema_record(spec)?;
         let bounded_deployment = crate::domain::bounded_memory()?;
         if bounded_deployment && capacity == PayloadCapacity::Growable {
             log::error!(target: "hypha/transport",
@@ -246,7 +255,9 @@ impl Transport {
         };
         let publisher =
             self.create_publisher(spec, &stream, max_payload, initial_payload, bounded_deployment)?;
-        crate::schema::write_schema_file(spec)?;
+        if let Some((hash, frame)) = schema_record {
+            crate::schema::write_prepared_schema(&spec.name, hash, &frame)?;
+        }
         if spec.latch {
             locked(&self.latched).push(Arc::downgrade(publisher.shared()));
         }
@@ -335,10 +346,13 @@ impl Transport {
             return Err(PortError::InvalidTopic);
         }
         crate::qos::check_request(&spec.name, &spec.qos)?;
+        let schema_record = crate::schema::prepare_schema_record(spec)?;
         let stream = Stream::of(spec)?;
         let subscriber = Subscriber::single(&self.session, spec, stream)?;
         // A typed subscriber lets the domain resolve its schema even for a relayed publisher.
-        crate::schema::write_schema_file(spec)?;
+        if let Some((hash, frame)) = schema_record {
+            crate::schema::write_prepared_schema(&spec.name, hash, &frame)?;
+        }
         self.session.notify_graph();
         Ok(subscriber)
     }

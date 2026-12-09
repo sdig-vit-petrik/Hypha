@@ -237,8 +237,13 @@ impl Segment {
             Err(cause) => return Err(failed("cannot open a publisher segment", cause)),
         };
         let mut header = [0_u8; segment::HEADER_WORDS * WORD];
-        file.read_exact_at(&mut header, 0)
-            .map_err(|cause| failed("cannot read a publisher segment", cause))?;
+        match file.read_exact_at(&mut header, 0) {
+            Ok(()) => {}
+            Err(cause) if cause.kind() == std::io::ErrorKind::UnexpectedEof => {
+                return Err(corrupted(&path, "is too short"));
+            }
+            Err(cause) => return Err(failed("cannot read a publisher segment", cause)),
+        }
         let word = |index: usize| {
             let at = index.saturating_mul(WORD);
             header.get(at..at.saturating_add(WORD)).and_then(|bytes| bytes.try_into().ok()).map_or(
@@ -259,17 +264,30 @@ impl Segment {
             ring_capacity: word(segment::RING_CAPACITY),
             page,
         };
-        if shape.payload_offset() != word(segment::PAYLOAD_OFFSET)
+        let payload_bytes = shape.slots.checked_mul(shape.slot_size);
+        let total_bytes = payload_bytes.and_then(|bytes| shape.payload_offset().checked_add(bytes));
+        let (Some(payload_bytes), Some(total_bytes)) = (payload_bytes, total_bytes) else {
+            return Err(corrupted(&path, "has another layout"));
+        };
+        if shape.slots == 0
+            || shape.payload_offset() != word(segment::PAYLOAD_OFFSET)
             || shape.slot_size < FrameHeader::ENCODED_LEN
             || shape.subscribers != subscribers
             || shape.ring_capacity != ring_capacity
         {
             return Err(corrupted(&path, "has another layout"));
         }
+        let file_len = file
+            .metadata()
+            .map_err(|cause| failed("cannot read a publisher segment", cause))?
+            .len();
+        if file_len < u64::try_from(total_bytes).unwrap_or(u64::MAX) {
+            return Err(corrupted(&path, "is shorter than its slots"));
+        }
         let control = AtomicMapping::map(&file, 0, shape.payload_offset())
             .map_err(|cause| mapping_failed("cannot map a publisher segment", &cause))?;
         let offset = u64::try_from(shape.payload_offset()).unwrap_or(u64::MAX);
-        let payload = ReadMapping::map(&file, offset, shape.payload_bytes())
+        let payload = ReadMapping::map(&file, offset, payload_bytes)
             .map_err(|cause| mapping_failed("cannot map the slots of a publisher", &cause))?;
         Ok(Some((
             Self { control, shape, max_payload: word(segment::MAX_PAYLOAD), file: None },
@@ -485,6 +503,39 @@ mod tests {
             let line = format!("{}: {what}", path.display());
             assert!(logged(log::Level::Error, &line), "no line holds '{line}'");
         }
+
+        // Truncated, 0-byte, 0-slot, and truncated-payload segments all return BACKEND_CORRUPTED (#766).
+        std::fs::write(segment_path(&directory, 10), b"").expect("0-byte");
+        assert_eq!(
+            Segment::open(&directory, 10, 2, 2).err(),
+            Some(PortError::Backend(crate::control::BACKEND_CORRUPTED))
+        );
+        std::fs::write(segment_path(&directory, 11), [0_u8; 32]).expect("short header");
+        assert_eq!(
+            Segment::open(&directory, 11, 2, 2).err(),
+            Some(PortError::Backend(crate::control::BACKEND_CORRUPTED))
+        );
+        let (seg, _pool) = create(&directory, 12, shape(), false).expect("create");
+        let payload_offset = u64::try_from(seg.shape().payload_offset()).expect("offset");
+        drop(seg);
+        let path12 = segment_path(&directory, 12);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path12)
+            .expect("open")
+            .set_len(payload_offset)
+            .expect("truncate payload");
+        assert_eq!(
+            Segment::open(&directory, 12, 2, 2).err(),
+            Some(PortError::Backend(crate::control::BACKEND_CORRUPTED))
+        );
+        let (seg, _pool) = create(&directory, 13, shape(), false).expect("create");
+        drop(seg);
+        patch_word(&segment_path(&directory, 13), segment::SLOTS, 0);
+        assert_eq!(
+            Segment::open(&directory, 13, 2, 2).err(),
+            Some(PortError::Backend(crate::control::BACKEND_CORRUPTED))
+        );
         std::fs::remove_dir_all(directory).expect("remove");
     }
 }
