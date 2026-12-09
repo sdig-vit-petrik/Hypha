@@ -163,7 +163,7 @@ fn test_array_too_long() {
     let mut buffer = [0u8; 100];
     let mut writer = SliceWriter::new(&mut buffer);
 
-    let oversize = (u32::MAX as usize) + 1;
+    let oversize = usize::try_from(u32::MAX).expect("a u32 fits in a usize") + 1;
     let result = writer.write_array_len(oversize);
     assert!(matches!(result, Err(CodecError::ArrayTooLong { len }) if len == oversize));
     assert_eq!(writer.written(), 0, "cursor should not advance");

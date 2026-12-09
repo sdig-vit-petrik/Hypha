@@ -146,7 +146,7 @@ proptest! {
         let used = used.min(slice.len());
         let message = slice.get(..used).unwrap_or_default();
         let header = seal(topic(), metadata, flags, message);
-        prop_assert_eq!(header.payload_len as usize, used);
+        prop_assert_eq!(usize::try_from(header.payload_len).expect("a u32 fits in a usize"), used);
         let parsed = verify(topic(), &header, &slice)
             .map_err(|error| TestCaseError::fail(format!("shrunk frame refused: {error}")))?;
         prop_assert_eq!(parsed.payload(), message);
@@ -168,7 +168,7 @@ proptest! {
             verify(topic(), &header, short).err(),
             Some(hypha_wire::frame::ParseError::LengthMismatch)
         );
-        prop_assert_eq!(hypha_wire::frame::message_bytes(&header, short), &[] as &[u8]);
+        prop_assert_eq!(hypha_wire::frame::message_bytes(&header, short), <&[u8]>::default());
     }
 
     #[test]

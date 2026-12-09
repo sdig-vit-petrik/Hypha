@@ -27,6 +27,8 @@
 //!
 //! Every send wakes the `WaitSet`s of its subscribers. A wildcard subscriber is polled.
 
+#![deny(clippy::as_conversions)]
+
 mod layout;
 mod masks;
 mod ring;

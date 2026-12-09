@@ -14,7 +14,11 @@ const POLY: u32 = 0xEDB8_8320;
 /// advances by `k + 1` bytes.
 const TABLES: [[u32; 256]; 8] = make_tables();
 
-#[expect(clippy::indexing_slicing, reason = "compile-time generation of fixed 8x256 CRC tables")]
+#[expect(
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    reason = "compile-time generation of fixed 8x256 CRC tables; indices are 0..256"
+)]
 const fn make_tables() -> [[u32; 256]; 8] {
     let mut tables = [[0_u32; 256]; 8];
     let mut i = 0_u32;
@@ -42,9 +46,9 @@ const fn make_tables() -> [[u32; 256]; 8] {
 }
 
 #[inline]
-const fn entry(table: &[u32; 256], index: u8) -> u32 {
+fn entry(table: &[u32; 256], index: u8) -> u32 {
     #[expect(clippy::indexing_slicing, reason = "u8 index is always in 0..256")]
-    table[index as usize]
+    table[usize::from(index)]
 }
 
 #[inline]

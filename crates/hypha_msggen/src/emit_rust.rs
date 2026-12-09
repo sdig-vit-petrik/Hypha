@@ -78,12 +78,12 @@ fn emit_imports(out: &mut String, spec: &MessageSpec) {
     out.push('\n');
 }
 
-/// The `allow` line a struct or impl needs when a ROS field name is not snake case.
+/// The `expect` line a struct needs when a ROS field name is not snake case.
 fn non_snake_allowance(spec: &MessageSpec) -> &'static str {
     let has_non_snake_field =
         spec.fields.iter().any(|field| field.name.chars().any(char::is_uppercase));
     if has_non_snake_field {
-        "// ROS field names are part of the wire-facing public API.\n#[allow(non_snake_case)]\n"
+        "#[expect(non_snake_case, reason = \"ROS field names are part of the wire-facing public API\")]\n"
     } else {
         ""
     }

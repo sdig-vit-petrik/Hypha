@@ -12,6 +12,10 @@ use crate::crc32c::{crc32c, crc32c_append};
 pub const FRAME_MAGIC: u32 = 0x3758_4F49;
 
 /// The longest payload a frame can carry: `payload_len` is a `u32`.
+#[expect(
+    clippy::as_conversions,
+    reason = "const item on 32-bit and 64-bit targets where u32::MAX fits in usize"
+)]
 pub const MAX_PAYLOAD_LEN: usize = u32::MAX as usize;
 
 /// The topic a frame is sealed for, as the start value of its CRC. The topic name is

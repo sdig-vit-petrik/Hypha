@@ -240,12 +240,12 @@ fn rogue_segment(directory: &std::path::Path, port: u64, shape: SegmentShape, ma
     file.set_len(u64::try_from(shape.total_bytes()).expect("a length")).expect("a sparse file");
     let header = [
         (segment::MAGIC, PUBLISHER_MAGIC),
-        (segment::SLOTS, shape.slots as u64),
-        (segment::SLOT_SIZE, shape.slot_size as u64),
-        (segment::SUBSCRIBERS, shape.subscribers as u64),
-        (segment::RING_CAPACITY, shape.ring_capacity as u64),
-        (segment::PAYLOAD_OFFSET, shape.payload_offset() as u64),
-        (segment::MAX_PAYLOAD, max_payload as u64),
+        (segment::SLOTS, word(shape.slots)),
+        (segment::SLOT_SIZE, word(shape.slot_size)),
+        (segment::SUBSCRIBERS, word(shape.subscribers)),
+        (segment::RING_CAPACITY, word(shape.ring_capacity)),
+        (segment::PAYLOAD_OFFSET, word(shape.payload_offset())),
+        (segment::MAX_PAYLOAD, word(max_payload)),
     ];
     for (index, value) in header {
         let at = u64::try_from(index.saturating_mul(8)).expect("an offset");
@@ -311,7 +311,7 @@ fn a_ring_of_bad_entries_costs_a_receive_its_depth_in_pops_and_one_line() {
     assert!(capacity > DEPTH, "the ring is deeper than the subscriber's queue");
     ring_entries(&publisher, &subscriber, |_| u64::MAX);
     ring_word(&publisher, &subscriber, 1, |_| 0);
-    ring_word(&publisher, &subscriber, 2, |_| DEFAULT_MAX_DEPTH as u64);
+    ring_word(&publisher, &subscriber, 2, |_| word(DEFAULT_MAX_DEPTH));
 
     assert!(subscriber.try_receive().expect("a receive").is_none());
     let head = || {
@@ -322,7 +322,7 @@ fn a_ring_of_bad_entries_costs_a_receive_its_depth_in_pops_and_one_line() {
             segment.control_words()[at + 1].load(Ordering::Acquire)
         })
     };
-    assert_eq!(head(), DEPTH as u64, "the pops of one receive");
+    assert_eq!(head(), word(DEPTH), "the pops of one receive");
     let line = "a ring named a slot outside its pool";
     let lines = log.text().lines().filter(|l| l.contains(line) && l.contains(&topic)).count();
     assert_eq!(lines, 1, "the lines of one receive");
@@ -451,6 +451,11 @@ fn receive(
 }
 
 /// Replace word `index` of `words` by `value`.
+/// `n` as a shared-memory word.
+fn word(n: usize) -> u64 {
+    u64::try_from(n).expect("a usize fits in a u64")
+}
+
 fn store(words: &[AtomicU64], index: usize, value: u64) {
     words[index].store(value, Ordering::Release);
 }
