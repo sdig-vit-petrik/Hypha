@@ -1,36 +1,129 @@
-//! The C ABI wrappers of `hypha_node::cycle::image`.
+//! The C ABI wrappers of `hypha_node::cycle::image`, and the registry of the open steps they
+//! read through.
+//!
+//! The caller names the step it works on by its token (`HyphaStep`), never by a pointer. Each
+//! call finds the step of the token on this thread and builds the views of its image and
+//! emission again for the call alone: the step keeps what the views latched between calls.
 
-use crate::boundary::try_guard;
-use crate::boundary::{handle_mut, handle_ref, require_non_null, write_out};
+use std::cell::RefCell;
+use std::ffi::c_void;
+
+use crate::boundary::{require_non_null, try_guard, write_out};
+use crate::waitset::waitset_here;
+use hypha_node::last_error::{clear, refuse};
 use hypha_node::safe::{
-    EmissionView, ImageView, emission_commit, emission_lend, emission_reserve, emission_return,
-    emission_send, emission_set_deadline, image_alive, image_binding, image_held,
-    image_reject_sample, image_sample,
+    CycleId, EmissionView, HyphaWaitSet, ImageView, WaitSetId, cycle_step_access, emission_commit,
+    emission_lend, emission_reserve, emission_return, emission_send, emission_set_deadline,
+    image_alive, image_binding, image_held, image_reject_sample, image_sample, token_was_minted,
 };
 use hypha_node::status::HyphaStatus;
-use hypha_node::{
-    HyphaCycleBindingView, HyphaCycleEmission, HyphaCycleImage, HyphaCycleSampleView,
-};
+use hypha_node::{HyphaCycleBindingView, HyphaCycleSampleView, HyphaStep};
 
-/// Read sample `sample_index` of binding `binding_index` from the current image: a
-/// borrowed view, valid only during the callback. `InvalidArgument` for a null pointer or
-/// an unknown binding; `NotAvailable` for an index past the samples of the step.
+/// Where the views of an open step come from.
+#[derive(Clone, Copy)]
+pub(crate) enum OpenStep {
+    /// A `HYPHA_WORK_STEP` item of a `WaitSet`: the cycle holds the open step, and each call
+    /// builds the views from it. `set` is the one pointer to a library object that this
+    /// registry holds. Only a call on the thread that holds the item dereferences it, after it
+    /// claims the `WaitSet`, and only while the step is open: the entry leaves at
+    /// `hypha_waitset_done`, at the end of the run and at `hypha_cycle_destroy`. `id` is the
+    /// identity of that `WaitSet`, checked against the one `set` names.
+    WaitSet { set: *const HyphaWaitSet, id: WaitSetId, cycle: CycleId },
+    /// A step of the headless harness: the views it built, valid for its callback, which
+    /// removes the entry when the callback returns.
+    Views { image: *const c_void, emission: *mut c_void },
+}
+
+thread_local! {
+    /// The steps this thread works on, by token. A token that another thread holds, or that
+    /// is done, is not here.
+    static OPEN_STEPS: RefCell<Vec<(HyphaStep, OpenStep)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Record that this thread works on the step `token`.
+pub(crate) fn open_step(token: HyphaStep, step: OpenStep) {
+    OPEN_STEPS.with_borrow_mut(|open| open.push((token, step)));
+}
+
+/// The step `token` is no longer open.
+pub(crate) fn close_step(token: HyphaStep) {
+    OPEN_STEPS.with_borrow_mut(|open| open.retain(|(held, _)| *held != token));
+}
+
+/// No step of the `WaitSet` `id` is open on this thread: its run is over.
+pub(crate) fn close_steps_of(id: WaitSetId) {
+    OPEN_STEPS.with_borrow_mut(|open| {
+        open.retain(|(_, step)| !matches!(step, OpenStep::WaitSet { id: held, .. } if *held == id));
+    });
+}
+
+/// No step of the cycle `cycle` of the `WaitSet` `id` is open on this thread.
+pub(crate) fn close_steps_of_cycle(id: WaitSetId, cycle: CycleId) {
+    OPEN_STEPS.with_borrow_mut(|open| {
+        open.retain(|(_, step)| {
+            !matches!(step, OpenStep::WaitSet { id: held, cycle: of, .. } if *held == id && *of == cycle)
+        });
+    });
+}
+
+/// Call `body` on the image and emission of the step `token`, which this thread works on.
+/// `InvalidState` for a token that was handed out and is not open on this thread (done, ended
+/// with its run, or held by another thread); `InvalidArgument` for a token that never was.
+fn with_step<R>(
+    token: HyphaStep,
+    body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
+) -> Result<R, HyphaStatus> {
+    clear();
+    let found = OPEN_STEPS
+        .with_borrow(|open| open.iter().find(|(held, _)| *held == token).map(|(_, step)| *step));
+    let Some(step) = found else {
+        let status = if token_was_minted(token) {
+            HyphaStatus::InvalidState
+        } else {
+            HyphaStatus::InvalidArgument
+        };
+        return Err(refuse(status, "no step with this token is open on this thread"));
+    };
+    match step {
+        OpenStep::WaitSet { set, id, cycle } => {
+            // SAFETY: the contract of `OpenStep::WaitSet`: this thread holds the item, and its
+            // caller destroys no node under an open item.
+            let claimed = unsafe { waitset_here(set) }?;
+            if claimed.id() != id {
+                return Err(refuse(HyphaStatus::InvalidState, "the WaitSet of the step is gone"));
+            }
+            Ok(cycle_step_access(&claimed, cycle, body)?)
+        }
+        OpenStep::Views { image, emission } => {
+            // SAFETY: the harness built both views for its callback and removes the entry when
+            // it returns, so they are live and nothing else touches them meanwhile.
+            let image = unsafe { &*image.cast::<ImageView<'_>>() };
+            // SAFETY: as above.
+            let emission = unsafe { &mut *emission.cast::<EmissionView<'_, '_>>() };
+            Ok(body(image, emission))
+        }
+    }
+}
+
+/// Read sample `sample_index` of binding `binding_index` from the image of `step`: a
+/// borrowed view, valid until the step is done. `InvalidArgument` for an unknown binding or
+/// token; `InvalidState` for a token that is not open on this thread; `NotAvailable` for an
+/// index past the samples of the step.
 ///
 /// # Safety
-/// `image` and `out` must be callback-live pointers.
+/// `out` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_image_sample(
-    image: *const HyphaCycleImage,
+    step: HyphaStep,
     binding_index: u32,
     sample_index: usize,
     out: *mut HyphaCycleSampleView,
 ) -> HyphaStatus {
     try_guard(|| {
-        // SAFETY: `image.cast::<ImageView<'_>>()` is null or a live handle that nothing writes
-        // during the call (`# Safety` of this function).
-        let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(out)?;
-        let sample = HyphaCycleSampleView::from(image_sample(view, binding_index, sample_index)?);
+        let sample = with_step(step, |image, _| {
+            image_sample(image, binding_index, sample_index).map(HyphaCycleSampleView::from)
+        })??;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, sample) }
     })
@@ -43,27 +136,27 @@ pub unsafe extern "C" fn hypha_cycle_image_sample(
 /// `HYPHA_STATUS_OK` means the message was dropped: write nothing and do not commit. An
 /// unknown index, a `len` above the payload limit, a message past the per-step count, an
 /// allocation failure or a reserve while one is open is latched and returned. A null
-/// `emission` or `out` is `InvalidArgument` and latches nothing.
+/// `out` is `InvalidArgument` and latches nothing; so is a token that names no open step.
 /// # Safety
-/// `emission` must be valid for the current callback. `out` must be writable.
+/// `out` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_emission_reserve(
-    emission: *mut HyphaCycleEmission,
+    step: HyphaStep,
     output_index: u32,
     len: usize,
     out: *mut *mut u8,
 ) -> HyphaStatus {
     try_guard(|| {
-        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
-        // touches during the call (`# Safety` of this function).
-        let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
-        let payload = emission_reserve(view, output_index, len)?;
+        let payload = with_step(step, |_, emission| {
+            emission_reserve(emission, output_index, len)
+                .map(|payload| payload.map(<[u8]>::as_mut_ptr))
+        })??;
         match payload {
             // SAFETY: `out` is null or writable storage for one value (`# Safety` of this
             // function).
-            Some(buffer) => unsafe { write_out(out, buffer.as_mut_ptr()) },
+            Some(buffer) => unsafe { write_out(out, buffer) },
             None => Ok(()),
         }
     })
@@ -71,20 +164,13 @@ pub unsafe extern "C" fn hypha_cycle_emission_reserve(
 
 /// Seal the reservation of the last `hypha_cycle_emission_reserve` for dispatch after
 /// the step. `HYPHA_STATUS_INVALID_STATE`, latched, when no reservation is open. A
-/// reservation still open when the step returns fails the step.
+/// reservation still open when the step is done fails the step.
 ///
 /// # Safety
-/// `emission` must be valid for the current callback.
+/// Always safe to call; the token is checked.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_cycle_emission_commit(
-    emission: *mut HyphaCycleEmission,
-) -> HyphaStatus {
-    try_guard(|| {
-        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
-        // touches during the call (`# Safety` of this function).
-        let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
-        Ok(emission_commit(view)?)
-    })
+pub unsafe extern "C" fn hypha_cycle_emission_commit(step: HyphaStep) -> HyphaStatus {
+    try_guard(|| Ok(with_step(step, |_, emission| emission_commit(emission))??))
 }
 
 /// Ask that the triggered cycle runs a step with no sample at framework time `at_nanos`, in
@@ -92,21 +178,19 @@ pub unsafe extern "C" fn hypha_cycle_emission_commit(
 /// `armed` zero drop the request and ignore `at_nanos`. A request replaces the earlier one;
 /// the step at it clears it, a sample before it leaves it, and an instant not after the
 /// current step runs on the next turn. `InvalidState` in the step of a rate cycle, nothing
-/// else is latched; `InvalidArgument` for a null `emission`.
+/// else is latched; `InvalidArgument` for a token that names no step.
 ///
 /// # Safety
-/// `emission` must be valid for the current callback.
+/// Always safe to call; the token is checked.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_emission_set_deadline(
-    emission: *mut HyphaCycleEmission,
+    step: HyphaStep,
     at_nanos: i64,
     armed: u8,
 ) -> HyphaStatus {
     try_guard(|| {
-        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
-        // touches during the call (`# Safety` of this function).
-        let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
-        Ok(emission_set_deadline(view, (armed != 0).then_some(at_nanos))?)
+        let armed = (armed != 0).then_some(at_nanos);
+        Ok(with_step(step, |_, emission| emission_set_deadline(emission, armed))??)
     })
 }
 
@@ -122,26 +206,26 @@ pub unsafe extern "C" fn hypha_cycle_emission_set_deadline(
 /// pointer; `*out` is null and `*token` zero on any of them. The latched error of the step
 /// is returned as such.
 /// # Safety
-/// `emission` must be valid for the current callback. `out` and `token` must be writable.
+/// `out` and `token` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_emission_lend(
-    emission: *mut HyphaCycleEmission,
+    step: HyphaStep,
     output_index: u32,
     capacity: usize,
     out: *mut *mut u8,
     token: *mut u64,
 ) -> HyphaStatus {
     try_guard(|| {
-        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
-        // touches during the call (`# Safety` of this function).
-        let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
         // SAFETY: `token` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(token, 0) }?;
-        let (lent, buffer) = emission_lend(view, output_index, capacity)?;
+        let (lent, buffer) = with_step(step, |_, emission| {
+            emission_lend(emission, output_index, capacity)
+                .map(|(lent, buffer)| (lent, buffer.as_mut_ptr()))
+        })??;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
-        unsafe { write_out(out, buffer.as_mut_ptr()) }?;
+        unsafe { write_out(out, buffer) }?;
         // SAFETY: `token` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(token, lent) }
     })
@@ -153,100 +237,78 @@ pub unsafe extern "C" fn hypha_cycle_emission_lend(
 /// a token the step does not hold (sent, returned, or of another step) or a `len` past the
 /// loan; the latched error of the step as such.
 /// # Safety
-/// `emission` must be valid for the current callback.
+/// Always safe to call; the step is checked.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_emission_send(
-    emission: *mut HyphaCycleEmission,
+    step: HyphaStep,
     token: u64,
     len: usize,
 ) -> HyphaStatus {
-    try_guard(|| {
-        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
-        // touches during the call (`# Safety` of this function).
-        let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
-        Ok(emission_send(view, token, len)?)
-    })
+    try_guard(|| Ok(with_step(step, |_, emission| emission_send(emission, token, len))??))
 }
 
 /// Return the loan `token` unsent: its slot goes back to the pool and it no longer counts
 /// against the output's per-step count. `InvalidArgument` for a token the step does not
 /// hold.
 /// # Safety
-/// `emission` must be valid for the current callback.
+/// Always safe to call; the step is checked.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_cycle_emission_return(
-    emission: *mut HyphaCycleEmission,
-    token: u64,
-) -> HyphaStatus {
-    try_guard(|| {
-        // SAFETY: `emission.cast::<EmissionView<'_` is null or a live handle that nothing else
-        // touches during the call (`# Safety` of this function).
-        let view = unsafe { handle_mut(emission.cast::<EmissionView<'_, '_>>()) }?;
-        Ok(emission_return(view, token)?)
-    })
+pub unsafe extern "C" fn hypha_cycle_emission_return(step: HyphaStep, token: u64) -> HyphaStatus {
+    try_guard(|| Ok(with_step(step, |_, emission| emission_return(emission, token))??))
 }
 
 /// Read the held sample of one image binding: the newest usable sample it captured. The
-/// payload is valid only during the callback. `NotAvailable` while `has_held` is zero;
-/// `InvalidArgument` for a null pointer or an unknown binding.
+/// payload is valid until the step is done. `NotAvailable` while `has_held` is zero;
+/// `InvalidArgument` for a null pointer, an unknown binding or a token that names no step.
 ///
 /// # Safety
-/// `image` and `view` must be callback-live pointers.
+/// `view` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_image_held(
-    image: *const HyphaCycleImage,
+    step: HyphaStep,
     binding_index: u32,
     view: *mut HyphaCycleSampleView,
 ) -> HyphaStatus {
     try_guard(|| {
-        // SAFETY: `image.cast::<ImageView<'_>>()` is null or a live handle that nothing writes
-        // during the call (`# Safety` of this function).
-        let image_view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(view)?;
-        let sample = HyphaCycleSampleView::from(&*image_held(image_view, binding_index)?);
+        let sample = with_step(step, |image, _| {
+            image_held(image, binding_index).map(|held| HyphaCycleSampleView::from(&*held))
+        })??;
         // SAFETY: `view` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(view, sample) }
     })
 }
 
-/// Report the alive counter of the newest sample this callback read, applied after the
-/// step. Valid only during the step callback; the last value per binding counts.
-/// `InvalidArgument` for a null `image` or an unknown binding.
+/// Report the alive counter of the newest sample this step read, applied after the step; the
+/// last value per binding counts. `InvalidArgument` for an unknown binding or a token that
+/// names no step.
 ///
 /// # Safety
-/// `image` must be a callback-live pointer.
+/// Always safe to call; the step is checked.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_image_alive(
-    image: *const HyphaCycleImage,
+    step: HyphaStep,
     binding_index: u32,
     value: u64,
 ) -> HyphaStatus {
-    try_guard(|| {
-        // SAFETY: `image.cast::<ImageView<'_>>()` is null or a live handle that nothing writes
-        // during the call (`# Safety` of this function).
-        let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
-        Ok(image_alive(view, binding_index, value)?)
-    })
+    try_guard(|| Ok(with_step(step, |image, _| image_alive(image, binding_index, value))??))
 }
 
 /// Fill `out` with the health, held sample and supervision of binding `binding_index`
-/// at this step. `InvalidArgument` for a null pointer or an index past the last binding;
-/// `out` is unchanged on an error.
+/// at this step. `InvalidArgument` for a null pointer, an index past the last binding or a
+/// token that names no step; `out` is unchanged on an error.
 ///
 /// # Safety
-/// `image` and `out` must be callback-live pointers.
+/// `out` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_image_binding(
-    image: *const HyphaCycleImage,
+    step: HyphaStep,
     binding_index: u32,
     out: *mut HyphaCycleBindingView,
 ) -> HyphaStatus {
     try_guard(|| {
-        // SAFETY: `image.cast::<ImageView<'_>>()` is null or a live handle that nothing writes
-        // during the call (`# Safety` of this function).
-        let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(out)?;
-        let binding = image_binding(view, binding_index)?;
+        let binding = with_step(step, |image, _| image_binding(image, binding_index))??;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, binding) }
     })
@@ -254,26 +316,24 @@ pub unsafe extern "C" fn hypha_cycle_image_binding(
 
 /// Report that the sample `sequence` of binding `binding_index` did not decode.
 ///
-/// Valid only in the step callback, for a sample this capture selected. No binding
-/// selects it again; the binding is judged again without it and `out` receives that
-/// view. `InvalidArgument`: null `image` or `out`, an index past the last binding.
-/// `NotAvailable`: a sequence the capture did not select. Calling it twice is harmless.
+/// For a sample this capture selected. No binding selects it again; the binding is judged
+/// again without it and `out` receives that view. `InvalidArgument`: null `out`, an index
+/// past the last binding, a token that names no step. `NotAvailable`: a sequence the capture
+/// did not select. Calling it twice is harmless.
 ///
 /// # Safety
-/// `image` and `out` must be callback-live pointers.
+/// `out` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_image_reject_sample(
-    image: *const HyphaCycleImage,
+    step: HyphaStep,
     binding_index: u32,
     sequence: u64,
     out: *mut HyphaCycleBindingView,
 ) -> HyphaStatus {
     try_guard(|| {
-        // SAFETY: `image.cast::<ImageView<'_>>()` is null or a live handle that nothing writes
-        // during the call (`# Safety` of this function).
-        let view = unsafe { handle_ref(image.cast::<ImageView<'_>>()) }?;
         require_non_null(out)?;
-        let binding = image_reject_sample(view, binding_index, sequence)?;
+        let binding =
+            with_step(step, |image, _| image_reject_sample(image, binding_index, sequence))??;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, binding) }
     })

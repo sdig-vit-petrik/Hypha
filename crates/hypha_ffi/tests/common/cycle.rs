@@ -1,42 +1,25 @@
 //! The raw cycle calls the boundary tests repeat: create, bind, commit and read back. A
 //! changed C signature is absorbed here.
 
-use std::ffi::c_void;
 use std::ptr;
 
-use hypha_ffi::waitset::{HYPHA_ACTION_CONTINUE, HyphaCallbackResult, HyphaWaitSetRunReport};
+use hypha_ffi::waitset::HyphaWaitSetRunReport;
 use hypha_ffi::*;
 
 use super::c_text;
 
-/// The answer of a step that goes on.
-pub(crate) const CONTINUE: HyphaCallbackResult =
-    HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 };
-
-/// A step that does nothing.
-pub(crate) extern "C" fn empty_step(
-    _image: *const HyphaCycleImage,
-    _time: *const HyphaCycleTime,
-    _emission: *mut HyphaCycleEmission,
-    _context: *mut c_void,
-) -> HyphaCallbackResult {
-    CONTINUE
-}
-
 /// `hypha_cycle_create` on `waitset`: its status and the handle it wrote.
 ///
 /// # Safety
-/// `waitset` is null or live; `context` outlives the cycle as `step` and `release` expect.
+/// `waitset` is null or live.
 pub(crate) unsafe fn try_create(
     waitset: *mut HyphaWaitSet,
     name: &str,
     period_nanos: u64,
-    step: HyphaCycleStep,
-    context: *mut c_void,
-    release: HyphaContextRelease,
 ) -> (HyphaStatus, *mut HyphaCycle) {
     let name = c_text(name);
     let mut cycle = ptr::null_mut();
+    let mut id = 0;
     // SAFETY: the handles are live, as the caller promises.
     let status = unsafe {
         hypha_cycle_create(
@@ -44,16 +27,14 @@ pub(crate) unsafe fn try_create(
             name.as_ptr(),
             name.as_bytes().len(),
             period_nanos,
-            step,
-            context,
-            release,
             &raw mut cycle,
+            &raw mut id,
         )
     };
     (status, cycle)
 }
 
-/// A cycle that `step` runs with `context`, which the test releases itself.
+/// A cycle of `waitset`.
 ///
 /// # Safety
 /// As [`try_create`].
@@ -61,13 +42,31 @@ pub(crate) unsafe fn create(
     waitset: *mut HyphaWaitSet,
     name: &str,
     period_nanos: u64,
-    step: HyphaCycleStep,
-    context: *mut c_void,
 ) -> *mut HyphaCycle {
     // SAFETY: the handles are live, as the caller promises.
-    let (status, cycle) = unsafe { try_create(waitset, name, period_nanos, step, context, None) };
+    let (status, cycle) = unsafe { try_create(waitset, name, period_nanos) };
     assert_eq!(status, HyphaStatus::Ok, "cycle '{name}'");
     cycle
+}
+
+/// One host step of `cycle` outside a run: `work` runs between its begin and its end, on the
+/// token of the step and its time, and returns what the step answers. The status the step
+/// gives the run: `Ok`, or the status that fails it.
+///
+/// # Safety
+/// `cycle` is a live handle, and no run of its `WaitSet` is open.
+pub(crate) unsafe fn tick(
+    cycle: *mut HyphaCycle,
+    work: impl FnOnce(HyphaStep, &HyphaCycleTime) -> HyphaStatus,
+) -> HyphaStatus {
+    // SAFETY: as the caller promises.
+    let (step, start) = match unsafe { cycle_tick_open(cycle, 0) } {
+        Ok(opened) => opened,
+        Err(status) => return status,
+    };
+    let answer = start.time.map_or(HyphaStatus::Ok, |time| work(step, &time));
+    // SAFETY: as the caller promises.
+    unsafe { cycle_tick_close(cycle, step, answer) }
 }
 
 /// An input source of `waitset` over `subscriber`; null is an unwired input.
@@ -155,17 +154,17 @@ pub(crate) unsafe fn binding(cycle: *const HyphaCycle, index: u32) -> HyphaCycle
     view
 }
 
-/// Binding `index` of `image` in a step, or the refusal.
+/// Binding `index` of the image of `step`, or the refusal.
 ///
 /// # Safety
-/// `image` is null or the image of the running step.
+/// Always safe to call; the step is checked.
 pub(crate) unsafe fn image_binding(
-    image: *const HyphaCycleImage,
+    step: HyphaStep,
     index: u32,
 ) -> Result<HyphaCycleBindingView, HyphaStatus> {
     let mut view = HyphaCycleBindingView::default();
     // SAFETY: the handles are live, as the caller promises.
-    match unsafe { hypha_cycle_image_binding(image, index, &raw mut view) } {
+    match unsafe { hypha_cycle_image_binding(step, index, &raw mut view) } {
         HyphaStatus::Ok => Ok(view),
         refused => Err(refused),
     }

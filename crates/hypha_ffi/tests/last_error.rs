@@ -6,44 +6,18 @@
 //! `hypha_last_error` carries the reason of the last refusal on the calling thread.
 
 mod common;
-use crate::common::{c_text, create_node, last_error, unique};
+use crate::common::{create_node, last_error, unique};
 
-use std::ffi::c_void;
 use std::ptr;
 
 use hypha_ffi::*;
-
-extern "C" fn step(
-    _image: *const HyphaCycleImage,
-    _time: *const HyphaCycleTime,
-    _emission: *mut HyphaCycleEmission,
-    _context: *mut c_void,
-) -> waitset::HyphaCallbackResult {
-    waitset::HyphaCallbackResult { action: waitset::HYPHA_ACTION_CONTINUE, status: 0 }
-}
 
 #[test]
 fn a_commit_refused_for_its_schedule_records_the_reason_and_the_next_create_clears_it() {
     let node = create_node(&unique("last_error"));
     let mut waitset = ptr::null_mut();
     assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
-    let name = c_text("no_schedule");
-    let mut cycle = ptr::null_mut();
-    assert_eq!(
-        unsafe {
-            hypha_cycle_create(
-                waitset,
-                name.as_ptr(),
-                name.as_bytes().len(),
-                0,
-                Some(step),
-                ptr::null_mut(),
-                None,
-                &raw mut cycle,
-            )
-        },
-        HyphaStatus::Ok
-    );
+    let cycle = unsafe { common::cycle::create(waitset, "no_schedule", 0) };
     assert_eq!(last_error(), "");
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::InvalidArgument);
     assert_eq!(last_error(), "cycle 'no_schedule' is refused: it has neither a rate nor a trigger");
@@ -62,24 +36,9 @@ fn a_commit_refused_for_its_schedule_records_the_reason_and_the_next_create_clea
         HyphaStatus::InvalidArgument
     );
 
-    let other = c_text("next");
-    let mut next = ptr::null_mut();
-    assert_eq!(
-        unsafe {
-            hypha_cycle_create(
-                waitset,
-                other.as_ptr(),
-                other.as_bytes().len(),
-                1_000_000,
-                Some(step),
-                ptr::null_mut(),
-                None,
-                &raw mut next,
-            )
-        },
-        HyphaStatus::Ok
-    );
+    let next = unsafe { common::cycle::create(waitset, "next", 1_000_000) };
     assert_eq!(last_error(), "");
+    assert!(!next.is_null());
     unsafe { hypha_node_destroy(node) };
 }
 
@@ -89,23 +48,7 @@ fn a_cycle_on_a_cli_tool_node_is_refused_with_the_reason() {
     let node = create_node(&node_name);
     let mut waitset = ptr::null_mut();
     assert_eq!(unsafe { hypha_node_default_waitset(node, &raw mut waitset) }, HyphaStatus::Ok);
-    let name = c_text("tool_cycle");
-    let mut cycle = ptr::null_mut();
-    assert_eq!(
-        unsafe {
-            hypha_cycle_create(
-                waitset,
-                name.as_ptr(),
-                name.as_bytes().len(),
-                1_000_000,
-                Some(step),
-                ptr::null_mut(),
-                None,
-                &raw mut cycle,
-            )
-        },
-        HyphaStatus::Ok
-    );
+    let cycle = unsafe { common::cycle::create(waitset, "tool_cycle", 1_000_000) };
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::InvalidState);
     assert_eq!(
         last_error(),

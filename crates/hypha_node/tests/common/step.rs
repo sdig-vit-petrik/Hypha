@@ -3,14 +3,15 @@
 //! travels as a one-byte payload: [`sample`] builds it and [`value_of`] reads it back.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use hypha_cycle::HistorySample;
 use hypha_node::cycle::{HyphaCycleBindingView, HyphaCycleTime};
 use hypha_node::safe::{
-    self, CallbackAction, EmissionView, Error, HyphaPublisher, HyphaSubscriber, HyphaWaitSet,
-    HyphaWaitSetRunReport, ImageView, Next, SampleDelivery, WaitSetId,
+    self, CallbackAction, CycleId, EmissionView, Error, HyphaPublisher, HyphaSubscriber,
+    HyphaWaitSet, HyphaWaitSetRunReport, ImageView, Next, SampleDelivery, WaitSetId,
 };
 use hypha_node::waitset::HyphaAttachmentId;
 
@@ -130,6 +131,55 @@ type Registry = HashMap<(WaitSetId, HyphaAttachmentId), Handler>;
 /// of a destroyed one is dead weight, not a hazard.
 static HANDLERS: LazyLock<Mutex<Registry>> = LazyLock::new(Mutex::default);
 
+/// The step of a test cycle and its counter of steps.
+struct StepHandler {
+    steps: Arc<AtomicU64>,
+    run: Box<dyn FnMut(&mut Step<'_, '_, '_, '_>) -> CallbackAction + Send>,
+}
+
+/// The steps of the test cycles, by their `WaitSet` and id.
+static STEPS: LazyLock<Mutex<HashMap<(WaitSetId, CycleId), StepHandler>>> =
+    LazyLock::new(Mutex::default);
+
+fn step_handlers() -> MutexGuard<'static, HashMap<(WaitSetId, CycleId), StepHandler>> {
+    STEPS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Make `run` the step of the cycle `id` of `set`, counting each step in `steps`.
+pub(crate) fn register_step(
+    set: &HyphaWaitSet,
+    id: CycleId,
+    steps: Arc<AtomicU64>,
+    run: impl FnMut(&mut Step<'_, '_, '_, '_>) -> CallbackAction + Send + 'static,
+) {
+    step_handlers().insert((set.id(), id), StepHandler { steps, run: Box::new(run) });
+}
+
+/// Run the step of the cycle `id` on the open step's views and `time`; what it answers.
+/// A cycle with no registered step answers `InvalidState`.
+fn serve_step(
+    set: &HyphaWaitSet,
+    id: CycleId,
+    time: &HyphaCycleTime,
+    image: &ImageView<'_>,
+    emission: &mut EmissionView<'_, '_>,
+) -> CallbackAction {
+    let key = (set.id(), id);
+    let Some(mut handler) = step_handlers().remove(&key) else {
+        return CallbackAction::Fail(Error::InvalidState);
+    };
+    let number = handler.steps.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+    let answer = (handler.run)(&mut Step { number, image, time, emission });
+    step_handlers().insert(key, handler);
+    answer
+}
+
+/// One step of the committed cycle `id` outside a run, as its timer asks: what it answers the
+/// run. The step reads its views as a step of a run does.
+pub(crate) fn tick(set: &HyphaWaitSet, id: CycleId) -> CallbackAction {
+    safe::cycle_tick(set, id, 0, |image, time, emission| serve_step(set, id, time, image, emission))
+}
+
 fn handlers() -> MutexGuard<'static, Registry> {
     HANDLERS.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -196,6 +246,14 @@ pub(crate) fn run_pulled(set: &HyphaWaitSet, limit: Option<Duration>) -> HyphaWa
             Next::End(report) => return report,
             Next::Work(work) => work,
         };
+        if let safe::WorkKind::Step { cycle, time } = work.kind() {
+            let answer = safe::cycle_step_access(set, cycle, |image, emission| {
+                serve_step(set, cycle, &time, image, emission)
+            })
+            .unwrap_or_else(CallbackAction::Fail);
+            safe::waitset_done(set, work, answered(set, answer)).expect("done");
+            continue;
+        }
         let key = (set.id(), work.attachment());
         let Some(mut handler) = handlers().remove(&key) else {
             safe::waitset_done(set, work, Ok(())).expect("done");

@@ -5,14 +5,8 @@
 //! suite installs the replay.
 #![cfg(test)]
 
-use std::sync::Arc;
-
 use hypha_node::HyphaClockDriverOptions;
-use hypha_node::cycle::HyphaCycleTime;
-use hypha_node::safe::{
-    self, CallbackAction, CycleId, CycleSnapshots, CycleStepHandler, EmissionView, Error,
-    HyphaWaitSet, ImageView,
-};
+use hypha_node::safe::{self, CycleId, Error, HyphaWaitSet};
 
 #[test]
 fn a_process_without_the_replay_refuses_a_node_on_simulated_time() {
@@ -46,24 +40,8 @@ fn an_invalid_memory_lock_switch_refuses_the_node_and_an_off_one_does_not() {
     assert_eq!(created, Ok(()), "0 leaves the default behaviour");
 }
 
-/// A step that does nothing: no test of this binary runs one.
-struct IdleStep;
-
-impl CycleStepHandler for IdleStep {
-    fn step(
-        &mut self,
-        _image: &ImageView<'_>,
-        _time: &HyphaCycleTime,
-        _emission: &mut EmissionView<'_, '_>,
-    ) -> CallbackAction {
-        CallbackAction::Continue
-    }
-}
-
 fn idle_cycle(set: &HyphaWaitSet, name: &str) -> CycleId {
-    let adopt =
-        |_: CycleId, _: &Arc<CycleSnapshots>| Box::new(IdleStep) as Box<dyn CycleStepHandler>;
-    safe::cycle_create(set, name, 10_000_000, Some(adopt)).expect("a cycle")
+    safe::cycle_create(set, name, 10_000_000).expect("a cycle")
 }
 
 #[test]

@@ -22,10 +22,12 @@ pub use registrations::{
     waitset_attach_data_wake, waitset_attach_subscription, waitset_attach_timer, waitset_detach,
 };
 pub mod run;
-pub use run::{Next, Work, WorkKind, waitset_done, waitset_next, waitset_request_stop};
+pub use run::{
+    Next, Work, WorkKind, mint_token, token_was_minted, waitset_done, waitset_next,
+    waitset_request_stop,
+};
 
 use std::cell::{Ref, RefCell, RefMut};
-use std::os::raw::c_void;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -318,13 +320,6 @@ thread_local! {
     static IN_DISPATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// What the callback asks the run loop to do next.
-pub const HYPHA_ACTION_CONTINUE: u32 = 0;
-/// Stop the run and report a requested stop.
-pub const HYPHA_ACTION_STOP: u32 = 1;
-/// Stop the run and report a failure.
-pub const HYPHA_ACTION_FAIL: u32 = 2;
-
 /// Why a run returned.
 pub const HYPHA_RUN_REASON_STOPPED: u32 = 0;
 /// Building the native attachments failed. No callback ran.
@@ -333,33 +328,6 @@ pub const HYPHA_RUN_REASON_SETUP_FAILED: u32 = 1;
 pub const HYPHA_RUN_REASON_RUNTIME_FAILED: u32 = 2;
 /// A bounded run reached its time limit. The application asked for no stop.
 pub const HYPHA_RUN_REASON_DEADLINE: u32 = 3;
-
-/// What a callback asks the run loop to do next.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct HyphaCallbackResult {
-    /// One of the `HYPHA_ACTION_*` values.
-    pub action: u32,
-    /// An [`HyphaStatus`] value. Zero reports success. A nonzero status with
-    /// the continue action reports a failure that does not stop the run. A value that is no
-    /// status fails the run with `InvalidArgument`.
-    pub status: i32,
-}
-
-impl HyphaCallbackResult {
-    /// Go on with the run. A function, not an associated constant, so that cbindgen
-    /// leaves the header alone.
-    #[must_use]
-    pub const fn continue_run() -> Self {
-        Self { action: HYPHA_ACTION_CONTINUE, status: 0 }
-    }
-
-    /// Stop the run and report its failure with `status`.
-    #[must_use]
-    pub const fn fail(status: i32) -> Self {
-        Self { action: HYPHA_ACTION_FAIL, status }
-    }
-}
 
 /// The outcome of one run.
 #[repr(C)]
@@ -375,13 +343,6 @@ pub struct HyphaWaitSetRunReport {
     /// most once per 1 s warning interval.
     pub slow_callbacks: u64,
 }
-
-/// Releases the context of a cycle's step callback. A successful create transfers ownership
-/// of the context to the cycle when this function is supplied.
-///
-/// # Safety
-/// Must not unwind. Runs exactly once, after no callback can run again.
-pub type HyphaContextRelease = Option<extern "C" fn(context: *mut c_void)>;
 
 /// One sample of a subscription: valid until its work item is done.
 #[derive(Debug, Clone, Copy)]
@@ -539,19 +500,5 @@ impl WaitSetShared {
     /// whole length, so a call between its calls is the only one that sees it.
     pub(crate) fn runs_on_this_thread(&self) -> bool {
         self.is_running() && self.owner.load(Ordering::Acquire) == claim_token()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP, HyphaCallbackResult};
-
-    #[test]
-    fn the_two_answers_a_c_callback_builds_carry_their_action_and_status() {
-        let go_on = HyphaCallbackResult::continue_run();
-        assert_eq!((go_on.action, go_on.status), (HYPHA_ACTION_CONTINUE, 0));
-        let failed = HyphaCallbackResult::fail(-7);
-        assert_eq!((failed.action, failed.status), (HYPHA_ACTION_FAIL, -7));
-        assert_ne!(HYPHA_ACTION_STOP, HYPHA_ACTION_CONTINUE);
     }
 }

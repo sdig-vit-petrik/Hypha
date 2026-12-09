@@ -13,56 +13,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use crate::abi::{
-    HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP, HYPHA_RUN_REASON_DEADLINE,
-    HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED,
-    HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_TIMER,
+    HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,
+    HYPHA_RUN_REASON_STOPPED, HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_STEP, HYPHA_WORK_TIMER,
 };
 use crate::boundary::{handle_ref, try_guard, write_out};
+use crate::cycle::{OpenStep, close_step, close_steps_of, open_step};
+pub use crate::subscriber::HyphaDelivery;
+use hypha_node::HyphaCycleTime;
 use hypha_node::last_error::{clear, refuse};
 use hypha_node::safe::{
-    Error, HyphaNode, Next, SampleDelivery, WaitSetClaim, WaitSetId, WaitSetShared, Work, WorkKind,
+    Error, HyphaNode, Next, WaitSetClaim, WaitSetId, WaitSetShared, Work, WorkKind,
     waitset_attach_subscription, waitset_attach_timer, waitset_detach, waitset_done, waitset_next,
 };
 use hypha_node::status::HyphaStatus;
-use hypha_node::subscriber::{HyphaSampleIdentity, HyphaSubscriber};
+use hypha_node::subscriber::HyphaSubscriber;
 use hypha_node::waitset::configuration::with_default_waitset;
-pub use hypha_node::waitset::{
-    HyphaAttachmentId, HyphaCallbackResult, HyphaContextRelease, HyphaWaitSet,
-    HyphaWaitSetRunReport,
-};
-
-/// One taken sample of a work item. Its payload and topic are valid until the item is done.
-#[repr(C)]
-pub struct HyphaDelivery {
-    /// The message payload.
-    pub payload: *const u8,
-    /// Payload byte count.
-    pub payload_len: usize,
-    /// Topic, schema hash and send times.
-    pub identity: HyphaSampleIdentity,
-    /// Nanoseconds between the send and this delivery, on the host monotonic clock.
-    pub transport_age_nanos: u64,
-}
-
-impl HyphaDelivery {
-    /// No sample: null pointers and zero counts. A function, not an associated constant, so
-    /// that cbindgen leaves the header alone.
-    #[must_use]
-    pub const fn none() -> Self {
-        // SAFETY: a null pointer and zero are valid values of every field.
-        unsafe { std::mem::zeroed() }
-    }
-
-    /// The C view of `delivery`, which borrows its payload and topic.
-    fn from_view(delivery: &SampleDelivery<'_>) -> Self {
-        Self {
-            payload: delivery.payload.as_ptr(),
-            payload_len: delivery.payload.len(),
-            identity: HyphaSampleIdentity::from_view(&delivery.identity),
-            transport_age_nanos: delivery.transport_age_nanos,
-        }
-    }
-}
+pub use hypha_node::waitset::{HyphaAttachmentId, HyphaWaitSet, HyphaWaitSetRunReport};
 
 /// One item `hypha_waitset_next` hands out. Only the parts of its `kind` are filled; the
 /// others are zero.
@@ -78,6 +44,11 @@ pub struct HyphaWork {
     pub sample: HyphaDelivery,
     /// `HYPHA_WORK_TIMER`: the periods missed since the previous call, 0 on time.
     pub missed_periods: u64,
+    /// `HYPHA_WORK_STEP`: the cycle the step belongs to, the id `hypha_cycle_create` wrote.
+    pub cycle: u64,
+    /// `HYPHA_WORK_STEP`: the time of the step. `token` names the step in the image and
+    /// emission calls until `hypha_waitset_done`.
+    pub step_time: HyphaCycleTime,
     /// `HYPHA_WORK_END`: how the run ended.
     pub report: HyphaWaitSetRunReport,
 }
@@ -101,6 +72,9 @@ impl HyphaWork {
             },
             WorkKind::Timer { missed_periods } => {
                 Self { kind: HYPHA_WORK_TIMER, missed_periods, ..item }
+            }
+            WorkKind::Step { cycle, time } => {
+                Self { kind: HYPHA_WORK_STEP, cycle, step_time: time, ..item }
             }
         }
     }
@@ -337,8 +311,9 @@ pub unsafe extern "C" fn hypha_waitset_detach(
 /// The first call opens a run and claims the `WaitSet` for the calling thread until the run
 /// ends; `limit_nanos` is read only then, and a nonzero value ends the run after that much
 /// host time (`HYPHA_RUN_REASON_DEADLINE`, status `Ok`). Zero means no limit. `out` is zeroed
-/// first. On `Ok`, `out->kind` is `HYPHA_WORK_SAMPLE` or `HYPHA_WORK_TIMER`, an item to work
-/// on and then give to `hypha_waitset_done` on this thread before the next call, or
+/// first. On `Ok`, `out->kind` is `HYPHA_WORK_SAMPLE`, `HYPHA_WORK_TIMER` or `HYPHA_WORK_STEP`,
+/// an item to work on and then give to `hypha_waitset_done` on this thread before the next
+/// call (for a step, its `token` names it in the image and emission calls), or
 /// `HYPHA_WORK_END`, with `out->report` filling in how the run ended, also when it failed. The
 /// next call after an end opens a new run. A call with an item still open ends the run with
 /// `InvalidState` in its report.
@@ -375,6 +350,7 @@ pub unsafe extern "C" fn hypha_waitset_next(
         open.iter().position(|(id, _)| *id == set.id()).map(|index| open.swap_remove(index))
     });
     drop(stale);
+    close_steps_of(set.id());
     let view = match next {
         Next::End(report) => HyphaWork { kind: HYPHA_WORK_END, report, ..HyphaWork::none() },
         Next::Work(work) => OPEN_WORK.with_borrow_mut(|open| {
@@ -382,6 +358,14 @@ pub unsafe extern "C" fn hypha_waitset_next(
             open.last().map_or_else(HyphaWork::none, |(_, work)| HyphaWork::of(work))
         }),
     };
+    if view.kind == HYPHA_WORK_STEP {
+        let held = OpenStep::WaitSet {
+            set: std::ptr::from_ref::<HyphaWaitSet>(&set),
+            id: set.id(),
+            cycle: view.cycle,
+        };
+        open_step(view.token, held);
+    }
     // SAFETY: `out` was checked as writable above.
     unsafe { out.write(view) };
     HyphaStatus::Ok
@@ -391,7 +375,9 @@ pub unsafe extern "C" fn hypha_waitset_next(
 /// sample.
 ///
 /// `result` is a `HyphaStatus` value: `HYPHA_STATUS_OK` goes on with the run, and any other
-/// status ends it as failed with that status, reported against the item's registration. A
+/// status ends it as failed with that status, reported against the item's registration. For a
+/// step, `OK` also sends the messages it staged, and any other status returns their loans
+/// unsent. A
 /// value that is no status ends the run with `InvalidArgument`, and the call returns
 /// `InvalidArgument`. To stop the run without failing it, call `hypha_waitset_request_stop`.
 ///
@@ -430,6 +416,7 @@ pub unsafe extern "C" fn hypha_waitset_done(
         }
         Some(Ok(work)) => work,
     };
+    close_step(token);
     let known = HyphaStatus::is_status(result);
     let answer = match result {
         0 => Ok(()),

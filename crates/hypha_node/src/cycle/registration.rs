@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use super::source::HyphaInputSource;
 pub(crate) use super::state::{Cycle, CycleOutput, CycleStep};
-use super::state::{CycleId, CycleSnapshots, CycleStepHandler};
+use super::state::{CycleId, CycleSnapshots};
 use super::types::{HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode};
 
 use crate::publisher::HyphaPublisher;
@@ -15,23 +15,18 @@ use crate::waitset::HyphaWaitSet;
 use hypha_core::introspection::{IntrospectionRow, Row};
 
 /// Creates an uncommitted cycle `name`, owned by `set`, with rate `period_nanos`
-/// (0: a triggered cycle), and returns its id. `adopt` runs only once nothing can refuse
-/// the create, so a refused create leaves the caller's context to the caller.
+/// (0: a triggered cycle), and returns its id. The steps of the cycle come out of the run as
+/// work items.
 ///
 /// # Errors
-/// `InvalidArgument` for an empty name, a name another cycle of `set` holds, a period
-/// above `i64::MAX` or no step callback; `InvalidState` while `set` runs.
-pub fn cycle_create(
-    set: &HyphaWaitSet,
-    name: &str,
-    period_nanos: u64,
-    adopt: Option<impl FnOnce(CycleId, &Arc<CycleSnapshots>) -> Box<dyn CycleStepHandler>>,
-) -> Result<CycleId, Error> {
+/// `InvalidArgument` for an empty name, a name another cycle of `set` holds or a period
+/// above `i64::MAX`; `InvalidState` while `set` runs.
+pub fn cycle_create(set: &HyphaWaitSet, name: &str, period_nanos: u64) -> Result<CycleId, Error> {
     crate::last_error::clear();
     let period_nanos = i64::try_from(period_nanos).map_err(|_| Error::InvalidArgument)?;
-    let Some(adopt) = adopt.filter(|_| !name.is_empty()) else {
+    if name.is_empty() {
         return Err(Error::InvalidArgument);
-    };
+    }
     let mut cycles = set.cycles_mut()?;
     if cycles.iter().any(|cycle| cycle.name() == name) {
         return Err(Error::InvalidArgument);
@@ -39,12 +34,19 @@ pub fn cycle_create(
     let id = set.take_cycle_id()?;
     let snapshots =
         Arc::new(CycleSnapshots { name: name.to_owned(), period_nanos, ..Default::default() });
-    // Nothing refuses the create from here: the caller's context changes owner.
-    let step = CycleStep { callback: Some(adopt(id, &snapshots)), ..CycleStep::default() };
+    let step = CycleStep::default();
     let listed = set.node().cycle_list.add(&snapshots);
     let cycle = Cycle { id, snapshots, step: RefCell::new(step), _listed: listed };
     cycles.push(cycle);
     Ok(id)
+}
+
+/// What any thread may read of the cycle `cycle` of `set`.
+///
+/// # Errors
+/// `InvalidArgument` for a cycle `set` does not hold.
+pub fn cycle_snapshots(set: &HyphaWaitSet, cycle: CycleId) -> Result<Arc<CycleSnapshots>, Error> {
+    Ok(Arc::clone(&set.cycle(cycle)?.snapshots))
 }
 
 /// The capture options of one binding.

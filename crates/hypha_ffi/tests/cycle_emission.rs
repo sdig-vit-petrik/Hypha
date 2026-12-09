@@ -15,11 +15,10 @@ use crate::common::unique;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::ffi::{CString, c_void};
+use std::ffi::CString;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hypha_ffi::waitset::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HyphaCallbackResult};
 use hypha_ffi::*;
 
 /// Counts the allocations made by the thread that has counting switched on.
@@ -71,23 +70,16 @@ struct StepPlan {
     messages: Vec<(u32, Vec<u8>)>,
     /// Off makes the step stage nothing, so a tick differs only by its messages.
     active: AtomicBool,
-    action: u32,
-    status: i32,
 }
 
-extern "C" fn plan_step(
-    _image: *const HyphaCycleImage,
-    _time: *const HyphaCycleTime,
-    emission: *mut HyphaCycleEmission,
-    context: *mut c_void,
-) -> HyphaCallbackResult {
-    let plan = unsafe { &*context.cast::<StepPlan>() };
+/// The work of a step: stage the messages of the plan.
+fn plan_step(plan: &StepPlan, step: HyphaStep) -> HyphaStatus {
     if plan.active.load(Ordering::SeqCst) {
         for (output, bytes) in &plan.messages {
-            assert_eq!(unsafe { common::emit_message(emission, *output, bytes) }, HyphaStatus::Ok);
+            assert_eq!(unsafe { common::emit_message(step, *output, bytes) }, HyphaStatus::Ok);
         }
     }
-    HyphaCallbackResult { action: plan.action, status: plan.status }
+    HyphaStatus::Ok
 }
 
 struct Harness {
@@ -138,31 +130,15 @@ impl Harness {
         (publisher, subscriber)
     }
 
-    fn create_cycle(&self, plan: &StepPlan) -> *mut HyphaCycle {
-        let name = CString::new(unique("emit_cycle")).expect("cycle name");
-        let mut cycle = ptr::null_mut();
-        assert_eq!(
-            unsafe {
-                hypha_cycle_create(
-                    self.waitset,
-                    name.as_ptr(),
-                    name.as_bytes().len(),
-                    1_000_000,
-                    Some(plan_step),
-                    ptr::from_ref(plan).cast_mut().cast::<c_void>(),
-                    None,
-                    &raw mut cycle,
-                )
-            },
-            HyphaStatus::Ok
-        );
-        cycle
+    fn create_cycle(&self) -> *mut HyphaCycle {
+        // SAFETY: the harness's `WaitSet` is live.
+        unsafe { common::cycle::create(self.waitset, &unique("emit_cycle"), 1_000_000) }
     }
 
     /// A committed cycle whose outputs are `(publisher, messages per step)`; the cycle owns
     /// the publishers.
-    fn cycle(&self, plan: &StepPlan, outputs: &[(*mut HyphaPublisher, u32)]) -> *mut HyphaCycle {
-        let cycle = self.create_cycle(plan);
+    fn cycle(&self, outputs: &[(*mut HyphaPublisher, u32)]) -> *mut HyphaCycle {
+        let cycle = self.create_cycle();
         for (publisher, per_step) in outputs {
             let mut index = 0;
             assert_eq!(
@@ -185,9 +161,10 @@ impl Harness {
     }
 }
 
-fn tick(cycle: *mut HyphaCycle) -> HyphaCallbackResult {
+/// One step of `cycle` that does the work of `plan`: what it gives the run.
+fn tick(cycle: *mut HyphaCycle, plan: &StepPlan) -> HyphaStatus {
     // SAFETY: each test passes a live cycle handle and runs no `WaitSet` meanwhile.
-    unsafe { cycle_timer_tick(0, cycle.cast::<c_void>()) }
+    unsafe { common::cycle::tick(cycle, |step, _| plan_step(plan, step)) }
 }
 
 fn health(cycle: *const HyphaCycle) -> HyphaCycleHealth {
@@ -215,24 +192,17 @@ fn hold_loan(publisher: *mut HyphaPublisher) -> *mut HyphaLoan {
 fn a_reserve_that_finds_no_free_loan_fails_the_run_at_dispatch() {
     let harness = Harness::new("emit_pool");
     let (publisher, subscriber) = harness.publisher(1);
-    let plan = StepPlan {
-        messages: vec![(0, vec![1])],
-        active: AtomicBool::new(true),
-        action: HYPHA_ACTION_CONTINUE,
-        status: 0,
-    };
-    let cycle = harness.cycle(&plan, &[(publisher, 1)]);
+    let plan = StepPlan { messages: vec![(0, vec![1])], active: AtomicBool::new(true) };
+    let cycle = harness.cycle(&[(publisher, 1)]);
 
     // A first tick gives the subscriber the sequence it counts gaps from.
-    assert_eq!(tick(cycle).action, HYPHA_ACTION_CONTINUE);
+    assert_eq!(tick(cycle, &plan), HyphaStatus::Ok);
     assert_eq!(drain(subscriber), 1);
 
     // Hold the only loan. The step's reserve then finds no free loan; the step goes on and
     // the dispatch fails the run.
     let held = hold_loan(publisher);
-    let result = tick(cycle);
-    assert_eq!(result.action, HYPHA_ACTION_FAIL);
-    assert_eq!(result.status, HyphaStatus::PoolExhausted as i32);
+    assert_eq!(tick(cycle, &plan), HyphaStatus::PoolExhausted);
     let health = health(cycle);
     assert_eq!(health.output_attempts, 2);
     assert_eq!(health.output_failures, 1);
@@ -250,23 +220,21 @@ fn a_step_sending_messages_allocates_no_more_than_a_step_sending_none() {
     let plan = StepPlan {
         messages: vec![(0, vec![7; 64]), (0, vec![8; 64])],
         active: AtomicBool::new(true),
-        action: HYPHA_ACTION_CONTINUE,
-        status: 0,
     };
-    let cycle = harness.cycle(&plan, &[(publisher, 2)]);
+    let cycle = harness.cycle(&[(publisher, 2)]);
 
     // Warm-up grows every retained buffer to its steady-state size.
     for _ in 0..4 {
-        assert_eq!(tick(cycle).action, HYPHA_ACTION_CONTINUE);
+        assert_eq!(tick(cycle, &plan), HyphaStatus::Ok);
     }
 
     plan.active.store(false, Ordering::SeqCst);
     let without_messages = allocations_during(|| {
-        assert_eq!(tick(cycle).action, HYPHA_ACTION_CONTINUE);
+        assert_eq!(tick(cycle, &plan), HyphaStatus::Ok);
     });
     plan.active.store(true, Ordering::SeqCst);
     let with_messages = allocations_during(|| {
-        assert_eq!(tick(cycle).action, HYPHA_ACTION_CONTINUE);
+        assert_eq!(tick(cycle, &plan), HyphaStatus::Ok);
     });
     // The transport allocates nothing after open (SHM-D3), so two messages add at most the
     // one allocation per loan that is allowed.
@@ -343,13 +311,8 @@ fn a_steady_state_run_iteration_allocates_nothing() {
 #[test]
 fn a_committed_tick_with_an_input_allocates_nothing() {
     let harness = Harness::new("image_alloc");
-    let plan = StepPlan {
-        messages: Vec::new(),
-        active: AtomicBool::new(false),
-        action: HYPHA_ACTION_CONTINUE,
-        status: 0,
-    };
-    let cycle = harness.create_cycle(&plan);
+    let plan = StepPlan { messages: Vec::new(), active: AtomicBool::new(false) };
+    let cycle = harness.create_cycle();
     let mut source = ptr::null_mut();
     assert_eq!(
         unsafe { hypha_input_source_create(harness.waitset, ptr::null_mut(), &raw mut source) },
@@ -366,9 +329,9 @@ fn a_committed_tick_with_an_input_allocates_nothing() {
         HyphaStatus::Ok
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
-    assert_eq!(tick(cycle).action, HYPHA_ACTION_CONTINUE);
+    assert_eq!(tick(cycle, &plan), HyphaStatus::Ok);
     let allocations = allocations_during(|| {
-        assert_eq!(tick(cycle).action, HYPHA_ACTION_CONTINUE);
+        assert_eq!(tick(cycle, &plan), HyphaStatus::Ok);
     });
     assert_eq!(allocations, 0, "a frozen image allocated {allocations} times");
     assert_eq!(unsafe { hypha_input_source_destroy(source) }, HyphaStatus::Ok);
@@ -401,13 +364,8 @@ struct Reentrant {
     statuses: std::sync::Mutex<Vec<HyphaStatus>>,
 }
 
-extern "C" fn reentrant_step(
-    _image: *const HyphaCycleImage,
-    _time: *const HyphaCycleTime,
-    _emission: *mut HyphaCycleEmission,
-    context: *mut c_void,
-) -> HyphaCallbackResult {
-    let plan = unsafe { &*context.cast::<Reentrant>() };
+/// The work of a step: read its own cycle through the C handle.
+fn reentrant_step(plan: &Reentrant) -> HyphaStatus {
     let cycle = plan.cycle.load(Ordering::SeqCst);
     let mut health = HyphaCycleHealth::default();
     let mut binding = HyphaCycleBindingView::default();
@@ -419,7 +377,7 @@ extern "C" fn reentrant_step(
         ]
     };
     plan.statuses.lock().expect("statuses").extend(statuses);
-    HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
+    HyphaStatus::Ok
 }
 
 #[test]
@@ -429,23 +387,7 @@ fn a_step_may_read_its_own_health_and_bindings_but_not_its_configuration() {
         cycle: std::sync::atomic::AtomicPtr::new(ptr::null_mut()),
         statuses: std::sync::Mutex::new(Vec::new()),
     };
-    let name = CString::new(unique("reentrant_cycle")).expect("cycle name");
-    let mut cycle = ptr::null_mut();
-    assert_eq!(
-        unsafe {
-            hypha_cycle_create(
-                harness.waitset,
-                name.as_ptr(),
-                name.as_bytes().len(),
-                1_000_000,
-                Some(reentrant_step),
-                ptr::from_ref(&plan).cast_mut().cast::<c_void>(),
-                None,
-                &raw mut cycle,
-            )
-        },
-        HyphaStatus::Ok
-    );
+    let cycle = harness.create_cycle();
     plan.cycle.store(cycle, Ordering::SeqCst);
     let mut source = ptr::null_mut();
     assert_eq!(
@@ -464,7 +406,9 @@ fn a_step_may_read_its_own_health_and_bindings_but_not_its_configuration() {
     );
     assert_eq!(unsafe { hypha_cycle_commit(cycle) }, HyphaStatus::Ok);
 
-    assert_eq!(tick(cycle).action, HYPHA_ACTION_CONTINUE);
+    // SAFETY: the cycle is live and no run is open.
+    let stepped = unsafe { common::cycle::tick(cycle, |_, _| reentrant_step(&plan)) };
+    assert_eq!(stepped, HyphaStatus::Ok);
     assert_eq!(
         *plan.statuses.lock().expect("statuses"),
         [HyphaStatus::Ok, HyphaStatus::Ok, HyphaStatus::InvalidState]

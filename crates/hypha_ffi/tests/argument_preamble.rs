@@ -71,12 +71,7 @@ fn step_cycle() -> *mut HyphaStepCycle {
     out
 }
 
-extern "C" fn step_ok(
-    _image: *const HyphaCycleImage,
-    _emission: *mut HyphaCycleEmission,
-    _at_deadline: u8,
-    _context: *mut std::ffi::c_void,
-) -> u8 {
+extern "C" fn step_ok(_step: HyphaStep, _at_deadline: u8, _context: *mut std::ffi::c_void) -> u8 {
     1
 }
 
@@ -182,42 +177,42 @@ static ROWS: &[Row] = rows! {
         assert_eq!(unsafe { hypha_cycle_expect_participant(null_mut(), null(), 0) }, INVALID);
     }
     hypha_cycle_image_sample => |_live| {
-        assert_eq!(unsafe { hypha_cycle_image_sample(null(), 0, 0, null_mut()) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_image_sample(0, 0, 0, null_mut()) }, INVALID);
     }
     hypha_cycle_emission_reserve => |_live| {
-        assert_eq!(unsafe { hypha_cycle_emission_reserve(null_mut(), 0, 0, null_mut()) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_emission_reserve(0, 0, 0, null_mut()) }, INVALID);
     }
     hypha_cycle_emission_lend => |_live| {
         let mut out = null_mut();
         let mut token = 7;
         assert_eq!(
-            unsafe { hypha_cycle_emission_lend(null_mut(), 0, 8, &raw mut out, &raw mut token) },
+            unsafe { hypha_cycle_emission_lend(0, 0, 8, &raw mut out, &raw mut token) },
             INVALID
         );
     }
     hypha_cycle_emission_send => |_live| {
-        assert_eq!(unsafe { hypha_cycle_emission_send(null_mut(), 0, 0) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_emission_send(0, 0, 0) }, INVALID);
     }
     hypha_cycle_emission_return => |_live| {
-        assert_eq!(unsafe { hypha_cycle_emission_return(null_mut(), 0) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_emission_return(0, 0) }, INVALID);
     }
     hypha_cycle_emission_set_deadline => |_live| {
-        assert_eq!(unsafe { hypha_cycle_emission_set_deadline(null_mut(), 0, 1) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_emission_set_deadline(0, 0, 1) }, INVALID);
     }
     hypha_cycle_emission_commit => |_live| {
-        assert_eq!(unsafe { hypha_cycle_emission_commit(null_mut()) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_emission_commit(0) }, INVALID);
     }
     hypha_cycle_image_binding => |_live| {
-        assert_eq!(unsafe { hypha_cycle_image_binding(null(), 0, null_mut()) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_image_binding(0, 0, null_mut()) }, INVALID);
     }
     hypha_cycle_image_held => |_live| {
-        assert_eq!(unsafe { hypha_cycle_image_held(null(), 0, null_mut()) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_image_held(0, 0, null_mut()) }, INVALID);
     }
     hypha_cycle_image_reject_sample => |_live| {
-        assert_eq!(unsafe { hypha_cycle_image_reject_sample(null(), 0, 0, null_mut()) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_image_reject_sample(0, 0, 0, null_mut()) }, INVALID);
     }
     hypha_cycle_image_alive => |_live| {
-        assert_eq!(unsafe { hypha_cycle_image_alive(null(), 0, 0) }, INVALID);
+        assert_eq!(unsafe { hypha_cycle_image_alive(0, 0, 0) }, INVALID);
     }
     hypha_cycle_bind_input_supervision => |_live| {
         assert_eq!(
@@ -238,7 +233,7 @@ static ROWS: &[Row] = rows! {
     hypha_cycle_create => |_live| {
         assert_eq!(
             unsafe {
-                hypha_cycle_create(null_mut(), null(), 0, 0, None, null_mut(), None, &mut null_mut())
+                hypha_cycle_create(null_mut(), null(), 0, 0, &mut null_mut(), &mut 0)
             },
             INVALID
         );

@@ -69,9 +69,8 @@ StepHarness::StepHarness(Cycle& cycle, std::string nodeName) : cycle_(cycle)
         }
         throw;
     }
-    cycle.link_ = std::make_shared<detail::CycleLink>(
-        detail::CycleLink{cycle.name_, cycle.ports_, false, nullptr}
-    );
+    cycle.link_ =
+        std::make_shared<detail::CycleLink>(detail::CycleLink{cycle.name_, cycle.ports_, false, 0});
     cycle.harnessLive_ = true;
 }
 

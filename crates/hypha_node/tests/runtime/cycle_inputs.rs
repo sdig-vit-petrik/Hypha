@@ -8,7 +8,7 @@ use hypha_node::cycle::{
 };
 use hypha_node::safe::{self, CallbackAction, Error};
 
-use crate::common::{Bus, MS, cycle, run_until, send, source};
+use crate::common::{Bus, MS, cycle, run_until, send, source, tick};
 
 use HyphaCycleInputMode::{Latest, Queued};
 
@@ -133,7 +133,7 @@ fn a_queued_input_drops_the_oldest_excess_at_the_drain() {
     for sample in 1..=4_u8 {
         send(&publisher, &[sample]);
     }
-    assert_eq!(safe::cycle_tick(set, cycle.id, 0), CallbackAction::Continue);
+    assert_eq!(tick(set, cycle.id), CallbackAction::Continue);
     let capture = cycle.binding(0).health.capture;
     assert_eq!(capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
     assert_eq!((capture.sample_count, capture.backlog_samples), (2, 0));

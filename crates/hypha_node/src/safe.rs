@@ -13,14 +13,15 @@ pub use crate::config::{
     config_unread_keys, node_config,
 };
 pub use crate::cycle::{
-    CycleId, CycleSnapshots, CycleStepHandler, EmissionView, HyphaInputSource, HyphaStepCycle,
-    ImageView, StepInputSpec, StepOutputSpec, cycle_bind_input, cycle_bind_input_supervision,
+    CycleId, CycleSnapshots, EmissionView, HyphaInputSource, HyphaStepCycle, ImageView,
+    StepInputSpec, StepOutputSpec, StepStart, cycle_bind_input, cycle_bind_input_supervision,
     cycle_bind_output, cycle_binding, cycle_commit, cycle_create, cycle_destroy,
     cycle_expect_participant, cycle_health, cycle_set_class_based, cycle_set_clock_driver,
-    cycle_set_trigger, cycle_tick, emission_commit, emission_lend, emission_reserve,
-    emission_return, emission_send, emission_set_deadline, image_alive, image_binding, image_held,
-    image_reject_sample, image_sample, input_source_create, input_source_destroy,
-    input_source_in_place, step_cycle_create,
+    cycle_set_trigger, cycle_snapshots, cycle_step_access, cycle_step_close, cycle_step_open,
+    cycle_tick, emission_commit, emission_lend, emission_reserve, emission_return, emission_send,
+    emission_set_deadline, image_alive, image_binding, image_held, image_reject_sample,
+    image_sample, input_source_create, input_source_destroy, input_source_in_place,
+    step_cycle_create,
 };
 pub use crate::domain::domain;
 pub use crate::fieldbus::{
@@ -56,9 +57,10 @@ pub use crate::subscriber::{
 pub use crate::waitset::{
     HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,
     HYPHA_RUN_REASON_STOPPED, HyphaWaitSet, HyphaWaitSetRunReport, Next, SampleDelivery,
-    WaitSetClaim, WaitSetId, WaitSetLease, WaitSetShared, Work, WorkKind, node_default_waitset,
-    waitset_attach_data_wake, waitset_attach_subscription, waitset_attach_timer, waitset_detach,
-    waitset_done, waitset_next, waitset_request_stop, waitset_turns,
+    WaitSetClaim, WaitSetId, WaitSetLease, WaitSetShared, Work, WorkKind, mint_token,
+    node_default_waitset, token_was_minted, waitset_attach_data_wake, waitset_attach_subscription,
+    waitset_attach_timer, waitset_detach, waitset_done, waitset_next, waitset_request_stop,
+    waitset_turns,
 };
 
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or

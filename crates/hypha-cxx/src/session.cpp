@@ -120,6 +120,28 @@ namespace {
     return HYPHA_STATUS_OK;
 }
 
+/// One step of the cycle `work.cycle`, served by its runner. A cycle with no runner fails.
+::HyphaStatus serveStep(const HyphaWork& work) noexcept
+{
+    CycleStepRunner run;
+    {
+        Handlers&                         registry = handlers();
+        const std::lock_guard<std::mutex> lock(registry.mutex);
+        const auto                        found = registry.cycles.find(work.cycle);
+        if (found != registry.cycles.end()) {
+            run = found->second.run;
+        }
+    }
+    if (!run) {
+        return HYPHA_STATUS_INVALID_STATE;
+    }
+    try {
+        return run(work.token, work.step_time);
+    } catch (...) {
+        return HYPHA_STATUS_PANIC;
+    }
+}
+
 }  // namespace
 
 hypha::RunResult pullRun(HyphaWaitSet* waitset, uint64_t limitNanos)
@@ -139,6 +161,9 @@ hypha::RunResult pullRun(HyphaWaitSet* waitset, uint64_t limitNanos)
                 break;
             case HYPHA_WORK_TIMER:
                 answer = serveTimer(work);
+                break;
+            case HYPHA_WORK_STEP:
+                answer = serveStep(work);
                 break;
             default:
                 break;
@@ -335,6 +360,13 @@ void shutdown()
         const std::lock_guard<std::mutex> lock(registry.mutex);
         gone.subscriptions.swap(registry.subscriptions);
         gone.timers.swap(registry.timers);
+        gone.cycles.swap(registry.cycles);
+        // The WaitSet is gone with its cycles: this only frees the handles it refused to destroy.
+        for (const auto& [id, entry] : gone.cycles) {
+            if (entry.undestroyed != nullptr) {
+                hypha_cycle_destroy(entry.undestroyed);
+            }
+        }
     }
     {
         const std::lock_guard<std::mutex> lock(state.mutex);
@@ -368,6 +400,25 @@ uint64_t sessionGeneration()
     ffi::Session&                     state = ffi::session();
     const std::lock_guard<std::mutex> lock(state.mutex);
     return state.generation;
+}
+
+void registerCycle(uint64_t id, CycleStepRunner run)
+{
+    ffi::Handlers&                    registry = ffi::handlers();
+    const std::lock_guard<std::mutex> lock(registry.mutex);
+    registry.cycles[id] = ffi::CycleEntry{std::move(run), nullptr};
+}
+
+void unregisterCycle(uint64_t id, HyphaCycle* refused)
+{
+    ffi::Handlers&                    registry = ffi::handlers();
+    const std::lock_guard<std::mutex> lock(registry.mutex);
+    if (refused == nullptr) {
+        registry.cycles.erase(id);
+        return;
+    }
+    // A runner that stays fails its steps: the cycle is released.
+    registry.cycles[id].undestroyed = refused;
 }
 
 bool ok()

@@ -15,7 +15,6 @@
 
 mod abi;
 mod boundary;
-mod callbacks;
 mod clock;
 mod config;
 mod cycle;
@@ -30,14 +29,14 @@ mod subscriber;
 pub mod waitset;
 
 pub use abi::{
-    HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HYPHA_ACTION_STOP, HYPHA_CONFIG_VALUE_BOOL,
-    HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT, HYPHA_CONFIG_VALUE_TEXT,
-    HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE,
-    HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS,
-    HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE, HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT,
-    HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED, HYPHA_RUN_REASON_DEADLINE,
-    HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED, HYPHA_RUN_REASON_STOPPED,
-    HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_TIMER, hypha_abi_revision,
+    HYPHA_CONFIG_VALUE_BOOL, HYPHA_CONFIG_VALUE_FLOAT, HYPHA_CONFIG_VALUE_INT,
+    HYPHA_CONFIG_VALUE_TEXT, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
+    HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP,
+    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
+    HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, HYPHA_PORT_TOPIC_OPTIONAL, HYPHA_PORT_TOPIC_REQUIRED,
+    HYPHA_RUN_REASON_DEADLINE, HYPHA_RUN_REASON_RUNTIME_FAILED, HYPHA_RUN_REASON_SETUP_FAILED,
+    HYPHA_RUN_REASON_STOPPED, HYPHA_WORK_END, HYPHA_WORK_SAMPLE, HYPHA_WORK_STEP, HYPHA_WORK_TIMER,
+    hypha_abi_revision,
 };
 pub use boundary::hypha_last_error;
 pub use clock::{
@@ -51,7 +50,7 @@ pub use config::{
     hypha_config_unread_keys, hypha_config_value, hypha_node_config, hypha_param_topic,
     hypha_param_validate_nonempty, hypha_param_validate_number,
 };
-pub use cycle::{HyphaCycle, cycle_timer_tick};
+pub use cycle::{HyphaCycle, cycle_tick_close, cycle_tick_open};
 pub use cycle::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
     hypha_cycle_binding, hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy,
@@ -71,10 +70,10 @@ pub use fieldbus::{
 pub use hypha_node::config::HyphaConfig;
 pub use hypha_node::cycle::{
     HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
-    HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleEmission, HyphaCycleHealth,
-    HyphaCycleHeldReport, HyphaCycleImage, HyphaCycleInputMode, HyphaCycleSampleView,
-    HyphaCycleStep, HyphaCycleTime, HyphaInputSource, HyphaInputSupervisionRequest,
-    HyphaInputSupervisionResult, HyphaSupervisionLimits, HyphaSupervisionReport,
+    HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
+    HyphaCycleInputMode, HyphaCycleSampleView, HyphaCycleTime, HyphaInputSource,
+    HyphaInputSupervisionRequest, HyphaInputSupervisionResult, HyphaStep, HyphaSupervisionLimits,
+    HyphaSupervisionReport,
 };
 pub use hypha_node::fieldbus::{
     HyphaFieldbusDirection, HyphaFieldbusEndianness, HyphaFieldbusEndpointParamInfo,
@@ -123,9 +122,8 @@ pub use subscriber::{
     hypha_subscriber_missing_sequences, hypha_subscriber_topic,
 };
 pub use waitset::{
-    HyphaAttachmentId, HyphaCallbackResult, HyphaContextRelease, HyphaDelivery, HyphaWaitSet,
-    HyphaWaitSetRunReport, HyphaWork, hypha_node_default_waitset,
-    hypha_waitset_attach_subscription, hypha_waitset_attach_timer, hypha_waitset_detach,
-    hypha_waitset_done, hypha_waitset_next, hypha_waitset_request_failure,
+    HyphaAttachmentId, HyphaDelivery, HyphaWaitSet, HyphaWaitSetRunReport, HyphaWork,
+    hypha_node_default_waitset, hypha_waitset_attach_subscription, hypha_waitset_attach_timer,
+    hypha_waitset_detach, hypha_waitset_done, hypha_waitset_next, hypha_waitset_request_failure,
     hypha_waitset_request_stop,
 };

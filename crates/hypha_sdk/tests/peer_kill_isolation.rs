@@ -20,12 +20,10 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use hypha_node::cycle::{
-    CycleSnapshots, CycleStepHandler, EmissionView, HYPHA_CYCLE_VERDICT_STALE,
-    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode, HyphaCycleTime,
-    HyphaInputSupervisionRequest, ImageView,
+    HYPHA_CYCLE_VERDICT_STALE, HyphaCycleBindingOptions, HyphaCycleBindingView,
+    HyphaCycleInputMode, HyphaInputSupervisionRequest,
 };
 use hypha_node::safe;
-use hypha_node::safe::CallbackAction;
 use hypha_sdk::{BusNode, RawPublisher, RawSubscriber};
 use hypha_testkit::unique_name;
 use pulled_run::run_pulled;
@@ -287,20 +285,6 @@ const COMPLETE_STEPS: u64 = 3;
 const SILENCE_MILLIS: u64 = 200;
 const CONSUMER_PERIOD: Duration = Duration::from_millis(10);
 
-/// A step that reads nothing: the test reads the cycle's bindings between the runs.
-struct EmptyStep;
-
-impl CycleStepHandler for EmptyStep {
-    fn step(
-        &mut self,
-        _image: &ImageView<'_>,
-        _time: &HyphaCycleTime,
-        _emission: &mut EmissionView<'_, '_>,
-    ) -> CallbackAction {
-        CallbackAction::Continue
-    }
-}
-
 /// A node whose parameter file gives the input ports `first` and `second` a silence limit.
 fn consumer_node() -> std::sync::Arc<safe::HyphaNode> {
     let dir = std::env::temp_dir().join(unique_name("hypha_kill_step"));
@@ -381,14 +365,11 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
     let node = consumer_node();
     let lease = safe::node_default_waitset(&node).expect("waitset");
     let set = lease.waitset().expect("the lent waitset");
-    let snapshots = std::sync::Arc::new(std::sync::OnceLock::new());
-    let kept = std::sync::Arc::clone(&snapshots);
-    let adopt = move |_, held: &std::sync::Arc<CycleSnapshots>| -> Box<dyn CycleStepHandler> {
-        kept.get_or_init(|| std::sync::Arc::clone(held));
-        Box::new(EmptyStep)
-    };
     let period = u64::try_from(CONSUMER_PERIOD.as_nanos()).expect("a short period");
-    let cycle = safe::cycle_create(set, "consumer", period, Some(adopt)).expect("cycle created");
+    let cycle = safe::cycle_create(set, "consumer", period).expect("cycle created");
+    let snapshots = safe::cycle_snapshots(set, cycle).expect("the snapshots of the cycle");
+    // The steps read nothing: the test reads the cycle's bindings between the runs.
+    let steps = std::sync::atomic::AtomicUsize::new(0);
     let first_source = bind_supervised_input(&node, set, cycle, &first_topic, "first");
     let second_source = bind_supervised_input(&node, set, cycle, &second_topic, "second");
     safe::cycle_commit(set, cycle).expect("cycle committed");
@@ -407,13 +388,13 @@ fn a_cycle_killed_between_two_sends_leaves_its_first_output_and_then_silence() {
     assert_eq!(counters(&mut second_reader), sent_second, "the second output of the whole steps");
 
     // What the cycle has: the same frames, and then both inputs stale, with no failure.
-    let held = snapshots.get().expect("the cycle's snapshots");
+    let held = &snapshots;
     let binding = |index| safe::cycle_binding(held, index).expect("a bound input");
     let stale =
         |view: &HyphaCycleBindingView| view.health.capture.verdict == HYPHA_CYCLE_VERDICT_STALE;
     let started = Instant::now();
     loop {
-        let report = run_pulled(set, Some(CONSUMER_PERIOD));
+        let report = run_pulled(set, Some(CONSUMER_PERIOD), &steps);
         assert_eq!(report.status, 0, "a dead producer fails no step of its consumer");
         let (first, second) = (binding(0), binding(1));
         let all_arrived = first.held.received_total == COMPLETE_STEPS.saturating_add(1)

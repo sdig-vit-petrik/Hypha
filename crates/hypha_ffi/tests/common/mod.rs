@@ -46,15 +46,15 @@ pub(crate) fn qos_for_topic(topic: &str) -> hypha_ffi::HyphaQos {
 /// Stage one message of a cycle step: reserve, copy and commit. A null reservation is a
 /// dropped message. Returns the first status that is not `Ok`.
 /// # Safety
-/// `emission` must be valid for the current callback.
+/// `step` names an open step.
 pub(crate) unsafe fn emit_message(
-    emission: *mut hypha_ffi::HyphaCycleEmission,
+    step: hypha_ffi::HyphaStep,
     output: u32,
     bytes: &[u8],
 ) -> hypha_ffi::HyphaStatus {
     let mut payload = std::ptr::null_mut();
     let reserved = unsafe {
-        hypha_ffi::hypha_cycle_emission_reserve(emission, output, bytes.len(), &raw mut payload)
+        hypha_ffi::hypha_cycle_emission_reserve(step, output, bytes.len(), &raw mut payload)
     };
     if reserved != hypha_ffi::HyphaStatus::Ok {
         return reserved;
@@ -63,7 +63,7 @@ pub(crate) unsafe fn emit_message(
         return hypha_ffi::HyphaStatus::Ok;
     }
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), payload, bytes.len()) };
-    unsafe { hypha_ffi::hypha_cycle_emission_commit(emission) }
+    unsafe { hypha_ffi::hypha_cycle_emission_commit(step) }
 }
 
 pub(crate) fn create_node(name: &str) -> *mut hypha_ffi::HyphaNode {

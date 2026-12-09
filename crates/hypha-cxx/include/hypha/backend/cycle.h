@@ -9,20 +9,27 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <string>
 #include <string_view>
 
 namespace hypha::backend {
 
-/// @brief Create a cycle on @p waitset, which owns it.
-std::expected<HyphaCycle*, ::HyphaStatus> createCycle(
-    HyphaWaitSet*       waitset,
-    std::string_view    name,
-    uint64_t            periodNanos,
-    HyphaCycleStep      step,
-    void*               context,
-    HyphaContextRelease release
-);
+/// @brief Create a cycle on @p waitset. The caller owns the handle and frees it with
+///        hypha_cycle_destroy. @p id receives the id of the cycle, which its step items carry.
+std::expected<HyphaCycle*, ::HyphaStatus>
+createCycle(HyphaWaitSet* waitset, std::string_view name, uint64_t periodNanos, uint64_t& id);
+
+/// @brief The runner of a cycle: it serves one step item, named by the step token, at the time
+///        of the step. The status is what the item is given back with.
+using CycleStepRunner = std::function<::HyphaStatus(HyphaStep, const HyphaCycleTime&)>;
+
+/// @brief Hand the step items of cycle @p id to @p run, until unregisterCycle().
+void registerCycle(uint64_t id, CycleStepRunner run);
+
+/// @brief Stop serving cycle @p id. @p refused is its handle when its destroy was refused: the
+///        session frees it when it ends.
+void unregisterCycle(uint64_t id, HyphaCycle* refused = nullptr);
 
 /// @brief A managed source over @p subscriber, which the source takes; a refused
 ///        create destroys it. A null @p subscriber makes a disabled source.

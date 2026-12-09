@@ -10,11 +10,9 @@
 //! the capture and trigger rules in `hypha_cycle` and `hypha_cycle`.
 
 mod common;
-use crate::common::cycle::{CONTINUE, empty_step};
 use crate::common::replay::{SERIAL, create_pubsub, create_waitset, send_payload};
 use crate::common::{create_node, unique};
 
-use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

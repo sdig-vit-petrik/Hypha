@@ -7,12 +7,47 @@ use crate::boundary::{
     borrow_str, handle_ref, qos_name, read_in, require_non_null, try_guard, write_out, write_text,
 };
 use hypha_node::qos::read_declaration;
+use hypha_node::safe::SampleDelivery;
 use hypha_node::safe::{
     HyphaNode, HyphaSubscriber, SubscriberIdentity, SubscriberSettings, subscribe_typed,
     subscriber_counters, subscriber_topic,
 };
 use hypha_node::status::HyphaStatus;
+use hypha_node::subscriber::HyphaSampleIdentity;
 use hypha_node::{HyphaSubscriberCounters, HyphaSubscriberOptions};
+
+/// One taken sample of a work item. Its payload and topic are valid until the item is done.
+#[repr(C)]
+pub struct HyphaDelivery {
+    /// The message payload.
+    pub payload: *const u8,
+    /// Payload byte count.
+    pub payload_len: usize,
+    /// Topic, schema hash and send times.
+    pub identity: HyphaSampleIdentity,
+    /// Nanoseconds between the send and this delivery, on the host monotonic clock.
+    pub transport_age_nanos: u64,
+}
+
+impl HyphaDelivery {
+    /// No sample: null pointers and zero counts. A function, not an associated constant, so
+    /// that cbindgen leaves the header alone.
+    #[must_use]
+    pub const fn none() -> Self {
+        // SAFETY: a null pointer and zero are valid values of every field.
+        unsafe { std::mem::zeroed() }
+    }
+
+    /// The C view of `delivery`, which borrows its payload and topic.
+    pub(crate) fn from_view(delivery: &SampleDelivery<'_>) -> Self {
+        Self {
+            payload: delivery.payload.as_ptr(),
+            payload_len: delivery.payload.len(),
+            identity: HyphaSampleIdentity::from_view(&delivery.identity),
+            transport_age_nanos: delivery.transport_age_nanos,
+        }
+    }
+}
 
 /// Subscribe to `topic` with `options` and record `data_type` (null: empty) in the node
 /// introspection. A topic carries one stream for each schema: with `expected_md5` the

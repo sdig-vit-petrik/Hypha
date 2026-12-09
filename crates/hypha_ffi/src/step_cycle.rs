@@ -6,17 +6,16 @@
 use std::os::raw::{c_char, c_void};
 
 use hypha_node::safe::{
-    HyphaConfig, HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create,
+    HyphaConfig, HyphaStepCycle, StepInputSpec, StepOutputSpec, mint_token, step_cycle_create,
 };
 use hypha_node::status::{Error, HyphaStatus};
-use hypha_node::{
-    HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleEmission, HyphaCycleImage,
-};
+use hypha_node::{HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaStep};
 
 use crate::boundary::{
     borrow_bytes, borrow_slice, borrow_str, handle_mut, handle_ref, read_in, take_box, try_guard,
     write_out,
 };
+use crate::cycle::{OpenStep, close_step, open_step};
 
 /// Refuse every call of a library built without the step harness (the `testing` feature),
 /// and say why.
@@ -76,16 +75,11 @@ pub struct HyphaStepOutputSpec {
     pub optional_topic: u8,
 }
 
-/// One step of a headless test: run it with `image`, `emission`, `at_deadline` and `context`;
-/// return 1 when it succeeded, 0 when it threw or failed.
-pub type HyphaStepCycleStep = Option<
-    extern "C" fn(
-        image: *const HyphaCycleImage,
-        emission: *mut HyphaCycleEmission,
-        at_deadline: u8,
-        context: *mut c_void,
-    ) -> u8,
->;
+/// One step of a headless test: run it with `step`, `at_deadline` and `context`; return 1
+/// when it succeeded, 0 when it threw or failed. `step` names the step for the image and
+/// emission calls, until the callback returns.
+pub type HyphaStepCycleStep =
+    Option<extern "C" fn(step: HyphaStep, at_deadline: u8, context: *mut c_void) -> u8>;
 
 /// Receives one encoded output payload from the last headless step, borrowed for the callback.
 pub type HyphaStepBytesCallback =
@@ -226,9 +220,9 @@ pub unsafe extern "C" fn hypha_step_cycle_bind_output(
     })
 }
 
-/// Run one headless step at framework time `now_nanos`. `step` receives the frozen
-/// `HyphaCycleImage`, mutable `HyphaCycleEmission`, `at_deadline` flag and `context`, and
-/// returns 1 on success or 0 on failure.
+/// Run one headless step at framework time `now_nanos`. `step` receives the token of the
+/// step, the `at_deadline` flag and `context`, and returns 1 on success or 0 on failure. The
+/// token is valid in the image and emission calls until `step` returns.
 ///
 /// Returns any latched emission error (such as `ResourceLimit` past `perStep`), even if `step`
 /// caught it and returned 1. `InvalidArgument` for null `cycle` or null `step`.
@@ -249,9 +243,17 @@ pub unsafe extern "C" fn hypha_step_cycle_step(
         let cycle = unsafe { handle_mut(cycle) }?;
         let step = step.ok_or(Error::InvalidArgument)?;
         cycle.step(now_nanos, |image, emission, at_deadline| {
-            let image_ptr = std::ptr::from_ref(image).cast::<HyphaCycleImage>();
-            let emission_ptr = std::ptr::from_mut(emission).cast::<HyphaCycleEmission>();
-            step(image_ptr, emission_ptr, u8::from(at_deadline), context) != 0
+            let token = mint_token();
+            open_step(
+                token,
+                OpenStep::Views {
+                    image: std::ptr::from_ref(image).cast(),
+                    emission: std::ptr::from_mut(emission).cast(),
+                },
+            );
+            let succeeded = step(token, u8::from(at_deadline), context) != 0;
+            close_step(token);
+            succeeded
         })?;
         Ok(())
     })

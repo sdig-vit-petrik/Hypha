@@ -5,23 +5,21 @@
 //! `cargo bench -p hypha_ffi --bench cycle`. Not a CI gate.
 #![expect(clippy::expect_used, reason = "a refused setup or a lost message stops the run")]
 
-use std::ffi::{CString, c_void};
+use std::ffi::CString;
 use std::ptr;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use hypha_ffi::waitset::{HYPHA_ACTION_CONTINUE, HYPHA_ACTION_FAIL, HyphaCallbackResult};
 use hypha_ffi::{
-    HYPHA_WORK_END, HyphaCycle, HyphaCycleBindingOptions, HyphaCycleEmission, HyphaCycleImage,
-    HyphaCycleInputMode, HyphaCycleSampleView, HyphaCycleTime, HyphaNode, HyphaPublisher,
-    HyphaPublisherOptions, HyphaQos, HyphaStatus, HyphaSubscriber, HyphaSubscriberOptions,
-    HyphaWaitSet, HyphaWork, cycle_timer_tick, hypha_clock_disable_sim_time,
-    hypha_clock_enable_sim_time, hypha_cycle_bind_input, hypha_cycle_bind_output,
-    hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_emission_commit,
-    hypha_cycle_emission_reserve, hypha_cycle_image_sample, hypha_input_source_create,
-    hypha_input_source_destroy, hypha_loan_send, hypha_node_create, hypha_node_default_waitset,
-    hypha_node_destroy, hypha_publish_with_qos, hypha_publisher_destroy,
-    hypha_publisher_loan_frame, hypha_subscribe_typed, hypha_subscriber_destroy,
-    hypha_waitset_next,
+    HYPHA_WORK_END, HyphaCycle, HyphaCycleBindingOptions, HyphaCycleInputMode,
+    HyphaCycleSampleView, HyphaNode, HyphaPublisher, HyphaPublisherOptions, HyphaQos, HyphaStatus,
+    HyphaStep, HyphaSubscriber, HyphaSubscriberOptions, HyphaWaitSet, HyphaWork, cycle_tick_close,
+    cycle_tick_open, hypha_clock_disable_sim_time, hypha_clock_enable_sim_time,
+    hypha_cycle_bind_input, hypha_cycle_bind_output, hypha_cycle_commit, hypha_cycle_create,
+    hypha_cycle_destroy, hypha_cycle_emission_commit, hypha_cycle_emission_reserve,
+    hypha_cycle_image_sample, hypha_input_source_create, hypha_input_source_destroy,
+    hypha_loan_send, hypha_node_create, hypha_node_default_waitset, hypha_node_destroy,
+    hypha_publish_with_qos, hypha_publisher_destroy, hypha_publisher_loan_frame,
+    hypha_subscribe_typed, hypha_subscriber_destroy, hypha_waitset_next,
 };
 use hypha_node::safe::subscriber_receive;
 use hypha_testkit::unique_name;
@@ -37,14 +35,8 @@ fn c_text(text: &str) -> CString {
     CString::new(text).expect("no NUL in a benchmark name")
 }
 
-const FAILED: HyphaCallbackResult = HyphaCallbackResult { action: HYPHA_ACTION_FAIL, status: 0 };
-
-extern "C" fn relay_step(
-    image: *const HyphaCycleImage,
-    _time: *const HyphaCycleTime,
-    emission: *mut HyphaCycleEmission,
-    _context: *mut c_void,
-) -> HyphaCallbackResult {
+/// The work of a relay step: copy the sample of its one input to its one output.
+fn relay_step(step: HyphaStep) -> HyphaStatus {
     let mut sample = HyphaCycleSampleView {
         payload: ptr::null(),
         payload_len: 0,
@@ -53,26 +45,22 @@ extern "C" fn relay_step(
         publisher_id: 0,
         publisher_sequence: 0,
     };
-    // SAFETY: `image` is live for this callback and `sample` is a local the call writes.
-    let read = unsafe { hypha_cycle_image_sample(image, 0, 0, &raw mut sample) };
+    // SAFETY: `step` is open and `sample` is a local the call writes.
+    let read = unsafe { hypha_cycle_image_sample(step, 0, 0, &raw mut sample) };
     if read != HyphaStatus::Ok {
-        return FAILED;
+        return read;
     }
     let mut payload = ptr::null_mut();
-    // SAFETY: `emission` is live for this callback and `payload` is a local the call writes.
+    // SAFETY: `step` is open and `payload` is a local the call writes.
     let reserved =
-        unsafe { hypha_cycle_emission_reserve(emission, 0, sample.payload_len, &raw mut payload) };
+        unsafe { hypha_cycle_emission_reserve(step, 0, sample.payload_len, &raw mut payload) };
     if reserved != HyphaStatus::Ok || payload.is_null() {
-        return FAILED;
+        return HyphaStatus::Backend;
     }
     // SAFETY: sample and reservation each hold `payload_len` bytes, in different buffers.
     unsafe { ptr::copy_nonoverlapping(sample.payload, payload, sample.payload_len) };
-    // SAFETY: `emission` is live for this callback and holds the open reservation.
-    let committed = unsafe { hypha_cycle_emission_commit(emission) };
-    if committed != HyphaStatus::Ok {
-        return FAILED;
-    }
-    HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
+    // SAFETY: `step` is open and holds the open reservation.
+    unsafe { hypha_cycle_emission_commit(step) }
 }
 
 fn pubsub(node: *mut HyphaNode, label: &str) -> (*mut HyphaPublisher, *mut HyphaSubscriber) {
@@ -163,17 +151,16 @@ impl Harness {
         assert_eq!(sourced, HyphaStatus::Ok, "input source");
         let cycle_name = c_text("bench_relay");
         let mut cycle = ptr::null_mut();
-        // SAFETY: `waitset` is live; the step uses no context, so a null context is valid.
+        let mut cycle_id = 0_u64;
+        // SAFETY: `waitset` is live; `cycle` and `cycle_id` are locals.
         let created = unsafe {
             hypha_cycle_create(
                 waitset,
                 cycle_name.as_ptr(),
                 cycle_name.as_bytes().len(),
                 PERIOD_NANOS,
-                Some(relay_step),
-                ptr::null_mut(),
-                None,
                 &raw mut cycle,
+                &raw mut cycle_id,
             )
         };
         assert_eq!(created, HyphaStatus::Ok, "cycle");
@@ -213,8 +200,11 @@ impl Harness {
         assert_eq!(sent, HyphaStatus::Ok, "send");
 
         // SAFETY: `cycle` is the live committed cycle, and no `WaitSet` runs meanwhile.
-        let ticked = unsafe { cycle_timer_tick(0, self.cycle.cast::<c_void>()) };
-        assert_eq!(ticked.action, HYPHA_ACTION_CONTINUE, "the step relays the sample");
+        let (step, _) = unsafe { cycle_tick_open(self.cycle, 0) }.expect("the step begins");
+        let relayed = relay_step(step);
+        // SAFETY: as above; the step is the one opened.
+        let ticked = unsafe { cycle_tick_close(self.cycle, step, relayed) };
+        assert_eq!(ticked, HyphaStatus::Ok, "the step relays the sample");
 
         // SAFETY: `output` is a live subscriber handle, the runtime's own subscriber.
         let subscriber = unsafe { self.output.as_ref() }.expect("a live output subscriber");
@@ -254,15 +244,6 @@ fn tick_one_input_one_output(c: &mut Criterion) {
 /// The idle inputs of [`sim_turn_idle_inputs`] unless `BENCH_IDLE_INPUTS` says otherwise.
 const IDLE_INPUTS: usize = 32;
 
-extern "C" fn idle_step(
-    _image: *const HyphaCycleImage,
-    _time: *const HyphaCycleTime,
-    _emission: *mut HyphaCycleEmission,
-    _context: *mut c_void,
-) -> HyphaCallbackResult {
-    HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
-}
-
 /// One `WaitSet` turn under simulated time that runs no step: a 1 s replay cycle with
 /// [`IDLE_INPUTS`] `Latest` inputs by default, none of which holds a sample, and a clock that never
 /// reaches its first deadline. The turn drains every input once. Most of a run call is
@@ -290,17 +271,16 @@ fn sim_turn_idle_inputs(c: &mut Criterion) {
     assert_eq!(lent, HyphaStatus::Ok, "waitset");
     let cycle_name = c_text("bench_idle");
     let mut cycle = ptr::null_mut();
-    // SAFETY: `waitset` is live; the step uses no context, so a null context is valid.
+    let mut cycle_id = 0_u64;
+    // SAFETY: `waitset` is live; `cycle` and `cycle_id` are locals.
     let created = unsafe {
         hypha_cycle_create(
             waitset,
             cycle_name.as_ptr(),
             cycle_name.as_bytes().len(),
             1_000_000_000,
-            Some(idle_step),
-            ptr::null_mut(),
-            None,
             &raw mut cycle,
+            &raw mut cycle_id,
         )
     };
     assert_eq!(created, HyphaStatus::Ok, "cycle");

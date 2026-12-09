@@ -151,7 +151,7 @@ Read the relevant entry when changing transport, execution, schema, or tools. Th
   newest, and copies the oldest out when that is not enough. A new reader that keeps a
   received sample past its call must count it the same way, or the next receive fails.
   The bytes of a sample read in place move (`PinnedPayload::copy_out`, `release`) only in a
-  drain, between steps: a C pointer from `hypha_cycle_image_sample` is valid in its step
+  drain, between steps: a C pointer from `hypha_cycle_image_sample` is valid until its step is done
   only, and the C++ `ViewPtr` of a step copies its bytes at the step's end when it is held.
 - A number inside a received or loaned array is not aligned. The ROS 1 encoding has no
   padding: `PointCloud2::data` starts after the header's strings and the `fields` array,

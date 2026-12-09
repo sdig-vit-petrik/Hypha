@@ -79,6 +79,14 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 - A delivery lives for its call. In a subscription callback `delivery->payload` is valid
   until the callback returns; the sample is then released. A callback that needs the bytes
   later copies them.
+- A cycle step is a work item: `hypha_waitset_next` hands it out as `HYPHA_WORK_STEP` with
+  its `cycle` id, its `step_time` and a `token`. The image and emission calls take the token
+  as `step`, until the step is done; a token that is done, or held by another thread, is
+  `InvalidState`, and one never handed out is `InvalidArgument`. `hypha_waitset_done` ends
+  the step: `HYPHA_STATUS_OK` sends what it staged, and any other status returns the loans
+  unsent and fails the run with it. The caller owns the `HyphaCycle` handle that
+  `hypha_cycle_create` writes, with the cycle's id, and frees it with `hypha_cycle_destroy`,
+  also after the node's destruction.
 - A cycle loan lives one step. `hypha_cycle_emission_lend` lends a slot of an output
   for a message the step fills in place, named by a token; `hypha_cycle_emission_send`
   stages it with its first `len` bytes, in the order of the step's sends and commits, and
@@ -86,7 +94,7 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   reserve; the end of the step returns those it still holds. It counts against the
   output's per-step count from the lend, and a refused lend (`PoolExhausted`, `LoanLimit`)
   counts nothing and latches nothing.
-- `hypha_cycle_emission_set_deadline(emission, at_nanos, armed)` asks, from inside the step of a
+- `hypha_cycle_emission_set_deadline(step, at_nanos, armed)` asks, from inside the step of a
   triggered cycle, for a step with no sample at framework time `at_nanos`; `armed` zero drops
   the request. `HyphaCycleTime.at_deadline` is nonzero in that step. A rate cycle's step gets
   `InvalidState`; nothing is latched.
@@ -185,8 +193,8 @@ The `hypha_step_cycle_*` functions drive a cycle that was not started
 (`testing::StepHarness`). `hypha_ffi`'s default-on `testing` feature holds them. A
 library built without it (`--no-default-features`) still exports each, so an application
 that uses ports links, and each returns `NotAvailable` before it reads an argument. A headless cycle runs `hypha_cycle::CycleRuntime` on fed inputs and in-memory
-outputs, with no node and no bus. `hypha_step_cycle_step` hands the step callback the same
-`HyphaCycleImage` and `HyphaCycleEmission` handles as a live cycle.
+outputs, with no node and no bus. `hypha_step_cycle_step` hands the step callback a step token, which the
+same image and emission calls take as a live cycle's.
 
 | Function | What it does |
 |---|---|
@@ -197,7 +205,7 @@ outputs, with no node and no bus. `hypha_step_cycle_step` hands the step callbac
 | `hypha_step_cycle_input_silence(cycle, binding, out_silence_nanos)` | Resolves `silence_ms` from `config` in nanoseconds (0 for untimed) |
 | `hypha_step_cycle_deliver_input(cycle, binding, payloads, count, sent_nanos, out_silence_nanos)` | Pushes encoded payloads sent at `sent_nanos`, judged on the next step by `silence_ms` |
 | `hypha_step_cycle_set_input(cycle, binding, action, payloads, count, out_view)` | Applies `HYPHA_STEP_SET_USABLE`, `_STALE`, `_NEVER_ARRIVED`, `_STAGNANT` or `_NOT_STAGNANT` and returns the binding view |
-| `hypha_step_cycle_step(cycle, now_nanos, step, context)` | Runs one headless step at `now_nanos`: `step` receives the real `HyphaCycleImage`, `HyphaCycleEmission` and `at_deadline` flag |
+| `hypha_step_cycle_step(cycle, now_nanos, step, context)` | Runs one headless step at `now_nanos`: `step` receives a step token and the `at_deadline` flag |
 | `hypha_step_cycle_sent_outputs(cycle, output, on_message, context)` | Calls `on_message` with each encoded payload sent on `output` in the last step |
 | `hypha_step_cycle_deadline(cycle, out_armed, out_nanos)` | Reads the armed triggered-cycle deadline set via `hypha_cycle_emission_set_deadline` |
 

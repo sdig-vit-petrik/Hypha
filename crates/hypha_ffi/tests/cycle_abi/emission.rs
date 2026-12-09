@@ -3,30 +3,23 @@
 //! (`cycle_steps.rs`), the emission budget in `hypha_cycle`.
 
 use super::*;
-use crate::common::cycle::{bind_output, commit, health, run_until};
+use crate::common::cycle::{bind_output, commit, health};
 use crate::common::emit_message;
+use crate::common::pull::run_until_serving;
 
 struct NullOut {
     statuses: Mutex<Option<[HyphaStatus; 2]>>,
 }
 
-extern "C" fn null_out_step(
-    _image: *const HyphaCycleImage,
-    _time: *const HyphaCycleTime,
-    emission: *mut HyphaCycleEmission,
-    context: *mut c_void,
-) -> HyphaCallbackResult {
-    // SAFETY: the context is the test's `NullOut`; the emission is this step's. A null out
-    // pointer is refused before it is written.
-    unsafe {
-        let state = &*context.cast::<NullOut>();
-        let first = hypha_cycle_emission_reserve(emission, 0, 1, ptr::null_mut());
-        let second = emit_message(emission, 0, &[9]);
-        if let Ok(mut statuses) = state.statuses.lock() {
-            statuses.get_or_insert([first, second]);
-        }
+/// The step: a null out pointer is refused before it is written.
+fn null_out_step(state: &NullOut, step: HyphaStep) {
+    // SAFETY: the step is this one's; the null out pointer is the argument under test.
+    let (first, second) = unsafe {
+        (hypha_cycle_emission_reserve(step, 0, 1, ptr::null_mut()), emit_message(step, 0, &[9]))
+    };
+    if let Ok(mut statuses) = state.statuses.lock() {
+        statuses.get_or_insert([first, second]);
     }
-    CONTINUE
 }
 
 #[test]
@@ -35,17 +28,17 @@ fn a_null_out_pointer_is_refused_without_latching() {
     let state = NullOut { statuses: Mutex::new(None) };
     // SAFETY: the rig's handles are live; `state` outlives the cycle.
     unsafe {
-        let context = (&raw const state).cast_mut().cast();
-        let cycle = super::common::cycle::create(
-            rig.waitset,
-            "null_out",
-            1_000_000,
-            Some(null_out_step),
-            context,
-        );
+        let cycle = super::common::cycle::create(rig.waitset, "null_out", 1_000_000);
         bind_output(cycle, rig.publisher, 1);
         commit(cycle);
-        assert!(run_until(rig.waitset, || state.statuses.lock().is_ok_and(|seen| seen.is_some())));
+        let seen = || state.statuses.lock().is_ok_and(|seen| seen.is_some());
+        let serve = |work: &HyphaWork| {
+            if work.kind == HYPHA_WORK_STEP {
+                null_out_step(&state, work.token);
+            }
+            HyphaStatus::Ok
+        };
+        assert!(run_until_serving(rig.waitset, seen, serve));
         let statuses = *state.statuses.lock().expect("statuses");
         assert_eq!(statuses, Some([HyphaStatus::InvalidArgument, HyphaStatus::Ok]));
         // Every step sends its one good message.

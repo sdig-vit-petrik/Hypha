@@ -543,19 +543,12 @@ std::expected<TimerHandle, Status> createTimer(Duration period, std::function<vo
     return TimerHandle(held);
 }
 
-std::expected<HyphaCycle*, ::HyphaStatus> createCycle(
-    HyphaWaitSet*       waitset,
-    std::string_view    name,
-    uint64_t            periodNanos,
-    HyphaCycleStep      step,
-    void*               context,
-    HyphaContextRelease release
-)
+std::expected<HyphaCycle*, ::HyphaStatus>
+createCycle(HyphaWaitSet* waitset, std::string_view name, uint64_t periodNanos, uint64_t& id)
 {
     HyphaCycle*         created = nullptr;
-    const ::HyphaStatus status = hypha_cycle_create(
-        waitset, name.data(), name.size(), periodNanos, step, context, release, &created
-    );
+    const ::HyphaStatus status =
+        hypha_cycle_create(waitset, name.data(), name.size(), periodNanos, &created, &id);
     if (status != HYPHA_STATUS_OK) {
         return std::unexpected(status);
     }

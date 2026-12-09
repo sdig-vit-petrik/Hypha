@@ -3,7 +3,6 @@
 use std::fmt::Write as _;
 use std::ptr;
 
-use hypha_ffi::waitset::HYPHA_ACTION_CONTINUE;
 use hypha_ffi::*;
 
 use super::{c_text, create_node_with_file, unique};
@@ -114,15 +113,6 @@ pub(crate) unsafe fn bind_trigger(
     unsafe { bind(cycle, node, binding, &trigger_port(silence_ms), (true, false, true)) }
 }
 
-extern "C" fn no_step(
-    _image: *const HyphaCycleImage,
-    _time: *const HyphaCycleTime,
-    _emission: *mut HyphaCycleEmission,
-    _context: *mut std::ffi::c_void,
-) -> HyphaCallbackResult {
-    HyphaCallbackResult { action: HYPHA_ACTION_CONTINUE, status: 0 }
-}
-
 /// A cycle on `node` with one input, bound to a fresh topic. A disabled input reads its
 /// keys but attaches nothing.
 ///
@@ -186,23 +176,7 @@ pub(crate) unsafe fn cycle_with_input_mode(
         );
     }
 
-    let name = c_text(name);
-    let mut cycle = ptr::null_mut();
-    assert_eq!(
-        unsafe {
-            hypha_cycle_create(
-                waitset,
-                name.as_ptr(),
-                name.as_bytes().len(),
-                10_000_000,
-                Some(no_step),
-                ptr::null_mut(),
-                None,
-                &raw mut cycle,
-            )
-        },
-        HyphaStatus::Ok
-    );
+    let cycle = unsafe { super::cycle::create(waitset, name, 10_000_000) };
     let bind_options =
         HyphaCycleBindingOptions { mode: mode as u32, max_samples_per_iteration: 1, optional: 0 };
     let mut index = u32::MAX;
