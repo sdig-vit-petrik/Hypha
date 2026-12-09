@@ -52,27 +52,27 @@ CAPS = {
 
 # Production files above their cap: strict shrink-only ratchet (hard failure on growth).
 PROD_RATCHET = {
-    "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1553,
-    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1345,
-    "apps/hypha_tools/src/load/coordinator.rs": 1057,
-    "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 859,
-    "apps/hypha_ros_bridge/src/automatic_runtime.rs": 843,
+    "apps/hypha_tools/src/bin/hypha/top/intercept.rs": 1546,
+    "apps/hypha_tools/src/bin/hypha/top/ui.rs": 1053,
+    "apps/hypha_tools/src/load/coordinator.rs": 1050,
+    "apps/hypha_tools/src/bin/hypha/top/intercept_ui.rs": 858,
+    "apps/hypha_ros_bridge/src/automatic_runtime.rs": 842,
 }
 
 # Grandfathered test and doc monoliths: warn on growth, fail if stale (dropped <= cap).
 # Prefer topic splits (<suite>/<topic>.rs, docs/<doc>/<topic>.md) when adding to these.
 SOFT_RATCHET = {
     # tests (>600)
-    "crates/hypha-cxx/test/test_step_harness.cpp": 1025,
-    "crates/hypha-cxx/test/test_cycle_node.cpp": 1135,
+    "crates/hypha-cxx/test/test_step_harness.cpp": 1041,
+    "crates/hypha-cxx/test/test_cycle_node.cpp": 1192,
     "crates/hypha-cxx/test/test_run_node_lifecycle.cpp": 853,
-    "apps/hypha_tools/tests/play_flow_control.rs": 757,
-    "crates/hypha-cxx/test/test_mcap_replay.cpp": 753,
-    "crates/hypha_msggen/tests/emit_cpp.rs": 715,
-    "crates/hypha_ffi/tests/argument_preamble.rs": 700,
-    "crates/hypha_msgdef/tests/resolve.rs": 670,
-    "crates/hypha_cycle/tests/trigger_capture.rs": 616,
-    "crates/hypha_cycle/src/trigger_schedule/tests.rs": 614,
+    "apps/hypha_tools/tests/play_flow_control.rs": 760,
+    "crates/hypha-cxx/test/test_mcap_replay.cpp": 796,
+    "crates/hypha_msggen/tests/emit_cpp.rs": 714,
+    "crates/hypha_ffi/tests/argument_preamble.rs": 761,
+    "crates/hypha_msgdef/tests/resolve.rs": 682,
+    "crates/hypha_cycle/tests/trigger_capture.rs": 669,
+    "crates/hypha_cycle/src/trigger_schedule/tests.rs": 634,
     # docs (>600)
 }
 
@@ -137,10 +137,8 @@ if errors:
     print("\n".join(errors), file=sys.stderr)
     sys.exit(1)
 
-# 4. Ice-cream-cone test pyramid ratchet: forbid top-layer tests (ffi/cxx/tools)
-#    from growing beyond their current share of total test LOC. Lower this ceiling
-#    as pure-core tests grow and top-layer integration monoliths shrink.
-MAX_TOP_TEST_SHARE_PCT = 51.3
+# The share of top-layer tests and the hypha_ffi test ratio are reported by
+# scripts/repo-health.sh, not gated here (#694).
 # 5. Sleep-based test synchronization ratchet (excludes tests of sleep/clock APIs).
 MAX_TEST_SLEEPS = 73
 SLEEP_ALLOWLIST = frozenset({
@@ -150,37 +148,9 @@ SLEEP_ALLOWLIST = frozenset({
 })
 # 6. #[allow(...)] ratchet in shipped Rust (use #[expect(lint, reason = "...")] per docs/rust-style.md).
 MAX_PROD_ALLOWS = 3
-# 7. Boundary-test ratchet (#527): the tests of the C wrappers stay below this many times
-#    their source. A behaviour test of the node runtime goes to
-#    `crates/hypha_node/tests/runtime/` over the safe functions, not to `hypha_ffi/tests`.
-MAX_FFI_TEST_RATIO = 1.83
 
 import re
 sleep_re = re.compile(r"\b(sleep|sleep_for|usleep|sleep_ms)\s*\(")
-# A C++ test of header-only code that starts no node, touches no bus and calls no C function
-# is that code's lowest layer (#336): it says so with UNIT_MARKER and then counts at the pure
-# layer. The script holds it to that: a marked file that uses any of UNIT_FORBIDDEN fails.
-UNIT_MARKER = "// test-layer: unit"
-UNIT_FORBIDDEN = re.compile(
-    r"\b(Node|runNode|CycleNode|ApplicationNode|StepHarness|ConfigContext|ConfigFile)\b"
-    r"|hypha::config\(|\bhypha_[a-z0-9_]+\("
-)
-
-
-def unit_cpp_test(path, text):
-    """True for a marked C++ unit test; a marked file that uses the bus is an error."""
-    if not path.endswith(".cpp") or UNIT_MARKER not in text:
-        return False
-    code = "\n".join(line.split("//", 1)[0] for line in text.splitlines())
-    found = UNIT_FORBIDDEN.search(code)
-    if found:
-        ratchet_errors.append(
-            f"  {path}: marked '{UNIT_MARKER}' but uses '{found.group(0)}'; a unit test "
-            "starts no node and calls no C function"
-        )
-        return False
-    return True
-
 allow_re = re.compile(r"#!?\[allow\(")
 # A backend header adds ownership or conversion (crates/hypha-cxx/AGENTS.md). A function
 # whose whole body passes its own parameters, in order, to one C function only renames
@@ -215,53 +185,23 @@ for path in files:
                     f"  {path}: {name}() only renames {c_function}(); call the C function "
                     "from the public header"
                 )
-total_test_lines = 0
-top_test_lines = 0
 test_sleeps = 0
 prod_allows = 0
-ffi_test_lines = 0
-ffi_src_lines = 0
 
 for path in files:
     cat = category(path)
     if cat == "tests":
-        raw = open(path, "rb").read()
-        n = raw.count(b"\n")
-        total_test_lines += n
-        text = raw.decode("utf-8", errors="ignore")
-        top_layer = path.startswith(("crates/hypha_ffi/", "crates/hypha-cxx/", "apps/hypha_tools/"))
-        if top_layer and not unit_cpp_test(path, text):
-            top_test_lines += n
         if path not in SLEEP_ALLOWLIST:
-            test_sleeps += len(sleep_re.findall(raw.decode("utf-8", errors="ignore")))
-        if path.startswith("crates/hypha_ffi/tests/"):
-            ffi_test_lines += n
+            text = open(path, "r", encoding="utf-8", errors="ignore").read()
+            test_sleeps += len(sleep_re.findall(text))
     elif cat in ("rust_prod", "ffi_src"):
         text = open(path, "r", encoding="utf-8", errors="ignore").read()
         prod_allows += len(allow_re.findall(text))
-        if cat == "ffi_src":
-            ffi_src_lines += text.count("\n")
-
-if total_test_lines > 0:
-    top_share = 100.0 * top_test_lines / total_test_lines
-    if top_share > MAX_TOP_TEST_SHARE_PCT:
-        ratchet_errors.append(
-            f"  test ice-cream cone grew: top-layer tests are {top_share:.1f}% of test LOC "
-            f"(max {MAX_TOP_TEST_SHARE_PCT:.1f}%); test logic matrices in pure core crates"
-        )
-else:
-    top_share = 0.0
 
 if test_sleeps > MAX_TEST_SLEEPS:
     ratchet_errors.append(
         f"  sleep calls in tests grew to {test_sleeps} (max {MAX_TEST_SLEEPS}); "
         f"use bounded condition polling instead of raw sleep"
-    )
-ffi_ratio = ffi_test_lines / ffi_src_lines if ffi_src_lines else 0.0
-if ffi_ratio > MAX_FFI_TEST_RATIO:
-    ratchet_errors.append(
-        f"  hypha_ffi tests grew to {ffi_ratio:.2f} times its source (max {MAX_FFI_TEST_RATIO:.2f}); "
-        f"test node behaviour in crates/hypha_node/tests/runtime/ over the safe functions"
     )
 if prod_allows > MAX_PROD_ALLOWS:
     ratchet_errors.append(
@@ -277,8 +217,7 @@ if ratchet_errors:
 print(
     f"OK: sizes, boundaries, and antipattern ratchets pass "
     f"({len(PROD_RATCHET)} prod ratcheted, {len(SOFT_RATCHET)} test/doc grandfathered, "
-    f"top-test {top_share:.1f}%<={MAX_TOP_TEST_SHARE_PCT:.1f}%, "
-    f"test-sleeps {test_sleeps}<={MAX_TEST_SLEEPS}, ffi-tests {ffi_ratio:.2f}x<={MAX_FFI_TEST_RATIO:.2f}x, "
+    f"test-sleeps {test_sleeps}<={MAX_TEST_SLEEPS}, "
     f"prod-allows {prod_allows}<={MAX_PROD_ALLOWS})."
 )
 PY

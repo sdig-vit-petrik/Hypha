@@ -164,15 +164,9 @@ down.
   dev-dependency for its runtime tests; it reaches the replay through the source
   installed behind `hypha_node::timeline`. `hypha_node` never depends on `hypha_ffi`, and contains no
   `extern "C"` function of the ABI.
-- `unsafe` is only in `hypha_ffi` (the C boundary, the owners of the C callbacks and
-  their contexts, and the cycle handle), `hypha_sys` (the operating-system calls),
-  the test-only module `hypha_testkit/src/env.rs` (the tests' wrappers of the
-  edition-2024 `unsafe` `std::env::set_var` / `remove_var`) and the C boundary
-  module `hypha_testing_mcap/src/ffi.rs` of the test-only MCAP reader. The lint
-  levels hold the policy: the workspace sets `unsafe_code = "forbid"`, `hypha_ffi`
-  and `hypha_sys` allow it, `hypha_testkit` denies it and `src/env.rs` allows it,
-  `hypha_testing_mcap` denies it and `src/ffi.rs` allows it, and `hypha_node`, `hypha_replay`,
-  `hypha_sdk` and `hypha_tools` forbid it.
+- `unsafe` is only in the modules [rust-style.md](rust-style.md#house-rules) lists, and
+  the lint levels hold that. In `hypha_ffi` it covers the C boundary, the owners of the
+  C callbacks and their contexts, and the cycle handle.
 - `scripts/check-deps.sh` checks the dependency rules on `cargo metadata`: only
   `hypha_node` depends on a transport backend (`hypha_shm`); only `hypha_time`, `hypha_log`, `hypha_shm` and `hypha_node` on
   `hypha_sys`; only `hypha_replay`, `hypha_ffi` and `hypha_sdk` on `hypha_node` (and a
@@ -571,4 +565,4 @@ Each ring tests only what it adds and trusts the inner rings to have tested thei
 
 A behaviour test of the node runtime goes to `crates/hypha_node/tests/runtime/`: one test binary (`tests/runtime.rs`) whose modules call the safe functions through the shared fixture in `tests/common/`, without `unsafe`. `crates/hypha_ffi/tests` holds the boundary contracts: null and invalid arguments, status mapping, buffer sizes, ownership and destroy order, ABI values, process-wide C behaviour (signals, last error, log engine) and the allocator. `scripts/check-size-and-boundaries.sh` fails when `hypha_ffi/tests` grows past 2.3 times `hypha_ffi/src` (#527). The test runner is `cargo nextest`, which runs each test in a process of its own: simulated time and the log engine are process-wide.
 
-A C++ test of header-only code (a codec, a time type, a message helper) that starts no node, touches no bus and calls no C function is that code's ring 1: it begins with `// test-layer: unit`, and the pyramid ratchet of `scripts/check-size-and-boundaries.sh` counts it with the pure core, not with ring 5 (#336). The script refuses a marked file that uses a node, a harness, the configuration or a C function.
+A C++ test of header-only code (a codec, a time type, a message helper) that starts no node, touches no bus and calls no C function is that code's ring 1, not ring 5 (#336). `scripts/repo-health.sh` reports the share of each ring.

@@ -49,12 +49,17 @@ def code_lines(path: pathlib.Path) -> int:
 core_rust_code = core_rust_raw = 0
 cxx_core_code = cxx_test_code = msggen_code = cxx_raw = 0
 apps_code = apps_raw = 0
+ffi_tests = ffi_src = 0
 
 for p in files:
     if not (p.endswith(exts) or p.endswith("CMakeLists.txt")):
         continue
     path = pathlib.Path(p)
     n = path.read_bytes().count(b"\n")
+    if p.startswith("crates/hypha_ffi/tests/") and p.endswith(".rs"):
+        ffi_tests += n
+    elif p.startswith("crates/hypha_ffi/src/") and p.endswith(".rs"):
+        ffi_src += n
     if p.startswith("docs/"):
         docs += n
     elif p.startswith("examples/"):
@@ -117,6 +122,8 @@ print(
 print(f"Apps & SDK:   {apps_code:,} code ({apps_raw:,} raw)  [hypha_tools, hypha_ros_bridge, hypha_sdk]")
 print(f"All tracked:  prod={prod:,}  tests={tests:,} (ratio {ratio:.2f}x)  docs={docs:,}  examples={examples:,}")
 print(f"Test pyramid: top layers (ffi/cxx/tools)={top_pct:.0f}%  pure core={core_pct:.0f}%  (target: invert upward)")
+ffi_ratio = (ffi_tests / ffi_src) if ffi_src else 0.0
+print(f"FFI tests:    {ffi_ratio:.2f}x their source  (target: boundary contracts only; node behaviour in hypha_node/tests/runtime)")
 print(f"Ratchet debt: {prod_ratchet} prod files (>800 LOC), {soft_ratchet} test/doc monoliths")
 print(f"Public API:   {abi_fns} C ABI functions, {cxx_headers} public C++ headers")
 agents_note = "  [WARN: >120 lines]" if agents_lines > 120 else ""
