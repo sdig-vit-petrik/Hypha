@@ -11,7 +11,7 @@ use std::path::Path;
 use hypha_core::port::stream::Stream;
 use hypha_core::port::{PortError, QosPolicy};
 
-use crate::control::{BACKEND_CORRUPTED, Control, stream_directory};
+use crate::control::{BACKEND_CORRUPTED, Control, stream_directories, stream_directory};
 use crate::layout::PortState;
 use crate::registry::{self, Liveness, NodeRecord, Registry, entries_of, remove_file_if_present};
 
@@ -85,18 +85,9 @@ fn list_nodes_in(directory: &Path) -> Result<Vec<DiscoveredNode>, PortError> {
 
 /// The control segment of every stream of the domain in `directory`, in the order of its
 /// directory names. A stream directory with no control segment is left out.
-fn controls_in(directory: &Path) -> Result<Vec<Control>, PortError> {
-    let entries = match std::fs::read_dir(directory.join("streams")) {
-        Ok(entries) => entries,
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(cause) => return Err(registry::failed("cannot list the streams", cause)),
-    };
-    let mut paths: Vec<_> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.path())
-        .collect();
-    paths.sort();
+pub(crate) fn controls_in(directory: &Path) -> Result<Vec<Control>, PortError> {
+    let paths = stream_directories(directory)
+        .map_err(|cause| registry::failed("cannot list the streams", cause))?;
     let mut controls = Vec::with_capacity(paths.len());
     for path in paths {
         // One stale or foreign stream must not hide the others: it is logged and skipped.
@@ -310,16 +301,9 @@ fn remove_unplaced_node_files(directory: &Path) -> Result<(), String> {
 /// caller holds it now), and the segments the dead `pid` was reserving before it took it.
 fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Result<(), String> {
     let directory = registry.directory();
-    let streams = match std::fs::read_dir(directory.join("streams")) {
-        Ok(entries) => entries,
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(cause) => return Err(format!("cannot list the streams: {cause}")),
-    };
-    for entry in streams.flatten() {
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            continue;
-        }
-        let path = entry.path();
+    let streams = stream_directories(directory)
+        .map_err(|cause| format!("cannot list the streams: {cause}"))?;
+    for path in streams {
         for temporary in entries_of(&path).unwrap_or_default() {
             let name = temporary.file_name().to_string_lossy().into_owned();
             if name == "ctl.new" || pid.is_some() && crate::segment::temporary_pid(&name) == pid {
