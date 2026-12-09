@@ -1008,7 +1008,7 @@ fn print_summary(report: &Report, path: &Path) {
         .fold(0, u64::saturating_add);
     println!("  frames lost: {loss}, publishes refused: {refused}");
     if let Some(peak) = report.processes.iter().filter_map(|process| process.rss_peak).max() {
-        println!("  largest resident memory: {}", proc_usage::format_memory(peak));
+        println!("  largest resident memory: {}", crate::figures::format_bytes(peak));
     }
     for limit in report.limits.iter().filter(|limit| !limit.pass) {
         let measured = limit.measured.map_or_else(|| "not measured".to_owned(), |v| v.to_string());

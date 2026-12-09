@@ -8,10 +8,13 @@
 //!
 //! Two parts, neither of which creates a thread. [`StreamListings`] waits for the event and
 //! lists the streams, which takes tens of milliseconds, so a reader that must not stop reading
-//! runs it on a thread of its own; [`StreamFollower`] takes a listing and subscribes to the new
-//! streams, which is cheap, on the reader's thread.
+//! runs it on a thread of its own, through [`ListingFeed`]; [`StreamFollower`] takes a listing
+//! and subscribes to the new streams, which is cheap, on the reader's thread.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use crate::{
@@ -202,6 +205,79 @@ impl StreamListings {
         self.next_backstop = done.checked_add(BACKSTOP).unwrap_or(done);
         taken?;
         listed
+    }
+}
+
+/// What one listing gave: every stream of the domain, or why they could not be listed.
+pub type Listing = Result<Vec<TopicInfo>, String>;
+
+/// How long [`ListingWork::run`] waits for the graph before it looks whether its feed stopped.
+const STOP_CHECK: Duration = Duration::from_millis(200);
+
+/// How long [`ListingWork::run`] waits after a failed listing, so a broken event is reported at
+/// a pace and not spun on.
+const AFTER_FAILURE: Duration = Duration::from_secs(1);
+
+/// The listings that a [`ListingWork`] makes on a thread of the reader's, for the reader's own
+/// loop to take without waiting.
+pub struct ListingFeed {
+    listings: Receiver<Listing>,
+    stop: Arc<AtomicBool>,
+}
+
+/// The work that fills a [`ListingFeed`]. The SDK creates no thread: the reader runs
+/// [`ListingWork::run`] on a thread of its own, and joins it after [`ListingFeed::stop`].
+pub struct ListingWork {
+    bus: Arc<BusNode>,
+    listings: StreamListings,
+    sender: Sender<Listing>,
+    stop: Arc<AtomicBool>,
+}
+
+impl ListingFeed {
+    /// The feed, and the work that lists the streams of `bus` into it by `listings`.
+    #[must_use]
+    pub fn new(bus: &Arc<BusNode>, listings: StreamListings) -> (Self, ListingWork) {
+        let (sender, receiver) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let work = ListingWork { bus: Arc::clone(bus), listings, sender, stop: Arc::clone(&stop) };
+        (Self { listings: receiver, stop }, work)
+    }
+
+    /// The listings made since the last call, oldest first.
+    pub fn take(&self) -> impl Iterator<Item = Listing> + '_ {
+        self.listings.try_iter()
+    }
+
+    /// Tells the work to end. It returns within [`STOP_CHECK`], or after the listing it is
+    /// making.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+impl Drop for ListingFeed {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl ListingWork {
+    /// Lists the streams each time the graph changes and sends each listing to the feed, on
+    /// the caller's thread, until the feed is stopped or dropped. A failed listing is sent too,
+    /// and the next one waits [`AFTER_FAILURE`].
+    pub fn run(mut self) {
+        while !self.stop.load(Ordering::Acquire) {
+            let outcome = self.listings.wait_for_listing(&self.bus, STOP_CHECK);
+            let failed = outcome.is_err();
+            let Some(outcome) = outcome.transpose() else { continue };
+            if self.sender.send(outcome).is_err() {
+                return;
+            }
+            if failed {
+                std::thread::sleep(AFTER_FAILURE);
+            }
+        }
     }
 }
 

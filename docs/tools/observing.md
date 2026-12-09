@@ -123,8 +123,15 @@ Every tool that names a message type resolves the schema hash the same way
 bridge. There is no compiled-in fallback; a frame carries only the hash, so a tool that skips this step
 cannot report a type name, MD5 or definition.
 
-`hz` measures the cadence from the stamp each publisher wrote into the frame, not from when this
-process read it, so a slow reader does not distort the rate.
+`hz`, `bw` and `hypha top` measure from the stamp each publisher wrote into the frame, not from when
+this process read it, so a slow reader does not distort the rate. All three read one window of the
+newest messages of a stream (`hypha_tools::figures::StampWindow`), so they show one rate for a steady
+stream. The rate is the number of gaps over the time from the first stamp to the last.
+
+- `hz` keeps the last `--window` gaps, however far apart.
+- `bw` keeps the messages sent in the last 5 s.
+- `hypha top` keeps the messages of the last second, at most 10 000. A stream that sent nothing for
+  a second shows 0, and the bus rate and bandwidth are the sums over its streams.
 
 `delay`: how long a node takes from an input to its output. `hypha topic delay <input> <output>` is
 the `rostopic delay` of a node that has no header to compare. It follows both topics and, for each
@@ -306,9 +313,10 @@ that matches its patterns and the `--type`/`--md5` filters, and one for each str
 - Learning of streams: the follower hears the graph event a node's housekeeping hears: every
   publisher and subscriber that is created or dropped notifies it. The tool opens the event listener
   before its first listing, so no stream falls in between. A thread of the tool's own (the SDK creates
-  none) sleeps until the event and then lists the streams: at most once per 100 ms, at most one fifth of
-  its time (the next listing waits four times as long as the last took), and after 2 s with no event in
-  case a notification was lost (the sender logs a failed one).
+  none) runs the SDK's listing loop (`hypha_sdk::ListingFeed`). The loop sleeps until the event and
+  then lists the streams: at most once per 100 ms, at most one fifth of its time (the next listing
+  waits four times as long as the last took), and after 2 s with no event in case a notification was
+  lost (the sender logs a failed one).
 - Subscribing: the tool's loop takes what the thread found and subscribes to new streams by schema
   hash, with no listing of its own, so a stream without a definition is read too. Its type is looked up
   only for a `--type` or `--md5` filter and for a label. A `--sync` recorder lists on its own thread

@@ -7,24 +7,15 @@
 
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use hypha_sdk::{BusNode, FollowError, StreamFollower, StreamListings, TopicInfo};
+use hypha_sdk::{BusNode, FollowError, ListingFeed, StreamFollower, StreamListings, TopicInfo};
 
 /// How long a tool blocks in [`StreamFollower::wait`] when it has nothing else due: the longest
 /// a new stream, a report that is due or a stop request goes unseen while the bus is quiet.
 /// Five wake-ups a second.
 pub const IDLE_WAIT: Duration = Duration::from_millis(200);
-
-/// How long the helper thread waits for the graph before it looks at its stop flag.
-const STOP_CHECK: Duration = Duration::from_millis(200);
-
-/// How long the helper thread waits after a failed read of the graph, so a broken event is
-/// reported at a pace and not spun on.
-const AFTER_FAILURE: Duration = Duration::from_secs(1);
 
 /// Where the listings come from.
 enum Source {
@@ -32,11 +23,7 @@ enum Source {
     /// follow every stream before it answers, and that a listing may block.
     Inline(Box<StreamListings>),
     /// Listed by a helper thread of this tool.
-    Thread {
-        listings: Receiver<Result<Vec<TopicInfo>, String>>,
-        stop: Arc<AtomicBool>,
-        handle: Option<JoinHandle<()>>,
-    },
+    Thread { feed: ListingFeed, handle: Option<JoinHandle<()>> },
 }
 
 /// A follower and the listings that feed it. A tool reads it, and blocks in
@@ -118,8 +105,8 @@ impl Following {
                     take(listing, &mut self.follower);
                 }
             }
-            Source::Thread { listings, .. } => {
-                while let Ok(outcome) = listings.try_recv() {
+            Source::Thread { feed, .. } => {
+                for outcome in feed.take() {
                     take(outcome, &mut self.follower);
                 }
             }
@@ -170,8 +157,8 @@ impl Drop for Following {
         if let Err(error) = self.follower.release_wakes(&self.bus) {
             eprintln!("hypha: cannot release the wake-ups of the followed streams: {error}");
         }
-        if let Source::Thread { stop, handle, .. } = &mut self.source {
-            stop.store(true, Ordering::Relaxed);
+        if let Source::Thread { feed, handle } = &mut self.source {
+            feed.stop();
             if let Some(handle) = handle.take() {
                 let _ = handle.join();
             }
@@ -180,24 +167,7 @@ impl Drop for Following {
 }
 
 /// Starts the helper thread that lists the streams when the graph changes.
-fn spawn(bus: &Arc<BusNode>, mut listings: StreamListings) -> Source {
-    let (sender, receiver) = channel();
-    let stop = Arc::new(AtomicBool::new(false));
-    let handle = {
-        let (bus, stop) = (Arc::clone(bus), Arc::clone(&stop));
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
-                let outcome = listings.wait_for_listing(&bus, STOP_CHECK);
-                let failed = outcome.is_err();
-                let Some(outcome) = outcome.transpose() else { continue };
-                if sender.send(outcome).is_err() {
-                    return;
-                }
-                if failed {
-                    std::thread::sleep(AFTER_FAILURE);
-                }
-            }
-        })
-    };
-    Source::Thread { listings: receiver, stop, handle: Some(handle) }
+fn spawn(bus: &Arc<BusNode>, listings: StreamListings) -> Source {
+    let (feed, work) = ListingFeed::new(bus, listings);
+    Source::Thread { feed, handle: Some(std::thread::spawn(move || work.run())) }
 }

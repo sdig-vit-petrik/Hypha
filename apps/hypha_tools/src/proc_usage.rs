@@ -197,25 +197,6 @@ fn parse_cputime(text: &str) -> Option<Duration> {
     Some(total)
 }
 
-/// Bytes as `12.3M` style text, binary units.
-#[must_use]
-pub fn format_memory(bytes: u64) -> String {
-    let units = ["B", "K", "M", "G", "T"];
-    // The float conversion loses precision above 2^53 bytes, far beyond any RSS.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a byte count shown with one decimal: digits past 2^53 bytes never show"
-    )]
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < units.len().saturating_sub(1) {
-        value /= 1024.0;
-        unit = unit.saturating_add(1);
-    }
-    let suffix = units.get(unit).copied().unwrap_or("B");
-    if unit == 0 { format!("{bytes}{suffix}") } else { format!("{value:.1}{suffix}") }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,12 +260,5 @@ mod tests {
         sampler.sample(&[pid], Instant::now());
         let usage = sampler.usage(pid).expect("own usage");
         assert!(usage.rss_bytes > 0);
-    }
-
-    #[test]
-    fn memory_is_formatted_in_binary_units() {
-        assert_eq!(format_memory(512), "512B");
-        assert_eq!(format_memory(3 * 1024 * 1024 / 2), "1.5M");
-        assert_eq!(format_memory(2 * 1024 * 1024 * 1024), "2.0G");
     }
 }

@@ -55,7 +55,7 @@ fn render(view: &mut InterceptView, app: &AppState, width: u16, height: u16) -> 
 }
 
 fn with_cells(app: &mut AppState, cells: usize) {
-    app.on_sample(INPUT, 1, &payload(cells));
+    app.on_sample(INPUT, 1, 0, &payload(cells));
     app.apply_schema(INPUT, 1, ROOT, MD5);
 }
 
@@ -171,7 +171,7 @@ fn details_show_topics_type_and_counters() {
 fn new_interception_is_a_modal_with_topic_hints_and_type() {
     let (mut view, mut app, _path) = bench("ui_form");
     with_cells(&mut app, 3);
-    app.on_sample("/lidar/points", 2, &[0]);
+    app.on_sample("/lidar/points", 2, 0, &[0]);
     view.handle_key(KeyCode::Char('n'), KeyModifiers::NONE, &app.topics, Some(INPUT));
     let text = render(&mut view, &app, 120, 30);
     assert!(text.contains("New interception"), "{text}");

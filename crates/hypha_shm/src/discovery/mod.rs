@@ -1,8 +1,9 @@
 //! Discovery and introspection for nodes and streams, and the reclaim of dead nodes.
 //!
-//! A listing reads the node files and the control segment of each stream under the
-//! shared registry lock (`docs/architecture/shm-transport.md` §5.3). A reclaim runs under the
-//! exclusive one, when a node starts.
+//! A listing reads the node files and the control segment of each stream without the
+//! registry lock, again when the registry's epoch says a change overlapped it
+//! (`docs/architecture/shm-transport.md` §5.3). A reclaim runs under the exclusive lock, when
+//! a node starts.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -10,11 +11,9 @@ use std::path::Path;
 use hypha_core::port::stream::Stream;
 use hypha_core::port::{PortError, QosPolicy};
 
-use crate::control::{BACKEND_CORRUPTED, Control, stream_directory};
+use crate::control::{BACKEND_CORRUPTED, Control, stream_directories, stream_directory};
 use crate::layout::PortState;
-use crate::registry::{
-    self, Access, Liveness, NodeRecord, Registry, entries_of, remove_file_if_present,
-};
+use crate::registry::{self, Liveness, NodeRecord, Registry, entries_of, remove_file_if_present};
 
 /// Backend code of a node whose own dead run cannot be reclaimed, so it does not start.
 pub(crate) const BACKEND_RECLAIM_FAILED: u32 = 41;
@@ -86,18 +85,9 @@ fn list_nodes_in(directory: &Path) -> Result<Vec<DiscoveredNode>, PortError> {
 
 /// The control segment of every stream of the domain in `directory`, in the order of its
 /// directory names. A stream directory with no control segment is left out.
-fn controls_in(directory: &Path) -> Result<Vec<Control>, PortError> {
-    let entries = match std::fs::read_dir(directory.join("streams")) {
-        Ok(entries) => entries,
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(cause) => return Err(registry::failed("cannot list the streams", cause)),
-    };
-    let mut paths: Vec<_> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.path())
-        .collect();
-    paths.sort();
+pub(crate) fn controls_in(directory: &Path) -> Result<Vec<Control>, PortError> {
+    let paths = stream_directories(directory)
+        .map_err(|cause| registry::failed("cannot list the streams", cause))?;
     let mut controls = Vec::with_capacity(paths.len());
     for path in paths {
         // One stale or foreign stream must not hide the others: it is logged and skipped.
@@ -135,7 +125,18 @@ fn list_service_ports_in(
     directory: &Path,
     own_node: Option<u64>,
 ) -> Result<Vec<DiscoveredService>, PortError> {
-    let _registry = Registry::lock(directory, Access::Read)?;
+    let (services, foreign) =
+        registry::read_unlocked(directory, || read_service_ports(directory, own_node))?;
+    warn_of_another_build(foreign);
+    Ok(services)
+}
+
+/// The services of the domain in `directory`, and how many streams of another build it
+/// holds: one read, which [`registry::read_unlocked`] repeats when the domain changed.
+fn read_service_ports(
+    directory: &Path,
+    own_node: Option<u64>,
+) -> Result<(Vec<DiscoveredService>, usize), PortError> {
     let names: BTreeMap<u64, String> =
         registry::nodes(directory)?.into_iter().map(|record| (record.id, record.name)).collect();
     let name_of = |node: u64| names.get(&node).cloned().unwrap_or_default();
@@ -169,8 +170,7 @@ fn list_service_ports_in(
             policy: Some(control.policy().clone()),
         });
     }
-    warn_of_another_build(foreign);
-    Ok(services)
+    Ok((services, foreign))
 }
 
 /// Warns once per process that `foreign` streams of another hypha build are in the domain.
@@ -185,7 +185,7 @@ fn warn_of_another_build(foreign: usize) {
 }
 
 /// The publishers of the stream of `schema_hash` on `topic` whose node is alive: a read of
-/// the stream's control segment under the shared registry lock and one probe per node of a
+/// the stream's control segment without the registry lock and one probe per node of a
 /// publisher port. Nothing stays open. Only active ports count: a retired one is the
 /// same publisher, replaced by a larger port. `Ok(None)` when the stream does not exist.
 /// The record of a stream that does not exist is removed: its endpoints died and a node
@@ -204,16 +204,15 @@ fn live_publishers_in(
     schema_hash: u64,
 ) -> Result<Option<usize>, PortError> {
     let stream = Stream { topic: topic.to_owned(), schema_hash };
-    let found = {
-        let _registry = Registry::lock(directory, Access::Read)?;
-        Control::open(&stream_directory(directory, &stream.service_name()))?.map(|control| {
+    let found = registry::read_unlocked(directory, || {
+        Ok(Control::open(&stream_directory(directory, &stream.service_name()))?.map(|control| {
             control
                 .publishers()
                 .filter(|entry| entry.state == PortState::Active)
                 .filter(|entry| registry::probe(directory, entry.node) == Liveness::Alive)
                 .count()
-        })
-    };
+        }))
+    })?;
     if found.is_none()
         && let Err(cause) = crate::schema::remove_orphan_record_in(directory, &stream)
     {
@@ -302,16 +301,9 @@ fn remove_unplaced_node_files(directory: &Path) -> Result<(), String> {
 /// caller holds it now), and the segments the dead `pid` was reserving before it took it.
 fn reclaim_ports(registry: &Registry, dead: &NodeRecord, pid: Option<i32>) -> Result<(), String> {
     let directory = registry.directory();
-    let streams = match std::fs::read_dir(directory.join("streams")) {
-        Ok(entries) => entries,
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(cause) => return Err(format!("cannot list the streams: {cause}")),
-    };
-    for entry in streams.flatten() {
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            continue;
-        }
-        let path = entry.path();
+    let streams = stream_directories(directory)
+        .map_err(|cause| format!("cannot list the streams: {cause}"))?;
+    for path in streams {
         for temporary in entries_of(&path).unwrap_or_default() {
             let name = temporary.file_name().to_string_lossy().into_owned();
             if name == "ctl.new" || pid.is_some() && crate::segment::temporary_pid(&name) == pid {

@@ -141,21 +141,6 @@ pub fn encode_progress(report: &Progress) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The resolved definition of `rosgraph_msgs/Clock`, which a `/clock` publisher retains.
-pub const CLOCK_DEFINITION: &str = "time clock\n";
-
-/// The `rosgraph_msgs/Clock` payload for `log_time_nanos`, by the SDK's one encoder
-/// (`clock_barrier::clock_payload`).
-///
-/// # Errors
-/// Returns a message when the seconds do not fit the `u32` of a ROS time.
-pub fn clock_payload(log_time_nanos: u64) -> Result<[u8; 8], String> {
-    i64::try_from(log_time_nanos)
-        .ok()
-        .and_then(hypha_sdk::clock_barrier::clock_payload)
-        .ok_or_else(|| "UTC timestamp exceeds the ROS clock range".to_string())
-}
-
 /// The chunk boundaries of a replay pass, by the rule of `docs/replay-flow-control.md`
 /// §4.3: a chunk closed at `T` holds every message stamped at or before `T`, except at the
 /// first instant of a pass, whose `/clock` is the start barrier.

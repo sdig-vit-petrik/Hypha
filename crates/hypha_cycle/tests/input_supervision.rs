@@ -120,9 +120,9 @@ fn an_alive_value_before_the_first_iteration_is_not_stamped() {
     assert_eq!(faults(&runtime, 0), 0, "no alive value was stamped before the first capture");
 
     runtime.apply_alive(0, 1);
-    tick(&mut runtime, 1_000_099, 1_000_099).expect("iteration");
-    assert_eq!(faults(&runtime, 0), 0, "the stamp starts at the first capture instant");
     tick(&mut runtime, 1_000_100, 1_000_100).expect("iteration");
+    assert_eq!(faults(&runtime, 0), 0, "the stamp starts at the first capture instant");
+    tick(&mut runtime, 1_000_101, 1_000_101).expect("iteration");
     assert_eq!(faults(&runtime, 0), FAULT_STAGNANT);
 }
 
@@ -228,9 +228,9 @@ fn a_counter_that_does_not_change_makes_the_port_stagnant_after_the_limit() {
     tick(&mut runtime, 10, 10).expect("iteration");
     runtime.apply_alive(0, u64::MAX);
 
-    tick(&mut runtime, 109, 109).expect("iteration");
-    assert_eq!(faults(&runtime, 0), 0, "one nanosecond before the stagnation limit");
     tick(&mut runtime, 110, 110).expect("iteration");
+    assert_eq!(faults(&runtime, 0), 0, "the stagnation limit itself still holds");
+    tick(&mut runtime, 111, 111).expect("iteration");
     assert_eq!(faults(&runtime, 0), FAULT_STAGNANT);
 
     // A counter wrap from u64::MAX to 0 is a change.
@@ -252,8 +252,8 @@ fn a_wall_clock_step_neither_brings_a_stagnation_forward_nor_holds_it_back() {
     tick_on_wall(&mut runtime, 60, 60, 10 + day).expect("iteration");
     assert_eq!(faults(&runtime, 0), 0, "a forward wall step brings no stagnation forward");
 
-    // The wall clock sits a day behind while the deadline reaches the limit: stagnant.
-    tick_on_wall(&mut runtime, 110, 110, 10 - day).expect("iteration");
+    // The wall clock sits a day behind while the deadline passes the limit: stagnant.
+    tick_on_wall(&mut runtime, 111, 111, 10 - day).expect("iteration");
     assert_eq!(faults(&runtime, 0), FAULT_STAGNANT, "a backward wall step holds none back");
 }
 
@@ -476,6 +476,8 @@ fn a_supervised_input_reports_its_faults_and_how_long_its_alive_value_has_held()
     assert!(!supervision.faulted());
 
     supervision.on_capture(60, 3, false);
+    assert!(!supervision.faulted(), "the stagnation limit itself still holds");
+    supervision.on_capture(61, 3, false);
     assert_eq!((supervision.faults(), supervision.faulted()), (FAULT_STAGNANT, true));
 
     supervision.on_capture(70, 4, true);

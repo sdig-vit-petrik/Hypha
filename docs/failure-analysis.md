@@ -141,7 +141,7 @@ the read-only map of a recording serve the tools, which are outside the item.
 | Domain files | `mkdir`, `open`, `ftruncate`, `unlink`, `readdir`, `stat` | The domain directory (mode 0700); segments, node files, schema records (mode 0600); the owner check of the directory | Start-up, graph change |
 | Reservation | `posix_fallocate` | The control part of a segment at creation; a payload slot at its first loan, or every slot at creation with `HYPHA_BOUNDED_MEMORY=1` | Start-up, first loan of a slot |
 | Shared mappings | `mmap` (`MAP_SHARED`), `munmap` | Publisher maps `[0..payload_offset)` and payload read-write; each subscriber maps only its own page-aligned control region read-write and payload `PROT_READ` | Start-up; each data access is a memory access |
-| File locks | `flock` | `registry.lock` for every change of a domain's tables, waited for at most 2 s; `nodes/<id>.node`, held for a node's life, is its liveness | Start-up, graph change, discovery |
+| File locks | `flock` | `registry.lock` for every change of a domain's tables, waited for at most 2 s on its release word; `nodes/<id>.node`, held for a node's life, is its liveness | Start-up, graph change |
 | Wake-ups | `futex` (`FUTEX_WAKE`, shared) | One wait word in the bell file of each `WaitSet`; one call for each wake-up of an idle subscriber, none for one that has a wake-up pending | Each send to an idle event-driven subscriber |
 | Timed wait | `futex` (`FUTEX_WAIT`, shared, relative timeout) | The wait of a `WaitSet` until its earliest deadline or its next tick; with none due, until a ring | Each turn |
 | Monotonic clock | `clock_gettime(CLOCK_MONOTONIC)` | Send times, ages, deadlines, periods | Each send, receive and turn |

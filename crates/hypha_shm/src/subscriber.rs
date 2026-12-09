@@ -7,7 +7,6 @@
 //! cannot be read now holds back the later ports of its node, so a growable publisher's
 //! retired port drains before its successor (§6.5, #743).
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -16,7 +15,7 @@ use hypha_core::port::{PortError, QosRequest, SchemaScope, TopicSpec, topic_matc
 use hypha_sys::shm::ReadMapping;
 use hypha_wire::frame::{FrameHeader, TopicCode, message_bytes};
 
-use crate::control::{Control, stream_directory};
+use crate::control::Control;
 use crate::domain::MAX_BORROWED_SAMPLES;
 use crate::layout::{PortState, subscriber_entry};
 use crate::locked;
@@ -695,24 +694,10 @@ fn candidate_streams(
     {
         return Ok(vec![Stream { topic: spec.name.clone(), schema_hash }]);
     }
-    let entries = match std::fs::read_dir(directory.join("streams")) {
-        Ok(entries) => entries,
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(cause) => return Err(crate::registry::failed("cannot list the streams", cause)),
-    };
-    let mut streams = Vec::new();
-    for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            continue;
-        }
-        let path: PathBuf = entry.path();
-        let Ok(Some(control)) = Control::open(&path) else { continue };
-        if let Some(stream) = Stream::of_service(control.name())
-            && stream_directory(directory, control.name()) == path
-        {
-            streams.push(stream);
-        }
-    }
+    let mut streams: Vec<Stream> = crate::discovery::controls_in(directory)?
+        .iter()
+        .filter_map(|control| Stream::of_service(control.name()))
+        .collect();
     streams.sort_by(|a, b| (&a.topic, a.schema_hash).cmp(&(&b.topic, b.schema_hash)));
     Ok(streams)
 }

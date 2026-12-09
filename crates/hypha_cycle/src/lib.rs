@@ -43,7 +43,9 @@ pub use runtime::{
     CycleError, CycleHealth, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, StagedMessage,
 };
 pub use schema::{ResolvedIdentity, SchemaFailure, SchemaState, SchemaTransport};
-pub use supervision::{FAULT_STAGNANT, FAULT_STALE, Supervision, SupervisionLimits};
+pub use supervision::{
+    FAULT_STAGNANT, FAULT_STALE, Supervision, SupervisionLimits, beyond_limit, elapsed_since,
+};
 pub use trigger::{TriggerPorts, TriggerStep};
 
 // Every target hypha builds for has a `usize` of 32 bits or more.

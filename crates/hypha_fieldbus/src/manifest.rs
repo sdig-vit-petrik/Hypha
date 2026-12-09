@@ -234,6 +234,15 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ConfigError> {
                 silence_ms: supervision_keys.integer("silence_ms", 0)?.unwrap_or(0),
                 stagnation_ms: supervision_keys.integer("stagnation_ms", 0)?.unwrap_or(0),
             };
+            for (key, millis) in [
+                ("silence_ms", supervision.silence_ms),
+                ("stagnation_ms", supervision.stagnation_ms),
+            ] {
+                if hypha_cycle::port_limits::limit_nanos(i64::from(millis)).is_none() {
+                    let range = crate::plan::LIMIT_RANGE;
+                    return Err(supervision_keys.fail(format!("`{key}` = {millis}: {range}")));
+                }
+            }
             supervision_keys.finish()?;
             supervision
         }

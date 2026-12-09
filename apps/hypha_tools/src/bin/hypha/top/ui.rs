@@ -4,11 +4,12 @@ use crate::top::checks::{check_lines, state_badge};
 use crate::top::inspector::{SchemaCache, decode_lines};
 use crate::top::intercept::{Layout as InterceptLayout, layout_for};
 use crate::top::intercept_ui::{draw_body, draw_hints, draw_too_small};
-use crate::top::state::{AppState, NodePorts, Tab, format_bandwidth, format_bytes, format_rate};
+use crate::top::state::{AppState, NodePorts, Tab};
 use hypha_sdk::BusNode;
 use hypha_sdk::NodeInfo;
 use hypha_tools::approx_f64;
-use hypha_tools::proc_usage::{Usage, format_memory};
+use hypha_tools::figures::{format_bandwidth, format_bytes, format_rate};
+use hypha_tools::proc_usage::Usage;
 use hypha_tools::stream::fit_type_label;
 use hypha_tools::theme::{ACCENT, ACCENT2, BG, ERR, FG, MUTED, OK, ON_ACCENT, SURFACE, WARN};
 use ratatui::Frame;
@@ -23,7 +24,7 @@ use std::time::Instant;
 const TAB_TITLES: [&str; 5] =
     [" 1.Topics&Bus ", " 2.Nodes ", " 3.Intercept ", " 4.Graph ", " 5.Help "];
 
-const THROUGHPUT_FULL_SCALE_KBS: f64 = 20_000.0;
+const THROUGHPUT_FULL_SCALE_BPS: f64 = 20_000.0 * 1024.0;
 const RATE_FULL_SCALE_HZ: f64 = 5_000.0;
 
 /// A table header row: accent bold column names, one blank line below.
@@ -191,13 +192,13 @@ fn draw_gauges(f: &mut Frame<'_>, area: Rect, state: &AppState) {
         .constraints([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1)])
         .areas(area);
 
-    let bw_ratio = (state.bus_bandwidth_kbs / THROUGHPUT_FULL_SCALE_KBS).clamp(0.0, 1.0);
+    let bw_ratio = (state.bus_bandwidth_bps / THROUGHPUT_FULL_SCALE_BPS).clamp(0.0, 1.0);
     let rate_ratio = (state.bus_rate_hz / RATE_FULL_SCALE_HZ).clamp(0.0, 1.0);
 
     let throughput_label = format!(
         "{} (Peak: {})",
-        format_bandwidth(state.bus_bandwidth_kbs),
-        format_bandwidth(state.peak_bandwidth_kbs)
+        format_bandwidth(state.bus_bandwidth_bps),
+        format_bandwidth(state.peak_bandwidth_bps)
     );
     f.render_widget(
         Gauge::default()
@@ -301,7 +302,7 @@ fn draw_topics_table(
             Cell::from(stream.topic.clone()).style(tone(is_selected, base, FG)),
             Cell::from(type_cell(stats, type_width)).style(tone(is_selected, base, OK)),
             Cell::from(format_rate(stats.rate_hz)).style(tone(is_selected, base, ACCENT2)),
-            Cell::from(format_bandwidth(stats.bandwidth_kbs)).style(tone(is_selected, base, WARN)),
+            Cell::from(format_bandwidth(stats.bandwidth_bps)).style(tone(is_selected, base, WARN)),
             Cell::from(stats.total_messages.to_string()).style(tone(is_selected, base, FG)),
             Cell::from(format_bytes(stats.total_bytes)).style(tone(is_selected, base, MUTED)),
         ])
@@ -488,7 +489,7 @@ fn draw_nodes_list_panel(
             Cell::from(subs_text).style(tone(is_selected, base, ACCENT)),
             Cell::from(inputs_text).style(inputs_style),
             cpu_cell(usage, is_selected, base),
-            Cell::from(usage.map_or_else(|| "-".to_owned(), |u| format_memory(u.rss_bytes)))
+            Cell::from(usage.map_or_else(|| "-".to_owned(), |u| format_bytes(u.rss_bytes)))
                 .style(tone(is_selected, base, ACCENT2)),
             Cell::from(node.pid.to_string()).style(tone(is_selected, base, WARN)),
         ])
@@ -510,7 +511,7 @@ fn draw_nodes_list_panel(
             Constraint::Length(5),
             Constraint::Length(9),
             Constraint::Length(6),
-            Constraint::Length(7),
+            Constraint::Length(10),
             Constraint::Length(7),
         ],
     )
@@ -677,10 +678,8 @@ fn draw_node_summary_card(
 fn bus_rates(state: &AppState, topic: &str, md5: &str) -> (String, String) {
     let seen =
         if md5.is_empty() { state.topics.get(topic) } else { state.topics.stream(topic, md5) };
-    match seen {
-        Some(seen) => (format_rate(seen.rate_hz), format_bandwidth(seen.bandwidth_kbs)),
-        None => ("0.0 Hz".to_string(), "0.0 KB/s".to_string()),
-    }
+    let (rate_hz, bandwidth_bps) = seen.map_or((0.0, 0.0), |s| (s.rate_hz, s.bandwidth_bps));
+    (format_rate(rate_hz), format_bandwidth(bandwidth_bps))
 }
 
 /// The samples an input never delivered, the frames its subscriber refused and those

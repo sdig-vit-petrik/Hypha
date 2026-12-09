@@ -45,7 +45,8 @@ checked. `preallocate` uses `fcntl(F_PREALLOCATE)`: it reserves bytes for the fi
 
 ```text
 /dev/shm/hypha-d/
-  registry.lock            flock'ed exclusively for every change below; holds the id counter
+  registry.lock            flock'ed exclusively for every change below; a mapped table: id
+                           counter, magic, listing epoch, release wake word
   bells                    shared bell table: domain graph epoch and 512 cache-line bell slots
   nodes/<id>.node          a node: name, pid, executable; flock'ed by its process while it lives
   streams/<key>/ctl        a stream's control segment: policy stamp, port tables, flags
@@ -65,9 +66,15 @@ cannot share a domain; a container must run as the same numeric UID and GID, sha
 
 ### 5.1 Identifiers and liveness
 
-Under the registry lock a process reads, increments and writes a 64-bit counter in
-`registry.lock`. Node, port and WaitSet ids come from it, so no id repeats within a
+Under the registry lock a process reads, increments and writes a 64-bit counter, the first
+8 bytes of `registry.lock`. Node, port and WaitSet ids come from it, so no id repeats within a
 domain's life.
+
+`registry.lock` is mapped as a table of one bell slot (magic `HYREG001`). A holder rings the
+slot when it releases the `flock`. A waiter reads the slot, tries the lock, and sleeps on the
+slot until a ring, so nobody polls. A holder that died rings nothing, and the kernel has
+dropped its `flock`; its waiters try again after 100 ms. A waiter gives up after 2 s (code 20).
+A file with another magic is refused (code 22).
 
 A node creates its file as `nodes/<id>.node.new`, takes an exclusive `flock` on it, writes
 it and renames it to `nodes/<id>.node`: a listed node file is always locked. It holds the
@@ -98,7 +105,14 @@ the `SeqCst` fences of `PublishersBefore` (`SHM-C2`).
 ### 5.3 Discovery and reclaim
 
 `list_nodes` reads `nodes/` and probes each lock. `list_service_ports` reads each stream's
-control segment once, under the shared registry lock. Both cost O(nodes + streams).
+control segment once, without the registry lock. Both cost O(nodes + streams).
+
+A writer makes the table's epoch odd when it takes the lock and even when it lets it go. A
+writer that died leaves it odd, and the next writer keeps it odd until it is done. A listing
+reads the epoch before and after its read, and keeps an answer read between one even epoch
+and the same. Otherwise it reads again, at most 3 times, sleeping on the release word while
+the epoch is odd. Then it reads under the shared lock. A listing therefore never keeps a node
+from starting, and a stream of changes never keeps a listing from an answer.
 
 A node reclaims at creation its own name's dead runs and dead `_hyphacli_*` tools: table entries,
 publisher segments, node file, unheld bells, orphan graph marks, `ctl.new`, and the dead pid's

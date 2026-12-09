@@ -84,8 +84,8 @@ An unknown key is refused. Each refusal names the key.
 | Key | Meaning |
 |---|---|
 | `[cycle] rate_hz` | Cycles per second, 1 to 1 000 000 000. Required. |
-| `[supervision] silence_ms` | The longest gap between two bus messages of an outgoing route. Required, above 0, when the manifest has an `out` route: without it a dead publisher's last dataset would be sent for ever. |
-| `[supervision] stagnation_ms` | The longest time an outgoing route's `alive_field` may keep one value. 0 or absent: not checked. |
+| `[supervision] silence_ms` | The longest gap between two bus messages of an outgoing route; a gap of exactly the limit still holds. Required, above 0, when the manifest has an `out` route: without it a dead publisher's last dataset would be sent for ever. 1 ms to one hour; a value above is refused at load. |
+| `[supervision] stagnation_ms` | The longest time an outgoing route's `alive_field` may keep one value; exactly the limit still holds. 0 or absent: not checked. At most one hour; a value above is refused at load. |
 
 Each `[[routes]]` entry:
 

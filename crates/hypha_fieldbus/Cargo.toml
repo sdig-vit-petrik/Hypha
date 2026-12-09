@@ -9,6 +9,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+hypha_cycle = { path = "../hypha_cycle" }
 hypha_msgdef = { path = "../hypha_msgdef" }
 hypha_wire = { path = "../hypha_wire" }
 toml = { workspace = true }

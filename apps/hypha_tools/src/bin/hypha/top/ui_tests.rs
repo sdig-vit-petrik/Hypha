@@ -32,7 +32,7 @@ fn render_topics(state: &mut AppState) -> String {
 fn the_topics_table_scrolls_to_the_selection_and_keeps_its_offset() {
     let mut state = AppState::new();
     for index in 0..60 {
-        state.on_sample(&format!("/t{index:02}"), 1, &[0]);
+        state.on_sample(&format!("/t{index:02}"), 1, 0, &[0]);
     }
     let first = render_topics(&mut state);
     assert!(first.contains("/t00") && !first.contains("/t50"));
@@ -76,7 +76,7 @@ fn two_versions_of_a_topic_are_two_rows_each_with_its_type_and_md5() {
     let mut state = AppState::new();
     let (md5_1, md5_2) = ("b3087778e93fcd34cc8d65bc54e850d1", "f79835def461350458ead76f07016dd7");
     for (md5, hash) in [(md5_1, 1_u64), (md5_2, 2)] {
-        state.on_sample("/odom", hash, &[0]);
+        state.on_sample("/odom", hash, 0, &[0]);
         state.apply_schema("/odom", hash, "t/R", md5);
     }
     let shown = render_topics(&mut state);
