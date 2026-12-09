@@ -4,6 +4,10 @@
 //! batch, and what a step that cannot run reports. The C++ harness keeps its wiring cases.
 #![cfg(test)]
 
+#[path = "common/harness.rs"]
+mod harness;
+
+use harness::StepOnce;
 use hypha_node::safe::{
     Error, HyphaStepCycle, StepInputSpec, image_binding, image_sample, step_cycle_create,
 };

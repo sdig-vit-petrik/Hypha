@@ -1,20 +1,22 @@
-//! The C ABI wrappers of `hypha_node::cycle::image`, and the registry of the open steps they
-//! read through.
+//! The C ABI wrappers of `hypha_node::cycle::image`, the registry of the open steps they read
+//! through, and the calls that open and end a step of the headless harness.
 //!
 //! The caller names the step it works on by its token (`HyphaStep`), never by a pointer. Each
 //! call finds the step of the token on this thread and builds the views of its image and
 //! emission again for the call alone: the step keeps what the views latched between calls.
 
 use std::cell::RefCell;
-use std::ffi::c_void;
 
+use crate::boundary::handle_mut;
 use crate::boundary::{require_non_null, try_guard, write_out};
+use crate::step_cycle::harness;
 use crate::waitset::waitset_here;
 use hypha_node::last_error::{clear, refuse};
 use hypha_node::safe::{
-    CycleId, EmissionView, HyphaWaitSet, ImageView, WaitSetId, cycle_step_access, emission_commit,
-    emission_lend, emission_reserve, emission_return, emission_send, emission_set_deadline,
-    image_alive, image_binding, image_held, image_reject_sample, image_sample, token_was_minted,
+    CycleId, EmissionView, HyphaStepCycle, HyphaWaitSet, ImageView, WaitSetId, cycle_step_access,
+    emission_commit, emission_lend, emission_reserve, emission_return, emission_send,
+    emission_set_deadline, image_alive, image_binding, image_held, image_reject_sample,
+    image_sample, mint_token, token_was_minted,
 };
 use hypha_node::status::HyphaStatus;
 use hypha_node::{HyphaCycleBindingView, HyphaCycleSampleView, HyphaStep};
@@ -29,9 +31,10 @@ pub(crate) enum OpenStep {
     /// `hypha_waitset_done`, at the end of the run and at `hypha_cycle_destroy`. `id` is the
     /// identity of that `WaitSet`, checked against the one `set` names.
     WaitSet { set: *const HyphaWaitSet, id: WaitSetId, cycle: CycleId },
-    /// A step of the headless harness: the views it built, valid for its callback, which
-    /// removes the entry when the callback returns.
-    Views { image: *const c_void, emission: *mut c_void },
+    /// A step of a headless harness, which the caller owns. It is dereferenced only by a call
+    /// on the thread that began the step, and only while the step is open: the entry leaves
+    /// at `hypha_step_cycle_end` and at `hypha_step_cycle_destroy`.
+    Harness { cycle: *mut HyphaStepCycle },
 }
 
 thread_local! {
@@ -48,6 +51,43 @@ pub(crate) fn open_step(token: HyphaStep, step: OpenStep) {
 /// The step `token` is no longer open.
 pub(crate) fn close_step(token: HyphaStep) {
     OPEN_STEPS.with_borrow_mut(|open| open.retain(|(held, _)| *held != token));
+}
+
+/// The harness step `token` ends on `cycle`: it leaves the registry. `InvalidState` for a
+/// token that was handed out and is not open here, `InvalidArgument` for one that never was or
+/// that began on another harness.
+pub(crate) fn close_harness_step(
+    token: HyphaStep,
+    cycle: *const HyphaStepCycle,
+) -> Result<(), HyphaStatus> {
+    OPEN_STEPS.with_borrow_mut(|open| {
+        let at = open.iter().position(|(held, _)| *held == token);
+        let Some(at) = at else {
+            let status = if token_was_minted(token) {
+                HyphaStatus::InvalidState
+            } else {
+                HyphaStatus::InvalidArgument
+            };
+            return Err(refuse(status, "no step with this token is open on this thread"));
+        };
+        let ours = open
+            .get(at)
+            .is_some_and(|(_, step)| matches!(step, OpenStep::Harness { cycle: held } if std::ptr::eq(*held, cycle)));
+        if !ours {
+            return Err(refuse(HyphaStatus::InvalidArgument, "the step began on another cycle"));
+        }
+        open.swap_remove(at);
+        Ok(())
+    })
+}
+
+/// No step of the headless harness `cycle` is open: it is destroyed.
+pub(crate) fn close_steps_of_harness(cycle: *const HyphaStepCycle) {
+    OPEN_STEPS.with_borrow_mut(|open| {
+        open.retain(|(_, step)| {
+            !matches!(step, OpenStep::Harness { cycle: held } if std::ptr::eq(*held, cycle))
+        });
+    });
 }
 
 /// No step of the `WaitSet` `id` is open on this thread: its run is over.
@@ -94,13 +134,11 @@ fn with_step<R>(
             }
             Ok(cycle_step_access(&claimed, cycle, body)?)
         }
-        OpenStep::Views { image, emission } => {
-            // SAFETY: the harness built both views for its callback and removes the entry when
-            // it returns, so they are live and nothing else touches them meanwhile.
-            let image = unsafe { &*image.cast::<ImageView<'_>>() };
-            // SAFETY: as above.
-            let emission = unsafe { &mut *emission.cast::<EmissionView<'_, '_>>() };
-            Ok(body(image, emission))
+        OpenStep::Harness { cycle } => {
+            // SAFETY: the contract of `OpenStep::Harness`: the handle is live and nothing else
+            // touches it during this call.
+            let cycle = unsafe { &mut *cycle };
+            Ok(cycle.access(body)?)
         }
     }
 }
@@ -336,5 +374,83 @@ pub unsafe extern "C" fn hypha_cycle_image_reject_sample(
             with_step(step, |image, _| image_reject_sample(image, binding_index, sequence))??;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, binding) }
+    })
+}
+
+/// Begin one headless step at framework time `now_nanos`: capture the inputs and open the
+/// step. `*out_step` receives the token that names the step in the image and emission calls
+/// until `hypha_step_cycle_end`, and `*out_at_deadline` is 1 when the step runs at the
+/// deadline it asked for, else 0. Both are zero first, and stay zero on a refusal.
+///
+/// `InvalidArgument`: a null `cycle`, `out_step` or `out_at_deadline`, or a `now_nanos` before
+/// the epoch (nothing is open). `InvalidState`: a step is open already.
+///
+/// # Safety
+/// `cycle` is a live handle that no other thread uses. `out_step` and `out_at_deadline` are
+/// null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_step_cycle_begin(
+    cycle: *mut HyphaStepCycle,
+    now_nanos: i64,
+    out_step: *mut HyphaStep,
+    out_at_deadline: *mut u8,
+) -> HyphaStatus {
+    try_guard(|| {
+        clear();
+        // SAFETY: the outputs are null or writable storage for one value (`# Safety` above).
+        unsafe { write_out(out_step, 0) }.map_err(|s| refuse(s, "the step output is null"))?;
+        // SAFETY: as above.
+        unsafe { write_out(out_at_deadline, 0) }
+            .map_err(|s| refuse(s, "the deadline output is null"))?;
+        harness()?;
+        // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
+        let handle = unsafe { handle_mut(cycle) }?;
+        let at_deadline = handle
+            .begin(now_nanos)
+            .map_err(|error| refuse(HyphaStatus::from(error), "the harness refused the step"))?;
+        let token = mint_token();
+        open_step(token, OpenStep::Harness { cycle });
+        // SAFETY: as above.
+        unsafe { write_out(out_step, token) }?;
+        // SAFETY: as above.
+        unsafe { write_out(out_at_deadline, u8::from(at_deadline)) }
+    })
+}
+
+/// End the step `step` that `hypha_step_cycle_begin` opened, which the caller worked on.
+///
+/// `status` is a `HyphaStatus` value, what the caller's step came to. Any status keeps what
+/// the step sent on the outputs that are enabled, as a throw or a `perStep` refusal does not
+/// drop it. Returns any latched emission error (such as `ResourceLimit` past `perStep`), even
+/// if the caller caught it. A `status` that is no status value ends the step too, and the
+/// call returns `InvalidArgument`.
+///
+/// `InvalidArgument`: a null `cycle`, a `step` that never was handed out or began on another
+/// cycle. `InvalidState`: a `step` that is already ended or began on another thread.
+///
+/// # Safety
+/// `cycle` is a live handle that no other thread uses.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hypha_step_cycle_end(
+    cycle: *mut HyphaStepCycle,
+    step: HyphaStep,
+    status: i32,
+) -> HyphaStatus {
+    try_guard(|| {
+        clear();
+        harness()?;
+        // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
+        // Safety` of this function).
+        let handle = unsafe { handle_mut(cycle) }?;
+        close_harness_step(step, cycle)?;
+        handle
+            .end()
+            .map_err(|error| refuse(HyphaStatus::from(error), "the step left a failure"))?;
+        if HyphaStatus::is_status(status) {
+            Ok(())
+        } else {
+            Err(refuse(HyphaStatus::InvalidArgument, "the status is no status value"))
+        }
     })
 }

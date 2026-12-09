@@ -1,7 +1,7 @@
 //! The cycle step driver: capture, step, validate and dispatch.
 //!
-//! The live cycle and the headless one (`step_cycle`) share the step call
-//! ([`call_step`]) and the post-step handling ([`apply_supervision`]). They differ only in
+//! The live cycle and the headless one (`step_cycle`) share the views of a step
+//! ([`StepLatch`]) and the post-step handling ([`apply_supervision`]). They differ only in
 //! where outputs go ([`CycleOutputs`]) and where time comes from.
 
 use std::cell::RefCell;
@@ -54,7 +54,7 @@ pub(super) struct StepEnd<R> {
 /// [`ImageView`] that outlives one access. The views themselves borrow, so each access
 /// builds them again from the owned state and saves what they changed.
 #[derive(Default)]
-struct StepLatch {
+pub(super) struct StepLatch {
     /// A reserve with no commit yet.
     open: bool,
     /// The first emission error of the step.
@@ -68,7 +68,7 @@ struct StepLatch {
 impl StepLatch {
     /// Call `body` with the image of `captures` and an emission view onto `outputs`, and
     /// keep what it latched.
-    fn access<R>(
+    pub(super) fn access<R>(
         &mut self,
         frame: &mut StepFrame<'_>,
         captures: &[BindingCapture],
@@ -102,7 +102,7 @@ impl StepLatch {
 
     /// Close the step: a reservation it did not commit latches `InvalidState`, and a loan
     /// it did not send goes back unsent.
-    fn close<R>(self, answer: R, lent: &mut Vec<Option<LentMessage>>) -> StepEnd<R> {
+    pub(super) fn close<R>(self, answer: R, lent: &mut Vec<Option<LentMessage>>) -> StepEnd<R> {
         let error = match self.error {
             None if self.open => Some(Error::InvalidState),
             error => error,
@@ -457,23 +457,6 @@ pub fn cycle_tick(
         return CallbackAction::Fail(Error::InvalidState);
     };
     step_end(&held, set, answer)
-}
-
-/// Call `body` with the image of `captures` and an emission view onto `outputs`, then
-/// close the step: a reservation it did not commit latches `InvalidState`, and a loan it did
-/// not send goes back unsent. The staged messages stay in `emissions` for the driver.
-pub(super) fn call_step<R>(
-    frame: &mut StepFrame<'_>,
-    captures: &[BindingCapture],
-    emissions: &mut Vec<StagedMessage<Option<OutputBuffer>>>,
-    outputs: CycleOutputs<'_>,
-    budget: &mut EmissionBudget<'_>,
-    body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
-) -> StepEnd<R> {
-    begin_supervision(&mut *frame.supervision, captures);
-    let mut latch = StepLatch::default();
-    let answer = latch.access(frame, captures, emissions, outputs, budget, body);
-    latch.close(answer, &mut *frame.lent)
 }
 
 /// Apply what the finished step changed in the supervision of its inputs: the samples it
