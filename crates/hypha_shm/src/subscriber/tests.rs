@@ -239,3 +239,45 @@ fn a_pattern_finds_no_streams_without_a_directory_and_fails_on_an_unlistable_one
     assert_eq!(candidate_streams(&directory, &spec), Err(PortError::Backend(0)));
     std::fs::remove_dir_all(directory).expect("remove");
 }
+
+/// A reader at its borrow limit on a port that a growth retired, with a frame still queued
+/// there, takes no frame of the publisher's new port: it is told of the limit, and once it
+/// lets a sample go it reads the queued frame, then the new port's (#743).
+#[test]
+fn a_reader_at_its_borrow_limit_on_a_retired_port_does_not_read_its_successor() {
+    let transport = Transport::with_name(&unique_name("limit_grow")).expect("transport");
+    let topic = format!("/{}", unique_name("limit_grow"));
+    let spec = crate::fault_tests::spec(&topic, 4);
+    let subscriber = transport.subscribe(&spec).expect("subscriber");
+    let publisher = transport.publish(&spec).expect("publisher");
+    let send = |first: u8, len: usize| {
+        let now = u64::try_from(hypha_time::steady_now().nanos()).expect("a steady time");
+        let metadata = FrameMetadata {
+            schema_hash: 1,
+            publisher_id: 1,
+            sequence: u64::from(first),
+            transport_sent_nanos: now,
+            framework_sent_nanos: now,
+        };
+        let mut loan = publisher.loan(len).expect("loan");
+        loan.as_mut_bytes()[0] = first;
+        loan.send_frame(metadata, 0).expect("send");
+    };
+    for first in 1..=3 {
+        send(first, 1);
+    }
+    let held: Vec<_> = (0..2)
+        .map(|_| subscriber.try_receive().expect("receive").expect("a queued sample"))
+        .collect();
+    send(4, 6_000);
+    assert_eq!(
+        subscriber.try_receive().map(|sample| sample.map(|sample| sample.payload()[0])),
+        Err(PortError::BorrowLimit),
+        "frame 3 waits on the retired port, and frame 4 waits behind it"
+    );
+    drop(held);
+    let read: Vec<u8> = std::iter::from_fn(|| subscriber.try_receive().expect("receive"))
+        .map(|sample| sample.payload()[0])
+        .collect();
+    assert_eq!(read, [3, 4]);
+}

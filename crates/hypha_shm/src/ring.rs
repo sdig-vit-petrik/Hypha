@@ -221,12 +221,78 @@ pub(crate) fn first_in_order(
     Some(found)
 }
 
+/// What [`take_in_order`] found.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Taken<T> {
+    Entry(T),
+    Empty,
+    /// No entry was taken, and a ring with entries was passed over because its reader
+    /// holds the most samples it may.
+    AtLimit,
+}
+
+/// Take the next entry of a subscriber's rings, in the order of each publisher.
+///
+/// The rings are in the order their ports were made; `publishers[at]` names the node whose
+/// port ring `at` is. Each look starts again at the first ring ([`first_in_order`]), so a
+/// ring that gained entries after an earlier look is never passed over. A ring with entries
+/// that cannot be read now is stuck for the rest of the call: its reader is at its borrow
+/// limit (`at_limit`), or `budget` pops gave nothing to take. A stuck ring holds back every
+/// later ring of its node, so no frame of a successor passes one queued before it (#743).
+/// `held[at]` marks a ring that is held back from the start: an earlier port of its node
+/// is not open yet.
+///
+/// `pop` answers `None` when the ring is empty, `Some(None)` for an entry the receive
+/// skips (a slot outside the pool, history), and `Some(Some(_))` for one it takes. The call
+/// ends: each pass spends a pop of a ring's budget or makes a ring stuck.
+pub(crate) fn take_in_order<T>(
+    publishers: &[u64],
+    held: &[bool],
+    budget: usize,
+    mut has_entries: impl FnMut(usize) -> bool,
+    mut at_limit: impl FnMut(usize) -> bool,
+    mut pop: impl FnMut(usize) -> Option<Option<T>>,
+) -> Taken<T> {
+    let count = publishers.len();
+    let mut stuck: Vec<bool> =
+        (0..count).map(|at| held.get(at).copied().unwrap_or(false)).collect();
+    let mut left = vec![budget; count];
+    let mut limited = false;
+    loop {
+        let held_back = |at: usize| {
+            let node = publishers.get(at);
+            stuck.get(..=at).is_none_or(|before| {
+                before.iter().zip(publishers).any(|(stuck, other)| *stuck && Some(other) == node)
+            })
+        };
+        let Some(at) = first_in_order(0..count, |at| !held_back(at) && has_entries(at)) else {
+            return if limited { Taken::AtLimit } else { Taken::Empty };
+        };
+        let spent = left.get(at).is_none_or(|pops| *pops == 0);
+        if spent || at_limit(at) {
+            limited = limited || !spent;
+            if let Some(stuck) = stuck.get_mut(at) {
+                *stuck = true;
+            }
+            continue;
+        }
+        if let Some(pops) = left.get_mut(at) {
+            *pops = pops.saturating_sub(1);
+        }
+        if let Some(Some(entry)) = pop(at) {
+            return Taken::Entry(entry);
+        }
+    }
+}
+
 #[cfg(all(test, not(loom)))]
 mod tests {
     use core::sync::atomic::{AtomicU64, Ordering};
     use std::cell::RefCell;
 
-    use super::{RING_HEADER_WORDS, Ring, ring_words};
+    use std::collections::VecDeque;
+
+    use super::{RING_HEADER_WORDS, Ring, Taken, ring_words, take_in_order};
 
     fn words(capacity: usize) -> Vec<AtomicU64> {
         (0..ring_words(capacity)).map(|_| AtomicU64::new(0)).collect()
@@ -253,6 +319,74 @@ mod tests {
             });
             assert_eq!(found, expected, "{answers:?} from {from}");
         }
+    }
+
+    /// Rings as queues of entries: `Some(n)` is taken, `None` skipped (history, a slot
+    /// outside the pool). `on_pop(at, rings)` runs after each pop, as a publisher would.
+    fn take_from(
+        nodes: &[u64],
+        held: &[bool],
+        budget: usize,
+        rings: &[&[Option<u32>]],
+        at_limit: &[bool],
+        mut on_pop: impl FnMut(usize, &mut [VecDeque<Option<u32>>]),
+    ) -> Taken<u32> {
+        let queues = RefCell::new(
+            rings.iter().map(|ring| ring.iter().copied().collect()).collect::<Vec<VecDeque<_>>>(),
+        );
+        take_in_order(
+            nodes,
+            held,
+            budget,
+            |at| queues.borrow().get(at).is_some_and(|queue| !queue.is_empty()),
+            |at| at_limit.get(at).copied().unwrap_or(false),
+            |at| {
+                let mut queues = queues.borrow_mut();
+                let entry = queues.get_mut(at)?.pop_front()?;
+                on_pop(at, &mut queues);
+                Some(entry)
+            },
+        )
+    }
+
+    /// A ring with entries that cannot be read now (its reader at the borrow limit, its
+    /// budget of pops spent, an earlier port of its node not open) holds back the later
+    /// rings of its node, and of no other node (#743).
+    #[test]
+    fn a_ring_that_cannot_be_read_holds_back_the_later_rings_of_its_node() {
+        use Taken::{AtLimit, Empty, Entry};
+        type Case<'a> =
+            (&'a [u64], &'a [bool], usize, &'a [&'a [Option<u32>]], &'a [bool], Taken<u32>);
+        let cases: [Case<'_>; 8] = [
+            (&[1, 1], &[], 2, &[&[], &[]], &[false, false], Empty),
+            (&[1, 1], &[], 2, &[&[Some(1)], &[Some(2)]], &[false, false], Entry(1)),
+            (&[1, 1], &[], 2, &[&[], &[Some(2)]], &[false, false], Entry(2)),
+            (&[1, 1], &[], 2, &[&[Some(1)], &[Some(2)]], &[true, false], AtLimit),
+            (&[1, 2], &[], 2, &[&[Some(1)], &[Some(2)]], &[true, false], Entry(2)),
+            (&[1, 1], &[false, true], 2, &[&[], &[Some(2)]], &[false, false], Empty),
+            (&[1, 1], &[], 2, &[&[None, None], &[Some(2)]], &[false, false], Entry(2)),
+            (&[1, 1], &[], 2, &[&[None, None, Some(1)], &[Some(2)]], &[false, false], Empty),
+        ];
+        for (nodes, held, budget, rings, at_limit, expected) in cases {
+            let taken = take_from(nodes, held, budget, rings, at_limit, |_, _| {});
+            assert_eq!(taken, expected, "{nodes:?} {held:?} {rings:?} {at_limit:?}");
+        }
+    }
+
+    /// Node 1 sends frame 1 on its old port and frame 2 on its new one while the receive
+    /// pops a frame of node 2's port between them that it skips as history. The receive
+    /// looks at the old port again and takes frame 1 first: it once went on from the port
+    /// it had skipped, and took frame 2 (the kill storm on Linux, #743).
+    #[test]
+    fn a_skipped_entry_does_not_let_a_later_port_pass_an_earlier_one() {
+        let taken =
+            take_from(&[1, 2, 1], &[], 4, &[&[], &[None], &[]], &[false; 3], |at, rings| {
+                if at == 1 {
+                    rings[0].push_back(Some(1));
+                    rings[2].push_back(Some(2));
+                }
+            });
+        assert_eq!(taken, Taken::Entry(1));
     }
 
     /// SHM-R1, SHM-R4: a full ring evicts its oldest entry, counts it, and keeps order.
