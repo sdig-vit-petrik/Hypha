@@ -20,9 +20,7 @@ pub(crate) const POLY: u32 = 0x82F6_3B78;
 ///
 /// In reflected bit order, bit 31 represents $x^0$ and bit 0 represents $x^{31}$.
 /// Advancing a raw CRC register by $N$ zero bytes equals multiplying it by
-/// $x^{8N} \bmod P(x)$. Only the hardware kernels use it: Miri and other targets
-/// run the software table.
-#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
+/// $x^{8N} \bmod P(x)$. Used by [`crc32c_combine`] and the hardware folding kernels.
 pub(crate) mod gf2 {
     use super::POLY;
 
@@ -68,6 +66,7 @@ pub(crate) mod gf2 {
     ///
     /// For a 16-byte little-endian vector `[lo, hi]`, `clmul(lo, k_lo) ^ clmul(hi, k_hi)`
     /// is congruent to the 16 bytes shifted forward by `dist_bytes` bytes modulo $P(x)$.
+    #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
     #[must_use]
     #[expect(clippy::as_conversions, reason = "const fn widening u32 to u64")]
     pub(crate) const fn fold_constants(dist_bytes: u64) -> (u64, u64) {
@@ -150,6 +149,17 @@ pub fn crc32c(bytes: &[u8]) -> u32 {
 #[must_use]
 pub fn crc32c_append(crc: u32, bytes: &[u8]) -> u32 {
     !update_raw(!crc, bytes)
+}
+
+/// Combine `crc1` (CRC-32C of prefix `A`) and `crc2` (`crc32c(B)` for a suffix `B` of
+/// `len2` bytes) into `crc32c_append(crc1, B)` without re-reading `B`.
+#[must_use]
+pub fn crc32c_combine(crc1: u32, crc2: u32, len2: usize) -> u32 {
+    if len2 == 0 {
+        return crc1 ^ crc2;
+    }
+    let shift = gf2::xnmodp(u64::try_from(len2).unwrap_or(u64::MAX).wrapping_mul(8));
+    gf2::mul_mod(crc1, shift) ^ crc2
 }
 
 /// Selectable implementation backends on the current host, exposed for equivalence tests.
@@ -266,5 +276,20 @@ mod tests {
         assert_eq!(fold_constants(64), (0x740E_EF02, 0x9E4A_DDF8));
         assert_eq!(fold_constants(32), (0x3DA6_D0CB, 0xBA4F_C28E));
         assert_eq!(fold_constants(128), (0x6992_CEA2, 0x0D3B_6092));
+    }
+
+    #[test]
+    fn combine_matches_append_across_prefix_crcs_and_lengths() {
+        let buf: alloc::vec::Vec<u8> = (0_usize..65_537)
+            .map(|i| u8::try_from((i.wrapping_mul(31).wrapping_add(7)) & 0xFF).unwrap_or(0))
+            .collect();
+        for crc1 in [0_u32, 1, 0x1234_5678, 0xDEAD_BEEF, u32::MAX] {
+            for len in [0_usize, 1, 2, 7, 15, 16, 52, 64, 128, 1024, 4096, 65_537] {
+                let slice = buf.get(..len).unwrap_or_default();
+                let direct = super::crc32c_append(crc1, slice);
+                let combined = super::crc32c_combine(crc1, super::crc32c(slice), len);
+                assert_eq!(combined, direct, "crc1={crc1:#x} len={len}");
+            }
+        }
     }
 }

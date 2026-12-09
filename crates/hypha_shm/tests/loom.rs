@@ -28,12 +28,15 @@ mod masks;
 #[allow(dead_code, reason = "the models use part of the module")]
 mod ring;
 
+#[path = "loom/order.rs"]
+mod order;
+
 use atomic::{AtomicU64, Ordering};
 use loom::cell::UnsafeCell;
 use loom::sync::Arc;
 use loom::thread;
 use masks::{Masks, clear_hold, hold_words, pub_flag_words};
-use ring::{Ring, Taken, ring_words, take_in_order};
+use ring::{Ring, ring_words};
 
 /// The model runner. No preemption bound: each model is small enough that loom runs every
 /// interleaving it can produce, in seconds. `LOOM_MAX_PREEMPTIONS` sets a bound.
@@ -396,83 +399,6 @@ fn wake_two_senders_on_one_flag_lose_no_wake_up() {
         }
         let left = rings.iter().any(|ring| !Ring::new(ring).expect("ring").is_empty());
         assert!(!left || word.load(Ordering::Acquire) != seen, "an entry left and no ring");
-    });
-}
-
-/// The slot of an entry [`take`] skips, as a frame sent before the subscriber.
-const HISTORY: u64 = 9;
-
-/// One receive of the models below, as `StreamReader::receive` makes it: `take_in_order`
-/// over ports of the nodes `nodes`, with no reader at its borrow limit. The port it took from.
-fn take(rings: &[Arc<Vec<AtomicU64>>], nodes: &[u64]) -> Option<usize> {
-    let ring = |at: usize| Ring::new(rings.get(at).expect("a port")).expect("ring");
-    match take_in_order(
-        nodes,
-        &[],
-        2,
-        |at| !ring(at).is_empty(),
-        |_| false,
-        |at| ring(at).pop().map(|slot| (slot != HISTORY).then_some(at)),
-    ) {
-        Taken::Entry(at) => Some(at),
-        Taken::Empty | Taken::AtLimit => None,
-    }
-}
-
-/// A growth (§6.5): a frame goes out on the old port under the port's lock unless the port
-/// is retired, and the frame that grew the pool goes out on the new port after the
-/// retirement. The reader takes with `take_in_order`, as `StreamReader::receive` does: it
-/// never reads the new port's frame before the old port's, wherever the sends fall in its
-/// scan (#743). A reader that took the first ring with an entry, with no second look,
-/// fails this model.
-#[test]
-fn order_a_frame_of_a_retired_port_is_read_before_its_successors() {
-    model(|| {
-        let rings: Arc<Vec<_>> = Arc::new((0..2).map(|_| words(ring_words(2))).collect());
-        let retired = Arc::new(loom::sync::Mutex::new(false));
-        let (early_rings, early_retired) = (Arc::clone(&rings), Arc::clone(&retired));
-        let early = thread::spawn(move || {
-            let retired = early_retired.lock().expect("the port's lock");
-            if !*retired {
-                let old = early_rings.first().expect("the old port");
-                Ring::new(old).expect("ring").push(2, 0, |_| {});
-            }
-        });
-        let reader_rings = Arc::clone(&rings);
-        let reader = thread::spawn(move || {
-            let take = || take(&reader_rings, &[1, 1]);
-            [take(), take()].into_iter().flatten().collect::<Vec<_>>()
-        });
-        *retired.lock().expect("the port's lock") = true;
-        Ring::new(rings.get(1).expect("the new port")).expect("ring").push(2, 0, |_| {});
-        early.join().expect("the early sender");
-        let mut read = reader.join().expect("the reader");
-        read.extend(std::iter::from_fn(|| take(&rings, &[1, 1])));
-        assert!(read.windows(2).all(|pair| pair.first() <= pair.get(1)), "read {read:?}");
-    });
-}
-
-/// A node sends a frame on its old port (0), then one on its new port (2), while the
-/// reader skips a frame of another node's port (1) between them in id order, as history.
-/// The reader reads port 0's frame first, wherever the sends fall in its receive. A reader
-/// that went on from the port it skipped, with no look back, read port 2's frame first:
-/// the kill storm met it on Linux (#743).
-#[test]
-fn order_a_skipped_entry_lets_no_later_port_pass_an_earlier_one() {
-    model(|| {
-        let rings: Arc<Vec<_>> = Arc::new((0..3).map(|_| words(ring_words(2))).collect());
-        let push = |at: usize, slot| {
-            Ring::new(rings.get(at).expect("a port")).expect("ring").push(2, slot, |_| {});
-        };
-        push(1, HISTORY);
-        let reader_rings = Arc::clone(&rings);
-        let reader = thread::spawn(move || take(&reader_rings, &[1, 2, 1]));
-        push(0, 0);
-        push(2, 0);
-        let mut read: Vec<usize> = reader.join().expect("the reader").into_iter().collect();
-        read.extend(std::iter::from_fn(|| take(&rings, &[1, 2, 1])));
-        assert_eq!(read.len(), 2, "read {read:?}");
-        assert!(read.windows(2).all(|pair| pair.first() < pair.get(1)), "read {read:?}");
     });
 }
 

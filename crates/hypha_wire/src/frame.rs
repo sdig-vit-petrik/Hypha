@@ -246,6 +246,25 @@ pub fn seal(topic: TopicCode, metadata: FrameMetadata, flags: u32, payload: &[u8
     FrameHeader { crc: integrity_code(topic, &unsealed, payload), ..unsealed }
 }
 
+/// Build the header of a payload of `payload_len` bytes whose standalone checksum is
+/// `payload_crc` (`crate::crc32c::crc32c(payload)`), for a send on `topic`. Produces the
+/// exact same [`FrameHeader`] as [`seal`] without re-reading the payload bytes.
+#[must_use]
+pub fn seal_with_payload_crc(
+    topic: TopicCode,
+    metadata: FrameMetadata,
+    flags: u32,
+    payload_len: usize,
+    payload_crc: u32,
+) -> FrameHeader {
+    let payload_len_u32 = u32::try_from(payload_len).unwrap_or(u32::MAX);
+    let unsealed =
+        FrameHeader { magic: FRAME_MAGIC, flags, metadata, payload_len: payload_len_u32, crc: 0 };
+    let header_crc = header_integrity_code(topic, &unsealed);
+    let crc = crate::crc32c::crc32c_combine(header_crc, payload_crc, payload_len);
+    FrameHeader { crc, ..unsealed }
+}
+
 /// The message bytes of a frame whose transport slice is `slice`: its first
 /// `header.payload_len` bytes, or none when the header claims more than the slice holds,
 /// so a reader that has not verified the frame never sees bytes no CRC covered. [`verify`]
@@ -291,11 +310,8 @@ const _: () = assert!(
     "the covered header length disagrees with the fields the CRC covers"
 );
 
-/// CRC-32C that starts from the topic code and runs over the little-endian magic,
-/// flags, metadata fields and `payload_len`, then the payload. The header bytes go in one
-/// call (the CRC of a concatenation is that of its parts in order): each call has a fixed
-/// cost, and a frame pays it twice, not eight times.
-fn integrity_code(topic: TopicCode, header: &FrameHeader, payload: &[u8]) -> u32 {
+/// CRC-32C starting from `topic` over the 52 covered header bytes.
+fn header_integrity_code(topic: TopicCode, header: &FrameHeader) -> u32 {
     let m = header.metadata;
     let mut covered = [0_u8; COVERED_HEADER_LEN];
     let mut rest = put(&mut covered, header.magic.to_le_bytes());
@@ -306,8 +322,15 @@ fn integrity_code(topic: TopicCode, header: &FrameHeader, payload: &[u8]) -> u32
         rest = put(rest, field.to_le_bytes());
     }
     put(rest, header.payload_len.to_le_bytes());
-    let crc = crc32c_append(topic.0, &covered);
-    crc32c_append(crc, payload)
+    crc32c_append(topic.0, &covered)
+}
+
+/// CRC-32C that starts from the topic code and runs over the little-endian magic,
+/// flags, metadata fields and `payload_len`, then the payload. The header bytes go in one
+/// call (the CRC of a concatenation is that of its parts in order): each call has a fixed
+/// cost, and a frame pays it twice, not eight times.
+fn integrity_code(topic: TopicCode, header: &FrameHeader, payload: &[u8]) -> u32 {
+    crc32c_append(header_integrity_code(topic, header), payload)
 }
 
 /// Write `bytes` at the front of `rest` and return the bytes after them. The buffer holds

@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
 
 use hypha_core::port::PortError;
 use hypha_sys::shm::SlotMut;
-use hypha_wire::frame::{FLAG_LATCHED, FrameHeader, FrameMetadata, seal};
+use hypha_wire::crc32c::crc32c;
+use hypha_wire::frame::{FLAG_LATCHED, FrameHeader, FrameMetadata, seal_with_payload_crc};
 
 use super::{Port, Shared};
 use crate::locked;
@@ -90,19 +91,49 @@ impl Loan {
     /// [`PortError::Disconnected`] for a loan already sent. [`PortError::PoolExhausted`] (or the
     /// error of reserving a slot) for a loan taken before a growth of the pool when the
     /// larger port has no slot to move it to; the frame is not sent.
-    pub fn send_frame(mut self, metadata: FrameMetadata, flags: u32) -> Result<(), PortError> {
+    pub fn send_frame(self, metadata: FrameMetadata, flags: u32) -> Result<(), PortError> {
+        self.send_frame_sequenced(metadata, flags, || metadata.sequence)
+    }
+
+    /// Seal and send the payload, assigning `metadata.sequence` via `next_sequence` at commit
+    /// time inside the port's delivery lock right before pushing to subscriber rings (#743).
+    ///
+    /// The payload CRC-32C is computed once outside any lock and combined with the header CRC
+    /// inside the lock (`seal_with_payload_crc`), so concurrent threads sending on one
+    /// publisher always push frames in strict sequence order without serializing payload
+    /// checksumming. `next_sequence` is not called if the port retired and the rehome fails.
+    ///
+    /// # Errors
+    /// As [`Self::send_frame`].
+    pub fn send_frame_sequenced(
+        mut self,
+        metadata: FrameMetadata,
+        flags: u32,
+        mut next_sequence: impl FnMut() -> u64,
+    ) -> Result<(), PortError> {
         let flags = if self.shared.latched { flags | FLAG_LATCHED } else { flags };
-        let header = seal(self.shared.topic_code, metadata, flags, self.as_bytes());
+        let payload_len = self.used;
+        let payload_crc = crc32c(self.as_bytes());
         let mut slot = self.slot.take().ok_or(PortError::Disconnected)?;
-        header.write_to(slot.as_mut_bytes());
         let mut port = Arc::clone(&self.port);
         loop {
-            let Err(refused) = port.deliver(&self.shared, slot) else { return Ok(()) };
+            let Err(refused) = port.deliver(&self.shared, slot, || {
+                let sequenced = FrameMetadata { sequence: next_sequence(), ..metadata };
+                seal_with_payload_crc(
+                    self.shared.topic_code,
+                    sequenced,
+                    flags,
+                    payload_len,
+                    payload_crc,
+                )
+            }) else {
+                return Ok(());
+            };
             (port, slot) = self.rehome(&port, refused)?;
         }
     }
 
-    /// Move the sealed frame in `slot` of the retired `port` to a slot of the current port,
+    /// Move the payload bytes in `slot` of the retired `port` to a slot of the current port,
     /// and free the old slot. A growth can retire the port of a loan that is out; the frame
     /// goes out behind those sent on the current port, as it was sent. The pool of a port
     /// holds every loan the publisher may have out, so a slot is free unless subscribers
@@ -110,10 +141,14 @@ impl Loan {
     fn rehome(&self, port: &Port, old: SlotMut) -> Result<(Arc<Port>, SlotMut), PortError> {
         let current = Arc::clone(&locked(&self.shared.ports).current);
         let claimed = current.claim(&self.shared);
-        let sealed = FrameHeader::ENCODED_LEN.saturating_add(self.used);
+        let payload_range = self.range();
+        let sealed = payload_range.end;
         let moved = match claimed {
             Ok(Some(mut new)) => {
-                let copied = old.as_bytes().get(..sealed).zip(new.as_mut_bytes().get_mut(..sealed));
+                let copied = old
+                    .as_bytes()
+                    .get(payload_range.clone())
+                    .zip(new.as_mut_bytes().get_mut(payload_range));
                 if let Some((from, to)) = copied {
                     to.copy_from_slice(from);
                     Ok(new)

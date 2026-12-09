@@ -316,9 +316,14 @@ no user-space buffer; each line is written on the thread that logs.
 
 ## Threading
 
-The library does not serialise calls for the caller. A single endpoint handle
-is used from one thread at a time. The node observation calls (`hypha_node_ok`,
-`hypha_node_shutdown`) are safe to use while another
+The library does not serialise general calls for the caller. A single subscriber handle
+is used from one thread at a time. A publisher's loans may be filled and sent from multiple
+threads: payload CRC-32C runs lock-free on the calling thread, and sequence numbering, header
+sealing (`crc32c_combine`) and ring insertion happen together under the publisher port's short
+delivery lock so subscribers always receive frames in strict sequence order. For deterministic
+real-time scheduling on a single publishing thread, hand data across threads through an
+application queue (`docs/features.md`, "Hand-over to the publishing thread"). The node
+observation calls (`hypha_node_ok`, `hypha_node_shutdown`) are safe to use while another
 thread runs a `WaitSet`, and so are the cycle snapshots `hypha_cycle_health` and
 `hypha_cycle_binding`. `hypha_node_set_checks` may be called from any thread, as the
 application's checks are read under a lock held for the copy only. Call `hypha_node_state`

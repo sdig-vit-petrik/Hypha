@@ -192,14 +192,15 @@ impl HyphaLoan {
         self.framework_sent_nanos = Some(nanos);
     }
 
-    /// Stamp the frame, seal its header over the payload and send it. The loan is
-    /// released whatever the result, and a send that fails leaves a gap.
+    /// Stamp the frame, seal its header over the payload and send it. The sequence number is
+    /// taken at commit time inside the transport's delivery lock so concurrent threads sending
+    /// on one publisher always push frames in strict sequence order (#743). The loan is
+    /// released whatever the result; a send that fails after validation leaves a gap.
     pub(crate) fn send_frame(mut self) -> Result<(), Error> {
         if self.node_left.load(Ordering::Acquire) {
             return Err(Error::InvalidState);
         }
         let inner = self.inner.take().ok_or(Error::InvalidArgument)?;
-        let sequence = take_sequence(&self.sequence_counter);
         let stamp = match self.transport_sent_nanos {
             Some(nanos) => nanos,
             None => {
@@ -216,12 +217,18 @@ impl HyphaLoan {
         let metadata = FrameMetadata {
             schema_hash: self.schema_hash,
             publisher_id: self.publisher_id,
-            sequence,
+            sequence: 0,
             transport_sent_nanos: stamp,
             framework_sent_nanos: framework_stamp,
         };
-        // The transport adds the latch flag, so the sealed header covers it.
-        inner.send_frame(metadata, 0).map_err(Error::from)?;
+        // The transport adds the latch flag and assigns the sequence number inside its
+        // delivery lock, so ring order always matches sequence order (#743).
+        if let Err(cause) =
+            inner.send_frame_sequenced(metadata, 0, || take_sequence(&self.sequence_counter))
+        {
+            take_sequence(&self.sequence_counter);
+            return Err(Error::from(cause));
+        }
         if let Some(sent) = self.node_sent.as_ref() {
             sent.fetch_add(1, Ordering::Relaxed);
         }
