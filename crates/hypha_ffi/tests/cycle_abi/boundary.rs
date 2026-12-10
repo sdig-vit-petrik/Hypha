@@ -76,8 +76,8 @@ fn a_cycle_call_refuses_each_null_or_invalid_argument() {
         assert!((out.is_null(), id) == (true, 0), "a refused create writes no handle or id");
         assert!(!crate::common::last_error().is_empty(), "a refusal records its reason");
         assert_eq!(hypha_cycle_health(cycle, &raw mut health), HyphaStatus::Ok);
-        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
-        assert_eq!(hypha_input_source_destroy(input), HyphaStatus::Ok);
+        hypha_cycle_destroy(cycle);
+        hypha_input_source_destroy(input);
         hypha_publisher_destroy(rig.publisher);
     }
 }
@@ -103,8 +103,8 @@ fn a_refused_bind_leaves_the_handle_with_the_caller_and_writes_the_cleared_index
         assert_eq!(taken, HyphaStatus::InvalidState, "the cycle owns the publisher");
         assert_eq!(bind_input(cycle, input, HyphaCycleInputMode::Latest, 1), 0);
         commit(cycle);
-        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
-        assert_eq!(hypha_input_source_destroy(input), HyphaStatus::Ok);
+        hypha_cycle_destroy(cycle);
+        hypha_input_source_destroy(input);
     }
 }
 
@@ -138,11 +138,11 @@ fn a_source_is_destroyed_before_or_after_its_waitset() {
         let waitset = create_waitset(node);
         let before = source(waitset, ptr::null_mut());
         let after = source(waitset, ptr::null_mut());
-        assert_eq!(hypha_input_source_destroy(before), HyphaStatus::Ok);
+        hypha_input_source_destroy(before);
         // The node's destruction destroys its `WaitSet`; the caller's source handle stays,
         // and a destroyed `WaitSet` runs nothing, so the destroy is not refused.
         hypha_node_destroy(node);
-        assert_eq!(hypha_input_source_destroy(after), HyphaStatus::Ok);
+        hypha_input_source_destroy(after);
     }
 }
 
@@ -169,7 +169,7 @@ fn a_cycle_handle_outlives_its_node_and_its_destroy_only_frees_it() {
         assert!(crate::common::last_error().contains("gone"), "{}", crate::common::last_error());
         let mut health = HyphaCycleHealth::default();
         assert_eq!(hypha_cycle_health(cycle, &raw mut health), HyphaStatus::Ok);
-        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
+        hypha_cycle_destroy(cycle);
     }
 }
 

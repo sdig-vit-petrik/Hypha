@@ -40,20 +40,39 @@ pub unsafe extern "C" fn hypha_log_module_register(
     })
 }
 
-/// One when a line at `level` (a [`HyphaLogLevel`] value) reaches at least one target,
-/// otherwise zero, as for an unknown module or an invalid level. Lock-free. It leaves
-/// `hypha_last_error` as it is, so a caller may log a failure before it reads the reason.
+/// Write 1 to `out` when a line at `level` (a [`HyphaLogLevel`] value) reaches at least one
+/// target, otherwise 0, as for an unknown module. Lock-free. `InvalidArgument`: a null `out`
+/// or an unknown `level`, and `out` is left unchanged. A success leaves `hypha_last_error` as
+/// it is, so a caller may log a failure before it reads the reason.
+///
+/// # Safety
+/// `out` is null or writable.
 #[unsafe(no_mangle)]
-pub extern "C" fn hypha_log_enabled(module: HyphaLogModule, level: u32) -> i32 {
+pub unsafe extern "C" fn hypha_log_enabled(
+    module: HyphaLogModule,
+    level: u32,
+    out: *mut u8,
+) -> HyphaStatus {
     let Some(level) = Level::from_raw(level) else {
-        return 0;
+        return refused("hypha_log_enabled: the level is unknown");
     };
-    i32::from(hypha_log::enabled(ModuleId(module), level))
+    let enabled = u8::from(hypha_log::enabled(ModuleId(module), level));
+    // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+    match unsafe { write_out(out, enabled) } {
+        Ok(()) => HyphaStatus::Ok,
+        Err(_) => refused("hypha_log_enabled: the output is null"),
+    }
 }
 
-/// Write one line at `level`, a [`HyphaLogLevel`] value. No status: a rejected line (an
-/// unknown module, an invalid level, the level off, or a null `text` with a length above
-/// zero) is counted. The text need not be UTF-8; a message above 16 KiB is cut. It leaves
+/// `InvalidArgument`, with `reason` recorded and nothing logged.
+fn refused(reason: &str) -> HyphaStatus {
+    hypha_node::last_error::record(HyphaStatus::InvalidArgument, reason)
+}
+
+/// Write one line at `level`, a [`HyphaLogLevel`] value. The text need not be UTF-8; a message
+/// above 16 KiB is cut. `InvalidArgument`: an unknown `level`, or a null `text` with a
+/// `text_len` above zero. `Ok` for every other line, also one that no target takes (an
+/// unknown module, the level off). A refused line is counted. A success leaves
 /// `hypha_last_error` as it is, so a caller may log a failure before it reads the reason.
 ///
 /// # Safety
@@ -64,7 +83,7 @@ pub unsafe extern "C" fn hypha_log_write(
     level: u32,
     text: *const c_char,
     text_len: usize,
-) {
+) -> HyphaStatus {
     let bytes: &[u8] = if text_len == 0 {
         &[]
     // SAFETY: `text.cast::<u8>()` is null or points to `text_len` readable bytes (`# Safety` of
@@ -73,11 +92,12 @@ pub unsafe extern "C" fn hypha_log_write(
         bytes
     } else {
         hypha_log::count_rejected_line();
-        return;
+        return refused("hypha_log_write: the text is null with a length above zero");
     };
     let Some(level) = Level::from_raw(level) else {
         hypha_log::count_rejected_line();
-        return;
+        return refused("hypha_log_write: the level is unknown");
     };
     hypha_log::write(ModuleId(module), level, bytes);
+    HyphaStatus::Ok
 }

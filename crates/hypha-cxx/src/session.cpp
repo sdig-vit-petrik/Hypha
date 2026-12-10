@@ -129,7 +129,7 @@ namespace {
         const std::lock_guard<std::mutex> lock(registry.mutex);
         const auto                        found = registry.cycles.find(work.cycle);
         if (found != registry.cycles.end()) {
-            run = found->second.run;
+            run = found->second;
         }
     }
     if (!run) {
@@ -361,12 +361,6 @@ void shutdown()
         gone.subscriptions.swap(registry.subscriptions);
         gone.timers.swap(registry.timers);
         gone.cycles.swap(registry.cycles);
-        // The WaitSet is gone with its cycles: this only frees the handles it refused to destroy.
-        for (const auto& [id, entry] : gone.cycles) {
-            if (entry.undestroyed != nullptr) {
-                hypha_cycle_destroy(entry.undestroyed);
-            }
-        }
     }
     {
         const std::lock_guard<std::mutex> lock(state.mutex);
@@ -406,26 +400,23 @@ void registerCycle(uint64_t id, CycleStepRunner run)
 {
     ffi::Handlers&                    registry = ffi::handlers();
     const std::lock_guard<std::mutex> lock(registry.mutex);
-    registry.cycles[id] = ffi::CycleEntry{std::move(run), nullptr};
+    registry.cycles[id] = std::move(run);
 }
 
-void unregisterCycle(uint64_t id, HyphaCycle* refused)
+void unregisterCycle(uint64_t id)
 {
     ffi::Handlers&                    registry = ffi::handlers();
     const std::lock_guard<std::mutex> lock(registry.mutex);
-    if (refused == nullptr) {
-        registry.cycles.erase(id);
-        return;
-    }
-    // A runner that stays fails its steps: the cycle is released.
-    registry.cycles[id].undestroyed = refused;
+    registry.cycles.erase(id);
 }
 
 bool ok()
 {
     ffi::Session&                     state = ffi::session();
     const std::lock_guard<std::mutex> lock(state.mutex);
-    return state.node != nullptr && hypha_node_ok(state.node) != 0;
+    uint8_t                           nodeOk = 0;
+    return state.node != nullptr && hypha_node_ok(state.node, &nodeOk) == HYPHA_STATUS_OK
+        && nodeOk != 0;
 }
 
 std::string nodeName()

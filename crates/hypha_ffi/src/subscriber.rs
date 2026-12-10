@@ -48,14 +48,14 @@ impl HyphaDelivery {
     }
 }
 
-/// Subscribe to `topic` with `options` and record `data_type` (null: empty) in the node
+/// Subscribe to `topic` with `options` and record `data_type` (length 0: empty) in the node
 /// introspection. A topic carries one stream for each schema: with `expected_md5` the
 /// subscriber reads that schema's stream alone, and without one (length 0) every stream of
 /// the topic that exists at creation, polled, creating none (`NotAvailable` when there is
 /// none). `definition` (length 0: none) is the definition of `expected_md5`
 /// (length 0: none); with one, a non-empty `data_type` and a valid `expected_md5` are
 /// required (`InvalidSchema` otherwise). `InvalidArgument`: a null `node`, `options` or
-/// `out`. `InvalidTopic`: a `~/` topic on a CLI tool node.
+/// `out`, and a null `data_type`, `expected_md5` or `definition` with a length above zero. `InvalidTopic`: a `~/` topic on a CLI tool node.
 /// # Safety
 /// `topic`, `data_type`, `expected_md5` and `definition` point to their lengths of bytes.
 /// `options` points to an initialized [`HyphaSubscriberOptions`]. `node` is null or a live
@@ -79,7 +79,7 @@ pub unsafe extern "C" fn hypha_subscribe_typed(
         let data_type =
             // SAFETY: `data_type` is null or points to `data_type_len` readable bytes (`# Safety`
             // of this function).
-            if data_type.is_null() { "" } else { unsafe { borrow_str(data_type, data_type_len) }? };
+            if data_type_len == 0 { "" } else { unsafe { borrow_str(data_type, data_type_len) }? };
         // SAFETY: `options` is null or points to an initialised value (`# Safety` of this
         // function).
         let options = unsafe { read_in(options) }?;

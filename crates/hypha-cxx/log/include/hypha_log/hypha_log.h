@@ -106,7 +106,8 @@ inline HyphaLogModule registerModule(std::string_view name)
 
 inline bool enabled(HyphaLogModule module, HyphaLogLevel level)
 {
-    return hypha_log_enabled(module, level) == 1;
+    uint8_t reached = 0;
+    return hypha_log_enabled(module, level, &reached) == HYPHA_STATUS_OK && reached == 1;
 }
 
 /// @brief Format and write one entry. A formatter that throws drops the entry.
@@ -117,7 +118,8 @@ void write(
 {
     try {
         const std::string text = std::format(format, std::forward<Args>(args)...);
-        hypha_log_write(module, level, text.data(), text.size());
+        // A refusal is counted as a rejected line by the library; there is no caller to tell.
+        static_cast<void>(hypha_log_write(module, level, text.data(), text.size()));
     } catch (const std::exception&) {
         countRejectedLine(module);
     }

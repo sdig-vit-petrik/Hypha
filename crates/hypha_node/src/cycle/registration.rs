@@ -447,6 +447,21 @@ fn refuse_cycle_key(key: &str, value: &hypha_core::parameters::ParamValue, reaso
     )
 }
 
+/// Gives up the cycle `cycle` of `set`: it is destroyed now, or, while the caller works on
+/// one of its steps or another claim blocks the call, at the next safe point of the holder
+/// of `set` (the start of a `waitset_next`, the end of a `waitset_done` or of a run).
+/// Returns whether it is destroyed already. It never fails: an id the `WaitSet` does not
+/// hold counts as destroyed.
+pub fn cycle_release(set: &HyphaWaitSet, cycle: CycleId) -> bool {
+    match cycle_destroy(set, cycle) {
+        Ok(()) | Err(Error::InvalidArgument) => true,
+        Err(_) => {
+            set.shared.defer_cycle_destroy(cycle);
+            false
+        }
+    }
+}
+
 /// Destroys the cycle `cycle` of `set`. The id names no cycle afterwards.
 ///
 /// # Errors

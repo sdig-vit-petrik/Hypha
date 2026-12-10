@@ -120,20 +120,18 @@ pub unsafe extern "C" fn hypha_step_cycle_create(
     })
 }
 
-/// Destroy `cycle` and all its fed inputs and outputs. Null is accepted.
+/// Destroy `cycle` and all its fed inputs and outputs; a step it has open ends with it. Null
+/// does nothing. A destroy never fails. A library built without the `testing` feature hands out
+/// no handle, so a non-null `cycle` is never valid there.
 ///
 /// # Safety
 /// `cycle` is null or a live handle that no thread uses during the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_step_cycle_destroy(cycle: *mut HyphaStepCycle) -> HyphaStatus {
-    try_guard("hypha_step_cycle_destroy", || {
-        harness()?;
-        close_steps_of_harness(cycle);
-        // SAFETY: `cycle` is null or a handle this library made with `Box::into_raw`, and the
-        // caller gives it up here (`# Safety` of this function).
-        drop(unsafe { take_box(cycle) });
-        Ok(())
-    })
+pub unsafe extern "C" fn hypha_step_cycle_destroy(cycle: *mut HyphaStepCycle) {
+    close_steps_of_harness(cycle);
+    // SAFETY: `cycle` is null or a handle this library made with `Box::into_raw`, and the
+    // caller gives it up here (`# Safety` of this function).
+    drop(unsafe { take_box(cycle) });
 }
 
 /// Bind an input port described by `spec` to `cycle`. `*out_index` receives its binding index;

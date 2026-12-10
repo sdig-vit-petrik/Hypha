@@ -102,20 +102,24 @@ pub unsafe extern "C" fn hypha_node_destroy(node: *mut HyphaNode) {
     drop(owned);
 }
 
-/// Non-zero while the node has not been asked to stop, by `hypha_node_shutdown` or by
-/// SIGINT or SIGTERM, which stop every node of the process for good.
+/// Write 1 to `out` while the node has not been asked to stop, by `hypha_node_shutdown` or by
+/// SIGINT or SIGTERM, which stop every node of the process for good, else 0.
+/// `InvalidArgument`: a null `node` or `out`, and `out` is left unchanged.
 ///
 /// # Safety
-/// `node` must come from `hypha_node_create`, or be null.
+/// `node` must come from `hypha_node_create`, or be null. `out` is null or writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn hypha_node_ok(node: *const HyphaNode) -> i32 {
-    hypha_node::last_error::clear();
-    // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety` of
-    // this function).
-    unsafe { handle_ref(node) }.map_or(0, |session| i32::from(node_ok(session)))
+pub unsafe extern "C" fn hypha_node_ok(node: *const HyphaNode, out: *mut u8) -> HyphaStatus {
+    try_guard("hypha_node_ok", || {
+        // SAFETY: `node` is null or a live handle that nothing writes during the call (`# Safety`
+        // of this function).
+        let session = unsafe { handle_ref(node) }?;
+        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        unsafe { write_out(out, u8::from(node_ok(session))) }
+    })
 }
 
-/// Ask the node to stop: `hypha_node_ok` then returns 0 for it. Null does nothing.
+/// Ask the node to stop: `hypha_node_ok` then writes 0 for it. Null does nothing.
 ///
 /// # Safety
 /// `node` must come from `hypha_node_create`, or be null.

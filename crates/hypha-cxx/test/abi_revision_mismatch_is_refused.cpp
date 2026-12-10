@@ -48,15 +48,16 @@ HyphaStatus hypha_log_module_register(const char*, size_t, HyphaLogModule*)
     return HYPHA_STATUS_BACKEND;
 }
 
-int32_t hypha_log_enabled(HyphaLogModule, uint32_t)
+HyphaStatus hypha_log_enabled(HyphaLogModule, uint32_t, uint8_t*)
 {
     ++abiCallsPastTheCheck;
-    return 0;
+    return HYPHA_STATUS_BACKEND;
 }
 
-void hypha_log_write(HyphaLogModule, uint32_t, const char*, size_t)
+HyphaStatus hypha_log_write(HyphaLogModule, uint32_t, const char*, size_t)
 {
     ++abiCallsPastTheCheck;
+    return HYPHA_STATUS_BACKEND;
 }
 
 }  // extern "C"

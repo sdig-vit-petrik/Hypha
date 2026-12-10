@@ -171,11 +171,13 @@ pub unsafe extern "C" fn hypha_cycle_image_sample(
 /// Reserve a transport loan of `len` payload bytes for one message of `output_index`. On
 /// `HYPHA_STATUS_OK`, `*out` is exactly `len` writable bytes, owned by the library until
 /// `hypha_cycle_emission_commit` or the end of the step. The bytes are unspecified until
-/// written: the caller writes every byte of the message. A null `*out` with
-/// `HYPHA_STATUS_OK` means the message was dropped: write nothing and do not commit. An
-/// unknown index, a `len` above the payload limit, a message past the per-step count, an
-/// allocation failure or a reserve while one is open is latched and returned. A null
-/// `out` is `InvalidArgument` and latches nothing; so is a token that names no open step.
+/// written: the caller writes every byte of the message. `HYPHA_STATUS_POOL_EXHAUSTED` means
+/// the message was dropped, because no loan was free (or the output holds all its loans):
+/// `*out` is null, write nothing and do not commit; the step goes on and its run fails at
+/// dispatch. An unknown index, a `len` above the payload limit, a message past the per-step
+/// count, an allocation failure or a reserve while one is open is latched and returned. A
+/// null `out` is `InvalidArgument` and latches nothing; so is a token that names no open
+/// step.
 /// # Safety
 /// `out` must be writable.
 #[unsafe(no_mangle)]
@@ -196,7 +198,10 @@ pub unsafe extern "C" fn hypha_cycle_emission_reserve(
             // SAFETY: `out` is null or writable storage for one value (`# Safety` of this
             // function).
             Some(buffer) => unsafe { write_out(out, buffer) },
-            None => Ok(()),
+            None => Err(hypha_node::last_error::record(
+                HyphaStatus::PoolExhausted,
+                "the output has no free loan: the message is dropped",
+            )),
         }
     })
 }

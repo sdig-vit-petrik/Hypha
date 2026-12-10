@@ -26,34 +26,34 @@ const HyphaConfig* configOr(const HyphaConfig* own)
     return own != nullptr ? own : configHandle();
 }
 
-std::pair<HyphaParamResult, HyphaConfigValue>
+std::pair<::HyphaStatus, HyphaConfigValue>
 readConfigValue(const std::string& name, const HyphaConfig* own)
 {
     HyphaConfigValue   value{};
     const HyphaConfig* config = configOr(own);
     if (config == nullptr) {
-        return {HYPHA_PARAM_RESULT_ABSENT, value};
+        return {HYPHA_STATUS_NOT_AVAILABLE, value};
     }
-    const HyphaParamResult result = ::hypha_config_value(config, name.data(), name.size(), &value);
+    const ::HyphaStatus result = ::hypha_config_value(config, name.data(), name.size(), &value);
     return {result, value};
 }
 
-std::pair<HyphaParamResult, HyphaConfigValue> readListConfigValue(
+std::pair<::HyphaStatus, HyphaConfigValue> readListConfigValue(
     const std::string& name, size_t index, const std::string& field, const HyphaConfig* own
 )
 {
     HyphaConfigValue   value{};
     const HyphaConfig* config = configOr(own);
     if (config == nullptr) {
-        return {HYPHA_PARAM_RESULT_ABSENT, value};
+        return {HYPHA_STATUS_NOT_AVAILABLE, value};
     }
-    const HyphaParamResult result = ::hypha_config_list_value(
+    const ::HyphaStatus result = ::hypha_config_list_value(
         config, name.data(), name.size(), index, field.data(), field.size(), &value
     );
     return {result, value};
 }
 
-HyphaParamResult paramListLength(const std::string& name, size_t* outLen, const HyphaConfig* own)
+::HyphaStatus paramListLength(const std::string& name, size_t* outLen, const HyphaConfig* own)
 {
     return ::hypha_config_list_len(configOr(own), name.data(), name.size(), outLen);
 }
@@ -152,15 +152,14 @@ void reportMalformedParameter(const std::string& name)
     );
 }
 
-Status listReadStatus(HyphaParamResult result)
+Status listReadStatus(::HyphaStatus result)
 {
     switch (result) {
-        case HYPHA_PARAM_RESULT_OK:
+        case HYPHA_STATUS_OK:
             return Status::Ok;
-        case HYPHA_PARAM_RESULT_ABSENT:
+        case HYPHA_STATUS_NOT_AVAILABLE:
             return Status::NotAvailable;
-        case HYPHA_PARAM_RESULT_MALFORMED:
-        case HYPHA_PARAM_RESULT_INVALID_ARGUMENT:
+        default:
             break;
     }
     return Status::InvalidArgument;
@@ -168,20 +167,22 @@ Status listReadStatus(HyphaParamResult result)
 
 std::expected<size_t, Status> paramListLength(const std::string& name, const HyphaConfig* own)
 {
-    size_t                 length = 0;
-    const HyphaParamResult result = backend::paramListLength(name, &length, own);
-    if (result != HYPHA_PARAM_RESULT_OK) {
+    size_t              length = 0;
+    const ::HyphaStatus result = backend::paramListLength(name, &length, own);
+    if (result != HYPHA_STATUS_OK) {
         return std::unexpected(listReadStatus(result));
     }
     return length;
 }
 
-std::string storedValueText(const std::pair<HyphaParamResult, HyphaConfigValue>& read)
+std::string storedValueText(const std::pair<::HyphaStatus, HyphaConfigValue>& read)
 {
-    if (read.first == HYPHA_PARAM_RESULT_MALFORMED) {
+    // The arguments of this read are valid, so a table element read as a value is what the
+    // library refused.
+    if (read.first == HYPHA_STATUS_INVALID_ARGUMENT) {
         return "a table";
     }
-    if (read.first != HYPHA_PARAM_RESULT_OK) {
+    if (read.first != HYPHA_STATUS_OK) {
         return "no value";
     }
     const HyphaConfigValue& value = read.second;

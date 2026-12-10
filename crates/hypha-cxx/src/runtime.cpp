@@ -530,18 +530,14 @@ void Cycle::release() noexcept
     this->link_->released = true;
     this->link_->ports.clear();
     this->cycle_ = nullptr;
-    // After the end of its session only the handle is left, and the destroy frees it.
-    const bool          inSession = this->nodeOwnsCycle();
-    const ::HyphaStatus status = hypha_cycle_destroy(cycle);
-    if (status == HYPHA_STATUS_OK) {
-        if (inSession) {
-            backend::unregisterCycle(this->id_);
-        }
-        return;
+    // After the end of its session only the handle is left, and the destroy frees it. While a
+    // WaitSet runs on another thread, or a step of this cycle is open, the library frees the
+    // handle now and the cycle leaves the WaitSet at the next safe point of the run.
+    const bool inSession = this->nodeOwnsCycle();
+    hypha_cycle_destroy(cycle);
+    if (inSession) {
+        backend::unregisterCycle(this->id_);
     }
-    // The cycle stays with its runner, which fails its steps; the session frees the handle.
-    backend::unregisterCycle(this->id_, cycle);
-    detail::warn("a cycle was released while its WaitSet runs; it fails at its next tick");
 }
 
 void Cycle::refuseAfterStart(const char* call) const

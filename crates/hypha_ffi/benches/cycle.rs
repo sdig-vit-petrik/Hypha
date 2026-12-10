@@ -216,11 +216,9 @@ impl Harness {
 impl Drop for Harness {
     fn drop(&mut self) {
         // SAFETY: each handle is live and destroyed once, the cycle before its source.
-        let destroyed = unsafe { hypha_cycle_destroy(self.cycle) };
-        assert_eq!(destroyed, HyphaStatus::Ok, "cycle destroy");
+        unsafe { hypha_cycle_destroy(self.cycle) };
         // SAFETY: as above.
-        let destroyed = unsafe { hypha_input_source_destroy(self.source) };
-        assert_eq!(destroyed, HyphaStatus::Ok, "source destroy");
+        unsafe { hypha_input_source_destroy(self.source) };
         // SAFETY: as above.
         unsafe { hypha_subscriber_destroy(self.output) };
         // SAFETY: as above.
@@ -250,7 +248,7 @@ const IDLE_INPUTS: usize = 32;
 /// its setup, so the cost of the drain is the difference to a run with
 /// `BENCH_IDLE_INPUTS=0`, per input.
 fn sim_turn_idle_inputs(c: &mut Criterion) {
-    assert_eq!(hypha_clock_enable_sim_time(1_000), HyphaStatus::Ok as i32, "simulated time");
+    assert_eq!(hypha_clock_enable_sim_time(1_000), HyphaStatus::Ok, "simulated time");
     let name = c_text(&unique_name("bench_sim_turn"));
     let mut node = ptr::null_mut();
     // SAFETY: the name comes with its length; null parameters and environment are accepted.
@@ -321,17 +319,16 @@ fn sim_turn_idle_inputs(c: &mut Criterion) {
         });
     });
     // SAFETY: each handle is live and destroyed once, the cycle before its sources.
-    assert_eq!(unsafe { hypha_cycle_destroy(cycle) }, HyphaStatus::Ok, "cycle destroy");
+    unsafe { hypha_cycle_destroy(cycle) };
     for (publisher, source) in endpoints {
         // SAFETY: as above.
-        let destroyed = unsafe { hypha_input_source_destroy(source) };
-        assert_eq!(destroyed, HyphaStatus::Ok, "source destroy");
+        unsafe { hypha_input_source_destroy(source) };
         // SAFETY: as above.
         unsafe { hypha_publisher_destroy(publisher) };
     }
     // SAFETY: as above, after every endpoint of the node.
     unsafe { hypha_node_destroy(node) };
-    assert_eq!(hypha_clock_disable_sim_time(), HyphaStatus::Ok as i32, "host time");
+    assert_eq!(hypha_clock_disable_sim_time(), HyphaStatus::Ok, "host time");
 }
 
 criterion_group!(benches, tick_one_input_one_output, sim_turn_idle_inputs);

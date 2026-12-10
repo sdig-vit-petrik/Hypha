@@ -49,7 +49,10 @@ fn publisher_and_subscriber_exchange_framed_samples() {
     );
     assert_eq!(unsafe { hypha_loan_send(ptr::null_mut(), -1) }, HyphaStatus::InvalidArgument);
     unsafe { hypha_loan_drop(ptr::null_mut()) };
-    assert_eq!(unsafe { hypha_publisher_subscriber_count(ptr::null(), ptr::null_mut()) }, 0);
+    assert_eq!(
+        unsafe { hypha_publisher_subscriber_count(ptr::null(), ptr::null_mut()) },
+        HyphaStatus::InvalidArgument
+    );
     unsafe { hypha_publisher_destroy(ptr::null_mut()) };
     let node = create_node(&unique("flow"));
     assert!(!node.is_null());
@@ -60,7 +63,7 @@ fn publisher_and_subscriber_exchange_framed_samples() {
     let owner_subscriber = unsafe { open_subscriber(node, &topic_text, md5_text, 2) };
     let mut count = 0;
     let count_status = unsafe { hypha_publisher_subscriber_count(publisher, &raw mut count) };
-    assert_eq!(count_status, 1);
+    assert_eq!(count_status, HyphaStatus::Ok);
     assert_eq!(count, 2);
     unsafe { send_payload(publisher, b"payload") };
     let received = unsafe { crate::common::receive::receive(owner_subscriber) };

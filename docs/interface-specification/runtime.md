@@ -358,5 +358,10 @@ configure and destroy cycles and input sources, between two calls of `hypha_wait
 or while it holds an item. Each change takes effect at the next `hypha_waitset_next`: a new
 registration is served from then on, and a detached one is never handed out again. An item
 already handed out stays valid until its `hypha_waitset_done`. A cycle whose step is open
-cannot be destroyed (`InvalidState`). Any such call from another thread during a run is
-refused with `InvalidState`.
+can be destroyed: its handle is freed, the step stays valid, and the cycle leaves at the end
+of `hypha_waitset_done`. Any other such call from another thread during a run is refused with
+`InvalidState`, except the destroy of a cycle or of the last handle of an input source: it
+frees the handle, and the cycle or the source leaves at the next `hypha_waitset_next`, at the
+end of the next `hypha_waitset_done`, or at the end of the run, whichever the run thread
+reaches first. A `WaitSet` that does not run keeps them until its next call of those, or the
+node's destruction.

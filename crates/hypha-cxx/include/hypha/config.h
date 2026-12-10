@@ -247,10 +247,10 @@ class ConfigView
         if (this->index_) {
             return detail::paramListAt<T>(this->prefix_, *this->index_, key, this->config_);
         }
-        T                      value{};
-        const HyphaParamResult result =
+        T                   value{};
+        const ::HyphaStatus result =
             detail::readParameterValue<T>(this->name(key), value, this->config_);
-        if (result != HYPHA_PARAM_RESULT_OK) {
+        if (result != HYPHA_STATUS_OK) {
             return std::unexpected(detail::listReadStatus(result));
         }
         return value;

@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 mod common;
 use crate::common::{create_node, unique};
 
-use hypha_ffi::{HyphaNode, hypha_node_destroy, hypha_node_ok};
+use hypha_ffi::{HyphaNode, HyphaStatus, hypha_node_destroy, hypha_node_ok};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -26,7 +26,9 @@ impl Node {
     }
 
     fn ok(&self) -> bool {
-        unsafe { hypha_node_ok(self.0) != 0 }
+        let mut ok = 9_u8;
+        assert_eq!(unsafe { hypha_node_ok(self.0, &raw mut ok) }, HyphaStatus::Ok);
+        ok == 1
     }
 }
 

@@ -7,7 +7,6 @@
 #include "hypha/hypha_ffi.h"
 #include "hypha/status.h"
 
-#include <cstdio>
 #include <string>
 
 namespace hypha::backend {
@@ -115,20 +114,13 @@ struct HandleRelease<HyphaSubscriber>
     }
 };
 
-/// A failed destroy is logged to stderr. A shared holder owns the source.
+/// A destroy never fails. A shared holder owns the source.
 template <>
 struct HandleRelease<HyphaInputSource>
 {
     static void release(HyphaInputSource* handle) noexcept
     {
-        const ::HyphaStatus status = hypha_input_source_destroy(handle);
-        if (status != HYPHA_STATUS_OK) {
-            static_cast<void>(std::fprintf(
-                stderr,
-                "hypha: input source cleanup failed with status %d\n",
-                static_cast<int>(status)
-            ));
-        }
+        hypha_input_source_destroy(handle);
     }
 };
 

@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 37
+#define HYPHA_ABI_REVISION 38
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -157,30 +157,6 @@ enum HyphaStatus
 typedef enum HyphaStatus HyphaStatus;
 #else
 typedef int32_t HyphaStatus;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
-// Result of reading a parameter.
-enum HyphaParamResult
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : int32_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-  // The parameter was present and was written to the output.
-  HYPHA_PARAM_RESULT_OK = 0,
-  // The parameter was not available.
-  HYPHA_PARAM_RESULT_ABSENT = 1,
-  // The parameter was present but is not a value the read can return: a list
-  // read as a scalar, or a table element read as a scalar.
-  HYPHA_PARAM_RESULT_MALFORMED = 2,
-  // An input pointer was null, or a key was not UTF-8.
-  HYPHA_PARAM_RESULT_INVALID_ARGUMENT = 3,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum HyphaParamResult HyphaParamResult;
-#else
-typedef int32_t HyphaParamResult;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -1044,22 +1020,22 @@ int32_t hypha_clock_is_sim_time(void);
 // simulation; not beside a sim-time node or a clock-driver cycle.
 //
 // Returns `HyphaStatus::InvalidArgument` when `initial_nanos` is negative.
-int32_t hypha_clock_enable_sim_time(int64_t initial_nanos);
+HyphaStatus hypha_clock_enable_sim_time(int64_t initial_nanos);
 
 // Disable simulated time and restore the UTC wall clock. Returns `HyphaStatus::Ok`.
-int32_t hypha_clock_disable_sim_time(void);
+HyphaStatus hypha_clock_disable_sim_time(void);
 
 // Set the simulated clock value.
 //
 // Returns `HyphaStatus::InvalidArgument` when simulated time is disabled or
 // `nanos` is negative.
-int32_t hypha_clock_set_sim_time(int64_t nanos);
+HyphaStatus hypha_clock_set_sim_time(int64_t nanos);
 
 // Advance the simulated clock by `delta_nanos`.
 //
 // Returns `HyphaStatus::InvalidArgument` when simulated time is disabled or
 // `delta_nanos` is negative.
-int32_t hypha_clock_advance_sim_time(int64_t delta_nanos);
+HyphaStatus hypha_clock_advance_sim_time(int64_t delta_nanos);
 
 // Load a parameter file without joining the bus; a zero `parameter_file_len` creates
 // an empty configuration. On success the caller owns `*out` and releases it with
@@ -1176,44 +1152,46 @@ HyphaStatus hypha_param_topic(const struct HyphaNode *node,
 
 // Read the scalar parameter `name` of `config` into `out`, unconverted.
 //
-// `Absent`: no scalar has that name. `Malformed`: `name` is a list. `InvalidArgument`:
-// a null pointer or non-UTF-8 `name`. `out` is written only on `Ok`; a text value
-// borrows `config`.
+// `NotAvailable`: no scalar has that name. `InvalidArgument`: `name` is a list, a null
+// pointer, or not UTF-8; the reason in `hypha_last_error` tells which. `out` is written
+// only on `Ok`; a text value borrows `config`.
 //
 // # Safety
 // `config` is live. `name` holds `name_len` bytes. `out` points to one writable
 // `HyphaConfigValue`.
-HyphaParamResult hypha_config_value(const struct HyphaConfig *config,
-                                    const char *name,
-                                    size_t name_len,
-                                    struct HyphaConfigValue *out);
+HyphaStatus hypha_config_value(const struct HyphaConfig *config,
+                               const char *name,
+                               size_t name_len,
+                               struct HyphaConfigValue *out);
 
 // Write the number of elements of the list `name` in `config` to `out_len`.
-// `Absent`: no list has that name. `Malformed`: a scalar. `InvalidArgument`: a null
-// pointer or non-UTF-8 `name`. `out_len` is written only on `Ok`.
+// `NotAvailable`: no list has that name. `InvalidArgument`: a scalar, a null pointer, or a
+// non-UTF-8 `name`; the reason in `hypha_last_error` tells which. `out_len` is written only
+// on `Ok`.
 //
 // # Safety
 // `config` is live. `name` holds `name_len` bytes. `out_len` points to a writable `usize`.
-HyphaParamResult hypha_config_list_len(const struct HyphaConfig *config,
-                                       const char *name,
-                                       size_t name_len,
-                                       size_t *out_len);
+HyphaStatus hypha_config_list_len(const struct HyphaConfig *config,
+                                  const char *name,
+                                  size_t name_len,
+                                  size_t *out_len);
 
 // Read element `index` of the list `name` in `config`, or its `field` when the element
-// is a table (empty `field`: the element itself), into `out`. `Absent`: no such list,
-// index or field. `Malformed`: a table with an empty `field`. `InvalidArgument`: a null
-// pointer or a non-UTF-8 name. `out` is written only on `Ok`; a text value borrows `config`.
+// is a table (empty `field`: the element itself), into `out`. `NotAvailable`: no such list,
+// index or field. `InvalidArgument`: a table with an empty `field`, a null pointer or a
+// non-UTF-8 name; the reason in `hypha_last_error` tells which. `out` is written only on
+// `Ok`; a text value borrows `config`.
 //
 // # Safety
 // `config` is live. `name` and `field` hold `name_len` and `field_len` bytes. `out`
 // points to one writable `HyphaConfigValue`.
-HyphaParamResult hypha_config_list_value(const struct HyphaConfig *config,
-                                         const char *name,
-                                         size_t name_len,
-                                         size_t index,
-                                         const char *field,
-                                         size_t field_len,
-                                         struct HyphaConfigValue *out);
+HyphaStatus hypha_config_list_value(const struct HyphaConfig *config,
+                                    const char *name,
+                                    size_t name_len,
+                                    size_t index,
+                                    const char *field,
+                                    size_t field_len,
+                                    struct HyphaConfigValue *out);
 
 // Validate a numeric value against a `HyphaNumberConstraint` (any other value:
 // `InvalidArgument`). Bounds are read only for `Range`, inclusive. NaN and infinity
@@ -1288,11 +1266,13 @@ HyphaStatus hypha_cycle_image_sample(HyphaStep step,
 // Reserve a transport loan of `len` payload bytes for one message of `output_index`. On
 // `HYPHA_STATUS_OK`, `*out` is exactly `len` writable bytes, owned by the library until
 // `hypha_cycle_emission_commit` or the end of the step. The bytes are unspecified until
-// written: the caller writes every byte of the message. A null `*out` with
-// `HYPHA_STATUS_OK` means the message was dropped: write nothing and do not commit. An
-// unknown index, a `len` above the payload limit, a message past the per-step count, an
-// allocation failure or a reserve while one is open is latched and returned. A null
-// `out` is `InvalidArgument` and latches nothing; so is a token that names no open step.
+// written: the caller writes every byte of the message. `HYPHA_STATUS_POOL_EXHAUSTED` means
+// the message was dropped, because no loan was free (or the output holds all its loans):
+// `*out` is null, write nothing and do not commit; the step goes on and its run fails at
+// dispatch. An unknown index, a `len` above the payload limit, a message past the per-step
+// count, an allocation failure or a reserve while one is open is latched and returned. A
+// null `out` is `InvalidArgument` and latches nothing; so is a token that names no open
+// step.
 // # Safety
 // `out` must be writable.
 HyphaStatus hypha_cycle_emission_reserve(HyphaStep step,
@@ -1540,16 +1520,20 @@ HyphaStatus hypha_cycle_set_class_based(struct HyphaCycle *cycle,
 // `cycle` must be a live handle.
 HyphaStatus hypha_cycle_commit(struct HyphaCycle *cycle);
 
-// Destroy a cycle: release its publishers and source references, free the handle, and
-// drop its open step, if any. During a run, from the thread that pulls it, the cycle stops at the
-// next `hypha_waitset_next`; a cycle whose step is open refuses with `InvalidState` and changes
-// nothing: the caller still owns the handle and destroys it again. After the
-// node's destruction the cycle is gone already, and this frees the handle alone. Destroying
-// a clock driver turns process simulated time off. Null: `InvalidArgument`.
+// Destroy a cycle: free the handle now, and release its publishers and source references,
+// and drop its open step, if any. Null does nothing. A destroy never fails and the handle is
+// never valid afterwards. When the `WaitSet` is free the cycle leaves it at once. When
+// another thread is inside a call or a run on the `WaitSet`, or the caller works on a step of
+// the cycle (an open item, between `hypha_waitset_next` and `hypha_waitset_done`), the cycle
+// leaves it at the next safe point of the thread that holds the `WaitSet`: the start of its
+// next `hypha_waitset_next`, the end of its `hypha_waitset_done`, or the end of its run. Until
+// then a step the caller works on stays valid, and that thread's `hypha_waitset_next` hands out
+// no further step of the cycle. After the node's destruction the cycle is gone already, and
+// this frees the handle alone. Destroying a clock driver turns process simulated time off.
 //
 // # Safety
-// `cycle` must be a handle from `hypha_cycle_create` that is not destroyed yet.
-HyphaStatus hypha_cycle_destroy(struct HyphaCycle *cycle);
+// `cycle` is null or a handle from `hypha_cycle_create` that is not destroyed yet.
+void hypha_cycle_destroy(struct HyphaCycle *cycle);
 
 // Open a managed receiver that stores accepted message bytes in bounded shared
 // history. Success transfers `subscriber`; failure leaves it to the caller. A null
@@ -1568,14 +1552,16 @@ HyphaStatus hypha_input_source_create(struct HyphaWaitSet *waitset,
                                       struct HyphaSubscriber *subscriber,
                                       struct HyphaInputSource **out);
 
-// Release the source handle. A cycle that binds the source keeps its subscriber and
-// history alive until that cycle is destroyed, so the handle of a bound source is
-// released at any time. For a source no cycle binds, a `WaitSet` that another thread is inside
-// refuses with `InvalidState` and keeps the handle valid.
+// Release the source handle. Null does nothing. A destroy never fails and the handle is never
+// valid afterwards. A cycle that binds the source keeps its subscriber and history alive until
+// that cycle is destroyed, so the handle of a bound source is released at any time. For a source
+// no cycle binds, a `WaitSet` that another thread is inside frees the receiver and the history
+// at the next safe point of the thread that holds the `WaitSet`: the start of its next
+// `hypha_waitset_next`, the end of its `hypha_waitset_done`, or the end of its run.
 //
 // # Safety
-// `source` must be a live source handle.
-HyphaStatus hypha_input_source_destroy(struct HyphaInputSource *source);
+// `source` is null or a live source handle.
+void hypha_input_source_destroy(struct HyphaInputSource *source);
 
 // Read and check the route manifest at `path` (`path_len` bytes of UTF-8, no
 // terminator). `NotAvailable` when the file cannot be read, `InvalidArgument` when it is
@@ -1780,23 +1766,29 @@ HyphaStatus hypha_log_module_register(const char *name,
                                       size_t name_len,
                                       HyphaLogModule *out);
 
-// One when a line at `level` (a [`HyphaLogLevel`] value) reaches at least one target,
-// otherwise zero, as for an unknown module or an invalid level. Lock-free. It leaves
-// `hypha_last_error` as it is, so a caller may log a failure before it reads the reason.
-int32_t hypha_log_enabled(HyphaLogModule module,
-                          uint32_t level);
+// Write 1 to `out` when a line at `level` (a [`HyphaLogLevel`] value) reaches at least one
+// target, otherwise 0, as for an unknown module. Lock-free. `InvalidArgument`: a null `out`
+// or an unknown `level`, and `out` is left unchanged. A success leaves `hypha_last_error` as
+// it is, so a caller may log a failure before it reads the reason.
+//
+// # Safety
+// `out` is null or writable.
+HyphaStatus hypha_log_enabled(HyphaLogModule module,
+                              uint32_t level,
+                              uint8_t *out);
 
-// Write one line at `level`, a [`HyphaLogLevel`] value. No status: a rejected line (an
-// unknown module, an invalid level, the level off, or a null `text` with a length above
-// zero) is counted. The text need not be UTF-8; a message above 16 KiB is cut. It leaves
+// Write one line at `level`, a [`HyphaLogLevel`] value. The text need not be UTF-8; a message
+// above 16 KiB is cut. `InvalidArgument`: an unknown `level`, or a null `text` with a
+// `text_len` above zero. `Ok` for every other line, also one that no target takes (an
+// unknown module, the level off). A refused line is counted. A success leaves
 // `hypha_last_error` as it is, so a caller may log a failure before it reads the reason.
 //
 // # Safety
 // `text` must be null, or point to `text_len` readable bytes.
-void hypha_log_write(HyphaLogModule module,
-                     uint32_t level,
-                     const char *text,
-                     size_t text_len);
+HyphaStatus hypha_log_write(HyphaLogModule module,
+                            uint32_t level,
+                            const char *text,
+                            size_t text_len);
 
 // Write the name of `node` (`node.name` when the parameter file sets it) to `out`.
 // `TooLarge` when `capacity` is too small; `out_len` then holds the length, and no
@@ -1836,14 +1828,16 @@ HyphaStatus hypha_node_create(const char *name,
 // Every endpoint made from it must be released first.
 void hypha_node_destroy(struct HyphaNode *node);
 
-// Non-zero while the node has not been asked to stop, by `hypha_node_shutdown` or by
-// SIGINT or SIGTERM, which stop every node of the process for good.
+// Write 1 to `out` while the node has not been asked to stop, by `hypha_node_shutdown` or by
+// SIGINT or SIGTERM, which stop every node of the process for good, else 0.
+// `InvalidArgument`: a null `node` or `out`, and `out` is left unchanged.
 //
 // # Safety
-// `node` must come from `hypha_node_create`, or be null.
-int32_t hypha_node_ok(const struct HyphaNode *node);
+// `node` must come from `hypha_node_create`, or be null. `out` is null or writable.
+HyphaStatus hypha_node_ok(const struct HyphaNode *node,
+                          uint8_t *out);
 
-// Ask the node to stop: `hypha_node_ok` then returns 0 for it. Null does nothing.
+// Ask the node to stop: `hypha_node_ok` then writes 0 for it. Null does nothing.
 //
 // # Safety
 // `node` must come from `hypha_node_create`, or be null.
@@ -1980,14 +1974,15 @@ HyphaStatus hypha_publish_with_qos(struct HyphaNode *node,
 // Every loan taken from it must be released first.
 void hypha_publisher_destroy(struct HyphaPublisher *publisher);
 
-// Writes the number of subscribers connected to the publisher's topic and returns 1.
-// Returns 0, with `count` unmodified, when an argument is null.
+// Write the number of subscribers connected to the publisher's topic to `out`.
+// `InvalidArgument`: a null `publisher` or `out`, and `out` is left unchanged.
+// `NotAvailable`: the transport cannot count them.
 //
 // # Safety
-// `publisher` must come from `hypha_publish_with_qos`, or be null. `count` is null or
+// `publisher` must come from `hypha_publish_with_qos`, or be null. `out` is null or
 // writable.
-int32_t hypha_publisher_subscriber_count(const struct HyphaPublisher *publisher,
-                                         size_t *count);
+HyphaStatus hypha_publisher_subscriber_count(const struct HyphaPublisher *publisher,
+                                             size_t *out);
 
 // Create a headless cycle for a step test, with no node and no bus. `config` is null or a
 // live configuration handle. `triggered` is 1 for a triggered cycle (which allows
@@ -2002,11 +1997,13 @@ HyphaStatus hypha_step_cycle_create(const struct HyphaConfig *config,
                                     uint8_t triggered,
                                     struct HyphaStepCycle **out);
 
-// Destroy `cycle` and all its fed inputs and outputs. Null is accepted.
+// Destroy `cycle` and all its fed inputs and outputs; a step it has open ends with it. Null
+// does nothing. A destroy never fails. A library built without the `testing` feature hands out
+// no handle, so a non-null `cycle` is never valid there.
 //
 // # Safety
 // `cycle` is null or a live handle that no thread uses during the call.
-HyphaStatus hypha_step_cycle_destroy(struct HyphaStepCycle *cycle);
+void hypha_step_cycle_destroy(struct HyphaStepCycle *cycle);
 
 // Bind an input port described by `spec` to `cycle`. `*out_index` receives its binding index;
 // `*out_enabled` receives 1 when enabled and 0 when switched off by `optionalTopic`.
@@ -2108,14 +2105,14 @@ HyphaStatus hypha_step_cycle_set_input(struct HyphaStepCycle *cycle,
                                        size_t count,
                                        struct HyphaCycleBindingView *out_view);
 
-// Subscribe to `topic` with `options` and record `data_type` (null: empty) in the node
+// Subscribe to `topic` with `options` and record `data_type` (length 0: empty) in the node
 // introspection. A topic carries one stream for each schema: with `expected_md5` the
 // subscriber reads that schema's stream alone, and without one (length 0) every stream of
 // the topic that exists at creation, polled, creating none (`NotAvailable` when there is
 // none). `definition` (length 0: none) is the definition of `expected_md5`
 // (length 0: none); with one, a non-empty `data_type` and a valid `expected_md5` are
 // required (`InvalidSchema` otherwise). `InvalidArgument`: a null `node`, `options` or
-// `out`. `InvalidTopic`: a `~/` topic on a CLI tool node.
+// `out`, and a null `data_type`, `expected_md5` or `definition` with a length above zero. `InvalidTopic`: a `~/` topic on a CLI tool node.
 // # Safety
 // `topic`, `data_type`, `expected_md5` and `definition` point to their lengths of bytes.
 // `options` points to an initialized [`HyphaSubscriberOptions`]. `node` is null or a live

@@ -289,6 +289,10 @@ class Output final : public Port
                     )
                 );
             }
+            if (reserved == HYPHA_STATUS_POOL_EXHAUSTED) {
+                // No loan was free: the message is dropped and the run fails at dispatch.
+                return;
+            }
             if (reserved != HYPHA_STATUS_OK) {
                 this->failStep(
                     reserved,
@@ -296,10 +300,6 @@ class Output final : public Port
                         "output '" + this->topic_.paramName + "' send", Status(reserved)
                     )
                 );
-            }
-            if (payload == nullptr) {
-                // No loan was free: the message is dropped and the run fails at dispatch.
-                return;
             }
             if (!codec::detail::encodeWithSeq(message, payload, length, this->seq_++)) {
                 this->failStep(

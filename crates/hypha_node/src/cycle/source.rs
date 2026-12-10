@@ -474,6 +474,23 @@ fn add_input_source(
     HyphaInputSource { inner }
 }
 
+/// Gives up the caller's handle of an input source; a cycle that binds it keeps it. The
+/// last handle of a source whose `WaitSet` another thread uses is freed at the next safe
+/// point of the holder of that `WaitSet`. It never fails.
+pub fn input_source_release(source: Box<HyphaInputSource>) {
+    let last_owner = Arc::strong_count(&source.inner) == 1;
+    let Some(shared) = source.inner.waitset.upgrade().filter(|_| last_owner) else {
+        drop(source);
+        return;
+    };
+    if let Some(claim) = shared.try_claim() {
+        drop(source);
+        drop(claim);
+    } else {
+        shared.defer(crate::waitset::Deferred::Source(source));
+    }
+}
+
 /// Drops the caller's handle of an input source; a cycle that binds it keeps it.
 ///
 /// # Errors

@@ -127,7 +127,7 @@ fn a_subscriber_one_registration_dispatches_or_an_input_source_holds_is_refused(
 
     // SAFETY: every handle is live and destroyed once, the node last.
     unsafe {
-        assert_eq!(hypha_input_source_destroy(source), HyphaStatus::Ok);
+        hypha_input_source_destroy(source);
         hypha_subscriber_destroy(subscriber);
         hypha_publisher_destroy(publisher);
         hypha_publisher_destroy(sourced_publisher);

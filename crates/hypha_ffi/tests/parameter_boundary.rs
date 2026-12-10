@@ -27,7 +27,10 @@ fn create_node(label: &str) -> *mut HyphaNode {
     node
 }
 
-fn length(config: *const HyphaConfig, list: &[u8]) -> (HyphaParamResult, usize) {
+/// A read of the test configuration.
+type Read = Box<dyn Fn(*const HyphaConfig) -> (HyphaStatus, HyphaConfigValue)>;
+
+fn length(config: *const HyphaConfig, list: &[u8]) -> (HyphaStatus, usize) {
     let mut out = 77_usize;
     let result =
         unsafe { hypha_config_list_len(config, list.as_ptr().cast(), list.len(), &raw mut out) };
@@ -39,21 +42,15 @@ fn each_read_writes_its_value_with_its_kind() {
     let node = create_node("kinds");
     let config = unsafe { hypha_node_config(node) };
     let (result, port) = config_value(config, "port");
-    assert_eq!(
-        (result, port.kind, port.int_value),
-        (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_INT, 7)
-    );
+    assert_eq!((result, port.kind, port.int_value), (HyphaStatus::Ok, HYPHA_CONFIG_VALUE_INT, 7));
     let (result, ratio) = config_value(config, "ratio");
     let read = (result, ratio.kind, ratio.float_value);
-    assert_eq!(read, (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_FLOAT, 0.5));
+    assert_eq!(read, (HyphaStatus::Ok, HYPHA_CONFIG_VALUE_FLOAT, 0.5));
     let (result, flag) = config_value(config, "flag");
-    assert_eq!(
-        (result, flag.kind, flag.bool_value),
-        (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_BOOL, 1)
-    );
-    assert_eq!(length(config, b"names"), (HyphaParamResult::Ok, 2));
+    assert_eq!((result, flag.kind, flag.bool_value), (HyphaStatus::Ok, HYPHA_CONFIG_VALUE_BOOL, 1));
+    assert_eq!(length(config, b"names"), (HyphaStatus::Ok, 2));
     let (result, topic) = config_list_value(config, "sensors", 0, "topic");
-    assert_eq!((result, topic.kind), (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_TEXT));
+    assert_eq!((result, topic.kind), (HyphaStatus::Ok, HYPHA_CONFIG_VALUE_TEXT));
     assert_eq!(stored_text(&topic), b"/imu");
     unsafe { hypha_node_destroy(node) };
 }
@@ -62,19 +59,41 @@ fn each_read_writes_its_value_with_its_kind() {
 fn a_read_that_finds_no_value_writes_nothing() {
     let node = create_node("nothing");
     let config = unsafe { hypha_node_config(node) };
-    let cases = [
-        (config_value(config, "never_set"), HyphaParamResult::Absent, "an absent scalar"),
-        (config_value(config, "names"), HyphaParamResult::Malformed, "a list read as a scalar"),
-        (config_list_value(config, "names", 2, ""), HyphaParamResult::Absent, "an absent index"),
-        (config_list_value(config, "sensors", 0, ""), HyphaParamResult::Malformed, "a table"),
+    let cases: [(Read, HyphaStatus, &str, &str); 4] = [
+        (
+            Box::new(|config| config_value(config, "never_set")),
+            HyphaStatus::NotAvailable,
+            "is not set",
+            "an absent scalar",
+        ),
+        (
+            Box::new(|config| config_value(config, "names")),
+            HyphaStatus::InvalidArgument,
+            "not a value",
+            "a list read as a scalar",
+        ),
+        (
+            Box::new(|config| config_list_value(config, "names", 2, "")),
+            HyphaStatus::NotAvailable,
+            "is not set",
+            "an absent index",
+        ),
+        (
+            Box::new(|config| config_list_value(config, "sensors", 0, "")),
+            HyphaStatus::InvalidArgument,
+            "not a value",
+            "a table",
+        ),
     ];
-    for ((result, value), expected, case) in cases {
+    for (read, expected, reason, case) in cases {
+        let (result, value) = read(config);
         assert_eq!((result, value.kind), (expected, empty_config_value().kind), "{case}");
+        assert!(common::last_error().contains(reason), "{case}: {}", common::last_error());
     }
-    assert_eq!(length(config, b"port"), (HyphaParamResult::Malformed, 77), "a scalar");
-    assert_eq!(length(config, b"never_set"), (HyphaParamResult::Absent, 77), "an absent list");
+    assert_eq!(length(config, b"port"), (HyphaStatus::InvalidArgument, 77), "a scalar");
+    assert_eq!(length(config, b"never_set"), (HyphaStatus::NotAvailable, 77), "an absent list");
     let not_utf8 = length(config, &[0xff]);
-    assert_eq!(not_utf8, (HyphaParamResult::InvalidArgument, 77), "a name that is not UTF-8");
+    assert_eq!(not_utf8, (HyphaStatus::InvalidArgument, 77), "a name that is not UTF-8");
     unsafe { hypha_node_destroy(node) };
 }
 
@@ -84,10 +103,10 @@ fn a_text_value_borrows_its_bytes_from_the_configuration() {
     let config = unsafe { hypha_node_config(node) };
     let (result, greeting) = config_value(config, "greeting");
     let read = (result, greeting.kind, greeting.text_len);
-    assert_eq!(read, (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_TEXT, 11));
+    assert_eq!(read, (HyphaStatus::Ok, HYPHA_CONFIG_VALUE_TEXT, 11));
     assert_eq!(stored_text(&greeting), b"hello world");
     let (result, name) = config_list_value(config, "names", 0, "");
-    assert_eq!((result, name.text_len), (HyphaParamResult::Ok, 3));
+    assert_eq!((result, name.text_len), (HyphaStatus::Ok, 3));
     assert_eq!(stored_text(&name), b"imu");
     unsafe { hypha_node_destroy(node) };
 }
@@ -106,7 +125,7 @@ fn standalone_config_reads_parameters_and_reports_unread_keys() {
     let (read_status, rate) = config_value(config, "rate");
     assert_eq!(
         (read_status, rate.kind, rate.int_value),
-        (HyphaParamResult::Ok, HYPHA_CONFIG_VALUE_INT, 25)
+        (HyphaStatus::Ok, HYPHA_CONFIG_VALUE_INT, 25)
     );
     let mut len = 0_usize;
     assert_eq!(

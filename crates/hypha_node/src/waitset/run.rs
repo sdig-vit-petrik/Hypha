@@ -396,6 +396,7 @@ fn end_run(set: &HyphaWaitSet, report: RunReport) -> HyphaWaitSetRunReport {
         let node = set.node();
         node.timeline.leave(node, set.id());
     }
+    set.run_deferred();
     set.shared.release_claim();
     HyphaWaitSetRunReport { reason, status, attachment, slow_callbacks }
 }
@@ -417,6 +418,7 @@ pub fn waitset_next(set: &HyphaWaitSet, limit: Option<Duration>) -> Result<Next,
     {
         return Ok(Next::End(report));
     }
+    set.run_deferred();
     loop {
         match run_next(set)? {
             RunStep::Work(work) => return Ok(Next::Work(work)),
@@ -453,7 +455,9 @@ pub fn waitset_done(
         cursor.item = None;
         finish_item(dispatcher, cursor, work.item, answer);
         Ok(())
-    })?
+    })??;
+    set.run_deferred();
+    Ok(())
 }
 
 /// Ask `set` to stop; see [`WaitSetShared::request_stop`].

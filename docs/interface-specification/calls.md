@@ -45,7 +45,7 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
 |---|---|
 | `InvalidArgument` | A malformed pointer, option or index. |
 | `InvalidOperation` | A competing receive style on a managed source. |
-| `InvalidState` | An attachment conflict, a topology change during a run, a destroy during a run. An emission reservation left open or committed with none open. |
+| `InvalidState` | An attachment conflict, a topology change during a run. An emission reservation left open or committed with none open. |
 | `ResourceLimit` | A fixed resource limit, an allocation failure for an emission, or a publisher whose loan count is below an output's messages per step at bind. |
 | `TooLarge` | An emission above the maximum payload of its publisher. |
 | `Panic` | A foreign callback threw. |
@@ -86,7 +86,11 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   the step: `HYPHA_STATUS_OK` sends what it staged, and any other status returns the loans
   unsent and fails the run with it. The caller owns the `HyphaCycle` handle that
   `hypha_cycle_create` writes, with the cycle's id, and frees it with `hypha_cycle_destroy`,
-  also after the node's destruction.
+  also after the node's destruction. A destroy returns `void`, accepts null and never fails:
+  it frees the handle, and the cycle leaves its `WaitSet` at once, or, while another thread
+  uses the `WaitSet` or the caller works on a step of the cycle, at the next safe point of the
+  thread that holds the `WaitSet`. `hypha_input_source_destroy` and
+  `hypha_step_cycle_destroy` follow the same shape.
 - A cycle loan lives one step. `hypha_cycle_emission_lend` lends a slot of an output
   for a message the step fills in place, named by a token; `hypha_cycle_emission_send`
   stages it with its first `len` bytes, in the order of the step's sends and commits, and
@@ -199,7 +203,7 @@ same image and emission calls take as a live cycle's, until `hypha_step_cycle_en
 | Function | What it does |
 |---|---|
 | `hypha_step_cycle_create(config, triggered, out)` | Creates a headless cycle; `config` (null for none) holds the ports' tables |
-| `hypha_step_cycle_destroy(cycle)` | Releases the headless cycle and all fed inputs and outputs; null does nothing |
+| `hypha_step_cycle_destroy(cycle)` | Releases the headless cycle and all fed inputs and outputs; null does nothing; returns `void` |
 | `hypha_step_cycle_bind_input(cycle, spec, out_index, out_enabled)` | Binds a fed input port; resolves `optionalTopic` from `config` by the start's rule |
 | `hypha_step_cycle_bind_output(cycle, spec, out_index, out_enabled)` | Binds an in-memory output port with `perStep` bound; resolves `optionalTopic` from `config` |
 | `hypha_step_cycle_input_silence(cycle, binding, out_silence_nanos)` | Resolves `silence_ms` from `config` in nanoseconds (0 for untimed) |

@@ -11,7 +11,7 @@ use hypha_node::HyphaStep;
 use hypha_node::last_error::refuse;
 use hypha_node::safe::{
     CallbackAction, CycleId, CycleSnapshots, Error, HyphaWaitSet, StepStart, WaitSetShared,
-    cycle_binding, cycle_health, cycle_step_close, cycle_step_open, mint_token,
+    cycle_binding, cycle_health, cycle_release, cycle_step_close, cycle_step_open, mint_token,
 };
 
 mod image;
@@ -112,6 +112,31 @@ impl CycleTarget {
     /// Whether the `WaitSet` of the cycle still lives.
     pub(crate) fn is_alive(&self) -> bool {
         self.alive.strong_count() > 0
+    }
+
+    /// Give the cycle up: it leaves its `WaitSet` now, or, while another thread uses the
+    /// `WaitSet` or the caller works on a step of the cycle, at the next safe point of the
+    /// holder of the `WaitSet`. Nothing is left to do when the `WaitSet` is gone.
+    ///
+    /// # Safety
+    /// The handle this target was read from must still be live; the caller frees it after.
+    pub(crate) unsafe fn release(self) {
+        let Some(shared) = self.alive.upgrade() else {
+            return;
+        };
+        let Some(claim) = shared.try_claim() else {
+            shared.defer_cycle_destroy(self.id);
+            return;
+        };
+        // SAFETY: the `WaitSet` lives, as the upgrade just showed, and this thread holds its
+        // claim, as `waitset_here` does before it forms the reference.
+        let Ok(set) = (unsafe { crate::boundary::handle_ref(self.waitset) }) else {
+            return;
+        };
+        if cycle_release(set, self.id) {
+            close_steps_of_cycle(set.id(), self.id);
+        }
+        drop(claim);
     }
 
     /// The `WaitSet` of the cycle, claimed for the call, and its id. `InvalidState` when the

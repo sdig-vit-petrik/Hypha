@@ -8,8 +8,11 @@
 //! `InvalidState` and changes nothing (#83): the wrapper claims the `WaitSet` before it forms
 //! a reference. The state rules behind the wrappers are one table in
 //! `hypha_node/tests/runtime/waitset_refusals.rs`; this is the boundary row of each function.
+//! A destroy never fails: it frees the handle, and leaves the cycle or the source to the next
+//! safe point of the thread that holds the `WaitSet`.
 
 mod common;
+use common::cycle::spare_registrations;
 use common::pull::{UNFILLED, attach_timer, run_idle};
 use common::replay::{create_pubsub, create_waitset};
 use common::{create_node, last_error, unique};
@@ -131,7 +134,6 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
                 "create a source",
                 hypha_input_source_create(waitset, ptr::null_mut(), &raw mut source),
             ),
-            ("destroy a source", hypha_input_source_destroy(unwired)),
             (
                 "bind an input",
                 hypha_cycle_bind_input(cycle, unwired, &raw const input, &raw mut index),
@@ -157,7 +159,6 @@ unsafe fn calls_during_the_claim(handles: &Handles) {
                 ),
             ),
             ("commit", hypha_cycle_commit(cycle)),
-            ("destroy a cycle", hypha_cycle_destroy(cycle)),
         ]
     };
     for (call, status) in refused {
@@ -207,9 +208,49 @@ fn every_call_that_claims_a_waitset_another_thread_holds_is_refused_and_changes_
     // SAFETY: every handle is live and destroyed once.
     unsafe {
         assert_eq!(hypha_waitset_detach(waitset, timer_id), HyphaStatus::Ok);
-        assert_eq!(hypha_cycle_destroy(cycle), HyphaStatus::Ok);
-        assert_eq!(hypha_input_source_destroy(unwired), HyphaStatus::Ok);
+        hypha_cycle_destroy(cycle);
+        hypha_input_source_destroy(unwired);
         hypha_subscriber_destroy(subscriber);
+        hypha_publisher_destroy(publisher);
+        hypha_node_destroy(node);
+    }
+}
+
+#[test]
+fn a_destroy_while_another_thread_holds_the_waitset_frees_the_handle_and_leaves_the_rest_to_the_next_safe_point()
+ {
+    let node = create_node(&unique("claim_destroy"));
+    // SAFETY: `node` is live until destroyed below; every handle is destroyed once.
+    unsafe {
+        let waitset = create_waitset(node);
+        let spare = spare_registrations(waitset);
+        let (publisher, subscriber) =
+            create_pubsub(node, &format!("/{}", unique("claim_destroy")), 4);
+        let source = common::cycle::source(waitset, subscriber);
+        let cycle = common::cycle::create(waitset, "doomed", 1_000_000);
+        common::cycle::commit(cycle);
+        assert_eq!(spare_registrations(waitset) + 1, spare, "the cycle's timer");
+        let mut count = 0;
+        assert_eq!(hypha_publisher_subscriber_count(publisher, &raw mut count), HyphaStatus::Ok);
+        assert_eq!(count, 1, "the source holds the receiver");
+
+        let (holder, let_go) = hold_claim(waitset);
+        hypha_cycle_destroy(cycle);
+        hypha_input_source_destroy(source);
+        let_go.send(()).expect("the holder waits");
+        holder.join().expect("the holder thread");
+        // The handles are gone; the cycle and the receiver wait for the holder's next call.
+        assert_eq!(hypha_publisher_subscriber_count(publisher, &raw mut count), HyphaStatus::Ok);
+        assert_eq!(count, 1, "the receiver is not freed yet");
+
+        // The next call of a run is the safe point: it drains what the destroys left.
+        let report = run_idle(waitset, 1_000_000);
+        assert_eq!(report.reason, HYPHA_RUN_REASON_DEADLINE);
+        assert_eq!(hypha_publisher_subscriber_count(publisher, &raw mut count), HyphaStatus::Ok);
+        assert_eq!(count, 0, "the receiver is freed");
+        assert_eq!(spare_registrations(waitset), spare, "the cycle's timer is gone");
+        let again = common::cycle::create(waitset, "doomed", 1_000_000);
+        hypha_cycle_destroy(again);
         hypha_publisher_destroy(publisher);
         hypha_node_destroy(node);
     }

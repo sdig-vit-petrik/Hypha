@@ -17,7 +17,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::ffi::CString;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use hypha_ffi::*;
 
@@ -70,13 +70,26 @@ struct StepPlan {
     messages: Vec<(u32, Vec<u8>)>,
     /// Off makes the step stage nothing, so a tick differs only by its messages.
     active: AtomicBool,
+    /// The messages the reserve dropped for want of a free loan.
+    dropped: AtomicUsize,
 }
 
 /// The work of a step: stage the messages of the plan.
 fn plan_step(plan: &StepPlan, step: HyphaStep) -> HyphaStatus {
     if plan.active.load(Ordering::SeqCst) {
         for (output, bytes) in &plan.messages {
-            assert_eq!(unsafe { common::emit_message(step, *output, bytes) }, HyphaStatus::Ok);
+            let mut payload = ptr::null_mut();
+            let reserved = unsafe {
+                hypha_cycle_emission_reserve(step, *output, bytes.len(), &raw mut payload)
+            };
+            if reserved == HyphaStatus::PoolExhausted {
+                assert!(payload.is_null(), "a dropped message has no buffer");
+                plan.dropped.fetch_add(1, Ordering::SeqCst);
+                continue;
+            }
+            assert_eq!(reserved, HyphaStatus::Ok);
+            unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), payload, bytes.len()) };
+            assert_eq!(unsafe { hypha_cycle_emission_commit(step) }, HyphaStatus::Ok);
         }
     }
     HyphaStatus::Ok
@@ -151,7 +164,7 @@ impl Harness {
     }
 
     fn destroy(self, cycle: *mut HyphaCycle, subscribers: &[*mut HyphaSubscriber]) {
-        assert_eq!(unsafe { hypha_cycle_destroy(cycle) }, HyphaStatus::Ok);
+        unsafe { hypha_cycle_destroy(cycle) };
         for subscriber in subscribers {
             unsafe { hypha_subscriber_destroy(*subscriber) };
         }
@@ -192,7 +205,11 @@ fn hold_loan(publisher: *mut HyphaPublisher) -> *mut HyphaLoan {
 fn a_reserve_that_finds_no_free_loan_fails_the_run_at_dispatch() {
     let harness = Harness::new("emit_pool");
     let (publisher, subscriber) = harness.publisher(1);
-    let plan = StepPlan { messages: vec![(0, vec![1])], active: AtomicBool::new(true) };
+    let plan = StepPlan {
+        messages: vec![(0, vec![1])],
+        active: AtomicBool::new(true),
+        dropped: AtomicUsize::new(0),
+    };
     let cycle = harness.cycle(&[(publisher, 1)]);
 
     // A first tick gives the subscriber the sequence it counts gaps from.
@@ -203,6 +220,7 @@ fn a_reserve_that_finds_no_free_loan_fails_the_run_at_dispatch() {
     // the dispatch fails the run.
     let held = hold_loan(publisher);
     assert_eq!(tick(cycle, &plan), HyphaStatus::PoolExhausted);
+    assert_eq!(plan.dropped.load(Ordering::SeqCst), 1, "the reserve answered PoolExhausted");
     let health = health(cycle);
     assert_eq!(health.output_attempts, 2);
     assert_eq!(health.output_failures, 1);
@@ -220,6 +238,7 @@ fn a_step_sending_messages_allocates_no_more_than_a_step_sending_none() {
     let plan = StepPlan {
         messages: vec![(0, vec![7; 64]), (0, vec![8; 64])],
         active: AtomicBool::new(true),
+        dropped: AtomicUsize::new(0),
     };
     let cycle = harness.cycle(&[(publisher, 2)]);
 
@@ -311,7 +330,11 @@ fn a_steady_state_run_iteration_allocates_nothing() {
 #[test]
 fn a_committed_tick_with_an_input_allocates_nothing() {
     let harness = Harness::new("image_alloc");
-    let plan = StepPlan { messages: Vec::new(), active: AtomicBool::new(false) };
+    let plan = StepPlan {
+        messages: Vec::new(),
+        active: AtomicBool::new(false),
+        dropped: AtomicUsize::new(0),
+    };
     let cycle = harness.create_cycle();
     let mut source = ptr::null_mut();
     assert_eq!(
@@ -334,7 +357,7 @@ fn a_committed_tick_with_an_input_allocates_nothing() {
         assert_eq!(tick(cycle, &plan), HyphaStatus::Ok);
     });
     assert_eq!(allocations, 0, "a frozen image allocated {allocations} times");
-    assert_eq!(unsafe { hypha_input_source_destroy(source) }, HyphaStatus::Ok);
+    unsafe { hypha_input_source_destroy(source) };
     harness.destroy(cycle, &[]);
 }
 
@@ -414,6 +437,6 @@ fn a_step_may_read_its_own_health_and_bindings_but_not_its_configuration() {
         [HyphaStatus::Ok, HyphaStatus::Ok, HyphaStatus::InvalidState]
     );
     assert_eq!(health(cycle).iterations, 1);
-    assert_eq!(unsafe { hypha_input_source_destroy(source) }, HyphaStatus::Ok);
+    unsafe { hypha_input_source_destroy(source) };
     harness.destroy(cycle, &[]);
 }
