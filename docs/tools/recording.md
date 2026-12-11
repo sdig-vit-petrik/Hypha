@@ -51,9 +51,17 @@ since 1970-01-01: the time its publisher gave it. On host time that is the sende
 carries its step's time, the wall time when the step started, not its trigger sample's stamp); in a
 simulated-time replay it is the replayed timeline. A vehicle recording replayed in simulation and
 recorded again therefore keeps the vehicle's times: inputs exactly, cycle outputs as their simulated step
-time, which differs from the vehicle's by the vehicle step's wake-up delay. A frame without a framework
-stamp is dropped and reported. A recording of a looping replay holds each pass with the same times, in
+time, which differs from the vehicle's by the vehicle step's wake-up delay. A recording of a looping replay holds each pass with the same times, in
 receive order; replay one pass with `--start-utc`/`--end-utc`. A pass that starts after the recording does first sends the last `/tf_static` before its start, stamped at the start, since a recording holds it once. Payload sensor stamps are unchanged.
+
+A frame sent before the first `/clock` by a node on simulated time (a latched `/map` sent at start)
+has no framework stamp. An observing recorder holds such frames, up to 64 MiB of payload, and writes them
+at the stamp of the first frame that has one, before that frame, in arrival order. That stamp is the
+recording's start on the framework timeline: a replay publishes them first, and a `McapReplay` delivers
+them in the first step. Name `/clock` in `--topics` (or record `**`) so that the first stamp is the first
+`/clock`; otherwise it is the first frame of any recorded topic. Frames that no stamp ever follows are not
+written: one warning per stream at the end, `no frame with a framework send time was recorded`. A `--sync`
+recording holds nothing: a frame without a stamp fails it, since a chunk must hold every frame.
 
 One channel per stream. The recorder follows streams, not names.
 
@@ -75,7 +83,7 @@ One channel per stream. The recorder follows streams, not names.
   standard error and records its other streams.
 - By name: `--topics <name>` and `--sync`'s wait for "every `--topics` entry has a publisher" are met by a
   stream of any schema.
-- A sample that cannot be recorded (schema unresolved, no framework stamp) is dropped and reported once
+- A sample that cannot be recorded (schema unresolved, no framework stamp in a `--sync` recording) is dropped and reported once
   per stream, and fails a `--sync` recording. The recorder never silently writes a stream without a
   definition.
 

@@ -70,6 +70,59 @@ fn a_frame_without_a_framework_stamp_is_dropped_not_given_another_time() {
     std::fs::remove_file(output).expect("remove recording");
 }
 
+/// A node on simulated time sends a latched sample before it has seen the first `/clock`, so the
+/// frame has no framework send time (#813). The recorder holds it until a frame has one.
+#[test]
+fn a_frame_sent_before_the_first_clock_is_written_at_the_first_stamp() {
+    let name = unique("rec_before_clock");
+    let topic = format!("/{name}/value");
+    let output = std::env::temp_dir().join(format!("{name}.mcap"));
+    let bus = BusNode::new(&name).expect("recorder test node");
+    let _publisher =
+        bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
+
+    session.on_sample(&sample(&topic, 0), &[1], None);
+    assert!(session.recorder().counters().is_empty(), "held until a stamp is known");
+    session.on_sample(&sample(&topic, 700), &[0], None);
+    session.on_sample(&sample(&topic, 800), &[1], None);
+    drop(session.finish());
+
+    assert_eq!(recorded_times(&output), vec![(700, 700), (700, 700), (800, 800)]);
+    // A replay publishes the held frame first, at the replay's start, as it does the frame
+    // that gave the time.
+    let player = hypha_tools::player::Player::open(&output).expect("the recording opens");
+    let mut delivered = Vec::new();
+    player
+        .for_each_item(&[], hypha_tools::utc_time::UtcRange::default(), |item| {
+            delivered.push((item.bytes.to_vec(), item.delay_nanos));
+            true
+        })
+        .expect("the replay reads the recording");
+    assert_eq!(delivered, vec![(vec![1], 0), (vec![0], 0), (vec![1], 100)]);
+    std::fs::remove_file(output).expect("remove recording");
+}
+
+#[test]
+fn a_frame_that_never_gets_a_stamp_is_not_written() {
+    let name = unique("rec_never_stamped");
+    let topic = format!("/{name}/value");
+    let output = std::env::temp_dir().join(format!("{name}.mcap"));
+    let bus = BusNode::new(&name).expect("recorder test node");
+    let _publisher =
+        bus.publish_raw(&topic, "std_msgs/Bool", BOOL_MD5, "bool data\n").expect("publisher");
+    let mut session =
+        RecorderSession::new(&bus, Recorder::create(&output).expect("the recorder opens"), false);
+
+    session.on_sample(&sample(&topic, 0), &[1], None);
+    drop(session.finish());
+
+    let found = recorded_times(&output);
+    assert!(found.is_empty(), "{found:?}");
+    std::fs::remove_file(output).expect("remove recording");
+}
+
 #[test]
 fn a_looping_replay_is_recorded_with_its_repeated_times() {
     let name = unique("rec_loop");
