@@ -21,6 +21,7 @@ mod cycle;
 mod endpoint_types;
 mod fieldbus;
 mod fieldbus_types;
+mod lifecycle;
 mod loan;
 mod log;
 mod node;
@@ -90,6 +91,10 @@ pub use hypha_node::fieldbus::{HyphaFieldbusManifest, HyphaFieldbusPlan};
 
 pub use hypha_node::loan::HyphaLoan;
 pub use hypha_node::node::HyphaNode;
+pub use lifecycle::{
+    HYPHA_EXIT_CLEAN, HYPHA_EXIT_CONFIGURATION, HYPHA_EXIT_RUNTIME, HYPHA_EXIT_USAGE,
+    HyphaLifecycleFailure, HyphaLifecyclePhase, hypha_lifecycle_end,
+};
 pub use loan::{
     hypha_loan_drop, hypha_loan_send, hypha_loan_shrink, hypha_publisher_loan_frame,
     hypha_publisher_reserve_frame,

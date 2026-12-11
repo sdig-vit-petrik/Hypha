@@ -109,7 +109,6 @@ and runs until a stop. An exception ends the run with `node failed in <phase>: <
 | 0 | `kExitClean` | the run stopped as requested | the unit's restart policy |
 | 2 | `kExitUsage` | more than one argument | the unit's restart policy |
 | 78 | `kExitConfiguration` | the parameter file, a parameter or an endpoint policy is refused; an unread key; `failRun(ConfigError)` | never restarts |
-| 75 | `kExitRewind` | simulated time went back (`Status::ClockRewound`) | always restarts |
 | 70 | `kExitRuntime` | anything else, and `failRun(reason)` | the unit's restart policy |
 
 - The constructor and `setup()` throw `hypha::ConfigError` or `hypha::ParameterError` for a refused

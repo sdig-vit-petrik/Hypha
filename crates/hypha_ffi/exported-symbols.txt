@@ -57,6 +57,7 @@ T hypha_graph_topic
 T hypha_input_source_create
 T hypha_input_source_destroy
 T hypha_last_error
+T hypha_lifecycle_end
 T hypha_loan_drop
 T hypha_loan_send
 T hypha_loan_shrink

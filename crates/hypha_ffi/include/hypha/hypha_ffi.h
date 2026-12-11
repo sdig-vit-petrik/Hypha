@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 42
+#define HYPHA_ABI_REVISION 43
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -75,6 +75,19 @@
 
 // A work item of a run: one step of a cycle.
 #define HYPHA_WORK_STEP 4
+
+// The exit code of a run that stopped as requested.
+#define HYPHA_EXIT_CLEAN 0
+
+// The exit code of a process whose arguments are wrong.
+#define HYPHA_EXIT_USAGE 2
+
+// The exit code of a run that failed, or of a start-up that failed for a reason other than
+// the configuration. A supervisor may restart it.
+#define HYPHA_EXIT_RUNTIME 70
+
+// The exit code of a refused configuration. A restart cannot fix it.
+#define HYPHA_EXIT_CONFIGURATION 78
 
 // Set an input usable with the given payloads (`StepHarness::set`).
 #define HYPHA_STEP_SET_USABLE 0
@@ -232,6 +245,70 @@ enum HyphaCycleInputMode
 typedef enum HyphaCycleInputMode HyphaCycleInputMode;
 #else
 typedef uint32_t HyphaCycleInputMode;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+// What ended the lifecycle. The function takes the failure as a plain `u32`, so a value from
+// C that names no failure is refused.
+enum HyphaLifecycleFailure
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  // A configuration error escaped a phase.
+  HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR = 0,
+  // Any other error escaped a phase.
+  HYPHA_LIFECYCLE_FAILURE_EXCEPTION = 1,
+  // The application asked for its run to fail, with a reason.
+  HYPHA_LIFECYCLE_FAILURE_FAIL_RUN = 2,
+  // The application asked for its run to fail with a configuration error.
+  HYPHA_LIFECYCLE_FAILURE_FAIL_RUN_CONFIGURATION = 3,
+  // The run returned; `status` of `hypha_lifecycle_end` tells how.
+  HYPHA_LIFECYCLE_FAILURE_RUN_ENDED = 4,
+  // The arguments are wrong.
+  HYPHA_LIFECYCLE_FAILURE_USAGE = 5,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum HyphaLifecycleFailure HyphaLifecycleFailure;
+#else
+typedef uint32_t HyphaLifecycleFailure;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+// The step of the lifecycle that a failure ended. The function takes the phase as a plain
+// `u32`, so a value from C that names no phase is refused.
+enum HyphaLifecyclePhase
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint32_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  // The command-line arguments.
+  HYPHA_LIFECYCLE_PHASE_ARGUMENTS = 0,
+  // Reading the parameter file.
+  HYPHA_LIFECYCLE_PHASE_CONFIGURATION_LOADING = 1,
+  // Building the application object.
+  HYPHA_LIFECYCLE_PHASE_APPLICATION_CONSTRUCTION = 2,
+  // Joining the bus.
+  HYPHA_LIFECYCLE_PHASE_NODE_CREATION = 3,
+  // The application's setup.
+  HYPHA_LIFECYCLE_PHASE_SETUP = 4,
+  // Committing the cycles.
+  HYPHA_LIFECYCLE_PHASE_CYCLE_START = 5,
+  // Looking for parameters that nothing read.
+  HYPHA_LIFECYCLE_PHASE_CONFIGURATION_CHECK = 6,
+  // Publishing the node's report.
+  HYPHA_LIFECYCLE_PHASE_NODE_REPORT = 7,
+  // The application's started step.
+  HYPHA_LIFECYCLE_PHASE_STARTED = 8,
+  // The run loop.
+  HYPHA_LIFECYCLE_PHASE_RUN = 9,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum HyphaLifecyclePhase HyphaLifecyclePhase;
+#else
+typedef uint32_t HyphaLifecyclePhase;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -1699,6 +1776,33 @@ HyphaStatus hypha_fieldbus_plan_health(const struct HyphaFieldbusPlan *plan,
                                        uint32_t *verdict,
                                        uint8_t *stagnant,
                                        uint8_t *late);
+
+// Decide how a process ends after `failure` ended `phase`, and log the error that escaped
+// a phase (`node failed in <phase>: <what>`, at level error, module `hypha`).
+//
+// `phase` is a `HyphaLifecyclePhase` and `failure` a `HyphaLifecycleFailure`. `status` is a
+// `HyphaStatus` and is read for `RunEnded` only: `HYPHA_STATUS_OK` is a clean stop,
+// `HYPHA_STATUS_CLOCK_REWOUND` a restart, any other status a failed run. `what` is the text
+// of the error that escaped, `what_len` bytes, not terminated, any bytes; it is logged for
+// `ConfigError` and `Exception` only. Null is valid with a length of zero.
+//
+// `*out_exit` receives the exit code: one of `HYPHA_EXIT_*`. `*out_restart` receives 1 when
+// simulated time went back and the caller builds the node again instead of exiting; then
+// `*out_exit` holds `HYPHA_EXIT_RUNTIME`, the code of a caller that cannot restart. Otherwise
+// it receives 0. `Ok` fills both. `InvalidArgument`, with a reason for `hypha_last_error`
+// and both outputs untouched: a null output, an unknown phase, failure or status, or a null
+// `what` with a length above zero.
+//
+// # Safety
+// `what` is null or points to `what_len` readable bytes. `out_exit` and `out_restart` are
+// null or point to writable storage for one value each.
+HyphaStatus hypha_lifecycle_end(uint32_t phase,
+                                uint32_t failure,
+                                int32_t status,
+                                const char *what,
+                                size_t what_len,
+                                int32_t *out_exit,
+                                uint8_t *out_restart);
 
 // Borrow a payload buffer of `payload_size` bytes for one sample.
 //

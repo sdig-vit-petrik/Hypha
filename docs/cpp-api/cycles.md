@@ -51,7 +51,8 @@ loading*, *application construction* (read and validate `hypha::config()` here; 
 *node creation*, *setup* (`setup(Node&)`: endpoints, rate or triggers), *cycle start*,
 *configuration check* (no key left unread), *node report* (section 2), *started*
 (`started(Node&)`), *run*. Then the application is destroyed and the `Node` leaves the bus. A
-failure logs `node failed in <phase>: <what>`.
+failure logs `node failed in <phase>: <what>`. The library writes that line and picks the code
+(`hypha_lifecycle_end`), so a Rust node exits alike (`hypha_sdk::lifecycle`).
 
 Exit codes (0, 2, 70, 78; `hypha/application_node.h`; restarts: tools.md, `hypha launch`):
 

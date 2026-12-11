@@ -57,32 +57,29 @@ void throwFailure(std::string_view context, Status status)
     throw StatusError(status, text, std::move(reason));
 }
 
-int exitCodeFor(std::string_view phase, Failure failure)
+std::optional<int> endLifecycle(
+    HyphaLifecyclePhase   phase,
+    HyphaLifecycleFailure failure,
+    ::HyphaStatus         status,
+    std::string_view      what
+)
 {
-    if (failure == Failure::FailRun) {
+    int32_t             exitCode = 0;
+    uint8_t             restart = 0;
+    const ::HyphaStatus ended =
+        hypha_lifecycle_end(phase, failure, status, what.data(), what.size(), &exitCode, &restart);
+    if (ended != HYPHA_STATUS_OK) {
+        // The arguments are typed, so this is a broken library. A supervisor restarts on 70.
+        error(currentFailureText("lifecycle end", ended));
         return kExitRuntime;
     }
-    if (failure == Failure::FailRunConfiguration) {
-        return kExitConfiguration;
+    if (restart != 0) {
+        return std::nullopt;
     }
-    if (failure == Failure::RunResult) {
-        return kExitRuntime;
-    }
-    if (phase == kPhaseRun) {
-        return kExitRuntime;
-    }
-    if (failure == Failure::ConfigError) {
-        return kExitConfiguration;
-    }
-    const bool configurationPhase =
-        phase == kPhaseConfigurationLoading || phase == kPhaseConfigurationCheck;
-    if (configurationPhase) {
-        return kExitConfiguration;
-    }
-    return kExitRuntime;
+    return exitCode;
 }
 
-bool RunFailure::record(const std::string& reason, Failure kind)
+bool RunFailure::record(const std::string& reason, HyphaLifecycleFailure kind)
 {
     const std::lock_guard<std::mutex> lock(this->mutex_);
     if (this->reason_.has_value()) {
@@ -93,7 +90,7 @@ bool RunFailure::record(const std::string& reason, Failure kind)
     return true;
 }
 
-Failure RunFailure::kind() const
+HyphaLifecycleFailure RunFailure::kind() const
 {
     const std::lock_guard<std::mutex> lock(this->mutex_);
     return this->kind_;
@@ -550,15 +547,15 @@ std::stop_token ApplicationNode::stopToken() const
 
 void ApplicationNode::failRun(const std::string& reason)
 {
-    this->fail(reason, detail::Failure::FailRun);
+    this->fail(reason, HYPHA_LIFECYCLE_FAILURE_FAIL_RUN);
 }
 
 void ApplicationNode::failRun(const ConfigError& error)
 {
-    this->fail(error.what(), detail::Failure::FailRunConfiguration);
+    this->fail(error.what(), HYPHA_LIFECYCLE_FAILURE_FAIL_RUN_CONFIGURATION);
 }
 
-void ApplicationNode::fail(const std::string& reason, detail::Failure kind)
+void ApplicationNode::fail(const std::string& reason, HyphaLifecycleFailure kind)
 {
     const bool firstFailure = this->failure_ == nullptr || this->failure_->record(reason, kind);
     if (!firstFailure) {
@@ -573,21 +570,36 @@ std::expected<void, std::string> ApplicationNode::commit(Node&)
     return {};
 }
 
+namespace {
+
+/// The status that tells the library how @p result ended: OK for a run that stopped as asked,
+/// and never OK for a run that did not.
+::HyphaStatus runEndStatus(const RunResult& result)
+{
+    if (result.ok()) {
+        return HYPHA_STATUS_OK;
+    }
+    return result.status().ok() ? HYPHA_STATUS_BACKEND
+                                : static_cast<::HyphaStatus>(result.status());
+}
+
+}  // namespace
+
 std::optional<int> ApplicationNode::runLifecycle(
-    Node& node, ApplicationNode& lifecycle, detail::RunFailure& failure, const char*& phase
+    Node& node, ApplicationNode& lifecycle, detail::RunFailure& failure, HyphaLifecyclePhase& phase
 )
 {
-    phase = "setup";
+    phase = HYPHA_LIFECYCLE_PHASE_SETUP;
     lifecycle.setup(node);
     if (failure.failed()) {
-        return detail::exitCodeFor(phase, failure.kind());
+        return detail::endLifecycle(phase, failure.kind());
     }
-    phase = "cycle start";
+    phase = HYPHA_LIFECYCLE_PHASE_CYCLE_START;
     const std::expected<void, std::string> committed = lifecycle.commit(node);
     if (!committed) {
         throw std::runtime_error(committed.error());
     }
-    phase = detail::kPhaseConfigurationCheck;
+    phase = HYPHA_LIFECYCLE_PHASE_CONFIGURATION_CHECK;
     const std::vector<std::string> unread = config().unreadKeys();
     if (!unread.empty()) {
         std::string joined;
@@ -596,23 +608,21 @@ std::optional<int> ApplicationNode::runLifecycle(
         }
         throw std::runtime_error("unread parameter(s): " + joined);
     }
-    phase = "node report";
+    phase = HYPHA_LIFECYCLE_PHASE_NODE_REPORT;
     const detail::NodeReport report(node);
-    phase = "started";
+    phase = HYPHA_LIFECYCLE_PHASE_STARTED;
     lifecycle.started(node);
     if (failure.failed()) {
-        return detail::exitCodeFor(phase, failure.kind());
+        return detail::endLifecycle(phase, failure.kind());
     }
-    phase = detail::kPhaseRun;
-    const RunResult result = node.run();
-    if (result.status() == Status::ClockRewound) {
-        return std::nullopt;
-    }
-    if (!result.ok()) {
+    phase = HYPHA_LIFECYCLE_PHASE_RUN;
+    const RunResult          result = node.run();
+    const std::optional<int> exitCode =
+        detail::endLifecycle(phase, HYPHA_LIFECYCLE_FAILURE_RUN_ENDED, runEndStatus(result));
+    if (exitCode && *exitCode != kExitClean) {
         detail::error("node run failed: " + detail::describeRun(result));
-        return detail::exitCodeFor(phase, detail::Failure::RunResult);
     }
-    return kExitClean;
+    return exitCode;
 }
 
 Cycle::Cycle(std::string name) : name_(std::move(name))

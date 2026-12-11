@@ -17,59 +17,50 @@
 
 namespace hypha {
 
-// The exit codes of runNode(). A supervisor restarts on kExitRuntime and never on
-// kExitConfiguration.
+// The exit codes of runNode(), the HYPHA_EXIT_* codes of the C ABI. A supervisor restarts on
+// kExitRuntime and never on kExitConfiguration.
 
 /// The run ended with a clean stop.
-inline constexpr int kExitClean = 0;
+inline constexpr int kExitClean = HYPHA_EXIT_CLEAN;
 /// The arguments are wrong: more than one parameter file.
-inline constexpr int kExitUsage = 2;
+inline constexpr int kExitUsage = HYPHA_EXIT_USAGE;
 /// The run failed, or start-up failed for a reason other than the configuration.
-inline constexpr int kExitRuntime = 70;
+inline constexpr int kExitRuntime = HYPHA_EXIT_RUNTIME;
 /// The configuration was refused, before the run or by failRun(ConfigError): a restart cannot fix
 /// it.
-inline constexpr int kExitConfiguration = 78;
+inline constexpr int kExitConfiguration = HYPHA_EXIT_CONFIGURATION;
 
 namespace detail {
 
-/// The phases of runNode() that exitCodeFor() reads.
-inline constexpr const char* kPhaseConfigurationLoading = "configuration loading";
-inline constexpr const char* kPhaseConfigurationCheck = "configuration check";
-inline constexpr const char* kPhaseRun = "run";
-
-/// @brief What ended a start-up or a run that failed.
-enum class Failure {
-    /// A hypha::ConfigError, ParameterError among them, escaped a phase.
-    ConfigError,
-    /// Any other exception escaped a phase.
-    OtherException,
-    /// failRun() was called with a reason, from any thread and in any phase.
-    FailRun,
-    /// failRun() was called with a hypha::ConfigError, from any thread and in any phase.
-    FailRunConfiguration,
-    /// run() returned a result that is not OK.
-    RunResult,
-};
-
-/// @brief The exit code of runNode() for @p failure in @p phase.
-int exitCodeFor(std::string_view phase, Failure failure);
+/// @brief How the process ends after @p failure ended @p phase, from the library: logs the error
+///        that escaped a phase (@p what) and picks the exit code, so a Rust node gives the same
+///        code for the same failure. @p status is the status of the run, read for
+///        HYPHA_LIFECYCLE_FAILURE_RUN_ENDED only.
+/// @return The exit code, or nothing when simulated time went back and the node is built again.
+std::optional<int> endLifecycle(
+    HyphaLifecyclePhase   phase,
+    HyphaLifecycleFailure failure,
+    ::HyphaStatus         status = HYPHA_STATUS_OK,
+    std::string_view      what = {}
+);
 
 /// @brief The first failure an application reports. Thread-safe.
 class RunFailure
 {
   public:
     /// @return True only for the first reason. Later reasons, and their kind, are dropped.
-    bool record(const std::string& reason, Failure kind);
+    bool record(const std::string& reason, HyphaLifecycleFailure kind);
 
-    /// @return Failure::FailRun or Failure::FailRunConfiguration, as the first report gave.
-    Failure kind() const;
+    /// @return HYPHA_LIFECYCLE_FAILURE_FAIL_RUN or ..._FAIL_RUN_CONFIGURATION, as the first
+    ///         report gave.
+    HyphaLifecycleFailure kind() const;
 
     bool failed() const;
 
   private:
     mutable std::mutex         mutex_;
     std::optional<std::string> reason_;
-    Failure                    kind_ = Failure::FailRun;
+    HyphaLifecycleFailure      kind_ = HYPHA_LIFECYCLE_FAILURE_FAIL_RUN;
 };
 
 /// @return The fields of a run outcome, as numbers, for one log line.
@@ -175,7 +166,7 @@ class ApplicationNode
     template <typename App, typename... Args>
     friend int runNode(int argc, char** argv, std::string nodeName, Args&&... args);
 
-    void fail(const std::string& reason, detail::Failure kind);
+    void fail(const std::string& reason, HyphaLifecycleFailure kind);
 
     virtual std::expected<void, std::string> commit(Node&);
 
@@ -183,7 +174,10 @@ class ApplicationNode
     /// @return The exit code of the run, or nothing when simulated time went back. An
     ///         exception goes to the caller.
     static std::optional<int> runLifecycle(
-        Node& node, ApplicationNode& lifecycle, detail::RunFailure& failure, const char*& phase
+        Node&                node,
+        ApplicationNode&     lifecycle,
+        detail::RunFailure&  failure,
+        HyphaLifecyclePhase& phase
     );
 
     /// One start of runNode(). @return The exit code, or nothing when simulated time went back.
@@ -192,35 +186,38 @@ class ApplicationNode
     runOnce(const std::string& nodeName, const std::string& parameterFile, Args&... args)
     {
         // Declared before Node and App: it outlives every thread they own.
-        detail::RunFailure failure;
-        std::optional<int> exitCode = kExitRuntime;
-        const char*        phase = detail::kPhaseConfigurationLoading;
+        detail::RunFailure  failure;
+        std::optional<int>  exitCode = kExitRuntime;
+        HyphaLifecyclePhase phase = HYPHA_LIFECYCLE_PHASE_CONFIGURATION_LOADING;
         try {
             ConfigContext configContext(parameterFile);
             // Declared before the application: its endpoints and ports must not outlive the node.
             std::optional<Node> node;
-            phase = "application construction";
+            phase = HYPHA_LIFECYCLE_PHASE_APPLICATION_CONSTRUCTION;
             App              application(args...);  // lvalues: a rewind constructs it again
             ApplicationNode& lifecycle = application;
             lifecycle.failure_ = &failure;
             // After the application: it stops the workers before their owner is destroyed.
             const detail::StopOnExit stopOnExit(lifecycle.stopSource_);
-            phase = "node creation";
+            phase = HYPHA_LIFECYCLE_PHASE_NODE_CREATION;
             node.emplace(nodeName, parameterFile);
             exitCode = ApplicationNode::runLifecycle(*node, lifecycle, failure, phase);
         } catch (const ConfigError& error) {
-            detail::error("node failed in " + std::string(phase) + ": " + error.what());
-            exitCode = detail::exitCodeFor(phase, detail::Failure::ConfigError);
+            exitCode = detail::endLifecycle(
+                phase, HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR, HYPHA_STATUS_OK, error.what()
+            );
         } catch (const std::exception& error) {
-            detail::error("node failed in " + std::string(phase) + ": " + error.what());
-            exitCode = detail::exitCodeFor(phase, detail::Failure::OtherException);
+            exitCode = detail::endLifecycle(
+                phase, HYPHA_LIFECYCLE_FAILURE_EXCEPTION, HYPHA_STATUS_OK, error.what()
+            );
         } catch (...) {
-            detail::error("node failed in " + std::string(phase) + ": unknown exception");
-            exitCode = detail::exitCodeFor(phase, detail::Failure::OtherException);
+            exitCode = detail::endLifecycle(
+                phase, HYPHA_LIFECYCLE_FAILURE_EXCEPTION, HYPHA_STATUS_OK, "unknown exception"
+            );
         }
         // Read after the application is destroyed, to catch a failRun() from its destructor.
         if (failure.failed()) {
-            exitCode = detail::exitCodeFor(phase, failure.kind());
+            exitCode = detail::endLifecycle(phase, failure.kind());
         }
         return exitCode;
     }
@@ -250,7 +247,9 @@ int runNode(int argc, char** argv, std::string nodeName, Args&&... args)
     const bool tooManyArguments = argc > 2;
     if (tooManyArguments) {
         std::cerr << "usage: " << nodeName << " [parameter_file]\n";
-        return kExitUsage;
+        // A usage failure never restarts.
+        return detail::endLifecycle(HYPHA_LIFECYCLE_PHASE_ARGUMENTS, HYPHA_LIFECYCLE_FAILURE_USAGE)
+            .value_or(kExitUsage);
     }
     const std::string parameterFile = argc == 2 ? std::string(argv[1]) : std::string{};
 

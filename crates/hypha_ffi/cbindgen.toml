@@ -32,4 +32,10 @@ parse_deps = true
 include = ["hypha_node"]
 
 [export]
-include = ["HyphaCycleInputMode", "HyphaLogLevel", "HyphaNumberConstraint"]
+include = [
+  "HyphaCycleInputMode",
+  "HyphaLifecycleFailure",
+  "HyphaLifecyclePhase",
+  "HyphaLogLevel",
+  "HyphaNumberConstraint",
+]
