@@ -62,6 +62,9 @@ KANI = (
     "crates/hypha_time/src/proofs.rs",
     "scripts/kani.sh",
 )
+# The Cargo features that a package's tests need: the step harness of hypha_node is built only
+# with `testing`, and `-p hypha_node` alone does not turn it on.
+TEST_FEATURES = {"hypha_node": " --features testing"}
 CXX_SOURCE = re.compile(r"\.(c|cc|cpp|cxx|h|hh|hpp|ipp)$")
 
 
@@ -239,12 +242,15 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
         checks = True
 
     for package, why in sorted(whole.items()):
-        out.add(f"cargo nextest run --locked -p {package}", why)
+        out.add(f"cargo nextest run --locked -p {package}{TEST_FEATURES.get(package, '')}", why)
     for package, names in sorted(targets.items()):
         if package in whole:
             continue
         flags = " ".join(f"--test {n}" for n in sorted(names))
-        out.add(f"cargo nextest run --locked -p {package} {flags}", target_why[package])
+        out.add(
+            f"cargo nextest run --locked -p {package} {flags}{TEST_FEATURES.get(package, '')}",
+            target_why[package],
+        )
     dependents = sorted(
         info["name"]
         for info in workspace.values()

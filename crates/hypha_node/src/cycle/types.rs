@@ -226,3 +226,31 @@ pub(crate) enum DeadlineRequest {
     /// No wake-up.
     Clear,
 }
+
+/// Declaration of one input binding on a `HyphaStepCycle` (the `testing` feature).
+#[derive(Debug, Clone, Copy)]
+pub struct StepInputSpec<'a> {
+    /// Capture options (mode, max samples per step, optional/advisory health flag).
+    pub options: HyphaCycleBindingOptions,
+    /// Table name under `[ports.inputs.<name>]`, empty for an unnamed port.
+    pub port_name: &'a str,
+    /// Whether the port reads its topic from `[ports.inputs.<name>]`.
+    pub from_param: bool,
+    /// Whether the port is tagged `optionalTopic`.
+    pub optional_topic: bool,
+    /// Whether the port is tagged `unsupervised`.
+    pub unsupervised: bool,
+}
+
+/// Declaration of one output binding on a `HyphaStepCycle` (the `testing` feature).
+#[derive(Debug, Clone, Copy)]
+pub struct StepOutputSpec<'a> {
+    /// Maximum messages the output may send in one step (`perStep`).
+    pub max_messages_per_step: u32,
+    /// Table name under `[ports.outputs.<name>]`, empty for an unnamed output.
+    pub port_name: &'a str,
+    /// Whether the output reads its topic from `[ports.outputs.<name>]`.
+    pub from_param: bool,
+    /// Whether the output is tagged `optionalTopic`.
+    pub optional_topic: bool,
+}

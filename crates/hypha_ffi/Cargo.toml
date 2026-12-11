@@ -17,7 +17,9 @@ default = ["replay", "testing"]
 # Simulated time on /clock, the replay lockstep and the /clock driver. Without it each of
 # their C functions refuses with NotAvailable.
 replay = ["dep:hypha_replay"]
-testing = []
+# The headless step harness (`hypha::testing::StepHarness`). Without it each of its C functions
+# refuses with NotAvailable.
+testing = ["hypha_node/testing"]
 
 [dependencies]
 hypha_node = { path = "../hypha_node" }

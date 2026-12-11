@@ -14,8 +14,12 @@
 
 mod framework;
 
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+#[cfg(feature = "testing")]
+use std::sync::OnceLock;
+use std::sync::atomic::AtomicU64;
+#[cfg(feature = "testing")]
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 pub use framework::{
@@ -138,11 +142,13 @@ impl HostClock for SystemClock {
 /// The clocks of a caller that moves time itself, as the step harness does: the monotonic
 /// and the wall clock both read the value it last set, and a wait on it never sleeps.
 #[derive(Default)]
+#[cfg(feature = "testing")]
 pub struct ManualClock {
     nanos: AtomicI64,
     base: OnceLock<Instant>,
 }
 
+#[cfg(feature = "testing")]
 impl ManualClock {
     /// A clock that reads zero.
     #[must_use]
@@ -173,6 +179,7 @@ impl ManualClock {
     }
 }
 
+#[cfg(feature = "testing")]
 impl HostClock for ManualClock {
     fn steady(&self) -> hypha_time::Time {
         hypha_time::Time::from_nanos(self.nanos())

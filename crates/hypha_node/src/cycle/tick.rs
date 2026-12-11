@@ -695,9 +695,17 @@ fn send_output(
 ) -> Result<(), Error> {
     let (returned_at, step_nanos) = times;
     let output = outputs.get_mut(hypha_cycle::widen(index)).ok_or(Error::InvalidArgument)?;
+    #[cfg_attr(
+        not(feature = "testing"),
+        expect(
+            clippy::infallible_destructuring_match,
+            reason = "a vehicle build has only publishers"
+        )
+    )]
     let publisher = match output {
         CycleOutput::Publisher(publisher) => publisher,
         // In process memory a message stays as the step staged it: no frame, no stamp.
+        #[cfg(feature = "testing")]
         CycleOutput::Memory { enabled, sent } => {
             return match loan {
                 Some(OutputBuffer::Memory(bytes)) => {

@@ -335,3 +335,47 @@ impl From<node::CycleHealth> for HyphaCycleHealth {
         }
     }
 }
+
+/// One encoded payload slice passed into a headless step input.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HyphaStepPayload {
+    /// Serialized ROS 1 payload bytes; may be null only when `len` is 0.
+    pub data: *const u8,
+    /// Byte length of `data`.
+    pub len: usize,
+}
+
+/// Declaration of one input binding of a [`HyphaStepCycle`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HyphaStepInputSpec {
+    /// Capture options (mode, max samples per step, advisory/optional health flag).
+    pub options: HyphaCycleBindingOptions,
+    /// Table name under `[ports.inputs.<name>]`, `port_name_len` UTF-8 bytes; empty for none.
+    pub port_name: *const c_char,
+    /// Byte length of `port_name`.
+    pub port_name_len: usize,
+    /// 1 when the port reads its topic from `[ports.inputs.<name>]`, else 0.
+    pub from_param: u8,
+    /// 1 when the port is tagged `optionalTopic`, else 0.
+    pub optional_topic: u8,
+    /// 1 when the port is tagged `unsupervised`, else 0.
+    pub unsupervised: u8,
+}
+
+/// Declaration of one output binding of a [`HyphaStepCycle`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HyphaStepOutputSpec {
+    /// Maximum messages the output may send in one step (`perStep`).
+    pub max_messages_per_step: u32,
+    /// Table name under `[ports.outputs.<name>]`, `port_name_len` UTF-8 bytes; empty for none.
+    pub port_name: *const c_char,
+    /// Byte length of `port_name`.
+    pub port_name_len: usize,
+    /// 1 when the output reads its topic from `[ports.outputs.<name>]`, else 0.
+    pub from_param: u8,
+    /// 1 when the output is tagged `optionalTopic`, else 0.
+    pub optional_topic: u8,
+}

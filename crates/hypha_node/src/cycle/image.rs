@@ -233,6 +233,7 @@ pub fn emission_reserve<'view>(
                 Err(error) => return Err(latch(view, error)),
             }
         }
+        #[cfg(feature = "testing")]
         CycleOutput::Memory { .. } => {
             let mut bytes = Vec::new();
             if bytes.try_reserve_exact(len).is_err() {
@@ -280,6 +281,7 @@ pub fn emission_lend<'view>(
             CycleOutput::Publisher(publisher) => {
                 crate::loan::lend_frame(publisher, capacity).map(OutputBuffer::Loan)
             }
+            #[cfg(feature = "testing")]
             CycleOutput::Memory { .. } => {
                 let mut bytes = Vec::new();
                 bytes.try_reserve_exact(capacity).map_err(|_| Error::ResourceLimit)?;
@@ -483,6 +485,7 @@ fn history_reject(
 /// owned heap bytes in the in-memory output of a step harness.
 pub(crate) enum OutputBuffer {
     Loan(HyphaLoan),
+    #[cfg(feature = "testing")]
     Memory(Vec<u8>),
 }
 
@@ -490,6 +493,7 @@ impl OutputBuffer {
     pub(super) fn payload_mut(&mut self) -> Option<&mut [u8]> {
         match self {
             Self::Loan(loan) => loan.payload_mut(),
+            #[cfg(feature = "testing")]
             Self::Memory(bytes) => Some(bytes.as_mut_slice()),
         }
     }
@@ -497,6 +501,7 @@ impl OutputBuffer {
     pub(super) fn shrink(&mut self, len: usize) -> Result<(), Error> {
         match self {
             Self::Loan(loan) => crate::loan::loan_shrink(loan, len),
+            #[cfg(feature = "testing")]
             Self::Memory(bytes) => {
                 if len > bytes.len() {
                     return Err(Error::InvalidArgument);
@@ -507,11 +512,16 @@ impl OutputBuffer {
         }
     }
 
+    #[cfg_attr(
+        not(feature = "testing"),
+        expect(clippy::unnecessary_wraps, reason = "a vehicle build has only loans")
+    )]
     pub(crate) fn into_loan(self) -> Option<HyphaLoan> {
         match self {
             Self::Loan(loan) => Some(loan),
             // COVERAGE: a publisher output stages only transport loans; no step holds a
             // memory buffer where it wants a loan.
+            #[cfg(feature = "testing")]
             Self::Memory(_) => None,
         }
     }

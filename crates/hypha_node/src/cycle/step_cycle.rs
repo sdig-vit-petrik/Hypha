@@ -19,7 +19,7 @@ use super::source::{CycleInputSource, DrainClock, MemoryQueue, SourceLinks};
 use super::state::{CycleOutput, CycleSnapshots, CycleStep, binding_state};
 use super::tick::{Losses, StepEnv, begin_step, end_step, step_access};
 use super::types::{
-    DeadlineRequest, HyphaCycleBindingOptions, HyphaCycleInputMode, InputState, StepCall,
+    DeadlineRequest, HyphaCycleInputMode, InputState, StepCall, StepInputSpec, StepOutputSpec,
 };
 use crate::config::HyphaConfig;
 use crate::param_topic::{HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, optional_enabled};
@@ -30,34 +30,6 @@ use super::image::{EmissionView, ImageView};
 
 /// The maximum payload bytes an in-memory output accepts: unbounded in memory tests.
 const HEADLESS_MAX_PAYLOAD: usize = usize::MAX;
-
-/// Declaration of one input binding on a [`HyphaStepCycle`].
-#[derive(Debug, Clone, Copy)]
-pub struct StepInputSpec<'a> {
-    /// Capture options (mode, max samples per step, optional/advisory health flag).
-    pub options: HyphaCycleBindingOptions,
-    /// Table name under `[ports.inputs.<name>]`, empty for an unnamed port.
-    pub port_name: &'a str,
-    /// Whether the port reads its topic from `[ports.inputs.<name>]`.
-    pub from_param: bool,
-    /// Whether the port is tagged `optionalTopic`.
-    pub optional_topic: bool,
-    /// Whether the port is tagged `unsupervised`.
-    pub unsupervised: bool,
-}
-
-/// Declaration of one output binding on a [`HyphaStepCycle`].
-#[derive(Debug, Clone, Copy)]
-pub struct StepOutputSpec<'a> {
-    /// Maximum messages the output may send in one step (`perStep`).
-    pub max_messages_per_step: u32,
-    /// Table name under `[ports.outputs.<name>]`, empty for an unnamed output.
-    pub port_name: &'a str,
-    /// Whether the output reads its topic from `[ports.outputs.<name>]`.
-    pub from_param: bool,
-    /// Whether the output is tagged `optionalTopic`.
-    pub optional_topic: bool,
-}
 
 /// A headless cycle for step tests: real capture, outputs and deadlines with no bus.
 pub struct HyphaStepCycle {
@@ -150,9 +122,11 @@ impl HyphaStepCycle {
         } else {
             (None, runtime.add_disabled_binding(options).map_err(Error::from)?)
         };
-        let queue = enabled.then(MemoryQueue::default);
-        let source =
-            CycleInputSource::new(SourceLinks::detached(), None, queue, history, String::new());
+        let mut source =
+            CycleInputSource::new(SourceLinks::detached(), None, history, String::new());
+        if enabled {
+            source = source.with_queue(MemoryQueue::default());
+        }
         self.step.inputs.push(Arc::new(source));
         self.step.input_options.push(spec.options);
         self.step.port_names.push(spec.port_name.to_owned());

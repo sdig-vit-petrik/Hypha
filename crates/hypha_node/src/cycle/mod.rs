@@ -6,6 +6,7 @@ pub mod registration;
 pub mod source;
 pub(crate) use source::DrainClock;
 pub mod state;
+#[cfg(feature = "testing")]
 pub mod step_cycle;
 pub mod tick;
 pub mod types;
@@ -28,7 +29,8 @@ pub use types::{
     CycleHealth, CycleState, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
     HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP, HyphaClockDriverOptions,
     HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaCycleTime, HyphaStep,
-    HyphaSupervisionLimits, InputCapture, InputState, InputVerdict, Loss, Transport,
+    HyphaSupervisionLimits, InputCapture, InputState, InputVerdict, Loss, StepInputSpec,
+    StepOutputSpec, Transport,
 };
 
 pub(crate) use source::CycleInputSource;
@@ -38,7 +40,8 @@ pub use state::{Cycle, DriverSetup};
 pub use state::{
     CycleId, CycleSnapshots, cycle_expect_participant, cycle_set_clock_driver, cycle_state,
 };
-pub use step_cycle::{HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create};
+#[cfg(feature = "testing")]
+pub use step_cycle::{HyphaStepCycle, step_cycle_create};
 pub use tick::{StepStart, cycle_step_access, cycle_step_close, cycle_step_open, cycle_tick};
 pub(crate) use tick::{report_time_base, step_begin, step_end};
 pub(crate) use types::StepCall;

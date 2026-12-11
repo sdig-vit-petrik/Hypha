@@ -8,7 +8,7 @@ use super::registration::Cycle;
 use crate::status::Error;
 use crate::subscriber::HyphaSubscriber;
 use crate::waitset::{HyphaWaitSet, WaitSetShared};
-use hypha_cycle::{ReplayFidelity, SampleOrigin};
+use hypha_cycle::ReplayFidelity;
 
 /// The clock a drain serves, which decides how much it takes and what it keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +19,7 @@ pub(crate) enum DrainClock {
     Simulated,
     /// A step of a caller that moves time itself (the step harness), at this framework
     /// time: an in-memory queue releases the samples stamped up to it.
+    #[cfg(feature = "testing")]
     Step(u64),
 }
 
@@ -58,6 +59,7 @@ pub(crate) struct CycleInputSource {
     /// The receiver this source drains, owned here. `None` for an unwired input.
     pub(crate) subscriber: Option<Arc<HyphaSubscriber>>,
     /// The samples a caller feeds this source in process memory, instead of a subscriber.
+    #[cfg(feature = "testing")]
     queue: Option<MemoryQueue>,
     pub(crate) history: Option<Arc<Mutex<hypha_cycle::CycleHistory>>>,
     pub(crate) topic: String,
@@ -94,14 +96,17 @@ pub(crate) struct CycleInputSource {
 
 /// Samples a caller feeds an input in process memory (the step harness): each waits until
 /// the time of a step reaches its send stamp, then a drain puts it into the history.
+#[cfg(feature = "testing")]
 #[derive(Default)]
 pub(crate) struct MemoryQueue(Mutex<VecDeque<QueuedSample>>);
 
+#[cfg(feature = "testing")]
 struct QueuedSample {
     payload: Vec<u8>,
     sent_nanos: u64,
 }
 
+#[cfg(feature = "testing")]
 impl MemoryQueue {
     /// Drop every sample no step has taken yet.
     pub(crate) fn clear(&self) {
@@ -136,6 +141,7 @@ impl SourceLinks {
     }
 
     /// The links of a source that has no node: a fresh identity.
+    #[cfg(feature = "testing")]
     pub(super) fn detached() -> Self {
         Self {
             waitset: Weak::new(),
@@ -195,11 +201,10 @@ fn origin_of(frame: &hypha_wire::frame::ParsedFrame<'_>) -> hypha_cycle::SampleO
 }
 
 impl CycleInputSource {
-    /// A source that reads `subscriber` or, with none, `queue`, into `history`.
+    /// A source that reads `subscriber` into `history`.
     pub(super) fn new(
         links: SourceLinks,
         subscriber: Option<Arc<HyphaSubscriber>>,
-        queue: Option<MemoryQueue>,
         history: Option<Arc<Mutex<hypha_cycle::CycleHistory>>>,
         topic: String,
     ) -> Self {
@@ -208,7 +213,8 @@ impl CycleInputSource {
             created_on: links.created_on,
             clock: links.clock,
             subscriber,
-            queue,
+            #[cfg(feature = "testing")]
+            queue: None,
             history,
             topic,
             fidelity: Mutex::new(ReplayFidelity::default()),
@@ -226,7 +232,15 @@ impl CycleInputSource {
         }
     }
 
+    /// This source, read from `queue` in process memory.
+    #[cfg(feature = "testing")]
+    pub(super) fn with_queue(mut self, queue: MemoryQueue) -> Self {
+        self.queue = Some(queue);
+        self
+    }
+
     /// The in-memory queue of this source, if a caller feeds it.
+    #[cfg(feature = "testing")]
     pub(crate) fn queue(&self) -> Option<&MemoryQueue> {
         self.queue.as_ref()
     }
@@ -247,6 +261,7 @@ impl CycleInputSource {
 
     /// Drain this physical subscriber into its shared history, for `clock`.
     pub(crate) fn drain(&self, clock: DrainClock) -> Result<(), Error> {
+        #[cfg(feature = "testing")]
         if let Some(queue) = self.queue.as_ref() {
             return self.drain_queue(queue, clock);
         }
@@ -327,6 +342,7 @@ impl CycleInputSource {
     ///
     /// # Errors
     /// `InvalidState` for a clock that is no step of the caller that feeds the queue.
+    #[cfg(feature = "testing")]
     fn drain_queue(&self, queue: &MemoryQueue, clock: DrainClock) -> Result<(), Error> {
         let (DrainClock::Step(now), Some(history)) = (clock, self.history.as_ref()) else {
             return Err(Error::InvalidState);
@@ -343,7 +359,7 @@ impl CycleInputSource {
                 &sample.payload,
                 sample.sent_nanos,
                 sample.sent_nanos,
-                SampleOrigin::default(),
+                hypha_cycle::SampleOrigin::default(),
             );
         }
         *queued = waiting;
@@ -565,8 +581,7 @@ fn add_input_source(
     checked: CheckedSource<'_>,
 ) -> HyphaInputSource {
     let CheckedSource { history, topic, mut input_sources } = checked;
-    let inner =
-        Arc::new(CycleInputSource::new(SourceLinks::of(set), subscriber, None, history, topic));
+    let inner = Arc::new(CycleInputSource::new(SourceLinks::of(set), subscriber, history, topic));
     input_sources.push(Arc::downgrade(&inner));
     HyphaInputSource { inner }
 }

@@ -3,14 +3,18 @@
 //! Without it, as in a vehicle build (`--no-default-features`), each function still links
 //! and refuses with `NotAvailable` before it reads an argument: one header serves both.
 
-use std::os::raw::c_char;
-
 use crate::HyphaStatus;
-use crate::cycle::HyphaCycleBindingOptions;
+use crate::cycle::{HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload};
 use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
-use hypha_node::safe::{
-    HyphaConfig, HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create,
-};
+#[cfg(feature = "testing")]
+pub use hypha_node::safe::HyphaStepCycle;
+#[cfg(feature = "testing")]
+use hypha_node::safe::step_cycle_create;
+use hypha_node::safe::{HyphaConfig, StepInputSpec, StepOutputSpec};
+#[cfg(not(feature = "testing"))]
+pub use off::HyphaStepCycle;
+#[cfg(not(feature = "testing"))]
+use off::step_cycle_create;
 
 use crate::boundary::{
     borrow_bytes, borrow_slice, borrow_str, flag, handle_mut, handle_ref, read_in, require_size,
@@ -21,15 +25,77 @@ use hypha_node::last_error::refuse;
 
 /// Refuse every call of a library built without the step harness (the `testing` feature),
 /// and say why.
+#[cfg(not(feature = "testing"))]
 pub(crate) fn harness() -> Result<(), HyphaStatus> {
-    if cfg!(feature = "testing") {
-        Ok(())
-    } else {
-        // COVERAGE: `cfg!(feature = "testing")` is fixed when the library is built, and every test build enables it, so the refusal of a library built without it never runs in a test.
-        Err(hypha_node::last_error::refuse(
-            HyphaStatus::NotAvailable,
-            "the step harness is refused: this library is built without the testing feature",
-        ))
+    Err(refuse(
+        HyphaStatus::NotAvailable,
+        "the step harness is refused: this library is built without the testing feature",
+    ))
+}
+
+/// A library with the step harness takes every call.
+#[cfg(feature = "testing")]
+#[expect(clippy::unnecessary_wraps, reason = "the call of a build without the harness")]
+pub(crate) const fn harness() -> Result<(), HyphaStatus> {
+    Ok(())
+}
+
+/// The step harness of a build without the `testing` feature: the same Rust signatures as
+/// `hypha_node::safe::HyphaStepCycle`, each refusing with `NotAvailable`. `harness()` refuses
+/// every C call first, so no handle exists and none of these runs.
+#[cfg(not(feature = "testing"))]
+mod off {
+    use hypha_node::InputState;
+    use hypha_node::safe::{
+        EmissionView, Error, HyphaConfig, ImageView, StepInputSpec, StepOutputSpec,
+    };
+
+    /// The step cycle of a library built without the `testing` feature: it has no state.
+    /// cbindgen:ignore
+    pub struct HyphaStepCycle(());
+
+    pub(crate) fn step_cycle_create(
+        _config: Option<&HyphaConfig>,
+        _triggered: bool,
+    ) -> HyphaStepCycle {
+        HyphaStepCycle(())
+    }
+
+    /// Stub methods: one line each, `name(argument types) -> result`.
+    macro_rules! refusals {
+        ($($name:ident($($arg:ty),*) -> $result:ty;)+) => {
+            impl HyphaStepCycle {
+                $(pub(crate) fn $name(&self, $(_: $arg),*) -> $result { Err(Error::NotAvailable) })+
+            }
+        };
+    }
+
+    refusals! {
+        bind_input(StepInputSpec<'_>) -> Result<(u32, bool), Error>;
+        bind_output(StepOutputSpec<'_>) -> Result<(u32, bool), Error>;
+        deliver_input(u32, &[&[u8]], i64) -> Result<i64, Error>;
+        set_input_usable(u32, &[&[u8]]) -> Result<InputState, Error>;
+        set_input_stale(u32) -> Result<InputState, Error>;
+        set_input_never_arrived(u32) -> Result<InputState, Error>;
+        set_input_stagnant(u32, bool) -> Result<InputState, Error>;
+        input_silence_nanos(u32) -> Result<i64, Error>;
+        sent_outputs(u32) -> Result<&[Vec<u8>], Error>;
+        begin(i64) -> Result<bool, Error>;
+        end(Result<(), Error>) -> Result<(), Error>;
+    }
+
+    #[expect(clippy::unused_self, reason = "a stub reads nothing")]
+    impl HyphaStepCycle {
+        pub(crate) fn deadline(&self) -> Option<i64> {
+            None
+        }
+
+        pub(crate) fn access<R>(
+            &self,
+            _: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
+        ) -> Result<R, Error> {
+            Err(Error::NotAvailable)
+        }
     }
 }
 
@@ -47,50 +113,6 @@ unsafe fn write_pair(
     unsafe { write_out(out_index, index) }?;
     // SAFETY: as above.
     unsafe { write_out(out_enabled, enabled) }
-}
-
-/// One encoded payload slice passed into a headless step input.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct HyphaStepPayload {
-    /// Serialized ROS 1 payload bytes; may be null only when `len` is 0.
-    pub data: *const u8,
-    /// Byte length of `data`.
-    pub len: usize,
-}
-
-/// Declaration of one input binding of a [`HyphaStepCycle`].
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct HyphaStepInputSpec {
-    /// Capture options (mode, max samples per step, advisory/optional health flag).
-    pub options: HyphaCycleBindingOptions,
-    /// Table name under `[ports.inputs.<name>]`, `port_name_len` UTF-8 bytes; empty for none.
-    pub port_name: *const c_char,
-    /// Byte length of `port_name`.
-    pub port_name_len: usize,
-    /// 1 when the port reads its topic from `[ports.inputs.<name>]`, else 0.
-    pub from_param: u8,
-    /// 1 when the port is tagged `optionalTopic`, else 0.
-    pub optional_topic: u8,
-    /// 1 when the port is tagged `unsupervised`, else 0.
-    pub unsupervised: u8,
-}
-
-/// Declaration of one output binding of a [`HyphaStepCycle`].
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct HyphaStepOutputSpec {
-    /// Maximum messages the output may send in one step (`perStep`).
-    pub max_messages_per_step: u32,
-    /// Table name under `[ports.outputs.<name>]`, `port_name_len` UTF-8 bytes; empty for none.
-    pub port_name: *const c_char,
-    /// Byte length of `port_name`.
-    pub port_name_len: usize,
-    /// 1 when the output reads its topic from `[ports.outputs.<name>]`, else 0.
-    pub from_param: u8,
-    /// 1 when the output is tagged `optionalTopic`, else 0.
-    pub optional_topic: u8,
 }
 
 /// Create a headless cycle for a step test, with no node and no bus. `config` is null or a

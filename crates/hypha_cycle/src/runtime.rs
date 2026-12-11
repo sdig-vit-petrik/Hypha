@@ -4,6 +4,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 mod emission;
+#[cfg(feature = "testing")]
 mod headless;
 mod triggers;
 pub use emission::EmissionBudget;
