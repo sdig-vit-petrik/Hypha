@@ -40,7 +40,9 @@ mix two lines in one domain.
 
 macOS 14.4 or later is a development platform with no guarantee. `.github/workflows/ci.yml` defines the
 gate on amd64 for pushes and pull requests, and a nightly run of the arm64 C++ suite and the
-qualification. CI minutes are limited, so the workflow is switched off and the owner
+qualification. A draft pull request runs no gate; marking it ready runs it. A change of
+files under `docs/` and `*.md` files alone runs `check.sh` and skips `test.sh` and the
+macOS build. CI minutes are limited, so the workflow is switched off and the owner
 enables it for a run; the gate that counts is the local one, `./check.sh` and
 `./test.sh --clean`, in the builder image.
 

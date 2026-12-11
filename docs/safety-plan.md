@@ -22,7 +22,7 @@ Readers: an assessor, and anyone who changes how hypha is built, checked or rele
 |---|---|---|
 | Requirement | Every requirement has an ID, a class and a method in [requirements-specification.md](requirements-specification.md), and an entry in [traceability.toml](traceability.toml) | `scripts/traceability.py render --verify` in `./check.sh` |
 | Failure analysis | Each failure mode of class C, R or F maps to a safety requirement ([failure-analysis.md](failure-analysis.md)) | the same check |
-| Issue | Every change has a GitHub issue ([release-policy.md](release-policy.md) §7) | `.githooks/commit-msg` refuses a commit without `Refs #N` or `Fixes #N` |
+| Issue | Every change has a GitHub issue ([release-policy.md](release-policy.md) §7) | `.githooks/commit-msg` refuses a commit without `Refs #N` or `Fixes #N`; the CI job `pr-size` runs it over every commit of a pull request |
 | Branch | One branch per issue, cut from `develop`, named `<type>/<issue>-<slug>` | `.githooks/pre-commit` refuses commits on `main`; the agent hooks refuse a push to `main` or `develop` (`scripts/agent-hooks/README.md`) |
 | Pull request | A draft first; its body has the sections of `.github/PULL_REQUEST_TEMPLATE.md`, which name the checks run and those not run | the agent hooks refuse a body without the sections; the CI job `pr-size` limits the size of a change |
 | Merge | The owner merges a pull request into `develop`. `main` takes merges from `develop` only | the ruleset on `main` and the CI job `source-branch` ([release-policy.md](release-policy.md) §7) |
