@@ -1,6 +1,7 @@
 // EndpointManager (#636): routes added and removed between runFor() slices, and the
 // supervision of an outgoing route's bus input on the simulated clock.
 
+#include "hypha/application_node.h"
 #include "hypha/raw_publisher.h"
 #include "hypha_gateway/bridge.h"
 #include "hypha_gateway/endpoint_manager.h"
@@ -13,8 +14,12 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <filesystem>
+#include <fstream>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 using gateway_test::Collector;
 
@@ -214,18 +219,117 @@ TEST(RunGateway, RefusesBadArgumentsAndMissingManifestWithoutThrowing)
     char  missing[] = "/nonexistent/gateway.toml";
     char* noArgs[] = {prog};
     EXPECT_EQ(
-        hypha::gateway::runGateway(1, noArgs, "test_gateway", hypha::gateway::udpBridge()), 2
+        hypha::gateway::runGateway(1, noArgs, "test_gateway", hypha::gateway::udpBridge()),
+        hypha::kExitUsage
     );
     char* withMissing[] = {prog, missing};
     EXPECT_EQ(
-        hypha::gateway::runGateway(2, withMissing, "test_gateway", hypha::gateway::udpBridge()), 1
+        hypha::gateway::runGateway(2, withMissing, "test_gateway", hypha::gateway::udpBridge()),
+        hypha::kExitConfiguration
     );
     EXPECT_EQ(
         hypha::gateway::runGateway(
             2, withMissing, "test_gateway", std::vector<hypha::gateway::BridgeFactory>{}
         ),
-        1
+        hypha::kExitConfiguration
     );
+}
+
+namespace {
+
+/// A bridge for the endpoint kind `scripted` whose first route either is refused with
+/// @p refusal, or is accepted and ends the run: the run is then clean, at no time limit.
+class ScriptedBridge final : public hypha::gateway::Bridge
+{
+  public:
+    explicit ScriptedBridge(std::optional<hypha::Status> refusal) : refusal(refusal)
+    {
+    }
+
+    std::string_view kind() const override
+    {
+        return "scripted";
+    }
+
+    std::expected<hypha::gateway::RouteId, hypha::fieldbus::Error>
+    add(const hypha::fieldbus::Route& route) override
+    {
+        if (this->refusal) {
+            return std::unexpected(hypha::gateway::routeError(route, *this->refusal, "refused"));
+        }
+        hypha::requestStop();
+        return hypha::gateway::RouteId{1};
+    }
+
+    bool remove(hypha::gateway::RouteId) override
+    {
+        return true;
+    }
+
+    void cycle() override
+    {
+    }
+
+    hypha::HealthCheck health() const override
+    {
+        return hypha::gateway::makeHealthCheck(
+            "bridge/scripted", hypha::gateway::HealthLevel::Ok, "ok"
+        );
+    }
+
+  private:
+    std::optional<hypha::Status> refusal;
+};
+
+/// runGateway() over a manifest of one `scripted` route, with a bridge of @p refusal, or with a
+/// factory that fails with @p factoryRefusal.
+int runScripted(std::optional<hypha::Status> refusal, std::optional<hypha::Status> factoryRefusal)
+{
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "gateway_scripted.toml";
+    {
+        std::ofstream file(path);
+        file << "[cycle]\nrate_hz = 100\n\n[[routes]]\nname = \"scripted\"\ndirection = \"in\"\n"
+                "shm_topic = \"/scripted\"\nendpoint = { kind = \"scripted\" }\n";
+    }
+    const std::string file = path.string();
+    std::vector<char> program{'g', 'w', '\0'};
+    std::vector<char> manifestPath(file.begin(), file.end());
+    manifestPath.push_back('\0');
+    std::array<char*, 2>                argv{program.data(), manifestPath.data()};
+    const hypha::gateway::BridgeFactory factory =
+        [refusal, factoryRefusal](
+            hypha::gateway::EndpointManager&
+        ) -> std::expected<std::unique_ptr<hypha::gateway::Bridge>, hypha::fieldbus::Error> {
+        if (factoryRefusal) {
+            return std::unexpected(hypha::fieldbus::Error{*factoryRefusal, "no driver"});
+        }
+        return std::make_unique<ScriptedBridge>(refusal);
+    };
+    const int exitCode = hypha::gateway::runGateway(2, argv.data(), "test_gateway", factory);
+    std::filesystem::remove(path);
+    return exitCode;
+}
+
+}  // namespace
+
+TEST(RunGateway, EndsWithTheExitClassOfTheFailure)
+{
+    using hypha::Status;
+    // A clean stop.
+    EXPECT_EQ(runScripted(std::nullopt, std::nullopt), hypha::kExitClean);
+    // A refused route or bridge is a configuration, which a restart cannot fix.
+    testing::internal::CaptureStderr();
+    EXPECT_EQ(runScripted(Status::InvalidArgument, std::nullopt), hypha::kExitConfiguration);
+    // The library words the reason: the phase that ended, then the route's text.
+    EXPECT_NE(
+        testing::internal::GetCapturedStderr().find("node failed in setup: route `scripted`"),
+        std::string::npos
+    );
+    EXPECT_EQ(runScripted(std::nullopt, Status::InvalidArgument), hypha::kExitConfiguration);
+    // The OS refusing a socket or a driver may pass: the supervisor restarts.
+    EXPECT_EQ(runScripted(Status::Backend, std::nullopt), hypha::kExitRuntime);
+    EXPECT_EQ(runScripted(std::nullopt, Status::Backend), hypha::kExitRuntime);
 }
 
 TEST_F(Endpoints, ACustomTransportBridgeUsesEndpointParamsAndFieldAddresses)

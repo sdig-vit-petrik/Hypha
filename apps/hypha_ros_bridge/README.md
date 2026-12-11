@@ -68,6 +68,15 @@ Start it with:
 cargo run -p hypha_ros_bridge -- --master-uri http://localhost:11311
 ```
 
+## Exit codes
+
+The bridge exits with the classes of every node ([running.md](../../docs/tools/running.md)): 0 after a
+clean stop or `--help`, 2 for a malformed command line, 78 for an empty `--master-uri` or
+`--node-name` (a supervisor does not restart it), and 70 for any failure of a run: no ROS master, a lost
+worker, a bus error. A backward `/clock` ends the run with 70, because the bridge cannot rebuild its ROS
+node, its runtime and its threads in place; a supervisor restarts it. The bridge has no parameter file,
+so there is no unread-key check.
+
 ## Manual ROS 1 end-to-end test
 
 This test needs ROS 1 Noetic and is not part of CI.

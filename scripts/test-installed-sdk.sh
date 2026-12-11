@@ -402,8 +402,8 @@ EOF_GATEWAY
   "${WORK_DIR}/gateway/custom_gateway" /nonexistent/manifest.toml >/dev/null 2>&1
   readonly GW_MISSING=$?
   set -e
-  if [ "${GW_USAGE}" -ne 2 ] || [ "${GW_MISSING}" -ne 1 ]; then
-    echo "ERROR: custom_gateway returned usage=${GW_USAGE} missing=${GW_MISSING}, expected 2 and 1." >&2
+  if [ "${GW_USAGE}" -ne 2 ] || [ "${GW_MISSING}" -ne 78 ]; then
+    echo "ERROR: custom_gateway returned usage=${GW_USAGE} missing=${GW_MISSING}, expected 2 and 78." >&2
     exit 1
   fi
 fi

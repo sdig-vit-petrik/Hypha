@@ -124,6 +124,11 @@ The node's exit code decides before the restart policy does:
 A systemd unit that runs a node directly gets the same rules with `RestartPreventExitStatus=78`.
 A backward `/clock` ends no process: `runNode` builds the node again in place. The library picks the
 code for a C++ and a Rust node alike (`hypha_lifecycle_end`, [calls.md](../interface-specification/calls.md)).
+The gateway (`bus_udp_bridge` and `hypha::gateway`, [gateway.md](../gateway.md)) builds itself again
+in place and exits with the same codes, 2 for wrong arguments. `hypha_ros_bridge` gives 2 for a
+malformed command line, 78 for an empty master URI or node name and 70 for any failure of a run.
+It cannot rebuild its ROS node and threads in place, so a backward `/clock` ends it with 70 and the
+supervisor starts it again.
 
 Signals: each node runs in its own process group, so `Ctrl-c` in a window reaches only the
 supervisor, which stops that unit without a restart. SIGTERM, SIGINT and SIGHUP to the supervisor send one

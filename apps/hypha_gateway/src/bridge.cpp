@@ -1,11 +1,13 @@
 #include "hypha_gateway/bridge.h"
 
+#include "hypha/application_node.h"
 #include "hypha/node.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -21,11 +23,6 @@ constexpr size_t   MAX_REPORTED_CHECKS = 64;
 void report(const char* name, const std::string& reason)
 {
     static_cast<void>(std::fprintf(stderr, "%s: %s\n", name, reason.c_str()));
-}
-
-void report(const char* name, const fieldbus::Error& error)
-{
-    report(name, error.reason);
 }
 
 Bridge* findBridge(const std::vector<std::unique_ptr<Bridge>>& bridges, std::string_view kind)
@@ -217,51 +214,93 @@ std::vector<hypha::HealthCheck> collectGatewayHealth(
     return checks;
 }
 
-int runGateway(int argc, char** argv, const char* name, const std::vector<BridgeFactory>& factories)
+namespace {
+
+/// The exit code for a failure that ended @p phase: the library decides, as for runNode().
+int endedBy(HyphaLifecyclePhase phase, HyphaLifecycleFailure failure, const std::string& what = {})
 {
-    if (argc < 2 || argc > 3) {
-        static_cast<void>(std::fprintf(stderr, "usage: %s <manifest.toml> [node name]\n", name));
-        return 2;
+    // Only a run that ended can ask for a restart, and that goes through endedRun().
+    return hypha::endLifecycle(phase, failure, HYPHA_STATUS_OK, what).value_or(hypha::kExitRuntime);
+}
+
+/// The exit code for a refused manifest, bridge or route. An OS refusal (a socket, a driver) can
+/// pass on its own and is an exception that escaped; any other status is a configuration.
+int refused(HyphaLifecyclePhase phase, const fieldbus::Error& error)
+{
+    return endedBy(
+        phase,
+        error.status == Status::Backend ? HYPHA_LIFECYCLE_FAILURE_EXCEPTION
+                                        : HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR,
+        error.reason
+    );
+}
+
+/// The exit code of a run that ended, or nothing when simulated time went back.
+std::optional<int> endedRun(const char* name, const RunResult& result)
+{
+    const ::HyphaStatus status =
+        result.ok() ? HYPHA_STATUS_OK
+                    : (result.status().ok() ? HYPHA_STATUS_BACKEND
+                                            : static_cast<::HyphaStatus>(result.status()));
+    const std::optional<int> exitCode =
+        hypha::endLifecycle(HYPHA_LIFECYCLE_PHASE_RUN, HYPHA_LIFECYCLE_FAILURE_RUN_ENDED, status);
+    if (exitCode && *exitCode != hypha::kExitClean) {
+        report(name, "the run failed: " + std::string(result.status().name()));
     }
-    if (factories.empty()) {
-        report(name, "no bridge was registered");
-        return 1;
-    }
-    std::expected<fieldbus::Manifest, fieldbus::Error> manifest = fieldbus::Manifest::load(argv[1]);
-    if (!manifest.has_value()) {
-        report(name, manifest.error());
-        return 1;
-    }
+    return exitCode;
+}
+
+/// One life of the gateway: join the bus, build every bridge, bind the routes and run.
+/// @return The exit code, or nothing when simulated time went back and the caller builds the
+///         gateway again in this process, as runNode() does.
+std::optional<int> serveOnce(
+    const char*                       name,
+    const char*                       manifestPath,
+    const char*                       nodeName,
+    const fieldbus::Manifest*         manifest,
+    const std::vector<BridgeFactory>& factories
+)
+{
+    HyphaLifecyclePhase phase = HYPHA_LIFECYCLE_PHASE_NODE_CREATION;
     try {
-        hypha::Node                          node(argc == 3 ? argv[2] : name);
+        hypha::Node node(nodeName);
+        phase = HYPHA_LIFECYCLE_PHASE_SETUP;
         EndpointManager                      endpoints(*manifest);
         std::vector<std::unique_ptr<Bridge>> bridges;
         bridges.reserve(factories.size());
         for (const BridgeFactory& factory : factories) {
             if (!factory) {
-                report(name, "an empty bridge factory was registered");
-                return 1;
+                return endedBy(
+                    phase,
+                    HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR,
+                    "an empty bridge factory was registered"
+                );
             }
             std::expected<std::unique_ptr<Bridge>, fieldbus::Error> built = factory(endpoints);
             if (!built.has_value()) {
-                report(name, built.error());
-                return 1;
+                return refused(phase, built.error());
             }
             if (*built == nullptr) {
-                report(name, "a bridge factory returned no bridge");
-                return 1;
+                return endedBy(
+                    phase,
+                    HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR,
+                    "a bridge factory returned no bridge"
+                );
             }
             if ((*built)->kind().empty()) {
-                report(name, "a bridge returned an empty endpoint kind");
-                return 1;
+                return endedBy(
+                    phase,
+                    HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR,
+                    "a bridge returned an empty endpoint kind"
+                );
             }
             if (findBridge(bridges, (*built)->kind()) != nullptr) {
-                report(
-                    name,
+                return endedBy(
+                    phase,
+                    HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR,
                     "two bridges registered for endpoint kind `" + std::string((*built)->kind())
                         + "`"
                 );
-                return 1;
             }
             bridges.push_back(std::move(*built));
         }
@@ -280,13 +319,16 @@ int runGateway(int argc, char** argv, const char* name, const std::vector<Bridge
             pending.push_back(PendingRoute{.bridge = bridge, .route = &route});
         }
         if (pending.empty()) {
-            report(name, std::string(argv[1]) + " has no route for any registered bridge");
-            return 1;
+            return endedBy(
+                phase,
+                HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR,
+                std::string(manifestPath) + " has no route for any registered bridge"
+            );
         }
         if (auto initial = bindPendingRoutes(pending); !initial.has_value()) {
-            report(name, initial.error());
-            return 1;
+            return refused(phase, initial.error());
         }
+        phase = HYPHA_LIFECYCLE_PHASE_RUN;
         const int64_t        period = 1'000'000'000 / static_cast<int64_t>(manifest->rateHz());
         std::vector<Bridge*> running;
         running.reserve(bridges.size());
@@ -314,30 +356,64 @@ int runGateway(int argc, char** argv, const char* name, const std::vector<Bridge
             const RunResult slice = node.runFor(Duration::fromMillis(100));
             if (!slice.ok()) {
                 static_cast<void>(hypha::reportChecks(GATEWAY_HEALTH_OWNER, {}));
-                return 1;
+                return endedRun(name, slice);
             }
             if (!hypha::ok()) {
                 break;
             }
             std::expected<size_t, fieldbus::Error> bound = bindPendingRoutes(pending);
             if (!bound.has_value()) {
-                report(name, bound.error());
                 static_cast<void>(hypha::reportChecks(GATEWAY_HEALTH_OWNER, {}));
-                return 1;
+                return refused(phase, bound.error());
             }
             if (*bound > 0) {
                 publishHealth();
             }
         }
-        bool ok = true;
+        std::optional<int> exitCode = hypha::kExitClean;
         if (hypha::ok()) {
-            ok = node.run().ok();
+            exitCode = endedRun(name, node.run());
         }
         static_cast<void>(hypha::reportChecks(GATEWAY_HEALTH_OWNER, {}));
-        return ok ? 0 : 1;
+        return exitCode;
+    } catch (const hypha::ConfigError& error) {
+        return endedBy(phase, HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR, error.what());
     } catch (const std::exception& error) {
-        report(name, error.what());
-        return 1;
+        return endedBy(phase, HYPHA_LIFECYCLE_FAILURE_EXCEPTION, error.what());
+    }
+}
+
+}  // namespace
+
+int runGateway(int argc, char** argv, const char* name, const std::vector<BridgeFactory>& factories)
+{
+    if (argc < 2 || argc > 3) {
+        static_cast<void>(std::fprintf(stderr, "usage: %s <manifest.toml> [node name]\n", name));
+        return endedBy(HYPHA_LIFECYCLE_PHASE_ARGUMENTS, HYPHA_LIFECYCLE_FAILURE_USAGE);
+    }
+    if (factories.empty()) {
+        return endedBy(
+            HYPHA_LIFECYCLE_PHASE_SETUP,
+            HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR,
+            "no bridge was registered"
+        );
+    }
+    const std::expected<fieldbus::Manifest, fieldbus::Error> manifest =
+        fieldbus::Manifest::load(argv[1]);
+    if (!manifest.has_value()) {
+        return endedBy(
+            HYPHA_LIFECYCLE_PHASE_CONFIGURATION_LOADING,
+            HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR,
+            manifest.error().reason
+        );
+    }
+    while (true) {
+        const std::optional<int> exitCode =
+            serveOnce(name, argv[1], argc == 3 ? argv[2] : name, &*manifest, factories);
+        if (exitCode) {
+            return *exitCode;
+        }
+        report(name, "simulated time went back; starting the gateway again in this process");
     }
 }
 

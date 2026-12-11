@@ -54,6 +54,13 @@ loading*, *application construction* (read and validate `hypha::config()` here; 
 failure logs `node failed in <phase>: <what>`. The library writes that line and picks the code
 (`hypha_lifecycle_end`), so a Rust node exits alike (`hypha_sdk::lifecycle`).
 
+A program with its own `main()` ends the same way with `hypha::endLifecycle(phase, failure, status,
+what)` (`hypha/application_node.h`), which `runNode` calls too. It takes a `HyphaLifecyclePhase` and a
+`HyphaLifecycleFailure`, logs the line above for `HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR` and
+`HYPHA_LIFECYCLE_FAILURE_EXCEPTION`, and returns the exit code, or nothing for a run that ended with
+`ClockRewound`: build the node again then. `status` is read for `HYPHA_LIFECYCLE_FAILURE_RUN_ENDED`
+only. `hypha_gateway` does this.
+
 Exit codes (0, 2, 70, 78; `hypha/application_node.h`; restarts: tools.md, `hypha launch`):
 
 - 78, a refused configuration: a `hypha::ConfigError` (a `ParameterError` among them) thrown from
