@@ -78,10 +78,23 @@ Usage below counts files outside tests in the first application built on hypha (
 
 ### 3.2 Callback endpoints
 
-Kept beside cycles (decided 2026-11-08). Rule: **a cycle when the node's work is a step
-over its inputs at a rate, or on each sample of one or several inputs (a triggered
-cycle, #138, #206); a callback when the node owns worker threads, or in a tool or a shim
-of a ROS client library.**
+Callbacks stay beside cycles (owner decision 2026-12-11, #661, option B; the rule of
+2026-11-08 stands). One component type would not reach one way to run code: hardware
+drivers need `Node::advertise` and `stopToken()` from their own threads. Pick the shape by
+the work:
+
+| The work is | Shape | Where |
+|---|---|---|
+| A call at a fixed rate that owns no inputs | `Node::timer` | §3.2 |
+| One handler per arriving message, or a tool, a test probe or a shim of a ROS client library | `Node::subscribe<T>()` in an `ApplicationNode` | §3.2 |
+| A driver with threads of its own (vendor SDK, serial port) that publishes from them | `ApplicationNode`, `Node::advertise`, `stopToken()` | §3.1, §3.2 |
+| A step over inputs at a rate | `CycleNode`, rate `rate_hz` of `[cycle]` | §3.3 |
+| A step on each sample of one or several inputs | `Cycle::setTrigger` in a `CycleNode` | §3.3 |
+| A triggered step that also wakes at a time of its own | `Cycle::setDeadline` | §3.3 |
+| A second step, or a cycle in a node written by hand | Composed `hypha::Cycle` | §3.3 |
+| A simulator that drives `/clock` in lockstep | `Cycle::setClockDriver` | §3.3 |
+
+The callback endpoints:
 
 | Feature | Question it answers | API | Users |
 |---|---|---|---|
@@ -239,7 +252,7 @@ that move bytes of any type; a new application use needs the owner's approval.
 | Item | Decision |
 |---|---|
 | State record (#659) | One record answers "how is it doing?" for a subscriber, a cycle and a cycle input (§3.7): loss by cause, age rejections, transport counters and, in a cycle, the capture with the verdict and the `stagnant` and `late` flags. The `HYPHA_FAULT_*` bit mask and the per-binding health structs are gone. An application reads `loss.total()` and does not re-derive loss from the counters. |
-| Callback endpoints beside cycles | Keep both; see §3.2 rule. |
+| Callback endpoints beside cycles | Keep both (2026-11-08, confirmed 2026-12-11, #661); the table of §3.2 says which to use. |
 | Input limits | Always read `silence_ms` / `stagnation_ms` from port tables, at most one hour. An untimed input is declared, never omitted: `silence_ms = 0` or `unsupervised`; it is never stale, and an untimed trigger runs no fallback (#238). |
 | Time & stamps | `toRosTime` throws `std::out_of_range` instead of returning `std::optional`. `fromSeconds` / `Duration * double` throw on NaN/Inf (#126). `hypha::now()` returns `CycleTime::now` during a step. `Rate` and clock sleeps removed in favor of `Node::timer`. |
 | Process & threading | Multiple `Node`s share one session (ref-counted) and one config (#97, #208). Concurrent `WaitSet` access is detected via atomic owner token and returns `InvalidState` (#83). |

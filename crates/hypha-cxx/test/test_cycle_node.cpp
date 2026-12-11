@@ -855,10 +855,10 @@ TEST(CycleStamp, AnInvalidStampFailsTheIterationBeforeTheStep)
         }
     };
 
-    int                                  calls = 0;
-    auto                                 link = std::make_shared<hypha::detail::CycleLink>();
-    hypha::detail::CycleRunner<Counting> runner(Counting{&calls}, link);
-    HyphaCycleTime                       raw{};
+    int                        calls = 0;
+    auto                       link = std::make_shared<hypha::detail::CycleLink>();
+    hypha::detail::CycleRunner runner(Counting{&calls}, link);
+    HyphaCycleTime             raw{};
     raw.message_stamp_valid = 0;
     raw.message_stamp_nanos = -1;
 
@@ -878,10 +878,10 @@ TEST(CycleStamp, AValidStampReachesTheStepAsRosTime)
         }
     };
 
-    uint32_t                              secs = 0;
-    auto                                  link = std::make_shared<hypha::detail::CycleLink>();
-    hypha::detail::CycleRunner<Recording> runner(Recording{&secs}, link);
-    HyphaCycleTime                        raw{};
+    uint32_t                   secs = 0;
+    auto                       link = std::make_shared<hypha::detail::CycleLink>();
+    hypha::detail::CycleRunner runner(Recording{&secs}, link);
+    HyphaCycleTime             raw{};
     raw.message_stamp_valid = 1;
     raw.message_stamp_nanos = 7'000'000'000LL;
 

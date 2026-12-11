@@ -360,9 +360,6 @@ enum Target {
     Subscription { subscriber: Arc<HyphaSubscriber> },
     /// Replays latched topics to subscribers that joined late.
     LatchReplay,
-    /// The listener of a framework input of the node's timeline (`/clock`): it only wakes
-    /// the `WaitSet`, whose turn drains the input.
-    FrameworkWake,
     /// A timer of the application, due against framework time. On host time `run_anchored`
     /// is false until the first run turn re-anchors the timer, so the time before the first
     /// run is not counted as missed.
@@ -372,8 +369,10 @@ enum Target {
     Cycle { cycle: crate::cycle::CycleId, clock: Box<dyn crate::timeline::CycleClock> },
     /// A triggered cycle. Its wake serves the fallbacks.
     Triggered(Box<triggered::TriggeredCycle>),
-    /// The listener on a triggered cycle's trigger topic. It only wakes the `WaitSet`.
-    TriggerWake,
+    /// A listener that only wakes the `WaitSet`: one on a framework input of the node's
+    /// timeline (`/clock`), whose turn drains the input, or on a triggered cycle's trigger
+    /// topic.
+    WakeOnly,
     /// The listeners of subscribers that the application reads itself: a sample ends the run
     /// and is left in its queue.
     DataWake,

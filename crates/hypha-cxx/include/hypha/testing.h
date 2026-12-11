@@ -403,10 +403,8 @@ void StepHarness::step(Step&& step, CycleTime time)
             static_cast<void>(port->takeStepFailure());
         }
         time.atDeadline = time.atDeadline || atDeadline != 0;
-        detail::CycleRunner<std::reference_wrapper<std::remove_reference_t<Step>>> runner{
-            std::ref(step), this->cycle_.link_
-        };
-        ::HyphaStatus answer = HYPHA_STATUS_PANIC;
+        detail::CycleRunner runner{std::ref(step), this->cycle_.link_};
+        ::HyphaStatus       answer = HYPHA_STATUS_PANIC;
         try {
             answer = runner.invokeWith(token, time);
         } catch (...) {

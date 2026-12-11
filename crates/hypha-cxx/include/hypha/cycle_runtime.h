@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -93,8 +94,8 @@ class Cycle
     friend class Port;
     friend class testing::StepHarness;
 
-    template <typename Step>
-    std::expected<void, std::string> startBound(Node& node, HyphaWaitSet* waitset, Step step);
+    std::expected<void, std::string>
+    startBound(Node& node, HyphaWaitSet* waitset, detail::StepFunction step);
     /// Idempotent.
     void release() noexcept;
     bool nodeOwnsCycle() const noexcept;
@@ -127,97 +128,16 @@ std::expected<void, std::string> Cycle::start(Node& node, Step step)
         throw std::logic_error("hypha: cycle '" + this->name_ + "': a StepHarness holds it");
     }
     try {
-        return this->startBound(node, backend::defaultWaitSet(), std::move(step));
+        // A shared holder lets a step that cannot be copied through the type-erased call.
+        auto held = std::make_shared<Step>(std::move(step));
+        return this->startBound(node, backend::defaultWaitSet(), [held](const CycleTime& time) {
+            std::invoke(*held, time);
+        });
     } catch (const std::bad_alloc&) {
         return std::unexpected(detail::cycleFailure(this->name_, "", HYPHA_STATUS_RESOURCE_LIMIT));
     } catch (...) {
         return std::unexpected(detail::cycleFailure(this->name_, "", HYPHA_STATUS_PANIC));
     }
-}
-
-template <typename Step>
-std::expected<void, std::string> Cycle::startBound(Node& node, HyphaWaitSet* waitset, Step step)
-{
-    if (this->started_) {
-        return std::unexpected("hypha: cycle '" + this->name_ + "': already started");
-    }
-    this->startRefusedByConfiguration_ = false;
-    const bool takesNodeName = this->classBased_ && this->name_.empty();
-    if (takesNodeName) {
-        this->name_ = backend::nodeName();
-    }
-    // The cycle joins the session's node, which owns it from here on.
-    static_cast<void>(node);
-    if (waitset == nullptr) {
-        return std::unexpected(detail::cycleFailure(this->name_, "", HYPHA_STATUS_INVALID_STATE));
-    }
-
-    using Runner = detail::CycleRunner<Step>;
-    std::shared_ptr<detail::CycleLink> link = std::make_shared<detail::CycleLink>();
-    link->name = this->name_;
-    link->ports = this->ports_;
-    std::shared_ptr<Runner> runner = std::make_shared<Runner>(std::move(step), link);
-    uint64_t                id = 0;
-    std::expected<HyphaCycle*, ::HyphaStatus> created = backend::createCycle(
-        waitset, this->name_, static_cast<uint64_t>(this->period_.nanos()), id
-    );
-    if (!created) {
-        return std::unexpected(detail::cycleFailure(this->name_, "", created.error()));
-    }
-    // The runner serves the steps of the cycle until the cycle is released.
-    backend::registerCycle(id, [runner](HyphaStep token, const HyphaCycleTime& time) {
-        return runner->run(token, time);
-    });
-    HyphaCycle*             raw = *created;
-    detail::CycleSetupGuard guard{raw, id};
-
-    const ::HyphaStatus classBased = hypha_cycle_set_class_based(raw, this->classBased_ ? 1 : 0);
-    if (classBased != HYPHA_STATUS_OK) {
-        return std::unexpected(detail::cycleFailure(this->name_, "", classBased));
-    }
-
-    for (Port* port : this->ports_) {
-        const ::HyphaStatus bound = port->bind(raw);
-        if (bound != HYPHA_STATUS_OK) {
-            this->startRefusedByConfiguration_ =
-                bound == HYPHA_STATUS_QOS_MISMATCH || port->bindRefusedByConfiguration();
-            return std::unexpected(
-                detail::cycleFailure(this->name_, port->describeFailure(), bound)
-            );
-        }
-    }
-    for (const Port* trigger : this->triggers_) {
-        const std::optional<uint32_t> index = trigger->triggerIndex();
-        if (!index.has_value()) {
-            return std::unexpected(
-                "hypha: cycle '" + this->name_ + "': the trigger must be an Arrivals port"
-            );
-        }
-        const ::HyphaStatus set = hypha_cycle_set_trigger(raw, *index);
-        if (set != HYPHA_STATUS_OK) {
-            return std::unexpected(
-                detail::cycleFailure(this->name_, trigger->describeFailure(), set)
-            );
-        }
-    }
-    if (this->clockDriver_.has_value()) {
-        const ::HyphaStatus set = detail::bindClockDriver(raw, *this->clockDriver_);
-        if (set != HYPHA_STATUS_OK) {
-            return std::unexpected(detail::cycleFailure(this->name_, "clock driver", set));
-        }
-    }
-    const ::HyphaStatus committed = hypha_cycle_commit(raw);
-    if (committed != HYPHA_STATUS_OK) {
-        this->startRefusedByConfiguration_ = committed == HYPHA_STATUS_INVALID_ARGUMENT;
-        return std::unexpected(detail::cycleFailure(this->name_, "", committed));
-    }
-    guard.release();
-    this->cycle_ = raw;
-    this->id_ = id;
-    this->generation_ = backend::sessionGeneration();
-    this->link_ = link;
-    this->started_ = true;
-    return {};
 }
 
 }  // namespace hypha

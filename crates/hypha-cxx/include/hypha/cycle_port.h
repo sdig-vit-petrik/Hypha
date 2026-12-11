@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <exception>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <new>
 #include <optional>
@@ -32,7 +33,6 @@ class McapReplay;
 
 namespace detail {
 
-template <typename Step>
 class CycleRunner;
 struct StepLeave;
 struct StepEmission;
@@ -149,7 +149,6 @@ class Port
 
   private:
     friend class Cycle;
-    template <typename Step>
     friend class detail::CycleRunner;
     friend struct detail::StepLeave;
     friend struct detail::StepEmission;
@@ -217,94 +216,36 @@ struct StepEmission
     ~StepEmission();
 };
 
+/// @brief The step of a cycle, type-erased: one indirect call per step, no allocation after start.
+using StepFunction = std::function<void(const CycleTime&)>;
+
 /// @brief Runs the ports and the step for one registered cycle on every step item.
-template <typename Step>
 class CycleRunner
 {
   public:
-    CycleRunner(Step step, std::shared_ptr<CycleLink> link)
+    CycleRunner(StepFunction step, std::shared_ptr<CycleLink> link)
         : step_(std::move(step)), link_(std::move(link))
     {
     }
 
     /// @brief Run the step named by @p step, at @p time. The status is what the item is given
     ///        back with: ok goes on, any other fails the run.
-    ::HyphaStatus run(HyphaStep step, const HyphaCycleTime& time) noexcept
-    {
-        try {
-            return this->invoke(step, time);
-        } catch (const StepFailure& failure) {
-            this->logThrow(failure.what());
-            return failure.status;
-        } catch (const std::bad_alloc& error) {
-            this->logThrow(error.what());
-            return HYPHA_STATUS_RESOURCE_LIMIT;
-        } catch (const std::exception& error) {
-            this->logThrow(error.what());
-            return HYPHA_STATUS_PANIC;
-        } catch (...) {
-            this->logThrow(nullptr);
-            return HYPHA_STATUS_PANIC;
-        }
-    }
+    ::HyphaStatus run(HyphaStep step, const HyphaCycleTime& time) noexcept;
 
-    ::HyphaStatus invoke(HyphaStep step, const HyphaCycleTime& rawTime)
-    {
-        if (this->link_->released) {
-            return HYPHA_STATUS_INVALID_STATE;
-        }
-        const std::expected<CycleTime, ::HyphaStatus> time = cycleTimeFrom(rawTime);
-        if (!time) {
-            return time.error();
-        }
-        return this->invokeWith(step, *time);
-    }
+    ::HyphaStatus invoke(HyphaStep step, const HyphaCycleTime& rawTime);
 
     /// @brief Run the ports and the step named by @p step, at @p time, the way a started
     ///        cycle does and the testing::StepHarness does. The status is ok, a capture
     ///        failure, or the failure a send the step refused (and caught) latched. An
     ///        exception of the step propagates.
-    ::HyphaStatus invokeWith(HyphaStep step, const CycleTime& time)
-    {
-        const StepLeave leave{this->link_->ports};
-        for (Port* port : this->link_->ports) {
-            port->endStep();
-        }
-        for (Port* port : this->link_->ports) {
-            const ::HyphaStatus status = port->capture(step);
-            if (status != HYPHA_STATUS_OK) {
-                return status;
-            }
-        }
-        {
-            const StepEmission emissionScope{*this->link_, step};
-            this->step_(time);
-        }
-        // A send the step refused and caught still fails the step.
-        for (Port* port : this->link_->ports) {
-            if (const std::optional<::HyphaStatus> failure = port->takeStepFailure()) {
-                return *failure;
-            }
-        }
-        return HYPHA_STATUS_OK;
-    }
+    ::HyphaStatus invokeWith(HyphaStep step, const CycleTime& time);
 
   private:
     /// @brief Log that the step threw @p what, or, when null, an exception that is not a
     ///        std::exception. A failure to log is dropped: the run reports the step's failure.
-    void logThrow(const char* what) const noexcept
-    {
-        try {
-            const std::string text = what != nullptr
-                                       ? std::string("step threw: ") + what
-                                       : "step threw an exception that is not a std::exception";
-            detail::error("hypha: cycle '" + this->link_->name + "': " + text);
-        } catch (...) {
-            return;
-        }
-    }
+    void logThrow(const char* what) const noexcept;
 
-    Step                       step_;
+    StepFunction               step_;
     std::shared_ptr<CycleLink> link_;
 };
 

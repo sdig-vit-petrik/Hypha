@@ -230,7 +230,7 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
         }
         Request::TriggerWake { listener } => {
             let id = set.native_attach(vec![*listener], Trigger::Event)?;
-            Ok((id, Target::TriggerWake))
+            Ok((id, Target::WakeOnly))
         }
         Request::DataWake { listeners } => {
             let id = set.native_attach(listeners, Trigger::Wake)?;
