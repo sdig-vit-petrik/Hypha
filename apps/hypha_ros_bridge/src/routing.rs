@@ -1,5 +1,5 @@
 //! Direction-independent handoff values, routing predicates, and the ROS 1
-//! receive and publish loops that the manifest and automatic modes share.
+//! receive and publish loops of the automatic mode.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -15,20 +15,9 @@ use crate::message::{add_ros_packet_length, strip_ros_packet};
 /// Longest wait for a ROS 1 sample before the loop looks at `stop` again.
 pub(crate) const ROS_RECEIVE_TIMEOUT: Duration = Duration::from_millis(50);
 
-/// One of the two bridge data flows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BridgeFlow {
-    /// ROS 1 to hypha.
-    Ros1ToHypha,
-    /// hypha to ROS 1.
-    HyphaToRos1,
-}
-
 /// A message handed from one worker to the other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BridgeMsg {
-    /// Route identity from the validated manifest, or `None` for automatic mode.
-    pub route_id: Option<usize>,
     /// Topic associated with the receiving side.
     pub topic: Arc<str>,
     /// ROS type, MD5 and expanded definition, shared by every message of a route.
@@ -67,7 +56,6 @@ pub(crate) fn handoff_closed(stop: &AtomicBool, handoff: &str) -> Result<(), Bri
 /// Returns an error when the subscriber closes or the bus worker is gone
 /// before `stop` is set.
 pub(crate) async fn forward_from_ros(
-    route_id: Option<usize>,
     topic: Arc<str>,
     identity: watch::Receiver<Option<Arc<ResolvedSchema>>>,
     mut subscriber: SubscriberAny,
@@ -107,7 +95,6 @@ pub(crate) async fn forward_from_ros(
             continue;
         };
         let message = BridgeMsg {
-            route_id,
             topic: Arc::clone(&topic),
             identity: current,
             stamp_nanos,

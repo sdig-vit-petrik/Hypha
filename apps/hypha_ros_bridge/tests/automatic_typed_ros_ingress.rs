@@ -486,7 +486,6 @@ fn a_typed_consumer_accepts_automatic_ros_ingress_and_follows_a_schema_change() 
     let mut counter_v1 = typed_consumer::<CounterV1>(&consumer, &topic);
 
     let config = BridgeConfig {
-        manifest_path: None,
         master_uri: master.uri.clone(),
         node_name: unique_name("typed_ingress_bridge"),
     };

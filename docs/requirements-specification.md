@@ -144,7 +144,7 @@ serialization, MCAP, the Foxglove protocol.
 | ID | Functional Requirement | Class | Verify |
 |---|---|---|---|
 | **FSR-28** | The software **shall** bridge message traffic in both directions between `hypha` topics and a live ROS 1 graph. The bridge **shall** preserve each ROS 1 serialized payload byte for byte. | N | T, D |
-| **FSR-29** | The ROS 1 bridge **shall** support automatic graph discovery and an explicit route description. It **shall** reject an invalid route or an inconsistent message definition before it forwards traffic. | N | T |
+| **FSR-29** | The ROS 1 bridge **shall** discover its routes automatically from the ROS 1 and `hypha` graphs. It **shall** route a topic only when its message identity is valid and consistent, and **shall** report each failure explicitly. | N | T |
 | **FSR-30** | The ROS 1 bridge **shall** preserve message identity and latched-topic behavior. It **shall** prevent a message that it forwarded from returning through the opposite direction as a duplicate. | N | T, D |
 | **FSR-31** | The software **shall** expose live topics through the Foxglove WebSocket protocol. It **shall** advertise each topic with its ROS 1 type and full data definition, and **shall** stream the original ROS 1 serialized payload and its source timestamp. | N | T, D |
 | **FSR-32** | The Foxglove adapter **shall** obtain message definitions at runtime without compiled-in message types. It **shall** withhold a topic whose definition is not available and report the condition explicitly. A client that subscribes after a latched value arrives **shall** receive that value. | N | T |

@@ -231,14 +231,13 @@ tests = ["hypha_shm/domain_isolation", "hypha_sdk/domain"]
 [[requirement]]
 id = "FSR-28"
 tests = [
-  "hypha_ros_bridge/direction_routing",
   "hypha_ros_bridge/packet_framing",
   "hypha_ros_bridge/automatic_typed_ros_ingress",
 ]
 
 [[requirement]]
 id = "FSR-29"
-tests = ["hypha_ros_bridge/manifest_validation", "hypha_ros_bridge/automatic_routing"]
+tests = ["hypha_ros_bridge/automatic_routing"]
 
 [[requirement]]
 id = "FSR-30"

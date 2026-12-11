@@ -34,24 +34,12 @@ fn detect_backend() -> u8 {
     detected
 }
 
-#[cfg(feature = "std")]
 fn probe_backend() -> u8 {
     let sse42 = std::is_x86_feature_detected!("sse4.2");
     let pclmul = std::is_x86_feature_detected!("pclmulqdq");
     if sse42 && pclmul {
         BACKEND_FUSED
     } else if sse42 {
-        BACKEND_CRC
-    } else {
-        BACKEND_SOFTWARE
-    }
-}
-
-#[cfg(not(feature = "std"))]
-const fn probe_backend() -> u8 {
-    if cfg!(all(target_feature = "sse4.2", target_feature = "pclmulqdq")) {
-        BACKEND_FUSED
-    } else if cfg!(target_feature = "sse4.2") {
         BACKEND_CRC
     } else {
         BACKEND_SOFTWARE
