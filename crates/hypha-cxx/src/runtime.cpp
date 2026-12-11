@@ -227,33 +227,22 @@ std::expected<InputState, Status> InputSupervision::state(const HyphaCycle* cycl
     if (this->image_ != 0 && this->viewStatus_ != HYPHA_STATUS_OK) {
         return std::unexpected(Status(this->viewStatus_));
     }
-    InputState state{};
-    if (cycle != nullptr) {
-        const std::expected<backend::CycleStateRead, ::HyphaStatus> read =
-            backend::readCycleState(cycle);
-        if (!read) {
-            return std::unexpected(Status(read.error()));
-        }
-        if (this->index_ >= read->inputs.size()) {
-            return std::unexpected(Status::InvalidArgument);
-        }
-        state = read->inputs[this->index_];
-    } else if (this->image_ == 0) {
+    if (this->image_ != 0) {
+        // The image holds this step's whole state: capture, counts and transport.
+        return backend::toInputState(this->view_);
+    }
+    if (cycle == nullptr) {
         return std::unexpected(Status::InvalidState);
     }
-    if (this->image_ != 0) {
-        // The image reports this step's capture and counts in the step's own struct.
-        const HyphaCycleBindingHealth& health = this->view_.health;
-        state.hasCapture = true;
-        state.capture = detail::captureOf(this->view_);
-        state.loss = {
-            health.capture.lost_total,
-            health.work_limit_drops_total,
-            health.overrun_total - health.capture.lost_total,
-        };
-        state.ageRejections = health.age_rejections_total;
+    const std::expected<backend::CycleStateRead, ::HyphaStatus> read =
+        backend::readCycleState(cycle);
+    if (!read) {
+        return std::unexpected(Status(read.error()));
     }
-    return state;
+    if (this->index_ >= read->inputs.size()) {
+        return std::unexpected(Status::InvalidArgument);
+    }
+    return read->inputs[this->index_];
 }
 
 ::HyphaStatus
@@ -284,9 +273,7 @@ InputSupervision::bind(HyphaCycle* cycle, uint32_t index, const InputSettings& s
     return HYPHA_STATUS_OK;
 }
 
-void InputSupervision::capture(
-    HyphaStep image, uint32_t index, const HyphaCycleBindingView& captured
-)
+void InputSupervision::capture(HyphaStep image, uint32_t index, const HyphaInputState& captured)
 {
     this->image_ = image;
     this->index_ = index;

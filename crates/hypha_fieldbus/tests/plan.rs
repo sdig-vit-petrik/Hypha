@@ -231,7 +231,7 @@ type = "u8""#,
 const MS: i64 = 1_000_000;
 
 const fn health(verdict: InputVerdict, stagnant: bool) -> Health {
-    Health { verdict, stagnant }
+    Health { verdict, stagnant, late: matches!(verdict, InputVerdict::Stale) }
 }
 
 const fn waiting() -> Health {

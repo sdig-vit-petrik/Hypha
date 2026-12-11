@@ -131,8 +131,7 @@ class Input : public Port
         return this->slot_.source.enabled() || this->headlessEnabled_;
     }
 
-    /// @brief The state of this binding: its capture, loss and age rejections of this step in
-    ///        step(), else of the last finished step. The transport counters are those of the
+    /// @brief The state of this binding, all of it from this step in step(), else from the
     ///        last finished step. InvalidState before start() and after the cycle stops.
     std::expected<InputState, Status> state() const
     {
@@ -262,7 +261,7 @@ class Input : public Port
     ///        view of this capture, for the step. The alive value can change the view, so
     ///        after a push the library is asked again.
     ::HyphaStatus
-    captureSupervised(HyphaStep image, std::optional<uint64_t> alive, HyphaCycleBindingView& view)
+    captureSupervised(HyphaStep image, std::optional<uint64_t> alive, HyphaInputState& view)
     {
         const bool pushAlive = this->supervision_.bound() && alive.has_value();
         if (pushAlive) {
@@ -323,17 +322,18 @@ class Input : public Port
     bool                  tableRefused_{false};
     bool                  headlessEnabled_{false};
     // Assigned, not designated: GCC's -Wmissing-field-initializers rejects a
-    // nested designated initializer that names one member of HyphaCycleBindingHealth.
-    HyphaCycleBindingView             facts_{[] {
-        HyphaCycleBindingView facts{};
-        facts.health.capture.verdict = HYPHA_CYCLE_VERDICT_NEVER_ARRIVED;
-        facts.ok = 1;
+    // nested designated initializer that names one member of HyphaInputState.
+    HyphaInputState                   facts_{[] {
+        HyphaInputState facts = detail::emptyInputState();
+        facts.has_capture = 1;
+        facts.capture.verdict = HYPHA_CYCLE_VERDICT_NEVER_ARRIVED;
+        facts.capture.ok = 1;
         return facts;
     }()};
     uint32_t                          index_{0};
     detail::InputSupervision          supervision_;
     std::function<uint64_t(const M&)> alive_;
-    HyphaCycleHeldReport              heldReport_{};
+    HyphaInputCapture                 heldReport_{};
 };
 
 }  // namespace hypha

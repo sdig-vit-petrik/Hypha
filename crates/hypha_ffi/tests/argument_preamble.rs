@@ -296,12 +296,15 @@ static ROWS: &[Row] = rows! {
     }
     hypha_fieldbus_plan_health => |_live| {
         let mut verdict = 0_u32;
-        let mut supervision = HyphaSupervisionReport::default();
-        let health = |plan, verdict, supervision| unsafe {
-            hypha_fieldbus_plan_health(plan, verdict, supervision)
+        let (mut stagnant, mut late) = (0_u8, 0_u8);
+        let health = |plan, verdict, stagnant, late| unsafe {
+            hypha_fieldbus_plan_health(plan, verdict, stagnant, late)
         };
-        assert_eq!(health(null(), &raw mut verdict, &raw mut supervision), INVALID);
-        assert_eq!(health(null(), null_mut(), null_mut()), INVALID);
+        assert_eq!(
+            health(null(), &raw mut verdict, &raw mut stagnant, &raw mut late),
+            INVALID
+        );
+        assert_eq!(health(null(), null_mut(), null_mut(), null_mut()), INVALID);
     }
     hypha_node_state => |live| {
         let mut length = 0_usize;

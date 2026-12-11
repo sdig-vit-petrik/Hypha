@@ -6,14 +6,15 @@
 use std::os::raw::c_char;
 
 use crate::HyphaStatus;
-use crate::cycle::{HyphaCycleBindingOptions, HyphaCycleBindingView};
+use crate::cycle::HyphaCycleBindingOptions;
+use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
 use hypha_node::safe::{
     HyphaConfig, HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create,
 };
 
 use crate::boundary::{
-    borrow_bytes, borrow_slice, borrow_str, flag, handle_mut, handle_ref, read_in, take_box,
-    try_guard, write_out,
+    borrow_bytes, borrow_slice, borrow_str, flag, handle_mut, handle_ref, read_in, require_size,
+    take_box, try_guard, write_out,
 };
 use crate::cycle::close_steps_of_harness;
 use hypha_node::last_error::refuse;
@@ -414,12 +415,14 @@ pub unsafe extern "C" fn hypha_step_cycle_deliver_input(
 }
 
 /// Apply one direct input state action (`HYPHA_STEP_SET_*`) to input `binding` and write the
-/// resulting binding view to `out_view` (when non-null). `payloads` / `count` are read only
-/// for `HYPHA_STEP_SET_USABLE`.
+/// resulting state of the binding to `*out_state`, as `hypha_cycle_image_binding` writes it,
+/// when `out_state` is not null. The caller owns `*out_state` and sets its `size` to
+/// `sizeof(HyphaInputState)`; a wrong `size` is `InvalidArgument` and the action is not
+/// applied. `payloads` / `count` are read only for `HYPHA_STEP_SET_USABLE`.
 ///
 /// # Safety
 /// `cycle` is live; `payloads` holds `count` valid entries for `HYPHA_STEP_SET_USABLE`;
-/// `out_view` is null or writable.
+/// `out_state` is null or one writable `HyphaInputState` whose `size` is initialised.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_step_cycle_set_input(
     cycle: *mut HyphaStepCycle,
@@ -427,10 +430,14 @@ pub unsafe extern "C" fn hypha_step_cycle_set_input(
     action: u32,
     payloads: *const HyphaStepPayload,
     count: usize,
-    out_view: *mut HyphaCycleBindingView,
+    out_state: *mut HyphaInputState,
 ) -> HyphaStatus {
     try_guard("hypha_step_cycle_set_input", || {
         harness()?;
+        if !out_state.is_null() {
+            // SAFETY: `out_state` is readable for its `size` (`# Safety` of this function).
+            unsafe { require_size(out_state, INPUT_STATE_SIZE) }?;
+        }
         // SAFETY: `cycle` is null or a live handle that nothing else touches during the call (`#
         // Safety` of this function).
         let cycle = unsafe { handle_mut(cycle) }?;
@@ -447,10 +454,9 @@ pub unsafe extern "C" fn hypha_step_cycle_set_input(
             HYPHA_STEP_SET_NOT_STAGNANT => cycle.set_input_stagnant(binding, false)?,
             _ => return Err(HyphaStatus::InvalidArgument),
         };
-        if !out_view.is_null() {
-            // SAFETY: `out_view` is null or writable storage for one value (`# Safety` of this
-            // function).
-            unsafe { write_out(out_view, view.into()) }?;
+        if !out_state.is_null() {
+            // SAFETY: `out_state` is non-null and writable (`# Safety` of this function).
+            unsafe { write_out(out_state, view.into()) }?;
         }
         Ok(())
     })

@@ -11,7 +11,7 @@ use crate::common::pull::run_until_serving;
 /// What the step saw, read by the test after the run.
 #[derive(Default)]
 struct Seen {
-    binding: Option<Result<HyphaCycleBindingView, HyphaStatus>>,
+    binding: Option<Result<HyphaInputState, HyphaStatus>>,
     /// Binding 99, and binding 0 into a null out.
     refused_bindings: Vec<HyphaStatus>,
     payload: Vec<u8>,
@@ -51,10 +51,14 @@ fn read_and_emit(context: &Context, step: HyphaStep) {
             return;
         }
         seen.binding = Some(image_binding(step, 0));
-        let mut view = HyphaCycleBindingView::default();
+        let mut view = super::common::cycle::sized_input();
+        let mut unsized_view = HyphaInputState::default();
         seen.refused_bindings = vec![
             hypha_cycle_image_binding(step, 99, &raw mut view),
             hypha_cycle_image_binding(step, 0, ptr::null_mut()),
+            hypha_cycle_image_binding(step, 0, &raw mut unsized_view),
+            hypha_cycle_image_reject_sample(step, 0, 0, ptr::null_mut()),
+            hypha_cycle_image_reject_sample(step, 0, 0, &raw mut unsized_view),
         ];
         let mut sample = sample_view();
         if hypha_cycle_image_sample(step, 0, 0, &raw mut sample) == HyphaStatus::Ok {
@@ -102,10 +106,11 @@ fn a_step_reads_its_image_and_stages_a_message_through_the_c_calls() {
 
         let seen = context.seen.lock().expect("seen");
         let view = seen.binding.expect("the step read").expect("binding 0");
-        assert_eq!(view.health.capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
-        assert_eq!((view.health.capture.sample_count, view.held.has_held), (1, 1));
-        assert_eq!(view.supervision, HyphaSupervisionReport::default(), "unsupervised");
-        assert_eq!(seen.refused_bindings, [HyphaStatus::InvalidArgument; 2]);
+        assert_eq!(view.capture.verdict, HYPHA_CYCLE_VERDICT_USABLE);
+        assert_eq!((view.has_capture, view.capture.sample_count, view.capture.has_held), (1, 1, 1));
+        assert_eq!((view.capture.stagnant, view.capture.late), (0, 0), "unsupervised");
+        assert!(view.transport.loan_budget > 0, "the image carries the transport counters");
+        assert_eq!(seen.refused_bindings, [HyphaStatus::InvalidArgument; 5]);
         assert_eq!(seen.payload, [10, 20, 30, 40]);
         let invalid = HyphaStatus::InvalidArgument;
         let refused = [HyphaStatus::NotAvailable, invalid, invalid, invalid];

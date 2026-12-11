@@ -37,7 +37,7 @@ alive_field = "life_sign"
     assert_eq!(le_plan.execute_tx(&ros_msg, &mut wire, 101_000_000), Ok(7));
     assert_eq!(
         le_plan.health(101_000_000),
-        Health { verdict: hypha_cycle::InputVerdict::Usable, stagnant: true }
+        Health { verdict: hypha_cycle::InputVerdict::Usable, stagnant: true, late: false }
     );
 
     // Big-endian DoorCommand with trailing CRC at byte 7 in an 11-byte dataset.

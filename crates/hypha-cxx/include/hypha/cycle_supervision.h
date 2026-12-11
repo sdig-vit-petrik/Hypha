@@ -77,9 +77,8 @@ class InputSupervision
         return this->untimed_;
     }
 
-    /// @brief The state of this binding: its capture, loss and rejections of this step in
-    ///        step(), as capture() kept them, else of the last finished step of @p cycle; its
-    ///        transport counters are those of the last finished step. InvalidState before
+    /// @brief The state of this binding: all of it from this step in step(), as capture() kept
+    ///        it, else from the last finished step of @p cycle. InvalidState before
     ///        start() and after the cycle stops.
     std::expected<InputState, Status> state(const HyphaCycle* cycle) const;
 
@@ -89,7 +88,7 @@ class InputSupervision
 
     /// @brief Keep @p image and @p captured, the view of input @p index after its capture,
     ///        for this step: view() reads it.
-    void capture(HyphaStep image, uint32_t index, const HyphaCycleBindingView& captured);
+    void capture(HyphaStep image, uint32_t index, const HyphaInputState& captured);
 
     /// @brief The image is valid only inside the step. Called after the step.
     void endStep();
@@ -109,18 +108,18 @@ class InputSupervision
   private:
     friend class testing::StepHarness;
 
-    std::string           name_;
-    bool                  readsSource_{false};
-    bool                  bound_{false};
-    uint32_t              index_{0};
-    HyphaStep             image_{0};
-    HyphaCycleBindingView view_{};
-    ::HyphaStatus         viewStatus_{HYPHA_STATUS_OK};
-    std::string           detail_;
-    int64_t               silenceNanos_{0};
-    bool                  decided_{false};
-    bool                  untimed_{false};
-    HyphaStepCycle*       stepCycle_{nullptr};
+    std::string     name_;
+    bool            readsSource_{false};
+    bool            bound_{false};
+    uint32_t        index_{0};
+    HyphaStep       image_{0};
+    HyphaInputState view_{};
+    ::HyphaStatus   viewStatus_{HYPHA_STATUS_OK};
+    std::string     detail_;
+    int64_t         silenceNanos_{0};
+    bool            decided_{false};
+    bool            untimed_{false};
+    HyphaStepCycle* stepCycle_{nullptr};
 };
 
 }  // namespace detail

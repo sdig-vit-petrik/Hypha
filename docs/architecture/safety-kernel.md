@@ -61,11 +61,11 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_config_*`, `hypha_node_config`, `hypha_param_*` | 13 | SDK | keep, three exceptions | #660 |
 | `hypha_cycle_create`, `_bind_*`, `_set_trigger`, `_commit`, `_destroy` | 7 | kernel | keep, one exception | #661 may reshape the registration |
 | `hypha_cycle_set_clock_driver`, `_expect_participant`, `_set_class_based` | 3 | SDK | keep | owner decision on #647 |
-| `hypha_cycle_image_*` | 5 | kernel | keep | |
+| `hypha_cycle_image_*` | 5 | kernel | keep | #659 step 2b-2: `_binding` and `_reject_sample` fill a `HyphaInputState` |
 | `hypha_cycle_emission_*` | 6 | kernel | keep | #662 may merge `reserve` and `commit` with `lend`, `send` and `return`; undecided |
 | `hypha_cycle_state` | 1 | kernel | keep | #659 step 2b-1: it replaced the health and binding reads |
 | `hypha_input_source_*` | 2 | kernel | keep | |
-| `hypha_fieldbus_*` | 12 | tool | keep | gateway; they leave `libhypha_ffi` only if #531 step 2 splits it |
+| `hypha_fieldbus_*` | 12 | tool | keep | gateway; they leave `libhypha_ffi` only if #531 step 2 splits it; #659 step 2b-2: `_plan_health` reports verdict, `stagnant`, `late` |
 | `hypha_publisher_loan_frame`, `_reserve_frame`, `hypha_loan_*` | 5 | kernel | keep | |
 | `hypha_log_*` | 3 | SDK | keep | |
 | `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_set_checks`, `_state`, `hypha_publish_with_qos`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 11 | kernel | keep | #650 may change the QoS options; needs the owner's approval |

@@ -185,7 +185,7 @@ class StepHarness final
     template <typename M>
     static void requireEnabled(const Input<M>& port, const char* call);
     template <typename M>
-    static void applyView(Input<M>& port, const HyphaCycleBindingView& view);
+    static void applyView(Input<M>& port, const HyphaInputState& view);
     static void throwDeliverError(::HyphaStatus status, const char* fallback);
     void        collectOutputs(Time stepTime);
     void        clearDecodedCache() const noexcept;
@@ -223,10 +223,10 @@ void StepHarness::requireEnabled(const Input<M>& port, const char* call)
 }
 
 template <typename M>
-void StepHarness::applyView(Input<M>& port, const HyphaCycleBindingView& view)
+void StepHarness::applyView(Input<M>& port, const HyphaInputState& view)
 {
     port.facts_ = view;
-    const auto mapped = detail::verdictFromRaw(view.health.capture.verdict);
+    const auto mapped = detail::verdictFromRaw(view.capture.verdict);
     if (mapped.has_value()) {
         port.verdict_ = *mapped;
     }
@@ -288,7 +288,7 @@ void StepHarness::set(Latest<M>& port, detail::MessageOf<M> value)
     StepHarness::requireEnabled(port, "set()");
     const std::vector<uint8_t> encoded = codec::encode(value);
     const HyphaStepPayload     payload{encoded.data(), encoded.size()};
-    HyphaCycleBindingView      view{};
+    HyphaInputState            view = detail::emptyInputState();
     const ::HyphaStatus        status = hypha_step_cycle_set_input(
         this->stepCycle(), port.index_, HYPHA_STEP_SET_USABLE, &payload, 1, &view
     );
@@ -306,8 +306,8 @@ template <typename M>
 void StepHarness::setStale(Latest<M>& port)
 {
     StepHarness::requireEnabled(port, "setStale()");
-    HyphaCycleBindingView view{};
-    const ::HyphaStatus   status = hypha_step_cycle_set_input(
+    HyphaInputState     view = detail::emptyInputState();
+    const ::HyphaStatus status = hypha_step_cycle_set_input(
         this->stepCycle(), port.index_, HYPHA_STEP_SET_STALE, nullptr, 0, &view
     );
     hypha::require(Status(status), "StepHarness::setStale()");
@@ -318,15 +318,15 @@ void StepHarness::setStale(Latest<M>& port)
 template <typename M>
 void StepHarness::setNeverArrived(Latest<M>& port)
 {
-    HyphaCycleBindingView view{};
-    const ::HyphaStatus   status = hypha_step_cycle_set_input(
+    HyphaInputState     view = detail::emptyInputState();
+    const ::HyphaStatus status = hypha_step_cycle_set_input(
         this->stepCycle(), port.index_, HYPHA_STEP_SET_NEVER_ARRIVED, nullptr, 0, &view
     );
     hypha::require(Status(status), "StepHarness::setNeverArrived()");
     port.hasHeld_ = false;
     port.decodedHeld_ = false;
     port.fresh_ = false;
-    port.heldReport_ = view.held;
+    port.heldReport_ = view.capture;
     port.supervision_.silenceNanos_ = 0;
     StepHarness::applyView(port, view);
 }
@@ -344,8 +344,8 @@ void StepHarness::set(Arrivals<M>& port, std::vector<detail::MessageOf<M>> sampl
         const auto& bytes = encoded.back();
         payloads.push_back(HyphaStepPayload{bytes.data(), bytes.size()});
     }
-    HyphaCycleBindingView view{};
-    const ::HyphaStatus   status = hypha_step_cycle_set_input(
+    HyphaInputState     view = detail::emptyInputState();
+    const ::HyphaStatus status = hypha_step_cycle_set_input(
         this->stepCycle(),
         port.index_,
         HYPHA_STEP_SET_USABLE,
@@ -364,8 +364,8 @@ template <typename M>
 void StepHarness::setStale(Arrivals<M>& port)
 {
     StepHarness::requireEnabled(port, "setStale()");
-    HyphaCycleBindingView view{};
-    const ::HyphaStatus   status = hypha_step_cycle_set_input(
+    HyphaInputState     view = detail::emptyInputState();
+    const ::HyphaStatus status = hypha_step_cycle_set_input(
         this->stepCycle(), port.index_, HYPHA_STEP_SET_STALE, nullptr, 0, &view
     );
     hypha::require(Status(status), "StepHarness::setStale()");
@@ -376,13 +376,13 @@ void StepHarness::setStale(Arrivals<M>& port)
 template <typename M>
 void StepHarness::setNeverArrived(Arrivals<M>& port)
 {
-    HyphaCycleBindingView view{};
-    const ::HyphaStatus   status = hypha_step_cycle_set_input(
+    HyphaInputState     view = detail::emptyInputState();
+    const ::HyphaStatus status = hypha_step_cycle_set_input(
         this->stepCycle(), port.index_, HYPHA_STEP_SET_NEVER_ARRIVED, nullptr, 0, &view
     );
     hypha::require(Status(status), "StepHarness::setNeverArrived()");
     port.sampleCount_ = 0;
-    port.heldReport_ = view.held;
+    port.heldReport_ = view.capture;
     port.supervision_.silenceNanos_ = 0;
     StepHarness::applyView(port, view);
 }
@@ -391,9 +391,9 @@ template <typename M>
 void StepHarness::setStagnant(Input<M>& port, bool stagnant)
 {
     StepHarness::requireEnabled(port, "setStagnant()");
-    HyphaCycleBindingView view{};
-    const uint32_t        action = stagnant ? HYPHA_STEP_SET_STAGNANT : HYPHA_STEP_SET_NOT_STAGNANT;
-    const ::HyphaStatus   status =
+    HyphaInputState     view = detail::emptyInputState();
+    const uint32_t      action = stagnant ? HYPHA_STEP_SET_STAGNANT : HYPHA_STEP_SET_NOT_STAGNANT;
+    const ::HyphaStatus status =
         hypha_step_cycle_set_input(this->stepCycle(), port.index_, action, nullptr, 0, &view);
     hypha::require(Status(status), "StepHarness::setStagnant()");
     StepHarness::applyView(port, view);

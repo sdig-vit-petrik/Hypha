@@ -311,6 +311,7 @@ TEST_F(ComposedCycleOptions, InputStateInAStepCountsThisStepsWorkLimitDrops)
     EXPECT_EQ(first.state.capture.workLimitDrops, 2U);
     EXPECT_EQ(first.state.loss.workLimit, 2U);
     EXPECT_EQ(first.state.ageRejections, 0U);
+    EXPECT_GT(first.state.transport.loanBudget, 0U) << "the step's image carries the transport";
 
     const auto between = arrivals.state();
     ASSERT_TRUE(between.has_value());

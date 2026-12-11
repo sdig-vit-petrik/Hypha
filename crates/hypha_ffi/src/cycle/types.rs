@@ -34,14 +34,6 @@ pub struct HyphaClockDriverOptions {
     pub real_time_factor: f64,
 }
 
-/// The supervision state of one input binding.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaSupervisionReport {
-    /// Bit mask of `HYPHA_FAULT_*`. Zero when unsupervised.
-    pub faults: u32,
-}
-
 /// How one cycle input binding consumes retained samples.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,42 +117,6 @@ pub struct HyphaCycleSampleView {
     pub publisher_sequence: u64,
 }
 
-/// The held sample facts of one input binding: the newest usable sample it captured.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaCycleHeldReport {
-    /// Samples the source had accepted at capture. Wraps.
-    pub received_total: u64,
-    /// Nonzero when a held sample exists.
-    pub has_held: u8,
-    /// Sequence of the held sample. Zero when `has_held` is zero.
-    pub held_sequence: u64,
-}
-
-/// Capture result for one input binding.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaCycleBindingReport {
-    /// One of the `HYPHA_CYCLE_VERDICT_*` values.
-    pub verdict: u32,
-    /// Usable samples selected for this iteration.
-    pub sample_count: usize,
-    /// Queued retained samples still pending through the high-water mark. Zero for a
-    /// latest binding.
-    pub backlog_samples: usize,
-    /// The oldest excess pending samples discarded in this step, and the samples a
-    /// newest-only trigger passed for a newer one since its last step.
-    pub work_limit_drops: u64,
-    /// Samples overwritten before this binding examined them since last capture.
-    pub lost_since_capture: u64,
-    /// Cumulative samples lost to internal history retention for this binding.
-    pub lost_total: u64,
-    /// Samples older than the silence limit, and late triggers, in this capture.
-    pub stale_since_capture: u64,
-    /// Cumulative samples rejected by age for this binding.
-    pub stale_total: u64,
-}
-
 /// Cumulative cycle outcomes.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -220,46 +176,6 @@ pub(crate) const CYCLE_STATE_SIZE: u32 = {
         size as u32
     }
 };
-
-/// Cumulative outcomes for one input binding. Every count wraps.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaCycleBindingHealth {
-    /// Most recent image report.
-    pub capture: HyphaCycleBindingReport,
-    /// Cumulative history losses and, for a queued binding, transport sequence gaps; a
-    /// latest binding counts neither.
-    pub overrun_total: u64,
-    /// Cumulative samples intentionally discarded by queued work policies, newest-only
-    /// passes included.
-    pub work_limit_drops_total: u64,
-    /// Cumulative age rejections.
-    pub age_rejections_total: u64,
-    /// Latest iterations with no usable value.
-    pub latest_unavailable_iterations: u64,
-    /// Transitions from usable to stale latest value.
-    pub usable_to_stale_transitions: u64,
-}
-
-/// Everything one input binding reports: in a step from the image
-/// (`hypha_cycle_image_binding`), or from the snapshot of the last finished step
-/// (`hypha_cycle_binding`, from any thread).
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaCycleBindingView {
-    /// The cumulative counts, with the capture of the step the view describes.
-    pub health: HyphaCycleBindingHealth,
-    /// The held sample facts at that capture.
-    pub held: HyphaCycleHeldReport,
-    /// The supervision faults at that capture. Zero for an unsupervised binding.
-    pub supervision: HyphaSupervisionReport,
-    /// 1 when the binding is ok for its node: unwired, advisory (`optional`), or usable
-    /// and not stagnant.
-    pub ok: u8,
-    /// The age the verdict compared with the silence limit, on the capture clock: of
-    /// the newest admitted sample, or, before any sample, the time since the first capture.
-    pub age_nanos: u64,
-}
 
 /// What one input's supervision binding reads: the port table, the checks the code
 /// It is read for the call only.
@@ -416,41 +332,6 @@ impl From<node::CycleHealth> for HyphaCycleHealth {
             last_step_nanos: health.last_step_nanos,
             max_step_nanos: health.max_step_nanos,
             overruns: health.overruns,
-        }
-    }
-}
-
-/// The C view of one input: the capture of its last step beside its counts. An input that
-/// has not captured yet reads as never arrived.
-impl From<node::InputState> for HyphaCycleBindingView {
-    fn from(state: node::InputState) -> Self {
-        let capture = state.capture.unwrap_or_default();
-        Self {
-            health: HyphaCycleBindingHealth {
-                capture: HyphaCycleBindingReport {
-                    verdict: u32::from(capture.verdict.code()),
-                    sample_count: capture.sample_count,
-                    backlog_samples: capture.backlog_samples,
-                    work_limit_drops: capture.work_limit_drops,
-                    lost_since_capture: capture.lost_since_capture,
-                    lost_total: state.loss.overflow,
-                    stale_since_capture: capture.stale_since_capture,
-                    stale_total: state.age_rejections,
-                },
-                overrun_total: state.loss.overflow.wrapping_add(state.loss.sequence),
-                work_limit_drops_total: state.loss.work_limit,
-                age_rejections_total: state.age_rejections,
-                latest_unavailable_iterations: state.latest_unavailable_iterations,
-                usable_to_stale_transitions: state.usable_to_stale_transitions,
-            },
-            held: HyphaCycleHeldReport {
-                received_total: capture.received_total,
-                has_held: u8::from(capture.held_sequence.is_some()),
-                held_sequence: capture.held_sequence.unwrap_or(0),
-            },
-            supervision: HyphaSupervisionReport { faults: capture.faults() },
-            ok: u8::from(capture.ok),
-            age_nanos: capture.age_nanos,
         }
     }
 }

@@ -217,22 +217,18 @@ template <typename M>
     return decodeView(view, output);
 }
 
-/// The capture of a step's own view of a binding, which is what the step's image reports.
-inline InputCapture captureOf(const HyphaCycleBindingView& view)
+/// A state the library fills: `size` is set, as the C calls require.
+inline HyphaInputState emptyInputState()
 {
-    const uint32_t faults = view.supervision.faults;
-    return {
-        .verdict = static_cast<InputVerdict>(view.health.capture.verdict),
-        .stagnant = (faults & HYPHA_FAULT_STAGNANT) != 0,
-        .late = (faults & HYPHA_FAULT_STALE) != 0,
-        .ok = view.ok != 0,
-        .ageNanos = view.age_nanos,
-        .receivedTotal = view.held.received_total,
-        .heldSequence =
-            view.held.has_held != 0 ? std::optional(view.held.held_sequence) : std::nullopt,
-        .sampleCount = view.health.capture.sample_count,
-        .workLimitDrops = view.health.capture.work_limit_drops,
-    };
+    HyphaInputState state{};
+    state.size = sizeof(state);
+    return state;
+}
+
+/// The capture of a step's own state of a binding, which is what the step's image reports.
+inline InputCapture captureOf(const HyphaInputState& state)
+{
+    return backend::toInputState(state).capture;
 }
 
 /// The verdict the library reports; an unknown value is refused.

@@ -181,6 +181,11 @@ pub(crate) unsafe fn binding(cycle: *const HyphaCycle, index: usize) -> HyphaInp
     unsafe { state(cycle) }.1[index]
 }
 
+/// A `HyphaInputState` with its `size` set, as the caller of a state call passes it.
+pub(crate) fn sized_input() -> HyphaInputState {
+    HyphaInputState { size: input_size(), ..Default::default() }
+}
+
 /// Binding `index` of the image of `step`, or the refusal.
 ///
 /// # Safety
@@ -188,8 +193,8 @@ pub(crate) unsafe fn binding(cycle: *const HyphaCycle, index: usize) -> HyphaInp
 pub(crate) unsafe fn image_binding(
     step: HyphaStep,
     index: u32,
-) -> Result<HyphaCycleBindingView, HyphaStatus> {
-    let mut view = HyphaCycleBindingView::default();
+) -> Result<HyphaInputState, HyphaStatus> {
+    let mut view = sized_input();
     // SAFETY: the handles are live, as the caller promises.
     match unsafe { hypha_cycle_image_binding(step, index, &raw mut view) } {
         HyphaStatus::Ok => Ok(view),
