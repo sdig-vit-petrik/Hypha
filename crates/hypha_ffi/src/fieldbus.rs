@@ -6,7 +6,7 @@
 
 use std::os::raw::c_char;
 
-use crate::{HyphaStatus, HyphaSupervisionReport};
+use crate::HyphaStatus;
 use hypha_node::safe::{
     HyphaFieldbusManifest, HyphaFieldbusPlan, HyphaNode, fieldbus_endpoint_param_info,
     fieldbus_execute_rx, fieldbus_execute_tx, fieldbus_field_info, fieldbus_manifest_info,
@@ -266,34 +266,38 @@ pub unsafe extern "C" fn hypha_fieldbus_execute_tx(
     })
 }
 
-/// Write the health of the route's bus input at the framework clock's now: the verdict to
-/// `*verdict` and the supervision faults to `*supervision`, as a cycle input reports them.
+/// Write the health of the route's bus input at the framework clock's now, as a cycle input's
+/// capture reports it: the verdict to `*verdict`, and the flags `*stagnant` and `*late`.
 /// The verdict is one of the `HYPHA_CYCLE_VERDICT_*` values: never arrived while no
 /// message was accepted, stale when the last one is older than the manifest's
-/// `silence_ms`, else usable. `supervision.faults` is `HYPHA_FAULT_STALE` for a stale
-/// verdict, plus `HYPHA_FAULT_STAGNANT` when the alive field kept one value for longer than
-/// `stagnation_ms`, whatever the verdict. `Ok` means both outputs are written. A null
-/// argument is `InvalidArgument` and nothing is written.
+/// `silence_ms`, else usable. `*late` is 1 exactly when the verdict is stale (an input that
+/// never arrived is not late). `*stagnant` is 1 when the alive field kept one value for longer
+/// than `stagnation_ms`, whatever the verdict. A flag is 0 or 1. `Ok` means all three outputs
+/// are written. A null argument is `InvalidArgument` and nothing is written.
 ///
 /// # Safety
 /// `plan` is null or a live plan no other thread writes during the call. `verdict` is null
-/// or writable storage for one `uint32_t`, `supervision` for one `HyphaSupervisionReport`;
-/// the caller owns both, and the plan keeps no pointer to them.
+/// or writable storage for one `uint32_t`, `stagnant` and `late` for one `uint8_t` each;
+/// the caller owns all three, and the plan keeps no pointer to them.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_fieldbus_plan_health(
     plan: *const HyphaFieldbusPlan,
     verdict: *mut u32,
-    supervision: *mut HyphaSupervisionReport,
+    stagnant: *mut u8,
+    late: *mut u8,
 ) -> HyphaStatus {
     try_guard("hypha_fieldbus_plan_health", || {
         // SAFETY: null or a live plan that nothing writes during the call (`# Safety`).
         let plan = unsafe { handle_ref(plan) }?;
         require_non_null(verdict)?;
-        require_non_null(supervision)?;
+        require_non_null(stagnant)?;
+        require_non_null(late)?;
         let health = fieldbus_plan_health(plan);
         // SAFETY: `verdict` is non-null and writable (`# Safety` of this function).
         unsafe { write_out(verdict, u32::from(health.verdict.code())) }?;
-        // SAFETY: `supervision` is non-null and writable (`# Safety` of this function).
-        unsafe { write_out(supervision, HyphaSupervisionReport { faults: health.faults() }) }
+        // SAFETY: `stagnant` is non-null and writable (`# Safety` of this function).
+        unsafe { write_out(stagnant, u8::from(health.stagnant)) }?;
+        // SAFETY: `late` is non-null and writable (`# Safety` of this function).
+        unsafe { write_out(late, u8::from(health.late)) }
     })
 }

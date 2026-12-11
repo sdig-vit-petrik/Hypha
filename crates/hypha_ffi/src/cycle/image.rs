@@ -9,7 +9,7 @@ use std::cell::RefCell;
 
 use crate::HyphaStatus;
 use crate::boundary::handle_mut;
-use crate::boundary::{flag, require_non_null, try_guard, write_out};
+use crate::boundary::{flag, require_non_null, require_size, try_guard, write_out};
 use crate::step_cycle::harness;
 use crate::waitset::waitset_here;
 use hypha_node::HyphaStep;
@@ -21,7 +21,8 @@ use hypha_node::safe::{
     image_sample, mint_token, token_was_minted,
 };
 
-use super::types::{HyphaCycleBindingView, HyphaCycleSampleView};
+use super::types::HyphaCycleSampleView;
+use crate::endpoint_types::{HyphaInputState, INPUT_STATE_SIZE};
 
 /// Where the views of an open step come from.
 #[derive(Clone, Copy)]
@@ -347,22 +348,28 @@ pub unsafe extern "C" fn hypha_cycle_image_alive(
     })
 }
 
-/// Fill `out` with the health, held sample and supervision of binding `binding_index`
-/// at this step. `InvalidArgument` for a null pointer, an index past the last binding or a
-/// token that names no step; `out` is unchanged on an error.
+/// Fill `*out` with the state of binding `binding_index` at this step: its capture (verdict,
+/// flags, age, held sample, sample count), its loss and age rejections, and the counters of
+/// its subscriber as of this call. `has_capture` is always 1. The caller owns `*out`, which
+/// holds no pointer and needs no destroy; it sets `out->size` to `sizeof(HyphaInputState)`
+/// and nothing else.
+///
+/// `InvalidArgument`, with `*out` unchanged: a null `out`, a `size` that is not the library's
+/// exactly, an index past the last binding, a token that names no step.
 ///
 /// # Safety
-/// `out` must be writable.
+/// `out` is null or one writable `HyphaInputState` whose `size` is initialised.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_image_binding(
     step: HyphaStep,
     binding_index: u32,
-    out: *mut HyphaCycleBindingView,
+    out: *mut HyphaInputState,
 ) -> HyphaStatus {
     try_guard("hypha_cycle_image_binding", || {
-        require_non_null(out)?;
+        // SAFETY: `out` is null or readable for its `size` (`# Safety` of this function).
+        unsafe { require_size(out, INPUT_STATE_SIZE) }?;
         let binding = with_step(step, |image, _| image_binding(image, binding_index))??;
-        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        // SAFETY: `out` is non-null and writable (`# Safety` of this function).
         unsafe { write_out(out, binding.into()) }
     })
 }
@@ -370,24 +377,26 @@ pub unsafe extern "C" fn hypha_cycle_image_binding(
 /// Report that the sample `sequence` of binding `binding_index` did not decode.
 ///
 /// For a sample this capture selected. No binding selects it again; the binding is judged
-/// again without it and `out` receives that view. `InvalidArgument`: null `out`, an index
-/// past the last binding, a token that names no step. `NotAvailable`: a sequence the capture
-/// did not select. Calling it twice is harmless.
+/// again without it and `*out` receives its state, as `hypha_cycle_image_binding` writes it.
+/// The caller sets `out->size` to `sizeof(HyphaInputState)` and nothing else. `InvalidArgument`:
+/// null `out`, a wrong `size`, an index past the last binding, a token that names no step.
+/// `NotAvailable`: a sequence the capture did not select. Calling it twice is harmless.
 ///
 /// # Safety
-/// `out` must be writable.
+/// `out` is null or one writable `HyphaInputState` whose `size` is initialised.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hypha_cycle_image_reject_sample(
     step: HyphaStep,
     binding_index: u32,
     sequence: u64,
-    out: *mut HyphaCycleBindingView,
+    out: *mut HyphaInputState,
 ) -> HyphaStatus {
     try_guard("hypha_cycle_image_reject_sample", || {
-        require_non_null(out)?;
+        // SAFETY: `out` is null or readable for its `size` (`# Safety` of this function).
+        unsafe { require_size(out, INPUT_STATE_SIZE) }?;
         let binding =
             with_step(step, |image, _| image_reject_sample(image, binding_index, sequence))??;
-        // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
+        // SAFETY: `out` is non-null and writable (`# Safety` of this function).
         unsafe { write_out(out, binding.into()) }
     })
 }

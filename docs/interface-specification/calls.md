@@ -57,9 +57,11 @@ The cycle calls (`hypha_cycle_*`, `hypha_input_source_*`) give these causes:
   dereference blindly. Only `Ok` means an output parameter was filled.
 - An input verdict is one code in every call and message: `HYPHA_CYCLE_VERDICT_USABLE` (0),
   `HYPHA_CYCLE_VERDICT_NEVER_ARRIVED` (1) and `HYPHA_CYCLE_VERDICT_STALE` (2), the values of
-  `hypha_msgs/RequiredInput`. Stagnation is not a verdict: it is `HYPHA_FAULT_STAGNANT` in a
-  `HyphaSupervisionReport`. `hypha_fieldbus_plan_health(plan, verdict, supervision)` reports
-  a route's bus input the same way; a null output is `InvalidArgument` and nothing is written.
+  `hypha_msgs/RequiredInput`. Stagnation is not a verdict: it is the `stagnant` flag of `HyphaInputCapture`, beside the
+  `late` flag (no sample within the silence limit, an input that never arrived and has passed
+  its limit included). `hypha_fieldbus_plan_health(plan, verdict, stagnant, late)` reports a
+  route's bus input the same way, with `late` set exactly for a stale verdict; a null output
+  is `InvalidArgument` and nothing is written.
   The C++ SDK refuses a code it does not know with `InvalidState`.
 - Strings are pointer plus length, UTF-8, not NUL-terminated, and borrowed for
   the duration of the call only. A null pointer or text that is not UTF-8 is
@@ -214,7 +216,7 @@ same image and emission calls take as a live cycle's, until `hypha_step_cycle_en
 | `hypha_step_cycle_bind_output(cycle, spec, out_index, out_enabled)` | Binds an in-memory output port with `perStep` bound; resolves `optionalTopic` from `config` |
 | `hypha_step_cycle_input_silence(cycle, binding, out_silence_nanos)` | Resolves `silence_ms` from `config` in nanoseconds (0 for untimed) |
 | `hypha_step_cycle_deliver_input(cycle, binding, payloads, count, sent_nanos, out_silence_nanos)` | Pushes encoded payloads sent at `sent_nanos`, judged on the next step by `silence_ms` |
-| `hypha_step_cycle_set_input(cycle, binding, action, payloads, count, out_view)` | Applies `HYPHA_STEP_SET_USABLE`, `_STALE`, `_NEVER_ARRIVED`, `_STAGNANT` or `_NOT_STAGNANT` and returns the binding view |
+| `hypha_step_cycle_set_input(cycle, binding, action, payloads, count, out_state)` | Applies `HYPHA_STEP_SET_USABLE`, `_STALE`, `_NEVER_ARRIVED`, `_STAGNANT` or `_NOT_STAGNANT` and writes the binding's `HyphaInputState` (when `out_state` is not null; its `size` is checked first) |
 | `hypha_step_cycle_begin(cycle, now_nanos, out_step, out_at_deadline)` | Opens one headless step at `now_nanos` and writes its token and the `at_deadline` flag; one step is open at a time |
 | `hypha_step_cycle_end(cycle, step, status)` | Ends the step. Any valid `status` keeps what the step sent on the enabled outputs; returns a latched emission error, and `InvalidArgument` for a `status` that is no status value |
 | `hypha_step_cycle_sent_count(cycle, output, out)` | Writes how many payloads `output` sent in the last step |

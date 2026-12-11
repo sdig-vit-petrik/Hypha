@@ -203,10 +203,11 @@ Plan::transmit(std::span<const uint8_t> message, std::span<uint8_t> dataset)
 
 std::expected<Health, Status> Plan::health() const
 {
-    uint32_t               verdict = HYPHA_CYCLE_VERDICT_USABLE;
-    HyphaSupervisionReport supervision{};
-    const ::HyphaStatus    status =
-        hypha_fieldbus_plan_health(this->owned.get(), &verdict, &supervision);
+    uint32_t            verdict = HYPHA_CYCLE_VERDICT_USABLE;
+    uint8_t             stagnant = 0;
+    uint8_t             late = 0;
+    const ::HyphaStatus status =
+        hypha_fieldbus_plan_health(this->owned.get(), &verdict, &stagnant, &late);
     if (status != HYPHA_STATUS_OK) {
         return std::unexpected(Status(status));
     }
@@ -214,7 +215,8 @@ std::expected<Health, Status> Plan::health() const
     if (!known.has_value()) {
         return std::unexpected(Status(known.error()));
     }
-    return Health{.verdict = *known, .stagnant = (supervision.faults & HYPHA_FAULT_STAGNANT) != 0};
+    // `late` is true exactly for a Stale verdict on a route, so Health carries the verdict alone.
+    return Health{.verdict = *known, .stagnant = stagnant != 0};
 }
 
 }  // namespace hypha::fieldbus

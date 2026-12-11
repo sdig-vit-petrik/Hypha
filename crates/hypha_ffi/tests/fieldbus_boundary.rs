@@ -219,6 +219,21 @@ unsafe fn refuses_overlapping_buffers(plan: *mut HyphaFieldbusPlan, dataset: &[u
     }
 }
 
+/// A null output of `hypha_fieldbus_plan_health` is refused and nothing is written.
+fn assert_health_refuses_a_null_output(plan: *const HyphaFieldbusPlan) {
+    let (mut verdict, mut stagnant, mut late) = (HYPHA_CYCLE_VERDICT_USABLE, 1_u8, 1_u8);
+    // SAFETY: `plan` is live and each output is writable or null.
+    let refused = unsafe {
+        [
+            hypha_fieldbus_plan_health(plan, null_mut(), &raw mut stagnant, &raw mut late),
+            hypha_fieldbus_plan_health(plan, &raw mut verdict, null_mut(), &raw mut late),
+            hypha_fieldbus_plan_health(plan, &raw mut verdict, &raw mut stagnant, null_mut()),
+        ]
+    };
+    assert_eq!(refused, [HyphaStatus::InvalidArgument; 3]);
+    assert_eq!((verdict, stagnant, late), (HYPHA_CYCLE_VERDICT_USABLE, 1, 1), "nothing written");
+}
+
 #[test]
 fn each_refused_translation_has_its_status() {
     let node = common::create_unique_node("fieldbus_boundary");
@@ -240,25 +255,19 @@ fn each_refused_translation_has_its_status() {
     let mut message = [0_u8; 27];
     let mut written = 0_usize;
     let mut verdict = HYPHA_CYCLE_VERDICT_USABLE;
-    let mut supervision = HyphaSupervisionReport { faults: HYPHA_FAULT_STALE };
+    let (mut stagnant, mut late) = (1_u8, 1_u8);
     let mut dataset = [0_u8; 12];
     // SAFETY: every pointer is live and sized as passed.
     unsafe {
-        let health = hypha_fieldbus_plan_health(plan, &raw mut verdict, &raw mut supervision);
+        let health =
+            hypha_fieldbus_plan_health(plan, &raw mut verdict, &raw mut stagnant, &raw mut late);
         assert_eq!(health, HyphaStatus::Ok);
-        assert_eq!((verdict, supervision.faults), (HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, 0));
-        (verdict, supervision.faults) = (HYPHA_CYCLE_VERDICT_USABLE, HYPHA_FAULT_STALE);
-        let no_verdict = hypha_fieldbus_plan_health(plan, null_mut(), &raw mut supervision);
-        let no_report = hypha_fieldbus_plan_health(plan, &raw mut verdict, null_mut());
         assert_eq!(
-            (no_verdict, no_report),
-            (HyphaStatus::InvalidArgument, HyphaStatus::InvalidArgument)
+            (verdict, stagnant, late),
+            (HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, 0, 0),
+            "an input that never arrived is not late"
         );
-        assert_eq!(
-            (verdict, supervision.faults),
-            (HYPHA_CYCLE_VERDICT_USABLE, HYPHA_FAULT_STALE),
-            "a refused call writes nothing"
-        );
+        assert_health_refuses_a_null_output(plan);
         let tx = hypha_fieldbus_execute_tx(
             plan,
             message.as_ptr(),

@@ -141,7 +141,7 @@ fn a_queued_input_drops_the_oldest_excess_at_the_drain() {
     assert_eq!(tick(set, cycle.id), CallbackAction::Continue);
     let capture = capture(&cycle.binding(0));
     assert_eq!(capture.verdict, InputVerdict::Usable);
-    assert_eq!((capture.sample_count, capture.backlog_samples), (2, 0));
+    assert_eq!(capture.sample_count, 2);
     assert_eq!(capture.work_limit_drops, 2, "the two oldest went");
 }
 

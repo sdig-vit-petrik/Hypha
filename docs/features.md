@@ -169,10 +169,8 @@ fault.**
 
 | Feature | Question it answers | API | Users |
 |---|---|---|---|
-| Subscriber state | What did this subscriber lose, by cause, refuse and hold? | `Subscriber::state()`, `RawSubscriber::state()`, `hypha::InputState` (`raw.h`), `hypha_subscriber_state` (one `HyphaInputState`: `loss`, `transport`, `age_rejections`; the library checks `size` exactly); Rust: `RawSubscriber::state().read()` (no C ABI) | none yet |
-| Cycle state | How is this cycle and each input doing? | `Cycle::health()`, `Input::state()` (`hypha::InputState`: `capture`, `loss`, `ageRejections`, `transport`), `hypha_cycle_state` (a `HyphaCycleState` head with `input_count` and the counters, and one `HyphaInputState` per input in binding order, with no names; `TooLarge` with the count when `capacity` is short; the library checks every `size` exactly); `hypha_cycle_image_binding` inside the step | app 3 |
+| State | How is this subscriber, cycle or cycle input doing: what did it lose, by cause, refuse and hold, and is it stale or stagnant? | One record, `InputState`: `loss` (`overflow`, `workLimit`, `sequence`), `ageRejections`, `transport`, and for a cycle input `capture` (`verdict`, `stagnant`, `late`, `ok`, age, held sample, `sampleCount`, `workLimitDrops`). C++: `Subscriber::state()`, `RawSubscriber::state()`, `Input::state()` (the same record inside a step, read from the step's image), `Cycle::health()`, `stale()`, `stagnant()`. C: `hypha_subscriber_state`, `hypha_cycle_state` (a `HyphaCycleState` head with `input_count` and the counters, then one `HyphaInputState` per input in binding order, with no names; `TooLarge` with the count when `capacity` is short), `hypha_cycle_image_binding` and `hypha_cycle_image_reject_sample` inside a step, `hypha_fieldbus_plan_health` (verdict, `stagnant`, `late`). Every struct the library fills starts with a `size` that the library checks exactly. Rust: `RawSubscriber::state().read()` (no C ABI) | app 3 |
 | Sequence gaps | Which samples did this subscriber miss? | `Subscriber::missingSequences()`, `RawSubscriber::missingSequences()` (the `loss.sequence` of `hypha_subscriber_state`); Rust: `RawSubscriber::missing_sequences`, and `RawSubscriber::state()`, a `SubscriberState` handle that still reads the count (and `read()`, the whole state) after the subscriber moved into a `WaitSet` attachment (Rust SDK only, no C ABI) | tools |
-| Supervision faults | Is this input stale or stagnant? | `stale()`, `stagnant()`, log lines | app 3 |
 
 ### 3.8 Logging
 
@@ -239,11 +237,11 @@ that move bytes of any type; a new application use needs the owner's approval.
 | Item | Notes |
 |---|---|
 | ABI folds for next wave | Pre-commit cycle setters (`hypha_cycle_set_class_based`, `_set_trigger`, `_set_clock_driver`, `_expect_participant`) stay separate. |
-| Input loss for applications | Applications should not re-derive transport loss from the raw counters of `Input::state()` (`loss.overflow`, `loss.workLimit`, `ageRejections`); part of the reporting revision. |
 
 ### Decided (archive)
 | Item | Decision |
 |---|---|
+| State record (#659) | One record answers "how is it doing?" for a subscriber, a cycle and a cycle input (§3.7): loss by cause, age rejections, transport counters and, in a cycle, the capture with the verdict and the `stagnant` and `late` flags. The `HYPHA_FAULT_*` bit mask and the per-binding health structs are gone. An application reads `loss.total()` and does not re-derive loss from the counters. |
 | Callback endpoints beside cycles | Keep both; see §3.2 rule. |
 | Input limits | Always read `silence_ms` / `stagnation_ms` from port tables, at most one hour. An untimed input is declared, never omitted: `silence_ms = 0` or `unsupervised`; it is never stale, and an untimed trigger runs no fallback (#238). |
 | Time & stamps | `toRosTime` throws `std::out_of_range` instead of returning `std::optional`. `fromSeconds` / `Duration * double` throw on NaN/Inf (#126). `hypha::now()` returns `CycleTime::now` during a step. `Rate` and clock sleeps removed in favor of `Node::timer`. |

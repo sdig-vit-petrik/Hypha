@@ -254,8 +254,20 @@ pub(super) fn binding_state(
     let wired = input.is_some_and(|source| source.history.is_some());
     let advisory = options.is_some_and(|options| options.optional);
     let mut state = InputState { required: wired && !advisory, ..InputState::default() };
+    if let Some(input) = input {
+        read_source(&mut state, input);
+    }
     fill_input(&mut state, capture, input, is_replay, supervision);
     state
+}
+
+/// Writes the counts of the source of an input into `state`: what its port could not decode
+/// and what its subscriber counted.
+pub(super) fn read_source(state: &mut InputState, input: &CycleInputSource) {
+    state.undecodable = input.undecodable.load(Ordering::Acquire);
+    if let Some(subscriber) = input.subscriber.as_deref() {
+        state.transport = crate::subscriber::subscriber_counters(subscriber);
+    }
 }
 
 /// Writes what `capture` says into `state`. `supervision` is the state to report: the
@@ -281,8 +293,6 @@ pub(super) fn fill_input(
         sequence,
     };
     state.age_rejections = counters.age_rejections_total;
-    state.latest_unavailable_iterations = counters.latest_unavailable_iterations;
-    state.usable_to_stale_transitions = counters.usable_to_stale_transitions;
     let faults = supervision.map_or(0, hypha_cycle::Supervision::faults);
     let held = hypha_cycle::held_report(capture);
     state.capture = Some(InputCapture {
@@ -295,8 +305,5 @@ pub(super) fn fill_input(
         held_sequence: held.held_sequence,
         sample_count: capture.samples.len(),
         work_limit_drops: capture.work_limit_drops,
-        backlog_samples: capture.backlog_samples,
-        lost_since_capture: capture.lost_since_capture,
-        stale_since_capture: capture.stale_since_capture,
     });
 }

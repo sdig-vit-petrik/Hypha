@@ -736,10 +736,7 @@ fn store_health(
     for (index, item) in last_step.inputs.iter_mut().enumerate() {
         let input = inputs.get(index).map(Arc::as_ref);
         if let Some(input) = input {
-            item.undecodable = input.undecodable.load(std::sync::atomic::Ordering::Acquire);
-            if let Some(subscriber) = input.subscriber.as_deref() {
-                item.transport = crate::subscriber::subscriber_counters(subscriber);
-            }
+            super::state::read_source(item, input);
         }
         let Some(capture) = runtime.binding_capture(index) else {
             // COVERAGE: the state list holds one state per binding, pushed with the binding, so

@@ -16,7 +16,6 @@ use hypha_node::{
 };
 
 const MS: i64 = 1_000_000;
-const FAULT_STAGNANT: u32 = 2;
 
 /// A cycle with one enabled input of `mode` that reads no table.
 fn cycle(mode: HyphaCycleInputMode) -> HyphaStepCycle {
@@ -117,14 +116,11 @@ fn a_forced_stagnant_fault_stands_until_it_is_cleared() {
     cycle.set_input_usable(0, &[b"a"]).expect("usable");
     cycle.set_input_stagnant(0, true).expect("stagnant");
     let (view, _) = step(&mut cycle, MS);
-    assert_eq!(
-        (capture(&view).faults() & FAULT_STAGNANT, capture(&view).ok),
-        (FAULT_STAGNANT, false)
-    );
+    assert_eq!((capture(&view).stagnant, capture(&view).ok), (true, false));
 
     cycle.set_input_stagnant(0, false).expect("clear");
     let (view, _) = step(&mut cycle, 2 * MS);
-    assert_eq!((capture(&view).faults() & FAULT_STAGNANT, capture(&view).ok), (0, true));
+    assert_eq!((capture(&view).stagnant, capture(&view).ok), (false, true));
 }
 
 #[test]

@@ -36,14 +36,6 @@ same_as_node!(HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, cycle::types);
 pub const HYPHA_CYCLE_VERDICT_STALE: u32 = 2;
 same_as_node!(HYPHA_CYCLE_VERDICT_STALE, cycle::types);
 
-/// Fault bit: the input is stale, its newest sample older than the silence limit.
-pub const HYPHA_FAULT_STALE: u32 = 1;
-same_as_node!(HYPHA_FAULT_STALE, cycle::types);
-
-/// Fault bit: the alive counter unchanged within the stagnation limit.
-pub const HYPHA_FAULT_STAGNANT: u32 = 2;
-same_as_node!(HYPHA_FAULT_STAGNANT, cycle::types);
-
 /// The SDK default of `HyphaCycleBindingOptions::max_samples_per_iteration`.
 pub const HYPHA_DEFAULT_ARRIVALS_PER_STEP: usize = 8;
 same_as_node!(HYPHA_DEFAULT_ARRIVALS_PER_STEP, cycle::types);

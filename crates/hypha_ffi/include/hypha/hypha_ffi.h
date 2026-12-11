@@ -3,7 +3,7 @@
 #ifndef HYPHA_FFI_H
 #define HYPHA_FFI_H
 
-#define HYPHA_ABI_REVISION 41
+#define HYPHA_ABI_REVISION 42
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -20,12 +20,6 @@
 // Freshness verdict: the newest admitted sample is older than the silence limit or stamped
 // after the capture clock.
 #define HYPHA_CYCLE_VERDICT_STALE 2
-
-// Fault bit: the input is stale, its newest sample older than the silence limit.
-#define HYPHA_FAULT_STALE 1
-
-// Fault bit: the alive counter unchanged within the stagnation limit.
-#define HYPHA_FAULT_STAGNANT 2
 
 // The SDK default of `HyphaCycleBindingOptions::max_samples_per_iteration`.
 #define HYPHA_DEFAULT_ARRIVALS_PER_STEP 8
@@ -547,80 +541,6 @@ typedef struct HyphaCycleSampleView {
   // The send sequence of that publisher, from the frame header. Wraps.
   uint64_t publisher_sequence;
 } HyphaCycleSampleView;
-
-// Capture result for one input binding.
-typedef struct HyphaCycleBindingReport {
-  // One of the `HYPHA_CYCLE_VERDICT_*` values.
-  uint32_t verdict;
-  // Usable samples selected for this iteration.
-  size_t sample_count;
-  // Queued retained samples still pending through the high-water mark. Zero for a
-  // latest binding.
-  size_t backlog_samples;
-  // The oldest excess pending samples discarded in this step, and the samples a
-  // newest-only trigger passed for a newer one since its last step.
-  uint64_t work_limit_drops;
-  // Samples overwritten before this binding examined them since last capture.
-  uint64_t lost_since_capture;
-  // Cumulative samples lost to internal history retention for this binding.
-  uint64_t lost_total;
-  // Samples older than the silence limit, and late triggers, in this capture.
-  uint64_t stale_since_capture;
-  // Cumulative samples rejected by age for this binding.
-  uint64_t stale_total;
-} HyphaCycleBindingReport;
-
-// Cumulative outcomes for one input binding. Every count wraps.
-typedef struct HyphaCycleBindingHealth {
-  // Most recent image report.
-  struct HyphaCycleBindingReport capture;
-  // Cumulative history losses and, for a queued binding, transport sequence gaps; a
-  // latest binding counts neither.
-  uint64_t overrun_total;
-  // Cumulative samples intentionally discarded by queued work policies, newest-only
-  // passes included.
-  uint64_t work_limit_drops_total;
-  // Cumulative age rejections.
-  uint64_t age_rejections_total;
-  // Latest iterations with no usable value.
-  uint64_t latest_unavailable_iterations;
-  // Transitions from usable to stale latest value.
-  uint64_t usable_to_stale_transitions;
-} HyphaCycleBindingHealth;
-
-// The held sample facts of one input binding: the newest usable sample it captured.
-typedef struct HyphaCycleHeldReport {
-  // Samples the source had accepted at capture. Wraps.
-  uint64_t received_total;
-  // Nonzero when a held sample exists.
-  uint8_t has_held;
-  // Sequence of the held sample. Zero when `has_held` is zero.
-  uint64_t held_sequence;
-} HyphaCycleHeldReport;
-
-// The supervision state of one input binding.
-typedef struct HyphaSupervisionReport {
-  // Bit mask of `HYPHA_FAULT_*`. Zero when unsupervised.
-  uint32_t faults;
-} HyphaSupervisionReport;
-
-// Everything one input binding reports: in a step from the image
-// (`hypha_cycle_image_binding`), or from the snapshot of the last finished step
-// (`hypha_cycle_binding`, from any thread).
-typedef struct HyphaCycleBindingView {
-  // The cumulative counts, with the capture of the step the view describes.
-  struct HyphaCycleBindingHealth health;
-  // The held sample facts at that capture.
-  struct HyphaCycleHeldReport held;
-  // The supervision faults at that capture. Zero for an unsupervised binding.
-  struct HyphaSupervisionReport supervision;
-  // 1 when the binding is ok for its node: unwired, advisory (`optional`), or usable
-  // and not stagnant.
-  uint8_t ok;
-  // The age the verdict compared with the silence limit, on the capture clock: of
-  // the newest admitted sample, or, before any sample, the time since the first capture.
-  uint64_t age_nanos;
-} HyphaCycleBindingView;
 
 // Capture policy for one cycle input binding.
 typedef struct HyphaCycleBindingOptions {
@@ -1434,29 +1354,35 @@ HyphaStatus hypha_cycle_image_alive(HyphaStep step,
                                     uint32_t binding_index,
                                     uint64_t value);
 
-// Fill `out` with the health, held sample and supervision of binding `binding_index`
-// at this step. `InvalidArgument` for a null pointer, an index past the last binding or a
-// token that names no step; `out` is unchanged on an error.
+// Fill `*out` with the state of binding `binding_index` at this step: its capture (verdict,
+// flags, age, held sample, sample count), its loss and age rejections, and the counters of
+// its subscriber as of this call. `has_capture` is always 1. The caller owns `*out`, which
+// holds no pointer and needs no destroy; it sets `out->size` to `sizeof(HyphaInputState)`
+// and nothing else.
+//
+// `InvalidArgument`, with `*out` unchanged: a null `out`, a `size` that is not the library's
+// exactly, an index past the last binding, a token that names no step.
 //
 // # Safety
-// `out` must be writable.
+// `out` is null or one writable `HyphaInputState` whose `size` is initialised.
 HyphaStatus hypha_cycle_image_binding(HyphaStep step,
                                       uint32_t binding_index,
-                                      struct HyphaCycleBindingView *out);
+                                      struct HyphaInputState *out);
 
 // Report that the sample `sequence` of binding `binding_index` did not decode.
 //
 // For a sample this capture selected. No binding selects it again; the binding is judged
-// again without it and `out` receives that view. `InvalidArgument`: null `out`, an index
-// past the last binding, a token that names no step. `NotAvailable`: a sequence the capture
-// did not select. Calling it twice is harmless.
+// again without it and `*out` receives its state, as `hypha_cycle_image_binding` writes it.
+// The caller sets `out->size` to `sizeof(HyphaInputState)` and nothing else. `InvalidArgument`:
+// null `out`, a wrong `size`, an index past the last binding, a token that names no step.
+// `NotAvailable`: a sequence the capture did not select. Calling it twice is harmless.
 //
 // # Safety
-// `out` must be writable.
+// `out` is null or one writable `HyphaInputState` whose `size` is initialised.
 HyphaStatus hypha_cycle_image_reject_sample(HyphaStep step,
                                             uint32_t binding_index,
                                             uint64_t sequence,
-                                            struct HyphaCycleBindingView *out);
+                                            struct HyphaInputState *out);
 
 // Begin one headless step at framework time `now_nanos`: capture the inputs and open the
 // step. `*out_step` receives the token that names the step in the image and emission calls
@@ -1756,22 +1682,23 @@ HyphaStatus hypha_fieldbus_execute_tx(struct HyphaFieldbusPlan *plan,
                                       size_t out_capacity,
                                       size_t *written);
 
-// Write the health of the route's bus input at the framework clock's now: the verdict to
-// `*verdict` and the supervision faults to `*supervision`, as a cycle input reports them.
+// Write the health of the route's bus input at the framework clock's now, as a cycle input's
+// capture reports it: the verdict to `*verdict`, and the flags `*stagnant` and `*late`.
 // The verdict is one of the `HYPHA_CYCLE_VERDICT_*` values: never arrived while no
 // message was accepted, stale when the last one is older than the manifest's
-// `silence_ms`, else usable. `supervision.faults` is `HYPHA_FAULT_STALE` for a stale
-// verdict, plus `HYPHA_FAULT_STAGNANT` when the alive field kept one value for longer than
-// `stagnation_ms`, whatever the verdict. `Ok` means both outputs are written. A null
-// argument is `InvalidArgument` and nothing is written.
+// `silence_ms`, else usable. `*late` is 1 exactly when the verdict is stale (an input that
+// never arrived is not late). `*stagnant` is 1 when the alive field kept one value for longer
+// than `stagnation_ms`, whatever the verdict. A flag is 0 or 1. `Ok` means all three outputs
+// are written. A null argument is `InvalidArgument` and nothing is written.
 //
 // # Safety
 // `plan` is null or a live plan no other thread writes during the call. `verdict` is null
-// or writable storage for one `uint32_t`, `supervision` for one `HyphaSupervisionReport`;
-// the caller owns both, and the plan keeps no pointer to them.
+// or writable storage for one `uint32_t`, `stagnant` and `late` for one `uint8_t` each;
+// the caller owns all three, and the plan keeps no pointer to them.
 HyphaStatus hypha_fieldbus_plan_health(const struct HyphaFieldbusPlan *plan,
                                        uint32_t *verdict,
-                                       struct HyphaSupervisionReport *supervision);
+                                       uint8_t *stagnant,
+                                       uint8_t *late);
 
 // Borrow a payload buffer of `payload_size` bytes for one sample.
 //
@@ -2173,18 +2100,20 @@ HyphaStatus hypha_step_cycle_deliver_input(struct HyphaStepCycle *cycle,
                                            int64_t *out_silence_nanos);
 
 // Apply one direct input state action (`HYPHA_STEP_SET_*`) to input `binding` and write the
-// resulting binding view to `out_view` (when non-null). `payloads` / `count` are read only
-// for `HYPHA_STEP_SET_USABLE`.
+// resulting state of the binding to `*out_state`, as `hypha_cycle_image_binding` writes it,
+// when `out_state` is not null. The caller owns `*out_state` and sets its `size` to
+// `sizeof(HyphaInputState)`; a wrong `size` is `InvalidArgument` and the action is not
+// applied. `payloads` / `count` are read only for `HYPHA_STEP_SET_USABLE`.
 //
 // # Safety
 // `cycle` is live; `payloads` holds `count` valid entries for `HYPHA_STEP_SET_USABLE`;
-// `out_view` is null or writable.
+// `out_state` is null or one writable `HyphaInputState` whose `size` is initialised.
 HyphaStatus hypha_step_cycle_set_input(struct HyphaStepCycle *cycle,
                                        uint32_t binding,
                                        uint32_t action,
                                        const struct HyphaStepPayload *payloads,
                                        size_t count,
-                                       struct HyphaCycleBindingView *out_view);
+                                       struct HyphaInputState *out_state);
 
 // Subscribe to `topic` with `options` and record `data_type` (length 0: empty) in the node
 // introspection. A topic carries one stream for each schema: with `expected_md5` the

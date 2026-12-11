@@ -14,13 +14,6 @@ pub const HYPHA_CYCLE_VERDICT_NEVER_ARRIVED: u32 =
 /// capture clock.
 pub const HYPHA_CYCLE_VERDICT_STALE: u32 = hypha_cycle::InputVerdict::Stale.code() as u32;
 
-/// Fault bit: the input is stale, its newest sample older than the silence limit.
-pub const HYPHA_FAULT_STALE: u32 = 1;
-/// Fault bit: the alive counter unchanged within the stagnation limit.
-pub const HYPHA_FAULT_STAGNANT: u32 = 2;
-const _: () = assert!(HYPHA_FAULT_STALE == hypha_cycle::FAULT_STALE);
-const _: () = assert!(HYPHA_FAULT_STAGNANT == hypha_cycle::FAULT_STAGNANT);
-
 /// Silence and stagnation limits of one supervised input, in nanoseconds; zero turns a check off.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HyphaSupervisionLimits {
@@ -133,21 +126,6 @@ pub struct InputCapture {
     pub sample_count: usize,
     /// Samples the step discarded as work-limit drops, and samples a newest-only trigger passed.
     pub work_limit_drops: u64,
-    /// Queued samples still pending after the step. Dropped with the C struct that carries it (#659, 2b).
-    pub backlog_samples: usize,
-    /// Samples overwritten since the last capture. Dropped with the C struct (#659, 2b).
-    pub lost_since_capture: u64,
-    /// Samples rejected by age in this capture. Dropped with the C struct (#659, 2b).
-    pub stale_since_capture: u64,
-}
-
-impl InputCapture {
-    /// The `HYPHA_FAULT_*` bits of the capture, as `HyphaSupervisionReport` carries them.
-    #[must_use]
-    pub const fn faults(&self) -> u32 {
-        (if self.late { HYPHA_FAULT_STALE } else { 0 })
-            | (if self.stagnant { HYPHA_FAULT_STAGNANT } else { 0 })
-    }
 }
 
 /// Everything one input reports: who it reads, the capture of the cycle's last step, and the
@@ -172,10 +150,6 @@ pub struct InputState {
     pub undecodable: u64,
     /// The counters of its subscriber.
     pub transport: Transport,
-    /// Latest steps with no usable value. Dropped with the C struct (#659, 2b).
-    pub latest_unavailable_iterations: u64,
-    /// Changes from a usable to a stale latest value. Dropped with the C struct (#659, 2b).
-    pub usable_to_stale_transitions: u64,
 }
 
 /// One cycle: its name, its counters and its inputs in binding order.

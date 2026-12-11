@@ -26,10 +26,9 @@ pub use source::{
 };
 pub use types::{
     CycleHealth, CycleState, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
-    HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT,
-    HYPHA_FAULT_STALE, HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleInputMode,
-    HyphaCycleTime, HyphaStep, HyphaSupervisionLimits, InputCapture, InputState, InputVerdict,
-    Loss, Transport,
+    HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP, HyphaClockDriverOptions,
+    HyphaCycleBindingOptions, HyphaCycleInputMode, HyphaCycleTime, HyphaStep,
+    HyphaSupervisionLimits, InputCapture, InputState, InputVerdict, Loss, Transport,
 };
 
 pub(crate) use source::CycleInputSource;

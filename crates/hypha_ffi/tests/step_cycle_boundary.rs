@@ -10,6 +10,12 @@ use std::ptr::{null, null_mut};
 
 use hypha_ffi::*;
 
+/// A `HyphaInputState` with its `size` set, as a caller passes it.
+#[expect(clippy::cast_possible_truncation, reason = "the struct is a few hundred bytes")]
+fn sized_state() -> HyphaInputState {
+    HyphaInputState { size: size_of::<HyphaInputState>() as u32, ..Default::default() }
+}
+
 /// A step cycle with one untimed input: an empty port name, so no configuration is needed.
 fn cycle_with_input() -> *mut HyphaStepCycle {
     let mut cycle = null_mut();
@@ -92,12 +98,27 @@ fn a_direct_input_action_writes_its_view_only_when_asked_and_refuses_an_unknown_
         assert_eq!(status, HyphaStatus::Ok, "action {action} without a view");
     }
 
-    let mut view = HyphaCycleBindingView::default();
+    let mut view = sized_state();
     let status = unsafe {
         hypha_step_cycle_set_input(cycle, 0, HYPHA_STEP_SET_STALE, null(), 0, &raw mut view)
     };
     assert_eq!(status, HyphaStatus::Ok);
-    assert_eq!(view.ok, 0, "a stale input is not ok for its node");
+    assert_eq!((view.has_capture, view.capture.ok), (1, 0), "a stale input is not ok");
+
+    // A wrong size is refused before the action is applied: the input stays stale.
+    let mut unsized_view = HyphaInputState::default();
+    let refused = unsafe {
+        hypha_step_cycle_set_input(
+            cycle,
+            0,
+            HYPHA_STEP_SET_NEVER_ARRIVED,
+            null(),
+            0,
+            &raw mut unsized_view,
+        )
+    };
+    assert_eq!(refused, HyphaStatus::InvalidArgument);
+    assert_eq!(unsized_view, HyphaInputState::default(), "nothing written");
 
     let unknown = unsafe { hypha_step_cycle_set_input(cycle, 0, 99, null(), 0, &raw mut view) };
     assert_eq!(unknown, HyphaStatus::InvalidArgument);
@@ -151,7 +172,7 @@ fn a_step_is_named_by_its_token_from_begin_to_end_and_its_sent_messages_are_view
     assert_eq!(unsafe { hypha_step_cycle_end(cycle, step + 1, 0) }, HyphaStatus::InvalidArgument);
     assert_eq!(unsafe { hypha_step_cycle_end(cycle, step, 0) }, HyphaStatus::Ok);
     assert_eq!(unsafe { hypha_step_cycle_end(cycle, step, 0) }, HyphaStatus::InvalidState);
-    let mut view = HyphaCycleBindingView::default();
+    let mut view = sized_state();
     let stale = unsafe { hypha_cycle_image_binding(step, 0, &raw mut view) };
     assert_eq!(stale, HyphaStatus::InvalidState, "an ended step has no views");
 
