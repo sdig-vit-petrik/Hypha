@@ -78,17 +78,23 @@ impl CallbackDispatcher<'_> {
         let mut last = None;
         loop {
             let step = match subscriber.receive_validated() {
-                Ok(Some(sample)) => match apply(&sample) {
-                    Ok(value) => {
-                        last = Some(value);
-                        BatchStep::Accepted
+                Ok(Some(sample)) => {
+                    self.core.acted = true;
+                    match apply(&sample) {
+                        Ok(value) => {
+                            last = Some(value);
+                            BatchStep::Accepted
+                        }
+                        Err(status) => return Err(fail_with(0, status)),
                     }
-                    Err(status) => return Err(fail_with(0, status)),
-                },
+                }
                 Ok(None) => BatchStep::Exhausted,
                 // COVERAGE: a framework input carries frames of the node's own peers, which
                 // pass validation; a corrupt frame is skipped and counted.
-                Err(_) => BatchStep::Refused,
+                Err(_) => {
+                    self.core.acted = true;
+                    BatchStep::Refused
+                }
             };
             if !turn.record(step) {
                 break;

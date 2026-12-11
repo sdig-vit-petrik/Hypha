@@ -17,6 +17,11 @@ hypha_time = { path = "../hypha_time" }
 hypha_wire = { path = "../hypha_wire" }
 log = { workspace = true }
 
+[features]
+# The deterministic executor, for tests and the tools that drive nodes on a virtual clock.
+# Off by default: no shipped build carries it.
+testing = []
+
 [dev-dependencies]
 hypha_msgdef = { path = "../hypha_msgdef" }
 

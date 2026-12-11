@@ -38,8 +38,9 @@ required-features = ["testing"]
 
 [dev-dependencies]
 hypha_testkit = { path = "../hypha_testkit" }
-# The runtime tests follow /clock: they install the replay source, which links this crate.
-hypha_replay = { path = "../hypha_replay" }
+# The runtime tests follow /clock: they install the replay source, which links this crate,
+# and run the deterministic executor, which is behind its `testing` feature.
+hypha_replay = { path = "../hypha_replay", features = ["testing"] }
 
 # This crate forbids `unsafe`, as the workspace does: the C boundary is in hypha_ffi
 # and the operating-system calls are in hypha_sys. Every lint the workspace sets is

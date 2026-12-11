@@ -216,7 +216,10 @@ fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
                 return RunStep::End(report);
             }
             if let Some(open) = cursor.call {
-                let decision = match dispatcher.advance() {
+                let advanced = dispatcher.advance();
+                // Any item, also a step that ends here, is something the turn did.
+                dispatcher.core.acted |= matches!(advanced, Ok(Some(_)));
+                let decision = match advanced {
                     Ok(Some(item @ WorkItem::Step(_))) if item.step().is_none() => {
                         return RunStep::Step(item);
                     }
@@ -464,6 +467,23 @@ pub fn waitset_done(
     })??;
     set.run_deferred();
     Ok(())
+}
+
+/// Whether the last run of `set` did anything: it handed out an item of work, ran a step
+/// that has no work for the caller, took a sample from a queue (also a refused frame), or
+/// handled a graph event that may have replayed a latched sample. A run that did none of
+/// these changed nothing another `WaitSet` could see. A caller that serves several sets
+/// until none has anything to do reads it after each run ends.
+///
+/// What a run does only to its own state does not count: the drain of a cycle's inputs into
+/// its history, a timer's anchor, the wake-up that finds no new graph event. `false` before
+/// the first run. The next run of `set` starts a new answer.
+///
+/// # Errors
+/// `InvalidState` inside a call of the run of `set`.
+pub fn waitset_run_acted(set: &HyphaWaitSet) -> Result<bool, Error> {
+    let open = set.open_run.try_borrow().map_err(|_| Error::InvalidState)?;
+    Ok(open.as_ref().is_some_and(|open| open.core.acted))
 }
 
 /// Ask `set` to stop; see [`WaitSetShared::request_stop`].
