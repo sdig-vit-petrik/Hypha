@@ -9,7 +9,8 @@ mod harness;
 
 use harness::StepOnce;
 use hypha_node::safe::{
-    Error, HyphaStepCycle, StepInputSpec, image_binding, image_sample, step_cycle_create,
+    Error, HyphaStepCycle, StepInputSpec, clock_disable_sim_time, clock_enable_sim_time,
+    clock_now_nanos, image_binding, image_sample, step_cycle_create,
 };
 use hypha_node::{
     HyphaCycleBindingOptions, HyphaCycleInputMode, InputCapture, InputState, InputVerdict,
@@ -178,4 +179,30 @@ fn a_disabled_input_refuses_every_delivery_and_state_control_but_a_reset() {
     assert_eq!(cycle.set_input_stagnant(0, true).err(), disabled);
     let reset = cycle.set_input_never_arrived(0).expect("a reset is allowed");
     assert_eq!(verdict(&reset), InputVerdict::NeverArrived);
+}
+
+#[test]
+fn a_sample_stamped_after_the_step_waits_until_the_step_reaches_it() {
+    let mut cycle = cycle(HyphaCycleInputMode::Queued);
+    cycle.deliver_input(0, &[b"soon", b"later"], 5 * MS).expect("deliver");
+    assert!(step(&mut cycle, 2 * MS).1.is_empty(), "stamped after the step: not there yet");
+    // A step at the stamp takes both; none is read twice.
+    assert_eq!(step(&mut cycle, 5 * MS).1, vec![b"soon".to_vec(), b"later".to_vec()]);
+    assert!(step(&mut cycle, 6 * MS).1.is_empty());
+}
+
+#[test]
+fn a_step_reads_its_own_time_and_not_the_simulated_time_of_the_process() {
+    clock_enable_sim_time(77 * MS).expect("simulated time");
+    let mut cycle = cycle(HyphaCycleInputMode::Latest);
+    let mut inside = None;
+    cycle
+        .step(3 * MS, |_image, _emission, _at_deadline| {
+            inside = Some(clock_now_nanos());
+            true
+        })
+        .expect("step");
+    assert_eq!(inside, Some(3 * MS));
+    assert_eq!(clock_now_nanos(), 77 * MS, "the process's time is back after the step");
+    clock_disable_sim_time();
 }

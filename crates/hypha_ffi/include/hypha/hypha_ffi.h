@@ -1401,11 +1401,12 @@ HyphaStatus hypha_step_cycle_begin(struct HyphaStepCycle *cycle,
 
 // End the step `step` that `hypha_step_cycle_begin` opened, which the caller worked on.
 //
-// `status` is a `HyphaStatus` value, what the caller's step came to. Any status keeps what
-// the step sent on the outputs that are enabled, as a throw or a `perStep` refusal does not
-// drop it. Returns any latched emission error (such as `ResourceLimit` past `perStep`), even
-// if the caller caught it. A `status` that is no status value ends the step too, and the
-// call returns `InvalidArgument`.
+// `status` is a `HyphaStatus` value, what the caller's step came to. `HYPHA_STATUS_OK` keeps
+// what the step sent on the outputs that are enabled; any other status sends nothing, as a
+// failed step of a run does. Returns any latched emission error (such as `ResourceLimit`
+// past `perStep`), even if the caller caught it, and else `status` when it is not `Ok`. A
+// `status` that is no status value ends the step too, sends nothing, and the call returns
+// `InvalidArgument`.
 //
 // `InvalidArgument`: a null `cycle`, a `step` that never was handed out or began on another
 // cycle. `InvalidState`: a `step` that is already ended or began on another thread.

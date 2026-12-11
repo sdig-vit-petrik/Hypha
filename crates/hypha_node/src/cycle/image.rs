@@ -95,7 +95,7 @@ pub struct EmissionView<'a, 'b> {
     /// Messages in registration order. `None` is a dropped message: no loan was free.
     pub(super) emissions: &'a mut Vec<StagedMessage<Option<OutputBuffer>>>,
     /// The cycle's outputs.
-    pub(super) outputs: CycleOutputs<'a>,
+    pub(super) outputs: &'a [CycleOutput],
     /// The output limits, owned and checked by `hypha_cycle`.
     pub(super) budget: &'a mut EmissionBudget<'b>,
     /// True between a reserve and its commit.
@@ -114,7 +114,7 @@ impl<'a, 'b> EmissionView<'a, 'b> {
     /// The view of a step that has staged nothing yet.
     pub(super) fn new(
         emissions: &'a mut Vec<StagedMessage<Option<OutputBuffer>>>,
-        outputs: CycleOutputs<'a>,
+        outputs: &'a [CycleOutput],
         budget: &'a mut EmissionBudget<'b>,
         lent: &'a mut Vec<Option<LentMessage>>,
     ) -> Self {
@@ -211,59 +211,46 @@ pub fn emission_reserve<'view>(
         return Err(latch(view, Error::ResourceLimit));
     }
     let index = hypha_cycle::widen(output_index);
-    match &view.outputs {
-        CycleOutputs::Live(outputs) => {
-            let Some(output) = outputs.get(index) else {
-                // COVERAGE: `admit` above refused every output the runtime does not know, and
-                // the cycle binds its publisher and its runtime output together, so an
-                // admitted index always has a publisher.
-                return Err(latch(view, Error::InvalidArgument));
-            };
-            match crate::loan::lend_with(&output.publisher, len, crate::loan::Fill::Unwritten) {
+    let outputs = view.outputs;
+    let Some(output) = outputs.get(index) else {
+        // COVERAGE: `admit` above refused every output the runtime does not know, and the
+        // cycle binds its output and its runtime output together, so an admitted index
+        // always has an output.
+        return Err(latch(view, Error::InvalidArgument));
+    };
+    let buffer = match output {
+        CycleOutput::Publisher(publisher) => {
+            match crate::loan::lend_with(publisher, len, crate::loan::Fill::Unwritten) {
                 Ok(mut loan) => {
                     if loan.payload_mut().is_none() {
                         // COVERAGE: a loan taken just now still holds its transport slot; only
                         // a sent loan gives the bytes up, and this one is not sent.
                         return Err(latch(view, Error::InvalidState));
                     }
-                    view.emissions.push(StagedMessage {
-                        output: output_index,
-                        len,
-                        value: Some(OutputBuffer::Loan(loan)),
-                    });
-                    view.open = true;
-                    let staged =
-                        view.emissions.last_mut().and_then(|message| message.value.as_mut());
-                    Ok(staged.and_then(OutputBuffer::payload_mut))
+                    Some(OutputBuffer::Loan(loan))
                 }
-                Err(Error::PoolExhausted | Error::LoanLimit) => {
-                    view.emissions.push(StagedMessage { output: output_index, len, value: None });
-                    Ok(None)
-                }
-                Err(error) => Err(latch(view, error)),
+                Err(Error::PoolExhausted | Error::LoanLimit) => None,
+                Err(error) => return Err(latch(view, error)),
             }
         }
-        CycleOutputs::Fed { count } => {
-            if index >= *count {
-                // COVERAGE: `admit` above refused every output the runtime does not know, and
-                // `count` is the number of outputs the runtime holds.
-                return Err(latch(view, Error::InvalidArgument));
-            }
+        CycleOutput::Memory { .. } => {
             let mut bytes = Vec::new();
             if bytes.try_reserve_exact(len).is_err() {
                 return Err(latch(view, Error::ResourceLimit));
             }
             bytes.resize(len, 0);
-            view.emissions.push(StagedMessage {
-                output: output_index,
-                len,
-                value: Some(OutputBuffer::Memory(bytes)),
-            });
-            view.open = true;
-            let staged = view.emissions.last_mut().and_then(|message| message.value.as_mut());
-            Ok(staged.and_then(OutputBuffer::payload_mut))
+            Some(OutputBuffer::Memory(bytes))
         }
-    }
+    };
+    // A message the pool had no loan for is staged as dropped.
+    let Some(buffer) = buffer else {
+        view.emissions.push(StagedMessage { output: output_index, len, value: None });
+        return Ok(None);
+    };
+    view.emissions.push(StagedMessage { output: output_index, len, value: Some(buffer) });
+    view.open = true;
+    let staged = view.emissions.last_mut().and_then(|message| message.value.as_mut());
+    Ok(staged.and_then(OutputBuffer::payload_mut))
 }
 
 /// Lends `capacity` bytes of output `output_index` for one message the step fills in place,
@@ -286,25 +273,21 @@ pub fn emission_lend<'view>(
     }
     view.budget.admit(output_index, capacity).map_err(Error::from)?;
     let index = hypha_cycle::widen(output_index);
-    let lent = match &view.outputs {
-        CycleOutputs::Live(outputs) => {
-            outputs.get(index).ok_or(Error::InvalidArgument).and_then(|o| {
-                view.lent.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
-                view.emissions.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
-                crate::loan::lend_frame(&o.publisher, capacity).map(OutputBuffer::Loan)
-            })
-        }
-        CycleOutputs::Fed { count } => {
-            (index < *count).then_some(()).ok_or(Error::InvalidArgument).and_then(|()| {
-                view.lent.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
-                view.emissions.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
+    let lent = view.outputs.get(index).ok_or(Error::InvalidArgument).and_then(|output| {
+        view.lent.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
+        view.emissions.try_reserve(1).map_err(|_| Error::ResourceLimit)?;
+        match output {
+            CycleOutput::Publisher(publisher) => {
+                crate::loan::lend_frame(publisher, capacity).map(OutputBuffer::Loan)
+            }
+            CycleOutput::Memory { .. } => {
                 let mut bytes = Vec::new();
                 bytes.try_reserve_exact(capacity).map_err(|_| Error::ResourceLimit)?;
                 bytes.resize(capacity, 0);
                 Ok(OutputBuffer::Memory(bytes))
-            })
+            }
         }
-    };
+    });
     let buffer = match lent {
         Ok(buffer) => buffer,
         Err(error) => {
@@ -497,7 +480,7 @@ fn history_reject(
 }
 
 /// The buffer of one staged or lent output message: a transport loan in a live cycle, or
-/// owned heap bytes in a headless step cycle.
+/// owned heap bytes in the in-memory output of a step harness.
 pub(crate) enum OutputBuffer {
     Loan(HyphaLoan),
     Memory(Vec<u8>),
@@ -527,24 +510,9 @@ impl OutputBuffer {
     pub(crate) fn into_loan(self) -> Option<HyphaLoan> {
         match self {
             Self::Loan(loan) => Some(loan),
-            // COVERAGE: a live cycle stages only transport loans, and a headless step takes
-            // its bytes with `into_bytes`; no step holds a memory buffer for a loan.
+            // COVERAGE: a publisher output stages only transport loans; no step holds a
+            // memory buffer where it wants a loan.
             Self::Memory(_) => None,
         }
     }
-
-    pub(crate) fn into_bytes(self) -> Option<Vec<u8>> {
-        match self {
-            // COVERAGE: a headless step stages only memory buffers and a live cycle takes its
-            // loans with `into_loan`; no step holds a loan where it wants bytes.
-            Self::Loan(_) => None,
-            Self::Memory(bytes) => Some(bytes),
-        }
-    }
-}
-
-/// Where an [`EmissionView`] reserves and lends output buffers.
-pub(crate) enum CycleOutputs<'a> {
-    Live(&'a [CycleOutput]),
-    Fed { count: usize },
 }

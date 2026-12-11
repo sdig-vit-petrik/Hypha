@@ -1,12 +1,14 @@
 //! Managed input sources: bounded history fed by one `WaitSet` receiver.
 
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, Weak};
 
 use super::registration::Cycle;
 use crate::status::Error;
 use crate::subscriber::HyphaSubscriber;
 use crate::waitset::{HyphaWaitSet, WaitSetShared};
-use hypha_cycle::ReplayFidelity;
+use hypha_cycle::{ReplayFidelity, SampleOrigin};
 
 /// The clock a drain serves, which decides how much it takes and what it keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +17,9 @@ pub(crate) enum DrainClock {
     Host,
     /// A step or a turn under simulated time.
     Simulated,
+    /// A step of a caller that moves time itself (the step harness), at this framework
+    /// time: an in-memory queue releases the samples stamped up to it.
+    Step(u64),
 }
 
 /// What one receive of a bounded drain did.
@@ -52,6 +57,8 @@ pub(crate) struct CycleInputSource {
     pub(super) clock: &'static dyn crate::timeline::HostClock,
     /// The receiver this source drains, owned here. `None` for an unwired input.
     pub(crate) subscriber: Option<Arc<HyphaSubscriber>>,
+    /// The samples a caller feeds this source in process memory, instead of a subscriber.
+    queue: Option<MemoryQueue>,
     pub(crate) history: Option<Arc<Mutex<hypha_cycle::CycleHistory>>>,
     pub(crate) topic: String,
     /// The replay losses of this input, reported under simulated time.
@@ -83,6 +90,61 @@ pub(crate) struct CycleInputSource {
     pub(crate) pins_copied: std::sync::atomic::AtomicU64,
     /// The copied line: at most once per 10 s.
     pub(super) pins_copied_logged: hypha_time::Throttle,
+}
+
+/// Samples a caller feeds an input in process memory (the step harness): each waits until
+/// the time of a step reaches its send stamp, then a drain puts it into the history.
+#[derive(Default)]
+pub(crate) struct MemoryQueue(Mutex<VecDeque<QueuedSample>>);
+
+struct QueuedSample {
+    payload: Vec<u8>,
+    sent_nanos: u64,
+}
+
+impl MemoryQueue {
+    /// Drop every sample no step has taken yet.
+    pub(crate) fn clear(&self) {
+        crate::locked(&self.0).clear();
+    }
+
+    /// Queue a copy of `payload`, sent at `sent_nanos`.
+    pub(crate) fn push(&self, payload: &[u8], sent_nanos: u64) {
+        crate::locked(&self.0).push_back(QueuedSample { payload: payload.to_vec(), sent_nanos });
+    }
+}
+
+/// What ties a source to its node. A source of the step harness has no node: no `WaitSet`
+/// owns it, and it reads the operating system's clocks.
+pub(super) struct SourceLinks {
+    waitset: Weak<WaitSetShared>,
+    created_on: crate::waitset::WaitSetId,
+    clock: &'static dyn crate::timeline::HostClock,
+    open_loop: bool,
+    visible_before: Arc<AtomicU64>,
+}
+
+impl SourceLinks {
+    fn of(set: &HyphaWaitSet) -> Self {
+        Self {
+            waitset: Arc::downgrade(&set.shared),
+            created_on: set.id(),
+            clock: set.node().host_clock(),
+            open_loop: set.node().open_loop(),
+            visible_before: Arc::clone(&set.node().visible_before),
+        }
+    }
+
+    /// The links of a source that has no node: a fresh identity.
+    pub(super) fn detached() -> Self {
+        Self {
+            waitset: Weak::new(),
+            created_on: crate::waitset::WaitSetId::next(),
+            clock: &crate::timeline::SystemClock,
+            open_loop: false,
+            visible_before: Arc::new(AtomicU64::new(0)),
+        }
+    }
 }
 
 /// The least time between two lines of one input about its samples, in nanoseconds.
@@ -133,6 +195,42 @@ fn origin_of(frame: &hypha_wire::frame::ParsedFrame<'_>) -> hypha_cycle::SampleO
 }
 
 impl CycleInputSource {
+    /// A source that reads `subscriber` or, with none, `queue`, into `history`.
+    pub(super) fn new(
+        links: SourceLinks,
+        subscriber: Option<Arc<HyphaSubscriber>>,
+        queue: Option<MemoryQueue>,
+        history: Option<Arc<Mutex<hypha_cycle::CycleHistory>>>,
+        topic: String,
+    ) -> Self {
+        Self {
+            waitset: links.waitset,
+            created_on: links.created_on,
+            clock: links.clock,
+            subscriber,
+            queue,
+            history,
+            topic,
+            fidelity: Mutex::new(ReplayFidelity::default()),
+            queued_bindings: AtomicUsize::new(0),
+            replayed: AtomicBool::new(false),
+            open_loop: links.open_loop,
+            undecodable: AtomicU64::new(0),
+            undecodable_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
+            visible_before: links.visible_before,
+            held: Mutex::new(VecDeque::new()),
+            latest_bindings: AtomicUsize::new(0),
+            pins: Mutex::new(hypha_cycle::PinLedger::default()),
+            pins_copied: AtomicU64::new(0),
+            pins_copied_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
+        }
+    }
+
+    /// The in-memory queue of this source, if a caller feeds it.
+    pub(crate) fn queue(&self) -> Option<&MemoryQueue> {
+        self.queue.as_ref()
+    }
+
     /// Whether this source was created on `set`.
     pub(crate) fn created_on(&self, set: &HyphaWaitSet) -> bool {
         self.created_on == set.id()
@@ -149,6 +247,9 @@ impl CycleInputSource {
 
     /// Drain this physical subscriber into its shared history, for `clock`.
     pub(crate) fn drain(&self, clock: DrainClock) -> Result<(), Error> {
+        if let Some(queue) = self.queue.as_ref() {
+            return self.drain_queue(queue, clock);
+        }
         let Some(subscriber) = self.subscriber.as_deref() else {
             return if self.history.is_none() { Ok(()) } else { Err(Error::InvalidState) };
         };
@@ -218,6 +319,34 @@ impl CycleInputSource {
                 Ok(None) => DrainStep::Empty,
             }
         });
+        Ok(())
+    }
+
+    /// Put into the history the queued samples stamped up to the time of the step `clock`
+    /// names, oldest first, as a subscriber's frames are; a later one stays queued.
+    ///
+    /// # Errors
+    /// `InvalidState` for a clock that is no step of the caller that feeds the queue.
+    fn drain_queue(&self, queue: &MemoryQueue, clock: DrainClock) -> Result<(), Error> {
+        let (DrainClock::Step(now), Some(history)) = (clock, self.history.as_ref()) else {
+            return Err(Error::InvalidState);
+        };
+        let mut queued = crate::locked(&queue.0);
+        let mut history = crate::locked(history);
+        let mut waiting = VecDeque::with_capacity(queued.len());
+        for sample in queued.drain(..) {
+            if sample.sent_nanos > now {
+                waiting.push_back(sample);
+                continue;
+            }
+            history.push_from(
+                &sample.payload,
+                sample.sent_nanos,
+                sample.sent_nanos,
+                SampleOrigin::default(),
+            );
+        }
+        *queued = waiting;
         Ok(())
     }
 
@@ -436,26 +565,8 @@ fn add_input_source(
     checked: CheckedSource<'_>,
 ) -> HyphaInputSource {
     let CheckedSource { history, topic, mut input_sources } = checked;
-    let inner = Arc::new(CycleInputSource {
-        waitset: Arc::downgrade(&set.shared),
-        created_on: set.id(),
-        clock: set.node().host_clock(),
-        subscriber,
-        history,
-        topic,
-        fidelity: Mutex::new(ReplayFidelity::default()),
-        queued_bindings: std::sync::atomic::AtomicUsize::new(0),
-        replayed: std::sync::atomic::AtomicBool::new(false),
-        open_loop: set.node().open_loop(),
-        undecodable: std::sync::atomic::AtomicU64::new(0),
-        undecodable_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
-        visible_before: Arc::clone(&set.node().visible_before),
-        held: Mutex::new(std::collections::VecDeque::new()),
-        latest_bindings: std::sync::atomic::AtomicUsize::new(0),
-        pins: Mutex::new(hypha_cycle::PinLedger::default()),
-        pins_copied: std::sync::atomic::AtomicU64::new(0),
-        pins_copied_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
-    });
+    let inner =
+        Arc::new(CycleInputSource::new(SourceLinks::of(set), subscriber, None, history, topic));
     input_sources.push(Arc::downgrade(&inner));
     HyphaInputSource { inner }
 }

@@ -286,7 +286,7 @@ start-up: send an initial message from the first step.
 What the steps sent. `sent(port)` holds what the last step sent, in send order; the next `step()`
 clears it. `allSent(port)` holds what every step sent since the harness was made, each as a
 `testing::SentMessage<M>` with `step` (the step's `CycleTime::now`) and `message`. A step that throws
-keeps what it sent before the throw. `clearSent()` empties both, for a test that checks a phase of a
+sends nothing, as in a started cycle. `clearSent()` empties both, for a test that checks a phase of a
 run. A test of many steps, or a replay compared with a recording, reads `allSent()` instead of
 collecting `sent()` after each step (#419).
 
@@ -325,11 +325,10 @@ Feeding inputs
   to the next step only, and each later step judges the port by `newestSentAt`, so a stopped publisher
   gives `Stale` steps. Samples whose newest is already stale in the taking step are not delivered.
 
-Clock: the harness moves no clock. In a started cycle `hypha::now()` returns `CycleTime::now`
-during the step; in a harness step it returns the process clock, so step code reads the `CycleTime`
-it is given. A test of code that still calls `hypha::now()` sets simulated time itself:
-`hypha::enableSimTime(time.now)` once, `hypha::setSimTime(time.now)` before each `step()`,
-`hypha::disableSimTime()` at the end. `steadyNow()` is real time and is never set.
+Clock: in a harness step, as in a started cycle, `hypha::now()` returns `CycleTime::now`, whatever
+the process clock says: a step reads its own time, and simulated time that a test sets
+(`hypha::enableSimTime`) does not reach it. The harness moves no clock outside a step. `steadyNow()`
+is real time and is never set.
 
 Replaying a recording: `hypha::testing::McapReplay` (`<hypha/testing/mcap_replay.h>`) replays an
 MCAP file of ROS 1 messages into a harness, so a golden-sample test is one gtest.

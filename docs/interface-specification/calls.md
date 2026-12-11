@@ -217,7 +217,7 @@ same image and emission calls take as a live cycle's, until `hypha_step_cycle_en
 | `hypha_step_cycle_deliver_input(cycle, binding, payloads, count, sent_nanos, out_silence_nanos)` | Pushes encoded payloads sent at `sent_nanos`, judged on the next step by `silence_ms` |
 | `hypha_step_cycle_set_input(cycle, binding, action, payloads, count, out_state)` | Applies `HYPHA_STEP_SET_USABLE`, `_STALE`, `_NEVER_ARRIVED`, `_STAGNANT` or `_NOT_STAGNANT` and writes the binding's `HyphaInputState` (when `out_state` is not null; its `size` is checked first) |
 | `hypha_step_cycle_begin(cycle, now_nanos, out_step, out_at_deadline)` | Opens one headless step at `now_nanos` and writes its token and the `at_deadline` flag; one step is open at a time |
-| `hypha_step_cycle_end(cycle, step, status)` | Ends the step. Any valid `status` keeps what the step sent on the enabled outputs; returns a latched emission error, and `InvalidArgument` for a `status` that is no status value |
+| `hypha_step_cycle_end(cycle, step, status)` | Ends the step. `Ok` keeps what the step sent on the enabled outputs; any other `status` sends nothing. Returns a latched emission error, else a `status` that is not `Ok`, and `InvalidArgument` for a `status` that is no status value (which also sends nothing) |
 | `hypha_step_cycle_sent_count(cycle, output, out)` | Writes how many payloads `output` sent in the last step |
 | `hypha_step_cycle_sent_message(cycle, output, index, out)` | Writes payload `index` of `output`, in send order, as a `HyphaStepPayload` that stays valid until the next `begin` or the destroy |
 | `hypha_step_cycle_deadline(cycle, out_armed, out_nanos)` | Reads the armed triggered-cycle deadline set via `hypha_cycle_emission_set_deadline` |

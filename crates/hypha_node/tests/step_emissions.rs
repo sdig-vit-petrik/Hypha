@@ -79,6 +79,23 @@ fn the_first_emission_error_latches_and_refuses_every_later_lend_send_and_commit
 }
 
 #[test]
+fn a_failed_step_sends_nothing_and_the_next_step_sends_again() {
+    let mut cycle = with_output(false, 2);
+    let stage = |cycle: &mut HyphaStepCycle, now: i64, succeeds: bool| {
+        cycle.step(now, |_image, emission, _at_deadline| {
+            let (token, bytes) = emission_lend(emission, 0, 1).expect("a loan");
+            bytes.fill(7);
+            emission_send(emission, token, 1).expect("sent");
+            succeeds
+        })
+    };
+    assert_eq!(stage(&mut cycle, MS, false), Err(Error::ApplicationFailed));
+    assert!(cycle.sent_outputs(0).expect("output").is_empty());
+    stage(&mut cycle, 2 * MS, true).expect("the next step");
+    assert_eq!(cycle.sent_outputs(0).expect("output"), [vec![7_u8]]);
+}
+
+#[test]
 fn a_send_longer_than_its_loan_is_refused_and_gives_the_loan_and_its_count_back() {
     // One message a step: a lend after the refused send fits only if the count came back.
     let mut cycle = with_output(false, 1);
@@ -145,6 +162,21 @@ fn a_triggered_step_asks_for_a_wakeup_and_withdraws_it() {
         })
         .expect("a step");
     assert_eq!(cycle.deadline(), None, "the ask is dropped");
+
+    // A wake-up that is due runs its step at the deadline, once.
+    cycle
+        .step(3 * MS, |_image, emission, _at_deadline| {
+            emission_set_deadline(emission, Some(5 * MS)).expect("a triggered step may ask");
+            true
+        })
+        .expect("a step");
+    cycle
+        .step(6 * MS, |_image, _emission, at_deadline| {
+            assert!(at_deadline, "the deadline is due");
+            true
+        })
+        .expect("the step at the deadline");
+    assert_eq!(cycle.deadline(), None, "the step at it clears it");
 
     // A rate cycle has no wake-up to ask for.
     let mut rate = step_cycle_create(None, false);

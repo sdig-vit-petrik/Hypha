@@ -150,7 +150,7 @@ pub fn cycle_bind_output(
         Err(error) => return Err((error, owned)),
     };
     let OutputSlot { mut registration, index } = slot;
-    registration.outputs.push(CycleOutput { publisher: owned });
+    registration.outputs.push(CycleOutput::Publisher(owned));
     Ok(index)
 }
 
