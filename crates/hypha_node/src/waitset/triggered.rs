@@ -2,6 +2,7 @@
 //! triggers fall silent. The schedule rules are in `hypha_cycle::trigger_schedule`.
 
 use hypha_cycle::TriggerStep;
+use hypha_cycle::timer_schedule::Wake;
 use hypha_cycle::trigger_schedule::{TriggerAdmit, TriggerClock, TriggerEvent, TriggerSchedule};
 
 use super::dispatch::{CallbackDispatcher, record_action};
@@ -82,6 +83,21 @@ impl TriggeredCycle {
                 Err(Error::SequenceGap)
             }
         }
+    }
+}
+
+impl Wake for TriggeredCycle {
+    fn next_wake(&self) -> Option<i64> {
+        self.schedule.next_wake()
+    }
+
+    /// The oldest pending trigger or the next wake-up, whichever is first.
+    fn next_event(&self) -> Option<i64> {
+        self.schedule.frontier(&self.pending)
+    }
+
+    fn sliced(&self) -> bool {
+        self.schedule.sliced()
     }
 }
 

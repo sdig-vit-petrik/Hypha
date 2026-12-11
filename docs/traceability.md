@@ -31,7 +31,7 @@ mode of class C, R or F there has at least one.
 | FSR-12 |  | `hypha_node/runtime`, `cxx:test_subscriber`; Inspection: `hypha_shm` `try_receive` pops the ring without a system call |  |
 | FSR-13 | FM-24, FM-32, FM-100, FM-103, FM-111 | `hypha_shm/waitset_wake_cadence`, `hypha_node/runtime`, `hypha_core/dispatch_batch_turn` | No test of `hypha_shm` makes a wake-up fail and reads its count. |
 | FSR-14 |  | `hypha_shm/housekeeping_creates_no_thread`, `hypha_node/runtime` |  |
-| FSR-15 | FM-33, FM-95, FM-104, FM-106, FM-111 | `hypha_core/timer_missed_count`, `hypha_core/timer_reset`, `hypha_time/cadence_policies` |  |
+| FSR-15 | FM-33, FM-95, FM-104, FM-106, FM-111 | `hypha_time/cadence_policies` |  |
 | FSR-16 | FM-60, FM-62 | `hypha_time/clock`, `hypha_time/cross_process_monotonic`, `cxx:test_clock` |  |
 | FSR-17 |  | `hypha_node/runtime`, `cxx:test_clock_driver`, `cxx:test_time_jump` |  |
 | FSR-18 | FM-70 | `hypha_core/parameters`, `hypha_core/parameter_constraints`, `hypha_node/runtime`, `hypha_ffi/parameter_boundary`, `cxx:test_parameters` |  |
@@ -53,7 +53,7 @@ mode of class C, R or F there has at least one.
 | FSR-32 |  | `hypha_tools/test_foxglove_protocol` |  |
 | FSR-35 |  | `hypha_tools/launch_supervisor`, `hypha_tools/launch_session_lifecycle`, `hypha_tools/test_launch_units` |  |
 | FSR-36 | FM-110 | `hypha_log/*`, `cxx:test_log_*` |  |
-| FSR-37 |  | `hypha_tools/playback_scenarios`, `hypha_core/timer_time_jump`, `hypha_node/runtime` |  |
+| FSR-37 |  | `hypha_tools/playback_scenarios`, `hypha_time/cadence_policies`, `hypha_node/runtime` |  |
 | FSR-38 | FM-05, FM-06, FM-34 | `hypha_cycle/*`, `hypha_node/runtime`, `hypha_ffi/cycle_*`, `cxx:test_cycle_node`, `cxx:test_cycle_step_faults` | No test makes a send fail after an earlier output of the same iteration was sent (FM-05). |
 | FSR-39 | FM-17, FM-19 | `hypha_cycle/input_supervision`, `cxx:test_input_supervision` |  |
 | FSR-46 | FM-37 | `hypha_node/runtime`, `hypha_ffi/waitset_claim` |  |
@@ -75,4 +75,4 @@ mode of class C, R or F there has at least one.
 | NFR-10 |  | `run:coverage`; `scripts/coverage.sh` (`--fail-under-lines 80` per crate) | The coverage gate runs by hand; the apps, `hypha_node`, `hypha_sdk` and the C++ SDK have none (#15). |
 | NFR-11 |  | `hypha_ffi/startup_latency`; `startup_latency`: node creation, the publisher and the first send succeed on the first call, with no handshake to wait for | The 100 ms is a speed of the host, which no test asserts (#64); a target until a reference platform exists. |
 | NFR-12 |  | `hypha_shm/payload_capacity`, `hypha_ffi/publisher_payload_capacity`; `examples/large_payload` |  |
-| NFR-13 |  | `hypha_wire/sequence_validator`, `hypha_core/frame_validation`, `hypha_core/identifier_allocation`, `hypha_core/timer_missed_count`, `hypha_cycle/cycle_history` |  |
+| NFR-13 |  | `hypha_wire/sequence_validator`, `hypha_core/frame_validation`, `hypha_core/identifier_allocation`, `hypha_time/cadence_policies`, `hypha_cycle/cycle_history` |  |

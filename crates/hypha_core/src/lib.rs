@@ -6,7 +6,6 @@
 //! - `message`: message trait and schema identity abstractions
 //! - `parameters` / `parameters_load` / `parameter_constraints`: TOML config loader, `${ENV}`, `include`, range checks
 //! - `dispatch`: `WaitSet` dispatch limits and fairness budgets
-//! - `timer`: polled timer cadence state
 //! - `introspection`: the subscriber and input binding rows the node state reads
 
 extern crate alloc;
@@ -19,7 +18,6 @@ pub mod parameter_constraints;
 pub mod parameters;
 mod parameters_load;
 pub mod port;
-pub mod timer;
 
 /// The guard of `mutex`, the one way every hypha crate above this one takes a mutex
 /// (`docs/rust-style.md`, "Locks"). A shipped build aborts on a panic (`panic = "abort"`,

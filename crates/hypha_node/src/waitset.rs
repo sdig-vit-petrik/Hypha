@@ -7,7 +7,6 @@
 mod cycle_clock;
 pub use cycle_clock::StepRunner;
 pub mod dispatch;
-pub use dispatch::observe_with_delta;
 pub mod triggered;
 mod turn;
 mod work;
@@ -40,6 +39,7 @@ use hypha_core::port::dispatch::{AttachmentId, StopReason};
 use crate::node::HyphaNode;
 use crate::status::Error;
 use crate::subscriber::{FrameIdentity, HyphaSubscriber, host_now_nanos};
+use hypha_cycle::timer_schedule::Wake;
 
 /// Identifies one registration. Never zero, and never the identifier of
 /// another live registration.
@@ -364,7 +364,7 @@ enum Target {
     /// A timer of the application, due against framework time. On host time `run_anchored`
     /// is false until the first run turn re-anchors the timer, so the time before the first
     /// run is not counted as missed.
-    Timer { timer: hypha_core::timer::Timer, run_anchored: bool },
+    Timer { cadence: hypha_time::Cadence, run_anchored: bool },
     /// A timer cycle, which its clock steps: at its host deadline, on the epoch grid when it
     /// was attached on simulated time (#282), or as it drives `/clock`.
     Cycle { cycle: crate::cycle::CycleId, clock: Box<dyn crate::timeline::CycleClock> },
@@ -375,6 +375,19 @@ enum Target {
     /// The listeners of subscribers that the application reads itself: a sample ends the run
     /// and is left in its queue.
     DataWake,
+}
+
+impl Target {
+    /// The schedule of a registration that has one: a timer, a timer cycle or a triggered
+    /// cycle. The wait and the progress report ask every registration through it.
+    fn wake(&self) -> Option<&dyn Wake> {
+        match *self {
+            Self::Timer { ref cadence, .. } => Some(cadence),
+            Self::Cycle { ref clock, .. } => Some(&**clock),
+            Self::Triggered(ref state) => Some(&**state),
+            _ => None,
+        }
+    }
 }
 
 /// The slow-callback diagnostics of one registration, apart from its target.

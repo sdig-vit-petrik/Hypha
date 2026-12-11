@@ -234,8 +234,8 @@ impl TimelineSource for FixedSource {
         &FixedClock
     }
 
-    fn grid_clock(&self, timer: hypha_core::timer::Timer) -> Result<Box<dyn CycleClock>, Error> {
-        HostOnly.grid_clock(timer)
+    fn grid_clock(&self, cadence: hypha_time::Cadence) -> Result<Box<dyn CycleClock>, Error> {
+        HostOnly.grid_clock(cadence)
     }
 
     fn driver_clock(
