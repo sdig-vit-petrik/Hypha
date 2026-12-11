@@ -9,7 +9,7 @@ use std::cell::RefCell;
 /// A new `WaitSet` on `node`, which co-owns the node.
 fn build(node: Arc<HyphaNode>) -> Result<Box<HyphaWaitSet>, Error> {
     let session: &HyphaNode = &node;
-    let native = session.transport.waitset(&control_service_name()).map_err(Error::from)?;
+    let native = session.transport.waitset(&control_service_name(session)).map_err(Error::from)?;
     let shared = Arc::new(WaitSetShared::new(native.stop_handle()));
     Ok(Box::new(HyphaWaitSet {
         node,
@@ -185,10 +185,10 @@ fn attach_framework(
 }
 
 /// A process-local control service name that no two `WaitSet`s share.
-fn control_service_name() -> String {
+fn control_service_name(node: &HyphaNode) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let ordinal = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = crate::timeline::host_clock().try_wall().map_or(0, hypha_time::Time::nanos);
+    let nanos = node.host_clock().try_wall().map_or(0, hypha_time::Time::nanos);
     format!("hypha/hk/waitset_ctl/{}_{nanos}_{ordinal}", std::process::id())
 }

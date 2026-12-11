@@ -4,6 +4,7 @@
 #![cfg(test)]
 
 use hypha_node::safe::{self, Error};
+use hypha_node::timeline::HostOnly;
 use hypha_testkit::unique_name;
 
 /// A parameter file holding `text`, in a directory of its own that the test removes.
@@ -42,7 +43,8 @@ fn a_log_sink_that_cannot_be_opened_refuses_the_node_with_an_invalid_argument() 
     // The table is valid, so the file loads; the sink's path names a directory.
     std::fs::create_dir(files.directory.join("occupied")).expect("a directory");
     let parameters = files.write("p.toml", &sink_table("occupied"));
-    let refused = safe::node_create(&unique_name("log_sink"), Some(&parameters), None).map(drop);
+    let refused =
+        safe::node_create(&HostOnly, &unique_name("log_sink"), Some(&parameters), None).map(drop);
     assert_eq!(refused, Err(Error::InvalidArgument));
 }
 
@@ -51,8 +53,10 @@ fn a_log_table_that_differs_from_the_process_one_refuses_the_node_with_an_invali
     let files = ParameterFile::new("log_table_differs");
     let first = files.write("a.toml", &sink_table("a.log"));
     let second = files.write("b.toml", &sink_table("b.log"));
-    let node = safe::node_create(&unique_name("log_first"), Some(&first), None).expect("a node");
-    let refused = safe::node_create(&unique_name("log_second"), Some(&second), None).map(drop);
+    let node = safe::node_create(&HostOnly, &unique_name("log_first"), Some(&first), None)
+        .expect("a node");
+    let refused =
+        safe::node_create(&HostOnly, &unique_name("log_second"), Some(&second), None).map(drop);
     safe::node_destroy(&node);
     assert_eq!(refused, Err(Error::InvalidState));
 }

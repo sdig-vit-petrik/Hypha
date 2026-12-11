@@ -62,6 +62,8 @@ pub struct FrameIdentity<'a> {
 pub struct HyphaSubscriber {
     /// The node that created this subscriber; `None` for a framework subscriber.
     pub(crate) owner_node: Option<crate::node::NodeId>,
+    /// The host clocks of the node, which this subscriber reads for its warnings.
+    pub(crate) clock: &'static dyn crate::timeline::HostClock,
     pub(crate) topic: String,
     /// The message type it was opened with, empty for none.
     pub(crate) data_type: String,
@@ -92,8 +94,7 @@ impl HyphaSubscriber {
         if !watch.due(now_nanos) {
             return;
         }
-        if !watch.observe(self.port.has_publisher_ports(), crate::timeline::host_clock().instant())
-        {
+        if !watch.observe(self.port.has_publisher_ports(), self.clock.instant()) {
             return;
         }
         let domain = match crate::backend::domain::domain() {
@@ -382,6 +383,7 @@ fn open(
     });
     Ok(Arc::new(HyphaSubscriber {
         owner_node: Some(node.id),
+        clock: node.host_clock(),
         topic: name.clone(),
         data_type: data_type.to_owned(),
         port,
@@ -391,7 +393,7 @@ fn open(
         validator: FrameValidator::new(expected_schema_hash),
         no_publisher_watch: NoPublisherWatch::new(
             no_publisher_delay(&name, settings.no_publisher_warning_after_nanos),
-            crate::timeline::host_clock().instant(),
+            node.host_clock().instant(),
         ),
         rejection_report: hypha_time::Throttle::new(REJECTION_REPORT_NANOS),
         transport_failing: AtomicBool::new(false),
@@ -427,9 +429,9 @@ impl HyphaSubscriber {
     }
 }
 
-pub(crate) fn host_now_nanos() -> u64 {
+pub(crate) fn host_now_nanos(clock: &dyn crate::timeline::HostClock) -> u64 {
     // The monotonic clock counts from a fixed start and is never negative.
-    u64::try_from(crate::timeline::host_clock().steady().nanos())
+    u64::try_from(clock.steady().nanos())
         .unwrap_or_else(|_| hypha_sys::fail_stop("the steady clock read a negative time"))
 }
 
@@ -446,7 +448,7 @@ fn validate_integrity<'a>(
             endpoint.port.publisher_came_after(sample)
         })
         .inspect_err(|rejection| {
-            if let Some(more) = endpoint.rejection_report.due(host_now_nanos()) {
+            if let Some(more) = endpoint.rejection_report.due(host_now_nanos(endpoint.clock)) {
                 log::warn!(target: "hypha/subscriber",
                     "hypha: topic '{}' refused a frame: {rejection}; {more} more refused since the last report",
                     endpoint.topic);

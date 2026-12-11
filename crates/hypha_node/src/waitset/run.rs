@@ -51,6 +51,8 @@ pub fn token_was_minted(token: u64) -> bool {
 /// [`waitset_done`].
 pub struct Work {
     token: u64,
+    /// The host clocks of the node, which the delivery's transport age reads.
+    clock: &'static dyn crate::timeline::HostClock,
     /// A sample, a timer or a step the caller works on; a step with no work stays in the run.
     item: WorkItem,
     /// Holds the framework time of a step on the thread until the step is done.
@@ -99,7 +101,7 @@ impl Work {
         }
         self.item.sample().map_or_else(
             || WorkKind::Timer { missed_periods: self.item.missed() },
-            |sample| WorkKind::Sample(super::work::sample_delivery(sample)),
+            |sample| WorkKind::Sample(super::work::sample_delivery(sample, self.clock)),
         )
     }
 }
@@ -224,7 +226,12 @@ fn run_next(set: &HyphaWaitSet) -> Result<RunStep, Error> {
                         cursor.item = Some((token, step.map(|(cycle, ..)| cycle)));
                         let step_time = step
                             .map(|(_, _, step_nanos)| hypha_time::StepTimeGuard::hold(step_nanos));
-                        return RunStep::Work(Work { token, item, step_time });
+                        return RunStep::Work(Work {
+                            token,
+                            clock: dispatcher.node.host_clock(),
+                            item,
+                            step_time,
+                        });
                     }
                     Ok(None) => Progression::Continue,
                     Err(decision) => decision,
@@ -290,8 +297,7 @@ fn run_step(set: &HyphaWaitSet, item: WorkItem) -> Result<(), Error> {
 /// # Errors
 /// `InvalidState` when a cell is borrowed.
 fn open_run(set: &HyphaWaitSet, budget: u32, limit: Option<Duration>) -> Result<(), Error> {
-    let deadline =
-        limit.and_then(|limit| crate::timeline::host_clock().instant().checked_add(limit));
+    let deadline = limit.and_then(|limit| set.node().host_clock().instant().checked_add(limit));
     let (Ok(native), Ok(registrations), Ok(mut open)) =
         (set.native.try_borrow(), set.registrations.try_borrow(), set.open_run.try_borrow_mut())
     else {

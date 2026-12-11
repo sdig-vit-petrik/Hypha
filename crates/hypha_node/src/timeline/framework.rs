@@ -66,11 +66,17 @@ impl FrameworkInput {
     pub(crate) fn open_on(
         transport: &crate::backend::Transport,
         introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
+        clock: &'static dyn super::HostClock,
         topic: FrameworkTopic<'_>,
         depth: usize,
     ) -> Result<Self, Error> {
-        let subscriber =
-            crate::subscriber::create_framework_subscriber(transport, introspection, topic, depth)?;
+        let subscriber = crate::subscriber::create_framework_subscriber(
+            transport,
+            introspection,
+            clock,
+            topic,
+            depth,
+        )?;
         Ok(Self { subscriber: Mutex::new(subscriber) })
     }
 
@@ -79,7 +85,7 @@ impl FrameworkInput {
     /// # Errors
     /// The transport's error, or `InvalidSchema` for an MD5 that is no MD5.
     pub fn open(node: &HyphaNode, topic: FrameworkTopic<'_>, depth: usize) -> Result<Self, Error> {
-        Self::open_on(&node.transport, &node.introspection, topic, depth)
+        Self::open_on(&node.transport, &node.introspection, node.host_clock(), topic, depth)
     }
 
     /// How many samples the input keeps of each publisher.

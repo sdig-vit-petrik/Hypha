@@ -295,7 +295,12 @@ fn consumer_node() -> std::sync::Arc<safe::HyphaNode> {
          [ports.inputs.second]\nsilence_ms = {SILENCE_MILLIS}\n"
     );
     std::fs::write(&file, limits).expect("parameter file");
-    let node = safe::node_create(&unique_name("kill_step_consumer"), file.to_str(), None);
+    let node = safe::node_create(
+        hypha_replay::source(),
+        &unique_name("kill_step_consumer"),
+        file.to_str(),
+        None,
+    );
     std::fs::remove_dir_all(&dir).expect("remove the parameter directory");
     node.expect("node")
 }

@@ -14,10 +14,12 @@ pub fn clock_now_nanos() -> i64 {
     hypha_time::framework_now().nanos()
 }
 
-/// The monotonic clock time in nanoseconds.
+/// The monotonic clock time in nanoseconds. It reads the operating system's clock: the
+/// function has no node, and so no timeline source to ask.
 #[must_use]
 pub fn clock_steady_now_nanos() -> i64 {
-    crate::timeline::host_clock().steady().nanos()
+    use crate::timeline::HostClock;
+    crate::timeline::SystemClock.steady().nanos()
 }
 
 /// True when the active clock is simulated.

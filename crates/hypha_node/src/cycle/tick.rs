@@ -25,7 +25,7 @@ use super::types::{
 use crate::loan::take_sequence;
 use crate::status::CallbackAction;
 use crate::status::Error;
-use crate::timeline::host_clock;
+use crate::timeline::HostClock;
 
 /// The state of a cycle that one step reads and changes, live or headless.
 pub(super) struct StepFrame<'a> {
@@ -145,14 +145,18 @@ pub struct StepStart {
 ///
 /// # Errors
 /// The action that fails the run, when the step does not begin: nothing is open then.
-pub(crate) fn step_begin(cycle: &Cycle, call: StepCall) -> Result<StepStart, CallbackAction> {
+pub(crate) fn step_begin(
+    set: &crate::waitset::HyphaWaitSet,
+    cycle: &Cycle,
+    call: StepCall,
+) -> Result<StepStart, CallbackAction> {
     // A tick inside a tick, or inside a configuration call, is an invalid state.
     let Ok(mut state) = cycle.step_mut() else {
         // COVERAGE: the step state is borrowed only for the length of one call, and a second
         // begin of the same cycle can come only from inside such a call.
         return Err(CallbackAction::Fail(Error::InvalidState));
     };
-    begin_step(&mut state, call)
+    begin_step(set.node().host_clock(), &mut state, call)
 }
 
 /// The last phase of the step open on `cycle` of `set`: what the step answers. `answer` is
@@ -184,7 +188,7 @@ pub fn cycle_step_open(
     // A cycle the set does not hold is an invalid state of the tick.
     let held = set.cycle(cycle).map_err(|_| CallbackAction::Fail(Error::InvalidState))?;
     // Outside a run there is no deadline: the step sees 0, as before its first run-loop step.
-    step_begin(&held, StepCall::Host { scheduled_nanos: 0, missed_periods })
+    step_begin(set, &held, StepCall::Host { scheduled_nanos: 0, missed_periods })
 }
 
 /// Call `body` with the image and the emission view of the step open on `cycle` of `set`.
@@ -222,7 +226,11 @@ pub fn cycle_step_close(
 ///
 /// # Errors
 /// The action that fails the run, when the step does not begin: nothing is open then.
-fn begin_step(state: &mut CycleStep, call: StepCall) -> Result<StepStart, CallbackAction> {
+fn begin_step(
+    clock: &dyn HostClock,
+    state: &mut CycleStep,
+    call: StepCall,
+) -> Result<StepStart, CallbackAction> {
     let replay_cut = call.replay_cut();
     // A replay or triggered step finds its inputs drained by the dispatcher.
     let trigger_step = call.trigger_step();
@@ -243,19 +251,19 @@ fn begin_step(state: &mut CycleStep, call: StepCall) -> Result<StepStart, Callba
     };
     // One reading of the clock for the whole step. A replay step reads its deadline,
     // because the clock has not moved while the catch-up steps run.
-    let stamp = replay_cut.or_else(|| message_stamp(hypha_time::is_sim_time()));
+    let stamp = replay_cut.or_else(|| message_stamp(clock, hypha_time::is_sim_time()));
     // A wall clock before the Unix epoch gives no stamp, and the step's stamp is invalid
     // (`HyphaCycleTime::message_stamp_valid`, and the step still runs). Framework time is then
     // the clock's own reading, which `hypha_time` clamps to zero for such a clock: the zero is
     // the clock's value, not a stand-in.
-    let step_nanos = stamp.unwrap_or_else(|| host_clock().wall().nanos());
+    let step_nanos = stamp.unwrap_or_else(|| clock.wall().nanos());
     // A step left open by an unwound tick drops its time guard before this one is held.
     state.open = None;
     // Every line about this step carries the step's time.
     let _step_time = hypha_time::StepTimeGuard::hold(step_nanos);
     let timing = CycleTime {
         scheduled_nanos: call.scheduled_nanos(),
-        capture_steady_nanos: host_clock().steady().nanos(),
+        capture_steady_nanos: clock.steady().nanos(),
         missed_periods,
         replay_cut_nanos,
         trigger_step,
@@ -276,7 +284,7 @@ fn begin_step(state: &mut CycleStep, call: StepCall) -> Result<StepStart, Callba
         is_replay,
         triggered: trigger_step.is_some(),
         latch: StepLatch::default(),
-        called_at: host_clock().steady().nanos(),
+        called_at: clock.steady().nanos(),
     });
     let time = state
         .open
@@ -353,11 +361,12 @@ fn end_step(
         // COVERAGE: `begin_step` opens the step before every `end_step`.
         return CallbackAction::Fail(Error::InvalidState);
     };
+    let clock = set.node().host_clock();
     let _step_time = hypha_time::StepTimeGuard::hold(step_nanos);
     let replay_cut_nanos = timing.replay_cut_nanos;
     // A step whose capture failed ran no work: whatever the caller answers is moot.
     let answer = answer.filter(|_| iteration.is_ok());
-    let returned_at = answer.is_some().then(|| host_clock().steady().nanos());
+    let returned_at = answer.is_some().then(|| clock.steady().nanos());
     // The monotonic clock never runs back, so the difference is never negative.
     let duration_nanos = returned_at
         .map_or(0, |returned| u64::try_from(returned.saturating_sub(called_at)).unwrap_or(0));
@@ -368,7 +377,14 @@ fn end_step(
             let stepped = step_result(set, emissions, step_outcome.as_ref());
             let mut send_stamps: Option<(u64, u64)> = None;
             runtime.end_iteration(iteration, stepped, emissions, |index, loan| {
-                send_output(outputs, index, loan, (returned_at, step_nanos), &mut send_stamps)
+                send_output(
+                    clock,
+                    outputs,
+                    index,
+                    loan,
+                    (returned_at, step_nanos),
+                    &mut send_stamps,
+                )
             })
         }
     };
@@ -500,7 +516,7 @@ fn note_undecodable(
     };
     let count = source.undecodable.fetch_add(newly, std::sync::atomic::Ordering::AcqRel);
     let count = count.wrapping_add(newly);
-    let now = crate::subscriber::host_now_nanos();
+    let now = crate::subscriber::host_now_nanos(source.clock);
     if newly == 0 || source.undecodable_logged.due(now).is_none() {
         return;
     }
@@ -556,9 +572,9 @@ fn report_replay_fidelity(
     cut_nanos: u64,
     losses: Losses,
 ) -> Result<(), Error> {
-    let now = crate::subscriber::host_now_nanos();
     let mut lost_any = false;
     for (index, source) in inputs.iter().enumerate() {
+        let now = crate::subscriber::host_now_nanos(source.clock);
         let capture = runtime.binding_capture(index);
         let lost = capture.map_or(0, |capture| capture.lost_since_capture);
         let missing_total = source.missing_sequences();
@@ -632,8 +648,8 @@ pub(crate) fn report_time_base(cycle: &Cycle, cut_nanos: i64, bound_nanos: u64) 
         // the step is not borrowed for a change.
         return;
     };
-    let now = crate::subscriber::host_now_nanos();
     for source in &step.inputs {
+        let now = crate::subscriber::host_now_nanos(source.clock);
         let Some(history) = source.history.as_ref() else {
             continue;
         };
@@ -656,6 +672,7 @@ pub(crate) fn report_time_base(cycle: &Cycle, cut_nanos: i64, bound_nanos: u64) 
 /// sequence number here, and the subscriber counts that loss. `times` holds the host
 /// monotonic reading when the step returned, if it ran, and the step's framework time.
 fn send_output(
+    clock: &dyn HostClock,
     outputs: &[CycleOutput],
     index: u32,
     loan: Option<OutputBuffer>,
@@ -671,7 +688,7 @@ fn send_output(
     let (steady_stamp, framework_stamp) = if let Some(cached) = *stamps {
         cached
     } else {
-        let steady = returned_at.unwrap_or_else(|| host_clock().steady().nanos());
+        let steady = returned_at.unwrap_or_else(|| clock.steady().nanos());
         let steady = u64::try_from(steady).map_err(|_| Error::InvalidState)?;
         // A replay cut is refused before the step when negative; the clock reading is not.
         let framework = u64::try_from(step_nanos).map_err(|_| Error::InvalidState)?;
@@ -686,11 +703,11 @@ fn send_output(
 
 /// Framework time under simulated time, else Unix wall time. `None` when the
 /// wall clock reads before the Unix epoch.
-fn message_stamp(simulated_time: bool) -> Option<i64> {
+fn message_stamp(clock: &dyn HostClock, simulated_time: bool) -> Option<i64> {
     if simulated_time {
         Some(hypha_time::now().nanos())
     } else {
-        host_clock().try_wall().map(hypha_time::Time::nanos)
+        clock.try_wall().map(hypha_time::Time::nanos)
     }
 }
 

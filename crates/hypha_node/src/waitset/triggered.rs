@@ -112,7 +112,7 @@ impl<'a> CallbackDispatcher<'a> {
             (now, 0)
         } else {
             {
-                let clock = crate::timeline::host_clock();
+                let clock = self.node.host_clock();
                 (clock.steady().nanos(), clock.wall().nanos())
             }
         };
@@ -187,7 +187,7 @@ impl<'a> CallbackDispatcher<'a> {
         attachment: AttachmentId,
         result: crate::status::CallbackAction,
     ) -> Result<Progression, Error> {
-        take_deadline(cycle, &mut state.schedule, sim)?;
+        take_deadline(self.node.host_clock(), cycle, &mut state.schedule, sim)?;
         Ok(record_action(self.node.is_running(), attachment, result))
     }
 
@@ -201,14 +201,18 @@ impl<'a> CallbackDispatcher<'a> {
 /// Pass on the wake-up the step of `cycle` asked for, or cleared, to its `schedule`. The step
 /// gave a framework time: under simulated time that is the schedule's clock; on host time it
 /// is a wall instant, taken onto the monotonic clock by its distance from now.
-fn take_deadline(cycle: &Cycle, schedule: &mut TriggerSchedule, sim: bool) -> Result<(), Error> {
+fn take_deadline(
+    clock: &dyn crate::timeline::HostClock,
+    cycle: &Cycle,
+    schedule: &mut TriggerSchedule,
+    sim: bool,
+) -> Result<(), Error> {
     let request = std::mem::take(&mut cycle.step_mut()?.deadline_request);
     let at = match request {
         DeadlineRequest::Keep => return Ok(()),
         DeadlineRequest::Clear => None,
         DeadlineRequest::Set(framework) if sim => Some(framework),
         DeadlineRequest::Set(framework) => {
-            let clock = crate::timeline::host_clock();
             let ahead = framework.checked_sub(clock.wall().nanos());
             let steady = clock.steady().nanos();
             Some(ahead.and_then(|ahead| steady.checked_add(ahead)).ok_or(Error::InvalidArgument)?)

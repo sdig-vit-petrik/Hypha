@@ -1,18 +1,18 @@
-//! A process that installs no timeline source runs on host time alone (#579). It has no
+//! A node created with the `HostOnly` source runs on host time alone (#579). It has no
 //! simulated time: `HYPHA_USE_SIM_TIME` refuses the node with `NotAvailable`, and says
-//! why. A process that is put on simulated time through the C ABI refuses a cycle, which
-//! needs the grid or the driver of a replay. This is its own test binary, because the runtime
-//! suite installs the replay.
+//! why. A node of a process that is put on simulated time through the C ABI refuses a cycle,
+//! which needs the grid or the driver of a replay.
 #![cfg(test)]
 
 use hypha_node::HyphaClockDriverOptions;
 use hypha_node::safe::{self, CycleId, Error, HyphaWaitSet};
+use hypha_node::timeline::HostOnly;
 
 #[test]
 fn a_process_without_the_replay_refuses_a_node_on_simulated_time() {
     let name = hypha_testkit::unique_name("host_only");
     hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
-    let refused = safe::node_create(&name, None, None).map(drop);
+    let refused = safe::node_create(&HostOnly, &name, None, None).map(drop);
     hypha_testkit::remove_env("HYPHA_USE_SIM_TIME");
     assert_eq!(refused, Err(Error::NotAvailable));
     assert!(hypha_node::last_error::last_error().contains("HYPHA_USE_SIM_TIME"));
@@ -22,7 +22,7 @@ fn a_process_without_the_replay_refuses_a_node_on_simulated_time() {
 fn a_process_without_the_replay_refuses_an_invalid_switch() {
     let name = hypha_testkit::unique_name("host_only_bad");
     hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "yes");
-    let refused = safe::node_create(&name, None, None).map(drop);
+    let refused = safe::node_create(&HostOnly, &name, None, None).map(drop);
     hypha_testkit::remove_env("HYPHA_USE_SIM_TIME");
     assert_eq!(refused, Err(Error::InvalidArgument));
 }
@@ -31,11 +31,11 @@ fn a_process_without_the_replay_refuses_an_invalid_switch() {
 fn an_invalid_memory_lock_switch_refuses_the_node_and_an_off_one_does_not() {
     let name = hypha_testkit::unique_name("host_only_mlock");
     hypha_testkit::set_env("HYPHA_MLOCK", "yes");
-    let refused = safe::node_create(&name, None, None).map(drop);
+    let refused = safe::node_create(&HostOnly, &name, None, None).map(drop);
     assert_eq!(refused, Err(Error::InvalidArgument));
     assert!(hypha_node::last_error::last_error().contains("HYPHA_MLOCK"));
     hypha_testkit::set_env("HYPHA_MLOCK", "0");
-    let created = safe::node_create(&name, None, None).map(drop);
+    let created = safe::node_create(&HostOnly, &name, None, None).map(drop);
     hypha_testkit::remove_env("HYPHA_MLOCK");
     assert_eq!(created, Ok(()), "0 leaves the default behaviour");
 }
@@ -47,8 +47,9 @@ fn idle_cycle(set: &HyphaWaitSet, name: &str) -> CycleId {
 #[test]
 fn a_process_without_the_replay_refuses_a_cycle_on_simulated_time() {
     safe::clock_enable_sim_time(0).expect("simulated time of the process");
-    let node = safe::node_create(&hypha_testkit::unique_name("host_only_cycle"), None, None)
-        .expect("a node on host time");
+    let node =
+        safe::node_create(&HostOnly, &hypha_testkit::unique_name("host_only_cycle"), None, None)
+            .expect("a node on host time");
     let lease = safe::node_default_waitset(&node).expect("the default WaitSet");
     let set = lease.waitset().expect("the WaitSet");
     let rate = idle_cycle(set, "rate");
@@ -61,8 +62,9 @@ fn a_process_without_the_replay_refuses_a_cycle_on_simulated_time() {
 
 #[test]
 fn a_process_without_the_replay_refuses_a_clock_driver() {
-    let node = safe::node_create(&hypha_testkit::unique_name("host_only_driver"), None, None)
-        .expect("a node on host time");
+    let node =
+        safe::node_create(&HostOnly, &hypha_testkit::unique_name("host_only_driver"), None, None)
+            .expect("a node on host time");
     let lease = safe::node_default_waitset(&node).expect("the default WaitSet");
     let set = lease.waitset().expect("the WaitSet");
     let driver = idle_cycle(set, "driver");

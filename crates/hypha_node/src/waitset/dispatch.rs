@@ -264,12 +264,13 @@ impl std::fmt::Display for Subject<'_> {
 /// Whether a work item of `subject` that began at `started` was slow for its `budget`: it
 /// counts in `warnings`, and a line names it when the budget says so and one is due.
 pub(super) fn slow_since(
+    clock: &dyn crate::timeline::HostClock,
     warnings: &mut CallbackWarnings,
     started: Instant,
     subject: Subject<'_>,
     budget: CallbackBudget,
 ) -> bool {
-    let elapsed = crate::timeline::host_clock().instant().saturating_duration_since(started);
+    let elapsed = clock.instant().saturating_duration_since(started);
     if !hypha_core::dispatch::is_slow_callback(elapsed, budget.nanos) {
         return false;
     }
@@ -278,7 +279,7 @@ pub(super) fn slow_since(
         return true;
     }
 
-    let now = crate::subscriber::host_now_nanos();
+    let now = crate::subscriber::host_now_nanos(clock);
     if let Some(suppressed) = warnings.lines.due(now) {
         let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
         let line = hypha_core::dispatch::slow_callback_line(
@@ -343,7 +344,7 @@ impl CallbackDispatcher<'_> {
 
     /// The tick after every bounded turn.
     fn tick(&mut self) -> Progression {
-        let now_nanos = crate::subscriber::host_now_nanos();
+        let now_nanos = crate::subscriber::host_now_nanos(self.node.host_clock());
         for registration in &*self.registrations {
             if let Target::Subscription { ref subscriber, .. } = registration.target {
                 subscriber.check_no_publisher_warning(now_nanos);

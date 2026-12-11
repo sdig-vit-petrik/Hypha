@@ -17,6 +17,7 @@ use crate::status::Error;
 pub(crate) fn create_framework_subscriber(
     transport: &crate::backend::Transport,
     introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
+    clock: &'static dyn crate::timeline::HostClock,
     topic: crate::timeline::FrameworkTopic<'_>,
     depth: usize,
 ) -> Result<Box<HyphaSubscriber>, Error> {
@@ -32,6 +33,7 @@ pub(crate) fn create_framework_subscriber(
     });
     Ok(Box::new(HyphaSubscriber {
         owner_node: None,
+        clock,
         topic: topic.to_owned(),
         data_type: data_type.to_owned(),
         port,
@@ -40,10 +42,7 @@ pub(crate) fn create_framework_subscriber(
         mode: AtomicU8::new(super::MODE_FRAMEWORK),
         attached: AtomicBool::new(false),
         validator: FrameValidator::new(Some(schema_hash)),
-        no_publisher_watch: NoPublisherWatch::new(
-            Duration::ZERO,
-            crate::timeline::host_clock().instant(),
-        ),
+        no_publisher_watch: NoPublisherWatch::new(Duration::ZERO, clock.instant()),
         rejection_report: hypha_time::Throttle::new(super::REJECTION_REPORT_NANOS),
         transport_failing: AtomicBool::new(false),
         introspection: hypha_core::introspection::IntrospectionRow::new(

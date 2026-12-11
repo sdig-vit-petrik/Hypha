@@ -18,6 +18,7 @@ use hypha_node::safe::{
     HyphaPublisher, HyphaSubscriber, HyphaWaitSet, HyphaWaitSetRunReport, PayloadCapacity,
     PublisherSettings, QosPolicy, QosRequest, SubscriberIdentity, SubscriberSettings, WaitSetLease,
 };
+use hypha_node::timeline::TimelineSource;
 
 pub(crate) use step::{Log, Seen, Step, log, recording, run_pulled, tick};
 
@@ -47,17 +48,22 @@ pub(crate) struct Bus {
 impl Bus {
     /// A node on host time without a parameter file.
     pub(crate) fn new(label: &str) -> Self {
-        Self::create(label, None, true, None)
+        Self::create(hypha_replay::source(), label, None, true, None)
+    }
+
+    /// A node on host time, created from `source`.
+    pub(crate) fn on_source(label: &str, source: &'static dyn TimelineSource) -> Self {
+        Self::create(source, label, None, true, None)
     }
 
     /// A second node of the same test, on host time.
     pub(crate) fn peer(label: &str) -> Self {
-        Self::create(label, None, false, None)
+        Self::create(hypha_replay::source(), label, None, false, None)
     }
 
     /// A node on host time whose parameter file is `table`.
     pub(crate) fn with_parameters(label: &str, table: &str) -> Self {
-        Self::create(label, Some(table), true, None)
+        Self::create(hypha_replay::source(), label, Some(table), true, None)
     }
 
     /// A node created on simulated time, in the replay lockstep when `lockstep`: it reads
@@ -68,14 +74,15 @@ impl Bus {
 
     /// [`Bus::on_clock_topic`] whose parameter file is `table`.
     pub(crate) fn on_clock(label: &str, lockstep: bool, table: &str) -> Self {
-        let mut bus = Self::create(label, Some(table), true, Some(lockstep));
+        let mut bus =
+            Self::create(hypha_replay::source(), label, Some(table), true, Some(lockstep));
         bus.simulated = true;
         bus
     }
 
     /// A further node of the test in the replay lockstep, whose parameter file is `table`.
     pub(crate) fn lockstep_peer(label: &str, table: &str) -> Self {
-        Self::create(label, Some(table), false, Some(true))
+        Self::create(hypha_replay::source(), label, Some(table), false, Some(true))
     }
 
     /// A node on host time whose clock the test then sets to `start_nanos` of simulated
@@ -102,8 +109,13 @@ impl Bus {
 
     /// A node; `first` takes the binary's turn, and `clock_topic` puts it on `/clock`, in
     /// the lockstep when true. The variables are set for the creation only.
-    fn create(label: &str, table: Option<&str>, first: bool, clock_topic: Option<bool>) -> Self {
-        hypha_replay::install();
+    fn create(
+        source: &'static dyn TimelineSource,
+        label: &str,
+        table: Option<&str>,
+        first: bool,
+        clock_topic: Option<bool>,
+    ) -> Self {
         let serial = first.then(|| SERIAL.lock().unwrap_or_else(PoisonError::into_inner));
         let name = hypha_testkit::unique_name(label);
         let file = table.map(|text| {
@@ -116,7 +128,7 @@ impl Bus {
             hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
             hypha_testkit::set_env("HYPHA_OPEN_LOOP", if lockstep { "0" } else { "1" });
         }
-        let node = safe::node_create(&name, path.as_deref(), None);
+        let node = safe::node_create(source, &name, path.as_deref(), None);
         hypha_testkit::remove_env("HYPHA_USE_SIM_TIME");
         hypha_testkit::remove_env("HYPHA_OPEN_LOOP");
         if let Some(file) = file {

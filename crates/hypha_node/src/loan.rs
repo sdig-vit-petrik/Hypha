@@ -16,6 +16,8 @@ pub struct HyphaLoan {
     inner: Option<BackendLoan>,
     schema_hash: u64,
     publisher_id: u64,
+    /// The host clocks of the publisher's node.
+    clock: &'static dyn crate::timeline::HostClock,
     /// The publisher's sequence counter. A loan that is dropped unsent takes no number.
     sequence_counter: Arc<AtomicU64>,
     /// Set by `stamp_transport_sent`. `None` stamps the host monotonic clock.
@@ -135,6 +137,7 @@ pub(crate) fn lend_with(
         inner: Some(loan),
         schema_hash: endpoint.schema_hash,
         publisher_id: endpoint.publisher_id,
+        clock: endpoint.clock,
         sequence_counter: Arc::clone(&endpoint.next_sequence),
         transport_sent_nanos: None,
         framework_sent_nanos: None,
@@ -203,8 +206,7 @@ impl HyphaLoan {
         let inner = self.inner.take().ok_or(Error::InvalidArgument)?;
         let stamp = match self.transport_sent_nanos {
             Some(nanos) => nanos,
-            None => u64::try_from(crate::timeline::host_clock().steady().nanos())
-                .map_err(|_| Error::InvalidState)?,
+            None => u64::try_from(self.clock.steady().nanos()).map_err(|_| Error::InvalidState)?,
         };
         // Framework time on this thread: the time of the step or of the replayed callback
         // that sends, else the clock.

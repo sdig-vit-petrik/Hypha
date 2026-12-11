@@ -8,10 +8,11 @@ pub(crate) use hypha_node::safe::{
     cycle_set_clock_driver,
 };
 
-/// Make the replay the timeline source of this process, before its first node.
+/// The timeline source of the nodes of this library: the replay, which follows `/clock` and
+/// drives it.
 #[cfg(feature = "replay")]
-pub(crate) fn install() {
-    hypha_replay::install();
+pub(crate) fn source() -> &'static dyn hypha_node::timeline::TimelineSource {
+    hypha_replay::source()
 }
 
 #[cfg(not(feature = "replay"))]
@@ -33,8 +34,10 @@ mod off {
         )
     }
 
-    /// A process without simulated time stays on host time: nothing to install.
-    pub(crate) const fn install() {}
+    /// A library without simulated time keeps its nodes on host time.
+    pub(crate) fn source() -> &'static dyn hypha_node::timeline::TimelineSource {
+        &hypha_node::timeline::HostOnly
+    }
 
     pub(crate) fn clock_enable_sim_time(_initial_nanos: i64) -> Result<(), Error> {
         Err(refuse("hypha_clock_enable_sim_time"))

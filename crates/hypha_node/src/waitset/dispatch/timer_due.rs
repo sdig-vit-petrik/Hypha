@@ -96,6 +96,7 @@ impl super::CallbackDispatcher<'_> {
         started: Instant,
     ) -> bool {
         let configured = self.node.slow_callback_ms;
+        let clock = self.node.host_clock();
         let Some(registration) = self.find(attachment) else {
             // The registration was detached while its item was out: not slow.
             return false;
@@ -107,7 +108,7 @@ impl super::CallbackDispatcher<'_> {
         };
         let period = timer.period().nanos();
         let budget = callback_budget(configured, Some(period.unsigned_abs()));
-        slow_since(warnings, started, Subject::Timer(period), budget)
+        slow_since(clock, warnings, started, Subject::Timer(period), budget)
     }
 }
 

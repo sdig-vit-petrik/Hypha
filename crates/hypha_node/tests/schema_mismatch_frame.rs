@@ -5,6 +5,7 @@
 //! (`crates/hypha_sdk/tests/topic_overloading.rs`).
 #![cfg(test)]
 
+use hypha_node::timeline::HostOnly;
 use std::time::Duration;
 
 use hypha_core::port::TopicSpec;
@@ -39,7 +40,8 @@ fn assert_returns_nothing(subscriber: &HyphaSubscriber) {
 
 #[test]
 fn a_frame_of_another_schema_than_its_stream_is_still_a_schema_mismatch() {
-    let node = node_create(&unique_name("overload_wrong_hash"), None, None).expect("node");
+    let node =
+        node_create(&HostOnly, &unique_name("overload_wrong_hash"), None, None).expect("node");
     let topic = format!("/overload/{}", unique_name("wrong_hash"));
     let transport =
         BackendTransport::with_name(&unique_name("overload_wrong_sender")).expect("transport");

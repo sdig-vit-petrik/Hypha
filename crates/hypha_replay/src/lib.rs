@@ -1,8 +1,8 @@
 //! Simulated time on `/clock`, the replay lockstep and the `/clock` driver of hypha nodes.
 //!
-//! [`Replay`] is a [`TimelineSource`] of `hypha_node`: a process [`install`]s it before
-//! its first node, and its nodes can then follow `/clock`, report their replay progress,
-//! step cycles on the epoch grid and drive `/clock` for a simulator. A process without it
+//! [`Replay`] is a [`TimelineSource`] of `hypha_node`: a process creates its nodes with
+//! [`source`], and they can then follow `/clock`, report their replay progress, step cycles
+//! on the epoch grid and drive `/clock` for a simulator. A node created with another source
 //! runs on host time alone. This crate reaches the bus only through the framework
 //! endpoints of `hypha_node::timeline`.
 
@@ -50,10 +50,11 @@ impl TimelineSource for Replay {
     }
 }
 
-/// Make [`Replay`] the timeline source of this process. Call it before the first node;
-/// see [`hypha_node::timeline::install`].
-pub fn install() {
-    hypha_node::timeline::install(&Replay);
+/// The timeline source of a node that follows `/clock` and replays: pass it to
+/// `hypha_node::node::node_create`.
+#[must_use]
+pub fn source() -> &'static dyn TimelineSource {
+    &Replay
 }
 
 pub(crate) use hypha_core::locked;

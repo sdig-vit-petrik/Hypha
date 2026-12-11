@@ -357,7 +357,7 @@ mod tests {
     fn an_input_whose_cycle_the_node_does_not_list_is_unreadable_not_never_arrived() {
         use hypha_core::introspection::{InputBindingRow, Row};
         let name = hypha_testkit::unique_name("unreadable");
-        let created = crate::node::node_create(&name, None, None);
+        let created = crate::node::node_create(&crate::timeline::HostOnly, &name, None, None);
         assert!(created.is_ok(), "a node");
         let Ok(node) = created else { return };
         let binding = InputBindingRow {

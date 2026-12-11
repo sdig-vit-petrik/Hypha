@@ -6,6 +6,7 @@
 //! wrong schema, which only this crate can make.
 #![cfg(test)]
 
+use hypha_node::timeline::HostOnly;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -52,7 +53,7 @@ fn mismatches(subscriber: &HyphaSubscriber) -> u64 {
 #[test]
 fn a_refused_frame_is_counted_and_never_reaches_the_step_of_either_drain() {
     for mode in [HyphaCycleInputMode::Latest, HyphaCycleInputMode::Queued] {
-        let node = node_create(&unique_name("refused_frame"), None, None).expect("node");
+        let node = node_create(&HostOnly, &unique_name("refused_frame"), None, None).expect("node");
         let topic = format!("/refused/{}", unique_name("frame"));
         let transport = BackendTransport::with_name(&unique_name("refused_sender")).expect("bus");
         let spec = TopicSpec::new(&topic)

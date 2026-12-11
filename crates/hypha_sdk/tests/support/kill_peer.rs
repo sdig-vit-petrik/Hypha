@@ -174,12 +174,16 @@ fn main() -> std::process::ExitCode {
         ("flood", Some(tag)) => flood(&BusNode::new(node).expect("node"), topic, tag),
         ("read", _) => read(&BusNode::new(node).expect("node"), topic),
         ("hold", _) => hold(&BusNode::new(node).expect("node"), topic),
-        ("loan", Some(tag)) => {
-            loan(&safe::node_create(node, None, None).expect("node"), topic, tag)
-        }
-        ("step", Some(tag)) => {
-            step(&safe::node_create(node, None, None).expect("node"), topic, tag)
-        }
+        ("loan", Some(tag)) => loan(
+            &safe::node_create(hypha_replay::source(), node, None, None).expect("node"),
+            topic,
+            tag,
+        ),
+        ("step", Some(tag)) => step(
+            &safe::node_create(hypha_replay::source(), node, None, None).expect("node"),
+            topic,
+            tag,
+        ),
         _ => {
             eprintln!("unknown mode '{mode}', or a publishing mode without a tag");
             std::process::ExitCode::from(2)
