@@ -120,7 +120,7 @@ pub(crate) struct Stage {
     _inputs: Vec<(HyphaInputSource, HyphaPublisher)>,
     steps: Log<Record>,
     pairs: Log<(Vec<u64>, Vec<u64>)>,
-    bus: Bus,
+    pub(crate) bus: Bus,
 }
 
 impl Stage {
