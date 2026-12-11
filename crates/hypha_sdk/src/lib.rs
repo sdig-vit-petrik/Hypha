@@ -95,7 +95,8 @@ pub mod clock;
 /// `runNode` gives (#703).
 pub mod lifecycle {
     pub use hypha_node::safe::{
-        Error as RunError, Exit, Failure, LifecyclePhase as Phase, Outcome, lifecycle_end as end,
+        Error as RunError, Exit, Failure, HyphaConfig, LifecyclePhase as Phase, Outcome,
+        config_check_unread, lifecycle_end as end,
     };
 }
 /// The acknowledgement rules of a lockstep `/clock`, shared with the clock driver.

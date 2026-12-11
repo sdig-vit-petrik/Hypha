@@ -112,6 +112,9 @@ static ROWS: &[Row] = rows! {
             INVALID
         );
     }
+    hypha_config_check_unread => |_live| {
+        assert_eq!(unsafe { hypha_config_check_unread(null()) }, INVALID);
+    }
     hypha_config_key_hint => |live| {
         let key = "a".as_ptr().cast();
         assert_eq!(
