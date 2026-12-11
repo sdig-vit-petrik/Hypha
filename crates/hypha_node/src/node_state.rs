@@ -8,16 +8,13 @@
 //! counted binding that is not ok: the node is `DEGRADED`, or `WAITING` when an input never
 //! arrived. A `WARN` check shows in the state and changes nothing else. Reading the state
 //! has no side effect, and needs neither the `WaitSet` slot (it may be lent to a Rust owner)
-//! nor a step: the node lists the snapshots of its cycles. An input whose cycle the node
-//! cannot read is an error (`InvalidState`), never a verdict.
+//! nor a step: the node lists the snapshots of its cycles.
 
-use hypha_core::introspection::InputRole;
 use hypha_cycle::InputVerdict;
 use hypha_msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
 
 use crate::cycle::{CycleState, InputState, cycle_state};
 use crate::node::HyphaNode;
-use crate::status::Error;
 
 // The `RequiredInput` verdict codes are the codes of `InputVerdict`.
 const _: () = {
@@ -113,52 +110,29 @@ fn state_of<'a>(
 /// The record of `node` now: the state of its cycles and inputs, the checks of its
 /// application and the log engine's losses. Reading it has no side effect, and needs neither
 /// the `WaitSet` slot nor a step.
-///
-/// # Errors
-/// `InvalidState` when the state of a required input cannot be read: the node does not
-/// list the cycle of a binding it reports, or the cycle has no state of it. The reason is
-/// the last error. No verdict is made up for such an input.
-pub fn node_record(node: &HyphaNode) -> Result<NodeRecord, Error> {
-    for row in node.introspection.snapshot().input_bindings {
-        if row.role != InputRole::Required || row.subscriber.is_none() {
-            continue;
-        }
-        let index = hypha_cycle::widen(row.index);
-        let readable = node
-            .cycle_list
-            .find(&row.cycle)
-            .is_some_and(|cycle| index < crate::locked(&cycle.last_step).inputs.len());
-        if !readable {
-            let reason = format!(
-                "the state of input {} of cycle '{}' (topic {}) cannot be read",
-                row.index, row.cycle, row.topic
-            );
-            return Err(crate::last_error::refuse(Error::InvalidState, &reason));
-        }
-    }
+#[must_use]
+pub fn node_record(node: &HyphaNode) -> NodeRecord {
     let log = hypha_log::health();
-    Ok(NodeRecord {
+    NodeRecord {
         name: node.name.clone(),
         cycles: node.cycle_list.all().iter().map(|cycle| cycle_state(cycle)).collect(),
         checks: crate::locked(&node.checks).all(),
         log_lines_dropped: log.console_lines_dropped,
         log_write_failures: log.write_failures,
-    })
+    }
 }
 
 /// The `~/state` message of `node` now: the verdicts of the required inputs of its cycles,
 /// the checks of its application and the log engine's losses.
-///
-/// # Errors
-/// As [`node_record`].
-pub fn node_state(node: &HyphaNode) -> Result<NodeState, Error> {
-    let record = node_record(node)?;
+#[must_use]
+pub fn node_state(node: &HyphaNode) -> NodeState {
+    let record = node_record(node);
     let required =
         record.cycles.iter().flat_map(|cycle| &cycle.inputs).filter(|input| input.required);
     let mut state = state_of(&record.name, required, record.checks.clone());
     state.log_lines_dropped = record.log_lines_dropped;
     state.log_write_failures = record.log_write_failures;
-    Ok(state)
+    state
 }
 
 #[cfg(test)]
@@ -330,32 +304,5 @@ mod tests {
         let waiting = judged(&[("/a", InputVerdict::NeverArrived, false)]);
         let state = state_of("n", &waiting, vec![check("Device", NodeCheck::ERROR)]);
         assert_eq!(state.state, NodeState::WAITING);
-    }
-
-    #[test]
-    fn an_input_whose_cycle_the_node_does_not_list_is_unreadable_not_never_arrived() {
-        use hypha_core::introspection::{InputBindingRow, Row};
-        let name = hypha_testkit::unique_name("unreadable");
-        let created = crate::node::node_create(&crate::timeline::HostOnly, &name, None, None);
-        assert!(created.is_ok(), "a node");
-        let Ok(node) = created else { return };
-        let binding = InputBindingRow {
-            cycle: "ghost".to_owned(),
-            index: 0,
-            topic: "/t".to_owned(),
-            subscriber: Some(1),
-            role: InputRole::Required,
-        };
-        let row = hypha_core::introspection::IntrospectionRow::new(
-            &node.introspection,
-            Row::InputBinding(binding),
-        );
-        assert_eq!(node_state(&node), Err(Error::InvalidState));
-        let reason = crate::last_error::last_error();
-        assert!(reason.contains("cycle 'ghost'"), "the reason names the binding: '{reason}'");
-        drop(row);
-        let usable = node_state(&node).map(|state| state.state);
-        assert_eq!(usable, Ok(NodeState::INPUTS_USABLE), "no binding, no verdict");
-        crate::node::node_destroy(&node);
     }
 }

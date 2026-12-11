@@ -16,7 +16,6 @@ use crate::status::Error;
 /// frame against the identity of the topic's type.
 pub(crate) fn create_framework_subscriber(
     transport: &crate::backend::Transport,
-    introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
     clock: &'static dyn crate::timeline::HostClock,
     topic: crate::timeline::FrameworkTopic<'_>,
     depth: usize,
@@ -46,12 +45,5 @@ pub(crate) fn create_framework_subscriber(
         no_publisher_watch: NoPublisherWatch::new(Duration::ZERO, clock.instant()),
         rejection_report: hypha_time::Throttle::new(super::REJECTION_REPORT_NANOS),
         transport_failing: AtomicBool::new(false),
-        introspection: hypha_core::introspection::IntrospectionRow::new(
-            introspection,
-            hypha_core::introspection::Row::Subscriber(hypha_core::introspection::EndpointRow {
-                md5: md5.to_owned(),
-                ..hypha_core::introspection::EndpointRow::new(topic, data_type)
-            }),
-        ),
     }))
 }

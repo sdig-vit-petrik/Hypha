@@ -16,7 +16,6 @@ use super::types::{
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::waitset::{HyphaAttachmentId, HyphaWaitSet};
-use hypha_core::introspection::IntrospectionRow;
 
 /// Names one cycle of a `WaitSet`: never zero, and never the id of another cycle of
 /// that `WaitSet`, live or destroyed.
@@ -59,8 +58,7 @@ pub struct Cycle {
     pub(crate) id: CycleId,
     pub(crate) snapshots: Arc<CycleSnapshots>,
     pub(crate) step: RefCell<CycleStep>,
-    /// Keeps the snapshots in the node's list while this cycle lives. Last, so it goes after
-    /// the input rows `step` holds: a row never names a cycle the list lacks.
+    /// Keeps the snapshots in the node's list while this cycle lives.
     pub(crate) _listed: Listed,
 }
 
@@ -81,11 +79,6 @@ impl CycleList {
     /// The snapshots of every cycle listed, in creation order.
     pub(crate) fn all(&self) -> Vec<Arc<CycleSnapshots>> {
         crate::locked(&self.0).iter().filter_map(Weak::upgrade).collect()
-    }
-
-    /// The snapshots of the cycle called `name`.
-    pub(crate) fn find(&self, name: &str) -> Option<Arc<CycleSnapshots>> {
-        crate::locked(&self.0).iter().filter_map(Weak::upgrade).find(|held| held.name == name)
     }
 }
 
@@ -111,8 +104,6 @@ pub(crate) struct CycleStep {
     pub(crate) runtime: hypha_cycle::CycleRuntime,
     pub(crate) inputs: Vec<Arc<CycleInputSource>>,
     pub(crate) input_options: Vec<HyphaCycleBindingOptions>,
-    /// One role row per declaration, including disabled sources.
-    pub(crate) input_rows: Vec<IntrospectionRow>,
     /// The port name of each input, in binding order, empty for a port without a table.
     pub(crate) port_names: Vec<String>,
     pub(crate) outputs: Vec<CycleOutput>,

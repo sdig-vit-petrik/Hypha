@@ -12,7 +12,6 @@ use super::types::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
 use crate::waitset::HyphaWaitSet;
-use hypha_core::introspection::{IntrospectionRow, Row};
 
 /// Creates an uncommitted cycle `name`, owned by `set`, with rate `period_nanos`
 /// (0: a triggered cycle), and returns its id. The steps of the cycle come out of the run as
@@ -123,22 +122,6 @@ pub(crate) fn bind_input(
     });
     registration.input_options.push(selected);
     registration.port_names.push(String::new());
-    let role = if selected.optional {
-        hypha_core::introspection::InputRole::Optional
-    } else {
-        hypha_core::introspection::InputRole::Required
-    };
-    let subscriber_row = input.inner.subscriber.as_deref().map(|s| s.introspection.id());
-    registration.input_rows.push(IntrospectionRow::new(
-        &set.node().introspection,
-        Row::InputBinding(hypha_core::introspection::InputBindingRow {
-            cycle: cycle.name().to_owned(),
-            index,
-            topic: input.inner.topic.clone(),
-            subscriber: subscriber_row,
-            role,
-        }),
-    ));
     Ok(index)
 }
 

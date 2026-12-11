@@ -27,7 +27,7 @@ fn a_required_input_never_arrived_until_a_step_judges_it() {
     cycle.bind(set, &input, Latest, 1).expect("a required input");
     safe::cycle_commit(set, cycle.id).expect("a commit");
     // No step has judged the input yet, though the `WaitSet` is lent: it never arrived.
-    let unread = safe::node_state(&bus.node).expect("a readable state");
+    let unread = safe::node_state(&bus.node);
     assert_eq!(unread.state, NodeState::WAITING);
     assert_eq!(verdicts(&unread), [(topic.as_str(), RequiredInput::NEVER_ARRIVED)]);
 
@@ -36,7 +36,7 @@ fn a_required_input_never_arrived_until_a_step_judges_it() {
         && cycle.binding(0).capture.is_some_and(|capture| capture.received_total > 0)));
     drop(lease);
     // The `WaitSet` is back in the node: the cycle's last step judges the input.
-    let judged = safe::node_state(&bus.node).expect("a readable state");
+    let judged = safe::node_state(&bus.node);
     assert_eq!(judged.state, NodeState::INPUTS_USABLE);
     assert_eq!(verdicts(&judged), [(topic.as_str(), RequiredInput::USABLE)]);
 }
@@ -55,7 +55,7 @@ fn an_input_that_arrived_is_not_waiting_while_the_waitset_is_lent() {
     assert!(run_until(set, || cycle.steps() > 0
         && cycle.binding(0).capture.is_some_and(|capture| capture.received_total > 0)));
     // The lease is still held: the owner of the `WaitSet` reads the node's state.
-    let state = safe::node_state(&bus.node).expect("a readable state");
+    let state = safe::node_state(&bus.node);
     assert_eq!(state.state, NodeState::INPUTS_USABLE);
     assert_eq!(verdicts(&state), [(topic.as_str(), RequiredInput::USABLE)]);
 }
@@ -101,8 +101,8 @@ fn the_record_and_the_state_agree_on_a_gap_a_drop_and_a_stale_input() {
     let went_stale =
         || cycle.binding(0).capture.map(|capture| capture.verdict) == Some(InputVerdict::Stale);
     assert!(until(&went_stale), "the speed input never went stale");
-    let record = safe::node_record(&bus.node).expect("a readable record");
-    let state = safe::node_state(&bus.node).expect("a readable state");
+    let record = safe::node_record(&bus.node);
+    let state = safe::node_state(&bus.node);
 
     let inputs: Vec<&InputState> = record
         .cycles

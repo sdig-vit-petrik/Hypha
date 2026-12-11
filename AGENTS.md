@@ -41,7 +41,7 @@ Put new code in the one layer that owns its concern; never bolt parallel policy 
 | Wire frame, codec, CRC | `hypha_wire` | `hypha_shm`, `hypha_node`, `hypha-cxx` |
 | Time, duration, cadence, clocks | `hypha_time` | ad-hoc clock math in `hypha_ffi` / `hypha-cxx` / `apps/` |
 | `.msg`/`.srv` parsing, MD5, codegen | `hypha_msgdef`, `hypha_msggen` | runtime crates or `apps/` |
-| Frame validation, params, ports, introspection | `hypha_core` | `hypha_ffi`, `hypha-cxx`, `apps/` |
+| Frame validation, params, ports | `hypha_core` | `hypha_ffi`, `hypha-cxx`, `apps/` |
 | Cycle history, capture, input supervision, schema cache, timer and trigger schedules | `hypha_cycle` | `hypha_ffi`, `hypha-cxx` |
 | Simulated time, replay lockstep, clock driver, replay rules | `hypha_replay` (behind `hypha_node::timeline`) | `hypha_node`, `hypha_cycle`, `hypha_ffi` |
 | Logging engine | `hypha_log` | `hypha_ffi`, `apps/` |
