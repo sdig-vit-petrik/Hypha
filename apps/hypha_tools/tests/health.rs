@@ -1,0 +1,102 @@
+//! The health rules of `hypha top` and `hypha doctor`: the findings of a listing, the registry
+//! and a node's `~/state`.
+#![cfg(test)]
+
+use hypha_sdk::msgs::hypha_msgs::{NodeCheck, NodeState, RequiredInput};
+use hypha_sdk::{NodeInfo, TopicInfo};
+use hypha_tools::health::{Finding, Severity, listing_findings, registry_findings, state_findings};
+
+fn stream(name: &str, schema_hash: u64, publishers: &[&str], subscribers: &[&str]) -> TopicInfo {
+    let names = |nodes: &[&str]| nodes.iter().map(|node| (*node).to_owned()).collect();
+    TopicInfo {
+        name: name.to_owned(),
+        schema_hash,
+        published: !publishers.is_empty(),
+        publishers: publishers.len(),
+        subscribed: !subscribers.is_empty(),
+        subscribers: subscribers.len(),
+        publisher_nodes: names(publishers),
+        subscriber_nodes: names(subscribers),
+        policy: None,
+    }
+}
+
+fn lines(findings: &[Finding]) -> Vec<String> {
+    findings.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn the_listing_names_a_topic_of_two_schemas_and_one_nobody_publishes() {
+    let topics = [
+        stream("/odom", 1, &["a"], &["b"]),
+        stream("/odom", 2, &["c"], &[]),
+        stream("/cmd", 3, &[], &["b", "d"]),
+        stream("/ok", 4, &["a"], &["b"]),
+    ];
+    assert_eq!(
+        lines(&listing_findings(&topics)),
+        [
+            "WARN  NO_PUBLISHER topic=/cmd: subscribed by b, d",
+            "WARN  SCHEMA_CONFLICT topic=/odom: 2 schemas are published",
+        ]
+    );
+}
+
+#[test]
+fn a_dead_node_is_an_error_and_a_live_one_nothing() {
+    let node = |name: &str, is_alive| NodeInfo {
+        name: name.to_owned(),
+        executable: String::new(),
+        pid: 41,
+        is_alive,
+    };
+    assert_eq!(
+        lines(&registry_findings(&[node("up", true), node("gone", false)])),
+        ["ERROR NODE_DEAD node=gone: pid 41 is gone"]
+    );
+}
+
+/// An input or check weighs as an error only while the node's own state is not usable.
+#[test]
+fn a_finding_is_an_error_only_while_the_node_is_held_back() {
+    let late = RequiredInput {
+        topic: "/a".into(),
+        verdict: RequiredInput::STALE,
+        ..RequiredInput::default()
+    };
+    let failed = NodeCheck { name: "C".into(), level: NodeCheck::STALE, ..NodeCheck::default() };
+    let cases = [
+        (NodeState::DEGRADED, Severity::Error),
+        (NodeState::WAITING, Severity::Error),
+        (NodeState::INPUTS_USABLE, Severity::Warn),
+    ];
+    for (code, severity) in cases {
+        let state = NodeState {
+            state: code,
+            inputs: vec![late.clone()],
+            checks: vec![failed.clone()],
+            ..NodeState::default()
+        };
+        let weights: Vec<Severity> =
+            state_findings("n", &state).iter().map(|finding| finding.severity).collect();
+        assert_eq!(weights, [severity, severity], "state {code}");
+    }
+}
+
+#[test]
+fn an_unknown_state_verdict_or_level_is_an_error() {
+    let state = NodeState {
+        state: 9,
+        inputs: vec![RequiredInput { topic: "/a".into(), verdict: 7, ..RequiredInput::default() }],
+        checks: vec![NodeCheck { name: "C".into(), level: 5, ..NodeCheck::default() }],
+        ..NodeState::default()
+    };
+    assert_eq!(
+        lines(&state_findings("n", &state)),
+        [
+            "ERROR NODE_STATE_UNKNOWN node=n: state code 9",
+            "ERROR INPUT_VERDICT_UNKNOWN node=n topic=/a: verdict code 7",
+            "ERROR CHECK_LEVEL_UNKNOWN node=n check=C",
+        ]
+    );
+}
