@@ -66,8 +66,8 @@ refused (`hypha_cycle_set_clock_driver`, with the range in `hypha_last_error`). 
   lockstep replay: it settles each `/clock` value in rounds before the next, and steps the clock
   event by event (replay-flow-control.md §4.3, §6.4). A drain takes only what was sent before the
   `/clock` sample of its round, so what a step reads depends neither on `--chunk` nor on which
-  node or cycle ran first. The rule is the same between nodes, between `WaitSet`s of one node and
-  between cycles of one `WaitSet`: a sample that a step sends is read from the next round on.
+  node or cycle ran first. The rule is the same between nodes and between cycles of a node's one
+  `WaitSet`: a sample that a step sends is read from the next round on.
 - A time-base mismatch is reported. A sample stamped more than 250 periods past a
   deadline can never be admitted, usually a wall-clock publisher feeding a replay. Logged as
   `replay time base mismatch`, at most once a second per topic.

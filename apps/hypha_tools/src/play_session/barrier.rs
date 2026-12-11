@@ -219,7 +219,7 @@ impl Fruitless {
 fn loop_error(value: u64, busy: &[String]) -> String {
     let named: Vec<String> = busy.iter().map(|node| format!("'{node}'")).collect();
     format!(
-        "/clock {value} ns does not settle: after {MAX_FRUITLESS_ROUNDS} rounds {} still send or hold steps at it, and no clock rises. This is a loop with no delay, such as triggered cycles that trigger each other at one instant; a rate cycle in the loop is the delay (replay-flow-control.md §6.4)",
+        "/clock {value} ns does not settle: after {MAX_FRUITLESS_ROUNDS} rounds {} still send or hold steps at it, and no clock rises. This is a loop with no delay, such as triggered cycles that trigger each other, or a triggered cycle that triggers on its own output, at one instant; a rate cycle in the loop is the delay (replay-flow-control.md §6.4)",
         named.join(", ")
     )
 }
@@ -252,5 +252,6 @@ mod tests {
         assert!(message.contains("/clock 1000 ns does not settle"), "{message}");
         assert!(message.contains("'a', 'b'"), "{message}");
         assert!(message.contains("a loop with no delay"), "{message}");
+        assert!(message.contains("triggers on its own output"), "{message}");
     }
 }

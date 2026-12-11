@@ -223,7 +223,8 @@ fn round_kind(
 }
 
 /// The most rounds in a row at one `/clock` value in which no participant's clock rose. A
-/// loop with no delay, such as two triggered cycles that trigger each other at one instant,
+/// loop with no delay, such as two triggered cycles that trigger each other at one instant, or
+/// a triggered cycle that triggers on its own output,
 /// sends in every round and never settles: the scheduler stops at this bound and names it.
 pub const MAX_FRUITLESS_ROUNDS: u32 = 1000;
 
