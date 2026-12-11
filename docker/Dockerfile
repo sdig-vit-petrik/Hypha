@@ -107,6 +107,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libgtest-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# Kani (scripts/kani.sh), and the CBMC bundle and nightly its setup fetches, under
+# KANI_HOME so every user of the image finds them.
+ARG HYPHA_KANI_VERSION=0.68.0
+ENV KANI_HOME=/usr/local/kani
+RUN rustup toolchain install "${HYPHA_TOOLS_RUST_VERSION}" --profile minimal \
+    && cargo "+${HYPHA_TOOLS_RUST_VERSION}" install --locked "kani-verifier@${HYPHA_KANI_VERSION}" \
+    && rustup toolchain uninstall "${HYPHA_TOOLS_RUST_VERSION}" \
+    && cargo kani setup \
+    && rm -rf "$CARGO_HOME/registry" "$CARGO_HOME/git" \
+    && chmod -R a+rwX "$CARGO_HOME" "$RUSTUP_HOME" "$KANI_HOME"
+
 WORKDIR /work
 CMD ["/bin/bash"]
 

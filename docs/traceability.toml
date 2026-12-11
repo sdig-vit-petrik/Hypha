@@ -342,8 +342,9 @@ tests = [
   "hypha_msgs/*_properties",
   "hypha_tools/*_properties",
   "run:fuzz",
+  "run:kani",
 ]
-evidence = "Workspace lints (panic, indexing, arithmetic); the tests are the property tests of every input parser and decoder; fuzzing, 2026-11-11; `scripts/fuzz.sh` (a `fuzz/` target per parser and decoder)"
+evidence = "Workspace lints (panic, indexing, arithmetic); the tests are the property tests of every input parser and decoder; fuzzing, 2026-11-11; `scripts/fuzz.sh` (a `fuzz/` target per parser and decoder); `scripts/kani.sh` (Kani proofs that the frame header, the wire reader, the span conversion and the first deadline, rewind and idle paths of the period kernel never panic or overflow, for every input up to each proof's size)"
 gap = "Fuzzing is not in CI and runs by hand."
 
 [[requirement]]

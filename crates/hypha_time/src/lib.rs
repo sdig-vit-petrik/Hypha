@@ -26,6 +26,8 @@
 mod cadence;
 mod duration;
 mod format;
+#[cfg(kani)]
+mod proofs;
 mod registry;
 mod sources;
 mod step_time;

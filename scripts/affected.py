@@ -20,6 +20,7 @@ The rules (AGENTS.md, Verification):
 - scripts, hooks, the HUD mod: their own test files.
 - The lock-free parts of hypha_shm (ring.rs, masks.rs) and their loom models:
   scripts/loom.sh. tests/loom.rs builds only under `--cfg loom`, so nextest skips it.
+- The files the Kani proofs cover, and the proofs and runner themselves: scripts/kani.sh.
 - A crate of the library (hypha_ffi and what it depends on): scripts/check-vehicle.sh.
 - Shipped C++ of the SDK (include/, src/, base/include/), its .clang-tidy and the
   script: scripts/clang-tidy.sh, after the build.
@@ -51,6 +52,16 @@ LOOM = (
     "scripts/loom.sh",
 )
 LOOM_TEST = "crates/hypha_shm/tests/loom.rs"
+# The files the proofs of scripts/kani.sh cover, and the proofs and runner themselves.
+KANI = (
+    "crates/hypha_wire/src/codec.rs",
+    "crates/hypha_wire/src/frame.rs",
+    "crates/hypha_wire/src/proofs.rs",
+    "crates/hypha_time/src/cadence.rs",
+    "crates/hypha_time/src/duration.rs",
+    "crates/hypha_time/src/proofs.rs",
+    "scripts/kani.sh",
+)
 CXX_SOURCE = re.compile(r"\.(c|cc|cpp|cxx|h|hh|hpp|ipp)$")
 
 
@@ -169,6 +180,8 @@ def plan(paths: list[str], workspace: dict[str, dict]) -> Plan:
         member_dir = next((d for d in workspace if rel.startswith(d + "/")), None)
         if rel in LOOM:
             out.add("./scripts/loom.sh", rel)
+        if rel in KANI:
+            out.add("./scripts/kani.sh", rel)
         if member_dir is not None and rel != LOOM_TEST and rel.endswith((".rs", "Cargo.toml")):
             package = workspace[member_dir]["name"]
             target = rust_target(member_dir, rel)

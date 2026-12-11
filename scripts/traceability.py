@@ -67,7 +67,7 @@ SPECIFICATION = REPO / "docs" / "requirements-specification.md"
 FAILURE_ANALYSIS = REPO / "docs" / "failure-analysis.md"
 RUST_ROOTS = ("crates", "apps")
 CXX_TEST_DIRS = ("crates/hypha-cxx/test", "crates/hypha-cxx/base/test")
-RUN_NAMES = ("check", "clang_tidy", "coverage", "miri", "loom", "fuzz", "asan", "tsan")
+RUN_NAMES = ("check", "clang_tidy", "coverage", "miri", "loom", "kani", "fuzz", "asan", "tsan")
 # Runs that are reported with their outcome but are no reference of a requirement yet:
 # what each still lacks is its note.
 MEASUREMENT_NOTES = {

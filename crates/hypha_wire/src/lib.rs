@@ -107,6 +107,9 @@ pub mod ros_time;
 pub mod schema_record;
 pub mod slice_writer;
 
+#[cfg(kani)]
+mod proofs;
+
 /// True when `md5` is a message identity: exactly 32 lower-case hexadecimal digits.
 ///
 /// The schema record compares the MD5 byte for byte, so upper case would be a second identity.
