@@ -30,19 +30,25 @@ inline constexpr int kExitRuntime = HYPHA_EXIT_RUNTIME;
 /// it.
 inline constexpr int kExitConfiguration = HYPHA_EXIT_CONFIGURATION;
 
-namespace detail {
-
-/// @brief How the process ends after @p failure ended @p phase, from the library: logs the error
-///        that escaped a phase (@p what) and picks the exit code, so a Rust node gives the same
-///        code for the same failure. @p status is the status of the run, read for
-///        HYPHA_LIFECYCLE_FAILURE_RUN_ENDED only.
-/// @return The exit code, or nothing when simulated time went back and the node is built again.
+/// @brief How the process ends after @p failure ended @p phase: the one answer to "which exit
+///        code does my own main return?", the same for a C++ and a Rust node. runNode() calls it;
+///        a program with its own main() calls it with the phase it was in.
+///
+/// Logs `node failed in <phase>: <what>` (level error, module `hypha`) for
+/// HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR and HYPHA_LIFECYCLE_FAILURE_EXCEPTION only, with the text
+/// of the error that escaped in @p what. The other failures were logged where they were raised.
+/// @param status The status of the run, read for HYPHA_LIFECYCLE_FAILURE_RUN_ENDED only: OK is
+///        a clean stop, ClockRewound a restart, any other status a failed run.
+/// @return The exit code: kExitClean, kExitUsage, kExitRuntime or kExitConfiguration. Nothing
+///         when simulated time went back: the caller builds the node again instead of exiting.
 std::optional<int> endLifecycle(
     HyphaLifecyclePhase   phase,
     HyphaLifecycleFailure failure,
     ::HyphaStatus         status = HYPHA_STATUS_OK,
     std::string_view      what = {}
 );
+
+namespace detail {
 
 /// @brief The first failure an application reports. Thread-safe.
 class RunFailure
@@ -203,21 +209,21 @@ class ApplicationNode
             node.emplace(nodeName, parameterFile);
             exitCode = ApplicationNode::runLifecycle(*node, lifecycle, failure, phase);
         } catch (const ConfigError& error) {
-            exitCode = detail::endLifecycle(
+            exitCode = endLifecycle(
                 phase, HYPHA_LIFECYCLE_FAILURE_CONFIG_ERROR, HYPHA_STATUS_OK, error.what()
             );
         } catch (const std::exception& error) {
-            exitCode = detail::endLifecycle(
+            exitCode = endLifecycle(
                 phase, HYPHA_LIFECYCLE_FAILURE_EXCEPTION, HYPHA_STATUS_OK, error.what()
             );
         } catch (...) {
-            exitCode = detail::endLifecycle(
+            exitCode = endLifecycle(
                 phase, HYPHA_LIFECYCLE_FAILURE_EXCEPTION, HYPHA_STATUS_OK, "unknown exception"
             );
         }
         // Read after the application is destroyed, to catch a failRun() from its destructor.
         if (failure.failed()) {
-            exitCode = detail::endLifecycle(phase, failure.kind());
+            exitCode = endLifecycle(phase, failure.kind());
         }
         return exitCode;
     }
@@ -248,7 +254,7 @@ int runNode(int argc, char** argv, std::string nodeName, Args&&... args)
     if (tooManyArguments) {
         std::cerr << "usage: " << nodeName << " [parameter_file]\n";
         // A usage failure never restarts.
-        return detail::endLifecycle(HYPHA_LIFECYCLE_PHASE_ARGUMENTS, HYPHA_LIFECYCLE_FAILURE_USAGE)
+        return endLifecycle(HYPHA_LIFECYCLE_PHASE_ARGUMENTS, HYPHA_LIFECYCLE_FAILURE_USAGE)
             .value_or(kExitUsage);
     }
     const std::string parameterFile = argc == 2 ? std::string(argv[1]) : std::string{};

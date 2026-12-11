@@ -27,8 +27,17 @@ or SIGTERM.
 | Exit code | Meaning |
 |---|---|
 | 0 | Stopped normally. |
-| 1 | The manifest, a bridge, a route or the run was refused; the reason is on stderr. |
 | 2 | Wrong arguments. |
+| 70 | The run failed, the node could not start, or the OS refused a route's socket or driver (`Status::Backend`). A supervisor restarts it. |
+| 78 | The manifest, a bridge or a route was refused, for any other reason. A supervisor does not restart it. |
+
+These are the exit classes of every node ([running.md](tools/running.md)). The gateway asks the
+library for each code, as `runNode` does: `hypha::endLifecycle` ([cycles.md](cpp-api/cycles.md)).
+A refused manifest ends *configuration loading*, a refused bridge or route ends *setup*, and a
+run that ended is *run*. A line `node failed in <phase>: <reason>` on stderr names the cause. A
+route that is refused after the run has started (a late binding) is a failed run: 70. A backward
+`/clock` ends no process: the gateway builds its node and bridges again from the same manifest,
+as `runNode` does.
 
 ## 2. Linking proprietary stacks and custom transports
 

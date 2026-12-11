@@ -57,28 +57,6 @@ void throwFailure(std::string_view context, Status status)
     throw StatusError(status, text, std::move(reason));
 }
 
-std::optional<int> endLifecycle(
-    HyphaLifecyclePhase   phase,
-    HyphaLifecycleFailure failure,
-    ::HyphaStatus         status,
-    std::string_view      what
-)
-{
-    int32_t             exitCode = 0;
-    uint8_t             restart = 0;
-    const ::HyphaStatus ended =
-        hypha_lifecycle_end(phase, failure, status, what.data(), what.size(), &exitCode, &restart);
-    if (ended != HYPHA_STATUS_OK) {
-        // The arguments are typed, so this is a broken library. A supervisor restarts on 70.
-        error(currentFailureText("lifecycle end", ended));
-        return kExitRuntime;
-    }
-    if (restart != 0) {
-        return std::nullopt;
-    }
-    return exitCode;
-}
-
 bool RunFailure::record(const std::string& reason, HyphaLifecycleFailure kind)
 {
     const std::lock_guard<std::mutex> lock(this->mutex_);
@@ -451,6 +429,28 @@ std::string InputSupervision::describe(const TopicSource& topic) const
 
 }  // namespace detail
 
+std::optional<int> endLifecycle(
+    HyphaLifecyclePhase   phase,
+    HyphaLifecycleFailure failure,
+    ::HyphaStatus         status,
+    std::string_view      what
+)
+{
+    int32_t             exitCode = 0;
+    uint8_t             restart = 0;
+    const ::HyphaStatus ended =
+        hypha_lifecycle_end(phase, failure, status, what.data(), what.size(), &exitCode, &restart);
+    if (ended != HYPHA_STATUS_OK) {
+        // The arguments are typed, so this is a broken library. A supervisor restarts on 70.
+        detail::error(detail::currentFailureText("lifecycle end", ended));
+        return kExitRuntime;
+    }
+    if (restart != 0) {
+        return std::nullopt;
+    }
+    return exitCode;
+}
+
 void require(const std::expected<void, Status>& result, std::string_view context)
 {
     if (!result) {
@@ -592,7 +592,7 @@ std::optional<int> ApplicationNode::runLifecycle(
     phase = HYPHA_LIFECYCLE_PHASE_SETUP;
     lifecycle.setup(node);
     if (failure.failed()) {
-        return detail::endLifecycle(phase, failure.kind());
+        return endLifecycle(phase, failure.kind());
     }
     phase = HYPHA_LIFECYCLE_PHASE_CYCLE_START;
     const std::expected<void, std::string> committed = lifecycle.commit(node);
@@ -609,12 +609,12 @@ std::optional<int> ApplicationNode::runLifecycle(
     phase = HYPHA_LIFECYCLE_PHASE_STARTED;
     lifecycle.started(node);
     if (failure.failed()) {
-        return detail::endLifecycle(phase, failure.kind());
+        return endLifecycle(phase, failure.kind());
     }
     phase = HYPHA_LIFECYCLE_PHASE_RUN;
     const RunResult          result = node.run();
     const std::optional<int> exitCode =
-        detail::endLifecycle(phase, HYPHA_LIFECYCLE_FAILURE_RUN_ENDED, runEndStatus(result));
+        endLifecycle(phase, HYPHA_LIFECYCLE_FAILURE_RUN_ENDED, runEndStatus(result));
     if (exitCode && *exitCode != kExitClean) {
         detail::error("node run failed: " + detail::describeRun(result));
     }

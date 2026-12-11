@@ -168,8 +168,15 @@ BridgeFactory driverBridge(
 ///        not on the bus yet until a peer joins), and runs one cycle per `1 / rate_hz` on the
 ///        framework clock until the node stops. A route of a kind no bridge handles is
 ///        skipped with one line on stderr.
-/// @return 0 after a normal stop, 1 after a refused manifest, bridge, route or run,
-///         2 for wrong arguments.
+///        A backward simulated clock ends the run: the node and the bridges are built again in
+///        this process, from the same manifest, as runNode() does.
+/// @return The exit code that hypha::endLifecycle() gives, as for runNode(): hypha::kExitClean
+/// after
+///         a normal stop, hypha::kExitUsage for wrong arguments, hypha::kExitConfiguration for a
+///         refused manifest, bridge or route (a supervisor does not restart it) and
+///         hypha::kExitRuntime for a failed run, a failed start of the node, or a route that the
+///         OS refused (`Status::Backend`; a supervisor restarts it). The reason is logged as
+///         `node failed in <phase>: <reason>`.
 int runGateway(
     int argc, char** argv, const char* name, const std::vector<BridgeFactory>& factories
 );

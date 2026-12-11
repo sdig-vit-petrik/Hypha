@@ -5,6 +5,9 @@ use std::io;
 /// Errors that stop bridge startup or a worker loop.
 #[derive(Debug, thiserror::Error)]
 pub enum BridgeError {
+    /// The command line is malformed: an unknown flag or a missing value.
+    #[error("usage error: {0}")]
+    Usage(String),
     /// A command line value is invalid.
     #[error("configuration error: {0}")]
     Config(String),
@@ -23,6 +26,9 @@ pub enum BridgeError {
     /// The hypha node or endpoint failed to start or wait.
     #[error("hypha error: {0}")]
     Bus(String),
+    /// Simulated time went back, which ends the run of the bus loop.
+    #[error("the simulated clock went back")]
+    ClockRewound,
     /// The process could not register its shutdown handlers.
     #[error("signal setup error: {0}")]
     Signal(String),

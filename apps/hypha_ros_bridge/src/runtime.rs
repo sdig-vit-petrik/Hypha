@@ -1,11 +1,13 @@
 //! Bridge startup, worker loops, and shutdown coordination.
 
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use clap::Parser;
 use clap::error::ErrorKind;
+use hypha_sdk::lifecycle::{self, Exit, Failure, Outcome, Phase, RunError};
 use hypha_sdk::{BusNode, WaitSet};
 use roslibrust::ros1::NodeHandle;
 
@@ -60,7 +62,7 @@ where
             print!("{error}");
             return Ok(None);
         }
-        Err(error) => return Err(BridgeError::Config(error.to_string())),
+        Err(error) => return Err(BridgeError::Usage(error.to_string())),
     };
     if cli.master_uri.is_empty() || cli.node_name.is_empty() {
         return Err(BridgeError::Config("master URI and node name must not be empty".into()));
@@ -68,22 +70,47 @@ where
     Ok(Some(BridgeConfig { master_uri: cli.master_uri, node_name: cli.node_name }))
 }
 
-/// Runs the bridge from command-line arguments.
-///
-/// # Errors
-///
-/// Returns an error when startup, a worker, or shutdown setup fails.
-pub fn run_with_args<I>(args: I) -> Result<(), BridgeError>
+/// Runs the bridge from command-line arguments and returns the exit code of the process: the
+/// shared classes of a node (0 clean, 2 usage, 70 runtime, 78 configuration), so a supervisor
+/// restarts on 70 and never on 78. The library logs an error that escaped; a usage error and a
+/// backward clock are printed here.
+pub fn run_with_args<I>(args: I) -> ExitCode
 where
     I: IntoIterator<Item = String>,
 {
-    let Some(config) = parse_args(args)? else {
-        return Ok(());
-    };
+    let result = parse_args(args).and_then(|parsed| {
+        let Some(config) = parsed else { return Ok(()) };
+        let stop = Arc::new(AtomicBool::new(false));
+        install_stop_signal(&stop)?;
+        run(&config, stop)
+    });
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            if matches!(error, BridgeError::Usage(_) | BridgeError::ClockRewound) {
+                eprintln!("hypha_ros_bridge: {error}");
+            }
+            ExitCode::from(exit_of(&error).code().try_into().unwrap_or(1))
+        }
+    }
+}
 
-    let stop = Arc::new(AtomicBool::new(false));
-    install_stop_signal(&stop)?;
-    run(&config, stop)
+/// The exit class of an error that ended the bridge, decided by the library as for every node.
+///
+/// The bridge never builds itself again in the process. It owns the ROS node, the Tokio runtime
+/// and the worker threads, so a backward `/clock` ends it with the runtime class, and the
+/// supervisor, which restarts on that class, starts it clean.
+fn exit_of(error: &BridgeError) -> Exit {
+    let (phase, failure, status) = match error {
+        BridgeError::Usage(_) => (Phase::Arguments, Failure::Usage, Ok(())),
+        BridgeError::Config(_) => (Phase::ConfigurationLoading, Failure::ConfigError, Ok(())),
+        BridgeError::ClockRewound => (Phase::Run, Failure::RunEnded, Err(RunError::ClockRewound)),
+        _ => (Phase::Run, Failure::Exception, Ok(())),
+    };
+    match lifecycle::end(phase, failure, status, error.to_string()) {
+        Outcome::Exit(exit) => exit,
+        Outcome::Restart => Exit::Runtime,
+    }
 }
 
 /// Runs the bridge until `stop` is set or a worker fails.
@@ -116,7 +143,11 @@ pub(crate) fn schema_serving_waitset(bus: &BusNode) -> Result<WaitSet<'_>, Bridg
 /// # Errors
 /// Returns an error when the run fails.
 pub(crate) fn serve_bus(waitset: &mut WaitSet<'_>) -> Result<(), BridgeError> {
-    waitset.run_for(BUS_WAIT).err().map_or(Ok(()), |error| Err(BridgeError::Bus(error)))
+    let result = waitset.run_for(BUS_WAIT);
+    if !result.ok() && result.status == RunError::ClockRewound as i32 {
+        return Err(BridgeError::ClockRewound);
+    }
+    result.err().map_or(Ok(()), |error| Err(BridgeError::Bus(error)))
 }
 
 fn install_stop_signal(stop: &Arc<AtomicBool>) -> Result<(), BridgeError> {
@@ -131,4 +162,24 @@ async fn connect_ros(config: &BridgeConfig) -> Result<NodeHandle, BridgeError> {
     NodeHandle::new(&config.master_uri, &config.node_name)
         .await
         .map_err(BridgeError::ros_connection)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_failure_ends_with_the_class_a_supervisor_acts_on() {
+        let cases = [
+            (BridgeError::Usage("unknown flag".into()), Exit::Usage),
+            (BridgeError::Config("empty".into()), Exit::Configuration),
+            (BridgeError::Bus("no bus".into()), Exit::Runtime),
+            (BridgeError::RosConnection("no master".into()), Exit::Runtime),
+            (BridgeError::ChannelClosed("worker".into()), Exit::Runtime),
+            (BridgeError::ClockRewound, Exit::Runtime),
+        ];
+        for (error, exit) in cases {
+            assert_eq!(exit_of(&error), exit, "{error}");
+        }
+    }
 }

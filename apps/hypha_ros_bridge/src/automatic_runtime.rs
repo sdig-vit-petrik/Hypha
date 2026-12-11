@@ -358,7 +358,12 @@ pub(crate) async fn run(
     let (event_tx, event_rx) = mpsc::channel::<AutoEvent>();
     let bus_runtime = AutoBusRuntime::new(ros_to_hypha_rx, event_tx);
     let bus_thread_stop = Arc::clone(&stop);
-    let bus_thread = thread::spawn(move || bus_runtime.run(bus, bus_thread_stop));
+    let bus_thread = thread::spawn(move || {
+        let result = bus_runtime.run(bus, Arc::clone(&bus_thread_stop));
+        // A bus loop that ended, with or without an error, ends the ROS side too.
+        bus_thread_stop.store(true, Ordering::Release);
+        result
+    });
 
     let result = run_ros(
         ros,
