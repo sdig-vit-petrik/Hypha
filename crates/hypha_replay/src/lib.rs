@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod driver;
+pub mod executor;
 mod grid;
 mod progress;
 mod restart;

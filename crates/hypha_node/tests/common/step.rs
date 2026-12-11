@@ -239,35 +239,39 @@ fn answered(set: &HyphaWaitSet, answer: CallbackAction) -> Result<(), Error> {
     }
 }
 
-/// Run `set` for at most `limit` (`None`: until a stop or a failure), calling the handler
-/// each attach named for each item, and return the report of the run.
+/// Serve one item of work of `set`: call the handler its attach named, or run the step of its
+/// cycle, and return what the item gives back to the run.
+pub(crate) fn serve(set: &HyphaWaitSet, work: &safe::Work) -> Result<(), Error> {
+    if let safe::WorkKind::Step { cycle, time } = work.kind() {
+        let answer = safe::cycle_step_access(set, cycle, |image, emission| {
+            serve_step(set, cycle, &time, image, emission)
+        })
+        .unwrap_or_else(CallbackAction::Fail);
+        return answered(set, answer);
+    }
+    let key = (set.id(), work.attachment());
+    let Some(mut handler) = handlers().remove(&key) else {
+        return Ok(());
+    };
+    let answer = match (&mut handler, work.kind()) {
+        (Handler::Sample(deliver), safe::WorkKind::Sample(sample)) => deliver(&sample, set),
+        (Handler::Timer(tick), safe::WorkKind::Timer { missed_periods }) => tick(missed_periods),
+        _ => CallbackAction::Fail(Error::InvalidState),
+    };
+    handlers().insert(key, handler);
+    answered(set, answer)
+}
+
+/// Run `set` for at most `limit` (`None`: until a stop or a failure), serving each item
+/// ([`serve`]), and return the report of the run.
 pub(crate) fn run_pulled(set: &HyphaWaitSet, limit: Option<Duration>) -> HyphaWaitSetRunReport {
     loop {
-        let work = match safe::waitset_next(set, limit).expect("a run") {
+        match safe::waitset_next(set, limit).expect("a run") {
             Next::End(report) => return report,
-            Next::Work(work) => work,
-        };
-        if let safe::WorkKind::Step { cycle, time } = work.kind() {
-            let answer = safe::cycle_step_access(set, cycle, |image, emission| {
-                serve_step(set, cycle, &time, image, emission)
-            })
-            .unwrap_or_else(CallbackAction::Fail);
-            safe::waitset_done(set, work, answered(set, answer)).expect("done");
-            continue;
-        }
-        let key = (set.id(), work.attachment());
-        let Some(mut handler) = handlers().remove(&key) else {
-            safe::waitset_done(set, work, Ok(())).expect("done");
-            continue;
-        };
-        let answer = match (&mut handler, work.kind()) {
-            (Handler::Sample(deliver), safe::WorkKind::Sample(sample)) => deliver(&sample, set),
-            (Handler::Timer(tick), safe::WorkKind::Timer { missed_periods }) => {
-                tick(missed_periods)
+            Next::Work(work) => {
+                let answer = serve(set, &work);
+                safe::waitset_done(set, work, answer).expect("done");
             }
-            _ => CallbackAction::Fail(Error::InvalidState),
-        };
-        handlers().insert(key, handler);
-        safe::waitset_done(set, work, answered(set, answer)).expect("done");
+        }
     }
 }

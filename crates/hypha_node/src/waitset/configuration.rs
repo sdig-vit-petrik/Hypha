@@ -128,6 +128,21 @@ pub fn waitset_native_waits(node: &HyphaNode) -> u64 {
     node.transport.native_waits()
 }
 
+/// The earliest time, in nanoseconds of the clock the timers of `set` read, at which a
+/// registration of `set` next steps with no sample: the next deadline of a timer, a timer
+/// cycle or a fallback of a triggered cycle. `None` when none has one. A caller that
+/// advances a virtual clock moves it to this time.
+///
+/// # Errors
+/// `InvalidState` inside a call of the run of `set`.
+pub fn waitset_next_wake(set: &HyphaWaitSet) -> Result<Option<i64>, Error> {
+    let registrations = set.registrations.try_borrow().map_err(|_| Error::InvalidState)?;
+    Ok(registrations
+        .iter()
+        .filter_map(|registration| registration.target.wake()?.next_wake())
+        .min())
+}
+
 /// Lend the default `WaitSet` of `node`, created on first use, to the caller until the
 /// lease drops. One lease at a time.
 ///

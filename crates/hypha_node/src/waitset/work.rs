@@ -252,6 +252,11 @@ impl CallbackDispatcher<'_> {
             Target::DataWake => return Err(EventOutcome::Stop),
             Target::LatchReplay => {
                 // An endpoint came or went: replay latched topics to a new subscriber.
+                // Every run starts with this wake ready: only a moved epoch is an event.
+                let epoch = node.transport.graph_epoch();
+                if node.graph_seen.swap(epoch, std::sync::atomic::Ordering::Relaxed) != epoch {
+                    node.activity.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 node.transport.replay_latched();
                 return Err(EventOutcome::Drained);
             }

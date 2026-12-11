@@ -60,7 +60,7 @@ pub use crate::waitset::{
     WaitSetClaim, WaitSetId, WaitSetLease, WaitSetShared, Work, WorkKind, mint_token,
     node_default_waitset, token_was_minted, waitset_attach_data_wake, waitset_attach_subscription,
     waitset_attach_timer, waitset_detach, waitset_done, waitset_native_waits, waitset_next,
-    waitset_request_stop, waitset_turns,
+    waitset_next_wake, waitset_request_stop, waitset_turns,
 };
 
 // The items of the crates below this one that the Rust SDK (`hypha_sdk`) re-exports or

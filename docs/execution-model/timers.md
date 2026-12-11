@@ -155,3 +155,27 @@ Closed by the owner's decision of 2026-11-24 (#153): the lockstep covers rate an
 cycles, and plain callbacks leave it. A plain subscription has no supervision; an
 event-driven node that needs verdicts or a deterministic replay becomes a triggered cycle
 (#138).
+
+### 11.4 The deterministic executor
+
+`hypha_replay::executor::Executor` runs nodes in one process on a virtual clock. It is a Rust
+API for tests; it has no C ABI.
+
+- Time: the executor enables the process's simulated clock and sets it together with its
+  `VirtualClock`, the host clock of its nodes. Steady time and simulated time read the same
+  value, and wall time is that value plus a fixed offset. The clock is process-wide until
+  #656: one executor lives in a process, and its nodes are dropped before it. A node has no
+  `/clock` input and no replay progress, and a clock driver is refused with `NotAvailable`.
+- Turns: the nodes' `WaitSet`s run at the manual pace (section 11). `run_until_idle(sets,
+  serve)` makes passes over `sets` in their order. A pass pulls each set until its turn ends
+  and gives each item of work to `serve`. A pass is idle when it handed out no work, the nodes
+  of `sets` sent no sample, and none of them handled a graph event (an endpoint came or went,
+  which may replay a latched sample). The call returns at the first idle pass, or fails with
+  `ResourceLimit` after one million passes.
+- Time moves only when the caller moves it: `advance_to(t)` sets both clocks, and refuses a
+  time before now with `ClockRewound`. `advance_to_next(sets)` moves to the earliest next
+  deadline of any timer, rate cycle or fallback in `sets` (`waitset_next_wake`).
+- Determinism: one thread, a fixed order of sets, no native wait and no real clock read for
+  a stamp or a deadline. A callback that reads its own clock, or a thread of the caller,
+  is outside it.
+
