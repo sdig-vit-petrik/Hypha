@@ -13,6 +13,7 @@ set(HYPHA_APP_BINARIES
 set(HYPHA_TOOLS
     clean
     convert
+    doctor
     foxglove
     intercept
     launch

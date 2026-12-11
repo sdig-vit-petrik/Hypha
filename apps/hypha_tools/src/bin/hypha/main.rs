@@ -9,6 +9,7 @@
 mod clean;
 mod cli;
 mod convert;
+mod doctor;
 mod foxglove;
 mod intercept;
 mod launch;
@@ -36,7 +37,7 @@ struct Tool {
 }
 
 /// Every tool, in the order `hypha --help` lists them.
-const TOOLS: [Tool; 12] = [
+const TOOLS: [Tool; 13] = [
     Tool {
         subcommand: "topic",
         main: topic::main,
@@ -48,6 +49,11 @@ const TOOLS: [Tool; 12] = [
         summary: "interactive bus monitor and node inspector",
     },
     Tool { subcommand: "node", main: node::main, summary: "list the nodes and show one" },
+    Tool {
+        subcommand: "doctor",
+        main: doctor::main,
+        summary: "check the health of a domain once and list what is wrong",
+    },
     Tool {
         subcommand: "record",
         main: record::main,

@@ -279,6 +279,42 @@ their ports. A C++ node's input health is on `/<node>/state` (watch it with `hyp
 app nodes do not publish that state. `info` shows no stream version: `hypha top` does. A detail the backend
 cannot supply is printed as unavailable, never invented.
 
+### `hypha doctor` — is the domain healthy
+
+```text
+hypha doctor [node ...] [--window <s>] [--wait <s>]    defaults: every node, 2 s, no wait
+```
+
+One check of the domain of `HYPHA_DOMAIN`, then an exit: 0 healthy, 2 unhealthy, 1 the check failed.
+It reads the node registry and the listing, and follows the `/<node>/state` of each live node for at
+most `--window` seconds; it ends as soon as each state arrived. Named nodes limit the check to them and
+their topics. `--wait` checks again, every 250 ms after a round, until the domain is healthy or the time
+is up; only the last round is printed. CLI tool nodes (`_hyphacli_*`) are not checked.
+
+A node's verdict is its own `~/state`: a node that is `WAITING` or `DEGRADED` is an error. Each line is one
+finding, errors first: `ERROR` or `WARN`, a code, the node, topic or check it is about, and what was seen.
+An input or a check is an error while its node is not `INPUTS_USABLE`, a warning otherwise.
+
+| Code | Severity | Means |
+|---|---|---|
+| `NODE_DEAD` | error | the registry lists a node whose process is gone |
+| `NODE_MISSING` | error | a named node is not in the registry |
+| `STATE_SILENT` | error | the node publishes a `~/state` topic, and no state arrived within the window |
+| `STATE_UNDECODABLE` | error | a state arrived that does not decode |
+| `NODE_STATE_UNKNOWN`, `INPUT_VERDICT_UNKNOWN`, `CHECK_LEVEL_UNKNOWN` | error | a code this tool does not know |
+| `NODE_WAITING`, `NODE_DEGRADED` | error | the state holds the node back and names no input or check that explains it |
+| `INPUT_NEVER_ARRIVED`, `INPUT_STALE`, `INPUT_STAGNANT` | error or warning | a required input as the state judges it |
+| `CHECK_ERROR`, `CHECK_STALE` | error or warning | an application check (`hypha::reportChecks`) |
+| `CHECK_WARN` | warning | an application check at `WARN` |
+| `INPUT_LOSS` | warning | a required input dropped, rejected or could not decode samples since the start |
+| `LOG_LINES_DROPPED`, `LOG_WRITE_FAILED` | warning | the log engine lost lines |
+| `NO_STATE` | warning | a live node publishes no `~/state`: Rust nodes and the tools do not |
+| `SCHEMA_CONFLICT` | warning | one topic is published under several schemas |
+| `NO_PUBLISHER` | warning | a topic is subscribed and nothing publishes it |
+
+The last line names the domain, its shared memory, the nodes checked and the verdict. The rules that make
+a finding are the ones `hypha top` shows on a node card (`apps/hypha_tools/src/health.rs`).
+
 ### Messages as TOML
 
 `hypha topic pub` takes a message in TOML, the format of every hypha file. The keys are the message's
