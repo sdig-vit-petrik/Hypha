@@ -17,9 +17,7 @@ use hypha_node::safe::{
     HyphaWaitSet, QosRequest, SubscriberIdentity, SubscriberSettings, node_create, subscribe_typed,
     subscriber_counters,
 };
-use hypha_node::{
-    HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HyphaCycleBindingOptions, HyphaCycleInputMode,
-};
+use hypha_node::{HyphaCycleBindingOptions, HyphaCycleInputMode, InputVerdict};
 use hypha_shm::Transport as BackendTransport;
 use hypha_testkit::{unique_name, wait_until};
 
@@ -35,12 +33,12 @@ const HANG_LIMIT: Duration = Duration::from_secs(60);
 fn observe(
     set: &HyphaWaitSet,
     cycle: CycleId,
-    verdicts: &Mutex<Vec<u32>>,
+    verdicts: &Mutex<Vec<InputVerdict>>,
     steps: &AtomicU64,
 ) -> CallbackAction {
     safe::cycle_tick(set, cycle, 0, |image, _time, _emission| {
         let view = safe::image_binding(image, 0).expect("the input");
-        verdicts.lock().expect("verdicts").push(view.health.capture.verdict);
+        verdicts.lock().expect("verdicts").push(view.capture.unwrap_or_default().verdict);
         steps.fetch_add(1, Ordering::SeqCst);
         CallbackAction::Continue
     })
@@ -112,7 +110,7 @@ fn a_refused_frame_is_counted_and_never_reaches_the_step_of_either_drain() {
         assert_eq!(observe(set, cycle, &verdicts, &steps), CallbackAction::Continue, "{mode:?}");
         let ran = usize::try_from(steps.load(Ordering::SeqCst)).expect("a few steps");
         let seen = verdicts.lock().expect("verdicts").clone();
-        assert_eq!(seen, vec![HYPHA_CYCLE_VERDICT_NEVER_ARRIVED; ran], "{mode:?}");
+        assert_eq!(seen, vec![InputVerdict::NeverArrived; ran], "{mode:?}");
         assert!(ran > 0, "{mode:?}: the steps ran");
         drop(lease);
         safe::node_destroy(&node);

@@ -134,7 +134,10 @@ fn a_trigger_port_overflow_fails_with_sequence_gap_on_that_port() {
     (1..=10).for_each(|index| chain.send(b, BASE + index * PERIOD));
     chain.tick(BASE + 20 * PERIOD);
     assert_eq!(chain.stage(stage).run_until_failure(), Error::SequenceGap as i32);
-    let overrun = |index| chain.stage(stage).cycle.binding(index).health.overrun_total;
+    let overrun = |index| {
+        let loss = chain.stage(stage).cycle.binding(index).loss;
+        loss.overflow + loss.sequence
+    };
     assert_eq!(overrun(0), 0, "port 0 lost nothing");
     assert!(overrun(1) > 0, "port 1 lost its oldest samples");
 }

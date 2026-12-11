@@ -25,21 +25,21 @@ pub use source::{
     input_source_release,
 };
 pub use types::{
-    HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE,
-    HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
-    HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
-    HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
-    HyphaCycleInputMode, HyphaCycleTime, HyphaStep, HyphaSupervisionLimits, HyphaSupervisionReport,
+    CycleHealth, CycleState, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
+    HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT,
+    HYPHA_FAULT_STALE, HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleInputMode,
+    HyphaCycleTime, HyphaStep, HyphaSupervisionLimits, InputCapture, InputState, InputVerdict,
+    Loss, Transport,
 };
 
 pub(crate) use source::CycleInputSource;
 pub(crate) use source::{check_input_publishers, drain_inputs};
+pub(crate) use state::CycleList;
 pub use state::{Cycle, DriverSetup};
 pub use state::{
     CycleId, CycleSnapshots, cycle_binding, cycle_expect_participant, cycle_health,
-    cycle_set_clock_driver,
+    cycle_set_clock_driver, cycle_state,
 };
-pub(crate) use state::{CycleList, InputCounts};
 pub use step_cycle::{HyphaStepCycle, StepInputSpec, StepOutputSpec, step_cycle_create};
 pub use tick::{StepStart, cycle_step_access, cycle_step_close, cycle_step_open, cycle_tick};
 pub(crate) use tick::{report_time_base, step_begin, step_end};

@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use hypha_cycle::HistorySample;
-use hypha_node::cycle::{HyphaCycleBindingView, HyphaCycleTime};
+use hypha_node::cycle::{HyphaCycleTime, InputState, InputVerdict};
 use hypha_node::safe::{
     self, CallbackAction, CycleId, EmissionView, Error, HyphaPublisher, HyphaSubscriber,
     HyphaWaitSet, HyphaWaitSetRunReport, ImageView, Next, SampleDelivery, WaitSetId,
@@ -27,13 +27,14 @@ pub(crate) struct Step<'s, 'i, 'e, 'b> {
 
 impl Step<'_, '_, '_, '_> {
     /// Binding `index` as this step sees it.
-    pub(crate) fn binding(&self, index: u32) -> Result<HyphaCycleBindingView, Error> {
+    pub(crate) fn binding(&self, index: u32) -> Result<InputState, Error> {
         safe::image_binding(self.image, index)
     }
 
     /// The samples binding `index` holds in this step; none past the last binding.
     pub(crate) fn samples(&self, index: u32) -> Vec<&HistorySample> {
-        let count = self.binding(index).map_or(0, |view| view.health.capture.sample_count);
+        let count =
+            self.binding(index).map_or(0, |view| view.capture.unwrap_or_default().sample_count);
         (0..count).map(|at| safe::image_sample(self.image, index, at).expect("a sample")).collect()
     }
 
@@ -73,7 +74,7 @@ pub(crate) struct Seen {
     pub(crate) scheduled: i64,
     pub(crate) missed: u64,
     pub(crate) samples: usize,
-    pub(crate) verdict: u32,
+    pub(crate) verdict: InputVerdict,
     /// The value of the newest sample the step took; `None` when it took none.
     pub(crate) newest: Option<u8>,
 }
@@ -81,7 +82,7 @@ pub(crate) struct Seen {
 impl Seen {
     /// What `step` sees of its first binding; a cycle without an input sees none.
     pub(crate) fn of(step: &Step<'_, '_, '_, '_>) -> Self {
-        let report = step.binding(0).map(|view| view.health.capture).unwrap_or_default();
+        let report = step.binding(0).ok().and_then(|view| view.capture).unwrap_or_default();
         Self {
             scheduled: step.time.scheduled_nanos,
             missed: step.time.missed_periods,

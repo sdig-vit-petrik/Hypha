@@ -155,7 +155,7 @@ impl SubscriberCounters {
     /// `hypha_subscriber_counters` reads them. Each counter is read atomically, the eight not
     /// at one instant.
     #[must_use]
-    pub fn read(&self) -> hypha_node::HyphaSubscriberCounters {
+    pub fn read(&self) -> hypha_node::Transport {
         ffi::subscriber_counters(&self.subscriber)
     }
 }

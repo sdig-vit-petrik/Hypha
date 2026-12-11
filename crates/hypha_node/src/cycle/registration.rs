@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use super::source::HyphaInputSource;
 pub(crate) use super::state::{Cycle, CycleOutput, CycleStep};
 use super::state::{CycleId, CycleSnapshots};
-use super::types::{HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleInputMode};
+use super::types::{HyphaCycleBindingOptions, HyphaCycleInputMode};
 
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
@@ -113,7 +113,14 @@ pub(crate) fn bind_input(
     };
     let index = binding.map_err(Error::from)?;
     registration.inputs.push(Arc::clone(&input.inner));
-    crate::locked(&cycle.snapshots.last_step).bindings.push(HyphaCycleBindingView::default());
+    let subscriber = input.inner.subscriber.as_deref();
+    crate::locked(&cycle.snapshots.last_step).inputs.push(super::InputState {
+        topic: input.inner.topic.clone(),
+        data_type: subscriber.map(|subscriber| subscriber.data_type.clone()).unwrap_or_default(),
+        md5: subscriber.map(|subscriber| subscriber.md5.clone()).unwrap_or_default(),
+        required: subscriber.is_some() && !selected.optional,
+        ..super::InputState::default()
+    });
     registration.input_options.push(selected);
     registration.port_names.push(String::new());
     let role = if selected.optional {

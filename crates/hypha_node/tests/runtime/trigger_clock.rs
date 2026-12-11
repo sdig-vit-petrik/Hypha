@@ -55,7 +55,7 @@ fn wall_now() -> i64 {
 #[test]
 fn on_host_time_a_sample_older_than_its_limit_or_than_its_ports_last_step_is_late() {
     let rig = Rig::with_table(|table| Bus::with_parameters("trigger_late", table));
-    let age_rejections = || rig.cycle.binding(0).health.age_rejections_total;
+    let age_rejections = || rig.cycle.binding(0).age_rejections;
     let step_stamp = wall_now();
     send_at(&rig.trigger, &[1], step_stamp);
     rig.run_until_steps(1);

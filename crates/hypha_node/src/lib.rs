@@ -45,12 +45,11 @@ pub use waitset::{HyphaAttachmentId, HyphaWaitSet, HyphaWaitSetRunReport, WaitSe
 
 pub use config::HyphaConfig;
 pub use cycle::{
-    HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE, HYPHA_CYCLE_VERDICT_USABLE,
-    HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT, HYPHA_FAULT_STALE,
-    HyphaClockDriverOptions, HyphaCycleBindingHealth, HyphaCycleBindingOptions,
-    HyphaCycleBindingReport, HyphaCycleBindingView, HyphaCycleHealth, HyphaCycleHeldReport,
-    HyphaCycleInputMode, HyphaCycleTime, HyphaInputSource, HyphaInputSupervisionRequest, HyphaStep,
-    HyphaSupervisionLimits, HyphaSupervisionReport,
+    CycleHealth, CycleState, HYPHA_CYCLE_VERDICT_NEVER_ARRIVED, HYPHA_CYCLE_VERDICT_STALE,
+    HYPHA_CYCLE_VERDICT_USABLE, HYPHA_DEFAULT_ARRIVALS_PER_STEP, HYPHA_FAULT_STAGNANT,
+    HYPHA_FAULT_STALE, HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleInputMode,
+    HyphaCycleTime, HyphaInputSource, HyphaInputSupervisionRequest, HyphaStep,
+    HyphaSupervisionLimits, InputCapture, InputState, InputVerdict, Loss, Transport,
 };
 
 pub use fieldbus::{HyphaFieldbusManifest, HyphaFieldbusPlan};
@@ -63,8 +62,6 @@ pub use param_topic::{
 pub use publisher::HyphaPublisher;
 pub use qos::QosSettings;
 pub use sample::HyphaReceivedSample;
-pub use subscriber::{
-    HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber, HyphaSubscriberCounters,
-};
+pub use subscriber::{HYPHA_DEFAULT_NO_PUBLISHER_WARNING_NANOS, HyphaSubscriber};
 
 pub(crate) use hypha_core::locked;

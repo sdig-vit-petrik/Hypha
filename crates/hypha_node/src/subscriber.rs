@@ -67,6 +67,8 @@ pub struct HyphaSubscriber {
     pub(crate) topic: String,
     /// The message type it was opened with, empty for none.
     pub(crate) data_type: String,
+    /// The MD5 of that type, empty for none.
+    pub(crate) md5: String,
     pub(crate) port: BackendSubscriber,
     budget: Arc<LoanBudget>,
     pub(crate) mode: AtomicU8,
@@ -386,6 +388,7 @@ fn open(
         clock: node.host_clock(),
         topic: name.clone(),
         data_type: data_type.to_owned(),
+        md5: md5.to_owned(),
         port,
         budget,
         mode: AtomicU8::new(MODE_UNSET),
@@ -416,17 +419,6 @@ fn no_publisher_delay(topic: &str, warning_after_nanos: u64) -> Duration {
         return Duration::ZERO;
     }
     Duration::from_nanos(warning_after_nanos)
-}
-
-impl HyphaSubscriber {
-    /// The frames this subscriber refused. A sequence gap is no refusal.
-    pub(crate) fn rejected_frames(&self) -> u64 {
-        let validation = self.validator.stats();
-        validation
-            .invalid_frame
-            .wrapping_add(validation.corrupt_payload)
-            .wrapping_add(validation.schema_mismatch)
-    }
 }
 
 pub(crate) fn host_now_nanos(clock: &dyn crate::timeline::HostClock) -> u64 {
@@ -514,7 +506,7 @@ pub fn subscriber_receive(
 /// `uint64_t`, 56 bytes, owned by the caller, with nothing to destroy. Every counter but
 /// `loan_budget` and `loan_held` only grows, and wraps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct HyphaSubscriberCounters {
+pub struct Transport {
     /// `sequence_gap`: frames refused because their sequence was not newer
     /// than the last accepted one of their publisher. A lost frame is not one.
     pub sequence_gap: u64,
@@ -533,11 +525,19 @@ pub struct HyphaSubscriberCounters {
     pub loan_refused: u64,
 }
 
+impl Transport {
+    /// The frames refused: a sequence gap is no refusal.
+    #[must_use]
+    pub const fn rejected(&self) -> u64 {
+        self.invalid_frame.wrapping_add(self.corrupt_payload).wrapping_add(self.schema_mismatch)
+    }
+}
+
 /// The counters of `endpoint`. Each counter is read atomically, the seven not at one instant.
 #[must_use]
-pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> HyphaSubscriberCounters {
+pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> Transport {
     let validation = endpoint.validator.stats();
-    HyphaSubscriberCounters {
+    Transport {
         sequence_gap: validation.sequence_gap,
         invalid_frame: validation.invalid_frame,
         corrupt_payload: validation.corrupt_payload,
@@ -546,6 +546,20 @@ pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> HyphaSubscriberCounter
         loan_budget: u64::try_from(endpoint.budget.budget.load(Ordering::Acquire)).unwrap_or(0),
         loan_held: u64::try_from(endpoint.budget.held.load(Ordering::Acquire)).unwrap_or(0),
         loan_refused: endpoint.budget.refused.load(Ordering::Acquire),
+    }
+}
+
+/// The state of `endpoint` as a bare reader: its identity, its transport counters and the
+/// frames its sequences lost. It has no capture and does not count for a node.
+#[must_use]
+pub fn subscriber_state(endpoint: &HyphaSubscriber) -> crate::cycle::InputState {
+    crate::cycle::InputState {
+        topic: endpoint.topic.clone(),
+        data_type: endpoint.data_type.clone(),
+        md5: endpoint.md5.clone(),
+        loss: crate::cycle::Loss { sequence: endpoint.missing_sequences(), ..Default::default() },
+        transport: subscriber_counters(endpoint),
+        ..Default::default()
     }
 }
 

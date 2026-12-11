@@ -23,8 +23,9 @@ use super::image::{
 };
 use super::registration::capture_options;
 use super::source::CycleInputSource;
-use super::tick::{StepFrame, StepLatch, apply_supervision, binding_view};
-use super::types::{DeadlineRequest, HyphaCycleBindingOptions, HyphaCycleBindingView};
+use super::state::binding_state;
+use super::tick::{StepFrame, StepLatch, apply_supervision};
+use super::types::{DeadlineRequest, HyphaCycleBindingOptions, InputState};
 use crate::config::HyphaConfig;
 use crate::param_topic::{HYPHA_PORT_INPUT, HYPHA_PORT_OUTPUT, optional_enabled};
 use crate::status::Error;
@@ -303,7 +304,7 @@ impl HyphaStepCycle {
         &mut self,
         binding: u32,
         payloads: &[&[u8]],
-    ) -> Result<HyphaCycleBindingView, Error> {
+    ) -> Result<InputState, Error> {
         let index = hypha_cycle::widen(binding);
         let meta = self.input_meta.get(index).ok_or(Error::InvalidArgument)?;
         if !meta.enabled {
@@ -341,7 +342,7 @@ impl HyphaStepCycle {
     ///
     /// # Errors
     /// `InvalidArgument` for an unknown binding; `InvalidState` for a disabled input.
-    pub fn set_input_stale(&mut self, binding: u32) -> Result<HyphaCycleBindingView, Error> {
+    pub fn set_input_stale(&mut self, binding: u32) -> Result<InputState, Error> {
         let index = hypha_cycle::widen(binding);
         let meta = self.input_meta.get(index).ok_or(Error::InvalidArgument)?;
         if !meta.enabled {
@@ -355,10 +356,7 @@ impl HyphaStepCycle {
     ///
     /// # Errors
     /// `InvalidArgument` for an unknown binding.
-    pub fn set_input_never_arrived(
-        &mut self,
-        binding: u32,
-    ) -> Result<HyphaCycleBindingView, Error> {
+    pub fn set_input_never_arrived(&mut self, binding: u32) -> Result<InputState, Error> {
         let index = hypha_cycle::widen(binding);
         if index >= self.input_meta.len() {
             return Err(Error::InvalidArgument);
@@ -375,7 +373,7 @@ impl HyphaStepCycle {
         &mut self,
         binding: u32,
         stagnant: bool,
-    ) -> Result<HyphaCycleBindingView, Error> {
+    ) -> Result<InputState, Error> {
         let index = hypha_cycle::widen(binding);
         let meta = self.input_meta.get(index).ok_or(Error::InvalidArgument)?;
         if !meta.enabled {
@@ -386,11 +384,11 @@ impl HyphaStepCycle {
     }
 
     /// Current binding view of input `index`.
-    fn binding_view_of(&self, index: usize) -> Result<HyphaCycleBindingView, Error> {
+    fn binding_view_of(&self, index: usize) -> Result<InputState, Error> {
         let capture = self.runtime.binding_capture(index).ok_or(Error::InvalidArgument)?;
         let input = self.inputs.get(index).map(Arc::as_ref);
         let options = self.input_options.get(index);
-        Ok(binding_view(capture, input, options, false, capture.supervision()))
+        Ok(binding_state(capture, input, options, false, capture.supervision()))
     }
 
     /// Encoded messages sent on output `output` in the last step, in send order.

@@ -36,6 +36,7 @@ pub(crate) fn create_framework_subscriber(
         clock,
         topic: topic.to_owned(),
         data_type: data_type.to_owned(),
+        md5: String::new(),
         port,
         budget,
         // The node drains it itself; nothing else may claim it.

@@ -4,13 +4,14 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use hypha_cycle::StagedMessage;
+use hypha_cycle::{BindingCapture, StagedMessage, counts_losses};
 use hypha_wire::ros_time::check_clock_value;
 
 use super::image::OutputBuffer;
 use super::source::CycleInputSource;
 use super::types::{
-    HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleBindingView, HyphaCycleHealth,
+    CycleHealth, CycleState, HyphaClockDriverOptions, HyphaCycleBindingOptions, InputCapture,
+    InputState, Loss,
 };
 use crate::publisher::HyphaPublisher;
 use crate::status::Error;
@@ -28,17 +29,16 @@ pub struct CycleSnapshots {
     pub(crate) name: String,
     pub(crate) period_nanos: i64,
     pub(crate) committed: AtomicBool,
-    /// The health and binding views of the last finished step, written once per step.
+    /// The health and input states of the last finished step, written once per step.
     pub(crate) last_step: Mutex<LastStep>,
 }
 
 /// What a cycle reports of its last finished step, under one lock.
 #[derive(Default)]
 pub(crate) struct LastStep {
-    pub(crate) health: HyphaCycleHealth,
-    pub(crate) bindings: Vec<HyphaCycleBindingView>,
-    /// The source counters of each input, in binding order.
-    pub(crate) input_counts: Vec<InputCounts>,
+    pub(crate) health: CycleHealth,
+    /// One state per input binding, in binding order.
+    pub(crate) inputs: Vec<InputState>,
 }
 
 // Another thread reads it during a run (`hypha_cycle_health`, `hypha_cycle_binding`).
@@ -78,6 +78,11 @@ impl CycleList {
         Listed { list: Arc::clone(self), snapshots: weak }
     }
 
+    /// The snapshots of every cycle listed, in creation order.
+    pub(crate) fn all(&self) -> Vec<Arc<CycleSnapshots>> {
+        crate::locked(&self.0).iter().filter_map(Weak::upgrade).collect()
+    }
+
     /// The snapshots of the cycle called `name`.
     pub(crate) fn find(&self, name: &str) -> Option<Arc<CycleSnapshots>> {
         crate::locked(&self.0).iter().filter_map(Weak::upgrade).find(|held| held.name == name)
@@ -94,15 +99,6 @@ impl Drop for Listed {
     fn drop(&mut self) {
         crate::locked(&self.list.0).retain(|held| !Weak::ptr_eq(held, &self.snapshots));
     }
-}
-
-/// The counters of one input's source that `~/state` reports.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct InputCounts {
-    /// Frames its subscriber refused.
-    pub(crate) rejected: u64,
-    /// Samples a port could not decode.
-    pub(crate) undecodable: u64,
 }
 
 /// The state one step reads and writes.
@@ -247,19 +243,85 @@ pub fn cycle_expect_participant(
 
 /// The health counters of the cycle of `snapshots` now.
 #[must_use]
-pub fn cycle_health(snapshots: &CycleSnapshots) -> HyphaCycleHealth {
+pub fn cycle_health(snapshots: &CycleSnapshots) -> CycleHealth {
     crate::locked(&snapshots.last_step).health
 }
 
-/// The view of input `binding_index` of the cycle of `snapshots` after its last step.
+/// The state of input `binding_index` of the cycle of `snapshots` after its last step.
 ///
 /// # Errors
 /// `InvalidArgument` for an unknown binding.
-pub fn cycle_binding(
-    snapshots: &CycleSnapshots,
-    binding_index: u32,
-) -> Result<HyphaCycleBindingView, Error> {
+pub fn cycle_binding(snapshots: &CycleSnapshots, binding_index: u32) -> Result<InputState, Error> {
     let index = hypha_cycle::widen(binding_index);
     let last_step = crate::locked(&snapshots.last_step);
-    last_step.bindings.get(index).copied().ok_or(Error::InvalidArgument)
+    last_step.inputs.get(index).cloned().ok_or(Error::InvalidArgument)
+}
+
+/// The state of the cycle of `snapshots` after its last step: its health and every input.
+#[must_use]
+pub fn cycle_state(snapshots: &CycleSnapshots) -> CycleState {
+    let last_step = crate::locked(&snapshots.last_step);
+    CycleState {
+        name: snapshots.name.clone(),
+        health: last_step.health,
+        inputs: last_step.inputs.clone(),
+    }
+}
+
+/// The state of one binding at `capture`, with no identity: what a step's image reports.
+pub(super) fn binding_state(
+    capture: &BindingCapture,
+    input: Option<&CycleInputSource>,
+    options: Option<&super::HyphaCycleBindingOptions>,
+    is_replay: bool,
+    supervision: Option<&hypha_cycle::Supervision>,
+) -> InputState {
+    let wired = input.is_some_and(|source| source.history.is_some());
+    let advisory = options.is_some_and(|options| options.optional);
+    let mut state = InputState { required: wired && !advisory, ..InputState::default() };
+    fill_input(&mut state, capture, input, is_replay, supervision);
+    state
+}
+
+/// Writes what `capture` says into `state`. `supervision` is the state to report: the
+/// runtime's after a step, the step's own copy inside it.
+pub(super) fn fill_input(
+    state: &mut InputState,
+    capture: &BindingCapture,
+    input: Option<&CycleInputSource>,
+    is_replay: bool,
+    supervision: Option<&hypha_cycle::Supervision>,
+) {
+    // A transport gap is a lost sample only for a binding that needs every one,
+    // or any binding in replay.
+    let sequence = if counts_losses(capture.mode(), is_replay) {
+        input.map_or(0, CycleInputSource::missing_sequences)
+    } else {
+        0
+    };
+    let counters = capture.counters;
+    state.loss = Loss {
+        overflow: counters.overrun_total,
+        work_limit: counters.work_limit_drops_total,
+        sequence,
+    };
+    state.age_rejections = counters.age_rejections_total;
+    state.latest_unavailable_iterations = counters.latest_unavailable_iterations;
+    state.usable_to_stale_transitions = counters.usable_to_stale_transitions;
+    let faults = supervision.map_or(0, hypha_cycle::Supervision::faults);
+    let held = hypha_cycle::held_report(capture);
+    state.capture = Some(InputCapture {
+        verdict: capture.verdict,
+        stagnant: faults & hypha_cycle::FAULT_STAGNANT != 0,
+        stale: faults & hypha_cycle::FAULT_STALE != 0,
+        ok: capture.ok(state.required, supervision),
+        age_nanos: capture.age_nanos,
+        received_total: held.received_total,
+        held_sequence: held.held_sequence,
+        sample_count: capture.samples.len(),
+        work_limit_drops: capture.work_limit_drops,
+        backlog_samples: capture.backlog_samples,
+        lost_since_capture: capture.lost_since_capture,
+        stale_since_capture: capture.stale_since_capture,
+    });
 }
