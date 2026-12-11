@@ -6,13 +6,11 @@
 //! - `message`: message trait and schema identity abstractions
 //! - `parameters` / `parameters_load` / `parameter_constraints`: TOML config loader, `${ENV}`, `include`, range checks
 //! - `dispatch`: `WaitSet` dispatch limits and fairness budgets
-//! - `introspection`: the subscriber and input binding rows the node state reads
 
 extern crate alloc;
 
 pub mod dispatch;
 pub mod frame_validation;
-pub mod introspection;
 pub mod message;
 pub mod parameter_constraints;
 pub mod parameters;

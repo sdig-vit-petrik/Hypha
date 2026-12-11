@@ -213,7 +213,6 @@ pub trait CycleClock: Wake + Send {
 /// own is open, and its round bound.
 pub struct NodeSetup<'a> {
     pub(crate) transport: &'a crate::backend::Transport,
-    pub(crate) introspection: &'a Arc<hypha_core::introspection::IntrospectionRegistry>,
     pub(crate) visible_before: &'a Arc<AtomicU64>,
     pub(crate) clock: &'static dyn HostClock,
 }
@@ -228,7 +227,7 @@ impl NodeSetup<'_> {
         topic: FrameworkTopic<'_>,
         depth: usize,
     ) -> Result<FrameworkInput, Error> {
-        FrameworkInput::open_on(self.transport, self.introspection, self.clock, topic, depth)
+        FrameworkInput::open_on(self.transport, self.clock, topic, depth)
     }
 
     /// The node's round bound: its cycle inputs take only the samples sent before this

@@ -1,7 +1,7 @@
 //! The framework endpoints of a timeline: `/clock` and `/clock_progress`, as inputs and
 //! outputs that belong to no application. A timeline reaches the bus only through these.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use hypha_core::port::PayloadCapacity;
 
@@ -65,18 +65,12 @@ impl FrameworkInput {
     /// Open `topic` on `transport`, keeping `depth` samples of each publisher.
     pub(crate) fn open_on(
         transport: &crate::backend::Transport,
-        introspection: &Arc<hypha_core::introspection::IntrospectionRegistry>,
         clock: &'static dyn super::HostClock,
         topic: FrameworkTopic<'_>,
         depth: usize,
     ) -> Result<Self, Error> {
-        let subscriber = crate::subscriber::create_framework_subscriber(
-            transport,
-            introspection,
-            clock,
-            topic,
-            depth,
-        )?;
+        let subscriber =
+            crate::subscriber::create_framework_subscriber(transport, clock, topic, depth)?;
         Ok(Self { subscriber: Mutex::new(subscriber) })
     }
 
@@ -85,7 +79,7 @@ impl FrameworkInput {
     /// # Errors
     /// The transport's error, or `InvalidSchema` for an MD5 that is no MD5.
     pub fn open(node: &HyphaNode, topic: FrameworkTopic<'_>, depth: usize) -> Result<Self, Error> {
-        Self::open_on(&node.transport, &node.introspection, node.host_clock(), topic, depth)
+        Self::open_on(&node.transport, node.host_clock(), topic, depth)
     }
 
     /// How many samples the input keeps of each publisher.

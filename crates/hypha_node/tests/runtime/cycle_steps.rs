@@ -453,11 +453,7 @@ fn every_rejected_sample_counts_as_undecodable_for_its_input() {
     assert_eq!(rejecting.steps(), 2);
     // The node reports its inputs.
     drop(lease);
-    let undecodable: Vec<u64> = safe::node_state(&bus.node)
-        .expect("a readable state")
-        .inputs
-        .iter()
-        .map(|input| input.undecodable)
-        .collect();
+    let undecodable: Vec<u64> =
+        safe::node_state(&bus.node).inputs.iter().map(|input| input.undecodable).collect();
     assert_eq!(undecodable, [2]);
 }

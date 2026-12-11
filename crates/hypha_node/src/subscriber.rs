@@ -82,8 +82,6 @@ pub struct HyphaSubscriber {
     /// Whether the last drain receive failed in the transport: the failing episode of
     /// [`HyphaSubscriber::receive_validated_with`], which logs its start once.
     transport_failing: AtomicBool,
-    /// The subscriber row `~/state` reads, removed with this subscriber.
-    pub(crate) introspection: hypha_core::introspection::IntrospectionRow,
 }
 
 impl HyphaSubscriber {
@@ -355,7 +353,7 @@ pub fn subscribe_stream(
     open(node, spec, &settings, Own { data_type: "", md5: "", schema_hash: Some(schema_hash) })
 }
 
-/// What a subscriber says it reads: the type and MD5 its introspection row names, and the
+/// What a subscriber says it reads: the type and MD5 its node state names, and the
 /// hash every frame on its stream must carry; `None` for a reader of several streams.
 struct Own<'a> {
     data_type: &'a str,
@@ -363,7 +361,7 @@ struct Own<'a> {
     schema_hash: Option<u64>,
 }
 
-/// The subscriber of `spec`, with the type and MD5 its introspection row names. Its frames
+/// The subscriber of `spec`, with the type and MD5 its node state names. Its frames
 /// must carry the hash of the one stream it reads, when it reads one.
 fn open(
     node: &HyphaNode,
@@ -400,13 +398,6 @@ fn open(
         ),
         rejection_report: hypha_time::Throttle::new(REJECTION_REPORT_NANOS),
         transport_failing: AtomicBool::new(false),
-        introspection: hypha_core::introspection::IntrospectionRow::new(
-            &node.introspection,
-            hypha_core::introspection::Row::Subscriber(hypha_core::introspection::EndpointRow {
-                md5: md5.to_owned(),
-                ..hypha_core::introspection::EndpointRow::new(&name, data_type)
-            }),
-        ),
     }))
 }
 

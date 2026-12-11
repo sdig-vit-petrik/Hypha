@@ -56,8 +56,6 @@ pub struct HyphaNode {
     pub(crate) turns: std::sync::atomic::AtomicU64,
     /// The checks the application reports about itself, for `~/state`.
     pub(crate) checks: std::sync::Mutex<crate::node_checks::NodeChecks>,
-    /// The subscriber and input binding rows `~/state` reads. Endpoints keep a handle to it.
-    pub(crate) introspection: std::sync::Arc<hypha_core::introspection::IntrospectionRegistry>,
     /// Set once by [`node_destroy`]: the node has left the bus. Every publisher of the node
     /// holds a share and sends nothing afterwards (#97).
     pub(crate) left: std::sync::Arc<AtomicBool>,
@@ -274,11 +272,9 @@ pub fn node_create(
         log::error!(target: "hypha", "hypha: node creation refused: the transport node '{node_name}' cannot be opened: {cause:?}");
         Error::from(cause)
     })?;
-    let introspection = hypha_core::introspection::IntrospectionRegistry::shared();
     let visible_before = Arc::<std::sync::atomic::AtomicU64>::default();
     let setup = crate::timeline::NodeSetup {
         transport: &transport,
-        introspection: &introspection,
         visible_before: &visible_before,
         clock,
     };
@@ -333,7 +329,6 @@ pub fn node_create(
         slow_callback_ms,
         turns: std::sync::atomic::AtomicU64::new(0),
         checks: std::sync::Mutex::default(),
-        introspection,
         left: std::sync::Arc::default(),
         visible_before,
         sent_samples: Arc::default(),

@@ -1868,8 +1868,7 @@ HyphaStatus hypha_node_set_checks(const struct HyphaNode *node,
 //
 // `out_len` receives the length. When `capacity` is smaller, nothing is copied and
 // `TooLarge` is returned. `out` may be null only when `capacity` is 0. The caller owns
-// `out`. `InvalidState`: the state of a required input cannot be read; the reason is
-// `hypha_last_error`, and no verdict is made up for the input.
+// `out`.
 //
 // # Safety
 // `node` is live. `out` is null or `capacity` writable bytes. `out_len` points to a
