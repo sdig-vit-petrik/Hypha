@@ -8,6 +8,10 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+# The headless step cycle behind `hypha::testing::StepHarness`; a vehicle build leaves it out.
+testing = ["hypha_cycle/testing"]
+
 [dependencies]
 hypha_core = { path = "../hypha_core" }
 hypha_cycle = { path = "../hypha_cycle" }
@@ -21,6 +25,16 @@ hypha_wire = { path = "../hypha_wire" }
 log = { workspace = true }
 
 hypha_shm = { path = "../hypha_shm" }
+
+# The step-harness tests need the `testing` feature; `cargo test --workspace` turns it on through
+# hypha_ffi, and a run of this package alone passes `--features testing`.
+[[test]]
+name = "step_emissions"
+required-features = ["testing"]
+
+[[test]]
+name = "step_inputs"
+required-features = ["testing"]
 
 [dev-dependencies]
 hypha_testkit = { path = "../hypha_testkit" }

@@ -202,7 +202,7 @@ ordinary subscribers, queued cycle inputs and publishers of `tf2_msgs/TFMessage`
 
 The `hypha_step_cycle_*` functions drive a cycle that was not started
 (`testing::StepHarness`). `hypha_ffi`'s default-on `testing` feature holds them. A
-library built without it (`--no-default-features`) still exports each, so an application
+library built without it (`--no-default-features`) leaves the harness out, still exports each, so an application
 that uses ports links, and each returns `NotAvailable` before it reads an argument. A headless cycle runs `hypha_cycle::CycleRuntime` on fed inputs and in-memory
 outputs, with no node and no bus. `hypha_step_cycle_begin` opens a step and returns its token, which the
 same image and emission calls take as a live cycle's, until `hypha_step_cycle_end`.

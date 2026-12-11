@@ -170,6 +170,7 @@ pub(crate) enum CycleOutput {
     Publisher(Box<HyphaPublisher>),
     /// An output in process memory, with no bus (the step harness): `sent` holds the
     /// payloads of the last step, and nothing is kept while the port is switched off.
+    #[cfg(feature = "testing")]
     Memory { enabled: bool, sent: Vec<Vec<u8>> },
 }
 

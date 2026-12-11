@@ -40,7 +40,8 @@ pub(crate) use types::CYCLE_STATE_SIZE;
 pub use types::{
     HyphaClockDriverOptions, HyphaCycleBindingOptions, HyphaCycleHealth, HyphaCycleInputMode,
     HyphaCycleSampleView, HyphaCycleState, HyphaCycleTime, HyphaInputSupervisionRequest,
-    HyphaInputSupervisionResult, HyphaSupervisionLimits,
+    HyphaInputSupervisionResult, HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload,
+    HyphaSupervisionLimits,
 };
 
 /// One cycle registration. Opaque to callers.

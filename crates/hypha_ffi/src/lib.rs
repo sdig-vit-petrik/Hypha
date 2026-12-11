@@ -58,7 +58,10 @@ pub use cycle::{
     HyphaCycleSampleView, HyphaCycleState, HyphaCycleTime, HyphaInputSupervisionRequest,
     HyphaInputSupervisionResult, HyphaSupervisionLimits,
 };
-pub use cycle::{HyphaCycle, cycle_tick_close, cycle_tick_open};
+pub use cycle::{
+    HyphaCycle, HyphaStepInputSpec, HyphaStepOutputSpec, HyphaStepPayload, cycle_tick_close,
+    cycle_tick_open,
+};
 pub use cycle::{
     hypha_cycle_bind_input, hypha_cycle_bind_input_supervision, hypha_cycle_bind_output,
     hypha_cycle_commit, hypha_cycle_create, hypha_cycle_destroy, hypha_cycle_emission_commit,
@@ -87,7 +90,6 @@ pub use hypha_node::fieldbus::{HyphaFieldbusManifest, HyphaFieldbusPlan};
 
 pub use hypha_node::loan::HyphaLoan;
 pub use hypha_node::node::HyphaNode;
-pub use hypha_node::safe::HyphaStepCycle;
 pub use loan::{
     hypha_loan_drop, hypha_loan_send, hypha_loan_shrink, hypha_publisher_loan_frame,
     hypha_publisher_reserve_frame,
@@ -112,11 +114,10 @@ pub use publisher::{
 pub use status::HyphaStatus;
 pub use step_cycle::{
     HYPHA_STEP_SET_NEVER_ARRIVED, HYPHA_STEP_SET_NOT_STAGNANT, HYPHA_STEP_SET_STAGNANT,
-    HYPHA_STEP_SET_STALE, HYPHA_STEP_SET_USABLE, HyphaStepInputSpec, HyphaStepOutputSpec,
-    HyphaStepPayload, hypha_step_cycle_bind_input, hypha_step_cycle_bind_output,
-    hypha_step_cycle_create, hypha_step_cycle_deadline, hypha_step_cycle_deliver_input,
-    hypha_step_cycle_destroy, hypha_step_cycle_input_silence, hypha_step_cycle_sent_count,
-    hypha_step_cycle_sent_message, hypha_step_cycle_set_input,
+    HYPHA_STEP_SET_STALE, HYPHA_STEP_SET_USABLE, HyphaStepCycle, hypha_step_cycle_bind_input,
+    hypha_step_cycle_bind_output, hypha_step_cycle_create, hypha_step_cycle_deadline,
+    hypha_step_cycle_deliver_input, hypha_step_cycle_destroy, hypha_step_cycle_input_silence,
+    hypha_step_cycle_sent_count, hypha_step_cycle_sent_message, hypha_step_cycle_set_input,
 };
 pub use subscriber::{
     hypha_subscribe_typed, hypha_subscriber_destroy, hypha_subscriber_state, hypha_subscriber_topic,

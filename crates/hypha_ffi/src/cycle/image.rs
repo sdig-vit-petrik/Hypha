@@ -10,15 +10,15 @@ use std::cell::RefCell;
 use crate::HyphaStatus;
 use crate::boundary::handle_mut;
 use crate::boundary::{flag, require_non_null, require_size, try_guard, write_out};
-use crate::step_cycle::harness;
+use crate::step_cycle::{HyphaStepCycle, harness};
 use crate::waitset::waitset_here;
 use hypha_node::HyphaStep;
 use hypha_node::last_error::refuse;
 use hypha_node::safe::{
-    CycleId, EmissionView, Error, HyphaStepCycle, HyphaWaitSet, ImageView, WaitSetId,
-    cycle_step_access, emission_commit, emission_lend, emission_reserve, emission_return,
-    emission_send, emission_set_deadline, image_alive, image_binding, image_held,
-    image_reject_sample, image_sample, mint_token, token_was_minted,
+    CycleId, EmissionView, Error, HyphaWaitSet, ImageView, WaitSetId, cycle_step_access,
+    emission_commit, emission_lend, emission_reserve, emission_return, emission_send,
+    emission_set_deadline, image_alive, image_binding, image_held, image_reject_sample,
+    image_sample, mint_token, token_was_minted,
 };
 
 use super::types::HyphaCycleSampleView;
