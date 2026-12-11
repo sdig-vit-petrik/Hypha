@@ -155,7 +155,7 @@ impl DriverClock {
             let report = match received {
                 Received::Sample(report) => report?,
                 Received::Refused => continue,
-                Received::Empty | Received::Failed(_) => break,
+                Received::Empty => break,
             };
             if report.node != own {
                 let activity = Activity { next_nanos: report.next_nanos, sent: report.sent };

@@ -72,7 +72,10 @@ cpus = [2, 3]          # Linux: the CPUs it may run on; sched_setaffinity
   (`EPERM` without `CAP_IPC_LOCK`, `ENOMEM` past `RLIMIT_MEMLOCK`) logs the system's error and fails node
   creation: `runNode` exits 70, like any refused creation, and the supervisor restarts the unit. A page is locked when it is first touched, so a pool stays sparse. The
   limit is counted on the whole mapping, so it must hold the process's baseline and the pool of every
-  publisher port it owns or reads (`hypha topic pool`). A subscriber that cannot map a pool fails its receive with `ResourceLimit`.
+  publisher port it owns or reads (`hypha topic pool`). A subscriber that cannot map a pool fails its
+  receive with `ResourceLimit`. An owning receive returns it. A drain of a callback subscription, a cycle
+  input or a framework input ends as on an empty queue and logs the failure once at ERROR, again after
+  a receive that did not fail.
   `HYPHA_BOUNDED_MEMORY=1` reserves the pools up front.
 
 A unit may not be named `hypha_launch_setup`: `up` uses that window while it builds the session. Every

@@ -40,7 +40,8 @@ pub use replay_fidelity::{
     ReplayFidelity, TIME_BASE_BOUND_PERIODS, counts_losses, is_short_history,
 };
 pub use runtime::{
-    CycleError, CycleHealth, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, StagedMessage,
+    BindingSlot, CycleError, CycleHealth, CycleRuntime, CycleTime, EmissionBudget, OpenIteration,
+    StagedMessage,
 };
 pub use schema::{ResolvedIdentity, SchemaFailure, SchemaState, SchemaTransport};
 pub use supervision::{

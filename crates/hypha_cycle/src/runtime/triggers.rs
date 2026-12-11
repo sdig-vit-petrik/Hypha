@@ -53,10 +53,13 @@ impl CycleRuntime {
         out.resize_with(self.triggers.len(), Vec::new);
         for (&index, stamps) in self.triggers.iter().zip(out.iter_mut()) {
             stamps.clear();
-            let history = self.bindings.get(index).and_then(|slot| slot.history.as_ref());
-            let (Some(history), Some(capture)) = (history, self.captures.get(index)) else {
-                // COVERAGE: `set_trigger` admits only a binding with a history, and its
-                // capture exists with it; a miss would answer `CycleError::InvalidArgument`.
+            let Some((history, capture)) = self
+                .bindings
+                .get(index)
+                .and_then(|slot| Some((slot.history.as_ref()?, &slot.capture)))
+            else {
+                // COVERAGE: `set_trigger` admits only a binding with a history; a miss
+                // would answer `CycleError::InvalidArgument`.
                 return Err(CycleError::InvalidArgument);
             };
             let history = crate::locked(history);
@@ -71,8 +74,8 @@ impl CycleRuntime {
     /// clock, unless a capture started it: the first evaluation of a triggered cycle.
     pub fn start_trigger_silence(&mut self, clock_nanos: u64) {
         for &index in &self.triggers {
-            if let Some(capture) = self.captures.get_mut(index) {
-                capture.start_at(clock_nanos);
+            if let Some(slot) = self.bindings.get_mut(index) {
+                slot.capture.start_at(clock_nanos);
             }
         }
     }
@@ -85,10 +88,13 @@ impl CycleRuntime {
     /// Returns `CycleError::InvalidArgument` without such a port or a pending sample.
     pub fn pass_trigger(&mut self, port: usize, why: Passed) -> Result<(), CycleError> {
         let index = *self.triggers.get(port).ok_or(CycleError::InvalidArgument)?;
-        let history = self.bindings.get(index).and_then(|slot| slot.history.as_ref());
-        let (Some(history), Some(capture)) = (history, self.captures.get_mut(index)) else {
-            // COVERAGE: `set_trigger` admits only a binding with a history, and its
-            // capture exists with it; a miss would answer `CycleError::InvalidArgument`.
+        let Some((history, capture)) = self
+            .bindings
+            .get_mut(index)
+            .and_then(|slot| Some((slot.history.as_ref()?, &mut slot.capture)))
+        else {
+            // COVERAGE: `set_trigger` admits only a binding with a history; a miss would
+            // answer `CycleError::InvalidArgument`.
             return Err(CycleError::InvalidArgument);
         };
         let history = crate::locked(history);

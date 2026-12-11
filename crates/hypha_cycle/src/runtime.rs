@@ -8,7 +8,7 @@ mod headless;
 mod triggers;
 pub use emission::EmissionBudget;
 mod helpers;
-use helpers::{message_stamp_fits_ros_time, settle_history, shares_history};
+use helpers::{message_stamp_fits_ros_time, settle_history};
 
 use super::{
     BindingCapture, BindingOptions, CaptureClock, CycleHistory, Supervision, SupervisionLimits,
@@ -132,12 +132,22 @@ impl OpenIteration {
     }
 }
 
-struct BindingSlot {
+/// One binding of a cycle: the capture a step reads and what the runtime keeps to refresh it.
+pub struct BindingSlot {
+    capture: BindingCapture,
     /// `None` for a disabled source, which has no history to read.
     history: Option<Arc<Mutex<CycleHistory>>>,
     options: BindingOptions,
     /// Set by headless step tests (`force_binding_stale`) until the next delivery or reset.
     forced_stale: bool,
+}
+
+impl BindingSlot {
+    /// What the binding captured for the open step.
+    #[must_use]
+    pub const fn capture(&self) -> &BindingCapture {
+        &self.capture
+    }
 }
 
 /// Owns the production capture and output-policy state for one cycle.
@@ -146,7 +156,6 @@ struct BindingSlot {
 /// [`CycleRuntime::run_iteration_with_emissions`].
 pub struct CycleRuntime {
     bindings: Vec<BindingSlot>,
-    captures: Vec<BindingCapture>,
     outputs: Vec<OutputBinding>,
     output_counts: Vec<u32>,
     /// The framework time of the previous step's entry, for `elapsed_nanos` under simulated time.
@@ -170,7 +179,6 @@ impl CycleRuntime {
     pub const fn new() -> Self {
         Self {
             bindings: Vec::new(),
-            captures: Vec::new(),
             outputs: Vec::new(),
             output_counts: Vec::new(),
             last_callback_start: None,
@@ -230,8 +238,7 @@ impl CycleRuntime {
         options: BindingOptions,
     ) -> Result<u32, CycleError> {
         let index = u32::try_from(self.bindings.len()).map_err(|_| CycleError::ResourceLimit)?;
-        self.bindings.push(BindingSlot { history, options, forced_stale: false });
-        self.captures.push(capture);
+        self.bindings.push(BindingSlot { capture, history, options, forced_stale: false });
         Ok(index)
     }
 
@@ -278,7 +285,7 @@ impl CycleRuntime {
     where
         ReadClock: FnOnce() -> i64,
         S: FnOnce(
-            &[BindingCapture],
+            &[BindingSlot],
             CycleTime,
             &mut Vec<StagedMessage<T>>,
             &mut EmissionBudget<'_>,
@@ -346,11 +353,11 @@ impl CycleRuntime {
         Ok(OpenIteration { time })
     }
 
-    /// What the step of the open iteration `open` reads and may stage: the captures it
-    /// sees, and the output budget as the step has left it. Asking again after earlier
-    /// messages keeps their counts.
-    pub fn open_parts(&mut self, _open: &OpenIteration) -> (&[BindingCapture], EmissionBudget<'_>) {
-        (&self.captures, EmissionBudget::resume(&self.outputs, &mut self.output_counts))
+    /// What the step of the open iteration `open` reads and may stage: the bindings it
+    /// sees, each with its capture, and the output budget as the step has left it. Asking
+    /// again after earlier messages keeps their counts.
+    pub fn open_parts(&mut self, _open: &OpenIteration) -> (&[BindingSlot], EmissionBudget<'_>) {
+        (&self.bindings, EmissionBudget::resume(&self.outputs, &mut self.output_counts))
     }
 
     /// The second half of an iteration: close `open` with the `result` of its step, then
@@ -432,8 +439,8 @@ impl CycleRuntime {
             return None;
         };
         let index = *self.triggers.get(port)?;
-        let history = self.bindings.get(index)?.history.as_ref()?;
-        self.captures.get(index)?.next_transport_sent_nanos(&crate::locked(history))
+        let slot = self.bindings.get(index)?;
+        slot.capture.next_transport_sent_nanos(&crate::locked(slot.history.as_ref()?))
     }
 
     /// Capture every binding. A shared history is locked once, so all read one snapshot.
@@ -445,43 +452,47 @@ impl CycleRuntime {
         sent_through: Option<u64>,
         time: CycleTime,
     ) -> Result<(), CycleError> {
-        for (first, slot) in self.bindings.iter().enumerate() {
-            let Some(history) = slot.history.as_ref() else {
-                if let Some(capture) = self.captures.get_mut(first) {
-                    capture.capture_absent(slot.options, clock);
-                    capture.supervise(time.scheduled_nanos);
-                }
+        for first in 0..self.bindings.len() {
+            let (earlier, rest) = self.bindings.split_at_mut(first);
+            let Some((head, later)) = rest.split_first_mut() else {
+                // COVERAGE: `first` is below the length, so `rest` is not empty.
+                break;
+            };
+            let Some(history) = head.history.clone() else {
+                head.capture.capture_absent(head.options, clock);
+                head.capture.supervise(time.scheduled_nanos);
                 continue;
             };
-            if self.bindings.iter().take(first).any(|earlier| shares_history(earlier, slot)) {
+            let reads = |slot: &BindingSlot| {
+                slot.history.as_ref().is_some_and(|other| Arc::ptr_eq(other, &history))
+            };
+            if earlier.iter().any(reads) {
                 continue;
             }
-            let mut guard = crate::locked(history);
+            let mut guard = crate::locked(&history);
             settle_history(&mut guard, clock);
-            for (index, (other, capture)) in
-                self.bindings.iter().zip(&mut self.captures).enumerate().skip(first)
-            {
-                if !shares_history(slot, other) {
-                    continue;
-                }
+            let group = std::iter::once(head).chain(later).enumerate();
+            for (offset, other) in group.filter(|(_, slot)| reads(slot)) {
+                let index = first.saturating_add(offset);
+                let options = other.options;
+                let capture = &mut other.capture;
                 if let Some(port) = self.triggers.iter().position(|&trigger| trigger == index) {
                     let step = time.trigger_step.ok_or(CycleError::InvalidArgument)?;
-                    let options = other.options;
                     capture.capture_trigger(&guard, options, step.fires(port), clock);
                     // The schedule found the port silent; the capture clock may read a
                     // little earlier than the schedule's.
                     if step.is_due(port) {
                         capture.mark_stale(options.silence_nanos);
                     }
-                } else if other.options.mode == super::CaptureMode::Queued {
-                    capture.capture_arrivals(&guard, other.options, clock, sent_through);
+                } else if options.mode == super::CaptureMode::Queued {
+                    capture.capture_arrivals(&guard, options, clock, sent_through);
                 } else {
-                    capture.capture_on(&guard, other.options, clock);
+                    capture.capture_on(&guard, options, clock);
                 }
                 if other.forced_stale {
-                    capture.force_stale();
+                    other.capture.force_stale();
                 }
-                capture.supervise(time.scheduled_nanos);
+                other.capture.supervise(time.scheduled_nanos);
             }
         }
         Ok(())
@@ -499,8 +510,7 @@ impl CycleRuntime {
     ) -> Result<(), CycleError> {
         let slot = self.bindings.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         slot.options.silence_nanos = limits.silence_nanos;
-        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
-        capture.set_supervision(Some(Supervision::new(limits)));
+        slot.capture.set_supervision(Some(Supervision::new(limits)));
         Ok(())
     }
 
@@ -515,7 +525,7 @@ impl CycleRuntime {
     /// The judgement change of a binding since the last call, if any.
     pub fn take_judgement_event(&mut self, index: usize) -> Option<crate::JudgementEvent> {
         let silence_nanos = self.bindings.get(index).map_or(0, |slot| slot.options.silence_nanos);
-        self.captures.get_mut(index)?.take_judgement_event(silence_nanos)
+        self.bindings.get_mut(index)?.capture.take_judgement_event(silence_nanos)
     }
 
     /// Record one step callback that returned after `duration_nanos` of host time. It
@@ -533,16 +543,13 @@ impl CycleRuntime {
     /// Re-judge binding `index` after the step rejected its sample `sequence` as
     /// undecodable. Ignored for an unknown index or a binding without a source.
     pub fn reject_sample(&mut self, index: usize, sequence: u64) {
-        let Some(history) = self.bindings.get(index).and_then(|slot| slot.history.as_ref()) else {
+        let Some(slot) = self.bindings.get_mut(index) else {
             return;
         };
-        let Some(capture) = self.captures.get_mut(index) else {
-            // COVERAGE: `captures` and `bindings` grow together in `push_binding`, so a
-            // binding with a history always has its capture; a miss would ignore the call.
+        let Some(history) = slot.history.as_ref() else {
             return;
         };
-        let history = crate::locked(history);
-        capture.reject(&history, sequence);
+        slot.capture.reject(&crate::locked(history), sequence);
     }
 
     /// Current cycle diagnostics.
@@ -554,11 +561,11 @@ impl CycleRuntime {
     /// A binding's frozen capture counters.
     #[must_use]
     pub fn binding_capture(&self, index: usize) -> Option<&BindingCapture> {
-        self.captures.get(index)
+        self.bindings.get(index).map(BindingSlot::capture)
     }
 
     fn supervision_mut(&mut self, index: usize) -> Option<&mut Supervision> {
-        self.captures.get_mut(index)?.supervision_mut()
+        self.bindings.get_mut(index)?.capture.supervision_mut()
     }
 
     /// Count one failed iteration.

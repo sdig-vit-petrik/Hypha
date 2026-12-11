@@ -75,6 +75,9 @@ pub struct HyphaSubscriber {
     no_publisher_watch: NoPublisherWatch,
     /// Rate limit of the refused-frame warning.
     rejection_report: hypha_time::Throttle,
+    /// Whether the last drain receive failed in the transport: the failing episode of
+    /// [`HyphaSubscriber::receive_validated_with`], which logs its start once.
+    transport_failing: AtomicBool,
     /// The subscriber row `~/state` reads, removed with this subscriber.
     pub(crate) introspection: hypha_core::introspection::IntrospectionRow,
 }
@@ -119,18 +122,48 @@ impl HyphaSubscriber {
         self.validator.sent_before_first()
     }
 
-    /// Take one sample and validate its header, payload and sequence.
+    /// One receive of a drain: the next valid sample, or `None` when the drain is over.
+    ///
+    /// A transport failure took nothing, so repeating it makes no progress: it ends the
+    /// drain as an empty queue does. It is logged at ERROR once, when its episode starts,
+    /// and again after a receive that did not fail and then fails anew.
     ///
     /// # Errors
-    /// [`ReceiveFailure::Transport`] when no sample could be taken, and
-    /// [`ReceiveFailure::Refused`] when validation rejected one. A caller that drains in a
-    /// loop must stop on the first and may continue on the second.
-    pub(crate) fn receive_validated(&self) -> Result<Option<BackendSample>, ReceiveFailure> {
+    /// The status of a frame that validation refused. It was taken from the queue and
+    /// counted, and the drain may continue.
+    pub(crate) fn receive_validated(&self) -> Result<Option<BackendSample>, Error> {
         self.receive_validated_with(|_| ()).map(|received| received.map(|(sample, ())| sample))
     }
 
-    /// Process the authenticated frame while its sample is borrowed.
+    /// [`HyphaSubscriber::receive_validated`], processing the authenticated frame while its
+    /// sample is borrowed.
+    ///
+    /// # Errors
+    /// As [`HyphaSubscriber::receive_validated`].
     pub(crate) fn receive_validated_with<T>(
+        &self,
+        consume: impl FnOnce(hypha_wire::frame::ParsedFrame<'_>) -> T,
+    ) -> Result<Option<(BackendSample, T)>, Error> {
+        let received = self.receive_checked_with(consume);
+        let failed = matches!(received, Err(ReceiveFailure::Transport(_)));
+        let (result, starts) =
+            end_drain_on_failure(received, self.transport_failing.swap(failed, Ordering::Relaxed));
+        if let Some(status) = starts {
+            // COVERAGE: the transport fails a receive only on a corrupt segment, which no
+            // test builds; `end_drain_on_failure` is tested for the rule.
+            log::error!(target: "hypha/subscriber", "hypha: subscriber of topic '{}' lost its transport: status {status:?}; \
+                        its samples are not received until the transport recovers", self.topic);
+        }
+        result
+    }
+
+    /// Take one sample and validate its header, payload and sequence; process its frame
+    /// while the sample is borrowed.
+    ///
+    /// # Errors
+    /// [`ReceiveFailure::Transport`] when no sample could be taken, and
+    /// [`ReceiveFailure::Refused`] when validation rejected one.
+    fn receive_checked_with<T>(
         &self,
         consume: impl FnOnce(hypha_wire::frame::ParsedFrame<'_>) -> T,
     ) -> Result<Option<(BackendSample, T)>, ReceiveFailure> {
@@ -192,10 +225,10 @@ impl HyphaSubscriber {
     }
 }
 
-/// Why [`HyphaSubscriber::receive_validated`] produced no usable sample.
+/// Why the owning receive produced no usable sample.
 ///
-/// A refused frame was taken from the queue; a transport failure took nothing, so
-/// repeating it makes no progress and must end the drain.
+/// A refused frame was taken from the queue; a transport failure took nothing. A drain
+/// never sees the difference: [`HyphaSubscriber::receive_validated`] ends it on the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReceiveFailure {
     /// The transport could not produce a sample.
@@ -209,6 +242,23 @@ impl ReceiveFailure {
     pub(crate) fn error(self) -> Error {
         match self {
             Self::Transport(status) | Self::Refused(status) => status,
+        }
+    }
+}
+
+/// The rule of a drain receive: a transport failure ends the drain as an empty queue does. The
+/// second answer is the status to log: set when the failure starts an episode, which `was_failing`
+/// says the receive before did not already begin.
+fn end_drain_on_failure<T>(
+    received: Result<Option<T>, ReceiveFailure>,
+    was_failing: bool,
+) -> (Result<Option<T>, Error>, Option<Error>) {
+    match received {
+        Ok(received) => (Ok(received), None),
+        Err(ReceiveFailure::Refused(status)) => (Err(status), None),
+        Err(ReceiveFailure::Transport(status)) => {
+            let starts = hypha_core::dispatch::transport_failure_starts(was_failing, true);
+            (Ok(None), starts.then_some(status))
         }
     }
 }
@@ -343,6 +393,7 @@ fn open(
             std::time::Instant::now(),
         ),
         rejection_report: hypha_time::Throttle::new(REJECTION_REPORT_NANOS),
+        transport_failing: AtomicBool::new(false),
         introspection: hypha_core::introspection::IntrospectionRow::new(
             &node.introspection,
             hypha_core::introspection::Row::Subscriber(hypha_core::introspection::EndpointRow {
@@ -431,7 +482,8 @@ pub fn subscriber_receive(
         endpoint.budget.refused.fetch_add(1, Ordering::Relaxed);
         return Err(Error::BorrowLimit);
     }
-    match endpoint.receive_validated() {
+    match endpoint.receive_checked_with(|_| ()).map(|received| received.map(|(sample, ())| sample))
+    {
         Ok(Some(sample)) => Ok(Some(HyphaReceivedSample {
             sample: Some(sample),
             budget: Arc::clone(&endpoint.budget),

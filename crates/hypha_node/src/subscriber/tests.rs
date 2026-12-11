@@ -1,4 +1,4 @@
-//! Unit tests of the subscriber's absence watch and refusal report.
+//! Unit tests of the subscriber's absence watch, refusal report and drain-receive rule.
 
 mod no_publisher_watch_tests {
     use super::super::no_publisher::NoPublisherWatch;
@@ -43,5 +43,25 @@ mod no_publisher_watch_tests {
         assert!(short.due(7));
         assert!(!short.due(7 + 99_000_000));
         assert!(short.due(7 + 100_000_000));
+    }
+}
+
+mod drain_receive_rule_tests {
+    use super::super::{ReceiveFailure, end_drain_on_failure};
+    use crate::status::Error;
+
+    #[test]
+    fn a_transport_failure_ends_the_drain_as_an_empty_queue_and_is_reported_once_per_episode() {
+        let failure = || Err::<Option<u8>, _>(ReceiveFailure::Transport(Error::Backend));
+        assert_eq!(end_drain_on_failure(failure(), false), (Ok(None), Some(Error::Backend)));
+        assert_eq!(end_drain_on_failure(failure(), true), (Ok(None), None), "the same episode");
+    }
+
+    #[test]
+    fn a_sample_an_empty_queue_and_a_refused_frame_are_not_failures() {
+        let refused = Err::<Option<u8>, _>(ReceiveFailure::Refused(Error::CorruptPayload));
+        assert_eq!(end_drain_on_failure(Ok(Some(7_u8)), true), (Ok(Some(7)), None));
+        assert_eq!(end_drain_on_failure(Ok(None::<u8>), true), (Ok(None), None));
+        assert_eq!(end_drain_on_failure(refused, true), (Err(Error::CorruptPayload), None));
     }
 }

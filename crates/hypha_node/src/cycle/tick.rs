@@ -8,8 +8,8 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use hypha_cycle::{
-    BindingCapture, CycleRuntime, CycleTime, EmissionBudget, OpenIteration, StagedMessage,
-    counts_losses, is_short_history,
+    BindingCapture, BindingSlot, CycleRuntime, CycleTime, EmissionBudget, OpenIteration,
+    StagedMessage, counts_losses, is_short_history,
 };
 
 use super::image::{
@@ -66,12 +66,12 @@ pub(super) struct StepLatch {
 }
 
 impl StepLatch {
-    /// Call `body` with the image of `captures` and an emission view onto `outputs`, and
+    /// Call `body` with the image of `bindings` and an emission view onto `outputs`, and
     /// keep what it latched.
     pub(super) fn access<R>(
         &mut self,
         frame: &mut StepFrame<'_>,
-        captures: &[BindingCapture],
+        bindings: &[BindingSlot],
         emissions: &mut Vec<StagedMessage<Option<OutputBuffer>>>,
         outputs: CycleOutputs<'_>,
         budget: &mut EmissionBudget<'_>,
@@ -83,7 +83,7 @@ impl StepLatch {
         emission.error = self.error;
         emission.deadline = self.deadline;
         let image = ImageView::new(
-            captures,
+            bindings,
             frame.inputs,
             frame.input_options,
             &*frame.supervision,
@@ -265,8 +265,8 @@ fn begin_step(state: &mut CycleStep, call: StepCall) -> Result<StepStart, Callba
         .begin_iteration(timing, || step_nanos, stamp, &mut state.emissions)
         .map_err(Error::from);
     if let Ok(open) = &iteration {
-        let (captures, _) = state.runtime.open_parts(open);
-        begin_supervision(&mut state.supervision, captures);
+        let (bindings, _) = state.runtime.open_parts(open);
+        begin_supervision(&mut state.supervision, bindings);
     }
     state.open = Some(OpenStep {
         iteration,
@@ -306,7 +306,7 @@ fn step_access<R>(
     let Ok(iteration) = &open.iteration else {
         return None;
     };
-    let (captures, mut budget) = runtime.open_parts(iteration);
+    let (bindings, mut budget) = runtime.open_parts(iteration);
     let mut frame = StepFrame {
         inputs,
         input_options,
@@ -317,7 +317,7 @@ fn step_access<R>(
     };
     Some(open.latch.access(
         &mut frame,
-        captures,
+        bindings,
         emissions,
         CycleOutputs::Live(outputs),
         &mut budget,
