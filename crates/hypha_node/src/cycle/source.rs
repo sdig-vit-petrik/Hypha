@@ -22,23 +22,18 @@ pub(crate) enum DrainClock {
 pub(crate) enum DrainStep {
     /// A frame was taken from the queue, accepted or refused.
     Taken,
-    /// The queue was empty.
+    /// The queue was empty, or its transport failed ([`HyphaSubscriber::receive_validated`]).
     Empty,
 }
 
 /// Call `receive` until it finds the queue empty, at most `limit` times. A frame left
 /// when the limit is reached stays queued for the next call.
-pub(crate) fn drain_at_most<F>(limit: usize, mut receive: F) -> Result<(), Error>
-where
-    F: FnMut() -> Result<DrainStep, Error>,
-{
+pub(crate) fn drain_at_most(limit: usize, mut receive: impl FnMut() -> DrainStep) {
     for _ in 0..limit {
-        let step = receive()?;
-        if step == DrainStep::Empty {
-            return Ok(());
+        if receive() == DrainStep::Empty {
+            return;
         }
     }
-    Ok(())
 }
 
 /// An owned managed input source. Opaque to callers.
@@ -184,7 +179,8 @@ impl CycleInputSource {
         let latest = self.latest_bindings.load(std::sync::atomic::Ordering::Acquire) > 0;
         let in_place = if sim { self.open_loop && !latest } else { !replayed };
         if keep_newest {
-            return self.drain_newest(subscriber, history, limit);
+            self.drain_newest(subscriber, history, limit);
+            return Ok(());
         }
         // A step reads what was sent before the `/clock` sample of its round: a frame sent
         // at or after it is held for the next round, whichever node ran first.
@@ -216,17 +212,13 @@ impl CycleInputSource {
             match received {
                 Ok(Some((sample, (stamps, true)))) => {
                     self.push_in_place(history, sample, stamps);
-                    Ok(DrainStep::Taken)
+                    DrainStep::Taken
                 }
-                Ok(Some(_)) | Err(crate::subscriber::ReceiveFailure::Refused(_)) => {
-                    Ok(DrainStep::Taken)
-                }
-                Ok(None) => Ok(DrainStep::Empty),
-                // COVERAGE: the backend fails a receive only on a fault of the transport itself,
-                // which no test can cause; the drain then returns the status to the step.
-                Err(crate::subscriber::ReceiveFailure::Transport(status)) => Err(status),
+                Ok(Some(_)) | Err(_) => DrainStep::Taken,
+                Ok(None) => DrainStep::Empty,
             }
-        })
+        });
+        Ok(())
     }
 
     /// Put into `history` the held frames that were sent before `bound`, oldest first; with
@@ -315,7 +307,7 @@ impl CycleInputSource {
         subscriber: &HyphaSubscriber,
         history: &Mutex<hypha_cycle::CycleHistory>,
         limit: usize,
-    ) -> Result<(), Error> {
+    ) {
         let mut frames = 0_u64;
         let mut in_hand: Option<(crate::subscriber::BackendSample, FrameStamps)> = None;
         drain_at_most(limit, || {
@@ -326,22 +318,19 @@ impl CycleInputSource {
                     // The frame before it is replaced: its slot goes back.
                     in_hand = Some((sample, stamps));
                     frames = frames.saturating_add(1);
-                    Ok(DrainStep::Taken)
+                    DrainStep::Taken
                 }
-                Err(crate::subscriber::ReceiveFailure::Refused(_)) => Ok(DrainStep::Taken),
-                Ok(None) => Ok(DrainStep::Empty),
-                // COVERAGE: the backend fails a receive only on a fault of the transport itself,
-                // which no test can cause; the drain then returns the status to the step.
-                Err(crate::subscriber::ReceiveFailure::Transport(status)) => Err(status),
+                Err(_) => DrainStep::Taken,
+                Ok(None) => DrainStep::Empty,
             }
-        })?;
+        });
         let Some((sample, stamps)) = in_hand else {
-            return Ok(());
+            return;
         };
         crate::locked(history).count_unstored(frames.saturating_sub(1));
         if sample.payload().len() >= PIN_MIN_BYTES {
             self.push_in_place(history, sample, stamps);
-            return Ok(());
+            return;
         }
         crate::locked(history).push_from(
             sample.payload(),
@@ -349,7 +338,6 @@ impl CycleInputSource {
             stamps.framework_sent_nanos,
             stamps.origin,
         );
-        Ok(())
     }
 
     /// Cumulative missing forward sequence values accepted by this source's
@@ -560,16 +548,14 @@ pub(super) fn drain_sources(
 #[cfg(test)]
 mod tests {
     use super::{DrainStep, drain_at_most};
-    use crate::status::Error;
 
     #[test]
     fn a_drain_takes_at_most_its_history_depth_per_call() {
         let mut calls = 0_usize;
-        let result = drain_at_most(5, || {
+        drain_at_most(5, || {
             calls += 1;
-            Ok(DrainStep::Taken)
+            DrainStep::Taken
         });
-        assert_eq!(result, Ok(()));
         assert_eq!(calls, 5, "a queue that never empties stops the call at the limit");
     }
 
@@ -579,20 +565,14 @@ mod tests {
         let take = || {
             let left = queued.get();
             if left == 0 {
-                return Ok(DrainStep::Empty);
+                return DrainStep::Empty;
             }
             queued.set(left - 1);
-            Ok(DrainStep::Taken)
+            DrainStep::Taken
         };
-        assert_eq!(drain_at_most(5, take), Ok(()));
+        drain_at_most(5, take);
         assert_eq!(queued.get(), 2, "two samples stay queued");
-        assert_eq!(drain_at_most(5, take), Ok(()));
+        drain_at_most(5, take);
         assert_eq!(queued.get(), 0, "the next call takes them");
-    }
-
-    #[test]
-    fn a_failed_receive_ends_the_drain_with_its_status() {
-        let result = drain_at_most(5, || Err(Error::Backend));
-        assert_eq!(result, Err(Error::Backend));
     }
 }

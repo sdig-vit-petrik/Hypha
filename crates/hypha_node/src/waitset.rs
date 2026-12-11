@@ -39,7 +39,7 @@ use hypha_core::port::dispatch::{AttachmentId, StopReason};
 
 use crate::node::HyphaNode;
 use crate::status::Error;
-use crate::subscriber::{FrameIdentity, HyphaSubscriber, ReceiveFailure, host_now_nanos};
+use crate::subscriber::{FrameIdentity, HyphaSubscriber, host_now_nanos};
 
 /// Identifies one registration. Never zero, and never the identifier of
 /// another live registration.
@@ -397,13 +397,11 @@ struct Registration {
     id: AttachmentId,
     target: Target,
     warnings: CallbackWarnings,
-    /// Whether the last turn of this subscription failed in its transport.
-    transport_failing: bool,
 }
 
 impl Registration {
     fn new(id: AttachmentId, target: Target) -> Self {
-        Self { id, target, warnings: CallbackWarnings::default(), transport_failing: false }
+        Self { id, target, warnings: CallbackWarnings::default() }
     }
 
     /// Tell a dispatched subscriber that this registration no longer drains it. Runs

@@ -79,7 +79,6 @@ fn clock_sent_after(timeline: &SimTimeline, after: u64) -> Result<Option<ClockRe
             Received::Sample(Some(applied)) => return applied.map(Some),
             Received::Sample(None) | Received::Refused => {}
             Received::Empty => return Ok(None),
-            Received::Failed(status) => return Err(status),
         }
     }
 }

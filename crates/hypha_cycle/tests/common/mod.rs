@@ -54,8 +54,10 @@ impl RunIteration for CycleRuntime {
             callback_start,
             message_stamp,
             &mut emissions,
-            |captures, time, output, budget| {
-                for (index, bytes) in step(captures, time)? {
+            |bindings, time, output, budget| {
+                let captures: Vec<BindingCapture> =
+                    bindings.iter().map(|binding| binding.capture().clone()).collect();
+                for (index, bytes) in step(&captures, time)? {
                     budget.admit(index, bytes.len())?;
                     output.push(StagedMessage { output: index, len: bytes.len(), value: bytes });
                 }

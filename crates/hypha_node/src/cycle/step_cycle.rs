@@ -436,8 +436,8 @@ impl HyphaStepCycle {
             .runtime
             .begin_iteration(timing, || now_nanos, Some(now_nanos), &mut self.emissions)
             .map_err(Error::from)?;
-        let (captures, _) = self.runtime.open_parts(&iteration);
-        begin_supervision(&mut self.supervision, captures);
+        let (bindings, _) = self.runtime.open_parts(&iteration);
+        begin_supervision(&mut self.supervision, bindings);
         self.open = Some(OpenStep { iteration, latch: StepLatch::default() });
         Ok(at_deadline)
     }
@@ -452,7 +452,7 @@ impl HyphaStepCycle {
         body: impl FnOnce(&ImageView<'_>, &mut EmissionView<'_, '_>) -> R,
     ) -> Result<R, Error> {
         let open = self.open.as_mut().ok_or(Error::InvalidState)?;
-        let (captures, mut budget) = self.runtime.open_parts(&open.iteration);
+        let (bindings, mut budget) = self.runtime.open_parts(&open.iteration);
         let mut frame = StepFrame {
             inputs: &self.inputs,
             input_options: &self.input_options,
@@ -464,7 +464,7 @@ impl HyphaStepCycle {
         let outputs = CycleOutputs::Fed { count: self.output_enabled.len() };
         let views = open.latch.access(
             &mut frame,
-            captures,
+            bindings,
             &mut self.emissions,
             outputs,
             &mut budget,

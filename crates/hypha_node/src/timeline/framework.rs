@@ -9,7 +9,7 @@ use crate::node::HyphaNode;
 use crate::publisher::{HyphaPublisher, PublisherSettings, open_publisher, send_frame_with};
 use crate::qos::Declaration;
 use crate::status::Error;
-use crate::subscriber::{BackendSample, HyphaSubscriber, ReceiveFailure};
+use crate::subscriber::{BackendSample, HyphaSubscriber};
 use crate::waitset::HyphaWaitSet;
 
 /// The identity of a framework topic: its name, its type and the MD5 of the type.
@@ -51,10 +51,8 @@ pub enum Received<T> {
     Sample(T),
     /// A frame that failed validation. It was taken from the queue and counted.
     Refused,
-    /// No frame is queued.
+    /// No frame is queued, or the transport failed ([`HyphaSubscriber::receive_validated`]).
     Empty,
-    /// The transport failed: no frame was taken.
-    Failed(Error),
 }
 
 /// An input that the framework reads itself, such as `/clock`. Each frame is validated
@@ -97,10 +95,8 @@ impl FrameworkInput {
             Ok(Some(sample)) => Received::Sample(read(FrameworkSample::new(&sample))),
             Ok(None) => Received::Empty,
             // COVERAGE: a framework input carries frames of the node's own peers, which pass
-            // validation, and the transport fails a receive only on a corrupt segment; the
-            // reader then gets `Refused` or `Failed` and skips or ends its turn.
-            Err(ReceiveFailure::Refused(_)) => Received::Refused,
-            Err(ReceiveFailure::Transport(status)) => Received::Failed(status),
+            // validation; the reader then gets `Refused` and skips it.
+            Err(_) => Received::Refused,
         }
     }
 

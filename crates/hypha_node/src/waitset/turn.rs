@@ -2,7 +2,7 @@
 //! drain of a framework input, and what the `WaitSet` holds for the replay progress.
 
 use super::dispatch::fail_with;
-use super::{BatchStep, BatchTurn, CallbackDispatcher, Progression, ReceiveFailure, Target};
+use super::{BatchStep, BatchTurn, CallbackDispatcher, Progression, Target};
 use crate::cycle::DrainClock;
 use crate::node::HyphaNode;
 use crate::status::Error;
@@ -85,10 +85,10 @@ impl CallbackDispatcher<'_> {
                     }
                     Err(status) => return Err(fail_with(0, status)),
                 },
-                Ok(None) | Err(ReceiveFailure::Transport(_)) => BatchStep::Exhausted,
+                Ok(None) => BatchStep::Exhausted,
                 // COVERAGE: a framework input carries frames of the node's own peers, which
                 // pass validation; a corrupt frame is skipped and counted.
-                Err(ReceiveFailure::Refused(_)) => BatchStep::Refused,
+                Err(_) => BatchStep::Refused,
             };
             if !turn.record(step) {
                 break;

@@ -16,7 +16,7 @@ use crate::status::Error;
 
 /// What one step reads, behind the token of the step.
 pub struct ImageView<'a> {
-    pub(super) captures: &'a [hypha_cycle::BindingCapture],
+    pub(super) bindings: &'a [hypha_cycle::BindingSlot],
     /// The cycle's inputs, in binding order, for the binding health.
     pub(super) inputs: &'a [Arc<CycleInputSource>],
     /// The options of each binding, in binding order: whether it counts for health.
@@ -59,29 +59,29 @@ impl SupervisionCopy {
 }
 
 impl<'a> ImageView<'a> {
-    /// The view of a step on `captures`, over the supervision copies [`begin_supervision`]
+    /// The view of a step on `bindings`, over the supervision copies [`begin_supervision`]
     /// prepared.
     pub(super) fn new(
-        captures: &'a [hypha_cycle::BindingCapture],
+        bindings: &'a [hypha_cycle::BindingSlot],
         inputs: &'a [Arc<CycleInputSource>],
         input_options: &'a [super::HyphaCycleBindingOptions],
         supervision: &'a [RefCell<SupervisionCopy>],
         is_replay: bool,
     ) -> Self {
         let supervised = std::cell::Cell::new(false);
-        Self { captures, inputs, input_options, supervision, is_replay, supervised }
+        Self { bindings, inputs, input_options, supervision, is_replay, supervised }
     }
 }
 
-/// Start the supervision copies of a step from the supervision of its `captures`. The
+/// Start the supervision copies of a step from the supervision of its `bindings`. The
 /// updates, rejections and re-judged capture of a step are taken after it, when it set
 /// `supervised`; a step that did not set it left them empty.
 pub(super) fn begin_supervision(
     supervision: &mut [RefCell<SupervisionCopy>],
-    captures: &[hypha_cycle::BindingCapture],
+    bindings: &[hypha_cycle::BindingSlot],
 ) {
-    for (copy, capture) in supervision.iter_mut().zip(captures) {
-        copy.get_mut().state = capture.supervision().cloned();
+    for (copy, binding) in supervision.iter_mut().zip(bindings) {
+        copy.get_mut().state = binding.capture().supervision().cloned();
     }
 }
 
@@ -146,7 +146,7 @@ fn with_capture<T>(
     index: usize,
     read: impl FnOnce(&hypha_cycle::BindingCapture) -> T,
 ) -> Result<T, Error> {
-    let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
+    let capture = view.bindings.get(index).ok_or(Error::InvalidArgument)?.capture();
     let copy = borrow_copy(view, index)?;
     let rejudged = copy.as_ref().and_then(|copy| copy.rejudged.as_ref());
     Ok(read(rejudged.unwrap_or(capture)))
@@ -182,7 +182,7 @@ pub fn image_sample<'a>(
     sample_index: usize,
 ) -> Result<&'a hypha_cycle::HistorySample, Error> {
     let index = hypha_cycle::widen(binding_index);
-    let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
+    let capture = view.bindings.get(index).ok_or(Error::InvalidArgument)?.capture();
     capture.samples.get(sample_index).map(|sample| &**sample).ok_or(Error::NotAvailable)
 }
 
@@ -437,7 +437,7 @@ pub fn image_binding(
 
 /// The view of binding `index` in this step.
 fn image_binding_view(view: &ImageView<'_>, index: usize) -> Result<HyphaCycleBindingView, Error> {
-    let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
+    let capture = view.bindings.get(index).ok_or(Error::InvalidArgument)?.capture();
     let input = view.inputs.get(index).map(Arc::as_ref);
     let copy = borrow_copy(view, index)?;
     let supervision = copy.as_ref().and_then(|copy| copy.state.as_ref());
@@ -458,7 +458,7 @@ pub fn image_reject_sample(
     sequence: u64,
 ) -> Result<HyphaCycleBindingView, Error> {
     let index = hypha_cycle::widen(binding_index);
-    let capture = view.captures.get(index).ok_or(Error::InvalidArgument)?;
+    let capture = view.bindings.get(index).ok_or(Error::InvalidArgument)?.capture();
     let in_samples = capture.samples.iter().any(|sample| sample.sequence == sequence);
     // After an earlier rejection the step's capture holds the sample held before.
     let is_held = with_capture(view, index, |judged| {

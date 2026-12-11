@@ -17,7 +17,7 @@ impl CycleRuntime {
         let slot = self.bindings.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         slot.options.silence_nanos = silence_nanos;
         slot.forced_stale = false;
-        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
+        let capture = &mut slot.capture;
         if let Some(supervision) = capture.supervision_mut() {
             supervision.set_silence_limit(silence_nanos);
         } else if silence_nanos != 0 {
@@ -36,17 +36,16 @@ impl CycleRuntime {
     pub fn force_binding_stale(&mut self, index: usize) -> Result<(), CycleError> {
         let slot = self.bindings.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         slot.forced_stale = true;
-        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         if let Some(history) = slot.history.as_ref() {
-            capture.skip_all_pending(&crate::locked(history));
+            slot.capture.skip_all_pending(&crate::locked(history));
         }
-        if capture.supervision_mut().is_none() {
-            capture.set_supervision(Some(Supervision::new(SupervisionLimits {
+        if slot.capture.supervision_mut().is_none() {
+            slot.capture.set_supervision(Some(Supervision::new(SupervisionLimits {
                 silence_nanos: slot.options.silence_nanos,
                 stagnation_nanos: 0,
             })));
         }
-        capture.force_stale();
+        slot.capture.force_stale();
         Ok(())
     }
 
@@ -55,9 +54,9 @@ impl CycleRuntime {
     /// # Errors
     /// Returns `CycleError::InvalidArgument` if `index` names no binding.
     pub fn set_binding_stagnant(&mut self, index: usize, stagnant: bool) -> Result<(), CycleError> {
-        let silence_nanos =
-            self.bindings.get(index).ok_or(CycleError::InvalidArgument)?.options.silence_nanos;
-        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
+        let slot = self.bindings.get_mut(index).ok_or(CycleError::InvalidArgument)?;
+        let silence_nanos = slot.options.silence_nanos;
+        let capture = &mut slot.capture;
         if capture.supervision_mut().is_none() {
             capture.set_supervision(Some(Supervision::new(SupervisionLimits {
                 silence_nanos,
@@ -86,9 +85,7 @@ impl CycleRuntime {
             BindingCapture::absent(slot.options.mode, slot.options.max_samples_per_iteration)
         }
         .ok_or(CycleError::InvalidArgument)?;
-        if let Some(capture) = self.captures.get_mut(index) {
-            *capture = fresh;
-        }
+        slot.capture = fresh;
         Ok(())
     }
 
@@ -103,8 +100,7 @@ impl CycleRuntime {
     ) -> Result<(), CycleError> {
         let slot = self.bindings.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         slot.forced_stale = false;
-        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
-        capture.preview_usable(held);
+        slot.capture.preview_usable(held);
         Ok(())
     }
 
@@ -114,9 +110,8 @@ impl CycleRuntime {
     /// Returns `CycleError::InvalidArgument` if `index` names no binding.
     pub fn discard_pending_arrivals(&mut self, index: usize) -> Result<(), CycleError> {
         let slot = self.bindings.get(index).ok_or(CycleError::InvalidArgument)?;
-        let capture = self.captures.get(index).ok_or(CycleError::InvalidArgument)?;
         if let Some(history) = slot.history.as_ref() {
-            capture.discard_pending(&mut crate::locked(history));
+            slot.capture.discard_pending(&mut crate::locked(history));
         }
         Ok(())
     }
@@ -127,10 +122,9 @@ impl CycleRuntime {
     /// # Errors
     /// Returns `CycleError::InvalidArgument` if `index` names no binding.
     pub fn skip_pending_arrivals(&mut self, index: usize) -> Result<(), CycleError> {
-        let slot = self.bindings.get(index).ok_or(CycleError::InvalidArgument)?;
-        let capture = self.captures.get_mut(index).ok_or(CycleError::InvalidArgument)?;
+        let slot = self.bindings.get_mut(index).ok_or(CycleError::InvalidArgument)?;
         if let Some(history) = slot.history.as_ref() {
-            capture.skip_all_pending(&crate::locked(history));
+            slot.capture.skip_all_pending(&crate::locked(history));
         }
         Ok(())
     }

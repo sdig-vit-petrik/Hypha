@@ -16,8 +16,8 @@ use hypha_core::dispatch::{BatchStep, BatchTurn, callback_budget};
 use super::dispatch::{Due, Subject, fail_with, slow_since};
 use super::triggered::TriggeredCycle;
 use super::{
-    AttachmentId, CallbackDispatcher, EventOutcome, FrameIdentity, Progression, ReceiveFailure,
-    Registration, SampleDelivery, Target, host_now_nanos,
+    AttachmentId, CallbackDispatcher, EventOutcome, FrameIdentity, Progression, Registration,
+    SampleDelivery, Target, host_now_nanos,
 };
 use crate::cycle::{Cycle, CycleId, StepCall, StepStart};
 use crate::status::CallbackAction;
@@ -303,36 +303,22 @@ impl CallbackDispatcher<'_> {
                 drain.over = true;
                 return None;
             };
-            let Registration { id, ref target, ref mut transport_failing, .. } = *registration;
-            let Target::Subscription { ref subscriber } = *target else {
+            let Target::Subscription { ref subscriber } = registration.target else {
                 // COVERAGE: `begin_drain` found a subscription, and a registration keeps its kind.
                 drain.over = true;
                 return None;
             };
             // The one validated receive: a refused frame is counted inside it and never
             // reaches the callback.
-            let received = subscriber
-                .receive_validated_with(|_| ())
-                .map(|received| received.map(|(sample, ())| sample));
-            let failed = matches!(received, Err(ReceiveFailure::Transport(_)));
-            let starts = hypha_core::dispatch::transport_failure_starts(*transport_failing, failed);
-            if starts && let Err(ReceiveFailure::Transport(status)) = received {
-                // COVERAGE: the transport fails a receive only on a corrupt segment, which
-                // no test builds; the failure is then logged once and the sample is not delivered.
-                log::error!(target: "hypha", "hypha: attachment {id} lost its subscriber transport: status {status:?}; \
-                             its samples are not delivered until the transport recovers");
-            }
-            *transport_failing = failed;
-            let step = match received {
+            let step = match subscriber.receive_validated() {
                 Ok(Some(sample)) => {
                     let started = Instant::now();
                     return Some(WorkItem::Sample(SampleWork { attachment, sample, started }));
                 }
                 // A refused frame was taken from the queue, so valid traffic behind it
                 // still reaches its callback.
-                Err(ReceiveFailure::Refused(_)) => BatchStep::Refused,
-                // A transport failure took no sample, so repeating it makes no progress.
-                Ok(None) | Err(ReceiveFailure::Transport(_)) => BatchStep::Exhausted,
+                Err(_) => BatchStep::Refused,
+                Ok(None) => BatchStep::Exhausted,
             };
             if !drain.turn.record(step) {
                 drain.over = true;
