@@ -150,8 +150,7 @@ process, not to one node:
   player or node waits for it, it waits for no other node's report, and its plain
   callbacks run as their samples arrive while its timers follow `/clock`; `hypha play`
   waits for no node (replay-flow-control.md §4.6). Any other value fails node
-  creation, also on host time. A set `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`,
-  the variables it replaced, fails node creation too. The first node of a
+  creation, also on host time. The first node of a
   process that starts on simulated time writes one `WARN` line, target `hypha`, after
   its `[log]` table is applied:
   `simulated time is on (HYPHA_USE_SIM_TIME): this node follows /clock`. The first

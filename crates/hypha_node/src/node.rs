@@ -15,8 +15,7 @@ use crate::timeline::TimeMode;
 /// `false` or unset for off, in any letter case; any other value is `InvalidArgument`.
 /// `HYPHA_USE_SIM_TIME` puts the node on simulated time, in the replay lockstep.
 /// `HYPHA_OPEN_LOOP` takes a node on simulated time out of the lockstep: it then follows
-/// `/clock` in an open-loop playback. A node on host time ignores it. A set
-/// `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP` is `InvalidArgument`. A refused
+/// `/clock` in an open-loop playback. A node on host time ignores it. A refused
 /// parameter file or `[log]` table is `InvalidArgument`, or `InvalidState` for a sink lock
 /// another process holds or a second, different `[log]` table. Each `WaitSet` on the node
 /// co-owns it, so the node outlives it whatever order (or thread) the caller destroys them
@@ -250,7 +249,7 @@ pub fn node_name(node: &HyphaNode) -> &str {
 /// # Errors
 /// `InvalidArgument` for an invalid name, file, parameter, `HYPHA_USE_SIM_TIME`,
 /// `HYPHA_OPEN_LOOP` or `HYPHA_MLOCK`, for `HYPHA_MLOCK=1` where the system refuses the
-/// lock, or a set `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`;
+/// lock;
 /// `InvalidState` for a name an alive node holds; the transport's error otherwise.
 pub fn node_create(
     source: &'static dyn crate::timeline::TimelineSource,

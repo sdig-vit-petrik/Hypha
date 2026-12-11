@@ -42,7 +42,6 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_sdk` | SDK | 1,257 | change | Calls the same functions as `hypha_ffi`, which closes #523 (#649, #666). |
 | `hypha-cxx` | SDK | C++ | change | The C++ SDK owns its callback loop (#649). One component type and one way to read and send (#661, #662). |
 | `hypha_fieldbus` | tool | 1,790 | keep | Gateway core. Outside the kernel, bound to the node in `hypha_node::fieldbus`. |
-| `hypha_iceoryx2` | none | 3,278 | remove | Second transport, outside the claim (#654). |
 | `hypha_testing_mcap` | tool | 583 | change | Test only. One MCAP reader for the harness and the tools (#663). |
 | `hypha_testkit` | tool | 42 | keep | Test helpers. |
 | `hypha_tools` | tool | 17,785 | change | `foxglove` and `convert` move out, the tmux mode and the `hy` aliases go (#664, owner question open). Scalar rules move to the shared codec (#658). |
@@ -51,7 +50,7 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 
 ## C functions
 
-`hypha_ffi.h` declares 101 functions at `abi.revision` 32. `scripts/check-features.sh` already marks each as `subset` or `not needed` for a safety function ([safety-manual.md](../safety-manual.md) §4). That mark says what a safety function may call. The verdict here says what happens to the function. The families below add up to 101.
+`hypha_ffi.h` declares 106 functions at `abi.revision` 42. `scripts/check-features.sh` already marks each as `subset` or `not needed` for a safety function ([safety-manual.md](../safety-manual.md) §4). That mark says what a safety function may call. The verdict here says what happens to the function. The families below add up to 106.
 
 | Family | Count | Tier | Verdict | Issue |
 |---|---:|---|---|---|
@@ -59,7 +58,7 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_clock_now_nanos`, `_steady_now_nanos`, `_is_sim_time` | 3 | kernel | keep | #647 injects the clock behind them |
 | `hypha_clock_enable_sim_time`, `_disable_`, `_set_`, `_advance_` | 4 | SDK | keep | owner decision on #647; #656 may move them onto a `Context` |
 | `hypha_config_*`, `hypha_node_config`, `hypha_param_*` | 13 | SDK | keep, three exceptions | #660 |
-| `hypha_cycle_create`, `_bind_*`, `_set_trigger`, `_commit`, `_destroy` | 7 | kernel | keep, one exception | #661 may reshape the registration |
+| `hypha_cycle_create`, `_bind_*`, `_set_trigger`, `_commit`, `_destroy` | 7 | kernel | keep | #661 may reshape the registration |
 | `hypha_cycle_set_clock_driver`, `_expect_participant`, `_set_class_based` | 3 | SDK | keep | owner decision on #647 |
 | `hypha_cycle_image_*` | 5 | kernel | keep | #659 step 2b-2: `_binding` and `_reject_sample` fill a `HyphaInputState` |
 | `hypha_cycle_emission_*` | 6 | kernel | keep | #662 may merge `reserve` and `commit` with `lend`, `send` and `return`; undecided |
@@ -69,22 +68,19 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_publisher_loan_frame`, `_reserve_frame`, `hypha_loan_*` | 5 | kernel | keep | |
 | `hypha_log_*` | 3 | SDK | keep | |
 | `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_set_checks`, `_state`, `hypha_publish_with_qos`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 11 | kernel | keep | #650 may change the QoS options; needs the owner's approval |
-| `hypha_list_nodes`, `hypha_list_topics` | 2 | SDK | remove | #668 |
-| `hypha_step_cycle_*` | 10 | test | remove | #663, #669 |
+| `hypha_graph_*` | 5 | SDK | keep | #668 replaced `hypha_list_nodes` and `hypha_list_topics` |
+| `hypha_step_cycle_*` | 12 | test | remove | #663, #669 |
 | `hypha_subscribe_typed`, `hypha_subscriber_*` | 4 | kernel | keep | #659 step 2a: `hypha_subscriber_state` replaced the counters and the missing-sequences read |
-| `hypha_node_default_waitset`, `hypha_waitset_*` | 6 | kernel | keep, two exceptions | #666 |
+| `hypha_node_default_waitset`, `hypha_waitset_*` | 8 | kernel | keep | #666 replaced `hypha_waitset_attach` and `hypha_waitset_run` |
 
-Exceptions, one by one:
+The exceptions, one by one:
 
 | Function | Verdict | Why |
 |---|---|---|
 | `hypha_config_ignore` | remove | One way to mark a key unused: `unused = [...]` in the file (#660) |
 | `hypha_config_create` | change | One way to open a file, with or without a node (#660) |
 | `hypha_param_topic` | change | Where topics are bound is an open owner question (#660, #650) |
-| `hypha_cycle_create` | change | Loses the step callback and its release function (#667) |
-| `hypha_waitset_attach` | remove | Typed attach calls with no callback replace it (#666) |
-| `hypha_waitset_run` | remove | C++ loops over `hypha_waitset_next` and `hypha_waitset_done`. #666 does not name it; with no callback left it has nothing to run |
 
-The callback-taking functions are `hypha_waitset_attach` (#666), `hypha_cycle_create` (#667), `hypha_list_nodes` and `hypha_list_topics` (#668), and `hypha_step_cycle_step` and `hypha_step_cycle_sent_outputs` (#669). With them gone, `hypha_ffi.h` has no function-pointer type.
+No function of `hypha_ffi.h` takes a callback, and the header has no function-pointer type.
 
-The verdicts leave 84 of today's functions. #666 and #668 add eight: `hypha_waitset_next`, `_done`, `_attach_subscription`, `_attach_timer`, `hypha_graph_snapshot`, `_node`, `_topic` and `_destroy`. That is 92 in all, against the target of #649 of under 40. The kernel-tier functions are about 54 of them, and the cycle calls (19) are the largest group. #661 and #662 decide how far that group shrinks. This section does not judge the 67 public C++ headers.
+The verdicts leave 93 of today's 106 functions: they remove `hypha_config_ignore` and the 12 `hypha_step_cycle_*` functions. That is against the target of #649 of under 40. The kernel-tier functions are 54 of them, and the cycle calls (19) are the largest group. #661 and #662 decide how far that group shrinks. This section does not judge the public C++ headers.

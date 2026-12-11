@@ -11,9 +11,7 @@ Outside a cycle, `node.advertise<M>(port | hypha::Topic{...}, options...)` creat
 `hypha/topic.h`, `hypha/options.h`.
 
 - `publish()` is `[[nodiscard]]`: a refused send is a result, never a silent loss.
-  `publishOrWarn(msg)` is for a node with no reaction to a refusal: it returns the same `bool`
-  and warns with the topic and status at most once a second per publisher (copies share one
-  count; a disabled publisher is silent). A cycle `Output::send` needs neither.
+  `lastPublishStatus()` names the reason. A cycle `Output::send` needs neither.
 - Size. A fixed-size message is bounded to its encoded size. Any other is growable unless
   `hypha::maxPayloadDynamic(bytes)` or the policy (section 7) names its largest message; a larger
   one is `TooLarge`. A growable publisher reserves its pool at its first slot size, 4096 bytes per

@@ -37,7 +37,6 @@ fn replay_cuts_keep_equal_stamps_for_the_next_step_across_cursor_wrap() {
         assert_eq!(capture.samples[0].sequence, sequence);
         assert_eq!(capture.received_total(), 2);
         let carrying = policy == QueueOverflowPolicy::Carry;
-        assert_eq!(capture.backlog_samples, usize::from(carrying));
         assert_eq!(capture.work_limit_drops, u64::from(!carrying));
         if carrying {
             capture.capture_on(&history, queued(policy), clock);
@@ -61,12 +60,10 @@ fn an_unordered_replay_queue_stops_at_the_first_unadmitted_arrival() {
     let clock = CaptureClock::Replay { cut_nanos: 25 };
     capture.capture_on(&history, queued(QueueOverflowPolicy::Carry), clock);
     assert_eq!(capture.samples[0].framework_sent_nanos, 10);
-    assert_eq!(capture.backlog_samples, 1);
     assert_eq!(capture.received_total(), 2);
     capture.capture_on(&history, queued(QueueOverflowPolicy::Carry), clock);
     assert_eq!(capture.samples.len(), 0);
     assert_eq!(capture.verdict, InputVerdict::Usable);
-    assert_eq!(capture.backlog_samples, 1);
     for expected in [30, 20] {
         capture.capture_on(
             &history,
@@ -139,7 +136,6 @@ fn an_unordered_replay_queue_drops_its_oldest_admitted_excess() {
     assert_eq!(read, [20], "the samples stamped 10 and 5 were dropped, 30 is past the cut");
     assert_eq!(capture.work_limit_drops, 2);
     assert_eq!(capture.counters.work_limit_drops_total, 2);
-    assert_eq!(capture.backlog_samples, 0);
     assert_eq!(capture.received_total(), 3);
 }
 

@@ -75,7 +75,11 @@ class Locator final : public hypha::ApplicationNode
         geometry_msgs::PoseStamped pose;
         pose.header = scan->header;
         pose.pose.position.x = this->gain_ * static_cast<double>(scan->width);  // the node's logic
-        this->pose_.publishOrWarn(pose);  // a refusal is logged: topic, status, once a second
+        if (!this->pose_.publish(pose)) {
+            HYPHA_LOG_WARN_THROTTLE(
+                1.0, "pose not sent: {}", this->pose_.lastPublishStatus().name()
+            );
+        }
     }
 
     void onTick()
@@ -179,7 +183,7 @@ if (!this->odom_.enabled()) {
 | `header.stamp = ros::Time(seconds)`, `ros::Time(sec, nsec)`, `ros::Time().fromNSec(n)` | `hypha::rosTimeFromSeconds(seconds)`, `hypha::rosTimeFromNanos(n)` (`hypha/message_stamp.h`) | The same checks as `toRosTime`. Named by unit, not overloads of `toRosTime`, so an integer is never taken for seconds. |
 | `ros::spin()` | `hypha::runNode<App>(argc, argv, "name")` | Runs `node.run()` and returns the exit code of §10.2. |
 | `ros::shutdown()` from another thread | `hypha::requestStop()` | The one call another thread may make on a running node. For a failure, `failRun(reason)`. |
-| `pub.publish(msg)` (no result) | `publish(msg)` returns `bool` (`[[nodiscard]]`); `lastPublishStatus()` gives the `Status` of the last attempt; `publishOrWarn(msg)` logs a refusal | The status names the reason: a disabled publisher, a message too large, an exhausted pool, a transport failure. |
+| `pub.publish(msg)` (no result) | `publish(msg)` returns `bool` (`[[nodiscard]]`); `lastPublishStatus()` gives the `Status` of the last attempt | The status names the reason: a disabled publisher, a message too large, an exhausted pool, a transport failure. |
 | `ROS_WARN_THROTTLE(1, ...)` | `HYPHA_LOG_WARN_THROTTLE(1.0, "{}", x)` | The first call writes, later calls at most once per period, on host monotonic time. |
 | `ROS_WARN_ONCE`, `ROS_WARN_COND` | `HYPHA_LOG_WARN_WHEN(state, false, ...)` | Writes when `state` turns from false to true at that call site. |
 | `pub.getNumSubscribers()` | `pub.subscriberCount()` | `std::optional<size_t>`. Empty: no count available (a disabled publisher, or a transport that cannot count). `0`: counted, no subscriber now. |

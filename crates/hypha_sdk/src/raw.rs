@@ -89,8 +89,11 @@ impl BusNode {
     /// Subscribes to a literal topic or a wildcard pattern (`"**"`).
     ///
     /// A `*` must be a whole segment, and `**` must be the last one. It names no schema, so
-    /// it reads every stream of each matching topic, one per schema, that exists when it is
-    /// created; it is refused for a topic nobody has opened yet. A `depth` of zero keeps as
+    /// it reads every stream of each matching topic, one per schema. A wildcard reads the
+    /// streams that exist when it is created and joins each matching stream created later,
+    /// at a later read; with no match yet it is still accepted. A literal topic reads the
+    /// streams that exist when it is created and joins no later one; it is refused
+    /// (`NotAvailable`) when nobody has opened the topic yet. A `depth` of zero keeps as
     /// many samples as the topic's service policy allows.
     /// # Errors
     /// Returns a message when the library refuses the subscription.

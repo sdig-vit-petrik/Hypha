@@ -299,7 +299,7 @@ if(HYPHA_BUILD_TESTS)
     test/test_log_module_name.cpp
     test/test_log_module_default.cpp
     test/test_log_module_without_calls.cpp
-    test/test_publish_or_warn_log.cpp
+    test/test_recurring_fault_log.cpp
   )
   target_link_libraries(test_hypha_log PRIVATE hypha GTest::gtest)
   add_test(NAME test_hypha_log COMMAND test_hypha_log)
@@ -439,11 +439,7 @@ if(HYPHA_BUILD_TESTS)
   math(EXPR HYPHA_LAST_TEST_SHARD "${HYPHA_TEST_SHARDS} - 1")
   # A test that raises SIGINT or SIGTERM stops its whole process for good, so it is
   # left out of the shards and runs alone: the `*StopSignalProcess` suites.
-  # A test that counts periods in a window of wall time measures the host as well: it
-  # is left out too and runs with no other test beside it (RUN_SERIAL below).
-  set(HYPHA_WALL_TIME_TESTS ClockDriverFixture.PacesToTheRealTimeFactor)
-  string(REPLACE ";" ":" HYPHA_WALL_TIME_FILTER "${HYPHA_WALL_TIME_TESTS}")
-  set(HYPHA_SHARD_FILTER "-*StopSignalProcess.*:${HYPHA_WALL_TIME_FILTER}")
+  set(HYPHA_SHARD_FILTER "-*StopSignalProcess.*")
   foreach(shard RANGE ${HYPHA_LAST_TEST_SHARD})
     add_test(NAME test_hypha_${shard} COMMAND test_hypha --gtest_filter=${HYPHA_SHARD_FILTER})
     set_tests_properties(test_hypha_${shard} PROPERTIES
@@ -489,12 +485,6 @@ if(HYPHA_BUILD_TESTS)
       CycleShutdownStopSignalProcess.NodeDestructionReleasesCyclesBeforeTheSession)
     add_test(NAME test_hypha_${alone} COMMAND test_hypha --gtest_filter=${alone})
     hypha_gtest_report(test_hypha_${alone})
-  endforeach()
-  foreach(wall_time ${HYPHA_WALL_TIME_TESTS})
-    add_test(NAME test_hypha_${wall_time} COMMAND test_hypha --gtest_filter=${wall_time})
-    set_tests_properties(test_hypha_${wall_time} PROPERTIES LABELS "wall-time"
-      RUN_SERIAL TRUE)
-    hypha_gtest_report(test_hypha_${wall_time})
   endforeach()
 endif()
 

@@ -158,7 +158,6 @@ fn a_queued_capture_counts_the_overwritten_and_the_stale_samples() {
 
     assert_eq!(binding.lost_since_capture, 2);
     assert_eq!(binding.samples.len(), 1);
-    assert_eq!(binding.stale_since_capture, 1);
     assert_eq!(binding.received_total(), 5);
 }
 

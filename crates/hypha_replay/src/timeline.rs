@@ -67,8 +67,7 @@ fn report_invalid(cause: &str) -> Error {
 /// The mode the environment asks for. Read before anything else of the node is made.
 ///
 /// # Errors
-/// `InvalidArgument` for an invalid `HYPHA_USE_SIM_TIME` or `HYPHA_OPEN_LOOP`, or a set
-/// `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`.
+/// `InvalidArgument` for an invalid `HYPHA_USE_SIM_TIME` or `HYPHA_OPEN_LOOP`.
 pub(crate) fn requested() -> Result<TimeMode, Error> {
     let lockstep =
         crate::rules::clock_barrier::lockstep_from_env().map_err(|cause| report_invalid(&cause))?;

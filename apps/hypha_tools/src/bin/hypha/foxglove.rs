@@ -95,8 +95,8 @@ pub(crate) fn main(args: Vec<String>) -> ExitCode {
     println!(" URL: ws://localhost:{}", bridge.local_port());
     println!("===============================================================\n");
 
-    // A pattern subscription resolves its streams once, so the follower subscribes to each
-    // stream as the graph shows it, from listings made on a thread of its own.
+    // The follower subscribes to each stream of a pattern as the graph shows it, from
+    // listings made on a thread of its own.
     let follower = StreamFollower::new(
         bridge.subscription_patterns(),
         StreamSelector::default(),

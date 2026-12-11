@@ -54,19 +54,4 @@ class RecurringFault
     std::atomic<int64_t>  lastWarningWrite_{std::numeric_limits<int64_t>::min()};
 };
 
-/// @brief What Publisher::publishOrWarn() says about a refused message: one warning a
-///        second for each publisher, with the count of refusals so far. Copies of a
-///        publisher share one.
-class RefusalWarning
-{
-  public:
-    void note(const std::string& topic, std::string_view status);
-
-  private:
-    static constexpr double WARNING_PERIOD_SECONDS = 1.0;
-
-    std::atomic<uint64_t> refused_{0};
-    std::atomic<int64_t>  lastWrite_{std::numeric_limits<int64_t>::min()};
-};
-
 }  // namespace hypha::detail

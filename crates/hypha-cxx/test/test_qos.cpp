@@ -446,7 +446,7 @@ TEST_F(QosFixture, TheReportAndTransformPoliciesBoundTheirMessages)
     report.node.assign(60000, 'n');
     EXPECT_TRUE(state.publish(report)) << state.lastPublishStatus().name();
     report.node.assign(70000, 'n');
-    EXPECT_FALSE(state.publishOrWarn(report));
+    EXPECT_FALSE(state.publish(report));
     EXPECT_EQ(state.lastPublishStatus(), hypha::Status::TooLarge);
     // A transform with empty frame names is 76 bytes: 200 fit, 250 do not.
     auto tf = this->node->advertise<tf2_msgs::TFMessage>(hypha::Topic{testTopic("/tfb")});

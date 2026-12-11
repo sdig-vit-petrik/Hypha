@@ -45,7 +45,11 @@ class Locator final : public hypha::ApplicationNode
         geometry_msgs::PoseStamped pose;
         pose.header = scan->header;
         pose.pose.position.x = this->gain_ * static_cast<double>(scan->width);  // the node's logic
-        this->pose_.publishOrWarn(pose);  // a refusal is logged: topic, status, once a second
+        if (!this->pose_.publish(pose)) {
+            HYPHA_LOG_WARN_THROTTLE(
+                1.0, "pose not sent: {}", this->pose_.lastPublishStatus().name()
+            );
+        }
     }
 
     void onTick()
