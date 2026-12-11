@@ -253,13 +253,22 @@ class CycleRunner
         if (this->link_->released) {
             return HYPHA_STATUS_INVALID_STATE;
         }
-        const StepLeave leave{this->link_->ports};
-        for (Port* port : this->link_->ports) {
-            port->endStep();
-        }
         const std::expected<CycleTime, ::HyphaStatus> time = cycleTimeFrom(rawTime);
         if (!time) {
             return time.error();
+        }
+        return this->invokeWith(step, *time);
+    }
+
+    /// @brief Run the ports and the step named by @p step, at @p time, the way a started
+    ///        cycle does and the testing::StepHarness does. The status is ok, a capture
+    ///        failure, or the failure a send the step refused (and caught) latched. An
+    ///        exception of the step propagates.
+    ::HyphaStatus invokeWith(HyphaStep step, const CycleTime& time)
+    {
+        const StepLeave leave{this->link_->ports};
+        for (Port* port : this->link_->ports) {
+            port->endStep();
         }
         for (Port* port : this->link_->ports) {
             const ::HyphaStatus status = port->capture(step);
@@ -269,7 +278,7 @@ class CycleRunner
         }
         {
             const StepEmission emissionScope{*this->link_, step};
-            this->step_(*time);
+            this->step_(time);
         }
         // A send the step refused and caught still fails the step.
         for (Port* port : this->link_->ports) {
