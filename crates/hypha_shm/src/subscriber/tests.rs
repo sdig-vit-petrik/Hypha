@@ -16,6 +16,25 @@ use crate::test_log::{install, logged};
 use crate::transport::Transport;
 use crate::waitset::Trigger;
 
+/// The entry of the first stream `subscriber` reads.
+fn first_entry(subscriber: &super::Subscriber) -> std::sync::Arc<super::StreamEntry> {
+    std::sync::Arc::clone(&crate::locked(&subscriber.streams).readers[0].entry)
+}
+
+/// How many ports of the first stream could not be opened.
+fn unread_count(subscriber: &super::Subscriber) -> usize {
+    crate::locked(&crate::locked(&subscriber.streams).readers[0].ports).unread.len()
+}
+
+thread_local! {
+    static MATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// A wildcard subscriber matched its pattern against the domain's streams (on this thread).
+pub(super) fn count_match() {
+    MATCHES.with(|count| count.set(count.get().saturating_add(1)));
+}
+
 fn declared() -> QosRequest {
     QosRequest::Declared(QosPolicy::new("subscriber_unit", 2, 2, 2))
 }
@@ -28,7 +47,7 @@ fn a_waitset_leaves_an_entry_that_was_taken_over_alone() {
     let topic = format!("/{}", unique_name("takeover"));
     let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
     let subscriber = transport.subscribe(&spec).expect("subscriber");
-    let entry = &subscriber.streams[0].entry;
+    let entry = &first_entry(&subscriber);
     let waker = |entry: &super::StreamEntry| {
         let words = entry.control.subscriber_words(entry.index).expect("words");
         words[subscriber_entry::WAKER].load(Ordering::Acquire)
@@ -67,9 +86,9 @@ fn endpoints_give_up_on_a_registry_lock_that_stays_held() {
     let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let publisher = transport.publish(&spec).expect("publisher");
-    let directory = subscriber.streams[0].entry.session.directory().to_path_buf();
-    let entry_index = subscriber.streams[0].entry.index;
-    let control = std::sync::Arc::clone(&subscriber.streams[0].entry.control);
+    let directory = first_entry(&subscriber).session.directory().to_path_buf();
+    let entry_index = first_entry(&subscriber).index;
+    let control = std::sync::Arc::clone(&first_entry(&subscriber).control);
 
     let registry = Registry::lock(&directory, Access::Write).expect("lock");
     let refused = std::thread::scope(|scope| {
@@ -120,7 +139,7 @@ fn a_ring_entry_outside_the_pool_is_skipped_and_the_next_is_read() {
     assert_eq!(first.payload(), [1]);
     drop(first);
 
-    let entry = &subscriber.streams[0].entry;
+    let entry = &first_entry(&subscriber);
     let port = entry.control.publishers().next().expect("the publisher's port").port;
     let (segment, _payload) = Segment::open(
         entry.control.directory(),
@@ -152,7 +171,7 @@ fn a_port_that_could_not_be_opened_is_opened_again_and_read() {
     let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let publisher = transport.publish(&spec).expect("publisher");
-    let entry = &subscriber.streams[0].entry;
+    let entry = &first_entry(&subscriber);
     let port = entry.control.publishers().next().expect("the publisher's port").port;
     let path = crate::segment::segment_path(entry.control.directory(), port);
     let aside = path.with_extension("aside");
@@ -199,7 +218,7 @@ fn a_pool_that_cannot_be_mapped_fails_the_receive_until_it_can() {
     let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(declared());
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let _publisher = transport.publish(&spec).expect("publisher");
-    let ctl = &subscriber.streams[0].entry.control;
+    let ctl = &first_entry(&subscriber).control;
     let port = ctl.publishers().next().expect("the publisher's port").port;
     let path = crate::segment::segment_path(ctl.directory(), port);
     let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).expect("open");
@@ -212,7 +231,7 @@ fn a_pool_that_cannot_be_mapped_fails_the_receive_until_it_can() {
             port,
             ctl.subscriber_slots(),
             ctl.max_depth(),
-            subscriber.streams[0].entry.index,
+            first_entry(&subscriber).index,
         );
         (open.expect("open").expect("present").0.shape().slots, u64::from_le_bytes(word))
     };
@@ -307,7 +326,7 @@ fn a_transient_unread_port_that_turns_corrupt_stops_blocking_and_does_not_grow_u
         .keeping(4);
     let subscriber = transport.subscribe(&spec).expect("subscriber");
     let publisher = transport.publish(&spec).expect("publisher");
-    let ctl_dir = subscriber.streams[0].entry.control.directory().to_path_buf();
+    let ctl_dir = first_entry(&subscriber).control.directory().to_path_buf();
     let p1_id = publisher.port_id();
     let p1 = crate::segment::segment_path(&ctl_dir, p1_id);
     // Queue one sample on port 1 so it stays in the table after growth, then grow to port 2.
@@ -346,6 +365,84 @@ fn a_transient_unread_port_that_turns_corrupt_stops_blocking_and_does_not_grow_u
     for _ in 0..10 {
         assert!(subscriber.try_receive().expect("idle recv").is_none());
     }
-    let unread_len = crate::locked(&subscriber.streams[0].ports).unread.len();
+    let unread_len = unread_count(&subscriber);
     assert_eq!(unread_len, 1, "no duplicate unread entries pushed on repeated receives");
+}
+
+/// A wildcard follows streams created after it, and matches its pattern again only when the
+/// registry's listing epoch moved: the count of matches does not grow over idle receives.
+#[test]
+fn a_wildcard_matches_again_only_when_the_epoch_moves() {
+    let transport = Transport::with_name(&unique_name("follow")).expect("transport");
+    let prefix = format!("/{}", unique_name("follow"));
+    let pattern = format!("{prefix}/*");
+    let wildcard = TopicSpec::new(&pattern).with_type("hypha_test/Data").keeping(2);
+    let subscriber = transport.subscribe(&wildcard).expect("wildcard");
+    let matches = || MATCHES.with(std::cell::Cell::get);
+    // Our own creation moved the epoch: one match, which finds nothing and changes nothing.
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    let settled = matches();
+    for _ in 0..100 {
+        assert!(subscriber.try_receive().expect("receive").is_none());
+    }
+    assert_eq!(matches(), settled, "no match while the epoch stands still");
+
+    // A stream that does not match moves the epoch, and is matched against, and not joined.
+    let other = TopicSpec::new(&format!("/{}/other", unique_name("elsewhere")))
+        .with_type("hypha_test/Data");
+    let _other = transport.publish(&other).expect("publisher");
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert!(matches() > settled, "the epoch moved");
+    assert_eq!(subscriber.topics_buffer_size(), 0, "nothing joined");
+
+    // A matching stream is joined; the joining moves the epoch once more, then it settles.
+    let topic = TopicSpec::new(&format!("{prefix}/late")).with_type("hypha_test/Data");
+    let _late = transport.publish(&topic).expect("publisher");
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 2, "the later topic is joined");
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    let settled = matches();
+    for _ in 0..100 {
+        assert!(subscriber.try_receive().expect("receive").is_none());
+    }
+    assert_eq!(matches(), settled, "no match while the epoch stands still");
+}
+
+/// A later stream that refuses the wildcard (its subscriber slots are full) is logged once and
+/// skipped; the registry changes that follow do not try it again.
+#[test]
+fn a_wildcard_logs_a_later_stream_it_cannot_join_once() {
+    install();
+    let transport = Transport::with_name(&unique_name("follow_full")).expect("transport");
+    let prefix = format!("/{}", unique_name("follow_full"));
+    let pattern = format!("{prefix}/*");
+    let subscriber = transport
+        .subscribe(&TopicSpec::new(&pattern).with_type("hypha_test/Data").keeping(2))
+        .expect("wildcard");
+    let topic = format!("{prefix}/full");
+    let policy = QosRequest::Declared(crate::qos::default_policy());
+    let spec = TopicSpec::new(&topic).with_type("hypha_test/Data").with_qos(policy);
+    let _publisher = transport.publish(&spec).expect("publisher");
+    // The declared subscribers fill their policy, and the observers their reserved slots.
+    let observer = TopicSpec::new(&topic).with_type("hypha_test/Data");
+    let mut held: Vec<_> = (0..crate::qos::DEFAULT_MAX_SUBSCRIBERS)
+        .map(|_| transport.subscribe(&spec).expect("declared subscriber"))
+        .collect();
+    held.extend(
+        (0..crate::qos::RESERVED_OBSERVER_SUBSCRIBERS)
+            .map(|_| transport.subscribe(&observer).expect("observer")),
+    );
+    let line = format!("topic '{topic}' matches '{pattern}' but cannot be joined");
+    assert!(subscriber.try_receive().expect("receive").is_none());
+    assert_eq!(subscriber.topics_buffer_size(), 0, "the full stream is skipped");
+    assert_eq!(crate::test_log::logged_count(log::Level::Warn, &line), 1);
+    // Later changes of the registry match again, and do not try the stream or log it again.
+    let _other =
+        transport.publish(&TopicSpec::new(&format!("{prefix}/two")).with_type("hypha_test/Data"));
+    for _ in 0..3 {
+        assert!(subscriber.try_receive().expect("receive").is_none());
+    }
+    assert_eq!(subscriber.topics_buffer_size(), 2, "the next stream is joined");
+    assert_eq!(crate::test_log::logged_count(log::Level::Warn, &line), 1);
+    drop(held);
 }

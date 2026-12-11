@@ -1,4 +1,4 @@
-//! A wildcard subscription resolves its topics once, at creation.
+//! A wildcard subscription joins the topics that exist at creation, and those created later.
 #![cfg(test)]
 
 mod support;
@@ -52,12 +52,12 @@ fn a_publisher_present_at_subscribe_time_is_followed() {
 }
 
 #[test]
-fn a_publisher_that_starts_later_is_not_followed() {
-    let transport = Transport::with_name(&unique_name("oneshot_late")).expect("transport");
+fn a_publisher_that_starts_later_is_followed() {
+    let transport = Transport::with_name(&unique_name("follow_late")).expect("transport");
     let prefix = format!("/{}", unique_name("late"));
     let pattern = format!("{prefix}/*");
 
-    // Nothing matches yet, so this subscription follows nothing at all.
+    // Nothing matches yet, so this subscription follows nothing at first.
     let mut subscriber = transport
         .subscribe(&TopicSpec::new(&pattern).with_type("std_msgs/String").keeping(2))
         .expect("wildcard subscriber");
@@ -67,18 +67,37 @@ fn a_publisher_that_starts_later_is_not_followed() {
         transport.publish(&TopicSpec::new(&topic).with_type("std_msgs/String")).expect("publisher");
 
     assert!(
-        !receives_within(&mut subscriber, &mut publisher, Duration::from_secs(2)),
-        "discovery runs once: a later publisher must not appear on its own"
+        receives_within(&mut subscriber, &mut publisher, Duration::from_secs(2)),
+        "a topic created after the subscription must be followed"
     );
+    let sample = subscriber.try_receive().expect("receive");
+    if let Some(sample) = sample {
+        assert_eq!(sample.topic(), topic);
+    }
+}
 
-    // The caller follows it by subscribing to the resolved name instead.
-    let mut named = transport
-        .subscribe(&TopicSpec::new(&topic).with_type("std_msgs/String").keeping(2))
-        .expect("named subscriber");
-    assert!(
-        receives_within(&mut named, &mut publisher, Duration::from_secs(2)),
-        "a named subscription reaches the same publisher"
-    );
+#[test]
+fn a_topic_that_does_not_match_is_not_joined() {
+    let transport = Transport::with_name(&unique_name("follow_other")).expect("transport");
+    let prefix = format!("/{}", unique_name("match"));
+    let pattern = format!("{prefix}/*");
+    let subscriber = transport
+        .subscribe(&TopicSpec::new(&pattern).with_type("std_msgs/String").keeping(2))
+        .expect("wildcard subscriber");
+
+    let elsewhere = format!("/{}/one", unique_name("elsewhere"));
+    let mut publisher = transport
+        .publish(&TopicSpec::new(&elsewhere).with_type("std_msgs/String"))
+        .expect("publisher");
+    let matching = format!("{prefix}/one");
+    let _matching = transport
+        .publish(&TopicSpec::new(&matching).with_type("std_msgs/String"))
+        .expect("publisher");
+
+    // The receive finds the registry changed, and joins the matching topic only.
+    send(&mut publisher, b"hello");
+    assert!(subscriber.try_receive().expect("receive").is_none(), "nothing outside the pattern");
+    assert_eq!(subscriber.topics_buffer_size(), 2, "one stream, of the matching topic, is read");
 }
 
 #[test]

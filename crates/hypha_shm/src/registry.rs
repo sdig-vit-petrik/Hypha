@@ -302,6 +302,32 @@ impl Registry {
     }
 }
 
+/// The listing epoch of one domain, mapped for reading: a poll costs one atomic load, no
+/// system call. A subscriber that follows topics created later reads it to learn whether
+/// the domain changed since it last matched its pattern.
+#[derive(Debug)]
+pub(crate) struct EpochView {
+    table: BellTable,
+}
+
+impl EpochView {
+    /// Map the registry table of the domain in `directory`.
+    ///
+    /// # Errors
+    /// [`PortError::Backend`] as [`open_table`].
+    pub(crate) fn open(directory: &Path) -> Result<Self, PortError> {
+        let (_file, table) = open_table(directory)?;
+        Ok(Self { table })
+    }
+
+    /// The epoch while no writer is changing the domain; `None` while one is (odd epoch).
+    /// The domain changed since two reads that differ.
+    pub(crate) fn settled(&self) -> Option<u64> {
+        let epoch = word(&self.table, WORD_EPOCH).ok()?.load(Ordering::SeqCst);
+        (epoch % 2 == 0).then_some(epoch)
+    }
+}
+
 /// Run `read` on the domain in `directory` without the registry lock, until it ran while no
 /// writer changed the domain: the epoch was even, and the same, before and after. After
 /// [`UNLOCKED_READS`] tries it runs under the shared lock, so a stream of writers, or one

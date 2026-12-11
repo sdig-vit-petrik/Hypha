@@ -7,11 +7,12 @@
 //! cannot be read now holds back the later ports of its node, so a growable publisher's
 //! retired port drains before its successor (§6.5, #743).
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use hypha_core::port::stream::Stream;
-use hypha_core::port::{PortError, QosRequest, SchemaScope, TopicSpec, topic_matches_pattern};
+use hypha_core::port::{PortError, QosRequest, SchemaScope, TopicSpec};
 use hypha_sys::shm::ReadMapping;
 use hypha_wire::frame::{FrameHeader, TopicCode, message_bytes};
 
@@ -23,6 +24,7 @@ use crate::registry::{Access, Registry};
 use crate::ring::{Taken, take_in_order};
 use crate::segment::Segment;
 use crate::transport::Session;
+use follow::{Follow, Streams, selects};
 
 /// The steady clock now, in nanoseconds.
 pub(crate) fn steady_nanos() -> Result<u64, PortError> {
@@ -408,7 +410,7 @@ impl StreamReader {
 /// Reads samples from one topic.
 #[derive(Debug)]
 pub struct Subscriber {
-    streams: Vec<StreamReader>,
+    streams: Mutex<Streams>,
     /// True for a single stream or a topic's schema set; false for a pattern, which is polled.
     has_events: bool,
     /// The stream a set reads first next time, so each gets its turn.
@@ -513,15 +515,15 @@ impl Subscriber {
         let entry = add_entry(&registry, settings)?;
         drop(registry);
         Ok(Self {
-            streams: vec![StreamReader::new(entry)],
+            streams: Mutex::new(Streams { readers: vec![StreamReader::new(entry)], follow: None }),
             has_events: true,
             current: AtomicUsize::new(0),
         })
     }
 
     /// Every stream that matches `spec` now: of each topic its pattern matches, the stream
-    /// of its schema, or every stream when it reads every schema. Later streams are not
-    /// followed.
+    /// of its schema, or every stream when it reads every schema. A pattern joins later
+    /// streams at a receive after the registry changed; a topic does not.
     ///
     /// # Errors
     /// [`PortError::NotAvailable`] for a topic, not a pattern, with no stream; the error of a
@@ -533,14 +535,16 @@ impl Subscriber {
             SchemaScope::Every => None,
             SchemaScope::Stream(hash) => Some(hash),
         };
+        let follow = Follow::open(session, spec, own_schema)?;
+        let is_topic = follow.is_none();
         let registry = Registry::lock(session.directory(), Access::Write)?;
         let mut streams = Vec::new();
+        let mut tried = HashSet::new();
         for stream in candidate_streams(session.directory(), spec)? {
-            let selected = topic_matches_pattern(&spec.name, &stream.topic)
-                && own_schema.is_none_or(|hash| hash == stream.schema_hash);
-            if !selected {
+            if !selects(spec, own_schema, &stream) {
                 continue;
             }
+            tried.insert((stream.topic.clone(), stream.schema_hash));
             let settings = EntrySettings {
                 session,
                 stream,
@@ -559,25 +563,35 @@ impl Subscriber {
             }
         }
         drop(registry);
-        let is_topic = !spec.name.contains('*');
         if is_topic && streams.is_empty() {
             return Err(PortError::NotAvailable);
         }
+        let follow = follow.map(|follow| Follow { tried, ..follow });
         Ok(Self {
-            streams: streams.into_iter().map(StreamReader::new).collect(),
+            streams: Mutex::new(Streams {
+                readers: streams.into_iter().map(StreamReader::new).collect(),
+                follow,
+            }),
             has_events: is_topic,
             current: AtomicUsize::new(0),
         })
     }
 
-    /// Take the next sample, or `None` when none is pending. Never blocks.
+    /// Take the next sample, or `None` when none is pending. Never waits for a sample. A
+    /// wildcard first joins the matching streams created since its last match, when the
+    /// registry epoch moved; that takes the registry lock.
     ///
     /// # Errors
     /// [`PortError::BorrowLimit`] when samples of a port with pending data are all held.
     /// [`PortError::ResourceLimit`] when the system refuses the mapping of a publisher's pool
     /// (no memory, or `RLIMIT_MEMLOCK` under `HYPHA_MLOCK=1`); the next call tries again.
     pub fn try_receive(&self) -> Result<Option<Sample>, PortError> {
-        let count = self.streams.len();
+        let mut streams = locked(&self.streams);
+        let Streams { readers, follow } = &mut *streams;
+        if let Some(follow) = follow {
+            follow.join_new(readers);
+        }
+        let count = readers.len();
         if count == 0 {
             return Ok(None);
         }
@@ -585,7 +599,7 @@ impl Subscriber {
         let mut limited = false;
         for step in 0..count {
             let index = start.wrapping_add(step).checked_rem(count).unwrap_or(0);
-            let Some(stream) = self.streams.get(index) else { continue };
+            let Some(stream) = readers.get(index) else { continue };
             match stream.receive() {
                 Ok(sample) => {
                     self.current.store(index.wrapping_add(1), Ordering::Relaxed);
@@ -615,33 +629,48 @@ impl Subscriber {
     /// # Errors
     /// Never, in this transport; kept for the backends' common surface.
     pub fn publisher_count(&self) -> Result<usize, PortError> {
-        Ok(self.streams.iter().map(StreamReader::live_publishers).fold(0, usize::saturating_add))
+        Ok(locked(&self.streams)
+            .readers
+            .iter()
+            .map(StreamReader::live_publishers)
+            .fold(0, usize::saturating_add))
     }
 
     /// True while a publisher port is in the table of a stream this subscriber reads. A
     /// port of a dead node counts until a node reclaims it.
     #[must_use]
     pub fn has_publisher_ports(&self) -> bool {
-        self.streams.iter().any(|stream| stream.entry.control.publishers().next().is_some())
+        locked(&self.streams)
+            .readers
+            .iter()
+            .any(|stream| stream.entry.control.publishers().next().is_some())
     }
 
     /// The depth of this subscriber's queues.
     #[must_use]
     pub fn buffer_size(&self) -> usize {
-        self.streams.first().map_or(crate::qos::DEFAULT_MAX_DEPTH, |stream| stream.entry.depth)
+        locked(&self.streams)
+            .readers
+            .first()
+            .map_or(crate::qos::DEFAULT_MAX_DEPTH, |stream| stream.entry.depth)
     }
 
     /// The samples one publisher on each topic this subscriber follows can queue.
     #[must_use]
     pub fn topics_buffer_size(&self) -> usize {
-        self.streams.iter().map(|stream| stream.entry.depth).fold(0, usize::saturating_add)
+        locked(&self.streams)
+            .readers
+            .iter()
+            .map(|stream| stream.entry.depth)
+            .fold(0, usize::saturating_add)
     }
 
     /// The most samples this subscriber can hold queued: one queue of each stream's depth
     /// for each publisher the stream admits.
     #[must_use]
     pub fn queue_capacity(&self) -> usize {
-        self.streams
+        locked(&self.streams)
+            .readers
             .iter()
             .map(|stream| {
                 stream.entry.control.policy().max_publishers.saturating_mul(stream.entry.depth)
@@ -658,8 +687,8 @@ impl Subscriber {
         if !self.has_events {
             return Ok(Vec::new());
         }
-        Ok(self
-            .streams
+        Ok(locked(&self.streams)
+            .readers
             .iter()
             .map(|stream| crate::waitset::Listener::entry(Arc::downgrade(&stream.entry)))
             .collect())
@@ -670,14 +699,14 @@ impl Subscriber {
 impl Subscriber {
     /// Read the control segment and the subscriber slot of the first stream.
     pub(crate) fn with_entry<R>(&self, read: impl FnOnce(&Control, usize) -> R) -> Option<R> {
-        let entry = &self.streams.first()?.entry;
+        let entry = Arc::clone(&locked(&self.streams).readers.first()?.entry);
         Some(read(&entry.control, entry.index))
     }
 
     /// True once the first stream has mapped publisher port `id`: at a receive after the
     /// port joined the table.
     pub(crate) fn maps_port(&self, id: u64) -> bool {
-        self.streams.first().is_some_and(|stream| {
+        locked(&self.streams).readers.first().is_some_and(|stream| {
             locked(&stream.ports).readers.iter().any(|(reader, _)| reader.id == id)
         })
     }
@@ -760,5 +789,6 @@ impl Drop for Sample {
 /// A weak handle on a stream entry, for a listener.
 pub(crate) type EntryHandle = Weak<StreamEntry>;
 
+mod follow;
 #[cfg(test)]
 mod tests;

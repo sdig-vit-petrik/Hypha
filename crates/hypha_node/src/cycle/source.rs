@@ -67,9 +67,6 @@ pub(crate) struct CycleInputSource {
     pub(crate) undecodable: std::sync::atomic::AtomicU64,
     /// The undecodable line: at most once per 10 s.
     pub(crate) undecodable_logged: hypha_time::Throttle,
-    /// The receives of one simulated-time drain: every publisher queue of the input, plus
-    /// one. Fixed at creation.
-    pub(super) sim_drain_limit: usize,
     /// The node's round bound (`HyphaNode::visible_before`): in the lockstep a drain puts
     /// into the history only the frames sent before it. Zero is no bound.
     pub(super) visible_before: Arc<std::sync::atomic::AtomicU64>,
@@ -161,9 +158,10 @@ impl CycleInputSource {
         let sim = clock == DrainClock::Simulated;
         // One call takes everything queued when it starts: on host time one history depth;
         // under simulated time the queue of every publisher, so the progress reported
-        // after a drain covers every sample sent before it (replay-flow-control.md §4.2).
+        // after a drain covers every sample sent before it (replay-flow-control.md §4.2). A
+        // wildcard gains streams, so the queues are counted at each drain.
         let limit = if sim {
-            self.sim_drain_limit
+            subscriber.port.queue_capacity().saturating_add(1)
         } else {
             subscriber.port.buffer_size().saturating_add(1)
         };
@@ -436,8 +434,6 @@ fn add_input_source(
     checked: CheckedSource<'_>,
 ) -> HyphaInputSource {
     let CheckedSource { history, topic, mut input_sources } = checked;
-    let sim_drain_limit =
-        subscriber.as_deref().map_or(0, |s| s.port.queue_capacity().saturating_add(1));
     let inner = Arc::new(CycleInputSource {
         waitset: Arc::downgrade(&set.shared),
         created_on: set.id(),
@@ -450,7 +446,6 @@ fn add_input_source(
         open_loop: set.node().open_loop(),
         undecodable: std::sync::atomic::AtomicU64::new(0),
         undecodable_logged: hypha_time::Throttle::new(LOG_INTERVAL_NANOS),
-        sim_drain_limit,
         visible_before: Arc::clone(&set.node().visible_before),
         held: Mutex::new(std::collections::VecDeque::new()),
         latest_bindings: std::sync::atomic::AtomicUsize::new(0),

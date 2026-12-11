@@ -34,6 +34,10 @@ every 1 ms: about 1000 wakes a second and up to 1 ms latency. A literal topic do
 an idle run, so nodes that must stay idle subscribe to literal topics. A node of rate cycles
 wakes only at its rates and timers; with nothing due, a wait lasts at most 1 s.
 
+The poll also joins topics created after the subscription: when the registry epoch has
+moved since the last poll, it matches the pattern again (`docs/engineering-traps.md`). A poll
+whose epoch stood still reads one word and matches nothing.
+
 ## 9. Waiting
 
 The C++ SDK has no blocking read. The `WaitSet` is the wait.

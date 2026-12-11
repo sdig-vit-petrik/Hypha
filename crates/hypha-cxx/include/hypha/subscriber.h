@@ -44,7 +44,8 @@ class Node;
 /// on the topic instead.
 ///
 /// A topic with `*` is a pattern: `*` is a whole segment (`/a/*`), `**` only the last
-/// one (`/a/**`). It resolves once, at creation, to the topics that exist then.
+/// one (`/a/**`). It reads the topics that match when it is created, and those created later, which
+/// it joins at a receive after the registry changed.
 template <typename M>
 class Subscriber
 {

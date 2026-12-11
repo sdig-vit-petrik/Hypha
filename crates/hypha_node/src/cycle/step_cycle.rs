@@ -120,7 +120,6 @@ fn headless_source(history: Option<Arc<Mutex<CycleHistory>>>) -> Arc<CycleInputS
         open_loop: false,
         undecodable: AtomicU64::new(0),
         undecodable_logged: hypha_time::Throttle::new(super::source::LOG_INTERVAL_NANOS),
-        sim_drain_limit: 0,
         visible_before: Arc::new(AtomicU64::new(0)),
         held: Mutex::new(VecDeque::new()),
         latest_bindings: AtomicUsize::new(0),
