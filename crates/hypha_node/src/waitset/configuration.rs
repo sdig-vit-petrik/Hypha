@@ -189,8 +189,6 @@ fn control_service_name() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let ordinal = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
+    let nanos = crate::timeline::host_clock().try_wall().map_or(0, hypha_time::Time::nanos);
     format!("hypha/hk/waitset_ctl/{}_{nanos}_{ordinal}", std::process::id())
 }

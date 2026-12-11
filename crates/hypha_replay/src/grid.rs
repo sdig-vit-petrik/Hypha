@@ -17,7 +17,7 @@ use hypha_node::cycle::Cycle;
 use hypha_node::node::HyphaNode;
 use hypha_node::status::Error;
 use hypha_node::timeline::{
-    ClockTurn, CycleClock, Progression, StepRequest, StepRunner, observe_with_delta,
+    ClockTurn, CycleClock, Progression, StepRequest, StepRunner, host_clock, observe_with_delta,
 };
 
 /// The most steps a replay cycle runs in one `WaitSet` turn.
@@ -90,7 +90,7 @@ impl GridClock {
             Err(_) => return Err(steps.fail(Error::InvalidState)),
         };
         let steps = window_steps(window, period_nanos);
-        Ok(Some(Walk { window, steps, ran: 0, started: Instant::now() }))
+        Ok(Some(Walk { window, steps, ran: 0, started: host_clock().instant() }))
     }
 }
 
@@ -150,8 +150,8 @@ impl CycleClock for GridClock {
             self.walk = None;
             return ClockTurn::End(steps.fail(Error::InvalidState));
         };
-        let slice_is_over =
-            walk.ran >= MAX_STEPS_PER_TURN || walk.started.elapsed() >= STEP_SLICE_BUDGET;
+        let slice_is_over = walk.ran >= MAX_STEPS_PER_TURN
+            || host_clock().instant().saturating_duration_since(walk.started) >= STEP_SLICE_BUDGET;
         if walk.ran > 0 && slice_is_over {
             // Keep the deadlines after the first `ran` for the next turn.
             let first = nth_deadline(walk.window.first_nanos, period_nanos, walk.ran);

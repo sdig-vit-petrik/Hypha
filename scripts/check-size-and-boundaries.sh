@@ -4,6 +4,7 @@
 # Architectural boundary checks and file-size ratchets.
 # - No Rust source under crates/*/src/ may spawn OS threads.
 # - Environment-variable reads under crates/*/src/ stay in their designated files.
+# - hypha_node and hypha_replay read host clocks only through the timeline seam.
 # - File lengths stay under the cap for their category; existing files above the
 #   cap are pinned to a shrink-only ratchet so they cannot grow further.
 set -euo pipefail
@@ -18,6 +19,17 @@ thread_spawns="$(git grep -lE 'thread::(spawn|Builder)' -- 'crates/*/src/*' || t
 if [[ -n "$thread_spawns" ]]; then
   echo "FAIL: crates/*/src/ must not spawn OS threads (use WaitSet / apps/):" >&2
   echo "$thread_spawns" >&2
+  failures=$((failures + 1))
+fi
+
+# 1b. Host clocks are read through `hypha_node::timeline::host_clock()` alone, so one injected
+#     clock drives every time read of the node (#647). Only the seam's implementation reads them.
+clock_reads="$(git grep -nE '(Instant|SystemTime)::now\(|(^|[^[:alnum:]_])(steady_now|wall_now|try_wall_now)\(|\.elapsed\(\)' \
+  -- crates/hypha_node/src crates/hypha_replay/src ':!*/tests.rs' ':!*/tests/*' \
+  ':!crates/hypha_node/src/timeline.rs' || true)"
+if [[ -n "$clock_reads" ]]; then
+  echo "FAIL: host clock read outside hypha_node::timeline (use timeline::host_clock()):" >&2
+  echo "$clock_reads" >&2
   failures=$((failures + 1))
 fi
 

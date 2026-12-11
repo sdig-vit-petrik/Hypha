@@ -40,7 +40,10 @@ pub(crate) fn create_framework_subscriber(
         mode: AtomicU8::new(super::MODE_FRAMEWORK),
         attached: AtomicBool::new(false),
         validator: FrameValidator::new(Some(schema_hash)),
-        no_publisher_watch: NoPublisherWatch::new(Duration::ZERO, std::time::Instant::now()),
+        no_publisher_watch: NoPublisherWatch::new(
+            Duration::ZERO,
+            crate::timeline::host_clock().instant(),
+        ),
         rejection_report: hypha_time::Throttle::new(super::REJECTION_REPORT_NANOS),
         introspection: hypha_core::introspection::IntrospectionRow::new(
             introspection,

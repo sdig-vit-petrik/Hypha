@@ -269,7 +269,7 @@ pub(super) fn slow_since(
     subject: Subject<'_>,
     budget: CallbackBudget,
 ) -> bool {
-    let elapsed = started.elapsed();
+    let elapsed = crate::timeline::host_clock().instant().saturating_duration_since(started);
     if !hypha_core::dispatch::is_slow_callback(elapsed, budget.nanos) {
         return false;
     }

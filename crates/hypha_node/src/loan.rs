@@ -203,9 +203,8 @@ impl HyphaLoan {
         let inner = self.inner.take().ok_or(Error::InvalidArgument)?;
         let stamp = match self.transport_sent_nanos {
             Some(nanos) => nanos,
-            None => {
-                u64::try_from(hypha_time::steady_now().nanos()).map_err(|_| Error::InvalidState)?
-            }
+            None => u64::try_from(crate::timeline::host_clock().steady().nanos())
+                .map_err(|_| Error::InvalidState)?,
         };
         // Framework time on this thread: the time of the step or of the replayed callback
         // that sends, else the clock.

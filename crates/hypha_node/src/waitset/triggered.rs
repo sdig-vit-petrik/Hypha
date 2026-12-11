@@ -111,7 +111,10 @@ impl<'a> CallbackDispatcher<'a> {
         let (now, wall) = if sim {
             (now, 0)
         } else {
-            (hypha_time::steady_now().nanos(), hypha_time::wall_now().nanos())
+            {
+                let clock = crate::timeline::host_clock();
+                (clock.steady().nanos(), clock.wall().nanos())
+            }
         };
         let node = self.node;
         let cycle: &Cycle = self.cycle(state.cycle)?;
@@ -205,8 +208,9 @@ fn take_deadline(cycle: &Cycle, schedule: &mut TriggerSchedule, sim: bool) -> Re
         DeadlineRequest::Clear => None,
         DeadlineRequest::Set(framework) if sim => Some(framework),
         DeadlineRequest::Set(framework) => {
-            let ahead = framework.checked_sub(hypha_time::wall_now().nanos());
-            let steady = hypha_time::steady_now().nanos();
+            let clock = crate::timeline::host_clock();
+            let ahead = framework.checked_sub(clock.wall().nanos());
+            let steady = clock.steady().nanos();
             Some(ahead.and_then(|ahead| steady.checked_add(ahead)).ok_or(Error::InvalidArgument)?)
         }
     };
