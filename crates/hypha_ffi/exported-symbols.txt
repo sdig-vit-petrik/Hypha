@@ -94,9 +94,8 @@ T hypha_step_cycle_sent_count
 T hypha_step_cycle_sent_message
 T hypha_step_cycle_set_input
 T hypha_subscribe_typed
-T hypha_subscriber_counters
 T hypha_subscriber_destroy
-T hypha_subscriber_missing_sequences
+T hypha_subscriber_state
 T hypha_subscriber_topic
 T hypha_topic_validate_public_name
 T hypha_waitset_attach_subscription

@@ -103,8 +103,8 @@ pub use node::{
 };
 
 pub use endpoint_types::{
-    HyphaPublisherOptions, HyphaQos, HyphaSampleIdentity, HyphaSubscriberCounters,
-    HyphaSubscriberOptions,
+    HyphaInputCapture, HyphaInputLoss, HyphaInputState, HyphaInputTransport, HyphaPublisherOptions,
+    HyphaQos, HyphaSampleIdentity, HyphaSubscriberOptions,
 };
 pub use hypha_node::publisher::HyphaPublisher;
 pub use hypha_node::subscriber::HyphaSubscriber;
@@ -121,8 +121,7 @@ pub use step_cycle::{
     hypha_step_cycle_sent_message, hypha_step_cycle_set_input,
 };
 pub use subscriber::{
-    hypha_subscribe_typed, hypha_subscriber_counters, hypha_subscriber_destroy,
-    hypha_subscriber_missing_sequences, hypha_subscriber_topic,
+    hypha_subscribe_typed, hypha_subscriber_destroy, hypha_subscriber_state, hypha_subscriber_topic,
 };
 pub use value_types::{
     HyphaConfigValue, HyphaLogLevel, HyphaLogModule, HyphaNodeCheck, HyphaNumberConstraint,

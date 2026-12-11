@@ -87,7 +87,7 @@ fuzz_target!(|input: &[u8]| {
     let counted = stats.invalid_frame
         + stats.corrupt_payload
         + stats.schema_mismatch
-        + stats.sequence_gap;
+        + stats.not_newer;
     assert_eq!(counted, refused, "{stats:?}");
 });
 

@@ -72,8 +72,8 @@ fn a_late_subscriber_of_a_latched_topic_gets_the_last_latched_frame_once() {
 
     assert_eq!(total.refused, 0, "a repeated latched frame was refused");
     assert_eq!(total.accepted, 1, "the latch keeps one sample, and it arrives once");
-    let counters = subscriber.counters().read();
-    assert_eq!(counters.sequence_gap, 0, "a repeated latched frame is a rejection");
+    let counters = subscriber.state().read().transport;
+    assert_eq!(counters.not_newer, 0, "a repeated latched frame is a rejection");
     assert_eq!(counters.invalid_frame, 0);
     assert_eq!(counters.corrupt_payload, 0);
     assert_eq!(counters.schema_mismatch, 0);

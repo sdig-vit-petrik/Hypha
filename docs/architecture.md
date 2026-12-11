@@ -191,7 +191,7 @@ thin wrapper around a safe function of `hypha_node` of the same name without the
 `hypha_node/src/status.rs` is the one mapping to a status. An entry point that
 only releases a handle or reads one value has no such function: it drops the
 handle or calls the method (`hypha_publisher_destroy`, `hypha_subscriber_destroy`, `hypha_loan_drop`,
-`hypha_subscriber_missing_sequences`). A call that takes
+`hypha_subscriber_topic`). A call that takes
 ownership receives the `Box` or `Arc` and gives it back with the error, so a
 refused call leaves the handle to the caller.
 `HyphaWaitSet` is `Send` by its fields, without an `unsafe impl` (a `WaitSet` is not

@@ -54,15 +54,15 @@ class RawSubscriber
     /// @throws std::runtime_error when the library refuses the read.
     uint64_t missingSequences() const
     {
-        return this->held ? this->held->missingSequences() : 0U;
+        return this->state().loss.sequence;
     }
 
-    /// @brief The counters of this subscriber, as Subscriber::metrics(). All zero for a
+    /// @brief The state of this subscriber, as Subscriber::state(). All zero for a
     ///        default-constructed subscriber.
     /// @throws std::runtime_error when the library refuses the read.
-    SubscriberMetrics metrics() const
+    InputState state() const
     {
-        return this->held ? this->held->counters() : SubscriberMetrics{};
+        return this->held ? this->held->state() : InputState{};
     }
 
   private:

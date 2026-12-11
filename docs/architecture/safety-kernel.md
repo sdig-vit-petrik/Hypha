@@ -71,7 +71,7 @@ A module-level cut may also move code out. These are candidates, not verdicts: t
 | `hypha_node_create`, `_destroy`, `_name`, `_ok`, `_shutdown`, `_set_checks`, `_state`, `hypha_publish_with_qos`, `hypha_publisher_destroy`, `_subscriber_count`, `hypha_topic_validate_public_name` | 11 | kernel | keep | #650 may change the QoS options; needs the owner's approval |
 | `hypha_list_nodes`, `hypha_list_topics` | 2 | SDK | remove | #668 |
 | `hypha_step_cycle_*` | 10 | test | remove | #663, #669 |
-| `hypha_subscribe_typed`, `hypha_subscriber_*` | 5 | kernel | keep, two exceptions | #659 |
+| `hypha_subscribe_typed`, `hypha_subscriber_*` | 4 | kernel | keep | #659 step 2a: `hypha_subscriber_state` replaced the counters and the missing-sequences read |
 | `hypha_node_default_waitset`, `hypha_waitset_*` | 6 | kernel | keep, two exceptions | #666 |
 
 Exceptions, one by one:
@@ -84,8 +84,6 @@ Exceptions, one by one:
 | `hypha_cycle_create` | change | Loses the step callback and its release function (#667) |
 | `hypha_cycle_binding` | remove | The state record replaces it (#659) |
 | `hypha_cycle_health` | change | Its record merges into the state record (#659) |
-| `hypha_subscriber_counters` | remove | The state record replaces it (#659) |
-| `hypha_subscriber_missing_sequences` | change | One loss count per input, with a cause (#659) |
 | `hypha_waitset_attach` | remove | Typed attach calls with no callback replace it (#666) |
 | `hypha_waitset_run` | remove | C++ loops over `hypha_waitset_next` and `hypha_waitset_done`. #666 does not name it; with no callback left it has nothing to run |
 

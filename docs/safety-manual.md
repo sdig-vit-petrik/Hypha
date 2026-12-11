@@ -95,7 +95,7 @@ when a function has no mark or two, or when a marked function no longer exists.
 | Time | subset | `hypha_clock_now_nanos` `hypha_clock_steady_now_nanos` `hypha_clock_is_sim_time` |
 | Node | subset | `hypha_node_create` `hypha_node_destroy` `hypha_node_name` `hypha_node_ok` `hypha_node_shutdown` `hypha_node_state` `hypha_topic_validate_public_name` |
 | Publisher and loans | subset | `hypha_publish_with_qos` `hypha_publisher_destroy` `hypha_publisher_subscriber_count` `hypha_publisher_loan_frame` `hypha_publisher_reserve_frame` `hypha_loan_shrink` `hypha_loan_send` `hypha_loan_drop` |
-| Subscriber | subset | `hypha_subscribe_typed` `hypha_subscriber_counters` `hypha_subscriber_missing_sequences` `hypha_subscriber_topic` `hypha_subscriber_destroy` |
+| Subscriber | subset | `hypha_subscribe_typed` `hypha_subscriber_state` `hypha_subscriber_topic` `hypha_subscriber_destroy` |
 | WaitSet | subset | `hypha_node_default_waitset` `hypha_waitset_attach_subscription` `hypha_waitset_attach_timer` `hypha_waitset_detach` `hypha_waitset_next` `hypha_waitset_done` `hypha_waitset_request_stop` `hypha_waitset_request_failure` |
 | Cycle registration | subset | `hypha_cycle_create` `hypha_cycle_bind_input` `hypha_cycle_bind_input_supervision` `hypha_cycle_bind_output` `hypha_cycle_set_trigger` `hypha_cycle_commit` `hypha_cycle_destroy` `hypha_input_source_create` `hypha_input_source_destroy` |
 | Cycle step: inputs | subset | `hypha_cycle_image_sample` `hypha_cycle_image_held` `hypha_cycle_image_alive` `hypha_cycle_image_binding` `hypha_cycle_image_reject_sample` |
@@ -152,7 +152,7 @@ effect and the measure of each fault are in [failure-analysis.md](failure-analys
 | A send cannot be accepted | FM-01, FM-02, FM-93 | The call returns at once with `PoolExhausted`, `TooLarge` or `ResourceLimit`; in a cycle the iteration fails | Treat it as a defined case (AoU-05) |
 | A step or its outputs fail | FM-05, FM-06 | The iteration or the run fails; no output of a failed step is sent, and outputs sent before a failed send are not withdrawn | Send values that must be consistent in one message (AoU-11) |
 | A frame is wrong | FM-10 to FM-14, FM-18, FM-20a, FM-96 | Nothing: the frame is refused and counted in the subscriber's integrity counters | Read the counters and treat growth as a finding (AoU-04) |
-| A frame is lost | FM-15, FM-34 | The next frame; `hypha_subscriber_missing_sequences` and the cycle's discard counts grow | Size queues and budgets so that a loss is a fault (AoU-07) |
+| A frame is lost | FM-15, FM-34 | The next frame; `loss.sequence` of `hypha_subscriber_state` and the cycle's discard counts grow | Size queues and budgets so that a loss is a fault (AoU-07) |
 | An input is late or silent | FM-16, FM-17, FM-19, FM-73, FM-95, FM-101, FM-104, FM-106 | The verdict `Stale` or `NeverArrived`, or a stagnant input; a read reports the value unavailable | Read the verdict before the value (AoU-02, AoU-03) |
 | A period is missed | FM-33, FM-104, FM-111 | The missed count of the timer or cycle | Watch the counts (AoU-04); a watchdog outside covers lateness (AoU-01) |
 | A callback fails | FM-30 | The C++ SDK logs a throwing callback and fails the run with `Panic`; a cycle step counts its failure in `Cycle::health()` | Watch the run's status, the log and the cycle's count (AoU-04) |

@@ -9,14 +9,14 @@ struct Integrity {
     invalid_frame: u64,
     corrupt_payload: u64,
     schema_mismatch: u64,
-    sequence_gap: u64,
+    not_newer: u64,
 }
 
 fn assert_no_rejections(stats: &Integrity, context: &str) {
     assert_eq!(stats.invalid_frame, 0, "{context}: invalid_frame");
     assert_eq!(stats.corrupt_payload, 0, "{context}: corrupt_payload");
     assert_eq!(stats.schema_mismatch, 0, "{context}: schema_mismatch");
-    assert_eq!(stats.sequence_gap, 0, "{context}: sequence_gap");
+    assert_eq!(stats.not_newer, 0, "{context}: not_newer");
 }
 
 struct Fixture {
@@ -43,12 +43,12 @@ impl Fixture {
     }
 
     fn stats(&self) -> Integrity {
-        let counters = self.subscriber.counters().read();
+        let counters = self.subscriber.state().read().transport;
         Integrity {
             invalid_frame: counters.invalid_frame,
             corrupt_payload: counters.corrupt_payload,
             schema_mismatch: counters.schema_mismatch,
-            sequence_gap: counters.sequence_gap,
+            not_newer: counters.not_newer,
         }
     }
 }

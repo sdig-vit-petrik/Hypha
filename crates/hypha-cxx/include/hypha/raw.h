@@ -144,13 +144,33 @@ struct TopicInfo
     size_t      subscribers{0};  ///< Subscribers outside this process's node.
 };
 
-/// @brief The counters of one subscriber, read one by one, not at one instant. Each but
-///        `loanBudget` and `loanHeld` only grows, and wraps.
-struct SubscriberMetrics
+/// @brief Samples one input lost, by cause. Every count wraps.
+struct InputLoss
+{
+    /// Samples overwritten in the history before the input examined them.
+    uint64_t overflow{0};
+    /// Samples discarded by a queued work policy, newest-only passes included.
+    uint64_t workLimit{0};
+    /// Samples the transport lost, from sequence gaps: the frames a subscriber lost before it
+    /// read them, a queue overflow among them.
+    uint64_t sequence{0};
+
+    /// @brief Every sample the input never delivered.
+    constexpr uint64_t total() const
+    {
+        return this->overflow + this->workLimit + this->sequence;
+    }
+
+    bool operator==(const InputLoss&) const = default;
+};
+
+/// @brief What the transport of one input counted, read one by one and not at one instant.
+///        Each counter but `loanBudget` and `loanHeld` only grows, and wraps.
+struct InputTransport
 {
     /// Frames refused because their sequence was not newer than the last accepted one of
-    /// their publisher.
-    uint64_t sequenceGap{0};
+    /// their publisher. A lost frame is not one: it counts in InputLoss::sequence.
+    uint64_t notNewer{0};
     /// Frames whose layout is not a hypha frame.
     uint64_t invalidFrame{0};
     /// Frames whose CRC-32C does not match.
@@ -165,7 +185,20 @@ struct SubscriberMetrics
     /// Owning receives refused because the budget was full.
     uint64_t loanRefused{0};
 
-    bool operator==(const SubscriberMetrics&) const = default;
+    bool operator==(const InputTransport&) const = default;
+};
+
+/// @brief The state of one input, as Subscriber::state() reads it.
+struct InputState
+{
+    /// The samples the input never delivered.
+    InputLoss loss;
+    /// Samples rejected because they were older than the silence limit.
+    uint64_t ageRejections{0};
+    /// The counters of the input's subscriber.
+    InputTransport transport;
+
+    bool operator==(const InputState&) const = default;
 };
 
 }  // namespace hypha

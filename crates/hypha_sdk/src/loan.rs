@@ -117,14 +117,14 @@ impl RawSubscriber {
         self.subscriber.validator_sent_before_first()
     }
 
-    /// A handle to this subscriber's counters. It stays readable after the subscriber
+    /// A handle that reads this subscriber's state. It stays readable after the subscriber
     /// moved into a [`crate::WaitSet`] attachment, and while the subscriber lives
     /// it reads the same counts as [`RawSubscriber::missing_sequences`] and
-    /// [`SubscriberCounters::read`]. It keeps the subscriber's counts alive, not the
+    /// [`SubscriberState::read`]. It keeps the subscriber's counts alive, not the
     /// subscription: after a detach it reads the final counts.
     #[must_use]
-    pub fn counters(&self) -> SubscriberCounters {
-        SubscriberCounters { subscriber: Arc::clone(&self.subscriber) }
+    pub fn state(&self) -> SubscriberState {
+        SubscriberState { subscriber: Arc::clone(&self.subscriber) }
     }
 
     /// Counts the publishers currently connected to this subscriber's topic.
@@ -137,26 +137,26 @@ impl RawSubscriber {
     }
 }
 
-/// The counters of one [`RawSubscriber`], readable from any thread while the
+/// A reader of the state of one [`RawSubscriber`], usable from any thread while the
 /// subscriber itself is owned elsewhere, such as by a [`crate::WaitSet`].
 #[derive(Clone)]
-pub struct SubscriberCounters {
+pub struct SubscriberState {
     subscriber: Arc<ffi::HyphaSubscriber>,
 }
 
-impl SubscriberCounters {
+impl SubscriberState {
     /// The subscriber's missing-sequence count, as [`RawSubscriber::missing_sequences`].
     #[must_use]
     pub fn missing_sequences(&self) -> u64 {
         self.subscriber.missing_sequences()
     }
 
-    /// The frames the subscriber refused, by reason, and its loan budget, as
-    /// `hypha_subscriber_counters` reads them. Each counter is read atomically, the eight not
-    /// at one instant.
+    /// The state of the subscriber, as `hypha_subscriber_state` reads it: its losses by
+    /// cause, and the frames it refused with its loan budget under `transport`. Each
+    /// counter is read atomically, the whole not at one instant.
     #[must_use]
-    pub fn read(&self) -> hypha_node::Transport {
-        ffi::subscriber_counters(&self.subscriber)
+    pub fn read(&self) -> hypha_node::InputState {
+        ffi::subscriber_state(&self.subscriber)
     }
 }
 

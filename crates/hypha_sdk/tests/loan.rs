@@ -19,8 +19,8 @@ fn loan_round_trip_reports_payload_and_identity() {
     let identity = sample.identity().expect("identity");
     assert_eq!(identity.topic, "/rust/loan");
     assert!(identity.transport_sent_nanos > 0);
-    assert_eq!(subscriber.counters().read().loan_budget, 2);
-    assert_eq!(subscriber.counters().read().loan_held, 1);
+    assert_eq!(subscriber.state().read().transport.loan_budget, 2);
+    assert_eq!(subscriber.state().read().transport.loan_held, 1);
     drop(sample);
-    assert_eq!(subscriber.counters().read().loan_held, 0);
+    assert_eq!(subscriber.state().read().transport.loan_held, 0);
 }

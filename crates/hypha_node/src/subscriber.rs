@@ -493,14 +493,14 @@ pub fn subscriber_receive(
     }
 }
 
-/// The counters of one subscriber, as `hypha_subscriber_counters` writes them: seven
-/// `uint64_t`, 56 bytes, owned by the caller, with nothing to destroy. Every counter but
-/// `loan_budget` and `loan_held` only grows, and wraps.
+/// The transport counters of one subscriber, as `hypha_subscriber_state` writes them in
+/// `HyphaInputState.transport`. Every counter but `loan_budget` and `loan_held` only grows,
+/// and wraps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Transport {
-    /// `sequence_gap`: frames refused because their sequence was not newer
+    /// `not_newer`: frames refused because their sequence was not newer
     /// than the last accepted one of their publisher. A lost frame is not one.
-    pub sequence_gap: u64,
+    pub not_newer: u64,
     /// `invalid_frame`: frames whose layout is not an hypha frame.
     pub invalid_frame: u64,
     /// `corrupt_payload`: frames whose CRC-32C does not match.
@@ -529,7 +529,7 @@ impl Transport {
 pub fn subscriber_counters(endpoint: &HyphaSubscriber) -> Transport {
     let validation = endpoint.validator.stats();
     Transport {
-        sequence_gap: validation.sequence_gap,
+        not_newer: validation.not_newer,
         invalid_frame: validation.invalid_frame,
         corrupt_payload: validation.corrupt_payload,
         schema_mismatch: validation.schema_mismatch,

@@ -577,20 +577,15 @@ static ROWS: &[Row] = rows! {
             INVALID
         );
     }
-    hypha_subscriber_counters => |live| {
-        let mut out = HyphaSubscriberCounters { loan_budget: 7, ..HyphaSubscriberCounters::default() };
-        assert_eq!(unsafe { hypha_subscriber_counters(null(), &raw mut out) }, INVALID);
-        assert_eq!(out.loan_budget, 7, "a refused call writes nothing");
-        assert_eq!(unsafe { hypha_subscriber_counters(live.subscriber, null_mut()) }, INVALID);
-    }
-    hypha_subscriber_missing_sequences => |live| {
-        let mut count = u64::MAX;
-        assert_eq!(unsafe { hypha_subscriber_missing_sequences(null(), &raw mut count) }, INVALID);
-        assert_eq!(count, u64::MAX, "a refused call writes nothing");
-        assert_eq!(
-            unsafe { hypha_subscriber_missing_sequences(live.subscriber, null_mut()) },
-            INVALID
-        );
+    hypha_subscriber_state => |live| {
+        let mut out = HyphaInputState {
+            size: u32::try_from(size_of::<HyphaInputState>()).expect("small"),
+            age_rejections: 7,
+            ..HyphaInputState::default()
+        };
+        assert_eq!(unsafe { hypha_subscriber_state(null(), &raw mut out) }, INVALID);
+        assert_eq!(out.age_rejections, 7, "a refused call writes nothing");
+        assert_eq!(unsafe { hypha_subscriber_state(live.subscriber, null_mut()) }, INVALID);
     }
     hypha_subscriber_topic => |live| {
         assert_eq!(unsafe { hypha_subscriber_topic(null(), null_mut(), 0, &mut 0) }, INVALID);

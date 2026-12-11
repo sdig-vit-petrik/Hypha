@@ -90,14 +90,16 @@ class Subscriber
     /// @throws std::runtime_error when the library refuses the read.
     uint64_t missingSequences() const
     {
-        return this->handle ? this->handle->missingSequences() : 0U;
+        return this->state().loss.sequence;
     }
 
-    /// @brief The counters of this subscriber. Any thread may read them while the node runs.
+    /// @brief The state of this subscriber: its losses by cause and the counters of its
+    ///        transport. Any thread may read it while the node runs. All zero for a disabled
+    ///        subscriber.
     /// @throws std::runtime_error when the library refuses the read.
-    SubscriberMetrics metrics() const
+    InputState state() const
     {
-        return this->handle ? this->handle->counters() : SubscriberMetrics{};
+        return this->handle ? this->handle->state() : InputState{};
     }
 
   private:

@@ -43,15 +43,20 @@ its own.
 
 A C or C++ program reads a cycle's counters with `hypha_cycle_health` (`Cycle::health()`),
 its input and log counters in its `~/state` record (`hypha_node_state`,
-`hypha::nodeState()`) and a subscriber's with `hypha_subscriber_counters`. The Rust SDK
-reads a subscriber's with `RawSubscriber::counters().read()`. The node's callback counts
+`hypha::nodeState()`) and a subscriber's with `hypha_subscriber_state`. The Rust SDK
+reads a subscriber's with `RawSubscriber::state().read()`. The node's callback counts
 reach a program only as log lines (#510).
 
-`hypha_subscriber_counters` writes the seven subscriber counters as one
-`HyphaSubscriberCounters` struct (one `uint64_t` each, owned by the caller), so the C, C++
-and Rust numbers cannot differ. Any thread may read it, also during a run that dispatches
-the subscriber. `sequence_gap` counts refused duplicate or reordered frames; a lost frame
-is counted by `hypha_subscriber_missing_sequences`. `loan_budget` is the effective
+`hypha_subscriber_state` writes the state of a subscriber as one `HyphaInputState` struct,
+owned by the caller, so the C, C++ and Rust numbers cannot differ. The caller sets its
+first field, `size`, to `sizeof(HyphaInputState)`; the library checks it exactly and
+refuses any other value with `InvalidArgument`. Any thread may read it, also during a run
+that dispatches the subscriber. A subscriber has no capture: `has_capture` and
+`age_rejections` are 0. `loss` counts the samples the subscriber never delivered, by cause;
+for a subscriber only `loss.sequence` is nonzero, the frames it lost before it read them.
+`transport` holds the seven transport counters, one `uint64_t` each. `transport.not_newer`
+counts refused duplicate or reordered frames; a lost frame is counted in `loss.sequence`.
+`loan_budget` is the effective
 per-subscriber budget of owning samples, or for a subscriber a `WaitSet` dispatches, of
 deliveries its callbacks keep (1); `loan_held` is the number of samples the subscriber
 holds; `loan_refused` counts receives, or keeps of a delivery, refused because the budget
@@ -230,9 +235,9 @@ frame for these conditions:
 | `payload_len` longer than the sample's slice | `CorruptPayload` |
 | Sequence that is not newer than the last one from its publisher | `SequenceGap` |
 
-Every refusal is counted. The subscriber's counters (`hypha_subscriber_counters`) read the
-refusals. The forward gaps that the receiver accepts are counted by
-`hypha_subscriber_missing_sequences`.
+Every refusal is counted. The subscriber's `transport` counters (`hypha_subscriber_state`)
+read the refusals. The forward gaps that the receiver accepts are counted in
+`loss.sequence` of the same state.
 
 A publisher never stops for lack of sequence numbers: after the maximum
 value the sequence wraps to zero. The receiver therefore measures "newer"
@@ -246,7 +251,7 @@ what the code does. It is not a residual-risk argument.
 | Threat | Defense | Limit |
 |---|---|---|
 | Corruption | CRC-32C over the header fields, the latch flag and the payload. | Residual error probability is not assessed. |
-| Loss | Sequence counter. | The receiver checks order modulo 2^64, not continuity. A forward gap is accepted. Its count is read through `hypha_subscriber_missing_sequences`, which misses a loss before the first accepted frame of a publisher that existed when the subscriber was created. |
+| Loss | Sequence counter. | The receiver checks order modulo 2^64, not continuity. A forward gap is accepted. Its count is read as `loss.sequence` of `hypha_subscriber_state`, which misses a loss before the first accepted frame of a publisher that existed when the subscriber was created. |
 | Duplication | Per-publisher sequence. | A repeated or older sequence from a known publisher is refused. A subscription tracks the 4096 publishers that sent most recently, so its memory stays bounded while publishers restart for years. A publisher that stayed silent while 4096 others sent is forgotten, and its next frame is accepted as its first. |
 | Insertion, wrong address | Publisher id and sequence are inside the CRC, and the CRC starts from the topic code: a frame of another topic is refused. | No publisher allow-list and no authentication. Two topics share a code with a probability of 2^-32. |
 | Delay | Host monotonic send time and each input binding's maximum age at capture. | Transport age only. Both ends must share one host. |
@@ -351,7 +356,7 @@ its owner, and releases it when it returns; a run holds the claim from its first
 another thread starts while one holds the claim returns `InvalidState` and changes
 nothing, so two threads never use one `WaitSet` at once undetected: a run started while
 another thread is inside a call is a refused run, not undefined behaviour. Any thread may also call
-`hypha_subscriber_counters` while a run goes on.
+`hypha_subscriber_state` while a run goes on.
 
 During a run, the thread that runs it may attach and detach registrations, and create,
 configure and destroy cycles and input sources, between two calls of `hypha_waitset_next`
