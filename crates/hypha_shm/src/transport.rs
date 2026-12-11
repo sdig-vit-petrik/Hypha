@@ -218,6 +218,12 @@ impl Transport {
         Ok(GraphWatch { session: Arc::clone(&self.session), doorbell, seen })
     }
 
+    /// The epoch of the domain graph: it moves when an endpoint comes or goes.
+    #[must_use]
+    pub fn graph_epoch(&self) -> u64 {
+        self.session.graph_epoch()
+    }
+
     /// Hand the last sample of each latched topic to the subscribers that joined since the
     /// last call, and wake them.
     pub fn replay_latched(&self) {

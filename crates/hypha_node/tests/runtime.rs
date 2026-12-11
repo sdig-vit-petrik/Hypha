@@ -18,6 +18,8 @@ mod cycle_rules;
 mod cycle_steps;
 #[path = "runtime/cycle_wakeups.rs"]
 mod cycle_wakeups;
+#[path = "runtime/executor.rs"]
+mod executor;
 #[path = "runtime/in_place.rs"]
 mod in_place;
 #[path = "runtime/loans.rs"]
