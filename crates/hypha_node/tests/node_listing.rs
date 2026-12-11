@@ -2,13 +2,14 @@
 //! C string cannot carry. This is its own test binary: the domain is read once per process.
 
 use hypha_node::safe;
+use hypha_node::timeline::HostOnly;
 
 #[test]
 fn a_node_file_with_a_nul_byte_in_its_name_or_executable_is_left_out_of_the_listing() {
     let domain = format!("t_node_listing_{}", std::process::id());
     hypha_testkit::set_env("HYPHA_DOMAIN", &domain);
     let name = hypha_testkit::unique_name("listed");
-    let node = safe::node_create(&name, None, None).expect("a node");
+    let node = safe::node_create(&HostOnly, &name, None, None).expect("a node");
     let nodes = std::path::Path::new(hypha_shm::domain::SHARED_MEMORY_ROOT)
         .join(format!("hypha-{domain}"))
         .join("nodes");

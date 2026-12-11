@@ -48,6 +48,8 @@ pub(crate) struct CycleInputSource {
     pub(crate) waitset: Weak<WaitSetShared>,
     /// The `WaitSet` that created this source.
     pub(crate) created_on: crate::waitset::WaitSetId,
+    /// The host clocks of the node that owns the `WaitSet`.
+    pub(super) clock: &'static dyn crate::timeline::HostClock,
     /// The receiver this source drains, owned here. `None` for an unwired input.
     pub(crate) subscriber: Option<Arc<HyphaSubscriber>>,
     pub(crate) history: Option<Arc<Mutex<hypha_cycle::CycleHistory>>>,
@@ -290,7 +292,7 @@ impl CycleInputSource {
     /// Count a sample read in place that a drain copied out, and say so at most every 10 s.
     fn note_copied(&self) {
         let total = self.pins_copied.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let now = crate::subscriber::host_now_nanos();
+        let now = crate::subscriber::host_now_nanos(self.clock);
         if self.pins_copied_logged.due(now).is_some() {
             log::warn!(target: "hypha/cycle", "hypha: input '{}': a sample read in place was copied, to free a slot of its subscriber for the next (copied {} so far); the step takes fewer samples than arrive", self.topic, total.saturating_add(1));
         }
@@ -437,6 +439,7 @@ fn add_input_source(
     let inner = Arc::new(CycleInputSource {
         waitset: Arc::downgrade(&set.shared),
         created_on: set.id(),
+        clock: set.node().host_clock(),
         subscriber,
         history,
         topic,

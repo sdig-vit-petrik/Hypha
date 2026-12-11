@@ -138,9 +138,12 @@ impl WorkItem {
 }
 
 /// The delivery of one sample, which the dispatcher has validated.
-pub(super) fn sample_delivery(sample: &BackendSample) -> SampleDelivery<'_> {
+pub(super) fn sample_delivery<'a>(
+    sample: &'a BackendSample,
+    clock: &dyn crate::timeline::HostClock,
+) -> SampleDelivery<'a> {
     let header = sample.header().metadata;
-    let age = host_now_nanos().saturating_sub(header.transport_sent_nanos);
+    let age = host_now_nanos(clock).saturating_sub(header.transport_sent_nanos);
     SampleDelivery {
         payload: sample.payload(),
         identity: FrameIdentity {
@@ -312,7 +315,7 @@ impl CallbackDispatcher<'_> {
             // reaches the callback.
             let step = match subscriber.receive_validated() {
                 Ok(Some(sample)) => {
-                    let started = crate::timeline::host_clock().instant();
+                    let started = self.node.host_clock().instant();
                     return Some(WorkItem::Sample(SampleWork { attachment, sample, started }));
                 }
                 // A refused frame was taken from the queue, so valid traffic behind it
@@ -331,6 +334,7 @@ impl CallbackDispatcher<'_> {
     fn finish_sample(&mut self, work: SampleWork, result: CallbackAction) {
         let SampleWork { attachment, sample, started } = work;
         let budget = callback_budget(self.node.slow_callback_ms, None);
+        let clock = self.node.host_clock();
         let registration = self.find(attachment);
         let gone = registration.is_none();
         let slow = registration.is_some_and(|registration| {
@@ -339,7 +343,7 @@ impl CallbackDispatcher<'_> {
                 // COVERAGE: the sample came from a subscription, and a registration keeps its kind.
                 return false;
             };
-            slow_since(warnings, started, Subject::Topic(&subscriber.topic), budget)
+            slow_since(clock, warnings, started, Subject::Topic(&subscriber.topic), budget)
         });
         // The sample goes back to its queue before the batch counts it.
         drop(sample);
@@ -405,7 +409,7 @@ impl CallbackDispatcher<'_> {
             }
             match entry {
                 Due::Timer { attachment, missed } => {
-                    let started = crate::timeline::host_clock().instant();
+                    let started = self.node.host_clock().instant();
                     return Ok(Some(WorkItem::Timer(TimerWork { attachment, missed, started })));
                 }
                 Due::Cycle(attachment) => self.core.state.set_active(Active::Clock(attachment)),
@@ -436,12 +440,12 @@ impl CallbackDispatcher<'_> {
             ClockTurn::End(decision) => Err(decision),
             ClockTurn::Step(StepRequest::Replay { deadline_nanos }) => {
                 let call = StepCall::Replay { deadline_nanos };
-                Ok(Some(Self::open_step(attachment, cycle, call, StepFrom::Clock, None)))
+                Ok(Some(self.open_step(attachment, cycle, call, StepFrom::Clock, None)))
             }
             ClockTurn::Step(StepRequest::Host { deadline_nanos, missed_periods, period_nanos }) => {
                 let call = StepCall::Host { scheduled_nanos: deadline_nanos, missed_periods };
                 let item =
-                    Self::open_step(attachment, cycle, call, StepFrom::Clock, Some(period_nanos));
+                    self.open_step(attachment, cycle, call, StepFrom::Clock, Some(period_nanos));
                 Ok(Some(item))
             }
         }
@@ -461,7 +465,7 @@ impl CallbackDispatcher<'_> {
             Err(status) => Err(fail_with(attachment, status)),
             Ok(Some((cycle, call))) => {
                 let from = StepFrom::Trigger { sim };
-                Ok(Some(Self::open_step(attachment, cycle, call, from, None)))
+                Ok(Some(self.open_step(attachment, cycle, call, from, None)))
             }
             Ok(None) => self.triggered_end(attachment).map(|()| None),
         }
@@ -482,14 +486,15 @@ impl CallbackDispatcher<'_> {
 
     /// Begin one step of `cycle` and hand it out, timed from here when `period` is set.
     fn open_step(
+        &self,
         attachment: AttachmentId,
         cycle: &Cycle,
         call: StepCall,
         from: StepFrom,
         period: Option<i64>,
     ) -> WorkItem {
-        let timing = period.map(|period| (crate::timeline::host_clock().instant(), period));
-        let (refused, start) = match crate::cycle::step_begin(cycle, call) {
+        let timing = period.map(|period| (self.node.host_clock().instant(), period));
+        let (refused, start) = match crate::cycle::step_begin(self.set, cycle, call) {
             Ok(start) => (None, Some(start)),
             Err(action) => (Some(action), None),
         };
@@ -511,9 +516,10 @@ impl CallbackDispatcher<'_> {
         let result = refused.unwrap_or_else(|| crate::cycle::step_end(cycle, self.set, ran));
         if let Some((started, period)) = timing {
             let budget = callback_budget(self.node.slow_callback_ms, Some(period.unsigned_abs()));
+            let clock = self.node.host_clock();
             let subject = Subject::Cycle(cycle.name());
             let slow = self.find(attachment).is_some_and(|registration| {
-                slow_since(&mut registration.warnings, started, subject, budget)
+                slow_since(clock, &mut registration.warnings, started, subject, budget)
             });
             self.count_slow(u64::from(slow));
         }

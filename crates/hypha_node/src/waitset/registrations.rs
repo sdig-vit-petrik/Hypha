@@ -200,12 +200,12 @@ fn register(set: &HyphaWaitSet, request: Request) -> Result<(HyphaAttachmentId, 
                 set.is_running()
             };
             // The kind is fixed here (#282): a cycle runs at its rate, on the epoch grid when
-            // it is attached on simulated time, which the process's timeline source steps.
+            // it is attached on simulated time, which the node's timeline source steps.
             let target = match cycle {
                 None => Err(timer),
                 Some(cycle) => {
                     let clock: Box<dyn CycleClock> = if timer.is_grid() {
-                        crate::timeline::source().grid_clock(timer)?
+                        set.node().source.grid_clock(timer)?
                     } else {
                         Box::new(super::cycle_clock::HostRate::new(timer, run_anchored))
                     };
@@ -295,7 +295,7 @@ pub(crate) fn attach_triggered_cycle(
 }
 
 /// Attach the uncommitted cycle `cycle` of `set` as the driver of `/clock` that `setup`
-/// describes, with the clock the process's timeline source gives it.
+/// describes, with the clock the node's timeline source gives it.
 ///
 /// # Errors
 /// The status of the source, which refuses a driver without simulated time, or of the
@@ -305,7 +305,7 @@ pub(crate) fn attach_driver_cycle(
     cycle: &Cycle,
     setup: &crate::cycle::DriverSetup,
 ) -> Result<HyphaAttachmentId, Error> {
-    let (clock, wake) = crate::timeline::source().driver_clock(set, cycle, setup)?;
+    let (clock, wake) = set.node().source.driver_clock(set, cycle, setup)?;
     attach(set, Request::Cycle { cycle: cycle.id, clock, wake: Trigger::Periodic(wake) })
 }
 

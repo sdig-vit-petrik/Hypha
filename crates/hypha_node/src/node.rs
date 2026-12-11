@@ -33,6 +33,9 @@ pub struct HyphaNode {
     /// The node's own execution configuration, created on first use. Released before
     /// `transport` drops the underlying transport node.
     pub(crate) default_waitset: std::sync::Mutex<crate::waitset::WaitSetSlot>,
+    /// The source this node was created from. It says where the node's host clocks, its
+    /// timeline and the clocks of its simulated-time cycles come from.
+    pub(crate) source: &'static dyn crate::timeline::TimelineSource,
     /// Where the node's framework time comes from, and its part in a replay: its own
     /// `/clock` input and its progress publisher. Declared before `transport`, so its
     /// ports drop before the transport node.
@@ -146,6 +149,14 @@ fn log_error(cause: &hypha_log::LogError) -> Error {
 }
 
 impl HyphaNode {
+    /// The host clocks of this node, from its timeline source. Every read of the monotonic
+    /// or the wall clock in `hypha_node` and `hypha_replay` goes through it, or through a
+    /// copy an endpoint took at its creation.
+    #[must_use]
+    pub fn host_clock(&self) -> &'static dyn crate::timeline::HostClock {
+        self.source.host_clock()
+    }
+
     /// True while the node has not been asked to stop, by `hypha_node_shutdown` or by
     /// a SIGINT or SIGTERM of the process.
     pub(crate) fn is_running(&self) -> bool {
@@ -228,12 +239,18 @@ pub fn node_name(node: &HyphaNode) -> &str {
 /// `HYPHA_OPEN_LOOP=1` with it is a ROS-style open-loop playback (#102). `HYPHA_MLOCK=1`
 /// locks the process's memory first (`mlockall`, #590).
 ///
+/// `source` is the node's timeline source: it opens the node's timeline and supplies its host
+/// clocks and the clocks of its simulated-time cycles. One process should give all its nodes
+/// one source: the simulated clock of `hypha_time` is still the process's own, so a second
+/// source gets no clock of its own.
+///
 /// # Errors
 /// `InvalidArgument` for an invalid name, file, parameter, `HYPHA_USE_SIM_TIME`,
 /// `HYPHA_OPEN_LOOP` or `HYPHA_MLOCK`, for `HYPHA_MLOCK=1` where the system refuses the
 /// lock, or a set `HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`;
 /// `InvalidState` for a name an alive node holds; the transport's error otherwise.
 pub fn node_create(
+    source: &'static dyn crate::timeline::TimelineSource,
     name: &str,
     parameter_file: Option<&str>,
     config: Option<&crate::config::HyphaConfig>,
@@ -242,7 +259,6 @@ pub fn node_create(
     let config = node_config(parameter_file, config)?;
     let parameters = &*config;
     let parameter_path = config.parameter_file.as_deref();
-    let source = crate::timeline::source();
     let mode = source.mode()?;
     lock_memory_when_asked()?;
     let node_name = effective_node_name(name, parameters)?;
@@ -257,6 +273,7 @@ pub fn node_create(
         transport: &transport,
         introspection: &introspection,
         visible_before: &visible_before,
+        clock: source.host_clock(),
     };
     let timeline = source.open(mode, &setup)?;
     // Prepared here, not above: a prepared configuration holds the log's prepare gate
@@ -300,6 +317,7 @@ pub fn node_create(
         parameters: config,
         running: AtomicBool::new(true),
         default_waitset: std::sync::Mutex::new(crate::waitset::WaitSetSlot::Absent),
+        source,
         timeline,
         committed_cycles: std::sync::atomic::AtomicUsize::new(0),
         cycle_list: std::sync::Arc::default(),

@@ -111,6 +111,8 @@ fn headless_source(history: Option<Arc<Mutex<CycleHistory>>>) -> Arc<CycleInputS
         waitset: Weak::new(),
         // A fresh identity: no WaitSet owns a headless source.
         created_on: crate::waitset::WaitSetId::next(),
+        // No node, so the operating system's clocks.
+        clock: &crate::timeline::SystemClock,
         subscriber: None,
         history,
         topic: String::new(),

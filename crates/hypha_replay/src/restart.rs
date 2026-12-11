@@ -15,7 +15,7 @@ use crate::rules::replay_progress::ClockRead;
 
 use hypha_node::node::{HyphaNode, node_name};
 use hypha_node::status::Error;
-use hypha_node::timeline::{Received, host_clock};
+use hypha_node::timeline::Received;
 
 use crate::timeline::SimTimeline;
 
@@ -49,7 +49,8 @@ pub(crate) fn take_rewind() -> Option<u64> {
 /// cannot be applied.
 pub(crate) fn rejoin(timeline: &SimTimeline, node: &HyphaNode, after: u64) -> Result<(), Error> {
     let name = node_name(node);
-    let started = host_clock().instant();
+    let clock = node.host_clock();
+    let started = clock.instant();
     loop {
         if let Some(read) = clock_sent_after(timeline, after)? {
             timeline.record_read(read);
@@ -60,7 +61,7 @@ pub(crate) fn rejoin(timeline: &SimTimeline, node: &HyphaNode, after: u64) -> Re
             log::error!(target: "hypha", "hypha: '{name}' was asked to stop while it waited to rejoin the replay");
             return Err(Error::InvalidState);
         }
-        if host_clock().instant().saturating_duration_since(started) >= NAMED_START_TIMEOUT {
+        if clock.instant().saturating_duration_since(started) >= NAMED_START_TIMEOUT {
             log::error!(target: "hypha", "hypha: '{name}' restarted for a backward seek, but no new /clock came within {NAMED_START_TIMEOUT:?}");
             return Err(Error::Timeout);
         }

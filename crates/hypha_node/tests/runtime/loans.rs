@@ -6,7 +6,12 @@ use std::sync::Arc;
 
 use hypha_node::safe::{self, Error, HyphaLoan, HyphaPublisher, HyphaSubscriber};
 
-use crate::common::{Bus, send};
+use hypha_node::cycle::{Cycle, DriverSetup};
+use hypha_node::timeline::{
+    CycleClock, HostClock, HostOnly, NodeSetup, TimeMode, Timeline, TimelineSource,
+};
+
+use crate::common::{Bus, receive, send};
 
 /// The payload bound of the test publisher. A loan over it is refused as `TooLarge`.
 const BOUND: usize = 64;
@@ -123,7 +128,7 @@ fn concurrent_senders_on_one_publisher_deliver_all_frames_in_strict_sequence_ord
     const MD5: &str = "d9d213e8c146065ec958333c617eb1a6";
 
     let name = hypha_testkit::unique_name("concurrent_senders");
-    let node = safe::node_create(&name, None, None).expect("node");
+    let node = safe::node_create(hypha_replay::source(), &name, None, None).expect("node");
     let topic = format!("/{name}");
     let policy = QosPolicy::new("concurrent_deep", 4, 4, TOTAL);
     let publisher = Arc::new(
@@ -190,4 +195,68 @@ fn concurrent_senders_on_one_publisher_deliver_all_frames_in_strict_sequence_ord
     assert_eq!(subscriber.missing_sequences(), 0, "no sequence gap");
     drop((subscriber, publisher));
     safe::node_destroy(&node);
+}
+
+/// The monotonic reading of [`FixedSource`], in nanoseconds: far ahead of any real reading,
+/// because a transport subscriber skips the frames stamped before its own creation.
+const FIXED_NANOS: u64 = 9_000_000_000_000_000_000;
+
+/// A host clock that reads one monotonic time, whatever the host says.
+struct FixedClock;
+
+impl HostClock for FixedClock {
+    fn steady(&self) -> hypha_time::Time {
+        hypha_time::Time::from_nanos(i64::try_from(FIXED_NANOS).expect("an i64"))
+    }
+
+    fn try_wall(&self) -> Option<hypha_time::Time> {
+        Some(self.steady())
+    }
+
+    fn instant(&self) -> std::time::Instant {
+        std::time::Instant::now()
+    }
+}
+
+/// A source of host time alone whose host clock is [`FixedClock`].
+struct FixedSource;
+
+impl TimelineSource for FixedSource {
+    fn mode(&self) -> Result<TimeMode, Error> {
+        HostOnly.mode()
+    }
+
+    fn open(&self, mode: TimeMode, setup: &NodeSetup<'_>) -> Result<Box<dyn Timeline>, Error> {
+        HostOnly.open(mode, setup)
+    }
+
+    fn host_clock(&self) -> &dyn HostClock {
+        &FixedClock
+    }
+
+    fn grid_clock(&self, timer: hypha_core::timer::Timer) -> Result<Box<dyn CycleClock>, Error> {
+        HostOnly.grid_clock(timer)
+    }
+
+    fn driver_clock(
+        &self,
+        set: &safe::HyphaWaitSet,
+        cycle: &Cycle,
+        setup: &DriverSetup,
+    ) -> Result<(Box<dyn CycleClock>, std::time::Duration), Error> {
+        HostOnly.driver_clock(set, cycle, setup)
+    }
+}
+
+/// The node reads its host clock from the source it was created with (#647): the clock it
+/// reports, and the monotonic stamp its frames carry, are the source's.
+#[test]
+fn a_node_reads_the_host_clock_of_its_source() {
+    let bus = Bus::on_source("fixed_clock", &FixedSource);
+    assert_eq!(u64::try_from(bus.node.host_clock().steady().nanos()).expect("a u64"), FIXED_NANOS);
+    let (_, publisher, subscriber) = bus.topic(4);
+    send(&publisher, b"x");
+    let (payload, transport_sent_nanos, _) = receive(&subscriber).expect("the frame");
+    assert_eq!(payload, b"x");
+    assert_eq!(transport_sent_nanos, FIXED_NANOS);
 }

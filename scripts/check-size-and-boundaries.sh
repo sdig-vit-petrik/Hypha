@@ -22,13 +22,13 @@ if [[ -n "$thread_spawns" ]]; then
   failures=$((failures + 1))
 fi
 
-# 1b. Host clocks are read through `hypha_node::timeline::host_clock()` alone, so one injected
-#     clock drives every time read of the node (#647). Only the seam's implementation reads them.
+# 1b. Host clocks are read through `HyphaNode::host_clock()` (or a copy an endpoint took of it) alone,
+#     so one injected clock drives every time read of the node (#647). Only the seam's implementation reads them.
 clock_reads="$(git grep -nE '(Instant|SystemTime)::now\(|(^|[^[:alnum:]_])(steady_now|wall_now|try_wall_now)\(|\.elapsed\(\)' \
   -- crates/hypha_node/src crates/hypha_replay/src ':!*/tests.rs' ':!*/tests/*' \
   ':!crates/hypha_node/src/timeline.rs' || true)"
 if [[ -n "$clock_reads" ]]; then
-  echo "FAIL: host clock read outside hypha_node::timeline (use timeline::host_clock()):" >&2
+  echo "FAIL: host clock read outside hypha_node::timeline (use HyphaNode::host_clock()):" >&2
   echo "$clock_reads" >&2
   failures=$((failures + 1))
 fi

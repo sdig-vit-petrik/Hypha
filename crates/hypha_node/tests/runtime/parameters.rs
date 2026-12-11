@@ -106,7 +106,8 @@ fn keys_ignored_by_the_file_and_by_code_before_and_after_the_node_leave_none_unr
     );
     safe::config_ignore(&config, "model_params", "no TensorRT in this build").expect("an ignore");
     let name = hypha_testkit::unique_name("ignore");
-    let node = safe::node_create(&name, Some(path), Some(&config)).expect("a node");
+    let node = safe::node_create(hypha_replay::source(), &name, Some(path), Some(&config))
+        .expect("a node");
     // After the node, through the node's own configuration.
     let shared = safe::node_config(&node);
     safe::config_ignore(shared, "diagnostic_updater.period", "set in code").expect("an ignore");
@@ -131,8 +132,12 @@ fn a_node_takes_its_name_from_an_included_file_and_refuses_a_file_it_cannot_load
     for (table, case) in refused {
         let path = directory.join(format!("{}.toml", hypha_testkit::unique_name("refused")));
         std::fs::write(&path, table).expect("the parameter file");
-        let created =
-            safe::node_create(&hypha_testkit::unique_name("refused"), path.to_str(), None);
+        let created = safe::node_create(
+            hypha_replay::source(),
+            &hypha_testkit::unique_name("refused"),
+            path.to_str(),
+            None,
+        );
         std::fs::remove_file(&path).unwrap_or_default();
         assert_eq!(created.map(drop).err(), Some(Error::InvalidArgument), "{case}");
     }

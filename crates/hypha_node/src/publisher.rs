@@ -18,6 +18,8 @@ pub(crate) type BackendLoan = crate::backend::Loan;
 pub struct HyphaPublisher {
     /// The node that made this publisher; `None` for a framework publisher.
     pub(crate) owner_node: Option<crate::node::NodeId>,
+    /// The host clocks of the node, which the loans of this publisher stamp their frames with.
+    pub(crate) clock: &'static dyn crate::timeline::HostClock,
     pub(crate) cycle_owned: std::sync::atomic::AtomicBool,
     pub(crate) port: BackendPublisher,
     pub(crate) max_payload_bytes: usize,
@@ -125,13 +127,14 @@ pub(crate) fn open_publisher(
     let max_payload_bytes = payload_bound(port.max_payload());
     Ok(HyphaPublisher {
         owner_node: None,
+        clock: node.host_clock(),
         cycle_owned: std::sync::atomic::AtomicBool::new(false),
         port,
         max_payload_bytes,
         loaned_samples,
         schema_hash,
         publisher_id: hypha_wire::integrity::next_publisher_id(
-            crate::subscriber::host_now_nanos(),
+            crate::subscriber::host_now_nanos(node.host_clock()),
             std::process::id(),
         ),
         next_sequence: Arc::new(std::sync::atomic::AtomicU64::new(0)),

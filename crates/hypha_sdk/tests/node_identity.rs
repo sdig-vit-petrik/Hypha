@@ -20,7 +20,8 @@ fn node_with_parameters(code_name: &str, parameters: &str) -> Result<String, Str
     let path = std::env::temp_dir().join(format!("{}.toml", unique_name("node_identity")));
     std::fs::write(&path, parameters).map_err(|cause| cause.to_string())?;
     let created = match path.to_str() {
-        Some(text) => safe::node_create(code_name, Some(text), None).map_err(|e| format!("{e:?}")),
+        Some(text) => safe::node_create(hypha_replay::source(), code_name, Some(text), None)
+            .map_err(|e| format!("{e:?}")),
         None => Err("the parameter path is not UTF-8".to_owned()),
     };
     let _removed = std::fs::remove_file(path);

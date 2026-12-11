@@ -4,18 +4,18 @@
 //! [`CycleClock`], which says when it steps. The node's creation, the `WaitSet` and the
 //! cycle commit ask these, and know nothing else of `/clock` or the replay progress.
 //!
-//! A process takes both from one [`TimelineSource`], which it [`install`]s before its
-//! first node. A process that installs none runs on [`HostOnly`]. The crate
-//! `hypha_replay` holds the source that follows `/clock` and replays.
+//! A node takes both from the [`TimelineSource`] it is created with, and keeps it. A
+//! process that wants no simulated time passes [`HostOnly`]. The crate `hypha_replay` holds
+//! the source that follows `/clock` and replays.
 //!
-//! The same source says where the host clocks come from: [`host_clock`] is the only way
-//! `hypha_node` and `hypha_replay` read the monotonic or the wall clock, so a source
-//! that supplies another [`HostClock`] drives every time read of the node.
+//! The same source says where the host clocks come from: `HyphaNode::host_clock` is the
+//! only way `hypha_node` and `hypha_replay` read the monotonic or the wall clock, so a
+//! source that supplies another [`HostClock`] drives every time read of its nodes.
 
 mod framework;
 
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 pub use framework::{
@@ -224,6 +224,7 @@ pub struct NodeSetup<'a> {
     pub(crate) transport: &'a crate::backend::Transport,
     pub(crate) introspection: &'a Arc<hypha_core::introspection::IntrospectionRegistry>,
     pub(crate) visible_before: &'a Arc<AtomicU64>,
+    pub(crate) clock: &'static dyn HostClock,
 }
 
 impl NodeSetup<'_> {
@@ -236,7 +237,7 @@ impl NodeSetup<'_> {
         topic: FrameworkTopic<'_>,
         depth: usize,
     ) -> Result<FrameworkInput, Error> {
-        FrameworkInput::open_on(self.transport, self.introspection, topic, depth)
+        FrameworkInput::open_on(self.transport, self.introspection, self.clock, topic, depth)
     }
 
     /// The node's round bound: its cycle inputs take only the samples sent before this
@@ -247,7 +248,7 @@ impl NodeSetup<'_> {
     }
 }
 
-/// The source of a process's timelines, and of the clocks of its cycles on simulated time.
+/// The source of a node's timeline, and of the clocks of its cycles on simulated time.
 pub trait TimelineSource: Sync {
     /// The mode the environment asks for. Read before anything else of a node is made.
     ///
@@ -262,8 +263,8 @@ pub trait TimelineSource: Sync {
     /// The status that refuses the node's creation.
     fn open(&self, mode: TimeMode, setup: &NodeSetup<'_>) -> Result<Box<dyn Timeline>, Error>;
 
-    /// The host clocks of the process: the operating system's unless the source supplies
-    /// its own.
+    /// The host clocks of the nodes made from this source: the operating system's unless the
+    /// source supplies its own.
     fn host_clock(&self) -> &dyn HostClock {
         &SystemClock
     }
@@ -287,7 +288,7 @@ pub trait TimelineSource: Sync {
     ) -> Result<(Box<dyn CycleClock>, Duration), Error>;
 }
 
-/// The source of a process with no simulated time: every node runs on host time, and a
+/// The source of nodes with no simulated time: every node runs on host time, and a
 /// node or a cycle that asks for simulated time is refused with `NotAvailable`.
 pub struct HostOnly;
 
@@ -354,29 +355,6 @@ impl Timeline for HostTime {
     fn commit(&self, _node: &HyphaNode) -> Result<(), Error> {
         Ok(())
     }
-}
-
-/// The timeline source of this process, once installed.
-static SOURCE: OnceLock<&'static dyn TimelineSource> = OnceLock::new();
-
-/// Make `source` the timeline source of this process. Call it before the first node: the
-/// first call wins, and a later one changes nothing. A process that never calls it runs
-/// on [`HostOnly`].
-pub fn install(source: &'static dyn TimelineSource) {
-    // One process has one source: a second install keeps the first.
-    let _kept = SOURCE.set(source);
-}
-
-/// The timeline source of this process.
-pub(crate) fn source() -> &'static dyn TimelineSource {
-    SOURCE.get().copied().unwrap_or(&HostOnly)
-}
-
-/// The host clocks of this process, from its timeline source. Every read of the monotonic
-/// or the wall clock in `hypha_node` and `hypha_replay` goes through it.
-#[must_use]
-pub fn host_clock() -> &'static dyn HostClock {
-    source().host_clock()
 }
 
 /// The samples the node's own publishers have sent: those of the application and of its

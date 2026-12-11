@@ -73,8 +73,7 @@ impl BusNode {
     /// Returns a message when the library refuses the session.
     pub fn new(name: &str) -> Result<Self, String> {
         // A tool follows /clock, and `hypha play` reads the replay progress.
-        hypha_replay::install();
-        ffi::node_create(name, None, None)
+        ffi::node_create(hypha_replay::source(), name, None, None)
             .map(|node| Self { node })
             .map_err(|error| named_error(format!("cannot join the bus as '{name}'"), error))
     }

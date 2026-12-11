@@ -34,7 +34,6 @@ const TURN: Duration = Duration::from_millis(50);
 /// (`None`: the variable unset, the lockstep). The variables are removed again, so the
 /// feeder that the test creates next is on host time and takes no part in the replay.
 fn on_simulated_time<T>(open_loop: Option<&str>, create: impl FnOnce() -> T) -> T {
-    hypha_replay::install();
     hypha_testkit::set_env("HYPHA_USE_SIM_TIME", "1");
     match open_loop {
         Some(value) => hypha_testkit::set_env("HYPHA_OPEN_LOOP", value),
@@ -178,9 +177,10 @@ fn run_replay_cycle(
     upstream: Upstream,
     drive: impl FnOnce(&mut Feeder, &safe::HyphaWaitSet, &AtomicUsize) -> safe::HyphaWaitSetRunReport,
 ) -> Cycled {
-    let node =
-        on_simulated_time(open_loop, || safe::node_create(&unique_name("cycled"), None, None))
-            .expect("node");
+    let node = on_simulated_time(open_loop, || {
+        safe::node_create(hypha_replay::source(), &unique_name("cycled"), None, None)
+    })
+    .expect("node");
     let mut feeder = match upstream {
         Upstream::None => Feeder::new(),
         Upstream::Silent => Feeder::silent_upstream(),
@@ -318,7 +318,7 @@ fn a_retired_lockstep_variable_refuses_the_node() {
 /// status of the second run and the steps run.
 fn two_triggers_out_of_order(open_loop: Option<&str>) -> (i32, usize) {
     let node = on_simulated_time(open_loop, || {
-        safe::node_create(&unique_name("two_triggers"), None, None)
+        safe::node_create(hypha_replay::source(), &unique_name("two_triggers"), None, None)
     })
     .expect("node");
     let mut first = Feeder::new();

@@ -62,8 +62,6 @@ pub unsafe extern "C" fn hypha_node_create(
 ) -> HyphaStatus {
     // Installed before the arguments are read, so a refusal of one reaches the log.
     hypha_log::install();
-    // The library follows /clock and drives it: its nodes take their time from the replay.
-    crate::replay::install();
     try_guard("hypha_node_create", || {
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, std::ptr::null_mut()) }?;
@@ -80,7 +78,7 @@ pub unsafe extern "C" fn hypha_node_create(
         // SAFETY: `config` is null or a live handle that nothing writes during the call (`# Safety`
         // of this function).
         let prepared = if config.is_null() { None } else { Some(unsafe { handle_ref(config) }?) };
-        let node = node_create(code_name, parameter_file, prepared)?;
+        let node = node_create(crate::replay::source(), code_name, parameter_file, prepared)?;
         // SAFETY: `out` is null or writable storage for one value (`# Safety` of this function).
         unsafe { write_out(out, Arc::into_raw(node).cast_mut()) }
     })
