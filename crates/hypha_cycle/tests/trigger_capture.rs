@@ -628,7 +628,6 @@ fn on_host_time_arrivals_are_taken_up_to_the_first_one_sent_after_the_firing_sam
 
     let first = host_step(&mut runtime, TriggerStep::Sample { port: 0 });
     assert_eq!(sent(&first[partner]), [10], "30 ends the run, so 15 waits behind it");
-    assert_eq!(first[partner].backlog_samples, 0);
 
     let second = host_step(&mut runtime, TriggerStep::Sample { port: 0 });
     assert_eq!(sent(&second[partner]), [30, 15], "nothing is lost and nothing comes twice");

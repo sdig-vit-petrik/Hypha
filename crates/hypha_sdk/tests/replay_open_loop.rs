@@ -302,18 +302,6 @@ fn an_open_loop_value_that_is_not_a_switch_refuses_the_node() {
     assert!(kept.is_ok(), "'FALSE' keeps the lockstep");
 }
 
-/// A launch that still sets a retired variable is refused instead of changing mode in
-/// silence.
-#[test]
-fn a_retired_lockstep_variable_refuses_the_node() {
-    for retired in ["HYPHA_ENABLE_LOCKSTEP", "HYPHA_REPLAY_LOCKSTEP"] {
-        hypha_testkit::set_env(retired, "1");
-        let refused = on_simulated_time(None, || BusNode::new(&unique_name("retired")));
-        hypha_testkit::remove_env(retired);
-        assert!(refused.is_err(), "{retired} is gone");
-    }
-}
-
 /// A cycle triggered by two inputs of two publishers (#412). It steps on input A's sample
 /// stamped 87 ms; input B's sample, stamped 2 ms, arrives after that step. Returns the
 /// status of the second run and the steps run.

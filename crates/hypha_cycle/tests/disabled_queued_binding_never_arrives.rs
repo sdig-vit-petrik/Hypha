@@ -37,6 +37,5 @@ fn a_disabled_queued_binding_never_arrives_and_needs_a_sample_budget() {
     let capture = runtime.binding_capture(0).expect("capture");
     assert_eq!(capture.verdict, InputVerdict::NeverArrived);
     assert_eq!(capture.counters.overrun_total, 0);
-    assert_eq!(capture.counters.latest_unavailable_iterations, 0);
     assert!(capture.held().is_none());
 }

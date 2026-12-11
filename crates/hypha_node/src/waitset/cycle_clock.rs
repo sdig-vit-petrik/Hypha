@@ -106,15 +106,10 @@ impl CycleClock for HostRate {
     fn observe(
         &mut self,
         now: hypha_time::Time,
-        node: &HyphaNode,
+        _node: &HyphaNode,
         cycle: &Cycle,
     ) -> Result<bool, Error> {
         self.due = None;
-        if super::dispatch::before_first_clock(node, self.run_anchored) {
-            // COVERAGE: a host rate clock is attached only when the process is on host time,
-            // where `before_first_clock` is false; on simulated time the replay grid clock runs.
-            return Ok(false);
-        }
         let scheduled =
             super::dispatch::anchor_at_first_run(&mut self.cadence, &mut self.run_anchored, now);
         // COVERAGE: the host clock goes back only when the system time is set back, which a

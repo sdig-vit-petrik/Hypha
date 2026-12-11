@@ -122,7 +122,6 @@ of a ROS client library.**
 | Triggered cycle | How do I step once per sample of one or several inputs? | `Cycle::setTrigger` once per trigger port, `hypha_cycle_set_trigger`; the port that fired is the one whose `samples()` is not empty | mrs 3 |
 | Step deadline | How does a triggered step ask for a wake-up at an instant of its own, as a ROS timer a callback starts (a group timeout after its first cloud)? | `Cycle::setDeadline(Time)`, `clearDeadline()`, `CycleTime::atDeadline`, `hypha_cycle_emission_set_deadline`; independent of `silence_ms`, on host and simulated time (#465). Beside the fallback (`silence_ms`), which supervises an input; this is a timer of the step | tests |
 | Clock driver | How does a simulator drive `/clock` in lockstep? | `Cycle::setClockDriver`, `hypha::ClockDriverOptions` (`cycle_clock_driver.h`), `hypha_cycle_set_clock_driver`, `hypha_cycle_expect_participant` | mrs 1 |
-| Clock participant in a test | How does a test take part in a clock driver's lockstep? | `hypha::testing::ClockParticipant` (`testing/clock_participant.h`): answers each `/clock` on `/clock_progress` under its name, `clocks()`, `undecodable()`, an optional callback per value (#343) | tests |
 
 ### 3.4 Input limits and supervision
 

@@ -49,14 +49,12 @@ fn queued_capture_keeps_backlog_and_consumes_only_examined_samples() {
 
     binding.capture(&history, queued(2), 10);
     assert_eq!(binding.samples.len(), 2);
-    assert_eq!(binding.backlog_samples, 3);
     assert_eq!(binding.verdict, InputVerdict::Usable);
     assert_eq!(binding.samples[0].payload.to_vec(), &[0]);
 
     binding.capture(&history, queued(2), 10);
     assert_eq!(binding.samples.len(), 2);
     assert_eq!(binding.samples[0].payload.to_vec(), &[2]);
-    assert_eq!(binding.backlog_samples, 1);
 }
 
 #[test]
@@ -162,7 +160,6 @@ fn queued_cursors_wrap_across_the_u64_boundary() {
     assert_eq!(binding.samples[0].sequence, u64::MAX - 1);
     assert_eq!(binding.samples[1].sequence, u64::MAX);
     assert_eq!(binding.samples[2].sequence, 0);
-    assert_eq!(binding.backlog_samples, 0);
 }
 
 #[test]
@@ -277,7 +274,7 @@ fn publication_failure_preserves_prior_sends_without_counting_a_callback_failure
 }
 
 #[test]
-fn disabled_latest_bindings_count_unavailable_iterations_like_empty_live_sources() {
+fn disabled_latest_bindings_never_arrive_like_empty_live_sources() {
     let mut runtime = CycleRuntime::new();
     runtime
         .add_disabled_binding(BindingOptions {
@@ -310,10 +307,6 @@ fn disabled_latest_bindings_count_unavailable_iterations_like_empty_live_sources
             Ok(())
         );
     }
-    assert_eq!(
-        runtime.binding_capture(0).expect("capture").counters.latest_unavailable_iterations,
-        2
-    );
 }
 
 #[test]
@@ -381,28 +374,7 @@ fn negative_capture_time_and_any_oversized_output_fail_before_dispatch() {
 }
 
 #[test]
-fn capture_resets_backlog_samples_on_each_capture() {
-    let mut history = CycleHistory::new(8).expect("valid limits");
-    for sequence in 0..5 {
-        let _ = history.push(&[u8::try_from(sequence).expect("small")], sequence, sequence);
-    }
-    let mut binding = BindingCapture::new(&history, CaptureMode::Queued, 8).expect("binding");
-    binding.capture(&history, queued(2), 10);
-    assert_eq!(binding.backlog_samples, 3);
-
-    // Latest mode resets backlog_samples to 0.
-    let latest_opts = BindingOptions {
-        mode: CaptureMode::Latest,
-        silence_nanos: 0,
-        max_samples_per_iteration: 8,
-        overflow_policy: QueueOverflowPolicy::Carry,
-    };
-    binding.capture(&history, latest_opts, 10);
-    assert_eq!(binding.backlog_samples, 0);
-}
-
-#[test]
-fn capture_latest_resets_previous_verdict_when_no_sample_selected() {
+fn a_latest_binding_judges_usable_then_never_arrived_then_stale() {
     let mut history = CycleHistory::new(8).expect("valid limits");
     let _ = history.push(&[1], 10, 10);
     let mut binding = BindingCapture::new(&history, CaptureMode::Latest, 8).expect("binding");
@@ -417,7 +389,6 @@ fn capture_latest_resets_previous_verdict_when_no_sample_selected() {
     // 1. Capture usable sample (age 0 <= 5)
     binding.capture(&history, latest_opts, 10);
     assert_eq!(binding.verdict, InputVerdict::Usable);
-    assert_eq!(binding.counters.usable_to_stale_transitions, 0);
 
     // 2. Capture against empty history so selected is None
     let empty_history = CycleHistory::new(8).expect("valid limits");
@@ -428,9 +399,6 @@ fn capture_latest_resets_previous_verdict_when_no_sample_selected() {
     let _ = history.push(&[2], 10, 10);
     binding.capture(&history, latest_opts, 20);
     assert_eq!(binding.verdict, InputVerdict::Stale);
-
-    // Transition from NeverArrived to Stale should NOT count as usable_to_stale
-    assert_eq!(binding.counters.usable_to_stale_transitions, 0);
 }
 
 #[test]

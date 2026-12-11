@@ -139,7 +139,7 @@ so is a bounded one whose full pool does not fit the free space of `/dev/shm`. h
 bounded: `/clock` and `/clock_progress` by their size, `~/state` by `reportQos`
 (64 KiB, 18 slots: 1.2 MB a publisher) and `/tf` and `/tf_static` by `tfQos` (16 KiB, 1193 slots:
 19.7 MB a publisher). A message above its bound is `TooLarge` and never grown: a `~/state` above it
-is counted and warned once a second, as `publishOrWarn`; a TF broadcaster's `send()` returns false. So every application publisher of a variable-size type
+is counted and warned once a second; a TF broadcaster's `send()` returns false. So every application publisher of a variable-size type
 names `maxPayloadDynamic` or a policy bound; `hypha_ros_bridge`, `hypha intercept` and a `hypha play`
 of a recording without a message index publish growable topics and are refused there.
 

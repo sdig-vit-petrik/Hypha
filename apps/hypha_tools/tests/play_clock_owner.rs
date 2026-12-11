@@ -151,19 +151,3 @@ fn a_lockstep_player_with_no_participant_is_refused() {
     assert!(stderr.contains("no node takes part in the lockstep"), "{stderr}");
     assert!(stderr.contains("HYPHA_OPEN_LOOP"), "the refusal names the switch: {stderr}");
 }
-
-/// A launch that still sets a retired lockstep variable is refused, with the switch named.
-#[test]
-fn a_player_with_a_retired_lockstep_variable_is_refused() {
-    for retired in ["HYPHA_ENABLE_LOCKSTEP", "HYPHA_REPLAY_LOCKSTEP"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_hypha"))
-            .env(retired, "1")
-            .args(["play", "--input", "unused.mcap", "--clock"])
-            .output()
-            .expect("hypha_play");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(!output.status.success(), "{retired} is refused: {stderr}");
-        assert!(stderr.contains(retired), "the refusal names {retired}: {stderr}");
-        assert!(stderr.contains("HYPHA_OPEN_LOOP=1"), "and the switch: {stderr}");
-    }
-}

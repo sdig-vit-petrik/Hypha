@@ -107,6 +107,8 @@ A second census read the code at the pruned state against the playground sources
 Of the 103 C functions, two have no caller that a playground source reaches: `hypha_client_status` and `hypha_cycle_unread_results`.
 Both are a few lines, and each had a reader in the SDK. Both went with services (#552).
 
+At `abi.revision` 42 `libhypha_ffi` exports 106 functions (`crates/hypha_ffi/exported-symbols.txt`).
+
 ## 5. What is kept without a playground user
 
 Use by the oracle is evidence, not the only rule. These stay with no port that uses them:

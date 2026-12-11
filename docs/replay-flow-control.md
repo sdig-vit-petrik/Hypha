@@ -289,9 +289,7 @@ cycle's period is the driver's step. The rules live once, in `hypha_replay::rule
 With `HYPHA_OPEN_LOOP=1` (or `true`, in any letter case) a replay is a playback like `ros2 bag play`:
 `/clock` and the data on the `--rate` schedule, with no feedback from the nodes (#102). Unset, `0`
 or `false` is the lockstep, the default (#549); any other value refuses the player and fails node
-creation. The player and every node read it, so set it once for the whole launch. A set
-`HYPHA_ENABLE_LOCKSTEP` or `HYPHA_REPLAY_LOCKSTEP`, the variables it replaced, is refused the same
-way, with a message that names `HYPHA_OPEN_LOOP`.
+creation. The player and every node read it, so set it once for the whole launch.
 
 - Mismatch: the mode is set per launch, in the environment of every process. An open-loop player
   that finds publishers on `/clock_progress` at its start warns once, `hypha play: N process(es)

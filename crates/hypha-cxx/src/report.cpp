@@ -120,33 +120,4 @@ uint64_t RecurringFault::noteWarning(const std::string& message)
     return total;
 }
 
-void RefusalWarning::note(const std::string& topic, std::string_view status)
-{
-    const uint64_t total = this->refused_.fetch_add(1, std::memory_order_relaxed) + 1;
-    if (canLogAcrossAbi()) {
-        const HyphaLogModule module = hyphaLogTuModule();
-        if (::hypha::log::detail::enabled(module, HYPHA_LOG_LEVEL_WARN)
-            && ::hypha::log::detail::throttlePermits(
-                module, this->lastWrite_, WARNING_PERIOD_SECONDS
-            )) {
-            ::hypha::log::detail::write(
-                module,
-                HYPHA_LOG_LEVEL_WARN,
-                "topic '{}': message not sent: {} ({} refused so far)",
-                topic,
-                status,
-                total
-            );
-        }
-    } else if (total == 1) {
-        static_cast<void>(std::fprintf(
-            stderr,
-            "hypha: topic '%s': message not sent: %.*s\n",
-            topic.c_str(),
-            static_cast<int>(status.size()),
-            status.data()
-        ));
-    }
-}
-
 }  // namespace hypha::detail

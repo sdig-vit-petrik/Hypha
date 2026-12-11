@@ -134,7 +134,13 @@ void NodeReport::publishState()
     }
     const std::expected<hypha_msgs::NodeState, Status> state = nodeState();
     if (state) {
-        static_cast<void>(this->state_.publishOrWarn(*state));
+        if (!this->state_.publish(*state)) {
+            // A report above its bound is counted and warned about once a period.
+            static_cast<void>(this->refusals_.noteWarning(
+                "hypha: node state not sent: "
+                + std::string(this->state_.lastPublishStatus().name())
+            ));
+        }
     }
 }
 

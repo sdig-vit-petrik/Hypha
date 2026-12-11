@@ -46,7 +46,6 @@ fn policy_drops_and_history_eviction_remain_distinct_across_sequence_wrap() {
                 assert_eq!(capture.counters.overrun_total, 1);
                 assert_eq!(capture.work_limit_drops, 1);
                 assert_eq!(capture.counters.work_limit_drops_total, 1);
-                assert_eq!(capture.backlog_samples, 0);
                 Ok(Vec::new())
             },
             |_, _| Ok(()),

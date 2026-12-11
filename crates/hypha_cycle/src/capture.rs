@@ -113,10 +113,6 @@ pub struct BindingCounters {
     pub work_limit_drops_total: u64,
     /// Samples rejected by this binding's silence limit, and late triggers.
     pub age_rejections_total: u64,
-    /// Latest captures that had no usable value.
-    pub latest_unavailable_iterations: u64,
-    /// Transitions from usable latest value to stale value.
-    pub usable_to_stale_transitions: u64,
 }
 
 /// The immutable samples and diagnostics frozen for one binding.
@@ -126,15 +122,11 @@ pub struct BindingCapture {
     pub samples: Vec<Arc<HistorySample>>,
     /// Verdict for this capture.
     pub verdict: InputVerdict,
-    /// Queued retained samples not examined because the work limit was reached.
-    pub backlog_samples: usize,
     /// Samples intentionally discarded in this capture by the overflow policy, and, for a
     /// newest-only trigger, the samples passed for a newer one since the last capture.
     pub work_limit_drops: u64,
     /// Internal-history losses since this binding last captured.
     pub lost_since_capture: u64,
-    /// Age rejections in this capture.
-    pub stale_since_capture: u64,
     /// Per-binding cumulative counters after this capture.
     pub counters: BindingCounters,
     /// The age the verdict compared with the silence limit, on the capture clock.
@@ -153,7 +145,6 @@ pub struct BindingCapture {
     /// to the newest selection, the sample before `cursor`, and stay uncounted while it is
     /// not rejected ([`BindingCapture::account_evictions`]).
     passed_from: Option<u64>,
-    previous_latest_verdict: Option<InputVerdict>,
     supervision: Option<Supervision>,
     /// The capture clock at the first capture or evaluation; silence counts from it.
     first_nanos: Option<u64>,
@@ -194,10 +185,8 @@ impl BindingCapture {
         Some(Self {
             samples: Vec::new(),
             verdict: InputVerdict::NeverArrived,
-            backlog_samples: 0,
             work_limit_drops: 0,
             lost_since_capture: 0,
-            stale_since_capture: 0,
             counters: BindingCounters::default(),
             age_nanos: 0,
             held: None,
@@ -208,7 +197,6 @@ impl BindingCapture {
             cursor,
             superseded_since_capture: 0,
             passed_from: None,
-            previous_latest_verdict: None,
             supervision: None,
             first_nanos: None,
             stale: false,
@@ -426,8 +414,6 @@ impl BindingCapture {
         let high_water = history.high_water_next();
         self.received_total = accepted_on(history, clock);
         self.lost_since_capture = 0;
-        self.stale_since_capture = 0;
-        self.backlog_samples = 0;
         self.work_limit_drops = std::mem::take(&mut self.superseded_since_capture);
         self.samples.clear();
         self.judge(Some(history), options.silence_nanos, clock);
@@ -448,17 +434,6 @@ impl BindingCapture {
     pub(crate) fn next_transport_sent_nanos(&self, history: &CycleHistory) -> Option<u64> {
         let start = history.cursor_offset(self.cursor);
         history.samples().get(start).map(|sample| sample.transport_sent_nanos)
-    }
-
-    /// Pending retained samples this queued binding may take: those `clock` admits, and
-    /// with `sent_through` only those within [`Self::reach`].
-    pub(crate) fn pending_arrivals(
-        &self,
-        history: &CycleHistory,
-        clock: CaptureClock,
-        sent_through: Option<u64>,
-    ) -> usize {
-        self.pending_before(history, clock, self.reach(history, clock, sent_through))
     }
 
     /// The exclusive end of what a queued capture may take. Without `sent_through` it is
@@ -517,10 +492,6 @@ impl BindingCapture {
     /// Capture for a binding with no source at `clock`: what an empty history gives.
     pub fn capture_absent(&mut self, options: BindingOptions, clock: CaptureClock) {
         self.judge(None, options.silence_nanos, clock);
-        if options.mode == CaptureMode::Latest {
-            self.previous_latest_verdict = Some(self.verdict);
-            self.latest_unavailable();
-        }
     }
 
     fn capture_latest(&mut self, history: &CycleHistory, high_water: u64, clock: CaptureClock) {
@@ -538,37 +509,21 @@ impl BindingCapture {
         }
         // The verdict judged the newest admitted sample, or the held value when none.
         let usable = self.verdict == InputVerdict::Usable;
-        match selected {
-            None => {
-                if !usable {
-                    self.latest_unavailable();
-                }
+        if let Some(sample) = selected {
+            // The cursor never moves back: a rejected newer sample was passed already.
+            let next = sample.sequence.wrapping_add(1);
+            let replay_advance = clock.is_replay() && before(self.cursor, next);
+            if replay_advance {
+                self.cursor = next;
             }
-            Some(sample) => {
-                // The cursor never moves back: a rejected newer sample was passed already.
-                let next = sample.sequence.wrapping_add(1);
-                let replay_advance = clock.is_replay() && before(self.cursor, next);
-                if replay_advance {
-                    self.cursor = next;
-                }
-                if usable {
-                    self.samples.push(Arc::clone(sample));
-                    self.hold_latest_usable(sample);
-                } else {
-                    self.stale_since_capture = 1;
-                    self.counters.age_rejections_total =
-                        self.counters.age_rejections_total.wrapping_add(1);
-                    self.latest_unavailable();
-                }
+            if usable {
+                self.samples.push(Arc::clone(sample));
+                self.hold_latest_usable(sample);
+            } else {
+                self.counters.age_rejections_total =
+                    self.counters.age_rejections_total.wrapping_add(1);
             }
         }
-        let latest_value_became_stale = self.verdict == InputVerdict::Stale
-            && self.previous_latest_verdict == Some(InputVerdict::Usable);
-        if latest_value_became_stale {
-            self.counters.usable_to_stale_transitions =
-                self.counters.usable_to_stale_transitions.wrapping_add(1);
-        }
-        self.previous_latest_verdict = Some(self.verdict);
     }
 
     /// Capture a trigger port of a triggered cycle on `clock`, judged as any input. When
@@ -671,7 +626,6 @@ impl BindingCapture {
             if usable {
                 self.samples.push(Arc::clone(sample));
             } else {
-                self.stale_since_capture = self.stale_since_capture.wrapping_add(1);
                 self.counters.age_rejections_total =
                     self.counters.age_rejections_total.wrapping_add(1);
             }
@@ -685,7 +639,6 @@ impl BindingCapture {
         if let Some(newest) = self.samples.last() {
             self.held = Some(Arc::clone(newest));
         }
-        self.backlog_samples = self.pending_arrivals(history, clock, sent_through);
     }
 
     /// A latest binding re-selects the same sample until a newer one arrives; only a new
@@ -696,11 +649,6 @@ impl BindingCapture {
             return;
         }
         self.previous_held = self.held.replace(Arc::clone(sample));
-    }
-
-    fn latest_unavailable(&mut self) {
-        self.counters.latest_unavailable_iterations =
-            self.counters.latest_unavailable_iterations.wrapping_add(1);
     }
 }
 

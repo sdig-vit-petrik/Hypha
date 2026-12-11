@@ -121,6 +121,7 @@ class NodeReport
     void publishState();
 
     Publisher<hypha_msgs::NodeState> state_;
+    RecurringFault                   refusals_;
     Timer                            timer_;
 };
 

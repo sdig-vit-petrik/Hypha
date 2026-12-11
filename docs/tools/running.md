@@ -42,7 +42,7 @@ restartDelaySeconds = 1.0   # finite, 0 or more: the first delay, doubled up to 
 after = ["lidar"]           # window and start order only; no readiness check
 
 [units.env]
-HYPHA_LOG_LEVEL = "info"
+HYPHA_MLOCK = "1"
 ```
 
 Scheduling keys (#369) let a unit run before or after the other load of the machine, with no change
